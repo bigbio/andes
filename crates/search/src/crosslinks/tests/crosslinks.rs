@@ -450,3 +450,148 @@ fn the_site_margin_is_the_lead_of_the_chosen_site_over_the_best_other_one() {
     );
     assert_eq!(site_margin(&[30.0, 30.0], &same_position[..2], &terminus), None);
 }
+
+fn tie_table(n: usize) -> (XlCandidates, Vec<(u32, u32)>) {
+    let residues = b"ADEGHLNQSTVY";
+    let seq = |i: usize| -> Vec<u8> {
+        let mut s = Vec::new();
+        let mut x = i;
+        for _ in 0..6 {
+            s.push(residues[x % residues.len()]);
+            x /= residues.len();
+        }
+        s.insert(3, b'K');
+        s.push(b'R');
+        s
+    };
+    let cand = |s: &[u8], protein: usize, is_decoy: bool| Candidate {
+        peptide: pep(s),
+        protein_index: protein,
+        start_offset_in_protein: 0,
+        is_decoy,
+        is_protein_n_term: false,
+        is_protein_c_term: false,
+    };
+    let mut cands: Vec<Candidate> = (0..n).map(|i| cand(&seq(i), i, false)).collect();
+    cands.extend((0..n).map(|i| {
+        let mut d = seq(i);
+        let last = d.len() - 1;
+        d[..last].reverse();
+        cand(&d, n + i, true)
+    }));
+    let table = XlCandidates::from_candidates(cands, &linker("DSSO"));
+    let index_of = |s: &[u8]| {
+        table
+            .peptides()
+            .iter()
+            .position(|p| p.bare() == s)
+            .unwrap() as u32
+    };
+    let pairs = (0..n)
+        .map(|i| {
+            let mut d = seq(i);
+            let last = d.len() - 1;
+            d[..last].reverse();
+            (index_of(&seq(i)), index_of(&d))
+        })
+        .collect();
+    (table, pairs)
+}
+
+fn tied_hit(pep: u32, score: f32) -> PeptideHit {
+    PeptideHit {
+        pep,
+        site: xl::sites::LinkSite {
+            pos: 3,
+            n_term: false,
+            c_term: false,
+        },
+        form: xl::crosslinker::LinkForm::Intact,
+        score,
+        form_scores: Default::default(),
+        n_sites: 1,
+        gap_next: None,
+        mass_err_ppm: 0.0,
+        ms3: None,
+    }
+}
+
+#[test]
+fn a_tie_between_a_target_and_a_decoy_pair_is_not_settled_by_database_order() {
+    let (table, pairs) = tie_table(200);
+    let partner = tied_hit(pairs[0].0, 30.0);
+    let mass_pair = MassPair {
+        a_mass: 0.0,
+        a_tol: 0.0,
+        b_mass: 0.0,
+        b_tol: 0.0,
+        kind: PairKind::Half,
+        iso: 0,
+        b_stub_ions: 1,
+    };
+    let decoy_wins = pairs[1..]
+        .iter()
+        .filter(|&&(t, d)| {
+            let target = PairCand {
+                a: partner,
+                b: tied_hit(t, 20.0),
+                score: 20.0,
+                pair: mass_pair,
+            };
+            let decoy = PairCand {
+                a: partner,
+                b: tied_hit(d, 20.0),
+                score: 20.0,
+                pair: mass_pair,
+            };
+            let a = pair_order(&table, &target, &decoy);
+            let b = pair_order(&table, &decoy, &target);
+            assert_eq!(a, b.reverse());
+            a == std::cmp::Ordering::Less
+        })
+        .count();
+    let share = decoy_wins as f64 / (pairs.len() - 1) as f64;
+    assert!((0.3..=0.7).contains(&share), "decoys win {share} of tied pairs");
+}
+
+#[test]
+fn the_stronger_peptide_settles_a_tie_of_pair_scores() {
+    let (table, pairs) = tie_table(4);
+    let weak = tied_hit(pairs[0].0, 20.0);
+    let mass_pair = MassPair {
+        a_mass: 0.0,
+        a_tol: 0.0,
+        b_mass: 0.0,
+        b_tol: 0.0,
+        kind: PairKind::Half,
+        iso: 0,
+        b_stub_ions: 1,
+    };
+    let strong = PairCand {
+        a: weak,
+        b: tied_hit(pairs[1].1, 45.0),
+        score: 20.0,
+        pair: mass_pair,
+    };
+    let plain = PairCand {
+        a: weak,
+        b: tied_hit(pairs[2].0, 25.0),
+        score: 20.0,
+        pair: mass_pair,
+    };
+    assert_eq!(pair_order(&table, &strong, &plain), std::cmp::Ordering::Greater);
+}
+
+#[test]
+fn ties_at_the_per_mass_cut_keep_decoys_as_often_as_targets() {
+    let (table, pairs) = tie_table(200);
+    let decoys_kept = pairs
+        .iter()
+        .filter(|&&(t, d)| {
+            let kept = rank_hits(vec![tied_hit(t, 12.0), tied_hit(d, 12.0)], &table, 1);
+            kept[0].pep == d
+        })
+        .count();
+    let share = decoys_kept as f64 / pairs.len() as f64;
+    assert!((0.3..=0.7).contains(&share), "decoys kept {share} of tied cuts");
+}

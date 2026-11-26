@@ -740,8 +740,57 @@ fn query(
     rank_hits(hits, table, keep)
 }
 
-fn rank_hits(mut hits: Vec<PeptideHit>, table: &XlCandidates, keep: usize) -> Vec<PeptideHit> {
-    hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.pep.cmp(&b.pep)));
+/// A candidate peptide pair of a spectrum, before one is chosen.
+struct PairCand {
+    a: PeptideHit,
+    b: PeptideHit,
+    score: f32,
+    pair: MassPair,
+}
+
+/// A stable order among peptides of equal score that carries no information on whether they are
+/// targets or decoys: an FNV-1a hash of the residues, the modification masses and the link site.
+/// Decoys sit after the targets in the database, so ordering ties by peptide index would hand
+/// every tie to a target and undercount the false targets the decoys stand for.
+fn hit_order_key(table: &XlCandidates, h: &PeptideHit) -> u64 {
+    use model::hash::fnv1a64_extend;
+    let p = &table.peptides[h.pep as usize].peptide;
+    let mut k = model::hash::fnv1a64(p.residues.iter().map(|aa| aa.residue));
+    for aa in &p.residues {
+        if let Some(m) = aa.mod_ {
+            k = fnv1a64_extend(k, m.mass_delta.to_bits().to_le_bytes());
+        }
+    }
+    k = fnv1a64_extend(k, (h.site.pos as u64).to_le_bytes());
+    fnv1a64_extend(k, [u8::from(h.site.n_term), u8::from(h.site.c_term)])
+}
+
+/// The order in which a spectrum's candidate pairs compete, the better pair last: the pair score,
+/// then a pair whose two peptides both have doublets, then the stronger peptide's score, then the
+/// pair closer to the monoisotopic precursor, then `hit_order_key` of the two peptides, so that
+/// a tie is never settled by database order.
+fn pair_order(table: &XlCandidates, x: &PairCand, y: &PairCand) -> std::cmp::Ordering {
+    let full = |c: &PairCand| c.pair.kind == PairKind::Full;
+    let stronger = |c: &PairCand| c.a.score.max(c.b.score);
+    let pair_key = |c: &PairCand| {
+        let (ka, kb) = (hit_order_key(table, &c.a), hit_order_key(table, &c.b));
+        model::hash::fnv1a64_extend(ka.min(kb), ka.max(kb).to_le_bytes())
+    };
+    x.score
+        .total_cmp(&y.score)
+        .then(full(x).cmp(&full(y)))
+        .then(stronger(x).total_cmp(&stronger(y)))
+        .then(y.pair.iso.unsigned_abs().cmp(&x.pair.iso.unsigned_abs()))
+        .then_with(|| pair_key(y).cmp(&pair_key(x)))
+}
+
+fn rank_hits(hits: Vec<PeptideHit>, table: &XlCandidates, keep: usize) -> Vec<PeptideHit> {
+    let mut keyed: Vec<(PeptideHit, u64)> = hits
+        .into_iter()
+        .map(|h| (h, hit_order_key(table, &h)))
+        .collect();
+    keyed.sort_by(|a, b| b.0.score.total_cmp(&a.0.score).then(a.1.cmp(&b.1)));
+    let mut hits: Vec<PeptideHit> = keyed.into_iter().map(|(h, _)| h).collect();
     let bare: Vec<Vec<u8>> = hits
         .iter()
         .map(|h| table.peptides[h.pep as usize].bare())
@@ -1207,13 +1256,7 @@ fn search_spectrum_at(
         ms3: &ms3_ctx,
     };
 
-    struct Cand {
-        a: PeptideHit,
-        b: PeptideHit,
-        score: f32,
-        pair: MassPair,
-    }
-    let mut combos: Vec<Cand> = Vec::new();
+    let mut combos: Vec<PairCand> = Vec::new();
     for (mp, &(ea, eb)) in pairs
         .iter()
         .flat_map(|mp| end_assignments(linker).iter().map(move |e| (mp, e)))
@@ -1251,7 +1294,7 @@ fn search_spectrum_at(
                 if (precursor_mass - theo).abs() > prec_tol {
                     continue;
                 }
-                combos.push(Cand {
+                combos.push(PairCand {
                     a: *a,
                     b: *b,
                     score: a.score.min(b.score),
@@ -1298,7 +1341,7 @@ fn search_spectrum_at(
                     if (precursor_mass - theo).abs() > prec_tol {
                         continue;
                     }
-                    combos.push(Cand {
+                    combos.push(PairCand {
                         a,
                         b,
                         score: a.score.min(b.score),
@@ -1316,7 +1359,7 @@ fn search_spectrum_at(
             }
         }
     }
-    let seq_pair = |c: &Cand| {
+    let seq_pair = |c: &PairCand| {
         let mut v = [
             table.peptides[c.a.pep as usize].bare(),
             table.peptides[c.b.pep as usize].bare(),
@@ -1324,13 +1367,10 @@ fn search_spectrum_at(
         v.sort();
         v
     };
-    let best = combos.iter().enumerate().max_by(|(_, x), (_, y)| {
-        x.score
-            .total_cmp(&y.score)
-            .then((x.pair.kind == PairKind::Full).cmp(&(y.pair.kind == PairKind::Full)))
-            .then(y.a.pep.min(y.b.pep).cmp(&x.a.pep.min(x.b.pep)))
-            .then(y.a.pep.max(y.b.pep).cmp(&x.a.pep.max(x.b.pep)))
-    });
+    let best = combos
+        .iter()
+        .enumerate()
+        .max_by(|(_, x), (_, y)| pair_order(table, x, y));
     if let Some((bi, c)) = best {
         let best_seqs = seq_pair(c);
         let second = combos

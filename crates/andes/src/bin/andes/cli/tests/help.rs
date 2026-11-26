@@ -74,7 +74,6 @@ const HIDDEN: &[&str] = &[
     "glyco_mbr_match_train",
     "ipf_debug",
     "xl_oracle",
-    "xl_tie_order",
     "optimize_sample",
     "rescore_memory_gb",
     "dia_interference",

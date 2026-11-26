@@ -625,7 +625,6 @@ pub(crate) fn run_xl(
         );
         let mut cfg = XlConfig::new(linker.clone());
         cfg.oracle_spectra = cli.xl_oracle;
-        cfg.tie_order = cli.xl_tie_order;
         cfg.charge_by_pair_score = several;
         if let Some((lo, hi)) = cli.isotope_error {
             cfg.isotope_offsets = lo..=hi;

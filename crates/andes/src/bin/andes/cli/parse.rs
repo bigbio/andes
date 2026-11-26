@@ -194,14 +194,6 @@ pub(crate) fn parse_xl_one(s: &str) -> Result<xl::crosslinker::Crosslinker, Stri
         .map_err(|e| e.to_string())
 }
 
-pub(crate) fn parse_xl_tie_order(s: &str) -> Result<search::crosslinks::TieOrder, String> {
-    match s {
-        "evidence" => Ok(search::crosslinks::TieOrder::Evidence),
-        "hash" => Ok(search::crosslinks::TieOrder::Hash),
-        _ => Err(format!("`{s}`: expected evidence or hash")),
-    }
-}
-
 pub(crate) fn parse_xl(s: &str) -> Result<crate::cli::XlSet, String> {
     let linkers = split_xl(s)
         .into_iter()

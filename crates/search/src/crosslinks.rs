@@ -21,7 +21,6 @@ use crate::engine::PreparedSearch;
 mod order;
 mod orientation;
 mod stub_mods;
-pub use order::TieOrder;
 use order::{hit_order_key, pair_order, PairCand};
 use stub_mods::StubMods;
 
@@ -43,7 +42,6 @@ pub struct XlConfig {
     /// of its best combined score: set when several linkers are searched, whose results are
     /// merged by the pair score.
     pub charge_by_pair_score: bool,
-    pub tie_order: TieOrder,
 }
 
 pub const STUB_ION_WEIGHT: f32 = 3.0;
@@ -78,7 +76,6 @@ impl XlConfig {
             stub_weight: STUB_ION_WEIGHT,
             secondary_site_penalty: SECONDARY_SITE_PENALTY,
             charge_by_pair_score: false,
-            tie_order: TieOrder::Evidence,
         }
     }
 }
@@ -149,6 +146,17 @@ fn peptidoform_key(p: &Peptide) -> String {
     s
 }
 
+/// The key of a crosslink candidate: the peptidoform with I folded to L. I and L are isobaric
+/// and give the same fragment ladder, so peptides that differ only there are one candidate,
+/// listed in the proteins of all of them.
+fn il_key(p: &Peptide) -> String {
+    peptidoform_key(p).replace('I', "L")
+}
+
+fn bare_residues(p: &Peptide) -> Vec<u8> {
+    p.residues.iter().map(|aa| aa.residue).collect()
+}
+
 fn n_term_blocked(p: &Peptide) -> bool {
     p.residues.first().is_some_and(|aa| {
         aa.mod_
@@ -216,7 +224,7 @@ impl XlCandidates {
                 .peptides
                 .iter()
                 .enumerate()
-                .map(|(i, p)| (peptidoform_key(&p.peptide), i as u32))
+                .map(|(i, p)| (il_key(&p.peptide), i as u32))
                 .collect();
             table.open = Some(OpenIndex { index, row_of });
         }
@@ -244,10 +252,13 @@ impl XlCandidates {
             if sites.is_empty() && sites_end2.as_ref().is_none_or(|v| v.is_empty()) {
                 continue;
             }
-            let key = peptidoform_key(&c.peptide);
+            let key = il_key(&c.peptide);
             match by_key.get(&key) {
                 Some(&i) => {
                     let p = &mut peptides[i];
+                    if bare_residues(&c.peptide) < bare_residues(&p.peptide) {
+                        p.peptide = c.peptide;
+                    }
                     p.proteins.push(c.protein_index as u32);
                     p.occurrences.push(occ);
                     p.n_term_occurrences.extend(n_occ);
@@ -340,7 +351,7 @@ impl XlCandidates {
         );
         let mut rows: Vec<u32> = Vec::new();
         for c in &cands {
-            if let Some(&r) = open.row_of.get(&peptidoform_key(&c.peptide)) {
+            if let Some(&r) = open.row_of.get(&il_key(&c.peptide)) {
                 if !rows.contains(&r) {
                     rows.push(r);
                 }
@@ -1341,7 +1352,7 @@ fn search_spectrum_at(
     let best = combos
         .iter()
         .enumerate()
-        .max_by(|(_, x), (_, y)| pair_order(table, cfg.tie_order, x, y));
+        .max_by(|(_, x), (_, y)| pair_order(table, x, y));
     if let Some((bi, c)) = best {
         let best_seqs = seq_pair(c);
         let second = combos
@@ -1349,7 +1360,7 @@ fn search_spectrum_at(
             .enumerate()
             .filter(|(i, o)| *i != bi && seq_pair(o) != best_seqs)
             .map(|(_, o)| o)
-            .max_by(|x, y| pair_order(table, cfg.tie_order, x, y));
+            .max_by(|x, y| pair_order(table, x, y));
         let second_pair = second.map(|o| {
             let (pa, pb) = (&table.peptides[o.a.pep as usize], &table.peptides[o.b.pep as usize]);
             (seq_pair(o), Some(PairClass::of(pa.is_decoy, pb.is_decoy)))

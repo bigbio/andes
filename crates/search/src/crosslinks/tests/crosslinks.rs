@@ -519,12 +519,6 @@ fn tied_hit(pep: u32, score: f32) -> PeptideHit {
 
 #[test]
 fn a_tie_between_a_target_and_a_decoy_pair_is_not_settled_by_database_order() {
-    for tie in [TieOrder::Evidence, TieOrder::Hash] {
-        decoys_win_about_half_of_tied_pairs(tie);
-    }
-}
-
-fn decoys_win_about_half_of_tied_pairs(tie: TieOrder) {
     let (table, pairs) = tie_table(200);
     let partner = tied_hit(pairs[0].0, 30.0);
     let mass_pair = MassPair {
@@ -551,8 +545,8 @@ fn decoys_win_about_half_of_tied_pairs(tie: TieOrder) {
                 score: 20.0,
                 pair: mass_pair,
             };
-            let a = pair_order(&table, tie, &target, &decoy);
-            let b = pair_order(&table, tie, &decoy, &target);
+            let a = pair_order(&table, &target, &decoy);
+            let b = pair_order(&table, &decoy, &target);
             assert_eq!(a, b.reverse());
             a == std::cmp::Ordering::Less
         })
@@ -586,14 +580,7 @@ fn the_stronger_peptide_settles_a_tie_of_pair_scores() {
         score: 20.0,
         pair: mass_pair,
     };
-    assert_eq!(
-        pair_order(&table, TieOrder::Evidence, &strong, &plain),
-        std::cmp::Ordering::Greater
-    );
-    assert_ne!(
-        pair_order(&table, TieOrder::Hash, &strong, &plain),
-        std::cmp::Ordering::Equal
-    );
+    assert_eq!(pair_order(&table, &strong, &plain), std::cmp::Ordering::Greater);
 }
 
 #[test]
@@ -608,4 +595,96 @@ fn ties_at_the_per_mass_cut_keep_decoys_as_often_as_targets() {
         .count();
     let share = decoys_kept as f64 / pairs.len() as f64;
     assert!((0.3..=0.7).contains(&share), "decoys kept {share} of tied cuts");
+}
+
+fn il_cand(seq: &[u8], protein: usize, decoy: bool) -> Candidate {
+    Candidate {
+        peptide: pep(seq),
+        protein_index: protein,
+        start_offset_in_protein: 3,
+        is_decoy: decoy,
+        is_protein_n_term: false,
+        is_protein_c_term: false,
+    }
+}
+
+fn bare(p: &XlPeptide) -> Vec<u8> {
+    p.peptide.residues.iter().map(|aa| aa.residue).collect()
+}
+
+#[test]
+fn peptides_that_differ_only_by_i_and_l_are_one_candidate_of_both_proteins() {
+    for (a, b) in [
+        (il_cand(b"LAKR", 0, false), il_cand(b"IAKR", 1, false)),
+        (il_cand(b"IAKR", 1, false), il_cand(b"LAKR", 0, false)),
+    ] {
+        let t = XlCandidates::from_candidates(vec![a, b], &Crosslinker::dsso());
+        assert_eq!(t.peptides().len(), 1);
+        let p = &t.peptides()[0];
+        assert_eq!(p.proteins, vec![0, 1]);
+        assert_eq!(p.occurrences, vec![(0, 3), (1, 3)]);
+        let k = p.sites.iter().find(|s| !s.n_term).unwrap();
+        assert_eq!(p.occurrences_at(k), &[(0, 3), (1, 3)]);
+        assert_eq!(bare(p), b"IAKR".to_vec());
+        assert!(!p.is_decoy);
+    }
+}
+
+#[test]
+fn the_reported_twin_does_not_depend_on_target_or_decoy_origin() {
+    let pick = |a: Candidate, b: Candidate| {
+        let t = XlCandidates::from_candidates(vec![a, b], &Crosslinker::dsso());
+        assert_eq!(t.peptides().len(), 1);
+        (bare(&t.peptides()[0]), t.peptides()[0].is_decoy)
+    };
+    assert_eq!(
+        pick(il_cand(b"LAKR", 0, false), il_cand(b"IAKR", 1, true)),
+        (b"IAKR".to_vec(), false)
+    );
+    assert_eq!(
+        pick(il_cand(b"LAKR", 0, true), il_cand(b"IAKR", 1, false)),
+        (b"IAKR".to_vec(), false)
+    );
+    assert_eq!(
+        pick(il_cand(b"LAKR", 0, true), il_cand(b"IAKR", 1, true)),
+        (b"IAKR".to_vec(), true)
+    );
+}
+
+#[test]
+fn the_open_index_finds_both_i_l_twins_under_their_merged_row() {
+    use model::amino_acid::set::AminoAcidSetBuilder;
+    use model::protein::{Protein, ProteinDb};
+    let prot = |acc: &str, seq: &[u8]| Protein {
+        accession: acc.into(),
+        description: String::new(),
+        sequence: seq.to_vec(),
+        annotation: None,
+    };
+    let db = ProteinDb {
+        proteins: vec![
+            prot("P1", b"MSEKAFKLFDDDETGKISFKNLK"),
+            prot("P2", b"MSEKAFKIFDDDETGKISFKNLK"),
+        ],
+    };
+    let idx = crate::index::SearchIndex::from_target_db(&db, "XXX_");
+    let aa = AminoAcidSetBuilder::new_standard().build().unwrap();
+    let params = crate::params::SearchParams::default_tryptic(aa);
+    let scorer = crate::engine::coisolation::tests::tiny_scorer();
+    let prepared =
+        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX_").unwrap();
+    let table = XlCandidates::from_index(&prepared, &linker("DSS"));
+    let twins: Vec<&XlPeptide> = table
+        .peptides()
+        .iter()
+        .filter(|p| !p.is_decoy && matches!(bare(p).as_slice(), b"LFDDDETGK" | b"IFDDDETGK"))
+        .collect();
+    assert_eq!(twins.len(), 1, "one candidate for the I/L twins");
+    assert_eq!(twins[0].proteins.len(), 2);
+    let open = table.open.as_ref().unwrap();
+    let row = open.row_of.get(&il_key(&twins[0].peptide)).copied();
+    assert!(row.is_some());
+    for seq in [b"LFDDDETGK".as_slice(), b"IFDDDETGK"] {
+        assert_eq!(open.row_of.get(&il_key(&pep(seq))).copied(), row);
+    }
 }

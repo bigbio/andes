@@ -221,6 +221,7 @@ fn trial(z: u8, pair: &str, score: f32, second: Option<(&str, f32)>) -> XlSpectr
             pair_key: key(pair),
             pair_score: score,
             second_pair_score: second.map(|(_, s)| s),
+            second_pair: None,
             kind: PairKind::Full,
             iso: 0,
             class: PairClass::TT,
@@ -518,6 +519,12 @@ fn tied_hit(pep: u32, score: f32) -> PeptideHit {
 
 #[test]
 fn a_tie_between_a_target_and_a_decoy_pair_is_not_settled_by_database_order() {
+    for tie in [TieOrder::Evidence, TieOrder::Hash] {
+        decoys_win_about_half_of_tied_pairs(tie);
+    }
+}
+
+fn decoys_win_about_half_of_tied_pairs(tie: TieOrder) {
     let (table, pairs) = tie_table(200);
     let partner = tied_hit(pairs[0].0, 30.0);
     let mass_pair = MassPair {
@@ -544,8 +551,8 @@ fn a_tie_between_a_target_and_a_decoy_pair_is_not_settled_by_database_order() {
                 score: 20.0,
                 pair: mass_pair,
             };
-            let a = pair_order(&table, &target, &decoy);
-            let b = pair_order(&table, &decoy, &target);
+            let a = pair_order(&table, tie, &target, &decoy);
+            let b = pair_order(&table, tie, &decoy, &target);
             assert_eq!(a, b.reverse());
             a == std::cmp::Ordering::Less
         })
@@ -579,7 +586,14 @@ fn the_stronger_peptide_settles_a_tie_of_pair_scores() {
         score: 20.0,
         pair: mass_pair,
     };
-    assert_eq!(pair_order(&table, &strong, &plain), std::cmp::Ordering::Greater);
+    assert_eq!(
+        pair_order(&table, TieOrder::Evidence, &strong, &plain),
+        std::cmp::Ordering::Greater
+    );
+    assert_ne!(
+        pair_order(&table, TieOrder::Hash, &strong, &plain),
+        std::cmp::Ordering::Equal
+    );
 }
 
 #[test]

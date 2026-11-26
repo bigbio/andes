@@ -29,17 +29,39 @@ pub(super) fn hit_order_key(table: &XlCandidates, h: &PeptideHit) -> u64 {
     fnv1a64_extend(k, [u8::from(h.site.n_term), u8::from(h.site.c_term)])
 }
 
+/// How a spectrum's candidate pairs of equal pair score are ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TieOrder {
+    /// A pair with doublets on both peptides, then the stronger peptide, then the isotope offset
+    /// nearest 0, then `hit_order_key`.
+    #[default]
+    Evidence,
+    /// `hit_order_key` of the two peptides only.
+    Hash,
+}
+
 /// The order in which a spectrum's candidate pairs compete, the better pair last: the pair score,
 /// then a pair whose two peptides both have doublets, then the stronger peptide's score, then the
 /// pair closer to the monoisotopic precursor, then `hit_order_key` of the two peptides, so that
 /// a tie is never settled by database order.
-pub(super) fn pair_order(table: &XlCandidates, x: &PairCand, y: &PairCand) -> std::cmp::Ordering {
+pub(super) fn pair_order(
+    table: &XlCandidates,
+    tie: TieOrder,
+    x: &PairCand,
+    y: &PairCand,
+) -> std::cmp::Ordering {
     let full = |c: &PairCand| c.pair.kind == PairKind::Full;
     let stronger = |c: &PairCand| c.a.score.max(c.b.score);
     let pair_key = |c: &PairCand| {
         let (ka, kb) = (hit_order_key(table, &c.a), hit_order_key(table, &c.b));
         fnv1a64_extend(ka.min(kb), ka.max(kb).to_le_bytes())
     };
+    if tie == TieOrder::Hash {
+        return x
+            .score
+            .total_cmp(&y.score)
+            .then_with(|| pair_key(y).cmp(&pair_key(x)));
+    }
     x.score
         .total_cmp(&y.score)
         .then(full(x).cmp(&full(y)))

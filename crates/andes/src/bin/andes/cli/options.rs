@@ -24,7 +24,7 @@ use super::{
 use crate::cli::parse::{
     parse_charge_range, parse_dia_interference, parse_isotope_error_range, parse_non_negative,
     parse_non_negative_f32, parse_open_search_delta, parse_positive_tol, parse_precursor_tol,
-    parse_unit_fraction, parse_xl,
+    parse_unit_fraction, parse_xl, parse_xl_tie_order,
 };
 
 /// The protein database options shared by the search, `andes inference` and
@@ -498,6 +498,17 @@ pub(crate) struct SearchArgs {
         requires = "xl"
     )]
     pub(crate) xl_oracle: usize,
+
+    /// With --xl: how candidate pairs of equal pair score are ordered (evidence | hash)
+    #[arg(
+        long = "xl-tie-order",
+        value_name = "ORDER",
+        default_value = "evidence",
+        value_parser = parse_xl_tie_order,
+        hide = true,
+        requires = "xl"
+    )]
+    pub(crate) xl_tie_order: search::crosslinks::TieOrder,
 
     /// With --xl: search only linear and monolinked peptides and write their protein groups
     ///

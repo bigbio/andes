@@ -21,6 +21,7 @@ use crate::engine::PreparedSearch;
 mod order;
 mod orientation;
 mod stub_mods;
+pub use order::TieOrder;
 use order::{hit_order_key, pair_order, PairCand};
 use stub_mods::StubMods;
 
@@ -42,6 +43,7 @@ pub struct XlConfig {
     /// of its best combined score: set when several linkers are searched, whose results are
     /// merged by the pair score.
     pub charge_by_pair_score: bool,
+    pub tie_order: TieOrder,
 }
 
 pub const STUB_ION_WEIGHT: f32 = 3.0;
@@ -76,6 +78,7 @@ impl XlConfig {
             stub_weight: STUB_ION_WEIGHT,
             secondary_site_penalty: SECONDARY_SITE_PENALTY,
             charge_by_pair_score: false,
+            tie_order: TieOrder::Evidence,
         }
     }
 }
@@ -438,6 +441,9 @@ pub struct Csm {
     pub pair_key: PairKey,
     pub pair_score: f32,
     pub second_pair_score: Option<f32>,
+    /// The best pair of other sequences and its target/decoy class, when the spectrum had one
+    /// (the class is unknown for a runner-up taken from another linker's search).
+    pub second_pair: Option<(PairKey, Option<PairClass>)>,
     pub kind: PairKind,
     pub iso: i8,
     pub class: PairClass,
@@ -458,11 +464,18 @@ pub type PairKey = [Vec<u8>; 2];
 
 /// The best pair score among `pairs` of a peptide pair other than `winner`.
 pub fn runner_up(pairs: &[(PairKey, f32)], winner: &PairKey) -> Option<f32> {
+    runner_up_pair(pairs, winner).map(|(_, s)| s)
+}
+
+/// The best pair of `pairs` other than `winner`, with its score; of equal scores, the first.
+pub fn runner_up_pair<'a>(pairs: &'a [(PairKey, f32)], winner: &PairKey) -> Option<(&'a PairKey, f32)> {
     pairs
         .iter()
         .filter(|(k, _)| k != winner)
-        .map(|(_, s)| *s)
-        .max_by(f32::total_cmp)
+        .fold(None, |best: Option<(&PairKey, f32)>, (k, s)| match best {
+            Some((_, b)) if b >= *s => best,
+            _ => Some((k, *s)),
+        })
 }
 
 pub fn combined_pair_score(pair: f32, second: Option<f32>) -> f32 {
@@ -1328,7 +1341,7 @@ fn search_spectrum_at(
     let best = combos
         .iter()
         .enumerate()
-        .max_by(|(_, x), (_, y)| pair_order(table, x, y));
+        .max_by(|(_, x), (_, y)| pair_order(table, cfg.tie_order, x, y));
     if let Some((bi, c)) = best {
         let best_seqs = seq_pair(c);
         let second = combos
@@ -1336,7 +1349,11 @@ fn search_spectrum_at(
             .enumerate()
             .filter(|(i, o)| *i != bi && seq_pair(o) != best_seqs)
             .map(|(_, o)| o)
-            .max_by(|x, y| x.score.total_cmp(&y.score));
+            .max_by(|x, y| pair_order(table, cfg.tie_order, x, y));
+        let second_pair = second.map(|o| {
+            let (pa, pb) = (&table.peptides[o.a.pep as usize], &table.peptides[o.b.pep as usize]);
+            (seq_pair(o), Some(PairClass::of(pa.is_decoy, pb.is_decoy)))
+        });
         result.pairs.push((best_seqs.clone(), c.score));
         if let Some(o) = second {
             result.pairs.push((seq_pair(o), o.score));
@@ -1361,6 +1378,7 @@ fn search_spectrum_at(
             pair_key: best_seqs,
             pair_score: c.score,
             second_pair_score: second,
+            second_pair,
             kind: c.pair.kind,
             iso: c.pair.iso,
             class: PairClass::of(pa.is_decoy, pb.is_decoy),

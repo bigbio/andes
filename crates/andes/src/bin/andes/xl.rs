@@ -218,6 +218,7 @@ fn write_csms(
         "q_value",
         "pair_score",
         "second_pair_score",
+        "second_pair",
         "pair_kind",
         "isotope",
         "precursor_err_ppm",
@@ -260,6 +261,14 @@ fn write_csms(
             format!("{:.3}", c.pair_score),
             c.second_pair_score
                 .map_or("NA".to_string(), |v| format!("{v:.3}")),
+            c.second_pair.as_ref().map_or("NA".to_string(), |(k, class)| {
+                format!(
+                    "{}:{}--{}",
+                    class.map_or("NA", |c| c.name()),
+                    String::from_utf8_lossy(&k[0]),
+                    String::from_utf8_lossy(&k[1])
+                )
+            }),
             c.kind.name().to_string(),
             c.iso.to_string(),
             format!("{:.2}", c.precursor_err_ppm),
@@ -616,6 +625,7 @@ pub(crate) fn run_xl(
         );
         let mut cfg = XlConfig::new(linker.clone());
         cfg.oracle_spectra = cli.xl_oracle;
+        cfg.tie_order = cli.xl_tie_order;
         cfg.charge_by_pair_score = several;
         if let Some((lo, hi)) = cli.isotope_error {
             cfg.isotope_offsets = lo..=hi;
@@ -797,7 +807,13 @@ fn merge_one(r: XlSpectrumResult, o: XlSpectrumResult) -> XlSpectrumResult {
 fn settle_runner_ups(results: &mut [XlSpectrumResult]) {
     for r in results.iter_mut() {
         if let Some(c) = r.csm.as_mut() {
-            c.second_pair_score = search::crosslinks::runner_up(&r.pairs, &c.pair_key);
+            let up = search::crosslinks::runner_up_pair(&r.pairs, &c.pair_key);
+            c.second_pair_score = up.map(|(_, s)| s);
+            let kept = c.second_pair.take();
+            c.second_pair = up.map(|(k, _)| {
+                let class = kept.and_then(|(old, class)| (old == *k).then_some(class).flatten());
+                (k.clone(), class)
+            });
         }
     }
 }
@@ -858,6 +874,7 @@ mod tests {
                 pair_key: key(p),
                 pair_score: score,
                 second_pair_score: search::crosslinks::runner_up(&pairs, &key(p)),
+                second_pair: None,
                 kind: search::crosslinks::PairKind::Full,
                 iso: 0,
                 class: xl::decoy::PairClass::TT,

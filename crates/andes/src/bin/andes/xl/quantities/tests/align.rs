@@ -237,3 +237,13 @@ fn cross_link_features_align_the_runs_when_the_linear_peptides_are_too_few() {
     };
     assert!((at(0) - at(1)).abs() < 1.0 && (at(0) - at(2)).abs() < 1.0);
 }
+
+#[test]
+fn a_run_is_aligned_from_the_number_of_anchors_the_warning_names() {
+    assert_eq!(params().min_anchors, MIN_ANCHORS);
+    assert_eq!(
+        AlignParams::default().min_anchors,
+        MIN_ANCHORS,
+        "the default of quant::align"
+    );
+}

@@ -17,6 +17,7 @@ use std::path::Path;
 use model::spectrum::Spectrum;
 use model::stats::{median_mut, Even};
 use model::Tolerance;
+use output::statistics::thousands;
 use quant::lfq::{FeatureQuant, LfqParams};
 use quant::tdc::{picked_qvalues, Pair};
 use search::crosslinks::XlSpectrumResult;
@@ -370,11 +371,11 @@ pub(crate) fn run(
         "{} matches of {} peptide pairs ({} ions) form {} elution groups ({} with resolved \
          link sites); features closer than {gap_s:.0} s on the aligned time scale are one group \
          (elution peak sd {peak_sd_s:.1} s, alignment sd {align_sd_s:.1} s)",
-        lib.matches.len(),
-        lib.pairs.len(),
-        lib.ions.len(),
-        groups.len(),
-        groups.iter().filter(|g| g.resolved).count()
+        thousands(lib.matches.len()),
+        thousands(lib.pairs.len()),
+        thousands(lib.ions.len()),
+        thousands(groups.len()),
+        thousands(groups.iter().filter(|g| g.resolved).count())
     );
     if settings.mbr && several {
         let aligned = align::fit(
@@ -393,15 +394,30 @@ pub(crate) fn run(
         log::info!(
             target: "xl-mbr",
             "{} of {} runs aligned on {} linear peptides and {} elution groups in two or more \
-             runs; {} transfers attempted, {measured} measured, {passed} at q <= {}; {lost} \
-             values are the peak of another elution group and are not counted",
+             runs; {} transfers attempted, {} measured, {} at q <= {}; {} values are the peak \
+             of another elution group and are not counted",
             aligned.counts.aligned_runs,
             runs.len(),
-            aligned.counts.linear_anchors,
-            aligned.counts.xl_anchors,
-            targets.len(),
-            settings.transfer_fdr
+            thousands(aligned.counts.linear_anchors),
+            thousands(aligned.counts.xl_anchors),
+            thousands(targets.len()),
+            thousands(measured),
+            thousands(passed),
+            settings.transfer_fdr,
+            thousands(lost)
         );
+        if aligned.counts.aligned_runs < runs.len() {
+            log::warn!(
+                target: "xl-mbr",
+                "{} of {} runs could not be put on the time scale of the others (they share \
+                 too few linear peptides and cross-links with them; an alignment needs {} \
+                 anchors a run); nothing is transferred into or out of these runs. Runs of \
+                 different samples cannot be matched",
+                runs.len() - aligned.counts.aligned_runs,
+                runs.len(),
+                align::MIN_ANCHORS
+            );
+        }
     } else if settings.mbr {
         log::info!(target: "xl-mbr", "--mbr needs two or more runs; nothing to transfer");
     } else if several {
@@ -421,10 +437,10 @@ pub(crate) fn run(
         target: "xl-quant",
         "{} residue pairs with a site-resolved elution group; {} values accepted ({} \
          identified, {} transferred) across {} runs; wrote {}",
-        written.residue_pairs,
-        n(Evidence::Identified) + n(Evidence::Transferred),
-        n(Evidence::Identified),
-        n(Evidence::Transferred),
+        thousands(written.residue_pairs),
+        thousands(n(Evidence::Identified) + n(Evidence::Transferred)),
+        thousands(n(Evidence::Identified)),
+        thousands(n(Evidence::Transferred)),
         runs.len(),
         written.features.display()
     );

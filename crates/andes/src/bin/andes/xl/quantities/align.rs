@@ -31,6 +31,16 @@ const LINEAR_ANCHOR_Q: f64 = 0.01;
 /// Spectra searched for linear anchors at a time.
 const LINEAR_CHUNK: usize = 4096;
 
+/// The anchors a run needs to be aligned, as `quant::align` sets it.
+pub(super) const MIN_ANCHORS: usize = 50;
+
+fn params() -> AlignParams {
+    AlignParams {
+        min_anchors: MIN_ANCHORS,
+        ..AlignParams::default()
+    }
+}
+
 /// A linear peptide ion: its peptidoform (with the target or decoy bit) and charge.
 pub(super) type LinearKey = (u64, u8);
 
@@ -246,7 +256,7 @@ pub(super) fn fit(
             }
         }
     }
-    let alignment = align(&obs, n_xl + shared.len(), n_runs, &AlignParams::default());
+    let alignment = align(&obs, n_xl + shared.len(), n_runs, &params());
     let counts = Counts {
         aligned_runs: alignment.maps.iter().flatten().count(),
         linear_anchors: shared.len(),

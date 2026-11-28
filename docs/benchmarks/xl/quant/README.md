@@ -286,12 +286,38 @@ Reading the tables:
   right: the slope and the errors against 1× of every row carry this level.
 - **Transfers are counted apart.** The row without transfers has the same residue pairs but
   few with values at every level: match between runs is what makes the series complete.
-  Its false-transfer rate is not measured here, where every cross-link is in every run; that
-  is what the transfer designs are for.
+  Its false-transfer rate is not measured here, where every cross-link is in every run
+  ([below](#two-samples-that-share-no-cross-link)).
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
   are not in the first row. The Skyline rows include their counterpart: 60 of the 638
   precursors of the document share a peak with another site of the same peptide pair.
 - **One dataset.** These are 15 runs of one protein on one instrument.
+
+### Two samples that share no cross-link
+
+The two Clasen runs (`transfer_clasen`) hold recombinant interaction groups of different
+batches, so a value transferred from one into the other would be false. andes with default
+settings, residue pairs at 1 %
+([`xl_quant_transfer_clasen_andes.json`](../../results/xl_quant_transfer_clasen_andes.json),
+[run record](../../results/xl_quant_transfer_clasen_andes_run.json)):
+
+<!-- BEGIN generated: xl-quant-clasen-andes (docs/benchmarks/render.py) -->
+| | count |
+|---|---:|
+| runs with a truth | 2 |
+| residue pairs quantified (site-resolved) | 1,087 |
+| values from an identification in the run | 1,799 |
+| of these, of a residue pair outside the run's interaction groups | 0 |
+| values transferred between the runs | 0 |
+| of these, false | 0 |
+<!-- END generated: xl-quant-clasen-andes -->
+
+- **Nothing is transferred.** The runs share one linear peptide without a variable
+  modification and no cross-link, so andes cannot put them on one time scale, and without a
+  common time scale it does not look for a cross-link in the other run. This is the outcome
+  the design wants for unrelated samples; it is not a measured false-transfer rate.
+- **A rate needs runs that share some cross-links and lack others.** None of the four
+  datasets is of that kind: the dilution runs share all, these two share none.
 
 ## Reference: published xiSEARCH + xiFDR + Skyline results
 

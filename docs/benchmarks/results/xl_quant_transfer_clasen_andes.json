@@ -1,0 +1,112 @@
+{
+ "dataset": "transfer_clasen",
+ "design": "absence",
+ "rollup": "median-polish",
+ "arms": {
+  "andes": {
+   "kind": "table",
+   "file": "quant.xl.features.parquet",
+   "sha256": "4701adee365e714729a9d249850b2d7caada76117ab3ed55954aba91b334d1c9",
+   "read": {
+    "rows_with_quantity": 2087,
+    "not_accepted": 0,
+    "site_unresolved": 288,
+    "residue_pairs_only_unresolved": 3
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 1799,
+     "residue_pairs": 1087,
+     "residue_pairs_identified": 1087,
+     "rows": 1799,
+     "rows_identified": 1799,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 2,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 1799,
+     "identified_absent": 0
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1799,
+     "residue_pairs": 1087,
+     "residue_pairs_identified": 1087,
+     "rows": 1799,
+     "rows_identified": 1799,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 2,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 1799,
+     "identified_absent": 0
+    }
+   }
+  },
+  "andes_any_site": {
+   "kind": "table-any-site",
+   "file": "quant.xl.features.parquet",
+   "sha256": "4701adee365e714729a9d249850b2d7caada76117ab3ed55954aba91b334d1c9",
+   "read": {
+    "rows_with_quantity": 2087,
+    "not_accepted": 0,
+    "site_unresolved": 288,
+    "residue_pairs_only_unresolved": 3,
+    "site_unresolved_scored": true
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 2087,
+     "residue_pairs": 1090,
+     "residue_pairs_identified": 1090,
+     "rows": 2087,
+     "rows_identified": 2087,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 2,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2087,
+     "identified_absent": 0
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 2081,
+     "residue_pairs": 1087,
+     "residue_pairs_identified": 1087,
+     "rows": 2081,
+     "rows_identified": 2081,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 2,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2081,
+     "identified_absent": 0
+    }
+   }
+  }
+ },
+ "key_matching": {
+  "matched_sets": 0,
+  "ambiguous_sets": 0,
+  "examples": []
+ },
+ "common_residue_pairs": 1087
+}

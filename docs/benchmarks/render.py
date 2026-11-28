@@ -290,6 +290,21 @@ def xlq_andes_run(data):
     return table(["step", "wall (min)", "CPU (min)", "peak memory (GB)"], ["left", "right", "right", "right"], rows)
 
 
+def xlq_andes_clasen(data):
+    """andes on the two Clasen runs, which hold cross-links of different proteins."""
+    arm = data["xl_quant_transfer_clasen_andes"]["arms"]["andes"]
+    depth, transfers = arm["own"]["depth"], arm["own"]["transfers"]
+    rows = [
+        ["runs with a truth", fmt(transfers["runs_with_truth"])],
+        ["residue pairs quantified (site-resolved)", fmt(depth["residue_pairs"])],
+        ["values from an identification in the run", fmt(transfers["identified"])],
+        ["of these, of a residue pair outside the run's interaction groups", fmt(transfers["identified_absent"])],
+        ["values transferred between the runs", fmt(transfers["transferred"])],
+        ["of these, false", fmt(transfers["false_transfers"])],
+    ]
+    return table(["", "count"], ["left", "right"], rows)
+
+
 def xlq_injections(data):
     """The offsets of the injections of each dilution level, every-peak arm."""
     groups = data["xl_quant_hsa_dilution"]["arms"]["skyline"]["own"]["run_offsets"]
@@ -341,6 +356,7 @@ TABLES = {
     "xl-quant-hsa-andes-steps": xlq_andes_steps,
     "xl-quant-hsa-andes-depth": xlq_andes_depth,
     "xl-quant-hsa-andes-run": xlq_andes_run,
+    "xl-quant-clasen-andes": xlq_andes_clasen,
     "xl-quant-hsa-injections": xlq_injections,
     "xl-quant-hsa-replicates": xlq_replicates,
     "xl-quant-hsa-document": xlq_document,

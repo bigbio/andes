@@ -165,6 +165,21 @@ cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hs
 python3 -I ../../render.py
 ```
 
+The two Clasen runs (2 GB), their FASTA and truth table come with `../fetch.py` (it fetches
+every dataset of the cross-link benchmark):
+
+```bash
+python3 ../fetch.py "$XLBENCH_DATA"
+python3 -m xlq.andes --dataset transfer_clasen --data "$XLBENCH_DATA" \
+    --andes ../../../../target/release/andes --tag andes --threads 4
+F=results/andes/transfer_clasen/quant.xl.features.parquet
+python3 -m xlq.evaluate --dataset transfer_clasen --data "$XLBENCH_DATA" \
+    --arm andes:table:$F --arm andes_any_site:table-any-site:$F \
+    --out ../../results/xl_quant_transfer_clasen_andes.json
+cp "$XLBENCH_DATA/results/andes/transfer_clasen/run.json" ../../results/xl_quant_transfer_clasen_andes_run.json
+python3 -I ../../render.py
+```
+
 ## TMT match between runs (commands, not a tested script)
 
 PXD014750 hrMS2 (six files, TMT11 impurity sheet, human + yeast + entrapment database); the two runs

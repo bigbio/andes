@@ -165,6 +165,29 @@ cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hs
 python3 -I ../../render.py
 ```
 
+The replicates are 63 GB, so each group of ten runs is fetched and run on its own; the arms of
+a group read that group's feature table:
+
+```bash
+python3 -m xlq.fetch "$XLBENCH_DATA" --only hsa_replicates     # or the ten runs of one group at a time
+for G in injection reaction; do
+  python3 -m xlq.andes --dataset hsa_replicates --group $G --data "$XLBENCH_DATA" \
+      --andes ../../../../target/release/andes --tag andes --threads 4
+  cp "$XLBENCH_DATA/results/andes/hsa_replicates_$G/run.json" ../../results/xl_quant_hsa_replicates_${G}_andes_run.json
+done
+I=results/andes/hsa_replicates_injection/quant.xl.features.parquet
+R=results/andes/hsa_replicates_reaction/quant.xl.features.parquet
+python3 -m xlq.evaluate --dataset hsa_replicates --data "$XLBENCH_DATA" \
+    --arm andes_injection:table:$I \
+    --arm andes_injection_identified:'table?evidence=identified':$I \
+    --arm andes_injection_any_site:table-any-site:$I \
+    --arm andes_reaction:table:$R \
+    --arm andes_reaction_identified:'table?evidence=identified':$R \
+    --arm andes_reaction_any_site:table-any-site:$R \
+    --out ../../results/xl_quant_hsa_replicates_andes.json
+python3 -I ../../render.py
+```
+
 The two Clasen runs (2 GB), their FASTA and truth table come with `../fetch.py` (it fetches
 every dataset of the cross-link benchmark):
 

@@ -294,7 +294,37 @@ Reading the tables:
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
   are not in the first row. The Skyline rows include their counterpart: 60 of the 638
   precursors of the document share a peak with another site of the same peptide pair.
-- **One dataset.** These are 15 runs of one protein on one instrument.
+- **One protein.** These are 15 runs of one protein on one instrument;
+  [the replicates](#replicates-of-one-sample) are the same protein, of another year.
+
+### Replicates of one sample
+
+`hsa_replicates` is a second set of runs of cross-linked HSA, of another year: ten injections
+of one digest and ten separate cross-linking reactions. Each group is run as an experiment of
+its own (`xlq.andes --group`, 31 GB of raw files a group), with the settings of the dilution
+series. The reference is Skyline's published CV report of the same runs. Its areas are not
+published, so only the CVs can be set next to each other, and they are not the same quantity:
+the report gives the CV of the monoisotopic peak of every precursor of the document, with a
+peak placed in every run; andes gives the CV of its envelope quantity over the precursors it
+has in every run.
+
+<!-- BEGIN generated: xl-quant-hsa-replicates-andes (docs/benchmarks/render.py) -->
+| replicates | runs | Skyline report: precursors | median CV | andes: precursors in every run | median CV | without transfers | median CV | every elution group (diagnostic) | median CV | residue pairs in every run | share of its residue pairs | median CV | residue pairs called changed between halves |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| injection | 10 | 518 | 13.8 % | 258 | 11.2 % | 20 | 5.2 % | 456 | 13.3 % | 110 | 71 % | 9.9 % | 0 of 145 |
+<!-- END generated: xl-quant-hsa-replicates-andes -->
+
+- **Injection replicates.** The site-resolved precursors that andes has in all ten runs have a
+  lower median CV than the report's, and they are half as many. With the groups whose sites
+  are not resolved (the report counts site isomers as precursors too), the number is close
+  to the report's and so is the CV.
+- **Match between runs makes the set complete.** Without transfers, few precursors have a
+  value in every run.
+- **No false differential call.** Between two halves of the ten injections, split so that a
+  drift over the injection order cancels, no residue pair is called changed.
+- **The reaction group** is not in the table: its ten runs have not been run with andes.
+- Result files: [`xl_quant_hsa_replicates_andes.json`](../../results/xl_quant_hsa_replicates_andes.json)
+  and the run record of each group, `xl_quant_hsa_replicates_<group>_andes_run.json`.
 
 ### Two samples that share no cross-link
 

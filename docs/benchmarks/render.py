@@ -305,6 +305,38 @@ def xlq_andes_clasen(data):
     return table(["", "count"], ["left", "right"], rows)
 
 
+def xlq_andes_replicates(data):
+    """andes on the HSA replicates next to the published Skyline CV reports, per replicate group
+    that andes was run on."""
+    arms = data["xl_quant_hsa_replicates_andes"]["arms"]
+    published = data["xl_quant_hsa_replicates_published"]["cv_reports"]
+    rows = []
+    for group, report in published.items():
+        if f"andes_{group}" not in arms:
+            continue
+        own = arms[f"andes_{group}"]["own"]
+        precursors, pairs = own["precision_precursor"][group], own["precision"][group]
+        identified = arms[f"andes_{group}_identified"]["own"]["precision_precursor"][group]
+        any_site = arms[f"andes_{group}_any_site"]["own"]["precision_precursor"][group]
+        null = own["null_calls"][group]
+        rows.append([
+            group, fmt(precursors["runs"]),
+            fmt(report["precursors"]), percent(report["median_cv"]["precursor"], 1),
+            fmt(precursors["complete"]), percent(precursors["median_cv_complete"], 1),
+            fmt(identified["complete"]), percent(identified["median_cv_complete"], 1),
+            fmt(any_site["complete"]), percent(any_site["median_cv_complete"], 1),
+            fmt(pairs["complete"]), percent(pairs["completeness"]), percent(pairs["median_cv_complete"], 1),
+            f"{null['false_calls']} of {null['tested']}",
+        ])
+    header = ["replicates", "runs", "Skyline report: precursors", "median CV",
+              "andes: precursors in every run", "median CV",
+              "without transfers", "median CV",
+              "every elution group (diagnostic)", "median CV",
+              "residue pairs in every run", "share of its residue pairs", "median CV",
+              "residue pairs called changed between halves"]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
 def xlq_injections(data):
     """The offsets of the injections of each dilution level, every-peak arm."""
     groups = data["xl_quant_hsa_dilution"]["arms"]["skyline"]["own"]["run_offsets"]
@@ -357,6 +389,7 @@ TABLES = {
     "xl-quant-hsa-andes-depth": xlq_andes_depth,
     "xl-quant-hsa-andes-run": xlq_andes_run,
     "xl-quant-clasen-andes": xlq_andes_clasen,
+    "xl-quant-hsa-replicates-andes": xlq_andes_replicates,
     "xl-quant-hsa-injections": xlq_injections,
     "xl-quant-hsa-replicates": xlq_replicates,
     "xl-quant-hsa-document": xlq_document,

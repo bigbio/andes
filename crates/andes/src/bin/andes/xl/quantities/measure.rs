@@ -60,6 +60,8 @@ pub(super) struct Matched {
     /// Per match of the library, where it was looked for and what was found.
     pub(super) spots: Vec<Spot>,
     pub(super) features: Vec<Measured>,
+    /// Per match, the height of the feature over the detection limit (`apex_to_limit`).
+    pub(super) apex_to_limit: Vec<Option<f64>>,
     /// Per run, the apex retention time of each linear anchor that has a feature.
     pub(super) linear: Vec<BTreeMap<LinearKey, f64>>,
     /// Per run, the width of its elution peaks; `None` where none could be estimated.
@@ -147,6 +149,16 @@ fn feature_at(
         peak_sd_s: scale.sd_s,
     };
     quantify_envelope(ms1, &at, probe.mz, &params, search)
+}
+
+/// The height of the strongest isotope of a feature at its apex over the detection limit of
+/// the apex scan: the smoothed pattern signal times the largest share of the envelope,
+/// divided by the lowest intensity the scan records (`Ms1RunIndex::detection_limit`).
+fn apex_to_limit(ms1: &Ms1RunIndex, envelope: &[f64], f: &FeatureQuant) -> Option<f64> {
+    let top = envelope.iter().copied().fold(0.0f64, f64::max);
+    let limit = f64::from(ms1.detection_limit(ms1.nearest_scan(f.apex_rt)?));
+    let ratio = f64::from(f.apex_intensity) * top / limit;
+    (ratio.is_finite() && limit > 0.0).then_some(ratio)
 }
 
 /// The decoy a spot competes with: the same envelope at a shifted mass and the same time.
@@ -256,6 +268,7 @@ pub(super) fn matched(
         })
         .collect();
     let mut features: Vec<Measured> = vec![(None, None); spots.len()];
+    let mut limits: Vec<Option<f64>> = vec![None; spots.len()];
     let in_run = by_run(&spots, runs.len(), |s| s.run);
     let mut linear = vec![BTreeMap::new(); runs.len()];
     let mut scales = vec![None; runs.len()];
@@ -305,6 +318,10 @@ pub(super) fn matched(
             .map(|&i| (i, measure_spot(&ms1, lib, &spots[i], settings, scale)))
             .collect();
         for (i, m) in measured {
+            limits[i] = m
+                .0
+                .as_ref()
+                .and_then(|f| apex_to_limit(&ms1, &lib.ions[spots[i].ion].envelope, f));
             features[i] = m;
         }
         linear[r] = run_anchors
@@ -328,6 +345,7 @@ pub(super) fn matched(
     Ok(Matched {
         spots,
         features,
+        apex_to_limit: limits,
         linear,
         scales,
     })
@@ -371,6 +389,7 @@ pub(super) fn transferred(
                 score: None,
                 q: None,
                 lost_to: None,
+                apex_to_limit: None,
             })
         })
         .collect();
@@ -388,6 +407,9 @@ pub(super) fn transferred(
             .map(|&i| (i, measure_spot(&ms1, lib, &rows[i].spot, settings, scale)))
             .collect();
         for (i, (feature, decoy)) in measured {
+            rows[i].apex_to_limit = feature
+                .as_ref()
+                .and_then(|f| apex_to_limit(&ms1, &lib.ions[rows[i].spot.ion].envelope, f));
             rows[i].feature = feature;
             rows[i].decoy = decoy;
         }

@@ -46,6 +46,7 @@ fn row(group: usize, evidence: Evidence, apex_s: f64, score: f32, off_s: f64) ->
         score: Some(score),
         q: Some(0.001),
         lost_to: None,
+        apex_to_limit: None,
     }
 }
 

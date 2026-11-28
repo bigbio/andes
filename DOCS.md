@@ -1903,9 +1903,15 @@ apart, and two peaks when the pair exists as two site isomers. With two or more 
 are therefore put on a common time scale first, and the features of all matches of a peptide
 pair, whatever their sites and charge, are grouped on it: features closer than the width of a
 peak plus the alignment error are one elution group, and a group is measured once per charge
-and run. A group whose matches agree on the link sites is *site-resolved* when no other group
-of the peptide pair has more support for those sites (more runs with such a match, then the
-better score). Every other group keeps the sites its matches name, with all of them in
+and run. A group is *site-resolved* when the matches that place their link decisively agree on
+the link sites, at least one does, and no other group of the peptide pair has more support for
+those sites (more runs with a decisive match, then more runs with any match, then the better
+score). A match places its link decisively when its best link site scores at least 4 points
+better than any other site of the same peptides; the cross-link search writes this lead as
+`alpha_site_margin` and `beta_site_margin` to `<base>.xl.tsv` (`NA` for a peptide with one
+link site). The 4 points come from a synthetic peptide library with designated link residues,
+where matches below them named the right residue in 71 % of cases and matches above it in
+99 %; a match below them neither confirms nor contradicts the sites of its group. Every other group keeps the sites its matches name, with all of them in
 `site_candidates`, but is not part of a residue pair's quantity: it is a site isomer that
 the spectra do not place.
 
@@ -1944,10 +1950,15 @@ with `run`, `precursor` (linker, peptides with link sites, charge, and `#n` for 
 elution group of a peptide pair that has several), `residue_pair`, `protein_pair`, `link`,
 `crosslinker`, `elution_group`, `site_resolved`, `site_candidates`, both peptides with their
 sites, `charge`, `mono_mz`, `evidence` (`identified` or `transferred`), `accepted`,
-`claimed_by`, `quantity`,
+`claimed_by`, `apex_to_limit`, `quantity`,
 `quant_q`, `feature_score`, the anchor and apex retention times, the peak bounds, `cosine`,
 the isotopes traced and found, and the scan, score and count of the identifying matches. Rows
-that are not accepted stay in the table with their value.
+that are not accepted stay in the table with their value. `apex_to_limit` is the height of the
+strongest isotope at the apex over the detection limit of the apex scan (the lowest intensity
+that scan records). Below about 7, more than 5 % of a Gaussian peak's area within one full
+width at half maximum falls below the detection limit, and such values tend to read low; at
+the lowest levels of a dilution series they are noise-dominated and read high. A filter on it
+is a limit of quantification: it makes values more accurate and fewer.
 `<base>.xl.residue_pairs.quant.parquet` has one row per residue pair and run: `residue_pair`,
 `protein_pair`, `link`, `run`, `quantity` (the sum of the accepted quantities of the charges
 of the residue pair's site-resolved elution group; null where the run has none), `n_values`,
@@ -1955,8 +1966,8 @@ of the residue pair's site-resolved elution group; null where the run has none),
 `<base>.xl.residue_pairs.quant.tsv` holds the same quantities as a matrix with one column per
 run.
 
-**Limits.** The link sites of a group are resolved by the agreement of its matches; a score
-of the best against the second-best site of one match is not used yet. Runs with several FAIMS
+**Limits.** The decisive site margin is calibrated on one cleavable linker (DSSO) and a library
+whose alternative sites are mostly S, T and Y against K. Runs with several FAIMS
 compensation voltages are traced over all voltages together. The benchmark against published
 Skyline quantities is `docs/benchmarks/xl/quant/README.md`.
 

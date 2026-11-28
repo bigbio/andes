@@ -82,6 +82,7 @@ fn peptide_cols(
     }
     cols.extend([
         h.n_sites.to_string(),
+        h.site_margin.map_or("NA".to_string(), |m| format!("{m:.3}")),
         h.gap_next.map_or("NA".to_string(), |g| format!("{g:.3}")),
         format!("{:.2}", h.mass_err_ppm),
         p.peptide.length().to_string(),
@@ -115,7 +116,7 @@ fn pep_cols(linker: &Crosslinker, stub_cols: Option<usize>) -> Vec<String> {
         }
     }
     v.extend(
-        ["n_sites", "gap_next", "mass_err_ppm", "length", "ms3"]
+        ["n_sites", "site_margin", "gap_next", "mass_err_ppm", "length", "ms3"]
             .iter()
             .map(|s| s.to_string()),
     );
@@ -889,6 +890,7 @@ mod tests {
             score: 0.0,
             form_scores: Default::default(),
             n_sites: 1,
+            site_margin: None,
             gap_next: None,
             mass_err_ppm: 0.0,
             ms3: None,

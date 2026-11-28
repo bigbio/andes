@@ -76,6 +76,9 @@ pub struct XlFeatureRow {
     pub rt_start_s: Option<f64>,
     pub rt_stop_s: Option<f64>,
     pub apex_intensity: Option<f64>,
+    /// The height of the strongest isotope at the apex over the detection limit of the apex
+    /// scan (the lowest intensity that scan records); null without a feature.
+    pub apex_to_limit: Option<f64>,
     pub cosine: Option<f64>,
     pub n_isotopes: u32,
     pub n_isotopes_found: u32,
@@ -122,6 +125,7 @@ fn schema() -> Schema {
         maybe("rt_start_s"),
         maybe("rt_stop_s"),
         maybe("apex_intensity"),
+        maybe("apex_to_limit"),
         maybe("cosine"),
         count("n_isotopes"),
         count("n_isotopes_found"),
@@ -181,6 +185,7 @@ fn batch(schema: &Arc<Schema>, rows: &[XlFeatureRow]) -> Result<RecordBatch, Str
         maybe(&|r| r.rt_start_s),
         maybe(&|r| r.rt_stop_s),
         maybe(&|r| r.apex_intensity),
+        maybe(&|r| r.apex_to_limit),
         maybe(&|r| r.cosine),
         count(&|r| r.n_isotopes),
         count(&|r| r.n_isotopes_found),

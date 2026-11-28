@@ -380,6 +380,10 @@ pub struct PeptideHit {
     pub score: f32,
     pub form_scores: [f32; N_FORMS],
     pub n_sites: u8,
+    /// The score of `site` minus the best score of another link site of the same peptide,
+    /// over every link form: how decisively the spectrum places the link. `None` when the
+    /// peptide has one link site.
+    pub site_margin: Option<f32>,
     pub gap_next: Option<f32>,
     pub mass_err_ppm: f64,
     /// The best score of an MS3 scan of the spectrum on this peptide with its cleaved stub,
@@ -648,7 +652,9 @@ fn score_peptide(
     let sites = p.sites_of_end(end);
     let mut best: Option<(f32, LinkSite, LinkForm, Option<f32>)> = None;
     let mut form_scores = [f32::NEG_INFINITY; N_FORMS];
+    let mut by_site: Vec<f32> = Vec::with_capacity(sites.len());
     for &site in sites {
+        let mut site_best = f32::NEG_INFINITY;
         for form in linker.forms() {
             let Some(delta) = form.delta(linker, partner_mass) else {
                 continue;
@@ -666,12 +672,15 @@ fn score_peptide(
             if s > form_scores[fi] {
                 form_scores[fi] = s;
             }
+            site_best = site_best.max(s);
             if best.is_none_or(|(b, _, _, _)| s > b) {
                 best = Some((s, site, form, ms3));
             }
         }
+        by_site.push(site_best);
     }
     let (score, site, form, ms3) = best?;
+    let site_margin = site_margin(&by_site, sites, &site);
     let score = score + stub_bonus(ctx, p.peptide.mass(), linker);
     Some(PeptideHit {
         pep: pep_idx,
@@ -680,10 +689,28 @@ fn score_peptide(
         score,
         form_scores,
         n_sites: sites.len().min(255) as u8,
+        site_margin,
         gap_next: None,
         mass_err_ppm: 0.0,
         ms3,
     })
+}
+
+/// The best score at the position of `chosen` minus the best score at any other position,
+/// from the best score of each site in `by_site`; `None` when no other position was scored.
+/// A terminus and the residue it sits on are one position: their fragments are the same, so
+/// they always tie and say nothing about where the link is.
+fn site_margin(by_site: &[f32], sites: &[LinkSite], chosen: &LinkSite) -> Option<f32> {
+    let mut best = f32::NEG_INFINITY;
+    let mut other = f32::NEG_INFINITY;
+    for (site, &s) in sites.iter().zip(by_site) {
+        if site.pos == chosen.pos {
+            best = best.max(s);
+        } else {
+            other = other.max(s);
+        }
+    }
+    (other.is_finite() && best.is_finite()).then_some(best - other)
 }
 
 #[allow(clippy::too_many_arguments)]

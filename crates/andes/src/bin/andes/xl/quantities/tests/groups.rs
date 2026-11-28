@@ -48,6 +48,10 @@ fn library(matches: Vec<Match>) -> Library {
 }
 
 fn matched(ion: usize, sites: usize, run: usize, score: f64) -> Match {
+    placed(ion, sites, run, score, f64::INFINITY)
+}
+
+fn placed(ion: usize, sites: usize, run: usize, score: f64, site_margin: f64) -> Match {
     Match {
         ion,
         sites,
@@ -55,6 +59,7 @@ fn matched(ion: usize, sites: usize, run: usize, score: f64) -> Match {
         rt: 0.0,
         scan: 1,
         score,
+        site_margin,
     }
 }
 
@@ -250,4 +255,49 @@ fn sites_that_an_unresolved_group_supports_better_are_resolved_nowhere() {
         !groups[1].resolved,
         "the first group has more support for its sites"
     );
+}
+
+#[test]
+fn a_match_that_does_not_place_its_link_decisively_neither_confirms_nor_contradicts() {
+    let decisive = 5.0;
+    let lib = library(vec![
+        placed(0, 0, 0, 9.0, decisive),
+        placed(0, 0, 1, 8.0, decisive),
+        placed(0, 1, 2, 20.0, -1.0),
+    ]);
+    let peaks = vec![
+        peak(0, &lib, Some(100.0), 100.0, 5.0),
+        peak(1, &lib, Some(101.0), 101.0, 4.0),
+        peak(2, &lib, Some(102.0), 102.0, 3.0),
+    ];
+    let mut groups = cluster(&peaks, &lib, 10.0);
+    assert_eq!(groups.len(), 1);
+    let g = &mut groups[0];
+    assert_eq!(g.sites(), 0);
+    assert_eq!(
+        g.support.iter().map(|s| (s.sites, s.runs, s.decisive_runs)).collect::<Vec<_>>(),
+        vec![(0, 2, 2), (1, 1, if DECISIVE_SITE_MARGIN <= -1.0 { 1 } else { 0 })]
+    );
+    if DECISIVE_SITE_MARGIN > -1.0 {
+        assert!(g.resolved, "the one disagreeing match does not place its link");
+    } else {
+        assert!(!g.resolved);
+    }
+}
+
+#[test]
+fn a_group_whose_matches_all_place_their_link_weakly_is_unresolved() {
+    if DECISIVE_SITE_MARGIN == f64::NEG_INFINITY {
+        return;
+    }
+    let weak = DECISIVE_SITE_MARGIN - 1.0;
+    let lib = library(vec![placed(0, 0, 0, 9.0, weak), placed(0, 0, 1, 8.0, weak)]);
+    let peaks = vec![
+        peak(0, &lib, Some(100.0), 100.0, 5.0),
+        peak(1, &lib, Some(101.0), 101.0, 4.0),
+    ];
+    let groups = cluster(&peaks, &lib, 10.0);
+    assert_eq!(groups.len(), 1);
+    assert!(!groups[0].resolved);
+    assert_eq!(groups[0].sites(), 0, "it keeps the sites its matches name");
 }

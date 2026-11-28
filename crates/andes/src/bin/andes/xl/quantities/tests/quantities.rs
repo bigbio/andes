@@ -54,6 +54,7 @@ fn row(evidence: Evidence, target: Option<FeatureQuant>, decoy: Option<FeatureQu
         score: None,
         q: None,
         lost_to: None,
+        apex_to_limit: None,
     }
 }
 
@@ -160,6 +161,7 @@ fn one_ion() -> (Library, Matched) {
         rt,
         scan,
         score,
+        site_margin: f64::INFINITY,
     };
     let lib = Library {
         pairs: vec![Pair {
@@ -202,6 +204,7 @@ fn one_ion() -> (Library, Matched) {
             (Some(feature(0.96, 1e5)), Some(feature(0.2, 1.0))),
             (Some(feature(0.30, 1e5)), None),
         ],
+        apex_to_limit: vec![Some(20.0), Some(3.0), None],
         linear: Vec::new(),
         scales: Vec::new(),
     };
@@ -264,6 +267,7 @@ fn three_runs(
                     rt: 0.0,
                     scan: 1,
                     score: 1.0,
+                    site_margin: f64::INFINITY,
                 })
             })
             .collect(),

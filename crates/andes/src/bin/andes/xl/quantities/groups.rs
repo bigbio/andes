@@ -24,6 +24,16 @@ pub(super) const FWHM_PER_SD: f64 = 2.354_820_045_030_949;
 /// group, on top of the width of a peak.
 const GAP_ALIGN_SDS: f64 = 3.0;
 
+/// A match places its link decisively when its best link site scores at least this much
+/// better than any other site of the same peptides (`Match::site_margin`), in units of the
+/// peptide score.
+///
+/// Calibrated on a synthetic peptide library with designated link residues (Matzinger et al.,
+/// DSSO, searched with K, S, T, Y and the protein N-terminus): of 2,765 target matches at a
+/// 5 % q-value whose peptides have another possible site, the 14 with a margin below 4 named
+/// the designated residue in 10 cases (71 %); from 4 on, 99 % did, the rate of all matches.
+pub(super) const DECISIVE_SITE_MARGIN: f64 = 4.0;
+
 /// The feature of an accepted match in its run.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Peak {
@@ -45,6 +55,8 @@ pub(super) struct Support {
     pub(super) sites: usize,
     /// The runs with a match that assigns them.
     pub(super) runs: usize,
+    /// The runs with a match that places them decisively (`DECISIVE_SITE_MARGIN`).
+    pub(super) decisive_runs: usize,
     /// The best score of such a match.
     pub(super) score: f64,
 }
@@ -82,22 +94,26 @@ pub(super) fn gap_s(peak_sd_s: f64, align_sd_s: f64) -> f64 {
 }
 
 fn support_of(ids: &[usize], peaks: &[Peak], lib: &Library) -> Vec<Support> {
-    let mut by_sites: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::new();
+    let mut by_sites: BTreeMap<usize, (Vec<usize>, Vec<usize>, f64)> = BTreeMap::new();
     for &i in ids {
         let m = &lib.matches[peaks[i].matched];
         let entry = by_sites
             .entry(m.sites)
-            .or_insert((Vec::new(), f64::NEG_INFINITY));
+            .or_insert((Vec::new(), Vec::new(), f64::NEG_INFINITY));
         if !entry.0.contains(&m.run) {
             entry.0.push(m.run);
         }
-        entry.1 = entry.1.max(m.score);
+        if m.site_margin >= DECISIVE_SITE_MARGIN && !entry.1.contains(&m.run) {
+            entry.1.push(m.run);
+        }
+        entry.2 = entry.2.max(m.score);
     }
     let mut support: Vec<Support> = by_sites
         .into_iter()
-        .map(|(sites, (runs, score))| Support {
+        .map(|(sites, (runs, decisive, score))| Support {
             sites,
             runs: runs.len(),
+            decisive_runs: decisive.len(),
             score,
         })
         .collect();
@@ -105,9 +121,12 @@ fn support_of(ids: &[usize], peaks: &[Peak], lib: &Library) -> Vec<Support> {
     support
 }
 
-/// Orders support by the number of runs, then by the best score.
+/// Orders support by the runs with a decisive match, then by all runs, then by the best score.
 fn stronger(a: &Support, b: &Support) -> std::cmp::Ordering {
-    a.runs.cmp(&b.runs).then(a.score.total_cmp(&b.score))
+    a.decisive_runs
+        .cmp(&b.decisive_runs)
+        .then(a.runs.cmp(&b.runs))
+        .then(a.score.total_cmp(&b.score))
 }
 
 fn group_of(pair: usize, ids: &[usize], peaks: &[Peak], lib: &Library) -> Group {
@@ -136,8 +155,9 @@ fn group_of(pair: usize, ids: &[usize], peaks: &[Peak], lib: &Library) -> Group 
     }
 }
 
-/// A group is resolved when its matches assign one pair of sites and no other group has
-/// more support for them.
+/// A group is resolved when the matches that place their link decisively assign one pair of
+/// sites, at least one does, and no other group has more support for those sites. A match
+/// whose site margin is below `DECISIVE_SITE_MARGIN` neither confirms nor contradicts.
 fn resolve(groups: &mut [Group]) {
     let mut owner: BTreeMap<usize, (Support, usize)> = BTreeMap::new();
     for (g, group) in groups.iter().enumerate() {
@@ -153,8 +173,14 @@ fn resolve(groups: &mut [Group]) {
         }
     }
     for (g, group) in groups.iter_mut().enumerate() {
-        group.resolved =
-            group.support.len() == 1 && owner.get(&group.sites()).is_some_and(|kept| kept.1 == g);
+        let mut placing = group.support.iter().filter(|s| s.decisive_runs > 0);
+        group.resolved = match (placing.next(), placing.next()) {
+            (Some(only), None) => {
+                only.sites == group.sites()
+                    && owner.get(&only.sites).is_some_and(|kept| kept.1 == g)
+            }
+            _ => false,
+        };
     }
 }
 

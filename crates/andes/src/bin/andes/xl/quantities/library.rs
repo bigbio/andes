@@ -76,6 +76,9 @@ pub(crate) struct Match {
     pub(crate) rt: f64,
     pub(crate) scan: i32,
     pub(crate) score: f64,
+    /// How decisively the spectrum places the link: the smaller of the site margins of the
+    /// two peptides (`PeptideHit::site_margin`), infinite for peptides with one link site.
+    pub(crate) site_margin: f64,
 }
 
 #[derive(Debug, Default)]
@@ -177,6 +180,15 @@ fn keys_of(sides: &mut [Side; 2], linker: &str) -> (String, String) {
         format!("{linker}|{}|{}", sides[0].peptide, sides[1].peptide),
         format!("{linker}|{}|{}", side_key(&sides[0]), side_key(&sides[1])),
     )
+}
+
+/// The smaller of the site margins of the two peptides of `csm`; infinite where neither
+/// peptide has another link site.
+pub(super) fn site_margin_of(csm: &Csm) -> f64 {
+    [csm.alpha.site_margin, csm.beta.site_margin]
+        .into_iter()
+        .map(|m| m.map_or(f64::INFINITY, f64::from))
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// Interns the pairs, sites and ions of the accepted matches by their keys.
@@ -294,6 +306,7 @@ pub(super) fn build(
             rt,
             scan: spec.scan.unwrap_or(0),
             score: search.score[row].unwrap_or(f64::NEG_INFINITY),
+            site_margin: site_margin_of(csm),
         });
     }
     if no_rt + no_run > 0 {

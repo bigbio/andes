@@ -72,6 +72,7 @@ fn group(members: Vec<usize>) -> Group {
         support: vec![Support {
             sites: 0,
             runs: 1,
+            decisive_runs: 1,
             score: 1.0,
         }],
         resolved: true,
@@ -197,6 +198,7 @@ fn cross_link_features_align_the_runs_when_the_linear_peptides_are_too_few() {
                     rt: 0.0,
                     scan: 1,
                     score: 1.0,
+                    site_margin: f64::INFINITY,
                 })
             })
             .collect(),

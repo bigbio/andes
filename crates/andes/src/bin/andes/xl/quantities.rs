@@ -81,6 +81,8 @@ pub(crate) struct Row {
     /// The elution group that has the peak of this row's feature, when another row of the
     /// ion in the run has the better claim on it (`claims`).
     pub(crate) lost_to: Option<usize>,
+    /// The height of the feature over the detection limit of its apex scan.
+    pub(crate) apex_to_limit: Option<f64>,
 }
 
 pub(crate) struct Settings {
@@ -280,6 +282,7 @@ fn identified_rows(
                 score: None,
                 q: None,
                 lost_to: None,
+                apex_to_limit: matched.apex_to_limit[p.matched],
             });
         }
     }

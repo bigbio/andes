@@ -71,6 +71,7 @@ fn group(index: u32, support: &[usize], resolved: bool) -> Group {
             .map(|&sites| Support {
                 sites,
                 runs: 1,
+                decisive_runs: 1,
                 score: 1.0,
             })
             .collect(),
@@ -108,6 +109,7 @@ fn row(group: usize, ion: usize, run: usize, evidence: Evidence, area: f64, q: O
         score: Some(0.9),
         q,
         lost_to: None,
+        apex_to_limit: None,
     }
 }
 

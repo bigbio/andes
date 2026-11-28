@@ -349,8 +349,12 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
     isomer in some run. One key covered several peaks and one peak had several keys.
   - A group is site-resolved when its matches name one pair of sites and no other group of
     the peptide pair has more support for it (runs with such a match, then score). Only
-    site-resolved groups enter a residue pair. The site margin is not implemented; until it
-    is, one match with a poorly localised site still resolves a group.
+    site-resolved groups enter a residue pair. Only matches with a decisive site margin vote:
+    the lead of a peptide's best link site over its best other site, which
+    `PeptideHit::site_margin` keeps and the CSM table writes. Decisive is 4 score points,
+    from the Matzinger DSSO library searched with K, S, T, Y and the N-terminus: the 14 of
+    2,765 matches below it named the designated residue in 71 % of cases, those above it in
+    99 %.
 - **Measurement.** A feature finder of its own (`quant::envelope`) instead of
   `lfq::quantify_at` or `evidence.rs`, whose four fixed isotopes hold about two thirds of a
   5 kDa envelope. It traces the isotopes of 95 % coverage, finds the peak on a pattern
@@ -395,7 +399,7 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
   are written, the second in long format with the counts of identified and transferred
   values, and its quantities again as a matrix in a TSV. The quantity of a residue pair is
   the sum over the charges of its site-resolved elution group; MaxLFQ and top-N are open.
-- **Open from P1 to P3:** `.xl.csms.parquet`, the site margin, linear precursors in the
+- **Open from P1 to P3:** `.xl.csms.parquet`, linear precursors in the
   claims library, the staged `andes quant` path and the cohort `xl-quant` stage.
 
 ## 6. Benchmarks and acceptance targets

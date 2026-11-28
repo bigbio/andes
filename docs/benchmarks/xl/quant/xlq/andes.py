@@ -11,6 +11,10 @@ Three steps, each with its wall time, CPU time and peak resident memory in `run.
 3. `andes --xl --lfq --mbr --xl-cohort-fdr`: the same search with quantification of the
    cross-links that step 2 accepts at the dataset's `search.xl_fdr`.
 
+`--group` runs the runs of one group of a replicates design as an experiment of its own: the
+groups of `hsa_replicates` are two series of ten runs and 31 GB each, and nothing is transferred
+between them when they are run apart.
+
 The outputs go to `$XLBENCH_DATA/results/<tag>/<dataset>/`; the feature table that
 `xlq.evaluate` reads is `quant.xl.features.parquet` there. `run.json` also records the date, the
 commit of the checkout this script is in (`--commit` names another one, for a binary built
@@ -94,6 +98,8 @@ def main(argv=None):
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--manifest", default=str(design.HERE / "datasets.json"))
     ap.add_argument("--commit", help="the commit the binary was built from [default: this checkout's]")
+    ap.add_argument("--group", help="only the runs of this group of the design, as its own experiment; "
+                                    "the outputs then go to <dataset>_<group>")
     ap.add_argument("extra", nargs="*", help="further arguments of the quantification step, after --")
     a = ap.parse_args(argv)
 
@@ -102,9 +108,12 @@ def main(argv=None):
     if search is None:
         sys.exit(f"{a.dataset}: datasets.json gives it no `search` settings")
     data = Path(a.data)
-    out = data / "results" / a.tag / a.dataset
+    runs = [r for r in dataset["runs"] if a.group is None or r.get("group") == a.group]
+    if not runs:
+        sys.exit(f"{a.dataset}: no run of group {a.group!r}")
+    out = data / "results" / a.tag / (a.dataset if a.group is None else f"{a.dataset}_{a.group}")
     out.mkdir(parents=True, exist_ok=True)
-    raws = [data / "raw" / (r.get("raw") or f"{r['run']}.raw") for r in dataset["runs"]]
+    raws = [data / "raw" / (r.get("raw") or f"{r['run']}.raw") for r in runs]
     missing = [str(p) for p in raws if not p.exists()]
     if missing:
         sys.exit(f"{a.dataset}: {len(missing)} raw files are missing, e.g. {missing[0]}; run xlq.fetch")
@@ -118,7 +127,7 @@ def main(argv=None):
                    "--xl-cohort-fdr", str(out / "cohort"), "--output-pin", str(out / "quant.pin"), *a.extra]),
     ]
     version = subprocess.run([a.andes, "--version"], capture_output=True, text=True).stdout.strip()
-    record = {"dataset": a.dataset, "andes": version, "commit": a.commit or checkout_commit(),
+    record = {"dataset": a.dataset, "group": a.group, "andes": version, "commit": a.commit or checkout_commit(),
               "binary_sha256": sha256(a.andes),
               "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
               "threads": a.threads, "host": host(), "runs": len(raws), "steps": {}}

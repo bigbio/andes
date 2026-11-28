@@ -53,7 +53,7 @@ python3 -m xlq.andes --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --andes /path/to/andes --tag andes                                    # search, cohort FDR, quantification
 python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm skyline:skyline:ref/HSA_BS3_DDA_dilution.sky \
-    --arm andes:'table?min_site_resolved=1':results/andes/hsa_dilution/quant.xl.features.parquet \
+    --arm andes:table:results/andes/hsa_dilution/quant.xl.features.parquet \
     --out hsa_dilution.json
 python3 -m xlq.published --dataset hsa_replicates --data "$XLBENCH_DATA" --out hsa_replicates_published.json
 python3 tests/test_xlq.py                                                 # unit tests, seconds
@@ -76,18 +76,27 @@ precursor and run:
 
 - **Required:** `run`, `precursor`, `residue_pair` (andes form, `ACC:pos -- ACC:pos`), `quantity`
   (raw) and `evidence` (`identified` or `transferred`).
-- **Optional:** `quant_q`, `accepted`, and the bare peptides and 1-based link sites
-  (`alpha_peptide`, `alpha_site`, `beta_peptide`, `beta_site`) that the peptide-library truth
-  needs.
+- **Optional:** `quant_q`, `accepted`, `site_resolved`, and the bare peptides and 1-based link
+  sites (`alpha_peptide`, `alpha_site`, `beta_peptide`, `beta_site`) that the peptide-library
+  truth needs.
 - **`accepted`.** A table with this column lists every attempt of the tool, also the features
   it measured and then rejected; andes keeps their value in `<base>.xl.features.parquet`. Only
   the accepted rows are the tool's quantities, and only they are scored.
+- **`site_resolved`.** A table with this column also lists values whose link sites the tool
+  could not place. Link-site isomers of one peptide pair have one mass, and a peak they share
+  is their sum: if site A stays at 100 and site B goes from 100 to 900, the peak goes from
+  200 to 1000, a change that is true of neither. Such a row names a representative residue
+  pair, but it is dropped before anything is rolled up, matched between arms or scored, and
+  the result counts the rows and the residue pairs that only such rows name.
 
 An arm is `NAME:KIND:PATH`:
 
-- **Kinds.** `table` is the long table, read as the tool's accepted rows. `table-attempts` is
-  the same table with the rejected rows too: a view for diagnosis, not a result of the tool.
-  `skyline` is a Skyline document whose cross-links are
+- **Kinds.** `table` is the long table, read as the tool's site-specific quantities: its
+  accepted, site-resolved rows. Two more kinds read the same table for diagnosis, and neither
+  is a result of the tool at the residue-pair level: `table-any-site` keeps the accepted rows
+  whose sites are not resolved, under the residue pair they name as representative, and
+  `table-attempts` keeps every row with a value. `skyline` is a Skyline document whose
+  cross-links are
   pseudo-peptides: peptide A, a spacer residue carrying the linker mass, then peptide B, the
   encoding used before Skyline's native cross-link support. A peak with an area of zero has no
   log2 value and is read as missing; the result counts these peaks.
@@ -182,9 +191,10 @@ Skyline document.
   - *site-resolved elution groups*: the quantities andes assigns to a residue pair, as in
     `<base>.xl.residue_pairs.quant.tsv`;
   - *the same without transfers*: only the values from runs that identified the group;
-  - *every elution group*: also the groups whose link sites the spectra do not place. Their
-    values are counted under the residue pair their matches name most, as the Skyline
-    document counts its site isomers.
+  - *every elution group*: the diagnostic kind `table-any-site`, which also keeps the groups
+    whose link sites the spectra do not place, under the residue pair their matches name
+    most. These are not site-specific quantities; the row is here because the Skyline
+    document counts its site isomers the same way.
 - **The Skyline rows** are those of the [reference section](#hsa-dilution): every peak, the
   best of its filtered views, and the identified peaks.
 
@@ -198,7 +208,7 @@ Each row on its own residue pairs. Errors are in log2 against the 1× level.
 | Skyline, identified peaks only | 90 | 900 | 0 % | 0 | 1.02 | — | 1.57 | 0.97 | 0.51 | — | 41 % | 31 % | 0 of 0 |
 | andes, site-resolved elution groups | 137 | 3,797 | 63 % | 79 | 1.06 | 0.64 | 0.44 | 0.77 | 1.00 | 77 % | 17 % | 22 % | 70 of 82 |
 | andes, the same without transfers | 137 | 1,422 | 0 % | 17 | 1.11 | 0.56 | 0.43 | 0.69 | 0.79 | 88 % | 14 % | 17 % | 16 of 17 |
-| andes, every elution group | 143 | 6,710 | 68 % | 86 | 1.13 | 0.51 | 0.47 | 0.75 | 1.05 | 80 % | 18 % | 17 % | 78 of 90 |
+| andes, every elution group (diagnostic) | 143 | 6,710 | 68 % | 86 | 1.13 | 0.51 | 0.47 | 0.75 | 1.05 | 80 % | 18 % | 17 % | 78 of 90 |
 <!-- END generated: xl-quant-hsa-andes -->
 
 The same on the residue pairs that every row has:
@@ -211,7 +221,7 @@ The same on the residue pairs that every row has:
 | Skyline, identified peaks only | 58 | 546 | 0 % | 0 | 0.97 | — | 1.48 | 0.97 | 0.50 | — | 41 % | 31 % | 0 of 0 |
 | andes, site-resolved elution groups | 58 | 2,538 | 55 % | 45 | 1.21 | 0.47 | 0.41 | 0.77 | 1.06 | 87 % | 15 % | 13 % | 41 of 45 |
 | andes, the same without transfers | 58 | 1,133 | 0 % | 16 | 1.14 | 0.66 | 0.46 | 0.70 | 0.87 | 88 % | 14 % | 12 % | 15 of 16 |
-| andes, every elution group | 58 | 4,607 | 63 % | 47 | 1.25 | 0.42 | 0.47 | 0.75 | 1.05 | 87 % | 18 % | 13 % | 44 of 47 |
+| andes, every elution group (diagnostic) | 58 | 4,607 | 63 % | 47 | 1.25 | 0.42 | 0.47 | 0.75 | 1.05 | 87 % | 18 % | 13 % | 44 of 47 |
 <!-- END generated: xl-quant-hsa-andes-common -->
 
 The error of the log2 ratio between neighbouring levels, as median (residue pairs with values
@@ -236,9 +246,10 @@ What andes measured, and what it cost on four cores:
 | of these, rejected by andes and not scored | 1,415 |
 | accepted values, every elution group | 6,710 |
 | of these, from a run without an identification of the group | 4,591 |
+| of the accepted values, of groups whose link sites are not resolved (not scored) | 2,913 |
 | accepted values of site-resolved elution groups | 3,797 |
-| residue pairs, every elution group | 143 |
 | residue pairs with a site-resolved elution group | 137 |
+| residue pairs that only unresolved groups name (not scored) | 6 |
 <!-- END generated: xl-quant-hsa-andes-depth -->
 
 <!-- BEGIN generated: xl-quant-hsa-andes-run (docs/benchmarks/render.py) -->

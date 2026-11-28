@@ -7,8 +7,9 @@ of docs/benchmarks/xl/fetch.py (the false-transfer designs reuse its raws, FASTA
 run that script first for them). Large files are fetched in parallel ranges by the same code.
 
 A raw file with a `sha1` in datasets.json (the checksum of the PRIDE file listing) is checked
-after its download, and a file already in place is checked too: one that does not match is an
-error that names it, so that a truncated or damaged download is not searched.
+after its download, and a file already in place is checked too. One that does not match is
+deleted and fetched again; after three attempts it is an error that names the file, so that a
+truncated or damaged download is not searched.
 """
 import argparse
 import hashlib
@@ -45,6 +46,24 @@ def small(url, dest):
     tmp.rename(dest)
 
 
+ATTEMPTS = 3
+
+
+def fetch_checked(xl_fetch, url, raw, expected_sha1):
+    """Fetch `url` to `raw` and check it against `expected_sha1`. A file that does not match is
+    deleted and fetched again, up to ATTEMPTS times: the server now and then answers a request
+    for the size with a short page instead of the file's headers, and the download is then that
+    page's length. After the last attempt a mismatch is an error."""
+    for attempt in range(ATTEMPTS):
+        xl_fetch.fetch_large(url, str(raw))
+        if not expected_sha1 or sha1(raw) == expected_sha1:
+            return
+        print(f"{raw}: SHA-1 differs from the one PRIDE lists (attempt {attempt + 1} of {ATTEMPTS}, "
+              f"{raw.stat().st_size} bytes)", file=sys.stderr, flush=True)
+        raw.unlink()
+    sys.exit(f"{raw}: SHA-1 differs from the one PRIDE lists ({expected_sha1}) after {ATTEMPTS} attempts")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("data")
@@ -67,10 +86,7 @@ def main(argv=None):
         (data / "raw").mkdir(parents=True, exist_ok=True)
         for r in d["runs"]:
             raw = data / "raw" / (r.get("raw") or Path(r["url"]).name)
-            xl_fetch.fetch_large(r["url"], str(raw))
-            if r.get("sha1") and sha1(raw) != r["sha1"]:
-                sys.exit(f"{raw}: SHA-1 differs from the one PRIDE lists ({r['sha1']}); "
-                         "delete the file and fetch it again")
+            fetch_checked(xl_fetch, r["url"], raw, r.get("sha1"))
 
 
 if __name__ == "__main__":

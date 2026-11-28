@@ -157,9 +157,9 @@ python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm skyline:skyline:$S \
     --arm skyline_idotp0.9:'skyline?min_isotope_dotp=0.9':$S \
     --arm skyline_identified:'skyline?evidence=identified':$S \
-    --arm andes:'table?min_site_resolved=1':$F \
-    --arm andes_identified:'table?min_site_resolved=1&evidence=identified':$F \
-    --arm andes_any_site:table:$F \
+    --arm andes:table:$F \
+    --arm andes_identified:'table?evidence=identified':$F \
+    --arm andes_any_site:table-any-site:$F \
     --out ../../results/xl_quant_hsa_dilution_andes.json
 cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hsa_dilution_andes_run.json
 python3 -I ../../render.py

@@ -1334,14 +1334,14 @@
    }
   },
   "andes": {
-   "kind": "table?min_site_resolved=1",
+   "kind": "table",
    "file": "quant.xl.features.parquet",
    "sha256": "7ff0c9e69d574603b5f08146cd41db65fe6dcbe5d148254bf42d4037649a2818",
    "read": {
     "rows_with_quantity": 8125,
     "not_accepted": 1415,
-    "rows_before_filters": 6710,
-    "rows_after_filters": 3797
+    "site_unresolved": 2913,
+    "residue_pairs_only_unresolved": 6
    },
    "runs_dropped": [],
    "runs_without_rows": [],
@@ -1773,13 +1773,15 @@
    }
   },
   "andes_identified": {
-   "kind": "table?min_site_resolved=1&evidence=identified",
+   "kind": "table?evidence=identified",
    "file": "quant.xl.features.parquet",
    "sha256": "7ff0c9e69d574603b5f08146cd41db65fe6dcbe5d148254bf42d4037649a2818",
    "read": {
     "rows_with_quantity": 8125,
     "not_accepted": 1415,
-    "rows_before_filters": 6710,
+    "site_unresolved": 2913,
+    "residue_pairs_only_unresolved": 6,
+    "rows_before_filters": 3797,
     "rows_after_filters": 1422
    },
    "runs_dropped": [],
@@ -2212,12 +2214,15 @@
    }
   },
   "andes_any_site": {
-   "kind": "table",
+   "kind": "table-any-site",
    "file": "quant.xl.features.parquet",
    "sha256": "7ff0c9e69d574603b5f08146cd41db65fe6dcbe5d148254bf42d4037649a2818",
    "read": {
     "rows_with_quantity": 8125,
-    "not_accepted": 1415
+    "not_accepted": 1415,
+    "site_unresolved": 2913,
+    "residue_pairs_only_unresolved": 6,
+    "site_unresolved_scored": true
    },
    "runs_dropped": [],
    "runs_without_rows": [],

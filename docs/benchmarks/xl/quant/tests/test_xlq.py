@@ -398,6 +398,70 @@ class RejectedTransfers(unittest.TestCase):
                              "a q-value filter does not keep a transfer without a q-value")
 
 
+class UnresolvedSites(unittest.TestCase):
+    """Accepted values whose link sites are not resolved are not quantities of a residue pair:
+    site A stays at 100 and site B goes from 100 to 900, and the one peak both share goes from
+    200 to 1000 under the representative key of A."""
+
+    def table(self, tmp, with_resolved_pair=False):
+        rows = {
+            "run": ["r1", "r2"], "precursor": ["shared/3#1", "shared/3#1"],
+            "residue_pair": ["A:10 -- X:5", "A:10 -- X:5"], "quantity": [200.0, 1000.0],
+            "evidence": ["identified", "identified"], "accepted": [True, True],
+            "site_resolved": [False, False]}
+        df = pd.DataFrame(rows)
+        if with_resolved_pair:
+            df = pd.concat([df, pd.DataFrame({
+                "run": ["r1", "r2"], "precursor": ["other/3", "other/3"],
+                "residue_pair": ["C:1 -- C:9", "C:1 -- C:9"], "quantity": [50.0, 50.0],
+                "evidence": ["identified", "transferred"], "accepted": [True, True],
+                "site_resolved": [True, True]})], ignore_index=True)
+        path = Path(tmp) / "features.parquet"
+        df.to_parquet(path)
+        return path
+
+    def test_the_default_arm_has_no_residue_pair_for_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            df, counts = evaluate.read_arm("table", self.table(tmp), {"name": "x"}, ".")
+            self.assertEqual(len(df), 0)
+            self.assertEqual((counts["site_unresolved"], counts["residue_pairs_only_unresolved"]), (2, 1))
+            M = metrics.log_matrix(df, ["r1", "r2"], "sum")
+            self.assertEqual(len(M), 0, "no five-fold change of a residue pair that was not measured")
+
+    def test_they_are_dropped_before_roll_up_and_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            df, counts = evaluate.read_arm("table", self.table(tmp, with_resolved_pair=True), {"name": "x"}, ".")
+            self.assertEqual(sorted(set(df["residue_pair"])), ["C:1 -- C:9"])
+            self.assertEqual((counts["site_unresolved"], counts["residue_pairs_only_unresolved"]), (2, 1))
+            self.assertNotIn("site_unresolved_scored", counts)
+            M = metrics.log_matrix(df, ["r1", "r2"], "sum")
+            self.assertEqual(list(M.index), ["C:1 -- C:9"])
+            self.assertAlmostEqual(float(M.loc["C:1 -- C:9", "r2"] - M.loc["C:1 -- C:9", "r1"]), 0.0)
+
+    def test_the_peptide_pair_level_is_a_diagnostic_view_of_its_own_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.table(tmp, with_resolved_pair=True)
+            df, counts = evaluate.read_arm("table-any-site", path, {"name": "x"}, ".")
+            self.assertTrue(counts["site_unresolved_scored"])
+            M = metrics.log_matrix(df, ["r1", "r2"], "sum")
+            self.assertAlmostEqual(float(M.loc["A:10 -- X:5", "r2"] - M.loc["A:10 -- X:5", "r1"]), np.log2(5.0))
+            every, _ = evaluate.read_arm("table-attempts", path, {"name": "x"}, ".")
+            self.assertEqual(len(every), 4)
+
+    def test_a_table_without_the_column_is_scored_whole(self):
+        df = long_table([1.0, 2.0], ["a", "b"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.tsv"
+            df.to_csv(path, sep="\t", index=False)
+            kept, counts = table.read(path)
+            self.assertEqual(len(kept), 2)
+            self.assertNotIn("site_unresolved", counts)
+            odd = Path(tmp) / "odd.tsv"
+            df.assign(site_resolved=["maybe", "true"]).to_csv(odd, sep="\t", index=False)
+            with self.assertRaisesRegex(ValueError, "site_resolved"):
+                table.read(odd)
+
+
 class ClasenTransfers(unittest.TestCase):
     """The truth of a transfer design reads the proteins an arm reported, whatever other arms are
     scored next to it. The known interaction group is {B, X}; `A:10 -- X:5` is outside it, while

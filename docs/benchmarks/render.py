@@ -197,7 +197,7 @@ XLQ_ANDES_ARMS = {
     "skyline_identified": "Skyline, identified peaks only",
     "andes": "andes, site-resolved elution groups",
     "andes_identified": "andes, the same without transfers",
-    "andes_any_site": "andes, every elution group",
+    "andes_any_site": "andes, every elution group (diagnostic)",
 }
 
 
@@ -272,9 +272,10 @@ def xlq_andes_depth(data):
         ["of these, rejected by andes and not scored", fmt(read["not_accepted"])],
         ["accepted values, every elution group", fmt(own["andes_any_site"]["rows"])],
         ["of these, from a run without an identification of the group", fmt(own["andes_any_site"]["rows_transferred"])],
+        ["of the accepted values, of groups whose link sites are not resolved (not scored)", fmt(read["site_unresolved"])],
         ["accepted values of site-resolved elution groups", fmt(own["andes"]["rows"])],
-        ["residue pairs, every elution group", fmt(own["andes_any_site"]["residue_pairs"])],
         ["residue pairs with a site-resolved elution group", fmt(own["andes"]["residue_pairs"])],
+        ["residue pairs that only unresolved groups name (not scored)", fmt(read["residue_pairs_only_unresolved"])],
     ]
     return table(["", "count"], ["left", "right"], rows)
 

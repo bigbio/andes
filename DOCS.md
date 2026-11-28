@@ -1879,16 +1879,21 @@ monoisotopic peak is weak, so the isotopes that hold 95 % of the envelope (4 to 
 with the envelope computed from the elemental formula of both peptides, their modifications
 and the linker. The elution peak is found on a pattern signal: per MS1 scan, the least-squares
 amplitude of the envelope in the isotope intensities times their squared cosine, so that a
-scan where one isotope alone has signal counts for little. The quantity is the amplitude of the
-envelope in the isotope areas of the peak, fitted without the isotopes whose area is more than
-1.5 times what the others predict (another ion adds signal, it never removes it), and divided
-by the share of the envelope that was traced.
+scan where one isotope alone has signal counts for little. The peak is integrated one full
+width at half maximum of the run's peaks to either side of the apex, or to a valley before
+that; the reach is the same for every feature of a run, because bounds read from a feature's
+own profile are narrower for a weak feature, whose flanks are lost in noise first. The
+quantity is the amplitude of the envelope in the isotope areas of the peak: the median of the
+area-to-envelope ratios of the isotopes, each weighted by its share of the envelope, which
+neither an isotope that another ion adds signal to nor one below the detection limit moves.
+It is divided by the share of the envelope that was traced.
 
 Nothing about the chromatography is a parameter. The width of the elution peaks of each run is
 estimated from the autocorrelation of the pattern traces around its identifications, which
 noise between scans does not change. It sets the smoothing (half a peak standard deviation),
 the search for the apex (the MS2 spectrum of a match was taken while its precursor eluted, so
-the apex is looked for within a peak width of it) and the extracted window.
+the apex is looked for within a peak width of it), the integration bounds and the extracted
+window.
 `--lfq-rt-window` and `--lfq-gaussian-width` replace the window and the smoothing; `--lfq-tol`
 and `--lfq-min-cosine` apply as for linear peptides.
 

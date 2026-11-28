@@ -1,21 +1,23 @@
 //! MS1 feature of a precursor with a wide isotope envelope, such as a cross-linked peptide
 //! pair: the elution peak is found on the isotope traces taken together, weighted by the
-//! theoretical envelope, and the quantity is a fit of the isotope areas to that envelope that
-//! leaves out isotopes another ion adds signal to. The width of a typical elution peak is
-//! estimated from the autocorrelation of those traces.
+//! theoretical envelope, and the quantity is a robust fit of the isotope areas to that
+//! envelope, which an isotope that another ion adds signal to does not move. The width of a
+//! typical elution peak is estimated from the autocorrelation of those traces.
 
 use model::mass::ISOTOPE;
 
 use crate::lfq::{FeatureQuant, LfqParams, LfqTarget};
 use crate::ms1::Ms1RunIndex;
-use crate::xic::{cosine, find_peak, gaussian_smooth, integrate, savitzky_golay5};
+use crate::xic::{cosine, find_peak, gaussian_smooth, integrate, savitzky_golay5, PeakBounds};
 
-/// An isotope whose area is above this multiple of the area the envelope expects is left out
-/// of the fit: interference only adds signal.
-const INTERFERENCE_EXCESS: f64 = 1.5;
+/// A feature is integrated this many elution-peak standard deviations to either side of its
+/// apex: the full width at half maximum, which holds 98 % of a Gaussian peak.
+const BOUND_PEAK_SDS: f64 = 2.354_820_045_030_949;
 
-/// The fewest isotopes a fit keeps, whatever their excess.
-const MIN_FIT_ISOTOPES: usize = 2;
+/// A valley ends a peak when the signal has fallen below this share of the apex and then
+/// rises above `VALLEY_RISE` times its lowest value.
+const VALLEY_DEPTH: f32 = 0.5;
+const VALLEY_RISE: f32 = 1.5;
 
 /// The elution width is read where the autocorrelation of a pattern trace falls to this
 /// share of its value at a lag of one grid step.
@@ -64,10 +66,15 @@ fn weighted_median(values: &mut [(f64, f64)]) -> Option<f64> {
     values.last().map(|v| v.0)
 }
 
-/// The amplitude of `envelope` in the isotope `areas`: a least-squares fit over the isotopes
-/// whose area is not in excess of what a robust first estimate (the weighted median of the
-/// area-to-envelope ratios) expects. With an envelope that sums to one, the amplitude is the
-/// summed area of a clean feature.
+/// The amplitude of `envelope` in the isotope `areas`: the median of the area-to-envelope
+/// ratios of the isotopes, each weighted by its share of the envelope. With an envelope that
+/// sums to one, the amplitude is the summed area of a clean feature.
+///
+/// The median is not moved by the isotopes another ion adds signal to, nor by the weak ones
+/// that are below the detection limit and read zero, as long as either kind holds less than
+/// half of the envelope. A least-squares fit that leaves out isotopes in excess was tried
+/// first: it trims on one side only, so noise pulls it down, and the more the weaker the
+/// feature.
 pub fn envelope_amplitude(areas: &[f64], envelope: &[f64]) -> f64 {
     let mut ratios: Vec<(f64, f64)> = areas
         .iter()
@@ -75,30 +82,7 @@ pub fn envelope_amplitude(areas: &[f64], envelope: &[f64]) -> f64 {
         .filter(|(_, &e)| e > 0.0)
         .map(|(&a, &e)| (a / e, e))
         .collect();
-    let Some(first) = weighted_median(&mut ratios) else {
-        return 0.0;
-    };
-    let mut kept: Vec<(f64, f64)> = areas
-        .iter()
-        .zip(envelope)
-        .filter(|(&a, &e)| e > 0.0 && a <= INTERFERENCE_EXCESS * first * e)
-        .map(|(&a, &e)| (a, e))
-        .collect();
-    if kept.len() < MIN_FIT_ISOTOPES {
-        kept = areas
-            .iter()
-            .zip(envelope)
-            .filter(|(_, &e)| e > 0.0)
-            .map(|(&a, &e)| (a, e))
-            .collect();
-        kept.sort_by(|x, y| (x.0 / x.1).total_cmp(&(y.0 / y.1)));
-        kept.truncate(MIN_FIT_ISOTOPES);
-    }
-    let env2: f64 = kept.iter().map(|(_, e)| e * e).sum();
-    if env2 <= 0.0 {
-        return 0.0;
-    }
-    kept.iter().map(|(a, e)| a * e).sum::<f64>() / env2
+    weighted_median(&mut ratios).unwrap_or(0.0)
 }
 
 struct Extraction {
@@ -201,11 +185,58 @@ pub fn elution_sd_s(rt: &[f64], signal: &[f32], step_s: f64) -> Option<f64> {
     None
 }
 
+/// How the elution peak of a feature is looked for and bounded.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PeakSearch {
+    /// The standard deviation, in seconds, of the Gaussian prior on the apex around the anchor.
+    pub prior_sd_s: f64,
+    /// The standard deviation, in seconds, of an elution peak of the run.
+    pub peak_sd_s: f64,
+}
+
+/// The peak around `apex`: to either side as far as `reach_s` seconds, or to a valley before
+/// that: the scan after which the smoothed signal, having fallen below `VALLEY_DEPTH` of
+/// the apex, rises above `VALLEY_RISE` times its lowest value since the apex.
+///
+/// The reach is the same for every feature of a run. Bounds read from the feature's own
+/// profile, as half-widths of its smoothed signal, are narrower for a weak feature, whose
+/// flanks are lost in noise first, and its area then falls faster than its amount.
+fn bounds(rt: &[f64], smooth: &[f32], apex: usize, reach_s: f64) -> PeakBounds {
+    let apex_height = smooth[apex];
+    let extend = |dir: isize| -> usize {
+        let mut i = apex;
+        let mut lowest = apex_height;
+        loop {
+            let next = i as isize + dir;
+            if next < 0 || next >= rt.len() as isize {
+                return i;
+            }
+            let next = next as usize;
+            if (rt[next] - rt[apex]).abs() > reach_s {
+                return i;
+            }
+            let v = smooth[next];
+            if lowest < VALLEY_DEPTH * apex_height && v > VALLEY_RISE * lowest {
+                return i;
+            }
+            lowest = lowest.min(v);
+            i = next;
+        }
+    };
+    PeakBounds {
+        apex,
+        left: extend(-1),
+        right: extend(1),
+    }
+}
+
 /// The feature of `target` at `mono_mz` (the target's own m/z, or a shifted one for a decoy).
 ///
 /// The apex is the local maximum of the smoothed pattern signal next to the scan where that
-/// signal times a Gaussian prior around the anchor, of standard deviation `prior_sd_s`
-/// seconds, is largest. Every isotope of `target.envelope` is traced; `params.n_isotopes` and
+/// signal times a Gaussian prior around the anchor, of standard deviation
+/// `search.prior_sd_s` seconds, is largest. The peak is integrated `BOUND_PEAK_SDS` times
+/// `search.peak_sd_s` to either side of it, or to a valley before that. Every isotope of
+/// `target.envelope` is traced; `params.n_isotopes` and
 /// `params.min_mono_share` are not read. `area` is the envelope amplitude over
 /// `target.isotope_share`, `apex_intensity` the smoothed pattern signal at the apex, and
 /// `cosine` compares all traced isotope areas with the envelope.
@@ -214,8 +245,9 @@ pub fn quantify_envelope(
     target: &LfqTarget,
     mono_mz: f64,
     params: &LfqParams,
-    prior_sd_s: f64,
+    search: PeakSearch,
 ) -> Option<FeatureQuant> {
+    let prior_sd_s = search.prior_sd_s;
     let envelope = &target.envelope;
     let Extraction { rt, traces, signal } = extract(index, target, mono_mz, params)?;
     let smooth = match params.gaussian_width_s {
@@ -230,7 +262,8 @@ pub fn quantify_envelope(
     let start = (0..rt.len())
         .max_by(|&a, &b| weighted(a).total_cmp(&weighted(b)).then(b.cmp(&a)))
         .filter(|&i| weighted(i) > 0.0)?;
-    let peak = find_peak(&smooth, start, params.max_apex_climb)?;
+    let apex = find_peak(&smooth, start, params.max_apex_climb)?.apex;
+    let peak = bounds(&rt, &smooth, apex, BOUND_PEAK_SDS * search.peak_sd_s);
     let apex_intensity = smooth[peak.apex];
     if apex_intensity <= 0.0 {
         return None;

@@ -354,7 +354,14 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
 - **Measurement.** A feature finder of its own (`quant::envelope`) instead of
   `lfq::quantify_at` or `evidence.rs`, whose four fixed isotopes hold about two thirds of a
   5 kDa envelope. It traces the isotopes of 95 % coverage, finds the peak on a pattern
-  signal and fits the envelope amplitude without the isotopes that carry interference.
+  signal, integrates every feature of a run over the same width, and takes the envelope
+  amplitude as the weighted median of the isotope ratios.
+  - Bounds read from each feature's own half-widths made the area of a weak feature fall
+    faster than its amount: the step from 0.1× to 0.3× read 1.74 log2 against 1.58 expected,
+    and 1.56 with bounds of one full width at half maximum of the run's peaks.
+  - A least-squares amplitude without the isotopes in excess trims on one side, so noise
+    pulls it down. The weighted median gave the same level steps and a CV of 17 % instead of
+    21 % at 0.1×.
 - **No chromatography parameter.** The peak width of a run is estimated from the
   autocorrelation of its pattern traces (3.6 to 5.7 s standard deviation over the 15 runs,
   with MS1 scans 0.4 s apart) and sets smoothing, apex prior and window. The first version

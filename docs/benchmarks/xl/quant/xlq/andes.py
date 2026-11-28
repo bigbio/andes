@@ -12,18 +12,61 @@ Three steps, each with its wall time, CPU time and peak resident memory in `run.
    cross-links that step 2 accepts at the dataset's `search.xl_fdr`.
 
 The outputs go to `$XLBENCH_DATA/results/<tag>/<dataset>/`; the feature table that
-`xlq.evaluate` reads is `quant.xl.features.parquet` there. Thermo .raw input needs an andes
-built with `--features thermo` and the .NET 8 runtime (DOTNET_ROOT).
+`xlq.evaluate` reads is `quant.xl.features.parquet` there. `run.json` also records the date, the
+commit of the checkout this script is in (`--commit` names another one, for a binary built
+elsewhere), the host and the SHA-256 of the binary and of the feature table. Thermo .raw input
+needs an andes built with `--features thermo` and the .NET 8 runtime (DOTNET_ROOT).
 """
 import argparse
+import datetime
+import hashlib
 import json
 import os
+import platform
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 from . import design
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 22), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def checkout_commit():
+    """The short commit of the checkout this file is in, with `+changes` when files differ from
+    it; None outside a git checkout."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(design.HERE), *args], capture_output=True, text=True)
+    head = git("rev-parse", "--short=8", "HEAD")
+    if head.returncode != 0:
+        return None
+    dirty = git("status", "--porcelain", "--untracked-files=no").stdout.strip()
+    return head.stdout.strip() + ("+changes" if dirty else "")
+
+
+def host():
+    """CPU model, logical cores, memory and operating system of this machine."""
+    cpu, memory_gb = platform.processor() or platform.machine(), None
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                cpu = line.split(":", 1)[1].strip()
+                break
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal"):
+                memory_gb = round(int(line.split()[1]) / 2**20, 1)
+                break
+    except OSError:
+        pass
+    return {"cpu": cpu, "logical_cores": os.cpu_count(), "memory_gb": memory_gb,
+            "os": f"{platform.system()} {platform.release()}"}
 
 
 def run_measured(cmd, log):
@@ -50,6 +93,7 @@ def main(argv=None):
     ap.add_argument("--tag", required=True, help="name of this result under <data>/results/")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--manifest", default=str(design.HERE / "datasets.json"))
+    ap.add_argument("--commit", help="the commit the binary was built from [default: this checkout's]")
     ap.add_argument("extra", nargs="*", help="further arguments of the quantification step, after --")
     a = ap.parse_args(argv)
 
@@ -74,7 +118,10 @@ def main(argv=None):
                    "--xl-cohort-fdr", str(out / "cohort"), "--output-pin", str(out / "quant.pin"), *a.extra]),
     ]
     version = subprocess.run([a.andes, "--version"], capture_output=True, text=True).stdout.strip()
-    record = {"dataset": a.dataset, "andes": version, "threads": a.threads, "steps": {}}
+    record = {"dataset": a.dataset, "andes": version, "commit": a.commit or checkout_commit(),
+              "binary_sha256": sha256(a.andes),
+              "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
+              "threads": a.threads, "host": host(), "runs": len(raws), "steps": {}}
     for name, cmd in steps:
         usage = run_measured(cmd, out / f"{name}.log")
         relative = [str(c).replace(str(data), "$XLBENCH_DATA") for c in cmd[1:]]
@@ -83,7 +130,10 @@ def main(argv=None):
         (out / "run.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
         if usage["exit"] != 0:
             sys.exit(f"{name} failed with exit code {usage['exit']}; see {out / (name + '.log')}")
-    print(out / "quant.xl.features.parquet")
+    features = out / "quant.xl.features.parquet"
+    record["features_sha256"] = sha256(features)
+    (out / "run.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    print(features)
 
 
 if __name__ == "__main__":

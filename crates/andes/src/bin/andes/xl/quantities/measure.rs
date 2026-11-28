@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use model::stats::{median_mut, Even};
 use quant::decoys::{probes, Hypothesis, Probe};
-use quant::envelope::{elution_sd_s, pattern_trace, quantify_envelope};
+use quant::envelope::{elution_sd_s, pattern_trace, quantify_envelope, PeakSearch};
 use quant::evidence::Prior;
 use quant::lfq::{FeatureQuant, LfqParams, LfqTarget};
 use quant::ms1::Ms1RunIndex;
@@ -142,7 +142,11 @@ fn feature_at(
         ..target.clone()
     };
     let params = params_at(settings, scale, window_s);
-    quantify_envelope(ms1, &at, probe.mz, &params, probe.s)
+    let search = PeakSearch {
+        prior_sd_s: probe.s,
+        peak_sd_s: scale.sd_s,
+    };
+    quantify_envelope(ms1, &at, probe.mz, &params, search)
 }
 
 /// The decoy a spot competes with: the same envelope at a shifted mass and the same time.
@@ -208,7 +212,11 @@ fn linear_apex(
         .iter()
         .filter_map(|&rt| {
             let target = target_of(anchor.mono_mz, anchor.charge, &anchor.envelope, 1.0, rt);
-            quantify_envelope(ms1, &target, anchor.mono_mz, &params, sd)
+            let search = PeakSearch {
+                prior_sd_s: sd,
+                peak_sd_s: scale.sd_s,
+            };
+            quantify_envelope(ms1, &target, anchor.mono_mz, &params, search)
         })
         .filter(|f| settings.fits(f))
         .max_by(|a, b| {

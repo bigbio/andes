@@ -215,6 +215,25 @@ class Metrics(unittest.TestCase):
         half = metrics.dilution(self.dilution_matrix(0.5), self.level_of, 1.0)["levels"]["0.25"]
         self.assertAlmostEqual(half["median_error"], 1.0, delta=0.05)
 
+    def test_steps_show_a_level_that_reads_low_only_where_it_is(self):
+        rng = np.random.default_rng(3)
+        runs = [f"{name}{i}" for name in ("a", "b", "c", "d") for i in range(3)]
+        level_of = {r: {"a": 0.1, "b": 0.3, "c": 0.9, "d": 1.0}[r[0]] for r in runs}
+        low_reference = 0.8
+        rows = {f"P1:{i} -- P1:{i + 100}": [20 + np.log2(level_of[r]) - (low_reference if r[0] == "d" else 0)
+                                             + rng.normal(0, 0.02) for r in runs] for i in range(30)}
+        M = pd.DataFrame.from_dict(rows, orient="index", columns=runs)
+        M.iloc[0, 0:3] = np.nan
+        d = metrics.dilution(M, level_of, 1.0)
+        self.assertEqual(list(d["steps"]), ["0.1>0.3", "0.3>0.9", "0.9>1"])
+        for level in ("0.1", "0.3", "0.9"):
+            self.assertAlmostEqual(d["levels"][level]["median_error"], low_reference, delta=0.05)
+        self.assertAlmostEqual(d["steps"]["0.1>0.3"]["median_error"], 0.0, delta=0.05)
+        self.assertAlmostEqual(d["steps"]["0.3>0.9"]["median_error"], 0.0, delta=0.05)
+        self.assertAlmostEqual(d["steps"]["0.9>1"]["median_error"], -low_reference, delta=0.05)
+        self.assertEqual((d["steps"]["0.1>0.3"]["n"], d["steps"]["0.3>0.9"]["n"]), (29, 30))
+        self.assertAlmostEqual(d["steps"]["0.3>0.9"]["expected_log2"], np.log2(3), places=3)
+
     def test_run_offsets(self):
         P = self.dilution_matrix(1.0)
         P["h1b"] -= 2.7

@@ -143,6 +143,12 @@ def dilution(M, level_of, reference_level):
     ratio compression; a shift common to every level, such as a reference level that reads low,
     goes into the intercept) and, per level, the share of residue pairs called changed at BH 5 %
     with the expected sign. `run_offsets` shows whether an injection differs from its replicates.
+
+    `steps` gives the same error summary for each pair of neighbouring levels, the reference
+    among them, over the residue pairs with at least MIN_REPLICATES values at both: the observed
+    log2 ratio of the higher to the lower level against the expected one. A level that reads low
+    or high as a whole then shows in the two steps that touch it and nowhere else, whereas it
+    shifts every ratio when it is the reference.
     """
     runs = list(M.columns)
     per_level_runs = {}
@@ -179,9 +185,21 @@ def dilution(M, level_of, reference_level):
         xs.extend([expected] * int(ok.sum()))
         ys.extend(obs.tolist())
     slope = float(np.polyfit(xs, ys, 1)[0]) if len(set(xs)) > 1 else None
+    steps = {}
+    ordered = sorted(per_level_runs)
+    for low, high in zip(ordered, ordered[1:]):
+        lo_cols = [runs.index(r) for r in per_level_runs[low]]
+        hi_cols = [runs.index(r) for r in per_level_runs[high]]
+        ok = ((np.isfinite(X[:, lo_cols]).sum(axis=1) >= MIN_REPLICATES)
+              & (np.isfinite(X[:, hi_cols]).sum(axis=1) >= MIN_REPLICATES))
+        expected = math.log2(high / low)
+        s = _summary(_row_mean(X[ok][:, hi_cols]) - _row_mean(X[ok][:, lo_cols]) - expected)
+        s["expected_log2"] = round(expected, 4)
+        steps[f"{low:g}>{high:g}"] = s
     return {
         "reference_level": reference_level,
         "levels": per_level,
+        "steps": steps,
         "residue_pairs_at_every_level": int(at_all.sum()),
         "slope": round(slope, 4) if slope is not None else None,
     }

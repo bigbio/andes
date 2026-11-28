@@ -129,9 +129,34 @@ fn a_residue_pair_is_the_sum_of_the_accepted_ions_of_its_resolved_group_per_run(
     ];
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("out.xl.residue_pairs.quant.tsv");
-    let n = write_residue_pairs(&path, &lib, &groups, &rows, &["a", "b"], &settings())
-        .expect("written");
-    assert_eq!(n, 1, "the sites of the third group are resolved nowhere");
+    let pairs = residue_pairs(&lib, &groups, &rows, 2, &settings());
+    assert_eq!(
+        pairs.len(),
+        1,
+        "the sites of the third group are resolved nowhere"
+    );
+    let long = residue_pair_rows(&pairs, &["a", "b"]);
+    assert_eq!(long.len(), 2, "one row per residue pair and run");
+    assert_eq!((long[0].run.as_str(), long[0].quantity), ("a", Some(150.0)));
+    assert_eq!(
+        (
+            long[0].n_values,
+            long[0].n_identified,
+            long[0].n_transferred
+        ),
+        (2, 2, 0)
+    );
+    assert_eq!((long[1].run.as_str(), long[1].quantity), ("b", Some(30.0)));
+    assert_eq!(
+        (
+            long[1].n_values,
+            long[1].n_identified,
+            long[1].n_transferred
+        ),
+        (1, 0, 1)
+    );
+    assert_eq!(long[1].residue_pair_q, 0.004);
+    write_matrix(&path, &pairs, &["a", "b"]).expect("written");
     let text = std::fs::read_to_string(&path).expect("read");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
@@ -211,7 +236,15 @@ fn a_value_that_is_the_peak_of_another_group_is_not_a_quantity_of_its_residue_pa
     );
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("out.xl.residue_pairs.quant.tsv");
-    write_residue_pairs(&path, &lib, &groups, &rows, &["a"], &s).expect("written");
+    let pairs = residue_pairs(&lib, &groups, &rows, 1, &s);
+    let long = residue_pair_rows(&pairs, &["a"]);
+    assert_eq!(
+        (long[0].quantity, long[0].n_values),
+        (None, 0),
+        "a run without a value"
+    );
+    assert_eq!((long[1].quantity, long[1].n_identified), (Some(70.0), 1));
+    write_matrix(&path, &pairs, &["a"]).expect("written");
     let text = std::fs::read_to_string(&path).expect("read");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[1], "P:2 -- P:9\tP -- P\tintra\t0.004000\t0\t");

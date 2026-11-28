@@ -593,7 +593,8 @@ pub(crate) struct SearchArgs {
     /// instead (see --glyco). With --xl it quantifies the cross-linked peptide pairs
     /// instead: the elution peaks of the peptide pairs of the cross-link spectrum matches at
     /// --xl-fdr, on their whole isotope envelope, into <base>.xl.features.parquet and
-    /// <base>.xl.residue_pairs.quant.tsv (DOCS.md, cross-link quantification).
+    /// <base>.xl.residue_pairs.quant.parquet, with the residue-pair quantities also as a
+    /// matrix in <base>.xl.residue_pairs.quant.tsv (DOCS.md, cross-link quantification).
     #[arg(long, help_heading = H_QUANT)]
     pub(crate) lfq: bool,
 

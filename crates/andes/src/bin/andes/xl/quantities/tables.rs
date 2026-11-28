@@ -1,15 +1,17 @@
 //! The cross-link quantification tables: the feature table (one row per ion of an elution
-//! group and run) and the residue-pair matrix over the runs.
+//! group and run), the residue-pair table (one row per residue pair and run) and the same
+//! quantities as a matrix over the runs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use output::crosslinks::features::{write_xl_features, XlFeatureRow};
+use output::crosslinks::residue_pairs::{write_xl_residue_pair_quant, XlResiduePairQuantRow};
 
 use super::groups::Group;
 use super::library::Library;
-use super::{accepted, Row, Settings};
+use super::{accepted, Evidence, Row, Settings};
 
 /// Between the residue pairs that the matches of one elution group name.
 const CANDIDATE_SEPARATOR: &str = " | ";
@@ -112,25 +114,32 @@ fn feature_row(
     }
 }
 
+/// The quantity of a residue pair in one run and the values behind it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Cell {
+    quantity: f64,
+    identified: u32,
+    transferred: u32,
+}
+
 struct ResiduePair<'a> {
     protein_pair: &'a str,
     link: &'a str,
     q: f64,
     precursors: BTreeSet<(usize, usize)>,
-    per_run: Vec<f64>,
+    per_run: Vec<Cell>,
 }
 
-/// The residue-pair matrix: for each residue pair and run, the sum of the accepted quantities
-/// of the ions of its site-resolved elution group; an empty cell where none is accepted. A
-/// residue pair that only groups with unresolved sites name has no row.
-fn write_residue_pairs(
-    path: &Path,
-    lib: &Library,
+/// For each residue pair and run, the sum of the accepted quantities of the ions of its
+/// site-resolved elution group. A residue pair that only groups with unresolved sites name
+/// is not among them.
+fn residue_pairs<'a>(
+    lib: &'a Library,
     groups: &[Group],
     rows: &[Row],
-    runs: &[&str],
+    n_runs: usize,
     settings: &Settings,
-) -> Result<usize, String> {
+) -> BTreeMap<&'a str, ResiduePair<'a>> {
     let mut pairs: BTreeMap<&str, ResiduePair<'_>> = BTreeMap::new();
     for row in rows {
         let group = &groups[row.group];
@@ -145,13 +154,55 @@ fn write_residue_pairs(
                 link: sites.link,
                 q: sites.q,
                 precursors: BTreeSet::new(),
-                per_run: vec![0.0; runs.len()],
+                per_run: vec![Cell::default(); n_runs],
             });
         if let (true, Some(f)) = (accepted(row, settings), &row.feature) {
             entry.precursors.insert((row.group, row.spot.ion));
-            entry.per_run[row.spot.run] += f.area;
+            let cell = &mut entry.per_run[row.spot.run];
+            cell.quantity += f.area;
+            match row.spot.evidence {
+                Evidence::Identified => cell.identified += 1,
+                Evidence::Transferred => cell.transferred += 1,
+            }
         }
     }
+    pairs
+}
+
+/// The residue-pair table: one row per residue pair and run, a null quantity where the run
+/// has no accepted value.
+fn residue_pair_rows(
+    pairs: &BTreeMap<&str, ResiduePair<'_>>,
+    runs: &[&str],
+) -> Vec<XlResiduePairQuantRow> {
+    pairs
+        .iter()
+        .flat_map(|(key, pair)| {
+            pair.per_run
+                .iter()
+                .zip(runs)
+                .map(move |(cell, run)| XlResiduePairQuantRow {
+                    residue_pair: (*key).to_string(),
+                    protein_pair: pair.protein_pair.to_string(),
+                    link: pair.link.to_string(),
+                    run: (*run).to_string(),
+                    quantity: (cell.quantity > 0.0).then_some(cell.quantity),
+                    n_values: cell.identified + cell.transferred,
+                    n_identified: cell.identified,
+                    n_transferred: cell.transferred,
+                    residue_pair_q: pair.q,
+                })
+        })
+        .collect()
+}
+
+/// The residue-pair matrix: the quantities of the residue-pair table with one column per run
+/// and an empty cell where a run has none.
+fn write_matrix(
+    path: &Path,
+    pairs: &BTreeMap<&str, ResiduePair<'_>>,
+    runs: &[&str],
+) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
     let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(err)?);
     write!(
@@ -163,7 +214,7 @@ fn write_residue_pairs(
         write!(out, "\t{run}").map_err(err)?;
     }
     writeln!(out).map_err(err)?;
-    for (key, pair) in &pairs {
+    for (key, pair) in pairs {
         write!(
             out,
             "{key}\t{}\t{}\t{:.6}\t{}",
@@ -173,17 +224,16 @@ fn write_residue_pairs(
             pair.precursors.len()
         )
         .map_err(err)?;
-        for v in &pair.per_run {
-            if *v > 0.0 {
-                write!(out, "\t{v:.1}").map_err(err)?;
+        for cell in &pair.per_run {
+            if cell.quantity > 0.0 {
+                write!(out, "\t{:.1}", cell.quantity).map_err(err)?;
             } else {
                 write!(out, "\t").map_err(err)?;
             }
         }
         writeln!(out).map_err(err)?;
     }
-    out.flush().map_err(err)?;
-    Ok(pairs.len())
+    out.flush().map_err(err)
 }
 
 pub(super) fn write(
@@ -207,17 +257,19 @@ pub(super) fn write(
         (&a.precursor, &a.run, &a.evidence).cmp(&(&b.precursor, &b.run, &b.evidence))
     });
     write_xl_features(&features, &table)?;
-    let residue_pairs = write_residue_pairs(
+    let pairs = residue_pairs(lib, groups, rows, runs.len(), settings);
+    write_xl_residue_pair_quant(
+        &sibling(report_base, ".xl.residue_pairs.quant.parquet"),
+        &residue_pair_rows(&pairs, runs),
+    )?;
+    write_matrix(
         &sibling(report_base, ".xl.residue_pairs.quant.tsv"),
-        lib,
-        groups,
-        rows,
+        &pairs,
         runs,
-        settings,
     )?;
     Ok(Written {
         features,
-        residue_pairs,
+        residue_pairs: pairs.len(),
     })
 }
 

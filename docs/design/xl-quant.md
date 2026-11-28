@@ -391,6 +391,10 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
 - **`--xl-cohort-fdr` (D10).** A second new flag. The pair score alone accepts 109 residue
   pairs at 5 % on the 15 runs, the rescored cohort list 166, so the cohort stage has to run
   between search and quantification until it is a stage of `andes cohort`.
+- **Tables (D9).** `<base>.xl.features.parquet` and `<base>.xl.residue_pairs.quant.parquet`
+  are written, the second in long format with the counts of identified and transferred
+  values, and its quantities again as a matrix in a TSV. The quantity of a residue pair is
+  the sum over the charges of its site-resolved elution group; MaxLFQ and top-N are open.
 - **Open from P1 to P3:** `.xl.csms.parquet`, the site margin, linear precursors in the
   claims library, the staged `andes quant` path and the cohort `xl-quant` stage.
 

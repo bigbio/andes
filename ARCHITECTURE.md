@@ -140,7 +140,7 @@ runs through `xl_run.rs`, `xl_fdr.rs`; glyco through `glyco_run.rs`.
 | TMT study table | `crates/output/src/tmt.rs` | Study-level isobaric table. |
 | MBR output | `crates/output/src/mbr.rs` | Transfers and their validation table. |
 | Cross-link projects | `crates/output/src/crosslinks.rs` | Per-project cross-link results. |
-| Cross-link features | `crates/output/src/crosslinks/features.rs` | `<base>.xl.features.parquet`: one row per quantified cross-linked precursor and run (`--xl --lfq`); the binary's `xl/quantities.rs` measures them. |
+| Cross-link features | `crates/output/src/crosslinks/features.rs` | `<base>.xl.features.parquet`: one row per charge of an elution group of a cross-linked peptide pair and run (`--xl --lfq`); the binary's `xl/quantities.rs` measures them. |
 
 Every Parquet table is versioned: `TableVersion` in `crates/output/src/versioned.rs`
 holds a schema key (`andes.<table>.schema`), a version and a major number, written to the file

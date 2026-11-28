@@ -1,5 +1,9 @@
-//! Tests of which cross-link quantities are accepted and of their q-values.
+//! Tests of which cross-link quantities are accepted, of their q-values and of the rows of
+//! the identifications.
 
+use super::groups::{cluster, Peak};
+use super::library::{Ion, Library, Match, Pair, Side, Sites};
+use super::measure::Matched;
 use super::*;
 
 fn settings() -> Settings {
@@ -27,14 +31,21 @@ fn feature(cosine: f32, apex_intensity: f32) -> FeatureQuant {
     }
 }
 
+fn spot(evidence: Evidence, ion: usize, run: usize) -> Spot {
+    Spot {
+        ion,
+        run,
+        evidence,
+        rt: 100.0,
+        sd_s: 5.0,
+        window_s: 40.0,
+    }
+}
+
 fn row(evidence: Evidence, target: Option<FeatureQuant>, decoy: Option<FeatureQuant>) -> Row {
     Row {
-        precursor: 0,
-        run: 0,
-        evidence,
-        anchor_rt: 100.0,
-        anchor_sd_s: 5.0,
-        window_s: 40.0,
+        group: 0,
+        spot: spot(evidence, 0, 0),
         scan: 0,
         csm_score: 1.0,
         n_csms: 1,
@@ -58,6 +69,8 @@ fn an_identification_is_accepted_when_its_isotope_pattern_fits() {
     assert!(!accepted(&rows[1], &s), "below the minimum cosine");
     assert!(!accepted(&rows[2], &s), "no feature");
     assert_eq!(rows[1].score, None);
+    assert!(s.fits(&feature(0.95, 1.0)) && !s.fits(&feature(0.40, 1.0)));
+    assert!(!s.fits(&feature(f32::NAN, 1.0)));
 }
 
 #[test]
@@ -94,7 +107,128 @@ fn a_transfer_is_accepted_at_the_transfer_fdr_of_its_competition() {
 }
 
 #[test]
+fn a_feature_away_from_where_it_was_looked_for_scores_lower() {
+    let s = settings();
+    let at = |delta_s: f64, cosine: f32, height: f32| {
+        let f = FeatureQuant {
+            rt_delta_s: delta_s,
+            ..feature(cosine, height)
+        };
+        feature_score(&f, &spot(Evidence::Transferred, 0, 0), 1e6, &s)
+    };
+    let centred = at(0.0, 1.0, 1e6).expect("score");
+    assert!((centred - 1.0).abs() < 1e-6);
+    let one_sd = at(5.0, 1.0, 1e6).expect("score");
+    assert!(
+        (f64::from(one_sd) - (-0.5f64).exp()).abs() < 1e-6,
+        "{one_sd}"
+    );
+    assert_eq!(at(-5.0, 1.0, 1e6), Some(one_sd));
+    assert!(at(15.0, 1.0, 1e6).expect("score") < 0.02);
+    assert!(at(0.0, 0.9, 1e6).expect("score") < centred);
+    assert!(
+        (at(0.0, 1.0, 2.5e5).expect("score") - 0.5).abs() < 1e-6,
+        "the root of the height"
+    );
+    assert_eq!(at(0.0, 0.5, 1e6), None, "below the minimum cosine");
+    assert_eq!(at(0.0, 1.0, 1e6).map(|_| ()), Some(()));
+}
+
+#[test]
 fn the_evidence_is_written_as_the_benchmark_tables_read_it() {
     assert_eq!(Evidence::Identified.as_str(), "identified");
     assert_eq!(Evidence::Transferred.as_str(), "transferred");
+}
+
+fn side(peptide: &str) -> Side {
+    Side {
+        peptide: peptide.into(),
+        bare: peptide.into(),
+        site: 2,
+        site_kind: "K".into(),
+    }
+}
+
+/// One ion with three matches: two in run 0 along one peak, one in run 1 without a fitting
+/// feature.
+fn one_ion() -> (Library, Matched) {
+    let matched = |run: usize, rt: f64, scan: i32, score: f64| Match {
+        ion: 0,
+        sites: 0,
+        run,
+        rt,
+        scan,
+        score,
+    };
+    let lib = Library {
+        pairs: vec![Pair {
+            key: "DSS|AKA|GKG".into(),
+            linker: "DSS".into(),
+        }],
+        sites: vec![Sites {
+            pair: 0,
+            key: "DSS|AKA@2|GKG@2".into(),
+            sides: [side("AKA"), side("GKG")],
+            residue_pair: "P:2 -- P:9".into(),
+            protein_pair: "P -- P".into(),
+            link: "intra",
+            q: 0.0,
+        }],
+        ions: vec![Ion {
+            pair: 0,
+            charge: 3,
+            mono_mz: 500.0,
+            envelope: vec![0.4, 0.3, 0.2, 0.1],
+            isotope_share: 1.0,
+        }],
+        matches: vec![
+            matched(0, 95.0, 11, 3.0),
+            matched(0, 104.0, 12, 8.0),
+            matched(1, 99.0, 21, 5.0),
+        ],
+    };
+    let found = Matched {
+        spots: lib
+            .matches
+            .iter()
+            .map(|m| Spot {
+                rt: m.rt,
+                ..spot(Evidence::Identified, m.ion, m.run)
+            })
+            .collect(),
+        features: vec![
+            (Some(feature(0.95, 1e5)), None),
+            (Some(feature(0.96, 1e5)), Some(feature(0.2, 1.0))),
+            (Some(feature(0.30, 1e5)), None),
+        ],
+        linear: Vec::new(),
+        scales: Vec::new(),
+    };
+    (lib, found)
+}
+
+#[test]
+fn only_features_whose_pattern_fits_become_peaks() {
+    let (lib, found) = one_ion();
+    let peaks = peaks_of(&lib, &found, None, &settings());
+    assert_eq!(peaks.len(), 2);
+    assert_eq!((peaks[0].matched, peaks[1].matched), (0, 1));
+    assert!(peaks
+        .iter()
+        .all(|p| p.time.is_none() && p.rt == 100.0 && p.run == 0));
+}
+
+#[test]
+fn an_identified_row_has_the_feature_of_its_peak_and_the_best_match_behind_it() {
+    let (lib, found) = one_ion();
+    let peaks: Vec<Peak> = peaks_of(&lib, &found, None, &settings());
+    let groups = cluster(&peaks, &lib, 10.0);
+    assert_eq!(groups.len(), 1);
+    let rows = identified_rows(&lib, &found, &peaks, &groups);
+    assert_eq!(rows.len(), 1, "two matches along one peak are one row");
+    let r = &rows[0];
+    assert_eq!((r.group, r.spot.ion, r.spot.run), (0, 0, 0));
+    assert_eq!((r.scan, r.csm_score, r.n_csms), (12, 8.0, 2));
+    assert_eq!(r.spot.evidence, Evidence::Identified);
+    assert!(r.feature.is_some());
 }

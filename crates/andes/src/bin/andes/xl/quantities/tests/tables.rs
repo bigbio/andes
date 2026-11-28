@@ -2,8 +2,9 @@
 
 use quant::lfq::{FeatureQuant, LfqParams};
 
-use super::super::library::{Precursor, Side};
-use super::super::Evidence;
+use super::super::groups::Support;
+use super::super::library::{Ion, Pair, Side, Sites};
+use super::super::{Evidence, Spot};
 use super::*;
 
 fn settings() -> Settings {
@@ -25,30 +26,69 @@ fn side(peptide: &str, site: usize) -> Side {
     }
 }
 
-fn precursor(charge: u8, residue_pair: &str) -> Precursor {
-    Precursor {
-        key: format!("DSS|AKA@2|GKG@2/{charge}"),
-        linker: "DSS".into(),
-        sides: [side("AKA", 2), side("GKG", 2)],
-        charge,
-        mono_mz: 500.0,
-        envelope: vec![0.4, 0.3, 0.2, 0.1],
-        isotope_share: 0.95,
-        residue_pair: residue_pair.into(),
+fn sites(a: usize) -> Sites {
+    Sites {
+        pair: 0,
+        key: format!("DSS|AKAK@{a}|GKG@2"),
+        sides: [side("AKAK", a), side("GKG", 2)],
+        residue_pair: format!("P:{a} -- P:9"),
         protein_pair: "P -- P".into(),
         link: "intra",
         q: 0.004,
     }
 }
 
-fn row(precursor: usize, run: usize, evidence: Evidence, area: f64, q: Option<f64>) -> Row {
+/// One peptide pair at the charges 3 and 4 (ions 0 and 1) with the site assignments 0
+/// (K2) and 1 (K4).
+fn library() -> Library {
+    let ion = |charge: u8| Ion {
+        pair: 0,
+        charge,
+        mono_mz: 500.0,
+        envelope: vec![0.4, 0.3, 0.2, 0.1],
+        isotope_share: 0.95,
+    };
+    Library {
+        pairs: vec![Pair {
+            key: "DSS|AKAK|GKG".into(),
+            linker: "DSS".into(),
+        }],
+        sites: vec![sites(2), sites(4)],
+        ions: vec![ion(3), ion(4)],
+        matches: Vec::new(),
+    }
+}
+
+fn group(index: u32, support: &[usize], resolved: bool) -> Group {
+    Group {
+        pair: 0,
+        index,
+        time: Some(100.0),
+        members: Vec::new(),
+        peaks: Vec::new(),
+        support: support
+            .iter()
+            .map(|&sites| Support {
+                sites,
+                runs: 1,
+                score: 1.0,
+            })
+            .collect(),
+        resolved,
+    }
+}
+
+fn row(group: usize, ion: usize, run: usize, evidence: Evidence, area: f64, q: Option<f64>) -> Row {
     Row {
-        precursor,
-        run,
-        evidence,
-        anchor_rt: 100.0,
-        anchor_sd_s: 5.0,
-        window_s: 40.0,
+        group,
+        spot: Spot {
+            ion,
+            run,
+            evidence,
+            rt: 100.0,
+            sd_s: 5.0,
+            window_s: 40.0,
+        },
         scan: 17,
         csm_score: 12.5,
         n_csms: 2,
@@ -71,26 +111,26 @@ fn row(precursor: usize, run: usize, evidence: Evidence, area: f64, q: Option<f6
 }
 
 #[test]
-fn a_residue_pair_is_the_sum_of_its_accepted_precursors_per_run() {
-    let lib = Library {
-        precursors: vec![
-            precursor(3, "P:2 -- P:9"),
-            precursor(4, "P:2 -- P:9"),
-            precursor(3, "P:5 -- P:9"),
-        ],
-        identifications: Vec::new(),
-    };
+fn a_residue_pair_is_the_sum_of_the_accepted_ions_of_its_resolved_group_per_run() {
+    let lib = library();
+    let groups = vec![
+        group(1, &[0], true),
+        group(2, &[0], false),
+        group(3, &[1, 0], false),
+    ];
     let rows = vec![
-        row(0, 0, Evidence::Identified, 100.0, Some(0.0)),
-        row(1, 0, Evidence::Identified, 50.0, Some(0.0)),
-        row(0, 1, Evidence::Transferred, 30.0, Some(0.01)),
-        row(1, 1, Evidence::Transferred, 999.0, Some(0.5)),
-        row(2, 1, Evidence::Transferred, 999.0, None),
+        row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0)),
+        row(0, 1, 0, Evidence::Identified, 50.0, Some(0.0)),
+        row(0, 0, 1, Evidence::Transferred, 30.0, Some(0.01)),
+        row(0, 1, 1, Evidence::Transferred, 999.0, Some(0.5)),
+        row(1, 0, 0, Evidence::Identified, 7000.0, Some(0.0)),
+        row(2, 0, 1, Evidence::Identified, 9000.0, Some(0.0)),
     ];
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("out.xl.residue_pairs.quant.tsv");
-    let n = write_residue_pairs(&path, &lib, &rows, &["a", "b"], &settings()).expect("written");
-    assert_eq!(n, 2);
+    let n = write_residue_pairs(&path, &lib, &groups, &rows, &["a", "b"], &settings())
+        .expect("written");
+    assert_eq!(n, 1, "the sites of the third group are resolved nowhere");
     let text = std::fs::read_to_string(&path).expect("read");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
@@ -101,45 +141,61 @@ fn a_residue_pair_is_the_sum_of_its_accepted_precursors_per_run() {
         lines[1],
         "P:2 -- P:9\tP -- P\tintra\t0.004000\t2\t150.0\t30.0"
     );
-    assert_eq!(lines[2], "P:5 -- P:9\tP -- P\tintra\t0.004000\t0\t\t");
+    assert_eq!(lines.len(), 2);
 }
 
 #[test]
-fn a_feature_row_carries_the_precursor_and_the_measurement() {
-    let lib = Library {
-        precursors: vec![precursor(3, "P:2 -- P:9")],
-        identifications: Vec::new(),
-    };
+fn a_feature_row_carries_the_group_its_sites_and_the_measurement() {
+    let lib = library();
+    let groups = vec![group(1, &[0], true), group(2, &[1, 0], false)];
     let s = settings();
-    let accepted = feature_row(
-        &row(0, 0, Evidence::Transferred, 30.0, Some(0.01)),
+    let resolved = feature_row(
+        &row(0, 1, 0, Evidence::Transferred, 30.0, Some(0.01)),
         &lib,
+        &groups,
+        true,
         "a",
         &s,
     );
-    assert_eq!(accepted.run, "a");
-    assert_eq!(accepted.precursor, "DSS|AKA@2|GKG@2/3");
-    assert_eq!(accepted.evidence, "transferred");
-    assert!(accepted.accepted);
-    assert_eq!(accepted.quantity, Some(30.0));
+    assert_eq!(resolved.run, "a");
+    assert_eq!(resolved.precursor, "DSS|AKAK@2|GKG@2/4#1");
+    assert_eq!(resolved.residue_pair, "P:2 -- P:9");
+    assert_eq!(resolved.evidence, "transferred");
+    assert!(resolved.accepted && resolved.site_resolved);
+    assert_eq!(resolved.quantity, Some(30.0));
     assert_eq!(
-        (accepted.alpha_peptide.as_str(), accepted.alpha_site),
-        ("AKA", 2)
+        (resolved.alpha_peptide.as_str(), resolved.alpha_site),
+        ("AKAK", 2)
     );
-    assert_eq!((accepted.charge, accepted.n_isotopes), (3, 4));
-    assert_eq!(accepted.anchor_sd_s, 5.0);
-    let rejected = feature_row(
-        &row(0, 0, Evidence::Transferred, 30.0, Some(0.5)),
+    assert_eq!((resolved.charge, resolved.n_isotopes), (4, 4));
+    assert_eq!((resolved.elution_group, resolved.anchor_sd_s), (1, 5.0));
+    assert_eq!(resolved.site_candidates, "P:2 -- P:9");
+    let ambiguous = feature_row(
+        &row(1, 0, 0, Evidence::Transferred, 30.0, Some(0.5)),
         &lib,
+        &groups,
+        true,
         "a",
         &s,
     );
-    assert!(!rejected.accepted);
+    assert_eq!(ambiguous.precursor, "DSS|AKAK@4|GKG@2/3#2");
+    assert!(!ambiguous.accepted && !ambiguous.site_resolved);
     assert_eq!(
-        rejected.quantity,
+        ambiguous.quantity,
         Some(30.0),
         "the value stays in the table"
     );
+    assert_eq!(ambiguous.site_candidates, "P:4 -- P:9 | P:2 -- P:9");
+}
+
+#[test]
+fn the_precursor_key_names_the_group_only_when_the_pair_has_several() {
+    let lib = library();
+    let g = group(1, &[0], true);
+    assert_eq!(precursor_key(&lib, &g, 3, false), "DSS|AKAK@2|GKG@2/3");
+    assert_eq!(precursor_key(&lib, &g, 3, true), "DSS|AKAK@2|GKG@2/3#1");
+    let groups = vec![group(1, &[0], true), group(2, &[1], true)];
+    assert_eq!(groups_per_pair(&groups).get(&0), Some(&2));
 }
 
 #[test]

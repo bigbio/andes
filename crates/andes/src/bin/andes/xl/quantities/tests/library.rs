@@ -94,15 +94,39 @@ fn the_peptidoform_has_no_flanking_residues() {
     assert_eq!(peptidoform(&peptide(b"AAK")), "AAK");
 }
 
+fn side(peptide: &str, site: usize, kind: &str) -> Side {
+    Side {
+        peptide: peptide.into(),
+        bare: peptide.into(),
+        site,
+        site_kind: kind.into(),
+    }
+}
+
 #[test]
 fn a_side_key_marks_a_terminal_link() {
-    let side = |kind: &str| Side {
-        peptide: "AAK".into(),
-        bare: "AAK".into(),
-        site: 1,
-        site_kind: kind.into(),
-    };
-    assert_eq!(side_key(&side("A")), "AAK@1");
-    assert_eq!(side_key(&side("nterm")), "AAK@1n");
-    assert_eq!(side_key(&side("cterm")), "AAK@1c");
+    assert_eq!(side_key(&side("AAK", 1, "A")), "AAK@1");
+    assert_eq!(side_key(&side("AAK", 1, "nterm")), "AAK@1n");
+    assert_eq!(side_key(&side("AAK", 1, "cterm")), "AAK@1c");
+}
+
+#[test]
+fn the_pair_key_has_no_sites_and_the_sites_key_orders_the_sides() {
+    let mut sides = [side("GKGK", 2, "K"), side("AKAK", 4, "K")];
+    let (pair, sites) = keys_of(&mut sides, "DSS");
+    assert_eq!(pair, "DSS|AKAK|GKGK");
+    assert_eq!(sites, "DSS|AKAK@4|GKGK@2");
+    assert_eq!(sides[0].peptide, "AKAK");
+    let mut isomer = [side("AKAK", 2, "K"), side("GKGK", 2, "K")];
+    let (same_pair, other_sites) = keys_of(&mut isomer, "DSS");
+    assert_eq!(same_pair, pair, "site isomers are one peptide pair");
+    assert_ne!(other_sites, sites);
+}
+
+#[test]
+fn a_pair_of_one_peptide_orders_its_sides_by_site() {
+    let mut sides = [side("AKAK", 4, "K"), side("AKAK", 2, "K")];
+    let (pair, sites) = keys_of(&mut sides, "BS3");
+    assert_eq!(pair, "BS3|AKAK|AKAK");
+    assert_eq!(sites, "BS3|AKAK@2|AKAK@4");
 }

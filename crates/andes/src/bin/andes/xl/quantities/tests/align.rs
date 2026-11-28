@@ -1,0 +1,170 @@
+//! Tests of the run alignment of a cross-link experiment: which linear peptides anchor it,
+//! the common time scale, and where a group is looked for in the runs that lack it.
+
+use model::amino_acid::AminoAcid;
+use model::modification::{ModLocation, Modification, ResidueSpec};
+
+use super::super::groups::Support;
+use super::*;
+
+/// The offset of each run's retention times against the first run, in seconds.
+const RUN_OFFSET_S: [f64; 3] = [0.0, 40.0, -25.0];
+const N_LINEAR: usize = 80;
+
+fn peptide(sequence: &[u8], modified: Option<(usize, bool)>) -> Peptide {
+    let mut residues: Vec<AminoAcid> = sequence
+        .iter()
+        .map(|&r| AminoAcid::standard(r).expect("standard residue"))
+        .collect();
+    if let Some((at, fixed)) = modified {
+        let m: &'static Modification = Box::leak(Box::new(Modification::new(
+            "test",
+            57.021464,
+            ResidueSpec::Specific(sequence[at]),
+            ModLocation::Anywhere,
+            fixed,
+        )));
+        residues[at].mod_ = Some(m);
+    }
+    Peptide::new(residues, b'K', b'A')
+}
+
+#[test]
+fn a_peptide_with_a_variable_modification_is_no_anchor() {
+    assert!(has_one_form(&peptide(b"ACDEK", None)));
+    assert!(
+        has_one_form(&peptide(b"ACDEK", Some((1, true)))),
+        "a fixed modification"
+    );
+    assert!(!has_one_form(&peptide(b"ACDEK", Some((4, false)))));
+}
+
+/// Linear peptides eluting every 60 s from 600 s on, in every run at the run's offset.
+fn linear() -> Vec<BTreeMap<LinearKey, f64>> {
+    RUN_OFFSET_S
+        .iter()
+        .map(|offset| {
+            (0..N_LINEAR)
+                .map(|i| ((i as u64, 2u8), 600.0 + 60.0 * i as f64 + offset))
+                .collect()
+        })
+        .collect()
+}
+
+fn peak(ion: usize, run: usize, rt: f64, area: f64) -> Peak {
+    Peak {
+        matched: 0,
+        ion,
+        run,
+        rt,
+        time: None,
+        area,
+    }
+}
+
+fn group(members: Vec<usize>) -> Group {
+    Group {
+        pair: 0,
+        index: 1,
+        time: Some(0.0),
+        peaks: members.clone(),
+        members,
+        support: vec![Support {
+            sites: 0,
+            runs: 1,
+            score: 1.0,
+        }],
+        resolved: true,
+    }
+}
+
+#[test]
+fn runs_are_put_on_one_time_scale_by_their_linear_peptides() {
+    let aligned = fit(&[], &[], &linear(), 3);
+    assert_eq!(aligned.counts.aligned_runs, 3);
+    assert_eq!(aligned.counts.linear_anchors, N_LINEAR);
+    assert_eq!(aligned.counts.xl_anchors, 0);
+    let at = |run: usize| {
+        aligned
+            .time(run, 2000.0 + RUN_OFFSET_S[run])
+            .expect("aligned")
+    };
+    assert!((at(0) - at(1)).abs() < 1.0, "{} vs {}", at(0), at(1));
+    assert!((at(0) - at(2)).abs() < 1.0, "{} vs {}", at(0), at(2));
+    assert!(aligned.residual_sd_s() < 1.0, "{}", aligned.residual_sd_s());
+    assert_eq!(aligned.time(7, 2000.0), None, "no such run");
+}
+
+#[test]
+fn too_few_shared_peptides_leave_the_runs_unaligned() {
+    let few: Vec<BTreeMap<LinearKey, f64>> = linear()
+        .into_iter()
+        .map(|run| run.into_iter().take(5).collect())
+        .collect();
+    let aligned = fit(&[], &[], &few, 3);
+    assert_eq!(aligned.counts.aligned_runs, 0);
+    assert_eq!(aligned.time(0, 700.0), None);
+    assert_eq!(aligned.residual_sd_s(), 0.0);
+}
+
+#[test]
+fn the_apex_of_a_group_in_a_run_is_that_of_its_largest_member() {
+    let peaks = vec![
+        peak(0, 0, 1000.0, 5.0),
+        peak(1, 0, 1002.0, 50.0),
+        peak(0, 1, 1040.0, 7.0),
+    ];
+    let apexes = group_apexes(&[group(vec![0, 1, 2])], &peaks);
+    assert_eq!(apexes.len(), 1);
+    assert_eq!(apexes[0].get(&0), Some(&1002.0));
+    assert_eq!(apexes[0].get(&1), Some(&1040.0));
+    assert_eq!(apexes[0].get(&2), None);
+}
+
+#[test]
+fn a_group_is_transferred_to_the_other_charge_at_its_apex_and_to_other_runs_by_alignment() {
+    let peaks = vec![
+        peak(0, 0, 2000.0, 5.0),
+        peak(1, 1, 2000.0 + RUN_OFFSET_S[1], 50.0),
+    ];
+    let groups = vec![group(vec![0, 1])];
+    let aligned = fit(&groups, &peaks, &linear(), 3);
+    assert_eq!(aligned.counts.xl_anchors, 1);
+    let found = transfers(&groups, &peaks, &aligned, 3);
+    assert_eq!(
+        found.len(),
+        4,
+        "two ions in three runs, less the two features"
+    );
+    let of = |ion: usize, run: usize| {
+        found
+            .iter()
+            .find(|t| t.ion == ion && t.run == run)
+            .unwrap_or_else(|| panic!("no transfer of ion {ion} to run {run}"))
+    };
+    assert_eq!(
+        (of(1, 0).rt, of(1, 0).sd_s),
+        (2000.0, 0.0),
+        "at the apex of the other charge"
+    );
+    assert_eq!((of(0, 1).rt, of(0, 1).sd_s), (2040.0, 0.0));
+    for ion in 0..2 {
+        let t = of(ion, 2);
+        assert!((t.rt - (2000.0 + RUN_OFFSET_S[2])).abs() < 2.0, "{t:?}");
+        assert!(t.sd_s.is_finite() && t.sd_s >= 0.0);
+        assert_eq!(t.group, 0);
+    }
+}
+
+#[test]
+fn nothing_is_transferred_into_a_run_that_is_not_aligned() {
+    let peaks = vec![peak(0, 0, 2000.0, 5.0)];
+    let groups = vec![group(vec![0])];
+    let mut two_runs = linear();
+    two_runs[2].clear();
+    let aligned = fit(&groups, &peaks, &two_runs, 3);
+    assert_eq!(aligned.counts.aligned_runs, 2);
+    let found = transfers(&groups, &peaks, &aligned, 3);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].ion, found[0].run), (0, 1));
+}

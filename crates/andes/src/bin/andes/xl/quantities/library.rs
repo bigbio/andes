@@ -1,8 +1,12 @@
-//! The precursors that are quantified: one per cross-linked peptide pair, link sites and
-//! charge, taken from the target cross-link spectrum matches whose residue pair passes the
-//! identification threshold, with the run and retention time of each identification.
+//! What is quantified of a cross-link search: the cross-linked peptide pairs of the accepted
+//! target matches, their ions (one per charge), the link sites the matches assign and the
+//! matches themselves with the run and retention time of each.
+//!
+//! A peptide pair is kept apart from its link sites: two matches of one pair that differ in
+//! the linked residues have one mass, and whether they are one elution peak or two is
+//! decided on the chromatogram (`groups`), not here.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use model::mass::PROTON;
 use model::peptide::Peptide;
@@ -15,7 +19,7 @@ use super::{Search, Settings, ENVELOPE_ISOTOPES, ISOTOPE_COVERAGE, MAX_ISOTOPES,
 use crate::quant::run::RunMs1;
 use crate::xl::fdr::XlRun;
 
-/// One peptide of a cross-linked pair.
+/// One peptide of a cross-linked pair with its link site.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Side {
     /// The peptide with its modifications, without the link.
@@ -27,18 +31,21 @@ pub(crate) struct Side {
     pub(crate) site_kind: String,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct Precursor {
+/// A cross-linked peptide pair: the linker and both peptides with their modifications.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Pair {
+    /// `linker|peptide|peptide`, the peptides in sorted order.
     pub(crate) key: String,
     pub(crate) linker: String,
+}
+
+/// The link sites that a match assigns to a peptide pair.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sites {
+    pub(crate) pair: usize,
+    /// `linker|peptide@site|peptide@site`, the sides in sorted order.
+    pub(crate) key: String,
     pub(crate) sides: [Side; 2],
-    pub(crate) charge: u8,
-    /// The theoretical monoisotopic m/z.
-    pub(crate) mono_mz: f64,
-    /// The traced isotopes, summing to one.
-    pub(crate) envelope: Vec<f64>,
-    /// The share of the whole isotope envelope that the traced isotopes hold.
-    pub(crate) isotope_share: f64,
     pub(crate) residue_pair: String,
     pub(crate) protein_pair: String,
     pub(crate) link: &'static str,
@@ -46,21 +53,38 @@ pub(crate) struct Precursor {
     pub(crate) q: f64,
 }
 
-/// The best cross-link spectrum match of a precursor in a run.
+/// A peptide pair at one charge.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Identification {
-    pub(crate) precursor: usize,
+pub(crate) struct Ion {
+    pub(crate) pair: usize,
+    pub(crate) charge: u8,
+    /// The theoretical monoisotopic m/z.
+    pub(crate) mono_mz: f64,
+    /// The traced isotopes, summing to one.
+    pub(crate) envelope: Vec<f64>,
+    /// The share of the whole isotope envelope that the traced isotopes hold.
+    pub(crate) isotope_share: f64,
+}
+
+/// An accepted target cross-link spectrum match.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Match {
+    pub(crate) ion: usize,
+    pub(crate) sites: usize,
     pub(crate) run: usize,
+    /// The retention time of the spectrum, in seconds.
     pub(crate) rt: f64,
     pub(crate) scan: i32,
     pub(crate) score: f64,
-    pub(crate) n_csms: u32,
 }
 
+#[derive(Debug, Default)]
 pub(crate) struct Library {
-    pub(crate) precursors: Vec<Precursor>,
-    /// One per precursor and run, ordered by precursor and run.
-    pub(crate) identifications: Vec<Identification>,
+    pub(crate) pairs: Vec<Pair>,
+    pub(crate) sites: Vec<Sites>,
+    pub(crate) ions: Vec<Ion>,
+    /// Ordered by ion, run, retention time and scan.
+    pub(crate) matches: Vec<Match>,
 }
 
 /// The peptide with its modifications as `to_proforma` writes it, without the flanking residues.
@@ -144,44 +168,85 @@ pub(super) fn traced_envelope(full: &[f64]) -> (Vec<f64>, f64) {
     (full[..k].iter().map(|v| v / kept).collect(), kept / total)
 }
 
-fn precursor_of(
-    csm: &Csm,
-    run: &XlRun,
-    search: &Search<'_>,
-    residue_pair: &str,
-    link: &'static str,
-    q: f64,
-) -> Precursor {
-    let table = &run.table;
-    let pa = &table.peptides()[csm.alpha.pep as usize];
-    let pb = &table.peptides()[csm.beta.pep as usize];
-    let mut sides = [side_of(&csm.alpha, pa), side_of(&csm.beta, pb)];
+/// The sides of a match in sorted order and the keys of its peptide pair and of its sites.
+fn keys_of(sides: &mut [Side; 2], linker: &str) -> (String, String) {
     if side_key(&sides[1]) < side_key(&sides[0]) {
         sides.swap(0, 1);
     }
-    let charge = csm.charge.max(1);
-    let neutral = pa.peptide.mass() + pb.peptide.mass() + run.linker.intact;
-    let (envelope, isotope_share) = traced_envelope(
-        &pair_formula(&pa.peptide, &pb.peptide, &run.linker).envelope(ENVELOPE_ISOTOPES),
-    );
-    let (_, protein_pair) = crate::xl::fdr::pair_keys(csm, table, search.prepared);
-    Precursor {
-        key: format!(
-            "{}|{}|{}/{charge}",
-            run.linker.name,
-            side_key(&sides[0]),
-            side_key(&sides[1])
-        ),
-        linker: run.linker.name.clone(),
-        sides,
-        charge,
-        mono_mz: neutral / f64::from(charge) + PROTON,
-        envelope,
-        isotope_share,
-        residue_pair: residue_pair.to_string(),
-        protein_pair,
-        link,
-        q,
+    (
+        format!("{linker}|{}|{}", sides[0].peptide, sides[1].peptide),
+        format!("{linker}|{}|{}", side_key(&sides[0]), side_key(&sides[1])),
+    )
+}
+
+/// Interns the pairs, sites and ions of the accepted matches by their keys.
+#[derive(Default)]
+struct Builder {
+    pairs: BTreeMap<String, usize>,
+    sites: BTreeMap<String, usize>,
+    ions: BTreeMap<(usize, u8), usize>,
+    lib: Library,
+}
+
+impl Builder {
+    fn pair(&mut self, key: String, linker: &str) -> usize {
+        let next = self.lib.pairs.len();
+        let id = *self.pairs.entry(key.clone()).or_insert(next);
+        if id == next {
+            self.lib.pairs.push(Pair {
+                key,
+                linker: linker.to_string(),
+            });
+        }
+        id
+    }
+
+    fn add(
+        &mut self,
+        csm: &Csm,
+        run: &XlRun,
+        search: &Search<'_>,
+        residue_pair: &str,
+        link: &'static str,
+        q: f64,
+    ) -> (usize, usize) {
+        let table = &run.table;
+        let pa = &table.peptides()[csm.alpha.pep as usize];
+        let pb = &table.peptides()[csm.beta.pep as usize];
+        let mut sides = [side_of(&csm.alpha, pa), side_of(&csm.beta, pb)];
+        let (pair_key, sites_key) = keys_of(&mut sides, &run.linker.name);
+        let pair = self.pair(pair_key, &run.linker.name);
+        let next = self.lib.sites.len();
+        let sites = *self.sites.entry(sites_key.clone()).or_insert(next);
+        if sites == next {
+            let (_, protein_pair) = crate::xl::fdr::pair_keys(csm, table, search.prepared);
+            self.lib.sites.push(Sites {
+                pair,
+                key: sites_key,
+                sides,
+                residue_pair: residue_pair.to_string(),
+                protein_pair,
+                link,
+                q,
+            });
+        }
+        let charge = csm.charge.max(1);
+        let next = self.lib.ions.len();
+        let ion = *self.ions.entry((pair, charge)).or_insert(next);
+        if ion == next {
+            let neutral = pa.peptide.mass() + pb.peptide.mass() + run.linker.intact;
+            let (envelope, isotope_share) = traced_envelope(
+                &pair_formula(&pa.peptide, &pb.peptide, &run.linker).envelope(ENVELOPE_ISOTOPES),
+            );
+            self.lib.ions.push(Ion {
+                pair,
+                charge,
+                mono_mz: neutral / f64::from(charge) + PROTON,
+                envelope,
+                isotope_share,
+            });
+        }
+        (ion, sites)
     }
 }
 
@@ -193,8 +258,7 @@ pub(super) fn build(
 ) -> Library {
     let levels = search.levels;
     let qvalues = accept::qvalues(search, cohort);
-    let mut by_key: BTreeMap<String, Precursor> = BTreeMap::new();
-    let mut found: Vec<(String, Identification)> = Vec::new();
+    let mut builder = Builder::default();
     let (mut no_rt, mut no_run) = (0usize, 0usize);
     for ((item, &row), q) in levels.csm_items.iter().zip(&levels.csm_rows).zip(qvalues) {
         let Some((match_q, q)) = q else {
@@ -215,7 +279,7 @@ pub(super) fn build(
             no_run += 1;
             continue;
         };
-        let p = precursor_of(
+        let (ion, sites) = builder.add(
             csm,
             &search.linkers[result.linker],
             search,
@@ -223,19 +287,14 @@ pub(super) fn build(
             item.link.name(),
             q,
         );
-        let key = p.key.clone();
-        by_key.entry(key.clone()).or_insert(p);
-        found.push((
-            key,
-            Identification {
-                precursor: 0,
-                run,
-                rt,
-                scan: spec.scan.unwrap_or(0),
-                score: search.score[row].unwrap_or(f64::NEG_INFINITY),
-                n_csms: 1,
-            },
-        ));
+        builder.lib.matches.push(Match {
+            ion,
+            sites,
+            run,
+            rt,
+            scan: spec.scan.unwrap_or(0),
+            score: search.score[row].unwrap_or(f64::NEG_INFINITY),
+        });
     }
     if no_rt + no_run > 0 {
         log::warn!(
@@ -245,29 +304,14 @@ pub(super) fn build(
             no_rt + no_run
         );
     }
-    let index: HashMap<&str, usize> = by_key
-        .keys()
-        .enumerate()
-        .map(|(i, k)| (k.as_str(), i))
-        .collect();
-    let mut best: BTreeMap<(usize, usize), Identification> = BTreeMap::new();
-    for (key, mut id) in found {
-        id.precursor = index[key.as_str()];
-        best.entry((id.precursor, id.run))
-            .and_modify(|kept| {
-                let n = kept.n_csms + 1;
-                if id.score > kept.score || (id.score == kept.score && id.scan < kept.scan) {
-                    *kept = id.clone();
-                }
-                kept.n_csms = n;
-            })
-            .or_insert(id);
-    }
-    drop(index);
-    Library {
-        precursors: by_key.into_values().collect(),
-        identifications: best.into_values().collect(),
-    }
+    let mut lib = builder.lib;
+    lib.matches.sort_by(|a, b| {
+        (a.ion, a.run)
+            .cmp(&(b.ion, b.run))
+            .then(a.rt.total_cmp(&b.rt))
+            .then(a.scan.cmp(&b.scan))
+    });
+    lib
 }
 
 #[cfg(test)]

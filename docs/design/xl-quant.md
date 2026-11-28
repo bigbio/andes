@@ -1,6 +1,8 @@
 # Design: label-free quantification of non-cleavable cross-links
 
-Status: design proposal, not implemented.
+Status: P0 to P3 are implemented (`--xl --lfq`, `--mbr`), and of P4 the residue-pair matrix
+of site-resolved quantities. §5a lists what was built, where it departs from the plan below
+and what the data showed. The roll-up, statistics and export of D6 to D8 are open.
 
 Decided: label-free MS1 quantification with match-between-runs comes first. Isotope-labelled
 linkers, TMT and DIA come later (§7).
@@ -188,9 +190,10 @@ A cross-link precursor is keyed by
   the intact mass the search uses.
 - **Number of isotopes** is chosen by envelope coverage, as glyco does (4 to 14 isotopes
   covering 95 %). A fixed four is not enough for 3–6 kDa precursors at charge 3 to 7.
-- **Monoisotope checks.** The fixed `min_mono_share` of `LfqParams` (0.3) cannot apply: at
-  these masses the monoisotopic peak is a small share of the envelope. Monoisotope errors
-  are caught by the envelope cosine and the M−1 trace of `evidence.rs` instead.
+- **Monoisotope checks.** `min_mono_share` of `LfqParams` (0.3) is relative to the
+  theoretical share of the monoisotopic peak, so it would still apply; it is not used,
+  because at these masses that peak holds a few percent of the envelope and its area is
+  noise in a weak feature. A wrong monoisotope shows in the cosine over all traced isotopes.
 - **m/z used.** The search accepts isotope offsets 0..2, so quantification uses the
   theoretical monoisotopic m/z, never the reported precursor m/z.
 
@@ -331,6 +334,52 @@ There is one reviewable PR per phase, and each is measured on the benchmark befo
 | P3 | Match between runs (D5): joint library and alignment, class-stratified transfer q-values, `--mbr`, the staged `andes quant` path, the cohort `xl-quant` stage. | new outputs | false-transfer rate (§6) |
 | P4 | Roll-up and reporting (D6 to D9): `quant::rollup`, residue-pair, site-isomer-group and protein-pair tables, protein fold changes, MSstats export, SDRF condition, `statistics.log`, DOCS.md. The harness gains a `site_group` column and applies the same rule to every arm, the Skyline reference included. | new outputs | dilution accuracy, FDP of differential calls, the site-isomer counterexample (§6) |
 | P5 | andes numbers next to the reference in the generated tables of `docs/benchmarks/xl/quant/README.md`; README row. | docs | — |
+
+## 5a. What was built, and what the data changed
+
+`crates/quant/src/envelope.rs` and `crates/andes/src/bin/andes/xl/quantities*` implement P1
+to P3. Where they differ from §4, the measurement on the HSA dilution series decided it.
+
+- **Elution groups carry D2.** The unit of measurement is not a precursor with sites but a
+  peptide pair at one charge. The features of all matches of a peptide pair, whatever sites
+  and charge they name, are grouped on the common time scale of the aligned runs; a group is
+  measured once per charge and run.
+  - Reason: after alignment, 30 % of the cross-run pairs of one identified precursor (with
+    sites) lay more than a minute apart, and 36 of 385 precursors shared a peak with a site
+    isomer in some run. One key covered several peaks and one peak had several keys.
+  - A group is site-resolved when its matches name one pair of sites and no other group of
+    the peptide pair has more support for it (runs with such a match, then score). Only
+    site-resolved groups enter a residue pair. The site margin is not implemented; until it
+    is, one match with a poorly localised site still resolves a group.
+- **Measurement.** A feature finder of its own (`quant::envelope`) instead of
+  `lfq::quantify_at` or `evidence.rs`, whose four fixed isotopes hold about two thirds of a
+  5 kDa envelope. It traces the isotopes of 95 % coverage, finds the peak on a pattern
+  signal and fits the envelope amplitude without the isotopes that carry interference.
+- **No chromatography parameter.** The peak width of a run is estimated from the
+  autocorrelation of its pattern traces (3.6 to 5.7 s standard deviation over the 15 runs,
+  with MS1 scans 0.4 s apart) and sets smoothing, apex prior and window. The first version
+  used the linear defaults (five-point smoothing, a climb of 12 scans, ±60 s) and cut the
+  peaks to 7-14 s; its median absolute error at the tenfold dilution was 1.46 log2.
+- **Anchors (D1, D5).** Linear peptides are anchors only without a variable modification,
+  and with the apex of the largest feature around any of their matches.
+  - With every confident linear peptide and the feature at its best match, 28 % of the
+    anchors of two replicate injections differed by more than 30 s after a local fit, and
+    two charges of one peptide in one run by a median of 115 s. A peptide that carries the
+    linker's mono-link has positional isomers of one mass, as a cross-link has.
+  - Without modified peptides: 2 to 4 % outliers between replicates, 0.8 s between charges,
+    6 to 9 s residual standard deviation. About 100 anchors a run remain on this sample.
+- **Decoys (D5).** A transfer competes with the same envelope at a shifted mass only. The
+  same mass at a shifted retention time, the second decoy of the linear path, finds real
+  features of site isomers; with it no transfer had a q-value below 0.04.
+- **Transfer model (D5).** The transfers are not scored by the linear transfer model. The
+  score is the cube of the envelope cosine, times the retention-time prior at the apex,
+  times the square root of the relative height; the picked target-decoy competition gives
+  `quant_q`. The class-stratified joint model remains the plan.
+- **`--xl-cohort-fdr` (D10).** A second new flag. The pair score alone accepts 109 residue
+  pairs at 5 % on the 15 runs, the rescored cohort list 166, so the cohort stage has to run
+  between search and quantification until it is a stage of `andes cohort`.
+- **Open from P1 to P3:** `.xl.csms.parquet`, the site margin, linear precursors in the
+  claims library, the staged `andes quant` path and the cohort `xl-quant` stage.
 
 ## 6. Benchmarks and acceptance targets
 

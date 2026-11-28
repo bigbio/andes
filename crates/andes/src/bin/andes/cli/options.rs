@@ -506,8 +506,8 @@ pub(crate) struct SearchArgs {
 
     /// With --xl --lfq: q-value threshold of the quantified cross-links
     ///
-    /// A cross-linked precursor is quantified when a target cross-link spectrum match of it
-    /// has a q-value at or below this, and the residue pair of that match too. The q-values
+    /// A cross-linked peptide pair is quantified when a target cross-link spectrum match of
+    /// it has a q-value at or below this, and the residue pair of that match too. The q-values
     /// are those of this search (<base>.xl.tsv and <base>.xl.residue_pairs.tsv), or those of
     /// --xl-cohort-fdr. With few cross-links, as from one purified protein or complex, the
     /// pair score alone accepts little at 1 %: run `andes cohort xl-fdr` on the search's
@@ -591,8 +591,8 @@ pub(crate) struct SearchArgs {
     /// quantms.feature.parquet. mzML, Thermo .raw and Bruker .d input (a .d's MS1 frames
     /// are summed over ion mobility). With --glyco it quantifies intact glycopeptides
     /// instead (see --glyco). With --xl it quantifies the cross-linked peptide pairs
-    /// instead: the precursors of the cross-link spectrum matches at --xl-fdr, on their
-    /// whole isotope envelope, into <base>.xl.features.parquet and
+    /// instead: the elution peaks of the peptide pairs of the cross-link spectrum matches at
+    /// --xl-fdr, on their whole isotope envelope, into <base>.xl.features.parquet and
     /// <base>.xl.residue_pairs.quant.tsv (DOCS.md, cross-link quantification).
     #[arg(long, help_heading = H_QUANT)]
     pub(crate) lfq: bool,
@@ -636,13 +636,14 @@ pub(crate) struct SearchArgs {
     /// their own target/decoy competition. Transferred rows say so in the Evidence column of
     /// .glyco.lfq.tsv. Details: DOCS.md §9.
     ///
-    /// With --xl --lfq (no --rescore needed): every quantified cross-link is measured in
-    /// each run that did not identify it, around the retention time that a joint alignment
-    /// of the runs predicts. The alignment is fitted on the MS1 features of the cross-links
-    /// and of the linear peptides identified in the same spectra. Each transfer competes
-    /// with a decoy feature (the same isotope envelope at a shifted mass, or the same mass
-    /// at a shifted retention time); its q-value is `quant_q` in <base>.xl.features.parquet
-    /// and --quant-transfer-fdr the threshold of an accepted quantity.
+    /// With --xl --lfq (no --rescore needed): every charge of an elution group of a
+    /// cross-linked peptide pair is measured in each run where it has no feature, around
+    /// the retention time that a joint alignment of the runs predicts. The alignment is
+    /// fitted on the MS1 features of the linear peptides without a variable modification
+    /// that were identified in the same spectra, and of the cross-links. Each transfer
+    /// competes with a decoy feature (the same isotope envelope at a shifted mass); its
+    /// q-value is `quant_q` in <base>.xl.features.parquet and --quant-transfer-fdr the
+    /// threshold of an accepted quantity.
     #[arg(long, help_heading = H_QUANT)]
     pub(crate) mbr: bool,
 

@@ -1,11 +1,11 @@
 //! Tests of the cross-link MS1 measurement: the elution width of a run, what follows from it,
-//! and the decoy each row competes with.
+//! and the decoy each spot competes with.
 
 use model::mass::ISOTOPE;
 use model::Tolerance;
 use quant::ms1::Ms1Scan;
 
-use super::super::library::{Precursor, Side};
+use super::super::library::{Ion, Pair};
 use super::*;
 
 const ENVELOPE: [f64; 5] = [0.15, 0.30, 0.28, 0.17, 0.10];
@@ -27,35 +27,24 @@ fn settings() -> Settings {
     }
 }
 
-fn side(peptide: &str) -> Side {
-    Side {
-        peptide: peptide.into(),
-        bare: peptide.into(),
-        site: 2,
-        site_kind: "K".into(),
-    }
-}
-
 fn library() -> Library {
     Library {
-        precursors: vec![Precursor {
-            key: "DSS|AKA@2|GKG@2/4".into(),
+        pairs: vec![Pair {
+            key: "DSS|AKA|GKG".into(),
             linker: "DSS".into(),
-            sides: [side("AKA"), side("GKG")],
+        }],
+        ions: vec![Ion {
+            pair: 0,
             charge: CHARGE,
             mono_mz: MONO,
             envelope: ENVELOPE.to_vec(),
             isotope_share: 0.9,
-            residue_pair: "P:2 -- P:9".into(),
-            protein_pair: "P -- P".into(),
-            link: "intra",
-            q: 0.0,
         }],
-        identifications: Vec::new(),
+        ..Library::default()
     }
 }
 
-/// A run of 600 s with the precursor eluting at each of `apexes`.
+/// A run of 600 s with the ion eluting at each of `apexes`.
 fn run(apexes: &[f64]) -> Ms1RunIndex {
     let scans = (0..(600.0 / STEP_S) as usize)
         .map(|i| {
@@ -83,23 +72,21 @@ fn run(apexes: &[f64]) -> Ms1RunIndex {
     Ms1RunIndex::new(scans)
 }
 
-fn row(evidence: Evidence, precursor: usize, run: usize, anchor_rt: f64) -> Row {
-    Row {
-        precursor,
+fn spot(evidence: Evidence, ion: usize, run: usize, rt: f64) -> Spot {
+    Spot {
+        ion,
         run,
         evidence,
-        anchor_rt,
-        anchor_sd_s: 0.0,
+        rt,
+        sd_s: 0.0,
         window_s: 0.0,
-        scan: 0,
-        csm_score: f64::NAN,
-        n_csms: 0,
-        feature: None,
-        decoy: None,
-        score: None,
-        q: None,
     }
 }
+
+const SCALE: PeakScale = PeakScale {
+    sd_s: PEAK_SD_S,
+    step_s: STEP_S,
+};
 
 #[test]
 fn the_peak_scale_of_a_run_is_the_width_of_its_elution_peaks() {
@@ -140,19 +127,19 @@ fn the_smoothing_and_the_climb_follow_the_peak_width() {
 }
 
 #[test]
-fn an_identification_is_looked_for_within_a_peak_width_of_its_spectrum() {
+fn a_match_is_looked_for_within_a_peak_width_of_its_spectrum() {
     let scale = PeakScale {
         sd_s: 5.0,
         step_s: 0.5,
     };
-    let (sd, window) = identified_prior(&settings(), scale);
+    let (sd, window) = match_prior(&settings(), scale);
     assert!((sd - FWHM_PER_SD * 5.0).abs() < 1e-12);
     assert!((window - (4.0 * sd + 4.0 * 5.0)).abs() < 1e-9);
     let given = Settings {
         rt_window_s: Some(33.0),
         ..settings()
     };
-    assert_eq!(identified_prior(&given, scale), (sd, 33.0));
+    assert_eq!(match_prior(&given, scale), (sd, 33.0));
 }
 
 #[test]
@@ -162,81 +149,57 @@ fn a_transfer_is_looked_for_within_the_prediction_error_and_a_peak_width() {
         step_s: 0.5,
     };
     let t = Transfer {
-        precursor: 7,
+        group: 5,
+        ion: 7,
         run: 2,
         rt: 1234.0,
         sd_s: 4.0,
     };
-    let r = transfer_row(&t, scale);
-    assert_eq!(
-        (r.precursor, r.run, r.evidence),
-        (7, 2, Evidence::Transferred)
+    let s = transfer_spot(&t, scale);
+    assert_eq!((s.ion, s.run, s.evidence), (7, 2, Evidence::Transferred));
+    assert_eq!(s.rt, 1234.0);
+    assert!((s.sd_s - 5.0).abs() < 1e-12);
+    assert!((s.window_s - (4.0 * 5.0 + 4.0 * 3.0)).abs() < 1e-9);
+    let exact = transfer_spot(&Transfer { sd_s: 0.0, ..t }, scale);
+    assert!(
+        (exact.sd_s - 3.0).abs() < 1e-12,
+        "the apex of another charge in the run"
     );
-    assert_eq!(r.anchor_rt, 1234.0);
-    assert!((r.anchor_sd_s - 5.0).abs() < 1e-12);
-    assert!((r.window_s - (4.0 * 5.0 + 4.0 * 3.0)).abs() < 1e-9);
-    let exact = transfer_row(&Transfer { sd_s: 0.0, ..t }, scale);
-    assert!((exact.anchor_sd_s - 3.0).abs() < 1e-12);
 }
 
 #[test]
-fn an_identification_competes_with_a_shifted_mass_and_transfers_with_either_decoy() {
-    let all = |r: &Row| {
-        probes(
-            r.precursor as u32,
-            r.run as u16,
-            MONO,
-            CHARGE,
-            r.anchor_rt,
-            5.0,
-            4.0,
-            (0.0, 6000.0),
-        )
-    };
-    let (mut by_mass, mut by_rt) = (0, 0);
-    for precursor in 0..40 {
-        for run in 0..5 {
-            let id = row(Evidence::Identified, precursor, run, 3000.0);
-            let probes = all(&id);
-            let decoy = decoy_of(&id, &probes).expect("decoy");
+fn a_spot_competes_with_the_same_envelope_at_a_shifted_mass_and_the_same_time() {
+    for evidence in [Evidence::Identified, Evidence::Transferred] {
+        for ion in 0..20 {
+            let s = spot(evidence, ion, 3, 3000.0);
+            let all = probes(
+                s.ion as u32,
+                s.run as u16,
+                MONO,
+                CHARGE,
+                s.rt,
+                5.0,
+                4.0,
+                (0.0, 6000.0),
+            );
+            let decoy = decoy_of(&all).expect("decoy");
             assert!(matches!(decoy.kind, Hypothesis::MassShiftDecoy(_)));
-            let transfer = row(Evidence::Transferred, precursor, run, 3000.0);
-            let decoy = decoy_of(&transfer, &probes).expect("decoy");
-            assert_eq!(decoy_of(&transfer, &probes), Some(decoy));
-            match decoy.kind {
-                Hypothesis::MassShiftDecoy(_) => {
-                    by_mass += 1;
-                    assert_eq!(decoy.t_hat, 3000.0);
-                    assert!((decoy.mz - MONO).abs() > 1.0);
-                }
-                Hypothesis::RtShiftDecoy => {
-                    by_rt += 1;
-                    assert_eq!(decoy.mz, MONO);
-                    assert!((decoy.t_hat - 3000.0).abs() >= 8.0 * 5.0 + 4.0 * 4.0);
-                }
-                other => panic!("{other:?} is not a decoy"),
-            }
+            assert_eq!(decoy.t_hat, 3000.0);
+            assert!((decoy.mz - MONO).abs() > 1.0);
         }
     }
-    assert!(
-        by_mass >= 60 && by_rt >= 60,
-        "{by_mass} by mass, {by_rt} by retention time"
-    );
+    assert_eq!(decoy_of(&[]), None);
 }
 
 #[test]
-fn a_row_is_measured_at_its_peak_and_its_decoy_finds_nothing() {
+fn a_spot_is_measured_at_its_peak_and_its_decoy_finds_nothing() {
     let ms1 = run(&[100.0]);
     let lib = library();
-    let scale = PeakScale {
-        sd_s: PEAK_SD_S,
-        step_s: STEP_S,
-    };
     let s = settings();
-    let (sd, window) = identified_prior(&s, scale);
-    let mut id = row(Evidence::Identified, 0, 0, 94.0);
-    (id.anchor_sd_s, id.window_s) = (sd, window);
-    let (feature, decoy) = measure_row(&ms1, &lib, &id, &s, scale);
+    let (sd, window) = match_prior(&s, SCALE);
+    let mut id = spot(Evidence::Identified, 0, 0, 94.0);
+    (id.sd_s, id.window_s) = (sd, window);
+    let (feature, decoy) = measure_spot(&ms1, &lib, &id, &s, SCALE);
     let feature = feature.expect("feature");
     assert!((feature.apex_rt - 100.0).abs() <= 1.0, "{feature:?}");
     assert!(feature.cosine > 0.999);
@@ -247,36 +210,91 @@ fn a_row_is_measured_at_its_peak_and_its_decoy_finds_nothing() {
         feature.area
     );
     assert_eq!(decoy, None);
-    let far = transfer_row(
+    let far = transfer_spot(
         &Transfer {
-            precursor: 0,
+            group: 0,
+            ion: 0,
             run: 0,
             rt: 400.0,
             sd_s: 3.0,
         },
-        scale,
+        SCALE,
     );
-    assert_eq!(measure_row(&ms1, &lib, &far, &s, scale), (None, None));
+    assert_eq!(measure_spot(&ms1, &lib, &far, &s, SCALE), (None, None));
 }
 
 #[test]
-fn a_linear_anchor_enters_with_the_apex_of_its_feature() {
+fn two_matches_along_one_peak_give_the_same_feature() {
     let ms1 = run(&[100.0]);
-    let scale = PeakScale {
-        sd_s: PEAK_SD_S,
-        step_s: STEP_S,
+    let lib = library();
+    let s = settings();
+    let (sd, window) = match_prior(&s, SCALE);
+    let at = |rt: f64| {
+        let mut id = spot(Evidence::Identified, 0, 0, rt);
+        (id.sd_s, id.window_s) = (sd, window);
+        measure_spot(&ms1, &lib, &id, &s, SCALE).0.expect("feature")
     };
-    let anchor = |rt: f64, mono_mz: f64| LinearAnchor {
+    let (early, late) = (at(95.0), at(106.0));
+    assert_eq!(early.apex_rt, late.apex_rt);
+    assert!((early.area - late.area).abs() / early.area < 1e-6);
+}
+
+#[test]
+fn a_linear_anchor_enters_with_the_apex_of_its_largest_feature() {
+    let ms1 = run(&[100.0]);
+    let anchor = |rts: &[f64], mono_mz: f64| LinearAnchor {
         key: (1, CHARGE),
-        rt,
+        rts: rts.to_vec(),
         mono_mz,
         charge: CHARGE,
         envelope: ENVELOPE.to_vec(),
     };
-    let apex = linear_apex(&ms1, &anchor(105.0, MONO), &settings(), scale).expect("apex");
+    let apex = linear_apex(&ms1, &anchor(&[105.0], MONO), &settings(), SCALE).expect("apex");
     assert!((apex - 100.0).abs() <= 1.0, "{apex}");
     assert_eq!(
-        linear_apex(&ms1, &anchor(105.0, MONO + 3.0), &settings(), scale),
+        linear_apex(&ms1, &anchor(&[105.0], MONO + 3.0), &settings(), SCALE),
         None
+    );
+    assert_eq!(
+        linear_apex(&ms1, &anchor(&[], MONO), &settings(), SCALE),
+        None
+    );
+}
+
+#[test]
+fn a_linear_anchor_matched_on_a_tail_and_at_its_peak_is_anchored_at_the_peak() {
+    let scans = (0..(1200.0 / STEP_S) as usize)
+        .map(|i| {
+            let rt = i as f64 * STEP_S;
+            let main = (-0.5 * ((rt - 300.0) / PEAK_SD_S).powi(2)).exp();
+            let late = 0.02 * (-0.5 * ((rt - 700.0) / PEAK_SD_S).powi(2)).exp();
+            let peaks = ENVELOPE
+                .iter()
+                .enumerate()
+                .map(|(k, share)| {
+                    let mz = MONO + k as f64 * ISOTOPE / f64::from(CHARGE);
+                    (mz, (1e7 * share * (main + late)) as f32)
+                })
+                .filter(|p| p.1 > 1.0)
+                .collect();
+            Ms1Scan {
+                rt,
+                peaks,
+                ..Ms1Scan::default()
+            }
+        })
+        .collect();
+    let ms1 = Ms1RunIndex::new(scans);
+    let anchor = LinearAnchor {
+        key: (1, CHARGE),
+        rts: vec![703.0, 296.0],
+        mono_mz: MONO,
+        charge: CHARGE,
+        envelope: ENVELOPE.to_vec(),
+    };
+    let apex = linear_apex(&ms1, &anchor, &settings(), SCALE).expect("apex");
+    assert!(
+        (apex - 300.0).abs() <= 1.0,
+        "the best match is on the late feature: {apex}"
     );
 }

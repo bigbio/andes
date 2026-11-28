@@ -1,6 +1,7 @@
 //! The cross-link feature table (`<base>.xl.features.parquet`): one row per quantified
 //! cross-linked precursor and run, with the evidence it rests on, its MS1 quantity and the
-//! quality of its feature.
+//! quality of its feature. A precursor is one charge of one elution group of a cross-linked
+//! peptide pair; the group says whether its link sites are resolved.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -22,12 +23,23 @@ const TABLE: TableVersion = TableVersion {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct XlFeatureRow {
     pub run: String,
-    /// The precursor key: linker, both peptides with their modifications and link sites, charge.
+    /// The precursor key: linker, both peptides with their modifications and link sites,
+    /// charge, and `#n` for the n-th elution group of a peptide pair that has several.
     pub precursor: String,
+    /// The residue pair of the link sites the elution group is reported with.
     pub residue_pair: String,
     pub protein_pair: String,
     pub link: String,
     pub crosslinker: String,
+    /// The 1-based position of the elution group among those of its peptide pair.
+    pub elution_group: u32,
+    /// Whether the matches of the elution group agree on the link sites and no other group
+    /// of the peptide pair has more support for them. Only then does the row enter the
+    /// quantity of `residue_pair`.
+    pub site_resolved: bool,
+    /// The residue pairs that the matches of the elution group name, the best supported
+    /// first, joined by ` | `.
+    pub site_candidates: String,
     /// The bare sequence, the peptide with its modifications, the 1-based link site and the
     /// kind of site (`nterm`, `cterm` or the linked residue) of each peptide.
     pub alpha_peptide: String,
@@ -80,6 +92,9 @@ fn schema() -> Schema {
         text("protein_pair"),
         text("link"),
         text("crosslinker"),
+        count("elution_group"),
+        Field::new("site_resolved", DataType::Boolean, false),
+        text("site_candidates"),
         text("alpha_peptide"),
         text("alpha_peptidoform"),
         count("alpha_site"),
@@ -131,6 +146,11 @@ fn batch(schema: &Arc<Schema>, rows: &[XlFeatureRow]) -> Result<RecordBatch, Str
         text(&|r| &r.protein_pair),
         text(&|r| &r.link),
         text(&|r| &r.crosslinker),
+        count(&|r| r.elution_group),
+        Arc::new(BooleanArray::from_iter(
+            rows.iter().map(|r| Some(r.site_resolved)),
+        )),
+        text(&|r| &r.site_candidates),
         text(&|r| &r.alpha_peptide),
         text(&|r| &r.alpha_peptidoform),
         count(&|r| r.alpha_site),
@@ -196,6 +216,9 @@ mod tests {
             quant_q: Some(0.0),
             charge: 4,
             n_isotopes: 7,
+            elution_group: 2,
+            site_resolved: true,
+            site_candidates: "P1:10 -- P1:40".into(),
             ..XlFeatureRow::default()
         };
         let missing = XlFeatureRow {
@@ -207,6 +230,8 @@ mod tests {
             accepted: false,
             quantity: None,
             quant_q: None,
+            site_resolved: false,
+            site_candidates: "P1:10 -- P1:40 | P1:12 -- P1:40".into(),
             ..missing
         };
         write_xl_features(&p, &[found, missing]).unwrap();
@@ -224,5 +249,11 @@ mod tests {
         assert_eq!(quantity.value(0), 1.5e7);
         assert!(quantity.is_null(1));
         assert!(accepted.value(0) && !accepted.value(1));
+        let group = column::<UInt32Array>(b, "elution_group", &p).unwrap();
+        let resolved = column::<BooleanArray>(b, "site_resolved", &p).unwrap();
+        let candidates = column::<StringArray>(b, "site_candidates", &p).unwrap();
+        assert_eq!((group.value(0), group.value(1)), (2, 2));
+        assert!(resolved.value(0) && !resolved.value(1));
+        assert_eq!(candidates.value(1), "P1:10 -- P1:40 | P1:12 -- P1:40");
     }
 }

@@ -1,19 +1,26 @@
 //! Retention-time alignment of the runs of a cross-link experiment and the transfers it
-//! allows. The anchors are the cross-link features and the linear peptides identified in the
-//! same spectra: cross-links alone are too few to align a run, and the linear peptides of
-//! the same injection elute on the same gradient. Every anchor enters with the apex of its
-//! MS1 feature, not the time of its MS2 spectrum, which is taken anywhere along the elution.
-//! `quant::align` fits the runs jointly.
+//! allows. The anchors are the linear peptides identified in the same spectra and the
+//! elution groups of the cross-links: cross-links alone are too few to align a run, and the
+//! linear peptides of the same injection elute on the same gradient. Every anchor enters
+//! with the apex of its MS1 feature, not the time of its MS2 spectrum, which is taken
+//! anywhere along the elution. `quant::align` fits the runs jointly.
+//!
+//! The runs are aligned twice. The first fit, on the linear peptides alone, gives the common
+//! time scale on which the cross-link features are grouped; the second adds the groups as
+//! anchors and predicts where each is found in the runs that lack it.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::mass::PROTON;
+use model::peptide::Peptide;
+use model::stats::{median_mut, Even};
 use quant::align::{align, AlignParams, Alignment, Observation};
 use search::tdc::{qvalues, ScoredLabel};
 
-use super::library::{peptide_formula, traced_envelope, Library};
+use super::groups::{Group, Peak};
+use super::library::{peptide_formula, traced_envelope};
 use super::measure::Transfer;
-use super::{accepted, Evidence, Row, Search, Settings, ENVELOPE_ISOTOPES};
+use super::{Search, ENVELOPE_ISOTOPES};
 use crate::quant::run::RunMs1;
 
 /// A linear peptide is an anchor when its best match in a run is a target at or below this
@@ -22,21 +29,6 @@ const LINEAR_ANCHOR_Q: f64 = 0.01;
 /// Spectra searched for linear anchors at a time.
 const LINEAR_CHUNK: usize = 4096;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(super) struct Counts {
-    pub(super) aligned_runs: usize,
-    pub(super) anchors: usize,
-    pub(super) linear_anchors: usize,
-    pub(super) xl_anchors: usize,
-    pub(super) attempted: usize,
-    pub(super) measured: usize,
-}
-
-pub(super) struct Aligned {
-    alignment: Alignment,
-    pub(super) counts: Counts,
-}
-
 /// A linear peptide ion: its peptidoform (with the target or decoy bit) and charge.
 pub(super) type LinearKey = (u64, u8);
 
@@ -44,15 +36,29 @@ pub(super) type LinearKey = (u64, u8);
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct LinearAnchor {
     pub(super) key: LinearKey,
-    /// The retention time of its best match, in seconds.
-    pub(super) rt: f64,
+    /// The retention times of its confident matches, in seconds, the best match first. An
+    /// abundant peptide is fragmented again and again along a tail of minutes, so its
+    /// anchor is the largest feature at any of them, not the feature at the best match.
+    pub(super) rts: Vec<f64>,
     pub(super) mono_mz: f64,
     pub(super) charge: u8,
     /// The traced isotopes, summing to one.
     pub(super) envelope: Vec<f64>,
 }
 
-/// The confident linear peptides of one run with the retention time of their best match.
+/// Whether a peptide has no variable modification. A variable modification, such as the
+/// mono-link of the cross-linker, can sit on another residue of the peptide: the positional
+/// isomers have one mass and elute apart, so a match of one can be the feature of another,
+/// and the peptide is no anchor.
+fn has_one_form(peptide: &Peptide) -> bool {
+    peptide
+        .residues
+        .iter()
+        .all(|aa| aa.mod_.is_none_or(|m| m.fixed))
+}
+
+/// The confident linear peptides of one run that have no variable modification, with the
+/// retention times of their matches.
 pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> Vec<LinearAnchor> {
     let prepared = search.prepared;
     let spectra = search.spectra.get(run.span.clone()).unwrap_or(&[]);
@@ -80,66 +86,121 @@ pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> Vec<Line
         }
     }
     let q = qvalues(&labels);
-    let mut best: BTreeMap<LinearKey, (f32, f64, u32)> = BTreeMap::new();
+    let mut matches: BTreeMap<LinearKey, Vec<(f32, f64, u32)>> = BTreeMap::new();
     for (((key, rt, candidate), label), q) in tops.into_iter().zip(&labels).zip(q) {
-        if label.is_decoy || q > LINEAR_ANCHOR_Q {
-            continue;
+        if !label.is_decoy && q <= LINEAR_ANCHOR_Q {
+            matches
+                .entry(key)
+                .or_default()
+                .push((label.score, rt, candidate));
         }
-        best.entry(key)
-            .and_modify(|kept| {
-                if label.score > kept.0 || (label.score == kept.0 && rt < kept.1) {
-                    *kept = (label.score, rt, candidate);
-                }
-            })
-            .or_insert((label.score, rt, candidate));
     }
-    best.into_iter()
-        .map(|(key, (_, rt, candidate))| {
-            let peptide = prepared.candidate_peptide(candidate);
+    matches
+        .into_iter()
+        .filter_map(|(key, mut found)| {
+            found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+            let peptide = prepared.candidate_peptide(found[0].2);
+            if !has_one_form(&peptide) {
+                return None;
+            }
             let charge = key.1.max(1);
             let (envelope, _) =
                 traced_envelope(&peptide_formula(&peptide).envelope(ENVELOPE_ISOTOPES));
-            LinearAnchor {
+            Some(LinearAnchor {
                 key,
-                rt,
+                rts: found.iter().map(|f| f.1).collect(),
                 mono_mz: peptide.mass() / f64::from(charge) + PROTON,
                 charge,
                 envelope,
-            }
+            })
         })
         .collect()
 }
 
-/// Aligns the runs on the accepted cross-link features of `rows` and on the features of the
-/// linear peptides (`linear`, per run) that at least two runs share.
-pub(super) fn build(
-    lib: &Library,
-    rows: &[Row],
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct Counts {
+    pub(super) aligned_runs: usize,
+    /// Linear peptides with a feature in two or more runs.
+    pub(super) linear_anchors: usize,
+    /// Elution groups with a feature in two or more runs.
+    pub(super) xl_anchors: usize,
+}
+
+pub(super) struct Aligned {
+    pub(super) alignment: Alignment,
+    pub(super) counts: Counts,
+}
+
+impl Aligned {
+    /// The apex `rt` of `run` on the common time scale; `None` when the run is not aligned.
+    pub(super) fn time(&self, run: usize, rt: f64) -> Option<f64> {
+        let t = self.alignment.maps.get(run)?.as_ref()?.invert(rt);
+        t.is_finite().then_some(t)
+    }
+
+    /// The standard deviation, in seconds, of an anchor around the fit of its run: the
+    /// median over the aligned runs; zero when no run is aligned.
+    pub(super) fn residual_sd_s(&self) -> f64 {
+        let mut per_run: Vec<f64> = self
+            .alignment
+            .residual_sd
+            .iter()
+            .flatten()
+            .filter_map(|knots| {
+                let mut sds: Vec<f64> = knots.iter().map(|k| k.1).collect();
+                median_mut(&mut sds, Even::Upper)
+            })
+            .filter(|sd| sd.is_finite())
+            .collect();
+        median_mut(&mut per_run, Even::Upper).unwrap_or(0.0)
+    }
+}
+
+/// The apex of each elution group in each run that has it: of the largest member.
+fn group_apexes(groups: &[Group], peaks: &[Peak]) -> Vec<BTreeMap<usize, f64>> {
+    groups
+        .iter()
+        .map(|group| {
+            let mut largest: BTreeMap<usize, usize> = BTreeMap::new();
+            for &i in &group.members {
+                largest
+                    .entry(peaks[i].run)
+                    .and_modify(|kept| {
+                        if peaks[i].area > peaks[*kept].area {
+                            *kept = i;
+                        }
+                    })
+                    .or_insert(i);
+            }
+            largest
+                .into_iter()
+                .map(|(run, i)| (run, peaks[i].rt))
+                .collect()
+        })
+        .collect()
+}
+
+/// Aligns the runs on the features of the linear peptides (`linear`, per run) that at least
+/// two runs share and on the elution `groups`, which may be none.
+pub(super) fn fit(
+    groups: &[Group],
+    peaks: &[Peak],
     linear: &[BTreeMap<LinearKey, f64>],
     n_runs: usize,
-    settings: &Settings,
 ) -> Aligned {
-    let t0 = std::time::Instant::now();
-    let n_xl = lib.precursors.len();
+    let n_groups = groups.len();
     let mut obs: Vec<Observation> = Vec::new();
-    let mut xl_runs = vec![0usize; n_xl];
-    for row in rows {
-        let Some(feature) = &row.feature else {
-            continue;
-        };
-        if row.evidence != Evidence::Identified || !accepted(row, settings) {
-            continue;
-        }
-        xl_runs[row.precursor] += 1;
-        obs.push(Observation {
-            precursor: row.precursor as u32,
-            run: row.run as u16,
-            rt: feature.apex_rt,
-        });
+    let mut xl_anchors = 0;
+    for (g, apexes) in group_apexes(groups, peaks).into_iter().enumerate() {
+        xl_anchors += usize::from(apexes.len() >= 2);
+        obs.extend(apexes.into_iter().map(|(run, rt)| Observation {
+            precursor: g as u32,
+            run: run as u16,
+            rt,
+        }));
     }
-    let per_run = linear;
     let mut seen: BTreeMap<LinearKey, usize> = BTreeMap::new();
-    for peptides in per_run {
+    for peptides in linear {
         for key in peptides.keys() {
             *seen.entry(*key).or_insert(0) += 1;
         }
@@ -148,9 +209,9 @@ pub(super) fn build(
         .into_iter()
         .filter(|(_, n)| *n >= 2)
         .enumerate()
-        .map(|(i, (key, _))| (key, (n_xl + i) as u32))
+        .map(|(i, (key, _))| (key, (n_groups + i) as u32))
         .collect();
-    for (run, peptides) in per_run.iter().enumerate() {
+    for (run, peptides) in linear.iter().enumerate() {
         for (key, &rt) in peptides {
             if let Some(&id) = shared.get(key) {
                 obs.push(Observation {
@@ -161,55 +222,62 @@ pub(super) fn build(
             }
         }
     }
-    let alignment = align(&obs, n_xl + shared.len(), n_runs, &AlignParams::default());
-    let xl_anchors = xl_runs.iter().filter(|n| **n >= 2).count();
+    let alignment = align(
+        &obs,
+        n_groups + shared.len(),
+        n_runs,
+        &AlignParams::default(),
+    );
     let counts = Counts {
         aligned_runs: alignment.maps.iter().flatten().count(),
-        anchors: shared.len() + xl_anchors,
         linear_anchors: shared.len(),
         xl_anchors,
-        ..Counts::default()
     };
-    log::debug!(
-        target: "xl-mbr",
-        "linear anchors with a feature per run: {:?}; aligned in {:.2}s",
-        per_run.iter().map(BTreeMap::len).collect::<Vec<_>>(),
-        t0.elapsed().as_secs_f64()
-    );
     Aligned { alignment, counts }
 }
 
-/// Every precursor in every run that did not identify it and where the alignment predicts a
-/// retention time for it.
+/// Every ion of every elution group in every run where the group has no feature of that ion.
+/// In a run where the group has a feature of another charge, the ion is looked for at that
+/// apex; elsewhere at the retention time the alignment predicts for the group.
 pub(super) fn transfers(
-    lib: &Library,
-    rows: &[Row],
+    groups: &[Group],
+    peaks: &[Peak],
     aligned: &Aligned,
     n_runs: usize,
 ) -> Vec<Transfer> {
-    let identified: HashSet<(usize, usize)> = rows
-        .iter()
-        .filter(|r| r.evidence == Evidence::Identified)
-        .map(|r| (r.precursor, r.run))
-        .collect();
+    let apexes = group_apexes(groups, peaks);
     let mut out = Vec::new();
-    for precursor in 0..lib.precursors.len() {
+    for (g, group) in groups.iter().enumerate() {
+        let have: BTreeSet<(usize, usize)> = group
+            .members
+            .iter()
+            .map(|&i| (peaks[i].ion, peaks[i].run))
+            .collect();
+        let ions: BTreeSet<usize> = have.iter().map(|k| k.0).collect();
         for run in 0..n_runs {
-            if identified.contains(&(precursor, run)) {
-                continue;
-            }
-            let Some((rt, sd_s)) = aligned.alignment.predict(precursor as u32, run as u16) else {
+            let at = match apexes[g].get(&run) {
+                Some(&rt) => Some((rt, 0.0)),
+                None => aligned.alignment.predict(g as u32, run as u16),
+            };
+            let Some((rt, sd_s)) = at.filter(|(rt, sd)| rt.is_finite() && sd.is_finite()) else {
                 continue;
             };
-            if rt.is_finite() && sd_s.is_finite() {
-                out.push(Transfer {
-                    precursor,
-                    run,
-                    rt,
-                    sd_s,
-                });
+            for &ion in &ions {
+                if !have.contains(&(ion, run)) {
+                    out.push(Transfer {
+                        group: g,
+                        ion,
+                        run,
+                        rt,
+                        sd_s,
+                    });
+                }
             }
         }
     }
     out
 }
+
+#[cfg(test)]
+#[path = "tests/align.rs"]
+mod tests;

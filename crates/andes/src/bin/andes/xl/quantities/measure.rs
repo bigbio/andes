@@ -1,11 +1,10 @@
-//! MS1 measurement of cross-link precursors: around the retention time of an identification,
-//! or around the predicted retention time of a transfer, each next to a decoy feature that
-//! the q-values are computed against. The width of the elution peaks of a run is estimated
-//! from the run itself and sets the smoothing, the prior on the apex and the extraction window.
+//! MS1 measurement of cross-link ions: around the retention time of a match, or around the
+//! predicted retention time of a transfer, each next to a decoy feature that the q-values
+//! are computed against. The width of the elution peaks of a run is estimated from the run
+//! itself and sets the smoothing, the prior on the apex and the extraction window.
 
 use std::collections::BTreeMap;
 
-use model::hash::splitmix64;
 use model::stats::{median_mut, Even};
 use quant::decoys::{probes, Hypothesis, Probe};
 use quant::envelope::{elution_sd_s, pattern_trace, quantify_envelope};
@@ -15,14 +14,16 @@ use quant::ms1::Ms1RunIndex;
 use rayon::prelude::*;
 
 use super::align::{LinearAnchor, LinearKey};
+use super::groups::FWHM_PER_SD;
 use super::library::Library;
-use super::{Evidence, Row, Settings};
+use super::{Evidence, Row, Settings, Spot};
 use crate::quant::run::RunMs1;
 
-/// A precursor to look for in a run that did not identify it.
+/// An ion to look for in a run where no match of its elution group gave it a feature.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Transfer {
-    pub(super) precursor: usize,
+    pub(super) group: usize,
+    pub(super) ion: usize,
     pub(super) run: usize,
     /// The predicted retention time and its standard deviation, in seconds.
     pub(super) rt: f64,
@@ -38,27 +39,30 @@ pub(super) struct PeakScale {
     pub(super) step_s: f64,
 }
 
-/// The full width at half maximum of a Gaussian peak in standard deviations: 2 sqrt(2 ln 2).
-const FWHM_PER_SD: f64 = 2.354_820_045_030_949;
 /// The pattern signal is smoothed with a Gaussian of this many elution-peak standard
 /// deviations: narrow enough to keep neighbouring peaks apart, wide enough to average the
 /// scans of one peak.
 const SMOOTHING_PEAK_SDS: f64 = 0.5;
 /// `gaussian_smooth` takes the width that holds this many standard deviations of its kernel.
 const SMOOTHING_WIDTH_SDS: f64 = 8.0;
-/// The MS2 spectrum of an identification was taken while its precursor eluted, so the prior
-/// on the apex around it has the full width at half maximum of a peak as standard deviation.
-const IDENTIFIED_PRIOR_PEAK_SDS: f64 = FWHM_PER_SD;
-/// Retention-time half-window, in seconds, in which the elution width is estimated around an
-/// identification.
+/// The MS2 spectrum of a match was taken while its precursor eluted, so the prior on the
+/// apex around it has the full width at half maximum of a peak as standard deviation.
+const MATCH_PRIOR_PEAK_SDS: f64 = FWHM_PER_SD;
+/// Retention-time half-window, in seconds, in which the elution width is estimated around a
+/// match.
 const WIDTH_WINDOW_S: f64 = 60.0;
 
-/// What the measurement of the identifications yields.
-pub(super) struct Identified {
-    pub(super) rows: Vec<Row>,
+/// A target feature and the feature of its decoy.
+pub(super) type Measured = (Option<FeatureQuant>, Option<FeatureQuant>);
+
+/// What the measurement of the matches yields.
+pub(super) struct Matched {
+    /// Per match of the library, where it was looked for and what was found.
+    pub(super) spots: Vec<Spot>,
+    pub(super) features: Vec<Measured>,
     /// Per run, the apex retention time of each linear anchor that has a feature.
     pub(super) linear: Vec<BTreeMap<LinearKey, f64>>,
-    /// Per run, the width of its elution peaks; `None` for a run without any identification.
+    /// Per run, the width of its elution peaks; `None` where none could be estimated.
     pub(super) scales: Vec<Option<PeakScale>>,
 }
 
@@ -86,10 +90,10 @@ fn params_at(settings: &Settings, scale: PeakScale, window_s: f64) -> LfqParams 
     }
 }
 
-/// The standard deviation of the prior on the apex of an identification and the extraction
+/// The standard deviation of the prior on the apex around a match and the extraction
 /// half-window, both in seconds.
-fn identified_prior(settings: &Settings, scale: PeakScale) -> (f64, f64) {
-    let sd = IDENTIFIED_PRIOR_PEAK_SDS * scale.sd_s;
+fn match_prior(settings: &Settings, scale: PeakScale) -> (f64, f64) {
+    let sd = MATCH_PRIOR_PEAK_SDS * scale.sd_s;
     let window = settings
         .rt_window_s
         .unwrap_or_else(|| half_window(sd, scale));
@@ -106,7 +110,7 @@ fn half_window(prior_sd_s: f64, scale: PeakScale) -> f64 {
 }
 
 /// The width of the elution peaks of a run: the median over the pattern traces around its
-/// identifications.
+/// matches.
 fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> Option<PeakScale> {
     let step_s = ms1.median_scan_spacing()?;
     let params = LfqParams {
@@ -124,7 +128,7 @@ fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> 
     (sd_s.is_finite() && sd_s > 0.0).then_some(PeakScale { sd_s, step_s })
 }
 
-/// The feature at `probe`: the precursor's own m/z or a decoy's, around the probe's time.
+/// The feature at `probe`: the ion's own m/z or a decoy's, around the probe's time.
 fn feature_at(
     ms1: &Ms1RunIndex,
     target: &LfqTarget,
@@ -141,143 +145,114 @@ fn feature_at(
     quantify_envelope(ms1, &at, probe.mz, &params, probe.s)
 }
 
-/// The bit of a row's hash that picks the kind of decoy of a transfer; `quant::decoys::probes`
-/// reads the three bits below it.
-const DECOY_KIND_BIT: u32 = 3;
-
-/// The decoy a row competes with: for an identification the same envelope at a shifted mass;
-/// for a transfer that or, for every other one, the same mass at a shifted retention time.
-fn decoy_of<'a>(row: &Row, all: &'a [Probe]) -> Option<&'a Probe> {
-    let mass_shift = all
-        .iter()
-        .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)));
-    let hash = splitmix64(((row.precursor as u64) << 16) | row.run as u64);
-    if row.evidence == Evidence::Transferred && (hash >> DECOY_KIND_BIT) & 1 == 1 {
-        all.iter()
-            .find(|p| p.kind == Hypothesis::RtShiftDecoy)
-            .or(mass_shift)
-    } else {
-        mass_shift
-    }
+/// The decoy a spot competes with: the same envelope at a shifted mass and the same time.
+/// The same mass at a shifted time is no decoy for a cross-link: site isomers of the pair
+/// have that mass and elute elsewhere in the gradient, so such a decoy often finds a real
+/// feature (on a dilution series of one cross-linked protein it held the q-value of every
+/// transfer above 0.04).
+fn decoy_of(all: &[Probe]) -> Option<&Probe> {
+    all.iter()
+        .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
 }
 
-/// The target feature of `row` and the feature of its decoy.
-fn measure_row(
+/// The target feature at `spot` and the feature of its decoy.
+fn measure_spot(
     ms1: &Ms1RunIndex,
     lib: &Library,
-    row: &Row,
+    spot: &Spot,
     settings: &Settings,
     scale: PeakScale,
-) -> (Option<FeatureQuant>, Option<FeatureQuant>) {
-    let p = &lib.precursors[row.precursor];
+) -> Measured {
+    let ion = &lib.ions[spot.ion];
     let target = target_of(
-        p.mono_mz,
-        p.charge,
-        &p.envelope,
-        p.isotope_share,
-        row.anchor_rt,
+        ion.mono_mz,
+        ion.charge,
+        &ion.envelope,
+        ion.isotope_share,
+        spot.rt,
     );
     let Some(run_rt) = ms1.rt_range() else {
         return (None, None);
     };
     let all = probes(
-        row.precursor as u32,
-        row.run as u16,
-        p.mono_mz,
-        p.charge.max(1),
-        row.anchor_rt,
-        row.anchor_sd_s,
+        spot.ion as u32,
+        spot.run as u16,
+        ion.mono_mz,
+        ion.charge.max(1),
+        spot.rt,
+        spot.sd_s,
         scale.sd_s,
         run_rt,
     );
     let at = |probe: Option<&Probe>| {
-        probe.and_then(|probe| feature_at(ms1, &target, probe, settings, scale, row.window_s))
+        probe.and_then(|probe| feature_at(ms1, &target, probe, settings, scale, spot.window_s))
     };
     (
         at(all.iter().find(|p| p.kind == Hypothesis::Target)),
-        at(decoy_of(row, &all)),
+        at(decoy_of(&all)),
     )
 }
 
-/// The apex retention time of a linear anchor, when it has a feature whose isotope pattern
-/// fits.
+/// The apex retention time of a linear anchor: of the largest feature whose isotope pattern
+/// fits, among the features around its matches.
 fn linear_apex(
     ms1: &Ms1RunIndex,
     anchor: &LinearAnchor,
     settings: &Settings,
     scale: PeakScale,
 ) -> Option<f64> {
-    let (sd, window) = identified_prior(settings, scale);
-    let target = target_of(
-        anchor.mono_mz,
-        anchor.charge,
-        &anchor.envelope,
-        1.0,
-        anchor.rt,
-    );
+    let (sd, window) = match_prior(settings, scale);
     let params = params_at(settings, scale, window);
-    let f = quantify_envelope(ms1, &target, anchor.mono_mz, &params, sd)?;
-    (f.cosine.is_finite() && f.cosine >= settings.params.min_cosine).then_some(f.apex_rt)
+    anchor
+        .rts
+        .iter()
+        .filter_map(|&rt| {
+            let target = target_of(anchor.mono_mz, anchor.charge, &anchor.envelope, 1.0, rt);
+            quantify_envelope(ms1, &target, anchor.mono_mz, &params, sd)
+        })
+        .filter(|f| settings.fits(f))
+        .max_by(|a, b| {
+            a.apex_intensity
+                .total_cmp(&b.apex_intensity)
+                .then(b.apex_rt.total_cmp(&a.apex_rt))
+        })
+        .map(|f| f.apex_rt)
 }
 
-fn measure_rows(
-    ms1: &Ms1RunIndex,
-    lib: &Library,
-    rows: &mut [Row],
-    ids: &[usize],
-    settings: &Settings,
-    scale: PeakScale,
-) {
-    let measured: Vec<_> = ids
-        .par_iter()
-        .map(|&i| (i, measure_row(ms1, lib, &rows[i], settings, scale)))
-        .collect();
-    for (i, (feature, decoy)) in measured {
-        rows[i].feature = feature;
-        rows[i].decoy = decoy;
+fn by_run<T>(items: &[T], n_runs: usize, run_of: impl Fn(&T) -> usize) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); n_runs];
+    for (i, item) in items.iter().enumerate() {
+        out[run_of(item)].push(i);
     }
+    out
 }
 
-fn rows_by_run(rows: &[Row], n_runs: usize) -> Vec<Vec<usize>> {
-    let mut by_run: Vec<Vec<usize>> = vec![Vec::new(); n_runs];
-    for (i, row) in rows.iter().enumerate() {
-        by_run[row.run].push(i);
-    }
-    by_run
-}
-
-/// Measures every identification in its run, and in the same pass the linear anchors of the
-/// run, whose apex retention times the alignment is fitted on.
-pub(super) fn identified(
+/// Looks for a feature around every match of the library in its run, and in the same pass
+/// for the linear anchors of the run, whose apex retention times the alignment is fitted on.
+pub(super) fn matched(
     lib: &Library,
     anchors: &[Vec<LinearAnchor>],
     runs: &[RunMs1<'_>],
     settings: &Settings,
-) -> Result<Identified, String> {
-    let mut rows: Vec<Row> = lib
-        .identifications
+) -> Result<Matched, String> {
+    let mut spots: Vec<Spot> = lib
+        .matches
         .iter()
-        .map(|id| Row {
-            precursor: id.precursor,
-            run: id.run,
+        .map(|m| Spot {
+            ion: m.ion,
+            run: m.run,
             evidence: Evidence::Identified,
-            anchor_rt: id.rt,
-            anchor_sd_s: 0.0,
+            rt: m.rt,
+            sd_s: 0.0,
             window_s: 0.0,
-            scan: id.scan,
-            csm_score: id.score,
-            n_csms: id.n_csms,
-            feature: None,
-            decoy: None,
-            score: None,
-            q: None,
         })
         .collect();
-    let by_run = rows_by_run(&rows, runs.len());
+    let mut features: Vec<Measured> = vec![(None, None); spots.len()];
+    let in_run = by_run(&spots, runs.len(), |s| s.run);
     let mut linear = vec![BTreeMap::new(); runs.len()];
     let mut scales = vec![None; runs.len()];
     for (r, run) in runs.iter().enumerate() {
-        let ids = &by_run[r];
+        let ids = &in_run[r];
         let run_anchors = anchors.get(r).map_or(&[][..], Vec::as_slice);
         if ids.is_empty() && run_anchors.is_empty() {
             continue;
@@ -287,81 +262,80 @@ pub(super) fn identified(
         let mut targets: Vec<LfqTarget> = ids
             .iter()
             .map(|&i| {
-                let p = &lib.precursors[rows[i].precursor];
+                let ion = &lib.ions[spots[i].ion];
                 target_of(
-                    p.mono_mz,
-                    p.charge,
-                    &p.envelope,
-                    p.isotope_share,
-                    rows[i].anchor_rt,
+                    ion.mono_mz,
+                    ion.charge,
+                    &ion.envelope,
+                    ion.isotope_share,
+                    spots[i].rt,
                 )
             })
             .collect();
-        targets.extend(
-            run_anchors
-                .iter()
-                .map(|a| target_of(a.mono_mz, a.charge, &a.envelope, 1.0, a.rt)),
-        );
+        targets.extend(run_anchors.iter().filter_map(|a| {
+            let rt = *a.rts.first()?;
+            Some(target_of(a.mono_mz, a.charge, &a.envelope, 1.0, rt))
+        }));
         let Some(scale) = peak_scale(&ms1, &targets, settings) else {
             log::warn!(
                 target: "xl-quant",
                 "{}: no elution peak width could be estimated around its {} identifications, \
-                 so none of them is quantified",
+                 so nothing is quantified in it",
                 run.stem,
                 targets.len()
             );
             continue;
         };
         scales[r] = Some(scale);
-        let (sd, window) = identified_prior(settings, scale);
+        let (sd, window) = match_prior(settings, scale);
         for &i in ids {
-            rows[i].anchor_sd_s = sd;
-            rows[i].window_s = window;
+            spots[i].sd_s = sd;
+            spots[i].window_s = window;
         }
-        measure_rows(&ms1, lib, &mut rows, ids, settings, scale);
+        let measured: Vec<(usize, Measured)> = ids
+            .par_iter()
+            .map(|&i| (i, measure_spot(&ms1, lib, &spots[i], settings, scale)))
+            .collect();
+        for (i, m) in measured {
+            features[i] = m;
+        }
         linear[r] = run_anchors
             .par_iter()
             .filter_map(|a| Some((a.key, linear_apex(&ms1, a, settings, scale)?)))
             .collect();
         log::debug!(
             target: "xl-quant",
-            "{}: elution peak sd {:.1} s at {:.2} s between MS1 scans; {} features in {} \
-             identifications, {} of {} linear anchors with a feature [{:.2}s]",
+            "{}: elution peak sd {:.1} s at {:.2} s between MS1 scans; {} of {} matches and {} \
+             of {} linear anchors with a feature [{:.2}s]",
             run.stem,
             scale.sd_s,
             scale.step_s,
-            ids.iter().filter(|&&i| rows[i].feature.is_some()).count(),
+            ids.iter().filter(|&&i| features[i].0.is_some()).count(),
             ids.len(),
             linear[r].len(),
             run_anchors.len(),
             t0.elapsed().as_secs_f64()
         );
     }
-    Ok(Identified {
-        rows,
+    Ok(Matched {
+        spots,
+        features,
         linear,
         scales,
     })
 }
 
-/// The row of a transfer in a run of elution width `scale`: the prior on the apex combines
-/// the uncertainty of the predicted retention time with the width of an elution peak.
-fn transfer_row(t: &Transfer, scale: PeakScale) -> Row {
+/// Where a transfer is looked for in a run of elution width `scale`: the prior on the apex
+/// combines the uncertainty of the predicted retention time with the width of a peak.
+fn transfer_spot(t: &Transfer, scale: PeakScale) -> Spot {
     let sd = t.sd_s.hypot(scale.sd_s);
-    Row {
-        precursor: t.precursor,
+    Spot {
+        ion: t.ion,
         run: t.run,
         evidence: Evidence::Transferred,
-        anchor_rt: t.rt,
-        anchor_sd_s: sd,
+        rt: t.rt,
+        sd_s: sd,
         window_s: half_window(sd, scale),
-        scan: 0,
-        csm_score: f64::NAN,
-        n_csms: 0,
-        feature: None,
-        decoy: None,
-        score: None,
-        q: None,
     }
 }
 
@@ -369,25 +343,45 @@ fn transfer_row(t: &Transfer, scale: PeakScale) -> Row {
 /// width is known.
 pub(super) fn transferred(
     lib: &Library,
-    transfers: Vec<Transfer>,
+    transfers: &[Transfer],
     scales: &[Option<PeakScale>],
     runs: &[RunMs1<'_>],
     settings: &Settings,
 ) -> Result<Vec<Row>, String> {
     let mut rows: Vec<Row> = transfers
         .iter()
-        .filter_map(|t| Some(transfer_row(t, scales.get(t.run).copied().flatten()?)))
+        .filter_map(|t| {
+            let scale = scales.get(t.run).copied().flatten()?;
+            Some(Row {
+                group: t.group,
+                spot: transfer_spot(t, scale),
+                scan: 0,
+                csm_score: f64::NAN,
+                n_csms: 0,
+                feature: None,
+                decoy: None,
+                score: None,
+                q: None,
+            })
+        })
         .collect();
-    let by_run = rows_by_run(&rows, runs.len());
+    let in_run = by_run(&rows, runs.len(), |r| r.spot.run);
     for (r, run) in runs.iter().enumerate() {
-        let (ids, Some(scale)) = (&by_run[r], scales.get(r).copied().flatten()) else {
+        let (ids, Some(scale)) = (&in_run[r], scales.get(r).copied().flatten()) else {
             continue;
         };
         if ids.is_empty() {
             continue;
         }
         let ms1 = run.load().map_err(|e| format!("--xl --lfq --mbr: {e}"))?;
-        measure_rows(&ms1, lib, &mut rows, ids, settings, scale);
+        let measured: Vec<(usize, Measured)> = ids
+            .par_iter()
+            .map(|&i| (i, measure_spot(&ms1, lib, &rows[i].spot, settings, scale)))
+            .collect();
+        for (i, (feature, decoy)) in measured {
+            rows[i].feature = feature;
+            rows[i].decoy = decoy;
+        }
     }
     Ok(rows)
 }

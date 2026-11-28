@@ -1,18 +1,22 @@
-//! Label-free MS1 quantification of cross-linked peptide pairs (`--xl --lfq`): the precursors
-//! of the accepted cross-link spectrum matches, their measurement in the run that identified
-//! them, their transfer into the other runs (`--mbr`) and the tables.
+//! Label-free MS1 quantification of cross-linked peptide pairs (`--xl --lfq`): the ions of
+//! the accepted cross-link spectrum matches, their features in the runs that identified
+//! them, the elution groups those features form across the runs, the transfer of each group
+//! into the runs that lack it (`--mbr`) and the tables.
 
 mod accept;
 mod align;
+mod groups;
 mod library;
 mod measure;
 mod tables;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use model::spectrum::Spectrum;
+use model::stats::{median_mut, Even};
 use model::Tolerance;
-use quant::lfq::{competition_score, FeatureQuant, LfqParams};
+use quant::lfq::{FeatureQuant, LfqParams};
 use quant::tdc::{picked_qvalues, Pair};
 use search::crosslinks::XlSpectrumResult;
 use search::PreparedSearch;
@@ -23,7 +27,7 @@ use crate::xl::fdr::{Levels, XlRun};
 
 /// Share of the isotope envelope the traced isotopes hold.
 const ISOTOPE_COVERAGE: f64 = 0.95;
-/// Fewest and most isotopes traced for one precursor.
+/// Fewest and most isotopes traced for one ion.
 const MIN_ISOTOPES: usize = 4;
 const MAX_ISOTOPES: usize = 14;
 /// Isotopes computed before the envelope is cut to its coverage.
@@ -44,18 +48,27 @@ impl Evidence {
     }
 }
 
-/// One precursor in one run: where it was looked for and what was found there.
-#[derive(Debug, Clone)]
-pub(crate) struct Row {
-    pub(crate) precursor: usize,
+/// Where the feature of an ion is looked for in a run.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Spot {
+    pub(crate) ion: usize,
     pub(crate) run: usize,
     pub(crate) evidence: Evidence,
-    /// The retention time of the identification, or the predicted one of a transfer, in seconds.
-    pub(crate) anchor_rt: f64,
-    /// The standard deviation of the prior on the apex around the anchor, in seconds.
-    pub(crate) anchor_sd_s: f64,
-    /// The retention-time half-window that is extracted around the anchor, in seconds.
+    /// The retention time of the match, or the predicted one of a transfer, in seconds.
+    pub(crate) rt: f64,
+    /// The standard deviation of the prior on the apex around `rt`, in seconds.
+    pub(crate) sd_s: f64,
+    /// The retention-time half-window that is extracted around `rt`, in seconds.
     pub(crate) window_s: f64,
+}
+
+/// One ion of an elution group in one run: where it was looked for and what was found there.
+#[derive(Debug, Clone)]
+pub(crate) struct Row {
+    pub(crate) group: usize,
+    pub(crate) spot: Spot,
+    /// The scan and score of the best match behind an identification, and the number of
+    /// matches of the ion in the run that lie in the group.
     pub(crate) scan: i32,
     pub(crate) csm_score: f64,
     pub(crate) n_csms: u32,
@@ -70,7 +83,7 @@ pub(crate) struct Settings {
     /// `max_apex_climb` are set per run from the width of its elution peaks, as is
     /// `gaussian_width_s` unless `--lfq-gaussian-width` gives it.
     pub(crate) params: LfqParams,
-    /// `--lfq-rt-window`: the half-window around an identification, in seconds.
+    /// `--lfq-rt-window`: the half-window around a match, in seconds.
     pub(crate) rt_window_s: Option<f64>,
     pub(crate) xl_fdr: f64,
     pub(crate) transfer_fdr: f64,
@@ -93,11 +106,9 @@ impl Settings {
         }
     }
 
-    pub(crate) fn params_of(&self, row: &Row) -> LfqParams {
-        LfqParams {
-            rt_window_s: row.window_s,
-            ..self.params.clone()
-        }
+    /// Whether the isotope pattern of a feature fits.
+    pub(crate) fn fits(&self, f: &FeatureQuant) -> bool {
+        f.cosine.is_finite() && f.cosine >= self.params.min_cosine
     }
 }
 
@@ -107,14 +118,34 @@ pub(crate) fn accepted(row: &Row, settings: &Settings) -> bool {
     if row.feature.is_none() {
         return false;
     }
-    match row.evidence {
+    match row.spot.evidence {
         Evidence::Identified => row.score.is_some(),
         Evidence::Transferred => row.q.is_some_and(|q| q <= settings.transfer_fdr),
     }
 }
 
+/// The score of a feature in the competition with its decoy; `None` when its isotope pattern
+/// does not fit. Three things that a feature of the ion has and a chance feature lacks are
+/// multiplied: the fit of the isotope areas to the envelope (the cube of their cosine), the
+/// agreement of the apex with where it was looked for (the Gaussian prior of the spot at the
+/// apex), and signal (the square root of the apex height relative to the largest of `rows`).
+fn feature_score(f: &FeatureQuant, spot: &Spot, max_apex: f32, settings: &Settings) -> Option<f32> {
+    if !settings.fits(f) {
+        return None;
+    }
+    let cos = f64::from(f.cosine.clamp(0.0, 1.0));
+    let z = f.rt_delta_s / spot.sd_s.max(f64::MIN_POSITIVE);
+    let height = if max_apex > 0.0 {
+        f64::from((f.apex_intensity / max_apex).clamp(0.0, 1.0)).sqrt()
+    } else {
+        0.0
+    };
+    let score = (cos * cos * cos * (-0.5 * z * z).exp() * height) as f32;
+    score.is_finite().then_some(score)
+}
+
 /// The feature score of every row and, within `rows`, the q-values of a target-decoy
-/// competition between each precursor's feature and the feature at its shifted decoy mass.
+/// competition between each row's feature and the feature of its decoy.
 fn score_rows(rows: &mut [Row], settings: &Settings) {
     let max_apex = rows
         .iter()
@@ -125,10 +156,9 @@ fn score_rows(rows: &mut [Row], settings: &Settings) {
     let pairs: Vec<Pair> = rows
         .iter()
         .map(|r| {
-            let params = settings.params_of(r);
             let score = |f: &Option<FeatureQuant>| {
                 f.as_ref()
-                    .and_then(|f| competition_score(f, &params, max_apex))
+                    .and_then(|f| feature_score(f, &r.spot, max_apex, settings))
             };
             Pair {
                 target: score(&r.feature),
@@ -143,6 +173,78 @@ fn score_rows(rows: &mut [Row], settings: &Settings) {
     }
 }
 
+/// The features of the matches whose isotope pattern fits, on the common time scale.
+fn peaks_of(
+    lib: &library::Library,
+    matched: &measure::Matched,
+    aligned: Option<&align::Aligned>,
+    settings: &Settings,
+) -> Vec<groups::Peak> {
+    lib.matches
+        .iter()
+        .zip(&matched.features)
+        .enumerate()
+        .filter_map(|(i, (m, (feature, _)))| {
+            let f = feature.as_ref().filter(|f| settings.fits(f))?;
+            Some(groups::Peak {
+                matched: i,
+                ion: m.ion,
+                run: m.run,
+                rt: f.apex_rt,
+                time: aligned.and_then(|a| a.time(m.run, f.apex_rt)),
+                area: f.area,
+            })
+        })
+        .collect()
+}
+
+/// The rows of the identifications: of every elution group, one per ion and run with a
+/// feature, with the best of the matches behind it.
+fn identified_rows(
+    lib: &library::Library,
+    matched: &measure::Matched,
+    peaks: &[groups::Peak],
+    groups: &[groups::Group],
+) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (g, group) in groups.iter().enumerate() {
+        let mut behind: BTreeMap<(usize, usize), (usize, u32)> = BTreeMap::new();
+        for &i in &group.peaks {
+            let p = &peaks[i];
+            let score = |k: usize| lib.matches[k].score;
+            behind
+                .entry((p.ion, p.run))
+                .and_modify(|kept| {
+                    kept.1 += 1;
+                    if score(p.matched) > score(kept.0) {
+                        kept.0 = p.matched;
+                    }
+                })
+                .or_insert((p.matched, 1));
+        }
+        for &i in &group.members {
+            let p = &peaks[i];
+            let (feature, decoy) = matched.features[p.matched].clone();
+            let (best, n_csms) = behind
+                .get(&(p.ion, p.run))
+                .copied()
+                .unwrap_or((p.matched, 1));
+            rows.push(Row {
+                group: g,
+                spot: matched.spots[p.matched].clone(),
+                scan: lib.matches[best].scan,
+                csm_score: lib.matches[best].score,
+                n_csms,
+                feature,
+                decoy,
+                score: None,
+                q: None,
+            });
+        }
+    }
+    rows
+}
+
 /// What the cross-link search hands to quantification.
 pub(crate) struct Search<'a> {
     pub(crate) spectra: &'a [Spectrum],
@@ -151,6 +253,26 @@ pub(crate) struct Search<'a> {
     pub(crate) levels: &'a Levels,
     pub(crate) linkers: &'a [XlRun],
     pub(crate) prepared: &'a PreparedSearch<'a>,
+}
+
+fn log_settings(settings: &Settings, cohort: bool) {
+    log::info!(
+        target: "xl-quant",
+        "cross-linked peptide pairs from MS1 (matches and residue pairs at q <= {}{}, tol {}, rt \
+         window {}, {MIN_ISOTOPES}-{MAX_ISOTOPES} isotopes, min cosine {}, transfer FDR {})",
+        settings.xl_fdr,
+        if cohort { " of --xl-cohort-fdr" } else { "" },
+        match settings.params.tol {
+            Tolerance::Ppm(v) => format!("{v} ppm"),
+            Tolerance::Da(v) => format!("{v} Da"),
+        },
+        match settings.rt_window_s {
+            Some(v) => format!("±{v} s"),
+            None => "from the elution peak width of each run".to_string(),
+        },
+        settings.params.min_cosine,
+        settings.transfer_fdr
+    );
 }
 
 pub(crate) fn run(
@@ -164,29 +286,9 @@ pub(crate) fn run(
         Some(base) => Some(accept::CohortFdr::read(base)?),
         None => None,
     };
-    log::info!(
-        target: "xl-quant",
-        "cross-linked precursors from MS1 (matches and residue pairs at q <= {}{}, tol {}, rt \
-         window {}, {MIN_ISOTOPES}-{MAX_ISOTOPES} isotopes, min cosine {}, transfer FDR {})",
-        settings.xl_fdr,
-        if cohort.is_some() {
-            " of --xl-cohort-fdr"
-        } else {
-            ""
-        },
-        match settings.params.tol {
-            Tolerance::Ppm(v) => format!("{v} ppm"),
-            Tolerance::Da(v) => format!("{v} Da"),
-        },
-        match settings.rt_window_s {
-            Some(v) => format!("±{v} s"),
-            None => "from the elution peak width of each run".to_string(),
-        },
-        settings.params.min_cosine,
-        settings.transfer_fdr
-    );
+    log_settings(&settings, cohort.is_some());
     let lib = library::build(search, cohort.as_ref(), runs, &settings);
-    if lib.precursors.is_empty() {
+    if lib.matches.is_empty() {
         log::warn!(
             target: "xl-quant",
             "nothing to quantify: no target cross-link spectrum match with a retention time \
@@ -196,70 +298,81 @@ pub(crate) fn run(
         );
         return Ok(());
     }
-    let transfer = settings.mbr && runs.len() > 1;
-    let anchors: Vec<Vec<align::LinearAnchor>> = if transfer {
+    let several = runs.len() > 1;
+    let anchors: Vec<Vec<align::LinearAnchor>> = if several {
         runs.iter()
             .map(|run| align::linear_peptides(search, run))
             .collect()
     } else {
         Vec::new()
     };
-    let measure::Identified {
-        mut rows,
-        linear,
-        scales,
-    } = measure::identified(&lib, &anchors, runs, &settings)?;
+    let matched = measure::matched(&lib, &anchors, runs, &settings)?;
     drop(anchors);
+    let on_linear = several.then(|| align::fit(&[], &[], &matched.linear, runs.len()));
+    let peaks = peaks_of(&lib, &matched, on_linear.as_ref(), &settings);
+    let mut widths: Vec<f64> = matched.scales.iter().flatten().map(|s| s.sd_s).collect();
+    let peak_sd_s = median_mut(&mut widths, Even::Upper).unwrap_or(0.0);
+    let align_sd_s = on_linear
+        .as_ref()
+        .map_or(0.0, align::Aligned::residual_sd_s);
+    let gap_s = groups::gap_s(peak_sd_s, align_sd_s);
+    let groups = groups::cluster(&peaks, &lib, gap_s);
+    let mut rows = identified_rows(&lib, &matched, &peaks, &groups);
     score_rows(&mut rows, &settings);
     let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
-    if transfer {
-        let alignment = align::build(&lib, &rows, &linear, runs.len(), &settings);
-        let mut counts = alignment.counts;
-        let targets = align::transfers(&lib, &rows, &alignment, runs.len());
-        counts.attempted = targets.len();
-        let mut transferred = measure::transferred(&lib, targets, &scales, runs, &settings)?;
+    log::info!(
+        target: "xl-quant",
+        "{} matches of {} peptide pairs ({} ions) form {} elution groups ({} with resolved \
+         link sites); features closer than {gap_s:.0} s on the aligned time scale are one group \
+         (elution peak sd {peak_sd_s:.1} s, alignment sd {align_sd_s:.1} s)",
+        lib.matches.len(),
+        lib.pairs.len(),
+        lib.ions.len(),
+        groups.len(),
+        groups.iter().filter(|g| g.resolved).count()
+    );
+    if settings.mbr && several {
+        let aligned = align::fit(&groups, &peaks, &matched.linear, runs.len());
+        let targets = align::transfers(&groups, &peaks, &aligned, runs.len());
+        let mut transferred =
+            measure::transferred(&lib, &targets, &matched.scales, runs, &settings)?;
         score_rows(&mut transferred, &settings);
-        counts.measured = transferred.iter().filter(|r| r.feature.is_some()).count();
-        rows.append(&mut transferred);
+        let measured = transferred.iter().filter(|r| r.feature.is_some()).count();
+        let n_accepted = transferred
+            .iter()
+            .filter(|r| accepted(r, &settings))
+            .count();
         log::info!(
             target: "xl-mbr",
-            "{} of {} runs aligned on {} shared anchors ({} linear peptides, {} cross-links); \
-             {} transfers attempted, {} measured, {} accepted at q <= {}",
-            counts.aligned_runs,
+            "{} of {} runs aligned on {} linear peptides and {} elution groups in two or more \
+             runs; {} transfers attempted, {measured} measured, {n_accepted} accepted at q <= {}",
+            aligned.counts.aligned_runs,
             runs.len(),
-            counts.anchors,
-            counts.linear_anchors,
-            counts.xl_anchors,
-            counts.attempted,
-            counts.measured,
-            rows.iter()
-                .filter(|r| r.evidence == Evidence::Transferred && accepted(r, &settings))
-                .count(),
+            aligned.counts.linear_anchors,
+            aligned.counts.xl_anchors,
+            targets.len(),
             settings.transfer_fdr
         );
+        rows.append(&mut transferred);
     } else if settings.mbr {
         log::info!(target: "xl-mbr", "--mbr needs two or more runs; nothing to transfer");
-    } else if runs.len() > 1 {
+    } else if several {
         log::info!(
             target: "xl-mbr",
             "match-between-runs is off; pass --mbr to measure each cross-link in the runs that \
              did not identify it"
         );
     }
-    rows.sort_by(|a, b| {
-        (a.precursor, a.run, a.evidence as u8).cmp(&(b.precursor, b.run, b.evidence as u8))
-    });
-    let written = tables::write(report_base, &lib, &rows, &run_names, &settings)?;
+    let written = tables::write(report_base, &lib, &groups, &rows, &run_names, &settings)?;
     let n = |evidence: Evidence| {
         rows.iter()
-            .filter(|r| r.evidence == evidence && accepted(r, &settings))
+            .filter(|r| r.spot.evidence == evidence && accepted(r, &settings))
             .count()
     };
     log::info!(
         target: "xl-quant",
-        "{} precursors of {} residue pairs; {} values accepted ({} identified, {} transferred) \
-         across {} runs; wrote {}",
-        lib.precursors.len(),
+        "{} residue pairs with a site-resolved elution group; {} values accepted ({} \
+         identified, {} transferred) across {} runs; wrote {}",
         written.residue_pairs,
         n(Evidence::Identified) + n(Evidence::Transferred),
         n(Evidence::Identified),

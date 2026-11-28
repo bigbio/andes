@@ -191,6 +191,10 @@ Skyline document.
   - *site-resolved elution groups*: the quantities andes assigns to a residue pair, as in
     `<base>.xl.residue_pairs.quant.tsv`;
   - *the same without transfers*: only the values from runs that identified the group;
+  - *above the quantification limit*: only values whose strongest isotope at the apex is at
+    least 6.8 times the detection limit of the apex scan (`apex_to_limit`); below that more
+    than 5 % of a Gaussian peak's area within one full width at half maximum falls under the
+    limit. A user's filter, shown here because it isolates the effect of noise-level values;
   - *every elution group*: the diagnostic kind `table-any-site`, which also keeps the groups
     whose link sites the spectra do not place, under the residue pair their matches name
     most. These are not site-specific quantities; the row is here because the Skyline
@@ -206,9 +210,10 @@ Each row on its own residue pairs. Errors are in log2 against the 1× level.
 | Skyline, every peak (as published) | 90 | 8,912 | 90 % | 90 | 0.38 | 2.33 | 1.58 | 1.50 | 1.41 | 28 % | 31 % | 69 % | 29 of 90 |
 | Skyline, isotope dot product ≥ 0.9 | 89 | 3,405 | 82 % | 54 | 0.84 | 0.91 | 0.82 | 0.53 | 0.59 | 53 % | 34 % | 30 % | 43 of 57 |
 | Skyline, identified peaks only | 90 | 900 | 0 % | 0 | 1.02 | — | 1.57 | 0.97 | 0.51 | — | 41 % | 31 % | 0 of 0 |
-| andes, site-resolved elution groups | 137 | 3,691 | 61 % | 76 | 1.05 | 0.62 | 0.47 | 0.78 | 1.00 | 75 % | 16 % | 22 % | 67 of 79 |
-| andes, the same without transfers | 137 | 1,422 | 0 % | 17 | 1.11 | 0.56 | 0.43 | 0.69 | 0.79 | 88 % | 14 % | 17 % | 16 of 17 |
-| andes, every elution group (diagnostic) | 143 | 6,289 | 66 % | 85 | 1.12 | 0.51 | 0.50 | 0.76 | 1.05 | 80 % | 19 % | 17 % | 77 of 89 |
+| andes, site-resolved elution groups | 126 | 3,463 | 58 % | 71 | 1.05 | 0.55 | 0.47 | 0.79 | 1.01 | 73 % | 15 % | 22 % | 61 of 73 |
+| andes, the same without transfers | 126 | 1,448 | 0 % | 19 | 1.08 | 0.56 | 0.43 | 0.70 | 0.85 | 84 % | 14 % | 16 % | 17 of 19 |
+| andes, every elution group (diagnostic) | 142 | 6,289 | 66 % | 84 | 1.11 | 0.52 | 0.47 | 0.76 | 1.02 | 78 % | 19 % | 18 % | 76 of 88 |
+| andes, above the quantification limit | 99 | 1,566 | 39 % | 19 | 0.99 | 0.76 | 0.60 | 0.77 | 0.80 | 79 % | 10 % | 9 % | 17 of 19 |
 <!-- END generated: xl-quant-hsa-andes -->
 
 The same on the residue pairs that every row has:
@@ -216,12 +221,13 @@ The same on the residue pairs that every row has:
 <!-- BEGIN generated: xl-quant-hsa-andes-common (docs/benchmarks/render.py) -->
 | values | residue pairs | values | without identification | at every level | slope | abs. error 0.1× | abs. error 0.3× | abs. error 0.5× | abs. error 0.9× | within 2× at 0.1× | CV at 0.1× | CV at 1× | changed at 0.1× |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Skyline, every peak (as published) | 58 | 5,479 | 90 % | 58 | 0.52 | 1.68 | 1.39 | 1.39 | 1.41 | 34 % | 30 % | 69 % | 22 of 58 |
-| Skyline, isotope dot product ≥ 0.9 | 58 | 2,254 | 83 % | 34 | 0.95 | 0.89 | 0.82 | 0.41 | 0.55 | 56 % | 37 % | 28 % | 31 of 36 |
-| Skyline, identified peaks only | 58 | 546 | 0 % | 0 | 0.97 | — | 1.48 | 0.97 | 0.50 | — | 41 % | 31 % | 0 of 0 |
-| andes, site-resolved elution groups | 58 | 2,453 | 54 % | 42 | 1.20 | 0.51 | 0.45 | 0.78 | 1.08 | 83 % | 15 % | 13 % | 38 of 42 |
-| andes, the same without transfers | 58 | 1,133 | 0 % | 16 | 1.14 | 0.66 | 0.46 | 0.70 | 0.87 | 88 % | 14 % | 12 % | 15 of 16 |
-| andes, every elution group (diagnostic) | 58 | 4,240 | 60 % | 47 | 1.25 | 0.47 | 0.47 | 0.68 | 1.03 | 87 % | 17 % | 12 % | 44 of 47 |
+| Skyline, every peak (as published) | 56 | 5,385 | 90 % | 56 | 0.52 | 1.67 | 1.35 | 1.39 | 1.17 | 36 % | 29 % | 66 % | 22 of 56 |
+| Skyline, isotope dot product ≥ 0.9 | 56 | 2,223 | 82 % | 34 | 0.97 | 0.89 | 0.83 | 0.50 | 0.59 | 56 % | 38 % | 28 % | 31 of 36 |
+| Skyline, identified peaks only | 56 | 545 | 0 % | 0 | 1.04 | — | 1.48 | 1.02 | 0.50 | — | 41 % | 31 % | 0 of 0 |
+| andes, site-resolved elution groups | 56 | 2,431 | 51 % | 43 | 1.19 | 0.47 | 0.45 | 0.77 | 1.04 | 81 % | 15 % | 13 % | 39 of 43 |
+| andes, the same without transfers | 56 | 1,183 | 0 % | 18 | 1.10 | 0.66 | 0.46 | 0.71 | 0.95 | 83 % | 14 % | 12 % | 16 of 18 |
+| andes, every elution group (diagnostic) | 56 | 4,196 | 60 % | 47 | 1.24 | 0.47 | 0.46 | 0.68 | 0.97 | 87 % | 17 % | 11 % | 44 of 47 |
+| andes, above the quantification limit | 56 | 1,248 | 33 % | 17 | 1.03 | 0.76 | 0.59 | 0.67 | 0.88 | 82 % | 10 % | 8 % | 16 of 17 |
 <!-- END generated: xl-quant-hsa-andes-common -->
 
 The error of the log2 ratio between neighbouring levels, as median (residue pairs with values
@@ -233,8 +239,9 @@ whereas as the reference it shifts every error of the tables above:
 |---|---:|---:|---:|---:|
 | Skyline, every peak (as published) | -0.75 (90) | -0.61 (90) | +0.03 (90) | -0.88 (90) |
 | Skyline, isotope dot product ≥ 0.9 | -0.17 (60) | +0.02 (69) | +0.07 (70) | -0.51 (69) |
-| andes, site-resolved elution groups | +0.01 (77) | +0.25 (95) | +0.27 (114) | -1.00 (117) |
-| andes, the same without transfers | -0.07 (19) | +0.13 (35) | +0.13 (39) | -0.78 (50) |
+| andes, site-resolved elution groups | +0.01 (72) | +0.27 (90) | +0.27 (105) | -1.01 (110) |
+| andes, the same without transfers | -0.07 (21) | +0.13 (35) | +0.13 (38) | -0.82 (50) |
+| andes, above the quantification limit | -0.18 (21) | +0.13 (40) | +0.08 (46) | -0.80 (57) |
 <!-- END generated: xl-quant-hsa-andes-steps -->
 
 What andes measured, and what it cost on four cores:
@@ -246,26 +253,26 @@ What andes measured, and what it cost on four cores:
 | of these, rejected by andes and not scored | 1,836 |
 | accepted values, every elution group | 6,289 |
 | of these, from a run without an identification of the group | 4,170 |
-| of the accepted values, of groups whose link sites are not resolved (not scored) | 2,598 |
-| accepted values of site-resolved elution groups | 3,691 |
-| residue pairs with a site-resolved elution group | 137 |
-| residue pairs that only unresolved groups name (not scored) | 6 |
+| of the accepted values, of groups whose link sites are not resolved (not scored) | 2,826 |
+| accepted values of site-resolved elution groups | 3,463 |
+| residue pairs with a site-resolved elution group | 126 |
+| residue pairs that only unresolved groups name (not scored) | 16 |
 <!-- END generated: xl-quant-hsa-andes-depth -->
 
 <!-- BEGIN generated: xl-quant-hsa-andes-run (docs/benchmarks/render.py) -->
 | step | wall (min) | CPU (min) | peak memory (GB) |
 |---|---:|---:|---:|
-| cross-link search | 3.9 | 11.0 | 3.3 |
+| cross-link search | 3.8 | 10.8 | 3.3 |
 | cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.1 | 0.5 |
-| the search again, with quantification and match between runs | 4.8 | 12.8 | 4.8 |
+| the search again, with quantification and match between runs | 4.5 | 12.0 | 4.8 |
 <!-- END generated: xl-quant-hsa-andes-run -->
 
 Reading the tables:
 
-- **Depth.** andes has half again as many residue pairs as the document at the same
-  residue-pair FDR. 76 of them have a value at every level: 22 more than Skyline's view at
-  an isotope dot product of 0.9, and three fewer than its view at 0.7, whose slope is 0.74
-  ([reference table](#hsa-dilution)). The every-peak view is complete by construction:
+- **Depth.** andes has 40 % more residue pairs than the document at the same residue-pair
+  FDR, counting only those whose link sites the spectra place. 71 of them have a value at
+  every level: 17 more than Skyline's view at an isotope dot product of 0.9, and 8 fewer
+  than its view at 0.7, whose slope is 0.74 ([reference table](#hsa-dilution)). The every-peak view is complete by construction:
   Skyline places a peak for every precursor in every run and controls none of them.
 - **Precision.** The CV of andes is lower at both ends of the series than that of the
   Skyline rows, with and without transfers. Skyline's strictest view (dot product ≥ 0.95)
@@ -273,10 +280,17 @@ Reading the tables:
 - **Accuracy at the low end.** At 0.1× andes has the smaller error, more residue pairs
   within 2× and more residue pairs called changed, as counts and as shares. Its step from
   0.1× to 0.3× is the one closest to the expected ratio.
+- **Why the middle steps are stretched: values near the detection limit.** The median apex is
+  1.5 times the detection limit at 0.1× and 9.5 times at 0.9×. Near the limit the flanks of
+  a peak fall below it, so values in the middle of the series read low, while at the bottom
+  the values that remain are noise-dominated and read high. Above the quantification limit
+  the steps match Skyline's filtered view, the slope is 1 and the CVs are about 10 %, on far
+  fewer residue pairs with values at every level: the same trade Skyline's dot-product filter
+  makes.
 - **Where Skyline's best view is better.**
   - Its median error on the two middle steps is closer to zero than that of andes, by about
     0.2 log2. Half of that excess is also in the andes values without transfers; the other
-    half comes with the transfers.
+    half comes with the transfers, which reach further down towards the detection limit.
   - Its errors against 1× at 0.5× and 0.9× are smaller. That follows from the 1× level
     (next point).
 - **The 1× level.** Every row reads the step from 0.9× to 1× as a drop where a small rise is
@@ -296,6 +310,30 @@ Reading the tables:
   precursors of the document share a peak with another site of the same peptide pair.
 - **One protein.** These are 15 runs of one protein on one instrument;
   [the replicates](#replicates-of-one-sample) are the same protein, of another year.
+
+### Tried and not kept
+
+Measured on the 15 dilution runs, each against the version before it changed one thing; the
+fit and the re-measurement were run with the build of the fit, the others without it.
+
+| change | middle steps (0.3× to 0.5×, 0.5× to 0.9×) | step 0.1× to 0.3× | abs. error 0.1× | at every level | kept |
+|---|---:|---:|---:|---:|---|
+| none (the version before the site margin, at 02c8c46) | +0.25, +0.27 | +0.01 | 0.62 | 76 | |
+| isotope area from a Gaussian fit to the recorded scans only | −0.11, −0.04 | −0.66 | 1.37 | 68 | no |
+| identified values measured like transfers, around the group's predicted time (on top of the fit) | unchanged | unchanged | 1.35 → 1.32 | +1 | no |
+| transfers only at an isotope cosine of at least 0.8 | +0.19, +0.24 | −0.01 | 0.55 | 66 | no |
+| decisive site margin for the link sites of a group | +0.27, +0.27 | +0.01 | 0.55 | 71 | yes |
+
+- **The fit** leaves out the scans where an isotope was not recorded, so that the missing flanks
+  of a weak peak do not pull its area down. It fixes the middle of the series and breaks the
+  bottom: there the remaining points are noise, and without the zeros they read high.
+- **The same measurement for every run** of an elution group changes nothing: the bias of the
+  transfers does not depend on where their apex lies, only on the isotope cosine.
+- **The site margin** is kept for what it does to the site attribution: 128 of the matches at
+  5 % are exact ties between two positions (S1 and T4 of SLHTLFGDK…). It costs 11 residue
+  pairs and does not change accuracy, which in a dilution series it cannot: every cross-link
+  changes alike, so a wrongly attributed site isomer leaves no error to see.
+- Centring the replicate runs is in the [replicates](#replicates-of-one-sample) section.
 
 ### Replicates of one sample
 

@@ -2,8 +2,8 @@
  "dataset": "hsa_dilution",
  "group": null,
  "andes": "andes 0.4.0",
- "commit": "02c8c46",
- "binary_sha256": "f8f8329790b5c17646c7bdcc63210a8b77a9e0d5d7f5e051f5459dea1549ee2a",
+ "commit": "7f6ef21",
+ "binary_sha256": "b6323cc26097f3a3c82c4feb98d59bcff0ec085487b89262df2c8940b48c7ab3",
  "date": "2026-11-28",
  "threads": 4,
  "host": {
@@ -16,25 +16,25 @@
  "steps": {
   "search": {
    "exit": 0,
-   "wall_s": 231.2,
-   "cpu_s": 661.7,
-   "max_rss_mb": 3397.8,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_003.raw --database $XLBENCH_DATA/db/HSA-Active.FASTA --xl BS3 (K, S, T, Y, Protein N-term) --threads 4 --output-pin $XLBENCH_DATA/results/final/hsa_dilution/search.pin"
+   "wall_s": 228.6,
+   "cpu_s": 648.2,
+   "max_rss_mb": 3372.9,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_003.raw --database $XLBENCH_DATA/db/HSA-Active.FASTA --xl BS3 (K, S, T, Y, Protein N-term) --threads 4 --output-pin $XLBENCH_DATA/results/final2/hsa_dilution/search.pin"
   },
   "fdr": {
    "exit": 0,
-   "wall_s": 4.7,
-   "cpu_s": 8.1,
-   "max_rss_mb": 539.7,
-   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/final/hsa_dilution/search.xl.tsv --output $XLBENCH_DATA/results/final/hsa_dilution/cohort"
+   "wall_s": 4.3,
+   "cpu_s": 7.3,
+   "max_rss_mb": 497.8,
+   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/final2/hsa_dilution/search.xl.tsv --output $XLBENCH_DATA/results/final2/hsa_dilution/cohort"
   },
   "quant": {
    "exit": 0,
-   "wall_s": 288.3,
-   "cpu_s": 768.7,
-   "max_rss_mb": 4900.1,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_003.raw --database $XLBENCH_DATA/db/HSA-Active.FASTA --xl BS3 (K, S, T, Y, Protein N-term) --threads 4 --lfq --mbr --xl-fdr 0.05 --xl-cohort-fdr $XLBENCH_DATA/results/final/hsa_dilution/cohort --output-pin $XLBENCH_DATA/results/final/hsa_dilution/quant.pin"
+   "wall_s": 269.7,
+   "cpu_s": 719.3,
+   "max_rss_mb": 4961.4,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.1x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.3x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.5x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_0.9x_DDA_003.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_001.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_002.raw --spectrum $XLBENCH_DATA/raw/HSA_BS3_1x_DDA_003.raw --database $XLBENCH_DATA/db/HSA-Active.FASTA --xl BS3 (K, S, T, Y, Protein N-term) --threads 4 --lfq --mbr --xl-fdr 0.05 --xl-cohort-fdr $XLBENCH_DATA/results/final2/hsa_dilution/cohort --output-pin $XLBENCH_DATA/results/final2/hsa_dilution/quant.pin"
   }
  },
- "features_sha256": "f751f8d7e292f765ce41d27d088dac1354411db30db82f80ddc2024e08e7bbe4"
+ "features_sha256": "f3649ceaa3290bb99375dd912bfadd4a65226cfa96c3323324a366a47367c135"
 }

@@ -160,6 +160,7 @@ python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm andes:table:$F \
     --arm andes_identified:'table?evidence=identified':$F \
     --arm andes_any_site:table-any-site:$F \
+    --arm andes_loq:'table?min_apex_to_limit=6.8':$F \
     --out ../../results/xl_quant_hsa_dilution_andes.json
 cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hsa_dilution_andes_run.json
 python3 -I ../../render.py

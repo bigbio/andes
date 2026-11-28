@@ -198,6 +198,7 @@ XLQ_ANDES_ARMS = {
     "andes": "andes, site-resolved elution groups",
     "andes_identified": "andes, the same without transfers",
     "andes_any_site": "andes, every elution group (diagnostic)",
+    "andes_loq": "andes, above the quantification limit",
 }
 
 
@@ -253,7 +254,7 @@ def xlq_andes_steps(data):
     """The error of the log2 ratio between neighbouring levels, each arm on its own residue pairs."""
     arms = data["xl_quant_hsa_dilution_andes"]["arms"]
     rows, steps = [], {}
-    for arm in ("skyline", "skyline_idotp0.9", "andes", "andes_identified"):
+    for arm in ("skyline", "skyline_idotp0.9", "andes", "andes_identified", "andes_loq"):
         steps = arms[arm]["own"]["dilution"]["steps"]
         rows.append([XLQ_ANDES_ARMS[arm],
                      *[f"{fmt(v['median_error'], '+.2f')} ({v['n']})" for v in steps.values()]])

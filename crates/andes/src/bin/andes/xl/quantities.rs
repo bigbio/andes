@@ -173,11 +173,39 @@ fn score_rows(rows: &mut [Row], settings: &Settings) {
     }
 }
 
-/// The features of the matches whose isotope pattern fits, on the common time scale.
+/// The alignment that gives the common time scale: on the linear peptides, or, when they do
+/// not align every run, on them and the cross-link features by the sites and charge their
+/// matches name, where that aligns more runs.
+fn common_time_scale(
+    lib: &library::Library,
+    peaks: &[groups::Peak],
+    linear: &[std::collections::BTreeMap<align::LinearKey, f64>],
+    n_runs: usize,
+) -> align::Aligned {
+    let on_linear = align::fit(&[], linear, n_runs);
+    if on_linear.counts.aligned_runs == n_runs {
+        return on_linear;
+    }
+    let with_cross_links = align::fit(&align::identity_apexes(peaks, lib), linear, n_runs);
+    if with_cross_links.counts.aligned_runs > on_linear.counts.aligned_runs {
+        log::info!(
+            target: "xl-mbr",
+            "the linear peptides without a variable modification align {} of {n_runs} runs \
+             ({} shared); with the cross-link features as anchors too, {} runs are aligned",
+            on_linear.counts.aligned_runs,
+            on_linear.counts.linear_anchors,
+            with_cross_links.counts.aligned_runs
+        );
+        return with_cross_links;
+    }
+    on_linear
+}
+
+/// The features of the matches whose isotope pattern fits; their place on the common time
+/// scale is set once the runs are aligned.
 fn peaks_of(
     lib: &library::Library,
     matched: &measure::Matched,
-    aligned: Option<&align::Aligned>,
     settings: &Settings,
 ) -> Vec<groups::Peak> {
     lib.matches
@@ -191,7 +219,7 @@ fn peaks_of(
                 ion: m.ion,
                 run: m.run,
                 rt: f.apex_rt,
-                time: aligned.and_then(|a| a.time(m.run, f.apex_rt)),
+                time: None,
                 area: f.area,
             })
         })
@@ -308,8 +336,13 @@ pub(crate) fn run(
     };
     let matched = measure::matched(&lib, &anchors, runs, &settings)?;
     drop(anchors);
-    let on_linear = several.then(|| align::fit(&[], &[], &matched.linear, runs.len()));
-    let peaks = peaks_of(&lib, &matched, on_linear.as_ref(), &settings);
+    let mut peaks = peaks_of(&lib, &matched, &settings);
+    let on_linear = several.then(|| common_time_scale(&lib, &peaks, &matched.linear, runs.len()));
+    if let Some(aligned) = &on_linear {
+        for p in &mut peaks {
+            p.time = aligned.time(p.run, p.rt);
+        }
+    }
     let mut widths: Vec<f64> = matched.scales.iter().flatten().map(|s| s.sd_s).collect();
     let peak_sd_s = median_mut(&mut widths, Even::Upper).unwrap_or(0.0);
     let align_sd_s = on_linear
@@ -332,7 +365,11 @@ pub(crate) fn run(
         groups.iter().filter(|g| g.resolved).count()
     );
     if settings.mbr && several {
-        let aligned = align::fit(&groups, &peaks, &matched.linear, runs.len());
+        let aligned = align::fit(
+            &align::group_apexes(&groups, &peaks),
+            &matched.linear,
+            runs.len(),
+        );
         let targets = align::transfers(&groups, &peaks, &aligned, runs.len());
         let mut transferred =
             measure::transferred(&lib, &targets, &matched.scales, runs, &settings)?;

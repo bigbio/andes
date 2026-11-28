@@ -80,7 +80,7 @@ fn group(members: Vec<usize>) -> Group {
 
 #[test]
 fn runs_are_put_on_one_time_scale_by_their_linear_peptides() {
-    let aligned = fit(&[], &[], &linear(), 3);
+    let aligned = fit(&[], &linear(), 3);
     assert_eq!(aligned.counts.aligned_runs, 3);
     assert_eq!(aligned.counts.linear_anchors, N_LINEAR);
     assert_eq!(aligned.counts.xl_anchors, 0);
@@ -101,7 +101,7 @@ fn too_few_shared_peptides_leave_the_runs_unaligned() {
         .into_iter()
         .map(|run| run.into_iter().take(5).collect())
         .collect();
-    let aligned = fit(&[], &[], &few, 3);
+    let aligned = fit(&[], &few, 3);
     assert_eq!(aligned.counts.aligned_runs, 0);
     assert_eq!(aligned.time(0, 700.0), None);
     assert_eq!(aligned.residual_sd_s(), 0.0);
@@ -128,7 +128,7 @@ fn a_group_is_transferred_to_the_other_charge_at_its_apex_and_to_other_runs_by_a
         peak(1, 1, 2000.0 + RUN_OFFSET_S[1], 50.0),
     ];
     let groups = vec![group(vec![0, 1])];
-    let aligned = fit(&groups, &peaks, &linear(), 3);
+    let aligned = fit(&group_apexes(&groups, &peaks), &linear(), 3);
     assert_eq!(aligned.counts.xl_anchors, 1);
     let found = transfers(&groups, &peaks, &aligned, 3);
     assert_eq!(
@@ -162,9 +162,78 @@ fn nothing_is_transferred_into_a_run_that_is_not_aligned() {
     let groups = vec![group(vec![0])];
     let mut two_runs = linear();
     two_runs[2].clear();
-    let aligned = fit(&groups, &peaks, &two_runs, 3);
+    let aligned = fit(&group_apexes(&groups, &peaks), &two_runs, 3);
     assert_eq!(aligned.counts.aligned_runs, 2);
     let found = transfers(&groups, &peaks, &aligned, 3);
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].ion, found[0].run), (0, 1));
+}
+
+#[test]
+fn cross_link_features_align_the_runs_when_the_linear_peptides_are_too_few() {
+    use super::super::library::{Ion, Match};
+    let few: Vec<BTreeMap<LinearKey, f64>> = linear()
+        .into_iter()
+        .map(|run| run.into_iter().take(5).collect())
+        .collect();
+    assert_eq!(fit(&[], &few, 3).counts.aligned_runs, 0);
+    let n = 90;
+    let lib = Library {
+        ions: (0..n)
+            .map(|pair| Ion {
+                pair,
+                charge: 3,
+                mono_mz: 500.0,
+                envelope: vec![1.0],
+                isotope_share: 1.0,
+            })
+            .collect(),
+        matches: (0..n)
+            .flat_map(|ion| {
+                (0..3).map(move |run| Match {
+                    ion,
+                    sites: ion,
+                    run,
+                    rt: 0.0,
+                    scan: 1,
+                    score: 1.0,
+                })
+            })
+            .collect(),
+        ..Library::default()
+    };
+    let mut peaks: Vec<Peak> = lib
+        .matches
+        .iter()
+        .enumerate()
+        .map(|(i, m)| Peak {
+            matched: i,
+            ion: m.ion,
+            run: m.run,
+            rt: 700.0 + 55.0 * m.ion as f64 + RUN_OFFSET_S[m.run],
+            time: None,
+            area: 10.0,
+        })
+        .collect();
+    peaks.push(Peak {
+        rt: 9000.0,
+        area: 1.0,
+        ..peaks[0].clone()
+    });
+    let anchors = identity_apexes(&peaks, &lib);
+    assert_eq!(anchors.len(), n);
+    assert_eq!(
+        anchors[0].get(&0),
+        Some(&700.0),
+        "the largest feature of the run"
+    );
+    let aligned = fit(&anchors, &few, 3);
+    assert_eq!(aligned.counts.aligned_runs, 3);
+    assert_eq!(aligned.counts.xl_anchors, n);
+    let at = |run: usize| {
+        aligned
+            .time(run, 2000.0 + RUN_OFFSET_S[run])
+            .expect("aligned")
+    };
+    assert!((at(0) - at(1)).abs() < 1.0 && (at(0) - at(2)).abs() < 1.0);
 }

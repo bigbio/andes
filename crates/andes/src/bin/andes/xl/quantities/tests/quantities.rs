@@ -210,7 +210,7 @@ fn one_ion() -> (Library, Matched) {
 #[test]
 fn only_features_whose_pattern_fits_become_peaks() {
     let (lib, found) = one_ion();
-    let peaks = peaks_of(&lib, &found, None, &settings());
+    let peaks = peaks_of(&lib, &found, &settings());
     assert_eq!(peaks.len(), 2);
     assert_eq!((peaks[0].matched, peaks[1].matched), (0, 1));
     assert!(peaks
@@ -221,7 +221,7 @@ fn only_features_whose_pattern_fits_become_peaks() {
 #[test]
 fn an_identified_row_has_the_feature_of_its_peak_and_the_best_match_behind_it() {
     let (lib, found) = one_ion();
-    let peaks: Vec<Peak> = peaks_of(&lib, &found, None, &settings());
+    let peaks: Vec<Peak> = peaks_of(&lib, &found, &settings());
     let groups = cluster(&peaks, &lib, 10.0);
     assert_eq!(groups.len(), 1);
     let rows = identified_rows(&lib, &found, &peaks, &groups);
@@ -231,4 +231,88 @@ fn an_identified_row_has_the_feature_of_its_peak_and_the_best_match_behind_it() 
     assert_eq!((r.scan, r.csm_score, r.n_csms), (12, 8.0, 2));
     assert_eq!(r.spot.evidence, Evidence::Identified);
     assert!(r.feature.is_some());
+}
+
+/// Ninety peptide pairs, each identified at charge 3 in three runs that are offset against
+/// each other, and `n_linear` linear peptides in every run.
+fn three_runs(
+    n_linear: usize,
+) -> (
+    Library,
+    Vec<Peak>,
+    Vec<std::collections::BTreeMap<align::LinearKey, f64>>,
+) {
+    const OFFSET_S: [f64; 3] = [0.0, 40.0, -25.0];
+    let n = 90;
+    let lib = Library {
+        ions: (0..n)
+            .map(|pair| Ion {
+                pair,
+                charge: 3,
+                mono_mz: 500.0,
+                envelope: vec![1.0],
+                isotope_share: 1.0,
+            })
+            .collect(),
+        matches: (0..n)
+            .flat_map(|ion| {
+                (0..3).map(move |run| Match {
+                    ion,
+                    sites: ion,
+                    run,
+                    rt: 0.0,
+                    scan: 1,
+                    score: 1.0,
+                })
+            })
+            .collect(),
+        ..Library::default()
+    };
+    let peaks = lib
+        .matches
+        .iter()
+        .enumerate()
+        .map(|(i, m)| Peak {
+            matched: i,
+            ion: m.ion,
+            run: m.run,
+            rt: 700.0 + 55.0 * m.ion as f64 + OFFSET_S[m.run],
+            time: None,
+            area: 10.0,
+        })
+        .collect();
+    let linear = OFFSET_S
+        .iter()
+        .map(|offset| {
+            (0..n_linear)
+                .map(|i| ((i as u64, 2u8), 600.0 + 60.0 * i as f64 + offset))
+                .collect()
+        })
+        .collect();
+    (lib, peaks, linear)
+}
+
+#[test]
+fn the_time_scale_comes_from_the_linear_peptides_when_they_align_every_run() {
+    let (lib, peaks, linear) = three_runs(80);
+    let aligned = common_time_scale(&lib, &peaks, &linear, 3);
+    assert_eq!(aligned.counts.aligned_runs, 3);
+    assert_eq!(
+        aligned.counts.xl_anchors, 0,
+        "no cross-link anchor was needed"
+    );
+}
+
+#[test]
+fn the_time_scale_takes_the_cross_links_when_the_linear_peptides_are_too_few() {
+    let (lib, peaks, linear) = three_runs(5);
+    let aligned = common_time_scale(&lib, &peaks, &linear, 3);
+    assert_eq!(aligned.counts.aligned_runs, 3);
+    assert_eq!(aligned.counts.xl_anchors, 90);
+    let (lib, _, linear) = three_runs(5);
+    let none = common_time_scale(&lib, &[], &linear, 3);
+    assert_eq!(
+        none.counts.aligned_runs, 0,
+        "nothing aligns runs that share too little"
+    );
 }

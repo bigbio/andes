@@ -7,7 +7,9 @@
 //!
 //! The runs are aligned twice. The first fit, on the linear peptides alone, gives the common
 //! time scale on which the cross-link features are grouped; the second adds the groups as
-//! anchors and predicts where each is found in the runs that lack it.
+//! anchors and predicts where each is found in the runs that lack it. Where the linear
+//! peptides are too few to align every run, as for a small protein, the first fit also takes
+//! the cross-link features by the sites and charge their matches name.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +20,7 @@ use quant::align::{align, AlignParams, Alignment, Observation};
 use search::tdc::{qvalues, ScoredLabel};
 
 use super::groups::{Group, Peak};
-use super::library::{peptide_formula, traced_envelope};
+use super::library::{peptide_formula, traced_envelope, Library};
 use super::measure::Transfer;
 use super::{Search, ENVELOPE_ISOTOPES};
 use crate::quant::run::RunMs1;
@@ -156,44 +158,66 @@ impl Aligned {
     }
 }
 
+/// The run and apex of the largest of `members`, per run.
+fn largest_per_run(members: impl Iterator<Item = usize>, peaks: &[Peak]) -> BTreeMap<usize, f64> {
+    let mut largest: BTreeMap<usize, usize> = BTreeMap::new();
+    for i in members {
+        largest
+            .entry(peaks[i].run)
+            .and_modify(|kept| {
+                if peaks[i].area > peaks[*kept].area {
+                    *kept = i;
+                }
+            })
+            .or_insert(i);
+    }
+    largest
+        .into_iter()
+        .map(|(run, i)| (run, peaks[i].rt))
+        .collect()
+}
+
 /// The apex of each elution group in each run that has it: of the largest member.
-fn group_apexes(groups: &[Group], peaks: &[Peak]) -> Vec<BTreeMap<usize, f64>> {
+pub(super) fn group_apexes(groups: &[Group], peaks: &[Peak]) -> Vec<BTreeMap<usize, f64>> {
     groups
         .iter()
-        .map(|group| {
-            let mut largest: BTreeMap<usize, usize> = BTreeMap::new();
-            for &i in &group.members {
-                largest
-                    .entry(peaks[i].run)
-                    .and_modify(|kept| {
-                        if peaks[i].area > peaks[*kept].area {
-                            *kept = i;
-                        }
-                    })
-                    .or_insert(i);
-            }
-            largest
-                .into_iter()
-                .map(|(run, i)| (run, peaks[i].rt))
-                .collect()
-        })
+        .map(|group| largest_per_run(group.members.iter().copied(), peaks))
+        .collect()
+}
+
+/// The apexes of the cross-link features by what their matches name: per link sites and ion,
+/// the largest feature of each run. Such an anchor can stand for two site isomers that
+/// elute apart, which the robust fit of the runs has to absorb; it is used only where the
+/// linear peptides do not align the runs.
+pub(super) fn identity_apexes(peaks: &[Peak], lib: &Library) -> Vec<BTreeMap<usize, f64>> {
+    let mut by_identity: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (i, p) in peaks.iter().enumerate() {
+        by_identity
+            .entry((lib.matches[p.matched].sites, p.ion))
+            .or_default()
+            .push(i);
+    }
+    by_identity
+        .into_values()
+        .map(|members| largest_per_run(members.into_iter(), peaks))
         .collect()
 }
 
 /// Aligns the runs on the features of the linear peptides (`linear`, per run) that at least
-/// two runs share and on the elution `groups`, which may be none.
+/// two runs share and on cross-link anchors (`xl`: per anchor, its apex in each run that has
+/// it), which may be none. The cross-link anchors are the first precursors of the alignment,
+/// in their order.
 pub(super) fn fit(
-    groups: &[Group],
-    peaks: &[Peak],
+    xl: &[BTreeMap<usize, f64>],
     linear: &[BTreeMap<LinearKey, f64>],
     n_runs: usize,
 ) -> Aligned {
-    let n_groups = groups.len();
+    let n_xl = xl.len();
     let mut obs: Vec<Observation> = Vec::new();
     let mut xl_anchors = 0;
-    for (g, apexes) in group_apexes(groups, peaks).into_iter().enumerate() {
+    for (g, apexes) in xl.iter().enumerate() {
         xl_anchors += usize::from(apexes.len() >= 2);
-        obs.extend(apexes.into_iter().map(|(run, rt)| Observation {
+        obs.extend(apexes.iter().map(|(&run, &rt)| Observation {
             precursor: g as u32,
             run: run as u16,
             rt,
@@ -209,7 +233,7 @@ pub(super) fn fit(
         .into_iter()
         .filter(|(_, n)| *n >= 2)
         .enumerate()
-        .map(|(i, (key, _))| (key, (n_groups + i) as u32))
+        .map(|(i, (key, _))| (key, (n_xl + i) as u32))
         .collect();
     for (run, peptides) in linear.iter().enumerate() {
         for (key, &rt) in peptides {
@@ -222,12 +246,7 @@ pub(super) fn fit(
             }
         }
     }
-    let alignment = align(
-        &obs,
-        n_groups + shared.len(),
-        n_runs,
-        &AlignParams::default(),
-    );
+    let alignment = align(&obs, n_xl + shared.len(), n_runs, &AlignParams::default());
     let counts = Counts {
         aligned_runs: alignment.maps.iter().flatten().count(),
         linear_anchors: shared.len(),

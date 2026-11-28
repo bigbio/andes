@@ -55,7 +55,10 @@ fn a_spectrum_that_the_cohort_lists_twice_is_an_error_and_not_the_last_q_value()
     .expect("written");
     let e = CohortFdr::read(&base).err().expect("ambiguous");
     assert!(e.contains("`sample/scan=42` more than once"), "{e}");
-    assert!(e.contains("two runs of the cohort list have the same name"), "{e}");
+    assert!(
+        e.contains("two runs of the cohort list have the same name"),
+        "{e}"
+    );
     std::fs::write(
         with_suffix(&base, ".xl.tsv"),
         "spectrum\tscan\tclass\tq_value\nsample/scan=42\t42\tTD\t0.2\n\

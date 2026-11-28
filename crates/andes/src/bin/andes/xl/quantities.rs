@@ -5,6 +5,7 @@
 
 mod accept;
 mod align;
+mod claims;
 mod groups;
 mod library;
 mod measure;
@@ -76,6 +77,9 @@ pub(crate) struct Row {
     pub(crate) decoy: Option<FeatureQuant>,
     pub(crate) score: Option<f32>,
     pub(crate) q: Option<f64>,
+    /// The elution group that has the peak of this row's feature, when another row of the
+    /// ion in the run has the better claim on it (`claims`).
+    pub(crate) lost_to: Option<usize>,
 }
 
 pub(crate) struct Settings {
@@ -112,9 +116,10 @@ impl Settings {
     }
 }
 
-/// Whether a row's value is reported as a quantity: an identification with a feature whose
-/// isotope pattern fits, or a transfer at or below the transfer q-value threshold.
-pub(crate) fn accepted(row: &Row, settings: &Settings) -> bool {
+/// Whether a row's feature would be a quantity if it were the only one at its peak: an
+/// identification with a feature whose isotope pattern fits, or a transfer at or below the
+/// transfer q-value threshold.
+pub(crate) fn passes(row: &Row, settings: &Settings) -> bool {
     if row.feature.is_none() {
         return false;
     }
@@ -122,6 +127,12 @@ pub(crate) fn accepted(row: &Row, settings: &Settings) -> bool {
         Evidence::Identified => row.score.is_some(),
         Evidence::Transferred => row.q.is_some_and(|q| q <= settings.transfer_fdr),
     }
+}
+
+/// Whether a row's value is reported as a quantity: it passes, and its peak is not that of
+/// another elution group with the better claim.
+pub(crate) fn accepted(row: &Row, settings: &Settings) -> bool {
+    row.lost_to.is_none() && passes(row, settings)
 }
 
 /// The score of a feature in the competition with its decoy; `None` when its isotope pattern
@@ -267,6 +278,7 @@ fn identified_rows(
                 decoy,
                 score: None,
                 q: None,
+                lost_to: None,
             });
         }
     }
@@ -375,14 +387,14 @@ pub(crate) fn run(
             measure::transferred(&lib, &targets, &matched.scales, runs, &settings)?;
         score_rows(&mut transferred, &settings);
         let measured = transferred.iter().filter(|r| r.feature.is_some()).count();
-        let n_accepted = transferred
-            .iter()
-            .filter(|r| accepted(r, &settings))
-            .count();
+        let passed = transferred.iter().filter(|r| passes(r, &settings)).count();
+        rows.append(&mut transferred);
+        let lost = claims::resolve(&mut rows, &settings);
         log::info!(
             target: "xl-mbr",
             "{} of {} runs aligned on {} linear peptides and {} elution groups in two or more \
-             runs; {} transfers attempted, {measured} measured, {n_accepted} accepted at q <= {}",
+             runs; {} transfers attempted, {measured} measured, {passed} at q <= {}; {lost} \
+             values are the peak of another elution group and are not counted",
             aligned.counts.aligned_runs,
             runs.len(),
             aligned.counts.linear_anchors,
@@ -390,7 +402,6 @@ pub(crate) fn run(
             targets.len(),
             settings.transfer_fdr
         );
-        rows.append(&mut transferred);
     } else if settings.mbr {
         log::info!(target: "xl-mbr", "--mbr needs two or more runs; nothing to transfer");
     } else if several {

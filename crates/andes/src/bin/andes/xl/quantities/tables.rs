@@ -92,6 +92,7 @@ fn feature_row(
         mono_mz: ion.mono_mz,
         evidence: row.spot.evidence.as_str().to_string(),
         accepted: accepted(row, settings),
+        claimed_by: row.lost_to.map(|g| groups[g].index),
         quantity: f.map(|f| f.area),
         quant_q: row.q,
         feature_score: row.score.map(f64::from),

@@ -56,8 +56,13 @@ pub struct XlFeatureRow {
     /// the retention time the alignment predicts, without one).
     pub evidence: String,
     /// Whether the value is reported as a quantity: an identification whose isotope pattern
-    /// fits, or a transfer at or below the transfer q-value threshold.
+    /// fits, or a transfer at or below the transfer q-value threshold, and in either case a
+    /// peak that no other elution group has the better claim on.
     pub accepted: bool,
+    /// The elution group (`elution_group` of the same peptide pair) that has the peak of this
+    /// row's feature, when another row of the ion in the run has the better claim on it; such
+    /// a row is not accepted. Null otherwise.
+    pub claimed_by: Option<u32>,
     /// The MS1 area over the whole isotope envelope; null without a feature.
     pub quantity: Option<f64>,
     /// The q-value of the feature against the feature at its shifted decoy mass.
@@ -107,6 +112,7 @@ fn schema() -> Schema {
         number("mono_mz"),
         text("evidence"),
         Field::new("accepted", DataType::Boolean, false),
+        Field::new("claimed_by", DataType::UInt32, true),
         maybe("quantity"),
         maybe("quant_q"),
         maybe("feature_score"),
@@ -165,6 +171,7 @@ fn batch(schema: &Arc<Schema>, rows: &[XlFeatureRow]) -> Result<RecordBatch, Str
         Arc::new(BooleanArray::from_iter(
             rows.iter().map(|r| Some(r.accepted)),
         )),
+        Arc::new(rows.iter().map(|r| r.claimed_by).collect::<UInt32Array>()),
         maybe(&|r| r.quantity),
         maybe(&|r| r.quant_q),
         maybe(&|r| r.feature_score),
@@ -228,6 +235,7 @@ mod tests {
         };
         let missing = XlFeatureRow {
             accepted: false,
+            claimed_by: Some(1),
             quantity: None,
             quant_q: None,
             site_resolved: false,
@@ -253,6 +261,9 @@ mod tests {
         let resolved = column::<BooleanArray>(b, "site_resolved", &p).unwrap();
         let candidates = column::<StringArray>(b, "site_candidates", &p).unwrap();
         assert_eq!((group.value(0), group.value(1)), (2, 2));
+        let claimed = column::<UInt32Array>(b, "claimed_by", &p).unwrap();
+        assert!(claimed.is_null(0));
+        assert_eq!(claimed.value(1), 1);
         assert!(resolved.value(0) && !resolved.value(1));
         assert_eq!(candidates.value(1), "P1:10 -- P1:40 | P1:12 -- P1:40");
     }

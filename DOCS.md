@@ -1932,11 +1932,19 @@ transfer is an accepted quantity at `--quant-transfer-fdr` (default: `--quant-fd
 same mass at a shifted retention time is not used as a decoy: site isomers have that mass and
 elute elsewhere in the gradient.
 
+One peak belongs to one elution group. The largest feature near a predicted retention time
+can be the peak of another group of the same peptide pair, so among the rows of one charge and
+run whose features are one peak (the apex of one lies within the bounds of the other), the
+row with the best claim keeps it: an identification before a transfer, then the higher score,
+then the apex closer to where it was looked for. The other rows are not accepted and name the
+group that has the peak in `claimed_by`.
+
 **Tables.** `<base>.xl.features.parquet` has one row per charge of an elution group and run
 with `run`, `precursor` (linker, peptides with link sites, charge, and `#n` for the n-th
 elution group of a peptide pair that has several), `residue_pair`, `protein_pair`, `link`,
 `crosslinker`, `elution_group`, `site_resolved`, `site_candidates`, both peptides with their
-sites, `charge`, `mono_mz`, `evidence` (`identified` or `transferred`), `accepted`, `quantity`,
+sites, `charge`, `mono_mz`, `evidence` (`identified` or `transferred`), `accepted`,
+`claimed_by`, `quantity`,
 `quant_q`, `feature_score`, the anchor and apex retention times, the peak bounds, `cosine`,
 the isotopes traced and found, and the scan, score and count of the identifying matches. Rows
 that are not accepted stay in the table with their value. `<base>.xl.residue_pairs.quant.tsv`

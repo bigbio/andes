@@ -370,6 +370,7 @@ pub(super) fn transferred(
                 decoy: None,
                 score: None,
                 q: None,
+                lost_to: None,
             })
         })
         .collect();

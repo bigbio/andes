@@ -53,6 +53,7 @@ fn row(evidence: Evidence, target: Option<FeatureQuant>, decoy: Option<FeatureQu
         decoy,
         score: None,
         q: None,
+        lost_to: None,
     }
 }
 

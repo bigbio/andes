@@ -107,6 +107,7 @@ fn row(group: usize, ion: usize, run: usize, evidence: Evidence, area: f64, q: O
         decoy: None,
         score: Some(0.9),
         q,
+        lost_to: None,
     }
 }
 
@@ -186,6 +187,35 @@ fn a_feature_row_carries_the_group_its_sites_and_the_measurement() {
         "the value stays in the table"
     );
     assert_eq!(ambiguous.site_candidates, "P:4 -- P:9 | P:2 -- P:9");
+}
+
+#[test]
+fn a_value_that_is_the_peak_of_another_group_is_not_a_quantity_of_its_residue_pair() {
+    let lib = library();
+    let groups = vec![group(1, &[0], true), group(2, &[1], true)];
+    let mut lost = row(0, 0, 0, Evidence::Transferred, 500.0, Some(0.01));
+    lost.lost_to = Some(1);
+    let rows = vec![lost, row(1, 0, 0, Evidence::Identified, 70.0, Some(0.0))];
+    let s = settings();
+    let written = feature_row(&rows[0], &lib, &groups, true, "a", &s);
+    assert!(!written.accepted);
+    assert_eq!(
+        written.claimed_by,
+        Some(2),
+        "the position of the group that has the peak"
+    );
+    assert_eq!(written.quantity, Some(500.0));
+    assert_eq!(
+        feature_row(&rows[1], &lib, &groups, true, "a", &s).claimed_by,
+        None
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("out.xl.residue_pairs.quant.tsv");
+    write_residue_pairs(&path, &lib, &groups, &rows, &["a"], &s).expect("written");
+    let text = std::fs::read_to_string(&path).expect("read");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[1], "P:2 -- P:9\tP -- P\tintra\t0.004000\t0\t");
+    assert_eq!(lines[2], "P:4 -- P:9\tP -- P\tintra\t0.004000\t1\t70.0");
 }
 
 #[test]

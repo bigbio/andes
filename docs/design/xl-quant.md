@@ -378,6 +378,12 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
 - **Decoys (D5).** A transfer competes with the same envelope at a shifted mass only. The
   same mass at a shifted retention time, the second decoy of the linear path, finds real
   features of site isomers; with it no transfer had a q-value below 0.04.
+- **Claims (D4).** One peak of an ion in a run belongs to one elution group: an
+  identification before a transfer, then the higher score, then the closer apex.
+  - Without the rule, 444 pairs of accepted values on the dilution series were one peak
+    under two groups, each with a transfer among the two.
+  - `claims.rs` of `crates/quant`, which the design names, assigns features between
+    precursors of different mass; here the claimants have one mass, so the rule is its own.
 - **Transfer model (D5).** The transfers are not scored by the linear transfer model. The
   score is the cube of the envelope cosine, times the retention-time prior at the apex,
   times the square root of the relative height; the picked target-decoy competition gives

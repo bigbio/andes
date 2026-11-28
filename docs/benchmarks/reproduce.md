@@ -142,6 +142,29 @@ python3 -m xlq.published --dataset hsa_replicates --data "$XLBENCH_DATA" \
 python3 -I ../../render.py                                     # tables of xl/quant/README.md
 ```
 
+The andes numbers of that page come from the 15 raw files of the HSA dilution (27 GB). The
+binary is built with Thermo support (`cargo build --release --locked --features thermo -p andes`)
+and needs the .NET 8 runtime (`DOTNET_ROOT`). `xlq.andes` runs the cross-link search, the cohort
+FDR and the search again with quantification and match between runs, and records wall time, CPU
+time, peak memory, host, commit and the hashes of the binary and of the feature table:
+
+```bash
+python3 -m xlq.fetch "$XLBENCH_DATA" --only hsa_dilution       # raw files, checked against PRIDE's SHA-1
+python3 -m xlq.andes --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --andes ../../../../target/release/andes --tag andes --threads 4
+F=results/andes/hsa_dilution/quant.xl.features.parquet
+python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --arm skyline:skyline:$S \
+    --arm skyline_idotp0.9:'skyline?min_isotope_dotp=0.9':$S \
+    --arm skyline_identified:'skyline?evidence=identified':$S \
+    --arm andes:'table?min_site_resolved=1':$F \
+    --arm andes_identified:'table?min_site_resolved=1&evidence=identified':$F \
+    --arm andes_any_site:table:$F \
+    --out ../../results/xl_quant_hsa_dilution_andes.json
+cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hsa_dilution_andes_run.json
+python3 -I ../../render.py
+```
+
 ## TMT match between runs (commands, not a tested script)
 
 PXD014750 hrMS2 (six files, TMT11 impurity sheet, human + yeast + entrapment database); the two runs

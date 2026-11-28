@@ -304,6 +304,10 @@
    "file": "db/all_320_proteins_from_first_second_third_fourth_fifth_batch.fasta"
   },
   "measures": "false transfers",
+  "search": {
+   "xl": "DSSO",
+   "xl_fdr": 0.01
+  },
   "runs": [
    {
     "dataset": "cla_b1",

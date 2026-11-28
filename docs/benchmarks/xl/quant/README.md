@@ -1,12 +1,14 @@
 # Cross-link quantification benchmark
 
-The harness of phase P0 in [`docs/design/xl-quant.md`](../../../design/xl-quant.md). It reads
+The benchmark of [`docs/design/xl-quant.md`](../../../design/xl-quant.md). The harness reads
 finished quantification tables of cross-links and scores them against designs with a known
-answer; it runs no search and no quantification.
+answer. `xlq.andes` produces the andes table (`andes --xl --lfq --mbr`); the reference is the
+published result of xiSEARCH + xiFDR + Skyline, which the authors of two of the datasets
+deposited with their raw files.
 
-andes does not quantify cross-links yet (phase P2 writes that table). Until then the harness
-scores the published results of the reference workflow, xiSEARCH + xiFDR + Skyline, which the
-authors of two of the datasets deposited with their raw files.
+- [andes against the reference](#andes-against-the-reference) on the HSA dilution series;
+- [the reference alone](#reference-published-xisearch--xifdr--skyline-results), with what its
+  Skyline document holds.
 
 ## Datasets
 
@@ -47,12 +49,20 @@ Notes on the data:
 cd docs/benchmarks/xl/quant
 python3 -m xlq.fetch "$XLBENCH_DATA" --only hsa_dilution,hsa_replicates   # 35 raw files, about 92 GB
 python3 -m xlq.fetch "$XLBENCH_DATA" --references-only                    # FASTA and published outputs, 14 MB
+python3 -m xlq.andes --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --andes /path/to/andes --tag andes                                    # search, cohort FDR, quantification
 python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm skyline:skyline:ref/HSA_BS3_DDA_dilution.sky \
-    --arm andes:table:/path/to/andes_xl_quant.tsv --out hsa_dilution.json
+    --arm andes:'table?min_site_resolved=1':results/andes/hsa_dilution/quant.xl.features.parquet \
+    --out hsa_dilution.json
 python3 -m xlq.published --dataset hsa_replicates --data "$XLBENCH_DATA" --out hsa_replicates_published.json
 python3 tests/test_xlq.py                                                 # unit tests, seconds
 ```
+
+`xlq.fetch` checks every raw file against the SHA-1 that PRIDE lists for it. `xlq.andes`
+needs an andes built with `--features thermo` and the .NET 8 runtime for the raw files; it
+writes its outputs and `run.json` (commands, wall time, CPU time, peak memory, host, commit)
+to `$XLBENCH_DATA/results/<tag>/<dataset>/`.
 
 The transfer designs read the raw files, FASTAs and truth tables that
 [`../fetch.py`](../fetch.py) downloads into the same `$XLBENCH_DATA`. Needs Python 3 with numpy,
@@ -154,6 +164,124 @@ given.
   Identified rows of such residue pairs are identification errors and are counted apart. With
   a `quant_q` column the rate is also given at quant_q ≤ 0.01 and ≤ 0.05.
 
+## andes against the reference
+
+`andes --xl --lfq --mbr` on the 15 runs of the HSA dilution, scored next to the published
+Skyline document.
+
+- **Run.** [`xlq.andes`](xlq/andes.py), three steps: the cross-link search of all runs, the
+  cohort FDR over them, and the search again with quantification and match between runs.
+  Default settings but for the two the dataset fixes: the linker with the sites xiSEARCH
+  searched (`BS3 (K, S, T, Y, Protein N-term)`) and the residue-pair FDR of the published
+  result, 5 % (`--xl-fdr 0.05`).
+- **Record.** [`xl_quant_hsa_dilution_andes_run.json`](../../results/xl_quant_hsa_dilution_andes_run.json)
+  holds the commands, commit, date, host and the hashes of the binary and of the feature
+  table; [`xl_quant_hsa_dilution_andes.json`](../../results/xl_quant_hsa_dilution_andes.json)
+  the scores. Commands: [`../../reproduce.md`](../../reproduce.md#cross-link-quantification-commands-harness-tested-on-synthetic-data).
+- **The andes rows.**
+  - *site-resolved elution groups*: the quantities andes assigns to a residue pair, as in
+    `<base>.xl.residue_pairs.quant.tsv`;
+  - *the same without transfers*: only the values from runs that identified the group;
+  - *every elution group*: also the groups whose link sites the spectra do not place. Their
+    values are counted under the residue pair their matches name most, as the Skyline
+    document counts its site isomers.
+- **The Skyline rows** are those of the [reference section](#hsa-dilution): every peak, the
+  best of its filtered views, and the identified peaks.
+
+Each row on its own residue pairs. Errors are in log2 against the 1× level.
+
+<!-- BEGIN generated: xl-quant-hsa-andes (docs/benchmarks/render.py) -->
+| values | residue pairs | values | without identification | at every level | slope | abs. error 0.1× | abs. error 0.3× | abs. error 0.5× | abs. error 0.9× | within 2× at 0.1× | CV at 0.1× | CV at 1× | changed at 0.1× |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Skyline, every peak (as published) | 90 | 8,912 | 90 % | 90 | 0.38 | 2.33 | 1.58 | 1.50 | 1.41 | 28 % | 31 % | 69 % | 29 of 90 |
+| Skyline, isotope dot product ≥ 0.9 | 89 | 3,405 | 82 % | 54 | 0.84 | 0.91 | 0.82 | 0.53 | 0.59 | 53 % | 34 % | 30 % | 43 of 57 |
+| Skyline, identified peaks only | 90 | 900 | 0 % | 0 | 1.02 | — | 1.57 | 0.97 | 0.51 | — | 41 % | 31 % | 0 of 0 |
+| andes, site-resolved elution groups | 137 | 3,797 | 63 % | 79 | 1.06 | 0.64 | 0.44 | 0.77 | 1.00 | 77 % | 17 % | 22 % | 70 of 82 |
+| andes, the same without transfers | 137 | 1,422 | 0 % | 17 | 1.11 | 0.56 | 0.43 | 0.69 | 0.79 | 88 % | 14 % | 17 % | 16 of 17 |
+| andes, every elution group | 143 | 6,710 | 68 % | 86 | 1.13 | 0.51 | 0.47 | 0.75 | 1.05 | 80 % | 18 % | 17 % | 78 of 90 |
+<!-- END generated: xl-quant-hsa-andes -->
+
+The same on the residue pairs that every row has:
+
+<!-- BEGIN generated: xl-quant-hsa-andes-common (docs/benchmarks/render.py) -->
+| values | residue pairs | values | without identification | at every level | slope | abs. error 0.1× | abs. error 0.3× | abs. error 0.5× | abs. error 0.9× | within 2× at 0.1× | CV at 0.1× | CV at 1× | changed at 0.1× |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Skyline, every peak (as published) | 58 | 5,479 | 90 % | 58 | 0.52 | 1.68 | 1.39 | 1.39 | 1.41 | 34 % | 30 % | 69 % | 22 of 58 |
+| Skyline, isotope dot product ≥ 0.9 | 58 | 2,254 | 83 % | 34 | 0.95 | 0.89 | 0.82 | 0.41 | 0.55 | 56 % | 37 % | 28 % | 31 of 36 |
+| Skyline, identified peaks only | 58 | 546 | 0 % | 0 | 0.97 | — | 1.48 | 0.97 | 0.50 | — | 41 % | 31 % | 0 of 0 |
+| andes, site-resolved elution groups | 58 | 2,538 | 55 % | 45 | 1.21 | 0.47 | 0.41 | 0.77 | 1.06 | 87 % | 15 % | 13 % | 41 of 45 |
+| andes, the same without transfers | 58 | 1,133 | 0 % | 16 | 1.14 | 0.66 | 0.46 | 0.70 | 0.87 | 88 % | 14 % | 12 % | 15 of 16 |
+| andes, every elution group | 58 | 4,607 | 63 % | 47 | 1.25 | 0.42 | 0.47 | 0.75 | 1.05 | 87 % | 18 % | 13 % | 44 of 47 |
+<!-- END generated: xl-quant-hsa-andes-common -->
+
+The error of the log2 ratio between neighbouring levels, as median (residue pairs with values
+at both levels). A level that reads low as a whole shows here in the steps that touch it,
+whereas as the reference it shifts every error of the tables above:
+
+<!-- BEGIN generated: xl-quant-hsa-andes-steps (docs/benchmarks/render.py) -->
+| values | 0.1× to 0.3× (expected +1.58) | 0.3× to 0.5× (expected +0.74) | 0.5× to 0.9× (expected +0.85) | 0.9× to 1× (expected +0.15) |
+|---|---:|---:|---:|---:|
+| Skyline, every peak (as published) | -0.75 (90) | -0.61 (90) | +0.03 (90) | -0.88 (90) |
+| Skyline, isotope dot product ≥ 0.9 | -0.17 (60) | +0.02 (69) | +0.07 (70) | -0.51 (69) |
+| andes, site-resolved elution groups | -0.03 (79) | +0.27 (100) | +0.30 (118) | -1.00 (119) |
+| andes, the same without transfers | -0.07 (19) | +0.13 (35) | +0.13 (39) | -0.78 (50) |
+<!-- END generated: xl-quant-hsa-andes-steps -->
+
+What andes measured, and what it cost on four cores:
+
+<!-- BEGIN generated: xl-quant-hsa-andes-depth (docs/benchmarks/render.py) -->
+| | count |
+|---|---:|
+| features measured (a charge of an elution group in a run) | 8,125 |
+| of these, rejected by andes and not scored | 1,415 |
+| accepted values, every elution group | 6,710 |
+| of these, from a run without an identification of the group | 4,591 |
+| accepted values of site-resolved elution groups | 3,797 |
+| residue pairs, every elution group | 143 |
+| residue pairs with a site-resolved elution group | 137 |
+<!-- END generated: xl-quant-hsa-andes-depth -->
+
+<!-- BEGIN generated: xl-quant-hsa-andes-run (docs/benchmarks/render.py) -->
+| step | wall (min) | CPU (min) | peak memory (GB) |
+|---|---:|---:|---:|
+| cross-link search | 4.0 | 11.6 | 3.3 |
+| cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.2 | 0.5 |
+| the search again, with quantification and match between runs | 5.1 | 13.3 | 4.9 |
+<!-- END generated: xl-quant-hsa-andes-run -->
+
+Reading the tables:
+
+- **Depth.** andes has half again as many residue pairs as the document at the same
+  residue-pair FDR. 79 of them have a value at every level: 25 more than Skyline's view at
+  an isotope dot product of 0.9, and as many as its view at 0.7, whose slope is 0.74
+  ([reference table](#hsa-dilution)). The every-peak view is complete by construction:
+  Skyline places a peak for every precursor in every run and controls none of them.
+- **Precision.** The CV of andes is lower at both ends of the series than that of the
+  Skyline rows, with and without transfers. Skyline's strictest view (dot product ≥ 0.95)
+  reaches 19 % at 1×, on 26 residue pairs with a value at every level.
+- **Accuracy at the low end.** At 0.1× andes has the smaller error, more residue pairs
+  within 2× and more residue pairs called changed, as counts and as shares. Its step from
+  0.1× to 0.3× is the one closest to the expected ratio.
+- **Where Skyline's best view is better.**
+  - Its median error on the two middle steps is closer to zero than that of andes, by about
+    a quarter of a log2. Half of that excess is also in the andes values without transfers;
+    the other half comes with the transfers.
+  - Its errors against 1× at 0.5× and 0.9× are smaller. That follows from the 1× level
+    (next point).
+- **The 1× level.** Every row reads the step from 0.9× to 1× as a drop where a small rise is
+  expected, so the 1× runs read low as a whole. andes reads the drop larger than the
+  filtered Skyline view does, which is why its errors against 1× grow towards 0.9× while
+  its errors between the other levels do not. The design does not say which reading is
+  right: the slope and the errors against 1× of every row carry this level.
+- **Transfers are counted apart.** The row without transfers has the same residue pairs but
+  few with values at every level: match between runs is what makes the series complete.
+  Its false-transfer rate is not measured here, where every cross-link is in every run; that
+  is what the transfer designs are for.
+- **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
+  are not in the first row. The Skyline rows include their counterpart: 60 of the 638
+  precursors of the document share a peak with another site of the same peptide pair.
+- **One dataset.** These are 15 runs of one protein on one instrument.
+
 ## Reference: published xiSEARCH + xiFDR + Skyline results
 
 Computed on 2026-11-28 from the published files with the commands in
@@ -228,8 +356,9 @@ What the document holds, and two checks of the reader:
   (5 % residue-pair FDR).
 - **Site isomers.** Precursors with the same two peptides, modifications and charge but another
   link site are isobaric. Where their peaks overlap in a run, MS1 measures one sum, yet each
-  gets it as its own value. The reference numbers above still count such values under their
-  residue pairs (design D2; the harness applies the exclusion to every arm in phase P4).
+  gets it as its own value. The reference numbers still count such values under their
+  residue pairs. andes measures such a peak once and keeps it out of a residue pair when its
+  sites are not resolved (design D2).
 
 ### HSA replicates
 
@@ -244,12 +373,14 @@ The published CV reports, per Skyline transition. The paper reports 14 % and 32 
 <!-- END generated: xl-quant-hsa-replicates -->
 
 What andes has to beat is therefore depth close to the every-peak view, accuracy at least that
-of the filtered views, and transfers that are counted and error-controlled.
+of the filtered views, and transfers that are counted and error-controlled. The
+[comparison](#andes-against-the-reference) is above.
 
 ## Still to do
 
 - **Reference workflow runs.** Run xiSEARCH + xiFDR + a current Skyline for `hsa_replicates`
   (its areas are not published) and for the transfer designs, from the raw files. Skyline
   runs on Windows, or in its Docker image under Wine.
-- **andes arm.** Phase P2 writes the andes table in the contract above.
-- **Site-isomer groups.** A `site_group` column and its rule for every arm (phase P4).
+- **Site-isomer rule for the reference arm.** andes applies it in its own table
+  (`site_resolved`). For a Skyline document the harness only counts the affected precursors;
+  it does not take them out of the residue pairs.

@@ -191,6 +191,15 @@ XLQ_ARMS = {
     "skyline_identified": "identified peaks only",
 }
 
+XLQ_ANDES_ARMS = {
+    "skyline": "Skyline, every peak (as published)",
+    "skyline_idotp0.9": "Skyline, isotope dot product ≥ 0.9",
+    "skyline_identified": "Skyline, identified peaks only",
+    "andes": "andes, site-resolved elution groups",
+    "andes_identified": "andes, the same without transfers",
+    "andes_any_site": "andes, every elution group",
+}
+
 
 def percent(v, decimals=0):
     return "—" if v is None else f"{100 * v:.{decimals}f} %"
@@ -214,6 +223,70 @@ def xlq_dilution(data):
     header = ["Skyline values", "residue pairs", "values", "without identification", "at every level", "slope",
               *[f"error {k}×" for k in levels], f"CV at {top}×", f"changed at {levels[0]}×"]
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+def xlq_andes_dilution(data, view):
+    """andes next to the published Skyline values on the HSA dilution: one row per arm of
+    results/xl_quant_hsa_dilution_andes.json, on its own residue pairs or on the common ones."""
+    rows, levels, top = [], [], ""
+    for arm, a in data["xl_quant_hsa_dilution_andes"]["arms"].items():
+        scored = a[view]
+        depth, dil = scored["depth"], scored["dilution"]
+        levels, top = list(dil["levels"]), f"{dil['reference_level']:g}"
+        low = dil["levels"][levels[0]]
+        rows.append([
+            XLQ_ANDES_ARMS.get(arm, f"`{arm}`"), fmt(depth["residue_pairs"]), fmt(depth["rows"]),
+            percent(depth["rows_transferred"] / depth["rows"]), fmt(dil["residue_pairs_at_every_level"]),
+            fmt(dil["slope"], ".2f"), *[fmt(dil["levels"][k]["median_abs_error"], ".2f") for k in levels],
+            percent(low["within_2x"]),
+            percent(scored["precision"][levels[0]]["median_cv_2plus"]),
+            percent(scored["precision"][top]["median_cv_2plus"]),
+            f"{low['de_called_expected_sign']} of {low['de_tested']}",
+        ])
+    header = ["values", "residue pairs", "values", "without identification", "at every level", "slope",
+              *[f"abs. error {k}×" for k in levels], f"within 2× at {levels[0]}×", f"CV at {levels[0]}×",
+              f"CV at {top}×", f"changed at {levels[0]}×"]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+def xlq_andes_steps(data):
+    """The error of the log2 ratio between neighbouring levels, each arm on its own residue pairs."""
+    arms = data["xl_quant_hsa_dilution_andes"]["arms"]
+    rows, steps = [], {}
+    for arm in ("skyline", "skyline_idotp0.9", "andes", "andes_identified"):
+        steps = arms[arm]["own"]["dilution"]["steps"]
+        rows.append([XLQ_ANDES_ARMS[arm],
+                     *[f"{fmt(v['median_error'], '+.2f')} ({v['n']})" for v in steps.values()]])
+    header = ["values", *[f"{k.replace('>', '× to ')}× (expected {fmt(v['expected_log2'], '+.2f')})"
+                          for k, v in steps.items()]]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+def xlq_andes_depth(data):
+    """What andes read from the 15 runs: the counts behind the arms of the andes result."""
+    arms = data["xl_quant_hsa_dilution_andes"]["arms"]
+    read = arms["andes_any_site"]["read"]
+    own = {name: arms[name]["own"]["depth"] for name in ("andes", "andes_identified", "andes_any_site")}
+    rows = [
+        ["features measured (a charge of an elution group in a run)", fmt(read["rows_with_quantity"])],
+        ["of these, rejected by andes and not scored", fmt(read["not_accepted"])],
+        ["accepted values, every elution group", fmt(own["andes_any_site"]["rows"])],
+        ["of these, from a run without an identification of the group", fmt(own["andes_any_site"]["rows_transferred"])],
+        ["accepted values of site-resolved elution groups", fmt(own["andes"]["rows"])],
+        ["residue pairs, every elution group", fmt(own["andes_any_site"]["residue_pairs"])],
+        ["residue pairs with a site-resolved elution group", fmt(own["andes"]["residue_pairs"])],
+    ]
+    return table(["", "count"], ["left", "right"], rows)
+
+
+def xlq_andes_run(data):
+    """Cost of the andes run behind results/xl_quant_hsa_dilution_andes.json."""
+    run = data["xl_quant_hsa_dilution_andes_run"]
+    names = {"search": "cross-link search", "fdr": "cohort FDR (`andes cohort xl-fdr`)",
+             "quant": "the search again, with quantification and match between runs"}
+    rows = [[names.get(step, step), fmt(u["wall_s"] / 60, ".1f"), fmt(u["cpu_s"] / 60, ".1f"),
+             fmt(u["max_rss_mb"] / 1024, ".1f")] for step, u in run["steps"].items()]
+    return table(["step", "wall (min)", "CPU (min)", "peak memory (GB)"], ["left", "right", "right", "right"], rows)
 
 
 def xlq_injections(data):
@@ -262,6 +335,11 @@ TABLES = {
     "proteobench-astral": lambda d: leaderboard(d, "Astral"),
     "proteobench-plotted": proteobench_plotted,
     "xl-quant-hsa-dilution": xlq_dilution,
+    "xl-quant-hsa-andes": lambda d: xlq_andes_dilution(d, "own"),
+    "xl-quant-hsa-andes-common": lambda d: xlq_andes_dilution(d, "common"),
+    "xl-quant-hsa-andes-steps": xlq_andes_steps,
+    "xl-quant-hsa-andes-depth": xlq_andes_depth,
+    "xl-quant-hsa-andes-run": xlq_andes_run,
     "xl-quant-hsa-injections": xlq_injections,
     "xl-quant-hsa-replicates": xlq_replicates,
     "xl-quant-hsa-document": xlq_document,

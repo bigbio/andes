@@ -312,17 +312,24 @@ has in every run.
 | replicates | runs | Skyline report: precursors | median CV | andes: precursors in every run | median CV | without transfers | median CV | every elution group (diagnostic) | median CV | residue pairs in every run | share of its residue pairs | median CV | residue pairs called changed between halves |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | injection | 10 | 518 | 13.8 % | 258 | 11.2 % | 20 | 5.2 % | 456 | 13.3 % | 110 | 71 % | 9.9 % | 0 of 145 |
+| reaction | 10 | 533 | 33.0 % | 236 | 39.0 % | 37 | 33.6 % | 394 | 39.8 % | 106 | 53 % | 35.6 % | 0 of 175 |
 <!-- END generated: xl-quant-hsa-replicates-andes -->
 
 - **Injection replicates.** The site-resolved precursors that andes has in all ten runs have a
-  lower median CV than the report's, and they are half as many. With the groups whose sites
+  lower median CV than the report's, and there are half as many of them. With the groups whose sites
   are not resolved (the report counts site isomers as precursors too), the number is close
   to the report's and so is the CV.
 - **Match between runs makes the set complete.** Without transfers, few precursors have a
   value in every run.
 - **No false differential call.** Between two halves of the ten injections, split so that a
   drift over the injection order cancels, no residue pair is called changed.
-- **The reaction group** is not in the table: its ten runs have not been run with andes.
+- **Reaction replicates.** Here andes has the higher CV, 39.0 % against the report's 33.0 %.
+  The ten reactions differ in overall signal: the offset of each run from the group, in the
+  andes values, spans 1.2 log2 (−0.53 to +0.65; 0.14 among the injections), and it enters the
+  CV as measured. The report does not say whether its areas were normalised. Centring the
+  runs is not a fair repair on these numbers either: the rule of the harness takes run medians
+  over the few residue pairs complete in every run, and it raises the injection CV of andes
+  from 11.2 % to 14.3 % while it lowers the reaction CV to 27.5 %.
 - Result files: [`xl_quant_hsa_replicates_andes.json`](../../results/xl_quant_hsa_replicates_andes.json)
   and the run record of each group, `xl_quant_hsa_replicates_<group>_andes_run.json`.
 

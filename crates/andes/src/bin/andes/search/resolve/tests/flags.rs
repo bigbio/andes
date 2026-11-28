@@ -177,6 +177,39 @@ fn xl_quantification_is_lfq_with_optional_match_between_runs() {
 }
 
 #[test]
+fn xl_quantification_rejects_two_inputs_that_share_a_run_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = dir.path().to_string_lossy().into_owned();
+    let pin = dir.path().join("out.pin").to_string_lossy().into_owned();
+    let run = |extra: &[&str]| {
+        let mut argv = vec![
+            "--xl",
+            "DSSO",
+            "--spectrum",
+            "/condition_A/sample.mzML",
+            "--spectrum",
+            "/condition_B/sample.mzML",
+            "--temp-dir",
+            &scratch,
+            "--output-pin",
+            &pin,
+        ];
+        argv.extend_from_slice(extra);
+        let mut cli = args(&argv);
+        super::inputs::prepare_run(&mut cli).map(|_| ()).map_err(|e| e.to_string())
+    };
+    for quantified in [&["--lfq"][..], &["--lfq", "--mbr"]] {
+        let e = run(quantified).expect_err("two runs named `sample`");
+        assert!(e.starts_with("--xl --lfq: "), "{e}");
+        assert!(
+            e.contains("/condition_A/sample.mzML") && e.contains("/condition_B/sample.mzML"),
+            "{e}"
+        );
+    }
+    run(&[]).expect("without quantification the search does not name runs by their stem");
+}
+
+#[test]
 fn glyco_rejects_the_flags_it_does_not_support() {
     rejected(
         &[

@@ -118,6 +118,29 @@ class Table(unittest.TestCase):
             table.validate(df.assign(evidence="mbr"))
         self.assertEqual(len(table.validate(df.assign(quantity=[0.0, 3.0]))), 1)
 
+    def test_only_accepted_rows_are_the_quantities_of_a_tool(self):
+        df = long_table([1.0, 2.0, 3.0], ["a", "b", "c"]).assign(
+            evidence=["transferred", "transferred", "identified"],
+            accepted=[True, False, True], quant_q=[0.01, np.nan, np.nan])
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, written in (("t.tsv", lambda p: df.to_csv(p, sep="\t", index=False)),
+                                  ("t.parquet", lambda p: df.to_parquet(p))):
+                path = Path(tmp) / name
+                written(path)
+                kept, counts = table.read(path)
+                self.assertEqual(list(kept["run"]), ["a", "c"])
+                self.assertEqual(counts, {"rows_with_quantity": 3, "not_accepted": 1})
+                every, counts = table.read(path, attempts=True)
+                self.assertEqual(len(every), 3)
+                self.assertTrue(counts["not_accepted_scored"])
+            plain = Path(tmp) / "plain.tsv"
+            df.drop(columns="accepted").to_csv(plain, sep="\t", index=False)
+            self.assertEqual(len(table.read(plain)[0]), 3, "a table without the column is scored whole")
+            odd = Path(tmp) / "odd.tsv"
+            df.assign(accepted=["yes", "no", "yes"]).to_csv(odd, sep="\t", index=False)
+            with self.assertRaisesRegex(ValueError, "accepted"):
+                table.read(odd)
+
 
 class Skyline(unittest.TestCase):
     def test_document(self):
@@ -299,6 +322,12 @@ class Arms(unittest.TestCase):
         df = pd.DataFrame({"evidence": ["identified", "transferred", "transferred"],
                            "quant_q": [np.nan, 0.001, 0.2]})
         self.assertEqual(len(evaluate.apply_filters(df, {"max_quant_q": "0.01"})), 2)
+        lost = pd.DataFrame({"evidence": ["identified", "transferred", "transferred"],
+                             "quant_q": [np.nan, 0.01, np.nan]})
+        kept = evaluate.apply_filters(lost, {"max_quant_q": "0.05"})
+        self.assertEqual(list(kept["evidence"]), ["identified", "transferred"],
+                         "a transfer without a q-value lost to its decoy")
+        self.assertEqual(len(evaluate.apply_filters(lost, {"min_quant_q": "0"})), 2)
         with self.assertRaises(ValueError):
             evaluate.apply_filters(df, {"min_idotp": "0.9"})
         with self.assertRaisesRegex(ValueError, "identifed"):
@@ -315,6 +344,39 @@ class Arms(unittest.TestCase):
         twice = pd.DataFrame({"run": ["HSA_BS3_1x_DDA_001.raw", "HSA-BS3-1x-DDA-001.mzML"]})
         with self.assertRaisesRegex(ValueError, "more than once"):
             design.match_runs(twice, dataset)
+
+
+class RejectedTransfers(unittest.TestCase):
+    """A transfer the tool rejected is not a transfer of the tool: one true transfer that was
+    accepted and one into a run where the residue pair cannot be, which lost to its decoy."""
+
+    def table(self, tmp):
+        df = pd.DataFrame({
+            "run": ["lib", "lib"], "precursor": ["p1", "p2"],
+            "residue_pair": ["A:1 -- A:2", "B:1 -- B:2"], "quantity": [5.0, 7.0],
+            "evidence": ["transferred", "transferred"],
+            "accepted": [True, False], "quant_q": [0.01, np.nan]})
+        path = Path(tmp) / "features.parquet"
+        df.to_parquet(path)
+        return path
+
+    def rate(self, kind, path):
+        df, _ = evaluate.read_arm(kind, path, {"name": "x"}, ".")
+        return metrics.transfers(df, lambda r: r["residue_pair"].startswith("B"))
+
+    def test_the_default_arm_scores_the_accepted_transfers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = self.rate("table", self.table(tmp))
+            self.assertEqual((t["transferred"], t["false_transfers"], t["false_transfer_rate"]), (1, 0, 0.0))
+
+    def test_every_attempt_is_a_view_of_its_own_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.table(tmp)
+            t = self.rate("table-attempts", path)
+            self.assertEqual((t["transferred"], t["false_transfer_rate"]), (2, 0.5))
+            filtered = self.rate("table-attempts?max_quant_q=0.05", path)
+            self.assertEqual((filtered["transferred"], filtered["false_transfer_rate"]), (1, 0.0),
+                             "a q-value filter does not keep a transfer without a q-value")
 
 
 class ClasenTransfers(unittest.TestCase):

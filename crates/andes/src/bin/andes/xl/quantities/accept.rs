@@ -3,7 +3,7 @@
 //! this search, or those of the pooled tables of `andes cohort xl-fdr` (`--xl-cohort-fdr`),
 //! which rescores the matches of all runs together.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use xl::decoy::PairClass;
@@ -24,6 +24,9 @@ fn with_suffix(base: &Path, suffix: &str) -> PathBuf {
 }
 
 /// The `key` and `q_value` columns of the target rows of a table of `andes cohort xl-fdr`.
+/// A key that two rows of the table share is an error: the q-value of one would be taken for
+/// the other. It happens when two runs of the cohort list have one name, so that their
+/// spectra have the same titles.
 fn target_qvalues(path: &Path, key: &str) -> Result<HashMap<String, f64>, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("--xl-cohort-fdr: cannot read {}: {e}", path.display()))?;
@@ -38,13 +41,23 @@ fn target_qvalues(path: &Path, key: &str) -> Result<HashMap<String, f64>, String
             )
         })
     };
-    let (key, class, q) = (column(key)?, column("class")?, column("q_value")?);
+    let (key_at, class, q) = (column(key)?, column("class")?, column("q_value")?);
+    let mut seen: HashSet<&str> = HashSet::new();
     let mut out = HashMap::new();
     for line in lines {
         let cells: Vec<&str> = line.split('\t').collect();
-        let (Some(k), Some(c), Some(v)) = (cells.get(key), cells.get(class), cells.get(q)) else {
+        let (Some(k), Some(c), Some(v)) = (cells.get(key_at), cells.get(class), cells.get(q))
+        else {
             continue;
         };
+        if !seen.insert(*k) {
+            return Err(format!(
+                "--xl-cohort-fdr: {} lists the {key} `{k}` more than once, so its q-value is \
+                 ambiguous; two runs of the cohort list have the same name. Rename one of the \
+                 files and run the search and `andes cohort xl-fdr` again",
+                path.display()
+            ));
+        }
         if *c != PairClass::TT.name() {
             continue;
         }

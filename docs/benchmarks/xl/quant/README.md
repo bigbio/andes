@@ -66,19 +66,26 @@ precursor and run:
 
 - **Required:** `run`, `precursor`, `residue_pair` (andes form, `ACC:pos -- ACC:pos`), `quantity`
   (raw) and `evidence` (`identified` or `transferred`).
-- **Optional:** `quant_q`, and the bare peptides and 1-based link sites (`alpha_peptide`,
-  `alpha_site`, `beta_peptide`, `beta_site`) that the peptide-library truth needs.
+- **Optional:** `quant_q`, `accepted`, and the bare peptides and 1-based link sites
+  (`alpha_peptide`, `alpha_site`, `beta_peptide`, `beta_site`) that the peptide-library truth
+  needs.
+- **`accepted`.** A table with this column lists every attempt of the tool, also the features
+  it measured and then rejected; andes keeps their value in `<base>.xl.features.parquet`. Only
+  the accepted rows are the tool's quantities, and only they are scored.
 
 An arm is `NAME:KIND:PATH`:
 
-- **Kinds.** `table` is the long table. `skyline` is a Skyline document whose cross-links are
+- **Kinds.** `table` is the long table, read as the tool's accepted rows. `table-attempts` is
+  the same table with the rejected rows too: a view for diagnosis, not a result of the tool.
+  `skyline` is a Skyline document whose cross-links are
   pseudo-peptides: peptide A, a spacer residue carrying the linker mass, then peptide B, the
   encoding used before Skyline's native cross-link support. A peak with an area of zero has no
   log2 value and is read as missing; the result counts these peaks.
 - **Filters** follow the kind after `?`, joined by `&`:
   - `evidence=identified`: identified rows only;
-  - `min_COL=X` and `max_COL=X`: rows whose column `COL` is at least or at most `X`. Rows
-    without a value in `COL` are kept.
+  - `min_COL=X` and `max_COL=X`: rows whose column `COL` is at least or at most `X`. An
+    identified row without a value in `COL` is kept (an identification has no `quant_q`); a
+    transferred row without one is not (a transfer without a q-value lost to its decoy).
   - Example: `skyline?min_isotope_dotp=0.9`.
 
 How rows are matched:

@@ -37,3 +37,33 @@ fn a_table_that_is_not_of_the_cohort_fdr_is_an_error_that_names_it() {
     let wrong = CohortFdr::read(&base).err().expect("wrong table");
     assert!(wrong.contains("`residue_pair` column"), "{wrong}");
 }
+
+#[test]
+fn a_spectrum_that_the_cohort_lists_twice_is_an_error_and_not_the_last_q_value() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = dir.path().join("cohort");
+    std::fs::write(
+        with_suffix(&base, ".xl.residue_pairs.tsv"),
+        "residue_pair\tclass\tscore\tq_value\nP:2 -- P:9\tTT\t9.1\t0.004\n",
+    )
+    .expect("written");
+    std::fs::write(
+        with_suffix(&base, ".xl.tsv"),
+        "spectrum\tscan\tclass\tq_value\nsample/scan=42\t42\tTT\t0.2\n\
+         sample/scan=43\t43\tTT\t0.01\nsample/scan=42\t42\tTT\t0.001\n",
+    )
+    .expect("written");
+    let e = CohortFdr::read(&base).err().expect("ambiguous");
+    assert!(e.contains("`sample/scan=42` more than once"), "{e}");
+    assert!(e.contains("two runs of the cohort list have the same name"), "{e}");
+    std::fs::write(
+        with_suffix(&base, ".xl.tsv"),
+        "spectrum\tscan\tclass\tq_value\nsample/scan=42\t42\tTD\t0.2\n\
+         sample/scan=42\t42\tTT\t0.001\n",
+    )
+    .expect("written");
+    assert!(
+        CohortFdr::read(&base).is_err(),
+        "a decoy row with the title of a target row is the same collision"
+    );
+}

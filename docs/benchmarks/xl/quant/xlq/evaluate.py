@@ -4,9 +4,11 @@
         --arm skyline_published:skyline:ref/HSA_BS3_DDA_dilution.sky \\
         --arm andes:table:/path/to/xl_quant.tsv --out results/hsa_dilution.json
 
-An arm is NAME:KIND:PATH. KIND `table` is the long table of xlq/table.py (TSV or Parquet); KIND
-`skyline` is a Skyline document with pseudo-peptide cross-links, read with the modification names
-of the dataset's `published.skyline_document` entry. A relative PATH is taken under --data. Every
+An arm is NAME:KIND:PATH. KIND `table` is the long table of xlq/table.py (TSV or Parquet); when
+the table has an `accepted` column, only its accepted rows are scored. KIND `table-attempts` scores
+every row with a value, also the features the tool measured and rejected: a diagnostic view, not
+a result of the tool. KIND `skyline` is a Skyline document with pseudo-peptide cross-links, read
+with the modification names of the dataset's `published.skyline_document` entry. A relative PATH is taken under --data. Every
 arm is scored on its own residue pairs and, with more than one arm, also on the residue pairs every
 arm quantifies (`common`). The `own` scores of an arm depend on that arm alone: adding or removing
 another arm does not change them. Only the choice of the `common` residue pairs looks across arms.
@@ -21,8 +23,9 @@ in an arm, are named on stderr and in the result.
 
 KIND takes row filters after `?`, joined by `&`: `evidence=identified` keeps the identified rows
 (the arm without transfers); `min_COL=X` and `max_COL=X` keep the rows whose column COL is at least
-or at most X. A filter on COL applies only to rows with a value in COL, so `max_quant_q=0.01` keeps
-identified rows that carry no quant_q. Example: `skyline?min_isotope_dotp=0.9`.
+or at most X. An identified row without a value in COL passes, so `max_quant_q=0.01` keeps the
+identifications, which carry no quant_q. A transferred row without a value does not: a transfer
+without a q-value lost to its decoy. Example: `skyline?min_isotope_dotp=0.9`.
 """
 import argparse
 import hashlib
@@ -76,7 +79,7 @@ def apply_filters(df, filters):
                 raise ValueError(f"filter {key}: the table has no column {col!r}")
             x = pd.to_numeric(df[col], errors="coerce")
             ok = x >= float(value) if key.startswith("min_") else x <= float(value)
-            df = df[x.isna() | ok]
+            df = df[ok | (x.isna() & (df["evidence"] == "identified"))]
         else:
             raise ValueError(f"unknown filter {key!r} (evidence, min_COL, max_COL)")
     return df
@@ -84,8 +87,8 @@ def apply_filters(df, filters):
 
 def read_arm(kind, path, dataset, data_dir):
     base, filters = parse_kind(kind)
-    if base == "table":
-        df, counts = table.read(path), {}
+    if base in ("table", "table-attempts"):
+        df, counts = table.read(path, attempts=base == "table-attempts")
     elif base == "skyline":
         doc = dataset.get("published", {}).get("skyline_document")
         if doc is None:
@@ -94,7 +97,7 @@ def read_arm(kind, path, dataset, data_dir):
         proteins = read_fasta(Path(data_dir) / dataset["fasta"]["file"])
         df, counts = skyline.read_document(path, proteins, doc["spacer_mod"], doc["site_mod"])
     else:
-        raise ValueError(f"unknown arm kind {base!r} (table, skyline)")
+        raise ValueError(f"unknown arm kind {base!r} (table, table-attempts, skyline)")
     kept = apply_filters(df, filters)
     if filters:
         counts = dict(counts, rows_before_filters=int(len(df)), rows_after_filters=int(len(kept)))

@@ -42,6 +42,9 @@ pub(crate) fn prepare_run(cli: &mut Cli) -> Result<RunPaths, Box<dyn std::error:
     if cli.quant_dir.is_some() {
         crate::quant::run::check_unique_stems(&cli.spectrum)?;
     }
+    if cli.xl.is_some() && cli.lfq {
+        crate::quant::run::check_unique_xl_stems(&cli.spectrum)?;
+    }
     QuantSettings::check_args(cli)?;
     if let Some(warning) = deuterated_tag_warning(cli.tmt, cli.precursor_tol) {
         warn_search(&warning);

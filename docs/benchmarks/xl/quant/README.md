@@ -206,9 +206,9 @@ Each row on its own residue pairs. Errors are in log2 against the 1× level.
 | Skyline, every peak (as published) | 90 | 8,912 | 90 % | 90 | 0.38 | 2.33 | 1.58 | 1.50 | 1.41 | 28 % | 31 % | 69 % | 29 of 90 |
 | Skyline, isotope dot product ≥ 0.9 | 89 | 3,405 | 82 % | 54 | 0.84 | 0.91 | 0.82 | 0.53 | 0.59 | 53 % | 34 % | 30 % | 43 of 57 |
 | Skyline, identified peaks only | 90 | 900 | 0 % | 0 | 1.02 | — | 1.57 | 0.97 | 0.51 | — | 41 % | 31 % | 0 of 0 |
-| andes, site-resolved elution groups | 137 | 3,797 | 63 % | 79 | 1.06 | 0.64 | 0.44 | 0.77 | 1.00 | 77 % | 17 % | 22 % | 70 of 82 |
+| andes, site-resolved elution groups | 137 | 3,691 | 61 % | 76 | 1.05 | 0.62 | 0.47 | 0.78 | 1.00 | 75 % | 16 % | 22 % | 67 of 79 |
 | andes, the same without transfers | 137 | 1,422 | 0 % | 17 | 1.11 | 0.56 | 0.43 | 0.69 | 0.79 | 88 % | 14 % | 17 % | 16 of 17 |
-| andes, every elution group (diagnostic) | 143 | 6,710 | 68 % | 86 | 1.13 | 0.51 | 0.47 | 0.75 | 1.05 | 80 % | 18 % | 17 % | 78 of 90 |
+| andes, every elution group (diagnostic) | 143 | 6,289 | 66 % | 85 | 1.12 | 0.51 | 0.50 | 0.76 | 1.05 | 80 % | 19 % | 17 % | 77 of 89 |
 <!-- END generated: xl-quant-hsa-andes -->
 
 The same on the residue pairs that every row has:
@@ -219,9 +219,9 @@ The same on the residue pairs that every row has:
 | Skyline, every peak (as published) | 58 | 5,479 | 90 % | 58 | 0.52 | 1.68 | 1.39 | 1.39 | 1.41 | 34 % | 30 % | 69 % | 22 of 58 |
 | Skyline, isotope dot product ≥ 0.9 | 58 | 2,254 | 83 % | 34 | 0.95 | 0.89 | 0.82 | 0.41 | 0.55 | 56 % | 37 % | 28 % | 31 of 36 |
 | Skyline, identified peaks only | 58 | 546 | 0 % | 0 | 0.97 | — | 1.48 | 0.97 | 0.50 | — | 41 % | 31 % | 0 of 0 |
-| andes, site-resolved elution groups | 58 | 2,538 | 55 % | 45 | 1.21 | 0.47 | 0.41 | 0.77 | 1.06 | 87 % | 15 % | 13 % | 41 of 45 |
+| andes, site-resolved elution groups | 58 | 2,453 | 54 % | 42 | 1.20 | 0.51 | 0.45 | 0.78 | 1.08 | 83 % | 15 % | 13 % | 38 of 42 |
 | andes, the same without transfers | 58 | 1,133 | 0 % | 16 | 1.14 | 0.66 | 0.46 | 0.70 | 0.87 | 88 % | 14 % | 12 % | 15 of 16 |
-| andes, every elution group (diagnostic) | 58 | 4,607 | 63 % | 47 | 1.25 | 0.42 | 0.47 | 0.75 | 1.05 | 87 % | 18 % | 13 % | 44 of 47 |
+| andes, every elution group (diagnostic) | 58 | 4,240 | 60 % | 47 | 1.25 | 0.47 | 0.47 | 0.68 | 1.03 | 87 % | 17 % | 12 % | 44 of 47 |
 <!-- END generated: xl-quant-hsa-andes-common -->
 
 The error of the log2 ratio between neighbouring levels, as median (residue pairs with values
@@ -233,7 +233,7 @@ whereas as the reference it shifts every error of the tables above:
 |---|---:|---:|---:|---:|
 | Skyline, every peak (as published) | -0.75 (90) | -0.61 (90) | +0.03 (90) | -0.88 (90) |
 | Skyline, isotope dot product ≥ 0.9 | -0.17 (60) | +0.02 (69) | +0.07 (70) | -0.51 (69) |
-| andes, site-resolved elution groups | -0.03 (79) | +0.27 (100) | +0.30 (118) | -1.00 (119) |
+| andes, site-resolved elution groups | +0.01 (77) | +0.25 (95) | +0.27 (114) | -1.00 (117) |
 | andes, the same without transfers | -0.07 (19) | +0.13 (35) | +0.13 (39) | -0.78 (50) |
 <!-- END generated: xl-quant-hsa-andes-steps -->
 
@@ -243,11 +243,11 @@ What andes measured, and what it cost on four cores:
 | | count |
 |---|---:|
 | features measured (a charge of an elution group in a run) | 8,125 |
-| of these, rejected by andes and not scored | 1,415 |
-| accepted values, every elution group | 6,710 |
-| of these, from a run without an identification of the group | 4,591 |
-| of the accepted values, of groups whose link sites are not resolved (not scored) | 2,913 |
-| accepted values of site-resolved elution groups | 3,797 |
+| of these, rejected by andes and not scored | 1,836 |
+| accepted values, every elution group | 6,289 |
+| of these, from a run without an identification of the group | 4,170 |
+| of the accepted values, of groups whose link sites are not resolved (not scored) | 2,598 |
+| accepted values of site-resolved elution groups | 3,691 |
 | residue pairs with a site-resolved elution group | 137 |
 | residue pairs that only unresolved groups name (not scored) | 6 |
 <!-- END generated: xl-quant-hsa-andes-depth -->
@@ -255,16 +255,16 @@ What andes measured, and what it cost on four cores:
 <!-- BEGIN generated: xl-quant-hsa-andes-run (docs/benchmarks/render.py) -->
 | step | wall (min) | CPU (min) | peak memory (GB) |
 |---|---:|---:|---:|
-| cross-link search | 4.0 | 11.6 | 3.3 |
-| cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.2 | 0.5 |
-| the search again, with quantification and match between runs | 5.1 | 13.3 | 4.9 |
+| cross-link search | 3.9 | 11.0 | 3.3 |
+| cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.1 | 0.5 |
+| the search again, with quantification and match between runs | 4.8 | 12.8 | 4.8 |
 <!-- END generated: xl-quant-hsa-andes-run -->
 
 Reading the tables:
 
 - **Depth.** andes has half again as many residue pairs as the document at the same
-  residue-pair FDR. 79 of them have a value at every level: 25 more than Skyline's view at
-  an isotope dot product of 0.9, and as many as its view at 0.7, whose slope is 0.74
+  residue-pair FDR. 76 of them have a value at every level: 22 more than Skyline's view at
+  an isotope dot product of 0.9, and three fewer than its view at 0.7, whose slope is 0.74
   ([reference table](#hsa-dilution)). The every-peak view is complete by construction:
   Skyline places a peak for every precursor in every run and controls none of them.
 - **Precision.** The CV of andes is lower at both ends of the series than that of the
@@ -275,8 +275,8 @@ Reading the tables:
   0.1× to 0.3× is the one closest to the expected ratio.
 - **Where Skyline's best view is better.**
   - Its median error on the two middle steps is closer to zero than that of andes, by about
-    a quarter of a log2. Half of that excess is also in the andes values without transfers;
-    the other half comes with the transfers.
+    0.2 log2. Half of that excess is also in the andes values without transfers; the other
+    half comes with the transfers.
   - Its errors against 1× at 0.5× and 0.9× are smaller. That follows from the 1× level
     (next point).
 - **The 1× level.** Every row reads the step from 0.9× to 1× as a drop where a small rise is
@@ -286,6 +286,9 @@ Reading the tables:
   right: the slope and the errors against 1× of every row carry this level.
 - **Transfers are counted apart.** The row without transfers has the same residue pairs but
   few with values at every level: match between runs is what makes the series complete.
+  A transfer is a quantity only at a q-value of 5 % against its decoy and when its peak is
+  not that of another elution group; the counts table gives the features that were measured
+  and rejected.
   Its false-transfer rate is not measured here, where every cross-link is in every run
   ([below](#two-samples-that-share-no-cross-link)).
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name

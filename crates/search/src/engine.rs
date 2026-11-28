@@ -203,6 +203,7 @@ pub struct PreparedSearch<'a> {
     pub ms1_link: Option<Ms1Link>,
     dia_ms1: Vec<model::scan::Ms1Scan>,
     dia_ms1_bins: Vec<ms1::Ms1MzBins>,
+    dia_ms1_sorted: Vec<bool>,
     dia_scan_mobility: input::DiaScanMobility,
     dia_mobility_margin: RwLock<Option<f32>>,
     target_bare_seqs: FoldedSet,

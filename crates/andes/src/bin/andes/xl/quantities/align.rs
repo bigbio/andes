@@ -294,22 +294,50 @@ fn robust_line(pairs: &[(f64, f64)]) -> Option<(f64, f64)> {
     Some((median_mut(&mut intercepts, Even::Mean)?, slope))
 }
 
-/// Places each run that the joint fit left out for having fewer than `MIN_ANCHORS` anchors
-/// on the common time scale by a straight line (`robust_line`) through its anchors whose
-/// consensus time the aligned runs give, when it has at least `MIN_LINE_ANCHORS` of them.
-/// The anchors are those of the component of aligned runs it shares the most anchors with,
-/// which it joins. Its residual width is the scaled median absolute residual of the line, at
-/// least the floor of the joint fit. A run of few identifications, such as the lowest load of a dilution, is
-/// then grouped and transferred into like the others.
-fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usize) -> Alignment {
-    let mut runs = alignment.runs();
-    let mut component_of: BTreeMap<u32, u32> = BTreeMap::new();
-    for run in &runs {
-        if let Some(c) = run.component {
-            for &(p, _) in &run.observations {
-                component_of.entry(p).or_insert(c);
+/// Per component of the aligned runs, the time of each anchor on that component's own scale:
+/// the median of its apexes in the component's runs mapped back through their maps, as
+/// `quant::align` estimates a consensus within a component. Two components can share anchors
+/// without being joined, and the consensus of `Alignment` is that of one of them, so a run
+/// placed in a component is fitted on that component's times alone.
+fn component_times(runs: &[quant::align::RunAlignment]) -> BTreeMap<u32, BTreeMap<u32, f64>> {
+    let mut mapped: BTreeMap<u32, BTreeMap<u32, Vec<f64>>> = BTreeMap::new();
+    for run in runs {
+        let (Some(c), Some(map)) = (run.component, run.map.as_ref()) else {
+            continue;
+        };
+        for &(p, rt) in &run.observations {
+            let t = map.invert(rt);
+            if t.is_finite() {
+                mapped.entry(c).or_default().entry(p).or_default().push(t);
             }
         }
+    }
+    mapped
+        .into_iter()
+        .map(|(c, anchors)| {
+            let times = anchors
+                .into_iter()
+                .filter_map(|(p, mut ts)| Some((p, median_mut(&mut ts, Even::Mean)?)))
+                .collect();
+            (c, times)
+        })
+        .collect()
+}
+
+/// Places each run that the joint fit left out for having fewer than `MIN_ANCHORS` anchors
+/// on the common time scale by a straight line (`robust_line`) through its anchors whose
+/// time a component of aligned runs gives (`component_times`), when it has at least
+/// `MIN_LINE_ANCHORS` of them. It joins the component it shares the most anchors with (on a
+/// tie, the one of more runs) and is fitted on that component's times only. Its residual width
+/// is the scaled median absolute residual of the line, at least the floor of the joint fit. A
+/// run of few identifications, such as the lowest load of a dilution, is then grouped and
+/// transferred into like the others.
+fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usize) -> Alignment {
+    let mut runs = alignment.runs();
+    let scales = component_times(&runs);
+    let mut size: BTreeMap<u32, usize> = BTreeMap::new();
+    for c in runs.iter().filter_map(|run| run.component) {
+        *size.entry(c).or_insert(0) += 1;
     }
     let fit = params();
     let mut placed = false;
@@ -322,26 +350,25 @@ fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usiz
             .filter(|o| usize::from(o.run) == r && o.rt.is_finite())
             .map(|o| (o.precursor, o.rt))
             .collect();
-        let mut votes: BTreeMap<u32, usize> = BTreeMap::new();
-        for (p, _) in &own {
-            if let Some(&c) = component_of.get(p) {
-                *votes.entry(c).or_insert(0) += 1;
-            }
-        }
-        let Some(component) = votes
-            .iter()
-            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
-            .map(|(&c, _)| c)
-        else {
+        let shared = |c: &u32| {
+            own.iter()
+                .filter(|(p, _)| scales.get(c).is_some_and(|t| t.contains_key(p)))
+                .count()
+        };
+        let Some(component) = scales.keys().copied().max_by(|a, b| {
+            shared(a)
+                .cmp(&shared(b))
+                .then(size.get(a).cmp(&size.get(b)))
+                .then(b.cmp(a))
+        }) else {
+            continue;
+        };
+        let Some(times) = scales.get(&component) else {
             continue;
         };
         let anchored: Vec<(u32, f64, f64)> = own
             .iter()
-            .filter(|(p, _)| component_of.get(p) == Some(&component))
-            .filter_map(|&(p, rt)| {
-                let t = *alignment.consensus.get(p as usize)?;
-                t.is_finite().then_some((p, t, rt))
-            })
+            .filter_map(|&(p, rt)| Some((p, *times.get(&p)?, rt)))
             .collect();
         if anchored.len() < MIN_LINE_ANCHORS {
             continue;

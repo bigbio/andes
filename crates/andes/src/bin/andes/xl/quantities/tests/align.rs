@@ -274,6 +274,76 @@ fn a_run_with_few_anchors_is_placed_by_a_straight_line() {
 }
 
 #[test]
+fn a_thin_run_is_placed_on_the_time_scale_of_the_component_it_joins() {
+    const B_SHIFT_S: f64 = 300.0;
+    const THIN_OFFSET_S: f64 = 30.0;
+    let at = |i: usize| 600.0 + 40.0 * i as f64;
+    let key = |i: usize| (i as u64, 2u8);
+    let shared: Vec<usize> = (200..210).collect();
+    let a_only: Vec<usize> = (0..60).collect();
+    let b_only: Vec<usize> = (100..160).collect();
+    let mut runs: Vec<BTreeMap<LinearKey, f64>> = Vec::new();
+    for _ in 0..2 {
+        runs.push(
+            a_only
+                .iter()
+                .chain(&shared)
+                .map(|&i| (key(i), at(i)))
+                .collect(),
+        );
+    }
+    for _ in 0..3 {
+        runs.push(
+            b_only
+                .iter()
+                .chain(&shared)
+                .map(|&i| (key(i), at(i) + B_SHIFT_S))
+                .collect(),
+        );
+    }
+    runs.push(
+        shared
+            .iter()
+            .chain(&a_only[..5])
+            .map(|&i| (key(i), at(i) + THIN_OFFSET_S))
+            .collect(),
+    );
+    let aligned = fit(&[], &runs, 6);
+    let c = |r: u16| aligned.alignment.component(r);
+    assert_ne!(
+        c(0),
+        c(2),
+        "the two groups share too few anchors to be one component"
+    );
+    assert_eq!(aligned.counts.line_runs, 1);
+    assert_eq!(
+        c(5),
+        c(0),
+        "the thin run shares more anchors with the first group"
+    );
+    let a_only_peptide = a_only[30];
+    let ids: BTreeMap<LinearKey, u32> = {
+        let mut seen: BTreeMap<LinearKey, usize> = BTreeMap::new();
+        for run in &runs {
+            for k in run.keys() {
+                *seen.entry(*k).or_insert(0) += 1;
+            }
+        }
+        seen.into_iter()
+            .filter(|(_, n)| *n >= 2)
+            .enumerate()
+            .map(|(id, (k, _))| (k, id as u32))
+            .collect()
+    };
+    let (rt, _) = aligned
+        .alignment
+        .predict(ids[&key(a_only_peptide)], 5)
+        .expect("predicted");
+    let expected = at(a_only_peptide) + THIN_OFFSET_S;
+    assert!((rt - expected).abs() < 1.0, "{rt} vs {expected}");
+}
+
+#[test]
 fn the_straight_line_of_a_thin_run_ignores_a_few_wrong_anchors() {
     let mut pairs: Vec<(f64, f64)> = (0..10)
         .map(|i| {

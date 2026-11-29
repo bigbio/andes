@@ -13,6 +13,7 @@ One row per (precursor, run), TSV or Parquet:
 | `accepted` | optional: whether the tool reports the value as a quantity (true/false) |
 | `site_resolved` | optional: whether the value belongs to `residue_pair` alone (true/false) |
 | `alpha_peptide`, `alpha_site`, `beta_peptide`, `beta_site` | optional: bare peptides and 1-based link sites, needed by the peptide-library truth of the false-transfer designs |
+| `charge`, `apex_rt_s`, `rt_start_s`, `rt_stop_s` | optional: the precursor's charge, and the apex and bounds of its peak in seconds, which the comparison of two tools on the same peaks needs |
 
 A table with an `accepted` column lists every attempt of the tool, also the features it
 measured and then rejected (andes keeps their value in `<base>.xl.features.parquet`). Only the

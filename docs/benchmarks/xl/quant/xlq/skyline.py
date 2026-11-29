@@ -63,6 +63,11 @@ def _peaks(precursor):
     return kept, no_area, zero_area
 
 
+def _seconds(minutes):
+    """A Skyline retention time (minutes, as text) in seconds; NaN when it is absent."""
+    return float(minutes) * 60.0 if minutes else float("nan")
+
+
 def read_document(path, proteins, spacer_mod, site_mod):
     """Long table of a Skyline document whose cross-links are pseudo-peptides.
 
@@ -106,6 +111,10 @@ def read_document(path, proteins, spacer_mod, site_mod):
                     "isotope_dotp": float(peak.get("isotope_dotp", "nan")),
                     "alpha_peptide": alpha, "alpha_site": a_site + 1,
                     "beta_peptide": beta, "beta_site": b_site + 1,
+                    "charge": int(prec.get("charge")),
+                    "apex_rt_s": _seconds(peak.get("retention_time")),
+                    "rt_start_s": _seconds(peak.get("start_time")),
+                    "rt_stop_s": _seconds(peak.get("end_time")),
                 })
     return validate(pd.DataFrame(rows), str(path)), counts
 

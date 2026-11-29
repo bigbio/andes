@@ -325,6 +325,26 @@ def xlq_curve(data):
     return table(header, ["left"] + ["right"] * (len(header) - 1), ordered)
 
 
+def xlq_same_peak(data):
+    """The dilution steps of andes and of Skyline's values on the peaks both measure."""
+    pairs = data["xl_quant_hsa_dilution_andes"].get("same_peak", {})
+    labels = {"skyline": "every Skyline value", "skyline_idotp0.9": "Skyline at an isotope dot product ≥ 0.9"}
+    rows, header = [], ["step (expected)"]
+    for key, label in labels.items():
+        if f"andes,{key}" in pairs:
+            n = pairs[f"andes,{key}"]["precursors"]
+            header += [f"andes, peaks shared with {label} ({n} precursors)", "Skyline on the same peaks"]
+    steps = next(iter(pairs.values()))["steps"] if pairs else {}
+    for step, first in steps.items():
+        row = [f"{step.replace('>', '× to ')}× ({fmt(first['expected_log2'], '+.2f')})"]
+        for key in labels:
+            pair = pairs.get(f"andes,{key}")
+            if pair:
+                row += [xlq_step_cell(pair["steps"][step]["a"]), xlq_step_cell(pair["steps"][step]["b"])]
+        rows.append(row)
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
 def xlq_andes_identified(data):
     """The identified values per run of each level, in the published document and in andes: a
     count that does not depend on any quantity."""
@@ -498,6 +518,7 @@ TABLES = {
     "xl-quant-hsa-andes-against-top": lambda d: xlq_andes_against(d, "0.9"),
     "xl-quant-hsa-andes-identified": xlq_andes_identified,
     "xl-quant-hsa-curve": xlq_curve,
+    "xl-quant-hsa-same-peak": xlq_same_peak,
     "xl-quant-hsa-andes-depth": xlq_andes_depth,
     "xl-quant-hsa-andes-run": xlq_andes_run,
     "xl-quant-clasen-andes": xlq_andes_clasen,

@@ -158,6 +158,8 @@ def main(argv=None):
     ap.add_argument("--arm", action="append", required=True, help="NAME:KIND:PATH")
     ap.add_argument("--rollup", default="median-polish", choices=["median-polish", "sum"])
     ap.add_argument("--manifest", default=str(design.HERE / "datasets.json"))
+    ap.add_argument("--same-peak", action="append", default=[], metavar="A,B",
+                    help="the dilution steps of arms A and B on the values both measure at one peak")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
 
@@ -208,6 +210,13 @@ def main(argv=None):
                 for name, df in tables.items():
                     keep = {k for k in arm_keys[name] if ids[k] in common}
                     result["arms"][name]["common"] = score(df, dataset, a.data, a.rollup, keep=keep)
+            for spec in a.same_peak:
+                first, _, second = spec.partition(",")
+                if first not in tables or second not in tables:
+                    sys.exit(f"--same-peak {spec}: expected two arm names of this call")
+                level_of = {r["run"]: r["level"] for r in dataset["runs"]}
+                result.setdefault("same_peak", {})[f"{first},{second}"] = metrics.same_peak_steps(
+                    tables[first], tables[second], level_of)
         except ValueError as e:
             sys.exit(f"{a.dataset}: {e}")
     write_json(a.out, result)

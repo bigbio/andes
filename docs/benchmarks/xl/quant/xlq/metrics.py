@@ -300,6 +300,63 @@ def centre_runs(P, offsets):
     return out
 
 
+def _peak_key(df):
+    """The precursor of a row independent of a tool's own key: both bare peptides with their link
+    sites, in a fixed order, and the charge."""
+    a = df["alpha_peptide"].astype(str) + "@" + df["alpha_site"].astype(str)
+    b = df["beta_peptide"].astype(str) + "@" + df["beta_site"].astype(str)
+    first = np.where(a <= b, a, b)
+    second = np.where(a <= b, b, a)
+    return pd.Series(first, index=df.index) + "|" + pd.Series(second, index=df.index) + "/" + \
+        df["charge"].astype(int).astype(str)
+
+
+SAME_PEAK_COLUMNS = ("alpha_peptide", "alpha_site", "beta_peptide", "beta_site", "charge", "apex_rt_s")
+
+
+def same_peak_steps(a, b, level_of):
+    """The dilution steps of two tools on the values they both measure at one peak.
+
+    A row of `a` and a row of `b` are one measurement when they name the same peptides, link
+    sites and charge in the same run, each tool has one row of that precursor in the run, and the
+    apex of `a` lies within the peak bounds of `b`. On those rows each tool's step between
+    neighbouring levels is summarised per precursor (the means of its log2 values at the two
+    levels, against the expected ratio), with the bootstrap intervals of `_summary`; the
+    precursors need MIN_REPLICATES matched values at both levels. Differences between the tools
+    here are differences of measurement, not of which values each reports.
+    """
+    need_a = [c for c in SAME_PEAK_COLUMNS if c not in a.columns]
+    need_b = [c for c in (*SAME_PEAK_COLUMNS, "rt_start_s", "rt_stop_s") if c not in b.columns]
+    if need_a or need_b:
+        raise ValueError(f"same peak: missing columns {need_a or need_b}")
+    sides = []
+    for df, side, cols in ((a, "a", ["quantity", "apex_rt_s"]), (b, "b", ["quantity", "rt_start_s", "rt_stop_s"])):
+        df = df.assign(key=_peak_key(df))
+        n = df.groupby(["run", "key"])["key"].transform("size")
+        df = df[n == 1][["run", "key", *cols]]
+        sides.append(df.rename(columns={c: f"{c}_{side}" for c in cols}))
+    j = sides[0].merge(sides[1], on=["run", "key"])
+    j = j[(j["apex_rt_s_a"] >= j["rt_start_s_b"]) & (j["apex_rt_s_a"] <= j["rt_stop_s_b"])]
+    j = j.assign(level=j["run"].map(level_of))
+    out = {"rows": int(len(j)), "precursors": int(j["key"].nunique()), "steps": {}}
+    levels = sorted(set(level_of.values()))
+    for low, high in zip(levels, levels[1:]):
+        step = {}
+        for side in ("a", "b"):
+            v = j.assign(v=np.log2(j[f"quantity_{side}"]))
+            at = v[v["level"].isin([low, high])]
+            n = at.groupby(["key", "level"])["v"].size().unstack()
+            m = at.groupby(["key", "level"])["v"].mean().unstack()
+            if low not in m.columns or high not in m.columns:
+                step[side] = _summary([])
+                continue
+            ok = (n[low] >= MIN_REPLICATES) & (n[high] >= MIN_REPLICATES)
+            step[side] = _summary((m.loc[ok, high] - m.loc[ok, low] - math.log2(high / low)).to_numpy())
+        step["expected_log2"] = round(math.log2(high / low), 4)
+        out["steps"][f"{low:g}>{high:g}"] = step
+    return out
+
+
 def split_halves(runs):
     """Two halves of a list of runs in injection order: 1st, 4th, 5th, 8th, ... against 2nd, 3rd,
     6th, 7th, ... (ABBA). A drift that is linear in the injection order cancels between them when

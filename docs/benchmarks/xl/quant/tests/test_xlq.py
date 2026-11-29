@@ -322,6 +322,30 @@ class Metrics(unittest.TestCase):
         self.assertLess(hi - lo, 0.3)
         self.assertEqual(metrics._summary([])["median_error_ci95"], None)
 
+    def test_same_peak_steps_compare_two_tools_on_the_values_both_measure(self):
+        level_of = {f"l{lvl}_{k}": lvl for lvl in (0.5, 1.0) for k in range(3)}
+        rows_a, rows_b = [], []
+        for i in range(10):
+            for run, lvl in level_of.items():
+                base = dict(run=run, precursor=f"p{i}", residue_pair="X:1 -- X:9", evidence="identified",
+                            alpha_peptide="AKB", alpha_site=2, beta_peptide=f"CK{i}", beta_site=2, charge=3)
+                rows_a.append(dict(base, quantity=2 ** (20 + np.log2(lvl)), apex_rt_s=100.0 + i))
+                stretched = 2 ** (20 + 1.5 * np.log2(lvl))
+                rows_b.append(dict(base, beta_peptide=f"CK{i}", alpha_peptide="AKB", quantity=stretched,
+                                   apex_rt_s=101.0 + i, rt_start_s=95.0 + i, rt_stop_s=106.0 + i))
+        a, b = pd.DataFrame(rows_a), pd.DataFrame(rows_b)
+        out = metrics.same_peak_steps(a, b, level_of)
+        self.assertEqual((out["rows"], out["precursors"]), (60, 10))
+        step = out["steps"]["0.5>1"]
+        self.assertAlmostEqual(step["a"]["median_error"], 0.0, places=6)
+        self.assertAlmostEqual(step["b"]["median_error"], 0.5, places=6)
+        elsewhere = b.assign(rt_start_s=b.rt_start_s + 60.0, rt_stop_s=b.rt_stop_s + 60.0)
+        self.assertEqual(metrics.same_peak_steps(a, elsewhere, level_of)["rows"], 0)
+        twice = pd.concat([b, b.assign(precursor=b.precursor + "x")])
+        self.assertEqual(metrics.same_peak_steps(a, twice, level_of)["rows"], 0, "a precursor twice in a run is ambiguous")
+        with self.assertRaisesRegex(ValueError, "same peak"):
+            metrics.same_peak_steps(a.drop(columns="charge"), b, level_of)
+
     def test_identified_per_run_counts_identified_rows_and_names_every_run(self):
         df = pd.DataFrame({"run": ["a", "a", "b", "b"], "evidence": ["identified", "identified", "transferred", "identified"]})
         self.assertEqual(metrics.identified_per_run(df, ["a", "b", "c"]), {"a": 2, "b": 1, "c": 0})

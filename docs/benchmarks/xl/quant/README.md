@@ -284,6 +284,29 @@ that level:
 | andes, above the quantification limit | +0.30 | -0.07 | +0.03 | -0.70 | 0.33 | 0.29 | 0.21 | 0.70 | 80 % | 90 % | 93 % | 73 % |
 <!-- END generated: xl-quant-hsa-andes-against-top -->
 
+**On the same peaks.** Where both tools measure one peak (the same peptides, link sites and
+charge in the same run, each with one value there, and the apex of andes within Skyline's
+peak bounds), the difference between them is one of measurement alone, not of which values
+each reports. The steps of each tool on those values, with 95 % bootstrap intervals:
+
+<!-- BEGIN generated: xl-quant-hsa-same-peak (docs/benchmarks/render.py) -->
+| step (expected) | andes, peaks shared with every Skyline value (81 precursors) | Skyline on the same peaks | andes, peaks shared with Skyline at an isotope dot product ≥ 0.9 (82 precursors) | Skyline on the same peaks |
+|---|---:|---:|---:|---:|
+| 0.1× to 0.3× (+1.58) | -0.05 [-0.15, +0.01] (20) | +0.37 [+0.02, +0.88] (20) | -0.13 [-0.20, -0.04] (16) | +0.18 [-0.10, +0.56] (16) |
+| 0.3× to 0.5× (+0.74) | -0.03 [-0.13, +0.16] (22) | +0.13 [-0.02, +0.35] (22) | -0.05 [-0.16, +0.10] (18) | +0.02 [-0.09, +0.15] (18) |
+| 0.5× to 0.9× (+0.85) | +0.04 [-0.08, +0.10] (16) | +0.10 [+0.04, +0.26] (16) | +0.01 [-0.08, +0.09] (13) | +0.12 [+0.04, +0.26] (13) |
+| 0.9× to 1× (+0.15) | -0.65 [-0.74, -0.63] (14) | -0.68 [-0.70, -0.59] (14) | -0.63 [-0.71, -0.63] (13) | -0.67 [-0.70, -0.59] (13) |
+<!-- END generated: xl-quant-hsa-same-peak -->
+
+- On the peaks it shares with every Skyline value, andes reads the steps from 0.1× to 0.9×
+  within 0.05 log2 of the expected ratios (−0.05, −0.03, +0.04), and each of its intervals
+  holds zero. Skyline's values on the same peaks read all three steps too large (+0.37,
+  +0.13, +0.10), with intervals that exclude zero on the first and the third; on the first
+  step the intervals of the two tools are apart. On the peaks shared with Skyline's values at
+  a dot product of 0.9 the picture is the same, with andes at −0.13 on the first step.
+- The drop from 0.9× to 1× is the same in both tools on the same peaks (−0.65 and −0.68): it
+  is in the runs, not in either quantification ([the 1× level](#the-1-level)).
+
 **At the same completeness.** Skyline's filtered views are points on a curve that trades
 residue pairs with a value at every level against accuracy; andes has such a curve too, when
 its transfers are kept only above a feature score
@@ -415,8 +438,9 @@ more of the cross-linked protein:
   the table against 0.9× and the steps between the other levels do not.
 - **andes reads the drop larger than Skyline's view at 0.9**, −0.85 [−1.09, −0.68] against
   −0.51 [−0.62, −0.24]; Skyline's view of the same depth (0.8) reads −0.62 [−0.98, −0.50].
-  Without transfers andes reads −0.73, the identified peaks of the document −0.48. All are
-  drops where a rise is expected, and the design cannot say which size is right.
+  On the peaks both measure the two tools read the same drop (−0.65 and −0.68, [above](#andes-against-the-reference)):
+  the difference between the views is one of which values each keeps in the weaker 1× runs,
+  not of measurement. All are drops where a rise is expected.
 
 ### What was tried
 

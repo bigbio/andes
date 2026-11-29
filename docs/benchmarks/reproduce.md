@@ -163,6 +163,7 @@ python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm andes_any_site:table-any-site:$F \
     --arm andes_detected:'table?transferred_min_apex_to_threshold=1':$F \
     --arm andes_loq:'table?min_apex_to_limit=6.8':$F \
+    --same-peak andes,skyline --same-peak andes,skyline_idotp0.9 \
     --out ../../results/xl_quant_hsa_dilution_andes.json
 cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hsa_dilution_andes_run.json
 ARMS=""

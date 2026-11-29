@@ -369,6 +369,16 @@ class Arms(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identifed"):
             evaluate.apply_filters(df, {"evidence": "identifed"})
 
+    def test_transfer_scoped_filters_keep_every_identification(self):
+        df = pd.DataFrame({"evidence": ["identified", "identified", "transferred", "transferred"],
+                           "feature_score": [0.001, 0.5, 0.002, 0.3]})
+        kept = evaluate.apply_filters(df, {"transferred_min_feature_score": "0.01"})
+        self.assertEqual(list(kept["feature_score"]), [0.001, 0.5, 0.3])
+        self.assertEqual(len(evaluate.apply_filters(df, {"min_feature_score": "0.01"})), 2)
+        self.assertEqual(len(evaluate.apply_filters(df, {"transferred_max_feature_score": "0.01"})), 3)
+        with self.assertRaises(ValueError):
+            evaluate.apply_filters(df, {"transferred_min_score": "0.1"})
+
     def test_match_runs(self):
         dataset = {"runs": [{"run": "HSA_BS3_1x_DDA_001"}]}
         df = pd.DataFrame({"run": ["/x/hsa-bs3-1x-dda-001.mzML", "other"]})

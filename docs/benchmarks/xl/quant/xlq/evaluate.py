@@ -29,7 +29,9 @@ KIND takes row filters after `?`, joined by `&`: `evidence=identified` keeps the
 (the arm without transfers); `min_COL=X` and `max_COL=X` keep the rows whose column COL is at least
 or at most X. An identified row without a value in COL passes, so `max_quant_q=0.01` keeps the
 identifications, which carry no quant_q. A transferred row without a value does not: a transfer
-without a q-value lost to its decoy. Example: `skyline?min_isotope_dotp=0.9`.
+without a q-value lost to its decoy. `transferred_min_COL=X` and `transferred_max_COL=X` apply
+the same test to the transferred rows only and keep every identified row, which is how a tool's
+transfers are swept from complete to strict. Example: `skyline?min_isotope_dotp=0.9`.
 """
 import argparse
 import hashlib
@@ -77,15 +79,19 @@ def apply_filters(df, filters):
             if value not in table.EVIDENCE:
                 raise ValueError(f"filter evidence={value}: not one of {', '.join(table.EVIDENCE)}")
             df = df[df["evidence"] == value]
-        elif key[:4] in ("min_", "max_"):
-            col = key[4:]
+        elif key[:4] in ("min_", "max_") or key.startswith(("transferred_min_", "transferred_max_")):
+            scoped = key.startswith("transferred_")
+            test = key.removeprefix("transferred_")
+            col = test[4:]
             if col not in df.columns:
                 raise ValueError(f"filter {key}: the table has no column {col!r}")
             x = pd.to_numeric(df[col], errors="coerce")
-            ok = x >= float(value) if key.startswith("min_") else x <= float(value)
-            df = df[ok | (x.isna() & (df["evidence"] == "identified"))]
+            ok = x >= float(value) if test.startswith("min_") else x <= float(value)
+            spared = df["evidence"] == "identified"
+            df = df[ok | (spared if scoped else (x.isna() & spared))]
         else:
-            raise ValueError(f"unknown filter {key!r} (evidence, min_COL, max_COL)")
+            raise ValueError(f"unknown filter {key!r} (evidence, min_COL, max_COL, "
+                             "transferred_min_COL, transferred_max_COL)")
     return df
 
 

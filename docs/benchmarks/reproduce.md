@@ -163,6 +163,14 @@ python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm andes_loq:'table?min_apex_to_limit=6.8':$F \
     --out ../../results/xl_quant_hsa_dilution_andes.json
 cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hsa_dilution_andes_run.json
+ARMS=""
+for d in 0.5 0.6 0.7 0.8 0.85 0.9 0.95; do ARMS="$ARMS --arm skyline_idotp$d:skyline?min_isotope_dotp=$d:$S"; done
+ARMS="$ARMS --arm andes:table:$F"
+for t in 0.004 0.007 0.012 0.017 0.022 0.036; do
+  ARMS="$ARMS --arm andes_transfers$t:table?transferred_min_feature_score=$t:$F"
+done
+python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" $ARMS \
+    --out ../../results/xl_quant_hsa_dilution_curve.json        # both tools from complete to strict
 python3 -I ../../render.py
 ```
 

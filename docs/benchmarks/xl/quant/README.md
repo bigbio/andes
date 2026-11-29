@@ -268,6 +268,42 @@ that level:
 | andes, above the quantification limit | +0.30 | -0.07 | +0.02 | -0.70 | 0.33 | 0.28 | 0.21 | 0.70 | 80 % | 90 % | 93 % | 73 % |
 <!-- END generated: xl-quant-hsa-andes-against-top -->
 
+**At the same completeness.** Skyline's filtered views are points on a curve that trades
+residue pairs with a value at every level against accuracy; andes has such a curve too, when
+its transfers are kept only above a feature score
+([`xl_quant_hsa_dilution_curve.json`](../../results/xl_quant_hsa_dilution_curve.json)). Rows of
+both tools, sorted by completeness:
+
+<!-- BEGIN generated: xl-quant-hsa-curve (docs/benchmarks/render.py) -->
+| values | at every level | step 0.1× to 0.3× (expected +1.58) | step 0.3× to 0.5× (expected +0.74) | step 0.5× to 0.9× (expected +0.85) | step 0.9× to 1× (expected +0.15) | abs. error 0.1× against 0.9× | abs. error 0.3× against 0.9× | abs. error 0.5× against 0.9× | CV at 0.1× | CV at 1× |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Skyline, isotope dot product ≥ 0.5 | 86 | -0.36 | -0.28 | -0.07 | -0.71 | 1.04 | 0.96 | 0.89 | 33 % | 65 % |
+| Skyline, isotope dot product ≥ 0.6 | 81 | -0.31 | -0.27 | +0.06 | -0.85 | 1.12 | 0.82 | 0.75 | 31 % | 59 % |
+| Skyline, isotope dot product ≥ 0.7 | 79 | -0.33 | -0.11 | -0.02 | -0.68 | 1.06 | 0.75 | 0.74 | 30 % | 44 % |
+| Skyline, isotope dot product ≥ 0.8 | 73 | -0.19 | +0.09 | -0.00 | -0.62 | 0.96 | 0.61 | 0.67 | 33 % | 40 % |
+| andes, every accepted value | 72 | -0.25 | +0.03 | +0.17 | -0.83 | 0.45 | 0.53 | 0.41 | 17 % | 20 % |
+| Skyline, isotope dot product ≥ 0.85 | 69 | -0.14 | +0.08 | +0.09 | -0.67 | 0.89 | 0.59 | 0.59 | 31 % | 37 % |
+| andes, transfers at a feature score ≥ 0.004 | 64 | -0.28 | +0.03 | +0.10 | -0.80 | 0.48 | 0.53 | 0.38 | 15 % | 18 % |
+| Skyline, isotope dot product ≥ 0.9 | 54 | -0.17 | +0.02 | +0.07 | -0.51 | 0.84 | 0.61 | 0.58 | 34 % | 30 % |
+| andes, transfers at a feature score ≥ 0.007 | 46 | -0.17 | +0.05 | +0.07 | -0.82 | 0.37 | 0.39 | 0.34 | 16 % | 17 % |
+| andes, transfers at a feature score ≥ 0.012 | 37 | -0.16 | +0.03 | +0.04 | -0.77 | 0.36 | 0.38 | 0.26 | 13 % | 16 % |
+| andes, transfers at a feature score ≥ 0.017 | 33 | -0.16 | +0.03 | +0.03 | -0.71 | 0.30 | 0.32 | 0.22 | 12 % | 14 % |
+| andes, transfers at a feature score ≥ 0.022 | 27 | -0.16 | +0.03 | +0.04 | -0.65 | 0.27 | 0.30 | 0.25 | 11 % | 12 % |
+| Skyline, isotope dot product ≥ 0.95 | 26 | -0.13 | +0.05 | +0.07 | -0.51 | 0.37 | 0.54 | 0.44 | 34 % | 19 % |
+| andes, transfers at a feature score ≥ 0.036 | 23 | -0.16 | +0.05 | -0.02 | -0.67 | 0.23 | 0.31 | 0.25 | 11 % | 13 % |
+<!-- END generated: xl-quant-hsa-curve -->
+
+- At every completeness, andes has the smaller absolute errors against 0.9× and about half
+  the CV.
+- Its default (every accepted value) is the deepest point of its curve. Near Skyline's view
+  at 0.9 (54 residue pairs at every level), andes at a transfer score of 0.007 (46) has the
+  same steps from 0.1× to 0.9× within 0.03 log2, and half the errors and the CV.
+- The step from 0.9× to 1× is a drop at every point of both curves ([the 1×
+  level](#the-1-level)).
+- The scores swept are not defaults: the transfer score has no unit of its own (its height
+  term is relative to the largest feature of the experiment), and these thresholds are set
+  on this dataset. The default stays every accepted value, at a transfer q-value of 5 %.
+
 What andes measured, and what it cost on four cores:
 
 <!-- BEGIN generated: xl-quant-hsa-andes-depth (docs/benchmarks/render.py) -->

@@ -281,6 +281,37 @@ def xlq_andes_against(data, level):
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
+def xlq_curve_label(arm):
+    """The row label of an arm of results/xl_quant_hsa_dilution_curve.json."""
+    if arm.startswith("skyline_idotp"):
+        return f"Skyline, isotope dot product ≥ {arm.removeprefix('skyline_idotp')}"
+    if arm.startswith("andes_transfers"):
+        return f"andes, transfers at a feature score ≥ {arm.removeprefix('andes_transfers')}"
+    return "andes, every accepted value" if arm == "andes" else f"`{arm}`"
+
+
+def xlq_curve(data):
+    """Each tool swept from complete to strict, sorted by the residue pairs with a value at every
+    level, so that rows of about the same completeness stand next to each other."""
+    rows = []
+    for arm, a in data["xl_quant_hsa_dilution_curve"]["arms"].items():
+        own = a["own"]
+        dil, against = own["dilution"], own["dilution_against"]["0.9"]["levels"]
+        rows.append((dil["residue_pairs_at_every_level"], [
+            xlq_curve_label(arm), fmt(dil["residue_pairs_at_every_level"]),
+            *[fmt(v["median_error"], "+.2f") for v in dil["steps"].values()],
+            *[fmt(against[k]["median_abs_error"], ".2f") for k in ("0.1", "0.3", "0.5")],
+            percent(own["precision"]["0.1"]["median_cv_2plus"]), percent(own["precision"]["1"]["median_cv_2plus"]),
+        ]))
+    steps = next(iter(data["xl_quant_hsa_dilution_curve"]["arms"].values()))["own"]["dilution"]["steps"]
+    header = ["values", "at every level",
+              *[f"step {k.replace('>', '× to ')}× (expected {fmt(v['expected_log2'], '+.2f')})" for k, v in steps.items()],
+              "abs. error 0.1× against 0.9×", "abs. error 0.3× against 0.9×", "abs. error 0.5× against 0.9×",
+              "CV at 0.1×", "CV at 1×"]
+    ordered = [r for _, r in sorted(rows, key=lambda x: -x[0])]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), ordered)
+
+
 def xlq_andes_identified(data):
     """The identified values per run of each level, in the published document and in andes: a
     count that does not depend on any quantity."""
@@ -427,6 +458,7 @@ TABLES = {
     "xl-quant-hsa-andes-steps": xlq_andes_steps,
     "xl-quant-hsa-andes-against-top": lambda d: xlq_andes_against(d, "0.9"),
     "xl-quant-hsa-andes-identified": xlq_andes_identified,
+    "xl-quant-hsa-curve": xlq_curve,
     "xl-quant-hsa-andes-depth": xlq_andes_depth,
     "xl-quant-hsa-andes-run": xlq_andes_run,
     "xl-quant-clasen-andes": xlq_andes_clasen,

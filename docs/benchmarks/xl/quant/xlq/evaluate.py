@@ -255,9 +255,12 @@ def main(argv=None):
                 if first not in tables or second not in tables:
                     sys.exit(f"--same-peak {spec}: expected two arm names of this call")
                 level_of = {r["run"]: r["level"] for r in dataset["runs"]}
-                result.setdefault("same_peak", {})[f"{first},{second}"] = metrics.same_peak_steps(
-                    tables[first], tables[second], level_of,
-                    dataset.get("injections_per_level", metrics.MIN_REPLICATES))
+                injections = dataset.get("injections_per_level", metrics.MIN_REPLICATES)
+                pair = metrics.same_peak_steps(tables[first], tables[second], level_of, injections)
+                pair["against"] = {f"{ref:g}": metrics.same_peak_against(
+                    tables[first], tables[second], level_of, ref, injections)
+                    for ref in dataset.get("other_reference_levels", [])}
+                result.setdefault("same_peak", {})[f"{first},{second}"] = pair
         except ValueError as e:
             sys.exit(f"{a.dataset}: {e}")
     write_json(a.out, result)

@@ -421,6 +421,21 @@ def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
     return out
 
 
+def same_peak_against(a, b, level_of, reference_level, injections=MIN_REPLICATES):
+    """`same_peak_steps` of every level against `reference_level` instead of its neighbour: per
+    level, the error of the step between it and the reference (higher over lower, against the
+    expected ratio) over the precursors both tools measure at one peak at both. A step error between neighbours can be one tool's local mistake
+    that the next step cancels; the ratio to a common reference shows how far each level is off
+    across the range."""
+    out = {}
+    for lvl in sorted(set(level_of.values()) - {reference_level}):
+        sub = {r: l for r, l in level_of.items() if l in (lvl, reference_level)}
+        pair = same_peak_steps(a[a["run"].isin(sub)], b[b["run"].isin(sub)], sub, injections)
+        step = f"{min(lvl, reference_level):g}>{max(lvl, reference_level):g}"
+        out[f"{lvl:g}"] = pair["steps"][step]
+    return out
+
+
 def paired_contrast(a, b):
     """The difference of two tools' median errors and of their spreads (a minus b), on the
     precursors or residue pairs both have (`a` and `b` are Series indexed by them), with 95 %

@@ -416,6 +416,23 @@ class Metrics(unittest.TestCase):
         self.assertEqual(len(e), d["n"])
         self.assertAlmostEqual(float(e.median()), d["median_error"], places=4)
 
+    def test_same_peak_against_a_reference_level(self):
+        level_of = {f"l{lvl}_{k}": lvl for lvl in (0.25, 0.5, 1.0) for k in range(3)}
+        rows_a, rows_b = [], []
+        for i in range(10):
+            for run, lvl in level_of.items():
+                base = dict(run=run, precursor=f"p{i}", residue_pair="X:1 -- X:9", evidence="identified",
+                            alpha_peptide="AKB", alpha_site=2, beta_peptide=f"CK{i}", beta_site=2, charge=3,
+                            mono_mz=600.0 + i)
+                rows_a.append(dict(base, quantity=2 ** (20 + np.log2(lvl)), apex_rt_s=100.0 + i))
+                rows_b.append(dict(base, quantity=2 ** (20 + 1.5 * np.log2(lvl)), apex_rt_s=101.0 + i,
+                                   rt_start_s=95.0 + i, rt_stop_s=106.0 + i))
+        out = metrics.same_peak_against(pd.DataFrame(rows_a), pd.DataFrame(rows_b), level_of, 1.0)
+        self.assertEqual(list(out), ["0.25", "0.5"])
+        self.assertAlmostEqual(out["0.25"]["a"]["median_error"], 0.0, places=6)
+        self.assertAlmostEqual(out["0.25"]["b"]["median_error"], 1.0, places=6, msg="1.5 x log2(4) against log2(4)")
+        self.assertAlmostEqual(out["0.25"]["contrast"]["median_error_difference"], -1.0, places=6)
+
     def test_a_paired_contrast_sees_a_shift_that_marginal_intervals_hide(self):
         rng = np.random.default_rng(1)
         shared = pd.Series(rng.uniform(-1, 1, 80), index=[f"k{i}" for i in range(80)])

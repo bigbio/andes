@@ -502,6 +502,24 @@ def xlq_same_peak(data):
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
+def xlq_same_peak_against(data):
+    """On the same peaks, the error of each level's step to the 0.9× level, for both tools, and
+    their paired difference."""
+    pairs = data["xl_quant_hsa_dilution_andes"].get("same_peak", {})
+    labels = {"skyline": "every Skyline value", "skyline_idotp0.9": "Skyline at an isotope dot product ≥ 0.9"}
+    header, rows = ["level"], {}
+    for key, label in labels.items():
+        pair = pairs.get(f"andes,{key}", {}).get("against", {}).get("0.9")
+        if not pair:
+            continue
+        header += [f"andes, peaks shared with {label}", "Skyline on the same peaks", "andes − Skyline (paired)"]
+        for lvl, v in pair.items():
+            rows.setdefault(lvl, [f"{lvl}× to 0.9×" if float(lvl) < 0.9 else f"0.9× to {lvl}×"])
+            rows[lvl] += [xlq_step_cell(v["a"]), xlq_step_cell(v["b"]),
+                          xlq_contrast_cell(v.get("contrast", {}), "median_error")]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), list(rows.values()))
+
+
 def xlq_andes_identified(data):
     """The identified values per run of each level, in the published document and in andes: a
     count that does not depend on any quantity."""
@@ -685,6 +703,7 @@ TABLES = {
     "xl-quant-hsa-andes-identified": xlq_andes_identified,
     "xl-quant-hsa-curve": xlq_curve,
     "xl-quant-hsa-same-peak": xlq_same_peak,
+    "xl-quant-hsa-same-peak-against": xlq_same_peak_against,
     "xl-quant-hsa-andes-depth": xlq_andes_depth,
     "xl-quant-hsa-andes-run": xlq_andes_run,
     "xl-quant-clasen-andes": xlq_andes_clasen,

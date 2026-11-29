@@ -350,6 +350,19 @@ each reports. The steps of each tool on those values, with 95 % bootstrap interv
 | 0.9× to 1× (+0.15) | -0.64 [-0.74, -0.62] (18) | -0.68 [-0.70, -0.61] (18) | +0.04 [-0.06, +0.06] | -0.63 [-0.71, -0.61] (15) | -0.62 [-0.69, -0.53] (15) | -0.00 [-0.09, +0.06] |
 <!-- END generated: xl-quant-hsa-same-peak -->
 
+A step is between neighbouring levels, so one tool's local mistake on one step can be undone
+by the next. The error of each level against the 0.9× level on the same peaks shows how far
+each level is off across the range:
+
+<!-- BEGIN generated: xl-quant-hsa-same-peak-against (docs/benchmarks/render.py) -->
+| level | andes, peaks shared with every Skyline value | Skyline on the same peaks | andes − Skyline (paired) | andes, peaks shared with Skyline at an isotope dot product ≥ 0.9 | Skyline on the same peaks | andes − Skyline (paired) |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.1× to 0.9× | -0.13 [-0.46, +0.06] (9) | +0.56 [-0.26, +1.82] (9) | -0.68 [-1.85, -0.01] | -0.25 [-0.46, +0.06] (7) | -0.01 [-0.26, +0.87] (7) | -0.24 [-0.87, -0.01] |
+| 0.3× to 0.9× | +0.01 [-0.12, +0.18] (13) | +0.18 [+0.03, +0.34] (13) | -0.17 [-0.34, -0.02] | +0.01 [-0.12, +0.18] (13) | +0.18 [+0.03, +0.34] (13) | -0.17 [-0.34, -0.02] |
+| 0.5× to 0.9× | +0.07 [-0.08, +0.10] (15) | +0.12 [+0.04, +0.39] (15) | -0.05 [-0.30, +0.04] | +0.07 [-0.08, +0.09] (14) | +0.14 [+0.06, +0.39] (14) | -0.07 [-0.34, +0.00] |
+| 0.9× to 1× | -0.64 [-0.74, -0.62] (18) | -0.68 [-0.70, -0.61] (18) | +0.04 [-0.06, +0.06] | -0.63 [-0.71, -0.61] (15) | -0.62 [-0.69, -0.53] (15) | -0.00 [-0.09, +0.06] |
+<!-- END generated: xl-quant-hsa-same-peak-against -->
+
 - A pair needs the same precursor m/z in both tools (within 10 ppm): pairs of another
   modified form of the same peptides, sites and charge are left out (677 with every Skyline
   value, 275 at a dot product of 0.9). The earlier join without this check paired such
@@ -359,9 +372,16 @@ each reports. The steps of each tool on those values, with 95 % bootstrap interv
   0.5× to 0.9× too large (+0.12 [+0.04, +0.39]); the paired differences are −0.18 [−0.22,
   +0.01] and −0.05 [−0.30, +0.04].
 - The first step, 0.1× to 0.3×: andes reads it 0.16 log2 too small, an interval that excludes
-  zero, Skyline +0.05; paired, andes is lower by 0.21 [0.04, 0.50]. At 0.1× andes reads high,
-  in every one of its views (−0.16 to −0.22 on this step, the identified values included):
-  the lowest level is where its measurement is weakest.
+  zero, Skyline +0.05; paired, andes is lower by 0.21 [0.04, 0.50]. Every andes view reads
+  this step small (−0.16 to −0.22, the identified values included).
+- Across the range the picture turns. Against 0.9×, andes holds zero at every level below
+  it: +0.01 at 0.3× and +0.07 at 0.5×, and −0.13 [−0.46, +0.06] at 0.1× on the 9 precursors
+  measured there by both. Skyline reads 0.3× and 0.5× against 0.9× too large on the same
+  peaks (+0.18 [+0.03, +0.34] and +0.12 [+0.04, +0.39]); paired at 0.3×, andes is closer by
+  0.17 [0.02, 0.34]. At 0.1× the few shared precursors decide nothing: Skyline's values read
+  +0.56 [−0.26, +1.82], those at a dot product of 0.9 −0.01 [−0.26, +0.87] on 7. The
+  first-step error of andes is mostly the step from 0.3× to 0.9× being exact while 0.1× is
+  within its interval of it.
 - The drop from 0.9× to 1× is the same in both tools on the same peaks (−0.64 and −0.68,
   paired +0.04 [−0.06, +0.06]): it is in the runs, not in either quantification ([the 1×
   level](#the-1-level)).

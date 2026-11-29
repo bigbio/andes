@@ -103,6 +103,17 @@ def depth(df, M):
     }
 
 
+def identified_per_run(df, runs):
+    """The rows of each run that rest on an identification in that run.
+
+    These counts do not depend on the quantities: in a dilution series they follow the amount
+    each run delivers to the instrument, and a level whose runs have fewer identifications than
+    a lower level read low for a reason of the samples, not of the quantification.
+    """
+    ident = df[df["evidence"] == "identified"].groupby("run").size()
+    return {r: int(ident.get(r, 0)) for r in runs}
+
+
 def _row_mean(X):
     """Mean of the finite values of each row; NaN for a row without any."""
     fin = np.isfinite(X)
@@ -250,6 +261,22 @@ def run_offsets(P, groups):
             offsets[r] = round(float(np.median(col)), 4) if len(col) else None
         seen = [v for v in offsets.values() if v is not None]
         out[name] = {"offsets": offsets, "spread": round(max(seen) - min(seen), 4) if seen else None}
+    return out
+
+
+def centre_runs(P, offsets):
+    """P with the offset of each run, from `run_offsets`, subtracted; a run without an offset
+    is left as it is.
+
+    For replicates whose runs differ in overall signal, such as separate cross-linking reactions,
+    this is a robust normalisation: each run is shifted by the median deviation of its precursors
+    from their group means, so neither the choice of rows nor a few outlying precursors set it.
+    """
+    out = P.copy()
+    for group in offsets.values():
+        for run, offset in group["offsets"].items():
+            if offset is not None and run in out.columns:
+                out[run] = out[run] - offset
     return out
 
 

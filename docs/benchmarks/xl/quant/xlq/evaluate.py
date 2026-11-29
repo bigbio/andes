@@ -122,10 +122,13 @@ def score(df, dataset, data_dir, rollup, keep=None):
     if dataset["design"] == "dilution":
         level_of = {r["run"]: r["level"] for r in dataset["runs"]}
         out["dilution"] = metrics.dilution(M, level_of, dataset["reference_level"])
+        out["dilution_against"] = {f"{lvl:g}": metrics.dilution(M, level_of, lvl)
+                                   for lvl in dataset.get("other_reference_levels", [])}
         groups = {f"{lvl:g}": [r for r in runs if level_of[r] == lvl] for lvl in sorted(set(level_of.values()))}
         out["precision"] = metrics.precision(M, groups)
         out["precision_precursor"] = metrics.precision(P, groups)
         out["run_offsets"] = metrics.run_offsets(P, groups)
+        out["identified_per_run"] = metrics.identified_per_run(df, runs)
     elif dataset["design"] == "replicates":
         groups = {}
         for r in dataset["runs"]:
@@ -133,6 +136,8 @@ def score(df, dataset, data_dir, rollup, keep=None):
         out["precision"] = metrics.precision(M, groups)
         out["precision_precursor"] = metrics.precision(P, groups)
         out["run_offsets"] = metrics.run_offsets(P, groups)
+        centred = metrics.centre_runs(P, out["run_offsets"])
+        out["precision_precursor_centred"] = metrics.precision(centred, groups)
         out["null_calls"] = metrics.null_calls(M, groups)
     elif dataset["design"] == "absence":
         out["transfers"] = metrics.transfers(df, design.absence(dataset, data_dir))

@@ -10,6 +10,9 @@
    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2019/01/PXD011036/HSA-Active.FASTA"
   },
   "reference_level": 1.0,
+  "other_reference_levels": [
+   0.9
+  ],
   "normalise": false,
   "search": {
    "xl": "BS3 (K, S, T, Y, Protein N-term)",

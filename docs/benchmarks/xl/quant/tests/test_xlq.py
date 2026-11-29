@@ -245,6 +245,19 @@ class Metrics(unittest.TestCase):
         empty = metrics.run_offsets(P.iloc[0:0], groups)
         self.assertEqual(empty["low"]["spread"], None)
 
+    def test_centre_runs_removes_a_run_offset_and_keeps_the_rest(self):
+        P = self.dilution_matrix(1.0)
+        P["h1b"] -= 2.7
+        groups = {"low": ["l1a", "l1b", "l1c"], "high": ["h1a", "h1b", "h1c"]}
+        offsets = metrics.run_offsets(P, groups)
+        offsets["low"]["offsets"]["l1a"] = None
+        centred = metrics.centre_runs(P, offsets)
+        self.assertLess(metrics.run_offsets(centred, groups)["high"]["spread"], 0.15)
+        np.testing.assert_allclose(centred["l1a"], P["l1a"])
+        before = metrics.precision(P, groups)["high"]["median_cv_complete"]
+        after = metrics.precision(centred, groups)["high"]["median_cv_complete"]
+        self.assertLess(after, before)
+
     def test_dilution_level_checks(self):
         M = self.dilution_matrix(1.0)
         with self.assertRaisesRegex(ValueError, "reference level 2"):
@@ -288,6 +301,10 @@ class Metrics(unittest.TestCase):
         M = metrics.log_matrix(empty.reindex(columns=["run", "precursor", "residue_pair", "quantity", "evidence"]), ["a", "b"])
         self.assertEqual(M.shape, (0, 2))
         self.assertEqual(metrics.depth(pd.DataFrame(columns=["run", "precursor", "residue_pair", "quantity", "evidence"]), M)["residue_pairs"], 0)
+
+    def test_identified_per_run_counts_identified_rows_and_names_every_run(self):
+        df = pd.DataFrame({"run": ["a", "a", "b", "b"], "evidence": ["identified", "identified", "transferred", "identified"]})
+        self.assertEqual(metrics.identified_per_run(df, ["a", "b", "c"]), {"a": 2, "b": 1, "c": 0})
 
     def test_rollups(self):
         df = pd.concat([long_table([100, 120, 80], ["a", "b", "c"], precursor="x/3"),
@@ -554,6 +571,18 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((r["arms"]["a"]["runs_dropped"], r["arms"]["a"]["runs_without_rows"]), ([], []))
         self.assertEqual(r["key_matching"]["matched_sets"], 0)
         self.assertLess(own["run_offsets"]["1"]["spread"], 1e-9)
+        self.assertEqual(own["dilution_against"], {})
+        self.assertEqual(own["identified_per_run"], {r: 12 for r in self.runs})
+
+    def test_other_reference_level_reads_the_level_that_lost_signal_apart(self):
+        offsets = {r: -0.7 for r in self.runs if self.level[r] == 1.0}
+        with tempfile.TemporaryDirectory() as tmp:
+            r, _ = self.evaluate(tmp, ["a:table:t.tsv"], {"t.tsv": self.rows(offsets)}, other_reference_levels=[0.5])
+        own = r["arms"]["a"]["own"]
+        self.assertAlmostEqual(own["dilution"]["levels"]["0.5"]["median_error"], 0.7, delta=0.05)
+        against = own["dilution_against"]["0.5"]
+        self.assertEqual(against["reference_level"], 0.5)
+        self.assertAlmostEqual(against["levels"]["1"]["median_error"], -0.7, delta=0.05)
 
     def test_normalise(self):
         offsets = {"d1_1": 1.5}

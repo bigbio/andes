@@ -263,6 +263,42 @@ def xlq_andes_steps(data):
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
+def xlq_andes_against(data, level):
+    """The errors of each arm against another level of the dilution than the manifest's
+    reference, on its own residue pairs."""
+    rows, levels = [], []
+    for arm, a in data["xl_quant_hsa_dilution_andes"]["arms"].items():
+        dil = a["own"]["dilution_against"][level]
+        levels = list(dil["levels"])
+        rows.append([
+            XLQ_ANDES_ARMS.get(arm, f"`{arm}`"),
+            *[fmt(dil["levels"][k]["median_error"], "+.2f") for k in levels],
+            *[fmt(dil["levels"][k]["median_abs_error"], ".2f") for k in levels],
+            *[percent(dil["levels"][k]["within_2x"]) for k in levels],
+        ])
+    header = ["values", *[f"error {k}×" for k in levels],
+              *[f"abs. error {k}×" for k in levels], *[f"within 2× at {k}×" for k in levels]]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+def xlq_andes_identified(data):
+    """The identified values per run of each level, in the published document and in andes: a
+    count that does not depend on any quantity."""
+    arms = data["xl_quant_hsa_dilution_andes"]["arms"]
+    manifest = json.loads((HERE / "xl" / "quant" / "datasets.json").read_text(encoding="utf-8"))
+    level_of = {r["run"]: r["level"] for d in manifest if d["name"] == "hsa_dilution" for r in d["runs"]}
+    rows = []
+    for level in sorted(set(level_of.values())):
+        of_level = [r for r, lvl in level_of.items() if lvl == level]
+        row = [f"{level:g}×"]
+        for arm in ("skyline", "andes"):
+            counts = [arms[arm]["own"]["identified_per_run"][r] for r in of_level]
+            row.append(", ".join(fmt(c) for c in counts))
+        rows.append(row)
+    header = ["level", "Skyline document: identified peaks per run", "andes: identified values per run"]
+    return table(header, ["left", "right", "right"], rows)
+
+
 def xlq_andes_depth(data):
     """What andes read from the 15 runs: the counts behind the arms of the andes result."""
     arms = data["xl_quant_hsa_dilution_andes"]["arms"]
@@ -317,6 +353,7 @@ def xlq_andes_replicates(data):
             continue
         own = arms[f"andes_{group}"]["own"]
         precursors, pairs = own["precision_precursor"][group], own["precision"][group]
+        centred = own["precision_precursor_centred"][group]
         identified = arms[f"andes_{group}_identified"]["own"]["precision_precursor"][group]
         any_site = arms[f"andes_{group}_any_site"]["own"]["precision_precursor"][group]
         null = own["null_calls"][group]
@@ -324,13 +361,14 @@ def xlq_andes_replicates(data):
             group, fmt(precursors["runs"]),
             fmt(report["precursors"]), percent(report["median_cv"]["precursor"], 1),
             fmt(precursors["complete"]), percent(precursors["median_cv_complete"], 1),
+            percent(centred["median_cv_complete"], 1),
             fmt(identified["complete"]), percent(identified["median_cv_complete"], 1),
             fmt(any_site["complete"]), percent(any_site["median_cv_complete"], 1),
             fmt(pairs["complete"]), percent(pairs["completeness"]), percent(pairs["median_cv_complete"], 1),
             f"{null['false_calls']} of {null['tested']}",
         ])
     header = ["replicates", "runs", "Skyline report: precursors", "median CV",
-              "andes: precursors in every run", "median CV",
+              "andes: precursors in every run", "median CV", "median CV, runs centred",
               "without transfers", "median CV",
               "every elution group (diagnostic)", "median CV",
               "residue pairs in every run", "share of its residue pairs", "median CV",
@@ -387,6 +425,8 @@ TABLES = {
     "xl-quant-hsa-andes": lambda d: xlq_andes_dilution(d, "own"),
     "xl-quant-hsa-andes-common": lambda d: xlq_andes_dilution(d, "common"),
     "xl-quant-hsa-andes-steps": xlq_andes_steps,
+    "xl-quant-hsa-andes-against-top": lambda d: xlq_andes_against(d, "0.9"),
+    "xl-quant-hsa-andes-identified": xlq_andes_identified,
     "xl-quant-hsa-andes-depth": xlq_andes_depth,
     "xl-quant-hsa-andes-run": xlq_andes_run,
     "xl-quant-clasen-andes": xlq_andes_clasen,

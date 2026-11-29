@@ -6,22 +6,22 @@
   "andes": {
    "kind": "table",
    "file": "quant.xl.features.parquet",
-   "sha256": "4701adee365e714729a9d249850b2d7caada76117ab3ed55954aba91b334d1c9",
+   "sha256": "2331ffbcd82b9c2abdcb12ae9a061dbdb0f64e48483bdd944ff0df23b207e091",
    "read": {
     "rows_with_quantity": 2087,
     "not_accepted": 0,
-    "site_unresolved": 288,
-    "residue_pairs_only_unresolved": 3
+    "site_unresolved": 306,
+    "residue_pairs_only_unresolved": 19
    },
    "runs_dropped": [],
    "runs_without_rows": [],
    "own": {
     "depth": {
-     "precursors": 1799,
-     "residue_pairs": 1087,
-     "residue_pairs_identified": 1087,
-     "rows": 1799,
-     "rows_identified": 1799,
+     "precursors": 1781,
+     "residue_pairs": 1071,
+     "residue_pairs_identified": 1071,
+     "rows": 1781,
+     "rows_identified": 1781,
      "rows_transferred": 0
     },
     "transfers": {
@@ -29,17 +29,17 @@
      "transferred": 0,
      "false_transfers": 0,
      "false_transfer_rate": null,
-     "identified": 1799,
+     "identified": 1781,
      "identified_absent": 0
     }
    },
    "common": {
     "depth": {
-     "precursors": 1799,
-     "residue_pairs": 1087,
-     "residue_pairs_identified": 1087,
-     "rows": 1799,
-     "rows_identified": 1799,
+     "precursors": 1781,
+     "residue_pairs": 1071,
+     "residue_pairs_identified": 1071,
+     "rows": 1781,
+     "rows_identified": 1781,
      "rows_transferred": 0
     },
     "transfers": {
@@ -47,7 +47,7 @@
      "transferred": 0,
      "false_transfers": 0,
      "false_transfer_rate": null,
-     "identified": 1799,
+     "identified": 1781,
      "identified_absent": 0
     }
    }
@@ -55,12 +55,12 @@
   "andes_any_site": {
    "kind": "table-any-site",
    "file": "quant.xl.features.parquet",
-   "sha256": "4701adee365e714729a9d249850b2d7caada76117ab3ed55954aba91b334d1c9",
+   "sha256": "2331ffbcd82b9c2abdcb12ae9a061dbdb0f64e48483bdd944ff0df23b207e091",
    "read": {
     "rows_with_quantity": 2087,
     "not_accepted": 0,
-    "site_unresolved": 288,
-    "residue_pairs_only_unresolved": 3,
+    "site_unresolved": 306,
+    "residue_pairs_only_unresolved": 19,
     "site_unresolved_scored": true
    },
    "runs_dropped": [],
@@ -85,11 +85,11 @@
    },
    "common": {
     "depth": {
-     "precursors": 2081,
-     "residue_pairs": 1087,
-     "residue_pairs_identified": 1087,
-     "rows": 2081,
-     "rows_identified": 2081,
+     "precursors": 2062,
+     "residue_pairs": 1071,
+     "residue_pairs_identified": 1071,
+     "rows": 2062,
+     "rows_identified": 2062,
      "rows_transferred": 0
     },
     "transfers": {
@@ -97,7 +97,7 @@
      "transferred": 0,
      "false_transfers": 0,
      "false_transfer_rate": null,
-     "identified": 2081,
+     "identified": 2062,
      "identified_absent": 0
     }
    }
@@ -108,5 +108,5 @@
   "ambiguous_sets": 0,
   "examples": []
  },
- "common_residue_pairs": 1087
+ "common_residue_pairs": 1071
 }

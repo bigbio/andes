@@ -366,6 +366,15 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
   - A least-squares amplitude without the isotopes in excess trims on one side, so noise
     pulls it down. The weighted median gave the same level steps and a CV of 17 % instead of
     21 % at 0.1×.
+  - An isotope's area is a censored (Tobit) fit of a Gaussian of the run's peak width, in
+    which a scan without a centroid is an intensity below the run's detection curve. That
+    curve is measured per run: the strongest isotope of an identified feature predicts the
+    weak ones of its scan, and a log-normal threshold with a floor is fitted to the share
+    recorded. As zeros, the unrecorded flanks made weak features read low and stretched the
+    middle steps of the series by +0.27 log2 each; left out, they made noise read high. With
+    the censored areas the middle steps are within 0.2 log2, and the errors against the 0.9×
+    level at 0.1×, 0.3× and 0.5× fall from 0.88, 0.84 and 0.48 to about 0.45, 0.53 and 0.40.
+    The isotope pattern is still checked on the recorded areas.
 - **No chromatography parameter.** The peak width of a run is estimated from the
   autocorrelation of its pattern traces (3.6 to 5.7 s standard deviation over the 15 runs,
   with MS1 scans 0.4 s apart) and sets smoothing, apex prior and window. The first version

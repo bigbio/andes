@@ -21,6 +21,7 @@ deposited with their raw files.
 | `loading_matzinger` | PXD029252, 8 DDA runs, Orbitrap Exploris 480 | DSSO | a synthetic library of cross-linked peptides of known composition, 10, 25, 50, 100, 200, 400, 600 and 800 ng on the column, one injection each | the steps between neighbouring loads and their spread over residue pairs, next to the published MS Annika + apQuant values and on the peaks both measure; values of cross-links outside the library |
 | `transfer_clasen` | `cla_b1` and `cla_b4` of [`../datasets.json`](../datasets.json) | DSSO | recombinant interaction groups defined per batch, so each run lacks the other batch's cross-links | false-transfer rate: transferred values of cross-links the run's batch does not contain |
 | `transfer_matzinger` | `mat_dsso` and `mat_dsso_hek` of [`../datasets.json`](../datasets.json) | DSSO | peptide library alone, and the library spiked into HEK lysate, same day and instrument | wrong identities among transfers: transferred values whose peptide pair is not a library pair |
+| `transfer_linkers_matzinger` | PXD029252, 6 DDA runs, Q Exactive HF-X | DSSO | the synthetic library cross-linked with DSSO (3 runs) and with DSBU (3 runs), five of the six runs on one instrument and LC system, searched for DSSO: the DSBU runs hold none of the searched cross-links, yet their linear library peptides align them with the DSSO runs | false transfers on real absence: every transfer into a DSBU run, and transfers outside the library; per transfer threshold and over the scored transfers at q-value limits |
 
 Notes on the data:
 
@@ -498,13 +499,9 @@ Reading the tables:
   error rate for a value placed without an identification: Skyline places a peak in every
   run (its `aligned` and `false` peaks) and filters them only by peak quality, and the
   published apQuant values of the loading series are identifications alone. The transfer
-  q-value of andes is conservative against both nulls of its decoys, not calibrated: that
-  needs runs that lack some of the cross-links of the others. On synthetic runs it holds: in
-  one where half the transfers are present and a quarter are absent ions with an unrelated
-  ion at their m/z (heights spread like the present ions', apexes off the predicted time),
-  the share of absent ions among the accepted transfers stays below the q-value at every
-  limit (2 of 36 at q ≤ 0.2, 18 of 98 at q ≤ 0.3), conservative by a factor of two to three
-  there (a unit test of `measure.rs`).
+  q-value of andes is measured on real absence on the
+  [runs of another linker](#runs-of-another-linker): the transfers false for certain are
+  9.9 % of those at q ≤ 0.1, at the limit, and 14 % at q ≤ 0.2.
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
   are not in the first row. The Skyline rows include their counterpart: 60 of the 638
   precursors of the document share a peak with another site of the same peptide pair.
@@ -848,8 +845,83 @@ settings, residue pairs at 1 %
   modification and no cross-link, so andes cannot put them on one time scale, and without a
   common time scale it does not look for a cross-link in the other run. This is the outcome
   the design wants for unrelated samples; it is not a measured false-transfer rate.
-- **A rate needs runs that share some cross-links and lack others.** None of the four
-  datasets is of that kind: the dilution runs share all, these two share none.
+- **A rate needs runs that share some cross-links and lack others.** The dilution runs share
+  all, these two share none; the [runs of another linker](#runs-of-another-linker) below
+  are of that kind.
+
+### Runs of another linker
+
+PXD029252 holds the same synthetic peptide library cross-linked with DSSO and with DSBU,
+measured on Q Exactive HF-X instruments, five of the six runs on one instrument and LC system
+(`transfer_linkers_matzinger`). Searched for DSSO, the DSBU runs
+hold none of the searched cross-links: their precursors are 38 Da heavier per link. Yet the
+linear library peptides are those of the DSSO runs, so andes aligns all six runs and looks
+for every DSSO cross-link in the DSBU runs too. Every transfer into a DSBU run is false for
+certain. There are three attempts into a DSBU run for each one into a DSSO run, a harder mix
+than a study where most cross-links are in most runs. Settings were fixed before the run, residue
+pairs at 1 %, one quantification run per transfer threshold, since acceptance and the claims
+of one peak by two elution groups depend on it
+([`xl_quant_transfer_linkers_matzinger_andes.json`](../../results/xl_quant_transfer_linkers_matzinger_andes.json),
+[run record](../../results/xl_quant_transfer_linkers_matzinger_andes_run.json)).
+
+The transfers andes reports, site-resolved, at each threshold:
+
+<!-- BEGIN generated: xl-quant-linker-reported (docs/benchmarks/render.py) -->
+| `--quant-transfer-fdr` of the run | transfers into DSSO runs | of these, outside the library | transfers into DSBU runs | all transfers | false for certain | share |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.01 | 0 | 0 | 0 | 0 | 0 | — |
+| 0.05 | 0 | 0 | 0 | 0 | 0 | — |
+| 0.1 | 425 | 13 | 32 | 457 | 45 | 9.8 % |
+| 0.2 | 569 | 21 | 73 | 642 | 94 | 14.6 % |
+| 0.5 | 745 | 24 | 251 | 996 | 275 | 27.6 % |
+<!-- END generated: xl-quant-linker-reported -->
+
+Every transfer andes scored, before acceptance and peak claims, at limits of its q-value
+(`table-attempts`). These are the transfers the q-value is computed over:
+
+<!-- BEGIN generated: xl-quant-linker-calibration (docs/benchmarks/render.py) -->
+| `quant_q` at most | scored transfers | false for certain | share (lower bound) |
+|---|---:|---:|---:|
+| 0.01 | 0 | 0 | — |
+| 0.05 | 0 | 0 | — |
+| 0.1 | 477 | 47 | 9.9 % |
+| 0.2 | 702 | 101 | 14.4 % |
+| 0.3 | 887 | 166 | 18.7 % |
+| 0.5 | 1,132 | 299 | 26.4 % |
+| 1 | 1,354 | 463 | 34.2 % |
+<!-- END generated: xl-quant-linker-calibration -->
+
+Per run, at the threshold 0.1:
+
+<!-- BEGIN generated: xl-quant-linker-runs (docs/benchmarks/render.py) -->
+| run | linker | identified | of these, cannot be in the run | transferred | of these, cannot be in the run |
+|---|---|---:|---:|---:|---:|
+| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | DSSO | 701 | 10 | 141 | 2 |
+| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | DSSO | 853 | 12 | 124 | 4 |
+| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | DSSO | 726 | 5 | 160 | 7 |
+| `20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1` | DSBU | 0 | 0 | 22 | 22 |
+| `20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2` | DSBU | 1 | 1 | 5 | 5 |
+| `20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3` | DSBU | 0 | 0 | 5 | 5 |
+<!-- END generated: xl-quant-linker-runs -->
+
+- **The q-value holds, near its limit at 0.1.** The transfers false for certain are a lower
+  bound of the false ones: an absent library cross-link in a DSSO run is not counted. At
+  q ≤ 0.1 they are 9.9 % of the scored transfers, at the limit; at 0.2 and 0.5 they are
+  14 % and 26 %, below it. One experiment's false share may exceed an FDR that holds in
+  expectation, so this is evidence, not a test. The synthetic run of the unit tests, where
+  the q-value was conservative by a factor of two to three, was milder than this design.
+- **The transfers into DSBU runs are rare.** At the threshold 0.1, 32 of the 3,557 attempts
+  into DSBU runs are accepted, against 425 of the 1,143 into DSSO runs. The false share comes
+  from the three absent attempts for each present one.
+- **No transfer at 0.05, the default.** The smallest q-value of any transfer is 0.08. The
+  q-value is computed over all transfers of the experiment, so the absent attempts into the
+  DSBU runs, and the decoys that meet their unrelated ions, set the q-values of the transfers
+  into the DSSO runs too. Where whole runs lack the cross-links of others, transfers need a
+  looser threshold, at the false share the table gives.
+- **Wrong identities.** 28 of the 2,281 identified values, 1.2 %, cannot be in their run: 27
+  are of cross-links outside the library, one is a DSSO cross-link identified in a DSBU run. The transfers carry them
+  into other runs: 13 of the 45 false transfers at 0.1 are of a cross-link outside the
+  library, which the transfer q-value does not judge.
 
 ## Reference: published xiSEARCH + xiFDR + Skyline results
 

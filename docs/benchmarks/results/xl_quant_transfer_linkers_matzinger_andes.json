@@ -1,0 +1,916 @@
+{
+ "dataset": "transfer_linkers_matzinger",
+ "design": "absence",
+ "rollup": "median-polish",
+ "arms": {
+  "andes": {
+   "kind": "table",
+   "file": "quant.xl.features.parquet",
+   "sha256": "257d10a0369954371574c7d54312861ca676d751847bd5cc1c75199a000fd956",
+   "read": {
+    "rows_with_quantity": 4311,
+    "not_accepted": 1895,
+    "site_unresolved": 135,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1",
+    "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2281,
+     "rows_identified": 2281,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 4,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2281,
+     "rows_identified": 2281,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 4,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_attempts": {
+   "kind": "table-attempts",
+   "file": "quant.xl.features.parquet",
+   "sha256": "257d10a0369954371574c7d54312861ca676d751847bd5cc1c75199a000fd956",
+   "read": {
+    "rows_with_quantity": 4311,
+    "not_accepted": 1895,
+    "not_accepted_scored": true,
+    "site_unresolved": 374,
+    "residue_pairs_only_unresolved": 1,
+    "site_unresolved_scored": true
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 1186,
+     "residue_pairs": 513,
+     "residue_pairs_identified": 513,
+     "rows": 4311,
+     "rows_identified": 2416,
+     "rows_transferred": 1895
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 1895,
+     "false_transfers": 895,
+     "false_transfer_rate": 0.4723,
+     "identified": 2416,
+     "identified_absent": 30,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+       "transferred": 332,
+       "false_transfers": 332,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 346,
+       "false_transfers": 9,
+       "identified": 771,
+       "identified_absent": 12
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 282,
+       "false_transfers": 282,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 281,
+       "false_transfers": 9,
+       "identified": 895,
+       "identified_absent": 12
+      },
+      "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+       "transferred": 248,
+       "false_transfers": 248,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 406,
+       "false_transfers": 15,
+       "identified": 749,
+       "identified_absent": 5
+      }
+     },
+     "at_quant_q": {
+      "0.01": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "false_transfer_rate": null
+      },
+      "0.05": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "false_transfer_rate": null
+      },
+      "0.1": {
+       "transferred": 477,
+       "false_transfers": 47,
+       "false_transfer_rate": 0.0985
+      },
+      "0.2": {
+       "transferred": 702,
+       "false_transfers": 101,
+       "false_transfer_rate": 0.1439
+      },
+      "0.3": {
+       "transferred": 887,
+       "false_transfers": 166,
+       "false_transfer_rate": 0.1871
+      },
+      "0.5": {
+       "transferred": 1132,
+       "false_transfers": 299,
+       "false_transfer_rate": 0.2641
+      },
+      "1": {
+       "transferred": 1354,
+       "false_transfers": 463,
+       "false_transfer_rate": 0.3419
+      }
+     },
+     "view": "candidates before acceptance and peak claims"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1185,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 4308,
+     "rows_identified": 2415,
+     "rows_transferred": 1893
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 1893,
+     "false_transfers": 893,
+     "false_transfer_rate": 0.4717,
+     "identified": 2415,
+     "identified_absent": 29,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+       "transferred": 332,
+       "false_transfers": 332,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 346,
+       "false_transfers": 9,
+       "identified": 770,
+       "identified_absent": 11
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 282,
+       "false_transfers": 282,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 280,
+       "false_transfers": 8,
+       "identified": 895,
+       "identified_absent": 12
+      },
+      "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+       "transferred": 248,
+       "false_transfers": 248,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 405,
+       "false_transfers": 14,
+       "identified": 749,
+       "identified_absent": 5
+      }
+     },
+     "at_quant_q": {
+      "0.01": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "false_transfer_rate": null
+      },
+      "0.05": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "false_transfer_rate": null
+      },
+      "0.1": {
+       "transferred": 477,
+       "false_transfers": 47,
+       "false_transfer_rate": 0.0985
+      },
+      "0.2": {
+       "transferred": 702,
+       "false_transfers": 101,
+       "false_transfer_rate": 0.1439
+      },
+      "0.3": {
+       "transferred": 886,
+       "false_transfers": 165,
+       "false_transfer_rate": 0.1862
+      },
+      "0.5": {
+       "transferred": 1131,
+       "false_transfers": 298,
+       "false_transfer_rate": 0.2635
+      },
+      "1": {
+       "transferred": 1352,
+       "false_transfers": 461,
+       "false_transfer_rate": 0.341
+      }
+     },
+     "view": "candidates before acceptance and peak claims"
+    }
+   }
+  },
+  "andes_any_site": {
+   "kind": "table-any-site",
+   "file": "quant.xl.features.parquet",
+   "sha256": "257d10a0369954371574c7d54312861ca676d751847bd5cc1c75199a000fd956",
+   "read": {
+    "rows_with_quantity": 4311,
+    "not_accepted": 1895,
+    "site_unresolved": 135,
+    "residue_pairs_only_unresolved": 1,
+    "site_unresolved_scored": true
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1",
+    "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1186,
+     "residue_pairs": 513,
+     "residue_pairs_identified": 513,
+     "rows": 2416,
+     "rows_identified": 2416,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 4,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2416,
+     "identified_absent": 30,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 771,
+       "identified_absent": 12
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 895,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 749,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1185,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2415,
+     "rows_identified": 2415,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 4,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2415,
+     "identified_absent": 29,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 770,
+       "identified_absent": 11
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 895,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 749,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_t0.01": {
+   "kind": "table",
+   "file": "quant_t0.01.xl.features.parquet",
+   "sha256": "257d10a0369954371574c7d54312861ca676d751847bd5cc1c75199a000fd956",
+   "read": {
+    "rows_with_quantity": 4311,
+    "not_accepted": 1895,
+    "site_unresolved": 135,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1",
+    "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2281,
+     "rows_identified": 2281,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 4,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2281,
+     "rows_identified": 2281,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 4,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_t0.1": {
+   "kind": "table",
+   "file": "quant_t0.1.xl.features.parquet",
+   "sha256": "be9d097f6b7ac05c40c46f78eea13cf8c3a4ceddbda6999a1c19964040647a6d",
+   "read": {
+    "rows_with_quantity": 4311,
+    "not_accepted": 1418,
+    "site_unresolved": 155,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2738,
+     "rows_identified": 2281,
+     "rows_transferred": 457
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 457,
+     "false_transfers": 45,
+     "false_transfer_rate": 0.0985,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+       "transferred": 22,
+       "false_transfers": 22,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 141,
+       "false_transfers": 2,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 5,
+       "false_transfers": 5,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 124,
+       "false_transfers": 4,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+       "transferred": 5,
+       "false_transfers": 5,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 160,
+       "false_transfers": 7,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2738,
+     "rows_identified": 2281,
+     "rows_transferred": 457
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 457,
+     "false_transfers": 45,
+     "false_transfer_rate": 0.0985,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+       "transferred": 22,
+       "false_transfers": 22,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 141,
+       "false_transfers": 2,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 5,
+       "false_transfers": 5,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 124,
+       "false_transfers": 4,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+       "transferred": 5,
+       "false_transfers": 5,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 160,
+       "false_transfers": 7,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_t0.2": {
+   "kind": "table",
+   "file": "quant_t0.2.xl.features.parquet",
+   "sha256": "f9ef640cc279fc6ce2b05539e9788cf76ec4965b29079d116546d9ec2a112c14",
+   "read": {
+    "rows_with_quantity": 4311,
+    "not_accepted": 1193,
+    "site_unresolved": 195,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2923,
+     "rows_identified": 2281,
+     "rows_transferred": 642
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 642,
+     "false_transfers": 94,
+     "false_transfer_rate": 0.1464,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+       "transferred": 46,
+       "false_transfers": 46,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 181,
+       "false_transfers": 5,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 17,
+       "false_transfers": 17,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 160,
+       "false_transfers": 6,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+       "transferred": 10,
+       "false_transfers": 10,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 228,
+       "false_transfers": 10,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2923,
+     "rows_identified": 2281,
+     "rows_transferred": 642
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 642,
+     "false_transfers": 94,
+     "false_transfer_rate": 0.1464,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+       "transferred": 46,
+       "false_transfers": 46,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 181,
+       "false_transfers": 5,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 17,
+       "false_transfers": 17,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 160,
+       "false_transfers": 6,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+       "transferred": 10,
+       "false_transfers": 10,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 228,
+       "false_transfers": 10,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_t0.5": {
+   "kind": "table",
+   "file": "quant_t0.5.xl.features.parquet",
+   "sha256": "592048b64a80f54b1cdeae32f6db1bdad745795b7554b700084f1299aafddf4a",
+   "read": {
+    "rows_with_quantity": 4311,
+    "not_accepted": 771,
+    "site_unresolved": 263,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3277,
+     "rows_identified": 2281,
+     "rows_transferred": 996
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 996,
+     "false_transfers": 275,
+     "false_transfer_rate": 0.2761,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+       "transferred": 111,
+       "false_transfers": 111,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 247,
+       "false_transfers": 6,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 79,
+       "false_transfers": 79,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 203,
+       "false_transfers": 7,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+       "transferred": 61,
+       "false_transfers": 61,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 295,
+       "false_transfers": 11,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1079,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3277,
+     "rows_identified": 2281,
+     "rows_transferred": 996
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 996,
+     "false_transfers": 275,
+     "false_transfer_rate": 0.2761,
+     "identified": 2281,
+     "identified_absent": 28,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+       "transferred": 111,
+       "false_transfers": 111,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 247,
+       "false_transfers": 6,
+       "identified": 701,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+       "transferred": 79,
+       "false_transfers": 79,
+       "identified": 1,
+       "identified_absent": 1
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 203,
+       "false_transfers": 7,
+       "identified": 853,
+       "identified_absent": 12
+      },
+      "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+       "transferred": 61,
+       "false_transfers": 61,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 295,
+       "false_transfers": 11,
+       "identified": 726,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  }
+ },
+ "key_matching": {
+  "matched_sets": 0,
+  "ambiguous_sets": 0,
+  "examples": []
+ },
+ "common_residue_pairs": 512
+}

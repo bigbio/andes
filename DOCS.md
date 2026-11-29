@@ -2904,7 +2904,21 @@ million PSMs). Two settings shorten it; neither is applied by andes, which passe
   identified in no similar run is held to the local rate of such precursors, which the pooled estimate hides (PXD014415, yeast peptides
   in the 20 human-only runs, transfers at transfer q 0.01: 2,360 before, 1,118 after; UPS1
   transfers into the lowest spike levels of PXD009740 and PXD009815: 726 and 662 before, 1,062
-  and 699 after; 2026-11-01, one seed). No donor PSM threshold beyond the donor PSM q-value
+  and 699 after; 2026-11-01, one seed). When the pairs without a neighbour donor alone hold at least
+  an equal share of the pairs (a heterogeneous cohort), they are kept as their own stratum and the
+  others are split by equal mass over the remaining strata. Above 21 runs (when the presence prior
+  counts a subset of the study, not every other run) the classifier skips the target and
+  decoy rows of the pairs whose presence prior is below 0.25: most pairs
+  without neighbour donors are true absences that look like decoys, and training on them teaches
+  "target candidate against decoy" instead of "present against decoy"; their decoys share every
+  prior-derived feature, so the model cannot separate on the prior itself. Identified rows are
+  never skipped, every row is still scored, and the q-values stay per stratum. The classifier
+  trains in one round: a second round trained on the targets that passed a first-round q-value of
+  0.05 made the accepted transfers on the 1,800-run PXD010154 depend on the seed (39,638 to 124,167
+  at transfer q 0.01 over five seeds, against 152,925 to 161,427 in one round), and on UPS1 in yeast it
+  added 1 to 2 % transfers at the same wrong-peak rate. The transfer classifier is
+  allowed to keep its model when the held-out AUC of a fold falls below the training gate, so a
+  weak fold scores with its model instead of failing the fold. No donor PSM threshold beyond the donor PSM q-value
   applies: the log10 Percolator PEP of the entry's best donor PSM is a transfer feature, and the
   identity decoys, whose donor PSMs are decoys of the same confidence range, teach the classifier
   what a weak donor costs. Against a 0.001 donor gate (2026-11-12, seeds 42, 1 and 7): on the
@@ -3638,6 +3652,7 @@ here only where the value is a fixed choice rather than a documented option.
 | Class-FDR guard | 20 decoys | `output/src/fdr/class.rs:144` | when a class uses its own competition | no | No recorded evidence |
 | Site identity weights | score 2.0, isotope -1.0 and -5.7, hit fraction 25, unique hit 0.08, miss -0.02, decoy -11, confident 0.9 | `output/src/fdr/identity.rs:25-33` | posterior of the modification identity | no | No recorded evidence in code comments |
 | Transfer classifier | 3 folds, learning rate 0.3, at most 16 strata, EB level 0.01 | `andes/src/bin/andes/transfers.rs:86,130,134,348` | transfer q-values | no | Learning rate 0.3: held-out scores separate targets from decoys better than 0.05 (code comment) |
+| Transfer training prior | pairs with presence prior below 0.25 are left out of training above 21 runs | `andes/src/bin/andes/quant/finalize.rs` (`TRANSFER_TRAIN_MIN_PRIOR`) | which (precursor, run) pairs train the transfer classifier | no | PXD010154 (1,800 runs): 125,162 transfers at q 0.01, 3.31 % of the pseudo-transfers with a reference accepted at the wrong peak; false transfers on the 20 human-only runs of PXD014415 128 to 162 over three seeds; studies of 21 runs or fewer are not filtered |
 | Join mismatch limit | 1% | `andes/src/bin/andes/quant/scores.rs:189` | largest PSM disagreement between a run's PSMs and its rescoring result | no | No recorded evidence |
 
 ### Quantification

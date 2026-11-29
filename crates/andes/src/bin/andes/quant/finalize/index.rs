@@ -59,6 +59,12 @@ impl<'a> EntryIndex<'a> {
         (2..=MAX_STRATA).contains(&self.neighbours.len())
     }
 
+    /// Whether the presence prior looks at a subset of the study: with no more runs than
+    /// `PRIOR_NEIGHBOURS` plus the run itself, every other run is a neighbour.
+    pub(crate) fn prior_is_local(&self) -> bool {
+        self.neighbours.len() > PRIOR_NEIGHBOURS + 1
+    }
+
     pub(crate) fn presence_prior(&self, r: &ExtractRow) -> f64 {
         let (Some(Some(e)), Some(nn)) = (
             self.entry_of.get(r.precursor as usize),
@@ -185,23 +191,46 @@ pub(crate) fn strata_edges(
     edges
 }
 
+/// Equal-mass strata edges over a histogram of neighbour-donor hits (bin i = i of m neighbours).
+///
+/// When the zero bin alone holds at least one stratum's share, as in a heterogeneous cohort where
+/// most (entry, run) pairs have no donor among the run's neighbours, "no neighbour donor" is kept
+/// as its own stratum and the pairs with at least one neighbour donor are split by equal mass among
+/// the remaining strata. Pooling them would bury the likely-present pairs among the absent ones.
 pub(super) fn edges_of_hist(hist: &[u64]) -> Vec<f64> {
     let m = hist.len().saturating_sub(1);
     let total: u64 = hist.iter().sum();
+    if total == 0 || m == 0 {
+        return Vec::new();
+    }
+    let share = total as f64 / MAX_STRATA as f64;
+    let positive: u64 = hist[1..].iter().sum();
+    if hist[0] as f64 >= share && positive > 0 {
+        let mut edges = vec![0.0];
+        edges.extend(equal_mass_edges(&hist[1..], 1, m, MAX_STRATA - 1));
+        return edges;
+    }
+    equal_mass_edges(hist, 0, m, MAX_STRATA)
+}
+
+fn equal_mass_edges(hist: &[u64], first: usize, m: usize, strata: usize) -> Vec<f64> {
+    let last = hist.len().saturating_sub(1);
+    let total: u64 = hist.iter().sum();
     let mut edges = Vec::new();
-    if total > 0 && m > 0 {
-        let share = total as f64 / MAX_STRATA as f64;
-        let mut open = 0.0;
-        for (i, &c) in hist.iter().enumerate().take(m) {
-            open += c as f64;
-            if open >= share && edges.len() + 1 < MAX_STRATA {
-                edges.push(i as f64 / m as f64);
-                open = 0.0;
-            }
+    if total == 0 || last == 0 || strata < 2 {
+        return edges;
+    }
+    let share = total as f64 / strata as f64;
+    let mut open = 0.0;
+    for (i, &c) in hist.iter().enumerate().take(last) {
+        open += c as f64;
+        if open >= share && edges.len() + 1 < strata {
+            edges.push((first + i) as f64 / m as f64);
+            open = 0.0;
         }
-        if open + (hist[m] as f64) < share && !edges.is_empty() {
-            edges.pop();
-        }
+    }
+    if open + (hist[last] as f64) < share && !edges.is_empty() {
+        edges.pop();
     }
     edges
 }

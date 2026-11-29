@@ -165,6 +165,7 @@ pub fn train_folds(rows: &[FdrRow], seed: u64) -> FoldModels {
 pub fn transfer_train_params() -> TrainParams {
     TrainParams {
         learning_rate: TRANSFER_LEARNING_RATE,
+        allow_degenerate: true,
         ..TrainParams::default()
     }
 }

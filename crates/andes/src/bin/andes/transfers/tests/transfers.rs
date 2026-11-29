@@ -587,6 +587,7 @@ fn the_transfer_classifier_differs_from_the_default_trainer_in_its_learning_rate
     let (t, d) = (transfer_train_params(), TrainParams::default());
     assert_eq!(t.learning_rate, TRANSFER_LEARNING_RATE);
     assert!(t.learning_rate > d.learning_rate);
+    assert!(t.allow_degenerate && !d.allow_degenerate);
     assert_eq!(
         (t.n_rounds, t.max_depth, t.n_bins, t.early_stop_rounds),
         (d.n_rounds, d.max_depth, d.n_bins, d.early_stop_rounds)

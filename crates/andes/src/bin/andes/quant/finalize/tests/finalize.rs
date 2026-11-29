@@ -183,6 +183,31 @@ fn the_candidate_neighbours_are_the_most_similar_runs_in_the_same_order_as_the_i
 }
 
 #[test]
+fn the_presence_prior_is_local_only_above_the_prior_neighbours_plus_one_runs() {
+    use super::index::PRIOR_NEIGHBOURS;
+    use quant::align::AlignParams;
+    use quant::library::{build_library, PrecursorMeta};
+    let meta = |n: u32| -> Vec<PrecursorMeta> {
+        (0..n)
+            .map(|i| PrecursorMeta {
+                key: format!("P{i}/2"),
+                mz: 500.0 + i as f64,
+                charge: 2,
+                envelope: [0.5, 0.3, 0.15, 0.05],
+                isotope_share: 1.0,
+            })
+            .collect()
+    };
+    let local = |runs: usize| {
+        let lib = build_library(&[], meta(4), runs, 1.0, 0.01, None, &AlignParams::default());
+        EntryIndex::new(&lib, runs).prior_is_local()
+    };
+    assert!(!local(2));
+    assert!(!local(PRIOR_NEIGHBOURS + 1));
+    assert!(local(PRIOR_NEIGHBOURS + 2));
+}
+
+#[test]
 fn an_even_prior_histogram_gives_max_strata() {
     let edges = edges_of_hist(&[1; 32]);
     assert_eq!(edges.len() + 1, MAX_STRATA, "{edges:?}");
@@ -193,6 +218,23 @@ fn an_even_prior_histogram_gives_max_strata() {
     assert_eq!(packed, (TARGET, MAX_STRATA - 1));
     assert!(edges_of_hist(&[]).is_empty());
     assert!(edges_of_hist(&[0, 0, 0]).is_empty());
+}
+
+#[test]
+fn a_prior_histogram_dominated_by_zero_keeps_the_pairs_with_neighbour_donors_apart() {
+    let mut hist = vec![0u64; 21];
+    hist[0] = 960;
+    hist[1] = 20;
+    hist[3] = 10;
+    hist[20] = 10;
+    let edges = edges_of_hist(&hist);
+    assert_eq!(edges.first(), Some(&0.0), "{edges:?}");
+    assert_eq!(stratum_of(0.0, &edges), 0);
+    assert!(stratum_of(1.0 / 20.0, &edges) >= 1);
+    assert!(
+        stratum_of(1.0, &edges) > stratum_of(1.0 / 20.0, &edges),
+        "{edges:?}"
+    );
 }
 
 use super::*;

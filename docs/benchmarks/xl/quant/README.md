@@ -212,7 +212,9 @@ Skyline document.
 - **Version.** andes at ab80a62: censored isotope areas against each run's detection curve
   (with its dropout rate), the pattern checked on the recorded areas, the
   `apex_to_threshold` column, and transfers that compete with their own traces read through
-  a reordered envelope.
+  a reordered envelope. The later 03760ad places runs with fewer than 50 anchors by a
+  straight line; every run of this dataset is aligned by the joint fit (15 of 15), so its
+  tables are those of 03760ad too.
 - **Record.** [`xl_quant_hsa_dilution_andes_run.json`](../../results/xl_quant_hsa_dilution_andes_run.json)
   holds the commands, commit, date, host and the hashes of the binary and of the feature
   table; [`xl_quant_hsa_dilution_andes.json`](../../results/xl_quant_hsa_dilution_andes.json)
@@ -613,7 +615,8 @@ the precursors it has in every run.
 
 ### A second dilution: the Matzinger loading series
 
-`loading_matzinger` is a dataset that no setting of andes was chosen on: a synthetic library of
+`loading_matzinger` is a dataset that no setting of andes was chosen on (andes at 03760ad,
+which adds the placement of thin runs to ab80a62): a synthetic library of
 DSSO cross-linked peptides of known composition (Matzinger et al., Anal. Chem. 2022), loaded at
 eight amounts from 10 to 800 ng on an Orbitrap Exploris 480, one injection each. It differs
 from the HSA dilution in lab, instrument, linker (MS-cleavable) and sample. andes ran with
@@ -625,12 +628,12 @@ default settings and the linker (`DSSO`), at the default residue-pair FDR of 1 %
 <!-- BEGIN generated: xl-quant-loading-runs (docs/benchmarks/render.py) -->
 | load | nominal log2 against 800 ng | MS1 signal, log2 against 800 ng | andes: identified values | andes: values with transfers |
 |---|---:|---:|---:|---:|
-| 10 ng | -6.32 | -7.42 | 0 | 0 |
-| 25 ng | -5.00 | -5.84 | 0 | 0 |
-| 50 ng | -4.00 | -4.65 | 53 | 141 |
-| 100 ng | -3.00 | -3.27 | 259 | 508 |
-| 200 ng | -2.00 | -1.82 | 414 | 611 |
-| 400 ng | -1.00 | -0.54 | 471 | 651 |
+| 10 ng | -6.32 | -7.42 | 2 | 62 |
+| 25 ng | -5.00 | -5.84 | 22 | 100 |
+| 50 ng | -4.00 | -4.65 | 53 | 139 |
+| 100 ng | -3.00 | -3.27 | 259 | 506 |
+| 200 ng | -2.00 | -1.82 | 414 | 609 |
+| 400 ng | -1.00 | -0.54 | 471 | 650 |
 | 600 ng | -0.41 | -0.09 | 511 | 655 |
 | 800 ng | +0.00 | +0.00 | 520 | 661 |
 <!-- END generated: xl-quant-loading-runs -->
@@ -640,12 +643,13 @@ default settings and the linker (`DSSO`), at the default residue-pair FDR of 1 %
   enters), falls faster than the load below 100 ng and flattens above 200 ng. The identified
   values follow it. The nominal ratios are therefore no truth here, and the steps below are
   read by their spread.
-- **The two lowest loads have no value.** With 2 and 22 identified cross-link values they
-  have fewer than the 50 anchors an alignment needs, so nothing is transferred into them, and their
-  features, off the common time scale, form elution groups of their own that lose the link
-  sites to the groups of the other runs. The 10 ng run is measured at all only because a run
-  with too few identifications now takes the peak width and detection curve of all runs
-  together; before, it was skipped.
+- **The two lowest loads are thin.** With 2 and 22 identified cross-link values they have
+  fewer than the 50 anchors of the joint alignment. They are placed afterwards by a straight
+  line through their anchors, and the 10 ng run takes the peak width and detection curve of
+  all runs together. Without these two fallbacks the 10 ng run was not measured at all, and
+  neither run had a residue-pair value: no transfer went into them, and their own features,
+  off the common time scale, lost the link sites to the groups of the other runs. Now they
+  hold 62 and 100 values, and 24 residue pairs have a value at all eight loads.
 
 The steps between neighbouring loads, with the error of the median step against the nominal
 ratio and the spread of the residue pairs' steps around it, as in the HSA tables:
@@ -653,26 +657,29 @@ ratio and the spread of the residue pairs' steps around it, as in the HSA tables
 <!-- BEGIN generated: xl-quant-loading-steps (docs/benchmarks/render.py) -->
 | step | nominal log2 ratio | MS1 signal: error of the step | andes, site-resolved elution groups: error of the median step | spread | andes, the same without transfers: error of the median step | spread | andes, transfers the run detects: error of the median step | spread |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 10 to 25 ng | +1.32 | +0.26 | — | — | — | — | — | — |
-| 25 to 50 ng | +1.00 | +0.19 | — | — | — | — | — | — |
-| 50 to 100 ng | +1.00 | +0.38 | +1.06 [+0.74, +1.72] (59) | 1.08 [0.68, 1.51] | +0.54 [+0.13, +1.11] (25) | 0.68 [0.32, 1.39] | +0.94 [+0.60, +1.32] (54) | 0.93 [0.56, 1.46] |
-| 100 to 200 ng | +1.00 | +0.45 | +1.10 [+1.04, +1.18] (210) | 0.29 [0.22, 0.35] | +1.06 [+0.99, +1.16] (144) | 0.31 [0.23, 0.36] | +1.07 [+1.03, +1.17] (205) | 0.29 [0.24, 0.35] |
-| 200 to 400 ng | +1.00 | +0.27 | +0.75 [+0.70, +0.81] (230) | 0.25 [0.22, 0.31] | +0.73 [+0.65, +0.78] (194) | 0.27 [0.21, 0.33] | +0.73 [+0.70, +0.80] (224) | 0.24 [0.21, 0.31] |
-| 400 to 600 ng | +0.58 | -0.13 | +0.07 [+0.02, +0.16] (234) | 0.28 [0.24, 0.31] | +0.07 [+0.02, +0.13] (215) | 0.26 [0.22, 0.29] | +0.08 [+0.02, +0.16] (231) | 0.29 [0.25, 0.31] |
-| 600 to 800 ng | +0.41 | -0.32 | -0.26 [-0.30, -0.22] (234) | 0.17 [0.14, 0.20] | -0.26 [-0.31, -0.24] (222) | 0.18 [0.15, 0.22] | -0.25 [-0.29, -0.22] (233) | 0.16 [0.14, 0.20] |
+| 10 to 25 ng | +1.32 | +0.26 | +0.77 [+0.55, +0.86] (24) | 0.16 [0.07, 0.36] | +0.00 [-0.66, +0.66] (2) | 0.66 [0.00, 0.66] | +0.77 [+0.55, +0.86] (24) | 0.16 [0.07, 0.37] |
+| 25 to 50 ng | +1.00 | +0.19 | +0.67 [+0.52, +0.76] (40) | 0.19 [0.13, 0.28] | +0.63 [+0.51, +0.77] (15) | 0.16 [0.02, 0.25] | +0.66 [+0.51, +0.72] (33) | 0.18 [0.10, 0.26] |
+| 50 to 100 ng | +1.00 | +0.38 | +0.96 [+0.70, +1.51] (58) | 1.10 [0.68, 1.51] | +0.54 [+0.13, +1.11] (25) | 0.68 [0.32, 1.40] | +0.85 [+0.59, +1.24] (54) | 0.92 [0.56, 1.46] |
+| 100 to 200 ng | +1.00 | +0.45 | +1.10 [+1.04, +1.18] (208) | 0.28 [0.21, 0.34] | +1.06 [+1.00, +1.16] (144) | 0.30 [0.23, 0.35] | +1.07 [+1.03, +1.13] (204) | 0.29 [0.24, 0.35] |
+| 200 to 400 ng | +1.00 | +0.27 | +0.76 [+0.70, +0.81] (229) | 0.25 [0.22, 0.31] | +0.73 [+0.65, +0.78] (194) | 0.26 [0.20, 0.33] | +0.73 [+0.70, +0.79] (224) | 0.25 [0.21, 0.32] |
+| 400 to 600 ng | +0.58 | -0.13 | +0.07 [+0.02, +0.19] (233) | 0.28 [0.23, 0.31] | +0.07 [+0.02, +0.13] (215) | 0.26 [0.22, 0.29] | +0.08 [+0.02, +0.17] (230) | 0.28 [0.24, 0.31] |
+| 600 to 800 ng | +0.41 | -0.32 | -0.26 [-0.31, -0.22] (234) | 0.17 [0.14, 0.21] | -0.26 [-0.31, -0.24] (222) | 0.18 [0.15, 0.22] | -0.25 [-0.30, -0.22] (233) | 0.16 [0.14, 0.21] |
 <!-- END generated: xl-quant-loading-steps -->
 
 - **From 100 ng up, the spread is that of the HSA dilution.** The residue pairs' steps scatter
-  around the median step by 0.17 to 0.31 log2 (HSA: 0.23 to 0.38), with and without
+  around the median step by 0.17 to 0.30 log2 (HSA: 0.23 to 0.38), with and without
   transfers alike, and the median steps of the three views agree within 0.04.
+- **Below 50 ng, the cross-links seen are the strong ones.** The steps from 10 to 25 and from
+  25 to 50 ng spread by 0.16 and 0.19 log2 over 24 and 40 residue pairs, nearly all of them
+  transfers into the two thin runs.
 - **The steps follow the MS1 signal, larger.** Where the signal steps exceed the nominal ratio
-  (50 to 400 ng) the steps of andes exceed it more, by 0.4 to 0.7 log2; where the signal
+  (10 to 400 ng) the steps of andes exceed it more, by 0.5 to 0.7 log2; where the signal
   flattens (400 to 800 ng) they agree with it within 0.2. The summed MS1 signal also holds
   ions that do not scale with the load (contaminants, solvent), which flatten its steps where
   the library is weak, so it gives the direction of the delivery but not its size.
-- **50 ng is the edge.** With 53 identified values in the run, the step to 100 ng spreads by
-  0.68 log2 on 25 identified residue pairs and by 1.08 with transfers. The reordered-envelope
-  decoy brought the latter down from 1.50 ([what was tried](#what-was-tried)).
+- **50 to 100 ng is the noisy step.** It spreads by 0.68 log2 on 25 identified residue pairs
+  and by 1.10 with transfers. The reordered-envelope decoy brought the latter down from 1.50
+  ([what was tried](#what-was-tried)).
 
 Values of cross-links outside the library, which are identification errors whether
 identified in a run or transferred into it:
@@ -680,12 +687,12 @@ identified in a run or transferred into it:
 <!-- BEGIN generated: xl-quant-loading-identities (docs/benchmarks/render.py) -->
 | values | identified | outside the library | share | transferred | outside the library | share |
 |---|---:|---:|---:|---:|---:|---:|
-| site-resolved elution groups | 2,228 | 26 | 1.2 % | 999 | 30 | 3.0 % |
-| every elution group | 2,354 | 26 | 1.1 % | 1,143 | 30 | 2.6 % |
+| site-resolved elution groups | 2,252 | 26 | 1.2 % | 1,130 | 37 | 3.3 % |
+| every elution group | 2,353 | 26 | 1.1 % | 1,276 | 37 | 2.9 % |
 <!-- END generated: xl-quant-loading-identities -->
 
 - **Identified values:** 1.2 % outside the library, at a residue-pair FDR of 1 %.
-- **Transfers:** 3.0 %. A wrong identification of one run is measured in every other run, so
+- **Transfers:** 3.3 %. A wrong identification of one run is measured in every other run, so
   the transfers carry the identification errors at a higher share. The transfer q-value
   competes a transfer's peak against its decoy and does not see whether the identification
   behind it was right; that is the residue-pair FDR's to control.
@@ -818,11 +825,6 @@ of the filtered views, and transfers that are counted and error-controlled. The
 - **Site-isomer rule for the reference arm.** andes applies it in its own table
   (`site_resolved`). For a Skyline document the harness only counts the affected precursors;
   it does not take them out of the residue pairs.
-- **Runs too thin to align.** A run with fewer than 50 anchors gets neither transfers nor
-  residue-pair values, although its identified features are measured (the 10 and 25 ng runs
-  of the [loading series](#a-second-dilution-the-matzinger-loading-series)). A straight-line
-  map to the common time scale, fitted robustly on the few anchors such a run has, would
-  place it; `quant::align` has no such fallback yet.
 - **A second dilution with replicate injections.** The loading series has one injection per
   load and does not deliver its nominal amounts; the only public label-free dilution of
   cross-links with replicates and a DDA acquisition found so far is the HSA one (the

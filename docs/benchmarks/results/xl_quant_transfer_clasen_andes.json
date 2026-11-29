@@ -6,7 +6,7 @@
   "andes": {
    "kind": "table",
    "file": "quant.xl.features.parquet",
-   "sha256": "2331ffbcd82b9c2abdcb12ae9a061dbdb0f64e48483bdd944ff0df23b207e091",
+   "sha256": "10018a3c473172915f4fc708cbc3a02992e0a8d5e6da23f6a0423625afd24036",
    "read": {
     "rows_with_quantity": 2087,
     "not_accepted": 0,
@@ -55,7 +55,7 @@
   "andes_any_site": {
    "kind": "table-any-site",
    "file": "quant.xl.features.parquet",
-   "sha256": "2331ffbcd82b9c2abdcb12ae9a061dbdb0f64e48483bdd944ff0df23b207e091",
+   "sha256": "10018a3c473172915f4fc708cbc3a02992e0a8d5e6da23f6a0423625afd24036",
    "read": {
     "rows_with_quantity": 2087,
     "not_accepted": 0,

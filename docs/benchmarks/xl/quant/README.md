@@ -191,6 +191,8 @@ Skyline document.
   Default settings but for the two the dataset fixes: the linker with the sites xiSEARCH
   searched (`BS3 (K, S, T, Y, Protein N-term)`) and the residue-pair FDR of the published
   result, 5 % (`--xl-fdr 0.05`).
+- **Version.** andes at cf69145: the quantities of 4c5a440 (censored isotope areas, the
+  pattern checked on the recorded areas) with the `apex_to_threshold` column.
 - **Record.** [`xl_quant_hsa_dilution_andes_run.json`](../../results/xl_quant_hsa_dilution_andes_run.json)
   holds the commands, commit, date, host and the hashes of the binary and of the feature
   table; [`xl_quant_hsa_dilution_andes.json`](../../results/xl_quant_hsa_dilution_andes.json)
@@ -199,6 +201,10 @@ Skyline document.
   - *site-resolved elution groups*: the quantities andes assigns to a residue pair, as in
     `<base>.xl.residue_pairs.quant.tsv`;
   - *the same without transfers*: only the values from runs that identified the group;
+  - *transfers the run detects*: every identified value, and the transfers whose fitted
+    height at the apex reaches the run's measured detection threshold (`apex_to_threshold`
+    ≥ 1, where the run records the ion half of the time). The threshold is measured per run,
+    so this view needs no chosen number;
   - *above the quantification limit*: only values whose strongest isotope at the apex is at
     least 6.8 times the detection limit of the apex scan (`apex_to_limit`); below that more
     than 5 % of a Gaussian peak's area within one full width at half maximum falls under the
@@ -221,6 +227,7 @@ Each row on its own residue pairs. Errors are in log2 against the 1× level.
 | andes, site-resolved elution groups | 126 | 3,443 | 58 % | 72 | 0.80 | 0.83 | 0.57 | 0.76 | 0.84 | 62 % | 17 % | 20 % | 59 of 73 |
 | andes, the same without transfers | 126 | 1,448 | 0 % | 19 | 0.96 | 0.72 | 0.57 | 0.70 | 0.75 | 68 % | 9 % | 14 % | 17 of 19 |
 | andes, every elution group (diagnostic) | 142 | 6,245 | 66 % | 84 | 0.87 | 0.82 | 0.62 | 0.68 | 0.78 | 66 % | 17 % | 17 % | 69 of 86 |
+| andes, transfers the run detects | 126 | 2,654 | 45 % | 39 | 0.90 | 0.79 | 0.68 | 0.74 | 0.82 | 65 % | 13 % | 17 % | 34 of 40 |
 | andes, above the quantification limit | 100 | 1,562 | 39 % | 19 | 0.88 | 0.90 | 0.68 | 0.71 | 0.70 | 74 % | 11 % | 11 % | 17 of 19 |
 <!-- END generated: xl-quant-hsa-andes -->
 
@@ -235,6 +242,7 @@ The same on the residue pairs that every row has:
 | andes, site-resolved elution groups | 56 | 2,424 | 51 % | 44 | 0.99 | 0.76 | 0.59 | 0.74 | 0.81 | 73 % | 16 % | 15 % | 41 of 44 |
 | andes, the same without transfers | 56 | 1,183 | 0 % | 18 | 0.98 | 0.80 | 0.58 | 0.72 | 0.76 | 67 % | 9 % | 13 % | 16 of 18 |
 | andes, every elution group (diagnostic) | 56 | 4,181 | 60 % | 47 | 1.03 | 0.72 | 0.60 | 0.67 | 0.86 | 81 % | 14 % | 12 % | 44 of 47 |
+| andes, transfers the run detects | 56 | 1,956 | 40 % | 28 | 1.02 | 0.75 | 0.61 | 0.72 | 0.80 | 75 % | 12 % | 13 % | 27 of 28 |
 | andes, above the quantification limit | 56 | 1,245 | 33 % | 17 | 0.93 | 0.90 | 0.63 | 0.67 | 0.68 | 76 % | 12 % | 9 % | 16 of 17 |
 <!-- END generated: xl-quant-hsa-andes-common -->
 
@@ -249,6 +257,7 @@ whereas as the reference it shifts every error of the tables above:
 | Skyline, isotope dot product ≥ 0.9 | -0.17 (60) | +0.02 (69) | +0.07 (70) | -0.51 (69) |
 | andes, site-resolved elution groups | -0.25 (73) | +0.03 (91) | +0.17 (106) | -0.83 (108) |
 | andes, the same without transfers | -0.16 (21) | -0.01 (35) | +0.01 (38) | -0.72 (50) |
+| andes, transfers the run detects | -0.16 (42) | +0.07 (62) | +0.05 (77) | -0.78 (95) |
 | andes, above the quantification limit | -0.23 (21) | +0.04 (40) | -0.02 (46) | -0.70 (56) |
 <!-- END generated: xl-quant-hsa-andes-steps -->
 
@@ -265,6 +274,7 @@ that level:
 | andes, site-resolved elution groups | +0.03 | -0.28 | -0.17 | -0.83 | 0.45 | 0.53 | 0.41 | 0.84 | 78 % | 74 % | 75 % | 57 % |
 | andes, the same without transfers | +0.05 | -0.10 | -0.01 | -0.72 | 0.18 | 0.17 | 0.15 | 0.75 | 95 % | 100 % | 97 % | 78 % |
 | andes, every elution group (diagnostic) | +0.02 | -0.27 | -0.17 | -0.77 | 0.46 | 0.51 | 0.37 | 0.78 | 77 % | 75 % | 81 % | 60 % |
+| andes, transfers the run detects | +0.03 | -0.19 | -0.05 | -0.78 | 0.39 | 0.36 | 0.32 | 0.82 | 78 % | 87 % | 86 % | 64 % |
 | andes, above the quantification limit | +0.30 | -0.07 | +0.02 | -0.70 | 0.33 | 0.28 | 0.21 | 0.70 | 80 % | 90 % | 93 % | 73 % |
 <!-- END generated: xl-quant-hsa-andes-against-top -->
 
@@ -286,6 +296,7 @@ both tools, sorted by completeness:
 | andes, transfers at a feature score ≥ 0.004 | 64 | -0.28 | +0.03 | +0.10 | -0.80 | 0.48 | 0.53 | 0.38 | 15 % | 18 % |
 | Skyline, isotope dot product ≥ 0.9 | 54 | -0.17 | +0.02 | +0.07 | -0.51 | 0.84 | 0.61 | 0.58 | 34 % | 30 % |
 | andes, transfers at a feature score ≥ 0.007 | 46 | -0.17 | +0.05 | +0.07 | -0.82 | 0.37 | 0.39 | 0.34 | 16 % | 17 % |
+| andes, transfers the run detects (`apex_to_threshold` ≥ 1) | 39 | -0.16 | +0.07 | +0.05 | -0.78 | 0.39 | 0.36 | 0.32 | 13 % | 17 % |
 | andes, transfers at a feature score ≥ 0.012 | 37 | -0.16 | +0.03 | +0.04 | -0.77 | 0.36 | 0.38 | 0.26 | 13 % | 16 % |
 | andes, transfers at a feature score ≥ 0.017 | 33 | -0.16 | +0.03 | +0.03 | -0.71 | 0.30 | 0.32 | 0.22 | 12 % | 14 % |
 | andes, transfers at a feature score ≥ 0.022 | 27 | -0.16 | +0.03 | +0.04 | -0.65 | 0.27 | 0.30 | 0.25 | 11 % | 12 % |
@@ -295,6 +306,9 @@ both tools, sorted by completeness:
 
 - At every completeness, andes has the smaller absolute errors against 0.9× and about half
   the CV.
+- The view without a chosen number, transfers the run detects (39 residue pairs at every
+  level), has steps from 0.1× to 0.9× within 0.05 log2 of Skyline's view at 0.9 (54) and half
+  its errors and CV.
 - Its default (every accepted value) is the deepest point of its curve. Near Skyline's view
   at 0.9 (54 residue pairs at every level), andes at a transfer score of 0.007 (46) has the
   same steps from 0.1× to 0.9× within 0.03 log2, and half the errors and the CV.
@@ -322,9 +336,9 @@ What andes measured, and what it cost on four cores:
 <!-- BEGIN generated: xl-quant-hsa-andes-run (docs/benchmarks/render.py) -->
 | step | wall (min) | CPU (min) | peak memory (GB) |
 |---|---:|---:|---:|
-| cross-link search | 3.8 | 10.9 | 3.5 |
+| cross-link search | 3.7 | 10.7 | 3.5 |
 | cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.1 | 0.5 |
-| the search again, with quantification and match between runs | 4.8 | 12.8 | 4.8 |
+| the search again, with quantification and match between runs | 4.7 | 12.6 | 4.8 |
 <!-- END generated: xl-quant-hsa-andes-run -->
 
 Reading the tables:

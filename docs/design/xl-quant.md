@@ -388,6 +388,10 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
     linker's mono-link has positional isomers of one mass, as a cross-link has.
   - Without modified peptides: 2 to 4 % outliers between replicates, 0.8 s between charges,
     6 to 9 s residual standard deviation. About 100 anchors a run remain on this sample.
+  - A run with fewer than the 50 anchors of the joint fit is placed by a robust straight
+    line through 10 or more anchors. On the Matzinger loading series the 10 and 25 ng runs
+    had 2 and 22 identified values; unaligned, they got neither transfers nor residue-pair
+    values, and placed, they hold 62 and 100.
 - **Decoys (D5).** A transfer competes with its own isotope traces read through its envelope
   with the shares reordered (first, last, second, …), at the same m/z and time; an identified
   feature with the same envelope at a shifted mass. The shifted mass rarely holds a feature,

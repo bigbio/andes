@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::mass::PROTON;
 use model::peptide::Peptide;
-use model::stats::{median_mut, Even};
-use quant::align::{align, AlignParams, Alignment, Observation};
+use model::stats::{median_mut, Even, MAD_TO_SD};
+use quant::align::{align, AlignParams, Alignment, Observation, RunMap};
 use search::tdc::{qvalues, ScoredLabel};
 
 use super::groups::{Group, Peak};
@@ -33,6 +33,10 @@ const LINEAR_CHUNK: usize = 4096;
 
 /// The anchors a run needs to be aligned, as `quant::align` sets it.
 pub(super) const MIN_ANCHORS: usize = 50;
+/// The anchors with a consensus time that a run left out of the joint fit needs to be placed
+/// by a straight line. The median of the pairwise slopes withstands up to 29 % wrong anchors,
+/// so ten anchors leave room for two.
+pub(super) const MIN_LINE_ANCHORS: usize = 10;
 
 fn params() -> AlignParams {
     AlignParams {
@@ -132,6 +136,9 @@ pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> Vec<Line
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Counts {
     pub(super) aligned_runs: usize,
+    /// Of the aligned runs, those placed by a straight line through fewer than `MIN_ANCHORS`
+    /// anchors.
+    pub(super) line_runs: usize,
     /// Linear peptides with a feature in two or more runs.
     pub(super) linear_anchors: usize,
     /// Elution groups with a feature in two or more runs.
@@ -256,13 +263,123 @@ pub(super) fn fit(
             }
         }
     }
-    let alignment = align(&obs, n_xl + shared.len(), n_runs, &params());
+    let joint = align(&obs, n_xl + shared.len(), n_runs, &params());
+    let jointly = joint.maps.iter().flatten().count();
+    let alignment = place_thin_runs(joint, &obs, n_xl + shared.len());
+    let aligned_runs = alignment.maps.iter().flatten().count();
     let counts = Counts {
-        aligned_runs: alignment.maps.iter().flatten().count(),
+        aligned_runs,
+        line_runs: aligned_runs - jointly,
         linear_anchors: shared.len(),
         xl_anchors,
     };
     Aligned { alignment, counts }
+}
+
+/// The line through `pairs` that a few wrong pairs do not move: the median of the slopes
+/// between all pairs of points (Theil-Sen), and the median intercept at that slope.
+fn robust_line(pairs: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let mut slopes: Vec<f64> = pairs
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| {
+            pairs[i + 1..]
+                .iter()
+                .map(move |b| (b.1 - a.1) / (b.0 - a.0))
+        })
+        .filter(|slope| slope.is_finite())
+        .collect();
+    let slope = median_mut(&mut slopes, Even::Mean)?;
+    let mut intercepts: Vec<f64> = pairs.iter().map(|&(t, rt)| rt - slope * t).collect();
+    Some((median_mut(&mut intercepts, Even::Mean)?, slope))
+}
+
+/// Places each run that the joint fit left out for having fewer than `MIN_ANCHORS` anchors
+/// on the common time scale by a straight line (`robust_line`) through its anchors whose
+/// consensus time the aligned runs give, when it has at least `MIN_LINE_ANCHORS` of them.
+/// Its residual width is the scaled median absolute residual of the line, at least the floor
+/// of the joint fit, and it joins the component of the aligned runs it shares the most
+/// anchors with. A run of few identifications, such as the lowest load of a dilution, is
+/// then grouped and transferred into like the others.
+fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usize) -> Alignment {
+    let mut runs = alignment.runs();
+    let mut component_of: BTreeMap<u32, u32> = BTreeMap::new();
+    for run in &runs {
+        if let Some(c) = run.component {
+            for &(p, _) in &run.observations {
+                component_of.entry(p).or_insert(c);
+            }
+        }
+    }
+    let fit = params();
+    let mut placed = false;
+    for (r, run) in runs.iter_mut().enumerate() {
+        if run.map.is_some() {
+            continue;
+        }
+        let own: Vec<(u32, f64)> = obs
+            .iter()
+            .filter(|o| usize::from(o.run) == r && o.rt.is_finite())
+            .map(|o| (o.precursor, o.rt))
+            .collect();
+        let anchored: Vec<(u32, f64, f64)> = own
+            .iter()
+            .filter_map(|&(p, rt)| {
+                let t = *alignment.consensus.get(p as usize)?;
+                (t.is_finite() && component_of.contains_key(&p)).then_some((p, t, rt))
+            })
+            .collect();
+        if anchored.len() < MIN_LINE_ANCHORS {
+            continue;
+        }
+        let pairs: Vec<(f64, f64)> = anchored.iter().map(|&(_, t, rt)| (t, rt)).collect();
+        let Some((intercept, slope)) = robust_line(&pairs) else {
+            continue;
+        };
+        let lo = pairs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let hi = pairs.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        if hi <= lo {
+            continue;
+        }
+        let Ok(map) = RunMap::from_parts(
+            vec![lo, hi],
+            vec![intercept + slope * lo, intercept + slope * hi],
+            slope,
+            slope,
+        ) else {
+            continue;
+        };
+        let floor = fit.floor_s(r);
+        let mut residuals: Vec<f64> = pairs
+            .iter()
+            .map(|&(t, rt)| (rt - intercept - slope * t).abs())
+            .collect();
+        let sd =
+            median_mut(&mut residuals, Even::Mean).map_or(floor, |m| (MAD_TO_SD * m).max(floor));
+        let mut votes: BTreeMap<u32, usize> = BTreeMap::new();
+        for &(p, ..) in &anchored {
+            if let Some(&c) = component_of.get(&p) {
+                *votes.entry(c).or_insert(0) += 1;
+            }
+        }
+        let Some(component) = votes
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+            .map(|(&c, _)| c)
+        else {
+            continue;
+        };
+        run.map = Some(map);
+        run.residual_sd = Some(vec![(lo, sd), (hi, sd)]);
+        run.component = Some(component);
+        run.anchors = anchored.len();
+        run.observations = own;
+        placed = true;
+    }
+    if !placed {
+        return alignment;
+    }
+    Alignment::from_runs(runs, n_precursors).unwrap_or(alignment)
 }
 
 /// Every ion of every elution group in every run where the group has no feature of that ion.

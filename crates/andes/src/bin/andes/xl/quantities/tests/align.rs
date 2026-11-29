@@ -241,6 +241,54 @@ fn cross_link_features_align_the_runs_when_the_linear_peptides_are_too_few() {
 }
 
 #[test]
+fn a_run_with_few_anchors_is_placed_by_a_straight_line() {
+    const THIN_OFFSET_S: f64 = 30.0;
+    const THIN_SLOPE: f64 = 1.02;
+    let thin_rt = |t: f64| THIN_OFFSET_S + THIN_SLOPE * t;
+    let mut runs = linear();
+    runs[2] = (0..N_LINEAR)
+        .step_by(4)
+        .map(|i| ((i as u64, 2u8), thin_rt(600.0 + 60.0 * i as f64)))
+        .collect();
+    assert!(runs[2].len() >= MIN_LINE_ANCHORS && runs[2].len() < MIN_ANCHORS);
+    let aligned = fit(&[], &runs, 3);
+    assert_eq!(aligned.counts.aligned_runs, 3);
+    assert_eq!(aligned.counts.line_runs, 1);
+    let t0 = aligned.time(0, 2000.0).expect("aligned");
+    let t2 = aligned.time(2, thin_rt(2000.0)).expect("placed");
+    assert!((t0 - t2).abs() < 1.0, "{t0} vs {t2}");
+    let few: Vec<BTreeMap<LinearKey, f64>> = vec![
+        runs[0].clone(),
+        runs[1].clone(),
+        runs[2]
+            .iter()
+            .take(MIN_LINE_ANCHORS - 1)
+            .map(|(k, v)| (*k, *v))
+            .collect(),
+    ];
+    let unplaced = fit(&[], &few, 3);
+    assert_eq!(
+        (unplaced.counts.aligned_runs, unplaced.counts.line_runs),
+        (2, 0)
+    );
+}
+
+#[test]
+fn the_straight_line_of_a_thin_run_ignores_a_few_wrong_anchors() {
+    let mut pairs: Vec<(f64, f64)> = (0..10)
+        .map(|i| {
+            let t = 100.0 * f64::from(i);
+            (t, 20.0 + 1.05 * t)
+        })
+        .collect();
+    pairs[3].1 += 400.0;
+    pairs[7].1 -= 250.0;
+    let (intercept, slope) = robust_line(&pairs).expect("line");
+    assert!((slope - 1.05).abs() < 1e-9 && (intercept - 20.0).abs() < 1e-6);
+    assert_eq!(robust_line(&[(1.0, 2.0)]), None, "one point gives no slope");
+}
+
+#[test]
 fn a_run_is_aligned_from_the_number_of_anchors_the_warning_names() {
     assert_eq!(params().min_anchors, MIN_ANCHORS);
     assert_eq!(

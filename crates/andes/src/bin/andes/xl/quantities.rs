@@ -412,16 +412,26 @@ pub(crate) fn run(
             settings.transfer_fdr,
             thousands(lost)
         );
+        if aligned.counts.line_runs > 0 {
+            log::info!(
+                target: "xl-mbr",
+                "{} of the aligned runs have fewer than {} anchors and are placed by a straight \
+                 line through theirs",
+                aligned.counts.line_runs,
+                align::MIN_ANCHORS
+            );
+        }
         if aligned.counts.aligned_runs < runs.len() {
             log::warn!(
                 target: "xl-mbr",
                 "{} of {} runs could not be put on the time scale of the others (they share \
-                 too few linear peptides and cross-links with them; an alignment needs {} \
-                 anchors a run); nothing is transferred into or out of these runs. Runs of \
-                 different samples cannot be matched",
+                 too few linear peptides and cross-links with them; a run needs {} anchors, or \
+                 {} for a straight line); nothing is transferred into or out of these runs. \
+                 Runs of different samples cannot be matched",
                 runs.len() - aligned.counts.aligned_runs,
                 runs.len(),
-                align::MIN_ANCHORS
+                align::MIN_ANCHORS,
+                align::MIN_LINE_ANCHORS
             );
         }
     } else if settings.mbr {

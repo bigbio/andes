@@ -1954,8 +1954,11 @@ around its matches, because an abundant peptide is fragmented again and again al
 minutes. Where these peptides are too few to align every run, as for a small protein, the
 cross-link features join them as anchors, by the sites and charge their matches name. A second
 fit adds the elution groups as anchors and predicts where each is found in the runs that lack
-it. Runs that share too little to be aligned, such as two samples of different proteins, get
-no transfers.
+it. A run with fewer than 50 anchors, such as the lowest load of a dilution, is left out of the
+joint fit and placed afterwards by a straight line through its anchors whose time the other
+runs give (the median of the pairwise slopes, which a few wrong anchors do not move), when it
+has at least 10 of them; its residual width is that of the line. Runs that share too little to
+be placed, such as two samples of different proteins, get no transfers.
 
 **Match between runs.** With `--mbr`, every charge of an elution group is looked for in each
 run where it has no feature: at the apex of another charge of the group in that run when there

@@ -603,6 +603,144 @@ fn an_unrelated_ion_at_the_transfer_mz_is_no_transfer() {
     );
 }
 
+/// A run of `n` transfers, the even ones present and the odd ones absent. A present ion elutes
+/// at its m/z and predicted time with its own envelope; an absent one has an unrelated ion at
+/// its own m/z, at its decoy's, at both or at neither, as in `absent_transfers`, eluting half a
+/// to two and a half prior widths from the predicted time. The heights of both are spread over
+/// three orders of magnitude. Every scan also holds noise centroids at random m/z.
+fn mixed_transfers(n: usize) -> (Ms1RunIndex, Library, Vec<Spot>, Vec<bool>) {
+    const NOISE_PER_SCAN: usize = 30;
+    let s = settings();
+    let ions: Vec<Ion> = (0..n)
+        .map(|i| Ion {
+            pair: 0,
+            charge: CHARGE,
+            mono_mz: MONO + 4.0 * i as f64,
+            envelope: ENVELOPE.to_vec(),
+            isotope_share: 0.9,
+        })
+        .collect();
+    let mut clusters: Vec<(f64, f64, f64, &[f64])> = Vec::new();
+    let mut spots = Vec::new();
+    let mut present = Vec::new();
+    for (i, ion) in ions.iter().enumerate() {
+        let rt = 40.0 + 12.0 * i as f64;
+        let mut transfer = spot(Evidence::Transferred, i, 0, rt);
+        (transfer.sd_s, transfer.window_s) = match_prior(&s, SCALE);
+        let shifted_mz = probes(
+            i as u32,
+            0,
+            ion.mono_mz,
+            CHARGE,
+            rt,
+            transfer.sd_s,
+            PEAK_SD_S,
+            (0.0, 1e4),
+        )
+        .into_iter()
+        .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
+        .map_or(ion.mono_mz, |p| p.mz);
+        let is_present = i % 2 == 0;
+        let height = 10f64.powf(3.0 + 3.0 * ((i / 2) * 37 % (n / 2)) as f64 / (n / 2) as f64);
+        if is_present {
+            clusters.push((ion.mono_mz, rt, height, &ENVELOPE));
+        } else {
+            let k = (i / 2) % 4;
+            let side = if (i / 8) % 2 == 0 { 1.0 } else { -1.0 };
+            let offset = side * transfer.sd_s * (0.5 + 2.0 * ((i / 2) * 13 % 20) as f64 / 20.0);
+            if k < 2 {
+                clusters.push((ion.mono_mz, rt + offset, height, &UNRELATED));
+            }
+            if k == 0 || k == 2 {
+                clusters.push((shifted_mz, rt + offset, height, &UNRELATED));
+            }
+        }
+        spots.push(transfer);
+        present.push(is_present);
+    }
+    let span_mz = 4.0 * n as f64 + 10.0;
+    let end_s = 40.0 + 12.0 * n as f64 + 60.0;
+    let mut state = 7u64;
+    let scans = (0..(end_s / STEP_S) as usize)
+        .map(|k| {
+            let t = k as f64 * STEP_S;
+            let mut peaks: Vec<(f64, f32)> = clusters
+                .iter()
+                .flat_map(|&(mz, apex, height, shares)| {
+                    let g = (-0.5 * ((t - apex) / PEAK_SD_S).powi(2)).exp();
+                    shares.iter().enumerate().map(move |(j, share)| {
+                        (
+                            mz + j as f64 * ISOTOPE / f64::from(CHARGE),
+                            (height * share * g) as f32,
+                        )
+                    })
+                })
+                .filter(|p| p.1 > 1.0)
+                .collect();
+            for _ in 0..NOISE_PER_SCAN {
+                let u =
+                    (model::hash::splitmix64_next(&mut state) >> 11) as f64 / (1u64 << 53) as f64;
+                let v =
+                    (model::hash::splitmix64_next(&mut state) >> 11) as f64 / (1u64 << 53) as f64;
+                peaks.push((MONO - 5.0 + u * span_mz, (300.0 + 1200.0 * v) as f32));
+            }
+            peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+            Ms1Scan {
+                rt: t,
+                peaks,
+                ..Ms1Scan::default()
+            }
+        })
+        .collect();
+    let lib = Library { ions, ..library() };
+    (Ms1RunIndex::new(scans), lib, spots, present)
+}
+
+/// In a run where a quarter of the transfers are absent ions with an unrelated ion at their m/z,
+/// the share of absent ions among the transfers accepted at any q-value stays below it: the
+/// competition against the stronger of two decoys is conservative, not anti-conservative.
+#[test]
+fn the_accepted_transfers_of_a_mixed_run_hold_the_transfer_fdr() {
+    let n = 160;
+    let (ms1, lib, spots, present) = mixed_transfers(n);
+    let s = settings();
+    let mut rows: Vec<Row> = spots
+        .iter()
+        .map(|spot| {
+            let (feature, decoy) = measure_spot(&ms1, &lib, spot, &s, SCALE);
+            Row {
+                group: 0,
+                spot: spot.clone(),
+                scan: 0,
+                csm_score: f64::NAN,
+                n_csms: 0,
+                feature,
+                decoy,
+                score: None,
+                q: None,
+                lost_to: None,
+                apex_to_limit: None,
+                apex_to_threshold: None,
+            }
+        })
+        .collect();
+    score_rows(&mut rows, &s);
+    let mut most = 0;
+    for limit in [0.05, 0.1, 0.2, 0.3, 0.5, 1.0] {
+        let accepted: Vec<usize> = (0..n)
+            .filter(|&i| rows[i].feature.is_some() && rows[i].q.is_some_and(|q| q <= limit))
+            .collect();
+        let false_accepted = accepted.iter().filter(|&&i| !present[i]).count();
+        assert!(
+            false_accepted as f64 <= limit * accepted.len() as f64,
+            "at q <= {limit}: {false_accepted} of {} accepted are absent",
+            accepted.len()
+        );
+        most = most.max(accepted.len() - false_accepted);
+    }
+    assert!(most >= n / 4, "{most} present ions accepted at some q");
+}
+
 #[test]
 fn a_transfer_competes_with_its_own_signal_read_through_a_scrambled_envelope() {
     let ms1 = run(&[100.0]);

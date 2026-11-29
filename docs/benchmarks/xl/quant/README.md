@@ -499,7 +499,12 @@ Reading the tables:
   run (its `aligned` and `false` peaks) and filters them only by peak quality, and the
   published apQuant values of the loading series are identifications alone. The transfer
   q-value of andes is conservative against both nulls of its decoys, not calibrated: that
-  needs runs that lack some of the cross-links of the others.
+  needs runs that lack some of the cross-links of the others. On synthetic runs it holds: in
+  one where half the transfers are present and a quarter are absent ions with an unrelated
+  ion at their m/z (heights spread like the present ions', apexes off the predicted time),
+  the share of absent ions among the accepted transfers stays below the q-value at every
+  limit (2 of 36 at q ≤ 0.2, 18 of 98 at q ≤ 0.3), conservative by a factor of two to three
+  there (a unit test of `measure.rs`).
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
   are not in the first row. The Skyline rows include their counterpart: 60 of the 638
   precursors of the document share a peak with another site of the same peptide pair.

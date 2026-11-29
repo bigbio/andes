@@ -2,7 +2,7 @@
 //! and write the MBR table. The stream and its summary live here; each step has its own module.
 
 mod extract;
-mod index;
+pub(crate) mod index;
 mod out;
 mod scores;
 mod shapes;

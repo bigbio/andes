@@ -141,21 +141,39 @@ impl Default for TransferSelection {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+/// Runs most similar to the receiving run whose identifications make a transfer candidate: a
+/// precursor is extracted in a run only when at least one of these runs identified it. A study
+/// with no more runs than this plus the receiving run keeps every pair.
+pub(crate) const CANDIDATE_NEIGHBOURS: usize = 20;
+
+#[derive(Debug, Clone)]
 struct PairGate {
     min_donors: u16,
+    /// The receiving run's `CANDIDATE_NEIGHBOURS` most similar runs, sorted; empty keeps every pair.
+    neighbours: Vec<u16>,
 }
 
 impl PairGate {
-    fn new(sel: &TransferSelection, lib: &Library) -> Self {
+    fn new(sel: &TransferSelection, lib: &Library, run: u16) -> Self {
         let aligned = lib.alignment.maps.iter().filter(|m| m.is_some()).count();
+        let runs = lib.alignment.maps.len();
+        let neighbours = if runs > CANDIDATE_NEIGHBOURS + 1 {
+            crate::quant::finalize::index::neighbours_of(lib, runs, run, CANDIDATE_NEIGHBOURS)
+        } else {
+            Vec::new()
+        };
         PairGate {
             min_donors: sel.min_donors(aligned),
+            neighbours,
         }
     }
 
-    fn keeps(&self, _e: &LibraryEntry, other_donors: u16) -> bool {
+    fn keeps(&self, e: &LibraryEntry, other_donors: u16) -> bool {
         other_donors >= self.min_donors
+            && (self.neighbours.is_empty()
+                || e.donors
+                    .iter()
+                    .any(|d| self.neighbours.binary_search(d).is_ok()))
     }
 }
 
@@ -749,7 +767,7 @@ pub(crate) fn extract_run(
         ));
     }
     let aligned = map.is_some();
-    let gate = PairGate::new(selection, lib);
+    let gate = PairGate::new(selection, lib, run);
     let pool = rt_pool(lib, run);
     let load = || {
         #[cfg(test)]

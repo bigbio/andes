@@ -2854,6 +2854,13 @@ million PSMs). Two settings shorten it; neither is applied by andes, which passe
   the accepted transfers changed less than between two finalize seeds, but 1.1 % of those
   accepted at q 0.05 without it fell in skipped pairs, hence off by default. `false` measures
   every transfer pair.
+  Candidate gate (always on above 21 runs): a precursor is also extracted in a run only when at
+  least one of that run's 20 most similar runs (Jaccard index of their identified library entries,
+  the neighbours of the presence prior below) identified it; a precursor without such a neighbour
+  donor is not measured there, with its decoys. A study of at most 21 runs keeps every pair, since
+  every other run is then a neighbour. On the 1,800-run PXD010154 the mass-shift decoy rows fell
+  from 1.70 billion to 55.6 million; studies of six runs are unchanged. A peptide seen only in runs
+  unlike the receiving run is therefore never transferred into it.
   Every transfer row (target and decoys) and every pseudo-transfer with a fit then gets
   MS2 evidence from the run's `<stem>.ms2.parquet`: among the MS2 scans whose isolation window
   holds the row's probe m/z (the decoy's own shifted m/z for a mass-shift decoy) and whose RT
@@ -3652,6 +3659,7 @@ here only where the value is a fixed choice rather than a documented option.
 | Consensus-peak factor | 2 | `quant_mbr.rs` (`CONSENSUS_PEAK_FACTOR`) | identified pairs measured at the position the other runs predict | no | The factor of the wrong-measurement label; 12 runs of PXD014415, repeated on 12 others: beyond it the identified fit was off by more than 2x in 64-100% of the pairs, the predicted-position fit in 1-21% (see [§10](#10-quantification)) |
 | Random-RT decoys | 4 per transfer, donor masses 5-11 Da away, RT outside 4 (s + w) | `quant/src/decoys.rs` (`RANDOM_RT_DECOYS`, `RANDOM_RT_MASS`) | the wrong-peak null of transfers | no | After PIP-ECHO; 5 Da keeps clear of isotopes and common small modifications, 11 Da keeps the background similar (design choice) |
 | Transfer decoys | mass shifts -11, -7, 7, 11 nominal Da | `quant/src/decoys.rs:34` | the null for transfer q | no | Design choice; the quant_q notes record that the decoy null does not model isomer coincidences |
+| Candidate gate | a (precursor, run) pair is extracted only if one of the run's 20 most similar runs identified the precursor; every pair kept in studies of at most 21 runs | `andes/src/bin/andes/quant/mbr.rs` (`CANDIDATE_NEIGHBOURS`, `PairGate`) | which transfer pairs and their decoys are measured | no | PXD010154 (1,800 runs): mass-shift decoy rows 1.70 billion to 55.6 million; six-run studies unchanged (the gate keeps every pair) |
 | Presence prior | 20 neighbour runs, 20,000 library entries sampled, 50 neighbour runs for donor rate | `quant_finalize.rs:623-629` | prior strata and a feature | no | No recorded evidence |
 | Wrong-peak model | 11 features, 4,000,000 calibration rows | `quant_finalize.rs:1544,1547` | wrong-peak probability | no | No recorded evidence |
 | MS2 evidence | 12 library fragments (at least 3), ions of at least 3 residues, support needs 4 matches and angle 0.6, isolation half-width 1.0 Th, elution window +/- 1 width bounded 1 to 20 s | `quant/src/ms2.rs:22-36` | MS2 support of a transfer | no | No recorded evidence |

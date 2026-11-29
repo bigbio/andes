@@ -206,6 +206,49 @@ pub(super) fn edges_of_hist(hist: &[u64]) -> Vec<f64> {
     edges
 }
 
+/// The `k` runs most similar to `run` by the Jaccard overlap of their identified library entries,
+/// in the same order as `run_neighbours` gives them. Counts shared entries per run instead of
+/// building every run's bit set, so it costs one pass over the donor lists.
+pub(crate) fn neighbours_of(lib: &Library, runs: usize, run: u16, k: usize) -> Vec<u16> {
+    let mut count = vec![0u64; runs];
+    let mut inter = vec![0u64; runs];
+    for e in lib.entries.iter().filter(|e| !e.identity_decoy) {
+        for &r in &e.donors {
+            if let Some(c) = count.get_mut(r as usize) {
+                *c += 1;
+            }
+        }
+        if e.donors.binary_search(&run).is_ok() {
+            for &r in &e.donors {
+                if let Some(c) = inter.get_mut(r as usize) {
+                    *c += 1;
+                }
+            }
+        }
+    }
+    let a = run as usize;
+    let Some(&ca) = count.get(a) else {
+        return Vec::new();
+    };
+    let mut sim: Vec<(f64, u16)> = (0..runs)
+        .filter(|&b| b != a)
+        .map(|b| {
+            let union = ca + count[b] - inter[b];
+            let j = if union == 0 {
+                0.0
+            } else {
+                inter[b] as f64 / union as f64
+            };
+            (j, b as u16)
+        })
+        .collect();
+    sim.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+    sim.truncate(k);
+    let mut out: Vec<u16> = sim.into_iter().map(|(_, b)| b).collect();
+    out.sort_unstable();
+    out
+}
+
 pub(crate) fn run_neighbours(lib: &Library, runs: usize, k: usize) -> Vec<Vec<u16>> {
     let words = lib.entries.len().div_ceil(64);
     let mut bits = vec![vec![0u64; words]; runs];

@@ -140,6 +140,49 @@ fn the_donor_pep_feature_reads_the_best_donor_psm() {
 }
 
 #[test]
+fn the_candidate_neighbours_are_the_most_similar_runs_in_the_same_order_as_the_index() {
+    use super::index::{neighbours_of, run_neighbours};
+    use quant::align::AlignParams;
+    use quant::library::{build_library, PrecursorMeta, PsmIn};
+    let (runs, precursors) = (25usize, 120u32);
+    let meta: Vec<PrecursorMeta> = (0..precursors)
+        .map(|i| PrecursorMeta {
+            key: format!("P{i}/2"),
+            mz: 500.0 + i as f64,
+            charge: 2,
+            envelope: [0.5, 0.3, 0.15, 0.05],
+            isotope_share: 1.0,
+        })
+        .collect();
+    let psms: Vec<PsmIn> = (0..precursors)
+        .flat_map(|p| (0..runs as u16).map(move |r| (p, r)))
+        .filter(|&(p, r)| (p * 31 + u32::from(r) * 17 + (p * u32::from(r)) % 7) % 5 < 2)
+        .map(|(p, r)| PsmIn {
+            run: r,
+            precursor: p,
+            rt: 10.0 + p as f64,
+            score: 100.0,
+            q: 0.001,
+            q_gate: f64::NAN,
+            pep: 0.001,
+            is_decoy: false,
+            faims_cv: None,
+            ion_mobility: None,
+        })
+        .collect();
+    let lib = build_library(&psms, meta, runs, 1.0, 0.01, None, &AlignParams::default());
+    let all = run_neighbours(&lib, runs, 20);
+    for run in 0..runs as u16 {
+        let got = neighbours_of(&lib, runs, run, 20);
+        let mut want = all[run as usize].clone();
+        want.sort_unstable();
+        assert_eq!(got.len(), 20);
+        assert!(!got.contains(&run));
+        assert_eq!(got, want, "run {run}");
+    }
+}
+
+#[test]
 fn an_even_prior_histogram_gives_max_strata() {
     let edges = edges_of_hist(&[1; 32]);
     assert_eq!(edges.len() + 1, MAX_STRATA, "{edges:?}");

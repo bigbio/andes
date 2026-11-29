@@ -271,10 +271,18 @@ fn decoy_of(all: &[Probe]) -> Option<&Probe> {
         .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
 }
 
-/// The target feature at `spot` and the feature of its decoy. A transfer competes with its
-/// own isotope traces read through the reordered envelope of `zigzag`, so that the decoy
-/// meets whatever signal is at the transfer's m/z and time; an identified spot, and a transfer
-/// whose envelope has too few isotopes to reorder, with the envelope at a shifted mass.
+/// The target feature at `spot` and the feature of its decoy.
+///
+/// An identified spot, and a transfer whose envelope has too few isotopes to reorder, compete
+/// with the envelope at a shifted mass. A transfer competes with the stronger of two decoys,
+/// each the null of one way a transfer goes wrong: the envelope at a shifted mass meets the
+/// ions that sit at a random m/z, as an unrelated ion can sit at the transfer's own; the
+/// transfer's own isotope traces read through the reordered envelope of `zigzag` meet noise
+/// that the envelope fits by chance. Neither alone is exchangeable with an absent ion: an
+/// unrelated ion at the transfer's m/z has an isotope pattern of its own, which fits the
+/// true envelope better than the reordered one, and the shifted mass rarely holds the noise
+/// at the transfer's m/z. Taking the stronger of the two keeps the competition conservative
+/// against both.
 fn measure_spot(
     ms1: &Ms1RunIndex,
     lib: &Library,
@@ -307,19 +315,47 @@ fn measure_spot(
         probe.and_then(|probe| feature_at(ms1, t, probe, settings, scale, spot.window_s))
     };
     let own = all.iter().find(|p| p.kind == Hypothesis::Target);
+    let shifted = at(decoy_of(&all), &target);
     let reordered = zigzag(&target.envelope);
     let decoy = if spot.evidence == Evidence::Transferred && reordered != target.envelope {
-        at(
+        let pattern = at(
             own,
             &LfqTarget {
                 envelope: reordered,
                 ..target.clone()
             },
-        )
+        );
+        stronger(shifted, pattern, spot, settings)
     } else {
-        at(decoy_of(&all), &target)
+        shifted
     };
     (at(own, &target), decoy)
+}
+
+/// Of two decoy features, the one with the higher feature score at `spot`. The score is taken
+/// against the larger of their two heights, which orders them as the experiment's largest
+/// feature, the reference of the score, does.
+fn stronger(
+    a: Option<FeatureQuant>,
+    b: Option<FeatureQuant>,
+    spot: &Spot,
+    settings: &Settings,
+) -> Option<FeatureQuant> {
+    let top = [&a, &b]
+        .into_iter()
+        .flatten()
+        .map(|f| f.apex_intensity)
+        .fold(0.0f32, f32::max);
+    let score = |f: &Option<FeatureQuant>| {
+        f.as_ref()
+            .and_then(|f| super::feature_score(f, spot, top, settings))
+    };
+    match (score(&a), score(&b)) {
+        (Some(x), Some(y)) if y > x => b,
+        (None, Some(_)) => b,
+        (Some(_), _) => a,
+        (None, None) => a.or(b),
+    }
 }
 
 /// The envelope with its isotopes in the order first, last, second, second to last, and so

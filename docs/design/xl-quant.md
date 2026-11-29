@@ -392,11 +392,15 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
     line through 10 or more anchors. On the Matzinger loading series the 10 and 25 ng runs
     had 2 and 22 identified values; unaligned, they got neither transfers nor residue-pair
     values, and placed, they hold 62 and 100.
-- **Decoys (D5).** A transfer competes with its own isotope traces read through its envelope
-  with the shares reordered (first, last, second, …), at the same m/z and time; an identified
-  feature with the same envelope at a shifted mass. The shifted mass rarely holds a feature,
-  so against it nearly every transfer passed; the reordered envelope meets the signal that is
-  there. The same mass at a shifted retention time, the second decoy of the linear path, finds
+- **Decoys (D5).** A transfer competes with the stronger of two decoys: the same envelope at a
+  shifted mass (the null of an unrelated ion at the transfer's m/z, as likely as at a random
+  one) and its own isotope traces read through the envelope with the shares reordered (first,
+  last, second, …; the null of noise the envelope fits by chance). An identified feature
+  competes with the shifted mass. Against the shifted mass alone nearly every transfer
+  passed, since it rarely holds a feature; the reordered envelope alone is not exchangeable
+  with an absent ion where an unrelated ion sits at the transfer's m/z, whose own isotope
+  pattern fits the true envelope better (a synthetic test with such ions accepts 20 of 40
+  absent transfers against it, none against the stronger of the two). The same mass at a shifted retention time, the second decoy of the linear path, finds
   real features of site isomers; with it no transfer had a q-value below 0.04.
 - **Claims (D4).** One peak of an ion in a run belongs to one elution group: an
   identification before a transfer, then the higher score, then the closer apex.

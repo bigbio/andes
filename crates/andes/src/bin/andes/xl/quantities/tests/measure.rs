@@ -6,6 +6,7 @@ use model::Tolerance;
 use quant::ms1::Ms1Scan;
 
 use super::super::library::{Ion, Pair};
+use super::super::{passes, score_rows};
 use super::*;
 
 const ENVELOPE: [f64; 5] = [0.15, 0.30, 0.28, 0.17, 0.10];
@@ -458,6 +459,148 @@ fn the_zigzag_envelope_takes_the_isotopes_from_both_ends() {
         "too few isotopes to reorder"
     );
     assert!(zigzag(&[]).is_empty());
+}
+
+/// The isotope pattern of an unrelated ion of the transfers' charge: shaped like a peptide's,
+/// and not the transfers' own.
+const UNRELATED: [f64; 5] = [0.20, 0.32, 0.25, 0.15, 0.08];
+
+/// `n` absent ions, transferred into a run that holds none of them. Ion `i` is looked for at
+/// m/z `MONO + 4 i` around `40 + 12 i` s. Every fourth one has an unrelated ion at its own
+/// m/z and at the m/z of its shifted-mass decoy, every fourth one at its own m/z only, every
+/// fourth one at the decoy's m/z only, and every fourth one nothing: an unrelated ion is as
+/// likely at a transfer's m/z as at a random one.
+fn absent_transfers(n: usize) -> (Ms1RunIndex, Library, Vec<Spot>) {
+    let s = settings();
+    let ions: Vec<Ion> = (0..n)
+        .map(|i| Ion {
+            pair: 0,
+            charge: CHARGE,
+            mono_mz: MONO + 4.0 * i as f64,
+            envelope: ENVELOPE.to_vec(),
+            isotope_share: 0.9,
+        })
+        .collect();
+    let mut clusters: Vec<(f64, f64)> = Vec::new();
+    let mut spots = Vec::new();
+    for (i, ion) in ions.iter().enumerate() {
+        let rt = 40.0 + 12.0 * i as f64;
+        let mut transfer = spot(Evidence::Transferred, i, 0, rt);
+        (transfer.sd_s, transfer.window_s) = match_prior(&s, SCALE);
+        let shifted_mz = probes(
+            i as u32,
+            0,
+            ion.mono_mz,
+            CHARGE,
+            rt,
+            transfer.sd_s,
+            PEAK_SD_S,
+            (0.0, 1e4),
+        )
+        .into_iter()
+        .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
+        .expect("decoy")
+        .mz;
+        if i % 4 < 2 {
+            clusters.push((ion.mono_mz, rt));
+        }
+        if i % 4 == 0 || i % 4 == 2 {
+            clusters.push((shifted_mz, rt));
+        }
+        spots.push(transfer);
+    }
+    let end_s = 40.0 + 12.0 * n as f64 + 60.0;
+    let scans = (0..(end_s / STEP_S) as usize)
+        .map(|k| {
+            let t = k as f64 * STEP_S;
+            let mut peaks: Vec<(f64, f32)> = clusters
+                .iter()
+                .flat_map(|&(mz, apex)| {
+                    let g = (-0.5 * ((t - apex) / PEAK_SD_S).powi(2)).exp();
+                    UNRELATED.iter().enumerate().map(move |(j, share)| {
+                        (
+                            mz + j as f64 * ISOTOPE / f64::from(CHARGE),
+                            (1e6 * share * g) as f32,
+                        )
+                    })
+                })
+                .filter(|p| p.1 > 1.0)
+                .collect();
+            peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+            Ms1Scan {
+                rt: t,
+                peaks,
+                ..Ms1Scan::default()
+            }
+        })
+        .collect();
+    let lib = Library { ions, ..library() };
+    (Ms1RunIndex::new(scans), lib, spots)
+}
+
+#[test]
+fn an_unrelated_ion_at_the_transfer_mz_is_no_transfer() {
+    let n = 40;
+    let (ms1, lib, spots) = absent_transfers(n);
+    let s = settings();
+    let mut rows: Vec<Row> = spots
+        .iter()
+        .map(|spot| {
+            let (feature, decoy) = measure_spot(&ms1, &lib, spot, &s, SCALE);
+            Row {
+                group: 0,
+                spot: spot.clone(),
+                scan: 0,
+                csm_score: f64::NAN,
+                n_csms: 0,
+                feature,
+                decoy,
+                score: None,
+                q: None,
+                lost_to: None,
+                apex_to_limit: None,
+                apex_to_threshold: None,
+            }
+        })
+        .collect();
+    let at_own = rows.iter().filter(|r| r.feature.is_some()).count();
+    assert_eq!(
+        at_own,
+        n / 2,
+        "the unrelated ions at the transfers' own m/z are measured"
+    );
+    let fits = |r: &Row| r.feature.as_ref().is_some_and(|f| s.fits(f));
+    assert!(
+        rows.iter().filter(|r| fits(r)).count() >= n / 4,
+        "and their pattern fits"
+    );
+    let pattern_only = rows.iter().filter(|r| r.spot.ion % 4 == 1).all(|r| {
+        let reordered = LfqTarget {
+            envelope: zigzag(&ENVELOPE),
+            ..target_of(MONO, CHARGE, &ENVELOPE, 0.9, r.spot.rt)
+        };
+        let probe = Probe {
+            kind: Hypothesis::Target,
+            mz: lib.ions[r.spot.ion].mono_mz,
+            t_hat: r.spot.rt,
+            s: r.spot.sd_s,
+            w_prior: PEAK_SD_S,
+        };
+        let decoy = feature_at(&ms1, &reordered, &probe, &s, SCALE, r.spot.window_s);
+        decoy.map_or(0.0, |d| d.cosine) < r.feature.as_ref().map_or(0.0, |f| f.cosine)
+    });
+    assert!(
+        pattern_only,
+        "the reordered envelope alone loses to an unrelated ion's pattern"
+    );
+    score_rows(&mut rows, &s);
+    let accepted = rows.iter().filter(|r| passes(r, &s)).count();
+    assert_eq!(
+        accepted,
+        0,
+        "{:?}",
+        rows.iter().map(|r| r.q).collect::<Vec<_>>()
+    );
 }
 
 #[test]

@@ -642,9 +642,10 @@ pub(crate) struct SearchArgs {
     /// the retention time that a joint alignment of the runs predicts. The alignment is
     /// fitted on the MS1 features of the linear peptides without a variable modification
     /// that were identified in the same spectra, and of the cross-links. Each transfer
-    /// competes with a decoy feature (its own isotope traces read with the envelope's shares
-    /// reordered); its q-value is `quant_q` in <base>.xl.features.parquet and
-    /// --quant-transfer-fdr the threshold of an accepted quantity.
+    /// competes with the stronger of two decoy features (the envelope at a shifted mass, and
+    /// its own isotope traces read with the envelope's shares reordered); its q-value is
+    /// `quant_q` in <base>.xl.features.parquet and --quant-transfer-fdr the threshold of an
+    /// accepted quantity.
     #[arg(long, help_heading = H_QUANT)]
     pub(crate) mbr: bool,
 

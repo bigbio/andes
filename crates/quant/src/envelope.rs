@@ -524,10 +524,12 @@ fn censored_area(
 /// `search.prior_sd_s` seconds, is largest. The peak is integrated `BOUND_PEAK_SDS` times
 /// `search.peak_sd_s` to either side of it, or to a valley before that. Every isotope of
 /// `target.envelope` is traced; `params.n_isotopes` and
-/// `params.min_mono_share` are not read. The area of each isotope is a censored fit
-/// (`censored_area`) with `search.detection`, `area` the envelope amplitude in those areas
-/// over `target.isotope_share`, `apex_intensity` the smoothed pattern signal at the apex, and
-/// `cosine` compares all traced isotope areas with the envelope.
+/// `params.min_mono_share` are not read. `area` is the envelope amplitude, over
+/// `target.isotope_share`, in the censored isotope areas (`censored_area` with
+/// `search.detection`); `isotope_areas` are the recorded ones (the trace integrated over the
+/// bounds), which `cosine` compares with the envelope, so that the check of the isotope
+/// pattern is of what was recorded and not of the model; `apex_intensity` is the smoothed
+/// pattern signal at the apex.
 pub fn quantify_envelope(
     index: &Ms1RunIndex,
     target: &LfqTarget,
@@ -564,11 +566,15 @@ pub fn quantify_envelope(
     let limits: Vec<f64> = (0..rt.len())
         .map(|i| f64::from(index.detection_limit(first + i)))
         .collect();
-    let isotope_areas: Vec<f64> = traces
+    let censored: Vec<f64> = traces
         .iter()
         .map(|t| censored_area(&rt, t, &limits, peak, search.peak_sd_s, search.detection))
         .collect();
-    let amplitude = envelope_amplitude(&isotope_areas, envelope);
+    let amplitude = envelope_amplitude(&censored, envelope);
+    let isotope_areas: Vec<f64> = traces
+        .iter()
+        .map(|t| integrate(&rt, t, peak.left, peak.right))
+        .collect();
     if !positive(amplitude) || !positive(target.isotope_share) {
         return None;
     }

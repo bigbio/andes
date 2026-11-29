@@ -1894,6 +1894,9 @@ quantity is the amplitude of the envelope in these
 isotope areas: the median of the area-to-envelope ratios of the isotopes, each weighted by
 its share of the envelope, which neither an isotope that another ion adds signal to nor one
 below the detection limit moves. It is divided by the share of the envelope that was traced.
+The isotope pattern itself is checked on the recorded areas (the traces integrated over the
+bounds), not on the censored ones: `cosine` and `--lfq-min-cosine` judge what the scans hold,
+so a pattern that only the model would complete is not taken for the ion's.
 
 Nothing about the chromatography or the detector is a parameter. The width of the elution
 peaks of each run is estimated from the autocorrelation of the pattern traces around its

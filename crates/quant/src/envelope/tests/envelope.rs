@@ -505,3 +505,38 @@ fn one_centroid_among_scans_without_one_bounds_the_peak_by_the_detection_limit()
         0.0
     );
 }
+
+#[test]
+fn the_pattern_is_checked_on_the_recorded_areas_and_the_quantity_restores_the_flanks() {
+    let height = 3000.0 / 0.27;
+    let scans = (0..240)
+        .map(|i| {
+            let rt = i as f64;
+            let g = (-0.5 * ((rt - 100.0) / SIGMA_S).powi(2)).exp();
+            let mut peaks: Vec<(f64, f32)> =
+                (0..40).map(|j| (300.0 + f64::from(j), 1000.0)).collect();
+            for (k, share) in ENVELOPE.iter().enumerate() {
+                let v = height * share * g;
+                if v >= 1000.0 {
+                    peaks.push((MONO + k as f64 * ISOTOPE / f64::from(CHARGE), v as f32));
+                }
+            }
+            peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+            Ms1Scan {
+                rt,
+                peaks,
+                ..Ms1Scan::default()
+            }
+        })
+        .collect();
+    let index = Ms1RunIndex::new(scans);
+    let exact = PeakSearch {
+        detection: EXACT_CUT,
+        ..SEARCH
+    };
+    let f = quantify_envelope(&index, &target(100.0), MONO, &params(), exact).expect("feature");
+    let recorded: f64 = f.isotope_areas.iter().sum();
+    let truth = gaussian_area(height) * 0.98;
+    assert!(recorded < 0.8 * truth, "the recorded areas lose the flanks: {recorded} vs {truth}");
+    assert!((f.area - truth).abs() / truth < 0.1, "{} vs {truth}", f.area);
+}

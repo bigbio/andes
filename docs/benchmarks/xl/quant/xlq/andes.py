@@ -11,6 +11,13 @@ Three steps, each with its wall time, CPU time and peak resident memory in `run.
 3. `andes --xl --lfq --mbr --xl-cohort-fdr`: the same search with quantification of the
    cross-links that step 2 accepts at the dataset's `search.xl_fdr`.
 
+A dataset's `search.transfer_fdr` is passed to step 3 as `--quant-transfer-fdr`, so that the
+threshold of the reported transfers is in the recorded command. `search.transfer_fdr_sweep`
+adds one more quantification step per threshold (`quant_t<threshold>`, writing
+`quant_t<threshold>.xl.features.parquet`): acceptance and the claims of one peak by two
+elution groups depend on the threshold, so the values reported at a threshold come only from a
+run at that threshold.
+
 `--group` runs the runs of one group of a replicates design as an experiment of its own: the
 groups of `hsa_replicates` are two series of ten runs and 31 GB each, and nothing is transferred
 between them when they are run apart.
@@ -120,12 +127,18 @@ def main(argv=None):
     spectra = [arg for p in raws for arg in ("--spectrum", str(p))]
     common = [a.andes, *spectra, "--database", str(data / dataset["fasta"]["file"]),
               "--xl", search["xl"], "--threads", str(a.threads)]
+    quant = [*common, "--lfq", "--mbr", "--xl-fdr", str(search["xl_fdr"]), "--xl-cohort-fdr", str(out / "cohort")]
+
+    def threshold(t):
+        return [] if t is None else ["--quant-transfer-fdr", f"{t:g}"]
+
     steps = [
         ("search", [*common, "--output-pin", str(out / "search.pin")]),
         ("fdr", [a.andes, "cohort", "xl-fdr", str(out / "search.xl.tsv"), "--output", str(out / "cohort")]),
-        ("quant", [*common, "--lfq", "--mbr", "--xl-fdr", str(search["xl_fdr"]),
-                   "--xl-cohort-fdr", str(out / "cohort"), "--output-pin", str(out / "quant.pin"), *a.extra]),
+        ("quant", [*quant, *threshold(search.get("transfer_fdr")), "--output-pin", str(out / "quant.pin"), *a.extra]),
     ]
+    steps += [(f"quant_t{t:g}", [*quant, *threshold(t), "--output-pin", str(out / f"quant_t{t:g}.pin"), *a.extra])
+              for t in search.get("transfer_fdr_sweep", [])]
     version = subprocess.run([a.andes, "--version"], capture_output=True, text=True).stdout.strip()
     record = {"dataset": a.dataset, "group": a.group, "andes": version, "commit": a.commit or checkout_commit(),
               "binary_sha256": sha256(a.andes),
@@ -141,6 +154,8 @@ def main(argv=None):
             sys.exit(f"{name} failed with exit code {usage['exit']}; see {out / (name + '.log')}")
     features = out / "quant.xl.features.parquet"
     record["features_sha256"] = sha256(features)
+    for t in search.get("transfer_fdr_sweep", []):
+        record.setdefault("sweep_features_sha256", {})[f"{t:g}"] = sha256(out / f"quant_t{t:g}.xl.features.parquet")
     (out / "run.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     print(features)
 

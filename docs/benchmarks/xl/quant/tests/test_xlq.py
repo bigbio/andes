@@ -633,6 +633,36 @@ class AnotherLinker(unittest.TestCase):
         flags = [absent(r) for _, r in self.rows().iterrows()]
         self.assertEqual(flags, [False, False, True, True, True, True])
 
+    def test_reported_values_are_not_swept_and_candidates_are(self):
+        """Four transfers, the threshold of the run 0.05: present at q 0.02 (accepted), absent at
+        0.10 (above the threshold), absent at 0.03 (lost its peak to another group) and absent at
+        0.01 (accepted). The reported values are the two accepted ones, counted at the run's
+        threshold only; the candidates are all four, at every limit."""
+        manifest = [dict(self.MANIFEST[0], search={"xl": "DSSO", "xl_fdr": 0.01, "transfer_fdr": 0.05})]
+
+        def row(run, peptide, q, accepted, claimed_by=None):
+            return {"run": run, "precursor": f"{peptide}{q}/3", "residue_pair": "A:1 -- A:2", "quantity": 5.0,
+                    "evidence": "transferred", "quant_q": q, "accepted": accepted, "claimed_by": claimed_by,
+                    "alpha_peptide": peptide, "alpha_site": 2, "beta_peptide": peptide, "beta_site": 2}
+        rows = pd.DataFrame([row("own", "AK", 0.02, True), row("other", "AK", 0.10, False),
+                             row("other", "AK", 0.03, False, claimed_by="g7"), row("other", "AK", 0.01, True)])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "m.json").write_text(json.dumps(manifest))
+            rows.to_parquet(Path(tmp, "f.parquet"))
+            with contextlib.redirect_stderr(io.StringIO()):
+                evaluate.main(["--dataset", "toy", "--data", tmp, "--manifest", str(Path(tmp, "m.json")),
+                               "--arm", "reported:table:f.parquet", "--arm", "candidates:table-attempts:f.parquet",
+                               "--out", str(Path(tmp, "r.json"))])
+            r = json.loads(Path(tmp, "r.json").read_text())
+        reported = r["arms"]["reported"]["own"]["transfers"]
+        self.assertEqual((reported["transferred"], reported["false_transfers"]), (2, 1))
+        self.assertNotIn("at_quant_q", reported, "the values of a run at 0.05 say nothing about 0.2")
+        self.assertEqual(reported["view"], "reported values")
+        candidates = r["arms"]["candidates"]["own"]["transfers"]
+        at = {lim: (v["transferred"], v["false_transfers"]) for lim, v in candidates["at_quant_q"].items()}
+        self.assertEqual((at["0.01"], at["0.05"], at["0.2"]), ((1, 1), (3, 2), (4, 3)))
+        self.assertTrue(candidates["view"].startswith("candidates"))
+
     def test_false_transfers_are_counted_at_each_limit_and_per_run(self):
         t = metrics.transfers(self.rows(), design.absence(self.MANIFEST[0], "."), metrics.ABSENCE_Q_LEVELS)
         self.assertEqual((t["transferred"], t["false_transfers"], t["identified_absent"]), (4, 3, 1))
@@ -644,6 +674,49 @@ class AnotherLinker(unittest.TestCase):
         self.assertEqual(t["by_run"]["other"],
                          {"transferred": 2, "false_transfers": 2, "identified": 1, "identified_absent": 1})
         self.assertEqual(t["by_run"]["own"]["false_transfers"], 1)
+
+
+class RunnerThresholds(unittest.TestCase):
+    """The runner passes the dataset's transfer threshold to the quantification step and runs one
+    more quantification step per threshold of the sweep, each with its own output."""
+
+    def test_one_quantification_step_per_threshold(self):
+        from xlq import andes as runner
+        manifest = [{"name": "toy", "design": "absence", "fasta": {"file": "x.fasta"},
+                     "search": {"xl": "DSSO", "xl_fdr": 0.01, "transfer_fdr": 0.05, "transfer_fdr_sweep": [0.2]},
+                     "runs": [{"run": "r1", "truth": "none"}]}]
+        commands = {}
+
+        def fake(cmd, log):
+            commands[Path(log).stem] = [str(c) for c in cmd]
+            pin = [c for i, c in enumerate(cmd) if i and cmd[i - 1] == "--output-pin"]
+            if pin:
+                Path(str(pin[0]).removesuffix(".pin") + ".xl.features.parquet").write_bytes(b"x")
+            return {"exit": 0, "wall_s": 0.0}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "m.json").write_text(json.dumps(manifest))
+            Path(tmp, "raw").mkdir()
+            Path(tmp, "raw", "r1.raw").write_bytes(b"x")
+            binary = Path(tmp, "andes")
+            binary.write_text("#!/bin/sh\necho andes 0\n")
+            binary.chmod(0o755)
+            measured, runner.run_measured = runner.run_measured, fake
+            try:
+                with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                    runner.main(["--dataset", "toy", "--data", tmp, "--andes", str(binary), "--tag", "t",
+                                 "--manifest", str(Path(tmp, "m.json")), "--commit", "c"])
+            finally:
+                runner.run_measured = measured
+            record = json.loads(Path(tmp, "results", "t", "toy", "run.json").read_text())
+        self.assertEqual(list(commands), ["search", "fdr", "quant", "quant_t0.2"])
+
+        def threshold(cmd):
+            return [cmd[i + 1] for i, c in enumerate(cmd) if c == "--quant-transfer-fdr"]
+        self.assertEqual(threshold(commands["quant"]), ["0.05"])
+        self.assertEqual(threshold(commands["quant_t0.2"]), ["0.2"])
+        self.assertTrue(commands["quant_t0.2"][commands["quant_t0.2"].index("--output-pin") + 1].endswith("quant_t0.2.pin"))
+        self.assertEqual(list(record["sweep_features_sha256"]), ["0.2"])
 
 
 class UnresolvedSites(unittest.TestCase):

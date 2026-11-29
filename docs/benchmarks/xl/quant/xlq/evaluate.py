@@ -122,8 +122,15 @@ def read_arm(kind, path, dataset, data_dir):
     return kept, counts
 
 
-def score(df, dataset, data_dir, rollup, keep=None):
-    """All metrics the dataset's design supports, for one arm's table."""
+def score(df, dataset, data_dir, rollup, keep=None, candidates=False):
+    """All metrics the dataset's design supports, for one arm's table.
+
+    In an absence design, the transfers of an arm of reported values (`table`) are counted as
+    reported, at the threshold of the run that made them: acceptance and the claims of one peak
+    by two elution groups depend on that threshold, so the arm says nothing about any other one.
+    The q-value limits are applied only to `table-attempts` (`candidates`): every transfer the
+    tool scored, before acceptance and claims, which calibrates the q-value itself, not the
+    reported values."""
     runs = [r["run"] for r in dataset["runs"]]
     if keep is not None:
         df = df[df["residue_pair"].isin(keep)]
@@ -161,7 +168,10 @@ def score(df, dataset, data_dir, rollup, keep=None):
         out["identified_per_run"] = metrics.identified_per_run(df, runs)
         out["null_calls"] = metrics.null_calls(M, groups)
     elif dataset["design"] == "absence":
-        out["transfers"] = metrics.transfers(df, design.absence(dataset, data_dir), metrics.ABSENCE_Q_LEVELS)
+        levels = metrics.ABSENCE_Q_LEVELS if candidates else ()
+        out["transfers"] = dict(metrics.transfers(df, design.absence(dataset, data_dir), levels),
+                                view="candidates before acceptance and peak claims" if candidates
+                                else "reported values")
     return out
 
 
@@ -229,7 +239,8 @@ def main(argv=None):
         warnings.simplefilter("ignore", RuntimeWarning)
         try:
             for name, df in tables.items():
-                result["arms"][name]["own"] = score(df, dataset, a.data, a.rollup)
+                candidates = parse_kind(result["arms"][name]["kind"])[0] == "table-attempts"
+                result["arms"][name]["own"] = score(df, dataset, a.data, a.rollup, candidates=candidates)
             if len(tables) > 1:
                 arm_keys = {name: set(df["residue_pair"]) for name, df in tables.items()}
                 ids, report = keys.comparison_ids(arm_keys)
@@ -243,7 +254,9 @@ def main(argv=None):
                     print("the arms share no residue pair: the `common` view is empty", file=sys.stderr)
                 for name, df in tables.items():
                     keep = {k for k in arm_keys[name] if ids[k] in common}
-                    result["arms"][name]["common"] = score(df, dataset, a.data, a.rollup, keep=keep)
+                    candidates = parse_kind(result["arms"][name]["kind"])[0] == "table-attempts"
+                    result["arms"][name]["common"] = score(df, dataset, a.data, a.rollup, keep=keep,
+                                                           candidates=candidates)
             for spec in a.contrast:
                 first, _, second = spec.partition(",")
                 if first not in tables or second not in tables or len(tables) < 2:

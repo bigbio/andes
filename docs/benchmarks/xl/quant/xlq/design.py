@@ -65,7 +65,7 @@ def _xl_eval(data_dir):
     return mod
 
 
-def absence(dataset, data_dir):
+def absence(dataset, data_dir, key="truth"):
     """`absent(row)` for the transfer designs, from the truth of docs/benchmarks/xl/eval.py.
 
     A residue pair is absent from a run when that run's truth does not hold for it:
@@ -77,24 +77,20 @@ def absence(dataset, data_dir):
     - Clasen truth (`clasen:`): its proteins are not in one interaction group of the run's batch;
     - truth `none`: the run's sample holds no cross-link of the searched linker (the same library
       cross-linked with another reagent), so every residue pair is absent from it.
-    A run whose truth is null is not scored.
+    Truths joined by `+` hold where any of them holds (`lib:a+lib:b`: a pair of either library).
+    `key` names the field of a run that holds its truth; a run without it is not scored.
 
     What a transferred row of an absent residue pair means depends on the design. Where the runs
-    hold different real cross-links (Clasen batches, or runs of another linker), it is a false
-    transfer: a real precursor placed in a sample that lacks it. Where every run has the same truth
-    (the Matzinger library alone and in a HEK background that carries no cross-links), it is a
-    wrong identity carried into another run.
+    hold different real cross-links (Clasen batches, runs of another linker or of another
+    library), it is a false transfer: a real precursor placed in a sample that lacks it. Where
+    every run has the same truth (the Matzinger library alone and in a HEK background that carries
+    no cross-links), it is a wrong identity carried into another run.
     """
     ev = _xl_eval(data_dir)
-    truths = {r["run"]: (NONE if r["truth"] == NONE else ev.truth_for(r["truth"]))
-              for r in dataset["runs"] if r.get("truth")}
+    truths = {r["run"]: (NONE if r[key] == NONE else [ev.truth_for(t) for t in r[key].split("+")])
+              for r in dataset["runs"] if r.get(key)}
 
-    def absent(row):
-        tr = truths.get(row["run"])
-        if tr is None:
-            return None
-        if tr == NONE:
-            return True
+    def holds(tr, row):
         a, b = str(row["residue_pair"]).split(SEP)
         if isinstance(tr, ev.LibTruth):
             ap, bp = row.get("alpha_peptide"), row.get("beta_peptide")
@@ -102,12 +98,19 @@ def absence(dataset, data_dir):
                 raise ValueError("a peptide-library truth needs alpha_peptide/beta_peptide columns")
             sites = ({(i, j) for i in range(1, len(ap) + 1) for j in range(1, len(bp) + 1)} if unresolved(row)
                      else {(int(row["alpha_site"]), int(row["beta_site"]))})
-            return not any(tr.is_true(SimpleNamespace(alpha_peptide=ap, alpha_site=i, alpha_site_kind=ap[i - 1],
-                                                      beta_peptide=bp, beta_site=j, beta_site_kind=bp[j - 1]))
-                           for i, j in sites)
-        r = SimpleNamespace(alpha_proteins=";".join(sorted(accessions(a))),
-                            beta_proteins=";".join(sorted(accessions(b))))
-        return not tr.is_true(r)
+            return any(tr.is_true(SimpleNamespace(alpha_peptide=ap, alpha_site=i, alpha_site_kind=ap[i - 1],
+                                                  beta_peptide=bp, beta_site=j, beta_site_kind=bp[j - 1]))
+                       for i, j in sites)
+        return tr.is_true(SimpleNamespace(alpha_proteins=";".join(sorted(accessions(a))),
+                                          beta_proteins=";".join(sorted(accessions(b)))))
+
+    def absent(row):
+        trs = truths.get(row["run"])
+        if trs is None:
+            return None
+        if trs == NONE:
+            return True
+        return not any(holds(tr, row) for tr in trs)
 
     return absent
 

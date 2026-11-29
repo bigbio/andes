@@ -695,6 +695,47 @@ class AnotherLinker(unittest.TestCase):
         self.assertEqual(t["by_run"]["own"]["false_transfers"], 1)
 
 
+class OtherLibrary(unittest.TestCase):
+    """Two libraries, one per run: run `a` holds the pairs of library one (peptide AK), run `b`
+    those of library two (BK). A transfer of BK into `a` is a false peak; one of CK, in neither
+    library, is a wrong identification as well. The identity truth (either library) tells them
+    apart."""
+    MANIFEST = [{"name": "toy", "design": "absence", "fasta": {"file": "x.fasta"},
+                 "runs": [{"run": "a", "truth": "lib:one", "identity_truth": "lib:one+lib:two"},
+                          {"run": "b", "truth": "lib:two", "identity_truth": "lib:one+lib:two"}]}]
+
+    def setUp(self):
+        ev = design._xl_eval(".")
+
+        def truth_for(spec):
+            truth = ev.LibTruth.__new__(ev.LibTruth)
+            peptide = {"lib:one": "AK", "lib:two": "BK"}[spec]
+            truth.is_true = lambda r: r.alpha_peptide == peptide
+            return truth
+        ev.truth_for = truth_for
+        self.loader, design._xl_eval = design._xl_eval, lambda data_dir: ev
+
+    def tearDown(self):
+        design._xl_eval = self.loader
+
+    def test_false_peaks_and_wrong_identities_are_counted_apart(self):
+        def row(run, peptide):
+            return {"run": run, "precursor": f"{peptide}/3", "residue_pair": f"{peptide[0]}:1 -- {peptide[0]}:2",
+                    "quantity": 5.0, "evidence": "transferred", "accepted": True, "alpha_peptide": peptide,
+                    "alpha_site": 2, "beta_peptide": peptide, "beta_site": 2}
+        rows = pd.DataFrame([row("a", "AK"), row("a", "BK"), row("a", "CK"), row("b", "BK"), row("b", "AK")])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "m.json").write_text(json.dumps(self.MANIFEST))
+            rows.to_parquet(Path(tmp, "f.parquet"))
+            with contextlib.redirect_stderr(io.StringIO()):
+                evaluate.main(["--dataset", "toy", "--data", tmp, "--manifest", str(Path(tmp, "m.json")),
+                               "--arm", "andes:table:f.parquet", "--out", str(Path(tmp, "r.json"))])
+            own = json.loads(Path(tmp, "r.json").read_text())["arms"]["andes"]["own"]
+        self.assertEqual((own["transfers"]["transferred"], own["transfers"]["false_transfers"]), (5, 3))
+        self.assertEqual(own["identities"]["false_transfers"], 1)
+        self.assertEqual(own["identities"]["by_run"]["a"]["false_transfers"], 1)
+
+
 class RunnerThresholds(unittest.TestCase):
     """The runner passes the dataset's transfer threshold to the quantification step and runs one
     more quantification step per threshold of the sweep, each with its own output."""

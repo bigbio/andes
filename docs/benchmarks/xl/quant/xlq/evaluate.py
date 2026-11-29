@@ -130,7 +130,9 @@ def score(df, dataset, data_dir, rollup, keep=None, candidates=False):
     by two elution groups depend on that threshold, so the arm says nothing about any other one.
     The q-value limits are applied only to `table-attempts` (`candidates`): every transfer the
     tool scored, before acceptance and claims, which calibrates the q-value itself, not the
-    reported values."""
+    reported values. Where the runs carry an `identity_truth` (what any run of the design may
+    hold), `identities` counts the transfers that it does not hold either: wrong
+    identifications, apart from the peaks placed in a run that lacks a real cross-link."""
     runs = [r["run"] for r in dataset["runs"]]
     if keep is not None:
         df = df[df["residue_pair"].isin(keep)]
@@ -169,9 +171,11 @@ def score(df, dataset, data_dir, rollup, keep=None, candidates=False):
         out["null_calls"] = metrics.null_calls(M, groups)
     elif dataset["design"] == "absence":
         levels = metrics.ABSENCE_Q_LEVELS if candidates else ()
-        out["transfers"] = dict(metrics.transfers(df, design.absence(dataset, data_dir), levels),
-                                view="candidates before acceptance and peak claims" if candidates
-                                else "reported values")
+        view = "candidates before acceptance and peak claims" if candidates else "reported values"
+        out["transfers"] = dict(metrics.transfers(df, design.absence(dataset, data_dir), levels), view=view)
+        if any(r.get("identity_truth") for r in dataset["runs"]):
+            out["identities"] = dict(metrics.transfers(
+                df, design.absence(dataset, data_dir, key="identity_truth"), levels), view=view)
     return out
 
 

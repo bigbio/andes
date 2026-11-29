@@ -83,27 +83,80 @@ fn spot(evidence: Evidence, ion: usize, run: usize, rt: f64) -> Spot {
     }
 }
 
+/// The synthetic runs record every isotope above an intensity of one.
+const DETECTION: Detection = Detection {
+    floor: 0.0,
+    threshold: 1.0,
+    noise: 1.0,
+};
+
 const SCALE: PeakScale = PeakScale {
     sd_s: PEAK_SD_S,
     step_s: STEP_S,
+    detection: DETECTION,
 };
 
+/// The envelope of a heavy cross-link, whose last isotopes are a few percent of the largest.
+const WIDE: [f64; 8] = [0.04, 0.15, 0.30, 0.28, 0.17, 0.05, 0.01, 0.003];
+/// The lowest intensity the scans of `censored_run` record.
+const CUT: f32 = 1000.0;
+
+/// A run of 600 s with the ion of envelope `WIDE` eluting at each of `apexes`, among other
+/// ions at the intensity `CUT`, below which nothing is recorded.
+fn censored_run(apexes: &[f64]) -> Ms1RunIndex {
+    let scans = (0..(600.0 / STEP_S) as usize)
+        .map(|i| {
+            let rt = i as f64 * STEP_S;
+            let g: f64 = apexes
+                .iter()
+                .map(|apex| (-0.5 * ((rt - apex) / PEAK_SD_S).powi(2)).exp())
+                .sum();
+            let mut peaks: Vec<(f64, f32)> = (0..40).map(|j| (300.0 + f64::from(j), CUT)).collect();
+            peaks.extend(WIDE.iter().enumerate().filter_map(|(k, share)| {
+                let mz = MONO + k as f64 * ISOTOPE / f64::from(CHARGE);
+                let v = (1e6 * share * g) as f32;
+                (v >= CUT).then_some((mz, v))
+            }));
+            peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+            Ms1Scan {
+                rt,
+                peaks,
+                ..Ms1Scan::default()
+            }
+        })
+        .collect();
+    Ms1RunIndex::new(scans)
+}
+
 #[test]
-fn the_peak_scale_of_a_run_is_the_width_of_its_elution_peaks() {
-    let ms1 = run(&[100.0, 300.0]);
-    let targets = [
-        target_of(MONO, CHARGE, &ENVELOPE, 1.0, 97.0),
-        target_of(MONO, CHARGE, &ENVELOPE, 1.0, 304.0),
-        target_of(MONO, CHARGE, &ENVELOPE, 1.0, 500.0),
-    ];
+fn the_peak_scale_of_a_run_is_the_width_of_its_elution_peaks_and_its_detection_curve() {
+    let apexes: Vec<f64> = (0..8).map(|k| 40.0 + 70.0 * f64::from(k)).collect();
+    let ms1 = censored_run(&apexes);
+    let mut targets: Vec<LfqTarget> = apexes
+        .iter()
+        .map(|&a| target_of(MONO, CHARGE, &WIDE, 1.0, a + 3.0))
+        .collect();
     let scale = peak_scale(&ms1, &targets, &settings()).expect("scale");
     assert!(
         (scale.sd_s - PEAK_SD_S).abs() / PEAK_SD_S < 0.05,
         "{scale:?}"
     );
     assert!((scale.step_s - STEP_S).abs() < 1e-9);
-    assert_eq!(peak_scale(&ms1, &targets[2..], &settings()), None);
-    assert_eq!(peak_scale(&ms1, &[], &settings()), None);
+    let d = scale.detection;
+    assert!(
+        (d.threshold - 1.0).abs() < 0.15 && d.noise < 0.2 && d.floor < 0.05,
+        "{d:?}"
+    );
+    assert_eq!(
+        peak_scale(&ms1, &targets[..1], &settings()),
+        None,
+        "too few isotopes near the limit"
+    );
+    targets.truncate(0);
+    assert_eq!(peak_scale(&ms1, &targets, &settings()), None);
+    let without_censoring = run(&[100.0, 300.0]);
+    let narrow = [target_of(MONO, CHARGE, &ENVELOPE, 1.0, 97.0)];
+    assert_eq!(peak_scale(&without_censoring, &narrow, &settings()), None);
 }
 
 #[test]
@@ -111,6 +164,7 @@ fn the_smoothing_and_the_climb_follow_the_peak_width() {
     let scale = PeakScale {
         sd_s: 6.0,
         step_s: 0.4,
+        detection: DETECTION,
     };
     let p = params_at(&settings(), scale, 50.0);
     assert_eq!(p.rt_window_s, 50.0);
@@ -131,6 +185,7 @@ fn a_match_is_looked_for_within_a_peak_width_of_its_spectrum() {
     let scale = PeakScale {
         sd_s: 5.0,
         step_s: 0.5,
+        detection: DETECTION,
     };
     let (sd, window) = match_prior(&settings(), scale);
     assert!((sd - FWHM_PER_SD * 5.0).abs() < 1e-12);
@@ -147,6 +202,7 @@ fn a_transfer_is_looked_for_within_the_prediction_error_and_a_peak_width() {
     let scale = PeakScale {
         sd_s: 3.0,
         step_s: 0.5,
+        detection: DETECTION,
     };
     let t = Transfer {
         group: 5,

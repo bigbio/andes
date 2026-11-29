@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use model::stats::{median_mut, Even};
 use quant::decoys::{probes, Hypothesis, Probe};
-use quant::envelope::{elution_sd_s, pattern_trace, quantify_envelope, PeakSearch};
+use quant::envelope::{
+    elution_sd_s, pattern_trace, quantify_envelope, Detection, DetectionCounts, PeakSearch,
+};
 use quant::evidence::Prior;
 use quant::lfq::{FeatureQuant, LfqParams, LfqTarget};
 use quant::ms1::Ms1RunIndex;
@@ -37,6 +39,8 @@ pub(super) struct PeakScale {
     pub(super) sd_s: f64,
     /// The median time between MS1 scans, in seconds.
     pub(super) step_s: f64,
+    /// How the run records a signal near the detection limit of a scan.
+    pub(super) detection: Detection,
 }
 
 /// The pattern signal is smoothed with a Gaussian of this many elution-peak standard
@@ -111,8 +115,8 @@ fn half_window(prior_sd_s: f64, scale: PeakScale) -> f64 {
     .half_window()
 }
 
-/// The width of the elution peaks of a run: the median over the pattern traces around its
-/// matches.
+/// The width of the elution peaks of a run, the median over the pattern traces around its
+/// matches, and its detection curve, from the isotopes of the same features.
 fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> Option<PeakScale> {
     let step_s = ms1.median_scan_spacing()?;
     let params = LfqParams {
@@ -127,7 +131,22 @@ fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> 
         })
         .collect();
     let sd_s = median_mut(&mut widths, Even::Upper)?;
-    (sd_s.is_finite() && sd_s > 0.0).then_some(PeakScale { sd_s, step_s })
+    let detection = targets
+        .par_iter()
+        .fold(DetectionCounts::default, |mut counts, t| {
+            counts.count(ms1, t, &params);
+            counts
+        })
+        .reduce(DetectionCounts::default, |mut a, b| {
+            a.merge(&b);
+            a
+        })
+        .fit()?;
+    (sd_s.is_finite() && sd_s > 0.0).then_some(PeakScale {
+        sd_s,
+        step_s,
+        detection,
+    })
 }
 
 /// The feature at `probe`: the ion's own m/z or a decoy's, around the probe's time.
@@ -147,6 +166,7 @@ fn feature_at(
     let search = PeakSearch {
         prior_sd_s: probe.s,
         peak_sd_s: scale.sd_s,
+        detection: scale.detection,
     };
     quantify_envelope(ms1, &at, probe.mz, &params, search)
 }
@@ -227,6 +247,7 @@ fn linear_apex(
             let search = PeakSearch {
                 prior_sd_s: sd,
                 peak_sd_s: scale.sd_s,
+                detection: scale.detection,
             };
             quantify_envelope(ms1, &target, anchor.mono_mz, &params, search)
         })
@@ -300,8 +321,8 @@ pub(super) fn matched(
         let Some(scale) = peak_scale(&ms1, &targets, settings) else {
             log::warn!(
                 target: "xl-quant",
-                "{}: no elution peak width could be estimated around its {} identifications, \
-                 so nothing is quantified in it",
+                "{}: no elution peak width or detection curve could be estimated around its {} \
+                 identifications, so nothing is quantified in it",
                 run.stem,
                 targets.len()
             );
@@ -330,11 +351,15 @@ pub(super) fn matched(
             .collect();
         log::debug!(
             target: "xl-quant",
-            "{}: elution peak sd {:.1} s at {:.2} s between MS1 scans; {} of {} matches and {} \
-             of {} linear anchors with a feature [{:.2}s]",
+            "{}: elution peak sd {:.1} s at {:.2} s between MS1 scans; detection threshold {:.2} \
+             detection limits, log noise {:.2}, floor {:.2}; {} of {} matches and {} of {} linear \
+             anchors with a feature [{:.2}s]",
             run.stem,
             scale.sd_s,
             scale.step_s,
+            scale.detection.threshold,
+            scale.detection.noise,
+            scale.detection.floor,
             ids.iter().filter(|&&i| features[i].0.is_some()).count(),
             ids.len(),
             linear[r].len(),

@@ -11,10 +11,19 @@ const SIGMA_S: f64 = 4.0;
 /// of the peaks of the run.
 const SEARCH: PeakSearch = search(2.0 * SIGMA_S);
 
+/// The synthetic scans record every isotope above an intensity of one, far below their
+/// detection limits, so the detection curve barely matters to them.
+const DETECTION: Detection = Detection {
+    floor: 0.0,
+    threshold: 1.0,
+    noise: 1.0,
+};
+
 const fn search(prior_sd_s: f64) -> PeakSearch {
     PeakSearch {
         prior_sd_s,
         peak_sd_s: SIGMA_S,
+        detection: DETECTION,
     }
 }
 
@@ -190,7 +199,7 @@ fn the_apex_of_a_noisy_peak_is_found_from_an_anchor_on_its_flank() {
             let rt = i as f64;
             let g = (-0.5 * ((rt - 100.0) / SIGMA_S).powi(2)).exp();
             let jitter = if i % 2 == 0 { 1.5 } else { 0.5 };
-            let peaks = ENVELOPE
+            let mut peaks: Vec<(f64, f32)> = ENVELOPE
                 .iter()
                 .enumerate()
                 .map(|(k, share)| {
@@ -199,6 +208,8 @@ fn the_apex_of_a_noisy_peak_is_found_from_an_anchor_on_its_flank() {
                 })
                 .filter(|p| p.1 > 1.0)
                 .collect();
+            peaks.extend([(400.0, 50.0), (1500.0, 50.0)]);
+            peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
             Ms1Scan {
                 rt,
                 peaks,
@@ -321,5 +332,176 @@ fn isotopes_below_the_detection_limit_do_not_lower_the_amplitude() {
     assert!((envelope_amplitude(&areas, &ENVELOPE) - 5e6).abs() < 1e-3);
     let least_squares: f64 = areas.iter().zip(&ENVELOPE).map(|(a, e)| a * e).sum::<f64>()
         / ENVELOPE.iter().map(|e| e * e).sum::<f64>();
-    assert!(least_squares < 0.97 * 5e6, "a least-squares fit is pulled down: {least_squares}");
+    assert!(
+        least_squares < 0.97 * 5e6,
+        "a least-squares fit is pulled down: {least_squares}"
+    );
+}
+
+/// A Gaussian trace of `height` on a one-second grid around 60 s, as an instrument records
+/// it: the scans where it is below `limit` have no centroid. Returns the retention times, the
+/// recorded trace, the trace without censoring and the detection limit of every scan.
+fn censored_trace(height: f64, limit: f64) -> (Vec<f64>, Vec<f32>, Vec<f32>, Vec<f64>) {
+    let rt: Vec<f64> = (0..121).map(f64::from).collect();
+    let full: Vec<f32> = rt
+        .iter()
+        .map(|&t| (height * (-0.5 * ((t - 60.0) / SIGMA_S).powi(2)).exp()) as f32)
+        .collect();
+    let recorded = full
+        .iter()
+        .map(|&v| if f64::from(v) >= limit { v } else { 0.0 })
+        .collect();
+    (rt, recorded, full, vec![limit; 121])
+}
+
+fn bounds_at_60() -> PeakBounds {
+    let reach = (BOUND_PEAK_SDS * SIGMA_S).round() as usize;
+    PeakBounds {
+        apex: 60,
+        left: 60 - reach,
+        right: 60 + reach,
+    }
+}
+
+#[test]
+fn the_log_normal_cdf_matches_the_normal_distribution_into_both_tails() {
+    for (z, expected) in [(0.0f64, 0.5f64), (-3.0, 0.001_349_9), (2.0, 0.977_25)] {
+        assert!(
+            (log_normal_cdf(z).exp() - expected).abs() / expected < 1e-4,
+            "{z}"
+        );
+    }
+    assert!(
+        (log_normal_cdf(-30.0) - (-454.321_2)).abs() < 0.01,
+        "{}",
+        log_normal_cdf(-30.0)
+    );
+}
+
+/// A trace censored exactly at the detection limit: a detection curve with little noise.
+const EXACT_CUT: Detection = Detection {
+    floor: 0.0,
+    threshold: 1.0,
+    noise: 0.05,
+};
+
+#[test]
+fn the_detection_curve_is_recovered_from_its_counts() {
+    let truth = Detection {
+        floor: 0.25,
+        threshold: 3.0,
+        noise: 0.6,
+    };
+    let mut counts = DetectionCounts::default();
+    for b in 0..counts.recorded.len() {
+        let p = truth.recorded((b as f64 + 0.5) * DETECTION_STEP_LIMITS);
+        counts.recorded[b] = (10_000.0 * p).round() as u32;
+        counts.missed[b] = 10_000 - counts.recorded[b];
+    }
+    let d = counts.fit().expect("curve");
+    assert!((d.floor - 0.25).abs() < 0.02, "{d:?}");
+    assert!(
+        (d.threshold - 3.0).abs() < 0.1 && (d.noise - 0.6).abs() < 0.05,
+        "{d:?}"
+    );
+    let mut twice = counts.clone();
+    twice.merge(&counts);
+    assert_eq!(twice.recorded[30], 2 * counts.recorded[30]);
+    assert_eq!(DetectionCounts::default().fit(), None);
+}
+
+/// The envelope of a heavy cross-link, whose last isotopes are a few percent of the largest.
+const WIDE: [f64; 8] = [0.04, 0.15, 0.30, 0.28, 0.17, 0.05, 0.01, 0.003];
+
+#[test]
+fn the_isotopes_of_a_strong_feature_are_counted_against_the_detection_limit() {
+    let mut scans = Vec::new();
+    for i in 0..240 {
+        let rt = i as f64;
+        let g = (-0.5 * ((rt - 100.0) / SIGMA_S).powi(2)).exp();
+        let mut peaks: Vec<(f64, f32)> = (0..40).map(|j| (300.0 + j as f64, 1000.0)).collect();
+        for (k, share) in WIDE.iter().enumerate() {
+            let v = 1e6 * share * g;
+            if v >= 1000.0 {
+                peaks.push((MONO + k as f64 * ISOTOPE / f64::from(CHARGE), v as f32));
+            }
+        }
+        peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        scans.push(Ms1Scan {
+            rt,
+            peaks,
+            ..Ms1Scan::default()
+        });
+    }
+    let index = Ms1RunIndex::new(scans);
+    let mut counts = DetectionCounts::default();
+    let wide = LfqTarget {
+        envelope: WIDE.to_vec(),
+        ..target(100.0)
+    };
+    counts.count(&index, &wide, &params());
+    let (recorded, missed): (u32, u32) = (counts.recorded.iter().sum(), counts.missed.iter().sum());
+    assert!(
+        recorded > 0 && missed > 0,
+        "{recorded} recorded, {missed} missed"
+    );
+    let below: u32 = counts.recorded[..(1.0 / DETECTION_STEP_LIMITS) as usize]
+        .iter()
+        .sum();
+    assert_eq!(below, 0, "nothing below the cut is recorded");
+}
+
+#[test]
+fn the_censored_area_of_a_peak_far_above_the_limit_is_its_integral() {
+    let (rt, recorded, _, limits) = censored_trace(1e6, 50.0);
+    let b = bounds_at_60();
+    let area = censored_area(&rt, &recorded, &limits, b, SIGMA_S, EXACT_CUT);
+    let integral = integrate(&rt, &recorded, b.left, b.right);
+    assert!(
+        (area - integral).abs() / integral < 0.005,
+        "{area} vs {integral}"
+    );
+}
+
+#[test]
+fn the_flanks_of_a_weak_peak_below_the_limit_do_not_lower_its_censored_area() {
+    let (rt, recorded, full, limits) = censored_trace(100.0, 50.0);
+    let b = bounds_at_60();
+    let truth = integrate(&rt, &full, b.left, b.right);
+    let zeros = integrate(&rt, &recorded, b.left, b.right);
+    assert!(
+        zeros < 0.85 * truth,
+        "the recorded scans alone lose the flanks: {zeros} vs {truth}"
+    );
+    let area = censored_area(&rt, &recorded, &limits, b, SIGMA_S, EXACT_CUT);
+    assert!((area - truth).abs() / truth < 0.05, "{area} vs {truth}");
+}
+
+#[test]
+fn one_centroid_among_scans_without_one_bounds_the_peak_by_the_detection_limit() {
+    let (rt, _, _, limits) = censored_trace(0.0, 50.0);
+    let mut spike = vec![0.0f32; rt.len()];
+    spike[60] = 60.0;
+    let b = bounds_at_60();
+    let area = censored_area(&rt, &spike, &limits, b, SIGMA_S, EXACT_CUT);
+    let shape: Vec<f32> = rt
+        .iter()
+        .map(|&t| (-0.5 * ((t - 60.0) / SIGMA_S).powi(2)).exp() as f32)
+        .collect();
+    let unit = integrate(&rt, &shape, b.left, b.right);
+    let fitted_to_the_centroid = 60.0 * unit;
+    assert!(
+        area < 0.9 * fitted_to_the_centroid,
+        "{area} vs {fitted_to_the_centroid}"
+    );
+    assert!(area < 1.1 * 50.0 * unit, "no higher than the limit: {area}");
+    let noisy = censored_area(&rt, &spike, &limits, b, SIGMA_S, DETECTION);
+    assert!(
+        noisy < 0.2 * fitted_to_the_centroid,
+        "with noise at the limit it is noise: {noisy}"
+    );
+    assert_eq!(
+        censored_area(&rt, &vec![0.0; rt.len()], &limits, b, SIGMA_S, EXACT_CUT),
+        0.0
+    );
 }

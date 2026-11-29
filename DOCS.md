@@ -1882,18 +1882,36 @@ amplitude of the envelope in the isotope intensities times their squared cosine,
 scan where one isotope alone has signal counts for little. The peak is integrated one full
 width at half maximum of the run's peaks to either side of the apex, or to a valley before
 that; the reach is the same for every feature of a run, because bounds read from a feature's
-own profile are narrower for a weak feature, whose flanks are lost in noise first. The
-quantity is the amplitude of the envelope in the isotope areas of the peak: the median of the
-area-to-envelope ratios of the isotopes, each weighted by its share of the envelope, which
-neither an isotope that another ion adds signal to nor one below the detection limit moves.
-It is divided by the share of the envelope that was traced.
+own profile are narrower for a weak feature, whose flanks are lost in noise first. The area
+of each isotope is a censored (Tobit) fit: the amplitude of a Gaussian of the run's peak width
+at the apex, times its area within the bounds, where a scan of the peak without a centroid
+at that isotope counts as a value the run's detection curve would not have recorded, not as
+zero; a recorded scan counts by its deviation from the Gaussian, with the noise of an
+intensity at the detection threshold. Near the detection limit the flanks of a peak go
+unrecorded; read as zeros they made weak features read low, by up to half, and left out they
+made noise read high, because the centroids that remain are the upward fluctuations. The
+quantity is the amplitude of the envelope in these
+isotope areas: the median of the area-to-envelope ratios of the isotopes, each weighted by
+its share of the envelope, which neither an isotope that another ion adds signal to nor one
+below the detection limit moves. It is divided by the share of the envelope that was traced.
 
-Nothing about the chromatography is a parameter. The width of the elution peaks of each run is
-estimated from the autocorrelation of the pattern traces around its identifications, which
-noise between scans does not change. It sets the smoothing (half a peak standard deviation),
-the search for the apex (the MS2 spectrum of a match was taken while its precursor eluted, so
-the apex is looked for within a peak width of it), the integration bounds and the extracted
-window.
+Nothing about the chromatography or the detector is a parameter. The width of the elution
+peaks of each run is estimated from the autocorrelation of the pattern traces around its
+identifications, which noise between scans does not change. It sets the smoothing (half a
+peak standard deviation), the search for the apex (the MS2 spectrum of a match was taken
+while its precursor eluted, so the apex is looked for within a peak width of it), the
+integration bounds and the extracted window. The detection curve of each run, the chance that
+a centroid of a given mean intensity is recorded, is read from the same features: where the
+strongest isotope is at least 10 detection limits high (the detection limit of a scan is the
+lowest intensity it records, its 5th percentile), it predicts every weaker isotope of the
+scan through the envelope, which needs no model of the elution peak. The share of those
+predictions that the scan records is fitted with a log-normal threshold, in detection limits,
+and a floor, the share recorded whatever the ion gives because another ion falls within the
+tolerance. On the Orbitrap runs of the HSA dilution the threshold is 2.3 to 3.1 detection
+limits with a log standard deviation of 0.7 to 0.9: an isotope predicted at the 5th
+percentile is mostly missed, and one at ten times that is nearly always recorded. The
+censored fit takes a missing centroid as an intensity below that threshold, with that noise.
+A run where either cannot be estimated is not quantified, with a warning.
 `--lfq-rt-window` and `--lfq-gaussian-width` replace the window and the smoothing; `--lfq-tol`
 and `--lfq-min-cosine` apply as for linear peptides.
 

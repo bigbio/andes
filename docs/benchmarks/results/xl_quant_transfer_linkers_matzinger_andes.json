@@ -214,6 +214,140 @@
        "false_transfer_rate": 0.3419
       }
      },
+     "at_quant_q_by_run": {
+      "0.01": {},
+      "0.05": {},
+      "0.1": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 24,
+        "false_transfers": 24
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 145,
+        "false_transfers": 2
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 5,
+        "false_transfers": 5
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 128,
+        "false_transfers": 4
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 5,
+        "false_transfers": 5
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 170,
+        "false_transfers": 7
+       }
+      },
+      "0.2": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 51,
+        "false_transfers": 51
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 196,
+        "false_transfers": 5
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 18,
+        "false_transfers": 18
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 175,
+        "false_transfers": 6
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 11,
+        "false_transfers": 11
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 251,
+        "false_transfers": 10
+       }
+      },
+      "0.3": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 79,
+        "false_transfers": 79
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 230,
+        "false_transfers": 5
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 39,
+        "false_transfers": 39
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 212,
+        "false_transfers": 9
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 24,
+        "false_transfers": 24
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 303,
+        "false_transfers": 10
+       }
+      },
+      "0.5": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 123,
+        "false_transfers": 123
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 270,
+        "false_transfers": 6
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 85,
+        "false_transfers": 85
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 246,
+        "false_transfers": 9
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 65,
+        "false_transfers": 65
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 343,
+        "false_transfers": 11
+       }
+      },
+      "1": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 178,
+        "false_transfers": 178
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 305,
+        "false_transfers": 9
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 137,
+        "false_transfers": 137
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 255,
+        "false_transfers": 9
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 117,
+        "false_transfers": 117
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 362,
+        "false_transfers": 13
+       }
+      }
+     },
      "view": "candidates before acceptance and peak claims"
     }
    },
@@ -306,6 +440,140 @@
        "transferred": 1352,
        "false_transfers": 461,
        "false_transfer_rate": 0.341
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {},
+      "0.05": {},
+      "0.1": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 24,
+        "false_transfers": 24
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 145,
+        "false_transfers": 2
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 5,
+        "false_transfers": 5
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 128,
+        "false_transfers": 4
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 5,
+        "false_transfers": 5
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 170,
+        "false_transfers": 7
+       }
+      },
+      "0.2": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 51,
+        "false_transfers": 51
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 196,
+        "false_transfers": 5
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 18,
+        "false_transfers": 18
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 175,
+        "false_transfers": 6
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 11,
+        "false_transfers": 11
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 251,
+        "false_transfers": 10
+       }
+      },
+      "0.3": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 79,
+        "false_transfers": 79
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 230,
+        "false_transfers": 5
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 39,
+        "false_transfers": 39
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 211,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 24,
+        "false_transfers": 24
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 303,
+        "false_transfers": 10
+       }
+      },
+      "0.5": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 123,
+        "false_transfers": 123
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 270,
+        "false_transfers": 6
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 85,
+        "false_transfers": 85
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 245,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 65,
+        "false_transfers": 65
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 343,
+        "false_transfers": 11
+       }
+      },
+      "1": {
+       "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1": {
+        "transferred": 178,
+        "false_transfers": 178
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 305,
+        "false_transfers": 9
+       },
+       "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2": {
+        "transferred": 137,
+        "false_transfers": 137
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 254,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3": {
+        "transferred": 117,
+        "false_transfers": 117
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 361,
+        "false_transfers": 12
+       }
       }
      },
      "view": "candidates before acceptance and peak claims"

@@ -503,7 +503,7 @@ def transfers(df, absent, levels=QUANT_Q_LEVELS):
     in the runs with a truth. Identified rows of absent residue pairs are identification errors and
     are counted apart. `by_run` gives both counts of each run with a truth. With a `quant_q`
     column, the transferred rows, the false transfers and their rate are also given at each limit
-    of `levels`. Where only some false transfers are known, the rate is a lower bound of the false
+    of `levels`, and per run in `at_quant_q_by_run`. Where only some false transfers are known, the rate is a lower bound of the false
     share in this one experiment. It is evidence about the q-value, not a test of it: an FDR is
     controlled in expectation, and the false share of one experiment may exceed it.
     """
@@ -533,6 +533,11 @@ def transfers(df, absent, levels=QUANT_Q_LEVELS):
             f"{lim:g}": {"transferred": int((q <= lim).sum()),
                          "false_transfers": int(tr.loc[q <= lim, "absent"].sum()),
                          "false_transfer_rate": round(float(tr.loc[q <= lim, "absent"].mean()), 4) if (q <= lim).any() else None}
+            for lim in levels
+        }
+        out["at_quant_q_by_run"] = {
+            f"{lim:g}": {run: {"transferred": int(len(g)), "false_transfers": int(g["absent"].sum())}
+                         for run, g in tr[q <= lim].groupby("run", sort=True)}
             for lim in levels
         }
     return out

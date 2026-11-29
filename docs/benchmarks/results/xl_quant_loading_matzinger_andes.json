@@ -351,7 +351,51 @@
      "false_transfers": 0,
      "false_transfer_rate": null,
      "identified": 2750,
-     "identified_absent": 75
+     "identified_absent": 75,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 272,
+       "identified_absent": 9
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 469,
+       "identified_absent": 18
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 8,
+       "identified_absent": 1
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 631,
+       "identified_absent": 12
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 16,
+       "identified_absent": 1
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 681,
+       "identified_absent": 18
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 673,
+       "identified_absent": 16
+      }
+     }
     }
    },
    "common": {
@@ -682,7 +726,51 @@
      "false_transfers": 0,
      "false_transfer_rate": null,
      "identified": 1151,
-     "identified_absent": 11
+     "identified_absent": 11,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 124,
+       "identified_absent": 1
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 207,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 3,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 265,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 10,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 266,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 276,
+       "identified_absent": 2
+      }
+     }
     }
    }
   },
@@ -1045,14 +1133,132 @@
      "false_transfer_rate": 0.0305,
      "identified": 2252,
      "identified_absent": 26,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 247,
+       "false_transfers": 8,
+       "identified": 259,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+       "transferred": 55,
+       "false_transfers": 1,
+       "identified": 2,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 193,
+       "false_transfers": 4,
+       "identified": 414,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 76,
+       "false_transfers": 5,
+       "identified": 22,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 177,
+       "false_transfers": 2,
+       "identified": 471,
+       "identified_absent": 8
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 83,
+       "false_transfers": 6,
+       "identified": 53,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 144,
+       "false_transfers": 4,
+       "identified": 511,
+       "identified_absent": 6
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 140,
+       "false_transfers": 4,
+       "identified": 520,
+       "identified_absent": 6
+      }
+     },
      "at_quant_q": {
       "0.01": {
        "transferred": 522,
+       "false_transfers": 8,
        "false_transfer_rate": 0.0153
       },
       "0.05": {
        "transferred": 1115,
+       "false_transfers": 34,
        "false_transfer_rate": 0.0305
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 49,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 70,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 5,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 128,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 12,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 123,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 135,
+        "false_transfers": 3
+       }
+      },
+      "0.05": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 247,
+        "false_transfers": 8
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+        "transferred": 55,
+        "false_transfers": 1
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 193,
+        "false_transfers": 4
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 76,
+        "false_transfers": 5
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 177,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 83,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 144,
+        "false_transfers": 4
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 140,
+        "false_transfers": 4
+       }
       }
      }
     }
@@ -1404,14 +1610,132 @@
      "false_transfer_rate": 0.0271,
      "identified": 2210,
      "identified_absent": 22,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 236,
+       "false_transfers": 6,
+       "identified": 259,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+       "transferred": 55,
+       "false_transfers": 1,
+       "identified": 2,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 181,
+       "false_transfers": 3,
+       "identified": 411,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 76,
+       "false_transfers": 5,
+       "identified": 22,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 168,
+       "false_transfers": 2,
+       "identified": 462,
+       "identified_absent": 6
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 83,
+       "false_transfers": 6,
+       "identified": 53,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 138,
+       "false_transfers": 3,
+       "identified": 497,
+       "identified_absent": 5
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 134,
+       "false_transfers": 3,
+       "identified": 504,
+       "identified_absent": 5
+      }
+     },
      "at_quant_q": {
       "0.01": {
        "transferred": 507,
+       "false_transfers": 6,
        "false_transfer_rate": 0.0118
       },
       "0.05": {
        "transferred": 1071,
+       "false_transfers": 29,
        "false_transfer_rate": 0.0271
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 49,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 69,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 5,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 125,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 12,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 118,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 129,
+        "false_transfers": 2
+       }
+      },
+      "0.05": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 236,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+        "transferred": 55,
+        "false_transfers": 1
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 181,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 76,
+        "false_transfers": 5
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 168,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 83,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 138,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 134,
+        "false_transfers": 3
+       }
       }
      }
     }
@@ -1777,7 +2101,57 @@
      "false_transfers": 0,
      "false_transfer_rate": null,
      "identified": 2252,
-     "identified_absent": 26
+     "identified_absent": 26,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 259,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 2,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 414,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 22,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 471,
+       "identified_absent": 8
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 53,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 511,
+       "identified_absent": 6
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 520,
+       "identified_absent": 6
+      }
+     }
     }
    },
    "common": {
@@ -2126,7 +2500,57 @@
      "false_transfers": 0,
      "false_transfer_rate": null,
      "identified": 2210,
-     "identified_absent": 22
+     "identified_absent": 22,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 259,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 2,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 411,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 22,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 462,
+       "identified_absent": 6
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 53,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 497,
+       "identified_absent": 5
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 504,
+       "identified_absent": 5
+      }
+     }
     }
    }
   },
@@ -2490,14 +2914,132 @@
      "false_transfer_rate": 0.027,
      "identified": 2353,
      "identified_absent": 26,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 274,
+       "false_transfers": 8,
+       "identified": 264,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+       "transferred": 55,
+       "false_transfers": 1,
+       "identified": 2,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 219,
+       "false_transfers": 4,
+       "identified": 432,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 83,
+       "false_transfers": 5,
+       "identified": 22,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 201,
+       "false_transfers": 2,
+       "identified": 496,
+       "identified_absent": 8
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 92,
+       "false_transfers": 6,
+       "identified": 54,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 169,
+       "false_transfers": 4,
+       "identified": 537,
+       "identified_absent": 6
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 164,
+       "false_transfers": 4,
+       "identified": 546,
+       "identified_absent": 6
+      }
+     },
      "at_quant_q": {
       "0.01": {
        "transferred": 554,
+       "false_transfers": 8,
        "false_transfer_rate": 0.0144
       },
       "0.05": {
        "transferred": 1257,
+       "false_transfers": 34,
        "false_transfer_rate": 0.027
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 50,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 70,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 5,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 134,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 12,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 135,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 148,
+        "false_transfers": 3
+       }
+      },
+      "0.05": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 274,
+        "false_transfers": 8
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+        "transferred": 55,
+        "false_transfers": 1
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 219,
+        "false_transfers": 4
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 83,
+        "false_transfers": 5
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 201,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 92,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 169,
+        "false_transfers": 4
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 164,
+        "false_transfers": 4
+       }
       }
      }
     }
@@ -2849,14 +3391,132 @@
      "false_transfer_rate": 0.024,
      "identified": 2307,
      "identified_absent": 22,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 263,
+       "false_transfers": 6,
+       "identified": 264,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+       "transferred": 55,
+       "false_transfers": 1,
+       "identified": 2,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 206,
+       "false_transfers": 3,
+       "identified": 429,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 83,
+       "false_transfers": 5,
+       "identified": 22,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 190,
+       "false_transfers": 2,
+       "identified": 486,
+       "identified_absent": 6
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 92,
+       "false_transfers": 6,
+       "identified": 54,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 162,
+       "false_transfers": 3,
+       "identified": 521,
+       "identified_absent": 5
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 157,
+       "false_transfers": 3,
+       "identified": 529,
+       "identified_absent": 5
+      }
+     },
      "at_quant_q": {
       "0.01": {
        "transferred": 537,
+       "false_transfers": 6,
        "false_transfer_rate": 0.0112
       },
       "0.05": {
        "transferred": 1208,
+       "false_transfers": 29,
        "false_transfer_rate": 0.024
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 50,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 69,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 5,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 130,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 12,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 129,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 142,
+        "false_transfers": 2
+       }
+      },
+      "0.05": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 263,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+        "transferred": 55,
+        "false_transfers": 1
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 206,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 83,
+        "false_transfers": 5
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 190,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 92,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 162,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 157,
+        "false_transfers": 3
+       }
       }
      }
     }
@@ -3223,14 +3883,132 @@
      "false_transfer_rate": 0.032,
      "identified": 2252,
      "identified_absent": 26,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 217,
+       "false_transfers": 8,
+       "identified": 259,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+       "transferred": 51,
+       "false_transfers": 1,
+       "identified": 2,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 160,
+       "false_transfers": 4,
+       "identified": 414,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 63,
+       "false_transfers": 5,
+       "identified": 22,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 161,
+       "false_transfers": 2,
+       "identified": 471,
+       "identified_absent": 8
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 73,
+       "false_transfers": 6,
+       "identified": 53,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 138,
+       "false_transfers": 3,
+       "identified": 511,
+       "identified_absent": 6
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 137,
+       "false_transfers": 3,
+       "identified": 520,
+       "identified_absent": 6
+      }
+     },
      "at_quant_q": {
       "0.01": {
        "transferred": 515,
+       "false_transfers": 8,
        "false_transfer_rate": 0.0155
       },
       "0.05": {
        "transferred": 1000,
+       "false_transfers": 32,
        "false_transfer_rate": 0.032
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 49,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 70,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 5,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 125,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 12,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 120,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 134,
+        "false_transfers": 3
+       }
+      },
+      "0.05": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 217,
+        "false_transfers": 8
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+        "transferred": 51,
+        "false_transfers": 1
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 160,
+        "false_transfers": 4
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 63,
+        "false_transfers": 5
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 161,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 73,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 138,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 137,
+        "false_transfers": 3
+       }
       }
      }
     }
@@ -3582,14 +4360,132 @@
      "false_transfer_rate": 0.028,
      "identified": 2210,
      "identified_absent": 22,
+     "by_run": {
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+       "transferred": 207,
+       "false_transfers": 6,
+       "identified": 259,
+       "identified_absent": 2
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+       "transferred": 51,
+       "false_transfers": 1,
+       "identified": 2,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+       "transferred": 151,
+       "false_transfers": 3,
+       "identified": 411,
+       "identified_absent": 4
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+       "transferred": 63,
+       "false_transfers": 5,
+       "identified": 22,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+       "transferred": 154,
+       "false_transfers": 2,
+       "identified": 462,
+       "identified_absent": 6
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+       "transferred": 73,
+       "false_transfers": 6,
+       "identified": 53,
+       "identified_absent": 0
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+       "transferred": 133,
+       "false_transfers": 2,
+       "identified": 497,
+       "identified_absent": 5
+      },
+      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+       "transferred": 131,
+       "false_transfers": 2,
+       "identified": 504,
+       "identified_absent": 5
+      }
+     },
      "at_quant_q": {
       "0.01": {
        "transferred": 502,
+       "false_transfers": 6,
        "false_transfer_rate": 0.012
       },
       "0.05": {
        "transferred": 963,
+       "false_transfers": 27,
        "false_transfer_rate": 0.028
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 49,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 69,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 5,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 123,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 12,
+        "false_transfers": 0
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 116,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 128,
+        "false_transfers": 2
+       }
+      },
+      "0.05": {
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng": {
+        "transferred": 207,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng": {
+        "transferred": 51,
+        "false_transfers": 1
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng": {
+        "transferred": 151,
+        "false_transfers": 3
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng": {
+        "transferred": 63,
+        "false_transfers": 5
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": {
+        "transferred": 154,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng": {
+        "transferred": 73,
+        "false_transfers": 6
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": {
+        "transferred": 133,
+        "false_transfers": 2
+       },
+       "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": {
+        "transferred": 131,
+        "false_transfers": 2
+       }
       }
      }
     }

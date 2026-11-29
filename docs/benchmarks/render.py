@@ -635,13 +635,21 @@ def xlq_linker_runs(data):
 
 def xlq_linker_calibration(data):
     """Every transfer andes scored on the two-linker design, before acceptance and peak claims,
-    at q-value limits: the share of those false for certain is a lower bound of the false share
-    in this experiment."""
-    arms = data["xl_quant_transfer_linkers_matzinger_andes"]["arms"]
-    rows = [[lim, fmt(v["transferred"]), fmt(v["false_transfers"]), xlq_share(v["false_transfers"], v["transferred"])]
-            for lim, v in arms["andes_attempts"]["own"]["transfers"]["at_quant_q"].items()]
-    return table(["`quant_q` at most", "scored transfers", "false for certain", "share (lower bound)"],
-                 ["left", "right", "right", "right"], rows)
+    at q-value limits: those into a DSBU run are false peaks for certain, those of a cross-link
+    outside the library in a DSSO run are wrong identities. Their share is a lower bound of the
+    false share in this experiment."""
+    t = data["xl_quant_transfer_linkers_matzinger_andes"]["arms"]["andes_attempts"]["own"]["transfers"]
+    linker = xlq_linker_of()
+    rows = []
+    for lim, v in t["at_quant_q"].items():
+        by_run = t["at_quant_q_by_run"][lim]
+        into_dsbu = sum(c["transferred"] for r, c in by_run.items() if linker[r] == "DSBU")
+        outside = sum(c["false_transfers"] for r, c in by_run.items() if linker[r] == "DSSO")
+        rows.append([lim, fmt(v["transferred"]), fmt(into_dsbu), xlq_share(into_dsbu, v["transferred"]),
+                     fmt(outside), xlq_share(into_dsbu + outside, v["transferred"])])
+    header = ["`quant_q` at most", "scored transfers", "into DSBU runs", "share",
+              "outside the library, in DSSO runs", "share of both"]
+    return table(header, ["left"] + ["right"] * 5, rows)
 
 
 def xlq_andes_replicates(data):

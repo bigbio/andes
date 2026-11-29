@@ -500,8 +500,8 @@ Reading the tables:
   run (its `aligned` and `false` peaks) and filters them only by peak quality, and the
   published apQuant values of the loading series are identifications alone. The transfer
   q-value of andes is measured on real absence on the
-  [runs of another linker](#runs-of-another-linker): the transfers false for certain are
-  9.9 % of those at q ≤ 0.1, at the limit, and 14 % at q ≤ 0.2.
+  [runs of another linker](#runs-of-another-linker): the false peaks there are 7.1 % of the
+  scored transfers at q ≤ 0.1 and 11 % at q ≤ 0.2, a lower bound that shows no violation.
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
   are not in the first row. The Skyline rows include their counterpart: 60 of the 638
   precursors of the document share a peak with another site of the same peptide pair.
@@ -877,18 +877,22 @@ The transfers andes reports, site-resolved, at each threshold:
 <!-- END generated: xl-quant-linker-reported -->
 
 Every transfer andes scored, before acceptance and peak claims, at limits of its q-value
-(`table-attempts`). These are the transfers the q-value is computed over:
+(`table-attempts`). These are the transfers the q-value is computed over. A transfer into a DSBU
+run is a false peak; one of a cross-link outside the library is a wrong identification carried
+into a DSSO run, which the transfer q-value does not judge. A row whose link sites are not
+resolved counts as outside the library only when its peptide pair is a library pair at none of
+their positions:
 
 <!-- BEGIN generated: xl-quant-linker-calibration (docs/benchmarks/render.py) -->
-| `quant_q` at most | scored transfers | false for certain | share (lower bound) |
-|---|---:|---:|---:|
-| 0.01 | 0 | 0 | — |
-| 0.05 | 0 | 0 | — |
-| 0.1 | 477 | 47 | 9.9 % |
-| 0.2 | 702 | 101 | 14.4 % |
-| 0.3 | 887 | 166 | 18.7 % |
-| 0.5 | 1,132 | 299 | 26.4 % |
-| 1 | 1,354 | 463 | 34.2 % |
+| `quant_q` at most | scored transfers | into DSBU runs | share | outside the library, in DSSO runs | share of both |
+|---|---:|---:|---:|---:|---:|
+| 0.01 | 0 | 0 | — | 0 | — |
+| 0.05 | 0 | 0 | — | 0 | — |
+| 0.1 | 477 | 34 | 7.1 % | 13 | 9.9 % |
+| 0.2 | 702 | 80 | 11.4 % | 21 | 14.4 % |
+| 0.3 | 887 | 142 | 16.0 % | 24 | 18.7 % |
+| 0.5 | 1,132 | 273 | 24.1 % | 26 | 26.4 % |
+| 1 | 1,354 | 432 | 31.9 % | 31 | 34.2 % |
 <!-- END generated: xl-quant-linker-calibration -->
 
 Per run, at the threshold 0.1:
@@ -904,12 +908,14 @@ Per run, at the threshold 0.1:
 | `20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3` | DSBU | 0 | 0 | 5 | 5 |
 <!-- END generated: xl-quant-linker-runs -->
 
-- **The q-value holds, near its limit at 0.1.** The transfers false for certain are a lower
-  bound of the false ones: an absent library cross-link in a DSSO run is not counted. At
-  q ≤ 0.1 they are 9.9 % of the scored transfers, at the limit; at 0.2 and 0.5 they are
-  14 % and 26 %, below it. One experiment's false share may exceed an FDR that holds in
-  expectation, so this is evidence, not a test. The synthetic run of the unit tests, where
-  the q-value was conservative by a factor of two to three, was milder than this design.
+- **No violation of the q-value is shown, and none of the margin the simulation had.** The
+  transfers false for certain are a lower bound of the false ones: an absent library cross-link
+  in a DSSO run is not counted. The false peaks alone, into DSBU runs, are 7.1 % of the scored
+  transfers at q ≤ 0.1, 11 % at 0.2 and 24 % at 0.5; with the wrong identities, 9.9 %, 14 % and
+  26 %. A lower bound below the limit does not show that the q-value holds; it only fails to
+  show that it does not, and one experiment's false share may exceed an FDR that holds in
+  expectation. The synthetic run of the unit tests, where the q-value was conservative by a
+  factor of two to three, was milder than this design.
 - **The transfers into DSBU runs are rare.** At the threshold 0.1, 32 of the 3,557 attempts
   into DSBU runs are accepted, against 425 of the 1,143 into DSSO runs. The false share comes
   from the three absent attempts for each present one.

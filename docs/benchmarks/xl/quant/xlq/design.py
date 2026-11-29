@@ -68,12 +68,16 @@ def _xl_eval(data_dir):
 def absence(dataset, data_dir):
     """`absent(row)` for the transfer designs, from the truth of docs/benchmarks/xl/eval.py.
 
-    A residue pair is absent from a run when that run's truth does not hold for it: for a
-    peptide-library truth (`lib:`), its peptide pair is not a library pair linked at the
-    designated residues; for the Clasen truth (`clasen:`), its proteins are not in one interaction
-    group of the run's batch; for the truth `none`, the run's sample holds no cross-link of the
-    searched linker (the same library cross-linked with another reagent), so every residue pair
-    is absent from it. A run whose truth is null is not scored.
+    A residue pair is absent from a run when that run's truth does not hold for it:
+    - peptide-library truth (`lib:`): its peptide pair is not a library pair linked at the
+      designated residues. A row whose link sites are not resolved (`site_resolved` false) is
+      absent only when its peptide pair is a library pair at none of their positions: its value is
+      the peak of the peptide pair, which may be the library cross-link whatever site its matches
+      name;
+    - Clasen truth (`clasen:`): its proteins are not in one interaction group of the run's batch;
+    - truth `none`: the run's sample holds no cross-link of the searched linker (the same library
+      cross-linked with another reagent), so every residue pair is absent from it.
+    A run whose truth is null is not scored.
 
     What a transferred row of an absent residue pair means depends on the design. Where the runs
     hold different real cross-links (Clasen batches, or runs of another linker), it is a false
@@ -96,12 +100,19 @@ def absence(dataset, data_dir):
             ap, bp = row.get("alpha_peptide"), row.get("beta_peptide")
             if not isinstance(ap, str) or not isinstance(bp, str):
                 raise ValueError("a peptide-library truth needs alpha_peptide/beta_peptide columns")
-            a_site, b_site = int(row["alpha_site"]), int(row["beta_site"])
-            r = SimpleNamespace(alpha_peptide=ap, alpha_site=a_site, alpha_site_kind=ap[a_site - 1],
-                                beta_peptide=bp, beta_site=b_site, beta_site_kind=bp[b_site - 1])
-        else:
-            r = SimpleNamespace(alpha_proteins=";".join(sorted(accessions(a))),
-                                beta_proteins=";".join(sorted(accessions(b))))
+            sites = ({(i, j) for i in range(1, len(ap) + 1) for j in range(1, len(bp) + 1)} if unresolved(row)
+                     else {(int(row["alpha_site"]), int(row["beta_site"]))})
+            return not any(tr.is_true(SimpleNamespace(alpha_peptide=ap, alpha_site=i, alpha_site_kind=ap[i - 1],
+                                                      beta_peptide=bp, beta_site=j, beta_site_kind=bp[j - 1]))
+                           for i, j in sites)
+        r = SimpleNamespace(alpha_proteins=";".join(sorted(accessions(a))),
+                            beta_proteins=";".join(sorted(accessions(b))))
         return not tr.is_true(r)
 
     return absent
+
+
+def unresolved(row):
+    """Whether a row is of an elution group whose link sites are not resolved (andes'
+    `site_resolved` false)."""
+    return str(row.get("site_resolved", True)).strip().lower() in ("false", "0")

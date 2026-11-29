@@ -633,6 +633,25 @@ class AnotherLinker(unittest.TestCase):
         flags = [absent(r) for _, r in self.rows().iterrows()]
         self.assertEqual(flags, [False, False, True, True, True, True])
 
+    def test_an_unresolved_group_is_absent_only_when_no_site_is_in_the_library(self):
+        """The library pair is AKAKA linked at K4 to GKQ at K2. A group whose sites are not
+        resolved, with K2/K2 as its representative and only candidate, may still be the library
+        cross-link, so it is not false; resolved at K2/K2 it is, and so is an unresolved group of
+        a peptide pair that is no library pair at any site."""
+        ev = design._xl_eval(".")
+        ev.truth_for("lib:toy").is_true = lambda r: (r.alpha_peptide, r.alpha_site, r.beta_peptide, r.beta_site) == (
+            "AKAKA", 4, "GKQ", 2)
+        absent = design.absence(self.MANIFEST[0], ".")
+
+        def row(resolved, beta="GKQ"):
+            return {"run": "own", "residue_pair": "P1:3 -- P2:2", "alpha_peptide": "AKAKA", "alpha_site": 2,
+                    "beta_peptide": beta, "beta_site": 2, "site_resolved": resolved,
+                    "site_candidates": "sp|P1|ONE:3 -- sp|P2|TWO:2"}
+        self.assertFalse(absent(row(False)))
+        self.assertFalse(absent(row(np.False_)), "the flag as Parquet gives it")
+        self.assertTrue(absent(row(True)), "a resolved group is its representative")
+        self.assertTrue(absent(row(False, beta="GRQ")))
+
     def test_reported_values_are_not_swept_and_candidates_are(self):
         """Four transfers, the threshold of the run 0.05: present at q 0.02 (accepted), absent at
         0.10 (above the threshold), absent at 0.03 (lost its peak to another group) and absent at

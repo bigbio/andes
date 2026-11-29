@@ -587,42 +587,42 @@ XLQ_LINKER_RUNS = (("0.01", "andes_t0.01"), ("0.05", "andes"), ("0.1", "andes_t0
                    ("0.5", "andes_t0.5"))
 
 
-def xlq_linker_of():
-    """Run -> linker of the two-linker design."""
+def xlq_linker_of(dataset):
+    """Run -> linker of a design of runs of another linker."""
     manifest = json.loads((HERE / "xl" / "quant" / "datasets.json").read_text(encoding="utf-8"))
-    return {r["run"]: r["linker"] for d in manifest if d["name"] == "transfer_linkers_matzinger" for r in d["runs"]}
+    return {r["run"]: r["linker"] for d in manifest if d["name"] == dataset for r in d["runs"]}
 
 
 def xlq_share(false, total):
     return "—" if not total else f"{100 * false / total:.1f} %"
 
 
-def xlq_linker_reported(data):
-    """andes on the library cross-linked with DSSO and with DSBU, searched for DSSO, one
+def xlq_linker_reported(data, dataset, other):
+    """andes on the library cross-linked with DSSO and with another linker, searched for DSSO, one
     quantification run per transfer q-value threshold: the transfers it reports. Every transfer
-    into a DSBU run is false; in a DSSO run, those of a cross-link outside the library are
-    (wrong identities carried into the run)."""
-    arms = data["xl_quant_transfer_linkers_matzinger_andes"]["arms"]
-    linker = xlq_linker_of()
+    into a run of the other linker is false; in a DSSO run, those of a cross-link outside the
+    library are (wrong identities carried into the run)."""
+    arms = data[f"xl_quant_{dataset}_andes"]["arms"]
+    linker = xlq_linker_of(dataset)
     rows = []
     for threshold, name in XLQ_LINKER_RUNS:
         by_run = arms[name]["own"]["transfers"]["by_run"]
         dsso = [c for r, c in by_run.items() if linker[r] == "DSSO"]
-        into_dsbu = sum(c["transferred"] for r, c in by_run.items() if linker[r] == "DSBU")
+        into_other = sum(c["transferred"] for r, c in by_run.items() if linker[r] == other)
         into_dsso = sum(c["transferred"] for c in dsso)
         outside = sum(c["false_transfers"] for c in dsso)
-        rows.append([threshold, fmt(into_dsso), fmt(outside), fmt(into_dsbu), fmt(into_dsso + into_dsbu),
-                     fmt(outside + into_dsbu), xlq_share(outside + into_dsbu, into_dsso + into_dsbu)])
+        rows.append([threshold, fmt(into_dsso), fmt(outside), fmt(into_other), fmt(into_dsso + into_other),
+                     fmt(outside + into_other), xlq_share(outside + into_other, into_dsso + into_other)])
     header = ["`--quant-transfer-fdr` of the run", "transfers into DSSO runs", "of these, outside the library",
-              "transfers into DSBU runs", "all transfers", "false for certain", "share"]
+              f"transfers into {other} runs", "all transfers", "false for certain", "share"]
     return table(header, ["left"] + ["right"] * 6, rows)
 
 
-def xlq_linker_runs(data):
-    """Per run of the two-linker design, at the transfer threshold 0.1: the values andes
-    identifies and transfers, and those that cannot be in the run."""
-    by_run = data["xl_quant_transfer_linkers_matzinger_andes"]["arms"]["andes_t0.1"]["own"]["transfers"]["by_run"]
-    linker = xlq_linker_of()
+def xlq_linker_runs(data, dataset, arm):
+    """Per run of a design of runs of another linker, in the arm of one transfer threshold: the
+    values andes identifies and transfers, and those that cannot be in the run."""
+    by_run = data[f"xl_quant_{dataset}_andes"]["arms"][arm]["own"]["transfers"]["by_run"]
+    linker = xlq_linker_of(dataset)
     empty = {"identified": 0, "identified_absent": 0, "transferred": 0, "false_transfers": 0}
     rows = [[f"`{run}`", linker[run], fmt(by_run.get(run, empty)["identified"]),
              fmt(by_run.get(run, empty)["identified_absent"]), fmt(by_run.get(run, empty)["transferred"]),
@@ -633,21 +633,21 @@ def xlq_linker_runs(data):
     return table(header, ["left", "left", "right", "right", "right", "right"], rows)
 
 
-def xlq_linker_calibration(data):
-    """Every transfer andes scored on the two-linker design, before acceptance and peak claims,
-    at q-value limits: those into a DSBU run are false peaks for certain, those of a cross-link
-    outside the library in a DSSO run are wrong identities. Their share is a lower bound of the
-    false share in this experiment."""
-    t = data["xl_quant_transfer_linkers_matzinger_andes"]["arms"]["andes_attempts"]["own"]["transfers"]
-    linker = xlq_linker_of()
+def xlq_linker_calibration(data, dataset, other):
+    """Every transfer andes scored on a design of runs of another linker, before acceptance and
+    peak claims, at q-value limits: those into a run of the other linker are false peaks for
+    certain, those of a cross-link outside the library in a DSSO run are wrong identities. Their
+    share is a lower bound of the false share in this experiment."""
+    t = data[f"xl_quant_{dataset}_andes"]["arms"]["andes_attempts"]["own"]["transfers"]
+    linker = xlq_linker_of(dataset)
     rows = []
     for lim, v in t["at_quant_q"].items():
         by_run = t["at_quant_q_by_run"][lim]
-        into_dsbu = sum(c["transferred"] for r, c in by_run.items() if linker[r] == "DSBU")
+        into_other = sum(c["transferred"] for r, c in by_run.items() if linker[r] == other)
         outside = sum(c["false_transfers"] for r, c in by_run.items() if linker[r] == "DSSO")
-        rows.append([lim, fmt(v["transferred"]), fmt(into_dsbu), xlq_share(into_dsbu, v["transferred"]),
-                     fmt(outside), xlq_share(into_dsbu + outside, v["transferred"])])
-    header = ["`quant_q` at most", "scored transfers", "into DSBU runs", "share",
+        rows.append([lim, fmt(v["transferred"]), fmt(into_other), xlq_share(into_other, v["transferred"]),
+                     fmt(outside), xlq_share(into_other + outside, v["transferred"])])
+    header = ["`quant_q` at most", "scored transfers", f"into {other} runs", "share",
               "outside the library, in DSSO runs", "share of both"]
     return table(header, ["left"] + ["right"] * 5, rows)
 
@@ -776,9 +776,9 @@ TABLES = {
     "xl-quant-hsa-andes-depth": xlq_andes_depth,
     "xl-quant-hsa-andes-run": xlq_andes_run,
     "xl-quant-clasen-andes": xlq_andes_clasen,
-    "xl-quant-linker-reported": xlq_linker_reported,
-    "xl-quant-linker-runs": xlq_linker_runs,
-    "xl-quant-linker-calibration": xlq_linker_calibration,
+    "xl-quant-linker-reported": lambda d: xlq_linker_reported(d, "transfer_linkers_matzinger", "DSBU"),
+    "xl-quant-linker-runs": lambda d: xlq_linker_runs(d, "transfer_linkers_matzinger", "andes_t0.1"),
+    "xl-quant-linker-calibration": lambda d: xlq_linker_calibration(d, "transfer_linkers_matzinger", "DSBU"),
     "xl-quant-hsa-replicates-andes": xlq_andes_replicates,
     "xl-quant-hsa-replicates-offsets": xlq_andes_replicate_offsets,
     "xl-quant-hsa-injections": xlq_injections,

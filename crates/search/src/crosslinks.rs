@@ -18,6 +18,7 @@ use crate::candidates::Candidate;
 use crate::fragments::index::ChunkFragmentIndex;
 use crate::engine::PreparedSearch;
 
+mod orientation;
 mod stub_mods;
 use stub_mods::StubMods;
 
@@ -1347,6 +1348,8 @@ fn search_spectrum_at(
         } else {
             (c.b, c.a)
         };
+        let (alpha, beta) =
+            orientation::capped_by_alternatives(alpha, beta, combos.iter().map(|o| (&o.a, &o.b)));
         let pa = &table.peptides[alpha.pep as usize];
         let pb = &table.peptides[beta.pep as usize];
         let theo = pa.peptide.mass()

@@ -126,7 +126,7 @@ references are downloaded. The three commands write the `xl_quant_*.json` files 
 
 ```bash
 cd xl/quant                                                    # docs/benchmarks/xl/quant
-python3 -m xlq.fetch "$XLBENCH_DATA" --references-only         # FASTA and published outputs, 14 MB
+python3 -m xlq.fetch "$XLBENCH_DATA" --references-only         # FASTA and published outputs, 560 MB
 S=ref/HSA_BS3_DDA_dilution.sky
 python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm skyline:skyline:$S \
@@ -201,7 +201,8 @@ python3 -I ../../render.py
 ```
 
 The Matzinger loading series (8 runs, 6 GB) is a dilution with one injection per load. Its
-truth table (the library) comes with `../fetch.py`; the MS1 signal of its runs is read from the
+truth table (the library) comes with `../fetch.py`; the published MS Annika + apQuant results
+(eight `.pdResult` files, 540 MB) with `xlq.fetch`; the MS1 signal of its runs is read from the
 `.ms1.parquet` files that `andes --lfq --quant-dir` writes:
 
 ```bash
@@ -211,10 +212,12 @@ python3 -m xlq.andes --dataset loading_matzinger --data "$XLBENCH_DATA" \
     --andes ../../../../target/release/andes --tag andes --threads 4
 F=results/andes/loading_matzinger/quant.xl.features.parquet
 python3 -m xlq.evaluate --dataset loading_matzinger --data "$XLBENCH_DATA" \
+    --arm ms_annika_apquant:pdresult:ref/loading_matzinger_pd \
     --arm andes:table:$F \
     --arm andes_identified:'table?evidence=identified':$F \
     --arm andes_any_site:table-any-site:$F \
     --arm andes_detected:'table?transferred_min_apex_to_threshold=1':$F \
+    --same-peak andes,ms_annika_apquant \
     --out ../../results/xl_quant_loading_matzinger_andes.json
 cp "$XLBENCH_DATA/results/andes/loading_matzinger/run.json" ../../results/xl_quant_loading_matzinger_andes_run.json
 M="$XLBENCH_DATA/ms1/loading_matzinger"; mkdir -p "$M"

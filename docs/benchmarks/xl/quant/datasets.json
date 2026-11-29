@@ -297,6 +297,40 @@
    "xl": "DSSO",
    "xl_fdr": 0.01
   },
+  "published": {
+   "ms_annika_apquant_10ng": {
+    "file": "ref/loading_matzinger_pd/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng.pdResult",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng.pdResult"
+   },
+   "ms_annika_apquant_25ng": {
+    "file": "ref/loading_matzinger_pd/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng.pdResult",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng.pdResult"
+   },
+   "ms_annika_apquant_50ng": {
+    "file": "ref/loading_matzinger_pd/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng.pdResult",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng.pdResult"
+   },
+   "ms_annika_apquant_100ng": {
+    "file": "ref/loading_matzinger_pd/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng.pdResult",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng.pdResult"
+   },
+   "ms_annika_apquant_200ng": {
+    "file": "ref/loading_matzinger_pd/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng.pdResult",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng.pdResult"
+   },
+   "ms_annika_apquant_400ng": {
+    "file": "ref/loading_matzinger_pd/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng.pdResult",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng.pdResult"
+   },
+   "ms_annika_apquant_600ng": {
+    "file": "ref/loading_matzinger_pd/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng.pdResult",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng.pdResult"
+   },
+   "ms_annika_apquant_800ng": {
+    "file": "ref/loading_matzinger_pd/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng.pdResult",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng.pdResult"
+   }
+  },
   "runs": [
    {
     "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng",

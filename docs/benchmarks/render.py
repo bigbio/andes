@@ -297,6 +297,7 @@ def xlq_andes_spread(data):
 
 
 XLQ_LOADING_ARMS = {
+    "ms_annika_apquant": "MS Annika + apQuant (published, each run on its own)",
     "andes": "andes, site-resolved elution groups",
     "andes_identified": "andes, the same without transfers",
     "andes_detected": "andes, transfers the run detects",
@@ -336,12 +337,13 @@ def xlq_loading_runs(data):
     runs = [r for d in manifest if d["name"] == "loading_matzinger" for r in d["runs"]]
     identified = arms["andes"]["own"]["identified_per_run"]
     values = arms["andes"]["own"]["values_per_run"]
+    published = arms["ms_annika_apquant"]["own"]["values_per_run"]
     signal = data["xl_quant_loading_matzinger_signal"]
     rows = [[f"{r['loaded_ng']:g} ng", fmt(signal["nominal_log2"][r["run"]], "+.2f"),
-             fmt(signal["log2_against_reference"][r["run"]], "+.2f"),
+             fmt(signal["log2_against_reference"][r["run"]], "+.2f"), fmt(published[r["run"]]),
              fmt(identified[r["run"]]), fmt(values[r["run"]])] for r in runs]
     header = ["load", "nominal log2 against 800 ng", "MS1 signal, log2 against 800 ng",
-              "andes: identified values", "andes: values with transfers"]
+              "MS Annika + apQuant: values", "andes: identified values", "andes: values with transfers"]
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
@@ -349,7 +351,9 @@ def xlq_loading_identities(data):
     """Values of cross-links outside the synthetic library, by evidence."""
     arms = data["xl_quant_loading_matzinger_andes"]["arms"]
     rows = []
-    for arm, label in (("andes", "site-resolved elution groups"), ("andes_any_site", "every elution group")):
+    for arm, label in (("ms_annika_apquant", "MS Annika + apQuant (published)"),
+                       ("andes", "andes, site-resolved elution groups"),
+                       ("andes_any_site", "andes, every elution group")):
         if arm not in arms:
             continue
         t = arms[arm]["own"]["identities"]
@@ -358,6 +362,22 @@ def xlq_loading_identities(data):
                      fmt(t["transferred"]), fmt(t["false_transfers"]), percent(t["false_transfer_rate"], 1)])
     header = ["values", "identified", "outside the library", "share", "transferred", "outside the library",
               "share"]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+def xlq_loading_same_peak(data):
+    """The steps of andes and of the published MS Annika + apQuant values on the peaks both
+    measure in the loading series."""
+    pair = data["xl_quant_loading_matzinger_andes"]["same_peak"]["andes,ms_annika_apquant"]
+    rows = []
+    for step, v in pair["steps"].items():
+        if not v["a"]["n"]:
+            continue
+        low, high = step.split(">")
+        rows.append([f"{float(low) * 800:g} to {float(high) * 800:g} ng ({fmt(v['expected_log2'], '+.2f')})",
+                     xlq_step_cell(v["a"]), xlq_spread_cell(v["a"]), xlq_step_cell(v["b"]), xlq_spread_cell(v["b"])])
+    header = ["step (nominal)", f"andes ({pair['precursors']} precursors): error of the median step", "spread",
+              "MS Annika + apQuant, same peaks: error of the median step", "spread"]
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
@@ -606,6 +626,7 @@ TABLES = {
     "xl-quant-loading-steps": xlq_loading_steps,
     "xl-quant-loading-runs": xlq_loading_runs,
     "xl-quant-loading-identities": xlq_loading_identities,
+    "xl-quant-loading-same-peak": xlq_loading_same_peak,
     "xl-quant-hsa-andes-against-top": lambda d: xlq_andes_against(d, "0.9"),
     "xl-quant-hsa-andes-identified": xlq_andes_identified,
     "xl-quant-hsa-curve": xlq_curve,

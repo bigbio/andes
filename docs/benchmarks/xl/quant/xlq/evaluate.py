@@ -12,7 +12,8 @@ diagnostic kinds read more, and neither is a result of the tool at the residue-p
 pair they name as representative, and `table-attempts` keeps every row with a value, also the
 features the tool measured and rejected. KIND `skyline` is a Skyline document with pseudo-peptide
 cross-links, read with the modification names of the dataset's `published.skyline_document`
-entry. A relative PATH is taken under --data. Every
+entry. KIND `pdresult` is a directory of Proteome Discoverer results with MS Annika and apQuant,
+one `.pdResult` per run (xlq/pdresult.py). A relative PATH is taken under --data. Every
 arm is scored on its own residue pairs and, with more than one arm, also on the residue pairs every
 arm quantifies (`common`). The `own` scores of an arm depend on that arm alone: adding or removing
 another arm does not change them. Only the choice of the `common` residue pairs looks across arms.
@@ -42,12 +43,17 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import design, keys, metrics, skyline, table
+from . import design, keys, metrics, pdresult, skyline, table
 from .keys import read_fasta
 
 
 def sha256(path):
+    """SHA-256 of a file; of a directory, over the names and hashes of its files in name order."""
     h = hashlib.sha256()
+    if Path(path).is_dir():
+        for f in sorted(p for p in Path(path).iterdir() if p.is_file()):
+            h.update(f"{f.name} {sha256(f)}\n".encode())
+        return h.hexdigest()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
@@ -99,6 +105,8 @@ def read_arm(kind, path, dataset, data_dir):
     base, filters = parse_kind(kind)
     if base in ("table", "table-any-site", "table-attempts"):
         df, counts = table.read(path, attempts=base == "table-attempts", any_site=base == "table-any-site")
+    elif base == "pdresult":
+        df, counts = pdresult.read_results(path, read_fasta(Path(data_dir) / dataset["fasta"]["file"]))
     elif base == "skyline":
         doc = dataset.get("published", {}).get("skyline_document")
         if doc is None:
@@ -107,7 +115,7 @@ def read_arm(kind, path, dataset, data_dir):
         proteins = read_fasta(Path(data_dir) / dataset["fasta"]["file"])
         df, counts = skyline.read_document(path, proteins, doc["spacer_mod"], doc["site_mod"])
     else:
-        raise ValueError(f"unknown arm kind {base!r} (table, table-any-site, table-attempts, skyline)")
+        raise ValueError(f"unknown arm kind {base!r} (table, table-any-site, table-attempts, skyline, pdresult)")
     kept = apply_filters(df, filters)
     if filters:
         counts = dict(counts, rows_before_filters=int(len(df)), rows_after_filters=int(len(kept)))
@@ -222,7 +230,8 @@ def main(argv=None):
                     sys.exit(f"--same-peak {spec}: expected two arm names of this call")
                 level_of = {r["run"]: r["level"] for r in dataset["runs"]}
                 result.setdefault("same_peak", {})[f"{first},{second}"] = metrics.same_peak_steps(
-                    tables[first], tables[second], level_of)
+                    tables[first], tables[second], level_of,
+                    dataset.get("injections_per_level", metrics.MIN_REPLICATES))
         except ValueError as e:
             sys.exit(f"{a.dataset}: {e}")
     write_json(a.out, result)

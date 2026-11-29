@@ -341,7 +341,7 @@ def _peak_key(df):
 SAME_PEAK_COLUMNS = ("alpha_peptide", "alpha_site", "beta_peptide", "beta_site", "charge", "apex_rt_s")
 
 
-def same_peak_steps(a, b, level_of):
+def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
     """The dilution steps of two tools on the values they both measure at one peak.
 
     A row of `a` and a row of `b` are one measurement when they name the same peptides, link
@@ -349,7 +349,7 @@ def same_peak_steps(a, b, level_of):
     apex of `a` lies within the peak bounds of `b`. On those rows each tool's step between
     neighbouring levels is summarised per precursor (the means of its log2 values at the two
     levels, against the expected ratio), with the bootstrap intervals of `_summary`; the
-    precursors need MIN_REPLICATES matched values at both levels. Differences between the tools
+    precursors need `injections` matched values at both levels (as for `dilution`). Differences between the tools
     here are differences of measurement, not of which values each reports.
     """
     need_a = [c for c in SAME_PEAK_COLUMNS if c not in a.columns]
@@ -377,7 +377,7 @@ def same_peak_steps(a, b, level_of):
             if low not in m.columns or high not in m.columns:
                 step[side] = _summary([])
                 continue
-            ok = (n[low] >= MIN_REPLICATES) & (n[high] >= MIN_REPLICATES)
+            ok = (n[low] >= injections) & (n[high] >= injections)
             step[side] = _summary((m.loc[ok, high] - m.loc[ok, low] - math.log2(high / low)).to_numpy())
         step["expected_log2"] = round(math.log2(high / low), 4)
         out["steps"][f"{low:g}>{high:g}"] = step

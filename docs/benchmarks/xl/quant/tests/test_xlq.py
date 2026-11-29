@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from xlq import design, evaluate, keys, metrics, published, signal, skyline, table  # noqa: E402
+from xlq import design, evaluate, keys, metrics, pdresult, published, signal, skyline, table  # noqa: E402
 
 PROTEIN = "MAKDEFGKHIKLMNPKQR"
 
@@ -633,6 +633,44 @@ class ClasenTransfers(unittest.TestCase):
         _, _, r = self.rates({"one": self.SHORT, "two": self.LONG, "three": self.OTHER})
         self.assertEqual(r["common_residue_pairs"], 0)
         self.assertEqual((r["key_matching"]["matched_sets"], r["key_matching"]["ambiguous_sets"]), (0, 1))
+
+
+class PdResult(unittest.TestCase):
+    """A Proteome Discoverer result with MS Annika cross-links and apQuant features."""
+    PROTEINS = {"P1": "MAKSSAARGLSAKSFDGRVSAKGMR", "P2": "QQKAGFVTR"}
+
+    def write(self, path, crosslinks, features, links):
+        import sqlite3
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE Crosslinks (ID, SequenceA, PositionA, SequenceB, PositionB, Confidence, Decoy)")
+            db.execute("CREATE TABLE CSMAqFeatures (Id, charge, Modification, Area, PeakApex, PeakStart, PeakEnd)")
+            db.execute("CREATE TABLE CrosslinksCSMAqFeatures (CrosslinksID, CrosslinksWorkflowId, "
+                       "CSMAqFeaturesWorkflowID, CSMAqFeaturesId)")
+            db.executemany("INSERT INTO Crosslinks VALUES (?, ?, ?, ?, ?, ?, ?)", crosslinks)
+            db.executemany("INSERT INTO CSMAqFeatures VALUES (?, ?, ?, ?, 20.5, 20.25, 21.0)", features)
+            db.executemany("INSERT INTO CrosslinksCSMAqFeatures VALUES (?, -1, -1, ?)", links)
+
+    def test_only_high_confidence_targets_with_an_area_are_read(self):
+        crosslinks = [(1, "[K]SSAAR", 1, "GLSA[K]SFDGR", 5, 3, 0), (2, "VSA[K]GMR", 4, "QQ[K]AGFVTR", 3, 3, 1),
+                      (3, "VSA[K]GMR", 4, "[K]SSAAR", 1, 2, 0), (4, "[K]SSAAR", 1, "GLSA[K]SFDGR", 5, 3, 0)]
+        features = [(10, 3, "", 5e5), (11, 3, "", 7e5), (12, 4, "", 0.0), (13, 3, "", 1e5), (14, 3, "", 9e5),
+                    (15, 3, "", 2e5)]
+        links = [(1, 10), (1, 14), (2, 11), (3, 13), (1, 12), (4, 10), (1, 15)]
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write(Path(tmp, "run_a.pdResult"), crosslinks, features, links)
+            df, counts = pdresult.read_results(tmp, self.PROTEINS)
+        self.assertEqual((counts["decoy"], counts["not_high"], counts["zero_area"]), (1, 1, 1))
+        self.assertEqual(counts["feature_of_two_cross_links"], 1)
+        self.assertEqual(counts["smaller_feature_of_a_precursor"], 2, "features 10 and 15 lose to 14")
+        self.assertEqual(len(df), 1)
+        row = df.iloc[0]
+        self.assertEqual((row["run"], row["quantity"], row["evidence"]), ("run_a", 9e5, "identified"))
+        self.assertEqual(row["residue_pair"], "P1:13 -- P1:3")
+        self.assertEqual((row["alpha_peptide"], row["alpha_site"], row["beta_site"]), ("KSSAAR", 1, 5))
+        self.assertEqual((row["charge"], row["apex_rt_s"], row["rt_start_s"], row["rt_stop_s"]),
+                         (3, 1230.0, 1215.0, 1260.0), "apQuant gives minutes")
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "no .pdResult"):
+            pdresult.read_results(tmp, self.PROTEINS)
 
 
 class Signal(unittest.TestCase):

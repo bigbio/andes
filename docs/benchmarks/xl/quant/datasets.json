@@ -281,6 +281,90 @@
   ]
  },
  {
+  "name": "loading_matzinger",
+  "project": "PXD029252",
+  "design": "dilution",
+  "linker": "DSSO",
+  "enzyme": "Trypsin",
+  "fasta": {
+   "file": "db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta",
+   "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta"
+  },
+  "reference_level": 1.0,
+  "injections_per_level": 1,
+  "normalise": false,
+  "search": {
+   "xl": "DSSO",
+   "xl_fdr": 0.01
+  },
+  "runs": [
+   {
+    "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng",
+    "level": 0.0125,
+    "loaded_ng": 10,
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng.raw",
+    "sha1": "787a9827ff7e187519dc6ef0b48089bd05419341"
+   },
+   {
+    "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng",
+    "level": 0.03125,
+    "loaded_ng": 25,
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng.raw",
+    "sha1": "e4b45a281b048f62e2dad1002e4460600bd761d7"
+   },
+   {
+    "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng",
+    "level": 0.0625,
+    "loaded_ng": 50,
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng.raw",
+    "sha1": "a4b64b4f080650e34a7d2f33c9f682dbd8814623"
+   },
+   {
+    "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng",
+    "level": 0.125,
+    "loaded_ng": 100,
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng.raw",
+    "sha1": "5c27b32181553a905c2d847a676f27f694c4809a"
+   },
+   {
+    "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng",
+    "level": 0.25,
+    "loaded_ng": 200,
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng.raw",
+    "sha1": "ba047ff155ab569d3849f2aa8ee9971b8cd64f0f"
+   },
+   {
+    "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng",
+    "level": 0.5,
+    "loaded_ng": 400,
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng.raw",
+    "sha1": "88d66748fc0948b6482dd0b634ca2a88248cfd62"
+   },
+   {
+    "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng",
+    "level": 0.75,
+    "loaded_ng": 600,
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng.raw",
+    "sha1": "c300b798c6f7a25fcc79e944d9c9d0020404b723"
+   },
+   {
+    "run": "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng",
+    "level": 1.0,
+    "loaded_ng": 800,
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng.raw",
+    "sha1": "e8dff18858a2de064ef30862e19e3dacf40b70eb"
+   }
+  ]
+ },
+ {
   "name": "transfer_matzinger",
   "design": "absence",
   "linker": "DSSO",

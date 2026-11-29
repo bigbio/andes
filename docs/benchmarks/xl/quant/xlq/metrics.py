@@ -118,6 +118,12 @@ def identified_per_run(df, runs):
     return {r: int(ident.get(r, 0)) for r in runs}
 
 
+def values_per_run(df, runs):
+    """The rows of each run, identified or transferred."""
+    n = df.groupby("run").size()
+    return {r: int(n.get(r, 0)) for r in runs}
+
+
 def _row_mean(X):
     """Mean of the finite values of each row; NaN for a row without any."""
     fin = np.isfinite(X)
@@ -143,40 +149,58 @@ def _ci95(err, stat):
     return [round(float(np.quantile(boot, 0.025)), 4), round(float(np.quantile(boot, 0.975)), 4)]
 
 
+def _spread(err):
+    """Median absolute deviation of log2 errors from their median."""
+    return np.median(np.abs(err - np.median(err)))
+
+
 def _summary(err):
     """Median error, median absolute error and share within 2x of log2 errors over residue pairs,
-    the medians with 95 % bootstrap intervals (`*_ci95`)."""
+    and `spread`, the median absolute deviation of the errors from their median; the medians with
+    95 % bootstrap intervals (`*_ci95`).
+
+    The spread needs no truth about how much of the sample reached the instrument: every
+    cross-link of a dilution level changes by the same factor, so a level that delivered more or
+    less than its nominal amount shifts the median error but not the spread around it."""
     err = np.asarray(err, float)
     if len(err) == 0:
-        return {"n": 0, "median_error": None, "median_abs_error": None, "within_2x": None,
-                "median_error_ci95": None, "median_abs_error_ci95": None}
+        return {"n": 0, "median_error": None, "median_abs_error": None, "within_2x": None, "spread": None,
+                "median_error_ci95": None, "median_abs_error_ci95": None, "spread_ci95": None}
     return {
         "n": int(len(err)),
         "median_error": round(float(np.median(err)), 4),
         "median_abs_error": round(float(np.median(np.abs(err))), 4),
         "within_2x": round(float(np.mean(np.abs(err) <= WITHIN)), 4),
+        "spread": round(float(_spread(err)), 4),
         "median_error_ci95": _ci95(err, np.median),
         "median_abs_error_ci95": _ci95(err, lambda e: np.median(np.abs(e))),
+        "spread_ci95": _ci95(err, _spread),
     }
 
 
 @_quiet
-def dilution(M, level_of, reference_level):
+def dilution(M, level_of, reference_level, injections=MIN_REPLICATES):
     """Accuracy of the log2 ratios of each dilution level against the reference level.
 
-    For a residue pair with at least MIN_REPLICATES values at a level and at the reference, the
+    For a residue pair with at least `injections` values at a level and at the reference, the
     observed log2 ratio is the difference of the replicate means and the expected one is
     log2(level / reference). Also: the least-squares slope of observed on expected (1 means no
     ratio compression; a shift common to every level, such as a reference level that reads low,
     goes into the intercept) and, per level, the share of residue pairs called changed at BH 5 %
     with the expected sign. `run_offsets` shows whether an injection differs from its replicates.
 
+    `injections` is the number of runs every level must have, MIN_REPLICATES unless the design
+    has one injection per level (1). With one, a ratio is that of two single values and nothing
+    is tested for a change (the `de_*` fields are null).
+
     `steps` gives the same error summary for each pair of neighbouring levels, the reference
-    among them, over the residue pairs with at least MIN_REPLICATES values at both: the observed
+    among them, over the residue pairs with at least `injections` values at both: the observed
     log2 ratio of the higher to the lower level against the expected one. A level that reads low
     or high as a whole then shows in the two steps that touch it and nowhere else, whereas it
     shifts every ratio when it is the reference.
     """
+    if injections not in (1, MIN_REPLICATES):
+        raise ValueError(f"dilution: injections must be 1 or {MIN_REPLICATES}, not {injections}")
     runs = list(M.columns)
     per_level_runs = {}
     for r in runs:
@@ -184,30 +208,33 @@ def dilution(M, level_of, reference_level):
     if reference_level not in per_level_runs:
         raise ValueError(f"dilution: no run has the reference level {reference_level:g} "
                          f"(levels: {', '.join(f'{v:g}' for v in sorted(per_level_runs))})")
-    thin = [f"{lvl:g}" for lvl, rs in sorted(per_level_runs.items()) if len(rs) < MIN_REPLICATES]
+    thin = [f"{lvl:g}" for lvl, rs in sorted(per_level_runs.items()) if len(rs) < injections]
     if thin:
-        raise ValueError(f"dilution: fewer than {MIN_REPLICATES} runs at level(s) {', '.join(thin)}")
+        raise ValueError(f"dilution: fewer than {injections} runs at level(s) {', '.join(thin)}")
     ref = per_level_runs[reference_level]
     levels = sorted(set(per_level_runs) - {reference_level})
     X = M.to_numpy(dtype=float)
     ref_cols = [runs.index(r) for r in ref]
-    ok_ref = np.isfinite(X[:, ref_cols]).sum(axis=1) >= MIN_REPLICATES
+    ok_ref = np.isfinite(X[:, ref_cols]).sum(axis=1) >= injections
     mean_ref = _row_mean(X[:, ref_cols])
     per_level, xs, ys, at_all = {}, [], [], ok_ref.copy()
     for lvl in levels:
         lvl_runs = per_level_runs[lvl]
         cols = [runs.index(r) for r in lvl_runs]
-        ok = ok_ref & (np.isfinite(X[:, cols]).sum(axis=1) >= MIN_REPLICATES)
+        ok = ok_ref & (np.isfinite(X[:, cols]).sum(axis=1) >= injections)
         at_all &= ok
         expected = math.log2(lvl / reference_level)
         obs = _row_mean(X[ok][:, cols]) - mean_ref[ok]
         s = _summary(obs - expected)
         s["expected_log2"] = round(expected, 4)
-        T = de_table(M, ref, lvl_runs, {}, lambda _: np.nan)
-        hit = (T["q"] <= DE_Q) & (np.sign(T["fc"]) == np.sign(expected))
-        s["de_tested"] = int(len(T))
-        s["de_called_expected_sign"] = int(hit.sum())
-        s["de_share"] = round(float(hit.mean()), 4) if len(T) else None
+        if injections >= MIN_REPLICATES:
+            T = de_table(M, ref, lvl_runs, {}, lambda _: np.nan)
+            hit = (T["q"] <= DE_Q) & (np.sign(T["fc"]) == np.sign(expected))
+            s["de_tested"] = int(len(T))
+            s["de_called_expected_sign"] = int(hit.sum())
+            s["de_share"] = round(float(hit.mean()), 4) if len(T) else None
+        else:
+            s["de_tested"] = s["de_called_expected_sign"] = s["de_share"] = None
         per_level[f"{lvl:g}"] = s
         xs.extend([expected] * int(ok.sum()))
         ys.extend(obs.tolist())
@@ -217,8 +244,8 @@ def dilution(M, level_of, reference_level):
     for low, high in zip(ordered, ordered[1:]):
         lo_cols = [runs.index(r) for r in per_level_runs[low]]
         hi_cols = [runs.index(r) for r in per_level_runs[high]]
-        ok = ((np.isfinite(X[:, lo_cols]).sum(axis=1) >= MIN_REPLICATES)
-              & (np.isfinite(X[:, hi_cols]).sum(axis=1) >= MIN_REPLICATES))
+        ok = ((np.isfinite(X[:, lo_cols]).sum(axis=1) >= injections)
+              & (np.isfinite(X[:, hi_cols]).sum(axis=1) >= injections))
         expected = math.log2(high / low)
         s = _summary(_row_mean(X[ok][:, hi_cols]) - _row_mean(X[ok][:, lo_cols]) - expected)
         s["expected_log2"] = round(expected, 4)

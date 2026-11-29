@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from xlq import design, evaluate, keys, metrics, published, skyline, table  # noqa: E402
+from xlq import design, evaluate, keys, metrics, published, signal, skyline, table  # noqa: E402
 
 PROTEIN = "MAKDEFGKHIKLMNPKQR"
 
@@ -274,6 +274,37 @@ class Metrics(unittest.TestCase):
             metrics.dilution(M, self.level_of, 2.0)
         with self.assertRaisesRegex(ValueError, "fewer than 2 runs"):
             metrics.dilution(M, dict(self.level_of, l1c=0.5), 1.0)
+        with self.assertRaisesRegex(ValueError, "injections must be 1 or 2"):
+            metrics.dilution(M, self.level_of, 1.0, injections=3)
+
+    def test_a_loading_series_has_one_injection_per_level(self):
+        rng = np.random.default_rng(5)
+        ng = [10, 50, 200, 800]
+        runs = [f"load_{n}ng" for n in ng]
+        level_of = {r: n / 800 for r, n in zip(runs, ng)}
+        rows = {f"P1:{i} -- P1:{i + 100}": [20 + np.log2(level_of[r]) + rng.normal(0, 0.02) for r in runs]
+                for i in range(30)}
+        M = pd.DataFrame.from_dict(rows, orient="index", columns=runs)
+        M.iloc[0, 0] = np.nan
+        with self.assertRaisesRegex(ValueError, "fewer than 2 runs"):
+            metrics.dilution(M, level_of, 1.0)
+        d = metrics.dilution(M, level_of, 1.0, injections=1)
+        self.assertEqual(d["residue_pairs_at_every_level"], 29)
+        self.assertEqual(d["levels"]["0.0125"]["n"], 29)
+        self.assertAlmostEqual(d["levels"]["0.0125"]["median_error"], 0.0, delta=0.05)
+        self.assertIsNone(d["levels"]["0.0125"]["de_share"], "one value per level tests nothing")
+        self.assertEqual(list(d["steps"]), ["0.0125>0.0625", "0.0625>0.25", "0.25>1"])
+        self.assertAlmostEqual(d["steps"]["0.0625>0.25"]["median_error"], 0.0, delta=0.05)
+        self.assertAlmostEqual(d["slope"], 1.0, delta=0.02)
+
+    def test_the_spread_does_not_see_a_level_that_delivered_less(self):
+        err = np.array([-0.3, -0.1, 0.0, 0.1, 0.3])
+        s, shifted = metrics._summary(err), metrics._summary(err - 1.5)
+        self.assertEqual(s["spread"], 0.1)
+        self.assertEqual(shifted["spread"], s["spread"])
+        self.assertEqual(shifted["median_error"], -1.5)
+        self.assertLessEqual(shifted["spread_ci95"][0], 0.1)
+        self.assertIsNone(metrics._summary([])["spread"])
 
     def test_run_shifts(self):
         runs = ["a", "b", "c"]
@@ -578,10 +609,52 @@ class ClasenTransfers(unittest.TestCase):
         own, _, _ = self.rates({"one": self.SHORT, "two": self.LONG, "three": self.OTHER})
         self.assertEqual(own, {"one": 1.0, "two": 0.0, "three": 0.0})
 
+    def test_a_dilution_with_a_truth_counts_the_values_outside_it(self):
+        runs = [{"run": f"d{n}", "level": lvl, "truth": "clasen:batch1"}
+                for n, lvl in enumerate([0.5, 1.0])]
+        manifest = [{"name": "toy", "design": "dilution", "reference_level": 1.0, "injections_per_level": 1,
+                     "fasta": {"file": "x.fasta"}, "runs": runs}]
+        rows = [{"run": r["run"], "precursor": f"p{key}/3", "residue_pair": key, "quantity": 2.0 ** (20 + r["level"]),
+                 "evidence": evidence}
+                for r in runs for key, evidence in ((self.OTHER, "identified"), (self.SHORT, "transferred"))]
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "m.json").write_text(json.dumps(manifest))
+            pd.DataFrame(rows).to_csv(Path(tmp, "a.tsv"), sep="\t", index=False)
+            with contextlib.redirect_stderr(io.StringIO()):
+                evaluate.main(["--dataset", "toy", "--data", tmp, "--manifest", str(Path(tmp, "m.json")),
+                               "--arm", "a:table:a.tsv", "--out", str(Path(tmp, "r.json"))])
+            own = json.loads(Path(tmp, "r.json").read_text())["arms"]["a"]["own"]
+        self.assertEqual((own["identities"]["identified"], own["identities"]["identified_absent"]), (2, 0))
+        self.assertEqual((own["identities"]["transferred"], own["identities"]["false_transfers"]), (2, 2))
+        self.assertNotIn("precision", own, "one injection per level has no replicate CV")
+        self.assertEqual(own["dilution"]["residue_pairs_at_every_level"], 2)
+
     def test_chained_keys_are_not_one_common_residue_pair(self):
         _, _, r = self.rates({"one": self.SHORT, "two": self.LONG, "three": self.OTHER})
         self.assertEqual(r["common_residue_pairs"], 0)
         self.assertEqual((r["key_matching"]["matched_sets"], r["key_matching"]["ambiguous_sets"]), (0, 1))
+
+
+class Signal(unittest.TestCase):
+    def write(self, path, rts, totals):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        mz = [[400.0, 500.0] for _ in rts]
+        intensity = [[t / 2, t / 2] for t in totals]
+        pq.write_table(pa.table({"native_id": [f"scan={i}" for i in range(len(rts))], "rt_s": rts,
+                                 "mz": mz, "intensity": pa.array(intensity, pa.list_(pa.float32()))}), path)
+
+    def test_the_signal_of_a_run_is_its_median_scan_inside_the_elution_window(self):
+        rts = [float(t) for t in range(100)]
+        top = [1.0] * 10 + [1000.0] * 80 + [1.0] * 10
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write(Path(tmp, "hi.ms1.parquet"), rts, top)
+            self.write(Path(tmp, "lo.ms1.parquet"), rts, [v / 8 if 10 <= i < 90 else 50.0 for i, v in enumerate(top)])
+            scans = {r: signal.scan_signal(Path(tmp, f"{r}.ms1.parquet")) for r in ("hi", "lo")}
+        self.assertEqual(list(scans["hi"][1][:2]), [1.0, 1.0])
+        out = signal.run_signals(scans, ["hi"])
+        self.assertEqual(out["window_s"], [17.0, 82.0], "the middle 80 % of the summed signal")
+        self.assertEqual(out["log2_against_reference"], {"hi": 0.0, "lo": -3.0})
 
 
 def strict_json(text):

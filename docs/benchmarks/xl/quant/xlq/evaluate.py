@@ -127,14 +127,20 @@ def score(df, dataset, data_dir, rollup, keep=None):
     out = {"depth": metrics.depth(df, M)}
     if dataset["design"] == "dilution":
         level_of = {r["run"]: r["level"] for r in dataset["runs"]}
-        out["dilution"] = metrics.dilution(M, level_of, dataset["reference_level"])
-        out["dilution_against"] = {f"{lvl:g}": metrics.dilution(M, level_of, lvl)
+        injections = dataset.get("injections_per_level", metrics.MIN_REPLICATES)
+        out["dilution"] = metrics.dilution(M, level_of, dataset["reference_level"], injections)
+        out["dilution_against"] = {f"{lvl:g}": metrics.dilution(M, level_of, lvl, injections)
                                    for lvl in dataset.get("other_reference_levels", [])}
         groups = {f"{lvl:g}": [r for r in runs if level_of[r] == lvl] for lvl in sorted(set(level_of.values()))}
-        out["precision"] = metrics.precision(M, groups)
-        out["precision_precursor"] = metrics.precision(P, groups)
-        out["run_offsets"] = metrics.run_offsets(P, groups)
+        groups = {lvl: rs for lvl, rs in groups.items() if len(rs) >= metrics.MIN_REPLICATES}
+        if groups:
+            out["precision"] = metrics.precision(M, groups)
+            out["precision_precursor"] = metrics.precision(P, groups)
+            out["run_offsets"] = metrics.run_offsets(P, groups)
         out["identified_per_run"] = metrics.identified_per_run(df, runs)
+        out["values_per_run"] = metrics.values_per_run(df, runs)
+        if any(r.get("truth") for r in dataset["runs"]):
+            out["identities"] = metrics.transfers(df, design.absence(dataset, data_dir))
     elif dataset["design"] == "replicates":
         groups = {}
         for r in dataset["runs"]:

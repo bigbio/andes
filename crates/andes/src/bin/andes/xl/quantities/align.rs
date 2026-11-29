@@ -297,9 +297,9 @@ fn robust_line(pairs: &[(f64, f64)]) -> Option<(f64, f64)> {
 /// Places each run that the joint fit left out for having fewer than `MIN_ANCHORS` anchors
 /// on the common time scale by a straight line (`robust_line`) through its anchors whose
 /// consensus time the aligned runs give, when it has at least `MIN_LINE_ANCHORS` of them.
-/// Its residual width is the scaled median absolute residual of the line, at least the floor
-/// of the joint fit, and it joins the component of the aligned runs it shares the most
-/// anchors with. A run of few identifications, such as the lowest load of a dilution, is
+/// The anchors are those of the component of aligned runs it shares the most anchors with,
+/// which it joins. Its residual width is the scaled median absolute residual of the line, at
+/// least the floor of the joint fit. A run of few identifications, such as the lowest load of a dilution, is
 /// then grouped and transferred into like the others.
 fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usize) -> Alignment {
     let mut runs = alignment.runs();
@@ -322,11 +322,25 @@ fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usiz
             .filter(|o| usize::from(o.run) == r && o.rt.is_finite())
             .map(|o| (o.precursor, o.rt))
             .collect();
+        let mut votes: BTreeMap<u32, usize> = BTreeMap::new();
+        for (p, _) in &own {
+            if let Some(&c) = component_of.get(p) {
+                *votes.entry(c).or_insert(0) += 1;
+            }
+        }
+        let Some(component) = votes
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+            .map(|(&c, _)| c)
+        else {
+            continue;
+        };
         let anchored: Vec<(u32, f64, f64)> = own
             .iter()
+            .filter(|(p, _)| component_of.get(p) == Some(&component))
             .filter_map(|&(p, rt)| {
                 let t = *alignment.consensus.get(p as usize)?;
-                (t.is_finite() && component_of.contains_key(&p)).then_some((p, t, rt))
+                t.is_finite().then_some((p, t, rt))
             })
             .collect();
         if anchored.len() < MIN_LINE_ANCHORS {
@@ -356,19 +370,6 @@ fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usiz
             .collect();
         let sd =
             median_mut(&mut residuals, Even::Mean).map_or(floor, |m| (MAD_TO_SD * m).max(floor));
-        let mut votes: BTreeMap<u32, usize> = BTreeMap::new();
-        for &(p, ..) in &anchored {
-            if let Some(&c) = component_of.get(&p) {
-                *votes.entry(c).or_insert(0) += 1;
-            }
-        }
-        let Some(component) = votes
-            .iter()
-            .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
-            .map(|(&c, _)| c)
-        else {
-            continue;
-        };
         run.map = Some(map);
         run.residual_sd = Some(vec![(lo, sd), (hi, sd)]);
         run.component = Some(component);

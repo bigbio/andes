@@ -464,7 +464,7 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
   replicates against the decoy at a shifted mass. In a digest of one protein the m/z of a
   cross-link at a random time holds even less than a shifted mass: the transfer q-values fell
   (median 0.014 against 0.022), 7 % more transfers were accepted and the centred CV rose from
-  25.5 % to 26.8 %. Not kept.
+  25.5 % to 26.8 % (at 4c5a440). Not kept.
 - Centring the replicate runs is in the [replicates](#replicates-of-one-sample) section.
 
 ### Replicates of one sample
@@ -472,8 +472,7 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
 `hsa_replicates` is a second set of runs of cross-linked HSA, of another year: ten injections
 of one digest and ten separate cross-linking reactions. Each group is run as an experiment of
 its own (`xlq.andes --group`, 31 GB of raw files a group), with the settings of the dilution
-series, by andes at 4c5a440: censored isotope areas, without the dropout rate that the
-dilution numbers above have. The
+series, by andes at eb69169, the version of the dilution numbers above. The
 reference is Skyline's published CV report of the same runs.
 Its areas are not published, so only the CVs can be set next to each other, and they are not
 the same quantity: the report gives the CV of the monoisotopic peak of every precursor of the
@@ -483,21 +482,21 @@ the precursors it has in every run.
 <!-- BEGIN generated: xl-quant-hsa-replicates-andes (docs/benchmarks/render.py) -->
 | replicates | runs | Skyline report: precursors | median CV | andes: precursors in every run | median CV | median CV, runs centred | without transfers | median CV | every elution group (diagnostic) | median CV | residue pairs in every run | share of its residue pairs | median CV | residue pairs called changed between halves |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| injection | 10 | 518 | 13.8 % | 245 | 13.0 % | 11.8 % | 21 | 7.5 % | 453 | 15.2 % | 102 | 69 % | 12.4 % | 0 of 135 |
-| reaction | 10 | 533 | 33.0 % | 237 | 38.5 % | 25.5 % | 41 | 37.5 % | 409 | 41.0 % | 101 | 55 % | 36.4 % | 0 of 165 |
+| injection | 10 | 518 | 13.8 % | 245 | 12.5 % | 11.7 % | 21 | 7.5 % | 453 | 14.8 % | 102 | 69 % | 11.4 % | 0 of 135 |
+| reaction | 10 | 533 | 33.0 % | 237 | 38.2 % | 25.4 % | 41 | 37.5 % | 409 | 40.1 % | 101 | 55 % | 36.4 % | 0 of 165 |
 <!-- END generated: xl-quant-hsa-replicates-andes -->
 
 - **Injection replicates.** The site-resolved precursors that andes has in all ten runs have a
   lower median CV than the report's, and there are half as many of them. With the groups whose
   sites are not resolved (the report counts site isomers as precursors too), the number is
-  close to the report's and the CV 1.4 points higher.
+  close to the report's and the CV 1.0 point higher.
 - **Match between runs makes the set complete.** Without transfers, few precursors have a
   value in every run.
 - **No false differential call.** Between two halves of the ten injections, split so that a
   drift over the injection order cancels, no residue pair is called changed.
-- **Reaction replicates.** As measured, andes has the higher CV, 38.5 % against the report's
+- **Reaction replicates.** As measured, andes has the higher CV, 38.2 % against the report's
   33.0 %. The ten reactions differ in overall signal: the offset of each run from the group
-  spans 1.2 log2 in the andes values (−0.50 to +0.68; 0.18 among the injections), which alone
+  spans 1.2 log2 in the andes values (−0.51 to +0.67; 0.18 among the injections), which alone
   makes a CV of 28 %. The paper gives its replicate areas "after integration and
   normalization" (Müller et al., J. Am. Soc. Mass Spectrom. 2018, Fig. 2) without naming the
   method, and the report does not say which areas its CVs are of.
@@ -507,20 +506,20 @@ the precursors it has in every run.
 <!-- BEGIN generated: xl-quant-hsa-replicates-offsets (docs/benchmarks/render.py) -->
 | replicates | offset of each run (log2, in run order) | identified values of each run | correlation | CV of the offsets alone |
 |---|---|---|---:|---:|
-| injection | +0.08, +0.09, +0.07, +0.09, +0.01, +0.02, +0.03, -0.00, -0.06, -0.09 | 200, 207, 201, 205, 89, 208, 217, 201, 191, 189 | 0.23 | 4 % |
-| reaction | -0.41, +0.26, +0.06, -0.34, +0.43, +0.05, -0.50, +0.43, +0.68, -0.20 | 162, 183, 224, 197, 235, 227, 170, 234, 235, 196 | 0.79 | 28 % |
+| injection | +0.07, +0.09, +0.07, +0.09, +0.01, +0.01, +0.03, -0.00, -0.07, -0.09 | 200, 207, 201, 205, 89, 208, 217, 201, 191, 189 | 0.19 | 4 % |
+| reaction | -0.44, +0.26, +0.08, -0.35, +0.41, +0.04, -0.51, +0.42, +0.67, -0.21 | 162, 183, 224, 197, 235, 227, 170, 234, 235, 196 | 0.80 | 28 % |
 <!-- END generated: xl-quant-hsa-replicates-offsets -->
 
   Every tool's raw areas carry them. Added in quadrature, the CV of the offsets (28 %), the
   injection CV of the report (13.8 %) and the variation of single cross-links from reaction
-  to reaction (about 23 %: andes's centred reaction CV of 25.5 % beside its injection CV of
-  11.8 %, a property of the reactions, not of a tool) give about 39 % for raw areas, which is
-  what andes reads raw. A raw report at 33.0 % would need far less of that variation than
+  to reaction (about 23 %: andes's centred reaction CV of 25.4 % beside its injection CV of
+  11.7 %, a property of the reactions, not of a tool) give about 39 % for raw areas, which is
+  close to what andes reads raw (38.2 %). A raw report at 33.0 % would need far less of that variation than
   the chemistry has; the report's CVs are of normalised areas, as the paper says of its
   replicate areas.
 - **With the runs centred** (each run shifted by its offset, the median deviation of its
-  precursors from their group means; column "runs centred"), the CV of andes is 25.5 % for
-  the reactions and 11.8 % for the injections, which the shift barely changes: against the
+  precursors from their group means; column "runs centred"), the CV of andes is 25.4 % for
+  the reactions and 11.7 % for the injections, which the shift barely changes: against the
   normalised report, andes is the more precise in both groups.
 - Result files: [`xl_quant_hsa_replicates_andes.json`](../../results/xl_quant_hsa_replicates_andes.json)
   and the run record of each group, `xl_quant_hsa_replicates_<group>_andes_run.json`.

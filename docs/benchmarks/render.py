@@ -193,6 +193,7 @@ XLQ_ARMS = {
 
 XLQ_ANDES_ARMS = {
     "skyline": "Skyline, every peak (as published)",
+    "skyline_idotp0.8": "Skyline, isotope dot product ≥ 0.8",
     "skyline_idotp0.9": "Skyline, isotope dot product ≥ 0.9",
     "skyline_identified": "Skyline, identified peaks only",
     "andes": "andes, site-resolved elution groups",
@@ -251,16 +252,23 @@ def xlq_andes_dilution(data, view):
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
+def xlq_step_cell(v):
+    """A step error with its 95 % bootstrap interval and the residue pairs behind it."""
+    ci = v.get("median_error_ci95")
+    interval = f" [{fmt(ci[0], '+.2f')}, {fmt(ci[1], '+.2f')}]" if ci else ""
+    return f"{fmt(v['median_error'], '+.2f')}{interval} ({v['n']})"
+
+
 def xlq_andes_steps(data):
     """The error of the log2 ratio between neighbouring levels, each arm on its own residue pairs."""
     arms = data["xl_quant_hsa_dilution_andes"]["arms"]
     rows, steps = [], {}
-    for arm in ("skyline", "skyline_idotp0.9", "andes", "andes_identified", "andes_detected", "andes_loq"):
+    for arm in ("skyline", "skyline_idotp0.8", "skyline_idotp0.9", "andes", "andes_identified", "andes_detected",
+                "andes_loq"):
         if arm not in arms:
             continue
         steps = arms[arm]["own"]["dilution"]["steps"]
-        rows.append([XLQ_ANDES_ARMS[arm],
-                     *[f"{fmt(v['median_error'], '+.2f')} ({v['n']})" for v in steps.values()]])
+        rows.append([XLQ_ANDES_ARMS[arm], *[xlq_step_cell(v) for v in steps.values()]])
     header = ["values", *[f"{k.replace('>', '× to ')}× (expected {fmt(v['expected_log2'], '+.2f')})"
                           for k, v in steps.items()]]
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)

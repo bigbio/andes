@@ -312,6 +312,16 @@ class Metrics(unittest.TestCase):
         self.assertEqual(M.shape, (0, 2))
         self.assertEqual(metrics.depth(pd.DataFrame(columns=["run", "precursor", "residue_pair", "quantity", "evidence"]), M)["residue_pairs"], 0)
 
+    def test_step_errors_carry_a_reproducible_bootstrap_interval(self):
+        rng = np.random.default_rng(3)
+        err = rng.normal(0.2, 0.3, 80)
+        a, b = metrics._summary(err), metrics._summary(err)
+        self.assertEqual(a, b)
+        lo, hi = a["median_error_ci95"]
+        self.assertTrue(lo < a["median_error"] < hi)
+        self.assertLess(hi - lo, 0.3)
+        self.assertEqual(metrics._summary([])["median_error_ci95"], None)
+
     def test_identified_per_run_counts_identified_rows_and_names_every_run(self):
         df = pd.DataFrame({"run": ["a", "a", "b", "b"], "evidence": ["identified", "identified", "transferred", "identified"]})
         self.assertEqual(metrics.identified_per_run(df, ["a", "b", "c"]), {"a": 2, "b": 1, "c": 0})

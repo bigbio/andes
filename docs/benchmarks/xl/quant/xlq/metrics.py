@@ -28,6 +28,10 @@ from quant_eval.rollup import median_polish  # noqa: E402
 DE_Q = 0.05
 WITHIN = 1.0
 MIN_REPLICATES = 2
+# Percentile bootstrap of the median errors over residue pairs: resamples and a fixed seed, so
+# that a result file is the same on every run.
+BOOTSTRAP_RESAMPLES = 2000
+BOOTSTRAP_SEED = 0
 QUANT_Q_LEVELS = (0.01, 0.05)
 NORMALISE_MIN_COMPLETE = 200
 NORMALISE_FALLBACK_SHARE = 0.9
@@ -132,15 +136,27 @@ def _row_cv(V):
     return np.where(n >= MIN_REPLICATES, sd / m, np.nan)
 
 
+def _ci95(err, stat):
+    """95 % percentile-bootstrap interval of `stat` over the residue pairs of `err`."""
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    boot = [stat(rng.choice(err, len(err))) for _ in range(BOOTSTRAP_RESAMPLES)]
+    return [round(float(np.quantile(boot, 0.025)), 4), round(float(np.quantile(boot, 0.975)), 4)]
+
+
 def _summary(err):
+    """Median error, median absolute error and share within 2x of log2 errors over residue pairs,
+    the medians with 95 % bootstrap intervals (`*_ci95`)."""
     err = np.asarray(err, float)
     if len(err) == 0:
-        return {"n": 0, "median_error": None, "median_abs_error": None, "within_2x": None}
+        return {"n": 0, "median_error": None, "median_abs_error": None, "within_2x": None,
+                "median_error_ci95": None, "median_abs_error_ci95": None}
     return {
         "n": int(len(err)),
         "median_error": round(float(np.median(err)), 4),
         "median_abs_error": round(float(np.median(np.abs(err))), 4),
         "within_2x": round(float(np.mean(np.abs(err) <= WITHIN)), 4),
+        "median_error_ci95": _ci95(err, np.median),
+        "median_abs_error_ci95": _ci95(err, lambda e: np.median(np.abs(e))),
     }
 
 

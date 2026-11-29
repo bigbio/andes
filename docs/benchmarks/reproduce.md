@@ -155,17 +155,19 @@ python3 -m xlq.andes --dataset hsa_dilution --data "$XLBENCH_DATA" \
 F=results/andes/hsa_dilution/quant.xl.features.parquet
 python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm skyline:skyline:$S \
+    --arm skyline_idotp0.8:'skyline?min_isotope_dotp=0.8':$S \
     --arm skyline_idotp0.9:'skyline?min_isotope_dotp=0.9':$S \
     --arm skyline_identified:'skyline?evidence=identified':$S \
     --arm andes:table:$F \
     --arm andes_identified:'table?evidence=identified':$F \
     --arm andes_any_site:table-any-site:$F \
+    --arm andes_detected:'table?transferred_min_apex_to_threshold=1':$F \
     --arm andes_loq:'table?min_apex_to_limit=6.8':$F \
     --out ../../results/xl_quant_hsa_dilution_andes.json
 cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hsa_dilution_andes_run.json
 ARMS=""
 for d in 0.5 0.6 0.7 0.8 0.85 0.9 0.95; do ARMS="$ARMS --arm skyline_idotp$d:skyline?min_isotope_dotp=$d:$S"; done
-ARMS="$ARMS --arm andes:table:$F"
+ARMS="$ARMS --arm andes:table:$F --arm andes_detected:table?transferred_min_apex_to_threshold=1:$F"
 for t in 0.004 0.007 0.012 0.017 0.022 0.036; do
   ARMS="$ARMS --arm andes_transfers$t:table?transferred_min_feature_score=$t:$F"
 done

@@ -274,6 +274,93 @@ def xlq_andes_steps(data):
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
+def xlq_spread_cell(v):
+    """The spread of a step's errors with its 95 % bootstrap interval."""
+    ci = v.get("spread_ci95")
+    interval = f" [{fmt(ci[0], '.2f')}, {fmt(ci[1], '.2f')}]" if ci else ""
+    return f"{fmt(v.get('spread'), '.2f')}{interval}"
+
+
+def xlq_andes_spread(data):
+    """The spread of the residue pairs' step ratios around their median, each arm on its own
+    residue pairs: an error that needs no truth about how much of each level was delivered."""
+    arms = data["xl_quant_hsa_dilution_andes"]["arms"]
+    rows, steps = [], {}
+    for arm in ("skyline", "skyline_idotp0.8", "skyline_idotp0.9", "andes", "andes_identified", "andes_detected",
+                "andes_loq"):
+        if arm not in arms:
+            continue
+        steps = arms[arm]["own"]["dilution"]["steps"]
+        rows.append([XLQ_ANDES_ARMS[arm], *[xlq_spread_cell(v) for v in steps.values()]])
+    header = ["values", *[f"{k.replace('>', '× to ')}×" for k in steps]]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+XLQ_LOADING_ARMS = {
+    "andes": "andes, site-resolved elution groups",
+    "andes_identified": "andes, the same without transfers",
+    "andes_detected": "andes, transfers the run detects",
+}
+
+
+def xlq_loading_steps(data):
+    """andes on the Matzinger loading series: per step between neighbouring loads, the error of
+    the step of the MS1 signal against the nominal one, and for each andes view the error of the
+    median step and the spread of the residue pairs' steps around it."""
+    arms = data["xl_quant_loading_matzinger_andes"]["arms"]
+    signal = data["xl_quant_loading_matzinger_signal"]
+    manifest = json.loads((HERE / "xl" / "quant" / "datasets.json").read_text(encoding="utf-8"))
+    run_of = {f"{r['level']:g}": r["run"] for d in manifest if d["name"] == "loading_matzinger" for r in d["runs"]}
+    views = [a for a in XLQ_LOADING_ARMS if a in arms]
+    rows = []
+    for step, first in arms[views[0]]["own"]["dilution"]["steps"].items():
+        low, high = step.split(">")
+        sig = signal["log2_against_reference"]
+        row = [f"{float(low) * 800:g} to {float(high) * 800:g} ng", fmt(first["expected_log2"], "+.2f"),
+               fmt(sig[run_of[high]] - sig[run_of[low]] - first["expected_log2"], "+.2f")]
+        for arm in views:
+            v = arms[arm]["own"]["dilution"]["steps"][step]
+            row += [xlq_step_cell(v), xlq_spread_cell(v)] if v["n"] else ["—", "—"]
+        rows.append(row)
+    header = ["step", "nominal log2 ratio", "MS1 signal: error of the step"]
+    for arm in views:
+        header += [f"{XLQ_LOADING_ARMS[arm]}: error of the median step", "spread"]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+def xlq_loading_runs(data):
+    """Per run of the loading series: its MS1 signal and its identified values, which no
+    quantity enters, next to its nominal load, and the values andes reports in it."""
+    arms = data["xl_quant_loading_matzinger_andes"]["arms"]
+    manifest = json.loads((HERE / "xl" / "quant" / "datasets.json").read_text(encoding="utf-8"))
+    runs = [r for d in manifest if d["name"] == "loading_matzinger" for r in d["runs"]]
+    identified = arms["andes"]["own"]["identified_per_run"]
+    values = arms["andes"]["own"]["values_per_run"]
+    signal = data["xl_quant_loading_matzinger_signal"]
+    rows = [[f"{r['loaded_ng']:g} ng", fmt(signal["nominal_log2"][r["run"]], "+.2f"),
+             fmt(signal["log2_against_reference"][r["run"]], "+.2f"),
+             fmt(identified[r["run"]]), fmt(values[r["run"]])] for r in runs]
+    header = ["load", "nominal log2 against 800 ng", "MS1 signal, log2 against 800 ng",
+              "andes: identified values", "andes: values with transfers"]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+def xlq_loading_identities(data):
+    """Values of cross-links outside the synthetic library, by evidence."""
+    arms = data["xl_quant_loading_matzinger_andes"]["arms"]
+    rows = []
+    for arm, label in (("andes", "site-resolved elution groups"), ("andes_any_site", "every elution group")):
+        if arm not in arms:
+            continue
+        t = arms[arm]["own"]["identities"]
+        rows.append([label, fmt(t["identified"]), fmt(t["identified_absent"]),
+                     percent(t["identified_absent"] / t["identified"], 1) if t["identified"] else "—",
+                     fmt(t["transferred"]), fmt(t["false_transfers"]), percent(t["false_transfer_rate"], 1)])
+    header = ["values", "identified", "outside the library", "share", "transferred", "outside the library",
+              "share"]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
 def xlq_andes_against(data, level):
     """The errors of each arm against another level of the dilution than the manifest's
     reference, on its own residue pairs."""
@@ -515,6 +602,10 @@ TABLES = {
     "xl-quant-hsa-andes": lambda d: xlq_andes_dilution(d, "own"),
     "xl-quant-hsa-andes-common": lambda d: xlq_andes_dilution(d, "common"),
     "xl-quant-hsa-andes-steps": xlq_andes_steps,
+    "xl-quant-hsa-andes-spread": xlq_andes_spread,
+    "xl-quant-loading-steps": xlq_loading_steps,
+    "xl-quant-loading-runs": xlq_loading_runs,
+    "xl-quant-loading-identities": xlq_loading_identities,
     "xl-quant-hsa-andes-against-top": lambda d: xlq_andes_against(d, "0.9"),
     "xl-quant-hsa-andes-identified": xlq_andes_identified,
     "xl-quant-hsa-curve": xlq_curve,

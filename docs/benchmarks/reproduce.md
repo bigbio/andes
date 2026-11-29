@@ -200,6 +200,33 @@ python3 -m xlq.evaluate --dataset hsa_replicates --data "$XLBENCH_DATA" \
 python3 -I ../../render.py
 ```
 
+The Matzinger loading series (8 runs, 6 GB) is a dilution with one injection per load. Its
+truth table (the library) comes with `../fetch.py`; the MS1 signal of its runs is read from the
+`.ms1.parquet` files that `andes --lfq --quant-dir` writes:
+
+```bash
+python3 -m xlq.fetch "$XLBENCH_DATA" --only loading_matzinger
+python3 ../fetch.py "$XLBENCH_DATA"                            # the library truth table
+python3 -m xlq.andes --dataset loading_matzinger --data "$XLBENCH_DATA" \
+    --andes ../../../../target/release/andes --tag andes --threads 4
+F=results/andes/loading_matzinger/quant.xl.features.parquet
+python3 -m xlq.evaluate --dataset loading_matzinger --data "$XLBENCH_DATA" \
+    --arm andes:table:$F \
+    --arm andes_identified:'table?evidence=identified':$F \
+    --arm andes_any_site:table-any-site:$F \
+    --arm andes_detected:'table?transferred_min_apex_to_threshold=1':$F \
+    --out ../../results/xl_quant_loading_matzinger_andes.json
+cp "$XLBENCH_DATA/results/andes/loading_matzinger/run.json" ../../results/xl_quant_loading_matzinger_andes_run.json
+M="$XLBENCH_DATA/ms1/loading_matzinger"; mkdir -p "$M"
+SPECTRA=""; for f in "$XLBENCH_DATA"/raw/20220204_E2_*noFAIMS_*ng.raw; do SPECTRA="$SPECTRA --spectrum $f"; done
+../../../../target/release/andes $SPECTRA \
+    --database "$XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta" \
+    --lfq --quant-dir "$M" --threads 4 --output-pin "$M/linear.pin"
+python3 -m xlq.signal --dataset loading_matzinger --ms1 "$M" \
+    --out ../../results/xl_quant_loading_matzinger_signal.json
+python3 -I ../../render.py
+```
+
 The two Clasen runs (2 GB), their FASTA and truth table come with `../fetch.py` (it fetches
 every dataset of the cross-link benchmark):
 

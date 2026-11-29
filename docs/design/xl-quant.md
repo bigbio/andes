@@ -388,9 +388,12 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
     linker's mono-link has positional isomers of one mass, as a cross-link has.
   - Without modified peptides: 2 to 4 % outliers between replicates, 0.8 s between charges,
     6 to 9 s residual standard deviation. About 100 anchors a run remain on this sample.
-- **Decoys (D5).** A transfer competes with the same envelope at a shifted mass only. The
-  same mass at a shifted retention time, the second decoy of the linear path, finds real
-  features of site isomers; with it no transfer had a q-value below 0.04.
+- **Decoys (D5).** A transfer competes with its own isotope traces read through its envelope
+  with the shares reordered (first, last, second, …), at the same m/z and time; an identified
+  feature with the same envelope at a shifted mass. The shifted mass rarely holds a feature,
+  so against it nearly every transfer passed; the reordered envelope meets the signal that is
+  there. The same mass at a shifted retention time, the second decoy of the linear path, finds
+  real features of site isomers; with it no transfer had a q-value below 0.04.
 - **Claims (D4).** One peak of an ion in a run belongs to one elution group: an
   identification before a transfer, then the higher score, then the closer apex.
   - Without the rule, 444 pairs of accepted values on the dilution series were one peak

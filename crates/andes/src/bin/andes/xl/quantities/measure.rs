@@ -117,9 +117,25 @@ fn half_window(prior_sd_s: f64, scale: PeakScale) -> f64 {
     .half_window()
 }
 
-/// The width of the elution peaks of a run, the median over the pattern traces around its
-/// matches, and its detection curve, from the isotopes of the same features.
-fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> Option<PeakScale> {
+/// What a run shows of its own elution peaks: the median time between its MS1 scans, in
+/// seconds, the median width of the pattern traces around its matches (`None` without a trace
+/// to measure), and the counts of recorded and missed isotopes its detection curve is fitted
+/// on.
+struct RunShape {
+    step_s: f64,
+    sd_s: Option<f64>,
+    counts: DetectionCounts,
+}
+
+/// The elution width and detection curve of all runs of the experiment together, for a run
+/// whose matches are too few to estimate its own: the runs share the chromatography and the
+/// instrument, and the detection curve is in units of each scan's own detection limit.
+struct Pooled {
+    sd_s: Option<f64>,
+    detection: Option<Detection>,
+}
+
+fn run_shape(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> Option<RunShape> {
     let step_s = ms1.median_scan_spacing()?;
     let params = LfqParams {
         rt_window_s: WIDTH_WINDOW_S,
@@ -132,8 +148,8 @@ fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> 
             elution_sd_s(&rt, &signal, step_s)
         })
         .collect();
-    let sd_s = median_mut(&mut widths, Even::Upper)?;
-    let detection = targets
+    let sd_s = median_mut(&mut widths, Even::Upper).filter(|sd| sd.is_finite() && *sd > 0.0);
+    let counts = targets
         .par_iter()
         .fold(DetectionCounts::default, |mut counts, t| {
             counts.count(ms1, t, &params);
@@ -142,13 +158,37 @@ fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> 
         .reduce(DetectionCounts::default, |mut a, b| {
             a.merge(&b);
             a
-        })
-        .fit()?;
-    (sd_s.is_finite() && sd_s > 0.0).then_some(PeakScale {
-        sd_s,
+        });
+    Some(RunShape {
         step_s,
-        detection,
+        sd_s,
+        counts,
     })
+}
+
+impl RunShape {
+    /// The run's peak scale from its own matches, with what they cannot give taken from
+    /// `pooled`.
+    fn scale(&self, pooled: Option<&Pooled>) -> Option<PeakScale> {
+        Some(PeakScale {
+            sd_s: self.sd_s.or_else(|| pooled?.sd_s)?,
+            step_s: self.step_s,
+            detection: self.counts.fit().or_else(|| pooled?.detection)?,
+        })
+    }
+}
+
+fn pooled<'a>(shapes: impl Iterator<Item = &'a RunShape>) -> Pooled {
+    let mut widths = Vec::new();
+    let mut counts = DetectionCounts::default();
+    for shape in shapes {
+        widths.extend(shape.sd_s);
+        counts.merge(&shape.counts);
+    }
+    Pooled {
+        sd_s: median_mut(&mut widths, Even::Upper),
+        detection: counts.fit(),
+    }
 }
 
 /// The feature at `probe`: the ion's own m/z or a decoy's, around the probe's time.
@@ -221,17 +261,20 @@ fn apex_to_threshold(
     (ratio.is_finite() && limit > 0.0 && unit > 0.0).then_some(ratio)
 }
 
-/// The decoy a spot competes with: the same envelope at a shifted mass and the same time.
-/// The same mass at a shifted time is no decoy for a cross-link: site isomers of the pair
-/// have that mass and elute elsewhere in the gradient, so such a decoy often finds a real
-/// feature (on a dilution series of one cross-linked protein it held the q-value of every
+/// The decoy an identified spot competes with: the same envelope at a shifted mass and the
+/// same time. The same mass at a shifted time is no decoy for a cross-link: site isomers of
+/// the pair have that mass and elute elsewhere in the gradient, so such a decoy often finds a
+/// real feature (on a dilution series of one cross-linked protein it held the q-value of every
 /// transfer above 0.04).
 fn decoy_of(all: &[Probe]) -> Option<&Probe> {
     all.iter()
         .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
 }
 
-/// The target feature at `spot` and the feature of its decoy.
+/// The target feature at `spot` and the feature of its decoy. A transfer competes with its
+/// own isotope traces read through the reordered envelope of `zigzag`, so that the decoy
+/// meets whatever signal is at the transfer's m/z and time; an identified spot, and a transfer
+/// whose envelope has too few isotopes to reorder, with the envelope at a shifted mass.
 fn measure_spot(
     ms1: &Ms1RunIndex,
     lib: &Library,
@@ -260,13 +303,37 @@ fn measure_spot(
         scale.sd_s,
         run_rt,
     );
-    let at = |probe: Option<&Probe>| {
-        probe.and_then(|probe| feature_at(ms1, &target, probe, settings, scale, spot.window_s))
+    let at = |probe: Option<&Probe>, t: &LfqTarget| {
+        probe.and_then(|probe| feature_at(ms1, t, probe, settings, scale, spot.window_s))
     };
-    (
-        at(all.iter().find(|p| p.kind == Hypothesis::Target)),
-        at(decoy_of(&all)),
-    )
+    let own = all.iter().find(|p| p.kind == Hypothesis::Target);
+    let reordered = zigzag(&target.envelope);
+    let decoy = if spot.evidence == Evidence::Transferred && reordered != target.envelope {
+        at(
+            own,
+            &LfqTarget {
+                envelope: reordered,
+                ..target.clone()
+            },
+        )
+    } else {
+        at(decoy_of(&all), &target)
+    };
+    (at(own, &target), decoy)
+}
+
+/// The envelope with its isotopes in the order first, last, second, second to last, and so
+/// on: the shares of the envelope in a pattern that no ion has. Noise does not know the order
+/// of the isotopes, so on average this envelope fits it as well as the true one, while the
+/// ion's own signal fits the true one. An envelope of one or two isotopes comes back as it was.
+fn zigzag(envelope: &[f64]) -> Vec<f64> {
+    let n = envelope.len();
+    (0..n)
+        .map(|k| {
+            let i = if k % 2 == 0 { k / 2 } else { n - 1 - k / 2 };
+            envelope[i]
+        })
+        .collect()
 }
 
 /// The apex retention time of a linear anchor: of the largest feature whose isotope pattern
@@ -308,15 +375,80 @@ fn by_run<T>(items: &[T], n_runs: usize, run_of: impl Fn(&T) -> usize) -> Vec<Ve
     out
 }
 
+/// The targets of the matches `ids` and of the linear anchors of one run.
+fn run_targets(
+    lib: &Library,
+    spots: &[Spot],
+    ids: &[usize],
+    anchors: &[LinearAnchor],
+) -> Vec<LfqTarget> {
+    let mut targets: Vec<LfqTarget> = ids
+        .iter()
+        .map(|&i| {
+            let ion = &lib.ions[spots[i].ion];
+            target_of(
+                ion.mono_mz,
+                ion.charge,
+                &ion.envelope,
+                ion.isotope_share,
+                spots[i].rt,
+            )
+        })
+        .collect();
+    targets.extend(anchors.iter().filter_map(|a| {
+        let rt = *a.rts.first()?;
+        Some(target_of(a.mono_mz, a.charge, &a.envelope, 1.0, rt))
+    }));
+    targets
+}
+
+/// Measures the matches `ids` and the linear anchors of run `r` at its peak scale, into `out`.
+fn measure_run(
+    out: &mut Matched,
+    lib: &Library,
+    (r, ids, anchors): (usize, &[usize], &[LinearAnchor]),
+    ms1: &Ms1RunIndex,
+    settings: &Settings,
+    scale: PeakScale,
+) {
+    out.scales[r] = Some(scale);
+    let (sd, window) = match_prior(settings, scale);
+    for &i in ids {
+        out.spots[i].sd_s = sd;
+        out.spots[i].window_s = window;
+    }
+    let spots = &out.spots;
+    let measured: Vec<(usize, Measured)> = ids
+        .par_iter()
+        .map(|&i| (i, measure_spot(ms1, lib, &spots[i], settings, scale)))
+        .collect();
+    for (i, m) in measured {
+        let ion = &lib.ions[out.spots[i].ion];
+        out.apex_to_limit[i] =
+            m.0.as_ref()
+                .and_then(|f| apex_to_limit(ms1, &ion.envelope, f));
+        out.apex_to_threshold[i] =
+            m.0.as_ref()
+                .and_then(|f| apex_to_threshold(ms1, ion, f, scale));
+        out.features[i] = m;
+    }
+    out.linear[r] = anchors
+        .par_iter()
+        .filter_map(|a| Some((a.key, linear_apex(ms1, a, settings, scale)?)))
+        .collect();
+}
+
 /// Looks for a feature around every match of the library in its run, and in the same pass
 /// for the linear anchors of the run, whose apex retention times the alignment is fitted on.
+/// A run whose matches are too few to give its elution width or detection curve is measured
+/// after the others, with what it lacks taken from all runs together.
 pub(super) fn matched(
     lib: &Library,
     anchors: &[Vec<LinearAnchor>],
     runs: &[RunMs1<'_>],
     settings: &Settings,
 ) -> Result<Matched, String> {
-    let mut spots: Vec<Spot> = lib
+    let spots: Vec<Spot> = lib
         .matches
         .iter()
         .map(|m| Spot {
@@ -328,72 +460,32 @@ pub(super) fn matched(
             window_s: 0.0,
         })
         .collect();
-    let mut features: Vec<Measured> = vec![(None, None); spots.len()];
-    let mut limits: Vec<Option<f64>> = vec![None; spots.len()];
-    let mut thresholds: Vec<Option<f64>> = vec![None; spots.len()];
     let in_run = by_run(&spots, runs.len(), |s| s.run);
-    let mut linear = vec![BTreeMap::new(); runs.len()];
-    let mut scales = vec![None; runs.len()];
+    let mut out = Matched {
+        features: vec![(None, None); spots.len()],
+        apex_to_limit: vec![None; spots.len()],
+        apex_to_threshold: vec![None; spots.len()],
+        spots,
+        linear: vec![BTreeMap::new(); runs.len()],
+        scales: vec![None; runs.len()],
+    };
+    let mut shapes: Vec<Option<RunShape>> = (0..runs.len()).map(|_| None).collect();
+    let mut deferred = Vec::new();
     for (r, run) in runs.iter().enumerate() {
-        let ids = &in_run[r];
+        let ids = in_run[r].as_slice();
         let run_anchors = anchors.get(r).map_or(&[][..], Vec::as_slice);
         if ids.is_empty() && run_anchors.is_empty() {
             continue;
         }
         let t0 = std::time::Instant::now();
         let ms1 = run.load().map_err(|e| format!("--xl --lfq: {e}"))?;
-        let mut targets: Vec<LfqTarget> = ids
-            .iter()
-            .map(|&i| {
-                let ion = &lib.ions[spots[i].ion];
-                target_of(
-                    ion.mono_mz,
-                    ion.charge,
-                    &ion.envelope,
-                    ion.isotope_share,
-                    spots[i].rt,
-                )
-            })
-            .collect();
-        targets.extend(run_anchors.iter().filter_map(|a| {
-            let rt = *a.rts.first()?;
-            Some(target_of(a.mono_mz, a.charge, &a.envelope, 1.0, rt))
-        }));
-        let Some(scale) = peak_scale(&ms1, &targets, settings) else {
-            log::warn!(
-                target: "xl-quant",
-                "{}: no elution peak width or detection curve could be estimated around its {} \
-                 identifications, so nothing is quantified in it",
-                run.stem,
-                targets.len()
-            );
+        let targets = run_targets(lib, &out.spots, ids, run_anchors);
+        shapes[r] = run_shape(&ms1, &targets, settings);
+        let Some(scale) = shapes[r].as_ref().and_then(|shape| shape.scale(None)) else {
+            deferred.push(r);
             continue;
         };
-        scales[r] = Some(scale);
-        let (sd, window) = match_prior(settings, scale);
-        for &i in ids {
-            spots[i].sd_s = sd;
-            spots[i].window_s = window;
-        }
-        let measured: Vec<(usize, Measured)> = ids
-            .par_iter()
-            .map(|&i| (i, measure_spot(&ms1, lib, &spots[i], settings, scale)))
-            .collect();
-        for (i, m) in measured {
-            limits[i] = m
-                .0
-                .as_ref()
-                .and_then(|f| apex_to_limit(&ms1, &lib.ions[spots[i].ion].envelope, f));
-            thresholds[i] = m
-                .0
-                .as_ref()
-                .and_then(|f| apex_to_threshold(&ms1, &lib.ions[spots[i].ion], f, scale));
-            features[i] = m;
-        }
-        linear[r] = run_anchors
-            .par_iter()
-            .filter_map(|a| Some((a.key, linear_apex(&ms1, a, settings, scale)?)))
-            .collect();
+        measure_run(&mut out, lib, (r, ids, run_anchors), &ms1, settings, scale);
         log::debug!(
             target: "xl-quant",
             "{}: elution peak sd {:.1} s at {:.2} s between MS1 scans; detection threshold {:.2} \
@@ -406,21 +498,45 @@ pub(super) fn matched(
             scale.detection.noise,
             scale.detection.floor,
             scale.detection.dropout,
-            ids.iter().filter(|&&i| features[i].0.is_some()).count(),
+            ids.iter().filter(|&&i| out.features[i].0.is_some()).count(),
             ids.len(),
-            linear[r].len(),
+            out.linear[r].len(),
             run_anchors.len(),
             t0.elapsed().as_secs_f64()
         );
     }
-    Ok(Matched {
-        spots,
-        features,
-        apex_to_limit: limits,
-        apex_to_threshold: thresholds,
-        linear,
-        scales,
-    })
+    if deferred.is_empty() {
+        return Ok(out);
+    }
+    let pooled = pooled(shapes.iter().flatten());
+    for r in deferred {
+        let ids = in_run[r].as_slice();
+        let run_anchors = anchors.get(r).map_or(&[][..], Vec::as_slice);
+        let n = ids.len() + run_anchors.len();
+        let Some(scale) = shapes[r]
+            .as_ref()
+            .and_then(|shape| shape.scale(Some(&pooled)))
+        else {
+            log::warn!(
+                target: "xl-quant",
+                "{}: no elution peak width or detection curve could be estimated around its {} \
+                 identifications, nor from the other runs, so nothing is quantified in it",
+                runs[r].stem,
+                n
+            );
+            continue;
+        };
+        log::info!(
+            target: "xl-quant",
+            "{}: its {} identifications are too few to estimate its elution peak width or \
+             detection curve; it is measured with those of all runs together",
+            runs[r].stem,
+            n
+        );
+        let ms1 = runs[r].load().map_err(|e| format!("--xl --lfq: {e}"))?;
+        measure_run(&mut out, lib, (r, ids, run_anchors), &ms1, settings, scale);
+    }
+    Ok(out)
 }
 
 /// Where a transfer is looked for in a run of elution width `scale`: the prior on the apex

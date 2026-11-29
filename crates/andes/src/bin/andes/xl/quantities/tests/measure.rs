@@ -129,6 +129,11 @@ fn censored_run(apexes: &[f64]) -> Ms1RunIndex {
     Ms1RunIndex::new(scans)
 }
 
+/// The peak scale of a run from its own matches alone.
+fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> Option<PeakScale> {
+    run_shape(ms1, targets, settings)?.scale(None)
+}
+
 #[test]
 fn the_peak_scale_of_a_run_is_the_width_of_its_elution_peaks_and_its_detection_curve() {
     let apexes: Vec<f64> = (0..8).map(|k| 40.0 + 70.0 * f64::from(k)).collect();
@@ -158,6 +163,37 @@ fn the_peak_scale_of_a_run_is_the_width_of_its_elution_peaks_and_its_detection_c
     let without_censoring = run(&[100.0, 300.0]);
     let narrow = [target_of(MONO, CHARGE, &ENVELOPE, 1.0, 97.0)];
     assert_eq!(peak_scale(&without_censoring, &narrow, &settings()), None);
+}
+
+#[test]
+fn a_run_with_too_few_matches_takes_the_scale_of_all_runs_together() {
+    let apexes: Vec<f64> = (0..8).map(|k| 40.0 + 70.0 * f64::from(k)).collect();
+    let targets: Vec<LfqTarget> = apexes
+        .iter()
+        .map(|&a| target_of(MONO, CHARGE, &WIDE, 1.0, a + 3.0))
+        .collect();
+    let rich = run_shape(&censored_run(&apexes), &targets, &settings()).expect("shape");
+    let poor_run = censored_run(&apexes[..1]);
+    let poor = run_shape(&poor_run, &targets[..1], &settings()).expect("shape");
+    assert!(poor.sd_s.is_some() && poor.counts.fit().is_none());
+    assert_eq!(poor.scale(None), None, "too few isotopes near the limit");
+    let together = pooled([&rich, &poor].into_iter());
+    let scale = poor.scale(Some(&together)).expect("scale");
+    assert_eq!(
+        scale.sd_s,
+        poor.sd_s.expect("own width"),
+        "its own width is kept"
+    );
+    assert_eq!(Some(scale.detection), together.detection);
+    let own = rich.scale(None).expect("scale");
+    assert_eq!(
+        rich.scale(Some(&together)),
+        Some(own),
+        "a run that has its own keeps it"
+    );
+    let empty = pooled(std::iter::empty());
+    assert!(empty.sd_s.is_none() && empty.detection.is_none());
+    assert_eq!(poor.scale(Some(&empty)), None);
 }
 
 #[test]
@@ -359,7 +395,10 @@ fn a_linear_anchor_matched_on_a_tail_and_at_its_peak_is_anchored_at_the_peak() {
 #[test]
 fn the_area_of_a_unit_gaussian_is_its_integral_over_the_bounds() {
     let whole = gaussian_area(4.0, -40.0, 40.0);
-    assert!((whole - 4.0 * (2.0 * std::f64::consts::PI).sqrt()).abs() < 1e-6, "{whole}");
+    assert!(
+        (whole - 4.0 * (2.0 * std::f64::consts::PI).sqrt()).abs() < 1e-6,
+        "{whole}"
+    );
     let half = gaussian_area(4.0, 0.0, 40.0);
     assert!((half - whole / 2.0).abs() < 1e-6);
 }
@@ -404,4 +443,34 @@ fn a_feature_at_the_detection_threshold_reads_one() {
     assert!((one - 1.0).abs() < 1e-6, "{one}");
     let half = apex_to_threshold(&ms1, &ion, &feature(at_threshold / 2.0), scale).expect("ratio");
     assert!((half - 0.5).abs() < 1e-6, "{half}");
+}
+
+#[test]
+fn the_zigzag_envelope_takes_the_isotopes_from_both_ends() {
+    assert_eq!(
+        zigzag(&[1.0, 2.0, 3.0, 4.0, 5.0]),
+        vec![1.0, 5.0, 2.0, 4.0, 3.0]
+    );
+    assert_eq!(zigzag(&[1.0, 2.0, 3.0, 4.0]), vec![1.0, 4.0, 2.0, 3.0]);
+    assert_eq!(
+        zigzag(&[1.0, 2.0]),
+        vec![1.0, 2.0],
+        "too few isotopes to reorder"
+    );
+    assert!(zigzag(&[]).is_empty());
+}
+
+#[test]
+fn a_transfer_competes_with_its_own_signal_read_through_a_scrambled_envelope() {
+    let ms1 = run(&[100.0]);
+    let lib = library();
+    let s = settings();
+    let mut transfer = spot(Evidence::Transferred, 0, 0, 98.0);
+    (transfer.sd_s, transfer.window_s) = match_prior(&s, SCALE);
+    let (feature, decoy) = measure_spot(&ms1, &lib, &transfer, &s, SCALE);
+    let feature = feature.expect("feature");
+    assert!(feature.cosine > 0.999, "{feature:?}");
+    if let Some(decoy) = decoy {
+        assert!(decoy.cosine < feature.cosine - 0.05, "{decoy:?}");
+    }
 }

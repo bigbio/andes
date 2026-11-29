@@ -44,7 +44,7 @@ const MIN_DETECTION_COUNTS: u32 = 100;
 /// The rounds of the grid searches (the detection curve, the amplitude of a censored fit) and
 /// the points per side of each.
 const FIT_ROUNDS: usize = 5;
-const DETECTION_FIT_POINTS: usize = 16;
+const DETECTION_FIT_POINTS: usize = 12;
 const AMPLITUDE_FIT_POINTS: usize = 24;
 
 /// The pattern signal of one scan: the least-squares amplitude of the envelope in the
@@ -288,21 +288,35 @@ fn log_normal_cdf(z: f64) -> f64 {
 
 /// How a run records a signal near the detection limit of a scan (`Ms1RunIndex::detection_limit`):
 /// a centroid whose mean intensity is `x` detection limits is recorded with probability
-/// `floor + (1 - floor) * Phi((ln x - ln threshold) / noise)`. The intensity an ion gives is
-/// log-normal around its mean with standard deviation `noise`, and is recorded above
+/// `floor + (1 - floor - dropout) * Phi((ln x - ln threshold) / noise)`. The intensity an ion
+/// gives is log-normal around its mean with standard deviation `noise`, and is recorded above
 /// `threshold` detection limits; `floor` is the share recorded whatever the ion gives,
-/// because another ion has a centroid within the tolerance.
+/// because another ion has a centroid within the tolerance, and `dropout` the share missed
+/// however strong the ion is, as when its centroid falls outside the tolerance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Detection {
     pub floor: f64,
     pub threshold: f64,
     pub noise: f64,
+    pub dropout: f64,
 }
 
 impl Detection {
     fn recorded(&self, x: f64) -> f64 {
         let z = (x.ln() - self.threshold.ln()) / self.noise;
-        self.floor + (1.0 - self.floor) * log_normal_cdf(z).exp()
+        self.floor + (1.0 - self.floor - self.dropout) * log_normal_cdf(z).exp()
+    }
+
+    /// The logarithm of the probability that a centroid of mean intensity `x` detection
+    /// limits is missed, finite however strong it is when `dropout` is above zero.
+    fn log_missed(&self, x: f64) -> f64 {
+        let keep = (1.0 - self.floor - self.dropout).max(f64::MIN_POSITIVE);
+        let below = log_normal_cdf(-(x.ln() - self.threshold.ln()) / self.noise);
+        if self.dropout > 0.0 {
+            self.dropout.ln() + (keep / self.dropout * below.exp()).ln_1p()
+        } else {
+            keep.ln() + below
+        }
     }
 }
 
@@ -395,31 +409,36 @@ impl DetectionCounts {
         };
         let lowest = DETECTION_STEP_LIMITS.ln();
         let highest = DETECTION_REACH_LIMITS.ln();
-        let mut centre = [0.5, 0.5 * (lowest + highest), 1.5];
-        let mut half = [0.5, 0.5 * (highest - lowest), 1.5];
+        let mut centre = [0.5, 0.5 * (lowest + highest), 1.5, 0.25];
+        let mut half = [0.5, 0.5 * (highest - lowest), 1.5, 0.25];
         let mut best = (f64::NEG_INFINITY, centre);
         let n = DETECTION_FIT_POINTS;
+        let at = |c: f64, h: f64, s: f64, i: usize| c - h + i as f64 * s;
         for _ in 0..FIT_ROUNDS {
             let step = half.map(|h| 2.0 * h / n as f64);
             for i in 0..=n {
                 for j in 0..=n {
                     for k in 0..=n {
-                        let v = [
-                            centre[0] - half[0] + i as f64 * step[0],
-                            centre[1] - half[1] + j as f64 * step[1],
-                            centre[2] - half[2] + k as f64 * step[2],
-                        ];
-                        if !(0.0..1.0).contains(&v[0]) || v[2] <= 0.0 {
-                            continue;
-                        }
-                        let d = Detection {
-                            floor: v[0],
-                            threshold: v[1].exp(),
-                            noise: v[2],
-                        };
-                        let l = likelihood(&d);
-                        if l > best.0 {
-                            best = (l, v);
+                        for l in 0..=n {
+                            let v = [
+                                at(centre[0], half[0], step[0], i),
+                                at(centre[1], half[1], step[1], j),
+                                at(centre[2], half[2], step[2], k),
+                                at(centre[3], half[3], step[3], l),
+                            ];
+                            if v[0] < 0.0 || v[3] < 0.0 || v[0] + v[3] >= 1.0 || v[2] <= 0.0 {
+                                continue;
+                            }
+                            let d = Detection {
+                                floor: v[0],
+                                threshold: v[1].exp(),
+                                noise: v[2],
+                                dropout: v[3],
+                            };
+                            let value = likelihood(&d);
+                            if value > best.0 {
+                                best = (value, v);
+                            }
                         }
                     }
                 }
@@ -427,11 +446,12 @@ impl DetectionCounts {
             centre = best.1;
             half = step.map(|s| 2.0 * s);
         }
-        let [floor, log_threshold, noise] = best.1;
+        let [floor, log_threshold, noise, dropout] = best.1;
         (best.0.is_finite() && positive(noise)).then_some(Detection {
             floor,
             threshold: log_threshold.exp(),
             noise,
+            dropout,
         })
     }
 }
@@ -486,7 +506,7 @@ fn censored_area(
                     let s = detection.noise * cut;
                     -0.5 * ((y - a * g) / s).powi(2)
                 } else {
-                    log_normal_cdf(-((a * g / cut).ln()) / detection.noise)
+                    detection.log_missed(a * g / limit)
                 }
             })
             .sum()

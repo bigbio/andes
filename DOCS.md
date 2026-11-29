@@ -1909,11 +1909,16 @@ strongest isotope is at least 10 detection limits high (the detection limit of a
 lowest intensity it records, its 5th percentile), it predicts every weaker isotope of the
 scan through the envelope, which needs no model of the elution peak. The share of those
 predictions that the scan records is fitted with a log-normal threshold, in detection limits,
-and a floor, the share recorded whatever the ion gives because another ion falls within the
-tolerance. On the Orbitrap runs of the HSA dilution the threshold is 2.3 to 3.1 detection
+a floor, the share recorded whatever the ion gives because another ion falls within the
+tolerance, and a dropout rate, the share missed however strong the ion is (about 1 to 4 % of
+the strong isotopes). Without the dropout rate, every missed scan of a strong peak counted
+as an intensity below the threshold and pulled the area down, which made transfers read low
+by up to a third of a log2 unit. On the Orbitrap runs of the HSA dilution the threshold is 2.3 to 3.1 detection
 limits with a log standard deviation of 0.7 to 0.9: an isotope predicted at the 5th
 percentile is mostly missed, and one at ten times that is nearly always recorded. The
-censored fit takes a missing centroid as an intensity below that threshold, with that noise.
+censored fit takes a missing centroid as an intensity below that threshold, with that noise,
+or as a dropout. On the Q Exactive HF-X runs of the Clasen benchmark the threshold is 1.3
+detection limits.
 A run where either cannot be estimated is not quantified, with a warning.
 `--lfq-rt-window` and `--lfq-gaussian-width` replace the window and the smoothing; `--lfq-tol`
 and `--lfq-min-cosine` apply as for linear peptides.

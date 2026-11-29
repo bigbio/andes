@@ -88,6 +88,7 @@ const DETECTION: Detection = Detection {
     floor: 0.0,
     threshold: 1.0,
     noise: 1.0,
+    dropout: 0.0,
 };
 
 const SCALE: PeakScale = PeakScale {
@@ -380,6 +381,7 @@ fn a_feature_at_the_detection_threshold_reads_one() {
             floor: 0.1,
             threshold: 2.5,
             noise: 0.8,
+            dropout: 0.0,
         },
     };
     let reach = 2.354_820_045 * PEAK_SD_S;

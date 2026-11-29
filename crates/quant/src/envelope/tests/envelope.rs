@@ -17,6 +17,7 @@ const DETECTION: Detection = Detection {
     floor: 0.0,
     threshold: 1.0,
     noise: 1.0,
+    dropout: 0.0,
 };
 
 const fn search(prior_sd_s: f64) -> PeakSearch {
@@ -383,6 +384,7 @@ const EXACT_CUT: Detection = Detection {
     floor: 0.0,
     threshold: 1.0,
     noise: 0.05,
+    dropout: 0.0,
 };
 
 #[test]
@@ -391,6 +393,7 @@ fn the_detection_curve_is_recovered_from_its_counts() {
         floor: 0.25,
         threshold: 3.0,
         noise: 0.6,
+        dropout: 0.03,
     };
     let mut counts = DetectionCounts::default();
     for b in 0..counts.recorded.len() {
@@ -404,6 +407,9 @@ fn the_detection_curve_is_recovered_from_its_counts() {
         (d.threshold - 3.0).abs() < 0.1 && (d.noise - 0.6).abs() < 0.05,
         "{d:?}"
     );
+    assert!((d.dropout - 0.03).abs() < 0.01, "{d:?}");
+    let strong = d.log_missed(1e6);
+    assert!(strong.is_finite() && (strong - d.dropout.ln()).abs() < 0.01, "{strong}");
     let mut twice = counts.clone();
     twice.merge(&counts);
     assert_eq!(twice.recorded[30], 2 * counts.recorded[30]);

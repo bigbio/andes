@@ -397,14 +397,15 @@ pub(super) fn matched(
         log::debug!(
             target: "xl-quant",
             "{}: elution peak sd {:.1} s at {:.2} s between MS1 scans; detection threshold {:.2} \
-             detection limits, log noise {:.2}, floor {:.2}; {} of {} matches and {} of {} linear \
-             anchors with a feature [{:.2}s]",
+             detection limits, log noise {:.2}, floor {:.2}, dropout {:.3}; {} of {} matches and {} \
+             of {} linear anchors with a feature [{:.2}s]",
             run.stem,
             scale.sd_s,
             scale.step_s,
             scale.detection.threshold,
             scale.detection.noise,
             scale.detection.floor,
+            scale.detection.dropout,
             ids.iter().filter(|&&i| features[i].0.is_some()).count(),
             ids.len(),
             linear[r].len(),

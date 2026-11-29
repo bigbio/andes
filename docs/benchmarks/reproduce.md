@@ -245,22 +245,24 @@ cp "$XLBENCH_DATA/results/andes/transfer_clasen/run.json" ../../results/xl_quant
 python3 -I ../../render.py
 ```
 
-The runs of another linker (`transfer_linkers_matzinger`, six runs, 9 GB): the search, the
-cohort FDR and five quantification runs, one per transfer threshold of the dataset's `search`
-(about 40 minutes with 4 threads):
+The runs of another linker (`transfer_linkers_matzinger` with DSBU, `transfer_cdi_matzinger`
+with CDI, six runs and about 9 GB each): the search, the cohort FDR and five quantification
+runs, one per transfer threshold of the dataset's `search` (about 40 minutes with 4 threads).
+For the CDI design, set `N=transfer_cdi_matzinger`:
 
 ```bash
-python3 -m xlq.fetch "$XLBENCH_DATA" --only transfer_linkers_matzinger
-python3 -m xlq.andes --dataset transfer_linkers_matzinger --data "$XLBENCH_DATA" \
+N=transfer_linkers_matzinger
+python3 -m xlq.fetch "$XLBENCH_DATA" --only $N
+python3 -m xlq.andes --dataset $N --data "$XLBENCH_DATA" \
     --andes ../../../../target/release/andes --tag andes --threads 4
-O=results/andes/transfer_linkers_matzinger
-python3 -m xlq.evaluate --dataset transfer_linkers_matzinger --data "$XLBENCH_DATA" \
+O=results/andes/$N
+python3 -m xlq.evaluate --dataset $N --data "$XLBENCH_DATA" \
     --arm andes:table:$O/quant.xl.features.parquet --arm andes_attempts:table-attempts:$O/quant.xl.features.parquet \
     --arm andes_any_site:table-any-site:$O/quant.xl.features.parquet \
     --arm andes_t0.01:table:$O/quant_t0.01.xl.features.parquet --arm andes_t0.1:table:$O/quant_t0.1.xl.features.parquet \
     --arm andes_t0.2:table:$O/quant_t0.2.xl.features.parquet --arm andes_t0.5:table:$O/quant_t0.5.xl.features.parquet \
-    --out ../../results/xl_quant_transfer_linkers_matzinger_andes.json
-cp "$XLBENCH_DATA/$O/run.json" ../../results/xl_quant_transfer_linkers_matzinger_andes_run.json
+    --out ../../results/xl_quant_${N}_andes.json
+cp "$XLBENCH_DATA/$O/run.json" ../../results/xl_quant_${N}_andes_run.json
 python3 -I ../../render.py
 ```
 

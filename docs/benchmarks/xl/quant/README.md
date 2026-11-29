@@ -22,6 +22,7 @@ deposited with their raw files.
 | `transfer_clasen` | `cla_b1` and `cla_b4` of [`../datasets.json`](../datasets.json) | DSSO | recombinant interaction groups defined per batch, so each run lacks the other batch's cross-links | false-transfer rate: transferred values of cross-links the run's batch does not contain |
 | `transfer_matzinger` | `mat_dsso` and `mat_dsso_hek` of [`../datasets.json`](../datasets.json) | DSSO | peptide library alone, and the library spiked into HEK lysate, same day and instrument | wrong identities among transfers: transferred values whose peptide pair is not a library pair |
 | `transfer_linkers_matzinger` | PXD029252, 6 DDA runs, Q Exactive HF-X | DSSO | the synthetic library cross-linked with DSSO (3 runs) and with DSBU (3 runs), five of the six runs on one instrument and LC system, searched for DSSO: the DSBU runs hold none of the searched cross-links, yet their linear library peptides align them with the DSSO runs | false transfers on real absence: every transfer into a DSBU run, and transfers outside the library; per transfer threshold and over the scored transfers at q-value limits |
+| `transfer_cdi_matzinger` | PXD029252, 6 DDA runs, Q Exactive HF-X | DSSO | the same three DSSO runs and three runs of the library cross-linked with CDI, held out: fetched and run only after the transfer competition was changed on `transfer_linkers_matzinger` | as `transfer_linkers_matzinger` |
 
 Notes on the data:
 
@@ -500,8 +501,9 @@ Reading the tables:
   run (its `aligned` and `false` peaks) and filters them only by peak quality, and the
   published apQuant values of the loading series are identifications alone. The transfer
   q-value of andes is measured on real absence on the
-  [runs of another linker](#runs-of-another-linker): the false peaks there are 7.1 % of the
-  scored transfers at q ≤ 0.1 and 11 % at q ≤ 0.2, a lower bound that shows no violation.
+  [runs of another linker](#runs-of-another-linker): a run that lacks every searched
+  cross-link receives no transfer at 0.05, in the design that motivated the per-run
+  competition and in a held-out one.
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
   are not in the first row. The Skyline rows include their counterpart: 60 of the 638
   precursors of the document share a peak with another site of the same peptide pair.
@@ -851,83 +853,126 @@ settings, residue pairs at 1 %
 
 ### Runs of another linker
 
-PXD029252 holds the same synthetic peptide library cross-linked with DSSO and with DSBU,
-measured on Q Exactive HF-X instruments, five of the six runs on one instrument and LC system
-(`transfer_linkers_matzinger`). Searched for DSSO, the DSBU runs
-hold none of the searched cross-links: their precursors are 38 Da heavier per link. Yet the
-linear library peptides are those of the DSSO runs, so andes aligns all six runs and looks
-for every DSSO cross-link in the DSBU runs too. Every transfer into a DSBU run is false for
-certain. There are three attempts into a DSBU run for each one into a DSSO run, a harder mix
-than a study where most cross-links are in most runs. Settings were fixed before the run, residue
-pairs at 1 %, one quantification run per transfer threshold, since acceptance and the claims
-of one peak by two elution groups depend on it
+PXD029252 holds the same synthetic peptide library cross-linked with DSSO and with other
+linkers, measured on Q Exactive HF-X instruments. Two designs take three DSSO runs and three runs
+of another linker each: DSBU (`transfer_linkers_matzinger`) and CDI (`transfer_cdi_matzinger`);
+five of the six runs of each are on one instrument and LC system. Searched for DSSO, the runs of
+the other linker hold none of the searched cross-links: their precursors differ by the linker's
+mass. Yet the linear library peptides are those of the DSSO runs, so andes aligns all six runs
+and looks for every DSSO cross-link in the other runs too. Every transfer into such a run is
+false for certain. Residue pairs at 1 %, one quantification run per transfer threshold, since
+acceptance and the claims of one peak by two elution groups depend on it
 ([`xl_quant_transfer_linkers_matzinger_andes.json`](../../results/xl_quant_transfer_linkers_matzinger_andes.json),
-[run record](../../results/xl_quant_transfer_linkers_matzinger_andes_run.json)).
+[run record](../../results/xl_quant_transfer_linkers_matzinger_andes_run.json);
+[`xl_quant_transfer_cdi_matzinger_andes.json`](../../results/xl_quant_transfer_cdi_matzinger_andes.json),
+[run record](../../results/xl_quant_transfer_cdi_matzinger_andes_run.json)).
 
-The transfers andes reports, site-resolved, at each threshold:
+The DSBU design decided how transfers compete. With one competition over every transfer of the
+experiment, the first implementation, it accepted no transfer at the default 0.05: the absent
+candidates of the DSBU runs, and the decoys that meet the unrelated ions there, set the
+q-values of the transfers into the DSSO runs too (smallest q-value 0.08; at a threshold of
+0.1, 457 transfers, 45 of them false for certain). The competition is now held within each
+run, as the design planned (D4). The CDI design is the check on data that took no part in
+that decision: its runs were fetched and measured only after the change was committed.
+
+The transfers andes reports, site-resolved, at each threshold, DSBU design:
 
 <!-- BEGIN generated: xl-quant-linker-reported (docs/benchmarks/render.py) -->
 | `--quant-transfer-fdr` of the run | transfers into DSSO runs | of these, outside the library | transfers into DSBU runs | all transfers | false for certain | share |
 |---|---:|---:|---:|---:|---:|---:|
-| 0.01 | 0 | 0 | 0 | 0 | 0 | — |
-| 0.05 | 0 | 0 | 0 | 0 | 0 | — |
-| 0.1 | 425 | 13 | 32 | 457 | 45 | 9.8 % |
-| 0.2 | 569 | 21 | 73 | 642 | 94 | 14.6 % |
-| 0.5 | 745 | 24 | 251 | 996 | 275 | 27.6 % |
+| 0.01 | 244 | 4 | 0 | 244 | 4 | 1.6 % |
+| 0.05 | 648 | 22 | 0 | 648 | 22 | 3.4 % |
+| 0.1 | 738 | 24 | 0 | 738 | 24 | 3.3 % |
+| 0.2 | 794 | 28 | 0 | 794 | 28 | 3.5 % |
+| 0.5 | 794 | 28 | 2 | 796 | 30 | 3.8 % |
 <!-- END generated: xl-quant-linker-reported -->
 
+CDI design, held out:
+
+<!-- BEGIN generated: xl-quant-cdi-reported (docs/benchmarks/render.py) -->
+| `--quant-transfer-fdr` of the run | transfers into DSSO runs | of these, outside the library | transfers into CDI runs | all transfers | false for certain | share |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.01 | 369 | 10 | 0 | 369 | 10 | 2.7 % |
+| 0.05 | 666 | 20 | 0 | 666 | 20 | 3.0 % |
+| 0.1 | 734 | 21 | 0 | 734 | 21 | 2.9 % |
+| 0.2 | 789 | 25 | 0 | 789 | 25 | 3.2 % |
+| 0.5 | 789 | 25 | 0 | 789 | 25 | 3.2 % |
+<!-- END generated: xl-quant-cdi-reported -->
+
 Every transfer andes scored, before acceptance and peak claims, at limits of its q-value
-(`table-attempts`). These are the transfers the q-value is computed over. A transfer into a DSBU
-run is a false peak; one of a cross-link outside the library is a wrong identification carried
-into a DSSO run, which the transfer q-value does not judge. A row whose link sites are not
-resolved counts as outside the library only when its peptide pair is a library pair at none of
-their positions:
+(`table-attempts`). These are the transfers the q-value is computed over. A transfer into a run
+of the other linker is a false peak; one of a cross-link outside the library is a wrong
+identification carried into a DSSO run, which the transfer q-value does not judge. A row whose
+link sites are not resolved counts as outside the library only when its peptide pair is a
+library pair at none of their positions. DSBU design:
 
 <!-- BEGIN generated: xl-quant-linker-calibration (docs/benchmarks/render.py) -->
 | `quant_q` at most | scored transfers | into DSBU runs | share | outside the library, in DSSO runs | share of both |
 |---|---:|---:|---:|---:|---:|
-| 0.01 | 0 | 0 | — | 0 | — |
-| 0.05 | 0 | 0 | — | 0 | — |
-| 0.1 | 477 | 34 | 7.1 % | 13 | 9.9 % |
-| 0.2 | 702 | 80 | 11.4 % | 21 | 14.4 % |
-| 0.3 | 887 | 142 | 16.0 % | 24 | 18.7 % |
-| 0.5 | 1,132 | 273 | 24.1 % | 26 | 26.4 % |
+| 0.01 | 254 | 0 | 0.0 % | 4 | 1.6 % |
+| 0.05 | 719 | 0 | 0.0 % | 24 | 3.3 % |
+| 0.1 | 858 | 0 | 0.0 % | 27 | 3.1 % |
+| 0.2 | 922 | 0 | 0.0 % | 31 | 3.4 % |
+| 0.3 | 922 | 0 | 0.0 % | 31 | 3.4 % |
+| 0.5 | 924 | 2 | 0.2 % | 31 | 3.6 % |
 | 1 | 1,354 | 432 | 31.9 % | 31 | 34.2 % |
 <!-- END generated: xl-quant-linker-calibration -->
 
-Per run, at the threshold 0.1:
+CDI design:
+
+<!-- BEGIN generated: xl-quant-cdi-calibration (docs/benchmarks/render.py) -->
+| `quant_q` at most | scored transfers | into CDI runs | share | outside the library, in DSSO runs | share of both |
+|---|---:|---:|---:|---:|---:|
+| 0.01 | 382 | 0 | 0.0 % | 10 | 2.6 % |
+| 0.05 | 704 | 0 | 0.0 % | 21 | 3.0 % |
+| 0.1 | 797 | 0 | 0.0 % | 23 | 2.9 % |
+| 0.2 | 862 | 0 | 0.0 % | 28 | 3.2 % |
+| 0.3 | 862 | 0 | 0.0 % | 28 | 3.2 % |
+| 0.5 | 862 | 0 | 0.0 % | 28 | 3.2 % |
+| 1 | 1,026 | 164 | 16.0 % | 28 | 18.7 % |
+<!-- END generated: xl-quant-cdi-calibration -->
+
+Per run at the default threshold 0.05, DSBU design:
 
 <!-- BEGIN generated: xl-quant-linker-runs (docs/benchmarks/render.py) -->
 | run | linker | identified | of these, cannot be in the run | transferred | of these, cannot be in the run |
 |---|---|---:|---:|---:|---:|
-| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | DSSO | 701 | 10 | 141 | 2 |
-| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | DSSO | 853 | 12 | 124 | 4 |
-| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | DSSO | 726 | 5 | 160 | 7 |
-| `20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1` | DSBU | 0 | 0 | 22 | 22 |
-| `20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2` | DSBU | 1 | 1 | 5 | 5 |
-| `20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3` | DSBU | 0 | 0 | 5 | 5 |
+| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | DSSO | 701 | 10 | 189 | 5 |
+| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | DSSO | 853 | 12 | 189 | 7 |
+| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | DSSO | 726 | 5 | 270 | 10 |
+| `20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1` | DSBU | 0 | 0 | 0 | 0 |
+| `20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2` | DSBU | 1 | 1 | 0 | 0 |
+| `20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3` | DSBU | 0 | 0 | 0 | 0 |
 <!-- END generated: xl-quant-linker-runs -->
 
-- **No violation of the q-value is shown, and none of the margin the simulation had.** The
-  transfers false for certain are a lower bound of the false ones: an absent library cross-link
-  in a DSSO run is not counted. The false peaks alone, into DSBU runs, are 7.1 % of the scored
-  transfers at q ≤ 0.1, 11 % at 0.2 and 24 % at 0.5; with the wrong identities, 9.9 %, 14 % and
-  26 %. A lower bound below the limit does not show that the q-value holds; it only fails to
-  show that it does not, and one experiment's false share may exceed an FDR that holds in
-  expectation. The synthetic run of the unit tests, where the q-value was conservative by a
-  factor of two to three, was milder than this design.
-- **The transfers into DSBU runs are rare.** At the threshold 0.1, 32 of the 3,557 attempts
-  into DSBU runs are accepted, against 425 of the 1,143 into DSSO runs. The false share comes
-  from the three absent attempts for each present one.
-- **No transfer at 0.05, the default.** The smallest q-value of any transfer is 0.08. The
-  q-value is computed over all transfers of the experiment, so the absent attempts into the
-  DSBU runs, and the decoys that meet their unrelated ions, set the q-values of the transfers
-  into the DSSO runs too. Where whole runs lack the cross-links of others, transfers need a
-  looser threshold, at the false share the table gives.
-- **Wrong identities.** 28 of the 2,281 identified values, 1.2 %, cannot be in their run: 27
-  are of cross-links outside the library, one is a DSSO cross-link identified in a DSBU run. The transfers carry them
-  into other runs: 13 of the 45 false transfers at 0.1 are of a cross-link outside the
-  library, which the transfer q-value does not judge.
+CDI design:
+
+<!-- BEGIN generated: xl-quant-cdi-runs (docs/benchmarks/render.py) -->
+| run | linker | identified | of these, cannot be in the run | transferred | of these, cannot be in the run |
+|---|---|---:|---:|---:|---:|
+| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | DSSO | 694 | 9 | 178 | 4 |
+| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | DSSO | 849 | 11 | 197 | 7 |
+| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | DSSO | 725 | 5 | 291 | 9 |
+| `20210122_QExHFX2_RSLC3_CDI_mainlib_rep1` | CDI | 0 | 0 | 0 | 0 |
+| `20210315_QExHFX2_RSLC3_CDI_mainlib_rep2` | CDI | 0 | 0 | 0 | 0 |
+| `20210319_QExHFX2_RSLC3_CDI_mainlib_rep3` | CDI | 0 | 0 | 0 | 0 |
+<!-- END generated: xl-quant-cdi-runs -->
+
+- **A run that lacks every cross-link receives no transfer.** Within a run of absent candidates
+  the decoys win as often as the targets, so its q-values stay high: the smallest is 0.5 in
+  the DSBU runs and 1.0 in the CDI runs. No transfer enters a CDI run at any threshold up to
+  0.5, and none enters a DSBU run up to 0.2 (two at 0.5).
+- **The DSSO runs get their transfers.** 648 at the default 0.05 in the DSBU design and 666 in
+  the held-out CDI design, where the competition over the experiment gave none.
+- **What these designs do not measure.** They test runs that lack all of the searched
+  cross-links. A run that holds some and lacks others, where absent and present candidates
+  compete in one run, is tested only by the synthetic run of the unit tests (the share of
+  absent ions among the accepted transfers below the q-value at every limit).
+- **Wrong identities.** About 3 % of the transfers into DSSO runs are of cross-links outside
+  the library (22 of 648 and 20 of 666 at 0.05), against 1.2 % of the identified values (27 of
+  2,281 in the DSBU design, and one DSSO cross-link identified in a DSBU run). A wrong
+  identification of one run is measured in the others; the transfer q-value judges the peak,
+  not the identification, which is the residue-pair FDR's to control.
 
 ## Reference: published xiSEARCH + xiFDR + Skyline results
 

@@ -1,0 +1,1003 @@
+{
+ "dataset": "transfer_cdi_matzinger",
+ "design": "absence",
+ "rollup": "median-polish",
+ "arms": {
+  "andes": {
+   "kind": "table",
+   "file": "quant.xl.features.parquet",
+   "sha256": "a918172ca3bfd0de0560a816ce94cc927f081b965db1622ae924dda59e89d590",
+   "read": {
+    "rows_with_quantity": 3891,
+    "not_accepted": 852,
+    "site_unresolved": 105,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1",
+    "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2",
+    "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2934,
+     "rows_identified": 2268,
+     "rows_transferred": 666
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 666,
+     "false_transfers": 20,
+     "false_transfer_rate": 0.03,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 178,
+       "false_transfers": 4,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 197,
+       "false_transfers": 7,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 291,
+       "false_transfers": 9,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2934,
+     "rows_identified": 2268,
+     "rows_transferred": 666
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 666,
+     "false_transfers": 20,
+     "false_transfer_rate": 0.03,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 178,
+       "false_transfers": 4,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 197,
+       "false_transfers": 7,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 291,
+       "false_transfers": 9,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_attempts": {
+   "kind": "table-attempts",
+   "file": "quant.xl.features.parquet",
+   "sha256": "a918172ca3bfd0de0560a816ce94cc927f081b965db1622ae924dda59e89d590",
+   "read": {
+    "rows_with_quantity": 3891,
+    "not_accepted": 852,
+    "not_accepted_scored": true,
+    "site_unresolved": 189,
+    "residue_pairs_only_unresolved": 1,
+    "site_unresolved_scored": true
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 1139,
+     "residue_pairs": 513,
+     "residue_pairs_identified": 513,
+     "rows": 3891,
+     "rows_identified": 2336,
+     "rows_transferred": 1555
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 1555,
+     "false_transfers": 623,
+     "false_transfer_rate": 0.4006,
+     "identified": 2336,
+     "identified_absent": 28,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1": {
+       "transferred": 196,
+       "false_transfers": 196,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 334,
+       "false_transfers": 9,
+       "identified": 739,
+       "identified_absent": 11
+      },
+      "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2": {
+       "transferred": 215,
+       "false_transfers": 215,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3": {
+       "transferred": 179,
+       "false_transfers": 179,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 260,
+       "false_transfers": 9,
+       "identified": 864,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 371,
+       "false_transfers": 15,
+       "identified": 733,
+       "identified_absent": 5
+      }
+     },
+     "at_quant_q": {
+      "0.01": {
+       "transferred": 382,
+       "false_transfers": 10,
+       "false_transfer_rate": 0.0262
+      },
+      "0.05": {
+       "transferred": 704,
+       "false_transfers": 21,
+       "false_transfer_rate": 0.0298
+      },
+      "0.1": {
+       "transferred": 797,
+       "false_transfers": 23,
+       "false_transfer_rate": 0.0289
+      },
+      "0.2": {
+       "transferred": 862,
+       "false_transfers": 28,
+       "false_transfer_rate": 0.0325
+      },
+      "0.3": {
+       "transferred": 862,
+       "false_transfers": 28,
+       "false_transfer_rate": 0.0325
+      },
+      "0.5": {
+       "transferred": 862,
+       "false_transfers": 28,
+       "false_transfer_rate": 0.0325
+      },
+      "1": {
+       "transferred": 1026,
+       "false_transfers": 192,
+       "false_transfer_rate": 0.1871
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 138,
+        "false_transfers": 2
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 244,
+        "false_transfers": 8
+       }
+      },
+      "0.05": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 183,
+        "false_transfers": 4
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 213,
+        "false_transfers": 7
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 308,
+        "false_transfers": 10
+       }
+      },
+      "0.1": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 233,
+        "false_transfers": 4
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 237,
+        "false_transfers": 8
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 327,
+        "false_transfers": 11
+       }
+      },
+      "0.2": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 292,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 237,
+        "false_transfers": 8
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 333,
+        "false_transfers": 12
+       }
+      },
+      "0.3": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 292,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 237,
+        "false_transfers": 8
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 333,
+        "false_transfers": 12
+       }
+      },
+      "0.5": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 292,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 237,
+        "false_transfers": 8
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 333,
+        "false_transfers": 12
+       }
+      },
+      "1": {
+       "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1": {
+        "transferred": 57,
+        "false_transfers": 57
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 292,
+        "false_transfers": 8
+       },
+       "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2": {
+        "transferred": 62,
+        "false_transfers": 62
+       },
+       "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3": {
+        "transferred": 45,
+        "false_transfers": 45
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 237,
+        "false_transfers": 8
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 333,
+        "false_transfers": 12
+       }
+      }
+     },
+     "view": "candidates before acceptance and peak claims"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1138,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3888,
+     "rows_identified": 2335,
+     "rows_transferred": 1553
+    },
+    "transfers": {
+     "runs_with_truth": 6,
+     "transferred": 1553,
+     "false_transfers": 621,
+     "false_transfer_rate": 0.3999,
+     "identified": 2335,
+     "identified_absent": 27,
+     "by_run": {
+      "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1": {
+       "transferred": 196,
+       "false_transfers": 196,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 334,
+       "false_transfers": 9,
+       "identified": 738,
+       "identified_absent": 10
+      },
+      "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2": {
+       "transferred": 215,
+       "false_transfers": 215,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3": {
+       "transferred": 179,
+       "false_transfers": 179,
+       "identified": 0,
+       "identified_absent": 0
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 259,
+       "false_transfers": 8,
+       "identified": 864,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 370,
+       "false_transfers": 14,
+       "identified": 733,
+       "identified_absent": 5
+      }
+     },
+     "at_quant_q": {
+      "0.01": {
+       "transferred": 382,
+       "false_transfers": 10,
+       "false_transfer_rate": 0.0262
+      },
+      "0.05": {
+       "transferred": 704,
+       "false_transfers": 21,
+       "false_transfer_rate": 0.0298
+      },
+      "0.1": {
+       "transferred": 796,
+       "false_transfers": 22,
+       "false_transfer_rate": 0.0276
+      },
+      "0.2": {
+       "transferred": 860,
+       "false_transfers": 26,
+       "false_transfer_rate": 0.0302
+      },
+      "0.3": {
+       "transferred": 860,
+       "false_transfers": 26,
+       "false_transfer_rate": 0.0302
+      },
+      "0.5": {
+       "transferred": 860,
+       "false_transfers": 26,
+       "false_transfer_rate": 0.0302
+      },
+      "1": {
+       "transferred": 1024,
+       "false_transfers": 190,
+       "false_transfer_rate": 0.1855
+      }
+     },
+     "at_quant_q_by_run": {
+      "0.01": {
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 138,
+        "false_transfers": 2
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 244,
+        "false_transfers": 8
+       }
+      },
+      "0.05": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 183,
+        "false_transfers": 4
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 213,
+        "false_transfers": 7
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 308,
+        "false_transfers": 10
+       }
+      },
+      "0.1": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 233,
+        "false_transfers": 4
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 236,
+        "false_transfers": 7
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 327,
+        "false_transfers": 11
+       }
+      },
+      "0.2": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 292,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 236,
+        "false_transfers": 7
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 332,
+        "false_transfers": 11
+       }
+      },
+      "0.3": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 292,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 236,
+        "false_transfers": 7
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 332,
+        "false_transfers": 11
+       }
+      },
+      "0.5": {
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 292,
+        "false_transfers": 8
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 236,
+        "false_transfers": 7
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 332,
+        "false_transfers": 11
+       }
+      },
+      "1": {
+       "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1": {
+        "transferred": 57,
+        "false_transfers": 57
+       },
+       "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+        "transferred": 292,
+        "false_transfers": 8
+       },
+       "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2": {
+        "transferred": 62,
+        "false_transfers": 62
+       },
+       "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3": {
+        "transferred": 45,
+        "false_transfers": 45
+       },
+       "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+        "transferred": 236,
+        "false_transfers": 7
+       },
+       "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+        "transferred": 332,
+        "false_transfers": 11
+       }
+      }
+     },
+     "view": "candidates before acceptance and peak claims"
+    }
+   }
+  },
+  "andes_any_site": {
+   "kind": "table-any-site",
+   "file": "quant.xl.features.parquet",
+   "sha256": "a918172ca3bfd0de0560a816ce94cc927f081b965db1622ae924dda59e89d590",
+   "read": {
+    "rows_with_quantity": 3891,
+    "not_accepted": 852,
+    "site_unresolved": 105,
+    "residue_pairs_only_unresolved": 1,
+    "site_unresolved_scored": true
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1",
+    "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2",
+    "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1139,
+     "residue_pairs": 513,
+     "residue_pairs_identified": 513,
+     "rows": 3039,
+     "rows_identified": 2336,
+     "rows_transferred": 703
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 703,
+     "false_transfers": 21,
+     "false_transfer_rate": 0.0299,
+     "identified": 2336,
+     "identified_absent": 28,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 183,
+       "false_transfers": 4,
+       "identified": 739,
+       "identified_absent": 11
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 212,
+       "false_transfers": 7,
+       "identified": 864,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 308,
+       "false_transfers": 10,
+       "identified": 733,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1138,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3038,
+     "rows_identified": 2335,
+     "rows_transferred": 703
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 703,
+     "false_transfers": 21,
+     "false_transfer_rate": 0.0299,
+     "identified": 2335,
+     "identified_absent": 27,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 183,
+       "false_transfers": 4,
+       "identified": 738,
+       "identified_absent": 10
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 212,
+       "false_transfers": 7,
+       "identified": 864,
+       "identified_absent": 12
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 308,
+       "false_transfers": 10,
+       "identified": 733,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_t0.01": {
+   "kind": "table",
+   "file": "quant_t0.01.xl.features.parquet",
+   "sha256": "a535da99e461eb94459071505609b835e4189dd843f797729a066688c74f9cb0",
+   "read": {
+    "rows_with_quantity": 3891,
+    "not_accepted": 1173,
+    "site_unresolved": 81,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1",
+    "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2",
+    "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2637,
+     "rows_identified": 2268,
+     "rows_transferred": 369
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 369,
+     "false_transfers": 10,
+     "false_transfer_rate": 0.0271,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 135,
+       "false_transfers": 2,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 234,
+       "false_transfers": 8,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 2637,
+     "rows_identified": 2268,
+     "rows_transferred": 369
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 369,
+     "false_transfers": 10,
+     "false_transfer_rate": 0.0271,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 135,
+       "false_transfers": 2,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 234,
+       "false_transfers": 8,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_t0.1": {
+   "kind": "table",
+   "file": "quant_t0.1.xl.features.parquet",
+   "sha256": "cbba29b18557ab691910f8196092ee5487a374989f36d8b3eacc4f707832d3b1",
+   "read": {
+    "rows_with_quantity": 3891,
+    "not_accepted": 768,
+    "site_unresolved": 121,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1",
+    "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2",
+    "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3002,
+     "rows_identified": 2268,
+     "rows_transferred": 734
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 734,
+     "false_transfers": 21,
+     "false_transfer_rate": 0.0286,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 224,
+       "false_transfers": 4,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 212,
+       "false_transfers": 7,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 298,
+       "false_transfers": 10,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3002,
+     "rows_identified": 2268,
+     "rows_transferred": 734
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 734,
+     "false_transfers": 21,
+     "false_transfer_rate": 0.0286,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 224,
+       "false_transfers": 4,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 212,
+       "false_transfers": 7,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 298,
+       "false_transfers": 10,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_t0.2": {
+   "kind": "table",
+   "file": "quant_t0.2.xl.features.parquet",
+   "sha256": "7f118bdedf44c38631f7963882f3b0fe52f0dc7a3b92af052ad470e605ac216e",
+   "read": {
+    "rows_with_quantity": 3891,
+    "not_accepted": 707,
+    "site_unresolved": 127,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1",
+    "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2",
+    "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3057,
+     "rows_identified": 2268,
+     "rows_transferred": 789
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 789,
+     "false_transfers": 25,
+     "false_transfer_rate": 0.0317,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 275,
+       "false_transfers": 8,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 212,
+       "false_transfers": 7,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 302,
+       "false_transfers": 10,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3057,
+     "rows_identified": 2268,
+     "rows_transferred": 789
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 789,
+     "false_transfers": 25,
+     "false_transfer_rate": 0.0317,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 275,
+       "false_transfers": 8,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 212,
+       "false_transfers": 7,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 302,
+       "false_transfers": 10,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_t0.5": {
+   "kind": "table",
+   "file": "quant_t0.5.xl.features.parquet",
+   "sha256": "7f118bdedf44c38631f7963882f3b0fe52f0dc7a3b92af052ad470e605ac216e",
+   "read": {
+    "rows_with_quantity": 3891,
+    "not_accepted": 707,
+    "site_unresolved": 127,
+    "residue_pairs_only_unresolved": 1
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [
+    "20210122_QExHFX2_RSLC3_CDI_mainlib_rep1",
+    "20210315_QExHFX2_RSLC3_CDI_mainlib_rep2",
+    "20210319_QExHFX2_RSLC3_CDI_mainlib_rep3"
+   ],
+   "own": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3057,
+     "rows_identified": 2268,
+     "rows_transferred": 789
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 789,
+     "false_transfers": 25,
+     "false_transfer_rate": 0.0317,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 275,
+       "false_transfers": 8,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 212,
+       "false_transfers": 7,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 302,
+       "false_transfers": 10,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1078,
+     "residue_pairs": 512,
+     "residue_pairs_identified": 512,
+     "rows": 3057,
+     "rows_identified": 2268,
+     "rows_transferred": 789
+    },
+    "transfers": {
+     "runs_with_truth": 3,
+     "transferred": 789,
+     "false_transfers": 25,
+     "false_transfer_rate": 0.0317,
+     "identified": 2268,
+     "identified_absent": 25,
+     "by_run": {
+      "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1": {
+       "transferred": 275,
+       "false_transfers": 8,
+       "identified": 694,
+       "identified_absent": 9
+      },
+      "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3": {
+       "transferred": 212,
+       "false_transfers": 7,
+       "identified": 849,
+       "identified_absent": 11
+      },
+      "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2": {
+       "transferred": 302,
+       "false_transfers": 10,
+       "identified": 725,
+       "identified_absent": 5
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  }
+ },
+ "key_matching": {
+  "matched_sets": 0,
+  "ambiguous_sets": 0,
+  "examples": []
+ },
+ "common_residue_pairs": 512
+}

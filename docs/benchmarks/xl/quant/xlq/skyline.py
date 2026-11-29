@@ -112,11 +112,27 @@ def read_document(path, proteins, spacer_mod, site_mod):
                     "alpha_peptide": alpha, "alpha_site": a_site + 1,
                     "beta_peptide": beta, "beta_site": b_site + 1,
                     "charge": int(prec.get("charge")),
+                    "mono_mz": float(prec.get("precursor_mz", "nan")),
                     "apex_rt_s": _seconds(peak.get("retention_time")),
                     "rt_start_s": _seconds(peak.get("start_time")),
                     "rt_stop_s": _seconds(peak.get("end_time")),
                 })
     return validate(pd.DataFrame(rows), str(path)), counts
+
+
+def identified_per_replicate(path, spacer_mod, site_mod):
+    """Per replicate, the peaks of the document's cross-link precursors that Skyline marks
+    identified (an MS2 identification in that run), whatever their area: a count that no
+    integration enters. Decoys and peptides that are not a cross-link are left out."""
+    root = ET.parse(path).getroot()
+    counts = {}
+    for pep in root.iter("peptide"):
+        if pep.get("decoy") == "true" or _split(pep, spacer_mod, site_mod) is None:
+            continue
+        for peak in pep.findall("./precursor/precursor_results/precursor_peak"):
+            if peak.get("identified") == IDENTIFIED:
+                counts[peak.get("replicate")] = counts.get(peak.get("replicate"), 0) + 1
+    return counts
 
 
 def site_isomers(path, spacer_mod, site_mod):

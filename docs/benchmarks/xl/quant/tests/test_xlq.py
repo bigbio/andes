@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from xlq import design, evaluate, keys, metrics, pdresult, published, signal, skyline, table  # noqa: E402
+from xlq import design, evaluate, identified, keys, metrics, pdresult, published, signal, skyline, table  # noqa: E402
 
 PROTEIN = "MAKDEFGKHIKLMNPKQR"
 
@@ -160,6 +160,24 @@ class Skyline(unittest.TestCase):
         self.assertEqual((row["alpha_peptide"], row["alpha_site"], row["beta_peptide"], row["beta_site"]),
                          ("AKDEFGK", 2, "HIKLMNPK", 3))
         self.assertEqual(isomers, {"precursors": 2, "site_isomer_sets": 1, "precursors_in_sets": 2, "overlapping": 2})
+
+    def test_identified_peaks_are_counted_whatever_their_area(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "doc.sky"
+            path.write_text(SKY.replace('replicate="r4" area="0" identified="false"',
+                                        'replicate="r4" area="0" identified="true"'), encoding="utf-8")
+            counts = skyline.identified_per_replicate(path, "Kxlink", "LinkSite")
+        self.assertEqual(counts, {"r1": 1, "r4": 1}, "the linear peptide and aligned peaks are not counted")
+
+    def test_cohort_matches_are_counted_before_any_measurement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cohort.xl.tsv"
+            pd.DataFrame({"run": ["search"] * 5,
+                          "spectrum": ["r1/scan=1", "r1/scan=2", "r2/scan=3", "r2/scan=4", "x9/scan=5"],
+                          "class": ["TT", "TT", "TD", "TT", "TT"], "q_value": [0.01, 0.2, 0.01, 0.04, 0.01]}
+                         ).to_csv(path, sep="\t", index=False)
+            counts = identified.cohort_matches([path], ["r1", "r2", "r3"], 0.05)
+        self.assertEqual(counts, {"r1": 1, "r2": 1, "r3": 0})
 
     def test_site_isomers_apart(self):
         apart = SKY.replace('start_time="10.2" end_time="10.7"', 'start_time="20.0" end_time="20.5"')
@@ -359,7 +377,8 @@ class Metrics(unittest.TestCase):
         for i in range(10):
             for run, lvl in level_of.items():
                 base = dict(run=run, precursor=f"p{i}", residue_pair="X:1 -- X:9", evidence="identified",
-                            alpha_peptide="AKB", alpha_site=2, beta_peptide=f"CK{i}", beta_site=2, charge=3)
+                            alpha_peptide="AKB", alpha_site=2, beta_peptide=f"CK{i}", beta_site=2, charge=3,
+                            mono_mz=600.0 + i)
                 rows_a.append(dict(base, quantity=2 ** (20 + np.log2(lvl)), apex_rt_s=100.0 + i))
                 stretched = 2 ** (20 + 1.5 * np.log2(lvl))
                 rows_b.append(dict(base, beta_peptide=f"CK{i}", alpha_peptide="AKB", quantity=stretched,
@@ -370,12 +389,46 @@ class Metrics(unittest.TestCase):
         step = out["steps"]["0.5>1"]
         self.assertAlmostEqual(step["a"]["median_error"], 0.0, places=6)
         self.assertAlmostEqual(step["b"]["median_error"], 0.5, places=6)
+        c = step["contrast"]
+        self.assertEqual(c["n"], 10)
+        self.assertAlmostEqual(c["median_error_difference"], -0.5, places=6)
+        self.assertAlmostEqual(c["median_error_difference_ci95"][0], -0.5, places=6)
+        self.assertAlmostEqual(c["median_error_difference_ci95"][1], -0.5, places=6)
         elsewhere = b.assign(rt_start_s=b.rt_start_s + 60.0, rt_stop_s=b.rt_stop_s + 60.0)
         self.assertEqual(metrics.same_peak_steps(a, elsewhere, level_of)["rows"], 0)
         twice = pd.concat([b, b.assign(precursor=b.precursor + "x")])
         self.assertEqual(metrics.same_peak_steps(a, twice, level_of)["rows"], 0, "a precursor twice in a run is ambiguous")
         with self.assertRaisesRegex(ValueError, "same peak"):
             metrics.same_peak_steps(a.drop(columns="charge"), b, level_of)
+        oxidised = b.assign(mono_mz=b.mono_mz + 15.9949 / 3)
+        out = metrics.same_peak_steps(a, oxidised, level_of)
+        self.assertEqual((out["rows"], out["pairs_of_other_forms"]), (0, 60), "another modified form is no match")
+        both_forms = pd.concat([b, oxidised.assign(quantity=1.0)])
+        out = metrics.same_peak_steps(a, both_forms, level_of)
+        self.assertEqual((out["rows"], out["pairs_of_other_forms"]), (60, 60))
+        self.assertAlmostEqual(out["steps"]["0.5>1"]["b"]["median_error"], 0.5, places=6,
+                               msg="each form of b is its own precursor")
+
+    def test_step_errors_are_the_residue_pairs_behind_the_steps(self):
+        M = self.dilution_matrix(1.0)
+        e = metrics.step_errors(M, self.level_of)["0.25>1"]
+        d = metrics.dilution(M, self.level_of, 1.0)["steps"]["0.25>1"]
+        self.assertEqual(len(e), d["n"])
+        self.assertAlmostEqual(float(e.median()), d["median_error"], places=4)
+
+    def test_a_paired_contrast_sees_a_shift_that_marginal_intervals_hide(self):
+        rng = np.random.default_rng(1)
+        shared = pd.Series(rng.uniform(-1, 1, 80), index=[f"k{i}" for i in range(80)])
+        c = metrics.paired_contrast(shared + 0.05, shared)
+        self.assertEqual(c["n"], 80)
+        self.assertAlmostEqual(c["median_error_difference_ci95"][0], 0.05, places=6)
+        self.assertAlmostEqual(c["median_error_difference_ci95"][1], 0.05, places=6)
+        a_marginal = metrics._summary((shared + 0.05).to_numpy())["median_error_ci95"]
+        b_marginal = metrics._summary(shared.to_numpy())["median_error_ci95"]
+        self.assertLess(a_marginal[0], b_marginal[1], "the marginal intervals overlap")
+        self.assertEqual(metrics.paired_contrast(shared.iloc[:0], shared)["n"], 0)
+        twice = pd.concat([shared, shared.iloc[:5] + 9.0])
+        self.assertEqual(metrics.paired_contrast(twice, shared)["median_error_difference"], 0.0)
 
     def test_identified_per_run_counts_identified_rows_and_names_every_run(self):
         df = pd.DataFrame({"run": ["a", "a", "b", "b"], "evidence": ["identified", "identified", "transferred", "identified"]})
@@ -643,11 +696,11 @@ class PdResult(unittest.TestCase):
         import sqlite3
         with contextlib.closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE Crosslinks (ID, SequenceA, PositionA, SequenceB, PositionB, Confidence, Decoy)")
-            db.execute("CREATE TABLE CSMAqFeatures (Id, charge, Modification, Area, PeakApex, PeakStart, PeakEnd)")
+            db.execute("CREATE TABLE CSMAqFeatures (Id, charge, mz, Modification, Area, PeakApex, PeakStart, PeakEnd)")
             db.execute("CREATE TABLE CrosslinksCSMAqFeatures (CrosslinksID, CrosslinksWorkflowId, "
                        "CSMAqFeaturesWorkflowID, CSMAqFeaturesId)")
             db.executemany("INSERT INTO Crosslinks VALUES (?, ?, ?, ?, ?, ?, ?)", crosslinks)
-            db.executemany("INSERT INTO CSMAqFeatures VALUES (?, ?, ?, ?, 20.5, 20.25, 21.0)", features)
+            db.executemany("INSERT INTO CSMAqFeatures VALUES (?, ?, 600.5, ?, ?, 20.5, 20.25, 21.0)", features)
             db.executemany("INSERT INTO CrosslinksCSMAqFeatures VALUES (?, -1, -1, ?)", links)
 
     def test_only_high_confidence_targets_with_an_area_are_read(self):

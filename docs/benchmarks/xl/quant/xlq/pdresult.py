@@ -26,7 +26,7 @@ SECONDS_PER_MINUTE = 60.0
 
 QUERY = """
 SELECT x.SequenceA, x.PositionA, x.SequenceB, x.PositionB, x.Confidence, x.Decoy,
-       f.Id, f.charge, f.Modification, f.Area, f.PeakApex, f.PeakStart, f.PeakEnd
+       f.Id, f.charge, f.mz, f.Modification, f.Area, f.PeakApex, f.PeakStart, f.PeakEnd
 FROM Crosslinks x
 JOIN CrosslinksCSMAqFeatures l ON l.CrosslinksID = x.ID
 JOIN CSMAqFeatures f ON f.Id = l.CSMAqFeaturesId
@@ -44,7 +44,7 @@ def read_file(path, proteins):
     with closing(sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)) as db:
         found = db.execute(QUERY).fetchall()
     rows, counts = [], {"features": len(found), "decoy": 0, "not_high": 0, "zero_area": 0, "unmapped": 0}
-    for seq_a, pos_a, seq_b, pos_b, confidence, decoy, feature, charge, mods, area, apex, start, end in found:
+    for seq_a, pos_a, seq_b, pos_b, confidence, decoy, feature, charge, mz, mods, area, apex, start, end in found:
         if decoy:
             counts["decoy"] += 1
             continue
@@ -69,6 +69,7 @@ def read_file(path, proteins):
             "alpha_peptide": a, "alpha_site": int(pos_a),
             "beta_peptide": b, "beta_site": int(pos_b),
             "charge": int(charge),
+            "mono_mz": float(mz),
             "apex_rt_s": SECONDS_PER_MINUTE * apex,
             "rt_start_s": SECONDS_PER_MINUTE * start,
             "rt_stop_s": SECONDS_PER_MINUTE * end,

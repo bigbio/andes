@@ -165,6 +165,23 @@ def score(df, dataset, data_dir, rollup, keep=None):
     return out
 
 
+def contrast(first, second, ids, dataset, rollup):
+    """Per dilution step, the paired contrast (`metrics.paired_contrast`) of two arms' step
+    errors on the residue pairs both have, matched by `keys.comparison_ids`; each arm's residue
+    pairs are rolled up from its own values. With `normalise`, each arm's runs are shifted as for
+    its scores."""
+    runs = [r["run"] for r in dataset["runs"]]
+    level_of = {r["run"]: r["level"] for r in dataset["runs"]}
+    injections = dataset.get("injections_per_level", metrics.MIN_REPLICATES)
+    errors = []
+    for df in (first, second):
+        M = metrics.log_matrix(df, runs, rollup)
+        if dataset.get("normalise", False):
+            M = M - metrics.run_shifts(M, runs)
+        errors.append({step: e.rename(index=ids) for step, e in metrics.step_errors(M, level_of, injections).items()})
+    return {step: metrics.paired_contrast(errors[0][step], errors[1][step]) for step in errors[0]}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dataset", required=True)
@@ -174,6 +191,9 @@ def main(argv=None):
     ap.add_argument("--manifest", default=str(design.HERE / "datasets.json"))
     ap.add_argument("--same-peak", action="append", default=[], metavar="A,B",
                     help="the dilution steps of arms A and B on the values both measure at one peak")
+    ap.add_argument("--contrast", action="append", default=[], metavar="A,B",
+                    help="per dilution step, A minus B in median error and spread on the residue pairs "
+                         "both arms have, with paired bootstrap intervals")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
 
@@ -224,6 +244,12 @@ def main(argv=None):
                 for name, df in tables.items():
                     keep = {k for k in arm_keys[name] if ids[k] in common}
                     result["arms"][name]["common"] = score(df, dataset, a.data, a.rollup, keep=keep)
+            for spec in a.contrast:
+                first, _, second = spec.partition(",")
+                if first not in tables or second not in tables or len(tables) < 2:
+                    sys.exit(f"--contrast {spec}: expected two arm names of this call")
+                result.setdefault("contrast", {})[f"{first},{second}"] = contrast(
+                    tables[first], tables[second], ids, dataset, a.rollup)
             for spec in a.same_peak:
                 first, _, second = spec.partition(",")
                 if first not in tables or second not in tables:

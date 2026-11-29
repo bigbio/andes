@@ -260,6 +260,28 @@ def dilution(M, level_of, reference_level, injections=MIN_REPLICATES):
 
 
 @_quiet
+def step_errors(M, level_of, injections=MIN_REPLICATES):
+    """Per step between neighbouring levels, the error of each residue pair's step (the log2
+    ratio of the higher to the lower level against the expected one), as a Series indexed by
+    residue pair, over the residue pairs with at least `injections` values at both levels: the
+    values behind `dilution(...)["steps"]`."""
+    runs = list(M.columns)
+    per_level = {}
+    for r in runs:
+        per_level.setdefault(level_of[r], []).append(r)
+    X = M.to_numpy(dtype=float)
+    out = {}
+    ordered = sorted(per_level)
+    for low, high in zip(ordered, ordered[1:]):
+        lo = [runs.index(r) for r in per_level[low]]
+        hi = [runs.index(r) for r in per_level[high]]
+        ok = (np.isfinite(X[:, lo]).sum(axis=1) >= injections) & (np.isfinite(X[:, hi]).sum(axis=1) >= injections)
+        err = _row_mean(X[ok][:, hi]) - _row_mean(X[ok][:, lo]) - math.log2(high / low)
+        out[f"{low:g}>{high:g}"] = pd.Series(err, index=M.index[ok])
+    return out
+
+
+@_quiet
 def precision(M, groups):
     """Replicate CV (linear scale) and completeness per group of replicate runs."""
     out = {}
@@ -338,19 +360,26 @@ def _peak_key(df):
         df["charge"].astype(int).astype(str)
 
 
-SAME_PEAK_COLUMNS = ("alpha_peptide", "alpha_site", "beta_peptide", "beta_site", "charge", "apex_rt_s")
+SAME_PEAK_COLUMNS = ("alpha_peptide", "alpha_site", "beta_peptide", "beta_site", "charge", "mono_mz", "apex_rt_s")
+SAME_PEAK_MZ_PPM = 10.0
 
 
 def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
     """The dilution steps of two tools on the values they both measure at one peak.
 
     A row of `a` and a row of `b` are one measurement when they name the same peptides, link
-    sites and charge in the same run, each tool has one row of that precursor in the run, and the
-    apex of `a` lies within the peak bounds of `b`. On those rows each tool's step between
-    neighbouring levels is summarised per precursor (the means of its log2 values at the two
-    levels, against the expected ratio), with the bootstrap intervals of `_summary`; the
-    precursors need `injections` matched values at both levels (as for `dilution`). Differences between the tools
-    here are differences of measurement, not of which values each reports.
+    sites and charge in the same run, their precursor m/z agree within SAME_PEAK_MZ_PPM (so that
+    the same modified form is meant, not, say, the oxidised form of one tool and the plain form
+    of the other), each tool has one row of that form in the run, and the apex of `a` lies within
+    the peak bounds of `b`. A precursor is a form of `a`: its key and its m/z to 0.01, the same
+    at every level. On those rows each tool's step between neighbouring levels is summarised per
+    precursor (the means of its log2 values at the two levels, against the expected ratio), with
+    the bootstrap intervals of `_summary`; the precursors need `injections` matched values at
+    both levels (as for `dilution`). `contrast` is, per step, the paired bootstrap interval of
+    the difference of the two tools' median errors and of their spreads, the precursors
+    resampled jointly (`paired_contrast`). Differences between the tools here are differences of
+    measurement, not of which values each reports; the intervals are of these runs, not of
+    independent dilution experiments.
     """
     need_a = [c for c in SAME_PEAK_COLUMNS if c not in a.columns]
     need_b = [c for c in (*SAME_PEAK_COLUMNS, "rt_start_s", "rt_stop_s") if c not in b.columns]
@@ -358,17 +387,22 @@ def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
         raise ValueError(f"same peak: missing columns {need_a or need_b}")
     sides = []
     for df, side, cols in ((a, "a", ["quantity", "apex_rt_s"]), (b, "b", ["quantity", "rt_start_s", "rt_stop_s"])):
-        df = df.assign(key=_peak_key(df))
-        n = df.groupby(["run", "key"])["key"].transform("size")
-        df = df[n == 1][["run", "key", *cols]]
-        sides.append(df.rename(columns={c: f"{c}_{side}" for c in cols}))
+        mz = pd.to_numeric(df["mono_mz"], errors="coerce")
+        df = df.assign(key=_peak_key(df), mz=mz, form=_peak_key(df) + "@" + mz.round(2).map("{:.2f}".format))
+        n = df.groupby(["run", "form"])["form"].transform("size")
+        df = df[n == 1][["run", "key", "form", "mz", *cols]]
+        sides.append(df.rename(columns={c: f"{c}_{side}" for c in ("form", "mz", *cols)}))
     j = sides[0].merge(sides[1], on=["run", "key"])
+    same_form = (j["mz_a"] - j["mz_b"]).abs() <= j["mz_a"] * SAME_PEAK_MZ_PPM * 1e-6
+    other_form = int((~same_form).sum())
+    j = j[same_form]
     j = j[(j["apex_rt_s_a"] >= j["rt_start_s_b"]) & (j["apex_rt_s_a"] <= j["rt_stop_s_b"])]
-    j = j.assign(level=j["run"].map(level_of))
-    out = {"rows": int(len(j)), "precursors": int(j["key"].nunique()), "steps": {}}
+    j = j.assign(level=j["run"].map(level_of), key=j["form_a"])
+    out = {"rows": int(len(j)), "precursors": int(j["key"].nunique()), "pairs_of_other_forms": other_form,
+           "steps": {}}
     levels = sorted(set(level_of.values()))
     for low, high in zip(levels, levels[1:]):
-        step = {}
+        step, errors = {}, {}
         for side in ("a", "b"):
             v = j.assign(v=np.log2(j[f"quantity_{side}"]))
             at = v[v["level"].isin([low, high])]
@@ -378,10 +412,38 @@ def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
                 step[side] = _summary([])
                 continue
             ok = (n[low] >= injections) & (n[high] >= injections)
-            step[side] = _summary((m.loc[ok, high] - m.loc[ok, low] - math.log2(high / low)).to_numpy())
+            errors[side] = m.loc[ok, high] - m.loc[ok, low] - math.log2(high / low)
+            step[side] = _summary(errors[side].to_numpy())
+        if len(errors) == 2:
+            step["contrast"] = paired_contrast(errors["a"], errors["b"])
         step["expected_log2"] = round(math.log2(high / low), 4)
         out["steps"][f"{low:g}>{high:g}"] = step
     return out
+
+
+def paired_contrast(a, b):
+    """The difference of two tools' median errors and of their spreads (a minus b), on the
+    precursors or residue pairs both have (`a` and `b` are Series indexed by them), with 95 %
+    percentile-bootstrap intervals that resample those keys jointly, so that what the two tools
+    share is not counted twice as independent noise. A key listed twice counts once."""
+    a, b = a[~a.index.duplicated()], b[~b.index.duplicated()]
+    keys = a.index.intersection(b.index)
+    x, y = a.loc[keys].to_numpy(float), b.loc[keys].to_numpy(float)
+    if len(keys) == 0:
+        return {"n": 0, "median_error_difference": None, "median_error_difference_ci95": None,
+                "spread_difference": None, "spread_difference_ci95": None}
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    draws = [rng.integers(0, len(x), len(x)) for _ in range(BOOTSTRAP_RESAMPLES)]
+
+    def interval(stat):
+        boot = [stat(x[i]) - stat(y[i]) for i in draws]
+        return [round(float(np.quantile(boot, 0.025)), 4), round(float(np.quantile(boot, 0.975)), 4)]
+
+    return {"n": int(len(keys)),
+            "median_error_difference": round(float(np.median(x) - np.median(y)), 4),
+            "median_error_difference_ci95": interval(np.median),
+            "spread_difference": round(float(_spread(x) - _spread(y)), 4),
+            "spread_difference_ci95": interval(_spread)}
 
 
 def split_halves(runs):

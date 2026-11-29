@@ -494,7 +494,12 @@ Reading the tables:
   and when its peak is not that of another elution group; the counts table gives the features that were measured
   and rejected.
   Its false-transfer rate is not measured here, where every cross-link is in every run
-  ([below](#two-samples-that-share-no-cross-link)).
+  ([below](#two-samples-that-share-no-cross-link)). No tool compared on this page gives an
+  error rate for a value placed without an identification: Skyline places a peak in every
+  run (its `aligned` and `false` peaks) and filters them only by peak quality, and the
+  published apQuant values of the loading series are identifications alone. The transfer
+  q-value of andes is conservative against both nulls of its decoys, not calibrated: that
+  needs runs that lack some of the cross-links of the others.
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
   are not in the first row. The Skyline rows include their counterpart: 60 of the 638
   precursors of the document share a peak with another site of the same peptide pair.

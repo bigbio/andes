@@ -1903,22 +1903,22 @@ peaks of each run is estimated from the autocorrelation of the pattern traces ar
 identifications, which noise between scans does not change. It sets the smoothing (half a
 peak standard deviation), the search for the apex (the MS2 spectrum of a match was taken
 while its precursor eluted, so the apex is looked for within a peak width of it), the
-integration bounds and the extracted window. The detection curve of each run, the chance that
-a centroid of a given mean intensity is recorded, is read from the same features: where the
+integration bounds and the extracted window. The detection curve of each run, the chance that a
+centroid of a given mean intensity is recorded, is read from the same features: where the
 strongest isotope is at least 10 detection limits high (the detection limit of a scan is the
-lowest intensity it records, its 5th percentile), it predicts every weaker isotope of the
-scan through the envelope, which needs no model of the elution peak. The share of those
-predictions that the scan records is fitted with a log-normal threshold, in detection limits,
-a floor, the share recorded whatever the ion gives because another ion falls within the
-tolerance, and a dropout rate, the share missed however strong the ion is (about 1 to 4 % of
-the strong isotopes). Without the dropout rate, every missed scan of a strong peak counted
-as an intensity below the threshold and pulled the area down, which made transfers read low
-by up to a third of a log2 unit. On the Orbitrap runs of the HSA dilution the threshold is 2.3 to 3.1 detection
-limits with a log standard deviation of 0.7 to 0.9: an isotope predicted at the 5th
-percentile is mostly missed, and one at ten times that is nearly always recorded. The
-censored fit takes a missing centroid as an intensity below that threshold, with that noise,
-or as a dropout. On the Q Exactive HF-X runs of the Clasen benchmark the threshold is 1.3
-detection limits.
+lowest intensity it records, its 5th percentile), it predicts every weaker isotope of the scan
+through the envelope, which needs no model of the elution peak. The share of those predictions
+that the scan records is fitted with a log-normal threshold, in detection limits, a floor, the
+share recorded whatever the ion gives because another ion falls within the tolerance, and a
+dropout rate, the share missed however strong the ion is. Without the dropout rate, every
+missed scan of a strong peak counted as an intensity below the threshold and pulled the area
+down, which made transfers read low by up to a third of a log2 unit. On the Orbitrap Fusion
+Lumos runs of the HSA dilution the threshold is 2.7 to 3.3 detection limits with a log standard
+deviation of 0.65 to 0.78, the floor 0.13 to 0.28 and the dropout rate 0 to 2.6 %: an isotope
+predicted at the 5th percentile is mostly missed, and one at ten times that is nearly always
+recorded. The censored fit takes a missing centroid as an intensity below that threshold, with
+that noise, or as a dropout. On the Q Exactive HF-X runs of the Clasen benchmark the threshold
+is 1.3 detection limits.
 A run where either cannot be estimated is not quantified, with a warning.
 `--lfq-rt-window` and `--lfq-gaussian-width` replace the window and the smoothing; `--lfq-tol`
 and `--lfq-min-cosine` apply as for linear peptides.

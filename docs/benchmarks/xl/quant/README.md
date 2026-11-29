@@ -18,7 +18,7 @@ deposited with their raw files.
 |---|---|---|---|---|
 | `hsa_dilution` | PXD011036, 15 DDA runs, Orbitrap Fusion Lumos | BS3 | cross-linked HSA at 0.1, 0.3, 0.5, 0.9 and 1×, three injections each | log2 ratio of each level against 1× against the expected one, slope, replicate CV, completeness, residue pairs called changed |
 | `hsa_replicates` | PXD007250, 20 DDA runs, Orbitrap Fusion Lumos | BS3 | HSA: 10 injections of one reaction, and 10 separate reactions | CV and completeness per group; differential calls between two halves of a group, all of them false |
-| `loading_matzinger` | PXD029252, 8 DDA runs, Orbitrap Exploris 480 | DSSO | a synthetic library of cross-linked peptides of known composition, 10, 25, 50, 100, 200, 400, 600 and 800 ng on the column, one injection each | the steps between neighbouring loads and their spread over residue pairs; values of cross-links outside the library |
+| `loading_matzinger` | PXD029252, 8 DDA runs, Orbitrap Exploris 480 | DSSO | a synthetic library of cross-linked peptides of known composition, 10, 25, 50, 100, 200, 400, 600 and 800 ng on the column, one injection each | the steps between neighbouring loads and their spread over residue pairs, next to the published MS Annika + apQuant values and on the peaks both measure; values of cross-links outside the library |
 | `transfer_clasen` | `cla_b1` and `cla_b4` of [`../datasets.json`](../datasets.json) | DSSO | recombinant interaction groups defined per batch, so each run lacks the other batch's cross-links | false-transfer rate: transferred values of cross-links the run's batch does not contain |
 | `transfer_matzinger` | `mat_dsso` and `mat_dsso_hek` of [`../datasets.json`](../datasets.json) | DSSO | peptide library alone, and the library spiked into HEK lysate, same day and instrument | wrong identities among transfers: transferred values whose peptide pair is not a library pair |
 
@@ -303,6 +303,16 @@ of each level reached the instrument, so the 1× level that delivered less does 
 | andes, above the quantification limit | 0.20 [0.04, 0.43] | 0.19 [0.12, 0.31] | 0.22 [0.14, 0.30] | 0.17 [0.12, 0.30] |
 <!-- END generated: xl-quant-hsa-andes-spread -->
 
+The intervals above are each of one arm's own residue pairs and do not compare two tools. The
+differences, andes minus Skyline, on the residue pairs both have, with intervals of a bootstrap
+that resamples those residue pairs jointly (`--contrast`; of these runs, not of independent
+dilution experiments):
+
+<!-- BEGIN generated: xl-quant-hsa-contrast (docs/benchmarks/render.py) -->
+| step |
+|---|
+<!-- END generated: xl-quant-hsa-contrast -->
+
 The errors against the 0.9× level instead of 1×, each row on its own residue pairs; the
 [1× level](#the-1-level) delivered less than the 0.9× level, so the errors against it carry
 that level:
@@ -327,12 +337,12 @@ peak bounds), the difference between them is one of measurement alone, not of wh
 each reports. The steps of each tool on those values, with 95 % bootstrap intervals:
 
 <!-- BEGIN generated: xl-quant-hsa-same-peak (docs/benchmarks/render.py) -->
-| step (expected) | andes, peaks shared with every Skyline value (82 precursors) | Skyline on the same peaks | andes, peaks shared with Skyline at an isotope dot product ≥ 0.9 (82 precursors) | Skyline on the same peaks |
-|---|---:|---:|---:|---:|
-| 0.1× to 0.3× (+1.58) | -0.05 [-0.15, +0.01] (20) | +0.37 [+0.02, +0.88] (20) | -0.13 [-0.20, -0.04] (16) | +0.18 [-0.10, +0.56] (16) |
-| 0.3× to 0.5× (+0.74) | -0.03 [-0.13, +0.16] (22) | +0.13 [-0.02, +0.35] (22) | -0.05 [-0.16, +0.10] (18) | +0.02 [-0.09, +0.15] (18) |
-| 0.5× to 0.9× (+0.85) | +0.04 [-0.08, +0.10] (16) | +0.10 [+0.04, +0.26] (16) | +0.01 [-0.08, +0.09] (13) | +0.12 [+0.04, +0.26] (13) |
-| 0.9× to 1× (+0.15) | -0.65 [-0.74, -0.63] (14) | -0.68 [-0.70, -0.59] (14) | -0.63 [-0.71, -0.63] (13) | -0.67 [-0.70, -0.59] (13) |
+| step (expected) | andes, peaks shared with every Skyline value (82 precursors) | Skyline on the same peaks | andes − Skyline (paired) | andes, peaks shared with Skyline at an isotope dot product ≥ 0.9 (82 precursors) | Skyline on the same peaks | andes − Skyline (paired) |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.1× to 0.3× (+1.58) | -0.05 [-0.15, +0.01] (20) | +0.37 [+0.02, +0.88] (20) | — | -0.13 [-0.20, -0.04] (16) | +0.18 [-0.10, +0.56] (16) | — |
+| 0.3× to 0.5× (+0.74) | -0.03 [-0.13, +0.16] (22) | +0.13 [-0.02, +0.35] (22) | — | -0.05 [-0.16, +0.10] (18) | +0.02 [-0.09, +0.15] (18) | — |
+| 0.5× to 0.9× (+0.85) | +0.04 [-0.08, +0.10] (16) | +0.10 [+0.04, +0.26] (16) | — | +0.01 [-0.08, +0.09] (13) | +0.12 [+0.04, +0.26] (13) | — |
+| 0.9× to 1× (+0.15) | -0.65 [-0.74, -0.63] (14) | -0.68 [-0.70, -0.59] (14) | — | -0.63 [-0.71, -0.63] (13) | -0.67 [-0.70, -0.59] (13) | — |
 <!-- END generated: xl-quant-hsa-same-peak -->
 
 - On the peaks it shares with every Skyline value, andes reads the steps from 0.1× to 0.9×
@@ -462,23 +472,26 @@ Reading the tables:
 
 ### The 1× level
 
-The values identified in each run, which do not depend on any quantity, fall from the 0.9×
-runs to the 1× runs, in the published document as in andes, although the 1× runs hold 11 %
-more of the cross-linked protein:
+The identifications of each run, counted before any MS1 measurement (`xlq.identified`: the
+peaks the published document marks identified, whatever their area, and the cross-link matches
+of the andes cohort table at the residue-pair FDR of the comparison), fall from the 0.9× runs to
+the 1× runs in both, although the 1× runs hold 11 % more of the cross-linked protein. The
+accepted identified values of andes, which do depend on its measurement, are next to them
+([`xl_quant_hsa_dilution_identified.json`](../../results/xl_quant_hsa_dilution_identified.json)):
 
 <!-- BEGIN generated: xl-quant-hsa-andes-identified (docs/benchmarks/render.py) -->
-| level | Skyline document: identified peaks per run | andes: identified values per run |
-|---|---:|---:|
-| 0.1× | 14, 3, 10 | 40, 38, 43 |
-| 0.3× | 26, 20, 25 | 65, 67, 69 |
-| 0.5× | 44, 33, 44 | 93, 97, 94 |
-| 0.9× | 142, 169, 150 | 163, 164, 150 |
-| 1× | 84, 85, 51 | 135, 115, 115 |
+| level | Skyline document: identified peaks per run, any area | andes: cross-link matches per run at 5 % | andes: accepted identified values per run (after measurement) |
+|---|---:|---:|---:|
+| 0.1× | 14, 3, 10 | 112, 108, 109 | 40, 38, 43 |
+| 0.3× | 26, 20, 25 | 178, 179, 167 | 65, 67, 69 |
+| 0.5× | 44, 33, 44 | 263, 250, 303 | 93, 97, 94 |
+| 0.9× | 142, 169, 150 | 481, 483, 463 | 163, 164, 150 |
+| 1× | 84, 85, 51 | 372, 320, 271 | 135, 115, 115 |
 <!-- END generated: xl-quant-hsa-andes-identified -->
 
-- **The 1× runs delivered less signal than the 0.9× runs.** Fewer precursors were identified
-  there, by xiSEARCH as by andes, and every quantity reads the step from 0.9× to 1× as a
-  drop. The errors against 1× therefore measure that level as much as the quantification;
+- **The 1× runs delivered less signal than the 0.9× runs.** Fewer cross-links were identified
+  there, by xiSEARCH as by andes (271 to 372 matches a run against 463 to 483), and every
+  quantity reads the step from 0.9× to 1× as a drop. The errors against 1× therefore measure that level as much as the quantification;
   the table against 0.9× and the steps between the other levels do not.
 - **andes reads the drop larger than Skyline's view at 0.9**, −0.83 [−1.07, −0.68] against
   −0.51 [−0.62, −0.24]; Skyline's view at 0.8 reads −0.62 [−0.98, −0.50].
@@ -507,7 +520,7 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
 | censored isotope areas against each run's measured detection curve | +0.06, +0.14 | −0.25 | 0.80 | 74 | yes |
 | the isotope pattern checked on the recorded areas, not the censored ones | +0.03, +0.17 | −0.25 | 0.83 | 72 | yes |
 | a dropout rate in the detection curve | +0.08, +0.04 | −0.26 | 0.87 | 72 | yes |
-| transfers compete with their own traces read through a reordered envelope | +0.10, +0.08 | −0.24 | 0.85 | 64 | yes |
+| transfers compete with their own traces read through a reordered envelope | +0.10, +0.08 | −0.24 | 0.85 | 64 | replaced (below) |
 
 - **The fit** leaves out the scans where an isotope was not recorded, so that the missing flanks
   of a weak peak do not pull its area down. It fixes the middle of the series and breaks the
@@ -554,6 +567,16 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
   12.5 % to 11.5 %; on the [loading series](#a-second-dilution-the-matzinger-loading-series),
   which no setting was chosen on, the spread of the step from 50 to 100 ng fell from 1.50 to
   1.08 log2. Measured with the quantification step alone, like the rows above.
+- **But the reordered envelope alone is no null for an absent ion.** An unrelated ion at the
+  transfer's m/z has an isotope pattern of its own, which fits the true envelope better than
+  the reordered one, so such a transfer wins its competition however absent the cross-link
+  is (found in review). A synthetic test transfers 40 absent ions into a run where an
+  unrelated ion of peptide-like pattern sits at the transfer's m/z, at its shifted-mass
+  decoy's, at both or at neither: against the reordered envelope alone 20 are accepted at a
+  q-value of 0.05. A transfer now competes with the stronger of the two decoys, the shifted
+  mass for unrelated ions (as likely at a random m/z as at the transfer's) and the reordered
+  envelope for noise; in the test none is accepted. On the loading series the second decoy
+  costs 20 of 1,276 accepted transfers and moves no step or spread by more than 0.03 log2.
 - Centring the replicate runs is in the [replicates](#replicates-of-one-sample) section.
 
 ### Replicates of one sample
@@ -589,14 +612,15 @@ the precursors it has in every run.
   makes a CV of 28 %. The paper gives its replicate areas "after integration and
   normalization" (Müller et al., J. Am. Soc. Mass Spectrom. 2018, Fig. 2) without naming the
   method, and the report does not say which areas its CVs are of.
-- **The offsets are signal, not error.** They follow the values identified in each run, which
-  no quantity enters:
+- **The offsets are signal, not error.** They follow the cross-link matches of each run at
+  5 %, counted before any MS1 measurement
+  ([`xl_quant_hsa_replicates_identified.json`](../../results/xl_quant_hsa_replicates_identified.json)):
 
 <!-- BEGIN generated: xl-quant-hsa-replicates-offsets (docs/benchmarks/render.py) -->
-| replicates | offset of each run (log2, in run order) | identified values of each run | correlation | CV of the offsets alone |
+| replicates | offset of each run (log2, in run order) | cross-link matches of each run (before measurement) | correlation | CV of the offsets alone |
 |---|---|---|---:|---:|
-| injection | +0.07, +0.09, +0.07, +0.09, +0.01, +0.01, +0.03, -0.00, -0.07, -0.09 | 200, 207, 201, 205, 89, 208, 217, 201, 191, 189 | 0.19 | 4 % |
-| reaction | -0.44, +0.26, +0.08, -0.35, +0.41, +0.04, -0.51, +0.42, +0.67, -0.21 | 162, 183, 224, 197, 235, 227, 170, 234, 235, 196 | 0.80 | 28 % |
+| injection | +0.07, +0.09, +0.07, +0.09, +0.01, +0.01, +0.03, -0.00, -0.07, -0.09 | 405, 418, 395, 398, 419, 438, 433, 421, 387, 374 | 0.39 | 4 % |
+| reaction | -0.44, +0.26, +0.08, -0.35, +0.41, +0.04, -0.51, +0.42, +0.67, -0.21 | 363, 533, 500, 444, 566, 523, 405, 579, 612, 473 | 0.96 | 28 % |
 <!-- END generated: xl-quant-hsa-replicates-offsets -->
 
   Every tool's raw areas carry them. Added in quadrature, the CV of the offsets (28 %), the
@@ -615,8 +639,8 @@ the precursors it has in every run.
 
 ### A second dilution: the Matzinger loading series
 
-`loading_matzinger` is a dataset that no setting of andes was chosen on (andes at 03760ad,
-which adds the placement of thin runs to ab80a62): a synthetic library of
+`loading_matzinger` is a dataset that no setting of andes was chosen on (andes at ebe7627, the
+version of every andes number on this page): a synthetic library of
 DSSO cross-linked peptides of known composition (Matzinger et al., Anal. Chem. 2022), loaded at
 eight amounts from 10 to 800 ng on an Orbitrap Exploris 480, one injection each. It differs
 from the HSA dilution in lab, instrument, linker (MS-cleavable) and sample. andes ran with
@@ -632,14 +656,14 @@ of their matches).
 <!-- BEGIN generated: xl-quant-loading-runs (docs/benchmarks/render.py) -->
 | load | nominal log2 against 800 ng | MS1 signal, log2 against 800 ng | MS Annika + apQuant: values | andes: identified values | andes: values with transfers |
 |---|---:|---:|---:|---:|---:|
-| 10 ng | -6.32 | -7.42 | 0 | 2 | 62 |
-| 25 ng | -5.00 | -5.84 | 8 | 22 | 100 |
-| 50 ng | -4.00 | -4.65 | 16 | 53 | 139 |
+| 10 ng | -6.32 | -7.42 | 0 | 2 | 57 |
+| 25 ng | -5.00 | -5.84 | 8 | 22 | 98 |
+| 50 ng | -4.00 | -4.65 | 16 | 53 | 136 |
 | 100 ng | -3.00 | -3.27 | 272 | 259 | 506 |
-| 200 ng | -2.00 | -1.82 | 469 | 414 | 609 |
-| 400 ng | -1.00 | -0.54 | 631 | 471 | 650 |
+| 200 ng | -2.00 | -1.82 | 469 | 414 | 607 |
+| 400 ng | -1.00 | -0.54 | 631 | 471 | 648 |
 | 600 ng | -0.41 | -0.09 | 681 | 511 | 655 |
-| 800 ng | +0.00 | +0.00 | 673 | 520 | 661 |
+| 800 ng | +0.00 | +0.00 | 673 | 520 | 660 |
 <!-- END generated: xl-quant-loading-runs -->
 
 - **The loads are not what reached the instrument.** The MS1 signal of the runs, the median
@@ -653,7 +677,7 @@ of their matches).
   all runs together. Without these two fallbacks the 10 ng run was not measured at all, and
   neither run had a residue-pair value: no transfer went into them, and their own features,
   off the common time scale, lost the link sites to the groups of the other runs. Now they
-  hold 62 and 100 values, and 24 residue pairs have a value at all eight loads.
+  hold 57 and 98 values, and 24 residue pairs have a value at all eight loads.
 
 The steps between neighbouring loads, with the error of the median step against the nominal
 ratio and the spread of the residue pairs' steps around it, as in the HSA tables, each row on
@@ -662,20 +686,35 @@ its own residue pairs:
 <!-- BEGIN generated: xl-quant-loading-steps (docs/benchmarks/render.py) -->
 | step | nominal log2 ratio | MS1 signal: error of the step | MS Annika + apQuant (published, each run on its own): error of the median step | spread | andes, site-resolved elution groups: error of the median step | spread | andes, the same without transfers: error of the median step | spread | andes, transfers the run detects: error of the median step | spread |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 10 to 25 ng | +1.32 | +0.26 | — | — | +0.77 [+0.55, +0.86] (24) | 0.16 [0.07, 0.36] | +0.00 [-0.66, +0.66] (2) | 0.66 [0.00, 0.66] | +0.77 [+0.55, +0.86] (24) | 0.16 [0.07, 0.37] |
-| 25 to 50 ng | +1.00 | +0.19 | +0.64 [-0.13, +2.10] (3) | 0.76 [0.00, 0.76] | +0.67 [+0.52, +0.76] (40) | 0.19 [0.13, 0.28] | +0.63 [+0.51, +0.77] (15) | 0.16 [0.02, 0.25] | +0.66 [+0.51, +0.72] (33) | 0.18 [0.10, 0.26] |
-| 50 to 100 ng | +1.00 | +0.38 | +0.57 [-0.82, +0.76] (9) | 0.34 [0.01, 1.49] | +0.96 [+0.70, +1.51] (58) | 1.10 [0.68, 1.51] | +0.54 [+0.13, +1.11] (25) | 0.68 [0.32, 1.40] | +0.85 [+0.59, +1.24] (54) | 0.92 [0.56, 1.46] |
-| 100 to 200 ng | +1.00 | +0.45 | +0.83 [+0.66, +0.99] (149) | 0.40 [0.33, 0.54] | +1.10 [+1.04, +1.18] (208) | 0.28 [0.21, 0.34] | +1.06 [+1.00, +1.16] (144) | 0.30 [0.23, 0.35] | +1.07 [+1.03, +1.13] (204) | 0.29 [0.24, 0.35] |
-| 200 to 400 ng | +1.00 | +0.27 | +0.63 [+0.54, +0.70] (253) | 0.39 [0.32, 0.46] | +0.76 [+0.70, +0.81] (229) | 0.25 [0.22, 0.31] | +0.73 [+0.65, +0.78] (194) | 0.26 [0.20, 0.33] | +0.73 [+0.70, +0.79] (224) | 0.25 [0.21, 0.32] |
-| 400 to 600 ng | +0.58 | -0.13 | +0.03 [-0.02, +0.07] (318) | 0.35 [0.30, 0.41] | +0.07 [+0.02, +0.19] (233) | 0.28 [0.23, 0.31] | +0.07 [+0.02, +0.13] (215) | 0.26 [0.22, 0.29] | +0.08 [+0.02, +0.17] (230) | 0.28 [0.24, 0.31] |
-| 600 to 800 ng | +0.41 | -0.32 | -0.31 [-0.35, -0.28] (324) | 0.23 [0.19, 0.27] | -0.26 [-0.31, -0.22] (234) | 0.17 [0.14, 0.21] | -0.26 [-0.31, -0.24] (222) | 0.18 [0.15, 0.22] | -0.25 [-0.30, -0.22] (233) | 0.16 [0.14, 0.21] |
+| 10 to 25 ng | +1.32 | +0.26 | — | — | +0.78 [+0.55, +0.86] (24) | 0.19 [0.08, 0.39] | +0.00 [-0.66, +0.66] (2) | 0.66 [0.00, 0.66] | +0.78 [+0.55, +0.86] (24) | 0.20 [0.08, 0.39] |
+| 25 to 50 ng | +1.00 | +0.19 | +0.64 [-0.13, +2.10] (3) | 0.76 [0.00, 0.76] | +0.65 [+0.54, +0.76] (40) | 0.18 [0.12, 0.26] | +0.63 [+0.51, +0.77] (15) | 0.16 [0.02, 0.25] | +0.64 [+0.51, +0.72] (33) | 0.17 [0.09, 0.26] |
+| 50 to 100 ng | +1.00 | +0.38 | +0.57 [-0.82, +0.76] (9) | 0.34 [0.01, 1.49] | +0.96 [+0.70, +1.44] (58) | 1.12 [0.67, 1.51] | +0.54 [+0.13, +1.11] (25) | 0.68 [0.32, 1.40] | +0.85 [+0.59, +1.23] (54) | 0.93 [0.55, 1.45] |
+| 100 to 200 ng | +1.00 | +0.45 | +0.83 [+0.66, +0.99] (149) | 0.40 [0.33, 0.54] | +1.11 [+1.04, +1.18] (207) | 0.28 [0.21, 0.34] | +1.06 [+1.00, +1.16] (144) | 0.30 [0.23, 0.35] | +1.07 [+1.03, +1.13] (203) | 0.29 [0.23, 0.34] |
+| 200 to 400 ng | +1.00 | +0.27 | +0.63 [+0.54, +0.70] (253) | 0.39 [0.32, 0.46] | +0.76 [+0.70, +0.81] (228) | 0.25 [0.22, 0.31] | +0.73 [+0.65, +0.78] (194) | 0.26 [0.20, 0.33] | +0.73 [+0.69, +0.79] (223) | 0.24 [0.21, 0.32] |
+| 400 to 600 ng | +0.58 | -0.13 | +0.03 [-0.02, +0.07] (318) | 0.35 [0.30, 0.41] | +0.07 [+0.02, +0.16] (231) | 0.27 [0.24, 0.31] | +0.07 [+0.02, +0.13] (215) | 0.26 [0.22, 0.29] | +0.08 [+0.02, +0.17] (230) | 0.28 [0.24, 0.31] |
+| 600 to 800 ng | +0.41 | -0.32 | -0.31 [-0.35, -0.28] (324) | 0.23 [0.19, 0.27] | -0.26 [-0.31, -0.22] (234) | 0.17 [0.14, 0.20] | -0.26 [-0.31, -0.24] (222) | 0.18 [0.15, 0.22] | -0.25 [-0.30, -0.22] (233) | 0.16 [0.14, 0.20] |
 <!-- END generated: xl-quant-loading-steps -->
+
+andes minus the published values on the residue pairs both have, with paired bootstrap
+intervals:
+
+<!-- BEGIN generated: xl-quant-loading-contrast (docs/benchmarks/render.py) -->
+| step | andes − MS Annika + apQuant: residue pairs | difference of the median step | difference of the spread |
+|---|---:|---:|---:|
+| 10 to 25 ng | 0 | — | — |
+| 25 to 50 ng | 1 | +0.04 [+0.04, +0.04] | +0.00 [+0.00, +0.00] |
+| 50 to 100 ng | 5 | -0.09 [-0.52, +0.85] | +0.30 [-0.47, +0.30] |
+| 100 to 200 ng | 73 | +0.24 [+0.00, +0.50] | -0.28 [-0.42, -0.06] |
+| 200 to 400 ng | 110 | +0.05 [-0.10, +0.16] | -0.18 [-0.33, -0.08] |
+| 400 to 600 ng | 132 | +0.03 [-0.11, +0.10] | -0.17 [-0.31, -0.06] |
+| 600 to 800 ng | 138 | +0.01 [-0.05, +0.09] | -0.06 [-0.12, +0.02] |
+<!-- END generated: xl-quant-loading-contrast -->
 
 - **From 100 ng up, the spread is that of the HSA dilution.** The residue pairs' steps scatter
   around the median step by 0.17 to 0.30 log2 (HSA: 0.23 to 0.38), with and without
   transfers alike, and the median steps of the three views agree within 0.04.
 - **Below 50 ng, the cross-links seen are the strong ones.** The steps from 10 to 25 and from
-  25 to 50 ng spread by 0.16 and 0.19 log2 over 24 and 40 residue pairs, nearly all of them
+  25 to 50 ng spread by 0.19 and 0.18 log2 over 24 and 40 residue pairs, nearly all of them
   transfers into the two thin runs.
 - **The steps follow the MS1 signal, larger.** Where the signal steps exceed the nominal ratio
   (10 to 400 ng) the steps of andes exceed it more, by 0.5 to 0.7 log2; where the signal
@@ -683,29 +722,32 @@ its own residue pairs:
   ions that do not scale with the load (contaminants, solvent), which flatten its steps where
   the library is weak, so it gives the direction of the delivery but not its size.
 - **50 to 100 ng is the noisy step.** It spreads by 0.68 log2 on 25 identified residue pairs
-  and by 1.10 with transfers. The reordered-envelope decoy brought the latter down from 1.50
-  ([what was tried](#what-was-tried)).
+  and by 1.12 with transfers (1.50 with the decoy at a shifted mass alone, [what was
+  tried](#what-was-tried)).
 - **The published values** have no step below 50 ng that more than a few residue pairs reach,
-  since each run keeps only its own identifications. From 100 ng up they spread by 0.23 to
-  0.40 log2 against 0.17 to 0.28 for andes, and read the steps from 100 to 400 ng smaller
-  (+0.83 and +0.63 against +1.10 and +0.76).
+  since each run keeps only its own identifications. On the residue pairs both tools have,
+  the spread of andes is smaller by 0.17 to 0.28 log2 on the steps from 100 to 600 ng, each
+  paired interval below zero, and by 0.06 [−0.12, +0.02] from 600 to 800 ng. The median
+  steps differ by +0.24 [+0.00, +0.50] from 100 to 200 ng and by at most 0.05 above.
 
 **On the same peaks** (the same peptides, link sites and charge in the same run, one value of
 each tool, the andes apex within apQuant's peak bounds), the two quantifications agree:
 
 <!-- BEGIN generated: xl-quant-loading-same-peak (docs/benchmarks/render.py) -->
-| step (nominal) | andes (267 precursors): error of the median step | spread | MS Annika + apQuant, same peaks: error of the median step | spread |
-|---|---:|---:|---:|---:|
-| 25 to 50 ng (+1.00) | +0.52 [+0.52, +0.52] (1) | 0.00 [0.00, 0.00] | +0.64 [+0.64, +0.64] (1) | 0.00 [0.00, 0.00] |
-| 50 to 100 ng (+1.00) | +0.67 [+0.58, +1.20] (5) | 0.09 [0.00, 0.25] | +0.79 [+0.68, +1.20] (5) | 0.11 [0.00, 0.25] |
-| 100 to 200 ng (+1.00) | +1.07 [+0.89, +1.23] (57) | 0.33 [0.21, 0.42] | +1.07 [+0.93, +1.16] (57) | 0.35 [0.20, 0.43] |
-| 200 to 400 ng (+1.00) | +0.71 [+0.65, +0.83] (99) | 0.21 [0.17, 0.29] | +0.76 [+0.72, +0.83] (99) | 0.24 [0.18, 0.30] |
-| 400 to 600 ng (+0.58) | +0.07 [-0.01, +0.15] (120) | 0.32 [0.24, 0.36] | +0.01 [-0.07, +0.11] (120) | 0.30 [0.23, 0.36] |
-| 600 to 800 ng (+0.41) | -0.26 [-0.32, -0.21] (132) | 0.18 [0.13, 0.22] | -0.28 [-0.31, -0.23] (132) | 0.18 [0.13, 0.24] |
+| step (nominal) | andes (363 precursors): error of the median step | spread | MS Annika + apQuant, same peaks: error of the median step | spread | andes − apQuant: median step (paired) | spread (paired) |
+|---|---:|---:|---:|---:|---:|---:|
+| 25 to 50 ng (+1.00) | +0.52 [+0.52, +0.52] (1) | 0.00 [0.00, 0.00] | +0.64 [+0.64, +0.64] (1) | 0.00 [0.00, 0.00] | -0.12 [-0.12, -0.12] | +0.00 [+0.00, +0.00] |
+| 50 to 100 ng (+1.00) | +0.63 [-1.03, +0.83] (7) | 0.20 [0.00, 0.61] | +0.78 [-0.77, +0.93] (7) | 0.15 [0.00, 0.52] | -0.15 [-0.26, -0.05] | +0.05 [-0.06, +0.20] |
+| 100 to 200 ng (+1.00) | +1.06 [+0.85, +1.22] (55) | 0.32 [0.23, 0.43] | +1.08 [+0.89, +1.16] (55) | 0.34 [0.21, 0.45] | -0.03 [-0.14, +0.12] | -0.02 [-0.11, +0.10] |
+| 200 to 400 ng (+1.00) | +0.71 [+0.65, +0.80] (91) | 0.21 [0.17, 0.30] | +0.74 [+0.67, +0.82] (91) | 0.23 [0.19, 0.32] | -0.03 [-0.10, +0.04] | -0.02 [-0.10, +0.04] |
+| 400 to 600 ng (+0.58) | +0.03 [-0.03, +0.11] (103) | 0.29 [0.20, 0.36] | +0.00 [-0.09, +0.08] (103) | 0.27 [0.19, 0.33] | +0.03 [-0.02, +0.10] | +0.02 [-0.05, +0.09] |
+| 600 to 800 ng (+0.41) | -0.26 [-0.32, -0.21] (112) | 0.18 [0.13, 0.22] | -0.28 [-0.31, -0.23] (112) | 0.14 [0.11, 0.19] | +0.02 [-0.04, +0.06] | +0.03 [-0.03, +0.07] |
 <!-- END generated: xl-quant-loading-same-peak -->
 
-- The median steps of the two tools are within 0.06 log2 of each other on every step with more
-  than five precursors, and their spreads within 0.03, the intervals overlapping.
+- On the four steps from 100 ng up (55 to 112 precursors), the paired differences of the
+  median steps and of the spreads are within 0.03 log2, and every one of their intervals holds
+  zero. Precursors of another modified form, with the same peptides, sites and charge but
+  another m/z, are not paired (454 pairs left out).
 - The difference between the views of each tool's own values is therefore one of which values
   each reports, not of measurement: the published values include the identifications of every
   run at its own FDR, andes the site-resolved groups of the experiment at one FDR, and the
@@ -720,14 +762,14 @@ identified in a run or transferred into it:
 | values | identified | outside the library | share | transferred | outside the library | share |
 |---|---:|---:|---:|---:|---:|---:|
 | MS Annika + apQuant (published) | 2,750 | 75 | 2.7 % | 0 | 0 | — |
-| andes, site-resolved elution groups | 2,252 | 26 | 1.2 % | 1,130 | 37 | 3.3 % |
-| andes, every elution group | 2,353 | 26 | 1.1 % | 1,276 | 37 | 2.9 % |
+| andes, site-resolved elution groups | 2,252 | 26 | 1.2 % | 1,115 | 34 | 3.0 % |
+| andes, every elution group | 2,353 | 26 | 1.1 % | 1,257 | 34 | 2.7 % |
 <!-- END generated: xl-quant-loading-identities -->
 
 - **Identified values:** 1.2 % outside the library for andes, at a residue-pair FDR of 1 %
   over the experiment; 2.7 % for the published values, at MS Annika's 1 % in each run on its
   own, whose errors add up over eight runs.
-- **Transfers:** 3.3 %. A wrong identification of one run is measured in every other run, so
+- **Transfers:** 3.0 %. A wrong identification of one run is measured in every other run, so
   the transfers carry the identification errors at a higher share. The transfer q-value
   competes a transfer's peak against its decoy and does not see whether the identification
   behind it was right; that is the residue-pair FDR's to control.

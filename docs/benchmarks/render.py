@@ -296,6 +296,50 @@ def xlq_andes_spread(data):
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
+def xlq_contrast_cell(c, what):
+    """A paired difference (`median_error` or `spread`) with its 95 % bootstrap interval."""
+    v, ci = c.get(f"{what}_difference"), c.get(f"{what}_difference_ci95")
+    if v is None:
+        return "—"
+    return f"{fmt(v, '+.2f')} [{fmt(ci[0], '+.2f')}, {fmt(ci[1], '+.2f')}]"
+
+
+def xlq_contrasts(result, pairs, step_label):
+    """Per step, A minus B in median step error and in spread on the residue pairs both arms
+    have, with paired bootstrap intervals, for each pair of arms of `pairs` (key -> label)."""
+    contrasts = result.get("contrast", {})
+    pairs = {k: v for k, v in pairs.items() if k in contrasts}
+    steps = next(iter(contrasts[k] for k in pairs)) if pairs else {}
+    rows = []
+    for step in steps:
+        row = [step_label(step)]
+        for key in pairs:
+            c = contrasts[key][step]
+            row += [fmt(c["n"]), xlq_contrast_cell(c, "median_error"), xlq_contrast_cell(c, "spread")]
+        rows.append(row)
+    header = ["step"]
+    for label in pairs.values():
+        header += [f"{label}: residue pairs", "difference of the median step", "difference of the spread"]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
+def xlq_hsa_contrasts(data):
+    """andes minus Skyline's filtered views on the residue pairs both have."""
+    return xlq_contrasts(data["xl_quant_hsa_dilution_andes"],
+                         {"andes,skyline_idotp0.8": "andes − Skyline ≥ 0.8",
+                          "andes,skyline_idotp0.9": "andes − Skyline ≥ 0.9"},
+                         lambda step: f"{step.replace('>', '× to ')}×")
+
+
+def xlq_loading_contrasts(data):
+    """andes minus the published MS Annika + apQuant values on the residue pairs both have."""
+    def label(step):
+        low, high = step.split(">")
+        return f"{float(low) * 800:g} to {float(high) * 800:g} ng"
+    return xlq_contrasts(data["xl_quant_loading_matzinger_andes"],
+                         {"andes,ms_annika_apquant": "andes − MS Annika + apQuant"}, label)
+
+
 XLQ_LOADING_ARMS = {
     "ms_annika_apquant": "MS Annika + apQuant (published, each run on its own)",
     "andes": "andes, site-resolved elution groups",
@@ -374,10 +418,13 @@ def xlq_loading_same_peak(data):
         if not v["a"]["n"]:
             continue
         low, high = step.split(">")
+        c = v.get("contrast", {})
         rows.append([f"{float(low) * 800:g} to {float(high) * 800:g} ng ({fmt(v['expected_log2'], '+.2f')})",
-                     xlq_step_cell(v["a"]), xlq_spread_cell(v["a"]), xlq_step_cell(v["b"]), xlq_spread_cell(v["b"])])
+                     xlq_step_cell(v["a"]), xlq_spread_cell(v["a"]), xlq_step_cell(v["b"]), xlq_spread_cell(v["b"]),
+                     xlq_contrast_cell(c, "median_error"), xlq_contrast_cell(c, "spread")])
     header = ["step (nominal)", f"andes ({pair['precursors']} precursors): error of the median step", "spread",
-              "MS Annika + apQuant, same peaks: error of the median step", "spread"]
+              "MS Annika + apQuant, same peaks: error of the median step", "spread",
+              "andes − apQuant: median step (paired)", "spread (paired)"]
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
@@ -440,14 +487,17 @@ def xlq_same_peak(data):
     for key, label in labels.items():
         if f"andes,{key}" in pairs:
             n = pairs[f"andes,{key}"]["precursors"]
-            header += [f"andes, peaks shared with {label} ({n} precursors)", "Skyline on the same peaks"]
+            header += [f"andes, peaks shared with {label} ({n} precursors)", "Skyline on the same peaks",
+                       "andes − Skyline (paired)"]
     steps = next(iter(pairs.values()))["steps"] if pairs else {}
     for step, first in steps.items():
         row = [f"{step.replace('>', '× to ')}× ({fmt(first['expected_log2'], '+.2f')})"]
         for key in labels:
             pair = pairs.get(f"andes,{key}")
             if pair:
-                row += [xlq_step_cell(pair["steps"][step]["a"]), xlq_step_cell(pair["steps"][step]["b"])]
+                v = pair["steps"][step]
+                row += [xlq_step_cell(v["a"]), xlq_step_cell(v["b"]),
+                        xlq_contrast_cell(v.get("contrast", {}), "median_error")]
         rows.append(row)
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
@@ -456,18 +506,20 @@ def xlq_andes_identified(data):
     """The identified values per run of each level, in the published document and in andes: a
     count that does not depend on any quantity."""
     arms = data["xl_quant_hsa_dilution_andes"]["arms"]
+    found = data["xl_quant_hsa_dilution_identified"]
     manifest = json.loads((HERE / "xl" / "quant" / "datasets.json").read_text(encoding="utf-8"))
     level_of = {r["run"]: r["level"] for d in manifest if d["name"] == "hsa_dilution" for r in d["runs"]}
     rows = []
     for level in sorted(set(level_of.values())):
         of_level = [r for r, lvl in level_of.items() if lvl == level]
-        row = [f"{level:g}×"]
-        for arm in ("skyline", "andes"):
-            counts = [arms[arm]["own"]["identified_per_run"][r] for r in of_level]
-            row.append(", ".join(fmt(c) for c in counts))
-        rows.append(row)
-    header = ["level", "Skyline document: identified peaks per run", "andes: identified values per run"]
-    return table(header, ["left", "right", "right"], rows)
+        rows.append([f"{level:g}×",
+                     ", ".join(fmt(found["skyline_identified_peaks"][r]) for r in of_level),
+                     ", ".join(fmt(found["andes_matches"][r]) for r in of_level),
+                     ", ".join(fmt(arms["andes"]["own"]["identified_per_run"][r]) for r in of_level)])
+    header = ["level", "Skyline document: identified peaks per run, any area",
+              f"andes: cross-link matches per run at {fmt(100 * found['xl_fdr'], '.0f')} %",
+              "andes: accepted identified values per run (after measurement)"]
+    return table(header, ["left", "right", "right", "right"], rows)
 
 
 def xlq_andes_depth(data):
@@ -557,7 +609,7 @@ def xlq_andes_replicate_offsets(data):
         if not own or "identified_per_run" not in own:
             continue
         offsets = own["run_offsets"][group]["offsets"]
-        counts = own["identified_per_run"]
+        counts = data["xl_quant_hsa_replicates_identified"]["andes_matches"]
         runs = [r for r in offsets if offsets[r] is not None]
         x = [offsets[r] for r in runs]
         y = [counts[r] for r in runs]
@@ -568,8 +620,8 @@ def xlq_andes_replicate_offsets(data):
         r = sxy / (sxx * syy) ** 0.5 if sxx > 0 and syy > 0 else None
         rows.append([group, ", ".join(fmt(v, "+.2f") for v in x), ", ".join(fmt(v) for v in y),
                      fmt(r, ".2f"), percent(own["run_offsets"][group]["cv"])])
-    header = ["replicates", "offset of each run (log2, in run order)", "identified values of each run",
-              "correlation", "CV of the offsets alone"]
+    header = ["replicates", "offset of each run (log2, in run order)",
+              "cross-link matches of each run (before measurement)", "correlation", "CV of the offsets alone"]
     return table(header, ["left", "left", "left", "right", "right"], rows)
 
 
@@ -627,6 +679,8 @@ TABLES = {
     "xl-quant-loading-runs": xlq_loading_runs,
     "xl-quant-loading-identities": xlq_loading_identities,
     "xl-quant-loading-same-peak": xlq_loading_same_peak,
+    "xl-quant-loading-contrast": xlq_loading_contrasts,
+    "xl-quant-hsa-contrast": xlq_hsa_contrasts,
     "xl-quant-hsa-andes-against-top": lambda d: xlq_andes_against(d, "0.9"),
     "xl-quant-hsa-andes-identified": xlq_andes_identified,
     "xl-quant-hsa-curve": xlq_curve,

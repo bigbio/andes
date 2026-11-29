@@ -199,6 +199,7 @@ XLQ_ANDES_ARMS = {
     "andes_identified": "andes, the same without transfers",
     "andes_any_site": "andes, every elution group (diagnostic)",
     "andes_loq": "andes, above the quantification limit",
+    "andes_detected": "andes, transfers the run detects",
 }
 
 
@@ -254,7 +255,9 @@ def xlq_andes_steps(data):
     """The error of the log2 ratio between neighbouring levels, each arm on its own residue pairs."""
     arms = data["xl_quant_hsa_dilution_andes"]["arms"]
     rows, steps = [], {}
-    for arm in ("skyline", "skyline_idotp0.9", "andes", "andes_identified", "andes_loq"):
+    for arm in ("skyline", "skyline_idotp0.9", "andes", "andes_identified", "andes_detected", "andes_loq"):
+        if arm not in arms:
+            continue
         steps = arms[arm]["own"]["dilution"]["steps"]
         rows.append([XLQ_ANDES_ARMS[arm],
                      *[f"{fmt(v['median_error'], '+.2f')} ({v['n']})" for v in steps.values()]])
@@ -287,6 +290,8 @@ def xlq_curve_label(arm):
         return f"Skyline, isotope dot product ≥ {arm.removeprefix('skyline_idotp')}"
     if arm.startswith("andes_transfers"):
         return f"andes, transfers at a feature score ≥ {arm.removeprefix('andes_transfers')}"
+    if arm == "andes_detected":
+        return "andes, transfers the run detects (`apex_to_threshold` ≥ 1)"
     return "andes, every accepted value" if arm == "andes" else f"`{arm}`"
 
 

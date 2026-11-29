@@ -512,7 +512,7 @@ class Metrics(unittest.TestCase):
         t = metrics.transfers(df, absent)
         self.assertEqual((t["transferred"], t["false_transfers"], t["identified_absent"]), (3, 2, 1))
         self.assertAlmostEqual(t["false_transfer_rate"], 0.6667, places=4)
-        self.assertEqual(t["at_quant_q"]["0.01"], {"transferred": 2, "false_transfer_rate": 0.5})
+        self.assertEqual(t["at_quant_q"]["0.01"], {"transferred": 2, "false_transfers": 1, "false_transfer_rate": 0.5})
 
 
 class Arms(unittest.TestCase):
@@ -587,6 +587,63 @@ class RejectedTransfers(unittest.TestCase):
             filtered = self.rate("table-attempts?max_quant_q=0.05", path)
             self.assertEqual((filtered["transferred"], filtered["false_transfer_rate"]), (1, 0.0),
                              "a q-value filter does not keep a transfer without a q-value")
+
+
+class AnotherLinker(unittest.TestCase):
+    """Runs of the same library cross-linked with another reagent hold none of the searched
+    cross-links: every transfer into them is false, whatever its residue pair, and the share of
+    them among the accepted transfers at a q-value limit is a lower bound of the false share.
+    Run `own` has the truth of the library, where `B:1 -- B:2` is not a library pair; run
+    `other` has the truth `none`."""
+    MANIFEST = [{"name": "toy", "design": "absence", "fasta": {"file": "x.fasta"},
+                 "runs": [{"run": "own", "truth": "lib:toy"}, {"run": "other", "truth": "none"}]}]
+
+    def setUp(self):
+        ev = design._xl_eval(".")
+        truth = ev.LibTruth.__new__(ev.LibTruth)
+        truth.is_true = lambda r: r.alpha_peptide == "AK"
+        ev.truth_for = lambda spec: truth
+        self.loader, design._xl_eval = design._xl_eval, lambda data_dir: ev
+
+    def tearDown(self):
+        design._xl_eval = self.loader
+
+    def rows(self):
+        def row(run, key, peptide, evidence, q):
+            return {"run": run, "precursor": f"{peptide}/3", "residue_pair": key, "quantity": 5.0,
+                    "evidence": evidence, "quant_q": q, "alpha_peptide": peptide, "alpha_site": 2,
+                    "beta_peptide": peptide, "beta_site": 2}
+        return pd.DataFrame([
+            row("own", "A:1 -- A:2", "AK", "identified", np.nan),
+            row("own", "A:1 -- A:2", "AK", "transferred", 0.01),
+            row("own", "B:1 -- B:2", "BK", "transferred", 0.2),
+            row("other", "A:1 -- A:2", "AK", "transferred", 0.05),
+            row("other", "A:1 -- A:2", "AK", "identified", np.nan),
+            row("other", "C:1 -- C:2", "AK", "transferred", 0.5),
+        ])
+
+    def test_the_runs_of_a_design_without_a_dataset_entry_keep_their_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp, "m.json")
+            manifest.write_text(json.dumps(self.MANIFEST))
+            self.assertEqual([r["run"] for r in design.load("toy", manifest)["runs"]], ["own", "other"])
+
+    def test_every_value_in_a_run_of_another_linker_is_absent(self):
+        absent = design.absence(self.MANIFEST[0], ".")
+        flags = [absent(r) for _, r in self.rows().iterrows()]
+        self.assertEqual(flags, [False, False, True, True, True, True])
+
+    def test_false_transfers_are_counted_at_each_limit_and_per_run(self):
+        t = metrics.transfers(self.rows(), design.absence(self.MANIFEST[0], "."), metrics.ABSENCE_Q_LEVELS)
+        self.assertEqual((t["transferred"], t["false_transfers"], t["identified_absent"]), (4, 3, 1))
+        at = {lim: (v["transferred"], v["false_transfers"]) for lim, v in t["at_quant_q"].items()}
+        self.assertEqual(at["0.01"], (1, 0))
+        self.assertEqual(at["0.05"], (2, 1))
+        self.assertEqual(at["0.2"], (3, 2))
+        self.assertEqual(at["1"], (4, 3))
+        self.assertEqual(t["by_run"]["other"],
+                         {"transferred": 2, "false_transfers": 2, "identified": 1, "identified_absent": 1})
+        self.assertEqual(t["by_run"]["own"]["false_transfers"], 1)
 
 
 class UnresolvedSites(unittest.TestCase):

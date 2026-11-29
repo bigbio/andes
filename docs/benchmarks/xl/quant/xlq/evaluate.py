@@ -161,7 +161,7 @@ def score(df, dataset, data_dir, rollup, keep=None):
         out["identified_per_run"] = metrics.identified_per_run(df, runs)
         out["null_calls"] = metrics.null_calls(M, groups)
     elif dataset["design"] == "absence":
-        out["transfers"] = metrics.transfers(df, design.absence(dataset, data_dir))
+        out["transfers"] = metrics.transfers(df, design.absence(dataset, data_dir), metrics.ABSENCE_Q_LEVELS)
     return out
 
 

@@ -439,5 +439,65 @@
     "truth": "clasen:batch4"
    }
   ]
+ },
+ {
+  "name": "transfer_linkers_matzinger",
+  "project": "PXD029252",
+  "design": "absence",
+  "linker": "DSSO",
+  "enzyme": "Trypsin",
+  "fasta": {
+   "file": "db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta",
+   "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta"
+  },
+  "measures": "false transfers into runs of another linker",
+  "search": {
+   "xl": "DSSO",
+   "xl_fdr": 0.01
+  },
+  "runs": [
+   {
+    "run": "20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1",
+    "linker": "DSSO",
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw",
+    "sha1": "a32ac2f5876f8014e79ce2ce8abe16bb9b3a756d"
+   },
+   {
+    "run": "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2",
+    "linker": "DSSO",
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw",
+    "sha1": "8fec340ea6c0fb940cadc969a42aa85dc181ede0"
+   },
+   {
+    "run": "20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3",
+    "linker": "DSSO",
+    "truth": "lib:main_library",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw",
+    "sha1": "3de4220f573d86818f46a4c962196a453d9464c4"
+   },
+   {
+    "run": "20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1",
+    "linker": "DSBU",
+    "truth": "none",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1.raw",
+    "sha1": "2f23fd5fa91b2c8a42cdb4a0bf66492ef2428845"
+   },
+   {
+    "run": "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2",
+    "linker": "DSBU",
+    "truth": "none",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2.raw",
+    "sha1": "b6a17c9e74a57a1444875c06cfe3ea10fc3781bf"
+   },
+   {
+    "run": "20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3",
+    "linker": "DSBU",
+    "truth": "none",
+    "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3.raw",
+    "sha1": "7b6137d0d12943fd34db4d8e46346cf7f809bddb"
+   }
+  ]
  }
 ]

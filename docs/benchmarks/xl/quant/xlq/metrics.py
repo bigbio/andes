@@ -33,6 +33,9 @@ MIN_REPLICATES = 2
 BOOTSTRAP_RESAMPLES = 2000
 BOOTSTRAP_SEED = 0
 QUANT_Q_LEVELS = (0.01, 0.05)
+# The q-value limits of an absence design, where the transfer q-value is calibrated: from the
+# usual thresholds up to every scored transfer.
+ABSENCE_Q_LEVELS = (0.01, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0)
 NORMALISE_MIN_COMPLETE = 200
 NORMALISE_FALLBACK_SHARE = 0.9
 
@@ -492,13 +495,16 @@ def null_calls(M, groups):
     return out
 
 
-def transfers(df, absent):
+def transfers(df, absent, levels=QUANT_Q_LEVELS):
     """False-transfer rate where the truth says a residue pair cannot be in a run.
 
     `absent(row)` returns True (the residue pair cannot be in that run's sample), False (it can) or
     None (no truth for that run). Rate = transferred rows of absent residue pairs / transferred rows
     in the runs with a truth. Identified rows of absent residue pairs are identification errors and
-    are counted apart. With a `quant_q` column the rate is also given at fixed quant_q limits.
+    are counted apart. `by_run` gives both counts of each run with a truth. With a `quant_q`
+    column, the transferred rows, the false transfers and their rate are also given at each limit
+    of `levels`: where only some false transfers are known, the rate is a lower bound of the share
+    of false transfers, and a q-value that holds must not be below it.
     """
     flags = df.apply(absent, axis=1)
     has = flags.notna()
@@ -512,12 +518,20 @@ def transfers(df, absent):
         "false_transfer_rate": round(float(tr["absent"].mean()), 4) if len(tr) else None,
         "identified": int(len(ident)),
         "identified_absent": int(ident["absent"].sum()),
+        "by_run": {
+            run: {"transferred": int((g["evidence"] == "transferred").sum()),
+                  "false_transfers": int((g["absent"] & (g["evidence"] == "transferred")).sum()),
+                  "identified": int((g["evidence"] == "identified").sum()),
+                  "identified_absent": int((g["absent"] & (g["evidence"] == "identified")).sum())}
+            for run, g in d.groupby("run", sort=True)
+        },
     }
     if "quant_q" in d.columns and len(tr):
         q = pd.to_numeric(tr["quant_q"], errors="coerce")
         out["at_quant_q"] = {
             f"{lim:g}": {"transferred": int((q <= lim).sum()),
+                         "false_transfers": int(tr.loc[q <= lim, "absent"].sum()),
                          "false_transfer_rate": round(float(tr.loc[q <= lim, "absent"].mean()), 4) if (q <= lim).any() else None}
-            for lim in QUANT_Q_LEVELS
+            for lim in levels
         }
     return out

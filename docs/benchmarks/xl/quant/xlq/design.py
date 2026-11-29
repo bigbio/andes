@@ -10,6 +10,7 @@ from .keys import SEP, accessions
 
 HERE = Path(__file__).resolve().parent.parent
 XL = HERE.parent
+NONE = "none"
 
 
 def load(name, manifest=HERE / "datasets.json"):
@@ -22,7 +23,7 @@ def load(name, manifest=HERE / "datasets.json"):
     if d["design"] == "absence":
         xl = {x["name"]: x for x in json.loads((XL / "datasets.json").read_text(encoding="utf-8"))}
         d["runs"] = [dict(r, run=Path(xl[r["dataset"]]["raw"]).stem, raw=xl[r["dataset"]]["raw"],
-                          url=xl[r["dataset"]]["url"]) for r in d["runs"]]
+                          url=xl[r["dataset"]]["url"]) if "dataset" in r else r for r in d["runs"]]
     return d
 
 
@@ -70,21 +71,26 @@ def absence(dataset, data_dir):
     A residue pair is absent from a run when that run's truth does not hold for it: for a
     peptide-library truth (`lib:`), its peptide pair is not a library pair linked at the
     designated residues; for the Clasen truth (`clasen:`), its proteins are not in one interaction
-    group of the run's batch. A run whose truth is null is not scored.
+    group of the run's batch; for the truth `none`, the run's sample holds no cross-link of the
+    searched linker (the same library cross-linked with another reagent), so every residue pair
+    is absent from it. A run whose truth is null is not scored.
 
     What a transferred row of an absent residue pair means depends on the design. Where the runs
-    hold different real cross-links (Clasen batches), it is a false transfer: a real precursor
-    placed in a sample that lacks it. Where every run has the same truth (the Matzinger library
-    alone and in a HEK background that carries no cross-links), it is a wrong identity carried into
-    another run.
+    hold different real cross-links (Clasen batches, or runs of another linker), it is a false
+    transfer: a real precursor placed in a sample that lacks it. Where every run has the same truth
+    (the Matzinger library alone and in a HEK background that carries no cross-links), it is a
+    wrong identity carried into another run.
     """
     ev = _xl_eval(data_dir)
-    truths = {r["run"]: ev.truth_for(r["truth"]) for r in dataset["runs"] if r.get("truth")}
+    truths = {r["run"]: (NONE if r["truth"] == NONE else ev.truth_for(r["truth"]))
+              for r in dataset["runs"] if r.get("truth")}
 
     def absent(row):
         tr = truths.get(row["run"])
         if tr is None:
             return None
+        if tr == NONE:
+            return True
         a, b = str(row["residue_pair"]).split(SEP)
         if isinstance(tr, ev.LibTruth):
             ap, bp = row.get("alpha_peptide"), row.get("beta_peptide")

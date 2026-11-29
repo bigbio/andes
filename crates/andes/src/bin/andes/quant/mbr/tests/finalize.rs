@@ -1735,7 +1735,12 @@ fn identified_quality_leaves_the_transfer_q_values_unchanged() {
             .collect()
     };
     assert_eq!(transfers(&plain), transfers(&with));
-    assert_eq!(plain.validation.at_q01, with.validation.at_q01);
+    let accepted = |s: &FinalizeSummary| output::mbr::Accepted {
+        pairs: 0,
+        ..s.validation.at_q01.clone()
+    };
+    assert_eq!(accepted(&plain), accepted(&with));
+    assert!(with.validation.at_q01.pairs <= plain.validation.at_q01.pairs);
     assert!(plain
         .features
         .iter()
@@ -1877,6 +1882,21 @@ fn a_wrong_measurement_is_a_wrong_peak_or_a_wrong_fitted_quantity() {
     let mut b = id.clone();
     b.w = f64::NAN;
     assert_eq!(mismatch(&p, &b), None);
+}
+
+#[test]
+fn an_identified_fit_without_ms1_support_is_no_reference() {
+    let mut g = Rng(5);
+    let id = evidence(&mut g, true, 50.0);
+    let mut p = id.clone();
+    p.t0 = id.t0 + 10.0 * id.w;
+    assert!(mismatch(&p, &id).unwrap().apex);
+    for llr in [0.0, -3.0, f64::NAN] {
+        let mut flat = id.clone();
+        flat.llr = llr;
+        assert_eq!(mismatch(&p, &flat), None);
+        assert_eq!(wrong_label(&p, &flat), None);
+    }
 }
 
 #[test]

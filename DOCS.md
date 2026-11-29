@@ -2956,7 +2956,7 @@ million PSMs). Two settings shorten it; neither is applied by andes, which passe
   running mean, over the run's accepted transfers in ascending probability of a wrong measurement, of that probability. A model on
   the fit evidence alone (the identified features above plus the fitted quantity), trained on the pseudo-transfers, labels a
   measurement wrong when its apex lies beyond the identified fit's width or its fitted quantity differs from the identified one
-  by more than a factor of 2 (the area of each fit at its own width, which is not the reported quantity), and a
+  by more than a factor of 2 (the area of each fit at its own width, which is not the reported quantity); an identified fit without MS1 support (log-likelihood ratio not above zero) is no reference, and its pair carries no label. A
   held-out calibration turns its margin into a probability. It covers a wrong peak as seen on pseudo-transfers
   (identified cells re-measured blind); it does not see an absent peptide or a wrong donor identity. The `quant_q` of an accepted transfer is the larger of its
   `transfer_q` and its `measurement_q`. `quant_q` is therefore the largest error estimate made for a row (one estimate for an identified

@@ -77,8 +77,12 @@ impl Mismatch {
     }
 }
 
+/// Compares a pseudo-transfer with the identified fit of the same precursor in the same run.
+/// `None` when there is no reference to compare with: the pseudo-transfer is that fit, or the
+/// identified fit has no MS1 support (`llr` not above zero), so its apex and quantity say
+/// nothing about where the precursor elutes.
 pub(crate) fn mismatch(pseudo: &Evidence, id: &Evidence) -> Option<Mismatch> {
-    if same_fit(pseudo, id) {
+    if same_fit(pseudo, id) || id.llr.is_nan() || id.llr <= 0.0 {
         return None;
     }
     let quantity = |e: &Evidence| Some(e.quantity).filter(|q| *q > 0.0 && q.is_finite());

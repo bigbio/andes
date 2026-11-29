@@ -245,14 +245,15 @@ def run_offsets(P, groups):
     P is the precursor x run log2 matrix. The offset of a run is the median, over the precursors
     with at least MIN_REPLICATES values in its group, of the run's value minus that precursor's
     mean over the group. `spread` is the largest minus the smallest offset of the group: a large
-    spread names an injection whose amount or signal differed from its replicates.
+    spread names an injection whose amount or signal differed from its replicates. `cv` is the
+    CV (linear scale) that the offsets alone give a precursor measured without other error.
     """
     out = {}
     for name, runs in groups.items():
         X = P[runs].to_numpy(dtype=float)
         X = X[np.isfinite(X).sum(axis=1) >= MIN_REPLICATES]
         if not len(X):
-            out[name] = {"offsets": {r: None for r in runs}, "spread": None}
+            out[name] = {"offsets": {r: None for r in runs}, "spread": None, "cv": None}
             continue
         D = X - _row_mean(X)[:, None]
         offsets = {}
@@ -260,7 +261,10 @@ def run_offsets(P, groups):
             col = D[np.isfinite(D[:, i]), i]
             offsets[r] = round(float(np.median(col)), 4) if len(col) else None
         seen = [v for v in offsets.values() if v is not None]
-        out[name] = {"offsets": offsets, "spread": round(max(seen) - min(seen), 4) if seen else None}
+        linear = 2.0 ** np.array(seen)
+        cv = float(linear.std(ddof=1) / linear.mean()) if len(seen) >= MIN_REPLICATES else None
+        out[name] = {"offsets": offsets, "spread": round(max(seen) - min(seen), 4) if seen else None,
+                     "cv": round(cv, 4) if cv is not None else None}
     return out
 
 

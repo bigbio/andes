@@ -144,6 +144,7 @@ def score(df, dataset, data_dir, rollup, keep=None):
         out["run_offsets"] = metrics.run_offsets(P, groups)
         centred = metrics.centre_runs(P, out["run_offsets"])
         out["precision_precursor_centred"] = metrics.precision(centred, groups)
+        out["identified_per_run"] = metrics.identified_per_run(df, runs)
         out["null_calls"] = metrics.null_calls(M, groups)
     elif dataset["design"] == "absence":
         out["transfers"] = metrics.transfers(df, design.absence(dataset, data_dir))

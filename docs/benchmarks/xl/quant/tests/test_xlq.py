@@ -242,8 +242,18 @@ class Metrics(unittest.TestCase):
         self.assertAlmostEqual(offsets["high"]["offsets"]["h1b"], -1.8, delta=0.1)
         self.assertAlmostEqual(offsets["high"]["spread"], 2.7, delta=0.15)
         self.assertLess(offsets["low"]["spread"], 0.2)
+        self.assertGreater(offsets["high"]["cv"], 0.5)
+        self.assertLess(offsets["low"]["cv"], 0.1)
         empty = metrics.run_offsets(P.iloc[0:0], groups)
-        self.assertEqual(empty["low"]["spread"], None)
+        self.assertEqual((empty["low"]["spread"], empty["low"]["cv"]), (None, None))
+
+    def test_identified_counts_are_scored_for_replicates_too(self):
+        dataset = {"design": "replicates", "runs": [{"run": "a", "group": "g"}, {"run": "b", "group": "g"}]}
+        df = pd.DataFrame({"run": ["a", "a", "b"], "precursor": ["p/2", "q/2", "p/2"],
+                           "residue_pair": ["X:1 -- X:9", "X:2 -- X:8", "X:1 -- X:9"],
+                           "quantity": [10.0, 20.0, 12.0], "evidence": ["identified", "identified", "transferred"]})
+        out = evaluate.score(df, dataset, ".", "median-polish")
+        self.assertEqual(out["identified_per_run"], {"a": 2, "b": 0})
 
     def test_centre_runs_removes_a_run_offset_and_keeps_the_rest(self):
         P = self.dilution_matrix(1.0)

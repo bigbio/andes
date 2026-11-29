@@ -407,6 +407,32 @@ def xlq_andes_replicates(data):
     return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
 
 
+def xlq_andes_replicate_offsets(data):
+    """Per run of each replicate group that andes was run on: its offset from the group in the
+    andes values and the values identified in it, which no quantity enters."""
+    arms = data["xl_quant_hsa_replicates_andes"]["arms"]
+    rows = []
+    for group in ("injection", "reaction"):
+        own = arms.get(f"andes_{group}", {}).get("own")
+        if not own or "identified_per_run" not in own:
+            continue
+        offsets = own["run_offsets"][group]["offsets"]
+        counts = own["identified_per_run"]
+        runs = [r for r in offsets if offsets[r] is not None]
+        x = [offsets[r] for r in runs]
+        y = [counts[r] for r in runs]
+        mx, my = sum(x) / len(x), sum(y) / len(y)
+        sxy = sum((a - mx) * (b - my) for a, b in zip(x, y))
+        sxx = sum((a - mx) ** 2 for a in x)
+        syy = sum((b - my) ** 2 for b in y)
+        r = sxy / (sxx * syy) ** 0.5 if sxx > 0 and syy > 0 else None
+        rows.append([group, ", ".join(fmt(v, "+.2f") for v in x), ", ".join(fmt(v) for v in y),
+                     fmt(r, ".2f"), percent(own["run_offsets"][group]["cv"])])
+    header = ["replicates", "offset of each run (log2, in run order)", "identified values of each run",
+              "correlation", "CV of the offsets alone"]
+    return table(header, ["left", "left", "left", "right", "right"], rows)
+
+
 def xlq_injections(data):
     """The offsets of the injections of each dilution level, every-peak arm."""
     groups = data["xl_quant_hsa_dilution"]["arms"]["skyline"]["own"]["run_offsets"]
@@ -463,6 +489,7 @@ TABLES = {
     "xl-quant-hsa-andes-run": xlq_andes_run,
     "xl-quant-clasen-andes": xlq_andes_clasen,
     "xl-quant-hsa-replicates-andes": xlq_andes_replicates,
+    "xl-quant-hsa-replicates-offsets": xlq_andes_replicate_offsets,
     "xl-quant-hsa-injections": xlq_injections,
     "xl-quant-hsa-replicates": xlq_replicates,
     "xl-quant-hsa-document": xlq_document,

@@ -470,14 +470,30 @@ the precursors it has in every run.
 - **Reaction replicates.** As measured, andes has the higher CV, 39.0 % against the report's
   33.0 %. The ten reactions differ in overall signal: the offset of each run from the group
   spans 1.2 log2 in the andes values (−0.53 to +0.65; 0.14 among the injections), which alone
-  makes a CV of about 30 %. The paper gives its replicate areas "after integration and
+  makes a CV of 28 %. The paper gives its replicate areas "after integration and
   normalization" (Müller et al., J. Am. Soc. Mass Spectrom. 2018, Fig. 2) without naming the
   method, and the report does not say which areas its CVs are of.
+- **The offsets are signal, not error.** They follow the values identified in each run, which
+  no quantity enters:
+
+<!-- BEGIN generated: xl-quant-hsa-replicates-offsets (docs/benchmarks/render.py) -->
+| replicates | offset of each run (log2, in run order) | identified values of each run | correlation | CV of the offsets alone |
+|---|---|---|---:|---:|
+| injection | +0.07, +0.07, +0.07, +0.07, +0.00, +0.02, +0.03, -0.01, -0.07, -0.06 | 200, 208, 208, 210, 91, 209, 221, 208, 191, 195 | 0.23 | 4 % |
+| reaction | -0.53, +0.24, +0.09, -0.32, +0.42, +0.04, -0.50, +0.43, +0.65, -0.25 | 164, 181, 217, 199, 226, 225, 167, 233, 234, 191 | 0.82 | 28 % |
+<!-- END generated: xl-quant-hsa-replicates-offsets -->
+
+  Every tool's raw areas carry them. Added in quadrature, the CV of the offsets (28 %), the
+  injection CV of the report (13.8 %) and the variation of single cross-links from reaction
+  to reaction (about 23 %: andes's centred reaction CV of 25.8 % beside its injection CV of
+  10.6 %, a property of the reactions, not of a tool) give about 39 % for raw areas, which is
+  what andes reads raw. A raw report at 33.0 % would need far less of that variation than
+  the chemistry has; the report's CVs are of normalised areas, as the paper says of its
+  replicate areas.
 - **With the runs centred** (each run shifted by its offset, the median deviation of its
   precursors from their group means; column "runs centred"), the CV of andes is 25.8 % for
-  the reactions and 10.6 % for the injections, which the shift barely changes. Against a
-  normalised report andes would be the more precise; against a raw one, the less. The data
-  published does not tell which.
+  the reactions and 10.6 % for the injections, which the shift barely changes: against the
+  normalised report, andes is the more precise in both groups.
 - Result files: [`xl_quant_hsa_replicates_andes.json`](../../results/xl_quant_hsa_replicates_andes.json)
   and the run record of each group, `xl_quant_hsa_replicates_<group>_andes_run.json`.
 

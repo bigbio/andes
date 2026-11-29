@@ -3696,6 +3696,7 @@
    "rows": 821,
    "precursors": 363,
    "pairs_of_other_forms": 454,
+   "ambiguous_pairs": 0,
    "steps": {
     "0.0125>0.03125": {
      "a": {
@@ -4044,7 +4045,8 @@
      },
      "expected_log2": 0.415
     }
-   }
+   },
+   "against": {}
   }
  }
 }

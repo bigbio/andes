@@ -416,6 +416,25 @@ class Metrics(unittest.TestCase):
         self.assertEqual(len(e), d["n"])
         self.assertAlmostEqual(float(e.median()), d["median_error"], places=4)
 
+    def test_two_forms_in_adjacent_bins_do_not_count_one_injection_twice(self):
+        level_of = {f"l{lvl}_{k}": lvl for lvl in (0.5, 0.9) for k in range(3)}
+        measured = [r for r in level_of if not r.endswith("_2")]
+        base = dict(precursor="p", residue_pair="X:1 -- X:9", evidence="identified", alpha_peptide="AKB",
+                    alpha_site=2, beta_peptide="CKD", beta_site=2, charge=3, apex_rt_s=100.0,
+                    rt_start_s=95.0, rt_stop_s=106.0)
+        a = pd.DataFrame([dict(base, run=r, mono_mz=1000.004, quantity=2 ** (20 + np.log2(level_of[r])))
+                          for r in measured])
+        b = pd.DataFrame([dict(base, run=r, mono_mz=mz, quantity=2 ** (20 + factor * np.log2(level_of[r])))
+                          for r in measured for mz, factor in ((1000.004, 1.0), (1000.013, 3.0))])
+        out = metrics.same_peak_steps(a, b, level_of, injections=3)
+        self.assertEqual((out["rows"], out["ambiguous_pairs"]), (0, 8), "one andes row matches two forms")
+        self.assertEqual(out["steps"]["0.5>0.9"]["a"]["n"], 0)
+        unique = b[b["mono_mz"] == 1000.004]
+        out = metrics.same_peak_steps(a, unique, level_of, injections=3)
+        self.assertEqual(out["steps"]["0.5>0.9"]["a"]["n"], 0, "two measured runs are not three injections")
+        out = metrics.same_peak_steps(a, unique, level_of, injections=2)
+        self.assertEqual((out["rows"], out["steps"]["0.5>0.9"]["a"]["n"]), (4, 1))
+
     def test_same_peak_against_a_reference_level(self):
         level_of = {f"l{lvl}_{k}": lvl for lvl in (0.25, 0.5, 1.0) for k in range(3)}
         rows_a, rows_b = [], []

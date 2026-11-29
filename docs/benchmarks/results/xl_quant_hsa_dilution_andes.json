@@ -9933,6 +9933,7 @@
    "rows": 576,
    "precursors": 103,
    "pairs_of_other_forms": 677,
+   "ambiguous_pairs": 0,
    "steps": {
     "0.1>0.3": {
      "a": {
@@ -10376,6 +10377,7 @@
    "rows": 491,
    "precursors": 89,
    "pairs_of_other_forms": 275,
+   "ambiguous_pairs": 0,
    "steps": {
     "0.1>0.3": {
      "a": {

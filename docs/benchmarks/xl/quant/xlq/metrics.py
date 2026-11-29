@@ -371,7 +371,9 @@ def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
     sites and charge in the same run, their precursor m/z agree within SAME_PEAK_MZ_PPM (so that
     the same modified form is meant, not, say, the oxidised form of one tool and the plain form
     of the other), each tool has one row of that form in the run, and the apex of `a` lies within
-    the peak bounds of `b`. A precursor is a form of `a`: its key and its m/z to 0.01, the same
+    the peak bounds of `b`; a row that so matches more than one row of the other tool in its run
+    is ambiguous and left out (`ambiguous_pairs`), so that every pair is one to one. A level's
+    coverage counts distinct runs. A precursor is a form of `a`: its key and its m/z to 0.01, the same
     at every level. On those rows each tool's step between neighbouring levels is summarised per
     precursor (the means of its log2 values at the two levels, against the expected ratio), with
     the bootstrap intervals of `_summary`; the precursors need `injections` matched values at
@@ -397,16 +399,18 @@ def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
     other_form = int((~same_form).sum())
     j = j[same_form]
     j = j[(j["apex_rt_s_a"] >= j["rt_start_s_b"]) & (j["apex_rt_s_a"] <= j["rt_stop_s_b"])]
+    ambiguous = j.duplicated(["run", "form_a"], keep=False) | j.duplicated(["run", "form_b"], keep=False)
+    j = j[~ambiguous]
     j = j.assign(level=j["run"].map(level_of), key=j["form_a"])
     out = {"rows": int(len(j)), "precursors": int(j["key"].nunique()), "pairs_of_other_forms": other_form,
-           "steps": {}}
+           "ambiguous_pairs": int(ambiguous.sum()), "steps": {}}
     levels = sorted(set(level_of.values()))
     for low, high in zip(levels, levels[1:]):
         step, errors = {}, {}
         for side in ("a", "b"):
             v = j.assign(v=np.log2(j[f"quantity_{side}"]))
             at = v[v["level"].isin([low, high])]
-            n = at.groupby(["key", "level"])["v"].size().unstack()
+            n = at.groupby(["key", "level"])["run"].nunique().unstack()
             m = at.groupby(["key", "level"])["v"].mean().unstack()
             if low not in m.columns or high not in m.columns:
                 step[side] = _summary([])

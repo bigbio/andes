@@ -55,6 +55,7 @@ fn row(evidence: Evidence, target: Option<FeatureQuant>, decoy: Option<FeatureQu
         q: None,
         lost_to: None,
         apex_to_limit: None,
+        apex_to_threshold: None,
     }
 }
 
@@ -205,6 +206,7 @@ fn one_ion() -> (Library, Matched) {
             (Some(feature(0.30, 1e5)), None),
         ],
         apex_to_limit: vec![Some(20.0), Some(3.0), None],
+        apex_to_threshold: vec![Some(8.0), Some(1.2), None],
         linear: Vec::new(),
         scales: Vec::new(),
     };

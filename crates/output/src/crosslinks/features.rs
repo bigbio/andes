@@ -14,7 +14,7 @@ use crate::versioned::{read_table, write_table, ReadTable, TableVersion, BATCH_R
 
 const TABLE: TableVersion = TableVersion {
     key: "andes.xl_features.schema",
-    version: "1.0",
+    version: "1.1",
     major: 1,
     what: "cross-link feature table",
 };
@@ -79,6 +79,10 @@ pub struct XlFeatureRow {
     /// The height of the strongest isotope at the apex over the detection limit of the apex
     /// scan (the lowest intensity that scan records); null without a feature.
     pub apex_to_limit: Option<f64>,
+    /// The fitted height of the strongest isotope at the apex over the run's detection
+    /// threshold there: at 1 the run records that isotope at the apex half of the time, below
+    /// 1 the feature is below the run's detection; null without a feature.
+    pub apex_to_threshold: Option<f64>,
     pub cosine: Option<f64>,
     pub n_isotopes: u32,
     pub n_isotopes_found: u32,
@@ -126,6 +130,7 @@ fn schema() -> Schema {
         maybe("rt_stop_s"),
         maybe("apex_intensity"),
         maybe("apex_to_limit"),
+        maybe("apex_to_threshold"),
         maybe("cosine"),
         count("n_isotopes"),
         count("n_isotopes_found"),
@@ -186,6 +191,7 @@ fn batch(schema: &Arc<Schema>, rows: &[XlFeatureRow]) -> Result<RecordBatch, Str
         maybe(&|r| r.rt_stop_s),
         maybe(&|r| r.apex_intensity),
         maybe(&|r| r.apex_to_limit),
+        maybe(&|r| r.apex_to_threshold),
         maybe(&|r| r.cosine),
         count(&|r| r.n_isotopes),
         count(&|r| r.n_isotopes_found),
@@ -249,7 +255,7 @@ mod tests {
         };
         write_xl_features(&p, &[found, missing]).unwrap();
         let back = read_xl_features(&p).unwrap();
-        assert_eq!(back.meta.get(TABLE.key).map(String::as_str), Some("1.0"));
+        assert_eq!(back.meta.get(TABLE.key).map(String::as_str), Some("1.1"));
         let b = &back.batches[0];
         assert_eq!(b.num_rows(), 2);
         let evidence = column::<StringArray>(b, "evidence", &p).unwrap();

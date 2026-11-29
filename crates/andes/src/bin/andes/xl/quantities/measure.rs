@@ -66,6 +66,8 @@ pub(super) struct Matched {
     pub(super) features: Vec<Measured>,
     /// Per match, the height of the feature over the detection limit (`apex_to_limit`).
     pub(super) apex_to_limit: Vec<Option<f64>>,
+    /// Per match, its fitted height over the run's detection threshold (`apex_to_threshold`).
+    pub(super) apex_to_threshold: Vec<Option<f64>>,
     /// Per run, the apex retention time of each linear anchor that has a feature.
     pub(super) linear: Vec<BTreeMap<LinearKey, f64>>,
     /// Per run, the width of its elution peaks; `None` where none could be estimated.
@@ -181,6 +183,44 @@ fn apex_to_limit(ms1: &Ms1RunIndex, envelope: &[f64], f: &FeatureQuant) -> Optio
     (ratio.is_finite() && limit > 0.0).then_some(ratio)
 }
 
+/// The points of the Simpson rule that the area of a unit Gaussian over the bounds of a
+/// feature is taken with.
+const SIMPSON_POINTS: usize = 64;
+
+/// The area of a Gaussian of unit height and standard deviation `sd_s` between `left_s` and
+/// `right_s` seconds from its centre.
+fn gaussian_area(sd_s: f64, left_s: f64, right_s: f64) -> f64 {
+    let g = |t: f64| (-0.5 * (t / sd_s).powi(2)).exp();
+    let h = (right_s - left_s) / SIMPSON_POINTS as f64;
+    let inner: f64 = (1..SIMPSON_POINTS)
+        .map(|k| {
+            let w = if k % 2 == 1 { 4.0 } else { 2.0 };
+            w * g(left_s + k as f64 * h)
+        })
+        .sum();
+    (g(left_s) + inner + g(right_s)) * h / 3.0
+}
+
+/// The fitted height of the strongest isotope of a feature at its apex over the run's
+/// detection threshold there (`Detection::threshold` times the detection limit of the apex
+/// scan): the envelope amplitude, which `area` holds over the traced share, times the largest
+/// share of the envelope, over the area of a unit Gaussian of the run's peak width within the
+/// feature's bounds. At 1, the run records that isotope at the apex half of the time; a value
+/// below it is below the run's detection.
+fn apex_to_threshold(
+    ms1: &Ms1RunIndex,
+    ion: &super::library::Ion,
+    f: &FeatureQuant,
+    scale: PeakScale,
+) -> Option<f64> {
+    let top = ion.envelope.iter().copied().fold(0.0f64, f64::max);
+    let limit = f64::from(ms1.detection_limit(ms1.nearest_scan(f.apex_rt)?));
+    let unit = gaussian_area(scale.sd_s, f.rt_start - f.apex_rt, f.rt_stop - f.apex_rt);
+    let height = f.area * ion.isotope_share * top / unit;
+    let ratio = height / (scale.detection.threshold * limit);
+    (ratio.is_finite() && limit > 0.0 && unit > 0.0).then_some(ratio)
+}
+
 /// The decoy a spot competes with: the same envelope at a shifted mass and the same time.
 /// The same mass at a shifted time is no decoy for a cross-link: site isomers of the pair
 /// have that mass and elute elsewhere in the gradient, so such a decoy often finds a real
@@ -290,6 +330,7 @@ pub(super) fn matched(
         .collect();
     let mut features: Vec<Measured> = vec![(None, None); spots.len()];
     let mut limits: Vec<Option<f64>> = vec![None; spots.len()];
+    let mut thresholds: Vec<Option<f64>> = vec![None; spots.len()];
     let in_run = by_run(&spots, runs.len(), |s| s.run);
     let mut linear = vec![BTreeMap::new(); runs.len()];
     let mut scales = vec![None; runs.len()];
@@ -343,6 +384,10 @@ pub(super) fn matched(
                 .0
                 .as_ref()
                 .and_then(|f| apex_to_limit(&ms1, &lib.ions[spots[i].ion].envelope, f));
+            thresholds[i] = m
+                .0
+                .as_ref()
+                .and_then(|f| apex_to_threshold(&ms1, &lib.ions[spots[i].ion], f, scale));
             features[i] = m;
         }
         linear[r] = run_anchors
@@ -371,6 +416,7 @@ pub(super) fn matched(
         spots,
         features,
         apex_to_limit: limits,
+        apex_to_threshold: thresholds,
         linear,
         scales,
     })
@@ -415,6 +461,7 @@ pub(super) fn transferred(
                 q: None,
                 lost_to: None,
                 apex_to_limit: None,
+                apex_to_threshold: None,
             })
         })
         .collect();
@@ -435,6 +482,9 @@ pub(super) fn transferred(
             rows[i].apex_to_limit = feature
                 .as_ref()
                 .and_then(|f| apex_to_limit(&ms1, &lib.ions[rows[i].spot.ion].envelope, f));
+            rows[i].apex_to_threshold = feature
+                .as_ref()
+                .and_then(|f| apex_to_threshold(&ms1, &lib.ions[rows[i].spot.ion], f, scale));
             rows[i].feature = feature;
             rows[i].decoy = decoy;
         }

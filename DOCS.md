@@ -1971,7 +1971,7 @@ with `run`, `precursor` (linker, peptides with link sites, charge, and `#n` for 
 elution group of a peptide pair that has several), `residue_pair`, `protein_pair`, `link`,
 `crosslinker`, `elution_group`, `site_resolved`, `site_candidates`, both peptides with their
 sites, `charge`, `mono_mz`, `evidence` (`identified` or `transferred`), `accepted`,
-`claimed_by`, `apex_to_limit`, `quantity`,
+`claimed_by`, `apex_to_limit`, `apex_to_threshold`, `quantity`,
 `quant_q`, `feature_score`, the anchor and apex retention times, the peak bounds, `cosine`,
 the isotopes traced and found, and the scan, score and count of the identifying matches. Rows
 that are not accepted stay in the table with their value. `apex_to_limit` is the height of the
@@ -1979,7 +1979,12 @@ strongest isotope at the apex over the detection limit of the apex scan (the low
 that scan records). Below about 7, more than 5 % of a Gaussian peak's area within one full
 width at half maximum falls below the detection limit, and such values tend to read low; at
 the lowest levels of a dilution series they are noise-dominated and read high. A filter on it
-is a limit of quantification: it makes values more accurate and fewer.
+is a limit of quantification: it makes values more accurate and fewer. `apex_to_threshold` is
+the fitted height of that isotope at the apex (from the censored quantity) over the run's
+detection threshold there, the intensity the run records half of the time: below 1 the
+feature is below the run's detection. Unlike `apex_to_limit` it needs no chosen cut, since the
+threshold is measured per run; a filter on the transfers at 1 keeps the transfers the run
+would detect.
 `<base>.xl.residue_pairs.quant.parquet` has one row per residue pair and run: `residue_pair`,
 `protein_pair`, `link`, `run`, `quantity` (the sum of the accepted quantities of the charges
 of the residue pair's site-resolved elution group; null where the run has none), `n_values`,

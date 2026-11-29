@@ -96,6 +96,7 @@ fn feature_row(
         accepted: accepted(row, settings),
         claimed_by: row.lost_to.map(|g| groups[g].index),
         apex_to_limit: row.apex_to_limit,
+        apex_to_threshold: row.apex_to_threshold,
         quantity: f.map(|f| f.area),
         quant_q: row.q,
         feature_score: row.score.map(f64::from),

@@ -83,6 +83,8 @@ pub(crate) struct Row {
     pub(crate) lost_to: Option<usize>,
     /// The height of the feature over the detection limit of its apex scan.
     pub(crate) apex_to_limit: Option<f64>,
+    /// The fitted height of the feature over the run's detection threshold at its apex.
+    pub(crate) apex_to_threshold: Option<f64>,
 }
 
 pub(crate) struct Settings {
@@ -283,6 +285,7 @@ fn identified_rows(
                 q: None,
                 lost_to: None,
                 apex_to_limit: matched.apex_to_limit[p.matched],
+                apex_to_threshold: matched.apex_to_threshold[p.matched],
             });
         }
     }

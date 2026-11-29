@@ -354,3 +354,52 @@ fn a_linear_anchor_matched_on_a_tail_and_at_its_peak_is_anchored_at_the_peak() {
         "the best match is on the late feature: {apex}"
     );
 }
+
+#[test]
+fn the_area_of_a_unit_gaussian_is_its_integral_over_the_bounds() {
+    let whole = gaussian_area(4.0, -40.0, 40.0);
+    assert!((whole - 4.0 * (2.0 * std::f64::consts::PI).sqrt()).abs() < 1e-6, "{whole}");
+    let half = gaussian_area(4.0, 0.0, 40.0);
+    assert!((half - whole / 2.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_feature_at_the_detection_threshold_reads_one() {
+    let ms1 = censored_run(&[100.0]);
+    let ion = super::super::library::Ion {
+        pair: 0,
+        charge: CHARGE,
+        mono_mz: MONO,
+        envelope: WIDE.to_vec(),
+        isotope_share: 0.9,
+    };
+    let scale = PeakScale {
+        sd_s: PEAK_SD_S,
+        step_s: STEP_S,
+        detection: Detection {
+            floor: 0.1,
+            threshold: 2.5,
+            noise: 0.8,
+        },
+    };
+    let reach = 2.354_820_045 * PEAK_SD_S;
+    let unit = gaussian_area(PEAK_SD_S, -reach, reach);
+    let top = WIDE.iter().copied().fold(0.0f64, f64::max);
+    let at_threshold = 2.5 * f64::from(CUT) * unit / (0.9 * top);
+    let feature = |area: f64| FeatureQuant {
+        apex_rt: 100.0,
+        rt_start: 100.0 - reach,
+        rt_stop: 100.0 + reach,
+        area,
+        apex_intensity: 0.0,
+        isotope_areas: Vec::new(),
+        cosine: 1.0,
+        n_isotopes_found: 0,
+        rt_delta_s: 0.0,
+        n_scans: 0,
+    };
+    let one = apex_to_threshold(&ms1, &ion, &feature(at_threshold), scale).expect("ratio");
+    assert!((one - 1.0).abs() < 1e-6, "{one}");
+    let half = apex_to_threshold(&ms1, &ion, &feature(at_threshold / 2.0), scale).expect("ratio");
+    assert!((half - 0.5).abs() < 1e-6, "{half}");
+}

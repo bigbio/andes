@@ -110,6 +110,7 @@ fn row(group: usize, ion: usize, run: usize, evidence: Evidence, area: f64, q: O
         q,
         lost_to: None,
         apex_to_limit: None,
+        apex_to_threshold: None,
     }
 }
 

@@ -2,8 +2,8 @@
  "dataset": "transfer_clasen",
  "group": null,
  "andes": "andes 0.4.0",
- "commit": "ebe7627",
- "binary_sha256": "4e119399118dc84157ba328f4eacb02e83c601edf33cdd87f367aae5514a2601",
+ "commit": "0662ff7",
+ "binary_sha256": "737e6c956c892e3a62024a486d93b473d3b30aefb950c071cd7c7b8229d3026b",
  "date": "2026-11-29",
  "threads": 4,
  "host": {
@@ -16,25 +16,25 @@
  "steps": {
   "search": {
    "exit": 0,
-   "wall_s": 33.7,
-   "cpu_s": 91.4,
-   "max_rss_mb": 1320.9,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4.raw --spectrum $XLBENCH_DATA/raw/L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6.raw --database $XLBENCH_DATA/db/all_320_proteins_from_first_second_third_fourth_fifth_batch.fasta --xl DSSO --threads 4 --output-pin $XLBENCH_DATA/results/final9/transfer_clasen/search.pin"
+   "wall_s": 42.6,
+   "cpu_s": 113.5,
+   "max_rss_mb": 1406.4,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4.raw --spectrum $XLBENCH_DATA/raw/L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6.raw --database $XLBENCH_DATA/db/all_320_proteins_from_first_second_third_fourth_fifth_batch.fasta --xl DSSO --threads 4 --output-pin $XLBENCH_DATA/results/final10/transfer_clasen/search.pin"
   },
   "fdr": {
    "exit": 0,
-   "wall_s": 0.9,
-   "cpu_s": 1.4,
-   "max_rss_mb": 107.1,
-   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/final9/transfer_clasen/search.xl.tsv --output $XLBENCH_DATA/results/final9/transfer_clasen/cohort"
+   "wall_s": 1.1,
+   "cpu_s": 1.7,
+   "max_rss_mb": 123.1,
+   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/final10/transfer_clasen/search.xl.tsv --output $XLBENCH_DATA/results/final10/transfer_clasen/cohort"
   },
   "quant": {
    "exit": 0,
-   "wall_s": 75.3,
-   "cpu_s": 241.3,
-   "max_rss_mb": 2062.5,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4.raw --spectrum $XLBENCH_DATA/raw/L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6.raw --database $XLBENCH_DATA/db/all_320_proteins_from_first_second_third_fourth_fifth_batch.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final9/transfer_clasen/cohort --output-pin $XLBENCH_DATA/results/final9/transfer_clasen/quant.pin"
+   "wall_s": 96.5,
+   "cpu_s": 301.3,
+   "max_rss_mb": 1961.1,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4.raw --spectrum $XLBENCH_DATA/raw/L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6.raw --database $XLBENCH_DATA/db/all_320_proteins_from_first_second_third_fourth_fifth_batch.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final10/transfer_clasen/cohort --output-pin $XLBENCH_DATA/results/final10/transfer_clasen/quant.pin"
   }
  },
- "features_sha256": "e124c4e9d7cfd680c3f99ca17a970c528cc737ba0cdc8292857092c5a0dabc6d"
+ "features_sha256": "851778e86a65df8f7eff2991399dc637f2517a4d626f7f6712548de41dc23ef3"
 }

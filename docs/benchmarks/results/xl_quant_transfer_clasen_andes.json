@@ -6,7 +6,7 @@
   "andes": {
    "kind": "table",
    "file": "quant.xl.features.parquet",
-   "sha256": "e124c4e9d7cfd680c3f99ca17a970c528cc737ba0cdc8292857092c5a0dabc6d",
+   "sha256": "851778e86a65df8f7eff2991399dc637f2517a4d626f7f6712548de41dc23ef3",
    "read": {
     "rows_with_quantity": 2087,
     "not_accepted": 0,
@@ -30,7 +30,22 @@
      "false_transfers": 0,
      "false_transfer_rate": null,
      "identified": 1781,
-     "identified_absent": 0
+     "identified_absent": 0,
+     "by_run": {
+      "L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 612,
+       "identified_absent": 0
+      },
+      "L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1169,
+       "identified_absent": 0
+      }
+     },
+     "view": "reported values"
     }
    },
    "common": {
@@ -48,14 +63,29 @@
      "false_transfers": 0,
      "false_transfer_rate": null,
      "identified": 1781,
-     "identified_absent": 0
+     "identified_absent": 0,
+     "by_run": {
+      "L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 612,
+       "identified_absent": 0
+      },
+      "L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1169,
+       "identified_absent": 0
+      }
+     },
+     "view": "reported values"
     }
    }
   },
   "andes_any_site": {
    "kind": "table-any-site",
    "file": "quant.xl.features.parquet",
-   "sha256": "e124c4e9d7cfd680c3f99ca17a970c528cc737ba0cdc8292857092c5a0dabc6d",
+   "sha256": "851778e86a65df8f7eff2991399dc637f2517a4d626f7f6712548de41dc23ef3",
    "read": {
     "rows_with_quantity": 2087,
     "not_accepted": 0,
@@ -80,7 +110,22 @@
      "false_transfers": 0,
      "false_transfer_rate": null,
      "identified": 2087,
-     "identified_absent": 0
+     "identified_absent": 0,
+     "by_run": {
+      "L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 768,
+       "identified_absent": 0
+      },
+      "L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1319,
+       "identified_absent": 0
+      }
+     },
+     "view": "reported values"
     }
    },
    "common": {
@@ -98,7 +143,22 @@
      "false_transfers": 0,
      "false_transfer_rate": null,
      "identified": 2062,
-     "identified_absent": 0
+     "identified_absent": 0,
+     "by_run": {
+      "L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 765,
+       "identified_absent": 0
+      },
+      "L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1297,
+       "identified_absent": 0
+      }
+     },
+     "view": "reported values"
     }
    }
   }

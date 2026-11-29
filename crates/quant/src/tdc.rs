@@ -43,6 +43,25 @@ pub fn picked_qvalues(pairs: &[Pair]) -> Vec<Option<f64>> {
     out
 }
 
+/// The q-values of separate picked competitions, one per stratum: `strata[i]` is the stratum of
+/// `pairs[i]`, and a pair without a stratum gets none. The q-values of a stratum depend only on
+/// its own targets and decoys, so a stratum of absent candidates does not raise the q-values of
+/// another.
+pub fn picked_qvalues_by<K: Ord + Copy>(pairs: &[Pair], strata: &[K]) -> Vec<Option<f64>> {
+    let mut members: std::collections::BTreeMap<K, Vec<usize>> = std::collections::BTreeMap::new();
+    for (i, key) in strata.iter().enumerate().take(pairs.len()) {
+        members.entry(*key).or_default().push(i);
+    }
+    let mut out = vec![None; pairs.len()];
+    for idx in members.values() {
+        let stratum: Vec<Pair> = idx.iter().map(|&i| pairs[i]).collect();
+        for (&i, q) in idx.iter().zip(picked_qvalues(&stratum)) {
+            out[i] = q;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +116,43 @@ mod tests {
         let mut reversed = picked_qvalues(&pairs);
         reversed.reverse();
         assert_eq!(q, reversed);
+    }
+
+    /// Stratum 0 holds 40 clean targets; stratum 1 holds 120 absent candidates whose decoys win
+    /// two in three and score as high as the targets of stratum 0. Pooled, the decoys of
+    /// stratum 1 raise every q-value of stratum 0 above 5 %; apart, stratum 0 keeps its own.
+    #[test]
+    fn a_stratum_of_absent_candidates_does_not_raise_the_q_values_of_another() {
+        let mut pairs: Vec<Pair> = (0..40)
+            .map(|i| p(Some(0.9 - i as f32 * 0.001), Some(0.1)))
+            .collect();
+        pairs.extend((0..120).map(|i| {
+            let s = 0.95 - i as f32 * 0.005;
+            if i % 3 == 0 {
+                p(Some(s), Some(s - 0.001))
+            } else {
+                p(Some(s - 0.001), Some(s))
+            }
+        }));
+        let strata: Vec<u8> = (0..pairs.len()).map(|i| u8::from(i >= 40)).collect();
+        let pooled = picked_qvalues(&pairs);
+        let apart = picked_qvalues_by(&pairs, &strata);
+        assert!(
+            pooled[..40].iter().all(|q| q.is_some_and(|q| q > 0.05)),
+            "{pooled:?}"
+        );
+        assert!(
+            apart[..40].iter().all(|q| q.is_some_and(|q| q <= 0.05)),
+            "{apart:?}"
+        );
+        assert!(apart[40..].iter().flatten().all(|&q| q > 0.5), "{apart:?}");
+        assert_eq!(apart[..40], picked_qvalues(&pairs[..40]));
+    }
+
+    #[test]
+    fn a_pair_without_a_stratum_gets_no_q_value() {
+        let pairs = vec![p(Some(0.9), Some(0.1)); 3];
+        assert_eq!(picked_qvalues_by(&pairs, &[0u8, 0])[2], None);
     }
 
     #[test]

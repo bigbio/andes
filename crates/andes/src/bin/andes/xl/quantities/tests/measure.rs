@@ -741,6 +741,60 @@ fn the_accepted_transfers_of_a_mixed_run_hold_the_transfer_fdr() {
     assert!(most >= n / 4, "{most} present ions accepted at some q");
 }
 
+/// The transfers of the mixed run split by presence into two runs: run 0 receives the present
+/// ions, run 1 only absent ones, as a run of another sample would. Each run's competition is
+/// its own, so run 1 does not hide the transfers of run 0, and the absent ions of run 1 are
+/// not accepted at a q-value that run 0's transfers reach.
+#[test]
+fn a_run_of_absent_transfers_does_not_hide_the_transfers_of_another() {
+    let n = 160;
+    let (ms1, lib, spots, present) = mixed_transfers(n);
+    let s = settings();
+    let mut rows: Vec<Row> = spots
+        .iter()
+        .zip(&present)
+        .map(|(spot, &is_present)| {
+            let (feature, decoy) = measure_spot(&ms1, &lib, spot, &s, SCALE);
+            Row {
+                group: 0,
+                spot: Spot {
+                    run: usize::from(!is_present),
+                    ..spot.clone()
+                },
+                scan: 0,
+                csm_score: f64::NAN,
+                n_csms: 0,
+                feature,
+                decoy,
+                score: None,
+                q: None,
+                lost_to: None,
+                apex_to_limit: None,
+                apex_to_threshold: None,
+            }
+        })
+        .collect();
+    score_rows(&mut rows, &s);
+    let accepted = |run: usize, limit: f64| {
+        rows.iter()
+            .filter(|r| r.spot.run == run && r.feature.is_some() && r.q.is_some_and(|q| q <= limit))
+            .count()
+    };
+    assert!(
+        accepted(0, 0.05) >= n / 4,
+        "{} present ions accepted at q <= 0.05",
+        accepted(0, 0.05)
+    );
+    assert_eq!(accepted(1, 0.05), 0, "absent ions accepted at q <= 0.05");
+    for limit in [0.1, 0.2, 0.3] {
+        let wrong = accepted(1, limit);
+        assert!(
+            wrong as f64 <= limit * (wrong + accepted(0, limit)) as f64,
+            "at q <= {limit}: {wrong} absent ions accepted"
+        );
+    }
+}
+
 #[test]
 fn a_transfer_competes_with_its_own_signal_read_through_a_scrambled_envelope() {
     let ms1 = run(&[100.0]);

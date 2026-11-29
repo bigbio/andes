@@ -19,7 +19,7 @@ use model::stats::{median_mut, Even};
 use model::Tolerance;
 use output::statistics::thousands;
 use quant::lfq::{FeatureQuant, LfqParams};
-use quant::tdc::{picked_qvalues, Pair};
+use quant::tdc::{picked_qvalues_by, Pair};
 use search::crosslinks::XlSpectrumResult;
 use search::PreparedSearch;
 
@@ -160,8 +160,10 @@ fn feature_score(f: &FeatureQuant, spot: &Spot, max_apex: f32, settings: &Settin
     score.is_finite().then_some(score)
 }
 
-/// The feature score of every row and, within `rows`, the q-values of a target-decoy
-/// competition between each row's feature and the feature of its decoy.
+/// The feature score of every row and the q-values of a target-decoy competition between each
+/// row's feature and the feature of its decoy, held within each run: the q-value of a value says
+/// what share of the run's own values at or below it may be false, whatever the other runs hold.
+/// The score's reference height is the largest of all `rows`.
 fn score_rows(rows: &mut [Row], settings: &Settings) {
     let max_apex = rows
         .iter()
@@ -182,7 +184,8 @@ fn score_rows(rows: &mut [Row], settings: &Settings) {
             }
         })
         .collect();
-    let q = picked_qvalues(&pairs);
+    let runs: Vec<usize> = rows.iter().map(|r| r.spot.run).collect();
+    let q = picked_qvalues_by(&pairs, &runs);
     for ((row, pair), q) in rows.iter_mut().zip(&pairs).zip(q) {
         row.score = pair.target;
         row.q = q;

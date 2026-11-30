@@ -406,6 +406,43 @@ against 0.219 on PXD071205, both at median-level normalisation.
 - Finalize on PXD071205 took 54–58 min against 47–49 min at c8102612; finalize's code is
   unchanged, and the module's finalize took the same time as before (44–47 min).
 
+**Where the gap to DIA-NN sits, by intensity (commit 28029350, seed 42).**
+[`low_intensity.py`](low_intensity.py) takes the precursors both tools quantify in all 6 runs
+(111,161 on PXD071205, 79,089 on the module) and splits each species into quintiles of DIA-NN's
+mean log2 quantity. Median log2 A/B ratio, median |ε| and median within-condition CV, andes /
+DIA-NN:
+
+| study | species | quintile | log2 A/B | \|ε\| | CV |
+|---|---|---|---|---|---|
+| PXD071205 | yeast | lowest | +0.84 / +0.79 | 0.315 / 0.278 | 0.232 / 0.214 |
+| PXD071205 | yeast | 2nd | +0.92 / +0.92 | 0.249 / 0.203 | 0.182 / 0.172 |
+| PXD071205 | yeast | highest | +0.94 / +0.95 | 0.100 / 0.102 | 0.058 / 0.073 |
+| PXD071205 | E. coli | 2nd | −1.75 / −1.71 | 0.385 / 0.323 | 0.183 / 0.171 |
+| PXD071205 | human | lowest | −0.02 / −0.04 | 0.247 / 0.216 | 0.210 / 0.198 |
+| PXD071205 | human | highest | −0.02 / +0.00 | 0.076 / 0.087 | 0.054 / 0.069 |
+| module | yeast | 2nd | +0.87 / +0.97 | 0.261 / 0.241 | 0.191 / 0.210 |
+| module | yeast | 3rd | +0.92 / +1.05 | 0.189 / 0.196 | 0.144 / 0.157 |
+| module | E. coli | 2nd | −1.78 / −1.83 | 0.367 / 0.287 | 0.201 / 0.213 |
+| module | human | highest | −0.01 / +0.04 | 0.076 / 0.093 | 0.050 / 0.062 |
+
+- **PXD071205: dispersion, not compression.** In the two lowest quintiles the median ratios
+  of the two tools agree (andes's yeast is even less compressed in the lowest), but andes's
+  ratios scatter more: |ε| is 0.02–0.06 higher for every species (E. coli in the lowest
+  quintile is the exception, 0.504 against 0.496). Its replicate CV is higher there too, by
+  0.004–0.029. In the top two quintiles andes is the more precise tool (CV 0.058 against 0.073
+  for yeast) and as accurate or more.
+- **Module: yeast compression at mid intensity.** andes's CV is lower than DIA-NN's in every
+  quintile, and |ε| is within 0.02 except E. coli in the 2nd to 4th quintiles (0.03–0.08
+  higher). The yeast ratio is 0.10–0.13 more compressed in the 2nd to 4th quintiles, where
+  DIA-NN reaches +0.97 to +1.05.
+- Within a quintile, the two tools rank the precursors' intensities alike only at the top
+  (Spearman 0.72–0.81); below it 0.20–0.44. The two quantities are built from different ions,
+  so an andes rule cannot be checked against DIA-NN precursor by precursor at low intensity.
+- So the next step for PXD071205 is precision at low signal, not a correction for
+  compression; for the module it is interference on mid-intensity yeast precursors. Both point
+  to removing what co-elutes inside the window (joint deconvolution), which this branch does
+  not do.
+
 ## Cost (per job, 14 threads)
 
 | step | 6759d761 wall | peak RSS | ede60c47–c8102612 wall | peak RSS |

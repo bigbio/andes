@@ -85,18 +85,27 @@ substituted one for the open arm. Percolator seeds 42, 1 and 2, q ≤ 0.01.
 
 ## Cost
 
-`/usr/bin/time -v`, 112 threads, one Intel Xeon Gold 6330 host (2.00 GHz), 125 GB RAM; andes
-0.4.0 at the commit of this page. The two searches use the benchmark databases (plain and
-substituted), so the times are directly comparable.
+Measured with `/usr/bin/time -v` on one host (Intel Xeon Gold 6330, 2.00 GHz, 112 threads,
+125 GB RAM), same file and database (`b1906`, substituted database), same settings as the runs
+above. CPU is user + system time; RSS is the peak resident set.
 
-| arm | PSMs with a match | search wall | wall, whole process | user + sys CPU | peak RSS |
-|---|---:|---:|---:|---:|---:|
-| reference (narrow) | 40,180 | 9.9 s | 27.2 s | 837 s | 5.6 GB |
-| open search | 41,801 | 151.8 s | 169.4 s | 15,970 s | 8.8 GB |
+| engine | arm | wall | CPU time | peak RSS |
+|---|---|---:|---:|---:|
+| andes 0.4.0 | reference (narrow search only) | 27.2 s | 837 s | 5.6 GB |
+| andes 0.4.0 | open search (search only) | 169.4 s | 15,970 s | 8.8 GB |
+| andes 0.4.0 | open search + Percolator 3.7.1 | 456 s (169 + 287) | 15,970 s + Percolator | 8.8 GB + Percolator |
+| Sage 0.14.6 | wide-window open search (incl. its FDR) | 59.4 s | 1,753 s | 2.9 GB |
 
-The open search re-scores 12.9 million candidate forms on this file; Percolator then takes about
-287 s on its PIN. Sage finished the same file in 58 s including its own FDR, so on this dataset Sage
-is the faster engine end to end.
+- andes' open search re-scores 12.9 million candidate forms on this file; that is where its
+  16,000 s of CPU goes, against Sage's 1,753 s. Its wall is 169 s against Sage's 59 s, and
+  Percolator adds about 287 s, so end to end andes takes roughly 8x Sage's wall time.
+- The reference search is included for scale: the wide window costs andes about 6x its wall and
+  19x its CPU.
+- Sage reports its own FDR inside the run; andes' Percolator is a separate process, so its CPU
+  and RSS are not in the table. The Percolator wall (287 s) is from the benchmark script; its
+  memory is not recorded.
+- Both engines ran on the same host and thread count. Sage builds its fragment index in 8.6 s of
+  the 59 s; andes builds its candidate and fragment indexes before the search.
 
 ## Tier 2: the same file at published numbers
 

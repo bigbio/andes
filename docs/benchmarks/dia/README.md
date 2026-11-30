@@ -664,10 +664,12 @@ with the 8 best co-eluting ions chosen across the study (2026-11-30) 0.225 at 11
 0.212 (seeds 0.2123 / 0.2114 / 0.2116, finalize end to end; official score 0.2123 at 116,055). Fitting
 those factors again over the more stable half of the shared precursors, so that the changing
 species no longer pull them, takes it to 0.203 (seeds 0.2032 / 0.2020 / 0.2026; official score
-0.2032 at 116,055). Verdicts: well ahead on depth, ahead on CV, ahead on ratio accuracy overall
-(0.203 vs 0.207) and for human (0.186 vs 0.195), behind for yeast (0.240 vs 0.226) and E. coli
-(0.413 vs 0.327): the changing species stay compressed. On a held-out study (PXD071205) andes
-measures 0.189 against 0.182 for DIA-NN 2.5.0 run on the same files. The
+0.2032 at 116,055). Centring each run's window on the 8 fragments that co-elute best takes it to
+0.201 (seeds 0.2010 / 0.1999 / 0.2003; official score 0.2010 at 116,058). Verdicts: well ahead
+on depth, ahead on CV, ahead on ratio accuracy overall (0.201 vs 0.207) and for human (0.184 vs
+0.195), behind for yeast (0.236 vs 0.226) and E. coli (0.414 vs 0.327): the changing species
+stay compressed. On a held-out study (PXD071205) andes measures 0.187 against 0.182 for DIA-NN
+2.5.0 run on the same files. The
 fragment quantity is the default; it beat the MS1 quantity on
 both error and depth. Details, every arm, cost and limits:
 [proteobench_astral/README.md](proteobench_astral/README.md).

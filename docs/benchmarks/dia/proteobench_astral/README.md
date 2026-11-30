@@ -4,9 +4,9 @@ andes `--dia` study mode on the six runs of the ProteoBench "Quant LFQ DIA ion" 
 scored locally with the `proteobench` package and compared with the public DIA-NN entries
 (2026-11-21).
 
-**Current status (commit c8102612):** 116,055 precursors in at least 3 of 6 runs, median |ε|
-0.2032 / 0.2020 / 0.2026 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
-entry. See [section (3)](#2026-11-30-3-dia-nn-on-the-same-runs-and-normalising-on-the-stable-half).
+**Current status (commit 28029350):** 116,058 precursors in at least 3 of 6 runs, median |ε|
+0.2010 / 0.1999 / 0.2003 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
+entry. See [section (4)](#2026-11-30-4-integration-boundaries).
 The sections below are dated and keep the numbers of the commit they name.
 
 ## Data and settings
@@ -356,6 +356,55 @@ estimated from the runs' deviations of the precursors with both quantities in ev
 them, 0.42 / 0.45 over the half whose two deviations vary least, 0.15 / 0.15 over the half
 whose fragment deviation varies least. Variance does not see MS1's extra compression of the
 changing species, which is what limits the weight, so no estimate is adopted.
+
+## 2026-11-30 (4): integration boundaries
+
+Where each run's window sits and how wide it is. Arms on the
+per-ion traces of the throwaway build ([`ion_bounds.py`](ion_bounds.py), the study's 8 ions,
+normalised as finalize does at c8102612 with [`rt_norm.py`](rt_norm.py)). The width arms
+scale a per-precursor half-maximum half-width (the median over its runs) by the factor that
+keeps a typical row at the learned ± 2 cycles, so the scale is inferred, not tuned. Median |ε|,
+seeds 42 / 1 / 2:
+
+| window | module | PXD071205 | E. coli, module / PXD071205 (seed 42) |
+|---|---|---|---|
+| stored apex ± 2 (c8102612) | 0.2030 / 0.2020 / 0.2025 | 0.1890 / 0.1895 / 0.1899 | 0.414 / 0.389 |
+| apex moved onto the run's 8 best co-eluting ions | 0.2010 / 0.2000 / 0.2004 | 0.1868 / 0.1879 / 0.1872 | 0.413 / 0.386 |
+| apex moved onto the study's 8 ions | 0.1995 / 0.1986 / 0.1990 | 0.1864 / 0.1861 / 0.1861 | 0.421 / 0.385 |
+| apex moved onto all 12 stored ions | 0.2029 / 0.2019 / 0.2023 | 0.1890 / 0.1895 / 0.1898 | 0.414 / 0.391 |
+| consensus width over the runs | 0.1985 / 0.1976 / 0.1979 | 0.1865 / 0.1868 / 0.1866 | 0.425 / 0.401 |
+| study's 8 ions: moved apex and consensus width | 0.1963 / 0.1952 / 0.1956 | 0.1851 / 0.1857 / 0.1853 | 0.421 / 0.395 |
+| run's 8 ions: moved apex, consensus width from nested areas | 0.1971 / 0.1961 / 0.1964 | 0.1859 / 0.1864 / 0.1863 | 0.422 / 0.396 |
+
+Each run's own width (no consensus) is worse: 0.235 against 0.225 on the module and 0.223
+against 0.219 on PXD071205, both at median-level normalisation.
+
+- **Adopted (commit 28029350): the apex moved onto the run's 8 best co-eluting ions.** Pass 2
+  knows each ion's co-elution correlation, so it moves the window, within one learned width,
+  to the largest summed trace above background of the 8 that co-elute best; no schema change.
+  Human and yeast improve on both studies, E. coli holds. Moving onto all 12 ions does nothing:
+  the first window already sits on their sum, and the interfered ions are what pull it.
+- **Not adopted: consensus widths.** They lower the median |ε| further (to 0.196 and 0.185)
+  but only by widening the window of broad peaks: E. coli loses 0.006–0.012 on both studies and
+  its ratio compresses (−1.71 to −1.69 on the module), the trade rejected for wider windows
+  above. They would also need per-ion areas at several widths in the pass-2 table.
+
+**End to end (commit 28029350, extract and finalize on the same search tables):**
+
+| study | median \|ε\|, seeds 42 / 1 / 2 | human / yeast / E. coli (seed 42) | CV | extract per run | finalize |
+|---|---|---|---|---|---|
+| module | 0.2010 / 0.1999 / 0.2003 | 0.184 / 0.236 / 0.414 | 0.131 | 5.2–5.8 min, 17.9–19.3 GB | 44–47 min, 45.6–46.5 GB |
+| PXD071205 | 0.1868 / 0.1880 / 0.1873 | 0.167 / 0.232 / 0.386 | 0.125 | 4.7–5.6 min, 17.9–19.1 GB | 54–58 min, 42.9–43.3 GB |
+
+- The offline numbers to 1e-4. Every seed of both studies improves by 0.0019–0.0026.
+- Official `proteobench` 0.17.6 score of the module, seed 42: **116,058 precursors, median
+  |ε| 0.2010** (human 0.1844, yeast 0.2361, E. coli 0.4141), CV 0.131.
+- On the precursors both tools quantify (seed 42, [`compare.py`](compare.py)): module andes
+  0.1910 against DIA-NN 0.1949 (human 0.176 / 0.184, yeast 0.222 / 0.213, E. coli 0.392 /
+  0.340); PXD071205 andes 0.1760 against 0.1690 (0.158 / 0.155, 0.218 / 0.196, 0.357 /
+  0.345). Over all precursors PXD071205 is at 0.187 against DIA-NN's 0.182.
+- Finalize on PXD071205 took 54–58 min against 47–49 min at c8102612; finalize's code is
+  unchanged, and the module's finalize took the same time as before (44–47 min).
 
 ## Cost (per job, 14 threads)
 

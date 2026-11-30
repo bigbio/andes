@@ -981,7 +981,10 @@ metadata.
 **Quantities.** Pass 2 measures every precursor's quantity in its run, and finalize writes the
 rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above).
 - The window is the apex ± the run's learned peak width: the median half-maximum width of its
-  confident targets' summed fragment traces, at least 2 cycles.
+  confident targets' summed fragment traces, at least 2 cycles. The apex is the local maximum
+  of the row's summed fragment trace, then moved, within that width, to the largest summed
+  trace above background of the 8 fragments that co-elute best with the others, so that an
+  interfered fragment does not pull the window off the peptide's elution.
 - Each fragment's area is its intensity over the window less its background: its median over
   the cycles beyond one more learned width on each side, out to six widths from the apex.
 - In a study, finalize chooses the fragments across the runs: of the precursor's 12 top
@@ -998,8 +1001,8 @@ rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above)
   varies least over the runs. Precursors that change between conditions then no longer pull
   the factors away from the unchanged majority. The log names B, the precursors used and the
   range of each run's factor.
-- On that module the study measures a median |ε| of 0.203 at 116k precursors (DIA-NN 2.5.0:
-  0.207 at 104k); E. coli log2(A/B) measures −1.71 against −2. See
+- On that module the study measures a median |ε| of 0.201 at 116k precursors (DIA-NN 2.5.0:
+  0.207 at 104k); E. coli log2(A/B) measures −1.70 against −2. See
   [the benchmark](docs/benchmarks/dia/proteobench_astral/README.md).
 
 **Resources.** Per Astral run (15 min gradient, 3.5 million nominees): the search with `--dia

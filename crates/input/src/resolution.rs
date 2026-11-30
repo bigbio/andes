@@ -60,11 +60,17 @@ impl Ms2MetaSample {
     }
 }
 
+/// cvParam/userParam `(accession, value)` pairs of one mzML `referenceableParamGroup`.
+type ParamList = Vec<(String, Option<f64>)>;
+
 pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
     let mut xml = Reader::from_reader(reader);
     xml.trim_text(true);
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
     let mut out = Ms2MetaSample::default();
+
+    let mut groups: std::collections::HashMap<String, ParamList> = std::collections::HashMap::new();
+    let mut active_group: Option<(String, ParamList)> = None;
 
     let mut in_spectrum = false;
     let mut in_activation = false;
@@ -86,6 +92,38 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
             Event::Start(ref e) | Event::Empty(ref e) => {
                 let is_start = matches!(event, Event::Start(_));
                 match e.local_name().as_ref() {
+                    b"referenceableParamGroup" if is_start && !in_spectrum => {
+                        active_group = attr(e, b"id").map(|id| (id, Vec::new()));
+                    }
+                    b"referenceableParamGroupRef" if in_spectrum => {
+                        if let Some(id) = attr(e, b"ref") {
+                            if let Some(cvs) = groups.get(&id) {
+                                for (acc, value) in cvs {
+                                    if acc == CV_MS_LEVEL {
+                                        ms_level = value.map(|v| v as u32);
+                                    } else if (acc == CV_COLLISION_ENERGY
+                                        || acc == CV_NORMALIZED_COLLISION_ENERGY)
+                                        && in_activation
+                                        && ce.is_none()
+                                    {
+                                        ce = value.filter(|v| v.is_finite() && *v > 0.0);
+                                    } else if acc == CV_ISOLATION_LOWER_OFFSET
+                                        && !in_product
+                                        && lower.is_none()
+                                    {
+                                        lower = *value;
+                                    } else if acc == CV_ISOLATION_UPPER_OFFSET
+                                        && !in_product
+                                        && upper.is_none()
+                                    {
+                                        upper = *value;
+                                    } else if acc == CV_FAIMS_CV && faims.is_none() {
+                                        faims = value.map(|v| v as f32);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     b"spectrum" if is_start => {
                         in_spectrum = true;
                         in_activation = false;
@@ -98,6 +136,15 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                     }
                     b"activation" if is_start && in_spectrum => in_activation = true,
                     b"product" if is_start && in_spectrum => in_product = true,
+                    b"cvParam" | b"userParam" if active_group.is_some() => {
+                        if let Some(acc) = attr(e, b"accession") {
+                            let value =
+                                attr(e, b"value").and_then(|v| v.trim().parse::<f64>().ok());
+                            if let Some((_, list)) = active_group.as_mut() {
+                                list.push((acc, value));
+                            }
+                        }
+                    }
                     b"cvParam" | b"userParam" if in_spectrum => {
                         let Some(acc) = attr(e, b"accession") else {
                             continue;
@@ -124,6 +171,11 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                 }
             }
             Event::End(ref e) => match e.local_name().as_ref() {
+                b"referenceableParamGroup" if !in_spectrum => {
+                    if let Some((id, list)) = active_group.take() {
+                        groups.insert(id, list);
+                    }
+                }
                 b"activation" => in_activation = false,
                 b"product" => in_product = false,
                 b"spectrum" if in_spectrum => {

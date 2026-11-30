@@ -4,8 +4,8 @@
 
 mod calibrate;
 mod collect;
-mod files;
 mod entrapment;
+mod files;
 mod finish;
 mod outputs;
 mod rescored;
@@ -107,7 +107,7 @@ pub(crate) fn run(
 
     let fragment_tol_da = 0.5_f64;
 
-    let bench_cap = setup::bench_cap(&cli, inputs.is_raw || inputs.is_d);
+    let bench_cap = setup::bench_cap(&cli, inputs.is_raw || inputs.is_d || inputs.is_wiff);
     let ms_level_u32 = cli.ms_level as u32;
 
     let mut trace = run_trace(

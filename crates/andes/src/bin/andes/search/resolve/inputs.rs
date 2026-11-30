@@ -11,8 +11,8 @@ use crate::cli::{Cli, EthcdActivationFlag, Protocol};
 use crate::models::{label_from_mods, routing_protocol};
 use crate::quant::run::QuantSettings;
 use crate::spectra::{
-    compare_with_first_input, detect_acquisition_metadata, detect_isobaric_in,
-    input_format_flags, sample_ms2_meta, sample_spectra,
+    compare_with_first_input, detect_acquisition_metadata, detect_isobaric_in, input_format_flags,
+    is_wiff_path, sample_ms2_meta, sample_spectra,
 };
 
 /// Creates the scratch directory, unpacks archived inputs, validates the quantification
@@ -82,6 +82,7 @@ pub(crate) fn detect_inputs(
     let spectrum_paths = &cli.spectrum;
     let spectrum_path: PathBuf = spectrum_paths[0].clone();
     let (is_mzml, is_raw, is_d, is_mgf) = input_format_flags(&spectrum_path);
+    let is_wiff = is_wiff_path(&spectrum_path);
 
     input::mzml::init_ethcd_as_etd(cli.ethcd_activation == EthcdActivationFlag::Etd);
 
@@ -93,6 +94,16 @@ pub(crate) fn detect_inputs(
                     `--features thermo` (and run with the .NET 8 runtime installed). \
                     mzML/MGF inputs work without it."
             .into());
+    }
+    if is_wiff {
+        #[cfg(feature = "sciex")]
+        input::SciexReader::open(&spectrum_path).map_err(|e| e.to_string())?;
+        #[cfg(not(feature = "sciex"))]
+        return Err(
+            "this andes build has no SCIEX .wiff support; rebuild with `--features sciex`. \
+             mzML/MGF inputs work without it."
+                .into(),
+        );
     }
 
     let ms_level = cli.ms_level as u32;
@@ -189,6 +200,7 @@ pub(crate) fn detect_inputs(
         is_mzml,
         is_raw,
         is_d,
+        is_wiff,
         is_mgf,
         detected_activation,
         detected_instrument,

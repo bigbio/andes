@@ -1163,3 +1163,88 @@ fn tolerant_iterator_skips_and_counts_malformed_spectrum() {
         "tolerant mode records the dropped scan"
     );
 }
+
+#[test]
+fn referenceable_param_group_ref_resolves_ms_level_and_parallel_and_meta() {
+    let mz_b64 = encode_f64_b64(&[100.0, 200.0]);
+    let int_b64 = encode_f64_b64(&[1000.0, 500.0]);
+    let mzb = bda_plain("MS:1000514", &mz_b64);
+    let intb = bda_plain("MS:1000515", &int_b64);
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<mzML xmlns="http://psi.hupo.org/ms/mzml">
+  <referenceableParamGroupList count="2">
+    <referenceableParamGroup id="ms1_params">
+      <cvParam accession="MS:1000511" name="ms level" value="1"/>
+      <cvParam accession="MS:1000127" name="centroid spectrum" value=""/>
+    </referenceableParamGroup>
+    <referenceableParamGroup id="ms2_params">
+      <cvParam accession="MS:1000511" name="ms level" value="2"/>
+      <cvParam accession="MS:1000127" name="centroid spectrum" value=""/>
+    </referenceableParamGroup>
+  </referenceableParamGroupList>
+  <run>
+    <spectrumList count="2" defaultDataProcessingRef="dp">
+      <spectrum index="0" id="scan=1" defaultArrayLength="2">
+        <referenceableParamGroupRef ref="ms1_params"/>
+        <scanList count="1">
+          <scan>
+            <cvParam accession="MS:1000016" name="scan start time" value="0.5"
+                     unitAccession="UO:0000031" unitName="minute"/>
+          </scan>
+        </scanList>
+        <binaryDataArrayList count="2">{mzb}{intb}</binaryDataArrayList>
+      </spectrum>
+      <spectrum index="1" id="scan=2" defaultArrayLength="2">
+        <referenceableParamGroupRef ref="ms2_params"/>
+        <scanList count="1">
+          <scan>
+            <cvParam accession="MS:1000016" name="scan start time" value="1.0"
+                     unitAccession="UO:0000031" unitName="minute"/>
+          </scan>
+        </scanList>
+        <precursorList count="1">
+          <precursor>
+            <isolationWindow>
+              <cvParam accession="MS:1000827" name="isolation window target m/z" value="500.5"/>
+              <cvParam accession="MS:1000828" name="isolation window lower offset" value="2.5"/>
+              <cvParam accession="MS:1000829" name="isolation window upper offset" value="2.5"/>
+            </isolationWindow>
+            <selectedIonList count="1">
+              <selectedIon>
+                <cvParam accession="MS:1000744" name="selected ion m/z" value="500.5"/>
+              </selectedIon>
+            </selectedIonList>
+            <activation>
+              <cvParam accession="MS:1000133" name="collision-induced dissociation" value=""/>
+              <cvParam accession="MS:1000045" name="collision energy" value="32.0"/>
+            </activation>
+          </precursor>
+        </precursorList>
+        <binaryDataArrayList count="2">{mzb}{intb}</binaryDataArrayList>
+      </spectrum>
+    </spectrumList>
+  </run>
+</mzML>"#
+    );
+
+    let spectra: Vec<_> = MzMLReader::new(Cursor::new(&xml))
+        .map(|r| r.expect("parse"))
+        .collect();
+    assert_eq!(spectra.len(), 1, "default reader returns only MS2");
+    assert_eq!(spectra[0].title, "scan=2");
+
+    let path = std::env::temp_dir().join(format!("andes-paramgroup-{}.mzML", std::process::id()));
+    std::fs::write(&path, &xml).expect("write");
+    let (par, skipped) =
+        crate::mzml::parallel::read_spectra_parallel(&path, 2, 2, 2).expect("parallel io");
+    assert!(skipped.is_empty());
+    assert_eq!(par.len(), 1);
+    assert_eq!(par[0].title, "scan=2");
+    let _ = std::fs::remove_file(&path);
+
+    let meta = crate::resolution::sample_mzml_ms2_meta(Cursor::new(&xml), 10);
+    assert_eq!(meta.n_ms2, 1);
+    assert_eq!(meta.median_collision_energy(), Some(32.0));
+    assert_eq!(meta.median_isolation_width(), Some(5.0));
+}

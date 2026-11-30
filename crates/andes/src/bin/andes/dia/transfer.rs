@@ -122,7 +122,10 @@ fn decode_rt_cal(s: &str) -> Result<Option<RtCalibration>, String> {
     let mut it = s.split(' ');
     let kind = it.next().unwrap_or_default();
     let v: Vec<f64> = it
-        .map(|x| x.parse::<f64>().map_err(|_| format!("unreadable {RT_CAL_KEY} value {x:?}")))
+        .map(|x| {
+            x.parse::<f64>()
+                .map_err(|_| format!("unreadable {RT_CAL_KEY} value {x:?}"))
+        })
         .collect::<Result<_, _>>()?;
     match (kind, v.len()) {
         ("none", 0) => Ok(None),
@@ -442,9 +445,28 @@ fn read_run_spectra(
                 path.display()
             ));
         }
+    } else if crate::spectra::is_wiff_path(path) {
+        #[cfg(feature = "sciex")]
+        {
+            let mut reader = input::SciexReader::open(path)
+                .map_err(|e| format!("open SCIEX .wiff {}: {e}", path.display()))?
+                .with_ms_level(Some(2))
+                .with_run_ms1_capture(true);
+            for r in reader.by_ref() {
+                take(r.map_err(|e| e.to_string()));
+            }
+            reader.take_run_ms1()
+        }
+        #[cfg(not(feature = "sciex"))]
+        {
+            return Err(format!(
+                "{}: this andes build has no SCIEX .wiff support; rebuild with `--features sciex`",
+                path.display()
+            ));
+        }
     } else {
         return Err(format!(
-            "{}: a DIA run needs MS1 survey scans (mzML, Thermo .raw or Bruker .d)",
+            "{}: a DIA run needs MS1 survey scans (mzML, Thermo .raw, Bruker .d or SCIEX .wiff)",
             path.display()
         ));
     };

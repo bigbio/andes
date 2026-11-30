@@ -1,0 +1,388 @@
+//! Parsing of CFBF `.wiff` streams: `Idx`, `TOFCalibrationData`, `TDCInfo`,
+//! `PeriodStream`, `SWATHMethod`, `ExperimentHeader`, `ExperimentHeaderEx`, and `MassRangeEx`.
+
+use std::io::{Read, Seek};
+
+use byteorder::{ByteOrder, LittleEndian};
+use cfb::CompoundFile;
+
+pub(crate) const STREAM_HEADER_BYTES: usize = 32;
+pub(crate) const IDX_RECORD_BYTES: usize = 54;
+pub(crate) const TOF_HEADER_BYTES: usize = 56;
+pub(crate) const TOF_RECORD_BYTES: usize = 20;
+pub(crate) const DEFAULT_TDC_BIN_NS: f64 = 0.025;
+
+/// One scan entry parsed from `SampleSubtree/Sample1/Idx`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct IdxRecord {
+    /// Block offset in `.wiff.scan` relative to the 48-byte file header.
+    pub(crate) scan_offset: u64,
+    /// Block byte size in `.wiff.scan`.
+    pub(crate) scan_size: u64,
+    /// Retention time in milliseconds (`Idx +0x08`, IEEE-754 `f64`).
+    pub(crate) rt_ms: f64,
+    /// Total ion current recorded in `Idx`.
+    pub(crate) tic: f64,
+}
+
+/// Per-scan quadratic TOF calibration parameters (`m/z = (a * (x * dt_bin - b))^2`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TofCalParams {
+    pub a: f64,
+    pub b: f64,
+    pub dt_bin: f64,
+}
+
+impl TofCalParams {
+    /// Convert a raw tick position `x = init_u32 + 4 * cur_t` to `m/z`.
+    #[inline]
+    pub fn mz(self, x: f64) -> f64 {
+        let root = self.a * (x * self.dt_bin - self.b);
+        if root.is_finite() && root > 0.0 {
+            root * root
+        } else {
+            0.0
+        }
+    }
+
+    /// Approximate mass width (`dm`) per 4-tick (`cur_t` step = 1) bin at `mz`.
+    #[inline]
+    pub fn dm_per_step(self, mz: f64) -> f64 {
+        if mz > 0.0 && mz.is_finite() {
+            2.0 * self.a * mz.sqrt() * 4.0 * self.dt_bin
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Parsed per-experiment acquisition metadata from `MethodSubtree`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ExperimentMeta {
+    pub(crate) ms_level: u8,
+    pub(crate) isolation_target_mz: Option<f64>,
+    pub(crate) isolation_lower_offset: Option<f64>,
+    pub(crate) isolation_upper_offset: Option<f64>,
+    pub(crate) scan_window: Option<(f64, f64)>,
+    pub(crate) collision_energy: Option<f64>,
+}
+
+/// Full parsed `.wiff` metadata needed to decode `.wiff.scan`.
+#[derive(Debug, Clone)]
+pub(crate) struct WiffMetadata {
+    pub(crate) idx: Vec<IdxRecord>,
+    pub(crate) default_cal: TofCalParams,
+    pub(crate) scan_cals: Vec<(f64, f64)>,
+    pub(crate) experiments: Vec<ExperimentMeta>,
+    pub(crate) has_tof_data: bool,
+}
+
+impl WiffMetadata {
+    /// Calibration parameters for 0-based scan `scan_idx`.
+    #[inline]
+    pub(crate) fn cal_for_scan(&self, scan_idx: usize) -> TofCalParams {
+        if let Some(&(a, b)) = self.scan_cals.get(scan_idx) {
+            if a.is_finite() && a > 0.0 && b.is_finite() {
+                return TofCalParams {
+                    a,
+                    b,
+                    dt_bin: self.default_cal.dt_bin,
+                };
+            }
+        }
+        self.default_cal
+    }
+
+    /// Cycle number (1-based) and experiment metadata for scan `scan_idx`.
+    #[inline]
+    pub(crate) fn scan_experiment(&self, scan_idx: usize) -> (usize, usize, ExperimentMeta) {
+        let n_exp = self.experiments.len().max(1);
+        let exp_idx = scan_idx % n_exp;
+        let cycle = scan_idx / n_exp + 1;
+        let meta = self
+            .experiments
+            .get(exp_idx)
+            .copied()
+            .unwrap_or(ExperimentMeta {
+                ms_level: if exp_idx == 0 { 1 } else { 2 },
+                isolation_target_mz: None,
+                isolation_lower_offset: None,
+                isolation_upper_offset: None,
+                scan_window: None,
+                collision_energy: None,
+            });
+        (cycle, exp_idx + 1, meta)
+    }
+}
+
+fn read_stream<R: Read + Seek>(cf: &mut CompoundFile<R>, path: &str) -> Option<Vec<u8>> {
+    let mut stream = cf.open_stream(path).ok()?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Parse `SampleSubtree/Sample1/Idx` into scan records.
+pub(crate) fn parse_idx(data: &[u8]) -> Result<Vec<IdxRecord>, String> {
+    let body = data
+        .get(STREAM_HEADER_BYTES..)
+        .ok_or_else(|| "Idx stream shorter than 32-byte header".to_string())?;
+    let n = body.len() / IDX_RECORD_BYTES;
+    let mut out = Vec::with_capacity(n);
+    for chunk in body.chunks_exact(IDX_RECORD_BYTES) {
+        let scan_offset = u64::from(LittleEndian::read_u32(&chunk[0..4]));
+        let scan_size = u64::from(LittleEndian::read_u32(&chunk[4..8]));
+        let rt_ms = LittleEndian::read_f64(&chunk[8..16]);
+        let tic = LittleEndian::read_f64(&chunk[18..26]);
+        out.push(IdxRecord {
+            scan_offset,
+            scan_size,
+            rt_ms,
+            tic,
+        });
+    }
+    Ok(out)
+}
+
+/// Parse `SampleSubtree/Sample1/TDCInfo` (`dt_bin` at byte offset `0x20`).
+pub(crate) fn parse_tdc_bin_ns(data: &[u8]) -> f64 {
+    data.get(32..40)
+        .map(LittleEndian::read_f64)
+        .filter(|v| v.is_finite() && *v > 0.0 && *v < 10.0)
+        .unwrap_or(DEFAULT_TDC_BIN_NS)
+}
+
+/// Parse `SampleSubtree/Sample1/TOFCalibrationData`.
+pub(crate) fn parse_tof_calibration(
+    data: &[u8],
+    dt_bin: f64,
+) -> Option<(TofCalParams, Vec<(f64, f64)>)> {
+    if data.len() < 48 {
+        return None;
+    }
+    let a0 = LittleEndian::read_f64(&data[32..40]);
+    let b0 = LittleEndian::read_f64(&data[40..48]);
+    if !a0.is_finite() || a0 <= 0.0 || !b0.is_finite() {
+        return None;
+    }
+    let default_cal = TofCalParams {
+        a: a0,
+        b: b0,
+        dt_bin,
+    };
+    let mut scan_cals = Vec::new();
+    if let Some(table) = data.get(TOF_HEADER_BYTES..) {
+        scan_cals.reserve(table.len() / TOF_RECORD_BYTES);
+        for rec in table.chunks_exact(TOF_RECORD_BYTES) {
+            let a = LittleEndian::read_f64(&rec[0..8]);
+            let b = LittleEndian::read_f64(&rec[8..16]);
+            scan_cals.push((a, b));
+        }
+    }
+    Some((default_cal, scan_cals))
+}
+
+/// Parse `MethodSubtree/Method1/DeviceMethod0/SWATHMethod` isolation windows `(start, end)`.
+pub(crate) fn parse_swath_windows(data: &[u8]) -> Vec<(f64, f64)> {
+    if data.len() < 40 {
+        return Vec::new();
+    }
+    let n_windows = usize::from(LittleEndian::read_u16(&data[38..40]));
+    let mut out = Vec::with_capacity(n_windows);
+    for rec in data[40..].chunks_exact(20).take(n_windows) {
+        let lo = LittleEndian::read_f64(&rec[0..8]);
+        let hi = LittleEndian::read_f64(&rec[8..16]);
+        if lo.is_finite() && hi.is_finite() && hi > lo {
+            out.push((lo, hi));
+        }
+    }
+    out
+}
+
+fn parse_experiment_ms_level(header: &[u8]) -> Option<u8> {
+    header
+        .get(0xB0..0xB4)
+        .map(LittleEndian::read_u32)
+        .and_then(|v| match v {
+            1 => Some(1),
+            2 => Some(2),
+            _ => None,
+        })
+}
+
+fn parse_experiment_scan_window(header_ex: &[u8]) -> Option<(f64, f64)> {
+    let lo = header_ex.get(0x3A..0x42).map(LittleEndian::read_f64)?;
+    let hi = header_ex.get(0x42..0x4A).map(LittleEndian::read_f64)?;
+    (lo.is_finite() && hi.is_finite() && hi > lo && hi <= 10_000.0).then_some((lo, hi))
+}
+
+fn parse_mass_range_ce(mass_range: &[u8]) -> Option<f64> {
+    const KEY: [u8; 6] = [0x04, 0x00, b'C', 0x00, b'E', 0x00];
+    let pos = mass_range.windows(KEY.len()).position(|w| w == KEY)?;
+    let val = mass_range.get(pos + KEY.len()..pos + KEY.len() + 4)?;
+    let ce = f64::from(LittleEndian::read_f32(val));
+    (ce.is_finite() && ce > 0.0 && ce < 500.0).then_some(ce)
+}
+
+fn count_period_experiments<R: Read + Seek>(cf: &mut CompoundFile<R>) -> usize {
+    if let Some(ps) = read_stream(
+        cf,
+        "/MethodSubtree/Method1/DeviceMethod0/Period0/PeriodStream",
+    ) {
+        if let Some(bytes) = ps.get(0x4A..0x4E) {
+            let n = usize::try_from(LittleEndian::read_u32(bytes)).unwrap_or(0);
+            if (1..=4096).contains(&n) {
+                return n;
+            }
+        }
+    }
+    let mut n = 0usize;
+    while cf
+        .open_stream(format!(
+            "/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment{n}/ExperimentHeader"
+        ))
+        .is_ok()
+    {
+        n += 1;
+    }
+    n
+}
+
+/// Read all `.wiff` CFBF streams needed for spectrum iteration.
+pub(crate) fn load_wiff_metadata<R: Read + Seek>(
+    cf: &mut CompoundFile<R>,
+) -> Result<WiffMetadata, String> {
+    let idx_bytes = read_stream(cf, "/SampleSubtree/Sample1/Idx")
+        .ok_or_else(|| "missing /SampleSubtree/Sample1/Idx stream".to_string())?;
+    let idx = parse_idx(&idx_bytes)?;
+
+    let dt_bin = read_stream(cf, "/SampleSubtree/Sample1/TDCInfo")
+        .map(|b| parse_tdc_bin_ns(&b))
+        .unwrap_or(DEFAULT_TDC_BIN_NS);
+
+    let (default_cal, scan_cals, has_tof_data) =
+        match read_stream(cf, "/SampleSubtree/Sample1/TOFCalibrationData")
+            .and_then(|b| parse_tof_calibration(&b, dt_bin))
+        {
+            Some((d, v)) => (d, v, true),
+            None => {
+                return Err("missing or empty TripleTOF TOFCalibrationData stream".to_string());
+            }
+        };
+
+    let swath_windows = read_stream(cf, "/MethodSubtree/Method1/DeviceMethod0/SWATHMethod")
+        .map(|b| parse_swath_windows(&b))
+        .unwrap_or_default();
+
+    let n_exp = count_period_experiments(cf).max(if swath_windows.is_empty() {
+        1
+    } else {
+        swath_windows.len() + 1
+    });
+
+    let mut experiments = Vec::with_capacity(n_exp);
+    let mut ms2_ordinal = 0usize;
+    for e in 0..n_exp {
+        let base = format!("/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment{e}");
+        let header = read_stream(cf, &format!("{base}/ExperimentHeader"));
+        let header_ex = read_stream(cf, &format!("{base}/ExperimentHeaderEx"));
+        let mass_range = read_stream(cf, &format!("{base}/MassRangeEx/MassRangeEx"));
+
+        let ms_level = header
+            .as_deref()
+            .and_then(parse_experiment_ms_level)
+            .unwrap_or(if e == 0 { 1 } else { 2 });
+        let scan_window = header_ex.as_deref().and_then(parse_experiment_scan_window);
+        let collision_energy = mass_range.as_deref().and_then(parse_mass_range_ce);
+
+        let (iso_target, iso_lo, iso_hi) = if ms_level == 2 {
+            let win = swath_windows.get(ms2_ordinal).copied();
+            ms2_ordinal += 1;
+            match win {
+                Some((lo, hi)) => {
+                    let mid = 0.5 * (lo + hi);
+                    let half = 0.5 * (hi - lo);
+                    (Some(mid), Some(half), Some(half))
+                }
+                None => (None, None, None),
+            }
+        } else {
+            (None, None, None)
+        };
+
+        experiments.push(ExperimentMeta {
+            ms_level,
+            isolation_target_mz: iso_target,
+            isolation_lower_offset: iso_lo,
+            isolation_upper_offset: iso_hi,
+            scan_window,
+            collision_energy,
+        });
+    }
+
+    Ok(WiffMetadata {
+        idx,
+        default_cal,
+        scan_cals,
+        experiments,
+        has_tof_data,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idx_record_parses_offset_size_rt_ms_and_tic() {
+        let mut buf = vec![0u8; STREAM_HEADER_BYTES + IDX_RECORD_BYTES];
+        let rec = &mut buf[STREAM_HEADER_BYTES..];
+        LittleEndian::write_u32(&mut rec[0..4], 100);
+        LittleEndian::write_u32(&mut rec[4..8], 532);
+        LittleEndian::write_f64(&mut rec[8..16], 231.0);
+        LittleEndian::write_f64(&mut rec[18..26], 16611.0);
+
+        let parsed = parse_idx(&buf).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].scan_offset, 100);
+        assert_eq!(parsed[0].scan_size, 532);
+        assert!((parsed[0].rt_ms - 231.0).abs() < 1e-12);
+        assert!((parsed[0].tic - 16611.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn quadratic_calibration_matches_observed_values() {
+        let cal = TofCalParams {
+            a: 0.0007018860047,
+            b: -14.661869181,
+            dt_bin: 0.025,
+        };
+        let mz = cal.mz(1_201_772.0);
+        assert!((mz - 445.123_8).abs() < 0.002, "mz={mz}");
+    }
+
+    #[test]
+    fn mass_range_extracts_ce_not_ces() {
+        let mut mr = Vec::new();
+        mr.extend_from_slice(&[0x06, 0x00, b'C', 0, b'E', 0, b'S', 0]);
+        mr.extend_from_slice(&5.0f32.to_le_bytes());
+        mr.extend_from_slice(&[0x04, 0x00, b'C', 0, b'E', 0]);
+        mr.extend_from_slice(&32.5f32.to_le_bytes());
+        assert_eq!(parse_mass_range_ce(&mr), Some(32.5));
+    }
+
+    #[test]
+    fn swath_windows_parse_all_entries() {
+        let mut sw = vec![0u8; 40 + 2 * 20];
+        LittleEndian::write_u16(&mut sw[38..40], 2);
+        LittleEndian::write_f64(&mut sw[40..48], 399.5);
+        LittleEndian::write_f64(&mut sw[48..56], 406.5);
+        LittleEndian::write_f32(&mut sw[56..60], 5.0);
+        LittleEndian::write_f64(&mut sw[60..68], 405.5);
+        LittleEndian::write_f64(&mut sw[68..76], 412.5);
+        LittleEndian::write_f32(&mut sw[76..80], 5.0);
+
+        let wins = parse_swath_windows(&sw);
+        assert_eq!(wins, vec![(399.5, 406.5), (405.5, 412.5)]);
+    }
+}

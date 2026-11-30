@@ -976,7 +976,7 @@ metadata.
 | `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 1.2 | The pass-2 table over own and transferred nominees; column `xfer` is 1 for a transferred row |
 | `<base>.<stem>.pin` and the Percolator results beside it | PIN, Percolator output | Per run: the precursor PIN and its results with the precursor-level q |
 | `<base>.pg.parquet` | protein groups | Protein groups over all runs (with `--database`) |
-| `<base>.dia_quant.parquet` | `andes.dia_quant.schema` 1.0 | One row per run and target precursor at reported q ≤ `--quant-fdr` (default 0.01), own and transferred: `filename peptide charge proteins evidence_type q_value quantity quantity_frag quantity_ms1 quantity_normalized`. `evidence_type` is `identified` (the run's own nominee) or `transfer`; `peptide` is as in the precursor PIN; `quantity` is the fragment quantity (`quantity_frag`; the metadata key `andes.dia_quant.default` names the arm), `quantity_ms1` the MS1 quantity; `quantity_frag` sums, in every run, the 8 of the precursor's 12 top predicted ions with the highest median `quant_ion_corr` over its reported runs (below); `quantity_normalized` divides `quantity` by the run's median-level factor over the precursors quantified in every normalised run (a run sharing fewer than 20 with the others is left unscaled and logged). Missing quantities are null, never 0; precursors above the q threshold have no row and are not filled from other runs |
+| `<base>.dia_quant.parquet` | `andes.dia_quant.schema` 1.0 | One row per run and target precursor at reported q ≤ `--quant-fdr` (default 0.01), own and transferred: `filename peptide charge proteins evidence_type q_value quantity quantity_frag quantity_ms1 quantity_normalized`. `evidence_type` is `identified` (the run's own nominee) or `transfer`; `peptide` is as in the precursor PIN; `quantity` is the fragment quantity (`quantity_frag`; the metadata key `andes.dia_quant.default` names the arm), `quantity_ms1` the MS1 quantity; `quantity_frag` sums, in every run, the 8 of the precursor's 12 top predicted ions with the highest median `quant_ion_corr` over its reported runs (below); `quantity_normalized` divides `quantity` by the run's factor at the row's apex retention time (below), over the precursors quantified in every normalised run (a run sharing fewer than 20 with the others is left unscaled and logged). Missing quantities are null, never 0; precursors above the q threshold have no row and are not filled from other runs |
 
 **Quantities.** Pass 2 measures every precursor's quantity in its run, and finalize writes the
 rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above).
@@ -989,8 +989,13 @@ rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above)
   runs that report the precursor), the same 8 in every run. The fragment quantity is the default
   because it had the lower fold-change error and more precursors than the MS1 quantity on the
   ProteoBench DIA Astral module.
-- On that module the study measures a median |ε| of 0.225 at 116k precursors (DIA-NN 2.5.0:
-  0.207 at 104k); E. coli log2(A/B) measures −1.77 against −2. See
+- Normalisation follows retention time: over the precursors quantified in every run, a run's
+  log2 factor is the median deviation from the precursors' means in each of B equal-count
+  retention-time bins, interpolated between bins. B is chosen from the data by two-fold
+  cross-validation (1 to 50 bins, at least 20 precursors per bin); the log names B and the
+  range of each run's factor.
+- On that module the study measures a median |ε| of 0.212 at 116k precursors (DIA-NN 2.5.0:
+  0.207 at 104k); E. coli log2(A/B) measures −1.75 against −2. See
   [the benchmark](docs/benchmarks/dia/proteobench_astral/README.md).
 
 **Resources.** Per Astral run (15 min gradient, 3.5 million nominees): the search with `--dia

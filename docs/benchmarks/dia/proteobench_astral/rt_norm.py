@@ -1,0 +1,112 @@
+"""rt_norm.py <quant_dir> <arm.dia_quant.parquet> <out_dir>: retention-time-dependent normalisation
+of an arm's quantities.
+
+Each reported row gets its apex RT in its run (p2_rtstar of the run's pass-2 table, joined by
+peptide, charge and quantity_frag). Over the precursors quantified in every run, a run's deviation
+is log2 quantity less the precursor's mean over the runs. With B bins, a run's factor is the median
+deviation in each of B equal-count RT bins, linearly interpolated between bin centres (constant
+beyond the outer ones); B = 1 is finalize's median-level rule.
+
+  med B   bins over the precursor's median apex RT over the runs
+  own B   bins over the row's own apex RT in each run
+  cv      own, with B chosen from the data: the precursors quantified in every run are split in
+          two halves by a hash of the peptide; for each candidate B the factors of one half are
+          scored on the other (median |deviation - factor|, both directions, all runs) and the
+          smallest score wins
+
+Prints the quick score of ion_arms.py per arm.
+"""
+import os
+import sys
+import zlib
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ion_arms import pass2_path, quick, species  # noqa: E402
+
+BINS = (1, 2, 3, 5, 8, 12, 20, 32, 50)
+
+
+def rts(qdir, stem, rows):
+    t = pq.read_table(pass2_path(qdir, stem), columns=["peptide", "charge", "decoy", "quant_frag", "p2_rtstar"])
+    t = t.filter(pc.invert(t["decoy"])).to_pandas()
+    m = t.merge(rows[["peptide", "charge", "quantity_frag"]], on=["peptide", "charge"], how="inner")
+    m = m[np.isclose(m.quant_frag.fillna(-1), m.quantity_frag.fillna(-1), rtol=1e-9)]
+    return m.drop_duplicates(["peptide", "charge"])[["peptide", "charge", "p2_rtstar"]]
+
+
+def curve(rt, dev, b):
+    """Bin centres and median deviations of b equal-count bins of rt."""
+    o = np.argsort(rt, kind="stable")
+    parts = np.array_split(o, b)
+    return np.array([rt[p].mean() for p in parts]), np.array([np.median(dev[p]) for p in parts])
+
+
+def apply(c, x):
+    centres, f = c
+    return np.interp(x, centres, f) if len(f) > 1 else np.full(len(x), f[0])
+
+
+def main():
+    qdir, src, out = sys.argv[1:4]
+    os.makedirs(out, exist_ok=True)
+    rep = pq.read_table(src).to_pandas()
+    runs = sorted(rep.filename.unique())
+    rep["species"] = rep.proteins.map(species)
+    parts = []
+    for stem in runs:
+        r = rts(qdir, stem, rep[rep.filename == stem])
+        r["filename"] = stem
+        parts.append(r)
+    e = rep.merge(pd.concat(parts, ignore_index=True), on=["filename", "peptide", "charge"], how="left")
+    print(f"rows with an apex RT: {e.p2_rtstar.notna().sum()} of {len(e)}", flush=True)
+    w = e.pivot_table(index=["peptide", "charge"], columns="filename", values="quantity", aggfunc="first")
+    full = w[(w > 0).all(axis=1)].dropna()
+    dev = np.log2(full)
+    dev = dev.sub(dev.mean(axis=1), axis=0)
+    prt = e.pivot_table(index=["peptide", "charge"], columns="filename", values="p2_rtstar", aggfunc="first")
+    med_rt = prt.median(axis=1)
+    e["prec_rt"] = e.set_index(["peptide", "charge"]).index.map(med_rt)
+    own_rt = prt.reindex(dev.index)
+    keep = [c for c in rep.columns if c != "species"]
+    half = np.array([zlib.crc32(f"{p}/{z}".encode()) & 1 for p, z in dev.index])
+    print(f"precursors in every run: {len(dev)}", flush=True)
+
+    def write(name, curves, by_own):
+        logf = np.empty(len(e))
+        for r in runs:
+            sel = (e.filename == r).values
+            x = (e.p2_rtstar if by_own else e.prec_rt).values[sel]
+            x = np.where(np.isnan(x), np.nanmedian(x), x)
+            logf[sel] = apply(curves[r], x)
+        e["quantity_normalized"] = e.quantity / 2 ** logf
+        n, med, by, cv = quick(e, "quantity_normalized", runs)
+        print(f"{name:8s} n {n:6d}  median|eps| {med:.4f}  H {by['HUMAN']:.4f}  Y {by['YEAST']:.4f}  "
+              f"E {by['ECOLI']:.4f}  CV {cv:.4f}  log2 H/Y/E {by['lH']:.3f}/{by['lY']:.3f}/{by['lE']:.3f}", flush=True)
+        pq.write_table(pa.Table.from_pandas(e[keep], preserve_index=False), os.path.join(out, f"{name}.dia_quant.parquet"))
+
+    for b in (1, 5, 10, 20):
+        mrt = med_rt.reindex(dev.index).values
+        write(f"med{b}", {r: curve(mrt, dev[r].values, b) for r in runs}, False)
+        write(f"own{b}", {r: curve(own_rt[r].values, dev[r].values, b) for r in runs}, True)
+    scores = {}
+    for b in BINS:
+        s = []
+        for h in (0, 1):
+            fit, test = half == h, half != h
+            for r in runs:
+                c = curve(own_rt[r].values[fit], dev[r].values[fit], b)
+                s.append(np.abs(dev[r].values[test] - apply(c, own_rt[r].values[test])))
+        scores[b] = float(np.median(np.concatenate(s)))
+    best = min(scores, key=lambda b: (scores[b], b))
+    print("cv scores: " + "  ".join(f"{b}:{v:.5f}" for b, v in scores.items()) + f"  -> {best} bins", flush=True)
+    write("cv", {r: curve(own_rt[r].values, dev[r].values, best) for r in runs}, True)
+
+
+if __name__ == "__main__":
+    main()

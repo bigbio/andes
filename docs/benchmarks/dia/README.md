@@ -660,8 +660,11 @@ study and scored with `proteobench` 0.17.6. At ≥ 3 of 6 runs, andes quantifies
 with a median |ε| of 0.270 and a median CV of 0.164. DIA-NN 2.5.0's leaderboard entry has 103,720,
 0.207 and 0.150. With each ion's background subtracted (main) the same study measures 0.236, and
 with the 8 best co-eluting ions chosen across the study (2026-11-30) 0.225 at 116k precursors, CV
-0.132. Verdicts: well ahead on depth, ahead on CV, behind on ratio accuracy by 0.018 (yeast and
-E. coli, and a −0.06 human offset). The fragment quantity is the default; it beat the MS1 quantity on
+0.132. Normalising each run along retention time (bins chosen by cross-validation) takes it to
+0.212 (seeds 0.2123 / 0.2114 / 0.2116, offline from the same tables). Verdicts: well ahead on
+depth, ahead on CV, on par for human (0.194 vs 0.195), behind on ratio accuracy by 0.005 overall
+(yeast 0.256 vs 0.226, E. coli 0.395 vs 0.327: the changing species stay compressed). The
+fragment quantity is the default; it beat the MS1 quantity on
 both error and depth. Details, every arm, cost and limits:
 [proteobench_astral/README.md](proteobench_astral/README.md).
 

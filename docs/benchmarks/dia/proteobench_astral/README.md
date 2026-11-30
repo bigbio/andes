@@ -140,6 +140,52 @@ Rejected arms (seed 42, median |ε| / E. coli):
   precursors. Rows the run identified itself (no transfer) score 0.219 against 0.225 for all
   rows (106k against 114k precursors); transferred rows are noisier.
 
+## 2026-11-30 (2): retention-time-dependent normalisation
+
+Same study tables and scoring. Finalize (commit c723e74d) now divides each row by its run's
+factor at the row's apex retention time (`p2_rtstar`), not by one median-level factor per run:
+the median deviation in each of B equal-count RT bins of the precursors quantified in every
+run, linearly interpolated. B is chosen by two-fold cross-validation over the shared precursors
+(DOCS.md). DIA-NN's leaderboard entry also uses RT-dependent normalisation. Offline with
+[`rt_norm.py`](rt_norm.py) on the 8-ion quantities:
+
+| normalisation | median \|ε\|, seeds 42 / 1 / 2 | human / yeast / E. coli (seed 42) | median log2 H / Y / E | CV |
+|---|---|---|---|---|
+| median-level (one factor per run) | 0.2252 / 0.2238 / 0.2246 | 0.206 / 0.271 / 0.404 | −0.058 / +0.83 / −1.77 | 0.132 |
+| **RT bins chosen by cross-validation (12 on every seed)** | **0.2123 / 0.2114 / 0.2116** | 0.194 / 0.256 / 0.395 | −0.071 / +0.84 / −1.75 | 0.132 |
+| fixed 3 / 5 / 10 / 20 / 40 bins (seed 42) | 0.2128 / 0.2124 / 0.2123 / 0.2128 / 0.2130 | | | |
+| DIA-NN 2.5.0 (leaderboard) | 0.207 | 0.195 / 0.226 / 0.327 | +0.01 / +0.99 / −1.76 | 0.150 |
+
+- Every species improves on every seed, at the same depth and CV. The bin count is on a
+  plateau: 3 to 40 bins are within 0.0007 of each other.
+- Binning on the precursor's median apex RT over the runs instead of its own RT in the run
+  gives the same numbers to 2e-4.
+- Against DIA-NN, human is now on par (0.194 against 0.195). The gap left (0.005) is yeast and
+  E. coli: the ratios stay compressed (yeast +0.84 against +1).
+
+**Trace-level arms, rejected.** A throwaway build (branch `exp/ion-traces`, commit 0be11640)
+stored every ion's trace over the apex ± 8 cycles; [`ion_traces.py`](ion_traces.py) rebuilt the
+quantity from the traces. Its window sums reproduce the stored areas (6,462,680 of 6,462,690
+ions within 1e-3). All arms use the 8 best co-eluting ions and median-level normalisation. Seed
+42 below; seeds 1 and 2 are within 0.002 on every arm:
+
+| arm | median \|ε\| | E. coli | note |
+|---|---|---|---|
+| window apex ± 2 cycles (finalize) | 0.225 | 0.40 | |
+| window ± 1 / 3 / 4 / 6 / 8 cycles | 0.241 / 0.219 / 0.217 / 0.215 / 0.218 | 0.40 / 0.44 / 0.48 / 0.58 / 0.70 | wider: less noise, more compression |
+| ± 2 / 3 / 4 / 6, per-ion sum not floored per cycle | 0.229 / 0.223 / 0.222 / 0.223 | 0.39 / 0.41 / 0.45 / 0.52 | the floor is not the compression |
+| each ion capped at its median share of the 8 ions' profile | 0.339 | 0.65 | overexpands (E. coli −2.10) |
+| capped at its share of the best ion's profile | 0.302 | 0.48 | |
+| per-cycle median over the ions of trace / study share, ± 1 / 2 / 3 | 0.342 / 0.336 / 0.331 | 0.57 / 0.59 / 0.60 | biased low at low signal (E. coli −2.3) |
+| ion area capped at 1.5 / 2 / 3 × its study share, ± 2 | 0.240 / 0.234 / 0.228 | 0.41 / 0.40 / 0.39 | |
+| the same over ± 4 | 0.223 / 0.219 / 0.217 | 0.40 / 0.41 / 0.43 | |
+
+- Wider windows lower the median |ε| only by lowering human noise, while yeast and E. coli move
+  away from their expected ratios. That trades fold-change accuracy for the headline number, so
+  the window stays at the learned half-maximum width.
+- Robust per-cycle and capped estimators remove interference but are biased low where the
+  analyte is scarce, so they overexpand the changing species and add noise.
+
 ## Cost (per job, 14 threads)
 
 | step | wall | peak RSS |

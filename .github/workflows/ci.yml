@@ -98,6 +98,9 @@ jobs:
       - name: Entrapment rules
         run: python3 -I docs/benchmarks/tests/test_entrap.py
 
+      - name: Sage analyzer
+        run: python3 -I docs/benchmarks/tests/test_analyze_sage.py
+
       - name: ProteoBench converter
         run: python3 -I docs/benchmarks/tests/test_proteobench_convert.py
 

@@ -1,0 +1,168 @@
+# Open search compared with other tools
+
+Every number on this page is for the benchmark design of Yu et al., *Nat. Commun.* 2020,
+"Identification of modified peptides using localization-aware open search"
+(DOI 10.1038/s41467-020-17921-y): a substituted database is searched against unmodified spectra,
+so the mass offset of a PSM is a known substitution and the substituted residue is the truth site.
+The andes results are in [`substitution/`](substitution/README.md).
+
+The comparison has three tiers, from most to least comparable:
+
+1. **Local runs, same file and database** — this is the only tier where two tools see the same
+   spectra, the same substituted database and their own 1% FDR.
+2. **The same file at its published numbers** — MSFragger LOS on `b1906` from the paper's
+   Supplementary Data 4; a different substituted database and a different FDR procedure.
+3. **The paper's totals over its 24 files** — context only: the tool versions, the database
+   construction and the FDR tooling all differ from the runs here.
+
+## Tier 1: local runs, same file and database
+
+PXD001468 `b1906_293T_proteinID_01A_QE3_122212` (HEK293T, Q Exactive, 41,820 MS2),
+`UP000005640_9606_modified.fasta` (58,015 substitutions over 8,832 proteins), 8,555
+single-substitution truth cases, 1% FDR.
+
+| | andes 0.4.0 open | Sage 0.14.6 wide-window |
+|---|---:|---:|
+| PSMs at 1% | 20,160 | 15,145 |
+| substitution-containing PSMs | **6,301** | 2,790 |
+| Type-1+2 share of the containing PSMs | 0.912 | 0.921 |
+| same scan + substituted peptide | **4,830 (56.5% of truth)** | 2,048 (23.9%) |
+| offset within 0.02 Da | **4,347 (50.8%)** | 1,580 (18.5%) |
+| median absolute offset error | **0.00072 Da** | 0.0014 Da |
+| offsets localised to a residue | 2,283 called, **2,056 (90.1%) correct** | not supported |
+| FDR procedure | Percolator 3.7.1, seeds 42 (PSM q) | Sage LDA, `spectrum_q` |
+| wall, end to end | 143 s search + 287 s rescoring | 58 s including its FDR |
+
+Settings: andes `--open-search --open-search-delta=-150..150`, carbamidomethyl-C fixed, no
+variable modifications, defaults elsewhere. Sage: precursor `da: [-150, 150]`, the same fixed mod,
+trypsin (one missed cleavage, 6–50 residues), 20 ppm fragments, charges 2–3, `isotope_errors:
+[0, 0]`, defaults elsewhere. Both used 112 threads on one host.
+
+**Why Sage's offset recovery is lower, and what it is not.** Of the 468 recovered Sage peptides
+whose offset is more than 0.02 Da from the truth, **463 sit one or two C13 neutrons away**
+(+1.003 Da: 341, +2.007 Da: 102, −1.003 Da: 20). Sage has no monoisotopic precursor correction, so
+the isotope of the recorded precursor enters the offset; andes' `--precursor-mono auto` removes it.
+Correcting those offsets with the truth would give 2,043 (23.9%), but that is a diagnostic, not a
+number the tool produced. Sage's peptide recovery (2,048, 23.9%) does not depend on the correction,
+so the gap in peptide recovery is not an isotope artefact either.
+
+Sage also finds fewer substitution-containing PSMs (2,790 against 6,301). Its target/decoy model
+includes the precursor-offset distribution, which in this experiment is a spike at zero plus the
+random substitution offsets; that, the different FDR procedure (LDA and spectrum-level q against
+Percolator and PSM-level q), and the absence of a modification-aware re-score all separate the two
+runs. Read the peptide and offset columns as the like-for-like ones; do not rank the tools on the
+PSM totals.
+
+**Cost.** Sage is faster end to end: 58 s against 143 s of search plus 287 s of Percolator. andes
+re-scores 12,931,409 candidate forms on this file.
+
+## Tier 2: the same file at published numbers
+
+One of the paper's 24 files is `b1906_293T_proteinID_01A`, the file the local runs use. Its
+Supplementary Data 4 lists MSFragger LOS's PSMs per scan, so the comparison can be made on that
+file alone — but the paper's substitutions are confined to its high-confidence peptides, ours are
+58,015 random substitutions across the proteome, and the FDR tooling differs.
+
+| run, b1906 only | substitution-containing PSMs | Type-1+2 share |
+|---|---:|---:|
+| MSFragger 2.2 LOS (paper, Supplementary Data 4) | 5,320 | 0.9623 (paper, over all PSMs) |
+| andes, open search | **6,301** | 0.912 (over the containing PSMs) |
+
+andes finds 18% more substitution-containing PSMs on this file. The two Type-1+2 shares are not the
+same statistic: the paper's Type 2 is judged against its Comet ∩ MS-GF+ list, andes' against the
+andes narrow search; and the paper computes the share over all PSMs. Read the difference as a
+direction, not a ranking.
+
+MSFragger was not run locally (no directly runnable configuration on this host).
+
+## Tier 3: the paper's totals over 24 files (context only)
+
+24 fractions of PXD001468, spectra unmodified, half of the high-confidence peptides given a single
+random amino-acid replacement, searched against the modified database. 1% spectrum FDR;
+Philosopher for MSFragger, each tool's own FDR module for the others.
+
+| tool (version) | substitution-containing PSMs | substitution-free PSMs | precision (Type 1+2) |
+|---|---:|---:|---:|
+| MSFragger 2.2, regular open search | 81,648 | 178,966 | 0.9294 |
+| **MSFragger 2.2, localization-aware OS** | **134,413 (+65%)** | 178,958 | **0.9623** |
+| pFind3 3.1.5 (with mixture spectra) | ~106,000 (~134,000) | — | — |
+| MetaMorpheus 0.0.303 (with precursor deconvolution) | ~102,000 (~139,000) | — | — |
+| TagGraph 1.8 | ~113,000 | — | — |
+
+The non-MSFragger counts are read from Fig. 3a and are approximate; only the MSFragger rows are
+stated numerically. On the phosphorylation set (PXD004940) the paper reports 23,828 PSMs for LOS
+against 20,072 for regular OS (+19%).
+
+pFind3, MetaMorpheus and TagGraph were not run locally.
+
+## Sensitivity experiments on this benchmark (tested, not adopted)
+
+Measured on `b1906` with the substitution benchmark's own settings (fixed mods only, open window
+−150..+150 Da), Percolator 3.7.1 seed 42, truth = the 8,555 single-substitution cases. Every row
+was built and run; none replaced the current defaults.
+
+| variant | open-search PSMs | truth accepted at 1% | offset correct |
+|---|---:|---:|---:|
+| `--open-search-top-k 10` | 19,109 | 4,298 (50.2%) | — |
+| **default (`top-k 100`)** | 20,219 | **4,858 (56.8%)** | 4,370 (51.1%) |
+| `top-k 300` | 20,132 | 4,867 (56.9%) | 4,373 (51.1%) |
+| `top-k 1000` | 20,306 | **4,922 (57.5%)** | — |
+| joint score (75% shifted + 25% unmodified) | 20,502 | 4,811 (−47) | 4,317 (−53) |
+| intensity-first shortlist ranking | — | — | — (shortlist recall 61.4% vs 71.2%) |
+| `MIN_MATCHED` 3 → 2 | — | — | — (identical PIN rows) |
+| length-binned target–decoy q | 28,199 | 5,392 (vs 5,391 global) | — |
+
+Reading:
+
+- **Shortlist size is nearly free and nearly useless.** `top-k` 100 → 1000 raises the share of
+  truth peptides that are scored from 72.9% to 81.5% (length ≥ 10: 80–91%) at +2% wall time, but
+  only +64 accepted truth peptides. The score threshold, not retrieval, is binding.
+- **The joint score and intensity-first ranking lose.** Scoring the shifted peptide already counts
+  the unshifted complement of every split, so adding the plain form's score double-counts and
+  promotes unmodified PSMs (free PSMs +295, truth −53). Ranking the shortlist by matched-peak
+  intensity instead of matched-ion count drops recall by 10 points.
+- **`MIN_MATCHED` is not binding.** 3 → 2 changes nothing: every shortlisted candidate already has
+  at least three matches.
+- **Conditioning the FDR on peptide length does not help.** Recomputed as target–decoy q within
+  length bins it accepts 5,392 truth cases against 5,391 globally: decoys have the same score shape
+  in every bin.
+
+### Why short peptides are not recoverable here
+
+Truth recovery falls with peptide length: accepted at 1%, 6–8 aa 0.4%, 8–10 aa 23%, 10–12 aa 53%,
+12–15 aa 69%, 15–20 aa 74%, ≥20 aa 81%. In the narrow (reference) search 1,989 PSMs of length 6–8
+pass 1%, against 470 in the open search. The cause is the design: a peptide with one substitution
+matches **only the half of its ladder that does not span the substitution** — about 5–7 ions for a
+7-mer — while the reference search sees the full ladder. No FDR conditioning or shortlist change
+restores evidence that the spectrum does not contain; the localization and rescoring already give
+the truth peptide rank 1 in 87% of the spectra where it is shortlisted.
+
+### Searchability ceiling
+
+Digesting the substituted database with the search defaults (trypsin, one missed cleavage, 6–50
+residues) shows that **1,049 of the 8,555 truth cases (12.3%) are not peptides the search can
+return**: 638 are absent from the digest and 411 occur only inside a longer peptide. The attainable
+ceiling is therefore 87.7%, and 50.8% of all cases (58% of the searchable ones) is the denominator
+to read the sensitivity against.
+
+## Not compared
+
+- **MSFragger, pFind3, MetaMorpheus, TagGraph locally.** Only the published numbers above.
+- **The phosphorylation arm (PXD004940).** The paper's 26,878 high-confidence phosphorylated PSMs
+  (Comet ∩ MS-GF+) are not distributed with the supplementary material, so reproducing its Type-1+2
+  precision needs that list rebuilt from scratch; the PRIDE files also download at ~9 KB/s here and
+  the Aspera key authentication fails, so the six phospho-enriched runs are not on this host.
+- **Per-tool FDR at matched error.** Neither tool has an entrapment component in the human
+  database, so every FDR here is nominal (target–decoy), not measured.
+
+## Reproduce
+
+```bash
+cargo build --release -p andes --bin andes
+
+./run_substitution_bench.sh /path/to/pxd001468-parent
+# SAGE=/path/to/sage adds the Sage arm and writes sage_report.json
+```
+
+The andes analysis writes `report.json` and `truth_by_scan.json`; `analyze_sage.py` scores Sage
+against the same truth.

@@ -455,7 +455,7 @@ pub fn read_pin(path: &Path, limit: MemLimit) -> Result<Pin, String> {
         ));
     }
     if limit.sizing == Sizing::Cap {
-        check_capped_budget(&budget, &per_row, meta.len() as u64 * row_charge, meta.len())?;
+        check_capped_budget(&budget, &mut per_row, row_charge, meta.len())?;
     }
     log::debug!(
         target: "rescore",
@@ -483,13 +483,17 @@ pub fn read_pin(path: &Path, limit: MemLimit) -> Result<Pin, String> {
 
 /// Fails when a capped budget could not hold the per-PSM charge of every row read: the memory
 /// each PSM keeps for the whole run would then come on top of the budget. The error names the
-/// budget that holds it alongside what the stores took while the PIN was read.
+/// budget that holds it alongside what the stores took while the PIN was read. Rows read while
+/// the read buffers still held budget may be charged short, so the charge is topped up from
+/// what the released buffers freed before it is judged.
 fn check_capped_budget(
-    budget: &Budget,
-    per_row: &Reservation,
-    needed: u64,
+    budget: &Arc<Budget>,
+    per_row: &mut Reservation,
+    row_charge: u64,
     psms: usize,
 ) -> Result<(), String> {
+    let needed = psms as u64 * row_charge;
+    per_row.grow_up_to(budget, needed.saturating_sub(per_row.bytes()));
     if per_row.bytes() >= needed {
         return Ok(());
     }
@@ -592,6 +596,35 @@ fn fit_budget_to_input(pin: &Pin, allowed: u64, cap: u64, why: &str, spill_dir: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MIB: u64 = 1 << 20;
+
+    #[test]
+    fn a_cap_that_fits_once_the_read_buffers_are_released_is_accepted() {
+        let budget = Budget::new(1024 * MIB, Path::new("."));
+        let _stores = Reservation::take(&budget, 100 * MIB).unwrap();
+        let mut in_flight = Reservation::none();
+        in_flight.grow_up_to(&budget, 300 * MIB);
+        let mut per_row = Reservation::none();
+        per_row.grow_up_to(&budget, 400 * MIB);
+        drop(in_flight);
+        assert!(check_capped_budget(&budget, &mut per_row, MIB, 800).is_ok());
+        assert_eq!(per_row.bytes(), 800 * MIB);
+    }
+
+    #[test]
+    fn a_cap_that_cannot_fit_suggests_a_larger_one() {
+        let budget = Budget::new(1024 * MIB, Path::new("."));
+        let _stores = Reservation::take(&budget, 100 * MIB).unwrap();
+        let mut in_flight = Reservation::none();
+        in_flight.grow_up_to(&budget, 300 * MIB);
+        let mut per_row = Reservation::none();
+        per_row.grow_up_to(&budget, 400 * MIB);
+        drop(in_flight);
+        let err = check_capped_budget(&budget, &mut per_row, MIB, 1200).unwrap_err();
+        assert!(err.contains("--rescore-memory-gb 1 is too small"), "{err}");
+        assert!(err.contains("Use --rescore-memory-gb 2 or more"), "{err}");
+    }
 
     #[test]
     fn counts_are_grouped_by_thousands() {

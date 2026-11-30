@@ -299,6 +299,14 @@ at q ≤ 1%, against about 1,100 for the diaPASEF reader alone and about
 bring it to about 2%. The FDR of diaPASEF results is not calibrated yet, so andes writes a warning
 for `.d` input.
 
+Re-baseline (2026-11-30, origin/main 4a786925, `--decoy-strategy mutate`, 16 slices,
+`--peak-filter 100:20`, `--dia-ms1-tol-ppm 8`, Percolator 3.7.1 seeds 42 / 1 / 2, mean [range]):
+O4 4,840 [4,783-4,918] and B18 3,664 [3,625-3,695] precursors at q ≤ 1 %, FDP_c 1.59 % and
+1.60 %. The timsTOF mobility-calibration commits (b793eb78, 2e25bae8, c949d3c3) change nothing
+beyond seed spread against their parent 16a10809 (O4 4,893 / 4,859, B18 3,490 / 3,490). The rows
+below used FASTA near-variant decoys and earlier builds, so their counts are not comparable with
+these.
+
 Data: two ProteoBench low-input diaPASEF runs (O4, cond B, and B18, cond A), 15 windows (5 window
 groups x 3 mobility ranges), searched against HYE plus reviewed Arabidopsis as entrapment
 (r = 0.4804). FDP_c is the combined entrapment estimate at andes's q ≤ 0.01. Percolator 3.7.1,
@@ -634,8 +642,14 @@ sets.
 The full stack (pass 2, learned score, joint columns, RT-aware cut, study mode and transfer) is
 measured on the PB-Astral-full runs, not on this PAIRLIB set. With three replicate Astral runs as
 one study, andes reaches 84,271 ± 202 / 85,268 ± 102 / 84,609 ± 113 precursors at a true (entrapment)
-FDP of 1 %. DIA-NN 2.3.2 reports 85,127 / 85,238 / 85,158 at its own q ≤ 0.01. Verdicts: on par with
-DIA-NN's own-q count (99-100 %), behind it by at least 4-5 % at matched true FDP. Conditions, the
+FDP of 1 %. DIA-NN 2.3.2 reports 85,127 / 85,238 / 85,158 at its own q ≤ 0.01. Re-run with an uncapped
+report (`--qvalue 0.5`, 2026-11-30), DIA-NN's first pass reaches 83,756 / 85,323 / 84,077 at a true
+FDP of 1 %, so andes's full stack is on par with it (+515 / −55 / +532). DIA-NN's second pass
+(`--reanalyse`, its empirical library) cannot be read uncapped: a q 0.5 report feeds the library
+and lowers it to 76-78k. The capped run's second pass keeps 87,611 / 88,047 / 87,052 at a true FDP
+of about 0.5 %, so at 1 % it is at least 2.4-3.3k (3-4 %) ahead of andes; the exact number needs a
+capped library run and an uncapped `--lib` search. Verdicts: on par with DIA-NN's first pass at
+matched true FDP, behind its second pass by at least 3-4 %. Conditions, the
 FDP_c table, cost and limits (transferred class 1.28 % on raw01, replicate runs only, diaPASEF
 untested, about 36 GB per run): [pb_full/README.md](pb_full/README.md#full-stack-pass-2-learned-score-study-mode-and-transfer).
 
@@ -644,9 +658,11 @@ untested, about 36 GB per run): [pb_full/README.md](pb_full/README.md#full-stack
 The six-run ProteoBench "Quant LFQ DIA ion" Astral module (human/yeast/E. coli mix), run as one
 study and scored with `proteobench` 0.17.6. At ≥ 3 of 6 runs, andes quantifies 115,232 precursors
 with a median |ε| of 0.270 and a median CV of 0.164. DIA-NN 2.5.0's leaderboard entry has 103,720,
-0.207 and 0.150. Verdicts: well ahead on depth, well behind on ratio accuracy (strongest for
-E. coli), slightly behind on CV. The fragment quantity is the default; it beat the MS1 quantity on
-both error and depth. Details, both arms, cost and limits:
+0.207 and 0.150. With each ion's background subtracted (main) the same study measures 0.236, and
+with the 8 best co-eluting ions chosen across the study (2026-11-30) 0.225 at 116k precursors, CV
+0.132. Verdicts: well ahead on depth, ahead on CV, behind on ratio accuracy by 0.018 (yeast and
+E. coli, and a −0.06 human offset). The fragment quantity is the default; it beat the MS1 quantity on
+both error and depth. Details, every arm, cost and limits:
 [proteobench_astral/README.md](proteobench_astral/README.md).
 
 ## Reproduce

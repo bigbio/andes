@@ -91,6 +91,55 @@ stays in the table as `quantity_ms1`.
   |ε| of 0.264 and human −0.030, against 0.270 and −0.059 normalised.
 - Transferred rows are 6–8 % of a run's reported precursors.
 
+## 2026-11-30: background subtraction and the study's ion choice
+
+Same six runs, settings and scoring, rerun with branch `feat/dia-ion-quant` (commit ede60c47 for
+the search and extract, then finalize). Two changes since the table above:
+
+- **Background (main, a06e5bec, not measured here before).** The fragment quantity sums the six
+  most intense predicted ions, the same ions in every run, each less its background (its median
+  over the cycles beyond one more learned width on each side of the window).
+- **Ions chosen across the study (this branch).** Pass 2 now stores each ion's area above
+  background, its background and its co-elution correlation (schema 1.2). Finalize sums, in
+  every run, the 8 of the 12 top predicted ions with the highest median correlation over the
+  precursor's reported runs.
+
+Precursors in at least 3 of 6 runs. The arms were rebuilt offline from one study's pass-2 tables
+with [`ion_arms.py`](ion_arms.py); its first arm reproduces finalize's `quantity_frag` to 6e-8,
+and the official `proteobench` 0.17.6 score of the seed-42 tables matches its numbers to 1e-4.
+
+| arm | precursors (score.py) | median \|ε\|, seeds 42 / 1 / 2 | human / yeast / E. coli (seed 42) | median log2 H / Y / E | CV |
+|---|---|---|---|---|---|
+| 6 most intense predicted, above background (main) | 116,059 | 0.2355 / 0.2339 / 0.2350 | 0.217 / 0.278 / 0.401 | −0.064 / +0.84 / −1.80 | 0.140 |
+| **8 best co-eluting of 12, chosen across the study (this branch)** | 116,055 | **0.2252 / 0.2238 / 0.2246** | 0.206 / 0.271 / 0.404 | −0.058 / +0.83 / −1.77 | 0.132 |
+| DIA-NN 2.5.0 (leaderboard) | 103,720 | 0.207 | 0.195 / 0.226 / 0.327 | +0.01 / +0.99 / −1.76 | 0.150 |
+
+- **Against the table above:** background subtraction alone takes the median |ε| from 0.270 to
+  0.236 and E. coli from 0.763 to 0.401 (log2 −1.27 to −1.80); the study's ion choice takes it
+  to 0.225 at the same depth, lower on every seed by 0.010, and the CV from 0.140 to 0.132.
+- **Against DIA-NN:** ahead on depth (+12 %) and CV, behind on median |ε| by 0.018. The rest of
+  the gap is yeast and E. coli (0.27 and 0.40 against 0.23 and 0.33) and a human offset
+  (−0.06 against +0.01).
+
+Rejected arms (seed 42, median |ε| / E. coli):
+
+| arm | median \|ε\| | E. coli | note |
+|---|---|---|---|
+| 3 / 4 / 8 / 12 most intense predicted | 0.258 / 0.246 / 0.231 / 0.224 | 0.39 / 0.38 / 0.43 / 0.50 | more ions: less noise, more compression |
+| 3 / 4 / 6 / 10 best co-eluting | 0.265 / 0.246 / 0.231 / 0.225 | 0.39 / 0.38 / 0.38 / 0.42 | 8 is the best of the family |
+| 3 / 4 / 6 ions most consistent across runs | 0.273 / 0.256 / 0.238 | 0.45 / 0.43 / 0.41 | |
+| fragment-level median ratio over 6 consistent ions | 0.223 | 0.70 | compresses yeast and E. coli |
+| 8 / 12 ions weighted by their correlation | 0.232 / 0.227 | 0.37 / 0.38 | 480–780 fewer precursors |
+| 8 best co-eluting, background × 1.5 / 2 / 3 | 0.230 / 0.231 / 0.235 | 0.38 / 0.37 / 0.36 | less compression, more noise |
+| normalisation by half-sample mode instead of median | 0.235 (base) | 0.40 | human stays at −0.06 |
+| no normalisation | 0.232 (base) | 0.41 | not general: equal loads here |
+
+- **Human offset.** Human stays at −0.03 log2 even without normalisation, and the mode of the
+  runs' deviations sits where the median does. So the offset is in the quantities, not the
+  normalisation: the likely cause is the 4× E. coli in B adding interference to human
+  precursors. Rows the run identified itself (no transfer) score 0.219 against 0.225 for all
+  rows (106k against 114k precursors); transferred rows are noisier.
+
 ## Cost (per job, 14 threads)
 
 | step | wall | peak RSS |

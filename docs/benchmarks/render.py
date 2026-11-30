@@ -362,8 +362,10 @@ def xlq_loading_steps(data):
     for step, first in arms[views[0]]["own"]["dilution"]["steps"].items():
         low, high = step.split(">")
         sig = signal["log2_against_reference"]
+        a_sig, b_sig = sig[run_of[low]], sig[run_of[high]]
+        signal_error = None if a_sig is None or b_sig is None else b_sig - a_sig - first["expected_log2"]
         row = [f"{float(low) * 800:g} to {float(high) * 800:g} ng", fmt(first["expected_log2"], "+.2f"),
-               fmt(sig[run_of[high]] - sig[run_of[low]] - first["expected_log2"], "+.2f")]
+               fmt(signal_error, "+.2f")]
         for arm in views:
             v = arms[arm]["own"]["dilution"]["steps"][step]
             row += [xlq_step_cell(v), xlq_spread_cell(v)] if v["n"] else ["—", "—"]

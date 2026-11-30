@@ -206,6 +206,10 @@ fn features_of_two_alignment_components_are_not_one_group() {
             .collect::<Vec<_>>(),
         vec![2, 1]
     );
+    assert!(
+        groups.iter().all(|g| g.resolved),
+        "groups of disjoint runs do not compete for their sites"
+    );
 }
 
 #[test]

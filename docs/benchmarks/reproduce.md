@@ -165,8 +165,12 @@ python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
     --arm andes_detected:'table?transferred_min_apex_to_threshold=1':$F \
     --arm andes_loq:'table?min_apex_to_limit=6.8':$F \
     --same-peak andes,skyline --same-peak andes,skyline_idotp0.9 \
+    --contrast andes,skyline_idotp0.8 --contrast andes,skyline_idotp0.9 \
     --out ../../results/xl_quant_hsa_dilution_andes.json
 cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hsa_dilution_andes_run.json
+python3 -m xlq.identified --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --cohort results/andes/hsa_dilution/cohort.xl.tsv --skyline $S \
+    --out ../../results/xl_quant_hsa_dilution_identified.json  # identifications before measurement
 ARMS=""
 for d in 0.5 0.6 0.7 0.8 0.85 0.9 0.95; do ARMS="$ARMS --arm skyline_idotp$d:skyline?min_isotope_dotp=$d:$S"; done
 ARMS="$ARMS --arm andes:table:$F --arm andes_detected:table?transferred_min_apex_to_threshold=1:$F"
@@ -198,6 +202,10 @@ python3 -m xlq.evaluate --dataset hsa_replicates --data "$XLBENCH_DATA" \
     --arm andes_reaction_identified:'table?evidence=identified':$R \
     --arm andes_reaction_any_site:table-any-site:$R \
     --out ../../results/xl_quant_hsa_replicates_andes.json
+python3 -m xlq.identified --dataset hsa_replicates --data "$XLBENCH_DATA" \
+    --cohort results/andes/hsa_replicates_injection/cohort.xl.tsv \
+    --cohort results/andes/hsa_replicates_reaction/cohort.xl.tsv \
+    --out ../../results/xl_quant_hsa_replicates_identified.json
 python3 -I ../../render.py
 ```
 

@@ -218,6 +218,16 @@ class Skyline(unittest.TestCase):
         self.assertTrue(every_counts["site_unresolved_scored"])
         self.assertEqual(len(resolved), 4, "peaks apart in every run are site-resolved")
 
+    def test_isoleucine_and_leucine_peptides_are_one_site_isomer_set(self):
+        """AKIK x HKLMK and AKLK x HKIMK have one mass: with other link sites they are site
+        isomers of one set, which MS1 cannot tell apart."""
+        a = (("AKIK", 1, ()), ("HKLMK", 1, ()))
+        b = (("AKLK", 3, ()), ("HKIMK", 1, ()))
+        (set_a, sites_a), (set_b, sites_b) = skyline._isomer_set(a, "4"), skyline._isomer_set(b, "4")
+        self.assertEqual(set_a, set_b)
+        self.assertNotEqual(sites_a, sites_b)
+        self.assertNotEqual(set_a, skyline._isomer_set(a, "3")[0], "another charge is another ion")
+
     def test_xifdr(self):
         text = ("isTT,Protein1,ProteinLinkPos1,Protein2,ProteinLinkPos2\n"
                 "true,P1,11,P1,3\nTRUE,sp|P1|X;sp|Q2|Y,3;40,P1,11\nfalse,P1,5,P1,6\n")
@@ -1121,6 +1131,13 @@ class Signal(unittest.TestCase):
         self.assertIn("no reference run", err.getvalue())
         with self.assertRaisesRegex(ValueError, "dead: no MS1 signal"):
             signal.run_signals(scans, ["dead"])
+        nan = top.copy()
+        nan[40:60] = np.nan
+        with contextlib.redirect_stderr(io.StringIO()):
+            out = signal.run_signals({"hi": (rts, top), "nan": (rts, nan)}, ["hi"])
+        self.assertEqual((out["median_scan_signal"]["nan"], out["log2_against_reference"]["nan"]),
+                         (None, None), "a median that is not finite is missing")
+        json.dumps(out, allow_nan=False)
 
 
 def strict_json(text):

@@ -47,8 +47,9 @@ def run_signals(scans, reference_runs):
     """Median scan signal of each run inside the elution window of the first reference run, and
     its log2 against the median of the reference runs. `scans` maps a run to (rt, total).
 
-    A run without a scan in the window, or whose median scan signal there is not above zero, has
-    no measurable signal: its median is null when it has no scan, and its log2 is null. The
+    A run without a scan in the window, or whose median scan signal there is not a finite value
+    above zero, has no measurable signal: its median is null when it has no scan or is not
+    finite, and its log2 is null. The
     reference is the median of the reference runs with a signal; when none has one, every log2
     is null. Both are named on stderr. A first reference run without any signal has no window,
     which is an error (ValueError)."""
@@ -59,7 +60,8 @@ def run_signals(scans, reference_runs):
     med = {}
     for r, (rt, tot) in scans.items():
         inside = tot[(rt >= lo) & (rt <= hi)]
-        med[r] = float(np.median(inside)) if len(inside) else None
+        v = float(np.median(inside)) if len(inside) else None
+        med[r] = v if v is not None and math.isfinite(v) else None
     silent = [r for r, v in med.items() if v is None or v <= 0]
     if silent:
         print(f"{len(silent)} run(s) without MS1 signal in the window {lo:.1f}-{hi:.1f} s, whose log2 is "

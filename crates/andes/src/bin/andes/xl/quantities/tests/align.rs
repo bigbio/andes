@@ -78,6 +78,7 @@ fn group(members: Vec<usize>) -> Group {
             any_score: 1.0,
         }],
         resolved: true,
+        scale: (None, Some(0)),
     }
 }
 

@@ -333,23 +333,32 @@ pub fn check_resolved(args: &SearchArgs) -> Result<(), String> {
 }
 
 /// Rejects `--xl-fdr` and `--xl-cohort-fdr`, from any source, without a cross-link search
-/// from any source (`--xl`, `search.xl` or a cross-linker column of the SDRF). Clap cannot
-/// check this when it parses the command line, before the config file and the SDRF are read.
+/// from any source (`--xl`, `search.xl` or a cross-linker column of the SDRF), or with
+/// `--xl-linear-only`, which runs no cross-link search. Clap cannot check this when it parses
+/// the command line, before the config file and the SDRF are read.
 pub fn check_xl_settings(args: &SearchArgs, sources: &ParamSources) -> Result<(), String> {
-    if args.xl.is_some() {
+    if args.xl.is_some() && !args.xl_linear_only {
         return Ok(());
     }
     for (id, flag, key) in [
         ("xl_fdr", "--xl-fdr", "quant.xl_fdr"),
         ("xl_cohort_fdr", "--xl-cohort-fdr", "quant.xl_cohort_fdr"),
     ] {
-        if sources.source(id) != crate::params::sources::Source::Default {
-            return Err(format!(
+        if sources.source(id) == crate::params::sources::Source::Default {
+            continue;
+        }
+        return Err(if args.xl.is_some() {
+            format!(
+                "{flag} (config: `{key}`) sets the cross-link quantification, which \
+                 --xl-linear-only turns off with the cross-link search"
+            )
+        } else {
+            format!(
                 "{flag} (config: `{key}`) sets the cross-link quantification and needs a \
                  cross-link search: --xl, `search.xl` in the config, or a cross-linker column \
                  in the SDRF"
-            ));
-        }
+            )
+        });
     }
     Ok(())
 }
@@ -757,6 +766,13 @@ glyco:
         assert!(e.contains("--xl-fdr") && e.contains("search.xl"), "{e}");
         assert!(check("{}", &["--xl-cohort-fdr", "cohort/hsa"]).is_err());
         assert!(check("quant:\n  xl_fdr: 0.05\n", &[]).is_err());
+        let linear_only = ["--xl", "DSSO", "--xl-linear-only"];
+        let e = check("{}", &[&linear_only[..], &["--xl-fdr", "0.05"]].concat()).unwrap_err();
+        assert!(
+            e.contains("--xl-linear-only") && !e.contains("needs a cross-link search"),
+            "{e}"
+        );
+        assert!(check("{}", &linear_only).is_ok());
     }
 
     fn cli_only(id: &str) -> bool {

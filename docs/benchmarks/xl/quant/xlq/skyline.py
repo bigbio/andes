@@ -71,8 +71,10 @@ def _seconds(minutes):
 
 def _isomer_set(parts, charge):
     """The site-isomer set of a precursor and its link sites: the precursors with the same two
-    peptides, the same modifications and the same charge are isobaric whatever their sites."""
-    first, second = sorted(parts, key=lambda x: (x[0], x[2], x[1]))
+    peptides, the same modifications and the same charge are isobaric whatever their sites. I and
+    L have one mass, so the peptides are compared with every I read as L."""
+    folded = [(seq.replace("I", "L"), site, mods) for seq, site, mods in parts]
+    first, second = sorted(folded, key=lambda x: (x[0], x[2], x[1]))
     return (first[0], first[2], second[0], second[2], charge), (first[1], second[1])
 
 

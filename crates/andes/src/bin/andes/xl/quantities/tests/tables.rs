@@ -77,6 +77,7 @@ fn group(index: u32, support: &[usize], resolved: bool) -> Group {
             })
             .collect(),
         resolved,
+        scale: (None, Some(0)),
     }
 }
 

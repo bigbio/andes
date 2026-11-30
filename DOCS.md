@@ -1934,9 +1934,11 @@ are therefore put on a common time scale first, and the features of all matches 
 pair, whatever their sites and charge, are grouped on it: features closer than the width of a
 peak plus the alignment error are one elution group, and a group is measured once per charge
 and run. A group is *site-resolved* when the matches that place their link decisively agree on
-the link sites, at least one does, and no other group of the peptide pair has more support for
-those sites (more runs with a decisive match, then more runs with any match, then the better
-score). A match places its link decisively when its best link site scores at least 4 points
+the link sites, at least one does, and no other group of the peptide pair on the same time
+scale has more support for those sites (more runs with a decisive match, then more runs with any
+match, then the better score of a decisive match). Runs that the alignment cannot join, and
+their groups, do not compete. The lead counts the search's penalty on S, T and Y, so a lysine
+that the spectrum cannot tell from a neighbouring S, T or Y is still decisive. A match places its link decisively when its best link site scores at least 4 points
 better than any other site of the same peptides; the cross-link search writes this lead as
 `alpha_site_margin` and `beta_site_margin` to `<base>.xl.tsv` (`NA` for a peptide with one
 link site). The 4 points come from a synthetic peptide library with designated link residues,

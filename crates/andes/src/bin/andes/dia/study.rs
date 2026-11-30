@@ -201,10 +201,13 @@ pub(crate) fn reported_rows(
 /// Sets every row's fragment quantity (and `quantity` when it is the fragment arm) from its
 /// per-ion areas (module doc): per precursor (peptide, charge), its ions ranked by the median
 /// of their co-elution correlations over the rows that have them (predicted intensity order on
-/// ties), and the first [`STUDY_QUANT_IONS`] summed where their area is above 0 in the row. A
-/// row without per-ion quantities keeps its pass-2 quantity; a row whose selected ions have no
-/// area has none. Returns the rows whose quantity came from the selection.
+/// ties), and the first [`STUDY_QUANT_IONS`] summed where their area is above 0 in the row. In a
+/// study with per-ion quantities, a row without them has no fragment quantity, so every
+/// quantity is a sum over the study's ions; in a study without any (pass-2 schema below 1.2)
+/// every row keeps its pass-2 quantity. A row whose selected ions have no area has none.
+/// Returns the rows whose quantity came from the selection.
 pub(crate) fn study_fragment_quantities(rows: &mut [Reported]) -> usize {
+    let with_ions = rows.iter().any(|r| !r.ions.is_empty());
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by(|&a, &b| {
         let (x, y) = (&rows[a].row, &rows[b].row);
@@ -218,7 +221,7 @@ pub(crate) fn study_fragment_quantities(rows: &mut [Reported]) -> usize {
         let group = &order[start..end];
         start = end;
         let n_ions = group.iter().map(|&i| rows[i].ions.len()).max().unwrap_or(0);
-        if n_ions == 0 {
+        if n_ions == 0 && !with_ions {
             continue;
         }
         let rank: Vec<f64> = (0..n_ions)
@@ -237,6 +240,10 @@ pub(crate) fn study_fragment_quantities(rows: &mut [Reported]) -> usize {
         for &i in group {
             let r = &mut rows[i];
             if r.ions.is_empty() {
+                r.row.quantity_frag = None;
+                if DEFAULT_QUANTITY == QuantArm::Fragment {
+                    r.row.quantity = None;
+                }
                 continue;
             }
             let total: f64 = ions
@@ -652,6 +659,7 @@ pub(crate) fn finalize(
     if transfer {
         check_transfer_tables(a, stems, &table_path)?;
     }
+    check_schema_versions(stems, &table_path, &a.quant_dir, transfer)?;
     let stored = rescore_settings(stems, &table_path)?;
     if stored.is_empty() {
         return Err(format!("{}: no DIA runs", dir.display()));
@@ -802,6 +810,67 @@ pub(crate) fn finalize(
 }
 
 type PsmMap = std::collections::HashMap<String, output::PercolatorPsm>;
+
+/// Every run's pass-2 table must have one schema version: the versions measure the quantities
+/// differently (`output::dia::pass2`), so a study mixing them would compare unlike quantities
+/// across runs. The error names the runs below the newest version and how to rebuild them.
+fn check_schema_versions(
+    stems: &[String],
+    table_path: &dyn Fn(&str) -> PathBuf,
+    quant_dir: &Path,
+    transfer: bool,
+) -> Result<(), String> {
+    let mut versions: Vec<(&str, String)> = Vec::with_capacity(stems.len());
+    for s in stems {
+        let p = table_path(s);
+        let v = read_pass2_meta(&p)?
+            .into_iter()
+            .find(|(k, _)| k == output::dia::pass2::DIA_PASS2_SCHEMA_KEY)
+            .map(|(_, v)| v)
+            .unwrap_or_default();
+        versions.push((s.as_str(), v));
+    }
+    mixed_schema_error(&versions, quant_dir, transfer).map_or(Ok(()), Err)
+}
+
+/// The error for runs (`(stem, schema version)`) that do not share one version, `None` when
+/// they do.
+fn mixed_schema_error(
+    versions: &[(&str, String)],
+    quant_dir: &Path,
+    transfer: bool,
+) -> Option<String> {
+    let parse = |v: &str| -> (u32, u32) {
+        let mut it = v.split('.').map(|x| x.parse().unwrap_or(0));
+        (it.next().unwrap_or(0), it.next().unwrap_or(0))
+    };
+    let newest = versions.iter().map(|(_, v)| v.as_str()).max_by_key(|v| parse(v))?;
+    let old: Vec<(&str, &str)> = versions
+        .iter()
+        .filter(|(_, v)| v != newest)
+        .map(|(s, v)| (*s, v.as_str()))
+        .collect();
+    if old.is_empty() {
+        return None;
+    }
+    let how = if transfer {
+        format!(
+            "run `andes quant extract --quant-dir {} --run <stem>` again with this andes for",
+            quant_dir.display()
+        )
+    } else {
+        "search again with this andes and --quant-dir".to_string()
+    };
+    Some(format!(
+        "{}: the runs' pass-2 tables have different schema versions, which measure the \
+         quantities differently ({} of {} runs below {newest}: {}); {how} {}",
+        quant_dir.join(PASS2_DIR).display(),
+        old.len(),
+        versions.len(),
+        old.iter().map(|(s, v)| format!("{s} {v}")).collect::<Vec<_>>().join(", "),
+        old.iter().map(|(s, _)| *s).collect::<Vec<_>>().join(", ")
+    ))
+}
 
 /// With cross-run transfer: every run's pass-2 table must be built from the study's runs and
 /// from its current inputs.
@@ -1089,8 +1158,44 @@ mod tests {
         assert_eq!(rows[0].row.quantity_frag, Some(10.0 * n), "the poorly co-eluting ion is left out");
         assert_eq!(rows[1].row.quantity_frag, Some(20.0 * (n - 1.0)), "an ion without area adds 0");
         assert_eq!(rows[0].row.quantity, rows[0].row.quantity_frag);
-        assert_eq!(rows[2].row.quantity_frag, None, "a row without ions keeps its quantity");
+        assert_eq!(rows[2].row.quantity_frag, None, "a row without ions has no quantity");
         assert_eq!(rows[3].row.quantity_frag, None, "no area in the selected ions");
+    }
+
+    #[test]
+    fn study_quantity_never_keeps_a_legacy_quantity_beside_the_study_ions() {
+        let ions: Vec<(f32, f32)> = (0..12).map(|_| (100.0, 0.9)).collect();
+        let mut rows = vec![reported("A", "P", &[]), reported("B", "P", &ions)];
+        rows[0].row.quantity_frag = Some(600.0);
+        rows[0].row.quantity = Some(600.0);
+        study_fragment_quantities(&mut rows);
+        assert_eq!(rows[1].row.quantity_frag, Some(100.0 * STUDY_QUANT_IONS as f64));
+        assert_eq!(rows[0].row.quantity_frag, None, "a six-ion legacy sum is not comparable");
+        assert_eq!(rows[0].row.quantity, None);
+
+        let mut legacy = vec![reported("A", "P", &[]), reported("B", "P", &[])];
+        legacy[0].row.quantity_frag = Some(600.0);
+        legacy[1].row.quantity_frag = Some(300.0);
+        assert_eq!(study_fragment_quantities(&mut legacy), 0);
+        assert_eq!(legacy[0].row.quantity_frag, Some(600.0), "a study without ions keeps them");
+        assert_eq!(legacy[1].row.quantity_frag, Some(300.0));
+    }
+
+    #[test]
+    fn a_study_must_not_mix_pass2_schema_versions() {
+        let dir = Path::new("qd");
+        let v = |list: &[(&'static str, &str)]| -> Vec<(&'static str, String)> {
+            list.iter().map(|(s, v)| (*s, v.to_string())).collect()
+        };
+        assert_eq!(mixed_schema_error(&v(&[("a", "1.3"), ("b", "1.3")]), dir, true), None);
+        assert_eq!(mixed_schema_error(&v(&[("a", "1.1"), ("b", "1.1")]), dir, false), None);
+        let e = mixed_schema_error(&v(&[("a", "1.3"), ("b", "1.1"), ("c", "1.2")]), dir, true)
+            .expect("mixed versions are refused");
+        assert!(e.contains("2 of 3 runs below 1.3: b 1.1, c 1.2"), "{e}");
+        assert!(e.contains("andes quant extract --quant-dir qd --run <stem>"), "{e}");
+        assert!(e.ends_with("b, c"), "{e}");
+        let e = mixed_schema_error(&v(&[("a", "1.10"), ("b", "1.9")]), dir, false).unwrap();
+        assert!(e.contains("below 1.10: b 1.9") && e.contains("search again"), "{e}");
     }
 
     #[test]

@@ -6,7 +6,9 @@
 //! having no quantities). They are kept apart from the evidence features, so they never enter
 //! the precursor PIN or the learned score. Schema 1.2 adds the per-ion quantity columns
 //! [`ION_QUANT_COLUMNS`] (one list per row, empty for a row without per-ion quantities; an
-//! older table reads as having none).
+//! older table reads as having none). Schema 1.3 has the columns of 1.2, but its quantities are
+//! taken over the window moved onto the best co-eluting ions, so a 1.2 and a 1.3 table measure
+//! different quantities. A study's runs must share one version ([`DIA_PASS2_SCHEMA_KEY`]).
 
 use std::fs::File;
 use std::path::Path;
@@ -25,9 +27,11 @@ use parquet::arrow::ProjectionMask;
 use crate::versioned::{write_table, TableVersion, BATCH_ROWS};
 
 pub const DIA_PASS2_SCHEMA_MAJOR: u32 = 1;
-const SCHEMA_VERSION: &str = "1.2";
+/// Metadata key of the table's schema version.
+pub const DIA_PASS2_SCHEMA_KEY: &str = "andes.dia_pass2.schema";
+const SCHEMA_VERSION: &str = "1.3";
 const TABLE: TableVersion = TableVersion {
-    key: "andes.dia_pass2.schema",
+    key: DIA_PASS2_SCHEMA_KEY,
     version: SCHEMA_VERSION,
     major: DIA_PASS2_SCHEMA_MAJOR,
     what: "DIA pass-2 table",

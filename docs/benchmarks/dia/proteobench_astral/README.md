@@ -526,6 +526,28 @@ and 81 % of rows; seed 42):
 
   The variance-optimal weight with the background-subtracted MS1 is 0.23–0.35 (no, 1 % and 5 %
   winsorising), so variance still points above the accuracy optimum. Not adopted.
+- **A label-free weight that counts MS1's repeated error lands at 0.26–0.28 and trades the
+  changing species for precision** (`ms1_weight.py`). Splitting the runs into the two groups
+  of three with the highest within-group correlation recovers A and B on both studies without
+  labels. Within-group deviations give the noise; total minus noise gives the signal. MS1
+  compresses little relative to the fragment in that signal (S_FM / S_FF 0.94 module, 0.80
+  PXD071205), but it carries error that repeats within a group and is not in the fragment
+  (S_MM − S_FM² / S_FF = 0.035 and 0.053, seed 42). Adding it to the noise gives w = 0.26 on
+  the module and 0.28 on PXD071205, on every seed:
+
+  | study, seeds 42 / 1 / 2 | fragment (finalize) | fragment × MS1 at the inferred w |
+  |---|---|---|
+  | module median \|ε\| | 0.2007 / 0.2000 / 0.2003 | 0.1931 / 0.1927 / 0.1926 |
+  | module E. coli, CV | 0.413–0.415, 0.130–0.131 | 0.449–0.451, 0.113–0.114 |
+  | PXD071205 median \|ε\| | 0.1868 / 0.1879 / 0.1877 | 0.1826 / 0.1829 / 0.1829 |
+  | PXD071205 yeast, E. coli, CV | 0.232–0.233, 0.385–0.386, 0.125–0.126 | 0.243–0.244, 0.446–0.449, 0.108 |
+
+  The median falls 3.7 % on the module and 2.5 % on PXD071205 because human, most of the rows,
+  gets more precise. E. coli gets worse by 0.036 and 0.060–0.065 and more compressed (log2 −1.70 to
+  −1.65 on the module, −1.72 to −1.64 on PXD071205). Not adopted: this is the trade the wider
+  windows above were rejected for, at a larger E. coli cost. The weight that minimises error on
+  the fragment's scale cannot see the fragment's own compression against the true ratio, which
+  is what puts the accuracy optimum lower.
 
 ## Cost (per job, 14 threads)
 

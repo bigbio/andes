@@ -512,6 +512,20 @@ and 81 % of rows; seed 42):
   changing species more (E. coli −1.65 at w = 0.25), which is what makes the accuracy optimum
   lower. A rule needs either MS1 quantities that compress less (its own interference handling)
   or an estimate of each quantity's compression.
+- **Taking MS1 above its background, as the fragments are, does not give that rule** (branch
+  `exp/ms1-bg`, 4f5eed9b: mono and M+1 areas above the background of the extended window,
+  re-extracted, swapped into the seed-42 finalize table). MS1 alone compresses less but is
+  noisier, and the combination gets slightly worse:
+
+  | MS1 quantity | module | PXD071205 |
+  |---|---|---|
+  | raw, MS1 alone | 0.2815, CV 0.144, log2 Y/E 0.910 / −1.552 | 0.2909, CV 0.132, 0.841 / −1.462 |
+  | above background, MS1 alone | 0.2999, CV 0.159, 0.948 / −1.655 | 0.2945, CV 0.149, 0.909 / −1.578 |
+  | raw, w = 0.15 / 0.25 | 0.1925 / 0.1928 | 0.1790 / 0.1813 |
+  | above background, w = 0.15 / 0.25 | 0.1940 / 0.1960 | 0.1804 / 0.1832 |
+
+  The variance-optimal weight with the background-subtracted MS1 is 0.23–0.35 (no, 1 % and 5 %
+  winsorising), so variance still points above the accuracy optimum. Not adopted.
 
 ## Cost (per job, 14 threads)
 

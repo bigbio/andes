@@ -186,6 +186,27 @@ ions within 1e-3). All arms use the 8 best co-eluting ions and median-level norm
 - Robust per-cycle and capped estimators remove interference but are biased low where the
   analyte is scarce, so they overexpand the changing species and add noise.
 
+**Fragment and MS1 combined (open, seed 42, RT-normalised, cross-validated bins).** The
+fragment quantity times the MS1 quantity to a weight w (a weighted geometric mean), for
+precursors with an MS1 quantity in every reported run; others keep the fragment quantity:
+
+| quantity | precursors | median \|ε\| | human / yeast / E. coli | CV |
+|---|---|---|---|---|
+| fragment (finalize) | 113,612 | 0.212 | 0.194 / 0.256 / 0.395 | 0.132 |
+| MS1 | 103,986 | 0.293 | 0.258 / 0.382 / 0.778 | 0.146 |
+| fragment × MS1^w, w = 0.15 / 0.25 / 0.35 | 113,612 | 0.203 / 0.203 / 0.206 | 0.183 / 0.250 / 0.400 (w = 0.15) | 0.120 / 0.115 / 0.114 |
+| fragment, only precursors with MS1 in every run | 103,962 | 0.201 | 0.184 / 0.240 / 0.368 | 0.120 |
+| fragment^0.75 × MS1^0.25, same precursors | 103,962 | 0.189 | 0.170 / 0.234 / 0.407 | 0.103 |
+
+- The two quantities have partly independent noise: combining them lowers the CV and the human
+  error, but MS1 compresses E. coli more. The weight here is tuned on this module; weighting by
+  each quantity's dispersion over the shared precursors (its held-out median |deviation|, 0.211
+  fragment, 0.229 MS1) would give w of about 0.46, which is worse
+  here. Not adopted until a weight that is inferred from the data holds on a held-out study.
+- **Depth matters for this metric.** The 9 % of precursors without an MS1 quantity in some run
+  are the noisiest. On the 104k precursors that have one, the fragment quantity alone measures
+  0.201, against DIA-NN's 0.207 at 104k (different precursors, same count).
+
 ## Cost (per job, 14 threads)
 
 | step | wall | peak RSS |

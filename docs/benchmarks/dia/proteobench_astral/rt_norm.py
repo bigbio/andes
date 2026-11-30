@@ -54,8 +54,27 @@ def apply(c, x):
 
 def main():
     qdir, src, out = sys.argv[1:4]
+    arm = sys.argv[4] if len(sys.argv) > 4 else "frag"
     os.makedirs(out, exist_ok=True)
     rep = pq.read_table(src).to_pandas()
+    if arm == "ms1":
+        rep["quantity"] = rep.quantity_ms1
+    elif arm == "fragset":
+        rep["quantity"] = rep.quantity.where(rep.quantity_ms1 > 0)
+    elif arm.startswith("geoP"):
+        w = float(arm[4:])
+        both = (rep.quantity > 0) & (rep.quantity_ms1 > 0)
+        has = rep.quantity > 0
+        g = pd.DataFrame({"k": rep.peptide + "/" + rep.charge.astype(str), "bad": has & ~both})
+        frag_only = g.groupby("k").bad.transform("any").values
+        geo = rep.quantity ** (1 - w) * rep.quantity_ms1.where(both) ** w
+        rep["quantity"] = np.where(frag_only, rep.quantity, geo)
+        print(f"rows of precursors with MS1 in every reported run: {int((~frag_only).sum())} of {len(rep)}", flush=True)
+    elif arm.startswith("geo"):
+        w = float(arm[3:] or 0.5)
+        ok = (rep.quantity > 0) & (rep.quantity_ms1 > 0)
+        rep["quantity"] = np.where(ok, rep.quantity ** (1 - w) * rep.quantity_ms1 ** w, np.nan)
+    print(f"arm {arm}", flush=True)
     runs = sorted(rep.filename.unique())
     rep["species"] = rep.proteins.map(species)
     parts = []

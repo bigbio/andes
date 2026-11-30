@@ -83,6 +83,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--open-search` (advanced) | — | *(off)* | — | Open (mass-offset) search: any peptide within --open-search-delta of the precursor | — |
 | `--open-search-delta` (advanced) | Da | `-100..300` | `MIN..MAX in Da, contains 0, width <= 2000` | Mass-offset window for --open-search, as MIN..MAX in Da [default: -100..300] | — |
 | `--open-search-top-k` (advanced) | count | `100` | — | Candidates scored per spectrum under --open-search [default: 100] | — |
+| `--open-search-fdr` (advanced) | — | `global` | `global \| offset` | FDR for --open-search: one q for the run, or conditioned on the offset group (needs --rescore) | — |
 | `--optimize` (advanced) | — | *(off)* | — | Parameter search: grid precursor tolerance, top-N and charge on a sample, then run | — |
 | `--max-missed-cleavages` (advanced) | count | `2` | — | Missed cleavages per peptide (not applied to a non-specific digest) --glyco raises the value to 3 unless it is given on the command line or in --config. | `Java -maxMissedCleavages 2` |
 | `--enzyme-specificity` (advanced) | — | `fully` | `non-specific \| semi \| fully` | Peptide ends that must be cleavage sites | `Java -ntt` |
@@ -1067,6 +1068,17 @@ re-score is capped at 64 per spectrum.
 | `--open-search` | flag | *(off)* | Enable the mass-offset search. Requires the fragment-ion index (refused with `--fragment-index off`). |
 | `--open-search-delta` | Da, `MIN..MAX` | `-100..300` | Accepted offset window; must contain 0 and be at most 2000 Da wide. |
 | `--open-search-top-k` | integer | `100` | Base peptides scored per spectrum, best fragment votes first. |
+
+**Offset-grouped FDR.** `--open-search-fdr offset` conditions the q-value on the offset. The
+groups are the mass-offset report's: the accepted targets (q ≤ the PSM FDR) are calibrated per run
+and split into peaks with the same precision, gap and valley rules; every target and decoy is then
+assigned to its nearest peak within one precision, and the rest share an "outside every peak"
+group. Each group is re-estimated by its own target-decoy competition, and a PSM keeps
+`max(global q, group q)`. A group with fewer than 20 decoys is not estimated: it keeps the global
+q and the log names it `global q`. The correction needs the in-process rescorer (`--rescore`);
+an external Percolator cannot apply it. On the peptide-level entrapment benchmark the offset
+stratum moves from 1.27% to 0.72% true FDP while the zero-offset stratum stays at 0.23%, at the
+cost of 6.1% of the accepted PSMs; the default remains `global`.
 
 **Mass-offset report.** With `--rescore`, an open search also writes
 two versioned Parquet tables, and prints the ten largest peaks:

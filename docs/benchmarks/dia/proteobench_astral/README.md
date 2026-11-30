@@ -158,6 +158,12 @@ run, linearly interpolated. B is chosen by two-fold cross-validation over the sh
 
 - Every species improves on every seed, at the same depth and CV. The bin count is on a
   plateau: 3 to 40 bins are within 0.0007 of each other.
+- **End to end (commit c723e74d, finalize on the same search and extract tables):** median |ε|
+  0.2123 / 0.2114 / 0.2116 on seeds 42 / 1 / 2, the offline numbers to 1e-4; finalize chose 12
+  bins on every seed and logged run factors spanning 0.86–1.06 (condition A) and 0.96–1.20
+  (B) over retention time. Official `proteobench` 0.17.6 score of seed 42: 116,055 precursors,
+  median |ε| 0.2123 (human 0.1935, yeast 0.2557, E. coli 0.3946), CV 0.132. Finalize took
+  43–45 min and peaked at 44.8–46.0 GB.
 - Binning on the precursor's median apex RT over the runs instead of its own RT in the run
   gives the same numbers to 2e-4.
 - Against DIA-NN, human is now on par (0.194 against 0.195). The gap left (0.005) is yeast and

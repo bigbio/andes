@@ -82,12 +82,13 @@ def host():
 
 def run_measured(cmd, log):
     """Run cmd with its output in the file `log`; return its exit code, wall time, CPU time
-    (user + system) and peak resident memory."""
+    (user + system) and peak resident memory. Without `os.wait4` (Windows) the CPU time and
+    memory are not measured and are null."""
     t = time.time()
     with open(log, "w") as out:
         if not hasattr(os, "wait4"):
             code = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT).returncode
-            return {"exit": code, "wall_s": round(time.time() - t, 1)}
+            return {"exit": code, "wall_s": round(time.time() - t, 1), "cpu_s": None, "max_rss_mb": None}
         p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)
         _, status, ru = os.wait4(p.pid, 0)
         p.returncode = os.waitstatus_to_exitcode(status)
@@ -109,6 +110,8 @@ def main(argv=None):
                                     "the outputs then go to <dataset>_<group>")
     ap.add_argument("extra", nargs="*", help="further arguments of the quantification step, after --")
     a = ap.parse_args(argv)
+    if not (Path(a.andes).is_file() and os.access(a.andes, os.X_OK)):
+        sys.exit(f"--andes {a.andes}: not an executable file")
 
     dataset = design.load(a.dataset, a.manifest)
     search = dataset.get("search")

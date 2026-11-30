@@ -199,43 +199,44 @@ fn residue_pair_rows(
 }
 
 /// The residue-pair matrix: the quantities of the residue-pair table with one column per run
-/// and an empty cell where a run has none.
+/// and an empty cell where a run has none. It is written beside `path` and renamed into place,
+/// so a run that stops leaves the previous matrix whole.
 fn write_matrix(
     path: &Path,
     pairs: &BTreeMap<&str, ResiduePair<'_>>,
     runs: &[&str],
 ) -> Result<(), String> {
-    let err = |e: std::io::Error| format!("{}: {e}", path.display());
-    let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(err)?);
-    write!(
-        out,
-        "residue_pair\tprotein_pair\tlink\tq_value\tn_precursors"
-    )
-    .map_err(err)?;
-    for run in runs {
-        write!(out, "\t{run}").map_err(err)?;
-    }
-    writeln!(out).map_err(err)?;
-    for (key, pair) in pairs {
+    output::write_atomic(path, |tmp| {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(tmp)?);
         write!(
             out,
-            "{key}\t{}\t{}\t{:.6}\t{}",
-            pair.protein_pair,
-            pair.link,
-            pair.q,
-            pair.precursors.len()
-        )
-        .map_err(err)?;
-        for cell in &pair.per_run {
-            if cell.quantity > 0.0 {
-                write!(out, "\t{:.1}", cell.quantity).map_err(err)?;
-            } else {
-                write!(out, "\t").map_err(err)?;
-            }
+            "residue_pair\tprotein_pair\tlink\tq_value\tn_precursors"
+        )?;
+        for run in runs {
+            write!(out, "\t{run}")?;
         }
-        writeln!(out).map_err(err)?;
-    }
-    out.flush().map_err(err)
+        writeln!(out)?;
+        for (key, pair) in pairs {
+            write!(
+                out,
+                "{key}\t{}\t{}\t{:.6}\t{}",
+                pair.protein_pair,
+                pair.link,
+                pair.q,
+                pair.precursors.len()
+            )?;
+            for cell in &pair.per_run {
+                if cell.quantity > 0.0 {
+                    write!(out, "\t{:.1}", cell.quantity)?;
+                } else {
+                    write!(out, "\t")?;
+                }
+            }
+            writeln!(out)?;
+        }
+        out.flush()
+    })
+    .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub(super) fn write(

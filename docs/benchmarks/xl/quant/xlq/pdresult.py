@@ -80,7 +80,13 @@ def read_file(path, proteins):
 def read_results(directory, proteins):
     """The long table of every `.pdResult` file of `directory`, and the counts of what was left
     out: decoys, cross-links below High confidence, features without an area, and peptides the
-    FASTA does not hold."""
+    FASTA does not hold.
+
+    A feature linked to more than one cross-link is kept once when they all name the same two
+    peptides and link sites, in either order (`feature_of_two_cross_links` counts the rows left
+    out). When they name different ones, its area cannot be given to one residue pair, and every
+    row of the feature is left out (`feature_of_conflicting_cross_links`). Of the features of one
+    precursor in a run, the largest is kept (`smaller_feature_of_a_precursor`)."""
     files = sorted(Path(directory).glob("*.pdResult"))
     if not files:
         raise ValueError(f"{directory}: no .pdResult file")
@@ -93,6 +99,11 @@ def read_results(directory, proteins):
     df = pd.DataFrame(rows)
     if df.empty:
         raise ValueError(f"{directory}: no target cross-link at High confidence with an area")
+    linked = pd.Series(["|".join(sorted((f"{a}@{i}", f"{b}@{j}"))) for a, i, b, j in zip(
+        df["alpha_peptide"], df["alpha_site"], df["beta_peptide"], df["beta_site"])], index=df.index)
+    conflicting = linked.groupby([df["run"], df["feature"]]).transform("nunique") > 1
+    counts["feature_of_conflicting_cross_links"] = int(conflicting.sum())
+    df = df[~conflicting]
     n = len(df)
     df = df.drop_duplicates(["run", "feature"])
     counts["feature_of_two_cross_links"] = n - len(df)

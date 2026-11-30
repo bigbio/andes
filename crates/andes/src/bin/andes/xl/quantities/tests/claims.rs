@@ -80,6 +80,24 @@ fn an_identification_keeps_its_peak_against_a_transfer_with_a_better_score() {
     assert!(passes(&rows[0], &s), "its own feature passed");
 }
 
+/// Without match between runs every row is an identification; two groups of one ion and
+/// run at one peak still give it to one of them, as `run` resolves claims with and without
+/// `--mbr`.
+#[test]
+fn of_two_identifications_at_one_peak_the_better_score_keeps_it() {
+    let s = Settings {
+        mbr: false,
+        ..settings()
+    };
+    let mut rows = vec![
+        row(0, Evidence::Identified, 100.0, 0.3, 1.0),
+        row(1, Evidence::Identified, 102.0, 0.6, 1.0),
+    ];
+    assert_eq!(resolve(&mut rows, &s), 1);
+    assert_eq!(rows[0].lost_to, Some(1));
+    assert!(!accepted(&rows[0], &s) && accepted(&rows[1], &s));
+}
+
 #[test]
 fn of_two_transfers_the_better_score_then_the_closer_apex_keeps_the_peak() {
     let s = settings();

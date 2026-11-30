@@ -147,6 +147,7 @@ mod tests {
         );
         assert!(apart[40..].iter().flatten().all(|&q| q > 0.5), "{apart:?}");
         assert_eq!(apart[..40], picked_qvalues(&pairs[..40]));
+        assert_eq!(apart[40..], picked_qvalues(&pairs[40..]));
     }
 
     #[test]

@@ -32,6 +32,11 @@ const GAP_ALIGN_SDS: f64 = 3.0;
 /// DSSO, searched with K, S, T, Y and the protein N-terminus): of 2,765 target matches at a
 /// 5 % q-value whose peptides have another possible site, the 14 with a margin below 4 named
 /// the designated residue in 10 cases (71 %); from 4 on, 99 % did, the rate of all matches.
+///
+/// The margin includes the secondary-site penalty of the search, so a lysine is decisive over
+/// a serine, threonine or tyrosine unless the spectrum favours that residue by more than the
+/// penalty less this margin. The library's designated residues are lysines and cannot test
+/// how often that choice is wrong; a search with lysine as the only site assumes the same.
 pub(super) const DECISIVE_SITE_MARGIN: f64 = 4.0;
 
 /// The feature of an accepted match in its run.
@@ -45,6 +50,9 @@ pub(super) struct Peak {
     pub(super) rt: f64,
     /// The apex on the common time scale, in seconds; `None` in a run that is not aligned.
     pub(super) time: Option<f64>,
+    /// The alignment component whose time scale `time` is on; `None` in a run that is not
+    /// aligned.
+    pub(super) component: Option<u32>,
     pub(super) area: f64,
 }
 
@@ -57,8 +65,12 @@ pub(super) struct Support {
     pub(super) runs: usize,
     /// The runs with a match that places them decisively (`DECISIVE_SITE_MARGIN`).
     pub(super) decisive_runs: usize,
-    /// The best score of such a match.
+    /// The best score of such a match; negative infinity when no match places them
+    /// decisively.
     pub(super) score: f64,
+    /// The best score of any match that assigns them, which orders sites that no match
+    /// places decisively.
+    pub(super) any_score: f64,
 }
 
 /// One elution peak of a peptide pair across the runs.
@@ -94,39 +106,49 @@ pub(super) fn gap_s(peak_sd_s: f64, align_sd_s: f64) -> f64 {
 }
 
 fn support_of(ids: &[usize], peaks: &[Peak], lib: &Library) -> Vec<Support> {
-    let mut by_sites: BTreeMap<usize, (Vec<usize>, Vec<usize>, f64)> = BTreeMap::new();
+    type Tally = (Vec<usize>, Vec<usize>, f64, f64);
+    let mut by_sites: BTreeMap<usize, Tally> = BTreeMap::new();
     for &i in ids {
         let m = &lib.matches[peaks[i].matched];
-        let entry = by_sites
-            .entry(m.sites)
-            .or_insert((Vec::new(), Vec::new(), f64::NEG_INFINITY));
+        let entry = by_sites.entry(m.sites).or_insert((
+            Vec::new(),
+            Vec::new(),
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ));
         if !entry.0.contains(&m.run) {
             entry.0.push(m.run);
         }
-        if m.site_margin >= DECISIVE_SITE_MARGIN && !entry.1.contains(&m.run) {
-            entry.1.push(m.run);
+        if m.site_margin >= DECISIVE_SITE_MARGIN {
+            if !entry.1.contains(&m.run) {
+                entry.1.push(m.run);
+            }
+            entry.2 = entry.2.max(m.score);
         }
-        entry.2 = entry.2.max(m.score);
+        entry.3 = entry.3.max(m.score);
     }
     let mut support: Vec<Support> = by_sites
         .into_iter()
-        .map(|(sites, (runs, decisive, score))| Support {
+        .map(|(sites, (runs, decisive, score, any_score))| Support {
             sites,
             runs: runs.len(),
             decisive_runs: decisive.len(),
             score,
+            any_score,
         })
         .collect();
     support.sort_by(|a, b| stronger(b, a).then(a.sites.cmp(&b.sites)));
     support
 }
 
-/// Orders support by the runs with a decisive match, then by all runs, then by the best score.
+/// Orders support by the runs with a decisive match, then by all runs, then by the best score
+/// of a decisive match, then by the best score of any match.
 fn stronger(a: &Support, b: &Support) -> std::cmp::Ordering {
     a.decisive_runs
         .cmp(&b.decisive_runs)
         .then(a.runs.cmp(&b.runs))
         .then(a.score.total_cmp(&b.score))
+        .then(a.any_score.total_cmp(&b.any_score))
 }
 
 fn group_of(pair: usize, ids: &[usize], peaks: &[Peak], lib: &Library) -> Group {
@@ -185,14 +207,19 @@ fn resolve(groups: &mut [Group]) {
 }
 
 /// Groups the peaks of each peptide pair: sorted by time, a distance above `gap_s` between
-/// neighbours starts a new group. The peaks of a run that is not aligned are grouped among
+/// neighbours starts a new group. Peaks are grouped only with peaks on the same time scale:
+/// those of one alignment component together, those of a run that is not aligned among
 /// themselves, on the run's own time.
 pub(super) fn cluster(peaks: &[Peak], lib: &Library, gap_s: f64) -> Vec<Group> {
-    let mut parts: BTreeMap<(usize, Option<usize>), Vec<usize>> = BTreeMap::new();
+    type Scale = (Option<usize>, Option<u32>);
+    let mut parts: BTreeMap<(usize, Scale), Vec<usize>> = BTreeMap::new();
     for (i, p) in peaks.iter().enumerate() {
-        let own_run = p.time.map_or(Some(p.run), |_| None);
+        let scale = match (p.time, p.component) {
+            (Some(_), Some(component)) => (None, Some(component)),
+            _ => (Some(p.run), None),
+        };
         parts
-            .entry((lib.ions[p.ion].pair, own_run))
+            .entry((lib.ions[p.ion].pair, scale))
             .or_default()
             .push(i);
     }

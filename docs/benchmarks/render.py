@@ -184,7 +184,8 @@ def proteobench_plotted(data):
 
 
 XLQ_ARMS = {
-    "skyline": "every peak (as published)",
+    "skyline_any_site": "every peak (as published)",
+    "skyline": "every peak with resolved sites",
     "skyline_idotp0.7": "isotope dot product ≥ 0.7",
     "skyline_idotp0.9": "isotope dot product ≥ 0.9",
     "skyline_idotp0.95": "isotope dot product ≥ 0.95",
@@ -192,7 +193,7 @@ XLQ_ARMS = {
 }
 
 XLQ_ANDES_ARMS = {
-    "skyline": "Skyline, every peak (as published)",
+    "skyline": "Skyline, every peak with resolved sites",
     "skyline_idotp0.8": "Skyline, isotope dot product ≥ 0.8",
     "skyline_idotp0.9": "Skyline, isotope dot product ≥ 0.9",
     "skyline_identified": "Skyline, identified peaks only",
@@ -580,8 +581,11 @@ def xlq_andes_run(data):
     run = data["xl_quant_hsa_dilution_andes_run"]
     names = {"search": "cross-link search", "fdr": "cohort FDR (`andes cohort xl-fdr`)",
              "quant": "the search again, with quantification and match between runs"}
-    rows = [[names.get(step, step), fmt(u["wall_s"] / 60, ".1f"), fmt(u["cpu_s"] / 60, ".1f"),
-             fmt(u["max_rss_mb"] / 1024, ".1f")] for step, u in run["steps"].items()]
+    def scaled(u, key, divisor):
+        return None if u.get(key) is None else u[key] / divisor
+
+    rows = [[names.get(step, step), fmt(u["wall_s"] / 60, ".1f"), fmt(scaled(u, "cpu_s", 60), ".1f"),
+             fmt(scaled(u, "max_rss_mb", 1024), ".1f")] for step, u in run["steps"].items()]
     return table(["step", "wall (min)", "CPU (min)", "peak memory (GB)"], ["left", "right", "right", "right"], rows)
 
 

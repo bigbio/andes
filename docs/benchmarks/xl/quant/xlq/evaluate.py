@@ -12,8 +12,11 @@ diagnostic kinds read more, and neither is a result of the tool at the residue-p
 pair they name as representative, and `table-attempts` keeps every row with a value, also the
 features the tool measured and rejected. KIND `skyline` is a Skyline document with pseudo-peptide
 cross-links, read with the modification names of the dataset's `published.skyline_document`
-entry. KIND `pdresult` is a directory of Proteome Discoverer results with MS Annika and apQuant,
-one `.pdResult` per run (xlq/pdresult.py). A relative PATH is taken under --data. Every
+entry; as for `table`, only its site-resolved values are scored, which leaves out the values of
+link-site isomers whose peaks overlap in a run (xlq/skyline.py). The diagnostic kind
+`skyline-any-site` keeps them under their own residue pairs. KIND `pdresult` is a directory of
+Proteome Discoverer results with MS Annika and apQuant, one `.pdResult` per run
+(xlq/pdresult.py). A relative PATH is taken under --data. Every
 arm is scored on its own residue pairs and, with more than one arm, also on the residue pairs every
 arm quantifies (`common`). The `own` scores of an arm depend on that arm alone: adding or removing
 another arm does not change them. Only the choice of the `common` residue pairs looks across arms.
@@ -107,15 +110,17 @@ def read_arm(kind, path, dataset, data_dir):
         df, counts = table.read(path, attempts=base == "table-attempts", any_site=base == "table-any-site")
     elif base == "pdresult":
         df, counts = pdresult.read_results(path, read_fasta(Path(data_dir) / dataset["fasta"]["file"]))
-    elif base == "skyline":
+    elif base in ("skyline", "skyline-any-site"):
         doc = dataset.get("published", {}).get("skyline_document")
         if doc is None:
             raise ValueError(f"dataset {dataset['name']} has no published.skyline_document entry, "
                              "which names the modifications of a Skyline arm")
         proteins = read_fasta(Path(data_dir) / dataset["fasta"]["file"])
         df, counts = skyline.read_document(path, proteins, doc["spacer_mod"], doc["site_mod"])
+        df = table.drop_unresolved(df, counts, base == "skyline-any-site", str(path))
     else:
-        raise ValueError(f"unknown arm kind {base!r} (table, table-any-site, table-attempts, skyline, pdresult)")
+        raise ValueError(f"unknown arm kind {base!r} (table, table-any-site, table-attempts, skyline, "
+                         "skyline-any-site, pdresult)")
     kept = apply_filters(df, filters)
     if filters:
         counts = dict(counts, rows_before_filters=int(len(df)), rows_after_filters=int(len(kept)))

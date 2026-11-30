@@ -35,9 +35,13 @@ def read_fasta(path):
 
 
 def side(proteins, peptide, site):
-    """Residue-pair side of a peptide linked at 0-based `site`: every `ACC:pos` it maps to."""
-    hits = set()
+    """Residue-pair side of a peptide linked at 0-based `site`: every `ACC:pos` it maps to.
+
+    I and L have one mass, so the peptide is found with every I read as L in both sequences;
+    the positions are those of the protein."""
+    hits, peptide = set(), peptide.replace("I", "L")
     for acc, seq in proteins.items():
+        seq = seq.replace("I", "L")
         at = seq.find(peptide)
         while at >= 0:
             hits.add(f"{acc}:{at + site + 1}")

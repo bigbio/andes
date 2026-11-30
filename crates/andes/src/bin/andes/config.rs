@@ -332,6 +332,28 @@ pub fn check_resolved(args: &SearchArgs) -> Result<(), String> {
     Ok(())
 }
 
+/// Rejects `--xl-fdr` and `--xl-cohort-fdr`, from any source, without a cross-link search
+/// from any source (`--xl`, `search.xl` or a cross-linker column of the SDRF). Clap cannot
+/// check this when it parses the command line, before the config file and the SDRF are read.
+pub fn check_xl_settings(args: &SearchArgs, sources: &ParamSources) -> Result<(), String> {
+    if args.xl.is_some() {
+        return Ok(());
+    }
+    for (id, flag, key) in [
+        ("xl_fdr", "--xl-fdr", "quant.xl_fdr"),
+        ("xl_cohort_fdr", "--xl-cohort-fdr", "quant.xl_cohort_fdr"),
+    ] {
+        if sources.source(id) != crate::params::sources::Source::Default {
+            return Err(format!(
+                "{flag} (config: `{key}`) sets the cross-link quantification and needs a \
+                 cross-link search: --xl, `search.xl` in the config, or a cross-linker column \
+                 in the SDRF"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_value_enum<T: clap::ValueEnum>(s: &str) -> Result<T, String> {
     T::from_str(s, false).map_err(|e| e.to_string())
 }
@@ -706,6 +728,35 @@ glyco:
         let mut a = crate::SearchArgs::from_arg_matches(&m).unwrap();
         apply(RunConfig::from_yaml_str(yaml)?, &mut a, &m)?;
         Ok(a)
+    }
+
+    fn applied_with_sources(
+        yaml: &str,
+        extra: &[&str],
+    ) -> Result<(crate::SearchArgs, ParamSources), String> {
+        use clap::FromArgMatches;
+        let m = baseline_matches(extra);
+        let mut a = crate::SearchArgs::from_arg_matches(&m).unwrap();
+        let mut sources = crate::params::sources::from_command_line(&m);
+        super::apply(RunConfig::from_yaml_str(yaml)?, &mut a, &m, &mut sources)?;
+        Ok((a, sources))
+    }
+
+    #[test]
+    fn the_cross_link_quantification_settings_need_a_cross_link_search_from_any_source() {
+        let check = |yaml: &str, extra: &[&str]| {
+            let (a, sources) = applied_with_sources(yaml, extra).expect("applied");
+            check_xl_settings(&a, &sources)
+        };
+        let with_xl = "search:\n  xl: DSSO\n";
+        assert!(check(with_xl, &["--xl-fdr", "0.05"]).is_ok());
+        assert!(check(with_xl, &["--xl-cohort-fdr", "cohort/hsa"]).is_ok());
+        assert!(check("quant:\n  xl_fdr: 0.05\n", &["--xl", "DSSO"]).is_ok());
+        assert!(check("{}", &[]).is_ok());
+        let e = check("{}", &["--xl-fdr", "0.05"]).unwrap_err();
+        assert!(e.contains("--xl-fdr") && e.contains("search.xl"), "{e}");
+        assert!(check("{}", &["--xl-cohort-fdr", "cohort/hsa"]).is_err());
+        assert!(check("quant:\n  xl_fdr: 0.05\n", &[]).is_err());
     }
 
     fn cli_only(id: &str) -> bool {

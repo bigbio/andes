@@ -151,6 +151,13 @@ pub(super) struct Aligned {
 }
 
 impl Aligned {
+    /// The component of the alignment that `run` is on; `None` when it is not aligned.
+    pub(super) fn component(&self, run: usize) -> Option<u32> {
+        u16::try_from(run)
+            .ok()
+            .and_then(|r| self.alignment.component(r))
+    }
+
     /// The apex `rt` of `run` on the common time scale; `None` when the run is not aligned.
     pub(super) fn time(&self, run: usize, rt: f64) -> Option<f64> {
         let t = self.alignment.maps.get(run)?.as_ref()?.invert(rt);
@@ -325,12 +332,9 @@ fn component_times(runs: &[quant::align::RunAlignment]) -> BTreeMap<u32, BTreeMa
 }
 
 /// Places each run that the joint fit left out for having fewer than `MIN_ANCHORS` anchors
-/// on the common time scale by a straight line (`robust_line`) through its anchors whose
-/// time a component of aligned runs gives (`component_times`), when it has at least
-/// `MIN_LINE_ANCHORS` of them. It joins the component it shares the most anchors with (on a
-/// tie, the one of more runs) and is fitted on that component's times only. Its residual width
-/// is the scaled median absolute residual of the line, at least the floor of the joint fit. A
-/// run of few identifications, such as the lowest load of a dilution, is then grouped and
+/// on the common time scale by a straight line (`line_on`) through its anchors whose time a
+/// component of aligned runs gives (`component_times`), as `placement` chooses the component.
+/// A run of few identifications, such as the lowest load of a dilution, is then grouped and
 /// transferred into like the others.
 fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usize) -> Alignment {
     let mut runs = alignment.runs();
@@ -339,68 +343,29 @@ fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usiz
     for c in runs.iter().filter_map(|run| run.component) {
         *size.entry(c).or_insert(0) += 1;
     }
+    let mut by_run: BTreeMap<usize, Vec<(u32, f64)>> = BTreeMap::new();
+    for o in obs.iter().filter(|o| o.rt.is_finite()) {
+        by_run
+            .entry(usize::from(o.run))
+            .or_default()
+            .push((o.precursor, o.rt));
+    }
     let fit = params();
     let mut placed = false;
     for (r, run) in runs.iter_mut().enumerate() {
         if run.map.is_some() {
             continue;
         }
-        let own: Vec<(u32, f64)> = obs
-            .iter()
-            .filter(|o| usize::from(o.run) == r && o.rt.is_finite())
-            .map(|o| (o.precursor, o.rt))
-            .collect();
-        let shared = |c: &u32| {
-            own.iter()
-                .filter(|(p, _)| scales.get(c).is_some_and(|t| t.contains_key(p)))
-                .count()
-        };
-        let Some(component) = scales.keys().copied().max_by(|a, b| {
-            shared(a)
-                .cmp(&shared(b))
-                .then(size.get(a).cmp(&size.get(b)))
-                .then(b.cmp(a))
-        }) else {
+        let Some(own) = by_run.remove(&r) else {
             continue;
         };
-        let Some(times) = scales.get(&component) else {
+        let Some((component, line)) = placement(&own, &scales, &size, fit.floor_s(r)) else {
             continue;
         };
-        let anchored: Vec<(u32, f64, f64)> = own
-            .iter()
-            .filter_map(|&(p, rt)| Some((p, *times.get(&p)?, rt)))
-            .collect();
-        if anchored.len() < MIN_LINE_ANCHORS {
-            continue;
-        }
-        let pairs: Vec<(f64, f64)> = anchored.iter().map(|&(_, t, rt)| (t, rt)).collect();
-        let Some((intercept, slope)) = robust_line(&pairs) else {
-            continue;
-        };
-        let lo = pairs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        let hi = pairs.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-        if hi <= lo {
-            continue;
-        }
-        let Ok(map) = RunMap::from_parts(
-            vec![lo, hi],
-            vec![intercept + slope * lo, intercept + slope * hi],
-            slope,
-            slope,
-        ) else {
-            continue;
-        };
-        let floor = fit.floor_s(r);
-        let mut residuals: Vec<f64> = pairs
-            .iter()
-            .map(|&(t, rt)| (rt - intercept - slope * t).abs())
-            .collect();
-        let sd =
-            median_mut(&mut residuals, Even::Mean).map_or(floor, |m| (MAD_TO_SD * m).max(floor));
-        run.map = Some(map);
-        run.residual_sd = Some(vec![(lo, sd), (hi, sd)]);
+        run.map = Some(line.map);
+        run.residual_sd = Some(line.residual_sd);
         run.component = Some(component);
-        run.anchors = anchored.len();
+        run.anchors = line.anchors;
         run.observations = own;
         placed = true;
     }
@@ -408,6 +373,77 @@ fn place_thin_runs(alignment: Alignment, obs: &[Observation], n_precursors: usiz
         return alignment;
     }
     Alignment::from_runs(runs, n_precursors).unwrap_or(alignment)
+}
+
+/// The component of `scales` that a run of anchors `own` (precursor, apex) joins, and its line
+/// there: the component it shares the most anchors with (on a tie, the one of more runs in
+/// `size`, then the lower id), or the next of them when no line fits that one's times.
+fn placement(
+    own: &[(u32, f64)],
+    scales: &BTreeMap<u32, BTreeMap<u32, f64>>,
+    size: &BTreeMap<u32, usize>,
+    floor_s: f64,
+) -> Option<(u32, Line)> {
+    let shared = |c: &u32| {
+        own.iter()
+            .filter(|(p, _)| scales.get(c).is_some_and(|t| t.contains_key(p)))
+            .count()
+    };
+    let mut ranked: Vec<u32> = scales.keys().copied().collect();
+    ranked.sort_by(|a, b| {
+        shared(b)
+            .cmp(&shared(a))
+            .then(size.get(b).cmp(&size.get(a)))
+            .then(a.cmp(b))
+    });
+    ranked
+        .into_iter()
+        .find_map(|c| Some((c, line_on(own, scales.get(&c)?, floor_s)?)))
+}
+
+/// The map of a run placed by a straight line.
+struct Line {
+    map: RunMap,
+    residual_sd: Vec<(f64, f64)>,
+    anchors: usize,
+}
+
+/// The straight line (`robust_line`) from the times `times` of a component to the apexes of
+/// the anchors of `own` that it gives a time; `None` with fewer than `MIN_LINE_ANCHORS` of
+/// them, or when no line with a positive slope fits. Its residual width is the scaled median
+/// absolute residual of the line, at least `floor_s`, the floor of the joint fit.
+fn line_on(own: &[(u32, f64)], times: &BTreeMap<u32, f64>, floor_s: f64) -> Option<Line> {
+    let pairs: Vec<(f64, f64)> = own
+        .iter()
+        .filter_map(|&(p, rt)| Some((*times.get(&p)?, rt)))
+        .collect();
+    if pairs.len() < MIN_LINE_ANCHORS {
+        return None;
+    }
+    let (intercept, slope) = robust_line(&pairs)?;
+    let lo = pairs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let hi = pairs.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    if hi <= lo {
+        return None;
+    }
+    let map = RunMap::from_parts(
+        vec![lo, hi],
+        vec![intercept + slope * lo, intercept + slope * hi],
+        slope,
+        slope,
+    )
+    .ok()?;
+    let mut residuals: Vec<f64> = pairs
+        .iter()
+        .map(|&(t, rt)| (rt - intercept - slope * t).abs())
+        .collect();
+    let sd =
+        median_mut(&mut residuals, Even::Mean).map_or(floor_s, |m| (MAD_TO_SD * m).max(floor_s));
+    Some(Line {
+        map,
+        residual_sd: vec![(lo, sd), (hi, sd)],
+        anchors: pairs.len(),
+    })
 }
 
 /// Every ion of every elution group in every run where the group has no feature of that ion.

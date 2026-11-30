@@ -5,7 +5,8 @@ peptide A, a spacer residue that carries the linker mass (a modification such as
 peptide B, with the two linked residues marked by another modification (such as `LinkSite`).
 `read_document` turns such a document's peak areas into the long table of table.py; the names of
 the two modifications are read from datasets.json, because each document defines its own.
-`site_isomers` counts the precursors of such a document that differ only in a link site.
+`site_isomers` counts the precursors of such a document that differ only in a link site; where
+their peaks overlap in a run, `read_document` marks the values of that run not site-resolved.
 
 `read_cv_report` reads a Skyline report of per-transition CVs (`File Name`, `Peptide Modified
 Sequence`, `Product Charge`, `Fragment Ion`, `Cv Area`), which is all some datasets publish. The
@@ -68,6 +69,18 @@ def _seconds(minutes):
     return float(minutes) * 60.0 if minutes else float("nan")
 
 
+def _isomer_set(parts, charge):
+    """The site-isomer set of a precursor and its link sites: the precursors with the same two
+    peptides, the same modifications and the same charge are isobaric whatever their sites."""
+    first, second = sorted(parts, key=lambda x: (x[0], x[2], x[1]))
+    return (first[0], first[2], second[0], second[2], charge), (first[1], second[1])
+
+
+def _overlap(a, b):
+    """Whether two integration windows (start, end) overlap; a bound that is NaN overlaps nothing."""
+    return a[0] < b[1] and b[0] < a[1]
+
+
 def read_document(path, proteins, spacer_mod, site_mod):
     """Long table of a Skyline document whose cross-links are pseudo-peptides.
 
@@ -76,10 +89,16 @@ def read_document(path, proteins, spacer_mod, site_mod):
     alignment) and `false` count as transferred. Decoys, peptides without exactly one spacer and
     one link site on each side of it, peaks without an area and peaks with an area of zero are
     left out and counted: a zero area has no log2 value, so it is a missing value here.
+
+    A value is not site-resolved (`site_resolved` false) when its integration window overlaps,
+    in its run, the window of another link site of its site-isomer set (`site_isomers`): MS1
+    cannot tell the sites apart there, and Skyline's area of one site may hold the other's
+    signal. table.drop_unresolved leaves such values out of the residue-pair scores, as it does
+    andes's unresolved elution groups.
     """
     root = ET.parse(path).getroot()
-    rows, counts = [], {"peptides": 0, "decoy": 0, "not_crosslink": 0, "unmapped": 0, "peaks": 0,
-                        "no_area": 0, "zero_area": 0}
+    rows, isomers, counts = [], [], {"peptides": 0, "decoy": 0, "not_crosslink": 0, "unmapped": 0, "peaks": 0,
+                                     "no_area": 0, "zero_area": 0}
     for pep in root.iter("peptide"):
         counts["peptides"] += 1
         if pep.get("decoy") == "true":
@@ -97,6 +116,7 @@ def read_document(path, proteins, spacer_mod, site_mod):
         rp = pair_key(a_side, b_side)
         for prec in pep.findall("./precursor"):
             key = f"{prec.get('modified_sequence') or pep.get('modified_sequence')}/{prec.get('charge')}"
+            isomer_set, sites = _isomer_set(parts, prec.get("charge"))
             kept, no_area, zero_area = _peaks(prec)
             counts["peaks"] += len(kept) + no_area + zero_area
             counts["no_area"] += no_area
@@ -117,6 +137,14 @@ def read_document(path, proteins, spacer_mod, site_mod):
                     "rt_start_s": _seconds(peak.get("start_time")),
                     "rt_stop_s": _seconds(peak.get("end_time")),
                 })
+                isomers.append(((rows[-1]["run"], isomer_set), sites, (rows[-1]["rt_start_s"], rows[-1]["rt_stop_s"])))
+    by_set = {}
+    for i, (group, _, _) in enumerate(isomers):
+        by_set.setdefault(group, []).append(i)
+    for members in by_set.values():
+        for i in members:
+            rows[i]["site_resolved"] = not any(
+                isomers[j][1] != isomers[i][1] and _overlap(isomers[i][2], isomers[j][2]) for j in members)
     return validate(pd.DataFrame(rows), str(path)), counts
 
 
@@ -151,20 +179,18 @@ def site_isomers(path, spacer_mod, site_mod):
         parts = _split(pep, spacer_mod, site_mod)
         if parts is None:
             continue
-        first, second = sorted(parts, key=lambda x: (x[0], x[2], x[1]))
-        sites = (first[1], second[1])
         for prec in pep.findall("./precursor"):
             precursors += 1
             windows = {}
             for peak, _ in _peaks(prec)[0]:
                 if peak.get("start_time") and peak.get("end_time"):
                     windows[peak.get("replicate")] = (float(peak.get("start_time")), float(peak.get("end_time")))
-            key = (first[0], first[2], second[0], second[2], prec.get("charge"))
+            key, sites = _isomer_set(parts, prec.get("charge"))
             groups.setdefault(key, []).append((sites, windows))
     sets = [members for members in groups.values() if len({s for s, _ in members}) > 1]
 
     def overlaps(a, b):
-        return any(run in b and a[run][0] < b[run][1] and b[run][0] < a[run][1] for run in a)
+        return any(run in b and _overlap(a[run], b[run]) for run in a)
 
     overlapping = sum(
         any(other_sites != sites and overlaps(windows, other) for other_sites, other in members)

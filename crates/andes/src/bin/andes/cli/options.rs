@@ -517,7 +517,6 @@ pub(crate) struct SearchArgs {
         value_name = "FDR",
         default_value = "0.01",
         value_parser = parse_unit_fraction,
-        requires = "xl",
         hide_short_help = true,
         help_heading = H_MODES
     )]
@@ -532,7 +531,6 @@ pub(crate) struct SearchArgs {
     #[arg(
         long = "xl-cohort-fdr",
         value_name = "BASE",
-        requires = "xl",
         hide_short_help = true,
         help_heading = H_MODES
     )]

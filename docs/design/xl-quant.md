@@ -25,7 +25,10 @@ Error is controlled at every step:
 MS1 quantification does not depend on how the linker fragments, so cleavable linkers get the
 same label-free path.
 
-## 2. Where andes stands
+## 2. Where andes stood
+
+This section describes the code before P0; §5a describes what was built and how it differs
+from §4.
 
 ### Cross-link search
 
@@ -171,10 +174,12 @@ A cross-link precursor is keyed by
   - The margin that counts as decisive is an algorithm constant, set on the peptide-library
     datasets, whose designated link residues give the true site.
 - **Identification of a group.** A group claims the peptide pair, not a site. It is admitted
-  when at least one of its candidate residue pairs passes `--xl-fdr`, and its q-value is the
-  smallest of theirs. That is conservative for the group: a residue-pair q-value also counts
-  wrong sites as errors, and a wrong site inside the right peptide pair is not an error of
-  the group.
+  when at least one of its candidate residue pairs passes `--xl-fdr`. That controls the error
+  rate of residue pairs, not of groups: the smallest of several q-values is not a q-value of
+  the group, and grouping can raise the error proportion (100 correct residue pairs in one
+  group and one wrong one in another are 1 % of the residue pairs but half of the groups).
+  The quantified unit is the residue pair of a site-resolved group, at the residue-pair
+  error rate; no error rate of groups is claimed.
 - **Measured in the reference.** In the published Skyline HSA document, 64 of the 638
   precursors belong to 32 site-isomer sets. For 60 of them, the peak overlaps the peak of
   another site of the set in at least one run (`xlq.published`, in
@@ -342,19 +347,29 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
 
 - **Elution groups carry D2.** The unit of measurement is not a precursor with sites but a
   peptide pair at one charge. The features of all matches of a peptide pair, whatever sites
-  and charge they name, are grouped on the common time scale of the aligned runs; a group is
-  measured once per charge and run.
+  and charge they name, are grouped on the common time scale of the aligned runs; features
+  of another alignment component, or of a run that is not aligned, are grouped apart. A
+  group is measured once per charge and run.
   - Reason: after alignment, 30 % of the cross-run pairs of one identified precursor (with
     sites) lay more than a minute apart, and 36 of 385 precursors shared a peak with a site
     isomer in some run. One key covered several peaks and one peak had several keys.
-  - A group is site-resolved when its matches name one pair of sites and no other group of
-    the peptide pair has more support for it (runs with such a match, then score). Only
-    site-resolved groups enter a residue pair. Only matches with a decisive site margin vote:
-    the lead of a peptide's best link site over its best other site, which
-    `PeptideHit::site_margin` keeps and the CSM table writes. Decisive is 4 score points,
-    from the Matzinger DSSO library searched with K, S, T, Y and the N-terminus: the 14 of
-    2,765 matches below it named the designated residue in 71 % of cases, those above it in
-    99 %.
+  - Only matches with a decisive site margin vote on sites: the lead of a peptide's best
+    link site over its best other site, which `PeptideHit::site_margin` keeps and the CSM
+    table writes; a match below it neither confirms nor contradicts. A group is
+    site-resolved when at least one of its decisive matches exists, all of them name one
+    pair of sites, and no other group of the peptide pair has more support for those sites
+    (runs with a decisive match, then all runs, then the best decisive score, then the best
+    score of any match). Only site-resolved groups enter a residue pair. Decisive is 4 score
+    points, from the Matzinger DSSO library searched with K, S, T, Y and the N-terminus: the
+    14 of 2,765 matches below it named the designated residue in 71 % of cases, those above
+    it in 99 %.
+  - The margin is read from the score that chooses the site, which includes the search's
+    secondary-site penalty (12 points on S, T and Y for an amine-selective linker). In the
+    library runs of the mixed-library design, 1,346 of 3,562 sides of target matches at 5 %
+    that placed a lysine whose only other sites are S, T or Y (38 %) led by 4 to 16 points:
+    the penalty, not the spectrum, made them decisive. The library's designated residues are
+    lysines, so it cannot measure how often that choice is wrong; a search with lysine as
+    the only site makes the same assumption without saying so.
 - **Measurement.** A feature finder of its own (`quant::envelope`) instead of
   `lfq::quantify_at` or `evidence.rs`, whose four fixed isotopes hold about two thirds of a
   5 kDa envelope. It traces the isotopes of 95 % coverage, finds the peak on a pattern

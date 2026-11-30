@@ -382,8 +382,9 @@ pub struct PeptideHit {
     pub form_scores: [f32; N_FORMS],
     pub n_sites: u8,
     /// The score of `site` minus the best score of another link site of the same peptide,
-    /// over every link form: how decisively the spectrum places the link. `None` when the
-    /// peptide has one link site.
+    /// over every link form, in the score that chooses the site: the spectrum's evidence
+    /// less the secondary-site penalty, so a lysine that ties a serine, threonine or tyrosine
+    /// on the spectrum leads it by the penalty. `None` when the peptide has one link site.
     pub site_margin: Option<f32>,
     pub gap_next: Option<f32>,
     pub mass_err_ppm: f64,

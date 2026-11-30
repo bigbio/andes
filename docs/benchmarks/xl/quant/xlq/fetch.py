@@ -73,7 +73,11 @@ def main(argv=None):
     data = Path(a.data)
     names = [d["name"] for d in json.loads((HERE / "datasets.json").read_text(encoding="utf-8"))]
     if a.only:
-        names = [n for n in names if n in a.only.split(",")]
+        wanted = [n for n in a.only.split(",") if n]
+        unknown = [n for n in wanted if n not in names]
+        if unknown:
+            ap.error(f"--only: unknown dataset(s) {', '.join(unknown)}; known: {', '.join(names)}")
+        names = [n for n in names if n in wanted]
     xl_fetch = None if a.references_only else _xl_fetch()
     for name in names:
         d = load(name)

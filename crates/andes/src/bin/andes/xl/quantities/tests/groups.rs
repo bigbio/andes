@@ -70,6 +70,7 @@ fn peak(matched: usize, lib: &Library, time: Option<f64>, rt: f64, area: f64) ->
         run: lib.matches[matched].run,
         rt,
         time,
+        component: time.map(|_| 0),
         area,
     }
 }
@@ -182,6 +183,31 @@ fn a_run_that_is_not_aligned_is_grouped_on_its_own_time() {
     );
 }
 
+/// Two alignment components share no time scale: features at the same time on each are two
+/// groups, while features of two runs of one component are one.
+#[test]
+fn features_of_two_alignment_components_are_not_one_group() {
+    let lib = library(vec![
+        matched(0, 0, 0, 9.0),
+        matched(0, 0, 1, 8.0),
+        matched(0, 0, 2, 7.0),
+    ]);
+    let on = |matched: usize, component: u32| Peak {
+        component: Some(component),
+        ..peak(matched, &lib, Some(1200.0), 1200.0, 5.0)
+    };
+    let peaks = vec![on(0, 0), on(1, 0), on(2, 1)];
+    let groups = cluster(&peaks, &lib, 10.0);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(
+        groups
+            .iter()
+            .map(|g| g.members.len())
+            .collect::<Vec<_>>(),
+        vec![2, 1]
+    );
+}
+
 #[test]
 fn matches_that_disagree_on_the_sites_leave_a_group_unresolved() {
     let lib = library(vec![
@@ -259,38 +285,38 @@ fn sites_that_an_unresolved_group_supports_better_are_resolved_nowhere() {
 
 #[test]
 fn a_match_that_does_not_place_its_link_decisively_neither_confirms_nor_contradicts() {
-    let decisive = 5.0;
+    let decisive = DECISIVE_SITE_MARGIN;
+    let weak = DECISIVE_SITE_MARGIN - 0.5;
     let lib = library(vec![
         placed(0, 0, 0, 9.0, decisive),
         placed(0, 0, 1, 8.0, decisive),
-        placed(0, 1, 2, 20.0, -1.0),
+        placed(0, 1, 2, 20.0, weak),
     ]);
     let peaks = vec![
         peak(0, &lib, Some(100.0), 100.0, 5.0),
         peak(1, &lib, Some(101.0), 101.0, 4.0),
         peak(2, &lib, Some(102.0), 102.0, 3.0),
     ];
-    let mut groups = cluster(&peaks, &lib, 10.0);
+    let groups = cluster(&peaks, &lib, 10.0);
     assert_eq!(groups.len(), 1);
-    let g = &mut groups[0];
+    let g = &groups[0];
     assert_eq!(g.sites(), 0);
     assert_eq!(
-        g.support.iter().map(|s| (s.sites, s.runs, s.decisive_runs)).collect::<Vec<_>>(),
-        vec![(0, 2, 2), (1, 1, if DECISIVE_SITE_MARGIN <= -1.0 { 1 } else { 0 })]
+        g.support
+            .iter()
+            .map(|s| (s.sites, s.runs, s.decisive_runs))
+            .collect::<Vec<_>>(),
+        vec![(0, 2, 2), (1, 1, 0)]
     );
-    if DECISIVE_SITE_MARGIN > -1.0 {
-        assert!(g.resolved, "the one disagreeing match does not place its link");
-    } else {
-        assert!(!g.resolved);
-    }
+    assert!(
+        g.resolved,
+        "the one disagreeing match does not place its link"
+    );
 }
 
 #[test]
 fn a_group_whose_matches_all_place_their_link_weakly_is_unresolved() {
-    if DECISIVE_SITE_MARGIN == f64::NEG_INFINITY {
-        return;
-    }
-    let weak = DECISIVE_SITE_MARGIN - 1.0;
+    let weak = DECISIVE_SITE_MARGIN - 0.5;
     let lib = library(vec![placed(0, 0, 0, 9.0, weak), placed(0, 0, 1, 8.0, weak)]);
     let peaks = vec![
         peak(0, &lib, Some(100.0), 100.0, 5.0),
@@ -300,4 +326,35 @@ fn a_group_whose_matches_all_place_their_link_weakly_is_unresolved() {
     assert_eq!(groups.len(), 1);
     assert!(!groups[0].resolved);
     assert_eq!(groups[0].sites(), 0, "it keeps the sites its matches name");
+}
+
+/// Two site assignments with one decisive and one weak match each: the decisive scores
+/// order them (12 against 9), not the higher score of a weak match (30).
+#[test]
+fn a_weak_match_does_not_raise_the_score_that_orders_the_sites() {
+    let decisive = DECISIVE_SITE_MARGIN;
+    let weak = DECISIVE_SITE_MARGIN - 0.5;
+    let lib = library(vec![
+        placed(0, 0, 0, 9.0, decisive),
+        placed(0, 0, 1, 30.0, weak),
+        placed(0, 1, 2, 12.0, decisive),
+        placed(0, 1, 3, 5.0, weak),
+    ]);
+    let peaks = vec![
+        peak(0, &lib, Some(100.0), 100.0, 5.0),
+        peak(1, &lib, Some(101.0), 101.0, 4.0),
+        peak(2, &lib, Some(102.0), 102.0, 3.0),
+        peak(3, &lib, Some(103.0), 103.0, 2.0),
+    ];
+    let groups = cluster(&peaks, &lib, 10.0);
+    assert_eq!(groups.len(), 1);
+    let g = &groups[0];
+    assert!(!g.resolved, "both sites are placed decisively somewhere");
+    assert_eq!(
+        g.support
+            .iter()
+            .map(|s| (s.sites, s.score))
+            .collect::<Vec<_>>(),
+        vec![(1, 12.0), (0, 9.0)]
+    );
 }

@@ -84,6 +84,12 @@ class Keys(unittest.TestCase):
         self.assertEqual(keys.side(prot, "AAK", 2), "P1:3;P1:9;P2:6")
         self.assertEqual(keys.pair_key("P2:5", "P1:3"), "P1:3 -- P2:5")
 
+    def test_isoleucine_and_leucine_map_to_the_same_protein_position(self):
+        prot = {"P1": "MAIKDEFGR", "P2": "CCLKAAK"}
+        self.assertEqual(keys.side(prot, "ALK", 2), "P1:4")
+        self.assertEqual(keys.side(prot, "CCIK", 3), "P2:4")
+        self.assertEqual(keys.side(prot, "AVK", 2), "")
+
     def test_normalise(self):
         self.assertEqual(keys.normalise_key("sp|Q9|B_HUMAN:5 -- sp|P1|A_HUMAN:9;sp|P1|A_HUMAN:3"),
                          "P1:3;P1:9 -- Q9:5")
@@ -186,6 +192,31 @@ class Skyline(unittest.TestCase):
             path.write_text(apart, encoding="utf-8")
             isomers = skyline.site_isomers(path, "Kxlink", "LinkSite")
         self.assertEqual((isomers["site_isomer_sets"], isomers["overlapping"]), (1, 0))
+
+    def test_site_isomers_that_share_a_peak_are_not_site_resolved(self):
+        """The two sites of AKDEFGK x HIKLMNPK overlap in r1 and are apart in r2: the r1 values
+        are left out of the default arm, as andes's unresolved groups are, and kept by the
+        diagnostic one."""
+        dataset = {"name": "toy", "fasta": {"file": "x.fasta"},
+                   "published": {"skyline_document": {"spacer_mod": "Kxlink", "site_mod": "LinkSite"}}}
+        apart = SKY.replace('start_time="10.2" end_time="10.7"', 'start_time="20.0" end_time="20.5"')
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "x.fasta").write_text(f">sp|P1|X\n{PROTEIN}\n", encoding="utf-8")
+            path, separate = Path(tmp) / "doc.sky", Path(tmp) / "apart.sky"
+            path.write_text(SKY, encoding="utf-8")
+            separate.write_text(apart, encoding="utf-8")
+            df, _ = skyline.read_document(path, {"P1": PROTEIN}, "Kxlink", "LinkSite")
+            kept, counts = evaluate.read_arm("skyline", path, dataset, tmp)
+            every, every_counts = evaluate.read_arm("skyline-any-site", path, dataset, tmp)
+            resolved, _ = evaluate.read_arm("skyline", separate, dataset, tmp)
+        self.assertEqual(sorted(zip(df["run"], df["site_resolved"])),
+                         [("r1", False), ("r1", False), ("r2", True), ("r2", True)])
+        self.assertEqual(list(kept["run"]), ["r2", "r2"])
+        self.assertEqual((counts["site_unresolved"], counts["residue_pairs_only_unresolved"]), (2, 0))
+        self.assertNotIn("site_unresolved_scored", counts)
+        self.assertEqual(len(every), 4)
+        self.assertTrue(every_counts["site_unresolved_scored"])
+        self.assertEqual(len(resolved), 4, "peaks apart in every run are site-resolved")
 
     def test_xifdr(self):
         text = ("isTT,Protein1,ProteinLinkPos1,Protein2,ProteinLinkPos2\n"
@@ -434,6 +465,24 @@ class Metrics(unittest.TestCase):
         self.assertEqual(out["steps"]["0.5>0.9"]["a"]["n"], 0, "two measured runs are not three injections")
         out = metrics.same_peak_steps(a, unique, level_of, injections=2)
         self.assertEqual((out["rows"], out["steps"]["0.5>0.9"]["a"]["n"]), (4, 1))
+
+    def test_a_measured_mz_that_moves_between_levels_does_not_split_a_precursor(self):
+        """One precursor of `a`, measured at 500.004 at one level and at 500.006 at the other:
+        two sides of a 0.01 bin, one precursor and one step."""
+        level_of = {f"l{lvl}_{k}": lvl for lvl in (0.5, 1.0) for k in range(2)}
+        base = dict(precursor="p", residue_pair="X:1 -- X:9", evidence="identified", alpha_peptide="AKB",
+                    alpha_site=2, beta_peptide="CKD", beta_site=2, charge=3, apex_rt_s=100.0,
+                    rt_start_s=95.0, rt_stop_s=106.0)
+        a = pd.DataFrame([dict(base, run=r, mono_mz=500.004 if lvl == 0.5 else 500.006,
+                               quantity=2 ** (20 + np.log2(lvl))) for r, lvl in level_of.items()])
+        b = pd.DataFrame([dict(base, run=r, precursor="q", mono_mz=500.005,
+                               quantity=2 ** (20 + 2 * np.log2(lvl))) for r, lvl in level_of.items()])
+        out = metrics.same_peak_steps(a, b, level_of)
+        self.assertEqual((out["rows"], out["precursors"], out["ambiguous_pairs"]), (4, 1, 0))
+        step = out["steps"]["0.5>1"]
+        self.assertEqual((step["a"]["n"], step["b"]["n"]), (1, 1))
+        self.assertAlmostEqual(step["a"]["median_error"], 0.0, places=6)
+        self.assertAlmostEqual(step["b"]["median_error"], 1.0, places=6)
 
     def test_same_peak_against_a_reference_level(self):
         level_of = {f"l{lvl}_{k}": lvl for lvl in (0.25, 0.5, 1.0) for k in range(3)}
@@ -789,6 +838,62 @@ class RunnerThresholds(unittest.TestCase):
         self.assertTrue(commands["quant_t0.2"][commands["quant_t0.2"].index("--output-pin") + 1].endswith("quant_t0.2.pin"))
         self.assertEqual(list(record["sweep_features_sha256"]), ["0.2"])
 
+    def test_a_wrong_binary_path_is_an_error_before_any_output(self):
+        from xlq import andes as runner
+        manifest = [{"name": "toy", "design": "absence", "fasta": {"file": "x.fasta"},
+                     "search": {"xl": "DSSO", "xl_fdr": 0.01}, "runs": [{"run": "r1", "truth": "none"}]}]
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "m.json").write_text(json.dumps(manifest))
+            Path(tmp, "raw").mkdir()
+            Path(tmp, "raw", "r1.raw").write_bytes(b"x")
+            with self.assertRaises(SystemExit) as stop:
+                runner.main(["--dataset", "toy", "--data", tmp, "--andes", str(Path(tmp, "no-andes")), "--tag", "t",
+                             "--manifest", str(Path(tmp, "m.json"))])
+            self.assertIn("--andes", str(stop.exception))
+            self.assertFalse(Path(tmp, "results").exists())
+
+
+class RunMeasured(unittest.TestCase):
+    """Every step record has the keys the rendered cost table reads, measured or null."""
+
+    def test_a_step_records_its_exit_code_time_and_memory(self):
+        from xlq import andes as runner
+        with tempfile.TemporaryDirectory() as tmp:
+            usage = runner.run_measured([sys.executable, "-c", "pass"], Path(tmp, "step.log"))
+        self.assertEqual(usage["exit"], 0)
+        self.assertEqual(set(usage), {"exit", "wall_s", "cpu_s", "max_rss_mb"})
+        if hasattr(os, "wait4"):
+            self.assertGreater(usage["max_rss_mb"], 0)
+
+    def test_without_wait4_cpu_time_and_memory_are_null_and_rendered_as_a_dash(self):
+        import importlib.util
+        from xlq import andes as runner
+        saved = getattr(os, "wait4", None)
+        if saved is not None:
+            del os.wait4
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                usage = runner.run_measured([sys.executable, "-c", "pass"], Path(tmp, "step.log"))
+        finally:
+            if saved is not None:
+                os.wait4 = saved
+        self.assertEqual((usage["exit"], usage["cpu_s"], usage["max_rss_mb"]), (0, None, None))
+        spec = importlib.util.spec_from_file_location("render", Path(__file__).resolve().parents[3] / "render.py")
+        render = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(render)
+        text = render.xlq_andes_run({"xl_quant_hsa_dilution_andes_run": {"steps": {"search": usage}}})
+        self.assertEqual(text.splitlines()[-1].split("|")[3:5], [" — ", " — "])
+
+
+class Fetch(unittest.TestCase):
+    def test_an_unknown_dataset_name_is_an_error(self):
+        from xlq import fetch
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as stop:
+                fetch.main([tmp, "--only", "hsa_dilutoin", "--references-only"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("unknown dataset(s) hsa_dilutoin", err.getvalue())
+
 
 class UnresolvedSites(unittest.TestCase):
     """Accepted values whose link sites are not resolved are not quantities of a residue pair:
@@ -962,6 +1067,19 @@ class PdResult(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError, "no .pdResult"):
             pdresult.read_results(tmp, self.PROTEINS)
 
+    def test_a_feature_of_cross_links_at_different_sites_is_left_out(self):
+        crosslinks = [(1, "[K]SSAAR", 1, "GLSA[K]SFDGR", 5, 3, 0), (2, "VSA[K]GMR", 4, "[K]SSAAR", 1, 3, 0),
+                      (3, "GLSA[K]SFDGR", 5, "[K]SSAAR", 1, 3, 0), (4, "VSA[K]GMR", 4, "QQ[K]AGFVTR", 3, 3, 0)]
+        features = [(20, 3, "", 5e5), (21, 3, "", 4e5), (22, 3, "", 3e5)]
+        links = [(1, 20), (2, 20), (1, 21), (3, 21), (4, 22)]
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write(Path(tmp, "run_a.pdResult"), crosslinks, features, links)
+            df, counts = pdresult.read_results(tmp, self.PROTEINS)
+        self.assertEqual(counts["feature_of_conflicting_cross_links"], 2, "both rows of feature 20")
+        self.assertEqual(counts["feature_of_two_cross_links"], 1, "one cross-link in either order is one")
+        self.assertEqual(sorted(df["quantity"]), [3e5, 4e5])
+        self.assertEqual(sorted(df["residue_pair"]), ["P1:13 -- P1:3", "P1:22 -- P2:3"])
+
 
 class Signal(unittest.TestCase):
     def write(self, path, rts, totals):
@@ -983,6 +1101,26 @@ class Signal(unittest.TestCase):
         out = signal.run_signals(scans, ["hi"])
         self.assertEqual(out["window_s"], [17.0, 82.0], "the middle 80 % of the summed signal")
         self.assertEqual(out["log2_against_reference"], {"hi": 0.0, "lo": -3.0})
+
+    def test_a_run_without_signal_has_no_ratio(self):
+        rts = np.arange(100, dtype=float)
+        top = np.array([1.0] * 10 + [1000.0] * 80 + [1.0] * 10)
+        sparse = np.zeros(100)
+        sparse[[20, 80]] = 10.0
+        scans = {"hi": (rts, top), "dead": (rts, np.zeros(100)), "late": (rts + 500.0, top)}
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            out = signal.run_signals(scans, ["hi"])
+        self.assertEqual(out["log2_against_reference"], {"hi": 0.0, "dead": None, "late": None})
+        self.assertEqual((out["median_scan_signal"]["dead"], out["median_scan_signal"]["late"]), (0.0, None))
+        self.assertIn("dead, late", err.getvalue())
+        json.dumps(out, allow_nan=False)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            out = signal.run_signals({"sparse": (rts, sparse), "hi": (rts, top)}, ["sparse"])
+        self.assertEqual(out["log2_against_reference"], {"sparse": None, "hi": None},
+                         "a reference whose median scan in the window is zero")
+        self.assertIn("no reference run", err.getvalue())
+        with self.assertRaisesRegex(ValueError, "dead: no MS1 signal"):
+            signal.run_signals(scans, ["dead"])
 
 
 def strict_json(text):

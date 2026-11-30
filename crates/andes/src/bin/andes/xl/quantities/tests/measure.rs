@@ -6,7 +6,7 @@ use model::Tolerance;
 use quant::ms1::Ms1Scan;
 
 use super::super::library::{Ion, Pair};
-use super::super::{passes, score_rows};
+use super::super::{feature_score, passes, score_rows};
 use super::*;
 
 const ENVELOPE: [f64; 5] = [0.15, 0.30, 0.28, 0.17, 0.10];
@@ -743,8 +743,8 @@ fn the_accepted_transfers_of_a_mixed_run_hold_the_transfer_fdr() {
 
 /// The transfers of the mixed run split by presence into two runs: run 0 receives the present
 /// ions, run 1 only absent ones, as a run of another sample would. Each run's competition is
-/// its own, so run 1 does not hide the transfers of run 0, and the absent ions of run 1 are
-/// not accepted at a q-value that run 0's transfers reach.
+/// its own: the q-values of each run are those of a competition of its pairs alone, so run 1
+/// does not hide the transfers of run 0, and the absent ions of run 1 are not accepted at 5 %.
 #[test]
 fn a_run_of_absent_transfers_does_not_hide_the_transfers_of_another() {
     let n = 160;
@@ -786,11 +786,32 @@ fn a_run_of_absent_transfers_does_not_hide_the_transfers_of_another() {
         accepted(0, 0.05)
     );
     assert_eq!(accepted(1, 0.05), 0, "absent ions accepted at q <= 0.05");
-    for limit in [0.1, 0.2, 0.3] {
-        let wrong = accepted(1, limit);
-        assert!(
-            wrong as f64 <= limit * (wrong + accepted(0, limit)) as f64,
-            "at q <= {limit}: {wrong} absent ions accepted"
+    let max_apex = rows
+        .iter()
+        .flat_map(|r| [r.feature.as_ref(), r.decoy.as_ref()])
+        .flatten()
+        .map(|f| f.apex_intensity)
+        .fold(0.0f32, f32::max);
+    for run in [0, 1] {
+        let of_run: Vec<&Row> = rows.iter().filter(|r| r.spot.run == run).collect();
+        let pairs: Vec<quant::tdc::Pair> = of_run
+            .iter()
+            .map(|r| {
+                let score = |f: &Option<FeatureQuant>| {
+                    f.as_ref()
+                        .and_then(|f| feature_score(f, &r.spot, max_apex, &s))
+                };
+                quant::tdc::Pair {
+                    target: score(&r.feature),
+                    decoy: score(&r.decoy),
+                }
+            })
+            .collect();
+        let joint: Vec<Option<f64>> = of_run.iter().map(|r| r.q).collect();
+        assert_eq!(
+            joint,
+            quant::tdc::picked_qvalues(&pairs),
+            "the q-values of run {run} beside the other run and in its own competition"
         );
     }
 }
@@ -805,7 +826,12 @@ fn a_transfer_competes_with_its_own_signal_read_through_a_scrambled_envelope() {
     let (feature, decoy) = measure_spot(&ms1, &lib, &transfer, &s, SCALE);
     let feature = feature.expect("feature");
     assert!(feature.cosine > 0.999, "{feature:?}");
-    if let Some(decoy) = decoy {
-        assert!(decoy.cosine < feature.cosine - 0.05, "{decoy:?}");
-    }
+    let identified = Spot {
+        evidence: Evidence::Identified,
+        ..transfer.clone()
+    };
+    let (_, shifted) = measure_spot(&ms1, &lib, &identified, &s, SCALE);
+    assert_eq!(shifted, None, "the shifted mass finds nothing in this run");
+    let decoy = decoy.expect("the scrambled envelope reads the transfer's own signal");
+    assert!(decoy.cosine < feature.cosine - 0.05, "{decoy:?}");
 }

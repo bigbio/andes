@@ -11,8 +11,11 @@ const SIGMA_S: f64 = 4.0;
 /// of the peaks of the run.
 const SEARCH: PeakSearch = search(2.0 * SIGMA_S);
 
-/// The synthetic scans record every isotope above an intensity of one, far below their
-/// detection limits, so the detection curve barely matters to them.
+/// The detection curve of the synthetic runs: a value is recorded from the detection limit of
+/// its scan on (a threshold of one, in units of that limit), with unit noise and no dropout.
+/// The scans leave out isotope centroids of intensity one or below; that cutoff is not the
+/// limit, which the index estimates from the centroids that remain, and in a sparse scan the
+/// limit can be set by a weak isotope of the feature itself.
 const DETECTION: Detection = Detection {
     floor: 0.0,
     threshold: 1.0,
@@ -289,6 +292,51 @@ fn a_trace_without_a_peak_has_no_elution_width() {
     assert_eq!(elution_sd_s(&rt, &[1.0, 2.0], 0.5), None);
     assert_eq!(elution_sd_s(&rt, &vec![1.0; 200], 0.0), None);
     assert_eq!(elution_sd_s(&[], &[], 0.5), None);
+    assert_eq!(
+        elution_sd_s(&[0.0, 1.0], &[1.0, 1.0], 1e-20),
+        None,
+        "a grid finer than any run"
+    );
+}
+
+/// A plateau whose autocorrelation falls to half of that at one step between the last two lags
+/// of half the trace is still read.
+#[test]
+fn the_elution_width_is_read_at_the_last_lag_of_half_the_trace() {
+    let rt: Vec<f64> = (0..9).map(f64::from).collect();
+    let signal = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0];
+    let sd = elution_sd_s(&rt, &signal, 1.0).expect("width");
+    let crossing: f64 = 3.5;
+    let expected = ((crossing * crossing - 1.0) / (4.0 * std::f64::consts::LN_2)).sqrt();
+    assert!((sd - expected).abs() < 1e-9, "{sd} vs {expected}");
+}
+
+/// A pattern of one scan, with no neighbour inside its bounds, has no duration to integrate
+/// and gives no feature rather than its height as an area.
+#[test]
+fn a_peak_of_one_scan_gives_no_feature() {
+    let mut scans: Vec<Ms1Scan> = (0..40)
+        .map(|i| Ms1Scan {
+            rt: f64::from(i) * 30.0,
+            peaks: vec![(400.0, 50.0), (1500.0, 50.0)],
+            ..Ms1Scan::default()
+        })
+        .collect();
+    let mut spike: Vec<(f64, f32)> = ENVELOPE
+        .iter()
+        .enumerate()
+        .map(|(k, e)| (MONO + k as f64 * ISOTOPE / f64::from(CHARGE), (HEIGHT * e) as f32))
+        .collect();
+    spike.extend([(400.0, 50.0), (1500.0, 50.0)]);
+    spike.sort_by(|a, b| a.0.total_cmp(&b.0));
+    scans[20].peaks = spike;
+    let index = Ms1RunIndex::new(scans);
+    let t = target(600.0);
+    let p = LfqParams {
+        rt_window_s: 300.0,
+        ..params()
+    };
+    assert_eq!(quantify_envelope(&index, &t, MONO, &p, SEARCH), None);
 }
 
 #[test]
@@ -306,11 +354,20 @@ fn a_weak_feature_is_integrated_as_widely_as_a_strong_one() {
 #[test]
 fn a_neighbouring_peak_ends_the_integration_at_the_valley() {
     let index = run(&[pattern(100.0, HEIGHT), pattern(100.0 + 4.0 * SIGMA_S, HEIGHT)]);
-    let f = quantify_envelope(&index, &target(100.0), MONO, &params(), SEARCH).expect("feature");
+    let wide = PeakSearch {
+        peak_sd_s: 2.0 * SIGMA_S,
+        ..SEARCH
+    };
+    let reach = BOUND_PEAK_SDS * wide.peak_sd_s;
+    let f = quantify_envelope(&index, &target(100.0), MONO, &params(), wide).expect("feature");
     assert!((f.apex_rt - 100.0).abs() <= 1.0, "{f:?}");
     let valley = 100.0 + 2.0 * SIGMA_S;
-    assert!(f.rt_stop <= valley + 1.5 && f.rt_stop >= valley - 1.5, "{f:?}");
-    assert!((f.apex_rt - f.rt_start - BOUND_PEAK_SDS * SIGMA_S).abs() <= 1.0, "{f:?}");
+    assert!(f.rt_stop >= valley && f.rt_stop <= valley + 3.0, "{f:?}");
+    assert!(
+        f.rt_stop < f.apex_rt + reach - 5.0,
+        "the valley ends it, not the reach: {f:?}"
+    );
+    assert!((f.apex_rt - f.rt_start - reach).abs() <= 1.0, "{f:?}");
 }
 
 #[test]
@@ -545,4 +602,11 @@ fn the_pattern_is_checked_on_the_recorded_areas_and_the_quantity_restores_the_fl
     let truth = gaussian_area(height) * 0.98;
     assert!(recorded < 0.8 * truth, "the recorded areas lose the flanks: {recorded} vs {truth}");
     assert!((f.area - truth).abs() / truth < 0.1, "{} vs {truth}", f.area);
+    let of_recorded = cosine(&f.isotope_areas, &ENVELOPE);
+    assert!((f64::from(f.cosine) - of_recorded).abs() < 1e-6, "{} vs {of_recorded}", f.cosine);
+    assert!(
+        f.cosine < 0.99,
+        "the weak isotopes were never recorded, unlike the envelope fit: {}",
+        f.cosine
+    );
 }

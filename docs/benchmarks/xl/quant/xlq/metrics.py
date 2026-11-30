@@ -393,18 +393,20 @@ def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
     A row of `a` and a row of `b` are one measurement when they name the same peptides, link
     sites and charge in the same run, their precursor m/z agree within SAME_PEAK_MZ_PPM (so that
     the same modified form is meant, not, say, the oxidised form of one tool and the plain form
-    of the other), each tool has one row of that form in the run, and the apex of `a` lies within
-    the peak bounds of `b`; a row that so matches more than one row of the other tool in its run
-    is ambiguous and left out (`ambiguous_pairs`), so that every pair is one to one. A level's
-    coverage counts distinct runs. A precursor is a form of `a`: its key and its m/z to 0.01, the same
-    at every level. On those rows each tool's step between neighbouring levels is summarised per
-    precursor (the means of its log2 values at the two levels, against the expected ratio), with
-    the bootstrap intervals of `_summary`; the precursors need `injections` matched values at
-    both levels (as for `dilution`). `contrast` is, per step, the paired bootstrap interval of
-    the difference of the two tools' median errors and of their spreads, the precursors
-    resampled jointly (`paired_contrast`). Differences between the tools here are differences of
-    measurement, not of which values each reports; the intervals are of these runs, not of
-    independent dilution experiments.
+    of the other), each tool has one row of that form (key and m/z to 0.01) in the run, and the
+    apex of `a` lies within the peak bounds of `b`; a row that so matches more than one row of the
+    other tool in its run is ambiguous and left out (`ambiguous_pairs`), so that every pair is one
+    to one. A level's coverage counts distinct runs. A precursor is the pair of the two tools' own
+    `precursor` keys, which name one precursor at every level: the m/z only decides, run by run,
+    which rows are one measurement, so a measured m/z that differs a little between runs does
+    not split a precursor. On those rows each tool's step between neighbouring levels is
+    summarised per precursor (the means of its log2 values at the two levels, against the
+    expected ratio), with the bootstrap intervals of `_summary`; the precursors need
+    `injections` matched values at both levels (as for `dilution`). `contrast` is, per step, the
+    paired bootstrap interval of the difference of the two tools' median errors and of their
+    spreads, the precursors resampled jointly (`paired_contrast`). Differences between the tools
+    here are differences of measurement, not of which values each reports; the intervals are of
+    these runs, not of independent dilution experiments.
     """
     need_a = [c for c in SAME_PEAK_COLUMNS if c not in a.columns]
     need_b = [c for c in (*SAME_PEAK_COLUMNS, "rt_start_s", "rt_stop_s") if c not in b.columns]
@@ -415,8 +417,8 @@ def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
         mz = pd.to_numeric(df["mono_mz"], errors="coerce")
         df = df.assign(key=_peak_key(df), mz=mz, form=_peak_key(df) + "@" + mz.round(2).map("{:.2f}".format))
         n = df.groupby(["run", "form"])["form"].transform("size")
-        df = df[n == 1][["run", "key", "form", "mz", *cols]]
-        sides.append(df.rename(columns={c: f"{c}_{side}" for c in ("form", "mz", *cols)}))
+        df = df[n == 1][["run", "key", "precursor", "form", "mz", *cols]]
+        sides.append(df.rename(columns={c: f"{c}_{side}" for c in ("precursor", "form", "mz", *cols)}))
     j = sides[0].merge(sides[1], on=["run", "key"])
     same_form = (j["mz_a"] - j["mz_b"]).abs() <= j["mz_a"] * SAME_PEAK_MZ_PPM * 1e-6
     other_form = int((~same_form).sum())
@@ -424,7 +426,8 @@ def same_peak_steps(a, b, level_of, injections=MIN_REPLICATES):
     j = j[(j["apex_rt_s_a"] >= j["rt_start_s_b"]) & (j["apex_rt_s_a"] <= j["rt_stop_s_b"])]
     ambiguous = j.duplicated(["run", "form_a"], keep=False) | j.duplicated(["run", "form_b"], keep=False)
     j = j[~ambiguous]
-    j = j.assign(level=j["run"].map(level_of), key=j["form_a"])
+    j = j.assign(level=j["run"].map(level_of),
+                 key=j["precursor_a"].astype(str) + "\t" + j["precursor_b"].astype(str))
     out = {"rows": int(len(j)), "precursors": int(j["key"].nunique()), "pairs_of_other_forms": other_form,
            "ambiguous_pairs": int(ambiguous.sum()), "steps": {}}
     levels = sorted(set(level_of.values()))

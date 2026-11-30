@@ -13,6 +13,7 @@ use model::peptide::Peptide;
 use quant::formula::Formula;
 use search::crosslinks::{Csm, PeptideHit, XlPeptide};
 use xl::crosslinker::Crosslinker;
+use xl::decoy::PairClass;
 
 use super::accept::{self, CohortFdr};
 use super::{Search, Settings, ENVELOPE_ISOTOPES, ISOTOPE_COVERAGE, MAX_ISOTOPES, MIN_ISOTOPES};
@@ -271,9 +272,12 @@ pub(super) fn build(
     let levels = search.levels;
     let qvalues = accept::qvalues(search, cohort);
     let mut builder = Builder::default();
-    let (mut no_rt, mut no_run) = (0usize, 0usize);
+    let (mut no_rt, mut no_run, mut not_in_cohort) = (0usize, 0usize, 0usize);
     for ((item, &row), q) in levels.csm_items.iter().zip(&levels.csm_rows).zip(qvalues) {
         let Some((match_q, q)) = q else {
+            if cohort.is_some() && item.class == PairClass::TT {
+                not_in_cohort += 1;
+            }
             continue;
         };
         if match_q > settings.xl_fdr || q > settings.xl_fdr {
@@ -315,6 +319,14 @@ pub(super) fn build(
             "{} accepted cross-link spectrum matches are not quantified (no retention time: \
              {no_rt}; no MS1 scans of their run: {no_run})",
             no_rt + no_run
+        );
+    }
+    if not_in_cohort > 0 {
+        log::warn!(
+            target: "xl-quant",
+            "{not_in_cohort} target cross-link spectrum matches have no spectrum or residue pair \
+             in the --xl-cohort-fdr tables and are not quantified: the cohort stage must have \
+             read these runs, searched with the same database and settings"
         );
     }
     let mut lib = builder.lib;

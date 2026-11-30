@@ -239,6 +239,7 @@ fn peaks_of(
                 run: m.run,
                 rt: f.apex_rt,
                 time: None,
+                component: None,
                 area: f.area,
             })
         })
@@ -338,14 +339,16 @@ pub(crate) fn run(
     };
     log_settings(&settings, cohort.is_some());
     let lib = library::build(search, cohort.as_ref(), runs, &settings);
+    let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
     if lib.matches.is_empty() {
         log::warn!(
             target: "xl-quant",
             "nothing to quantify: no target cross-link spectrum match with a retention time \
-             has a q-value and a residue-pair q-value at or below {}. --xl-fdr sets the \
-             threshold",
+             has a q-value and a residue-pair q-value at or below {}, so the quantity tables \
+             hold no rows. --xl-fdr sets the threshold",
             settings.xl_fdr
         );
+        tables::write(report_base, &lib, &[], &[], &run_names, &settings)?;
         return Ok(());
     }
     let several = runs.len() > 1;
@@ -363,6 +366,7 @@ pub(crate) fn run(
     if let Some(aligned) = &on_linear {
         for p in &mut peaks {
             p.time = aligned.time(p.run, p.rt);
+            p.component = p.time.and(aligned.component(p.run));
         }
     }
     let mut widths: Vec<f64> = matched.scales.iter().flatten().map(|s| s.sd_s).collect();
@@ -374,7 +378,6 @@ pub(crate) fn run(
     let groups = groups::cluster(&peaks, &lib, gap_s);
     let mut rows = identified_rows(&lib, &matched, &peaks, &groups);
     score_rows(&mut rows, &settings);
-    let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
     log::info!(
         target: "xl-quant",
         "{} matches of {} peptide pairs ({} ions) form {} elution groups ({} with resolved \
@@ -437,14 +440,24 @@ pub(crate) fn run(
                 align::MIN_LINE_ANCHORS
             );
         }
-    } else if settings.mbr {
-        log::info!(target: "xl-mbr", "--mbr needs two or more runs; nothing to transfer");
-    } else if several {
-        log::info!(
-            target: "xl-mbr",
-            "match-between-runs is off; pass --mbr to measure each cross-link in the runs that \
-             did not identify it"
-        );
+    } else {
+        let lost = claims::resolve(&mut rows, &settings);
+        if lost > 0 {
+            log::info!(
+                target: "xl-quant",
+                "{} identified values are the peak of another elution group and are not counted",
+                thousands(lost)
+            );
+        }
+        if settings.mbr {
+            log::info!(target: "xl-mbr", "--mbr needs two or more runs; nothing to transfer");
+        } else if several {
+            log::info!(
+                target: "xl-mbr",
+                "match-between-runs is off; pass --mbr to measure each cross-link in the runs \
+                 that did not identify it"
+            );
+        }
     }
     let written = tables::write(report_base, &lib, &groups, &rows, &run_names, &settings)?;
     let n = |evidence: Evidence| {

@@ -129,6 +129,7 @@ cd xl/quant                                                    # docs/benchmarks
 python3 -m xlq.fetch "$XLBENCH_DATA" --references-only         # FASTA and published outputs, 560 MB
 S=ref/HSA_BS3_DDA_dilution.sky
 python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --arm skyline_any_site:skyline-any-site:$S \
     --arm skyline:skyline:$S \
     --arm skyline_idotp0.7:'skyline?min_isotope_dotp=0.7':$S \
     --arm skyline_idotp0.9:'skyline?min_isotope_dotp=0.9':$S \

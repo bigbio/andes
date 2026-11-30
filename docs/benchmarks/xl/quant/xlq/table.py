@@ -86,13 +86,21 @@ def read(path, attempts=False, any_site=False):
             counts["not_accepted_scored"] = True
         else:
             df = df[accepted].reset_index(drop=True)
+    return drop_unresolved(df, counts, attempts or any_site, path), counts
+
+
+def drop_unresolved(df, counts, keep=False, source="table"):
+    """Drop the rows of a table with a `site_resolved` column that are not site-resolved, and
+    count them in `counts`: `site_unresolved`, and `residue_pairs_only_unresolved` for the
+    residue pairs that only such rows name. `keep` keeps them under the residue pair they name
+    and records that they are scored. A table without the column is returned whole."""
     if SITE_RESOLVED in df.columns:
-        resolved = is_true(df[SITE_RESOLVED], SITE_RESOLVED, path)
+        resolved = is_true(df[SITE_RESOLVED], SITE_RESOLVED, source)
         counts["site_unresolved"] = int((~resolved).sum())
         counts["residue_pairs_only_unresolved"] = int(
             len(set(df.loc[~resolved, "residue_pair"]) - set(df.loc[resolved, "residue_pair"])))
-        if attempts or any_site:
+        if keep:
             counts["site_unresolved_scored"] = True
         else:
             df = df[resolved].reset_index(drop=True)
-    return df, counts
+    return df

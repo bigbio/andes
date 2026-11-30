@@ -285,6 +285,7 @@ fn three_runs(
             run: m.run,
             rt: 700.0 + 55.0 * m.ion as f64 + OFFSET_S[m.run],
             time: None,
+            component: None,
             area: 10.0,
         })
         .collect();

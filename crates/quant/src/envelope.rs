@@ -29,6 +29,11 @@ const ACF_HALF: f64 = 0.5;
 /// The fewest grid steps of a pattern trace that an elution width is estimated from.
 const MIN_ACF_POINTS: usize = 8;
 
+/// The most grid steps of a pattern trace that an elution width is estimated from. A trace of
+/// a few minutes at the scan spacing of a run has a few hundred; the autocorrelation takes
+/// time quadratic in the steps, so a grid far finer than any run's scans is refused.
+const MAX_ACF_POINTS: usize = 1 << 14;
+
 /// The detection curve of a run is read from scans where the strongest isotope of an
 /// identified feature is at least this many detection limits high: its own noise then moves
 /// the intensity it predicts for a weak isotope of the same scan little.
@@ -168,14 +173,19 @@ pub fn pattern_trace(
 /// `exp(-t^2 / (4 s^2))`. Noise that is independent between scans adds to lag zero only, so
 /// the lags are taken relative to lag one: with `k` the lag, in grid steps, at which the
 /// autocorrelation is half of that at one step, `s = step * sqrt((k^2 - 1) / (4 ln 2))`.
-/// `None` when the trace is shorter than `MIN_ACF_POINTS` grid steps, holds no signal, or its
-/// autocorrelation does not fall to half within half of the trace.
+/// `None` when the trace is shorter than `MIN_ACF_POINTS` or longer than `MAX_ACF_POINTS`
+/// grid steps, holds no signal, or its autocorrelation does not fall to half within half of
+/// the trace.
 pub fn elution_sd_s(rt: &[f64], signal: &[f32], step_s: f64) -> Option<f64> {
     let (&first, &last) = (rt.first()?, rt.last()?);
     if rt.len() != signal.len() || !positive(step_s) || !positive(last - first) {
         return None;
     }
-    let n = ((last - first) / step_s).floor() as usize + 1;
+    let steps = ((last - first) / step_s).floor();
+    if steps >= MAX_ACF_POINTS as f64 {
+        return None;
+    }
+    let n = steps as usize + 1;
     if n < MIN_ACF_POINTS {
         return None;
     }
@@ -200,7 +210,7 @@ pub fn elution_sd_s(rt: &[f64], signal: &[f32], step_s: f64) -> Option<f64> {
         return None;
     }
     let mut previous = 1.0;
-    for k in 2..n / 2 {
+    for k in 2..=n / 2 {
         let r = at(k) / one;
         if r <= ACF_HALF {
             let crossing = (k - 1) as f64 + (previous - ACF_HALF) / (previous - r);
@@ -542,7 +552,8 @@ fn censored_area(
 /// The apex is the local maximum of the smoothed pattern signal next to the scan where that
 /// signal times a Gaussian prior around the anchor, of standard deviation
 /// `search.prior_sd_s` seconds, is largest. The peak is integrated `BOUND_PEAK_SDS` times
-/// `search.peak_sd_s` to either side of it, or to a valley before that. Every isotope of
+/// `search.peak_sd_s` to either side of it, or to a valley before that; a peak of one scan has
+/// no duration to integrate and gives no feature. Every isotope of
 /// `target.envelope` is traced; `params.n_isotopes` and
 /// `params.min_mono_share` are not read. `area` is the envelope amplitude, over
 /// `target.isotope_share`, in the censored isotope areas (`censored_area` with
@@ -580,7 +591,7 @@ pub fn quantify_envelope(
     let apex = find_peak(&smooth, start, params.max_apex_climb)?.apex;
     let peak = bounds(&rt, &smooth, apex, BOUND_PEAK_SDS * search.peak_sd_s);
     let apex_intensity = smooth[peak.apex];
-    if apex_intensity <= 0.0 {
+    if apex_intensity <= 0.0 || peak.left == peak.right {
         return None;
     }
     let limits: Vec<f64> = (0..rt.len())

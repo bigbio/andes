@@ -176,15 +176,6 @@ fn monolink_in(table: &ReagentTable, db: &UnimodDb, token: &str) -> Option<Unimo
     }
 }
 
-const ELEMENTS: &[(&str, f64)] = &[
-    ("H", crate::mass::H),
-    ("C", crate::mass::C),
-    ("N", crate::mass::N),
-    ("O", crate::mass::O),
-    ("S", crate::mass::S),
-    ("P", crate::mass::P),
-];
-
 /// The signed element counts of a composition: `H(-2) O(-1)` removes atoms.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Elements {
@@ -233,20 +224,9 @@ pub fn composition_elements(composition: &str) -> Option<Elements> {
     Some(e)
 }
 
+/// The monoisotopic mass of a composition written as `H(10) C(8) O(2)` (`composition_elements`).
 pub fn composition_mass(composition: &str) -> Option<f64> {
-    let mut total = 0.0;
-    for tok in composition.split_whitespace() {
-        let (el, n) = match tok.find('(') {
-            Some(i) => {
-                let n: i32 = tok[i + 1..].strip_suffix(')')?.parse().ok()?;
-                (&tok[..i], n)
-            }
-            None => (tok, 1),
-        };
-        let m = ELEMENTS.iter().find(|(e, _)| *e == el)?.1;
-        total += m * n as f64;
-    }
-    Some(total)
+    composition_elements(composition).map(|e| e.monoisotopic_mass())
 }
 
 #[cfg(test)]
@@ -297,27 +277,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn element_counts_give_the_mass_of_every_bundled_composition() {
-        let mut checked = 0;
-        for r in &table().reagents {
-            for p in parts(r) {
-                let c = p.composition.as_deref().expect("composition");
-                let e =
-                    composition_elements(c).unwrap_or_else(|| panic!("{} {}: {c}", r.name, p.name));
-                assert!(
-                    (e.monoisotopic_mass() - mass_of(p)).abs() < 1e-9,
-                    "{} {}: {e:?} vs {}",
-                    r.name,
-                    p.name,
-                    mass_of(p)
-                );
-                checked += 1;
-            }
-        }
-        assert!(checked >= 20, "compositions checked: {checked}");
     }
 
     #[test]

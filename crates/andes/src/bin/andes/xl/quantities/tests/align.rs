@@ -58,6 +58,7 @@ fn peak(ion: usize, run: usize, rt: f64, area: f64) -> Peak {
         run,
         rt,
         time: None,
+        component: None,
         area,
     }
 }
@@ -74,6 +75,7 @@ fn group(members: Vec<usize>) -> Group {
             runs: 1,
             decisive_runs: 1,
             score: 1.0,
+            any_score: 1.0,
         }],
         resolved: true,
     }
@@ -214,6 +216,7 @@ fn cross_link_features_align_the_runs_when_the_linear_peptides_are_too_few() {
             run: m.run,
             rt: 700.0 + 55.0 * m.ion as f64 + RUN_OFFSET_S[m.run],
             time: None,
+            component: None,
             area: 10.0,
         })
         .collect();
@@ -341,6 +344,44 @@ fn a_thin_run_is_placed_on_the_time_scale_of_the_component_it_joins() {
         .expect("predicted");
     let expected = at(a_only_peptide) + THIN_OFFSET_S;
     assert!((rt - expected).abs() < 1.0, "{rt} vs {expected}");
+}
+
+/// A thin run joins the component it shares the most anchors with, unless no line fits that
+/// component's times: then the next one.
+#[test]
+fn a_thin_run_joins_the_next_component_when_the_first_fits_no_line() {
+    let n = MIN_LINE_ANCHORS as u32;
+    let flat: BTreeMap<u32, f64> = (0..n + 2).map(|p| (p, 500.0)).collect();
+    let sloped = |from: u32, count: u32| -> BTreeMap<u32, f64> {
+        (from..from + count)
+            .map(|p| (p, 100.0 * f64::from(p - from)))
+            .collect()
+    };
+    let own_of = |scales: &BTreeMap<u32, BTreeMap<u32, f64>>| -> Vec<(u32, f64)> {
+        scales
+            .values()
+            .flat_map(|times| {
+                times
+                    .iter()
+                    .map(|(&p, &t)| (p, 30.0 + 1.02 * t + f64::from(p % 2)))
+            })
+            .collect()
+    };
+    let size = BTreeMap::from([(0, 3), (1, 2)]);
+    let scales = BTreeMap::from([(0, flat), (1, sloped(100, n))]);
+    let (component, line) = placement(&own_of(&scales), &scales, &size, 1.0).expect("placed");
+    assert_eq!(
+        component, 1,
+        "all anchors of the first component are at one time"
+    );
+    assert_eq!(line.anchors, MIN_LINE_ANCHORS);
+    let scales = BTreeMap::from([(0, sloped(0, n + 2)), (1, sloped(100, n))]);
+    let (component, line) = placement(&own_of(&scales), &scales, &size, 1.0).expect("placed");
+    assert_eq!(
+        component, 0,
+        "a line fits the component of the most anchors"
+    );
+    assert_eq!(line.anchors, MIN_LINE_ANCHORS + 2);
 }
 
 #[test]

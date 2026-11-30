@@ -73,6 +73,7 @@ fn group(index: u32, support: &[usize], resolved: bool) -> Group {
                 runs: 1,
                 decisive_runs: 1,
                 score: 1.0,
+                any_score: 1.0,
             })
             .collect(),
         resolved,
@@ -274,4 +275,48 @@ fn the_tables_are_named_after_the_report_without_a_pin_extension() {
         sibling(Path::new("out/run.v2"), ".xl.features.parquet"),
         PathBuf::from("out/run.v2.xl.features.parquet")
     );
+}
+
+/// A run with nothing to quantify writes its tables with no rows over those of an earlier run
+/// under the same name, and leaves no partial file.
+#[test]
+fn a_run_with_nothing_to_quantify_replaces_the_tables_of_an_earlier_one() {
+    let lib = library();
+    let groups = vec![group(1, &[0], true)];
+    let rows = vec![row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0))];
+    let s = settings();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = dir.path().join("out.pin");
+    let earlier = write(&base, &lib, &groups, &rows, &["a"], &s).expect("written");
+    assert_eq!(earlier.residue_pairs, 1);
+    let empty = write(&base, &lib, &[], &[], &["a"], &s).expect("written");
+    assert_eq!(empty.residue_pairs, 0);
+    let rows_in = |name: &str| -> usize {
+        let path = sibling(&base, name);
+        let table = if name.ends_with("features.parquet") {
+            output::crosslinks::features::read_xl_features(&path)
+        } else {
+            output::crosslinks::residue_pairs::read_xl_residue_pair_quant(&path)
+        };
+        table
+            .expect("read")
+            .batches
+            .iter()
+            .map(|b| b.num_rows())
+            .sum()
+    };
+    assert_eq!(rows_in(".xl.features.parquet"), 0);
+    assert_eq!(rows_in(".xl.residue_pairs.quant.parquet"), 0);
+    let matrix =
+        std::fs::read_to_string(sibling(&base, ".xl.residue_pairs.quant.tsv")).expect("read");
+    assert_eq!(
+        matrix,
+        "residue_pair\tprotein_pair\tlink\tq_value\tn_precursors\ta\n"
+    );
+    let partial = std::fs::read_dir(dir.path())
+        .expect("list")
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".partial"))
+        .count();
+    assert_eq!(partial, 0);
 }

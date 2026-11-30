@@ -548,6 +548,35 @@ and 81 % of rows; seed 42):
   windows above were rejected for, at a larger E. coli cost. The weight that minimises error on
   the fragment's scale cannot see the fragment's own compression against the true ratio, which
   is what puts the accuracy optimum lower.
+- **No consistency criterion picks the accuracy optimum** (`ms1_snr.py`). The between-group to within-group
+  variance ratio of the mix (same groups, no labels) peaks at w = 0.30 on the module (5.41 against
+  4.29 at w = 0) and 0.35 on PXD071205 (4.65 against 3.68), seed 42: MS1's error that repeats
+  within a condition counts as signal.
+
+**A cross-run model of each ion with a constant interference term confirms the mechanism but
+costs more noise than it removes** (`ion_offset.py`, 3 seeds, finalize normalisation). Over a
+precursor's runs, ion i's area is fitted as P[r] s[i] + b[i], b[i] ≥ 0 the signal of another
+analyte the ion carries in every run:
+
+| arm, seeds 42 / 1 / 2 (range) | module median \|ε\| | H / Y / E | log2 Y / E | CV | PXD071205 median \|ε\| | H / Y / E | log2 Y / E | CV |
+|---|---|---|---|---|---|---|---|---|
+| finalize (xcorr8) | 0.2000–0.2007 | 0.184 / 0.236 / 0.413–0.415 | 0.88 / −1.70 | 0.130–0.131 | 0.1868–0.1879 | 0.168 / 0.232–0.233 / 0.385–0.386 | 0.90 / −1.72 | 0.125–0.126 |
+| areas less b | 0.2947–0.2958 | 0.275–0.276 / 0.340–0.343 / 0.440–0.447 | 1.11 / −2.02 | 0.184–0.185 | 0.2748–0.2749 | 0.253 / 0.307–0.308 / 0.504–0.507 | 1.03 / −2.16 | 0.176 |
+| less b / 2 | 0.2302–0.2310 | 0.218–0.219 / 0.250–0.251 / 0.381–0.384 | 0.98 / −1.84 | 0.151–0.152 | 0.2143–0.2145 | 0.198 / 0.245–0.247 / 0.366–0.367 | 0.96 / −1.92 | 0.146 |
+| b shrunk, study prior | 0.2426–0.2433 | 0.222–0.223 / 0.286–0.287 / 0.427–0.434 | 1.02 / −1.92 | 0.155 | 0.2253–0.2255 | 0.202 / 0.279–0.280 / 0.422–0.426 | 0.99 / −1.96 | 0.146 |
+| b shrunk, precursor's own ions | 0.2328–0.2341 | 0.222–0.223 / 0.247–0.249 / 0.384–0.385 | 0.94 / −1.76 | 0.153 | 0.2155–0.2157 | 0.200–0.201 / 0.247–0.248 / 0.354–0.357 | 0.91 / −1.86 | 0.145 |
+| P sum(s), b = 0 | 0.2225–0.2238 | 0.205–0.206 / 0.257–0.259 / 0.406–0.411 | 0.91 / −1.79 | 0.146–0.147 | 0.2056–0.2061 | 0.185–0.186 / 0.254 / 0.395–0.397 | 0.92 / −1.79 | 0.135–0.136 |
+
+- Removing b takes the module's ratios to the expected 1 / −2, so the remaining compression is
+  additive interference that repeats in every run, as `error_parts.py` suggested.
+- Six runs do not determine b. Where a precursor does not change, b is not identified at all,
+  and every estimate of it, shrunk by its sampling variance or not, adds noise to the human
+  precursors (|ε| 0.184 to 0.22). The best arm improves E. coli by 0.03 on both studies and
+  loses 0.033 and 0.028 on the median. The study prior (τ² 0.33 module, 0.20 PXD071205) is
+  smaller than the median sampling variance of an intercept (0.64 and 0.44).
+- A useful interference estimate has to come from evidence inside a run, where it does not need
+  the precursor to change. The cross-run fit can label it: on precursors that change, b is
+  identified.
 
 ## Cost (per job, 14 threads)
 

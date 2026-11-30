@@ -15,6 +15,21 @@ pub(super) const CV_MODEL_Q_EXACTIVE_HF_X: &str = "MS:1002634";
 pub(super) const CV_MODEL_Q_EXACTIVE_PLUS: &str = "MS:1002877";
 pub(super) const CV_MODEL_ORBITRAP_FUSION: &str = "MS:1002416";
 pub(super) const CV_MODEL_ORBITRAP_ASTRAL: &str = "MS:1003378";
+/// The generic SCIEX model term, which SCIEX's own mzML converter writes in place of the model.
+pub(super) const CV_MODEL_SCIEX: &str = "MS:1000121";
+/// SCIEX quadrupole time-of-flight models: TripleTOF 4600, 5600, 5600+, 6600, 6600+, X500R
+/// QTOF, ZenoTOF 7600, 7600+ and 8600.
+pub(super) const CV_MODELS_SCIEX_QTOF: [&str; 9] = [
+    "MS:1002583",
+    "MS:1000932",
+    "MS:1002584",
+    "MS:1002533",
+    "MS:1003456",
+    "MS:1002674",
+    "MS:1003293",
+    "MS:1003444",
+    "MS:1003443",
+];
 
 pub(super) const CV_MS_LEVEL: &str = "MS:1000511";
 pub(super) const CV_SCAN_TIME: &str = "MS:1000016";

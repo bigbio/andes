@@ -12,8 +12,8 @@ use super::attr_str;
 use super::cv::{
     CV_ANALYZER_FTICR, CV_ANALYZER_ION_TRAP, CV_ANALYZER_LINEAR_ION_TRAP, CV_ANALYZER_ORBITRAP,
     CV_ANALYZER_QUAD_ION_TRAP, CV_ANALYZER_RADIAL_LIT, CV_ANALYZER_TOF, CV_MODEL_ORBITRAP_ASTRAL,
-    CV_MODEL_ORBITRAP_FUSION, CV_MODEL_Q_EXACTIVE, CV_MODEL_Q_EXACTIVE_HF,
-    CV_MODEL_Q_EXACTIVE_HF_X, CV_MODEL_Q_EXACTIVE_PLUS, CV_MS_LEVEL,
+    CV_MODELS_SCIEX_QTOF, CV_MODEL_ORBITRAP_FUSION, CV_MODEL_Q_EXACTIVE, CV_MODEL_Q_EXACTIVE_HF,
+    CV_MODEL_Q_EXACTIVE_HF_X, CV_MODEL_Q_EXACTIVE_PLUS, CV_MODEL_SCIEX, CV_MS_LEVEL,
 };
 
 pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
@@ -257,6 +257,8 @@ fn instrument_model_type(acc: &str, name: &str) -> Option<InstrumentType> {
         | CV_MODEL_Q_EXACTIVE_HF_X
         | CV_MODEL_Q_EXACTIVE_PLUS
         | CV_MODEL_ORBITRAP_FUSION => Some(InstrumentType::QExactive),
+        CV_MODEL_SCIEX => Some(InstrumentType::TOF),
+        _ if CV_MODELS_SCIEX_QTOF.contains(&acc) => Some(InstrumentType::TOF),
         _ => {
             if name.to_ascii_lowercase().contains("astral") {
                 Some(InstrumentType::OrbitrapAstral)

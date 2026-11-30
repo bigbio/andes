@@ -203,6 +203,46 @@ fn detect_instrument_qexactive_model_cv_param() {
     assert_eq!(result, Some(InstrumentType::QExactive));
 }
 
+fn sciex_ic(model_acc: &str, model_name: &str) -> String {
+    format!(
+        r#"<instrumentConfiguration id="IC1">
+            <cvParam cvRef="MS" accession="{model_acc}" name="{model_name}" />
+            <componentList count="3">
+              <source order="1"><cvParam cvRef="MS" accession="MS:1000008" name="ionization type" /></source>
+              <analyzer order="2"><cvParam cvRef="MS" accession="MS:1000443" name="mass analyzer type" /></analyzer>
+              <detector order="3"><cvParam cvRef="MS" accession="MS:1000026" name="detector type" /></detector>
+            </componentList>
+          </instrumentConfiguration>"#
+    )
+}
+
+#[test]
+fn detect_instrument_sciex_converter_header_is_tof() {
+    let ic = sciex_ic("MS:1000121", "AB SCIEX instrument model");
+    let xml = wrap_with_instrument_configs(&ic, "IC1", &ms2_spectrum_with_ic_ref("IC1"));
+    assert_eq!(
+        detect_instrument_type(Cursor::new(xml)),
+        Some(InstrumentType::TOF)
+    );
+}
+
+#[test]
+fn detect_instrument_tripletof_model_is_tof() {
+    let ic = sciex_ic("MS:1002533", "TripleTOF 6600");
+    let xml = wrap_with_instrument_configs(&ic, "IC1", &ms2_spectrum_with_ic_ref("IC1"));
+    assert_eq!(
+        detect_instrument_type(Cursor::new(xml)),
+        Some(InstrumentType::TOF)
+    );
+}
+
+#[test]
+fn detect_instrument_qtrap_model_is_not_tof() {
+    let ic = sciex_ic("MS:1000931", "QTRAP 5500");
+    let xml = wrap_with_instrument_configs(&ic, "IC1", &ms2_spectrum_with_ic_ref("IC1"));
+    assert_eq!(detect_instrument_type(Cursor::new(xml)), None);
+}
+
 #[test]
 fn detect_instrument_astral_model_in_referenceable_param_group() {
     let xml = r#"<?xml version="1.0" encoding="utf-8"?>

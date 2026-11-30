@@ -362,3 +362,30 @@ fn a_weak_match_does_not_raise_the_score_that_orders_the_sites() {
         vec![(1, 12.0), (0, 9.0)]
     );
 }
+
+/// Two elution groups of one pair name the same sites with equal decisive support: the better
+/// weak match of one does not give it the sites, and neither is resolved.
+#[test]
+fn a_weak_match_does_not_decide_which_group_owns_the_sites() {
+    let decisive = DECISIVE_SITE_MARGIN;
+    let weak = DECISIVE_SITE_MARGIN - 0.5;
+    let lib = library(vec![
+        placed(0, 0, 0, 9.0, decisive),
+        placed(0, 0, 1, 30.0, weak),
+        placed(0, 0, 2, 9.0, decisive),
+        placed(0, 0, 3, 5.0, weak),
+    ]);
+    let peaks = vec![
+        peak(0, &lib, Some(100.0), 100.0, 5.0),
+        peak(1, &lib, Some(101.0), 101.0, 4.0),
+        peak(2, &lib, Some(400.0), 400.0, 3.0),
+        peak(3, &lib, Some(401.0), 401.0, 2.0),
+    ];
+    let groups = cluster(&peaks, &lib, 10.0);
+    assert_eq!(groups.len(), 2);
+    assert!(groups.iter().all(|g| g.sites() == 0));
+    assert!(
+        groups.iter().all(|g| !g.resolved),
+        "equal decisive support for one pair of sites resolves neither group"
+    );
+}

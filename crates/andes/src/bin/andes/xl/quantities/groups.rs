@@ -148,14 +148,20 @@ fn support_of(ids: &[usize], peaks: &[Peak], lib: &Library) -> Vec<Support> {
     support
 }
 
-/// Orders support by the runs with a decisive match, then by all runs, then by the best score
-/// of a decisive match, then by the best score of any match.
-fn stronger(a: &Support, b: &Support) -> std::cmp::Ordering {
+/// Orders support for the ownership of its sites between groups: by the runs with a decisive
+/// match, then by all runs, then by the best score of a decisive match. The score of a match
+/// below `DECISIVE_SITE_MARGIN` does not enter.
+fn claim(a: &Support, b: &Support) -> std::cmp::Ordering {
     a.decisive_runs
         .cmp(&b.decisive_runs)
         .then(a.runs.cmp(&b.runs))
         .then(a.score.total_cmp(&b.score))
-        .then(a.any_score.total_cmp(&b.any_score))
+}
+
+/// Orders the support of one group as `claim` does, then by the best score of any match, which
+/// only orders the sites a group is reported with.
+fn stronger(a: &Support, b: &Support) -> std::cmp::Ordering {
+    claim(a, b).then(a.any_score.total_cmp(&b.any_score))
 }
 
 fn group_of(pair: usize, scale: Scale, ids: &[usize], peaks: &[Peak], lib: &Library) -> Group {
@@ -186,21 +192,22 @@ fn group_of(pair: usize, scale: Scale, ids: &[usize], peaks: &[Peak], lib: &Libr
 }
 
 /// A group is resolved when the matches that place their link decisively assign one pair of
-/// sites, at least one does, and no other group on its time scale has more support for those
-/// sites. A match whose site margin is below `DECISIVE_SITE_MARGIN` neither confirms nor
-/// contradicts. Groups on two scales hold disjoint runs, so they do not compete for sites.
+/// sites, at least one does, and it has more support for those sites than any other group on
+/// its time scale (`claim`); two groups with equal support for the sites both stay unresolved.
+/// A match whose site margin is below `DECISIVE_SITE_MARGIN` neither confirms nor contradicts.
+/// Groups on two scales hold disjoint runs, so they do not compete for sites.
 fn resolve(groups: &mut [Group]) {
-    let mut owner: BTreeMap<(Scale, usize), (Support, usize)> = BTreeMap::new();
+    let mut owner: BTreeMap<(Scale, usize), (Support, Option<usize>)> = BTreeMap::new();
     for (g, group) in groups.iter().enumerate() {
         for s in &group.support {
             owner
                 .entry((group.scale, s.sites))
-                .and_modify(|kept| {
-                    if stronger(s, &kept.0).is_gt() {
-                        *kept = (*s, g);
-                    }
+                .and_modify(|kept| match claim(s, &kept.0) {
+                    std::cmp::Ordering::Greater => *kept = (*s, Some(g)),
+                    std::cmp::Ordering::Equal => kept.1 = None,
+                    std::cmp::Ordering::Less => {}
                 })
-                .or_insert((*s, g));
+                .or_insert((*s, Some(g)));
         }
     }
     for (g, group) in groups.iter_mut().enumerate() {
@@ -210,7 +217,7 @@ fn resolve(groups: &mut [Group]) {
                 only.sites == group.sites()
                     && owner
                         .get(&(group.scale, only.sites))
-                        .is_some_and(|kept| kept.1 == g)
+                        .is_some_and(|kept| kept.1 == Some(g))
             }
             _ => false,
         };

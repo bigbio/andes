@@ -358,9 +358,10 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
     table writes; a match below it neither confirms nor contradicts. A group is
     site-resolved when at least one of its decisive matches exists, all of them name one
     pair of sites, and no other group of the peptide pair on its time scale has more support
-    for those sites (runs with a decisive match, then all runs, then the best decisive score,
-    then the best score of any match). Groups of two alignment components, or of a run that
-    is not aligned, hold disjoint runs and do not compete. Only site-resolved groups enter a residue pair. Decisive is 4 score
+    for those sites (runs with a decisive match, then all runs, then the best decisive
+    score); two groups with equal support both stay unresolved, and a match below the margin
+    does not break the tie. Groups of two alignment components, or of a run that is not
+    aligned, hold disjoint runs and do not compete. Only site-resolved groups enter a residue pair. Decisive is 4 score
     points, from the Matzinger DSSO library searched with K, S, T, Y and the N-terminus: the
     14 of 2,765 matches below it named the designated residue in 71 % of cases, those above
     it in 99 %.

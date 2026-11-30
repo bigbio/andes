@@ -4,15 +4,19 @@
 //!
 //! Schema 1.1 adds the quantity columns [`QUANT_COLUMNS`] (nullable; a 1.0 table reads as
 //! having no quantities). They are kept apart from the evidence features, so they never enter
-//! the precursor PIN or the learned score.
+//! the precursor PIN or the learned score. Schema 1.2 adds the per-ion quantity columns
+//! [`ION_QUANT_COLUMNS`] (one list per row, empty for a row without per-ion quantities; an
+//! older table reads as having none).
 
 use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
 use arrow::array::{
-    Array, ArrayRef, BooleanArray, Float32Array, Float64Array, StringArray, UInt32Array, UInt8Array,
+    Array, ArrayRef, BooleanArray, Float32Array, Float64Array, ListArray, StringArray, UInt32Array,
+    UInt8Array,
 };
+use arrow::buffer::OffsetBuffer;
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
@@ -21,7 +25,7 @@ use parquet::arrow::ProjectionMask;
 use crate::versioned::{write_table, TableVersion, BATCH_ROWS};
 
 pub const DIA_PASS2_SCHEMA_MAJOR: u32 = 1;
-const SCHEMA_VERSION: &str = "1.1";
+const SCHEMA_VERSION: &str = "1.2";
 const TABLE: TableVersion = TableVersion {
     key: "andes.dia_pass2.schema",
     version: SCHEMA_VERSION,
@@ -34,6 +38,48 @@ const META: [&str; 8] = [
 /// Quantity columns of the table: the fragment quantity, the MS1 quantity and the number of
 /// fragments the fragment quantity sums.
 pub const QUANT_COLUMNS: [&str; 3] = ["quant_frag", "quant_ms1", "quant_n_frag"];
+/// Per-ion quantity columns: each ion's area above background, its background per cycle and
+/// its correlation with the other ions' summed trace.
+pub const ION_QUANT_COLUMNS: [&str; 3] = ["quant_ion_area", "quant_ion_background", "quant_ion_corr"];
+
+/// Per-ion quantities of every row, flattened: the ions of row `i` are
+/// `offsets[i]..offsets[i + 1]` of `area`, `background` and `corr`, in the row's predicted
+/// intensity order. Empty `offsets` means the table has none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IonQuantities {
+    pub offsets: Vec<usize>,
+    pub area: Vec<f32>,
+    pub background: Vec<f32>,
+    pub corr: Vec<f32>,
+}
+
+impl IonQuantities {
+    /// Appends one row's ions (`(area, background, corr)` each).
+    pub fn push_row(&mut self, ions: impl IntoIterator<Item = (f32, f32, f32)>) {
+        if self.offsets.is_empty() {
+            self.offsets.push(0);
+        }
+        for (a, b, c) in ions {
+            self.area.push(a);
+            self.background.push(b);
+            self.corr.push(c);
+        }
+        self.offsets.push(self.area.len());
+    }
+
+    /// The ion range of row `i`; empty when the table has no per-ion quantities.
+    pub fn row(&self, i: usize) -> std::ops::Range<usize> {
+        match (self.offsets.get(i), self.offsets.get(i + 1)) {
+            (Some(&a), Some(&b)) => a..b,
+            _ => 0..0,
+        }
+    }
+
+    /// Rows the offsets describe.
+    pub fn rows(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+}
 
 /// Column-wise pass-2 rows; `features` hold the evidence columns in a fixed order. The
 /// quantity vectors are either empty (no quantities: written as nulls) or one value per row.
@@ -54,6 +100,8 @@ pub struct Pass2Table {
     pub quant_ms1: Vec<Option<f64>>,
     /// Fragments summed into `quant_frag` (0 when it is `None`).
     pub quant_n_frag: Vec<u8>,
+    /// Per-ion quantities; empty (no rows) or one entry per row.
+    pub quant_ions: IonQuantities,
 }
 
 impl Pass2Table {
@@ -94,7 +142,36 @@ fn schema(features: &[(String, Vec<f32>)]) -> Arc<Schema> {
         Field::new(QUANT_COLUMNS[1], DataType::Float64, true),
         Field::new(QUANT_COLUMNS[2], DataType::UInt8, false),
     ]);
+    fields.extend(ION_QUANT_COLUMNS.map(|n| Field::new(n, ion_list_type(), false)));
     Arc::new(Schema::new(fields))
+}
+
+fn ion_list_type() -> DataType {
+    DataType::List(Arc::new(Field::new_list_field(DataType::Float32, false)))
+}
+
+/// One per-ion column of rows `r` as a list array (empty lists without per-ion quantities).
+fn ion_list(q: &IonQuantities, values: &[f32], r: std::ops::Range<usize>) -> Result<ArrayRef, String> {
+    let (offsets, vals): (Vec<i32>, Vec<f32>) = if q.offsets.is_empty() {
+        (vec![0; r.len() + 1], Vec::new())
+    } else {
+        let base = q.offsets[r.start];
+        let end = q.offsets[r.end];
+        let offsets = q.offsets[r.start..=r.end]
+            .iter()
+            .map(|&o| i32::try_from(o - base).map_err(|e| e.to_string()))
+            .collect::<Result<_, _>>()?;
+        (offsets, values[base..end].to_vec())
+    };
+    let field = Arc::new(Field::new_list_field(DataType::Float32, false));
+    let list = ListArray::try_new(
+        field,
+        OffsetBuffer::new(offsets.into()),
+        Arc::new(Float32Array::from(vals)),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(Arc::new(list))
 }
 
 pub fn write_pass2(path: &Path, t: &Pass2Table) -> Result<(), String> {
@@ -116,6 +193,19 @@ pub fn write_pass2_with(path: &Path, t: &Pass2Table, meta: &[(&str, String)]) ->
                 path.display()
             ));
         }
+    }
+    let q = &t.quant_ions;
+    if !q.offsets.is_empty()
+        && (q.rows() != n
+            || q.area.len() != q.background.len()
+            || q.area.len() != q.corr.len()
+            || q.offsets.last() != Some(&q.area.len()))
+    {
+        return Err(format!(
+            "{}: per-ion quantities describe {} rows for {n} rows",
+            path.display(),
+            q.rows()
+        ));
     }
     let opt = |v: &[Option<f64>], r: std::ops::Range<usize>| -> ArrayRef {
         if v.is_empty() {
@@ -148,6 +238,9 @@ pub fn write_pass2_with(path: &Path, t: &Pass2Table, meta: &[(&str, String)]) ->
         } else {
             t.quant_n_frag[r.clone()].to_vec()
         })));
+        for values in [&q.area, &q.background, &q.corr] {
+            cols.push(ion_list(q, values, r.clone())?);
+        }
         RecordBatch::try_new(sch.clone(), cols).map_err(|e| e.to_string())
     });
     write_table(path, &TABLE, SCHEMA_VERSION, sch.clone(), batches, meta)
@@ -262,6 +355,7 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
         .filter(|(_, n)| {
             META.contains(&n.as_str())
                 || QUANT_COLUMNS.contains(&n.as_str())
+                || ION_QUANT_COLUMNS.contains(&n.as_str())
                 || only.is_none_or(|o| o.contains(&n.as_str()))
         })
         .map(|(i, _)| i)
@@ -276,7 +370,11 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
     let feat_names: Vec<String> = keep
         .iter()
         .map(|&i| names[i].clone())
-        .filter(|n| !META.contains(&n.as_str()) && !QUANT_COLUMNS.contains(&n.as_str()))
+        .filter(|n| {
+            !META.contains(&n.as_str())
+                && !QUANT_COLUMNS.contains(&n.as_str())
+                && !ION_QUANT_COLUMNS.contains(&n.as_str())
+        })
         .collect();
     t.features = feat_names.iter().map(|n| (n.clone(), Vec::new())).collect();
     for b in reader {
@@ -332,6 +430,44 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
             }
             None => t.quant_n_frag.extend(std::iter::repeat_n(0, b.num_rows())),
         }
+        let lists: Vec<Option<&ListArray>> = ION_QUANT_COLUMNS
+            .iter()
+            .map(|n| b.column_by_name(n).map(|c| c.as_any().downcast_ref::<ListArray>().ok_or_else(|| bad(n))))
+            .map(Option::transpose)
+            .collect::<Result<_, _>>()?;
+        let q = &mut t.quant_ions;
+        if q.offsets.is_empty() {
+            q.offsets.push(0);
+        }
+        match lists.as_slice() {
+            [Some(area), Some(bg), Some(corr)] => {
+                let values = |l: &ListArray, n: &str| -> Result<Vec<f32>, String> {
+                    let a = l.values().as_any().downcast_ref::<Float32Array>().ok_or_else(|| bad(n))?;
+                    Ok(a.values().to_vec())
+                };
+                let (a, g, c) = (
+                    values(area, ION_QUANT_COLUMNS[0])?,
+                    values(bg, ION_QUANT_COLUMNS[1])?,
+                    values(corr, ION_QUANT_COLUMNS[2])?,
+                );
+                let offs = area.offsets();
+                if offs != bg.offsets() || offs != corr.offsets() {
+                    return Err(format!("{}: per-ion columns differ in length", path.display()));
+                }
+                for i in 0..b.num_rows() {
+                    let r = offs[i] as usize..offs[i + 1] as usize;
+                    q.push_row(r.map(|k| (a[k], g[k], c[k])));
+                }
+            }
+            _ => {
+                for _ in 0..b.num_rows() {
+                    q.push_row(std::iter::empty());
+                }
+            }
+        }
+    }
+    if t.quant_ions.area.is_empty() {
+        t.quant_ions = IonQuantities::default();
     }
     Ok(t)
 }
@@ -357,6 +493,13 @@ mod tests {
             quant_frag: vec![Some(1.5e6), None, Some(2.0e5)],
             quant_ms1: vec![Some(3.0e7), Some(1.0e4), None],
             quant_n_frag: vec![6, 0, 3],
+            quant_ions: {
+                let mut q = IonQuantities::default();
+                q.push_row([(1.0e6, 5.0, 0.9), (5.0e5, 0.0, 0.7)]);
+                q.push_row(std::iter::empty());
+                q.push_row([(2.0e5, 1.0, 0.4)]);
+                q
+            },
         }
     }
 
@@ -405,13 +548,40 @@ mod tests {
         t.quant_frag.clear();
         t.quant_ms1.clear();
         t.quant_n_frag.clear();
+        t.quant_ions = IonQuantities::default();
         write_pass2(&p, &t).unwrap();
         let r = read_pass2(&p, None).unwrap();
         assert_eq!(r.features, t.features);
         assert_eq!(r.quant_frag, vec![None; 3]);
         assert_eq!(r.quant_ms1, vec![None; 3]);
         assert_eq!(r.quant_n_frag, vec![0; 3]);
+        assert_eq!(r.quant_ions, IonQuantities::default());
         t.quant_frag = vec![Some(1.0)];
         assert!(write_pass2(&p, &t).is_err(), "a quantity column of the wrong length");
+    }
+
+    #[test]
+    fn per_ion_quantities_round_trip_across_batches_and_check_their_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("run.dia_pass2.parquet");
+        let n = BATCH_ROWS + 3;
+        let mut t = Pass2Table::default();
+        for i in 0..n {
+            t.spec_id.push(format!("r_{i}"));
+            t.run.push(0);
+            t.decoy.push(i % 2 == 1);
+            t.charge.push(2);
+            t.peptide.push("-.PEPTIDEK.-".into());
+            t.proteins.push("P1".into());
+            t.seq.push("PEPTIDEK".into());
+            t.prec_mz.push(464.7);
+            t.quant_ions.push_row((0..i % 4).map(|j| (i as f32, j as f32, 0.5)));
+        }
+        write_pass2(&p, &t).unwrap();
+        let r = read_pass2(&p, None).unwrap();
+        assert_eq!(r.quant_ions, t.quant_ions);
+        assert_eq!(r.quant_ions.row(n - 1).len(), (n - 1) % 4);
+        t.quant_ions.push_row([(1.0, 1.0, 1.0)]);
+        assert!(write_pass2(&p, &t).is_err(), "per-ion rows of the wrong count");
     }
 }

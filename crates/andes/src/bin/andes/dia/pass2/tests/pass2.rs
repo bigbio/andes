@@ -277,11 +277,23 @@ fn xfer_column_marks_transferred_rows() {
             .collect(),
         joint: vec![vec![0.0; 3]; crate::dia::joint::COLUMNS.len()],
         quant: vec![
-            RowQuant::default(),
+            RowQuant {
+                ions: Some(IonQuant {
+                    n: 2,
+                    area: [3.0; TOP_IONS],
+                    background: [1.0; TOP_IONS],
+                    corr: [0.5; TOP_IONS],
+                }),
+                ..RowQuant::default()
+            },
             RowQuant {
                 frag: Some(5.0),
                 n_frag: 2,
                 ms1: Some(7.0),
+                ions: Some(IonQuant {
+                    n: 1,
+                    ..IonQuant::default()
+                }),
             },
             RowQuant::default(),
         ],
@@ -294,7 +306,31 @@ fn xfer_column_marks_transferred_rows() {
     assert_eq!(t.quant_frag, vec![None, Some(5.0), None]);
     assert_eq!(t.quant_ms1, vec![None, Some(7.0), None]);
     assert_eq!(t.quant_n_frag, vec![0, 2, 0]);
+    assert_eq!(t.quant_ions.rows(), 3);
+    assert_eq!(t.quant_ions.row(0).len(), 2);
+    assert_eq!(t.quant_ions.area, vec![3.0, 3.0]);
+    assert!(t.quant_ions.row(1).is_empty(), "a decoy row has no per-ion quantities");
+    assert!(t.quant_ions.row(2).is_empty());
     assert!(t.features.iter().all(|(n, _)| !n.starts_with("quant")));
+}
+
+#[test]
+fn ion_correlations_follow_the_shared_elution_profile() {
+    let g = gauss(41, 20.0, 2.0);
+    let valid = [true; 41];
+    let mut traces: Vec<Vec<f32>> = (0..4)
+        .map(|j| g.iter().map(|v| v * 100.0 * (j + 1) as f32).collect())
+        .collect();
+    traces.push(gauss(41, 26.0, 2.0).iter().map(|v| v * 100.0).collect());
+    let c = ion_correlations(&traces, &valid, 20, 6);
+    assert!(c[..4].iter().all(|&r| r > 0.95), "{c:?}");
+    assert!(c[4] < c[0], "an ion eluting elsewhere correlates less: {c:?}");
+    assert_eq!(ion_correlations(&traces, &[false; 41], 20, 6), vec![0.0; 5]);
+    let a = ion_areas(&traces, &valid, 17..24, 3);
+    let (frag, n) = fragment_sum(&a);
+    assert_eq!(n, 5);
+    let want: f64 = a.iter().flatten().map(|x| x.0).sum();
+    assert!((frag.unwrap() - want).abs() < 1e-9 * want);
 }
 
 /// Gaussian elution profile over `cycles` cycles, apex at `apex`, sd `sd` cycles.
@@ -417,6 +453,12 @@ fn transferred_row_at_window_edge_is_missing() {
     assert_eq!(t.rt(&w, win.start + 3), rt[33], "the window is centred on the trace maximum");
     assert_eq!(q.n_frag, 6);
     assert!(q.frag.is_some_and(|v| v > 0.0));
+    let ions = q.ions.unwrap();
+    assert_eq!(usize::from(ions.n), n.ions.len().min(TOP_IONS));
+    let top: f64 = (0..usize::from(ions.n).min(QUANT_TOP_FRAGMENTS))
+        .map(|j| f64::from(ions.area[j]))
+        .sum();
+    assert!((top - q.frag.unwrap()).abs() <= 1e-5 * top, "per-ion areas sum to the quantity");
 }
 
 #[test]

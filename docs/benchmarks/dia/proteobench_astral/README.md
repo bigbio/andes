@@ -240,6 +240,84 @@ the module. Precursors in at least 3 of 6 runs; seeds 42 / 1 / 2:
 - The fragment × MS1 weight tuned on the module (0.15) also helps here (−0.009), again at a
   cost on E. coli (0.377 against 0.367). It stays open until its weight comes from the data.
 
+## 2026-11-30 (3): DIA-NN on the same runs, and normalising on the stable half
+
+**DIA-NN reference.** DIA-NN 2.5.0 ran on both studies from the same raw files
+([`diann_ref.sh`](diann_ref.sh): ThermoRawFileParser to mzML, then one library-free run with
+`--fasta-search --predictor --reanalyse --rt-profiling`, the module's enzyme, lengths, charges
+and modifications; 33 min and 18.8 GB on 32 threads). Scored with the same quick metric
+([`diann_score.py`](diann_score.py)) at `Q.Value` ≤ 0.01:
+
+| study | quantity | precursors | median \|ε\| | human / yeast / E. coli | median log2 H / Y / E | CV |
+|---|---|---|---|---|---|---|
+| module | `Precursor.Normalised` | 122,916 | 0.2137 | 0.199 / 0.239 / 0.382 | +0.01 / +0.96 / −1.69 | 0.160 |
+| module | `Precursor.Quantity` | 122,916 | 0.2266 | 0.214 / 0.249 / 0.366 | −0.04 / +0.91 / −1.76 | 0.159 |
+| PXD071205 | `Precursor.Normalised` | 162,102 | 0.1820 | 0.164 / 0.216 / 0.384 | −0.00 / +0.88 / −1.64 | 0.136 |
+| PXD071205 | `Precursor.Quantity` | 162,102 | 0.3157 | 0.313 / 0.278 / 0.662 | +0.28 / +1.17 / −1.34 | 0.143 |
+
+- This run is deeper than the leaderboard entry on the module (123k against 104k precursors,
+  with `--reanalyse`) and scores 0.214 against its 0.207: depth costs accuracy on this metric.
+- DIA-NN's normalisation does most of its work on PXD071205: its raw quantity is 0.316 there.
+
+**On the same precursors** ([`compare.py`](compare.py); a precursor is its stripped sequence,
+its number of oxidations and its charge, quantified in at least 3 runs by both tools; andes at
+f0b323c7, seed 42):
+
+| study | precursors (andes / DIA-NN / both) | andes, shared | DIA-NN, shared | andes only | DIA-NN only |
+|---|---|---|---|---|---|
+| module | 117,875 / 125,767 / 106,685 | 0.2020 (0.185 / 0.241 / 0.370) | 0.1948 (0.184 / 0.213 / 0.340) | 0.365 | 0.393 |
+| PXD071205 | 157,844 / 165,633 / 144,018 | 0.1909 (0.172 / 0.242 / 0.337) | 0.1690 (0.155 / 0.196 / 0.345) | 0.398 | 0.327 |
+
+- On shared precursors the gap is in the normalisation and in yeast: andes's median human log2
+  ratio is −0.07 on both studies where DIA-NN's is 0.00 to +0.01, so every species is shifted
+  by the same 0.07, and the yeast ratio is more compressed (+0.85 against +0.98 / +0.90). E.
+  coli is on par (better on PXD071205).
+- The −0.07 human offset is the signature of a normalisation pulled by the changing species:
+  the median over all shared precursors mixes 65 % unchanged human with yeast and E. coli that
+  move in opposite directions by different amounts.
+
+**Normalising on the stable half (commit c8102612).** Finalize now fits the run factors twice:
+once over all precursors quantified in every run (as before), then again over the half whose
+deviation left by the first fit varies least over the runs, chosen within equal-count RT strata
+(as many as the first fit's bins). Offline with [`rt_norm.py`](rt_norm.py), seeds 42 / 1 / 2:
+
+| study | normalisation | median \|ε\| | human / yeast / E. coli (seed 42) | median log2 H / Y / E |
+|---|---|---|---|---|
+| module | RT bins over all shared (f0b323c7) | 0.2125 / 0.2116 / 0.2119 | 0.194 / 0.256 / 0.396 | −0.071 / +0.84 / −1.75 |
+| module | RT bins over the stable half | 0.2028 / 0.2017 / 0.2023 | 0.186 / 0.238 / 0.415 | −0.026 / +0.88 / −1.71 |
+| module | the same, stratified by RT | 0.2030 / 0.2020 / 0.2025 | 0.186 / 0.239 / 0.414 | −0.025 / +0.88 / −1.71 |
+| module | the most stable quarter | 0.2047 / 0.2036 / 0.2039 | 0.187 / 0.242 / 0.407 | −0.037 / +0.87 / −1.72 |
+| PXD071205 | RT bins over all shared (f0b323c7) | 0.2015 / 0.2020 / 0.2021 | 0.182 / 0.257 / 0.364 | −0.074 / +0.84 / −1.79 |
+| PXD071205 | RT bins over the stable half | 0.1891 / 0.1895 / 0.1899 | 0.170 / 0.234 / 0.389 | −0.016 / +0.90 / −1.73 |
+| PXD071205 | the same, stratified by RT | 0.1890 / 0.1895 / 0.1899 | 0.170 / 0.234 / 0.389 | −0.016 / +0.90 / −1.73 |
+| PXD071205 | the most stable quarter | 0.1909 / 0.1914 / 0.1913 | 0.171 / 0.238 / 0.383 | −0.026 / +0.89 / −1.75 |
+
+- The half is the median split, not a tuned fraction; the quarter is worse on both studies.
+  Stratifying by RT changes the numbers by at most 3e-4 here but keeps a strong RT drift fitted
+  where noise is low (a unit test without strata fails).
+- Human and yeast improve on every seed of both studies; E. coli loses 0.019 to 0.025 because
+  the human level moves to about 0 and E. coli is the most compressed species: its ratio now
+  shows the quantity's own compression (−1.71 against −2), no longer hidden by the offset.
+
+**End to end (commit c8102612, finalize on the same search and extract tables):**
+
+| study | median \|ε\|, seeds 42 / 1 / 2 | human / yeast / E. coli (seed 42) | bins chosen | finalize |
+|---|---|---|---|---|
+| module | 0.2032 / 0.2020 / 0.2026 | 0.186 / 0.240 / 0.413 | 13 / 21 / 54 | 45–48 min, 45.7–46.7 GB |
+| PXD071205 | 0.1891 / 0.1899 / 0.1899 | 0.170 / 0.234 / 0.389 | 354 / 221 / 221 | 47–49 min, 42.5–43.0 GB |
+
+- The offline numbers to 7e-4. The refit uses 43k of 86k shared precursors on the module and
+  61k of 122k on PXD071205.
+- Official `proteobench` 0.17.6 score of the module, seed 42: **116,055 precursors, median
+  |ε| 0.2032** (human 0.1864, yeast 0.2400, E. coli 0.4130), CV 0.132. DIA-NN's leaderboard
+  entry: 0.207 at 104k.
+- On the precursors both tools quantify (seed 42): module andes 0.1928 against DIA-NN 0.1948
+  (human 0.177 / 0.184, yeast 0.225 / 0.213, E. coli 0.388 / 0.340); PXD071205 andes 0.1779
+  against 0.1690 (0.160 / 0.155, 0.221 / 0.196, 0.359 / 0.345). Over all precursors
+  PXD071205 stays behind DIA-NN's run (0.189 against 0.182). What is left is yeast and E. coli
+  compression in the fragment quantity: the median log2 ratios are +0.88 to +0.91 for yeast
+  and −1.71 to −1.76 for E. coli, against +1 and −2.
+
 ## Cost (per job, 14 threads)
 
 | step | wall | peak RSS |

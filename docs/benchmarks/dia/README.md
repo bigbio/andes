@@ -661,9 +661,13 @@ with a median |ε| of 0.270 and a median CV of 0.164. DIA-NN 2.5.0's leaderboard
 0.207 and 0.150. With each ion's background subtracted (main) the same study measures 0.236, and
 with the 8 best co-eluting ions chosen across the study (2026-11-30) 0.225 at 116k precursors, CV
 0.132. Normalising each run along retention time (bins chosen by cross-validation) takes it to
-0.212 (seeds 0.2123 / 0.2114 / 0.2116, finalize end to end; official score 0.2123 at 116,055). Verdicts: well ahead on
-depth, ahead on CV, on par for human (0.194 vs 0.195), behind on ratio accuracy by 0.005 overall
-(yeast 0.256 vs 0.226, E. coli 0.395 vs 0.327: the changing species stay compressed). The
+0.212 (seeds 0.2123 / 0.2114 / 0.2116, finalize end to end; official score 0.2123 at 116,055). Fitting
+those factors again over the more stable half of the shared precursors, so that the changing
+species no longer pull them, takes it to 0.203 (seeds 0.2032 / 0.2020 / 0.2026; official score
+0.2032 at 116,055). Verdicts: well ahead on depth, ahead on CV, ahead on ratio accuracy overall
+(0.203 vs 0.207) and for human (0.186 vs 0.195), behind for yeast (0.240 vs 0.226) and E. coli
+(0.413 vs 0.327): the changing species stay compressed. On a held-out study (PXD071205) andes
+measures 0.189 against 0.182 for DIA-NN 2.5.0 run on the same files. The
 fragment quantity is the default; it beat the MS1 quantity on
 both error and depth. Details, every arm, cost and limits:
 [proteobench_astral/README.md](proteobench_astral/README.md).

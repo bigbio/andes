@@ -993,10 +993,13 @@ rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above)
   log2 factor is the median deviation from the precursors' means in each of B equal-count
   retention-time bins, interpolated between bins. B is chosen from the data by two-fold
   cross-validation (candidates 1, 2, 3, 5, 8, 13, ..., while every bin holds at least 20
-  precursors); the log names B and the
+  precursors). The factors are then fitted again over the more stable half of those
+  precursors: within each retention-time stratum, those whose deviation left by the first fit
+  varies least over the runs. Precursors that change between conditions then no longer pull
+  the factors away from the unchanged majority. The log names B, the precursors used and the
   range of each run's factor.
-- On that module the study measures a median |ε| of 0.212 at 116k precursors (DIA-NN 2.5.0:
-  0.207 at 104k); E. coli log2(A/B) measures −1.75 against −2. See
+- On that module the study measures a median |ε| of 0.203 at 116k precursors (DIA-NN 2.5.0:
+  0.207 at 104k); E. coli log2(A/B) measures −1.71 against −2. See
   [the benchmark](docs/benchmarks/dia/proteobench_astral/README.md).
 
 **Resources.** Per Astral run (15 min gradient, 3.5 million nominees): the search with `--dia

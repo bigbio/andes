@@ -39,7 +39,9 @@
 //! normalised run, a run's deviation is its log2 quantity minus the precursor's mean over those
 //! runs; the run's log2 factor is the median deviation in each of B equal-count retention-time
 //! bins, linearly interpolated between bin centres (B = 1: one median-level factor). B is
-//! chosen from the data by two-fold cross-validation ([`rt_bins`]). A
+//! chosen from the data by two-fold cross-validation ([`rt_bins`]). The factors are then refitted
+//! over the more stable half of those precursors ([`stable_half`]), so precursors that change
+//! between conditions do not pull them. A
 //! run that shares too few quantified precursors with the others (fewer than
 //! [`MIN_SHARED_PRECURSORS`] in every remaining run) is dropped from the shared set one at a
 //! time, fewest shared first, and left unscaled.

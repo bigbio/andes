@@ -35,8 +35,11 @@
 //! precursor's top predicted ions, the [`STUDY_QUANT_IONS`] with the highest median co-elution
 //! correlation over its reported runs are summed (areas above background), the same ions in
 //! every run. `quantity` is the [`DEFAULT_QUANTITY`] arm; `quantity_normalized` divides it by
-//! the run's median-level factor, `2^d` with `d` the median over the precursors quantified in
-//! every normalised run of the run's log2 quantity minus the precursor's mean over those runs. A
+//! the run's factor at the row's apex retention time. Over the precursors quantified in every
+//! normalised run, a run's deviation is its log2 quantity minus the precursor's mean over those
+//! runs; the run's log2 factor is the median deviation in each of B equal-count retention-time
+//! bins, linearly interpolated between bin centres (B = 1: one median-level factor). B is
+//! chosen from the data by two-fold cross-validation ([`rt_bins`]). A
 //! run that shares too few quantified precursors with the others (fewer than
 //! [`MIN_SHARED_PRECURSORS`] in every remaining run) is dropped from the shared set one at a
 //! time, fewest shared first, and left unscaled.
@@ -90,8 +93,12 @@ impl QuantArm {
 const QUANT_ARMS: [QuantArm; 2] = [QuantArm::Fragment, QuantArm::Ms1];
 /// The arm reported as `quantity` (and normalised).
 pub(crate) const DEFAULT_QUANTITY: QuantArm = QuantArm::Fragment;
-/// Precursors quantified in every normalised run that median-level normalisation needs.
+/// Precursors quantified in every normalised run that median-level normalisation needs, and
+/// the fewest per bin of a retention-time normalisation curve.
 const MIN_SHARED_PRECURSORS: usize = 20;
+/// Candidate bin counts of the retention-time normalisation curves; the data choose one by
+/// two-fold cross-validation ([`rt_bins`]).
+const RT_NORM_BINS: [usize; 9] = [1, 2, 3, 5, 8, 12, 20, 32, 50];
 /// Ions summed into a precursor's study fragment quantity: those with the highest median
 /// co-elution correlation over its reported runs.
 const STUDY_QUANT_IONS: usize = 8;
@@ -109,17 +116,21 @@ pub(crate) struct QuantCandidate {
     ms1: Option<f64>,
     /// Per-ion (area above background, co-elution correlation), predicted intensity order.
     ions: Vec<(f32, f32)>,
+    /// Apex retention time in the run (`p2_rtstar`, minutes; NaN without one).
+    rt_min: f32,
 }
 
 /// A reported row of the quantity table with its candidate's per-ion quantities.
 pub(crate) struct Reported {
     pub(crate) row: DiaQuantRow,
     pub(crate) ions: Vec<(f32, f32)>,
+    pub(crate) rt_min: f32,
 }
 
 /// The target rows of a pass-2 table with their quantities.
 pub(crate) fn quant_candidates(t: &Pass2Table) -> Vec<QuantCandidate> {
     let xfer = t.feature(crate::dia::pass2::XFER_COLUMN);
+    let rt = t.feature(RTSTAR);
     let q = &t.quant_ions;
     (0..t.len())
         .filter(|&i| !t.decoy[i])
@@ -132,6 +143,7 @@ pub(crate) fn quant_candidates(t: &Pass2Table) -> Vec<QuantCandidate> {
             frag: t.quant_frag.get(i).copied().flatten(),
             ms1: t.quant_ms1.get(i).copied().flatten(),
             ions: q.row(i).map(|k| (q.area[k], q.corr[k])).collect(),
+            rt_min: rt.map_or(f32::NAN, |v| v[i]),
         })
         .collect()
 }
@@ -182,6 +194,7 @@ pub(crate) fn reported_rows(
                 quantity_normalized: None,
             },
             ions: c.ions.clone(),
+            rt_min: c.rt_min,
         })
         .collect()
 }
@@ -244,19 +257,24 @@ pub(crate) fn study_fragment_quantities(rows: &mut [Reported]) -> usize {
     changed
 }
 
-/// Sets `quantity_normalized` of every row (module doc); returns each run's factor (`None`
-/// for a run left unscaled), runs by `stems` order.
-pub(crate) fn normalise(rows: &mut [DiaQuantRow], stems: &[String]) -> Vec<Option<f64>> {
+/// A precursor's quantified runs: (run, log2 quantity, apex retention time in minutes).
+type Cells = Vec<(usize, f64, f64)>;
+
+/// Sets `quantity_normalized` of every row (module doc); `rt_min[i]` is the apex retention time
+/// of `rows[i]` in its run (minutes, NaN when unknown). Returns each run's median-level factor
+/// (`None` for a run left unscaled), runs by `stems` order.
+pub(crate) fn normalise(rows: &mut [DiaQuantRow], rt_min: &[f32], stems: &[String]) -> Vec<Option<f64>> {
     use std::collections::BTreeMap;
     let run_of: BTreeMap<&str, usize> = stems.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
-    let mut by_key: BTreeMap<(String, u8), Vec<(usize, f64)>> = BTreeMap::new();
-    for r in rows.iter() {
+    let mut by_key: BTreeMap<(String, u8), Cells> = BTreeMap::new();
+    for (i, r) in rows.iter().enumerate() {
         if let (Some(&run), Some(v)) = (run_of.get(r.filename.as_str()), r.quantity) {
             if v > 0.0 && v.is_finite() {
+                let rt = rt_min.get(i).map_or(f64::NAN, |&t| f64::from(t));
                 by_key
                     .entry((r.peptide.clone(), r.charge))
                     .or_default()
-                    .push((run, v.log2()));
+                    .push((run, v.log2(), rt));
             }
         }
     }
@@ -266,9 +284,9 @@ pub(crate) fn normalise(rows: &mut [DiaQuantRow], stems: &[String]) -> Vec<Optio
         if active.len() < 2 {
             break Vec::new();
         }
-        let shared: Vec<&Vec<(usize, f64)>> = by_key
-            .values()
-            .filter(|v| active.iter().all(|r| v.iter().any(|c| c.0 == *r)))
+        let shared: Vec<(&(String, u8), &Cells)> = by_key
+            .iter()
+            .filter(|(_, v)| active.iter().all(|r| v.iter().any(|c| c.0 == *r)))
             .collect();
         if shared.len() >= MIN_SHARED_PRECURSORS {
             break shared;
@@ -288,40 +306,184 @@ pub(crate) fn normalise(rows: &mut [DiaQuantRow], stems: &[String]) -> Vec<Optio
             active.remove(&drop);
         }
     };
-    let mut factor: Vec<Option<f64>> = vec![None; n_runs];
+    let mut level: Vec<Option<f64>> = vec![None; n_runs];
+    let mut curves: Vec<Option<RtCurve>> = (0..n_runs).map(|_| None).collect();
     if !shared.is_empty() {
-        let mut dev: Vec<Vec<f64>> = vec![Vec::new(); n_runs];
-        for v in &shared {
-            let cells: Vec<&(usize, f64)> = v.iter().filter(|c| active.contains(&c.0)).collect();
+        let mut dev: Vec<Vec<(f64, f64, bool)>> = vec![Vec::new(); n_runs];
+        for ((peptide, charge), v) in &shared {
+            let cells: Vec<&(usize, f64, f64)> = v.iter().filter(|c| active.contains(&c.0)).collect();
             let mean = cells.iter().map(|c| c.1).sum::<f64>() / cells.len() as f64;
+            let half = precursor_key(peptide, *charge, false) & 1 == 1;
             for c in cells {
-                dev[c.0].push(c.1 - mean);
+                dev[c.0].push((c.2, c.1 - mean, half));
             }
         }
         for &r in &active {
-            factor[r] = model::stats::median_mut(&mut dev[r], model::stats::Even::Mean).map(f64::exp2);
+            let mut d: Vec<f64> = dev[r].iter().map(|p| p.1).collect();
+            level[r] = model::stats::median_mut(&mut d, model::stats::Even::Mean);
+        }
+        let bins = rt_bins(&dev, &active);
+        for &r in &active {
+            let timed: Vec<(f64, f64)> = dev[r].iter().filter(|p| p.0.is_finite()).map(|p| (p.0, p.1)).collect();
+            curves[r] = rt_curve(timed, bins.chosen);
+        }
+        if bins.score_one.is_nan() {
+            log::info!(
+                target: "dia",
+                "quantities: median-level normalisation over the {} precursors quantified in \
+                 every normalised run (too few for {MIN_SHARED_PRECURSORS} per retention-time \
+                 bin and half)",
+                shared.len()
+            );
+        } else {
+            log::info!(
+                target: "dia",
+                "quantities: retention-time normalisation over {} bins of the {} precursors \
+                 quantified in every normalised run (two-fold cross-validation, held-out median \
+                 |deviation| {:.4} with 1 bin, {:.4} with {})",
+                bins.chosen,
+                shared.len(),
+                bins.score_one,
+                bins.score_chosen,
+                bins.chosen
+            );
         }
     }
     for (r, s) in stems.iter().enumerate() {
-        match factor[r] {
-            Some(f) => log::info!(
+        match (level[r], &curves[r]) {
+            (Some(l), Some(c)) => log::info!(
                 target: "dia",
-                "quantities, run {s}: median-level factor {f:.4} over {} precursors quantified \
-                 in every normalised run",
-                shared.len()
+                "quantities, run {s}: median-level factor {:.4}, over retention time {:.4} to {:.4}",
+                l.exp2(),
+                c.log2.iter().copied().fold(f64::INFINITY, f64::min).exp2(),
+                c.log2.iter().copied().fold(f64::NEG_INFINITY, f64::max).exp2()
             ),
-            None => log::info!(
+            (Some(l), None) => log::info!(
+                target: "dia",
+                "quantities, run {s}: median-level factor {:.4} (no apex retention times)",
+                l.exp2()
+            ),
+            _ => log::info!(
                 target: "dia",
                 "quantities, run {s}: left unscaled (fewer than {MIN_SHARED_PRECURSORS} \
                  quantified precursors shared with the other runs)"
             ),
         }
     }
-    for r in rows.iter_mut() {
-        let f = run_of.get(r.filename.as_str()).and_then(|&i| factor[i]).unwrap_or(1.0);
+    for (i, r) in rows.iter_mut().enumerate() {
+        let run = run_of.get(r.filename.as_str()).copied();
+        let rt = rt_min.get(i).map_or(f64::NAN, |&t| f64::from(t));
+        let d = run.and_then(|k| match (&curves[k], level[k]) {
+            (Some(c), _) if rt.is_finite() => Some(c.at(rt)),
+            (_, l) => l,
+        });
+        let f = d.map_or(1.0, f64::exp2);
         r.quantity_normalized = r.quantity.filter(|v| *v > 0.0 && v.is_finite()).map(|v| v / f);
     }
-    factor
+    level.into_iter().map(|l| l.map(f64::exp2)).collect()
+}
+
+/// A run's log2 normalisation factor over retention time: the median deviation of each
+/// equal-count bin at the bin's mean retention time, linearly interpolated between bins and
+/// constant beyond the outer ones.
+struct RtCurve {
+    centre_min: Vec<f64>,
+    log2: Vec<f64>,
+}
+
+impl RtCurve {
+    fn at(&self, rt_min: f64) -> f64 {
+        let c = &self.centre_min;
+        let i = c.partition_point(|&x| x <= rt_min);
+        if i == 0 {
+            return self.log2[0];
+        }
+        if i == c.len() {
+            return self.log2[c.len() - 1];
+        }
+        let span = c[i] - c[i - 1];
+        if span <= 0.0 {
+            return self.log2[i];
+        }
+        let w = (rt_min - c[i - 1]) / span;
+        self.log2[i - 1] + w * (self.log2[i] - self.log2[i - 1])
+    }
+}
+
+/// The curve of `points` (retention time in minutes, log2 deviation) over `bins` equal-count
+/// bins (the first `len % bins` one point larger); `None` without points.
+fn rt_curve(mut points: Vec<(f64, f64)>, bins: usize) -> Option<RtCurve> {
+    if points.is_empty() {
+        return None;
+    }
+    points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let bins = bins.clamp(1, points.len());
+    let (size, extra) = (points.len() / bins, points.len() % bins);
+    let mut centre_min = Vec::with_capacity(bins);
+    let mut log2 = Vec::with_capacity(bins);
+    let mut start = 0;
+    for b in 0..bins {
+        let end = start + size + usize::from(b < extra);
+        let part = &points[start..end];
+        centre_min.push(part.iter().map(|p| p.0).sum::<f64>() / part.len() as f64);
+        let mut d: Vec<f64> = part.iter().map(|p| p.1).collect();
+        log2.push(model::stats::median_mut(&mut d, model::stats::Even::Mean).unwrap_or(0.0));
+        start = end;
+    }
+    Some(RtCurve { centre_min, log2 })
+}
+
+/// The bin count of the normalisation curves and its held-out scores.
+struct RtBins {
+    chosen: usize,
+    score_one: f64,
+    score_chosen: f64,
+}
+
+/// Chooses the number of retention-time bins among [`RT_NORM_BINS`] by two-fold
+/// cross-validation: the shared precursors are split in halves by their key, the curves of
+/// every active run are fitted on one half and scored on the other (median absolute residual
+/// of the deviations, both directions, all runs pooled), and the lowest score wins (fewer bins
+/// on ties). A bin count is a candidate only when every bin of every half holds at least
+/// [`MIN_SHARED_PRECURSORS`] precursors. `dev[r]` holds run `r`'s (retention time, deviation,
+/// half) of the shared precursors.
+fn rt_bins(dev: &[Vec<(f64, f64, bool)>], active: &BTreeSet<usize>) -> RtBins {
+    let timed = |r: usize, h: bool| -> Vec<(f64, f64)> {
+        dev[r].iter().filter(|p| p.0.is_finite() && p.2 == h).map(|p| (p.0, p.1)).collect()
+    };
+    let smallest_half = active
+        .iter()
+        .flat_map(|&r| [timed(r, false).len(), timed(r, true).len()])
+        .min()
+        .unwrap_or(0);
+    let mut best = RtBins {
+        chosen: 1,
+        score_one: f64::NAN,
+        score_chosen: f64::NAN,
+    };
+    for &b in RT_NORM_BINS.iter().filter(|&&b| b * MIN_SHARED_PRECURSORS <= smallest_half) {
+        let mut residuals = Vec::new();
+        for h in [false, true] {
+            for &r in active {
+                let Some(c) = rt_curve(timed(r, h), b) else { continue };
+                residuals.extend(timed(r, !h).iter().map(|p| (p.1 - c.at(p.0)).abs()));
+            }
+        }
+        let Some(score) = model::stats::median_mut(&mut residuals, model::stats::Even::Mean) else {
+            continue;
+        };
+        if b == 1 {
+            best = RtBins {
+                chosen: 1,
+                score_one: score,
+                score_chosen: score,
+            };
+        } else if score < best.score_chosen {
+            best.chosen = b;
+            best.score_chosen = score;
+        }
+    }
+    best
 }
 
 /// Join key of a precursor across runs: a 128-bit hash of (peptide string, charge, decoy), the
@@ -839,8 +1001,10 @@ pub(crate) fn finalize(
          with the highest median co-elution correlation over the study",
         reported.len()
     );
+    let rt_min: Vec<f32> = reported.iter().map(|r| r.rt_min).collect();
     let mut quant_rows: Vec<DiaQuantRow> = reported.into_iter().map(|r| r.row).collect();
-    normalise(&mut quant_rows, stems);
+    normalise(&mut quant_rows, &rt_min, stems);
+    drop(rt_min);
     let quant_path = with_suffix(&a.output, ".dia_quant.parquet");
     write_dia_quant(
         &quant_path,
@@ -1061,6 +1225,7 @@ mod tests {
             frag,
             ms1: frag.map(|v| 10.0 * v),
             ions: Vec::new(),
+            rt_min: f32::NAN,
         }
     }
 
@@ -1129,6 +1294,7 @@ mod tests {
         Reported {
             row: qrow(run, pep, -1.0),
             ions: ions.to_vec(),
+            rt_min: f32::NAN,
         }
     }
 
@@ -1182,7 +1348,7 @@ mod tests {
         let mut missing = qrow("C", "M0", 1.0);
         missing.quantity = None;
         rows.push(missing);
-        let f = normalise(&mut rows, &stems);
+        let f = normalise(&mut rows, &[f32::NAN; 86], &stems);
         for (got, want) in f.iter().zip([1.0, 2.0, 0.5]) {
             assert!((got.unwrap() - want).abs() < 1e-9, "{got:?} vs {want}");
         }
@@ -1212,7 +1378,7 @@ mod tests {
             rows.push(qrow("B", &format!("P{p}"), 4.0 * base));
             rows.push(qrow("C", &format!("Q{p}"), 3.0 * base));
         }
-        let f = normalise(&mut rows, &stems);
+        let f = normalise(&mut rows, &[f32::NAN; 90], &stems);
         assert!((f[0].unwrap() - 0.5).abs() < 1e-9);
         assert!((f[1].unwrap() - 2.0).abs() < 1e-9);
         assert_eq!(f[2], None);
@@ -1222,8 +1388,46 @@ mod tests {
             }
         }
         let mut alone = vec![qrow("A", "P0", 7.0)];
-        assert_eq!(normalise(&mut alone, &stems), vec![None; 3]);
+        assert_eq!(normalise(&mut alone, &[f32::NAN], &stems), vec![None; 3]);
         assert_eq!(alone[0].quantity_normalized, Some(7.0));
+    }
+
+    #[test]
+    fn retention_time_drift_is_normalised_away() {
+        let stems: Vec<String> = ["A", "B"].iter().map(|s| s.to_string()).collect();
+        let mut rows = Vec::new();
+        let mut rt = Vec::new();
+        let n = 600;
+        for p in 0..n {
+            let t = 20.0 * p as f64 / n as f64;
+            let base = 1000.0 * (1 + p % 37) as f64;
+            rows.push(qrow("A", &format!("P{p}"), base));
+            rows.push(qrow("B", &format!("P{p}"), base * (t / 10.0).exp2()));
+            rt.extend([t as f32, t as f32]);
+        }
+        let spread = |rows: &[DiaQuantRow]| {
+            let lr: Vec<f64> = (n / 10..n - n / 10)
+                .map(|p| (rows[2 * p + 1].quantity_normalized.unwrap() / rows[2 * p].quantity_normalized.unwrap()).log2())
+                .collect();
+            lr.iter().fold(0f64, |m, v| m.max(v.abs()))
+        };
+        let mut flat = rows.clone();
+        normalise(&mut flat, &vec![f32::NAN; rt.len()], &stems);
+        assert!(spread(&flat) > 0.7, "median-level leaves the drift: {}", spread(&flat));
+        normalise(&mut rows, &rt, &stems);
+        assert!(spread(&rows) < 0.1, "drift left: {}", spread(&rows));
+    }
+
+    #[test]
+    fn rt_curve_interpolates_between_bin_centres() {
+        let pts: Vec<(f64, f64)> = (0..40).map(|i| (f64::from(i), if i < 20 { 0.0 } else { 1.0 })).collect();
+        let c = rt_curve(pts, 2).unwrap();
+        assert_eq!(c.centre_min, vec![9.5, 29.5]);
+        assert_eq!(c.at(-5.0), 0.0);
+        assert_eq!(c.at(19.5), 0.5);
+        assert_eq!(c.at(100.0), 1.0);
+        assert!(rt_curve(Vec::new(), 3).is_none());
+        assert_eq!(rt_curve(vec![(1.0, 2.0)], 5).unwrap().log2, vec![2.0]);
     }
 
     fn keys(rows: &[(&str, u8, bool, f32, f32)]) -> RunKeys {

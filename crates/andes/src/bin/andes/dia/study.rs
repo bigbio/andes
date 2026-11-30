@@ -31,10 +31,13 @@
 //! Finalize also writes `<base>.dia_quant.parquet` (`output::dia::quantities`): every target
 //! precursor of a run at reported q <= `--quant-fdr` with its pass-2 quantities, own and
 //! transferred rows alike (one row per peptide and charge, the lowest q), nothing below it.
-//! `quantity` is the [`DEFAULT_QUANTITY`] arm; `quantity_normalized` divides it by the run's
-//! median-level factor, `2^d` with `d` the median over the precursors quantified in every
-//! normalised run of the run's log2 quantity minus the precursor's mean over those runs. A run
-//! that shares too few quantified precursors with the others (fewer than
+//! The fragment quantity is chosen across the study ([`study_fragment_quantities`]): of a
+//! precursor's top predicted ions, the [`STUDY_QUANT_IONS`] with the highest median co-elution
+//! correlation over its reported runs are summed (areas above background), the same ions in
+//! every run. `quantity` is the [`DEFAULT_QUANTITY`] arm; `quantity_normalized` divides it by
+//! the run's median-level factor, `2^d` with `d` the median over the precursors quantified in
+//! every normalised run of the run's log2 quantity minus the precursor's mean over those runs. A
+//! run that shares too few quantified precursors with the others (fewer than
 //! [`MIN_SHARED_PRECURSORS`] in every remaining run) is dropped from the shared set one at a
 //! time, fewest shared first, and left unscaled.
 
@@ -89,6 +92,9 @@ const QUANT_ARMS: [QuantArm; 2] = [QuantArm::Fragment, QuantArm::Ms1];
 pub(crate) const DEFAULT_QUANTITY: QuantArm = QuantArm::Fragment;
 /// Precursors quantified in every normalised run that median-level normalisation needs.
 const MIN_SHARED_PRECURSORS: usize = 20;
+/// Ions summed into a precursor's study fragment quantity: those with the highest median
+/// co-elution correlation over its reported runs.
+const STUDY_QUANT_IONS: usize = 8;
 /// Metadata key of the DIA quantity table naming the default arm.
 const DEFAULT_ARM_KEY: &str = "andes.dia_quant.default";
 
@@ -101,11 +107,20 @@ pub(crate) struct QuantCandidate {
     transfer: bool,
     frag: Option<f64>,
     ms1: Option<f64>,
+    /// Per-ion (area above background, co-elution correlation), predicted intensity order.
+    ions: Vec<(f32, f32)>,
+}
+
+/// A reported row of the quantity table with its candidate's per-ion quantities.
+pub(crate) struct Reported {
+    pub(crate) row: DiaQuantRow,
+    pub(crate) ions: Vec<(f32, f32)>,
 }
 
 /// The target rows of a pass-2 table with their quantities.
 pub(crate) fn quant_candidates(t: &Pass2Table) -> Vec<QuantCandidate> {
     let xfer = t.feature(crate::dia::pass2::XFER_COLUMN);
+    let q = &t.quant_ions;
     (0..t.len())
         .filter(|&i| !t.decoy[i])
         .map(|i| QuantCandidate {
@@ -116,6 +131,7 @@ pub(crate) fn quant_candidates(t: &Pass2Table) -> Vec<QuantCandidate> {
             transfer: xfer.is_some_and(|x| x[i] > 0.5),
             frag: t.quant_frag.get(i).copied().flatten(),
             ms1: t.quant_ms1.get(i).copied().flatten(),
+            ions: q.row(i).map(|k| (q.area[k], q.corr[k])).collect(),
         })
         .collect()
 }
@@ -127,7 +143,7 @@ pub(crate) fn reported_rows(
     cands: &[QuantCandidate],
     q: &std::collections::HashMap<String, output::PercolatorPsm>,
     max_q: f64,
-) -> Vec<DiaQuantRow> {
+) -> Vec<Reported> {
     let mut best: std::collections::BTreeMap<(&str, u8), (f64, &QuantCandidate)> =
         std::collections::BTreeMap::new();
     for c in cands {
@@ -149,22 +165,83 @@ pub(crate) fn reported_rows(
         }
     }
     best.into_values()
-        .map(|(q_value, c)| DiaQuantRow {
-            filename: stem.to_string(),
-            peptide: c.peptide.clone(),
-            charge: c.charge,
-            proteins: c.proteins.clone(),
-            transfer: c.transfer,
-            q_value,
-            quantity: match DEFAULT_QUANTITY {
-                QuantArm::Fragment => c.frag,
-                QuantArm::Ms1 => c.ms1,
+        .map(|(q_value, c)| Reported {
+            row: DiaQuantRow {
+                filename: stem.to_string(),
+                peptide: c.peptide.clone(),
+                charge: c.charge,
+                proteins: c.proteins.clone(),
+                transfer: c.transfer,
+                q_value,
+                quantity: match DEFAULT_QUANTITY {
+                    QuantArm::Fragment => c.frag,
+                    QuantArm::Ms1 => c.ms1,
+                },
+                quantity_frag: c.frag,
+                quantity_ms1: c.ms1,
+                quantity_normalized: None,
             },
-            quantity_frag: c.frag,
-            quantity_ms1: c.ms1,
-            quantity_normalized: None,
+            ions: c.ions.clone(),
         })
         .collect()
+}
+
+/// Sets every row's fragment quantity (and `quantity` when it is the fragment arm) from its
+/// per-ion areas (module doc): per precursor (peptide, charge), its ions ranked by the median
+/// of their co-elution correlations over the rows that have them (predicted intensity order on
+/// ties), and the first [`STUDY_QUANT_IONS`] summed where their area is above 0 in the row. A
+/// row without per-ion quantities keeps its pass-2 quantity; a row whose selected ions have no
+/// area has none. Returns the rows whose quantity came from the selection.
+pub(crate) fn study_fragment_quantities(rows: &mut [Reported]) -> usize {
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&rows[a].row, &rows[b].row);
+        (x.peptide.as_str(), x.charge).cmp(&(y.peptide.as_str(), y.charge))
+    });
+    let mut changed = 0;
+    let mut start = 0;
+    while start < order.len() {
+        let key = |i: usize| (rows[i].row.peptide.as_str(), rows[i].row.charge);
+        let end = start + order[start..].partition_point(|&i| key(i) == key(order[start]));
+        let group = &order[start..end];
+        start = end;
+        let n_ions = group.iter().map(|&i| rows[i].ions.len()).max().unwrap_or(0);
+        if n_ions == 0 {
+            continue;
+        }
+        let rank: Vec<f64> = (0..n_ions)
+            .map(|j| {
+                let mut c: Vec<f64> = group
+                    .iter()
+                    .filter_map(|&i| rows[i].ions.get(j).map(|&(_, c)| f64::from(c)))
+                    .filter(|c| c.is_finite())
+                    .collect();
+                model::stats::median_mut(&mut c, model::stats::Even::Mean).unwrap_or(f64::NEG_INFINITY)
+            })
+            .collect();
+        let mut ions: Vec<usize> = (0..n_ions).collect();
+        ions.sort_by(|&a, &b| rank[b].total_cmp(&rank[a]).then(a.cmp(&b)));
+        ions.truncate(STUDY_QUANT_IONS);
+        for &i in group {
+            let r = &mut rows[i];
+            if r.ions.is_empty() {
+                continue;
+            }
+            let total: f64 = ions
+                .iter()
+                .filter_map(|&j| r.ions.get(j))
+                .map(|&(a, _)| f64::from(a))
+                .filter(|a| *a > 0.0 && a.is_finite())
+                .sum();
+            let frag = (total > 0.0).then_some(total);
+            r.row.quantity_frag = frag;
+            if DEFAULT_QUANTITY == QuantArm::Fragment {
+                r.row.quantity = frag;
+            }
+            changed += 1;
+        }
+    }
+    changed
 }
 
 /// Sets `quantity_normalized` of every row (module doc); returns each run's factor (`None`
@@ -691,7 +768,7 @@ pub(crate) fn finalize(
 
     let mut all_targets = std::collections::HashMap::new();
     let mut all_decoys = std::collections::HashMap::new();
-    let mut quant_rows: Vec<DiaQuantRow> = Vec::new();
+    let mut reported: Vec<Reported> = Vec::new();
     for (r, s) in stems.iter().enumerate() {
         let t_run = std::time::Instant::now();
         let t = read_pass2(&table_path(s), None)?;
@@ -745,16 +822,24 @@ pub(crate) fn finalize(
              quantity",
             rows.len(),
             a.quant_fdr,
-            rows.iter().filter(|r| r.quantity_frag.is_some()).count(),
-            rows.iter().filter(|r| r.quantity_ms1.is_some()).count()
+            rows.iter().filter(|r| r.row.quantity_frag.is_some()).count(),
+            rows.iter().filter(|r| r.row.quantity_ms1.is_some()).count()
         );
-        quant_rows.extend(rows);
+        reported.extend(rows);
         if a.database.is_some() {
             all_targets.extend(map.into_iter().map(|(id, p)| (format!("{s}\t{id}"), p)));
             all_decoys.extend(decoys.into_iter().map(|(id, p)| (format!("{s}\t{id}"), p)));
         }
     }
     drop(keys);
+    let selected = study_fragment_quantities(&mut reported);
+    log::info!(
+        target: "dia",
+        "quantities: {selected} of {} run-precursor rows summed from the {STUDY_QUANT_IONS} ions \
+         with the highest median co-elution correlation over the study",
+        reported.len()
+    );
+    let mut quant_rows: Vec<DiaQuantRow> = reported.into_iter().map(|r| r.row).collect();
     normalise(&mut quant_rows, stems);
     let quant_path = with_suffix(&a.output, ".dia_quant.parquet");
     write_dia_quant(
@@ -975,6 +1060,7 @@ mod tests {
             transfer,
             frag,
             ms1: frag.map(|v| 10.0 * v),
+            ions: Vec::new(),
         }
     }
 
@@ -1007,7 +1093,10 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let rows = reported_rows("run1", &cands, &q, 0.01);
+        let rows: Vec<DiaQuantRow> = reported_rows("run1", &cands, &q, 0.01)
+            .into_iter()
+            .map(|r| r.row)
+            .collect();
         let got: Vec<(&str, bool, Option<f64>)> = rows
             .iter()
             .map(|r| (r.peptide.as_str(), r.transfer, r.quantity))
@@ -1034,6 +1123,47 @@ mod tests {
             quantity_ms1: None,
             quantity_normalized: None,
         }
+    }
+
+    fn reported(run: &str, pep: &str, ions: &[(f32, f32)]) -> Reported {
+        Reported {
+            row: qrow(run, pep, -1.0),
+            ions: ions.to_vec(),
+        }
+    }
+
+    #[test]
+    fn study_quantity_sums_the_best_co_eluting_ions_in_every_run() {
+        let good = |a: f32| (a, 0.9);
+        let mut ions_a: Vec<(f32, f32)> = (0..STUDY_QUANT_IONS).map(|_| good(10.0)).collect();
+        ions_a.push((1000.0, 0.1));
+        let mut ions_b: Vec<(f32, f32)> = (0..STUDY_QUANT_IONS).map(|_| good(20.0)).collect();
+        ions_b.push((5000.0, 0.2));
+        ions_b[1] = (0.0, 0.9);
+        let mut rows = vec![
+            reported("A", "P", &ions_a),
+            reported("B", "P", &ions_b),
+            reported("B", "Q", &[]),
+            reported("A", "Q", &[(0.0, 0.5)]),
+        ];
+        rows[2].row.quantity_frag = None;
+        rows[2].row.quantity = None;
+        assert_eq!(study_fragment_quantities(&mut rows), 3);
+        let n = STUDY_QUANT_IONS as f64;
+        assert_eq!(rows[0].row.quantity_frag, Some(10.0 * n), "the poorly co-eluting ion is left out");
+        assert_eq!(rows[1].row.quantity_frag, Some(20.0 * (n - 1.0)), "an ion without area adds 0");
+        assert_eq!(rows[0].row.quantity, rows[0].row.quantity_frag);
+        assert_eq!(rows[2].row.quantity_frag, None, "a row without ions keeps its quantity");
+        assert_eq!(rows[3].row.quantity_frag, None, "no area in the selected ions");
+    }
+
+    #[test]
+    fn study_quantity_prefers_predicted_order_on_equal_correlation() {
+        let ions: Vec<(f32, f32)> = (0..STUDY_QUANT_IONS + 2).map(|j| ((j + 1) as f32, 0.5)).collect();
+        let mut rows = vec![reported("A", "P", &ions)];
+        study_fragment_quantities(&mut rows);
+        let want: f32 = (1..=STUDY_QUANT_IONS).map(|j| j as f32).sum();
+        assert_eq!(rows[0].row.quantity_frag, Some(f64::from(want)));
     }
 
     #[test]

@@ -921,6 +921,7 @@ pub(crate) fn ion_areas(
 /// [`QUANT_TOP_FRAGMENTS`] of `traces` (most intense predicted first), each above its
 /// background ([`ion_areas`]), and how many of them have signal above background. `None` (and
 /// 0) without signal above background.
+#[cfg(test)]
 pub(crate) fn fragment_quantity(
     traces: &[Vec<f32>],
     valid: &[bool],

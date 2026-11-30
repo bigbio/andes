@@ -15,13 +15,18 @@ every reported row under each arm:
             closest to the precursor's consensus profile (median absolute deviation)
   fmedK     the precursor's consensus profile itself, over the K most consistent ions, scaled by
             their summed median area (a fragment-level median ratio)
+  xcc4      of the 8 ions with the highest median correlation, the 4 most consistent
+  wcorrK    the K most intense predicted ions, each weighted by its median correlation (wcorr12sq:
+            by its square)
+  xcminK    the K ions with the highest minimum correlation over the reported runs
+  thrTT     the ions with a median correlation of at least 0.TT (at least the best 3)
 
 Each arm is normalised with finalize's rule (per-run factor 2^median of log2 quantity less the
 precursor's mean, over the precursors quantified in every run) and written as
 <out_dir>/<arm>.dia_quant.parquet, which andes_to_proteobench.py and score.py read. A quick
 ProteoBench-like summary (median |log2(A/B) - expected| per species over precursors quantified in
-at least 3 of 6 runs; A/B from the condition means of the quantities) is printed for each arm;
-the official numbers come from score.py.
+at least 3 of 6 runs; log2(A/B) from the condition means of log2 quantity, the CV per condition) is
+printed for each arm; the official numbers come from score.py.
 """
 import os
 import sys
@@ -32,6 +37,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 EXPECTED = {"HUMAN": 0.0, "YEAST": 1.0, "ECOLI": -2.0}
+NORMS = ("median", "none")
+# Quantity window of these runs (apex ± 2 cycles, from the search logs).
+WINDOW_CYCLES = 5
 ION_COLS = ["quant_ion_area", "quant_ion_background", "quant_ion_corr"]
 
 
@@ -58,7 +66,7 @@ def species(proteins):
     return tags.pop()
 
 
-def per_precursor(group_areas, group_corr):
+def per_precursor(group_areas, group_corr, bg):
     """Arrays (runs x ions) of one precursor -> dict arm -> per-run quantity (np.nan if none)."""
     a = group_areas
     c = group_corr
@@ -92,14 +100,69 @@ def per_precursor(group_areas, group_corr):
             m = np.nanmedian(prof[:, selc], axis=1)
             scale = np.nansum(2 ** np.nanmedian(la[:, selc], axis=0))
         out[f"fmed{k}"] = np.where(np.isnan(m), np.nan, 2 ** m * scale)
+    cand = np.argsort(-mc, kind="stable")[:8]
+    cand = cand[np.argsort(dev[cand], kind="stable")][:4]
+    cand = cand[np.isfinite(dev[cand])]
+    if len(cand):
+        out["xcc4"] = np.where(pos[:, cand].any(1), np.where(pos[:, cand], a[:, cand], 0).sum(1), np.nan)
+    else:
+        out["xcc4"] = out["base"]
+    def summed(sel):
+        return np.where(pos[:, sel].any(1), np.where(pos[:, sel], a[:, sel], 0).sum(1), np.nan)
+
+    def weighted(kk, w):
+        v = np.where(pos[:, :kk].any(1), (np.where(pos[:, :kk], a[:, :kk], 0) * w).sum(1), np.nan)
+        return np.where(v > 0, v, np.nan)
+
+    for kk, name in ((min(8, n_ions), "wcorr8"), (n_ions, "wcorr12")):
+        w = np.clip(np.where(np.isfinite(mc[:kk]), mc[:kk], 0), 0, 1)
+        out[name] = weighted(kk, w)
+        if name == "wcorr12":
+            out["wcorr12sq"] = weighted(kk, w * w)
+    for k in (8, 10):
+        out[f"xcorr{k}"] = summed(np.argsort(-mc, kind="stable")[:k])
+    with np.errstate(all="ignore"):
+        cmin = np.nanmin(np.where(np.isnan(a), np.nan, c), axis=0)
+    cmin = np.where(np.isnan(cmin), -np.inf, cmin)
+    for k in (6, 8):
+        out[f"xcmin{k}"] = summed(np.argsort(-cmin, kind="stable")[:k])
+    for t in (0.5, 0.7):
+        sel = np.flatnonzero(mc >= t)
+        if len(sel) < 3:
+            sel = np.argsort(-mc, kind="stable")[:3]
+        out[f"thr{int(t * 10):02d}"] = summed(sel)
+    xc8 = np.argsort(-mc, kind="stable")[:8]
+    for lam in (0.5, 1.0, 2.0):
+        adj = np.where(np.isnan(a), np.nan, np.maximum(a - lam * WINDOW_CYCLES * np.nan_to_num(bg), 0))
+        pos2 = adj > 0
+        for name, sel in (("base", np.arange(min(6, n_ions))), ("xcorr8", xc8)):
+            v = np.where(pos2[:, sel], adj[:, sel], 0).sum(1)
+            out[f"{name}_bg{lam:g}"] = np.where(v > 0, v, np.nan)
     return out
 
 
-def factors(d, col, runs):
+def half_sample_mode(x):
+    """Half-sample mode (Bickel and Fruehwirth 2006) of a 1-D sample."""
+    x = np.sort(np.asarray(x, dtype=float))
+    while len(x) > 3:
+        h = (len(x) + 1) // 2
+        widths = x[h - 1:] - x[: len(x) - h + 1]
+        i = int(np.argmin(widths))
+        x = x[i : i + h]
+    if len(x) == 3:
+        return float(x[:2].mean() if x[1] - x[0] < x[2] - x[1] else x[1:].mean() if x[1] - x[0] > x[2] - x[1] else x[1])
+    return float(x.mean())
+
+
+def factors(d, col, runs, how="median"):
     w = d.pivot_table(index=["peptide", "charge"], columns="filename", values=col, aggfunc="first")
     full = w[(w > 0).all(axis=1)].dropna()
     l = np.log2(full)
     dev = l.sub(l.mean(axis=1), axis=0)
+    if how == "none":
+        return {r: 1.0 for r in runs}
+    if how == "mode":
+        return {r: float(2 ** half_sample_mode(dev[r].values)) for r in runs}
     return {r: float(2 ** dev[r].median()) for r in runs}
 
 
@@ -107,15 +170,18 @@ def quick(d, col, runs):
     w = d.pivot_table(index=["peptide", "charge", "species"], columns="filename", values=col, aggfunc="first")
     w = w.reindex(columns=runs)
     w = w[(w > 0).sum(axis=1) >= 3]
-    A = w[[r for r in runs if "_A_" in r]].mean(axis=1)
-    B = w[[r for r in runs if "_B_" in r]].mean(axis=1)
-    lr = np.log2(A / B)
+    a_runs = [r for r in runs if "_A_" in r]
+    b_runs = [r for r in runs if "_B_" in r]
+    lw = np.log2(w.where(w > 0))
+    lr = lw[a_runs].mean(axis=1) - lw[b_runs].mean(axis=1)
     ok = lr.notna() & np.isfinite(lr)
     lr = lr[ok]
     sp = lr.index.get_level_values("species")
     eps = (lr - sp.map(EXPECTED)).abs()
     by = {s: float(eps[sp == s].median()) for s in EXPECTED}
-    cv = (w.std(axis=1) / w.mean(axis=1)).median()
+    by.update({f"l{s[0]}": float(lr[sp == s].median()) for s in EXPECTED})
+    cvs = [(w[c].std(axis=1) / w[c].mean(axis=1)) for c in (a_runs, b_runs)]
+    cv = pd.concat(cvs).median()
     return len(lr), float(eps.median()), by, float(cv)
 
 
@@ -145,11 +211,13 @@ def main():
             continue
         a = np.full((len(runs), n_ions), np.nan)
         c = np.full((len(runs), n_ions), np.nan)
-        for r, ar, co in zip(g.filename, g.quant_ion_area, g.quant_ion_corr):
+        b = np.full((len(runs), n_ions), np.nan)
+        for r, ar, co, bg in zip(g.filename, g.quant_ion_area, g.quant_ion_corr, g.quant_ion_background):
             a[run_ix[r], : len(ar)] = ar
             c[run_ix[r], : len(co)] = co
+            b[run_ix[r], : len(bg)] = bg
         present = ~np.isnan(a).all(1)
-        res = per_precursor(a[present], c[present])
+        res = per_precursor(a[present], c[present], b[present])
         rr = [runs[i] for i in np.flatnonzero(present)]
         for arm, v in res.items():
             if only and arm not in only and arm != "base":
@@ -164,14 +232,21 @@ def main():
         q = pd.DataFrame(vals, columns=["filename", "peptide", "charge", "q"])
         e = rep.drop(columns=["quantity", "quantity_normalized"]).merge(q, on=["filename", "peptide", "charge"], how="left")
         e["quantity"] = e.q.where(e.q > 0)
-        f = factors(e, "quantity", runs)
-        e["quantity_normalized"] = e.quantity / e.filename.map(f)
         e = e.drop(columns=["q"])
-        n, med, by, cv = quick(e, "quantity_normalized", runs)
-        print(f"{arm:8s} n {n:6d}  median|eps| {med:.4f}  H {by['HUMAN']:.4f}  Y {by['YEAST']:.4f}  "
-              f"E {by['ECOLI']:.4f}  CV {cv:.4f}", flush=True)
         keep = [c for c in rep.columns if c != "species"]
-        pq.write_table(pa.Table.from_pandas(e[keep], preserve_index=False), os.path.join(out, f"{arm}.dia_quant.parquet"))
+        for how in NORMS:
+            f = factors(e, "quantity", runs, how)
+            e["quantity_normalized"] = e.quantity / e.filename.map(f)
+            n, med, by, cv = quick(e, "quantity_normalized", runs)
+            name = arm if how == "median" else f"{arm}.{how}"
+            print(f"{name:12s} n {n:6d}  median|eps| {med:.4f}  H {by['HUMAN']:.4f}  Y {by['YEAST']:.4f}  "
+                  f"E {by['ECOLI']:.4f}  CV {cv:.4f}  log2 H/Y/E {by['lH']:.3f}/{by['lY']:.3f}/{by['lE']:.3f}", flush=True)
+            pq.write_table(pa.Table.from_pandas(e[keep], preserve_index=False), os.path.join(out, f"{name}.dia_quant.parquet"))
+            if how == "median":
+                own = e[e.evidence_type == "identified"]
+                n, med, by, cv = quick(own, "quantity_normalized", runs)
+                print(f"{name + '.own':12s} n {n:6d}  median|eps| {med:.4f}  H {by['HUMAN']:.4f}  Y {by['YEAST']:.4f}  "
+                      f"E {by['ECOLI']:.4f}  CV {cv:.4f}  log2 H/Y/E {by['lH']:.3f}/{by['lY']:.3f}/{by['lE']:.3f}", flush=True)
 
 
 if __name__ == "__main__":

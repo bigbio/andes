@@ -427,9 +427,11 @@ both tools, sorted by completeness:
 - The step from 0.9× to 1× is a drop at every point of both curves ([the 1×
   level](#the-1-level)).
 - **Where the values are missing.** For the residue pairs that lack a value in one to three
-  of the 15 runs, the missing values of andes are at 0.1×, where it finds no feature that fits
-  the envelope; those of Skyline's filtered views are spread over every level, where its
-  dot-product filter drops a peak it placed:
+  of the 15 runs, the missing values of andes are at 0.1×. Nearly all are transfers that andes
+  measured but that miss a q-value of 5 % in their run's own competition: in one of the three
+  0.1× runs the smallest transfer q-value is 0.082, so that run receives no transfer at all;
+  five fail the pattern check and one finds no signal. Those of Skyline's filtered views are
+  spread over every level, where its dot-product filter drops a peak it placed:
 
 <!-- BEGIN generated: xl-quant-hsa-missing (docs/benchmarks/render.py) -->
 | values | residue pairs in all 15 runs | missing 1 to 3 runs | missing at 0.1× | missing at 0.3× | missing at 0.5× | missing at 0.9× | missing at 1× |
@@ -442,7 +444,9 @@ both tools, sorted by completeness:
 
   The residue pairs Skyline completes and andes does not are therefore completed at 0.1×,
   the level where Skyline's absolute error is largest (0.84 at a dot product of 0.9, against
-  0.33 for andes); from 0.3× to 0.9× andes misses one value of these residue pairs.
+  0.33 for andes); from 0.3× to 0.9× andes misses one value of these residue pairs. The cost
+  is that of the [competition within each run](#what-was-tried): a weak run reaches no low
+  q-value on its own.
 - The scores swept are not defaults: the transfer score has no unit of its own (its height
   term is relative to the largest feature of the experiment), and these thresholds are set
   on this dataset. The default stays every accepted value, at a transfer q-value of 5 %.

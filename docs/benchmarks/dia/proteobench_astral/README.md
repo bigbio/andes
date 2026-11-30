@@ -213,6 +213,33 @@ precursors with an MS1 quantity in every reported run; others keep the fragment 
   are the noisiest. On the 104k precursors that have one, the fragment quantity alone measures
   0.201, against DIA-NN's 0.207 at 104k (different precursors, same count).
 
+## Held-out study: PXD071205 (Astral, "Optimized TE", 15 min, 50 ng)
+
+Every rule above was chosen on the module's six runs, so it is checked on runs it never saw:
+PXD071205 `LFQ_Astral_DIA_Optimized_TE_15min_50ng`, conditions A and B, REP1–3. It is the same
+mixture design with another acquisition method (A: E. coli 5 %, human 65 %, yeast 30 %; B: 20 /
+65 / 15 %; expected log2 A/B −2 / 0 / +1). Same search settings and FASTA as the module. Scored
+with the quick metric of [`ion_arms.py`](ion_arms.py), which matches `proteobench` to 1e-4 on
+the module. Precursors in at least 3 of 6 runs; seeds 42 / 1 / 2:
+
+| quantity and normalisation | precursors | median \|ε\| | human / yeast / E. coli (seed 42) | CV |
+|---|---|---|---|---|
+| 6 most intense predicted, median-level (main) | 152,780 | 0.2288 / 0.2289 / 0.2289 | 0.209 / 0.279 / 0.394 | 0.141 |
+| 8 best co-eluting, median-level (ba7847f3) | 152,785 | 0.2188 / 0.2189 / 0.2190 | 0.201 / 0.268 / 0.382 | 0.135 |
+| the same, RT bins up to 50 (c723e74d, finalize; 50 chosen) | 152,785 | 0.2043 / 0.2046 / 0.2046 | 0.185 / 0.258 / 0.367 | 0.129 |
+| the same, RT bins up to the evidence limit (f0b323c7, finalize; 221 / 354 / 354 chosen) | 152,785 | 0.2015 / 0.2019 / 0.2021 | 0.182 / 0.257 / 0.365 | 0.127 |
+| fragment × MS1^0.15, RT bins up to 50 (open, offline) | 152,785 | 0.1953 / 0.1953 / 0.1955 | 0.174 / 0.256 / 0.377 | 0.117 |
+
+- Both rules hold on unseen runs, with the same sizes as on the module: the study's ion choice
+  −0.010 and RT normalisation −0.015 to −0.017, on every species and seed.
+- Here cross-validation wants far more bins than on the module (221–354 against 12): a 50-bin
+  cap bound it, so the candidates now grow until a bin would hold fewer than 20 precursors
+  (offline the harness picks 200, with 320 and 500 scoring worse). On the module, finalize at
+  f0b323c7 chooses 13 / 13 / 34 bins and measures 0.2125 / 0.2116 / 0.2122, the 12-bin numbers
+  within 0.0006: the module sits on a plateau.
+- The fragment × MS1 weight tuned on the module (0.15) also helps here (−0.009), again at a
+  cost on E. coli (0.377 against 0.367). It stays open until its weight comes from the data.
+
 ## Cost (per job, 14 threads)
 
 | step | wall | peak RSS |

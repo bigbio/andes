@@ -48,15 +48,27 @@ def pass2_path(qdir, stem):
     return x if os.path.exists(x) else os.path.join(qdir, "dia_pass2", stem + ".parquet")
 
 
+def match_rows(d, rows):
+    """The pass-2 target rows `d` of a run that finalize reported in `rows`: matched by
+    (peptide, charge) and the pass-2 fragment quantity; when finalize rebuilt that quantity
+    (study ion choice), by (peptide, charge) and own or transferred row instead."""
+    m = d.merge(rows[["peptide", "charge", "quantity_frag", "evidence_type"]], on=["peptide", "charge"], how="inner")
+    same = m[np.isclose(m.quant_frag.fillna(-1), m.quantity_frag.fillna(-1), rtol=1e-9)]
+    if len(same.drop_duplicates(["peptide", "charge"])) >= 0.9 * len(rows):
+        return same.drop_duplicates(["peptide", "charge"])
+    xfer = m["xfer"] > 0.5 if "xfer" in m else np.zeros(len(m), bool)
+    m = m[xfer == (m.evidence_type == "transfer")]
+    return m.drop_duplicates(["peptide", "charge"])
+
+
 def load_run(qdir, stem, rows):
-    t = pq.read_table(pass2_path(qdir, stem), columns=["peptide", "charge", "decoy", "quant_frag"] + ION_COLS)
+    path = pass2_path(qdir, stem)
+    cols = ["peptide", "charge", "decoy", "quant_frag"] + ION_COLS
+    if "xfer" in pq.read_schema(path).names:
+        cols.append("xfer")
+    t = pq.read_table(path, columns=cols)
     t = t.filter(pa.compute.invert(t["decoy"]))
-    d = t.to_pandas()
-    want = rows[["peptide", "charge", "quantity_frag"]]
-    m = d.merge(want, on=["peptide", "charge"], how="inner")
-    m = m[np.isclose(m.quant_frag.fillna(-1), m.quantity_frag.fillna(-1), rtol=1e-9)]
-    m = m.drop_duplicates(["peptide", "charge"])
-    return m
+    return match_rows(t.to_pandas(), rows)
 
 
 def species(proteins):
@@ -223,11 +235,14 @@ def main():
             if only and arm not in only and arm != "base":
                 continue
             arms.setdefault(arm, []).extend(zip(rr, [pep] * len(rr), [z] * len(rr), v))
-    base = pd.DataFrame(arms["base"], columns=["filename", "peptide", "charge", "q"])
-    chk = rep.merge(base, on=["filename", "peptide", "charge"], how="inner")
-    rel = (chk.q / chk.quantity_frag - 1).abs()
-    print(f"base reproduces quantity_frag: {int((rel < 1e-4).sum())} of {len(chk)} rows within 1e-4 "
-          f"(max rel {rel.max():.2e})", flush=True)
+    for name in ("base", "xcorr8"):
+        if name not in arms:
+            continue
+        got = pd.DataFrame(arms[name], columns=["filename", "peptide", "charge", "q"])
+        chk = rep.merge(got, on=["filename", "peptide", "charge"], how="inner")
+        rel = (chk.q / chk.quantity_frag - 1).abs()
+        print(f"{name} reproduces quantity_frag: {int((rel < 1e-4).sum())} of {len(chk)} rows within 1e-4 "
+              f"(median rel {rel.median():.2e})", flush=True)
     for arm, vals in arms.items():
         q = pd.DataFrame(vals, columns=["filename", "peptide", "charge", "q"])
         e = rep.drop(columns=["quantity", "quantity_normalized"]).merge(q, on=["filename", "peptide", "charge"], how="left")

@@ -27,17 +27,19 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ion_arms import pass2_path, quick, species  # noqa: E402
+from ion_arms import match_rows, pass2_path, quick, species  # noqa: E402
 
 BINS = (1, 2, 3, 5, 8, 12, 20, 32, 50)
 
 
 def rts(qdir, stem, rows):
-    t = pq.read_table(pass2_path(qdir, stem), columns=["peptide", "charge", "decoy", "quant_frag", "p2_rtstar"])
+    path = pass2_path(qdir, stem)
+    cols = ["peptide", "charge", "decoy", "quant_frag", "p2_rtstar"]
+    if "xfer" in pq.read_schema(path).names:
+        cols.append("xfer")
+    t = pq.read_table(path, columns=cols)
     t = t.filter(pc.invert(t["decoy"])).to_pandas()
-    m = t.merge(rows[["peptide", "charge", "quantity_frag"]], on=["peptide", "charge"], how="inner")
-    m = m[np.isclose(m.quant_frag.fillna(-1), m.quantity_frag.fillna(-1), rtol=1e-9)]
-    return m.drop_duplicates(["peptide", "charge"])[["peptide", "charge", "p2_rtstar"]]
+    return match_rows(t, rows)[["peptide", "charge", "p2_rtstar"]]
 
 
 def curve(rt, dev, b):

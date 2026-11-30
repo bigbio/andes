@@ -520,6 +520,23 @@ def xlq_same_peak_against(data):
     return table(header, ["left"] + ["right"] * (len(header) - 1), list(rows.values()))
 
 
+def xlq_missing_by_level(data):
+    """Where the values of the HSA residue pairs that lack at most three of the 15 runs are
+    missing, per level, next to the residue pairs with a value in every run."""
+    arms = data["xl_quant_hsa_dilution_andes"]["arms"]
+    names = [("skyline_idotp0.8", "Skyline, isotope dot product ≥ 0.8"),
+             ("skyline_idotp0.9", "Skyline, isotope dot product ≥ 0.9"),
+             ("andes", "andes, site-resolved elution groups"),
+             ("andes_identified", "andes, the same without transfers")]
+    levels = list(arms["andes"]["own"]["missing_by_level"]["missing"])
+    rows = []
+    for name, label in names:
+        m = arms[name]["own"]["missing_by_level"]
+        rows.append([label, fmt(m["complete"]), fmt(m["residue_pairs"])] + [fmt(m["missing"][lvl]) for lvl in levels])
+    header = ["values", "residue pairs in all 15 runs", "missing 1 to 3 runs"] + [f"missing at {lvl}×" for lvl in levels]
+    return table(header, ["left"] + ["right"] * (len(header) - 1), rows)
+
+
 def xlq_andes_identified(data):
     """The identified values per run of each level, in the published document and in andes: a
     count that does not depend on any quantity."""
@@ -841,6 +858,7 @@ TABLES = {
     "xl-quant-hsa-contrast": xlq_hsa_contrasts,
     "xl-quant-hsa-andes-against-top": lambda d: xlq_andes_against(d, "0.9"),
     "xl-quant-hsa-andes-identified": xlq_andes_identified,
+    "xl-quant-hsa-missing": xlq_missing_by_level,
     "xl-quant-hsa-curve": xlq_curve,
     "xl-quant-hsa-same-peak": xlq_same_peak,
     "xl-quant-hsa-same-peak-against": xlq_same_peak_against,

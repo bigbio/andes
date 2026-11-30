@@ -426,6 +426,23 @@ both tools, sorted by completeness:
   competition over the experiment, 64 residue pairs had a value at every level.
 - The step from 0.9× to 1× is a drop at every point of both curves ([the 1×
   level](#the-1-level)).
+- **Where the values are missing.** For the residue pairs that lack a value in one to three
+  of the 15 runs, the missing values of andes are at 0.1×, where it finds no feature that fits
+  the envelope; those of Skyline's filtered views are spread over every level, where its
+  dot-product filter drops a peak it placed:
+
+<!-- BEGIN generated: xl-quant-hsa-missing (docs/benchmarks/render.py) -->
+| values | residue pairs in all 15 runs | missing 1 to 3 runs | missing at 0.1× | missing at 0.3× | missing at 0.5× | missing at 0.9× | missing at 1× |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Skyline, isotope dot product ≥ 0.8 | 52 | 22 | 4 | 4 | 12 | 4 | 8 |
+| Skyline, isotope dot product ≥ 0.9 | 25 | 35 | 22 | 8 | 13 | 6 | 14 |
+| andes, site-resolved elution groups | 19 | 30 | 50 | 0 | 1 | 0 | 3 |
+| andes, the same without transfers | 13 | 11 | 16 | 0 | 1 | 1 | 6 |
+<!-- END generated: xl-quant-hsa-missing -->
+
+  The residue pairs Skyline completes and andes does not are therefore completed at 0.1×,
+  the level where Skyline's absolute error is largest (0.84 at a dot product of 0.9, against
+  0.33 for andes); from 0.3× to 0.9× andes misses one value of these residue pairs.
 - The scores swept are not defaults: the transfer score has no unit of its own (its height
   term is relative to the largest feature of the experiment), and these thresholds are set
   on this dataset. The default stays every accepted value, at a transfer q-value of 5 %.

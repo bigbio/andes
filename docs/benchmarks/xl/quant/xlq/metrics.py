@@ -127,6 +127,26 @@ def values_per_run(df, runs):
     return {r: int(n.get(r, 0)) for r in runs}
 
 
+# Residue pairs this many runs short of every run are counted as nearly complete.
+NEARLY_COMPLETE_MISSING = 3
+
+
+def missing_by_level(M, level_of):
+    """Where the residue pairs that lack a value in at most `NEARLY_COMPLETE_MISSING` runs, but in
+    at least one, lack it: the number of missing values at each level, the residue pairs counted
+    and those with a value in every run."""
+    runs = list(M.columns)
+    present = M.notna()
+    n = present.sum(axis=1)
+    near = present[(n < len(runs)) & (n >= len(runs) - NEARLY_COMPLETE_MISSING)]
+    counts = {}
+    for run in runs:
+        key = f"{level_of[run]:g}"
+        counts[key] = counts.get(key, 0) + int((~near[run]).sum())
+    return {"residue_pairs": int(len(near)), "complete": int((n == len(runs)).sum()),
+            "missing": {k: counts[k] for k in sorted(counts, key=float)}}
+
+
 def _row_mean(X):
     """Mean of the finite values of each row; NaN for a row without any."""
     fin = np.isfinite(X)

@@ -557,6 +557,17 @@
      "HSA_BS3_1x_DDA_001": 509,
      "HSA_BS3_1x_DDA_002": 515,
      "HSA_BS3_1x_DDA_003": 488
+    },
+    "missing_by_level": {
+     "residue_pairs": 14,
+     "complete": 75,
+     "missing": {
+      "0.1": 2,
+      "0.3": 4,
+      "0.5": 11,
+      "0.9": 1,
+      "1": 5
+     }
     }
    },
    "common": {
@@ -1096,6 +1107,17 @@
      "HSA_BS3_1x_DDA_001": 326,
      "HSA_BS3_1x_DDA_002": 315,
      "HSA_BS3_1x_DDA_003": 307
+    },
+    "missing_by_level": {
+     "residue_pairs": 9,
+     "complete": 47,
+     "missing": {
+      "0.1": 0,
+      "0.3": 3,
+      "0.5": 8,
+      "0.9": 0,
+      "1": 4
+     }
     }
    }
   },
@@ -1653,6 +1675,17 @@
      "HSA_BS3_1x_DDA_001": 472,
      "HSA_BS3_1x_DDA_002": 475,
      "HSA_BS3_1x_DDA_003": 459
+    },
+    "missing_by_level": {
+     "residue_pairs": 13,
+     "complete": 70,
+     "missing": {
+      "0.1": 3,
+      "0.3": 4,
+      "0.5": 8,
+      "0.9": 1,
+      "1": 4
+     }
     }
    },
    "common": {
@@ -2192,6 +2225,17 @@
      "HSA_BS3_1x_DDA_001": 304,
      "HSA_BS3_1x_DDA_002": 292,
      "HSA_BS3_1x_DDA_003": 290
+    },
+    "missing_by_level": {
+     "residue_pairs": 8,
+     "complete": 43,
+     "missing": {
+      "0.1": 2,
+      "0.3": 3,
+      "0.5": 5,
+      "0.9": 0,
+      "1": 4
+     }
     }
    }
   },
@@ -2749,6 +2793,17 @@
      "HSA_BS3_1x_DDA_001": 450,
      "HSA_BS3_1x_DDA_002": 438,
      "HSA_BS3_1x_DDA_003": 425
+    },
+    "missing_by_level": {
+     "residue_pairs": 19,
+     "complete": 61,
+     "missing": {
+      "0.1": 1,
+      "0.3": 4,
+      "0.5": 13,
+      "0.9": 2,
+      "1": 6
+     }
     }
    },
    "common": {
@@ -3288,6 +3343,17 @@
      "HSA_BS3_1x_DDA_001": 295,
      "HSA_BS3_1x_DDA_002": 267,
      "HSA_BS3_1x_DDA_003": 269
+    },
+    "missing_by_level": {
+     "residue_pairs": 11,
+     "complete": 38,
+     "missing": {
+      "0.1": 0,
+      "0.3": 3,
+      "0.5": 6,
+      "0.9": 1,
+      "1": 6
+     }
     }
    }
   },
@@ -3845,6 +3911,17 @@
      "HSA_BS3_1x_DDA_001": 391,
      "HSA_BS3_1x_DDA_002": 372,
      "HSA_BS3_1x_DDA_003": 359
+    },
+    "missing_by_level": {
+     "residue_pairs": 22,
+     "complete": 52,
+     "missing": {
+      "0.1": 4,
+      "0.3": 4,
+      "0.5": 12,
+      "0.9": 4,
+      "1": 8
+     }
     }
    },
    "common": {
@@ -4384,6 +4461,17 @@
      "HSA_BS3_1x_DDA_001": 265,
      "HSA_BS3_1x_DDA_002": 241,
      "HSA_BS3_1x_DDA_003": 232
+    },
+    "missing_by_level": {
+     "residue_pairs": 14,
+     "complete": 31,
+     "missing": {
+      "0.1": 4,
+      "0.3": 2,
+      "0.5": 7,
+      "0.9": 3,
+      "1": 6
+     }
     }
    }
   },
@@ -4941,6 +5029,17 @@
      "HSA_BS3_1x_DDA_001": 349,
      "HSA_BS3_1x_DDA_002": 335,
      "HSA_BS3_1x_DDA_003": 314
+    },
+    "missing_by_level": {
+     "residue_pairs": 30,
+     "complete": 43,
+     "missing": {
+      "0.1": 15,
+      "0.3": 5,
+      "0.5": 12,
+      "0.9": 6,
+      "1": 11
+     }
     }
    },
    "common": {
@@ -5480,6 +5579,17 @@
      "HSA_BS3_1x_DDA_001": 244,
      "HSA_BS3_1x_DDA_002": 222,
      "HSA_BS3_1x_DDA_003": 213
+    },
+    "missing_by_level": {
+     "residue_pairs": 20,
+     "complete": 25,
+     "missing": {
+      "0.1": 10,
+      "0.3": 3,
+      "0.5": 8,
+      "0.9": 5,
+      "1": 7
+     }
     }
    }
   },
@@ -6037,6 +6147,17 @@
      "HSA_BS3_1x_DDA_001": 262,
      "HSA_BS3_1x_DDA_002": 254,
      "HSA_BS3_1x_DDA_003": 240
+    },
+    "missing_by_level": {
+     "residue_pairs": 35,
+     "complete": 25,
+     "missing": {
+      "0.1": 22,
+      "0.3": 8,
+      "0.5": 13,
+      "0.9": 6,
+      "1": 14
+     }
     }
    },
    "common": {
@@ -6576,6 +6697,17 @@
      "HSA_BS3_1x_DDA_001": 191,
      "HSA_BS3_1x_DDA_002": 168,
      "HSA_BS3_1x_DDA_003": 171
+    },
+    "missing_by_level": {
+     "residue_pairs": 21,
+     "complete": 18,
+     "missing": {
+      "0.1": 17,
+      "0.3": 5,
+      "0.5": 7,
+      "0.9": 4,
+      "1": 7
+     }
     }
    }
   },
@@ -7133,6 +7265,17 @@
      "HSA_BS3_1x_DDA_001": 189,
      "HSA_BS3_1x_DDA_002": 181,
      "HSA_BS3_1x_DDA_003": 177
+    },
+    "missing_by_level": {
+     "residue_pairs": 25,
+     "complete": 10,
+     "missing": {
+      "0.1": 15,
+      "0.3": 5,
+      "0.5": 11,
+      "0.9": 15,
+      "1": 5
+     }
     }
    },
    "common": {
@@ -7672,6 +7815,17 @@
      "HSA_BS3_1x_DDA_001": 148,
      "HSA_BS3_1x_DDA_002": 125,
      "HSA_BS3_1x_DDA_003": 131
+    },
+    "missing_by_level": {
+     "residue_pairs": 15,
+     "complete": 8,
+     "missing": {
+      "0.1": 11,
+      "0.3": 4,
+      "0.5": 6,
+      "0.9": 7,
+      "1": 1
+     }
     }
    }
   },
@@ -8224,6 +8378,17 @@
      "HSA_BS3_1x_DDA_001": 243,
      "HSA_BS3_1x_DDA_002": 205,
      "HSA_BS3_1x_DDA_003": 247
+    },
+    "missing_by_level": {
+     "residue_pairs": 30,
+     "complete": 19,
+     "missing": {
+      "0.1": 50,
+      "0.3": 0,
+      "0.5": 1,
+      "0.9": 0,
+      "1": 3
+     }
     }
    },
    "common": {
@@ -8763,6 +8928,17 @@
      "HSA_BS3_1x_DDA_001": 167,
      "HSA_BS3_1x_DDA_002": 146,
      "HSA_BS3_1x_DDA_003": 172
+    },
+    "missing_by_level": {
+     "residue_pairs": 20,
+     "complete": 16,
+     "missing": {
+      "0.1": 34,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 1
+     }
     }
    }
   },
@@ -9317,6 +9493,17 @@
      "HSA_BS3_1x_DDA_001": 226,
      "HSA_BS3_1x_DDA_002": 197,
      "HSA_BS3_1x_DDA_003": 220
+    },
+    "missing_by_level": {
+     "residue_pairs": 25,
+     "complete": 18,
+     "missing": {
+      "0.1": 40,
+      "0.3": 0,
+      "0.5": 3,
+      "0.9": 1,
+      "1": 6
+     }
     }
    },
    "common": {
@@ -9856,6 +10043,17 @@
      "HSA_BS3_1x_DDA_001": 157,
      "HSA_BS3_1x_DDA_002": 138,
      "HSA_BS3_1x_DDA_003": 154
+    },
+    "missing_by_level": {
+     "residue_pairs": 16,
+     "complete": 16,
+     "missing": {
+      "0.1": 29,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 3
+     }
     }
    }
   },
@@ -10410,6 +10608,17 @@
      "HSA_BS3_1x_DDA_001": 243,
      "HSA_BS3_1x_DDA_002": 205,
      "HSA_BS3_1x_DDA_003": 247
+    },
+    "missing_by_level": {
+     "residue_pairs": 30,
+     "complete": 19,
+     "missing": {
+      "0.1": 50,
+      "0.3": 0,
+      "0.5": 1,
+      "0.9": 0,
+      "1": 3
+     }
     }
    },
    "common": {
@@ -10949,6 +11158,17 @@
      "HSA_BS3_1x_DDA_001": 167,
      "HSA_BS3_1x_DDA_002": 146,
      "HSA_BS3_1x_DDA_003": 172
+    },
+    "missing_by_level": {
+     "residue_pairs": 20,
+     "complete": 16,
+     "missing": {
+      "0.1": 34,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 1
+     }
     }
    }
   },
@@ -11503,6 +11723,17 @@
      "HSA_BS3_1x_DDA_001": 241,
      "HSA_BS3_1x_DDA_002": 205,
      "HSA_BS3_1x_DDA_003": 229
+    },
+    "missing_by_level": {
+     "residue_pairs": 30,
+     "complete": 19,
+     "missing": {
+      "0.1": 50,
+      "0.3": 0,
+      "0.5": 1,
+      "0.9": 0,
+      "1": 3
+     }
     }
    },
    "common": {
@@ -12042,6 +12273,17 @@
      "HSA_BS3_1x_DDA_001": 166,
      "HSA_BS3_1x_DDA_002": 146,
      "HSA_BS3_1x_DDA_003": 161
+    },
+    "missing_by_level": {
+     "residue_pairs": 20,
+     "complete": 16,
+     "missing": {
+      "0.1": 34,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 1
+     }
     }
    }
   },
@@ -12596,6 +12838,17 @@
      "HSA_BS3_1x_DDA_001": 229,
      "HSA_BS3_1x_DDA_002": 204,
      "HSA_BS3_1x_DDA_003": 210
+    },
+    "missing_by_level": {
+     "residue_pairs": 29,
+     "complete": 19,
+     "missing": {
+      "0.1": 47,
+      "0.3": 1,
+      "0.5": 1,
+      "0.9": 0,
+      "1": 5
+     }
     }
    },
    "common": {
@@ -13135,6 +13388,17 @@
      "HSA_BS3_1x_DDA_001": 159,
      "HSA_BS3_1x_DDA_002": 145,
      "HSA_BS3_1x_DDA_003": 148
+    },
+    "missing_by_level": {
+     "residue_pairs": 20,
+     "complete": 16,
+     "missing": {
+      "0.1": 34,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 2
+     }
     }
    }
   },
@@ -13689,6 +13953,17 @@
      "HSA_BS3_1x_DDA_001": 213,
      "HSA_BS3_1x_DDA_002": 192,
      "HSA_BS3_1x_DDA_003": 193
+    },
+    "missing_by_level": {
+     "residue_pairs": 24,
+     "complete": 19,
+     "missing": {
+      "0.1": 40,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 4
+     }
     }
    },
    "common": {
@@ -14228,6 +14503,17 @@
      "HSA_BS3_1x_DDA_001": 151,
      "HSA_BS3_1x_DDA_002": 139,
      "HSA_BS3_1x_DDA_003": 140
+    },
+    "missing_by_level": {
+     "residue_pairs": 18,
+     "complete": 16,
+     "missing": {
+      "0.1": 29,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 3
+     }
     }
    }
   },
@@ -14782,6 +15068,17 @@
      "HSA_BS3_1x_DDA_001": 198,
      "HSA_BS3_1x_DDA_002": 181,
      "HSA_BS3_1x_DDA_003": 178
+    },
+    "missing_by_level": {
+     "residue_pairs": 18,
+     "complete": 19,
+     "missing": {
+      "0.1": 31,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 4
+     }
     }
    },
    "common": {
@@ -15321,6 +15618,17 @@
      "HSA_BS3_1x_DDA_001": 144,
      "HSA_BS3_1x_DDA_002": 131,
      "HSA_BS3_1x_DDA_003": 132
+    },
+    "missing_by_level": {
+     "residue_pairs": 14,
+     "complete": 16,
+     "missing": {
+      "0.1": 24,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 3
+     }
     }
    }
   },
@@ -15875,6 +16183,17 @@
      "HSA_BS3_1x_DDA_001": 174,
      "HSA_BS3_1x_DDA_002": 150,
      "HSA_BS3_1x_DDA_003": 150
+    },
+    "missing_by_level": {
+     "residue_pairs": 14,
+     "complete": 18,
+     "missing": {
+      "0.1": 30,
+      "0.3": 0,
+      "0.5": 1,
+      "0.9": 0,
+      "1": 1
+     }
     }
    },
    "common": {
@@ -16414,6 +16733,17 @@
      "HSA_BS3_1x_DDA_001": 129,
      "HSA_BS3_1x_DDA_002": 110,
      "HSA_BS3_1x_DDA_003": 117
+    },
+    "missing_by_level": {
+     "residue_pairs": 13,
+     "complete": 16,
+     "missing": {
+      "0.1": 30,
+      "0.3": 0,
+      "0.5": 0,
+      "0.9": 0,
+      "1": 1
+     }
     }
    }
   }

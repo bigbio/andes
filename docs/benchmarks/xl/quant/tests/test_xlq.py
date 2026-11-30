@@ -501,6 +501,17 @@ class Metrics(unittest.TestCase):
         M = pd.DataFrame(20 + drift + rng.normal(0, 0.01, (200, 8)), columns=runs, index=[f"k{i}" for i in range(200)])
         self.assertEqual(metrics.null_calls(M, {"rep": runs})["rep"]["false_calls"], 0)
 
+    def test_missing_values_of_nearly_complete_residue_pairs_by_level(self):
+        runs = ["a1", "a2", "b1", "b2"]
+        level_of = {"a1": 0.1, "a2": 0.1, "b1": 1.0, "b2": 1.0}
+        M = pd.DataFrame({"a1": [1.0, np.nan, np.nan, np.nan], "a2": [1.0, np.nan, 1.0, np.nan],
+                          "b1": [1.0, 1.0, 1.0, np.nan], "b2": [1.0, 1.0, 1.0, 1.0]},
+                         index=["full", "two", "one", "only"])
+        out = metrics.missing_by_level(M, level_of)
+        self.assertEqual(out["complete"], 1)
+        self.assertEqual(out["residue_pairs"], 3, "a pair three runs short is nearly complete, a full one is not")
+        self.assertEqual(out["missing"], {"0.1": 5, "1": 1})
+
     def test_transfers(self):
         df = pd.DataFrame({
             "run": ["lib", "lib", "lib", "lib", "all"],

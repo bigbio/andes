@@ -156,6 +156,7 @@ def score(df, dataset, data_dir, rollup, keep=None, candidates=False):
             out["run_offsets"] = metrics.run_offsets(P, groups)
         out["identified_per_run"] = metrics.identified_per_run(df, runs)
         out["values_per_run"] = metrics.values_per_run(df, runs)
+        out["missing_by_level"] = metrics.missing_by_level(M, level_of)
         if any(r.get("truth") for r in dataset["runs"]):
             out["identities"] = metrics.transfers(df, design.absence(dataset, data_dir))
     elif dataset["design"] == "replicates":

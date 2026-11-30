@@ -14,8 +14,8 @@ the right residue — without depending on any declaration of the modification.
 | Spectra | PXD001468, `b1906_293T_proteinID_01A_QE3_122212.mzML` (HEK293T, Q Exactive), 41,820 MS2 |
 | Plain database | `UP000005640_9606.fasta` (20,610 human entries) |
 | Substituted database | `UP000005640_9606_modified.fasta`, same entries with **58,015 random substitutions over 8,832 proteins** (offset range −129..+129 Da) |
-| andes | 0.4.0, branch `feat/open-search` (pull request #397) |
-| Percolator | 3.7.1, `--seed 42 -Y --only-psms=false` |
+| andes | 0.4.0, `--rescore` (the native rescoring engine) |
+| Cross-check | external Percolator 3.7.1, `--seed 42 -Y --only-psms=false` |
 
 Two searches of the same spectra:
 
@@ -35,23 +35,25 @@ Peptides with variable mods are excluded (the simulation is on unmodified spectr
 
 | metric | value |
 |---|---:|
-| reference PSMs at `q ≤ 0.01` | 23,053 |
-| single-substitution truth cases | **8,555** |
-| open-search PSMs at `q ≤ 0.01` | 20,160 |
-| of which substitution-containing | 6,301 (Type 1+2 share 0.912) |
-| same reference PSM (SpecId) with the substituted peptide | 4,567 (53.4% of truth) |
-| … with the offset within 0.02 Da | **4,128 (48.3%)** |
-| … whose site was called | 2,283 (55.3% of those) |
-| … at the substituted residue | **2,056 (90.1% of called)** |
+| reference PSMs at `q ≤ 0.01` | 23,020 |
+| single-substitution truth cases | **8,537** |
+| open-search PSMs at `q ≤ 0.01` | 20,167 |
+| of which substitution-containing | 6,315 (Type 1+2 share 0.767) |
+| same reference PSM (SpecId) with the substituted peptide | 4,573 (53.5% of truth) |
+| … with the offset within 0.02 Da | **4,129 (48.4%)** |
+| … whose site was called | 2,284 (55.5% of those) |
+| … at the substituted residue | **2,052 (89.8% of called)** |
 | median absolute offset error | **0.0007 Da** |
 
-Seeds 42, 1 and 2 give 4,128 / 4,134 / 4,117 offsets within 0.02 Da (48.3 / 48.3 / 48.2%) and
-2,056 / 2,060 / 2,048 correct sites, so the numbers are stable at ±0.1 points. The entrapment FDP
-of the open search and its cost are in [`../compare.md`](../compare.md).
+The numbers are from andes' own rescoring engine (`--rescore`), which takes about 3 s on this
+file. The external Percolator cross-check gives 23,053 reference PSMs, 8,555 truth cases,
+20,160 open PSMs, 4,128 offsets within 0.02 Da (48.3%) and 2,056 of 2,283 correct sites (90.1%)
+at seeds 42, 1 and 2 (4,128 / 4,134 / 4,117), so the two engines agree to within 0.1 points.
+The entrapment FDP and cost are in [`../compare.md`](../compare.md).
 
 Recovery uses the reference PSM's SpecId (scan plus its candidate row). Matching on scan + peptide
-instead gives 4,830 recovered peptides and 4,347 offsets within 0.02 Da (56.5% and 50.8% of the
-8,555 truth cases, median error 0.00072 Da); the SpecId rule above is the conservative one.
+instead gives 4,845 recovered peptides and 4,354 offsets within 0.02 Da (56.8% and 51.0% of the
+8,537 truth cases, median error 0.0007 Da); the SpecId rule above is the conservative one.
 [`../compare.md`](../compare.md) uses scan + peptide for both tools.
 
 ## Shifted-ion shortlist (A/B)

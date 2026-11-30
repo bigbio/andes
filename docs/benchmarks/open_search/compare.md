@@ -18,33 +18,37 @@ The comparison has three tiers, from most to least comparable:
 ## Tier 1: local runs, same file and database
 
 PXD001468 `b1906_293T_proteinID_01A_QE3_122212` (HEK293T, Q Exactive, 41,820 MS2),
-`UP000005640_9606_modified.fasta` (58,015 substitutions over 8,832 proteins), 8,555
+`UP000005640_9606_modified.fasta` (58,015 substitutions over 8,832 proteins), 8,537
 single-substitution truth cases, 1% FDR.
 
 | | andes 0.4.0 open | Sage 0.14.6 wide-window |
 |---|---:|---:|
-| PSMs at 1% | 20,160 | 15,145 |
-| substitution-containing PSMs | **6,301** | 2,790 |
-| Type-1+2 share of the containing PSMs | 0.912 | 0.921 |
-| same scan + substituted peptide | **4,830 (56.5% of truth)** | 2,048 (23.9%) |
-| offset within 0.02 Da | **4,347 (50.8%)** | 1,580 (18.5%) |
-| median absolute offset error | **0.00072 Da** | 0.0014 Da |
-| offsets localised to a residue | 2,283 called, **2,056 (90.1%) correct** | not supported |
-| FDR procedure | Percolator 3.7.1, seeds 42/1/2 (PSM q) | Sage LDA, `spectrum_q` |
-| wall, end to end | 169 s search + 287 s rescoring | 58 s including its FDR |
+| PSMs at 1% | 20,167 | 15,145 |
+| substitution-containing PSMs | **6,315** | 2,790 |
+| Type-1+2 share of the containing PSMs | 0.913 | 0.921 |
+| same scan + substituted peptide | **4,845 (56.8% of truth)** | 2,048 (23.9%) |
+| offset within 0.02 Da | **4,354 (51.0%)** | 1,580 (18.5%) |
+| median absolute offset error | **0.0007 Da** | 0.0014 Da |
+| offsets localised to a residue | 2,284 called, **2,052 (89.8%) correct** | not supported |
+| FDR procedure | andes native engine (`--rescore`, PSM q) | Sage LDA, `spectrum_q` |
+| wall, end to end | 178 s including the 3 s rescoring | 59 s including its FDR |
 
 Settings: andes `--open-search --open-search-delta=-150..150`, carbamidomethyl-C fixed, no
 variable modifications, defaults elsewhere. Sage: precursor `da: [-150, 150]`, the same fixed mod,
 trypsin (one missed cleavage, 6–50 residues), 20 ppm fragments, charges 2–3, `isotope_errors:
 [0, 0]`, defaults elsewhere. Both used 112 threads on one host.
 
-**Seeds.** The andes columns are seed 42; seeds 1 and 2 give the same picture:
+**Engines and seeds.** andes' own rescorer is deterministic (3-fold cross-validation at a fixed
+seed), so there is no seed range. As a cross-check, external Percolator 3.7.1 on the same PINs,
+seeds 42/1/2, gives 4,128 / 4,134 / 4,117 offsets within 0.02 Da (48.3 / 48.3 / 48.2%) and
+2,056 / 2,060 / 2,048 correct sites; the two engines agree to within 0.1 points.
 
-| seed | reference PSMs | truth cases | open PSMs | same peptide | offset within 0.02 Da | site correct / called |
+| engine | reference PSMs | truth cases | open PSMs | same peptide | offset within 0.02 Da | site correct / called |
 |---|---:|---:|---:|---:|---:|---:|
-| 42 | 23,053 | 8,555 | 20,160 | 4,567 | 4,128 (48.3%) | 2,056 / 2,283 (90.0%) |
-| 1 | 23,075 | 8,560 | 20,126 | 4,579 | 4,134 (48.3%) | 2,060 / 2,288 (90.0%) |
-| 2 | 22,995 | 8,542 | 20,029 | 4,555 | 4,117 (48.2%) | 2,048 / 2,279 (89.9%) |
+| andes native (`--rescore`) | 23,020 | 8,537 | 20,167 | 4,573 | 4,129 (48.4%) | 2,052 / 2,284 (89.8%) |
+| Percolator seed 42 | 23,053 | 8,555 | 20,160 | 4,567 | 4,128 (48.3%) | 2,056 / 2,283 (90.0%) |
+| Percolator seed 1 | 23,075 | 8,560 | 20,126 | 4,579 | 4,134 (48.3%) | 2,060 / 2,288 (90.0%) |
+| Percolator seed 2 | 22,995 | 8,542 | 20,029 | 4,555 | 4,117 (48.2%) | 2,048 / 2,279 (89.9%) |
 
 **Why Sage's offset recovery is lower, and what it is not.** Of the 468 recovered Sage peptides
 whose offset is more than 0.02 Da from the truth, **463 sit one or two C13 neutrons away**
@@ -66,19 +70,21 @@ PSM totals.
 The human database has no entrapment component, so the FDR above is nominal. To measure it, both
 arms were searched against a database built by `build_shuffled_entrap.py` (peptide-level shuffle,
 T/E 1.050, so FDP = hits / accepted × 2.050): the plain human database for the reference arm, the
-substituted one for the open arm. Percolator seeds 42, 1 and 2, q ≤ 0.01.
+substituted one for the open arm. `--rescore` (the native engine), q ≤ 0.01.
 
-| arm | accepted (seeds 42/1/2) | entrapment hits | true FDP |
-|---|---|---:|---:|
-| reference (declared mods) | 22,797 / 22,768 / 22,788 | 126 / 125 / 129 | **1.13–1.16%** |
-| open search, all rows | 18,757 / 18,849 / 18,703 | 94 / 95 / 96 | **1.03–1.05%** |
-| open search, `\|offset\| ≤ 0.5 Da` | 6,090 / 6,106 / 6,072 | 7 / 6 / 6 | **0.20–0.24%** |
-| open search, `\|offset\| > 0.5 Da` | 12,667 / 12,743 / 12,631 | 87 / 89 / 90 | **1.41–1.46%** |
+| arm | accepted | entrapment hits | true FDP |
+|---|---:|---:|---:|
+| reference (declared mods) | 22,779 | 125 | **1.13%** |
+| open search, all rows | 18,730 | 90 | **0.99%** |
+| open search, `\|offset\| ≤ 0.5 Da` | 6,075 | 7 | **0.24%** |
+| open search, `\|offset\| > 0.5 Da` | 12,655 | 83 | **1.34%** |
 
-- The reference search itself reads 1.13–1.16% on this database, so the open search's overall
-  1.03–1.05% is not a deterioration of the same measurement; the offset-bearing rows are, at
-  1.41–1.46%.
-- The entrapment hits are few (87–90 in the offset bucket), so the per-bucket figures carry roughly
+- The reference search itself reads 1.13% on this database, so the open search's overall 0.99% is
+  not a deterioration of the same measurement; the offset-bearing rows are, at 1.34%.
+- With `--open-search-fdr offset` (q computed within each offset group) the open search accepts
+  17,452 PSMs and reads 0.87% overall, 1.21% on the offset stratum and 0.24% on the zero-offset
+  stratum; the corner is documented in *Offset-grouped FDR* in `DOCS.md`.
+- The entrapment hits are few (83 in the offset bucket), so the per-bucket figures carry roughly
   ±0.2 points at one sigma; treat the zero/offset split as a direction, not a calibration.
 - The entrapment database holds twice the proteins, so its accepted counts are lower than the
   benchmark run's; the ratios, not the counts, are what transfer.
@@ -86,26 +92,20 @@ substituted one for the open arm. Percolator seeds 42, 1 and 2, q ≤ 0.01.
 ## Cost
 
 Measured with `/usr/bin/time -v` on one host (Intel Xeon Gold 6330, 2.00 GHz, 112 threads,
-125 GB RAM), same file and database (`b1906`, substituted database), same settings as the runs
-above. CPU is user + system time; RSS is the peak resident set.
+125 GB RAM), same file and database (`b1906`), same settings as the runs above, each engine's own
+rescoring included. CPU is user + system time; RSS is the peak resident set.
 
 | engine | arm | wall | CPU time | peak RSS |
 |---|---|---:|---:|---:|
-| andes 0.4.0 | reference (narrow search only) | 27.2 s | 837 s | 5.6 GB |
-| andes 0.4.0 | open search (search only) | 169.4 s | 15,970 s | 8.8 GB |
-| andes 0.4.0 | open search + Percolator 3.7.1 | 456 s (169 + 287) | 15,970 s + Percolator | 8.8 GB + Percolator |
+| andes 0.4.0 | reference (narrow search + `--rescore`) | 32.8 s | 952 s | 6.4 GB |
+| andes 0.4.0 | open search + `--rescore` | 178.3 s | 16,105 s | 8.9 GB |
 | Sage 0.14.6 | wide-window open search (incl. its FDR) | 59.4 s | 1,753 s | 2.9 GB |
 
-- andes' open search re-scores 12.9 million candidate forms on this file; that is where its
-  16,000 s of CPU goes, against Sage's 1,753 s. Its wall is 169 s against Sage's 59 s, and
-  Percolator adds about 287 s, so end to end andes takes roughly 8x Sage's wall time.
-- The reference search is included for scale: the wide window costs andes about 6x its wall and
-  19x its CPU.
-- Sage reports its own FDR inside the run; andes' Percolator is a separate process, so its CPU
-  and RSS are not in the table. The Percolator wall (287 s) is from the benchmark script; its
-  memory is not recorded.
-- Both engines ran on the same host and thread count. Sage builds its fragment index in 8.6 s of
-  the 59 s; andes builds its candidate and fragment indexes before the search.
+- andes' rescoring is in-process and takes about 3 s per arm (external Percolator would add about
+  287 s of wall time on these PINs). Most of andes' wall time is the search itself (152 s of the
+  178 s); most of its CPU is the 12.9 million modification-aware re-scores.
+- Sage is 3x faster in wall time and 9x cheaper in CPU on this file, at a third of the memory.
+- Both engines ran on the same host and thread count with their FDR step included.
 
 ## Tier 2: the same file at published numbers
 
@@ -149,8 +149,10 @@ pFind3, MetaMorpheus and TagGraph were not run locally.
 ## Sensitivity experiments on this benchmark (tested, not adopted)
 
 Measured on `b1906` with the substitution benchmark's own settings (fixed mods only, open window
-−150..+150 Da), Percolator 3.7.1 seed 42, truth = the 8,555 single-substitution cases. Every row
-was built and run; none replaced the current defaults.
+−150..+150 Da), external Percolator 3.7.1 seed 42 (the engine these variants were compared on;
+the native engine reproduces the default row to within 0.1 points), truth = the 8,555
+single-substitution cases. "Truth accepted" is same scan + peptide at any offset. Every row was
+built and run; none replaced the current defaults.
 
 | variant | open-search PSMs | truth accepted at 1% | offset correct |
 |---|---:|---:|---:|

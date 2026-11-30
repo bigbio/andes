@@ -342,6 +342,13 @@ the study's 8 ions and the run's factor at the row's apex RT:
   out, on every arm and both studies. The missing-run error is a property of the precursors
   that are hard to detect, not of the missing values; the reported set stays as it is.
 
+**Fragment × MS1 weight from the data, still open.** The inverse-variance weight of MS1,
+estimated from the runs' deviations of the precursors with both quantities in every run (seed
+42), depends on which precursors estimate it: 0.28 / 0.34 (module / PXD071205) over all of
+them, 0.42 / 0.45 over the half whose two deviations vary least, 0.15 / 0.15 over the half
+whose fragment deviation varies least. Variance does not see MS1's extra compression of the
+changing species, which is what limits the weight, so no estimate is adopted.
+
 ## Cost (per job, 14 threads)
 
 | step | wall | peak RSS |

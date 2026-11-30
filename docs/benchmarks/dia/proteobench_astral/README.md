@@ -318,6 +318,30 @@ deviation left by the first fit varies least over the runs, chosen within equal-
   compression in the fragment quantity: the median log2 ratios are +0.88 to +0.91 for yeast
   and −1.71 to −1.76 for E. coli, against +1 and −2.
 
+**Where the remaining error sits (seed 42, c8102612).** By intensity quintile of the
+precursor's mean log2 quantity, the changing species are compressed most at low intensity
+(module, yeast +0.75 in the lowest quintile to +0.94 in the highest, E. coli −1.56 to
+−1.83; PXD071205 alike). Precursors missing from some runs carry much of the error: on the
+module, |ε| is 0.161 for human precursors in all 6 runs against 0.312 for those in 3 to 5
+(E. coli 0.305 against 0.887). Rows the run identified itself score 0.197 against 0.203 for
+all rows (106k against 114k precursors).
+
+**Quantifying the missing runs, rejected.** [`fill.py`](fill.py) gives each reported precursor
+a quantity in its unreported runs too, from the run's best pass-2 row (own or transferred) with
+the study's 8 ions and the run's factor at the row's apex RT:
+
+| arm | module median \|ε\| (E. coli) | PXD071205 median \|ε\| (E. coli) |
+|---|---|---|
+| reported rows only (finalize) | 0.2032 (0.413) | 0.1891 (0.389) |
+| precursors reported in ≥ 4 runs, filled | 0.2068 (0.413) | 0.1923 (0.390) |
+| the same, filled rows with p2_llr ≥ 2 only | 0.2041 (0.413) | 0.1893 (0.389) |
+| precursors reported in ≥ 3 runs, filled (p2_llr ≥ 2) | 0.2051 (0.425) | 0.1903 (0.400) |
+| every reported precursor, filled | 0.2540 (0.635) at 145k | 0.2341 (0.588) at 187k |
+
+- A quantity from a run that did not identify the precursor is noisier than leaving the run
+  out, on every arm and both studies. The missing-run error is a property of the precursors
+  that are hard to detect, not of the missing values; the reported set stays as it is.
+
 ## Cost (per job, 14 threads)
 
 | step | wall | peak RSS |

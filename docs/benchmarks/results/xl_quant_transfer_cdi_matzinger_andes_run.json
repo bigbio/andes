@@ -2,9 +2,9 @@
  "dataset": "transfer_cdi_matzinger",
  "group": null,
  "andes": "andes 0.4.0",
- "commit": "0662ff7",
- "binary_sha256": "737e6c956c892e3a62024a486d93b473d3b30aefb950c071cd7c7b8229d3026b",
- "date": "2026-11-29",
+ "commit": "c499f3c",
+ "binary_sha256": "d97524a039085c387498e901076783cd7af892d994fc7ad6296458943c4fee66",
+ "date": "2026-11-30",
  "threads": 4,
  "host": {
   "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
@@ -16,59 +16,59 @@
  "steps": {
   "search": {
    "exit": 0,
-   "wall_s": 100.5,
-   "cpu_s": 301.2,
-   "max_rss_mb": 2821.7,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --output-pin $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/search.pin"
+   "wall_s": 110.0,
+   "cpu_s": 324.5,
+   "max_rss_mb": 2769.5,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --output-pin $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/search.pin"
   },
   "fdr": {
    "exit": 0,
-   "wall_s": 1.9,
-   "cpu_s": 3.0,
-   "max_rss_mb": 186.4,
-   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/search.xl.tsv --output $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/cohort"
+   "wall_s": 2.1,
+   "cpu_s": 3.3,
+   "max_rss_mb": 186.9,
+   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/search.xl.tsv --output $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/cohort"
   },
   "quant": {
    "exit": 0,
-   "wall_s": 375.9,
-   "cpu_s": 1308.4,
-   "max_rss_mb": 3703.7,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.05 --output-pin $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/quant.pin"
+   "wall_s": 407.2,
+   "cpu_s": 1413.5,
+   "max_rss_mb": 3744.8,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.05 --output-pin $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/quant.pin"
   },
   "quant_t0.01": {
    "exit": 0,
-   "wall_s": 383.4,
-   "cpu_s": 1325.3,
-   "max_rss_mb": 3889.2,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.01 --output-pin $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/quant_t0.01.pin"
+   "wall_s": 378.4,
+   "cpu_s": 1314.4,
+   "max_rss_mb": 3806.7,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.01 --output-pin $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/quant_t0.01.pin"
   },
   "quant_t0.1": {
    "exit": 0,
-   "wall_s": 385.4,
-   "cpu_s": 1325.3,
-   "max_rss_mb": 4008.4,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.1 --output-pin $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/quant_t0.1.pin"
+   "wall_s": 371.1,
+   "cpu_s": 1295.4,
+   "max_rss_mb": 3971.2,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.1 --output-pin $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/quant_t0.1.pin"
   },
   "quant_t0.2": {
    "exit": 0,
-   "wall_s": 375.8,
-   "cpu_s": 1307.0,
-   "max_rss_mb": 3938.0,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.2 --output-pin $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/quant_t0.2.pin"
+   "wall_s": 368.5,
+   "cpu_s": 1282.3,
+   "max_rss_mb": 3934.8,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.2 --output-pin $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/quant_t0.2.pin"
   },
   "quant_t0.5": {
    "exit": 0,
-   "wall_s": 379.3,
-   "cpu_s": 1316.1,
-   "max_rss_mb": 3865.5,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.5 --output-pin $XLBENCH_DATA/results/final10/transfer_cdi_matzinger/quant_t0.5.pin"
+   "wall_s": 346.5,
+   "cpu_s": 1219.1,
+   "max_rss_mb": 3731.8,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/cohort --quant-transfer-fdr 0.5 --output-pin $XLBENCH_DATA/results/final11/transfer_cdi_matzinger/quant_t0.5.pin"
   }
  },
- "features_sha256": "a918172ca3bfd0de0560a816ce94cc927f081b965db1622ae924dda59e89d590",
+ "features_sha256": "e3255544d8f413c647e719f4c4aa49420c15e9f3ea37064d95c465ff3be32956",
  "sweep_features_sha256": {
-  "0.01": "a535da99e461eb94459071505609b835e4189dd843f797729a066688c74f9cb0",
-  "0.1": "cbba29b18557ab691910f8196092ee5487a374989f36d8b3eacc4f707832d3b1",
-  "0.2": "7f118bdedf44c38631f7963882f3b0fe52f0dc7a3b92af052ad470e605ac216e",
-  "0.5": "7f118bdedf44c38631f7963882f3b0fe52f0dc7a3b92af052ad470e605ac216e"
+  "0.01": "89c21131963b4e478c960acb63b5a9ccca97f15d66f62c99ae46b6a524549e67",
+  "0.1": "4696d0d7541237a3088d1edf22483595cec1b93dad39694f8b21c4ef35ea3fd0",
+  "0.2": "07309729ffb4e08d0b66ecca7cad13d5ea67d7ba3b13ec94d17120802bb47493",
+  "0.5": "07309729ffb4e08d0b66ecca7cad13d5ea67d7ba3b13ec94d17120802bb47493"
  }
 }

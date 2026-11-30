@@ -333,6 +333,36 @@ fn ion_correlations_follow_the_shared_elution_profile() {
     assert!((frag.unwrap() - want).abs() < 1e-9 * want);
 }
 
+#[test]
+fn quantity_window_moves_onto_the_co_eluting_ions() {
+    let valid = [true; CYCLES];
+    let mut traces: Vec<Vec<f32>> = (0..CO_ELUTING_IONS)
+        .map(|_| gauss(CYCLES, 31.0, 1.5).iter().map(|v| v * 100.0).collect())
+        .collect();
+    traces.extend((0..4).map(|_| gauss(CYCLES, 29.0, 1.0).iter().map(|v| v * 2000.0).collect::<Vec<f32>>()));
+    let mut corr = vec![0.9; CO_ELUTING_IONS];
+    corr.extend([0.1; 4]);
+    let first = 27..32;
+    let areas = ion_areas(&traces, &valid, first.clone(), 2);
+    assert_eq!(recentred(&traces, &valid, &areas, &corr, first.clone(), 2), 29..34);
+    let low: Vec<f64> = corr.iter().map(|c| 1.0 - c).collect();
+    assert_eq!(
+        recentred(&traces, &valid, &areas, &low, first.clone(), 2),
+        first,
+        "on the interfering ions the apex stays"
+    );
+    let mut cut = valid;
+    cut[33] = false;
+    assert_eq!(
+        recentred(&traces, &cut, &areas, &corr, first.clone(), 2),
+        first,
+        "a moved window must stay inside the traced cycles"
+    );
+    let flat = vec![vec![0f32; CYCLES]; 12];
+    let none = ion_areas(&flat, &valid, first.clone(), 2);
+    assert_eq!(recentred(&flat, &valid, &none, &corr, first.clone(), 2), first, "no signal: no move");
+}
+
 /// Gaussian elution profile over `cycles` cycles, apex at `apex`, sd `sd` cycles.
 fn gauss(cycles: usize, apex: f64, sd: f64) -> Vec<f32> {
     (0..cycles)

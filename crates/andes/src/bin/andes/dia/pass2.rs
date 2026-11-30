@@ -8,8 +8,11 @@
 //! Each row also gets its quantities in the run, over the elution window: the apex ± the run's
 //! learned peak width, the median half-maximum width (cycles) of the summed fragment traces of
 //! the run's confident targets. The apex is the local maximum of the row's summed fragment
-//! trace reached from its best cycle. The fragment quantity is the summed intensity over that
-//! window of the [`QUANT_TOP_FRAGMENTS`] most intense predicted fragments, each above its
+//! trace reached from its best cycle, then moved within one learned width to the largest summed
+//! trace above background of the [`CO_ELUTING_IONS`] fragments that co-elute best there, so
+//! that interference on the other fragments does not pull the window. The fragment quantity is
+//! the summed intensity over that window of the [`QUANT_TOP_FRAGMENTS`] most intense predicted
+//! fragments, each above its
 //! background: the median of its trace over the cycles beyond one more learned width on each
 //! side of the window, out to [`QUANT_BACKGROUND_REACH_HALF_WIDTHS`] learned widths from the
 //! apex. The same fragments are summed in every run, whatever their per-run interference, so a
@@ -30,6 +33,12 @@ use quant::Ms1RunIndex;
 use rayon::prelude::*;
 
 use crate::dia::rt::{PinTable, PredictedMs2, NONE};
+
+mod quantity;
+use quantity::row_quantity;
+#[cfg(test)]
+use quantity::{fragment_quantity, fragment_sum, ion_areas, ion_correlations, recentred};
+pub(crate) use quantity::ms1_quantity;
 
 pub(crate) const TOP_IONS: usize = 12;
 const NOMINATE_MIN_LLR: f64 = -15.0;
@@ -77,6 +86,9 @@ const RT_SIGMA_FALLBACK_MIN: f64 = 0.5;
 const RT_TERMS: usize = 4 + 20;
 /// Fragments summed into the fragment quantity: the most intense predicted.
 const QUANT_TOP_FRAGMENTS: usize = 6;
+/// Fragments whose summed trace above background centres the quantity window: those with the
+/// highest co-elution correlation, as many as a study sums per precursor.
+pub(crate) const CO_ELUTING_IONS: usize = 8;
 /// Reach (learned half-widths from the apex) of the cycles over which an ion's trace is
 /// correlated with the other ions' summed trace.
 const ION_CORR_HALF_WIDTHS: usize = 2;
@@ -845,175 +857,6 @@ fn quant_half_cycles(widths: &mut [usize]) -> usize {
     let m = widths.len() / 2;
     let (_, med, _) = widths.select_nth_unstable(m);
     (*med).clamp(QUANT_MIN_HALF_CYCLES, HALF_CYCLES - 1)
-}
-
-/// The traced cycles of the quantity window of a row whose best cycle is `best`: from `best`,
-/// step to the largest `consensus` within ± `half` valid cycles until it stays (the apex), then
-/// the apex ± `half`. `None` when `best` is not a valid cycle or the window leaves the valid
-/// cycles (the peak is not contained).
-fn quant_window(
-    valid: &[bool; CYCLES],
-    consensus: &[f32],
-    best: usize,
-    half: usize,
-) -> Option<Range<usize>> {
-    let ok = |k: usize| k < CYCLES && valid[k];
-    if !ok(best) {
-        return None;
-    }
-    let value = |k: usize| consensus.get(k).copied().unwrap_or(0.0);
-    let mut apex = best;
-    for _ in 0..CYCLES {
-        let next = (apex.saturating_sub(half)..=(apex + half).min(CYCLES - 1))
-            .filter(|&k| ok(k))
-            .max_by(|&a, &b| value(a).total_cmp(&value(b)).then(b.cmp(&a)))
-            .unwrap_or(apex);
-        if value(next) <= value(apex) {
-            break;
-        }
-        apex = next;
-    }
-    let lo = apex.checked_sub(half)?;
-    let hi = apex + half;
-    (ok(lo) && ok(hi)).then_some(lo..hi + 1)
-}
-
-/// Each trace's (summed intensity over `window` less its background and floored at 0 per
-/// cycle, background per cycle); `None` for a trace that does not cover the window. The
-/// background of a trace is its median over the `valid` cycles at most
-/// [`QUANT_BACKGROUND_REACH_HALF_WIDTHS`] × `half` from the apex and more than `half` outside the
-/// window; 0 with fewer than [`QUANT_BACKGROUND_MIN_CYCLES`] such cycles.
-pub(crate) fn ion_areas(
-    traces: &[Vec<f32>],
-    valid: &[bool],
-    window: Range<usize>,
-    half: usize,
-) -> Vec<Option<(f64, f64)>> {
-    if window.is_empty() {
-        return vec![None; traces.len()];
-    }
-    let apex = (window.start + window.end - 1) / 2;
-    let reach = QUANT_BACKGROUND_REACH_HALF_WIDTHS * half;
-    let background_cycles: Vec<usize> = (apex.saturating_sub(reach)..=apex + reach)
-        .filter(|&k| valid.get(k).copied().unwrap_or(false))
-        .filter(|&k| k + half < window.start || k >= window.end + half)
-        .collect();
-    traces
-        .iter()
-        .map(|tr| {
-            let x = tr.get(window.clone())?;
-            let background = if background_cycles.len() < QUANT_BACKGROUND_MIN_CYCLES {
-                0.0
-            } else {
-                let mut b: Vec<f64> = background_cycles
-                    .iter()
-                    .filter_map(|&k| tr.get(k).map(|&v| f64::from(v)))
-                    .collect();
-                model::stats::median_mut(&mut b, model::stats::Even::Mean).unwrap_or(0.0)
-            };
-            let above: f64 = x.iter().map(|&v| (f64::from(v) - background).max(0.0)).sum();
-            Some((above, background))
-        })
-        .collect()
-}
-
-/// Fragment quantity over `window` (the apex ± `half`): the summed intensity there of the first
-/// [`QUANT_TOP_FRAGMENTS`] of `traces` (most intense predicted first), each above its
-/// background ([`ion_areas`]), and how many of them have signal above background. `None` (and
-/// 0) without signal above background.
-#[cfg(test)]
-pub(crate) fn fragment_quantity(
-    traces: &[Vec<f32>],
-    valid: &[bool],
-    window: Range<usize>,
-    half: usize,
-) -> (Option<f64>, u8) {
-    let top = &traces[..traces.len().min(QUANT_TOP_FRAGMENTS)];
-    fragment_sum(&ion_areas(top, valid, window, half))
-}
-
-/// The summed area of the ions with signal above background and their number; `None` (and 0)
-/// without any.
-fn fragment_sum(areas: &[Option<(f64, f64)>]) -> (Option<f64>, u8) {
-    let mut total = 0f64;
-    let mut n_frag = 0u8;
-    for &(above, _) in areas.iter().take(QUANT_TOP_FRAGMENTS).flatten() {
-        if above > 0.0 && above.is_finite() {
-            total += above;
-            n_frag += 1;
-        }
-    }
-    if n_frag == 0 || !total.is_finite() || total <= 0.0 {
-        return (None, 0);
-    }
-    (Some(total), n_frag)
-}
-
-/// Pearson correlation of each trace with the sum of the other traces over the valid cycles
-/// of `apex` ± `reach`; 0 with fewer than [`ION_CORR_MIN_CYCLES`] such cycles.
-fn ion_correlations(traces: &[Vec<f32>], valid: &[bool], apex: usize, reach: usize) -> Vec<f64> {
-    let cycles: Vec<usize> = (apex.saturating_sub(reach)..=apex + reach)
-        .filter(|&k| valid.get(k).copied().unwrap_or(false))
-        .collect();
-    if cycles.len() < ION_CORR_MIN_CYCLES {
-        return vec![0.0; traces.len()];
-    }
-    let at = |tr: &Vec<f32>, k: usize| f64::from(tr.get(k).copied().unwrap_or(0.0));
-    let total: Vec<f64> = cycles.iter().map(|&k| traces.iter().map(|tr| at(tr, k)).sum()).collect();
-    traces
-        .iter()
-        .map(|tr| {
-            let own: Vec<f64> = cycles.iter().map(|&k| at(tr, k)).collect();
-            let rest: Vec<f64> = own.iter().zip(&total).map(|(o, t)| t - o).collect();
-            pearson(&own, &rest)
-        })
-        .collect()
-}
-
-/// MS1 quantity over `window`: the summed intensity of the monoisotopic and M+1 traces;
-/// `None` without monoisotopic signal there.
-pub(crate) fn ms1_quantity(mono: &[f32], m1: &[f32], window: Range<usize>) -> Option<f64> {
-    let end = window.end.min(mono.len()).min(m1.len());
-    let w = window.start.min(end)..end;
-    let sum = |v: &[f32]| -> f64 { v[w.clone()].iter().map(|&x| f64::from(x)).sum() };
-    let (s_mono, s_m1) = (sum(mono), sum(m1));
-    (s_mono > 0.0 && (s_mono + s_m1).is_finite()).then_some(s_mono + s_m1)
-}
-
-/// Fragment quantity of a traced row with its window (module doc).
-fn row_quantity(t: &Trace, nj: usize, best: usize, half: usize) -> (RowQuant, Option<Range<usize>>) {
-    let consensus: Vec<f32> = (0..CYCLES)
-        .map(|k| (0..nj).map(|j| t.x[k][j]).sum())
-        .collect();
-    let Some(win) = quant_window(&t.valid, &consensus, best, half) else {
-        return (RowQuant::default(), None);
-    };
-    let traces: Vec<Vec<f32>> = (0..nj)
-        .map(|j| (0..CYCLES).map(|k| t.x[k][j]).collect())
-        .collect();
-    let areas = ion_areas(&traces, &t.valid, win.clone(), half);
-    let (frag, n_frag) = fragment_sum(&areas);
-    let apex = (win.start + win.end - 1) / 2;
-    let corr = ion_correlations(&traces, &t.valid, apex, ION_CORR_HALF_WIDTHS * half);
-    let mut ions = IonQuant {
-        n: nj.min(TOP_IONS) as u8,
-        ..IonQuant::default()
-    };
-    for (j, (a, c)) in areas.iter().zip(&corr).take(TOP_IONS).enumerate() {
-        let (area, background) = a.unwrap_or((0.0, 0.0));
-        ions.area[j] = area as f32;
-        ions.background[j] = background as f32;
-        ions.corr[j] = *c as f32;
-    }
-    (
-        RowQuant {
-            frag,
-            n_frag,
-            ms1: None,
-            ions: Some(ions),
-        },
-        Some(win),
-    )
 }
 
 /// MS1 quantity of a row over the retention times `rt_lo_min..=rt_hi_min` (minutes).

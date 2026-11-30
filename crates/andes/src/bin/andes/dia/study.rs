@@ -100,7 +100,7 @@ const QUANT_ARMS: [QuantArm; 2] = [QuantArm::Fragment, QuantArm::Ms1];
 pub(crate) const DEFAULT_QUANTITY: QuantArm = QuantArm::Fragment;
 /// Ions summed into a precursor's study fragment quantity: those with the highest median
 /// co-elution correlation over its reported runs.
-const STUDY_QUANT_IONS: usize = 8;
+const STUDY_QUANT_IONS: usize = crate::dia::pass2::CO_ELUTING_IONS;
 /// Metadata key of the DIA quantity table naming the default arm.
 const DEFAULT_ARM_KEY: &str = "andes.dia_quant.default";
 

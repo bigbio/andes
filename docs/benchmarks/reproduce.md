@@ -248,7 +248,9 @@ python3 -I ../../render.py
 The runs of another linker (`transfer_linkers_matzinger` with DSBU, `transfer_cdi_matzinger`
 with CDI, six runs and about 9 GB each): the search, the cohort FDR and five quantification
 runs, one per transfer threshold of the dataset's `search` (about 40 minutes with 4 threads).
-For the CDI design, set `N=transfer_cdi_matzinger`:
+For the CDI design, set `N=transfer_cdi_matzinger`; for the design of two libraries,
+`N=transfer_libraries_matzinger` (its second library truth, `truth/enrichable_library.xlsx`,
+comes with `../fetch.py`):
 
 ```bash
 N=transfer_linkers_matzinger

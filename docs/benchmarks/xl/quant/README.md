@@ -23,6 +23,7 @@ deposited with their raw files.
 | `transfer_matzinger` | `mat_dsso` and `mat_dsso_hek` of [`../datasets.json`](../datasets.json) | DSSO | peptide library alone, and the library spiked into HEK lysate, same day and instrument | wrong identities among transfers: transferred values whose peptide pair is not a library pair |
 | `transfer_linkers_matzinger` | PXD029252, 6 DDA runs, Q Exactive HF-X | DSSO | the synthetic library cross-linked with DSSO (3 runs) and with DSBU (3 runs), five of the six runs on one instrument and LC system, searched for DSSO: the DSBU runs hold none of the searched cross-links, yet their linear library peptides align them with the DSSO runs | false transfers on real absence: every transfer into a DSBU run, and transfers outside the library; per transfer threshold and over the scored transfers at q-value limits |
 | `transfer_cdi_matzinger` | PXD029252, 6 DDA runs, Q Exactive HF-X | DSSO | the same three DSSO runs and three runs of the library cross-linked with CDI, held out: fetched and run only after the transfer competition was changed on `transfer_linkers_matzinger` | as `transfer_linkers_matzinger` |
+| `transfer_libraries_matzinger` | PXD029252, 6 DDA runs, Q Exactive HF-X | DSSO | three runs of the main library and three of the enrichable library, which share 212 of their linked pairs: each run holds some of the cross-links of the others and lacks the rest; held out | false peaks (pairs of the other library only) and wrong identities (pairs of neither), per transfer threshold and over the scored transfers at q-value limits |
 
 Notes on the data:
 
@@ -983,13 +984,80 @@ CDI design:
   the held-out CDI design, where the competition over the experiment gave none.
 - **What these designs do not measure.** They test runs that lack all of the searched
   cross-links. A run that holds some and lacks others, where absent and present candidates
-  compete in one run, is tested only by the synthetic run of the unit tests (the share of
-  absent ions among the accepted transfers below the q-value at every limit).
+  compete in one run, is the [design of two libraries](#runs-of-another-library-some-cross-links-present-others-absent)
+  below.
 - **Wrong identities.** About 3 % of the transfers into DSSO runs are of cross-links outside
   the library (22 of 648 and 20 of 666 at 0.05), against 1.2 % of the identified values (27 of
   2,281 in the DSBU design, and one DSSO cross-link identified in a DSBU run). A wrong
   identification of one run is measured in the others; the transfer q-value judges the peak,
   not the identification, which is the residue-pair FDR's to control.
+
+### Runs of another library: some cross-links present, others absent
+
+The designs above test runs that lack every searched cross-link. A run that holds some of the
+cross-links of the other runs and lacks the rest, where present and absent candidates compete in
+one run, needs runs of partly overlapping samples. PXD029252 holds two synthetic libraries
+cross-linked with DSSO: the main library (100 peptides, 1,017 linked pairs) and the enrichable
+library (64 of the same peptides in other groups, 512 pairs, 212 of them also main-library
+pairs). `transfer_libraries_matzinger` takes three DSSO runs of each; each run's truth is its
+own library. A transfer of a pair that only the other library holds is a false peak; one of a
+pair of neither library is a wrong identification. The runs were fetched and measured after
+every change on this page, with the settings of the other designs
+([`xl_quant_transfer_libraries_matzinger_andes.json`](../../results/xl_quant_transfer_libraries_matzinger_andes.json),
+[run record](../../results/xl_quant_transfer_libraries_matzinger_andes_run.json)).
+
+The transfers andes reports, site-resolved, at each threshold:
+
+<!-- BEGIN generated: xl-quant-libraries-reported (docs/benchmarks/render.py) -->
+| `--quant-transfer-fdr` of the run | into main-library runs | false peaks | wrong identities | into enrichable-library runs | false peaks | wrong identities | all transfers | false peaks | wrong identities |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.01 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — | — |
+| 0.05 | 154 | 5 | 2 | 377 | 13 | 1 | 531 | 3.4 % | 0.6 % |
+| 0.1 | 464 | 21 | 5 | 559 | 50 | 4 | 1,023 | 6.9 % | 0.9 % |
+| 0.2 | 692 | 56 | 9 | 651 | 88 | 4 | 1,343 | 10.7 % | 1.0 % |
+| 0.5 | 960 | 171 | 11 | 935 | 288 | 6 | 1,895 | 24.2 % | 0.9 % |
+<!-- END generated: xl-quant-libraries-reported -->
+
+Every transfer andes scored, before acceptance and peak claims, at limits of its q-value:
+
+<!-- BEGIN generated: xl-quant-libraries-calibration (docs/benchmarks/render.py) -->
+| `quant_q` at most | scored transfers | false peaks | share | wrong identities | share of both |
+|---|---:|---:|---:|---:|---:|
+| 0.01 | 0 | 0 | — | 0 | — |
+| 0.05 | 561 | 21 | 3.7 % | 3 | 4.3 % |
+| 0.1 | 1,110 | 77 | 6.9 % | 9 | 7.7 % |
+| 0.2 | 1,524 | 163 | 10.7 % | 13 | 11.5 % |
+| 0.3 | 1,799 | 243 | 13.5 % | 14 | 14.3 % |
+| 0.5 | 2,317 | 516 | 22.3 % | 20 | 23.1 % |
+| 1 | 2,546 | 650 | 25.5 % | 24 | 26.5 % |
+<!-- END generated: xl-quant-libraries-calibration -->
+
+Per run at the default threshold 0.05:
+
+<!-- BEGIN generated: xl-quant-libraries-runs (docs/benchmarks/render.py) -->
+| run | library | identified | of these, not of the run's library | transferred | false peaks | wrong identities |
+|---|---|---:|---:|---:|---:|---:|
+| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | main | 539 | 4 | 0 | 0 | 0 |
+| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | main | 644 | 5 | 0 | 0 | 0 |
+| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | main | 536 | 4 | 154 | 5 | 2 |
+| `20210409_QExHFX2_RSLC3_DSSO_enrichable-lib_rep1` | enrichable | 683 | 3 | 136 | 5 | 1 |
+| `20210412_QExHFX2_RSLC3_DSSO_enrichable-lib_rep2` | enrichable | 614 | 7 | 165 | 5 | 0 |
+| `20210509_QExHFX2_RSLC3_DSSO_enrichable-lib_rep3` | enrichable | 549 | 6 | 76 | 3 | 0 |
+<!-- END generated: xl-quant-libraries-runs -->
+
+- **The share of false peaks stays below the q-value in runs of mixed content.** Among the
+  scored transfers it is 3.7 % at q ≤ 0.05, 6.9 % at 0.1, 10.7 % at 0.2, 13.5 % at 0.3 and
+  22.3 % at 0.5. The bound is close here: a pair of a run's own library is in its sample, so
+  only a peak read off another ion at such a pair goes uncounted. One experiment's false share
+  may still exceed an FDR that holds in expectation; this is evidence, not proof.
+- **Reported values.** 531 transfers at the default 0.05, with 18 false peaks (3.4 %) and 3
+  wrong identities (0.6 %); 1,023 at 0.1, with 6.9 % false peaks.
+- **Not every run reaches 0.05.** Within its own competition, the smallest transfer q-value of
+  a run is 0.027 to 0.046 in four runs, and 0.067 and 0.083 in two main-library runs, which
+  receive no transfer at 0.05. A run's q-values depend on its own mix of present and absent
+  candidates.
+- **Wrong identities** are about 1 % of the transfers and 0.5 to 1.1 % of the identified
+  values, at a residue-pair FDR of 1 %.
 
 ## Reference: published xiSEARCH + xiFDR + Skyline results
 

@@ -652,6 +652,77 @@ def xlq_linker_calibration(data, dataset, other):
     return table(header, ["left"] + ["right"] * 5, rows)
 
 
+def xlq_library_of():
+    """Run -> library of the design of two libraries."""
+    manifest = json.loads((HERE / "xl" / "quant" / "datasets.json").read_text(encoding="utf-8"))
+    return {r["run"]: r["library"] for d in manifest if d["name"] == "transfer_libraries_matzinger" for r in d["runs"]}
+
+
+def xlq_library_counts(t, i, library, runs):
+    """Transfers, false peaks and wrong identities of the runs of one library: `t` and `i` are the
+    per-run counts of the run's own truth and of the identity truth."""
+    rs = [r for r in runs if library is None or runs[r] == library]
+    n = sum(t.get(r, {}).get("transferred", 0) for r in rs)
+    wrong = sum(i.get(r, {}).get("false_transfers", 0) for r in rs)
+    false = sum(t.get(r, {}).get("false_transfers", 0) for r in rs)
+    return n, false - wrong, wrong
+
+
+def xlq_libraries_reported(data):
+    """andes on the main and the enrichable library, three DSSO runs each, one quantification run
+    per transfer threshold: the transfers it reports into the runs of each library, those of a
+    cross-link of the other library only (false peaks: the run holds none of them) and those of
+    a cross-link in neither library (wrong identifications)."""
+    arms = data["xl_quant_transfer_libraries_matzinger_andes"]["arms"]
+    runs = xlq_library_of()
+    rows = []
+    for threshold, name in XLQ_LINKER_RUNS:
+        own = arms[name]["own"]
+        t, i = own["transfers"]["by_run"], own["identities"]["by_run"]
+        cells = [threshold]
+        for library in ("main", "enrichable", None):
+            n, peaks, wrong = xlq_library_counts(t, i, library, runs)
+            cells += [fmt(n), fmt(peaks), fmt(wrong)] if library else [fmt(n), xlq_share(peaks, n), xlq_share(wrong, n)]
+        rows.append(cells)
+    header = ["`--quant-transfer-fdr` of the run", "into main-library runs", "false peaks", "wrong identities",
+              "into enrichable-library runs", "false peaks", "wrong identities", "all transfers",
+              "false peaks", "wrong identities"]
+    return table(header, ["left"] + ["right"] * 9, rows)
+
+
+def xlq_libraries_calibration(data):
+    """Every transfer andes scored on the design of two libraries, before acceptance and peak
+    claims, at q-value limits: the false peaks (a cross-link the recipient's library lacks but the
+    other holds) and the wrong identifications (a cross-link of neither library)."""
+    own = data["xl_quant_transfer_libraries_matzinger_andes"]["arms"]["andes_attempts"]["own"]
+    t, i = own["transfers"], own["identities"]
+    rows = []
+    for lim, v in t["at_quant_q"].items():
+        wrong = i["at_quant_q"][lim]["false_transfers"]
+        peaks = v["false_transfers"] - wrong
+        rows.append([lim, fmt(v["transferred"]), fmt(peaks), xlq_share(peaks, v["transferred"]), fmt(wrong),
+                     xlq_share(peaks + wrong, v["transferred"])])
+    header = ["`quant_q` at most", "scored transfers", "false peaks", "share", "wrong identities", "share of both"]
+    return table(header, ["left"] + ["right"] * 5, rows)
+
+
+def xlq_libraries_runs(data):
+    """Per run of the design of two libraries, at the default transfer threshold: identified and
+    transferred values, false peaks and wrong identities."""
+    own = data["xl_quant_transfer_libraries_matzinger_andes"]["arms"]["andes"]["own"]
+    t, i = own["transfers"]["by_run"], own["identities"]["by_run"]
+    runs = xlq_library_of()
+    empty = {"identified": 0, "identified_absent": 0, "transferred": 0, "false_transfers": 0}
+    rows = []
+    for run in sorted(runs, key=lambda r: (runs[r] != "main", r)):
+        a, b = t.get(run, empty), i.get(run, empty)
+        rows.append([f"`{run}`", runs[run], fmt(a["identified"]), fmt(a["identified_absent"]),
+                     fmt(a["transferred"]), fmt(a["false_transfers"] - b["false_transfers"]), fmt(b["false_transfers"])])
+    header = ["run", "library", "identified", "of these, not of the run's library", "transferred", "false peaks",
+              "wrong identities"]
+    return table(header, ["left", "left"] + ["right"] * 5, rows)
+
+
 def xlq_andes_replicates(data):
     """andes on the HSA replicates next to the published Skyline CV reports, per replicate group
     that andes was run on."""
@@ -782,6 +853,9 @@ TABLES = {
     "xl-quant-cdi-reported": lambda d: xlq_linker_reported(d, "transfer_cdi_matzinger", "CDI"),
     "xl-quant-cdi-runs": lambda d: xlq_linker_runs(d, "transfer_cdi_matzinger", "andes"),
     "xl-quant-cdi-calibration": lambda d: xlq_linker_calibration(d, "transfer_cdi_matzinger", "CDI"),
+    "xl-quant-libraries-reported": xlq_libraries_reported,
+    "xl-quant-libraries-calibration": xlq_libraries_calibration,
+    "xl-quant-libraries-runs": xlq_libraries_runs,
     "xl-quant-hsa-replicates-andes": xlq_andes_replicates,
     "xl-quant-hsa-replicates-offsets": xlq_andes_replicate_offsets,
     "xl-quant-hsa-injections": xlq_injections,

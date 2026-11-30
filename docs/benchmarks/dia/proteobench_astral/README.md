@@ -4,6 +4,11 @@ andes `--dia` study mode on the six runs of the ProteoBench "Quant LFQ DIA ion" 
 scored locally with the `proteobench` package and compared with the public DIA-NN entries
 (2026-11-21).
 
+**Current status (commit c8102612):** 116,055 precursors in at least 3 of 6 runs, median |ε|
+0.2032 / 0.2020 / 0.2026 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
+entry. See [section (3)](#2026-11-30-3-dia-nn-on-the-same-runs-and-normalising-on-the-stable-half).
+The sections below are dated and keep the numbers of the commit they name.
+
 ## Data and settings
 
 - **Runs:** ProteoBench `LFQ_Astral_DIA_15min_50ng_Condition_{A,B}_REP{1,2,3}.raw`.
@@ -99,7 +104,7 @@ the search and extract, then finalize). Two changes since the table above:
 - **Background (main, a06e5bec, not measured here before).** The fragment quantity sums the six
   most intense predicted ions, the same ions in every run, each less its background (its median
   over the cycles beyond one more learned width on each side of the window).
-- **Ions chosen across the study (this branch).** Pass 2 now stores each ion's area above
+- **Ions chosen across the study (ba7847f3).** Pass 2 now stores each ion's area above
   background, its background and its co-elution correlation (schema 1.2). Finalize sums, in
   every run, the 8 of the 12 top predicted ions with the highest median correlation over the
   precursor's reported runs.
@@ -111,7 +116,7 @@ and the official `proteobench` 0.17.6 score of the seed-42 tables matches its nu
 | arm | precursors (score.py) | median \|ε\|, seeds 42 / 1 / 2 | human / yeast / E. coli (seed 42) | median log2 H / Y / E | CV |
 |---|---|---|---|---|---|
 | 6 most intense predicted, above background (main) | 116,059 | 0.2355 / 0.2339 / 0.2350 | 0.217 / 0.278 / 0.401 | −0.064 / +0.84 / −1.80 | 0.140 |
-| **8 best co-eluting of 12, chosen across the study (this branch)** | 116,055 | **0.2252 / 0.2238 / 0.2246** | 0.206 / 0.271 / 0.404 | −0.058 / +0.83 / −1.77 | 0.132 |
+| **8 best co-eluting of 12, chosen across the study (ba7847f3)** | 116,055 | **0.2252 / 0.2238 / 0.2246** | 0.206 / 0.271 / 0.404 | −0.058 / +0.83 / −1.77 | 0.132 |
 | DIA-NN 2.5.0 (leaderboard) | 103,720 | 0.207 | 0.195 / 0.226 / 0.327 | +0.01 / +0.99 / −1.76 | 0.150 |
 
 - **Against the table above:** background subtraction alone takes the median |ε| from 0.270 to
@@ -139,6 +144,9 @@ Rejected arms (seed 42, median |ε| / E. coli):
   normalisation: the likely cause is the 4× E. coli in B adding interference to human
   precursors. Rows the run identified itself (no transfer) score 0.219 against 0.225 for all
   rows (106k against 114k precursors); transferred rows are noisier.
+  - Revised in section (3): about half of the offset (−0.06 normalised against −0.03 without)
+    did come from the normalisation. Fitting the factors on the stable half moves human to
+    −0.026. The rest is in the quantities.
 
 ## 2026-11-30 (2): retention-time-dependent normalisation
 
@@ -180,7 +188,7 @@ ions within 1e-3). All arms use the 8 best co-eluting ions and median-level norm
 | window apex ± 2 cycles (finalize) | 0.225 | 0.40 | |
 | window ± 1 / 3 / 4 / 6 / 8 cycles | 0.241 / 0.219 / 0.217 / 0.215 / 0.218 | 0.40 / 0.44 / 0.48 / 0.58 / 0.70 | wider: less noise, more compression |
 | ± 2 / 3 / 4 / 6, per-ion sum not floored per cycle | 0.229 / 0.223 / 0.222 / 0.223 | 0.39 / 0.41 / 0.45 / 0.52 | the floor is not the compression |
-| each ion capped at its median share of the 8 ions' profile | 0.339 | 0.65 | overexpands (E. coli −2.10) |
+| each ion capped at its median share of the 8 ions' profile | 0.339 | 0.65 | overexpands (E. coli −2.09) |
 | capped at its share of the best ion's profile | 0.302 | 0.48 | |
 | per-cycle median over the ions of trace / study share, ± 1 / 2 / 3 | 0.342 / 0.336 / 0.331 | 0.57 / 0.59 / 0.60 | biased low at low signal (E. coli −2.3) |
 | ion area capped at 1.5 / 2 / 3 × its study share, ± 2 | 0.240 / 0.234 / 0.228 | 0.41 / 0.40 / 0.39 | |
@@ -315,8 +323,8 @@ deviation left by the first fit varies least over the runs, chosen within equal-
   (human 0.177 / 0.184, yeast 0.225 / 0.213, E. coli 0.388 / 0.340); PXD071205 andes 0.1779
   against 0.1690 (0.160 / 0.155, 0.221 / 0.196, 0.359 / 0.345). Over all precursors
   PXD071205 stays behind DIA-NN's run (0.189 against 0.182). What is left is yeast and E. coli
-  compression in the fragment quantity: the median log2 ratios are +0.88 to +0.91 for yeast
-  and −1.71 to −1.76 for E. coli, against +1 and −2.
+  compression in the fragment quantity: the median log2 ratios are +0.88 to +0.90 for yeast
+  and −1.70 to −1.73 for E. coli over both studies and all seeds, against +1 and −2.
 
 **Where the remaining error sits (seed 42, c8102612).** By intensity quintile of the
 precursor's mean log2 quantity, the changing species are compressed most at low intensity
@@ -351,11 +359,15 @@ changing species, which is what limits the weight, so no estimate is adopted.
 
 ## Cost (per job, 14 threads)
 
-| step | wall | peak RSS |
-|---|---|---|
-| search, per run | 24.4–26.3 min | 40.4–41.8 GB |
-| extract, per run | 11.4–11.8 min | 17.1–17.2 GB |
-| finalize, 6 runs | 2 h 32 – 2 h 48 | 43.2–43.7 GB |
+| step | 6759d761 wall | peak RSS | ede60c47–c8102612 wall | peak RSS |
+|---|---|---|---|---|
+| search, per run | 24.4–26.3 min | 40.4–41.8 GB | 9.4–12.7 min | 42.1–43.5 GB |
+| extract, per run | 11.4–11.8 min | 17.1–17.2 GB | 4.9–5.3 min | 19.1–19.3 GB |
+| finalize, 6 runs | 2 h 32 – 2 h 48 | 43.2–43.7 GB | 44.5–48.4 min | 43.8–46.7 GB |
+
+Search and extract ran once, at ede60c47. The stack under this layer changed since 6759d761, so
+the two column pairs do not compare the cost of the quantity changes. Finalize (seed 42) took
+44.5 min at ede60c47, 44.9 min at c723e74d and 48.4 min at c8102612.
 
 Writing the quantity table takes under 1 s of finalize. Pass 2 spends no measurable extra time on
 the quantities.

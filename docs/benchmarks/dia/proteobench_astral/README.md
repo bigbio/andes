@@ -404,7 +404,10 @@ against 0.219 on PXD071205, both at median-level normalisation.
   0.340); PXD071205 andes 0.1760 against 0.1690 (0.158 / 0.155, 0.218 / 0.196, 0.357 /
   0.345). Over all precursors PXD071205 is at 0.187 against DIA-NN's 0.182.
 - Finalize on PXD071205 took 54–58 min against 47–49 min at c8102612; finalize's code is
-  unchanged, and the module's finalize took the same time as before (44–47 min).
+  unchanged, and the module's finalize took the same time as before (44–47 min). The
+  difference is the nodes: both builds' finalize ran together on one node, seed 42, and took
+  51:03 (c8102612) and 50:58 (28029350), with the learned-score and Percolator steps of
+  every run within 4 % of each other and the same identifications.
 
 **Where the gap to DIA-NN sits, by intensity (commit 28029350, seed 42).**
 [`low_intensity.py`](low_intensity.py) takes the precursors both tools quantify in all 6 runs

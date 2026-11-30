@@ -446,6 +446,73 @@ DIA-NN:
   to removing what co-elutes inside the window (joint deconvolution), which this branch does
   not do.
 
+## 2026-11-30 (5): what the remaining error is, and five more estimators
+
+**Repeated error against replicate noise** ([`error_parts.py`](error_parts.py), commit 28029350,
+seed 42, the precursors both tools quantify in all 6 runs). Replicate k of A is paired with
+replicate k of B. The covariance of two pairs' log2 ratio errors over precursors is the error
+every pair repeats: precursor-specific, so more replicates do not remove it. Its standard
+deviation, andes / DIA-NN, all intensities:
+
+| study | human | yeast | E. coli | one-pair noise, human |
+|---|---|---|---|---|
+| PXD071205 | 0.189 / 0.150 | 0.243 / 0.172 | 0.483 / 0.284 | 0.421 / 0.351 |
+| module | 0.249 / 0.232 | 0.250 / 0.220 | 0.439 / 0.304 | 0.430 / 0.434 |
+
+- The gap to DIA-NN is mostly the repeated part, largest for E. coli: what a co-eluting
+  peptide adds to an ion is the same in every replicate of a condition but differs between
+  conditions when it comes from a species whose amount changes. PXD071205 also has more
+  replicate noise than DIA-NN.
+
+**Five estimators against it, all rejected** (seed 42, finalize's normalisation with
+[`rt_norm.py`](rt_norm.py) unless marked; median |ε| and human / yeast / E. coli, CV):
+
+| arm | module | PXD071205 |
+|---|---|---|
+| finalize (study's 8 ions, re-centred window) | 0.2007 (0.184 / 0.236 / 0.415), 0.131 | 0.1868 (0.168 / 0.232 / 0.386), 0.125 |
+| the 7 best co-eluting ions | 0.2037 (0.188 / 0.235 / 0.406), 0.134 | 0.1889 (0.171 / 0.232 / 0.371), 0.128 |
+| less the ion that moves the profile most ([`ion_consensus.py`](ion_consensus.py)) | 0.2299 (0.215 / 0.254 / 0.367), 0.162 | 0.2096 (0.194 / 0.243 / 0.333), 0.152 |
+| less ions moving it 3 × the median | 0.2259 (0.210 / 0.254 / 0.389), 0.155 | 0.2077 (0.190 / 0.246 / 0.342), 0.147 |
+| finalize^(3/4) × (less the most moving ion)^(1/4) | 0.2021 (0.186 / 0.232 / 0.392), 0.134 | 0.1873 (0.169 / 0.228 / 0.368), 0.128 |
+| matched filter over ± 3 / 6 ([`ion_mf.py`](ion_mf.py)) | 0.2082 / 0.2053 | 0.2325 / 0.2307 |
+| Gaussian through the 3 apex cycles, median-level norm. | 0.2492 (finalize 0.2230) | 0.2263 (finalize 0.2163) |
+| per-cycle cap at the other ions' prediction + 2 noise SD | 0.3051 (E. coli 0.614) | 0.2760 (E. coli 0.477) |
+
+- **Removing an interfered ion works on the changing species and costs the rest more.**
+  Dropping the ion whose share of the precursor changes most between runs takes E. coli on
+  PXD071205 from 0.386 to 0.333 (DIA-NN 0.384) and its ratio from −1.72 to −1.86, but the CV
+  rises from 0.125 to 0.152: the dropped ion is usually a strong one and carries signal. The
+  human majority sets the median, so every arm of this family loses.
+- **The window sum is the most precise estimator at this sampling.** Weighting cycles by the
+  precursor's mean profile, or fitting a Gaussian, is noisier: the summed profile's median
+  half-maximum half-width is 0.9 cycles on the module and 0.7 on PXD071205, so a peak has 1–2
+  cycles above half maximum, and a box over ± 2 captures the area wherever the cycles fall on
+  the peak. Matched-filter weights lean on those 1–2 cycles.
+- **A noise-aware cap behaves like the plain cap rejected above** (biased low where the analyte
+  is scarce: module yeast +1.10, E. coli −2.18). The likely reason is that most cycles
+  outside an Astral peak hold no signal, so the MAD noise estimate is near 0.
+
+**Fragment × MS1 on this build: the one remaining lever that holds on both studies** (rt_norm
+arm `geoP`: fragment^(1−w) × MS1^w for precursors with an MS1 quantity in every reported run, 79 %
+and 81 % of rows; seed 42):
+
+| w | module | PXD071205 |
+|---|---|---|
+| 0 (finalize) | 0.2007 (0.184 / 0.236 / 0.415), CV 0.131 | 0.1868 (0.168 / 0.232 / 0.386), CV 0.125 |
+| 0.15 | **0.1925** (0.175 / 0.230 / 0.422), CV 0.119 | **0.1790** (0.158 / 0.228 / 0.402), CV 0.113 |
+| 0.25 | 0.1928 (0.174 / 0.233 / 0.447), CV 0.114 | 0.1813 (0.159 / 0.238 / 0.433), CV 0.109 |
+| 0.35 | 0.1971 (0.177 / 0.242 / 0.477), CV 0.113 | 0.1867 (0.163 / 0.254 / 0.469), CV 0.106 |
+
+- w = 0.15 lowers the median |ε| by 4 % on both studies and puts PXD071205 below DIA-NN's 0.182,
+  with human and yeast better and E. coli worse by 0.007 / 0.016.
+- The weight is not inferred yet. The variance-optimal weight with the two quantities'
+  covariance, from replicate noise only (within condition, labels used) or from all runs, is
+  0.29–0.39 on both studies: MS1 is noisier but its noise is only weakly correlated with the
+  fragment's (0.09–0.18 within condition). Variance does not see that MS1 compresses the
+  changing species more (E. coli −1.65 at w = 0.25), which is what makes the accuracy optimum
+  lower. A rule needs either MS1 quantities that compress less (its own interference handling)
+  or an estimate of each quantity's compression.
+
 ## Cost (per job, 14 threads)
 
 | step | 6759d761 wall | peak RSS | ede60c47–c8102612 wall | peak RSS |

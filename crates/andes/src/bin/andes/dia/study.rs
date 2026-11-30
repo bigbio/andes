@@ -96,9 +96,10 @@ pub(crate) const DEFAULT_QUANTITY: QuantArm = QuantArm::Fragment;
 /// Precursors quantified in every normalised run that median-level normalisation needs, and
 /// the fewest per bin of a retention-time normalisation curve.
 const MIN_SHARED_PRECURSORS: usize = 20;
-/// Candidate bin counts of the retention-time normalisation curves; the data choose one by
-/// two-fold cross-validation ([`rt_bins`]).
-const RT_NORM_BINS: [usize; 9] = [1, 2, 3, 5, 8, 12, 20, 32, 50];
+/// Ratio between successive candidate bin counts of the retention-time normalisation curves
+/// (1, 2, 3, 5, 8, 13, ...), tried up to the evidence limit; the data choose one by two-fold
+/// cross-validation ([`rt_bins`]).
+const RT_NORM_BIN_STEP: f64 = 1.6;
 /// Ions summed into a precursor's study fragment quantity: those with the highest median
 /// co-elution correlation over its reported runs.
 const STUDY_QUANT_IONS: usize = 8;
@@ -440,13 +441,13 @@ struct RtBins {
     score_chosen: f64,
 }
 
-/// Chooses the number of retention-time bins among [`RT_NORM_BINS`] by two-fold
-/// cross-validation: the shared precursors are split in halves by their key, the curves of
-/// every active run are fitted on one half and scored on the other (median absolute residual
-/// of the deviations, both directions, all runs pooled), and the lowest score wins (fewer bins
-/// on ties). A bin count is a candidate only when every bin of every half holds at least
-/// [`MIN_SHARED_PRECURSORS`] precursors. `dev[r]` holds run `r`'s (retention time, deviation,
-/// half) of the shared precursors.
+/// Chooses the number of retention-time bins by two-fold cross-validation over the candidates
+/// 1, then each about [`RT_NORM_BIN_STEP`] times the previous: the shared precursors are split
+/// in halves by their key, the curves of every active run are fitted on one half and scored on
+/// the other (median absolute residual of the deviations, both directions, all runs pooled),
+/// and the lowest score wins (fewer bins on ties). A bin count is a candidate only when every
+/// bin of every half holds at least [`MIN_SHARED_PRECURSORS`] precursors. `dev[r]` holds run
+/// `r`'s (retention time, deviation, half) of the shared precursors.
 fn rt_bins(dev: &[Vec<(f64, f64, bool)>], active: &BTreeSet<usize>) -> RtBins {
     let timed = |r: usize, h: bool| -> Vec<(f64, f64)> {
         dev[r].iter().filter(|p| p.0.is_finite() && p.2 == h).map(|p| (p.0, p.1)).collect()
@@ -461,7 +462,15 @@ fn rt_bins(dev: &[Vec<(f64, f64, bool)>], active: &BTreeSet<usize>) -> RtBins {
         score_one: f64::NAN,
         score_chosen: f64::NAN,
     };
-    for &b in RT_NORM_BINS.iter().filter(|&&b| b * MIN_SHARED_PRECURSORS <= smallest_half) {
+    let mut candidates = vec![1usize];
+    while let Some(&last) = candidates.last() {
+        let next = ((last as f64 * RT_NORM_BIN_STEP).round() as usize).max(last + 1);
+        if next * MIN_SHARED_PRECURSORS > smallest_half {
+            break;
+        }
+        candidates.push(next);
+    }
+    for b in candidates.into_iter().filter(|&b| b * MIN_SHARED_PRECURSORS <= smallest_half) {
         let mut residuals = Vec::new();
         for h in [false, true] {
             for &r in active {

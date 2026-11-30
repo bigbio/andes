@@ -992,7 +992,8 @@ rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above)
 - Normalisation follows retention time: over the precursors quantified in every run, a run's
   log2 factor is the median deviation from the precursors' means in each of B equal-count
   retention-time bins, interpolated between bins. B is chosen from the data by two-fold
-  cross-validation (1 to 50 bins, at least 20 precursors per bin); the log names B and the
+  cross-validation (candidates 1, 2, 3, 5, 8, 13, ..., while every bin holds at least 20
+  precursors); the log names B and the
   range of each run's factor.
 - On that module the study measures a median |ε| of 0.212 at 116k precursors (DIA-NN 2.5.0:
   0.207 at 104k); E. coli log2(A/B) measures −1.75 against −2. See

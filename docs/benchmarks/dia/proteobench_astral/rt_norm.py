@@ -29,7 +29,14 @@ import pyarrow.parquet as pq
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ion_arms import match_rows, pass2_path, quick, species  # noqa: E402
 
-BINS = (1, 2, 3, 5, 8, 12, 20, 32, 50)
+def bin_candidates(limit):
+    """1, then each about 1.6 times the previous, while every bin holds 20 precursors (finalize)."""
+    out = [1]
+    while True:
+        nxt = max(out[-1] + 1, int(np.floor(out[-1] * 1.6 + 0.5)))
+        if nxt * 20 > limit:
+            return out
+        out.append(nxt)
 
 
 def rts(qdir, stem, rows):
@@ -111,12 +118,13 @@ def main():
               f"E {by['ECOLI']:.4f}  CV {cv:.4f}  log2 H/Y/E {by['lH']:.3f}/{by['lY']:.3f}/{by['lE']:.3f}", flush=True)
         pq.write_table(pa.Table.from_pandas(e[keep], preserve_index=False), os.path.join(out, f"{name}.dia_quant.parquet"))
 
-    for b in (1, 5, 10, 20):
+    for b in (1, 5, 10, 20, 50, 100, 200):
         mrt = med_rt.reindex(dev.index).values
         write(f"med{b}", {r: curve(mrt, dev[r].values, b) for r in runs}, False)
         write(f"own{b}", {r: curve(own_rt[r].values, dev[r].values, b) for r in runs}, True)
+    min_half = min(int(((half == h) & own_rt[r].notna().values).sum()) for h in (0, 1) for r in runs)
     scores = {}
-    for b in BINS:
+    for b in bin_candidates(min_half):
         s = []
         for h in (0, 1):
             fit, test = half == h, half != h

@@ -472,9 +472,9 @@ What andes measured, and what it cost on four cores:
 <!-- BEGIN generated: xl-quant-hsa-andes-run (docs/benchmarks/render.py) -->
 | step | wall (min) | CPU (min) | peak memory (GB) |
 |---|---:|---:|---:|
-| cross-link search | 3.9 | 11.2 | 3.4 |
+| cross-link search | 3.8 | 11.1 | 3.3 |
 | cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.1 | 0.5 |
-| the search again, with quantification and match between runs | 5.1 | 13.5 | 4.7 |
+| the search again, with quantification and match between runs | 5.0 | 13.4 | 4.8 |
 <!-- END generated: xl-quant-hsa-andes-run -->
 
 Reading the tables:

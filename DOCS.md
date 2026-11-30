@@ -1976,9 +1976,11 @@ envelope better than the reordered one, and the shifted mass rarely holds the no
 transfer's m/z. The stronger of the two keeps the competition conservative against both. The
 score is the cube of the cosine between the isotope areas and the envelope, times the prior at
 the apex, times the square root of the relative apex height. The competition is held within each
-run: the q-value of a value says what share of the run's own values at or below it may be
-false, so a run of another sample, which lacks the cross-links of the others, does not raise
-the q-values of the rest. The q-value of that competition is `quant_q`, and a transfer is an
+sample: with `--sdrf`, the runs of one `source name` compete together, so that a weak replicate
+is judged with the others of its sample; without an SDRF, or for a run the SDRF does not list,
+each run competes alone. The q-value of a value says what share of its sample's values at or
+below it may be false, so a run of another sample, which lacks the cross-links of the others,
+does not raise the q-values of the rest. The q-value of that competition is `quant_q`, and a transfer is an
 accepted quantity at `--quant-transfer-fdr` (default: `--quant-fdr`, 0.05). The same mass at a
 shifted retention time is not used as a decoy: site isomers have that mass and elute elsewhere
 in the gradient.

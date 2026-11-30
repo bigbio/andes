@@ -25,6 +25,7 @@ fn settings() -> Settings {
         xl_fdr: 0.01,
         transfer_fdr: 0.05,
         mbr: true,
+        sample_of: Vec::new(),
     }
 }
 
@@ -741,20 +742,15 @@ fn the_accepted_transfers_of_a_mixed_run_hold_the_transfer_fdr() {
     assert!(most >= n / 4, "{most} present ions accepted at some q");
 }
 
-/// The transfers of the mixed run split by presence into two runs: run 0 receives the present
-/// ions, run 1 only absent ones, as a run of another sample would. Each run's competition is
-/// its own: the q-values of each run are those of a competition of its pairs alone, so run 1
-/// does not hide the transfers of run 0, and the absent ions of run 1 are not accepted at 5 %.
-#[test]
-fn a_run_of_absent_transfers_does_not_hide_the_transfers_of_another() {
-    let n = 160;
+/// The measured transfers of the mixed run split by presence into two runs: run 0 receives
+/// the present ions, run 1 only absent ones.
+fn split_transfers(n: usize, s: &Settings) -> Vec<Row> {
     let (ms1, lib, spots, present) = mixed_transfers(n);
-    let s = settings();
-    let mut rows: Vec<Row> = spots
+    spots
         .iter()
         .zip(&present)
         .map(|(spot, &is_present)| {
-            let (feature, decoy) = measure_spot(&ms1, &lib, spot, &s, SCALE);
+            let (feature, decoy) = measure_spot(&ms1, &lib, spot, s, SCALE);
             Row {
                 group: 0,
                 spot: Spot {
@@ -773,7 +769,65 @@ fn a_run_of_absent_transfers_does_not_hide_the_transfers_of_another() {
                 apex_to_threshold: None,
             }
         })
+        .collect()
+}
+
+/// Two runs of one sample (an SDRF source name) compete together: their q-values are those of
+/// one competition over the transfers of both, and a sample of its own keeps a run apart.
+#[test]
+fn the_runs_of_one_sample_compete_for_their_transfers_together() {
+    let n = 160;
+    let together = Settings {
+        sample_of: vec![0, 0],
+        ..settings()
+    };
+    let mut rows = split_transfers(n, &together);
+    score_rows(&mut rows, &together);
+    let max_apex = rows
+        .iter()
+        .flat_map(|r| [r.feature.as_ref(), r.decoy.as_ref()])
+        .flatten()
+        .map(|f| f.apex_intensity)
+        .fold(0.0f32, f32::max);
+    let pairs: Vec<quant::tdc::Pair> = rows
+        .iter()
+        .map(|r| {
+            let score = |f: &Option<FeatureQuant>| {
+                f.as_ref()
+                    .and_then(|f| feature_score(f, &r.spot, max_apex, &together))
+            };
+            quant::tdc::Pair {
+                target: score(&r.feature),
+                decoy: score(&r.decoy),
+            }
+        })
         .collect();
+    let q: Vec<Option<f64>> = rows.iter().map(|r| r.q).collect();
+    assert_eq!(q, quant::tdc::picked_qvalues(&pairs));
+    let apart = Settings {
+        sample_of: vec![0, 1],
+        ..settings()
+    };
+    let mut by_sample = split_transfers(n, &apart);
+    score_rows(&mut by_sample, &apart);
+    let mut by_run = split_transfers(n, &settings());
+    score_rows(&mut by_run, &settings());
+    assert_eq!(
+        by_sample.iter().map(|r| r.q).collect::<Vec<_>>(),
+        by_run.iter().map(|r| r.q).collect::<Vec<_>>(),
+        "a sample of one run competes as the run alone"
+    );
+}
+
+/// The transfers of the mixed run split by presence into two runs: run 0 receives the present
+/// ions, run 1 only absent ones, as a run of another sample would. Each run's competition is
+/// its own: the q-values of each run are those of a competition of its pairs alone, so run 1
+/// does not hide the transfers of run 0, and the absent ions of run 1 are not accepted at 5 %.
+#[test]
+fn a_run_of_absent_transfers_does_not_hide_the_transfers_of_another() {
+    let n = 160;
+    let s = settings();
+    let mut rows = split_transfers(n, &s);
     score_rows(&mut rows, &s);
     let accepted = |run: usize, limit: f64| {
         rows.iter()

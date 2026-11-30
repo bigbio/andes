@@ -429,10 +429,13 @@ to P3. Where they differ from §4, the measurement on the HSA dilution series de
   score is the cube of the envelope cosine, times the retention-time prior at the apex,
   times the square root of the relative height; the picked target-decoy competition gives
   `quant_q`. The class-stratified joint model remains the plan.
-- **Per-run q-values (D4).** The competition is held within each run, as D4 plans. An
-  experiment-wide competition, the first implementation, let the absent candidates of a run
-  of another sample raise the q-values of every run: on the runs of another linker of the
-  benchmark it accepted no transfer at 0.05.
+- **Per-sample q-values (D4).** The competition is held within each sample: the runs of
+  one SDRF `source name`, or each run alone without an SDRF. An experiment-wide competition,
+  the first implementation, let the absent candidates of a run of another sample raise the
+  q-values of every run: on the runs of another linker of the benchmark it accepted no
+  transfer at 0.05. One competition per run fixed that, but a weak run then reached no low
+  q-value on its own ((d+1)/t with few candidates); the runs of one sample share their
+  cross-links, so they compete together.
 - **`--xl-cohort-fdr` (D10).** A second new flag. The pair score alone accepts 109 residue
   pairs at 5 % on the 15 runs, the rescored cohort list 166, so the cohort stage has to run
   between search and quantification until it is a stage of `andes cohort`.

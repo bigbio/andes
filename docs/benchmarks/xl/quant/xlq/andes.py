@@ -80,6 +80,19 @@ def host():
             "os": f"{platform.system()} {platform.release()}"}
 
 
+def write_samples_sdrf(path, runs, raws, sample_by):
+    """An SDRF that names the sample of each run: the runs whose datasets.json entry has one
+    value of the field `sample_by` share a `source name`, so that andes holds the transfer
+    competition of their quantification together. A run without the field is a sample of its
+    own."""
+    lines = ["source name\tcomment[label]\tcomment[data file]"]
+    for r, raw in zip(runs, raws):
+        sample = r.get(sample_by)
+        name = f"{sample_by}={sample}" if sample is not None else f"run={r['run']}"
+        lines.append(f"{name}\tlabel free sample\t{Path(raw).name}")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def run_measured(cmd, log):
     """Run cmd with its output in the file `log`; return its exit code, wall time, CPU time
     (user + system) and peak resident memory. Without `os.wait4` (Windows) the CPU time and
@@ -131,6 +144,10 @@ def main(argv=None):
     common = [a.andes, *spectra, "--database", str(data / dataset["fasta"]["file"]),
               "--xl", search["xl"], "--threads", str(a.threads)]
     quant = [*common, "--lfq", "--mbr", "--xl-fdr", str(search["xl_fdr"]), "--xl-cohort-fdr", str(out / "cohort")]
+    if search.get("sample_by"):
+        sdrf = out / "samples.sdrf.tsv"
+        write_samples_sdrf(sdrf, runs, raws, search["sample_by"])
+        quant += ["--sdrf", str(sdrf)]
 
     def threshold(t):
         return [] if t is None else ["--quant-transfer-fdr", f"{t:g}"]

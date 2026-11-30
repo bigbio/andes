@@ -310,38 +310,40 @@ pub(crate) fn normalise(rows: &mut [DiaQuantRow], rt_min: &[f32], stems: &[Strin
     let mut level: Vec<Option<f64>> = vec![None; n_runs];
     let mut curves: Vec<Option<RtCurve>> = (0..n_runs).map(|_| None).collect();
     if !shared.is_empty() {
-        let mut dev: Vec<Vec<(f64, f64, bool)>> = vec![Vec::new(); n_runs];
-        for ((peptide, charge), v) in &shared {
-            let cells: Vec<&(usize, f64, f64)> = v.iter().filter(|c| active.contains(&c.0)).collect();
-            let mean = cells.iter().map(|c| c.1).sum::<f64>() / cells.len() as f64;
-            let half = precursor_key(peptide, *charge, false) & 1 == 1;
-            for c in cells {
-                dev[c.0].push((c.2, c.1 - mean, half));
-            }
+        let precursors: Vec<Precursor> = shared
+            .iter()
+            .map(|((peptide, charge), v)| {
+                let cells: Vec<&(usize, f64, f64)> = v.iter().filter(|c| active.contains(&c.0)).collect();
+                let mean = cells.iter().map(|c| c.1).sum::<f64>() / cells.len() as f64;
+                Precursor {
+                    half: precursor_key(peptide, *charge, false) & 1 == 1,
+                    cells: cells.iter().map(|c| (c.0, c.2, c.1 - mean)).collect(),
+                }
+            })
+            .collect();
+        let all: Vec<&Precursor> = precursors.iter().collect();
+        let mut fit = fit_runs(&all, &active, n_runs);
+        let stable = stable_half(&precursors, &fit);
+        let mut n_stable = precursors.len();
+        if stable.len() >= MIN_SHARED_PRECURSORS && stable.len() < precursors.len() {
+            n_stable = stable.len();
+            fit = fit_runs(&stable, &active, n_runs);
         }
-        for &r in &active {
-            let mut d: Vec<f64> = dev[r].iter().map(|p| p.1).collect();
-            level[r] = model::stats::median_mut(&mut d, model::stats::Even::Mean);
-        }
-        let bins = rt_bins(&dev, &active);
-        for &r in &active {
-            let timed: Vec<(f64, f64)> = dev[r].iter().filter(|p| p.0.is_finite()).map(|p| (p.0, p.1)).collect();
-            curves[r] = rt_curve(timed, bins.chosen);
-        }
+        let bins = &fit.bins;
         if bins.score_one.is_nan() {
             log::info!(
                 target: "dia",
-                "quantities: median-level normalisation over the {} precursors quantified in \
-                 every normalised run (too few for {MIN_SHARED_PRECURSORS} per retention-time \
-                 bin and half)",
+                "quantities: median-level normalisation over the {n_stable} most stable of the {} \
+                 precursors quantified in every normalised run (too few for \
+                 {MIN_SHARED_PRECURSORS} per retention-time bin and half)",
                 shared.len()
             );
         } else {
             log::info!(
                 target: "dia",
-                "quantities: retention-time normalisation over {} bins of the {} precursors \
-                 quantified in every normalised run (two-fold cross-validation, held-out median \
-                 |deviation| {:.4} with 1 bin, {:.4} with {})",
+                "quantities: retention-time normalisation over {} bins of the {n_stable} most \
+                 stable of the {} precursors quantified in every normalised run (two-fold \
+                 cross-validation, held-out median |deviation| {:.4} with 1 bin, {:.4} with {})",
                 bins.chosen,
                 shared.len(),
                 bins.score_one,
@@ -349,6 +351,8 @@ pub(crate) fn normalise(rows: &mut [DiaQuantRow], rt_min: &[f32], stems: &[Strin
                 bins.chosen
             );
         }
+        level = fit.level;
+        curves = fit.curves;
     }
     for (r, s) in stems.iter().enumerate() {
         match (level[r], &curves[r]) {
@@ -382,6 +386,98 @@ pub(crate) fn normalise(rows: &mut [DiaQuantRow], rt_min: &[f32], stems: &[Strin
         r.quantity_normalized = r.quantity.filter(|v| *v > 0.0 && v.is_finite()).map(|v| v / f);
     }
     level.into_iter().map(|l| l.map(f64::exp2)).collect()
+}
+
+/// A precursor quantified in every normalised run: its cross-validation half and, per run,
+/// (run, apex retention time in minutes, log2 deviation from its mean over the runs).
+struct Precursor {
+    half: bool,
+    cells: Vec<(usize, f64, f64)>,
+}
+
+/// Normalisation of every run fitted over a set of precursors.
+struct RunFit {
+    level: Vec<Option<f64>>,
+    curves: Vec<Option<RtCurve>>,
+    bins: RtBins,
+}
+
+impl RunFit {
+    /// The log2 factor of run `r` at `rt_min`: its curve, or its median level without a time.
+    fn at(&self, r: usize, rt_min: f64) -> Option<f64> {
+        match (&self.curves[r], self.level[r]) {
+            (Some(c), _) if rt_min.is_finite() => Some(c.at(rt_min)),
+            (_, l) => l,
+        }
+    }
+}
+
+/// Median levels and retention-time curves of the `active` runs over `precursors`, the bin
+/// count chosen by [`rt_bins`].
+fn fit_runs(precursors: &[&Precursor], active: &BTreeSet<usize>, n_runs: usize) -> RunFit {
+    let mut dev: Vec<Vec<(f64, f64, bool)>> = vec![Vec::new(); n_runs];
+    for p in precursors {
+        for &(run, rt, d) in &p.cells {
+            dev[run].push((rt, d, p.half));
+        }
+    }
+    let mut level: Vec<Option<f64>> = vec![None; n_runs];
+    let mut curves: Vec<Option<RtCurve>> = (0..n_runs).map(|_| None).collect();
+    for &r in active {
+        let mut d: Vec<f64> = dev[r].iter().map(|p| p.1).collect();
+        level[r] = model::stats::median_mut(&mut d, model::stats::Even::Mean);
+    }
+    let bins = rt_bins(&dev, active);
+    for &r in active {
+        let timed: Vec<(f64, f64)> = dev[r].iter().filter(|p| p.0.is_finite()).map(|p| (p.0, p.1)).collect();
+        curves[r] = rt_curve(timed, bins.chosen);
+    }
+    RunFit { level, curves, bins }
+}
+
+/// The more stable half of `precursors`: within each of the `fit.bins.chosen` equal-count
+/// retention-time strata (precursors ordered by their mean apex time, those without a time
+/// one more stratum), those whose variance over the runs of the deviation left after `fit` is
+/// at most the stratum's median. Precursors that change between runs (the regulated ones) pull
+/// a fit over all precursors away from the unchanged majority; refitting on the stable half
+/// keeps them out, and the strata keep every retention time represented.
+fn stable_half<'p>(precursors: &'p [Precursor], fit: &RunFit) -> Vec<&'p Precursor> {
+    let variance = |p: &Precursor| {
+        let res: Vec<f64> = p.cells.iter().map(|&(r, rt, d)| d - fit.at(r, rt).unwrap_or(0.0)).collect();
+        let mean = res.iter().sum::<f64>() / res.len() as f64;
+        res.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / res.len() as f64
+    };
+    let mean_rt = |p: &Precursor| {
+        let t: Vec<f64> = p.cells.iter().map(|c| c.1).filter(|t| t.is_finite()).collect();
+        t.iter().sum::<f64>() / t.len() as f64
+    };
+    let mut timed: Vec<(f64, usize)> = Vec::new();
+    let mut untimed: Vec<usize> = Vec::new();
+    for (i, p) in precursors.iter().enumerate() {
+        match mean_rt(p) {
+            t if t.is_finite() => timed.push((t, i)),
+            _ => untimed.push(i),
+        }
+    }
+    timed.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let bins = fit.bins.chosen.clamp(1, timed.len().max(1));
+    let (size, extra) = (timed.len() / bins, timed.len() % bins);
+    let mut strata: Vec<Vec<usize>> = Vec::with_capacity(bins + 1);
+    let mut start = 0;
+    for b in 0..bins {
+        let end = start + size + usize::from(b < extra);
+        strata.push(timed[start..end].iter().map(|t| t.1).collect());
+        start = end;
+    }
+    strata.push(untimed);
+    let mut keep = Vec::new();
+    for s in strata.iter().filter(|s| !s.is_empty()) {
+        let var: Vec<f64> = s.iter().map(|&i| variance(&precursors[i])).collect();
+        let Some(cut) = model::stats::median_mut(&mut var.clone(), model::stats::Even::Mean) else { continue };
+        keep.extend(s.iter().zip(&var).filter(|(_, v)| **v <= cut).map(|(&i, _)| i));
+    }
+    keep.sort_unstable();
+    keep.into_iter().map(|i| &precursors[i]).collect()
 }
 
 /// A run's log2 normalisation factor over retention time: the median deviation of each
@@ -1375,6 +1471,28 @@ mod tests {
             .all(|r| r.quantity_normalized == Some(5e8)));
         assert_eq!(rows.last().unwrap().quantity_normalized, None, "missing stays missing");
         assert!(rows.iter().flat_map(|r| r.quantity_normalized).all(|v| v > 0.0 && v.is_finite()));
+    }
+
+    #[test]
+    fn regulated_precursors_do_not_pull_the_normalisation() {
+        let stems: Vec<String> = ["A1", "A2", "B1", "B2"].iter().map(|s| s.to_string()).collect();
+        let mut state = 7u64;
+        let mut noise = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 33) as f64 / f64::from(1u32 << 31) - 0.5) * 0.4
+        };
+        let mut rows = Vec::new();
+        for p in 0..300 {
+            let regulated = p % 5 < 2;
+            for (k, s) in stems.iter().enumerate() {
+                let up = if regulated && k >= 2 { 1.0 } else { 0.0 };
+                rows.push(qrow(s, &format!("P{p}"), 1000.0 * (up + noise()).exp2()));
+            }
+        }
+        let n = rows.len();
+        let f = normalise(&mut rows, &vec![f32::NAN; n], &stems);
+        let worst = f.iter().map(|l| l.unwrap().log2().abs()).fold(0.0, f64::max);
+        assert!(worst < 0.06, "{f:?}");
     }
 
     #[test]

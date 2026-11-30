@@ -118,23 +118,44 @@ def main():
               f"E {by['ECOLI']:.4f}  CV {cv:.4f}  log2 H/Y/E {by['lH']:.3f}/{by['lY']:.3f}/{by['lE']:.3f}", flush=True)
         pq.write_table(pa.Table.from_pandas(e[keep], preserve_index=False), os.path.join(out, f"{name}.dia_quant.parquet"))
 
-    for b in (1, 5, 10, 20, 50, 100, 200):
+    for b in (1, 12):
         mrt = med_rt.reindex(dev.index).values
         write(f"med{b}", {r: curve(mrt, dev[r].values, b) for r in runs}, False)
         write(f"own{b}", {r: curve(own_rt[r].values, dev[r].values, b) for r in runs}, True)
-    min_half = min(int(((half == h) & own_rt[r].notna().values).sum()) for h in (0, 1) for r in runs)
-    scores = {}
-    for b in bin_candidates(min_half):
-        s = []
-        for h in (0, 1):
-            fit, test = half == h, half != h
-            for r in runs:
-                c = curve(own_rt[r].values[fit], dev[r].values[fit], b)
-                s.append(np.abs(dev[r].values[test] - apply(c, own_rt[r].values[test])))
-        scores[b] = float(np.median(np.concatenate(s)))
-    best = min(scores, key=lambda b: (scores[b], b))
-    print("cv scores: " + "  ".join(f"{b}:{v:.5f}" for b, v in scores.items()) + f"  -> {best} bins", flush=True)
-    write("cv", {r: curve(own_rt[r].values, dev[r].values, best) for r in runs}, True)
+    def cv_curves(mask):
+        """Curves over the precursors in `mask`, bins chosen by two-fold cross-validation."""
+        rt_m = own_rt[mask]
+        dv = dev[mask]
+        hf = half[mask.values if hasattr(mask, "values") else mask]
+        min_half = min(int(((hf == h) & rt_m[r].notna().values).sum()) for h in (0, 1) for r in runs)
+        scores = {}
+        for b in bin_candidates(min_half):
+            s = []
+            for h in (0, 1):
+                fit, test = hf == h, hf != h
+                for r in runs:
+                    c = curve(rt_m[r].values[fit], dv[r].values[fit], b)
+                    s.append(np.abs(dv[r].values[test] - apply(c, rt_m[r].values[test])))
+            scores[b] = float(np.median(np.concatenate(s)))
+        best = min(scores, key=lambda b: (scores[b], b))
+        print("cv scores: " + "  ".join(f"{b}:{v:.5f}" for b, v in scores.items()) + f"  -> {best} bins", flush=True)
+        return {r: curve(rt_m[r].values, dv[r].values, best) for r in runs}, best
+
+    first, first_bins = cv_curves(np.ones(len(dev), bool))
+    write("cv", first, True)
+    resid = pd.DataFrame({r: dev[r].values - apply(first[r], np.where(own_rt[r].isna(), np.nanmedian(own_rt[r]), own_rt[r].values)) for r in runs}, index=dev.index)
+    var = resid.var(axis=1).values
+    for q in (0.5, 0.25):
+        mask = var <= np.quantile(var, q)
+        print(f"stable{q}: {int(mask.sum())} precursors with cross-run variance <= its {q} quantile", flush=True)
+        write(f"stable{q}", cv_curves(mask)[0], True)
+    mrt = own_rt.mean(axis=1).values
+    order = np.argsort(mrt, kind="stable")
+    mask = np.zeros(len(dev), bool)
+    for s in np.array_split(order, first_bins):
+        mask[s[var[s] <= np.median(var[s])]] = True
+    print(f"strat: {int(mask.sum())} precursors, stable half within each of {first_bins} RT strata", flush=True)
+    write("strat", cv_curves(mask)[0], True)
 
 
 if __name__ == "__main__":

@@ -1,15 +1,15 @@
 use std::io::{self, BufWriter, Write};
 
-use crate::row_context::{emitted_rows, RowContext};
+use crate::rows::{emitted_rows, RowContext};
 use model::mass::{ISOTOPE, PROTON};
 use model::peptide::Peptide;
 use model::protein::{EntryKind, EntryOrigin};
 use model::spectrum::Spectrum;
 use model::tolerance::Tolerance;
-use search::candidate_gen::Candidate;
+use search::candidates::Candidate;
 use search::psm::{PsmMatch, TopNQueue};
-use search::search_index::SearchIndex;
-use search::search_params::SearchParams;
+use search::index::SearchIndex;
+use search::params::SearchParams;
 
 pub(crate) fn modifications_field(peptide: &Peptide) -> String {
     let mut parts: Vec<String> = peptide
@@ -193,7 +193,7 @@ fn write_psm_row<W: Write>(
         .unwrap_or_else(|| "UNKNOWN".to_string());
 
     let precursor_mz = psm.precursor_mz_override.unwrap_or(spec.precursor_mz);
-    let precursor = format!("{:.4}", precursor_mz);
+    let precursor = format!("{precursor_mz:.4}");
 
     let isotope_error: i32 = psm.isotope_offset as i32;
 
@@ -201,7 +201,7 @@ fn write_psm_row<W: Write>(
         format!("{:.4}", psm.mass_error_ppm)
     } else {
         let da = psm.mass_error_ppm * 1e-6 * precursor_mz;
-        format!("{:.4}", da)
+        format!("{da:.4}")
     };
 
     let charge = psm.charge_used;
@@ -228,17 +228,7 @@ fn write_psm_row<W: Write>(
         )
     } else {
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            spec_file_name,
-            spec_id,
-            scan_num,
-            frag_method,
-            precursor,
-            isotope_error,
-            precursor_error,
-            charge,
-            peptide,
-            protein,
+            "{spec_file_name}\t{spec_id}\t{scan_num}\t{frag_method}\t{precursor}\t{isotope_error}\t{precursor_error}\t{charge}\t{peptide}\t{protein}",
         )
     };
     let mods = modifications_field(&cand.peptide);
@@ -264,8 +254,7 @@ fn write_psm_row<W: Write>(
     };
     writeln!(
         writer,
-        "{}\t{}\t{}\t{}\t{}\t{}{}",
-        lead, raw_score, mods, family, kind, feature, open_search_tail
+        "{lead}\t{raw_score}\t{mods}\t{family}\t{kind}\t{feature}{open_search_tail}",
     )
 }
 
@@ -277,8 +266,8 @@ mod tests {
     use model::peptide::Peptide;
     use model::protein::{Protein, ProteinDb};
     use model::tolerance::PrecursorTolerance;
-    use search::candidate_gen::Candidate;
-    use search::search_index::SearchIndex;
+    use search::candidates::Candidate;
+    use search::index::SearchIndex;
 
     fn make_search_index(accession: &str) -> SearchIndex {
         let target = ProteinDb {
@@ -330,7 +319,7 @@ mod tests {
     fn make_psm(spectrum_idx: usize, score: f32, rank_score: f32) -> PsmMatch {
         PsmMatch {
             spectrum_idx,
-            candidate_idxs: vec![0],
+            candidate_idxs: vec![0].into(),
             charge_used: 2,
             mass_error_ppm: 1.5,
             score,
@@ -346,7 +335,7 @@ mod tests {
     }
 
     fn make_params_ppm() -> SearchParams {
-        use model::aa_set::AminoAcidSetBuilder;
+        use model::amino_acid::set::AminoAcidSetBuilder;
         let aa_set = AminoAcidSetBuilder::new_standard().build().unwrap();
         SearchParams {
             aa_set,
@@ -364,7 +353,7 @@ mod tests {
             num_tolerable_termini: 2,
             min_peaks: 10,
             precursor_cal_mode: search::PrecursorCalMode::Auto,
-            cal_min_spec_keys: search::precursor_cal::constants::MIN_SPECKEYS_FOR_PREPASS,
+            cal_min_spec_keys: search::precursor::calibration::constants::MIN_SPECKEYS_FOR_PREPASS,
             fragment_index_top_k: 0,
             precursor_mass_shift_ppm: 0.0,
             chimeric: false,
@@ -404,7 +393,7 @@ mod tests {
         let idx = make_empty_search_index();
 
         let mut buf = Vec::<u8>::new();
-        let cands: Vec<search::candidate_gen::Candidate> = vec![];
+        let cands: Vec<search::candidates::Candidate> = vec![];
         write_tsv_to(
             &mut buf, &spectra, &queues, &cands, &params, &idx, "test.mgf", true,
         )
@@ -443,7 +432,7 @@ mod tests {
         let idx = make_empty_search_index();
 
         let mut buf = Vec::<u8>::new();
-        let cands: Vec<search::candidate_gen::Candidate> = vec![];
+        let cands: Vec<search::candidates::Candidate> = vec![];
         write_tsv_to(
             &mut buf,
             &spectra,
@@ -473,7 +462,7 @@ mod tests {
         let idx = make_empty_search_index();
 
         let mut buf = Vec::<u8>::new();
-        let cands: Vec<search::candidate_gen::Candidate> = vec![];
+        let cands: Vec<search::candidates::Candidate> = vec![];
         write_tsv_to(
             &mut buf, &spectra, &queues, &cands, &params, &idx, "test.mgf", true,
         )
@@ -491,7 +480,7 @@ mod tests {
         let mut queue = TopNQueue::new(10);
         for (cidx, score) in [(0u32, 10.0f32), (1, 8.0), (2, 6.0)] {
             let mut psm = make_psm(0, score, score);
-            psm.candidate_idxs = vec![cidx];
+            psm.candidate_idxs = vec![cidx].into();
             queue.push(psm);
         }
         let queues = vec![queue];
@@ -550,7 +539,7 @@ mod tests {
 
         let psm = PsmMatch {
             spectrum_idx: 0,
-            candidate_idxs: vec![0],
+            candidate_idxs: vec![0].into(),
             charge_used: 2,
             mass_error_ppm: 0.0,
             score: 10.0,
@@ -589,8 +578,7 @@ mod tests {
         let peptide_col = &rows[0][9];
         assert!(
             peptide_col.contains("+15.99"),
-            "peptide column should contain oxidation mod delta (+15.99...), got: {}",
-            peptide_col
+            "peptide column should contain oxidation mod delta (+15.99...), got: {peptide_col}",
         );
     }
 
@@ -685,7 +673,7 @@ mod tests {
             .iter()
             .position(|c| c == "Protein")
             .expect("Protein column missing");
-        let expected_decoy = format!("XXX_{}", accession);
+        let expected_decoy = format!("XXX_{accession}");
         assert_eq!(
             rows[0][prot_col], expected_decoy,
             "Protein column should carry decoy prefix for decoy PSM"
@@ -717,7 +705,7 @@ mod tests {
         let idx = make_empty_search_index();
 
         let mut buf = Vec::<u8>::new();
-        let cands: Vec<search::candidate_gen::Candidate> = vec![];
+        let cands: Vec<search::candidates::Candidate> = vec![];
         write_tsv_to(
             &mut buf, &spectra, &queues, &cands, &params, &idx, "test.mgf", true,
         )

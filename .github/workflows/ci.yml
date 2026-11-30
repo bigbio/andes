@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # `labeled` so that adding `full-ci` to a pull request starts the macOS and Windows lanes.
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,7 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Pull requests test on Linux, where the goldens run; pushes to main, manual runs and
+        # pull requests labelled `full-ci` also test on macOS and Windows.
+        os: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')) && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,11 +39,29 @@ jobs:
       - name: Test (release)
         run: cargo test --release --workspace
 
-      - name: Out-of-core PIN goldens (issues #65, #70)
+      - name: PIN goldens (issues #65, #70)
         # `#[ignore]`d because each runs a full E. coli search (~20 s release);
         # run explicitly here, on one lane, so they stay required.
         if: matrix.os == 'ubuntu-latest'
-        run: cargo test -p andes --release --test out_of_core_pin_goldens -- --ignored
+        run: cargo test -p andes --release --test pin_goldens -- --ignored
+
+      - name: DDA rescore path goldens
+        # `#[ignore]`d because each runs a full E. coli search with rescoring;
+        # run explicitly here, on one lane, so they stay required.
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test -p andes --release --test dda_path_goldens -- --ignored
+
+      - name: Source files over the size budget (report)
+        # Listed files over 1,500 lines and how far each moved; a report, not a gate.
+        # Files not on the list are gated by `no_new_source_file_over_the_budget`.
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test -p andes --release --test structure -- --ignored report_listed_files_over_the_budget --nocapture
+
+      - name: Functions over the length budget (report)
+        # Listed functions over 300 lines and how far each moved; a report, not a gate.
+        # Functions not on the list are gated by `no_new_function_over_the_budget`.
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test -p andes --release --test structure -- --ignored report_listed_functions_over_the_budget --nocapture
 
       - name: onnx-infer (tract + fixture models)
         # Default workspace test builds onnx-infer without engines. Tract is

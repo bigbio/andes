@@ -7,10 +7,10 @@ use model::fdr::{ranked_q, Counts, Eval};
 use model::peptide::Peptide;
 use model::spectrum::Spectrum;
 use model::stats::nan_low_f32;
-use scoring_crate::scoring::rank_scorer::RankScorer;
+use scoring_crate::psm::rank::RankScorer;
 use search::decoy::{DecoyStrategy, Proteases, DEFAULT_DECOY_SEED};
 use search::psm::PsmMatch;
-use search::{match_spectra_out_of_core, SearchIndex, SearchParams};
+use search::{match_spectra, SearchIndex, SearchParams};
 
 use crate::TrainError;
 
@@ -46,7 +46,7 @@ pub fn bootstrap_labels(
         &Proteases::of(search_params),
     );
 
-    let (queues, candidates) = match_spectra_out_of_core(
+    let (queues, candidates) = match_spectra(
         spectra,
         &idx,
         search_params,
@@ -200,7 +200,7 @@ mod tests {
     fn queued(score: f32, edge: i32) -> PsmMatch {
         PsmMatch {
             spectrum_idx: 0,
-            candidate_idxs: vec![0],
+            candidate_idxs: vec![0].into(),
             charge_used: 2,
             mass_error_ppm: 0.0,
             score,

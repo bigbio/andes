@@ -7,7 +7,7 @@ license.workspace = true
 
 [[bin]]
 name = "andes"
-path = "src/bin/andes.rs"
+path = "src/bin/andes/main.rs"
 
 [dependencies]
 log = { workspace = true }
@@ -25,17 +25,19 @@ onnx-infer = { path = "../onnx-infer" }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_yaml = { workspace = true }
+serde_json = "1"
 num_cpus = "1.16"
 rayon = "1.10"
 rustc-hash = "2"
-arrow = "53"
-parquet = "53"
+arrow = "60"
+parquet = "60"
 # Temp PIN destination for `--rescore` with `--keep-pin false` and no
 # `--output-pin`.
 tempfile = "3.10"
 
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-# `malloc_trim` after the protein inference of `quant finalize`.
+[target.'cfg(unix)'.dependencies]
+# `malloc_trim` after the protein inference of `quant finalize` and between the stages of a
+# `--dia` search (Linux with glibc), and `getrusage` for the run report's peak memory.
 libc = "0.2"
 
 [features]
@@ -61,6 +63,6 @@ tempfile = "3.10"
 # used by tests/gzip_instrument_detection.rs to inflate the fixture in-process
 # (portable: CI runs on windows-latest, so shelling out to gzip is not an option)
 flate2 = { workspace = true }
-arrow = "53"
-parquet = "53"
+arrow = "60"
+parquet = "60"
 scoring_crate = { path = "../scoring", package = "scoring" }

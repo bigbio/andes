@@ -10,7 +10,7 @@ use model::{AminoAcidSetBuilder, Enzyme, ModLocation, Modification, ResidueSpec,
 use output::PercolatorPsm;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use scoring_crate::RankScorer;
-use search::{match_spectra_out_of_core, SearchIndex, SearchParams};
+use search::{match_spectra, SearchIndex, SearchParams};
 
 fn fixture(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -23,7 +23,7 @@ fn fixture(rel: &str) -> PathBuf {
 fn run_bsa_search() -> (
     Vec<model::spectrum::Spectrum>,
     Vec<search::psm::TopNQueue>,
-    Vec<search::candidate_gen::Candidate>,
+    Vec<search::candidates::Candidate>,
     SearchIndex,
     SearchParams,
 ) {
@@ -83,7 +83,7 @@ fn run_bsa_search() -> (
         .collect();
 
     let cache_dir = tempfile::tempdir().expect("cache dir");
-    let (queues, candidates) = match_spectra_out_of_core(
+    let (queues, candidates) = match_spectra(
         &spectra,
         &idx,
         &params,
@@ -585,11 +585,11 @@ fn competition_result_by(
 
 fn add_runner_up(
     queues: &mut [search::psm::TopNQueue],
-    candidates: &[search::candidate_gen::Candidate],
+    candidates: &[search::candidates::Candidate],
 ) {
     for q in queues.iter_mut() {
         if let Some(top) = q.peek_top().cloned() {
-            let residues = |c: &search::candidate_gen::Candidate| -> Vec<u8> {
+            let residues = |c: &search::candidates::Candidate| -> Vec<u8> {
                 c.peptide.residues.iter().map(|aa| aa.residue).collect()
             };
             let top_residues = residues(&candidates[top.primary_candidate_idx() as usize]);
@@ -600,7 +600,7 @@ fn add_runner_up(
                 continue;
             };
             let mut alt = top;
-            alt.candidate_idxs = vec![other as u32];
+            alt.candidate_idxs = vec![other as u32].into();
             alt.score -= 1.0;
             alt.rank_score -= 1.0;
             q.force_push(alt);

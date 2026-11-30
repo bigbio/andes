@@ -4,8 +4,8 @@ use model::amino_acid::AminoAcid;
 use model::mass::nominal_from;
 use model::peptide::Peptide;
 use model::spectrum::Spectrum;
-use scoring_crate::param_model::{IonType, Param, Partition};
-use scoring_crate::scoring::rank_scorer::RankScorer;
+use scoring_crate::params::{IonType, Param, Partition};
+use scoring_crate::psm::rank::RankScorer;
 
 use model_train::accumulate::{merge, StatsAccumulator};
 use model_train::counts::CountStats;
@@ -142,12 +142,8 @@ fn accumulator_records_rank_one_for_most_intense_matched_ion() {
     let count = stats.rank_count(&expected_partition, expected_ion, rank_index);
     assert!(
         count >= 1,
-        "expected rank_count({:?}, {:?}, rank_index={}) >= 1, got {}. \
+        "expected rank_count({expected_partition:?}, {expected_ion:?}, rank_index={rank_index}) >= 1, got {count}. \
          Ion list may be empty or partition mismatch.",
-        expected_partition,
-        expected_ion,
-        rank_index,
-        count
     );
 
     let charge_count = stats.charge.get(&(charge as i32)).copied().unwrap_or(0);

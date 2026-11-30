@@ -69,6 +69,7 @@ fn bare(peptidoform: &str) -> String {
         match c {
             '[' => depth += 1,
             ']' => depth = depth.saturating_sub(1),
+            '-' if depth == 0 => {}
             _ if depth == 0 => out.push(c),
             _ => {}
         }
@@ -571,11 +572,11 @@ fn quant_dir_writes_ms1_and_psm_tables() {
     let qpx = out.path().join("lfq.idparquet");
     run_lfq_fixture(&pin, &qpx, &["--quant-dir", qdir.to_str().unwrap()]);
     let stem = "lfq_synthetic";
-    let ms1 = output::ms1_table::read_ms1_table(&qdir.join(format!("{stem}.ms1.parquet"))).unwrap();
+    let ms1 = output::ms1::read_ms1_table(&qdir.join(format!("{stem}.ms1.parquet"))).unwrap();
     assert!(!ms1.is_empty());
     assert!(!qdir.join(format!("{stem}.ms1.parquet.partial")).exists());
     let (run, rows) =
-        output::run_quant_table::read_run_quant_table(&qdir.join(format!("{stem}.quant.parquet")))
+        output::quantities::runs::read_run_quant_table(&qdir.join(format!("{stem}.quant.parquet")))
             .unwrap();
     assert_eq!(run, stem);
     assert!(
@@ -629,7 +630,7 @@ fn quant_dir_table_contains_decoys() {
     let stem = "astral_pxd070049_slice";
     assert!(qdir.join(format!("{stem}.ms1.parquet")).exists());
     let (run, rows) =
-        output::run_quant_table::read_run_quant_table(&qdir.join(format!("{stem}.quant.parquet")))
+        output::quantities::runs::read_run_quant_table(&qdir.join(format!("{stem}.quant.parquet")))
             .unwrap();
     assert_eq!(run, stem);
     assert!(
@@ -643,7 +644,7 @@ fn quant_dir_table_contains_decoys() {
         assert!((r.envelope.iter().sum::<f32>() - 1.0).abs() < 1e-3);
     }
 
-    let ms2 = output::ms2_table::read_ms2_table(&qdir.join(format!("{stem}.ms2.parquet"))).unwrap();
+    let ms2 = output::ms2::read_ms2_table(&qdir.join(format!("{stem}.ms2.parquet"))).unwrap();
     assert!(!qdir.join(format!("{stem}.ms2.parquet.partial")).exists());
     assert_eq!(ms2.run, stem);
     assert!(ms2.scans.windows(2).all(|w| w[0].rt <= w[1].rt));
@@ -658,9 +659,9 @@ fn quant_dir_table_contains_decoys() {
     let by_key: std::collections::HashMap<&str, &quant::ms2::Ms2Scan> =
         ms2.scans.iter().map(|s| (s.spec_key.as_str(), s)).collect();
     let mods =
-        output::run_quant_table::read_run_quant_mods(&qdir.join(format!("{stem}.quant.parquet")))
+        output::quantities::runs::read_run_quant_mods(&qdir.join(format!("{stem}.quant.parquet")))
             .unwrap();
-    let mut targets: Vec<&output::run_quant_table::RunPsmRow> =
+    let mut targets: Vec<&output::quantities::runs::RunPsmRow> =
         rows.iter().filter(|r| !r.is_decoy).collect();
     targets.sort_by(|a, b| b.search_score.total_cmp(&a.search_score));
     let best = &targets[..targets.len().min(20)];
@@ -673,9 +674,16 @@ fn quant_dir_table_contains_decoys() {
             .unwrap_or_else(|| panic!("{} has no scan", r.spec_id));
         assert!((scan.rt - r.rt_s).abs() < 1e-9);
         let (lo, hi) = scan.window();
+        let near = |mz: f64| (lo - 1.5..hi + 1.5).contains(&mz);
+        let defaults = search::SearchParams::default_tryptic(
+            model::AminoAcidSetBuilder::new_standard().build().unwrap(),
+        );
         assert!(
-            (lo - 1.5..hi + 1.5).contains(&r.mz),
-            "{} outside {lo}-{hi}",
+            defaults
+                .isotope_error_range
+                .clone()
+                .any(|k| near(r.mz + f64::from(k) * model::mass::ISOTOPE / f64::from(r.charge))),
+            "{} (or an accepted isotope of it) outside {lo}-{hi}",
             r.mz
         );
         let masses = quant::ms2::residue_masses(&r.peptidoform, &mods).unwrap();

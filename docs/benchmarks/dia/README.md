@@ -293,8 +293,8 @@ deconvolving the apex scans or an empirical fragment library from the run.
 ## diaPASEF (timsTOF `.d`)
 
 Summary: the search options below (`--dia-mobility-slices 16`, `--dia-ms1-tol-ppm 8`,
-`--peak-filter 100:20` for the filtered vote, MS1 recentring) find about 3,050-3,100 /
-2,450-2,950 precursors at q ≤ 1%, against about 1,100 for the diaPASEF reader alone and about
+`--peak-filter 100:20` for the filtered vote, MS1 recentring) find about 3,100 / 2,800 precursors
+at q ≤ 1%, against about 1,100 for the diaPASEF reader alone and about
 4,900 for DIA-NN. With reversed decoys, the measured FDP_c at q ≤ 1% is 4-5%. Near-variant decoys
 bring it to about 2%. The FDR of diaPASEF results is not calibrated yet, so andes writes a warning
 for `.d` input.
@@ -374,6 +374,7 @@ slices, filtered vote, near-variant decoys, Percolator 3 seeds (mean).
 | + fragment-index top-K 300 (default 100) | 2,980 / 1.8% | 2,771 / 2.4% |
 | + vote filter 100:40 (default 100:20) | 3,103 / 1.6% | 2,668 / 2.0% |
 | Gate 8 ppm, after the fix that gives the prepass its own 25 ppm MS1 gate | 3,053 / 1.8% | 2,465 / 2.0% |
+| + scoring on every peak (the filter applies to the vote only) | **3,114 / 1.8%** | **2,802 / 1.5%** |
 | DIA-NN 2.2 | ~4,900 / 1.8% | ~4,900 / 1.7% |
 
 - The MS1 offset is measured on a first pass over 20,000 mid-mass spectra with a 25 ppm gate:
@@ -383,6 +384,15 @@ slices, filtered vote, near-variant decoys, Percolator 3 seeds (mean).
   its q ≤ 1% count is lower (2,465 against 2,928) because that cut is on a steep step of the
   q-value curve. At q ≤ 2% and 5% it finds 3,467 and 4,206 (before: 3,415 and 4,093, seed 42). A
   3,000-spectrum sample had too few confident PSMs on B18 (about 100).
+- Until the last row, `--peak-filter` also filtered the peaks for scoring: a peak outside the
+  windowed top 20 had no rank, so it could not match a fragment ion. On a FASTA of only the
+  DIA-NN precursors that andes never reports plus 300 that it does, every one of them is retrieved
+  and ranks first in at least one spectrum. With the filtered scoring they match a median of 4
+  b/y ions against 7 for the found ones, and in the full search a stronger candidate wins their
+  spectra. With scoring on every peak they match 10 ions against 12, and B18 at q ≤ 1% / 2% / 5%
+  rises from 2,454 / 3,467 / 4,206 to 2,814 / 3,662 / 4,456 (seed 42). O4 is +2% at q ≤ 1% and
+  +7% at 5%. With reversed decoys FDP_c stays at 5.0% / 5.7% (before: 4.7% / 5.5%). Wall time is
+  12-15 min per run, the same as before.
 - After calibration andes finds 63% / 60% of DIA-NN's q ≤ 1% count. Of DIA-NN's HYE
   precursors at q ≤ 1%, andes reports 56% / 51% at q ≤ 1%. 24% / 31% never reach the PIN
   (their MS1 area is 0.25-0.3 log10 lower than the ones that do), and the rest are in the PIN
@@ -401,11 +411,14 @@ near-variant FASTA has one decoy per target protein, made as described above, wi
 |---|---:|---:|
 | Near-variant FASTA, seed 7 | 3,105 / 1.7% | 2,928 / 2.3% |
 | Near-variant FASTA, seed 11 | 3,287 / 2.6% | 2,698 / 2.4% |
+| `--decoy-strategy mutate` (default seed) | 3,206 / 2.9% | 3,007 / 3.2% |
+| `--decoy-strategy mutate --decoy-seed 7` | 3,163 / 2.2% | 2,995 / 2.7% |
 | Near-variant FASTA, 2 substitutions per segment, seed 7 | 3,515 / 3.4% | 3,125 / 4.6% |
 | Near-variant FASTA, 2 substitutions per segment, seed 11 | 3,478 / 3.5% | 3,072 / 4.0% |
 
 - One decoy set against another moves FDP_c by up to 1 point at the same q ≤ 1% count, so the
-  1.7% / 2.3% of the first row is partly a lucky draw.
+  1.7% / 2.3% of the first row is partly a lucky draw. The built-in `mutate` sets and the FASTA
+  sets overlap in that range. Across the four one-substitution sets the mean is 2.3% / 2.7%.
 - At andes's top 4,000 precursors, decoys are 1.4-1.5 times the entrapment hits. Decoys that
   modelled entrapment exactly would give 1/r = 2.1, so near-variant decoys still undercount the
   wrong targets by about a third.
@@ -428,8 +441,7 @@ same length and differs at 1 or 2 residues (I = L). The winner can be a target o
 | Near-variant, 4 sets (mean), new Percolator run | none | 3,190 / 2.3% | 2,907 / 2.7% |
 | Near-variant, 4 sets (mean), new Percolator run | before Percolator (on the PIN) | 3,238 / 2.3% | 2,929 / 2.5% |
 
-The 4 near-variant sets are the two one-substitution FASTA sets above and two sets made inside
-andes with the same rule (`--decoy-strategy mutate`, a separate change). The "after" rows apply
+The 4 near-variant sets are the four one-substitution sets above. The "after" rows apply
 the rule to Percolator's PSM scores and then compute precursor q-values again. The last two rows
 run Percolator on a new PIN, so compare each row with the "none" row above it.
 
@@ -439,6 +451,161 @@ run Percolator on a new PIN, so compare each row with the "none" row above it.
   PIN, and the wrong variants that remain are those that already win their spectrum.
 - The contest and the near-variant decoys fix the same error, so their gains do not add up. The
   best combination (near-variant decoys + contest after Percolator) is still at 1.8-2.0%.
+
+### Precursors andes scores in only 1-2 spectra (offline test, B18)
+
+A DIA-NN precursor elutes in a median of 16 andes spectra: its isolation window, its RT peak
+(DIA-NN RT.Start..RT.Stop) and the 16-slice mobility slices that hold its IM. In these 16
+spectra andes keeps a PIN row for a found precursor in 5 and ranks it first in 1. For a lost
+precursor (in the PIN, but not at q ≤ 1%) it keeps a row in 1 and ranks it first in none. For an
+absent one it keeps no row. 83% of spectra fill the 10-row limit.
+
+Paired test: every DIA-NN HYE precursor against its own one-residue mutant and its own
+pseudo-reverse, read in the same 16 spectra. Share of pairs in which the true precursor has the
+higher value (0.5 = no separation), mutant / reverse:
+
+| andes class | most ions in one spectrum | ions in ≥ 3 spectra | trace correlation | co-eluting ions |
+|---|---:|---:|---:|---:|
+| found (2,297) | 0.97 / 0.99 | 0.95 / 0.98 | 0.79 / 0.90 | 0.93 / 0.98 |
+| lost (1,117) | 0.92 / 0.97 | 0.87 / 0.93 | 0.75 / 0.80 | 0.86 / 0.93 |
+| absent (1,379) | 0.85 / 0.92 | 0.81 / 0.87 | 0.69 / 0.73 | 0.79 / 0.85 |
+
+- Against its own decoys, the single best spectrum already separates the true precursor best.
+  Evidence pooled over the RT x mobility area separates it less well, not better.
+- The real competitors are other peptides. In the spectra a lost or absent precursor does not
+  win, the winner is a target in 73-76% of cases. Half of these winners are also DIA-NN
+  precursors (48% / 61%) and 11-16% are entrapment. Against a winning target, the lost
+  precursor ties (most ions in one spectrum: 8 against 8). The absent one loses (8 against 10),
+  and it loses on every pooled measure too (co-eluting ions 4 against 6).
+- So pooled evidence does not bring these precursors in. Two co-eluting real peptides share the
+  same spectra, and andes keeps only the stronger one. DIA-NN reports both. A score per
+  spectrum cannot do this. It needs each candidate to be scored on its own fragments after the
+  fragments of the stronger peptide are taken out, or a fixed slot per precursor in each
+  spectrum instead of a top-10 list.
+
+### Interference removal before the precursor q (`--dia-interference`)
+
+This follows DIA-NN's interference removal. With `--dia-interference F:DRT`, a precursor (the
+best row of a run, peptide form and charge) leaves the precursor-level target-decoy
+competition, and its target rows get q = 1, when a higher-scoring precursor of any label meets
+all of these:
+
+- its best row is in the same isolation window;
+- its best row is in an overlapping mobility slice;
+- its best row is within DRT seconds of RT;
+- it holds at least F of the first precursor's b/y m/z (charge 1, plus 2 for z ≥ 3, 0.02 Th
+  bins).
+
+Only precursors at q ≤ 0.2 take part, both as the higher-scoring precursor and as the one
+removed. The rule never reads labels, so decoys, entrapment and
+HYE targets are removed by the same test. The flag is hidden and off by default.
+
+**How 0.4:4 was chosen.** An offline sweep replayed the rule on the PINs and Percolator scores of
+three control seeds per run, over F in {0.3, 0.4, 0.5, 0.6} and DRT in {2, 4, 8} s. Means of
+three seeds, q ≤ 1% precursors / FDP_c:
+
+| F \ DRT | O4 2 s | O4 4 s | O4 8 s | B18 2 s | B18 4 s | B18 8 s |
+|---|---:|---:|---:|---:|---:|---:|
+| control | 3,740 / 2.22% | | | 3,040 / 2.16% | | |
+| 0.3 | 3,958 / 1.84% | 3,952 / 1.82% | 3,970 / 1.96% | 3,377 / 1.79% | 3,373 / 1.83% | 3,395 / 1.91% |
+| 0.4 | 3,933 / 1.80% | 3,929 / 1.77% | 3,919 / 1.78% | 3,378 / 1.79% | 3,376 / 1.82% | 3,368 / 1.83% |
+| 0.5 | 3,934 / 1.80% | 3,932 / 1.77% | 3,923 / 1.78% | 3,351 / 1.75% | 3,349 / 1.78% | 3,343 / 1.78% |
+| 0.6 | 3,795 / 1.92% | 3,793 / 1.89% | 3,792 / 1.90% | 3,196 / 1.90% | 3,193 / 1.90% | 3,192 / 1.90% |
+
+The gain is flat over F 0.3-0.5 and DRT 2-8 s, within about 50 precursors and 0.2 points of
+FDP_c. Seed spread is larger than that: each cell's three seeds span 150-165 precursors and
+0.3-0.6 points. F 0.6 loses about half the gain. F 0.3 at 8 s removes the most precursors and starts to
+raise FDP_c. 0.4:4 sits in the middle of the plateau. It was not chosen as the best cell, and
+the sweep cannot tell its neighbours apart. The sweep chose F and DRT on the same two runs it
+reports, so the in-tool numbers below are on these runs too. They are not a held-out test.
+
+**In andes.** `--dia-interference 0.4:4` against the same binary without it, built from this
+branch, Percolator seeds through `--percolator-args "--seed S"`. The table counts andes's own
+`<base>.q0p01.tsv` (precursors at q ≤ 1%, PIN charge, entrapment precursors map only to
+`_ARATH`).
+
+| seed | O4 control | O4 0.4:4 | B18 control | B18 0.4:4 |
+|---|---:|---:|---:|---:|
+| 42 | 3,723 / 2.57% | 4,021 / 2.61% | 3,160 / 2.15% | 3,372 / 1.83% |
+| 1 | 3,765 / 2.46% | 4,062 / 2.35% | 3,099 / 1.79% | 3,492 / 1.59% |
+| 2 | 3,833 / 2.33% | 3,997 / 2.08% | 3,030 / 1.83% | 3,500 / 1.32% |
+| mean | 3,774 / 2.45% | 4,027 / 2.35% | 3,096 / 1.92% | 3,455 / 1.58% |
+
+It removes 349-362 precursors on O4 and 414-423 on B18. Recall rises by 253 (6.7%) on O4 and
+359 (11.6%) on B18, and mean FDP_c falls on both. Entrapment counts stay at 15-34. On the DIA
+probe branch (`wip/dia-pasef-current-rerun`, which adds DIA scoring features `main` does not
+have), the same comparison gave +243 / +439 at lower FDP_c. On O4, at the control's q ≤ 1%, the
+removed precursors are 12 decoys, 10 entrapment and 44 HYE targets. Each was removed by a
+higher-scoring precursor, mostly an HYE target. Removing them takes decoys out of the count in
+step with wrong targets. That is why the q ranks improve and FDP_c does not rise. andes stays
+about 900 (O4) and 1,500 (B18) precursors short of DIA-NN.
+
+**Held-out diaPASEF: HeLa, no gain.** Two 200 ng HeLa runs on a timsTOF Pro, 24 windows of 25 Th
+(a 5.6 min gradient at 200 samples per day, and a 21 min gradient), searched against an
+FDRBench-style entrapment FASTA. Each library peptide is paired with a shuffle that keeps K, R
+and the C-terminus, so r = 1 and entrapment is the `_p_target` entries. Same flags, the default
+reversed decoys. Means of three seeds, q ≤ 1% precursors / FDP_c:
+
+| run | control | 0.4:2 | 0.4:4 |
+|---|---:|---:|---:|
+| 5.6 min | 19,407 / 1.05% | 19,461 / 1.05% | 19,469 / 1.06% |
+| 21 min | 25,089 / 1.09% | 25,110 / 1.09% | 25,134 / 1.12% |
+
+It removes 250-340 precursors and moves recall by 0.1-0.3%, inside seed spread. FDP_c is
+already about 1% there. The difference is in what the high-share co-eluting pairs are. On O4 and
+B18, 66-68% of the pairs at |dRT| ≤ 4 s that share ≥ 0.4 are the same length and at most two
+residues apart (cross-species homologs of the HYE mix, and near-variant decoys of a target).
+On HeLa, a single species with reversed decoys, it is 33-40%. Removal acts on co-eluting
+near-identical sequences, which a three-species sample with near-variant decoys has and a
+single-species sample with reversed decoys mostly does not.
+
+**`--dia-interference auto`.** F and DRT are estimated from each run separately, without labels,
+from the
+pool precursors' pairs in one window with overlapping mobility slices:
+
+- **Null:** pairs 60-200 s apart cannot co-elute. Their 0.999 share quantile is the hit share,
+  and their rate of hits is the null rate.
+- **DRT:** the hit rate in 0.5 s bins of |dRT|, less the null rate, falls as pairs stop
+  co-eluting. DRT is where it first stays at or below 5% of its value at 0 s, for two non-empty
+  bins.
+- **F:** the smallest F (0.20 to 0.80 by 0.05) at which chance, at the null rate, would explain
+  at most 1% of the pairs within DRT that share ≥ F.
+- **Off:** removal is off when the hit rate at 0 s is under 5x the null rate (co-eluting pairs
+  share fragments little more than chance). It is also off when the excess does not fade
+  within 20 s, or with fewer than 1000 null pairs or 20 hits at 0 s.
+
+Pairs of one bare sequence (charge states, modified forms) are left out: they share fragments
+at any RT gap, which raised the null's top share and pushed F to 0.55 in a first in-tool run.
+
+In andes, three seeds, q ≤ 1% precursors / FDP_c (means), with the rule each run chose:
+
+| run | control | 0.4:4 | auto | auto rule (seeds 42, 1, 2) | removed |
+|---|---:|---:|---:|---|---:|
+| O4 | 3,774 / 2.45% | 4,027 / 2.35% | 4,030 / 2.34% | 0.4:3, 0.4:3, 0.4:3 | 341-351 |
+| B18 | 3,096 / 1.92% | 3,455 / 1.58% | 3,406 / 1.48% | 0.45:4, 0.45:3.5, 0.45:3.5 | 333-345 |
+| HeLa 5.6 min | 19,407 / 1.05% | 19,469 / 1.06% | 19,407 / 1.05% | off, off, off | 0 |
+| HeLa 21 min | 25,089 / 1.09% | 25,134 / 1.12% | 25,089 / 1.09% | off, off, off | 0 |
+
+On O4, `auto` matches 0.4:4. On B18 it picks F 0.45, removes fewer precursors and keeps 310 of
+the 359 gained, at lower FDP_c. On HeLa it turns removal off, from a hit rate at 0 s of
+0.0037-0.0056 over a null of 0.0011-0.0014. The numbers equal the control's. The HeLa runs
+predate leaving out same-sequence pairs. Replayed offline with the final rule, the six HeLa
+control PINs also turn removal off.
+
+**Limits.**
+
+- **Data tested:** four diaPASEF runs from two studies. The gain is on the three-species HYE
+  runs only.
+- **Narrow windows:** on Orbitrap Astral (2 Th windows) fewer precursors share a window, so the
+  rule should remove less. This is not measured.
+- **Mobility:** without mobility slices (mzML, `.raw`) the mobility test passes for every pair,
+  so only window, RT and fragments decide.
+- **DRT:** DRT bounds the distance between the best rows, not a peak overlap.
+- **Fragment share:** the share counts theoretical b/y m/z, not observed intensities. Two
+  peptides that share theoretical fragments but not observed ones can still remove each other.
+
+Before this becomes a default, it needs a check on Astral and on more multi-species diaPASEF
+sets.
 
 - The timsTOF model was trained with `andes train-from-search` on three public ddaPASEF runs of
   a human, yeast and E. coli benchmark set (213,326 labels). On a held-out QC ddaPASEF run of the
@@ -461,6 +628,26 @@ run Percolator on a new PIN, so compare each row with the "none" row above it.
   precursor is a median 7 Th from that parent, which a 2 Th Astral window cannot hold but a
   30-75 Th diaPASEF window can. Near-variant decoys share fragments in the same way, so they
   restore most of the calibration (table above).
+
+## Full stack on the full FASTA
+
+The full stack (pass 2, learned score, joint columns, RT-aware cut, study mode and transfer) is
+measured on the PB-Astral-full runs, not on this PAIRLIB set. With three replicate Astral runs as
+one study, andes reaches 84,271 ± 202 / 85,268 ± 102 / 84,609 ± 113 precursors at a true (entrapment)
+FDP of 1 %. DIA-NN 2.3.2 reports 85,127 / 85,238 / 85,158 at its own q ≤ 0.01. Verdicts: on par with
+DIA-NN's own-q count (99-100 %), behind it by at least 4-5 % at matched true FDP. Conditions, the
+FDP_c table, cost and limits (transferred class 1.28 % on raw01, replicate runs only, diaPASEF
+untested, about 36 GB per run): [pb_full/README.md](pb_full/README.md#full-stack-pass-2-learned-score-study-mode-and-transfer).
+
+## Quantification: ProteoBench DIA Astral module
+
+The six-run ProteoBench "Quant LFQ DIA ion" Astral module (human/yeast/E. coli mix), run as one
+study and scored with `proteobench` 0.17.6. At ≥ 3 of 6 runs, andes quantifies 115,232 precursors
+with a median |ε| of 0.270 and a median CV of 0.164. DIA-NN 2.5.0's leaderboard entry has 103,720,
+0.207 and 0.150. Verdicts: well ahead on depth, well behind on ratio accuracy (strongest for
+E. coli), slightly behind on CV. The fragment quantity is the default; it beat the MS1 quantity on
+both error and depth. Details, both arms, cost and limits:
+[proteobench_astral/README.md](proteobench_astral/README.md).
 
 ## Reproduce
 

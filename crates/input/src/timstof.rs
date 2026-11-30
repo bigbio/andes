@@ -1,23 +1,33 @@
+pub mod archive;
+pub(crate) mod imcal;
+pub(crate) mod ms1;
+pub(crate) mod ms2;
+pub(crate) mod mzcal;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
-use timsrust::converters::{ConvertableDomain, Scan2ImConverter};
+use timsrust::converters::ConvertableDomain;
 use timsrust::readers::{FrameReader, FrameReaderError, MetadataReader};
 use timsrust::MSLevel;
 
 use model::scan::{Ms1Scan, ScanContext};
 
-use crate::timstof_ms1::{
-    centroid_frame, centroid_profile, fit_calibration, match_precursors, offset_curve,
-    sum_over_mobility, CalibrationFit, FrameConditions, MobilityCentroid, MzCalibration,
-    OffsetCurve, MIN_REFINE_WINDOW_PPM, NARROW_WINDOW_PPM, REFINE_ROUNDS, REFINE_SIGMAS,
-    WIDE_WINDOW_PPM,
+use crate::timstof::imcal::{
+    log_tims_im_calibration, read_tims_im_models, TimsImModel, TimsImModels,
 };
-use crate::timstof_ms2::{
+use crate::timstof::ms1::{
+    centroid_frame, centroid_profile, fit_beats_base, fit_calibration, match_precursors,
+    offset_curve, sum_over_mobility, CalibrationFit, FrameConditions, MobilityCentroid,
+    MzCalibration, OffsetCurve, MIN_REFINE_WINDOW_PPM, NARROW_WINDOW_PPM, REFINE_ROUNDS,
+    REFINE_SIGMAS, WIDE_WINDOW_PPM,
+};
+use crate::timstof::ms2::{
     has_table, ms2_peaks, push_scans, read_dia_windows, read_frame_rows, read_pasef_precursors,
     slice_dia_windows, FrameRow, PasefPrecursor,
 };
+use crate::timstof::mzcal::{frame_temperatures, read_tdf_mz_models, TdfMzModel, TdfMzModels};
 use crate::{Ms1Link, Spectrum};
 
 #[derive(Debug, thiserror::Error)]
@@ -80,9 +90,10 @@ struct Ms1Frames {
     frames: FrameReader,
     positions: Vec<usize>,
     ids: Vec<usize>,
-    temperatures: HashMap<usize, [f64; 2]>,
+    temperatures: HashMap<usize, [Option<f64>; 2]>,
+    models: TdfMzModels,
     calibration: MzCalibration,
-    im: timsrust::converters::Scan2ImConverter,
+    im: TimsImModels,
     resolve: bool,
     cursor: usize,
     ready: VecDeque<DecodedMs1>,
@@ -95,11 +106,13 @@ struct DecodedMs1 {
 }
 
 struct TdfTables {
-    temperatures: HashMap<usize, [f64; 2]>,
+    temperatures: HashMap<usize, [Option<f64>; 2]>,
     precursor_peaks: HashMap<usize, Vec<f64>>,
+    mz_models: TdfMzModels,
+    im_models: TimsImModels,
 }
 
-fn read_tables(dir: &Path) -> Result<TdfTables, rusqlite::Error> {
+fn read_tables(dir: &Path, linear_im: TimsImModel) -> Result<TdfTables, rusqlite::Error> {
     let conn = rusqlite::Connection::open_with_flags(
         dir.join("analysis.tdf"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -115,14 +128,17 @@ fn read_tables(dir: &Path) -> Result<TdfTables, rusqlite::Error> {
         })?;
         for row in rows {
             let (id, t1, t2) = row?;
-            temperatures.insert(id as usize, [t1.unwrap_or(0.0), t2.unwrap_or(0.0)]);
+            temperatures.insert(id as usize, [t1, t2]);
         }
     }
+    let mz_models = read_tdf_mz_models(&conn);
     let mut precursor_peaks: HashMap<usize, Vec<f64>> = HashMap::new();
     if !has_table(&conn, "Precursors")? {
         return Ok(TdfTables {
             temperatures,
             precursor_peaks,
+            mz_models,
+            im_models: read_tims_im_models(&conn, linear_im),
         });
     }
     let mut stmt = conn.prepare("SELECT Parent, MonoisotopicMz, LargestPeakMz FROM Precursors")?;
@@ -143,20 +159,22 @@ fn read_tables(dir: &Path) -> Result<TdfTables, rusqlite::Error> {
     Ok(TdfTables {
         temperatures,
         precursor_peaks,
+        mz_models,
+        im_models: read_tims_im_models(&conn, linear_im),
     })
 }
 
-fn frame_centroids(frame: &timsrust::Frame) -> Vec<crate::timstof_ms1::TofCentroid> {
+fn frame_centroids(frame: &timsrust::Frame) -> Vec<crate::timstof::ms1::TofCentroid> {
     centroid_profile(&sum_over_mobility(&frame.tof_indices, &frame.intensities))
 }
 
 fn to_peaks(
-    centroids: &[crate::timstof_ms1::TofCentroid],
+    centroids: &[crate::timstof::ms1::TofCentroid],
     calibration: &MzCalibration,
     frame: FrameConditions,
 ) -> Vec<(f64, f32)> {
     finite_sorted_peaks(centroids.iter().map(|c| {
-        let cond = crate::timstof_ms1::conditions(frame, c.intensity);
+        let cond = crate::timstof::ms1::conditions(frame, c.intensity);
         (calibration.mz(c.tof, cond), c.intensity as f32)
     }))
 }
@@ -169,19 +187,20 @@ pub(crate) fn finite_sorted_peaks(peaks: impl Iterator<Item = (f64, f32)>) -> Ve
     if peaks.windows(2).any(|w| w[0].0 > w[1].0) {
         peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
+    peaks.shrink_to_fit();
     peaks
 }
 
 fn to_resolved_peaks(
     centroids: &[MobilityCentroid],
     calibration: &MzCalibration,
-    im: &timsrust::converters::Scan2ImConverter,
+    im: TimsImModel,
     frame: FrameConditions,
 ) -> (Vec<(f64, f32)>, Vec<f32>) {
     let mut rows: Vec<(f64, f32, f32)> = centroids
         .iter()
         .map(|c| {
-            let cond = crate::timstof_ms1::conditions(frame, c.intensity);
+            let cond = crate::timstof::ms1::conditions(frame, c.intensity);
             (
                 calibration.mz(c.tof, cond),
                 c.intensity as f32,
@@ -209,10 +228,13 @@ impl Ms1Frames {
         };
         let frames = FrameReader::new(dir).map_err(frames_err)?;
         let metadata = MetadataReader::new(dir).map_err(|e| frames_err(e.into()))?;
-        let tables = read_tables(dir).map_err(|source| TimsTofParseError::Tables {
-            path: dir.display().to_string(),
-            source,
-        })?;
+        let tables =
+            read_tables(dir, TimsImModel::linear(metadata.im_converter)).map_err(|source| {
+                TimsTofParseError::Tables {
+                    path: dir.display().to_string(),
+                    source,
+                }
+            })?;
         let mut positions = Vec::new();
         let mut ids = Vec::new();
         for pos in 0..frames.len() {
@@ -228,32 +250,78 @@ impl Ms1Frames {
         let intercept = conv.convert(0.0).sqrt();
         let slope = conv.convert(1.0).sqrt() - intercept;
         let scale = conv.invert(metadata.upper_mz).max(1.0);
-        let base = MzCalibration::linear(intercept, slope, scale);
+        let models = tables.mz_models;
+        let base = match models.main() {
+            Some(model) => {
+                if models.rows_in_use() > 1 {
+                    log::info!(
+                        "frames use {} MzCalibration rows; each frame's m/z uses its own row",
+                        models.rows_in_use()
+                    );
+                }
+                if let Some(summary) = models.unusable_summary() {
+                    log::warn!(
+                        "MzCalibration rows this reader cannot use: {summary}. They use row \
+                         {}, the row most frames use",
+                        models.main_id().unwrap_or_default()
+                    );
+                }
+                if models.without_correction > 0 {
+                    log::warn!(
+                        "{} ModelType 2 MzCalibration rows have no usable correction (C5..C14), so \
+                         their m/z uses the base curve only, which can be a few ppm off",
+                        models.without_correction
+                    );
+                }
+                MzCalibration::tdf(model, scale)
+            }
+            None => {
+                log::warn!(
+                    "no usable MzCalibration row in analysis.tdf; m/z starts from the \
+                     acquisition-range model, which can be tens of ppm off"
+                );
+                MzCalibration::linear(intercept, slope, scale)
+            }
+        };
         let mut ms1 = Self {
             frames,
             positions,
             ids,
             temperatures: tables.temperatures,
+            models,
             calibration: base.clone(),
-            im: metadata.im_converter,
+            im: tables.im_models,
             resolve,
             cursor: 0,
             ready: VecDeque::new(),
         };
+        let base_name = if base.is_tdf() {
+            "instrument calibration"
+        } else {
+            "acquisition-range model"
+        };
         match ms1.calibrate(&base, &tables.precursor_peaks) {
             Some(fit) => {
+                let keep_base = base.is_tdf() && !fit_beats_base(&fit);
                 log::info!(
                     "MS1 m/z calibration from {} precursor peaks: residual to the \
-                     vendor m/z median {:+.2} ppm, robust SD {:.2} ppm (acquisition-range \
-                     model: {:+.2} ppm, SD {:.2} ppm)",
+                     vendor m/z median {:+.2} ppm, robust SD {:.2} ppm ({base_name}: \
+                     {:+.2} ppm, SD {:.2} ppm); using the {}",
                     fit.n_used,
                     fit.median_ppm,
                     fit.sigma_ppm,
                     fit.base_median_ppm,
-                    fit.base_sigma_ppm
+                    fit.base_sigma_ppm,
+                    if keep_base { base_name } else { "fit" }
                 );
-                ms1.calibration = fit.calibration;
+                if !keep_base {
+                    ms1.calibration = fit.calibration;
+                }
             }
+            None if base.is_tdf() => log::info!(
+                "m/z from the instrument calibration in analysis.tdf (MzCalibration, \
+                 temperature corrected per frame)"
+            ),
             None => log::warn!(
                 "too few precursor peaks matched their MS1 frame for an m/z \
                  calibration; MS1 m/z uses the acquisition-range model"
@@ -263,7 +331,13 @@ impl Ms1Frames {
     }
 
     fn temperature(&self, id: usize) -> [f64; 2] {
-        self.temperatures.get(&id).copied().unwrap_or([0.0; 2])
+        let t = self.temperatures.get(&id).copied().unwrap_or([None; 2]);
+        frame_temperatures(t, self.models.for_frame(id).as_ref())
+    }
+
+    /// The run calibration with the frame's own MzCalibration row.
+    fn calibration_for(&self, calibration: &MzCalibration, id: usize) -> MzCalibration {
+        calibration.for_frame(self.models.for_frame(id))
     }
 
     fn calibrate(
@@ -276,7 +350,7 @@ impl Ms1Frames {
             .collect();
         let stride = (with_precursors.len() / CALIBRATION_FRAMES).max(1);
         let sample: Vec<usize> = with_precursors.into_iter().step_by(stride).collect();
-        type Decoded = (usize, FrameConditions, Vec<crate::timstof_ms1::TofCentroid>);
+        type Decoded = (usize, FrameConditions, Vec<crate::timstof::ms1::TofCentroid>);
         let decoded: Vec<Decoded> = sample
             .par_iter()
             .filter_map(|&k| {
@@ -296,7 +370,8 @@ impl Ms1Frames {
                     centroids,
                     &peaks[id],
                     *cond,
-                    calibration,
+                    &self.calibration_for(calibration, *id),
+                    &self.calibration_for(base, *id),
                     offset,
                     window,
                     &mut points,
@@ -341,10 +416,15 @@ impl Ms1Frames {
                             &frame.intensities,
                             self.resolve,
                         );
-                        let summed = to_peaks(&summed, &self.calibration, cond);
+                        let calibration = self.calibration_for(&self.calibration, id);
+                        let summed = to_peaks(&summed, &calibration, cond);
                         if self.resolve {
-                            let (peaks, mobility) =
-                                to_resolved_peaks(&resolved, &self.calibration, &self.im, cond);
+                            let (peaks, mobility) = to_resolved_peaks(
+                                &resolved,
+                                &calibration,
+                                self.im.for_frame(id),
+                                cond,
+                            );
                             (frame.rt_in_seconds, peaks, mobility, Some(summed))
                         } else {
                             (frame.rt_in_seconds, summed, Vec::new(), None)
@@ -404,8 +484,32 @@ struct Ms2Source {
     frames: FrameReader,
     positions: HashMap<usize, usize>,
     rows: HashMap<usize, FrameRow>,
+    models: TdfMzModels,
     precursors: Vec<PasefPrecursor>,
-    im: Scan2ImConverter,
+    im: TimsImModels,
+}
+
+/// The selections of one precursor that share an MzCalibration row.
+struct Ms2Pool {
+    model: Option<TdfMzModel>,
+    tof: Vec<u32>,
+    intensity: Vec<u32>,
+    t: [f64; 2],
+    rt: f64,
+    n: usize,
+}
+
+impl Ms2Pool {
+    fn new(model: Option<TdfMzModel>) -> Self {
+        Self {
+            model,
+            tof: Vec::new(),
+            intensity: Vec::new(),
+            t: [0.0; 2],
+            rt: 0.0,
+            n: 0,
+        }
+    }
 }
 
 impl Ms2Source {
@@ -434,6 +538,9 @@ impl Ms2Source {
             precursors = read_dia_windows(&conn).map_err(tables_err)?;
         }
         let rows = read_frame_rows(&conn).map_err(tables_err)?;
+        let models = read_tdf_mz_models(&conn);
+        let im = read_tims_im_models(&conn, TimsImModel::linear(metadata.im_converter));
+        log_tims_im_calibration(&im);
         let mut positions = HashMap::with_capacity(frames.len());
         for pos in 0..frames.len() {
             let f = frames
@@ -445,8 +552,9 @@ impl Ms2Source {
             frames,
             positions,
             rows,
+            models,
             precursors,
-            im: metadata.im_converter,
+            im,
         })
     }
 
@@ -485,10 +593,10 @@ impl Ms2Source {
         decoded: &HashMap<usize, Result<timsrust::Frame, String>>,
         calibration: &MzCalibration,
     ) -> Option<Result<Ms2Item, TimsTofParseError>> {
-        let mut tof = Vec::new();
-        let mut intensity = Vec::new();
+        // Selections are pooled per MzCalibration row: TOFs on different rows do not map to
+        // the same m/z, so each pool is centroided and converted with its own row.
+        let mut pools: Vec<Ms2Pool> = Vec::new();
         let mut n_frames = 0usize;
-        let (mut t, mut rt) = ([0.0f64; 2], 0.0f64);
         let mut error: Option<String> = None;
         for s in &p.selections {
             let Some(result) = decoded.get(&s.frame_id) else {
@@ -496,20 +604,32 @@ impl Ms2Source {
             };
             match result {
                 Ok(frame) => {
+                    let model = self.models.for_frame(s.frame_id);
+                    let k = match pools.iter().position(|g| g.model == model) {
+                        Some(k) => k,
+                        None => {
+                            pools.push(Ms2Pool::new(model));
+                            pools.len() - 1
+                        }
+                    };
+                    let g = &mut pools[k];
                     push_scans(
                         &frame.scan_offsets,
                         &frame.tof_indices,
                         &frame.intensities,
                         s.scan_begin,
                         s.scan_end,
-                        &mut tof,
-                        &mut intensity,
+                        &mut g.tof,
+                        &mut g.intensity,
                     );
-                    let row = self.rows.get(&s.frame_id);
-                    let ft = row.map_or([0.0; 2], |r| r.t);
-                    t[0] += ft[0];
-                    t[1] += ft[1];
-                    rt += frame.rt_in_seconds;
+                    let ft = frame_temperatures(
+                        self.rows.get(&s.frame_id).map_or([None; 2], |r| r.t),
+                        model.as_ref(),
+                    );
+                    g.t[0] += ft[0];
+                    g.t[1] += ft[1];
+                    g.rt += frame.rt_in_seconds;
+                    g.n += 1;
                     n_frames += 1;
                 }
                 Err(message) => {
@@ -532,12 +652,21 @@ impl Ms2Source {
             .map(|r| r.time)
             .filter(|t| t.is_finite());
         let peaks = if n_frames > 0 {
-            let n = n_frames as f64;
-            let cond = FrameConditions {
-                t: [t[0] / n, t[1] / n],
-                rt_s: rt / n,
-            };
-            ms2_peaks(&tof, &intensity, calibration, cond, n_frames)
+            let pooled = pools.iter().flat_map(|g| {
+                let n = g.n as f64;
+                let cond = FrameConditions {
+                    t: [g.t[0] / n, g.t[1] / n],
+                    rt_s: g.rt / n,
+                };
+                ms2_peaks(
+                    &g.tof,
+                    &g.intensity,
+                    &calibration.for_frame(g.model),
+                    cond,
+                    g.n,
+                )
+            });
+            finite_sorted_peaks(pooled)
         } else {
             Vec::new()
         };
@@ -548,7 +677,14 @@ impl Ms2Source {
                 .map(|r| r.time)
         });
         let spec = to_spectrum(p, rt_seconds, peaks)?;
-        let im = p.scan_number.map_or(f64::NAN, |s| self.im.convert(s));
+        let mobility_frame = p
+            .parent
+            .filter(|_| !p.dia)
+            .or_else(|| p.selections.first().map(|s| s.frame_id))
+            .unwrap_or_default();
+        let im = p
+            .scan_number
+            .map_or(f64::NAN, |s| self.im.for_frame(mobility_frame).convert(s));
         Some(Ok((spec, p.parent, im)))
     }
 }
@@ -608,6 +744,28 @@ pub struct TimsTofReader {
     ms1_mobility: bool,
 }
 
+fn shared_table_index(
+    models: &mut Vec<(TimsImModel, Vec<f32>)>,
+    model: TimsImModel,
+    last: usize,
+) -> usize {
+    let n_scans = last + 1;
+    match models
+        .iter()
+        .position(|(existing, values)| *existing == model && values.len() == n_scans)
+    {
+        Some(index) => index,
+        None => {
+            let index = models.len();
+            models.push((
+                model,
+                (0..=last).map(|s| model.convert(s as f64) as f32).collect(),
+            ));
+            index
+        }
+    }
+}
+
 impl TimsTofReader {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, TimsTofParseError> {
         let p = path.as_ref();
@@ -652,6 +810,37 @@ impl TimsTofReader {
     pub fn with_scan_context_capture(mut self, capture: bool) -> Self {
         self.capture_scan_context = capture;
         self
+    }
+
+    /// Shared 1/K0 tables and their per-DIA-window table indices.
+    pub fn dia_scan_mobility(&self) -> crate::DiaScanMobility {
+        let Some(max_id) = self
+            .ms2
+            .precursors
+            .iter()
+            .filter(|p| p.dia)
+            .map(|p| p.id)
+            .max()
+        else {
+            return crate::DiaScanMobility::default();
+        };
+        let mut table_for_scan = vec![None; max_id + 1];
+        let mut models = Vec::<(TimsImModel, Vec<f32>)>::new();
+        for p in self.ms2.precursors.iter().filter(|p| p.dia) {
+            let Some(selection) = p.selections.first() else {
+                continue;
+            };
+            let Some(last) = p.selections.iter().map(|s| s.scan_end).max() else {
+                continue;
+            };
+            let im = self.ms2.im.for_frame(selection.frame_id);
+            let table = shared_table_index(&mut models, im, last);
+            table_for_scan[p.id] = Some(table);
+        }
+        crate::DiaScanMobility {
+            tables: models.into_iter().map(|(_, values)| values).collect(),
+            table_for_scan,
+        }
     }
 
     pub fn take_run_ms1(&mut self) -> Vec<Ms1Scan> {
@@ -877,7 +1066,7 @@ impl Iterator for TimsTofReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timstof_ms2::Selection;
+    use crate::timstof::ms2::Selection;
 
     #[test]
     fn compression_type_1_gets_a_conversion_hint() {
@@ -924,6 +1113,19 @@ mod tests {
     }
 
     #[test]
+    fn dia_mobility_tables_share_identical_models_and_lengths() {
+        let model = TimsImModel::Linear {
+            intercept: 1.0,
+            slope: -0.001,
+        };
+        let mut models = Vec::new();
+        assert_eq!(shared_table_index(&mut models, model, 3), 0);
+        assert_eq!(shared_table_index(&mut models, model, 3), 0);
+        assert_eq!(shared_table_index(&mut models, model, 4), 1);
+        assert_eq!(models.len(), 2);
+    }
+
+    #[test]
     fn to_spectrum_maps_precursor_and_peaks() {
         let p = precursor(42, 654.32, Some(2), 2.0);
         let peaks = vec![(100.0, 10.0_f32), (200.5, 20.0_f32)];
@@ -951,15 +1153,24 @@ mod tests {
         let conn = rusqlite::Connection::open(dir.path().join("analysis.tdf")).unwrap();
         conn.execute_batch(
             "CREATE TABLE Frames (Id INTEGER, T1 REAL, T2 REAL);
-             INSERT INTO Frames VALUES (1, 25.0, 26.0);",
+             INSERT INTO Frames VALUES (1, 25.0, 26.0), (2, NULL, 26.0);",
         )
         .unwrap();
-        let t = read_tables(dir.path()).unwrap();
-        assert_eq!(t.temperatures[&1], [25.0, 26.0]);
+        let linear = TimsImModel::Linear {
+            intercept: 1.0,
+            slope: 0.0,
+        };
+        let t = read_tables(dir.path(), linear).unwrap();
+        assert_eq!(t.temperatures[&1], [Some(25.0), Some(26.0)]);
+        assert_eq!(
+            t.temperatures[&2],
+            [None, Some(26.0)],
+            "a NULL is kept as missing"
+        );
         assert!(t.precursor_peaks.is_empty());
         conn.execute_batch("CREATE TABLE Precursors (Parent INTEGER);")
             .unwrap();
-        assert!(read_tables(dir.path()).is_err());
+        assert!(read_tables(dir.path(), linear).is_err());
     }
 
     #[test]

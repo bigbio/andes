@@ -8,7 +8,7 @@ use model_train::store::{
     write_all_models_with_sources_and_gbdt_pub, write_models, write_models_with_gbdt, ModelStore,
 };
 use rustc_hash::FxHashMap;
-use scoring_crate::param_model::{
+use scoring_crate::params::{
     FragmentOffsetFrequency, IonType, Param, Partition, SpecDataType,
 };
 use std::path::Path;
@@ -218,24 +218,22 @@ fn loss_class_survives_store_round_trip() {
     let all_loss_classes: Vec<u8> = frags.iter().map(|f| f.ion_type.loss_class()).collect();
     assert!(
         all_loss_classes.contains(&2),
-        "frag_off_table must contain an entry with loss_class=2; got {:?}",
-        all_loss_classes
+        "frag_off_table must contain an entry with loss_class=2; got {all_loss_classes:?}",
     );
     assert!(
         all_loss_classes.contains(&255),
-        "frag_off_table must contain an entry with loss_class=255; got {:?}",
-        all_loss_classes
+        "frag_off_table must contain an entry with loss_class=255; got {all_loss_classes:?}",
     );
 }
 
 #[test]
 fn gbdt_blob_roundtrips_through_store() {
-    use scoring_crate::gbdt_eval::{GbdtPeakModel, Tree};
+    use scoring_crate::gbdt::{GbdtPeakModel, Tree};
 
     let model = GbdtPeakModel {
         packed: Default::default(),
-        n_features: scoring_crate::peak_features::N_FEATURES as u32,
-        feature_names: scoring_crate::peak_features::FEATURE_NAMES
+        n_features: scoring_crate::features::peaks::N_FEATURES as u32,
+        feature_names: scoring_crate::features::peaks::FEATURE_NAMES
             .iter()
             .map(|n| n.to_string())
             .collect(),
@@ -299,9 +297,7 @@ fn bundled_store_ion_types_have_zero_loss_class() {
                 assert_eq!(
                     ion.loss_class(),
                     0,
-                    "bundled model {id} partition {:?}: ion {:?} has non-zero loss_class",
-                    part,
-                    ion
+                    "bundled model {id} partition {part:?}: ion {ion:?} has non-zero loss_class",
                 );
             }
         }
@@ -322,12 +318,12 @@ fn bundled_store_ion_types_have_zero_loss_class() {
 
 #[test]
 fn multi_model_write_preserves_blobs_and_sources() {
-    use scoring_crate::gbdt_eval::{GbdtPeakModel, Tree};
+    use scoring_crate::gbdt::{GbdtPeakModel, Tree};
 
     let model = GbdtPeakModel {
         packed: Default::default(),
-        n_features: scoring_crate::peak_features::N_FEATURES as u32,
-        feature_names: scoring_crate::peak_features::FEATURE_NAMES
+        n_features: scoring_crate::features::peaks::N_FEATURES as u32,
+        feature_names: scoring_crate::features::peaks::FEATURE_NAMES
             .iter()
             .map(|n| n.to_string())
             .collect(),
@@ -377,7 +373,7 @@ fn multi_model_write_preserves_blobs_and_sources() {
 
     let store = ModelStore::open(&store_path).unwrap();
     let ids = store.model_ids();
-    assert_eq!(ids.len(), 2, "must have 2 models; got {:?}", ids);
+    assert_eq!(ids.len(), 2, "must have 2 models; got {ids:?}");
     assert!(ids.contains(&"model_a".to_string()), "model_a missing");
     assert!(ids.contains(&"model_b".to_string()), "model_b missing");
 
@@ -408,13 +404,13 @@ fn multi_model_write_preserves_blobs_and_sources() {
 
 #[test]
 fn frag_intensity_model_roundtrips_through_store() {
-    use scoring_crate::gbdt_eval::{GbdtPeakModel, Tree};
+    use scoring_crate::gbdt::{GbdtPeakModel, Tree};
     use std::sync::Arc;
 
     let model = GbdtPeakModel {
         packed: Default::default(),
-        n_features: scoring_crate::frag_features::N_FRAG_FEATURES as u32,
-        feature_names: scoring_crate::frag_features::FRAG_FEATURE_NAMES
+        n_features: scoring_crate::features::fragment::N_FRAG_FEATURES as u32,
+        feature_names: scoring_crate::features::fragment::FRAG_FEATURE_NAMES
             .iter()
             .map(|n| n.to_string())
             .collect(),
@@ -465,13 +461,13 @@ fn frag_intensity_model_roundtrips_through_store() {
 
 #[test]
 fn rich_ion_model_round_trips_through_store() {
-    use scoring_crate::gbdt_eval::{GbdtPeakModel, Tree};
+    use scoring_crate::gbdt::{GbdtPeakModel, Tree};
     use std::sync::Arc;
 
     let model = GbdtPeakModel {
         packed: Default::default(),
-        n_features: scoring_crate::ion_features::N_ION_FEATURES as u32,
-        feature_names: scoring_crate::ion_features::ION_FEATURE_NAMES
+        n_features: scoring_crate::features::ion::N_ION_FEATURES as u32,
+        feature_names: scoring_crate::features::ion::ION_FEATURE_NAMES
             .iter()
             .map(|n| n.to_string())
             .collect(),

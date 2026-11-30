@@ -1,0 +1,30 @@
+- key: elias2007_target_decoy
+  authors: Elias JE, Gygi SP
+  title: Target-decoy search strategy for increased confidence in large-scale protein identifications by mass spectrometry
+  year: 2007
+  journal: Nature Methods
+  doi: 10.1038/nmeth1019
+- key: kall2007_percolator
+  authors: Käll L, Canterbury JD, Weston J, Noble WS, MacCoss MJ
+  title: Semi-supervised learning for peptide identification from shotgun proteomics datasets
+  year: 2007
+  journal: Nature Methods
+  doi: 10.1038/nmeth1113
+- key: kim2014_msgfplus
+  authors: Kim S, Pevzner PA
+  title: MS-GF+ makes progress towards a universal database search tool for proteomics
+  year: 2014
+  journal: Nature Communications
+  doi: 10.1038/ncomms6277
+- key: savitski2015_picked_fdr
+  authors: Savitski MM, Wilhelm M, Hahne H, Kuster B, Bantscheff M
+  title: A scalable approach for protein false discovery rate estimation in large proteomic data sets
+  year: 2015
+  journal: Molecular & Cellular Proteomics
+  doi: 10.1074/mcp.M114.046995
+- key: wen2025_entrapment
+  authors: Wen B, Freestone J, Riffle M, MacCoss MJ, Noble WS, Keich U
+  title: Assessment of false discovery rate control in tandem mass spectrometry analysis using entrapment
+  year: 2025
+  journal: Nature Methods
+  doi: 10.1038/s41592-025-02719-x

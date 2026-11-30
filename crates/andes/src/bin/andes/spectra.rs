@@ -5,10 +5,11 @@ use std::sync::mpsc::SyncSender;
 use input::{detect_instrument_type, MgfReader, Ms1Link, MzMLReader};
 use model::scan::Ms1Scan;
 use model::{activation::ActivationMethod, InstrumentType, Spectrum, Tolerance};
-use search::precursor_cal::{constants as cal_constants, sample_every_nth};
+use search::precursor::calibration::{constants as cal_constants, sample_every_nth};
+use model::tolerance::PrecursorTolerance;
 use search::{
-    learn_calibration_stats, CalibrationStats, PrecursorCalMode, PreparedSearch, SearchParams,
-    SpecKey,
+    apply_shift_for_mode, apply_tightened_precursor_tolerance, learn_calibration_stats,
+    CalibrationStats, PrecursorCalMode, PreparedSearch, SearchParams, SpecKey,
 };
 
 #[derive(Debug, Default)]
@@ -311,7 +312,7 @@ pub(crate) fn build_spec_keys_from_metadata(
     charge_range: std::ops::RangeInclusive<u8>,
     min_peaks: u32,
 ) -> Vec<SpecKey> {
-    search::mass_calibrator::build_spec_keys_from_counts(
+    search::precursor::prepass::build_spec_keys_from_counts(
         meta.iter().map(|m| (m.precursor_charge, m.num_peaks)),
         &charge_range,
         min_peaks,
@@ -366,21 +367,20 @@ pub(crate) fn load_spectra_by_index(
     Ok(loaded)
 }
 
-pub(crate) fn detect_isobaric_sampled(
-    path: &Path,
-    is_mzml: bool,
-    is_mgf: bool,
-    is_raw: bool,
+/// The isobaric label of a run from its spectrum sample at `ms_level`, or else (MS2 searches of
+/// mzML/.raw) from its MS3 sample, which `ms3` gives only when it is needed.
+pub(crate) fn detect_isobaric_in(
+    sample: Option<Vec<Spectrum>>,
+    ms3: impl FnOnce() -> Option<Vec<Spectrum>>,
     ms_level: u32,
+    has_ms3: bool,
     high_res: bool,
 ) -> Option<input::IsobaricLabel> {
-    let found = sample_spectra(path, is_mzml, is_mgf, is_raw, ms_level)
-        .and_then(|sample| input::detect_isobaric(&sample, high_res));
-    if found.is_some() || ms_level != 2 || !(is_mzml || is_raw) {
+    let found = sample.and_then(|sample| input::detect_isobaric(&sample, high_res));
+    if found.is_some() || ms_level != 2 || !has_ms3 {
         return found;
     }
-    let ms3 = sample_spectra(path, is_mzml, is_mgf, is_raw, 3)?;
-    let label = input::detect_isobaric(&ms3, true);
+    let label = input::detect_isobaric(&ms3()?, true);
     if label.is_some() {
         log::info!(target: "protocol", "isobaric reporters found in the MS3 scans (SPS-MS3)");
     }
@@ -468,18 +468,63 @@ pub(crate) fn sample_spectra(
     if !(is_mzml || is_mgf) {
         return None;
     }
+    if is_mzml && ms_level >= 3 && spectrum_ext_lower(path).as_deref() == Some("mzml") {
+        if let Some(sample) = first_spectra_parallel(path, ms_level, SAMPLE_N) {
+            return Some(sample);
+        }
+    }
     let indices: HashSet<usize> = (0..SAMPLE_N).collect();
     let loaded = load_spectra_by_index(path, is_mzml, ms_level, &indices, usize::MAX).ok()?;
     Some(loaded.into_values().collect())
 }
 
+/// The first `n` spectra at `ms_level` of an uncompressed mzML file, read in parallel pieces: the
+/// spectra `load_spectra_by_index` reads one by one. A run without MS3 scans is read to its end
+/// either way, which the pieces do on every thread. `None` when a spectrum fails to parse (the
+/// sequential read then decides).
+fn first_spectra_parallel(path: &Path, ms_level: u32, n: usize) -> Option<Vec<Spectrum>> {
+    let (spectra, errors) =
+        input::read_spectra_parallel(path, ms_level, ms_level, rayon::current_num_threads())
+            .ok()?;
+    errors
+        .is_empty()
+        .then(|| spectra.into_iter().take(n).collect())
+}
+
+/// Every k-th of `items`, k = len / want (at least 1), at most `want` of them: a sample that
+/// spans the whole run in its order.
+pub(crate) fn strided<T>(items: Vec<T>, want: usize) -> Vec<T> {
+    let stride = (items.len() / want.max(1)).max(1);
+    items.into_iter().step_by(stride).take(want).collect()
+}
+
+/// A sample of `want` spectra spread across the run (every k-th), for mzML and Thermo .raw;
+/// `None` for other formats, which fall back to the first spectra.
 pub(crate) fn sample_spectra_strided(
     path: &Path,
     is_mzml: bool,
+    is_raw: bool,
     ms_level: u32,
     want: usize,
 ) -> Option<Vec<Spectrum>> {
-    if !is_mzml || want == 0 {
+    if want == 0 {
+        return None;
+    }
+    if is_raw {
+        #[cfg(feature = "thermo")]
+        {
+            let level = u8::try_from(ms_level).ok()?;
+            if level >= 3 {
+                return None;
+            }
+            let reader = input::ThermoRawReader::open(path).ok()?.with_ms_level(Some(level));
+            let all: Vec<Spectrum> = reader.filter_map(Result::ok).collect();
+            return (!all.is_empty()).then(|| strided(all, want));
+        }
+        #[cfg(not(feature = "thermo"))]
+        return None;
+    }
+    if !is_mzml {
         return None;
     }
     let meta = scan_spectrum_metadata(path, true, ms_level, usize::MAX).ok()?;
@@ -487,9 +532,7 @@ pub(crate) fn sample_spectra_strided(
     if n == 0 {
         return None;
     }
-    let want = want.min(n);
-    let stride = (n / want).max(1);
-    let indices: HashSet<usize> = (0..n).step_by(stride).take(want).collect();
+    let indices: HashSet<usize> = strided((0..n).collect(), want).into_iter().collect();
     let loaded = load_spectra_by_index(path, true, ms_level, &indices, usize::MAX).ok()?;
     let mut ordered: Vec<(usize, Spectrum)> = loaded.into_iter().collect();
     ordered.sort_by_key(|(i, _)| *i);
@@ -562,6 +605,53 @@ pub(crate) fn run_precursor_calibration(
         );
     }
     Ok(stats)
+}
+
+/// Learns the precursor calibration of each spectrum file on its own spectra: the mass shift
+/// and the tightened tolerance it searches with. A Thermo `.raw` file is searched without one.
+pub(crate) fn learn_file_calibrations(
+    paths: &[std::path::PathBuf],
+    ms_level: u32,
+    bench_cap: usize,
+    params: &SearchParams,
+    prepared: &mut PreparedSearch<'_>,
+) -> Result<Vec<(f64, PrecursorTolerance)>, Box<dyn std::error::Error>> {
+    let mut out = Vec::with_capacity(paths.len());
+    for (i, path) in paths.iter().enumerate() {
+        if paths.len() > 1 {
+            log::info!(target: "calibration", "spectrum file {}/{}", i + 1, paths.len());
+        }
+        let (is_mzml, is_raw, _, _) = input_format_flags(path);
+        let stats = if is_raw {
+            log::warn!(
+                target: "calibration",
+                "--precursor-cal is not yet supported for Thermo .raw input; {} is searched \
+                 without calibration",
+                path.display()
+            );
+            CalibrationStats::default()
+        } else {
+            run_precursor_calibration(path, is_mzml, ms_level, bench_cap, params, prepared)?
+        };
+        let mut p = params.clone();
+        p.precursor_mass_shift_ppm = apply_shift_for_mode(p.precursor_cal_mode, stats);
+        apply_tightened_precursor_tolerance(&mut p, stats);
+        let (before, after) = (params.precursor_tolerance, p.precursor_tolerance);
+        let ppm = |t: PrecursorTolerance| {
+            tolerance_ppm_display(t.left).zip(tolerance_ppm_display(t.right))
+        };
+        if let (Some((l0, r0)), Some((l1, r1))) = (ppm(before), ppm(after)) {
+            if (l0, r0) != (l1, r1) {
+                log::info!(
+                    target: "calibration",
+                    "Tightened precursor tolerance for main pass: left {l0:.3} ppm -> {l1:.3} ppm, \
+                     right {r0:.3} ppm -> {r1:.3} ppm"
+                );
+            }
+        }
+        out.push((p.precursor_mass_shift_ppm, p.precursor_tolerance));
+    }
+    Ok(out)
 }
 
 pub(crate) fn detect_dominant_activation(
@@ -921,5 +1011,25 @@ mod title_tests {
         let mut spectra = vec![titled("a\tb\r\nc", Some(1))];
         prefix_spectrum_titles(&mut spectra, "ru\tn/");
         assert_eq!(spectra[0].title, "ru n/a b  c");
+    }
+}
+
+#[cfg(test)]
+mod strided_sample_tests {
+    use super::strided;
+
+    #[test]
+    fn a_strided_sample_spans_the_whole_run_in_order() {
+        let s = strided((0..10_000).collect::<Vec<usize>>(), 1_000);
+        assert_eq!(s.len(), 1_000);
+        assert_eq!(s[0], 0);
+        assert_eq!(s[999], 9_990);
+        assert!(s.windows(2).all(|w| w[1] - w[0] == 10));
+    }
+
+    #[test]
+    fn a_sample_larger_than_the_run_keeps_every_spectrum() {
+        assert_eq!(strided(vec![1, 2, 3], 5), vec![1, 2, 3]);
+        assert!(strided(Vec::<u8>::new(), 5).is_empty());
     }
 }

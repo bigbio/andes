@@ -1,8 +1,8 @@
 use crate::backbone::{
     core_y_intensity, solve_backbone_min, BackboneCandidate, SpectrumStats, H2O,
 };
-use crate::glycan_db::GlycanComp;
-use crate::glycan_first::GlycanCore;
+use crate::glycan::db::GlycanComp;
+use crate::glycan::first::GlycanCore;
 use crate::oxonium::oxonium_gate;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,8 +296,8 @@ pub fn hybrid_candidates_presolved(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::glycan_db::load_glycan_gdb;
-    use crate::glycan_mass::{HEX, HEXNAC, PROTON};
+    use crate::glycan::db::load_glycan_gdb;
+    use crate::glycan::mass::{HEX, HEXNAC, PROTON};
 
     fn test_glycans() -> Vec<GlycanComp> {
         load_glycan_gdb(
@@ -325,8 +325,7 @@ mod tests {
             .any(|h| (h.backbone_mass - true_backbone).abs() < 0.01 && h.source == Source::Db);
         assert!(
             found,
-            "did not find backbone at {:.4} in DB branch",
-            true_backbone
+            "did not find backbone at {true_backbone:.4} in DB branch",
         );
     }
 
@@ -363,7 +362,7 @@ mod tests {
     fn hybrid_union_contains_both_sources() {
         let glycans = test_glycans();
         let proton = PROTON;
-        let steps = crate::glycan_mass::CORE_Y_STEPS;
+        let steps = crate::glycan::mass::CORE_Y_STEPS;
 
         let glycan_mass = 2.0 * HEXNAC + 3.0 * HEX;
         let true_backbone_residue = 1500.0_f64;
@@ -386,8 +385,7 @@ mod tests {
         let has_db = hits.iter().any(|h| h.source == Source::Db);
         assert!(
             has_db,
-            "expected at least one annotated (Db) hit, got {:?}",
-            hits
+            "expected at least one annotated (Db) hit, got {hits:?}",
         );
     }
 
@@ -395,7 +393,7 @@ mod tests {
     fn db_union_stays_bounded_and_keeps_true_backbone() {
         let glycans = test_glycans();
         let proton = PROTON;
-        let steps = crate::glycan_mass::CORE_Y_STEPS;
+        let steps = crate::glycan::mass::CORE_Y_STEPS;
         let glycan_mass = 2.0 * HEXNAC + 3.0 * HEX;
         let true_backbone_residue = 1500.0_f64;
         let precursor = true_backbone_residue + glycan_mass;
@@ -431,7 +429,7 @@ mod tests {
         const ISOTOPE: f64 = 1.00335;
         let glycans = test_glycans();
         let proton = PROTON;
-        let steps = crate::glycan_mass::CORE_Y_STEPS;
+        let steps = crate::glycan::mass::CORE_Y_STEPS;
         let glycan_mass = 2.0 * HEXNAC + 3.0 * HEX;
         let true_backbone_residue = 1500.0_f64;
         let z = 2u8;
@@ -521,7 +519,7 @@ mod tests {
     fn hybrid_dedup_keeps_db_over_denovo() {
         let glycans = test_glycans();
         let proton = PROTON;
-        let steps = crate::glycan_mass::CORE_Y_STEPS;
+        let steps = crate::glycan::mass::CORE_Y_STEPS;
 
         let glycan_mass = 2.0 * HEXNAC + 3.0 * HEX;
         let true_backbone_residue = 1500.0_f64;
@@ -561,7 +559,7 @@ mod tests {
     #[test]
     fn denovo_and_db_branches_agree_on_residue_mass_convention() {
         let proton = PROTON;
-        let steps = crate::glycan_mass::CORE_Y_STEPS;
+        let steps = crate::glycan::mass::CORE_Y_STEPS;
 
         let true_backbone_residue = 1500.0_f64;
         let glycan_mass = 2.0 * HEXNAC + 3.0 * HEX;
@@ -645,7 +643,7 @@ mod tests {
     fn novel_glycan_hit_preserves_residual_mass() {
         let glycans: Vec<GlycanComp> = Vec::new();
         let proton = PROTON;
-        let steps = crate::glycan_mass::CORE_Y_STEPS;
+        let steps = crate::glycan::mass::CORE_Y_STEPS;
 
         let novel_glycan_mass = 1234.5678_f64;
 
@@ -723,8 +721,7 @@ mod tests {
         let primary = crate::backbone::solve_backbone(&peaks, precursor, 2, 20.0, 50);
         assert!(
             primary.is_empty(),
-            "premise: quorum-2 solver should find nothing with a single core-Y rung, got {:?}",
-            primary
+            "premise: quorum-2 solver should find nothing with a single core-Y rung, got {primary:?}",
         );
 
         let hits = hybrid_candidates(&peaks, precursor, 2, &glycans, 20.0, 50);
@@ -734,8 +731,7 @@ mod tests {
         assert!(
             found,
             "quorum-1 cascade must recover the true backbone for a weak-ladder \
-             known-glycan spectrum; got {:?}",
-            hits
+             known-glycan spectrum; got {hits:?}",
         );
     }
 
@@ -743,7 +739,7 @@ mod tests {
     fn hybrid_candidates_with_isotope_threads_offset_onto_all_hits() {
         let glycans = test_glycans();
         let proton = PROTON;
-        let steps = crate::glycan_mass::CORE_Y_STEPS;
+        let steps = crate::glycan::mass::CORE_Y_STEPS;
 
         let glycan_mass = 2.0 * HEXNAC + 3.0 * HEX;
         let true_backbone = 1500.0_f64;

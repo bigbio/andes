@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
-use rustc_hash::FxHashSet;
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use model::enzyme::Enzyme;
 use model::hash::{fnv1a64, splitmix64};
 use model::protein::{ModSite, Protein, ProteinAnnotation, ProteinDb, SiteAnchor, VariantRegion};
 
-use crate::candidate_gen::{compute_cleavage_positions, has_met_cleaved_walk};
-use crate::search_params::SearchParams;
+use crate::candidates::{compute_cleavage_positions, has_met_cleaved_walk};
+use crate::params::SearchParams;
 
 pub const DEFAULT_DECOY_PREFIX: &str = "XXX";
 
@@ -15,19 +16,35 @@ pub const DEFAULT_DECOY_SEED: u64 = 42;
 
 const MAX_REDRAWS: u64 = 20;
 
+mod collisions;
+pub mod entrapment;
+
+pub use collisions::LengthOverlap;
+
+/// The digestion the decoys are built for: the enzymes and specificity that place the cleavage
+/// sites, and the peptide length and missed-cleavage limits of the search, so every decoy peptide
+/// the search enumerates is checked against the target peptides it enumerates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proteases {
     pub primary: Enzyme,
     pub extra: Vec<Enzyme>,
     pub num_tolerable_termini: u8,
+    pub min_length: u32,
+    pub max_length: u32,
+    pub max_missed_cleavages: u32,
 }
 
 impl Default for Proteases {
+    /// Trypsin, fully specific, with the search command's default lengths (6 to 50) and
+    /// missed cleavages (2).
     fn default() -> Self {
         Self {
             primary: Enzyme::Trypsin,
             extra: Vec::new(),
             num_tolerable_termini: 2,
+            min_length: 6,
+            max_length: 50,
+            max_missed_cleavages: 2,
         }
     }
 }
@@ -38,6 +55,9 @@ impl Proteases {
             primary: params.enzyme,
             extra: params.extra_enzymes.clone(),
             num_tolerable_termini: params.num_tolerable_termini,
+            min_length: params.min_length,
+            max_length: params.max_length,
+            max_missed_cleavages: params.max_missed_cleavages,
         }
     }
 
@@ -53,6 +73,96 @@ impl Proteases {
         self.all()
             .any(|e| e.is_cleavable_after(r) || e.is_cleavable_before(r))
     }
+
+    /// The enzymes, the primary one first: `Trypsin` or `Trypsin,LysC`.
+    pub fn enzymes_name(&self) -> String {
+        self.all().map(Enzyme::name).collect::<Vec<_>>().join(",")
+    }
+
+    /// The specificity as the search's `--enzyme-specificity` names it.
+    pub fn specificity_name(&self) -> &'static str {
+        match self.num_tolerable_termini {
+            2 => "fully",
+            1 => "semi",
+            _ => "non-specific",
+        }
+    }
+}
+
+/// SHA-256 (hex) of the target proteins a decoy database is built from: the accession and the
+/// residues of every entry that carries neither decoy affix, in order. Descriptions are left out;
+/// the decoys do not depend on them.
+pub fn targets_sha256(db: &ProteinDb, prefix: &str, suffix: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for p in db
+        .proteins
+        .iter()
+        .filter(|p| !is_decoy_accession_affix(&p.accession, prefix, suffix))
+    {
+        h.update((p.accession.len() as u64).to_le_bytes());
+        h.update(p.accession.as_bytes());
+        h.update((p.sequence.len() as u64).to_le_bytes());
+        h.update(&p.sequence);
+    }
+    hex(&h.finalize())
+}
+
+/// SHA-256 (hex) of a file's bytes.
+pub fn file_sha256(path: &std::path::Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::with_capacity(2 * bytes.len()), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// The decoy key: what the decoys of a database depend on and nothing else, the target proteins
+/// (`targets_sha256`), the strategy, the seed, the decoy prefix and suffix, and the digests the
+/// peptide-level check covered (the build digest first). Mods, tolerances, charges and every
+/// other search setting are left out. 32 hex characters.
+pub fn decoy_key(
+    targets_sha256: &str,
+    strategy: DecoyStrategy,
+    seed: u64,
+    prefix: &str,
+    suffix: Option<&str>,
+    digests: &[Proteases],
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut put = |s: &str| {
+        h.update((s.len() as u64).to_le_bytes());
+        h.update(s.as_bytes());
+    };
+    put("andes.decoy_key.1");
+    put(targets_sha256);
+    put(strategy.name());
+    put(&seed.to_string());
+    put(&normalize_decoy_prefix(prefix));
+    put(suffix.unwrap_or(""));
+    for d in digests {
+        put(&d.enzymes_name());
+        put(d.specificity_name());
+        put(&format!("{}-{}/{}", d.min_length, d.max_length, d.max_missed_cleavages));
+    }
+    hex(&h.finalize()[..16])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,15 +171,28 @@ pub enum DecoyStrategy {
     Shuffle,
     Reverse,
     Sequon,
+    Mutate,
     None,
 }
 
 impl DecoyStrategy {
+    /// The `--decoy-strategy` name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shuffle => "shuffle",
+            Self::Reverse => "reverse",
+            Self::Sequon => "sequon",
+            Self::Mutate => "mutate",
+            Self::None => "none",
+        }
+    }
+
     pub fn from_name(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "reverse" | "rev" => Some(Self::Reverse),
             "shuffle" | "shuf" => Some(Self::Shuffle),
             "sequon" => Some(Self::Sequon),
+            "mutate" => Some(Self::Mutate),
             "none" | "off" => Some(Self::None),
             _ => None,
         }
@@ -83,15 +206,97 @@ pub fn decoy_db(
     seed: u64,
     proteases: &Proteases,
 ) -> ProteinDb {
+    if strategy == DecoyStrategy::None {
+        return ProteinDb {
+            proteins: Vec::new(),
+        };
+    }
+    checked_decoy_db(target, prefix, strategy, seed, proteases, &[]).decoys
+}
+
+/// Decoys built for one digest and checked against the target peptides of further digests.
+#[derive(Debug, Clone)]
+pub struct CheckedDecoys {
+    pub decoys: ProteinDb,
+    /// Decoy peptides that equalled a target peptide and were redrawn.
+    pub redrawn: usize,
+    /// Decoy peptides that still equal a target peptide after the redraws.
+    pub left: usize,
+    /// Distinct target peptides (I and L folded) of all digests together.
+    pub target_peptides: usize,
+}
+
+/// The decoys of `strategy` built for the `build` digest, as [`decoy_db`] builds them, with the
+/// peptide-level check run against the target peptides of `build` and of every digest in
+/// `also`: a cohort whose runs search the same decoys with different enzymes, specificities,
+/// lengths or missed cleavages lists its other digests there. With `also` empty the decoys are
+/// those of [`decoy_db`].
+pub fn checked_decoy_db(
+    target: &ProteinDb,
+    prefix: &str,
+    strategy: DecoyStrategy,
+    seed: u64,
+    build: &Proteases,
+    also: &[Proteases],
+) -> CheckedDecoys {
+    if strategy == DecoyStrategy::None {
+        return CheckedDecoys {
+            decoys: ProteinDb {
+                proteins: Vec::new(),
+            },
+            redrawn: 0,
+            left: 0,
+            target_peptides: 0,
+        };
+    }
+    let t0 = std::time::Instant::now();
+    let digests: Vec<Proteases> = std::iter::once(build.clone())
+        .chain(also.iter().filter(|d| *d != build).cloned())
+        .collect();
+    let (proteins, repairs, target_peptides) =
+        build_decoys(target, prefix, strategy, seed, &digests);
+    collisions::log_repairs(&repairs, target_peptides, t0.elapsed().as_secs_f64());
+    CheckedDecoys {
+        decoys: ProteinDb { proteins },
+        redrawn: repairs.iter().map(|r| r.found).sum(),
+        left: repairs.iter().map(|r| r.left).sum(),
+        target_peptides,
+    }
+}
+
+/// Per peptide length, the distinct target and decoy peptides that `digest` enumerates and the
+/// decoy peptides equal to a target peptide (I and L folded): the overlap report of a decoy
+/// database.
+pub fn peptide_overlap(
+    targets: &ProteinDb,
+    decoys: &ProteinDb,
+    digest: &Proteases,
+) -> Vec<LengthOverlap> {
+    collisions::peptide_overlap(targets, decoys, digest)
+}
+
+/// The decoy proteins of `strategy` (not `None`) built for `digests[0]`, the outcome of the
+/// peptide-level check against the target peptides of every digest for each, and the number of
+/// distinct target peptides checked against.
+fn build_decoys(
+    target: &ProteinDb,
+    prefix: &str,
+    strategy: DecoyStrategy,
+    seed: u64,
+    digests: &[Proteases],
+) -> (Vec<Protein>, Vec<collisions::Repair>, usize) {
+    let proteases = &digests[0];
     let prefix = normalize_decoy_prefix(prefix);
-    let proteins = match strategy {
-        DecoyStrategy::None => Vec::new(),
+    let peptides = collisions::TargetPeptides::union(target, digests);
+    let built = match strategy {
+        DecoyStrategy::Mutate => mutated_decoys(target, &prefix, seed, proteases, &peptides),
         _ if proteases.is_non_specific() => {
-            whole_sequence_decoys(target, &prefix, strategy, seed, proteases)
+            whole_sequence_decoys(target, &prefix, strategy, seed, proteases, Some(&peptides))
         }
-        _ => peptide_level_decoys(target, &prefix, strategy, seed, proteases),
+        _ => peptide_level_decoys(target, &prefix, strategy, seed, proteases, &peptides),
     };
-    ProteinDb { proteins }
+    let (proteins, repairs) = built.into_iter().unzip();
+    (proteins, repairs, peptides.len())
 }
 
 pub(crate) fn whole_sequence_decoy_db(
@@ -103,9 +308,129 @@ pub(crate) fn whole_sequence_decoy_db(
     let prefix = normalize_decoy_prefix(prefix);
     let proteins = match strategy {
         DecoyStrategy::None => Vec::new(),
-        _ => whole_sequence_decoys(target, &prefix, strategy, seed, &Proteases::default()),
+        DecoyStrategy::Mutate => whole_sequence_decoys(
+            target,
+            &prefix,
+            DecoyStrategy::Reverse,
+            seed,
+            &Proteases::default(),
+            None,
+        ),
+        _ => whole_sequence_decoys(target, &prefix, strategy, seed, &Proteases::default(), None),
     };
-    ProteinDb { proteins }
+    ProteinDb {
+        proteins: proteins.into_iter().map(|(p, _)| p).collect(),
+    }
+}
+
+const MUTATE_MIN_SEGMENT: usize = 7;
+const MUTATE_POOL: &[u8] = b"GASVTLNDQEHFYW";
+
+fn mutated_decoys(
+    target: &ProteinDb,
+    prefix: &str,
+    seed: u64,
+    proteases: &Proteases,
+    peptides: &collisions::TargetPeptides,
+) -> Vec<(Protein, collisions::Repair)> {
+    let segments = TargetSegments::new(target, proteases);
+    let mut protected: FxHashMap<(u64, bool), Vec<usize>> = FxHashMap::default();
+    for p in &target.proteins {
+        let sites = p.mod_sites();
+        if sites.is_empty() {
+            continue;
+        }
+        let met = has_met_cleaved_walk(p);
+        let cuts = compute_cleavage_positions(&p.sequence, proteases.primary, &proteases.extra);
+        for w in cuts.windows(2) {
+            let (a, b) = (w[0] as usize, w[1] as usize);
+            let local = sites
+                .iter()
+                .map(|s| s.position as usize)
+                .filter(|&i| (a..b).contains(&i))
+                .map(|i| i - a);
+            let key = (fnv1a64(&p.sequence[a..b]), met && a == 0);
+            protected.entry(key).or_default().extend(local);
+        }
+    }
+    target
+        .proteins
+        .par_iter()
+        .map(|p| {
+            let mut sequence = p.sequence.clone();
+            let met = has_met_cleaved_walk(p);
+            let cuts = compute_cleavage_positions(&sequence, proteases.primary, &proteases.extra);
+            for w in cuts.windows(2) {
+                let (a, b) = (w[0] as usize, w[1] as usize);
+                let seg = &p.sequence[a..b];
+                let fixed = protected
+                    .get(&(fnv1a64(seg), met && a == 0))
+                    .map_or(&[][..], Vec::as_slice);
+                if let Some((at, r)) =
+                    segment_mutation(seg, met && a == 0, fixed, seed, proteases, &segments)
+                {
+                    sequence[a + at] = r;
+                }
+            }
+            let decoy = Protein {
+                accession: format!("{}_{}", prefix, p.accession),
+                description: p.description.clone(),
+                sequence,
+                annotation: p.annotation.clone(),
+            };
+            collisions::repair_mutated(p, decoy, seed, peptides)
+        })
+        .collect()
+}
+
+fn segment_mutation(
+    seg: &[u8],
+    lead_met: bool,
+    fixed: &[usize],
+    seed: u64,
+    proteases: &Proteases,
+    targets: &TargetSegments,
+) -> Option<(usize, u8)> {
+    let m = seg.len();
+    if m < MUTATE_MIN_SEGMENT {
+        return None;
+    }
+    let mass = |r: u8| model::AminoAcid::standard(r).map(|a| a.mass);
+    let open: Vec<usize> = (1..m - 1)
+        .filter(|&i| {
+            let fixed = (lead_met && i == 1)
+                || fixed.contains(&i)
+                || proteases.makes_cut(seg[i])
+                || mass(seg[i]).is_none();
+            !fixed
+        })
+        .collect();
+    if open.is_empty() {
+        return None;
+    }
+    let mut fallback = None;
+    for k in 0..=MAX_REDRAWS {
+        let h = segment_seed(seed, seg, lead_met, k);
+        let at = open[(h % open.len() as u64) as usize];
+        let old = mass(seg[at])?;
+        let pool: Vec<u8> = MUTATE_POOL
+            .iter()
+            .copied()
+            .filter(|&r| mass(r).is_some_and(|m| (m - old).abs() > 1.1) && !proteases.makes_cut(r))
+            .collect();
+        if pool.is_empty() {
+            continue;
+        }
+        let r = pool[(splitmix64(h) % pool.len() as u64) as usize];
+        let mut s = seg.to_vec();
+        s[at] = r;
+        let identity: Vec<u32> = (0..m as u32).collect();
+        if !targets.collides(&s, &identity, lead_met) {
+            return Some((at, r));
+        }
+        fallback.get_or_insert((at, r));
+    }
+    fallback
 }
 
 fn decoy_protein(p: &Protein, prefix: &str, source: Vec<u32>, proteases: &Proteases) -> Protein {
@@ -127,28 +452,33 @@ fn peptide_level_decoys(
     strategy: DecoyStrategy,
     seed: u64,
     proteases: &Proteases,
-) -> Vec<Protein> {
+    peptides: &collisions::TargetPeptides,
+) -> Vec<(Protein, collisions::Repair)> {
     let segments = TargetSegments::new(target, proteases);
     target
         .proteins
-        .iter()
+        .par_iter()
         .map(|p| {
             let source = peptide_level_permutation(p, strategy, seed, proteases, &segments);
-            decoy_protein(p, prefix, source, proteases)
+            collisions::repair_peptide_level(p, prefix, source, strategy, seed, proteases, peptides)
         })
         .collect()
 }
 
+/// Whole-sequence decoys of a non-specific search. With `peptides`, every decoy peptide the
+/// search enumerates that equals a target peptide is redrawn; without, the decoys are returned
+/// as built (the peptide-anchored refinement index, whose entries are single peptides).
 fn whole_sequence_decoys(
     target: &ProteinDb,
     prefix: &str,
     strategy: DecoyStrategy,
     seed: u64,
     proteases: &Proteases,
-) -> Vec<Protein> {
+    peptides: Option<&collisions::TargetPeptides>,
+) -> Vec<(Protein, collisions::Repair)> {
     target
         .proteins
-        .iter()
+        .par_iter()
         .enumerate()
         .map(|(i, p)| {
             let n = p.sequence.len() as u32;
@@ -166,7 +496,15 @@ fn whole_sequence_decoys(
                 }
                 _ => (0..n).rev().collect(),
             };
-            decoy_protein(p, prefix, source, proteases)
+            match peptides {
+                Some(peptides) => {
+                    collisions::repair_whole_sequence(p, prefix, source, seed, proteases, peptides)
+                }
+                None => (
+                    decoy_protein(p, prefix, source, proteases),
+                    collisions::Repair::default(),
+                ),
+            }
         })
         .collect()
 }
@@ -207,10 +545,34 @@ fn segment_permutation(
     proteases: &Proteases,
     targets: &TargetSegments,
 ) -> Vec<u32> {
+    let Some(first) = draw_segment(seg, lead_met, strategy, seed, proteases, 0) else {
+        return (0..seg.len() as u32).collect();
+    };
+    if !targets.collides(seg, &first, lead_met) {
+        return first;
+    }
+    (1..=MAX_REDRAWS)
+        .filter_map(|k| draw_segment(seg, lead_met, strategy, seed, proteases, k))
+        .find(|local| !targets.collides(seg, local, lead_met))
+        .unwrap_or(first)
+}
+
+/// Draw `k` of a segment's permutation (segment-local source indices): the cleavage residues,
+/// the cleavage-side terminal residue and a leading initiator Met stay in place; draw 0 of
+/// `Reverse` reverses the movable residues, every other draw shuffles them with a seed of the
+/// segment's residues and `k`, so a segment gets the same draw wherever it occurs. `None` when
+/// fewer than two residues can move.
+fn draw_segment(
+    seg: &[u8],
+    lead_met: bool,
+    strategy: DecoyStrategy,
+    seed: u64,
+    proteases: &Proteases,
+    k: u64,
+) -> Option<Vec<u32>> {
     let m = seg.len();
-    let identity: Vec<u32> = (0..m as u32).collect();
     if m == 0 {
-        return identity;
+        return None;
     }
     let anchor = if proteases.primary.is_n_term() {
         0
@@ -222,32 +584,22 @@ fn segment_permutation(
         .collect();
     let free: Vec<u32> = (0..m as u32).filter(|&i| movable[i as usize]).collect();
     if free.len() < 2 {
-        return identity;
+        return None;
     }
-    let draw = |k: u64| -> Vec<u32> {
-        let mut order = free.clone();
-        if k == 0 && strategy == DecoyStrategy::Reverse {
-            order.reverse();
-        } else {
-            shuffle_in_place(&mut order, segment_seed(seed, seg, lead_met, k));
-        }
-        let mut local = identity.clone();
-        for (&at, &from) in free.iter().zip(&order) {
-            local[at as usize] = from;
-        }
-        if strategy == DecoyStrategy::Sequon {
-            restore_sequons(seg, &mut local, &movable);
-        }
-        local
-    };
-    let first = draw(0);
-    if !targets.collides(seg, &first, lead_met) {
-        return first;
+    let mut order = free.clone();
+    if k == 0 && strategy == DecoyStrategy::Reverse {
+        order.reverse();
+    } else {
+        shuffle_in_place(&mut order, segment_seed(seed, seg, lead_met, k));
     }
-    (1..=MAX_REDRAWS)
-        .map(draw)
-        .find(|local| !targets.collides(seg, local, lead_met))
-        .unwrap_or(first)
+    let mut local: Vec<u32> = (0..m as u32).collect();
+    for (&at, &from) in free.iter().zip(&order) {
+        local[at as usize] = from;
+    }
+    if strategy == DecoyStrategy::Sequon {
+        restore_sequons(seg, &mut local, &movable);
+    }
+    Some(local)
 }
 
 struct TargetSegments(Vec<u64>);
@@ -662,496 +1014,5 @@ impl ForeignDecoys {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_db(proteins: &[(&str, &[u8])]) -> ProteinDb {
-        ProteinDb {
-            proteins: proteins
-                .iter()
-                .map(|(acc, seq)| Protein {
-                    accession: acc.to_string(),
-                    description: String::new(),
-                    sequence: seq.to_vec(),
-                    annotation: None,
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn foreign_decoy_tag_is_the_whole_first_or_last_field() {
-        assert_eq!(
-            strip_foreign_decoy_tag("rev_sp|P1|A_HUMAN"),
-            Some("sp|P1|A_HUMAN")
-        );
-        assert_eq!(strip_foreign_decoy_tag("REV__P1"), Some("P1"));
-        assert_eq!(strip_foreign_decoy_tag("DECOY_P1"), Some("P1"));
-        assert_eq!(strip_foreign_decoy_tag("P1_rev"), Some("P1"));
-        assert_eq!(strip_foreign_decoy_tag("sp|P04618|REV_HV1H2"), None);
-        assert_eq!(strip_foreign_decoy_tag("sp|Q9UBZ9|REV1_HUMAN"), None);
-        assert_eq!(strip_foreign_decoy_tag("rev_"), None);
-        assert_eq!(strip_foreign_decoy_tag("P1"), None);
-    }
-
-    #[test]
-    fn a_target_only_database_has_no_foreign_decoys() {
-        let db = make_db(&[
-            ("sp|P1|A_HUMAN", b"MKTAYIAKQR"),
-            ("sp|P2|B_HUMAN", b"MSEQNNTEMTFQIQR"),
-            ("sp|P3|C_HUMAN", b"MKAKM"),
-        ]);
-        let found = ForeignDecoys::scan(&db);
-        assert_eq!(found.n_reversed, 0);
-        assert_eq!(found.n_named_paired + found.n_named_unpaired, 0);
-        assert_eq!(found.verdict(), Ok(None));
-    }
-
-    #[test]
-    fn reversed_records_under_an_unknown_name_are_an_error() {
-        let db = make_db(&[
-            ("sp|P1|A_HUMAN", b"MKTAYIAKQR"),
-            ("sp|P2|B_HUMAN", b"MSEQNNTEMTFQIQR"),
-            ("zz1", b"RQKAIYATKM"),
-            ("zz2", b"RQIQFTMETNNQESM"),
-        ]);
-        let found = ForeignDecoys::scan(&db);
-        assert_eq!(found.n_reversed, 4);
-        assert_eq!(found.n_named_paired, 0);
-        let err = found.verdict().unwrap_err();
-        assert!(
-            err.contains("4 of 4 records are the exact reverse"),
-            "{err}"
-        );
-        assert!(err.contains("e.g. zz2"), "{err}");
-    }
-
-    #[test]
-    fn short_reversed_sequences_are_not_evidence() {
-        assert_eq!(min_reversible_len(4), 1);
-        assert_eq!(min_reversible_len(20), 3);
-        assert_eq!(min_reversible_len(63_778), 8);
-        let filler: Vec<(String, Vec<u8>)> = (0..18u8)
-            .map(|i| (format!("p{i}"), vec![b'M', b'A' + i, b'G', b'K', b'W']))
-            .collect();
-        let mut records: Vec<(&str, &[u8])> =
-            filler.iter().map(|(a, s)| (&a[..], &s[..])).collect();
-        records.push(("d1", b"EI"));
-        records.push(("d2", b"IE"));
-        records.push(("t1", b"MKTAYIAKQR"));
-        records.push(("t2", b"MSEQNNTEMTFQIQR"));
-        assert_eq!(ForeignDecoys::scan(&make_db(&records)).n_reversed, 0);
-        *records.last_mut().unwrap() = ("t2", &b"RQKAIYATKM"[..]);
-        assert_eq!(ForeignDecoys::scan(&make_db(&records)).n_reversed, 2);
-    }
-
-    #[test]
-    fn a_record_named_as_the_decoy_of_another_is_an_error() {
-        let db = make_db(&[
-            ("sp|P1|A_HUMAN", b"MKTAYIAKQR"),
-            ("sp|P2|B_HUMAN", b"MSEQNNTEMTFQIQR"),
-            ("DECOY_sp|P1|A_HUMAN", b"MAKYTIKAQR"),
-        ]);
-        let found = ForeignDecoys::scan(&db);
-        assert_eq!(found.n_reversed, 0);
-        assert_eq!(found.n_named_paired, 1);
-        let err = found.verdict().unwrap_err();
-        assert!(
-            err.contains("1 of 3 records are named as the decoy"),
-            "{err}"
-        );
-        assert!(err.contains("DECOY_sp|P1|A_HUMAN"), "{err}");
-    }
-
-    #[test]
-    fn weaker_evidence_is_a_warning() {
-        let db = make_db(&[
-            ("p1", b"MKTAYIAKQR"),
-            ("p2", b"AKM"),
-            ("p3", b"MKA"),
-            ("p4", b"MSEQNNTEMTFQIQR"),
-            ("p5", b"MLLPEPTIDEK"),
-            ("p6", b"MGGSSTTWWYK"),
-            ("REV_HV1H2", b"MAGRSGDSDEELLK"),
-        ]);
-        let found = ForeignDecoys::scan(&db);
-        assert_eq!(found.n_reversed, 2);
-        assert_eq!(found.n_named_unpaired, 1);
-        let warning = found.verdict().unwrap().unwrap();
-        assert!(
-            warning.starts_with("WARN: the database may contain decoys"),
-            "{warning}"
-        );
-        assert!(warning.contains("REV_HV1H2"), "{warning}");
-    }
-
-    fn decoys(db: &ProteinDb, strategy: DecoyStrategy, proteases: &Proteases) -> Vec<Vec<u8>> {
-        decoy_db(db, "XXX", strategy, DEFAULT_DECOY_SEED, proteases)
-            .proteins
-            .into_iter()
-            .map(|p| p.sequence)
-            .collect()
-    }
-
-    fn reversed(db: &ProteinDb) -> Vec<Vec<u8>> {
-        decoys(db, DecoyStrategy::Reverse, &Proteases::default())
-    }
-
-    fn enzyme(primary: Enzyme) -> Proteases {
-        Proteases {
-            primary,
-            ..Proteases::default()
-        }
-    }
-
-    #[test]
-    fn pseudo_reverses_each_tryptic_segment() {
-        let db = make_db(&[("P1", b"PEPTIDEKVLSAGR"), ("P2", b"AGCTFYHRQGIL")]);
-        assert_eq!(
-            reversed(&db),
-            [b"EDITPEPKGASLVR".to_vec(), b"HYFTCGARIGQL".to_vec()]
-        );
-    }
-
-    #[test]
-    fn initiator_met_stays() {
-        let db = make_db(&[("P1", b"MAGPEKR")]);
-        assert_eq!(reversed(&db), [b"MEPGAKR".to_vec()]);
-    }
-
-    #[test]
-    fn n_terminal_enzyme_keeps_the_first_residue_of_each_segment() {
-        let db = make_db(&[("P1", b"DAAGLKDPEW")]);
-        let d = decoys(&db, DecoyStrategy::Reverse, &enzyme(Enzyme::AspN));
-        assert_eq!(d, [b"DKLGAADWEP".to_vec()]);
-    }
-
-    #[test]
-    fn non_specific_search_reverses_the_whole_sequence() {
-        let db = make_db(&[("P1", b"MKWVLR")]);
-        let want = [b"RLVWKM".to_vec()];
-        assert_eq!(
-            decoys(&db, DecoyStrategy::Reverse, &enzyme(Enzyme::NonSpecific)),
-            want
-        );
-        let ntt0 = Proteases {
-            num_tolerable_termini: 0,
-            ..Proteases::default()
-        };
-        assert_eq!(decoys(&db, DecoyStrategy::Reverse, &ntt0), want);
-        let semi = Proteases {
-            num_tolerable_termini: 1,
-            ..Proteases::default()
-        };
-        assert_eq!(
-            decoys(&db, DecoyStrategy::Reverse, &semi),
-            [b"MKLVWR".to_vec()]
-        );
-    }
-
-    #[test]
-    fn a_segment_has_one_decoy_wherever_it_occurs() {
-        let db = make_db(&[("P1", b"GGHWKLLSAGNDKPPR"), ("P2", b"LLSAGNDKAEFRLLSAGNDK")]);
-        for strategy in [
-            DecoyStrategy::Reverse,
-            DecoyStrategy::Shuffle,
-            DecoyStrategy::Sequon,
-        ] {
-            let d = decoys(&db, strategy, &Proteases::default());
-            let seg = d[0][5..13].to_vec();
-            assert_eq!(seg[7], b'K', "{strategy:?}");
-            assert_eq!(d[1][0..8], seg[..], "{strategy:?}");
-            assert_eq!(d[1][12..20], seg[..], "{strategy:?}");
-        }
-    }
-
-    #[test]
-    fn palindromic_segment_is_redrawn() {
-        let db = make_db(&[("P1", b"ADAKGLVLGR")]);
-        let d = &reversed(&db)[0];
-        assert_ne!(&d[0..4], b"ADAK");
-        assert_eq!(d[3], b'K');
-        let mut seg = d[0..4].to_vec();
-        seg.sort_unstable();
-        assert_eq!(seg, b"AADK");
-        assert_ne!(&d[4..10], b"GLVLGR");
-        assert_eq!(d[9], b'R');
-    }
-
-    #[test]
-    fn decoy_segment_never_spells_another_target_segment() {
-        let db = make_db(&[
-            ("P1", b"GASVK"),
-            ("P2", b"VSAGK"),
-            ("P3", b"LIAGK"),
-            ("P4", b"GALLK"),
-        ]);
-        let d = reversed(&db);
-        let targets: Vec<Vec<u8>> = db
-            .proteins
-            .iter()
-            .map(|p| {
-                p.sequence
-                    .iter()
-                    .map(|&r| if r == b'I' { b'L' } else { r })
-                    .collect()
-            })
-            .collect();
-        for (t, s) in db.proteins.iter().zip(&d) {
-            let folded: Vec<u8> = s
-                .iter()
-                .map(|&r| if r == b'I' { b'L' } else { r })
-                .collect();
-            assert!(!targets.contains(&folded), "{}", String::from_utf8_lossy(s));
-            let (mut a, mut b) = (t.sequence.clone(), s.clone());
-            a.sort_unstable();
-            b.sort_unstable();
-            assert_eq!(a, b);
-            assert_eq!(s[4], b'K');
-        }
-    }
-
-    fn random_db(count: usize) -> ProteinDb {
-        let aa = b"ACDEFGHIKLMNPQRSTVWY";
-        let mut state = 0x1234_5678_9ABC_DEF1u64;
-        let mut next = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
-        ProteinDb {
-            proteins: (0..count)
-                .map(|i| {
-                    let len = 30 + (next() % 300) as usize;
-                    Protein {
-                        accession: format!("P{i}"),
-                        description: String::new(),
-                        sequence: (0..len).map(|_| aa[(next() % 20) as usize]).collect(),
-                        annotation: None,
-                    }
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn every_segment_keeps_composition_cuts_and_cleavage_side_residue() {
-        let db = random_db(200);
-        let digests = [
-            enzyme(Enzyme::Trypsin),
-            enzyme(Enzyme::LysC),
-            enzyme(Enzyme::GluC),
-            enzyme(Enzyme::Chymotrypsin),
-            enzyme(Enzyme::AspN),
-            enzyme(Enzyme::LysN),
-            enzyme(Enzyme::NoCleavage),
-            Proteases {
-                primary: Enzyme::Trypsin,
-                extra: vec![Enzyme::AspN],
-                num_tolerable_termini: 2,
-            },
-        ];
-        for proteases in &digests {
-            for strategy in [
-                DecoyStrategy::Reverse,
-                DecoyStrategy::Shuffle,
-                DecoyStrategy::Sequon,
-            ] {
-                let d = decoys(&db, strategy, proteases);
-                let mut changed = 0usize;
-                let mut segments = 0usize;
-                for (t, s) in db.proteins.iter().zip(&d) {
-                    let cuts = compute_cleavage_positions(
-                        &t.sequence,
-                        proteases.primary,
-                        &proteases.extra,
-                    );
-                    assert_eq!(
-                        cuts,
-                        compute_cleavage_positions(s, proteases.primary, &proteases.extra),
-                        "{proteases:?} {strategy:?}"
-                    );
-                    for w in cuts.windows(2) {
-                        let (a, b) = (w[0] as usize, w[1] as usize);
-                        let (mut x, mut y) = (t.sequence[a..b].to_vec(), s[a..b].to_vec());
-                        let anchor = if proteases.primary.is_n_term() {
-                            a
-                        } else {
-                            b - 1
-                        };
-                        assert_eq!(t.sequence[anchor], s[anchor], "{proteases:?} {strategy:?}");
-                        segments += 1;
-                        changed += usize::from(x != y);
-                        x.sort_unstable();
-                        y.sort_unstable();
-                        assert_eq!(x, y, "{proteases:?} {strategy:?}");
-                    }
-                    if t.sequence[0] == b'M' {
-                        assert_eq!(s[0], b'M');
-                    }
-                }
-                assert!(
-                    changed * 2 > segments,
-                    "{proteases:?} {strategy:?} {changed}/{segments}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn shuffle_is_deterministic_for_a_fixed_seed() {
-        let db = random_db(20);
-        let p = Proteases::default();
-        let a = decoy_db(&db, "XXX", DecoyStrategy::Shuffle, DEFAULT_DECOY_SEED, &p);
-        let b = decoy_db(&db, "XXX", DecoyStrategy::Shuffle, DEFAULT_DECOY_SEED, &p);
-        let c = decoy_db(
-            &db,
-            "XXX",
-            DecoyStrategy::Shuffle,
-            DEFAULT_DECOY_SEED + 1,
-            &p,
-        );
-        let seqs = |d: &ProteinDb| -> Vec<Vec<u8>> {
-            d.proteins.iter().map(|p| p.sequence.clone()).collect()
-        };
-        assert_eq!(seqs(&a), seqs(&b));
-        assert_ne!(seqs(&a), seqs(&c));
-        assert_ne!(
-            seqs(&a),
-            seqs(&decoy_db(&db, "XXX", DecoyStrategy::Reverse, 0, &p))
-        );
-    }
-
-    #[test]
-    fn decoy_db_prefixes_accessions() {
-        let mut db = make_db(&[("P1", b"AB")]);
-        db.proteins[0].description = "Some description".into();
-        for prefix in ["XXX", "XXX_", ""] {
-            let d = decoy_db(
-                &db,
-                prefix,
-                DecoyStrategy::Reverse,
-                0,
-                &Proteases::default(),
-            );
-            assert_eq!(d.proteins[0].accession, "XXX_P1");
-            assert_eq!(d.proteins[0].description, "Some description");
-        }
-    }
-
-    #[test]
-    fn build_search_db_appends_decoys_after_targets() {
-        let target = make_db(&[("P1", b"PEPTIDEK"), ("P2", b"AGCTR")]);
-        let built = build_search_db(&target, "XXX", DecoyStrategy::Reverse, DEFAULT_DECOY_SEED);
-        assert_eq!(built.len(), 4);
-        assert_eq!(built.proteins[0].accession, "P1");
-        assert_eq!(built.proteins[2].accession, "XXX_P1");
-        assert_eq!(built.proteins[2].sequence, b"EDITPEPK");
-        assert_eq!(built.proteins[3].accession, "XXX_P2");
-    }
-
-    #[test]
-    fn whole_sequence_sequon_shuffle_is_a_permutation_and_recovers_sequons() {
-        let db = make_db(&[("P1", b"NISCDENLTKRSTNVTAAKNGSLLNPTVRQ")]);
-        let orig = &db.proteins[0].sequence;
-        let non_specific = enzyme(Enzyme::NonSpecific);
-        let d = &decoys(&db, DecoyStrategy::Sequon, &non_specific)[0];
-        let plain = &decoys(&db, DecoyStrategy::Shuffle, &non_specific)[0];
-        let (mut a, mut b) = (orig.clone(), d.clone());
-        a.sort_unstable();
-        b.sort_unstable();
-        assert_eq!(a, b, "composition preserved");
-        let (t, s, p) = (
-            count_sequon_starts(orig),
-            count_sequon_starts(d),
-            count_sequon_starts(plain),
-        );
-        assert!(s <= t.max(p), "no overshoot ({s} <= {t})");
-        assert!(s >= p, "at least the plain shuffle ({s} >= {p})");
-    }
-
-    #[test]
-    fn peptide_level_sequon_shuffle_raises_the_sequon_count() {
-        let db = random_db(200);
-        let p = Proteases::default();
-        let plain = decoys(&db, DecoyStrategy::Shuffle, &p);
-        let sequon = decoys(&db, DecoyStrategy::Sequon, &p);
-        let count = |seqs: &[Vec<u8>]| -> usize {
-            db.proteins
-                .iter()
-                .zip(seqs)
-                .map(|(target, s)| {
-                    let cuts = compute_cleavage_positions(&target.sequence, p.primary, &p.extra);
-                    cuts.windows(2)
-                        .map(|w| count_sequon_starts(&s[w[0] as usize..w[1] as usize]))
-                        .sum::<usize>()
-                })
-                .sum()
-        };
-        let targets: Vec<Vec<u8>> = db.proteins.iter().map(|p| p.sequence.clone()).collect();
-        let (t, r, s) = (count(&targets), count(&plain), count(&sequon));
-        assert!(s > r, "target {t}, shuffle {r}, sequon {s}");
-    }
-
-    #[test]
-    fn build_search_db_none_is_target_only() {
-        let target = make_db(&[("P1", b"ABCD"), ("P2", b"EFGH")]);
-        let built = build_search_db(&target, "XXX", DecoyStrategy::None, DEFAULT_DECOY_SEED);
-        assert_eq!(built.len(), 2, "None appends no decoys");
-        assert_eq!(built.proteins[0].accession, "P1");
-        assert_eq!(built.proteins[1].accession, "P2");
-    }
-
-    #[test]
-    fn decoy_accession_needle_requires_underscore_delimiter() {
-        assert_eq!(decoy_accession_needle("XXX"), "XXX_");
-        assert_eq!(decoy_accession_needle("XXX_"), "XXX_");
-        assert_eq!(decoy_accession_needle(""), "XXX_");
-        assert!(is_decoy_accession("XXX_P12345", "XXX"));
-        assert!(
-            !is_decoy_accession("XXXP12345", "XXX"),
-            "no '_' delimiter ⇒ target, not decoy"
-        );
-        assert!(!is_decoy_accession("P12345", "XXX"));
-        assert!(is_decoy_accession("rev_sp|P1", "rev"));
-        assert!(!is_decoy_accession("reverse_kinase", "rev"));
-    }
-
-    #[test]
-    fn affix_matches_prefix_or_suffix() {
-        assert!(is_decoy_accession_affix("XXX_P12345", "XXX", None));
-        assert!(!is_decoy_accession_affix("P12345", "XXX", None));
-        assert!(is_decoy_accession_affix(
-            "sp|P02769|ALBU_BOVIN_rev",
-            "XXX",
-            Some("rev")
-        ));
-        assert!(!is_decoy_accession_affix(
-            "sp|P02769|ALBU_BOVIN",
-            "XXX",
-            Some("rev")
-        ));
-        assert!(is_decoy_accession_affix("XXX_P1", "XXX", Some("rev")));
-        assert!(!is_decoy_accession_affix("P1", "XXX", Some("")));
-    }
-
-    #[test]
-    fn decoy_strategy_parses_names() {
-        assert_eq!(
-            DecoyStrategy::from_name("reverse"),
-            Some(DecoyStrategy::Reverse)
-        );
-        assert_eq!(
-            DecoyStrategy::from_name("Shuffle"),
-            Some(DecoyStrategy::Shuffle)
-        );
-        assert_eq!(DecoyStrategy::from_name("NONE"), Some(DecoyStrategy::None));
-        assert_eq!(DecoyStrategy::from_name("bogus"), None);
-        assert_eq!(
-            DecoyStrategy::from_name("sequon"),
-            Some(DecoyStrategy::Sequon)
-        );
-        assert_eq!(DecoyStrategy::default(), DecoyStrategy::Shuffle);
-    }
-}
+#[path = "decoy/tests/decoy.rs"]
+mod tests;

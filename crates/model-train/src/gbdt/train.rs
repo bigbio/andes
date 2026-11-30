@@ -1,8 +1,9 @@
 use model::hash::{splitmix64_next, SPLITMIX_GOLDEN};
-use scoring_crate::gbdt_eval::GbdtPeakModel;
+use rayon::prelude::*;
+use scoring_crate::gbdt::GbdtPeakModel;
 
 use super::isotonic::pava;
-use super::tree::{fit_tree, fit_tree_with_leaves, TreeParams};
+use super::tree::{fit_tree_cols, TreeParams};
 use crate::TrainError;
 
 pub const MIN_TRAIN_ROWS: usize = 100;
@@ -179,6 +180,7 @@ fn shuffle_indices(indices: &mut [usize], rng: &mut u64) {
 
 fn bin_uppers_per_feature(x: &[f32], n_rows: usize, nf: usize, n_bins: usize) -> Vec<Vec<f32>> {
     (0..nf)
+        .into_par_iter()
         .map(|f| {
             let col: Vec<f32> = (0..n_rows).map(|r| x[r * nf + f]).collect();
             compute_bin_uppers(&col, n_bins)
@@ -186,14 +188,22 @@ fn bin_uppers_per_feature(x: &[f32], n_rows: usize, nf: usize, n_bins: usize) ->
         .collect()
 }
 
-fn bin_rows(x: &[f32], nf: usize, rows: &[usize], bin_uppers: &[Vec<f32>]) -> Vec<u8> {
-    let mut binned = vec![0u8; rows.len() * nf];
-    for (i, &r) in rows.iter().enumerate() {
-        for f in 0..nf {
-            binned[i * nf + f] = bin_of(x[r * nf + f], &bin_uppers[f]);
-        }
+/// Bins of `rows` in feature-major order (`cols[feature * rows.len() + i]`), the layout of
+/// [`fit_tree_cols`].
+fn bin_cols(x: &[f32], nf: usize, rows: &[usize], bin_uppers: &[Vec<f32>]) -> Vec<u8> {
+    let mut cols = vec![0u8; rows.len() * nf];
+    if rows.is_empty() {
+        return cols;
     }
-    binned
+    cols.par_chunks_mut(rows.len())
+        .zip(bin_uppers)
+        .enumerate()
+        .for_each(|(f, (col, uppers))| {
+            for (b, &r) in col.iter_mut().zip(rows) {
+                *b = bin_of(x[r * nf + f], uppers);
+            }
+        });
+    cols
 }
 
 fn split_rows_by_group(groups: &[u32], seed: u64, val_fraction: f32) -> (Vec<usize>, Vec<usize>) {
@@ -207,7 +217,7 @@ fn split_rows_by_group(groups: &[u32], seed: u64, val_fraction: f32) -> (Vec<usi
 fn gbdt_model(
     feature_names: &[String],
     apply_sigmoid: bool,
-    trees: Vec<scoring_crate::gbdt_eval::Tree>,
+    trees: Vec<scoring_crate::gbdt::Tree>,
 ) -> GbdtPeakModel {
     GbdtPeakModel {
         packed: Default::default(),
@@ -221,6 +231,17 @@ fn gbdt_model(
 }
 
 pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakModel, TrainError> {
+    train_gbdt_from(ds, p, seed, Vec::new())
+}
+
+/// [`train_gbdt`] continued from the trees `init`: margins start at their sum, and up to
+/// `p.n_rounds` trees are added to them.
+pub fn train_gbdt_from(
+    ds: &Dataset,
+    p: &TrainParams,
+    seed: u64,
+    init: Vec<scoring_crate::gbdt::Tree>,
+) -> Result<GbdtPeakModel, TrainError> {
     let n_rows = ds.y.len();
     let nf = ds.n_features;
     if ds.feature_names.len() != nf {
@@ -273,7 +294,7 @@ pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakMo
         .copied()
         .filter(|&r| ds.y[r] == 1)
         .collect();
-    let mut train_neg: Vec<usize> = train_rows
+    let train_neg: Vec<usize> = train_rows
         .iter()
         .copied()
         .filter(|&r| ds.y[r] == 0)
@@ -289,16 +310,7 @@ pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakMo
     }
 
     let n_neg_keep = (p.neg_pos_ratio * n_pos_train as f32).ceil() as usize;
-    let mut rng = seed;
-    if train_neg.len() > n_neg_keep {
-        shuffle_indices(&mut train_neg, &mut rng);
-        train_neg.truncate(n_neg_keep);
-        train_neg.sort_unstable();
-    }
-
-    let mut active_train: Vec<usize> = train_pos;
-    active_train.extend_from_slice(&train_neg);
-    active_train.sort_unstable();
+    let active_train = active_rows(train_pos, train_neg, n_neg_keep, seed);
 
     let n_active = active_train.len();
     if n_active < MIN_TRAIN_ROWS {
@@ -309,7 +321,7 @@ pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakMo
         );
     }
 
-    let train_binned = bin_rows(&ds.x, nf, &active_train, &bin_uppers);
+    let train_binned = bin_cols(&ds.x, nf, &active_train, &bin_uppers);
     let train_y: Vec<u8> = active_train.iter().map(|&r| ds.y[r]).collect();
 
     let val_n = val_rows.len();
@@ -317,27 +329,7 @@ pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakMo
     let val_groups: Vec<u32> = val_rows.iter().map(|&r| ds.groups[r]).collect();
 
     let pair_groups: Vec<(Vec<usize>, Vec<usize>)> = if p.pairwise {
-        let mut pos_map: std::collections::HashMap<u32, Vec<usize>> =
-            std::collections::HashMap::new();
-        let mut neg_map: std::collections::HashMap<u32, Vec<usize>> =
-            std::collections::HashMap::new();
-        for i in 0..n_active {
-            let g = ds.groups[active_train[i]];
-            if train_y[i] == 1 {
-                pos_map.entry(g).or_default().push(i);
-            } else {
-                neg_map.entry(g).or_default().push(i);
-            }
-        }
-        let mut gs: Vec<u32> = pos_map
-            .keys()
-            .filter(|k| neg_map.contains_key(k))
-            .copied()
-            .collect();
-        gs.sort_unstable();
-        gs.into_iter()
-            .map(|g| (pos_map[&g].clone(), neg_map[&g].clone()))
-            .collect()
+        rank_pair_groups(&ds.groups, &active_train, &train_y)
     } else {
         Vec::new()
     };
@@ -349,8 +341,19 @@ pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakMo
         ));
     }
 
-    let mut raw_train = vec![0.0f32; n_active];
-    let mut raw_val = vec![0.0f32; val_n];
+    let margin = |rows: &[usize]| -> Vec<f32> {
+        if init.is_empty() {
+            return vec![0.0f32; rows.len()];
+        }
+        rows.par_iter()
+            .map(|&r| {
+                let row = &ds.x[r * nf..(r + 1) * nf];
+                init.iter().fold(0.0f32, |m, t| m + t.eval(row))
+            })
+            .collect()
+    };
+    let mut raw_train = margin(&active_train);
+    let mut raw_val = margin(&val_rows);
 
     let tree_params = TreeParams {
         max_depth: p.max_depth,
@@ -360,56 +363,44 @@ pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakMo
         n_features: nf,
     };
 
-    let mut trees: Vec<scoring_crate::gbdt_eval::Tree> = Vec::new();
-    let mut best_loss = f32::INFINITY;
-    let mut best_round: usize = 0;
+    let mut trees: Vec<scoring_crate::gbdt::Tree> = init.clone();
+    let mut best_loss = if trees.is_empty() {
+        f32::INFINITY
+    } else {
+        logloss(&raw_val, &val_y)
+    };
+    let mut best_round: usize = trees.len();
     let mut no_improve = 0u32;
-    let mut best_raw_val = vec![0.0f32; val_n];
+    let mut best_raw_val = raw_val.clone();
     let mut grad = vec![0.0f32; n_active];
     let mut hess = vec![0.0f32; n_active];
 
     for _round in 0..p.n_rounds {
-        if p.pairwise {
-            grad.fill(0.0);
-            hess.fill(0.0);
-            for (pos, neg) in &pair_groups {
-                for &i in pos {
-                    for &j in neg {
-                        let rho = sigmoid(-(raw_train[i] - raw_train[j]));
-                        grad[i] -= rho;
-                        grad[j] += rho;
-                        let h = rho * (1.0 - rho);
-                        hess[i] += h;
-                        hess[j] += h;
-                    }
-                }
-            }
-            for h in hess.iter_mut() {
-                *h = h.max(1e-6);
-            }
-        } else {
-            for i in 0..n_active {
-                let pi = sigmoid(raw_train[i]);
-                grad[i] = pi - train_y[i] as f32;
-                hess[i] = (pi * (1.0 - pi)).max(1e-6);
-            }
-        }
+        fill_gradients(
+            p.pairwise,
+            &pair_groups,
+            &raw_train,
+            &train_y,
+            &mut grad,
+            &mut hess,
+        );
 
         let (mut tree, leaf_of) =
-            fit_tree_with_leaves(&train_binned, &grad, &hess, &tree_params, &bin_uppers);
+            fit_tree_cols(&train_binned, &grad, &hess, &tree_params, &bin_uppers);
 
         for v in tree.value.iter_mut() {
             *v *= p.learning_rate;
         }
 
-        for (raw, &leaf) in raw_train.iter_mut().zip(&leaf_of) {
-            *raw += tree.value[leaf as usize];
-        }
+        raw_train
+            .par_iter_mut()
+            .zip(leaf_of.par_iter())
+            .for_each(|(raw, &leaf)| *raw += tree.value[leaf as usize]);
 
-        for (j, &r) in val_rows.iter().enumerate() {
-            let row = &ds.x[r * nf..(r + 1) * nf];
-            raw_val[j] += tree.eval(row);
-        }
+        raw_val
+            .par_iter_mut()
+            .zip(val_rows.par_iter())
+            .for_each(|(raw, &r)| *raw += tree.eval(&ds.x[r * nf..(r + 1) * nf]));
 
         trees.push(tree);
 
@@ -474,7 +465,108 @@ pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakMo
         );
     }
 
-    let mut cal_pairs: Vec<(f32, f32)> = raw_val_final
+    let (iso_x, iso_y) = isotonic_calibration(&raw_val_final, &val_y);
+
+    Ok(GbdtPeakModel {
+        iso_x,
+        iso_y,
+        ..gbdt_model(&ds.feature_names, true, trees)
+    })
+}
+
+/// The training rows: every positive row, and at most `n_neg_keep` negative rows drawn with
+/// `seed`, in row order.
+fn active_rows(
+    train_pos: Vec<usize>,
+    mut train_neg: Vec<usize>,
+    n_neg_keep: usize,
+    seed: u64,
+) -> Vec<usize> {
+    let mut rng = seed;
+    if train_neg.len() > n_neg_keep {
+        shuffle_indices(&mut train_neg, &mut rng);
+        train_neg.truncate(n_neg_keep);
+        train_neg.sort_unstable();
+    }
+
+    let mut active_train: Vec<usize> = train_pos;
+    active_train.extend_from_slice(&train_neg);
+    active_train.sort_unstable();
+    active_train
+}
+
+/// For each training group (in group order) that holds both labels, the positions in
+/// `active_train` of its positive and its negative rows: the RankNet pairs.
+fn rank_pair_groups(
+    groups: &[u32],
+    active_train: &[usize],
+    train_y: &[u8],
+) -> Vec<(Vec<usize>, Vec<usize>)> {
+    let mut pos_map: std::collections::HashMap<u32, Vec<usize>> = std::collections::HashMap::new();
+    let mut neg_map: std::collections::HashMap<u32, Vec<usize>> = std::collections::HashMap::new();
+    let n_active = active_train.len();
+    for i in 0..n_active {
+        let g = groups[active_train[i]];
+        if train_y[i] == 1 {
+            pos_map.entry(g).or_default().push(i);
+        } else {
+            neg_map.entry(g).or_default().push(i);
+        }
+    }
+    let mut gs: Vec<u32> = pos_map
+        .keys()
+        .filter(|k| neg_map.contains_key(k))
+        .copied()
+        .collect();
+    gs.sort_unstable();
+    gs.into_iter()
+        .map(|g| (pos_map[&g].clone(), neg_map[&g].clone()))
+        .collect()
+}
+
+/// The gradient and hessian of each training row at the margins `raw_train`: RankNet pair
+/// losses over `pair_groups` when `pairwise`, the log loss otherwise.
+fn fill_gradients(
+    pairwise: bool,
+    pair_groups: &[(Vec<usize>, Vec<usize>)],
+    raw_train: &[f32],
+    train_y: &[u8],
+    grad: &mut [f32],
+    hess: &mut [f32],
+) {
+    if pairwise {
+        grad.fill(0.0);
+        hess.fill(0.0);
+        for (pos, neg) in pair_groups {
+            for &i in pos {
+                for &j in neg {
+                    let rho = sigmoid(-(raw_train[i] - raw_train[j]));
+                    grad[i] -= rho;
+                    grad[j] += rho;
+                    let h = rho * (1.0 - rho);
+                    hess[i] += h;
+                    hess[j] += h;
+                }
+            }
+        }
+        for h in hess.iter_mut() {
+            *h = h.max(1e-6);
+        }
+    } else {
+        grad.par_iter_mut()
+            .zip(hess.par_iter_mut())
+            .zip(raw_train.par_iter().zip(train_y.par_iter()))
+            .for_each(|((g, h), (&raw, &y))| {
+                let pi = sigmoid(raw);
+                *g = pi - y as f32;
+                *h = (pi * (1.0 - pi)).max(1e-6);
+            });
+    }
+}
+
+/// The isotonic (PAVA) map from the sigmoid of the validation margins to the label rate.
+fn isotonic_calibration(raw_val: &[f32], val_y: &[u8]) -> (Vec<f32>, Vec<f32>) {
+    let mut cal_pairs: Vec<(f32, f32)> = raw_val
         .iter()
         .zip(val_y.iter())
         .map(|(&r, &y)| (sigmoid(r), y as f32))
@@ -483,13 +575,7 @@ pub fn train_gbdt(ds: &Dataset, p: &TrainParams, seed: u64) -> Result<GbdtPeakMo
 
     let sorted_p: Vec<f32> = cal_pairs.iter().map(|&(p, _)| p).collect();
     let sorted_y: Vec<f32> = cal_pairs.iter().map(|&(_, y)| y).collect();
-    let (iso_x, iso_y) = pava(&sorted_p, &sorted_y);
-
-    Ok(GbdtPeakModel {
-        iso_x,
-        iso_y,
-        ..gbdt_model(&ds.feature_names, true, trees)
-    })
+    pava(&sorted_p, &sorted_y)
 }
 
 pub struct RegressionDataset {
@@ -599,7 +685,7 @@ pub fn train_gbdt_regression(
             empty_regressor,
         );
     }
-    let train_binned = bin_rows(&ds.x, nf, &train_rows, &bin_uppers);
+    let train_binned = bin_cols(&ds.x, nf, &train_rows, &bin_uppers);
     let train_y: Vec<f32> = train_rows.iter().map(|&r| ds.y[r]).collect();
 
     let val_n = val_rows.len();
@@ -616,7 +702,7 @@ pub fn train_gbdt_regression(
         n_features: nf,
     };
 
-    let mut trees: Vec<scoring_crate::gbdt_eval::Tree> = Vec::new();
+    let mut trees: Vec<scoring_crate::gbdt::Tree> = Vec::new();
     let mut best_loss = f32::INFINITY;
     let mut best_round: usize = 0;
     let mut no_improve = 0u32;
@@ -625,7 +711,7 @@ pub fn train_gbdt_regression(
         let grad: Vec<f32> = (0..n_active).map(|i| raw_train[i] - train_y[i]).collect();
         let hess: Vec<f32> = vec![1.0f32; n_active];
 
-        let mut tree = fit_tree(&train_binned, &grad, &hess, &tree_params, &bin_uppers);
+        let mut tree = fit_tree_cols(&train_binned, &grad, &hess, &tree_params, &bin_uppers).0;
 
         for v in tree.value.iter_mut() {
             *v *= p.learning_rate;
@@ -746,7 +832,7 @@ mod tests {
             y,
             groups,
             n_features: nf,
-            feature_names: scoring_crate::gbdt_eval::indexed_feature_names(nf as u32),
+            feature_names: scoring_crate::gbdt::indexed_feature_names(nf as u32),
         }
     }
 
@@ -789,7 +875,7 @@ mod tests {
             y: vec![0u8; 10],
             groups: (0..10).collect(),
             n_features: 3,
-            feature_names: scoring_crate::gbdt_eval::indexed_feature_names(3),
+            feature_names: scoring_crate::gbdt::indexed_feature_names(3),
         };
         let m = train_gbdt(&ds, &TrainParams::default(), 1);
         assert!(matches!(m, Err(TrainError::QualityGate(_))), "got {m:?}");
@@ -809,7 +895,7 @@ mod tests {
             y,
             groups: (0..n as u32).collect(),
             n_features: 3,
-            feature_names: scoring_crate::gbdt_eval::indexed_feature_names(3),
+            feature_names: scoring_crate::gbdt::indexed_feature_names(3),
         };
         let m = train_gbdt(&ds, &TrainParams::default(), 7);
         assert!(
@@ -825,7 +911,7 @@ mod tests {
             y: vec![0u8; 10],
             groups: (0..10).collect(),
             n_features: 3,
-            feature_names: scoring_crate::gbdt_eval::indexed_feature_names(3),
+            feature_names: scoring_crate::gbdt::indexed_feature_names(3),
         };
         let p = TrainParams {
             allow_degenerate: true,
@@ -865,7 +951,7 @@ mod tests {
             y,
             groups: g,
             n_features: nf,
-            feature_names: scoring_crate::gbdt_eval::indexed_feature_names(nf as u32),
+            feature_names: scoring_crate::gbdt::indexed_feature_names(nf as u32),
         };
         let p = TrainParams::default();
         let model = train_gbdt_regression(&ds, &p, 42).expect("linear target passes gate");

@@ -6,7 +6,7 @@
   "andes": {
    "kind": "table",
    "file": "quant.xl.features.parquet",
-   "sha256": "851778e86a65df8f7eff2991399dc637f2517a4d626f7f6712548de41dc23ef3",
+   "sha256": "cc1c7df748c630b009492e274862fd47754261fcccc552b925029c2a4d5f1652",
    "read": {
     "rows_with_quantity": 2087,
     "not_accepted": 0,
@@ -85,7 +85,7 @@
   "andes_any_site": {
    "kind": "table-any-site",
    "file": "quant.xl.features.parquet",
-   "sha256": "851778e86a65df8f7eff2991399dc637f2517a4d626f7f6712548de41dc23ef3",
+   "sha256": "cc1c7df748c630b009492e274862fd47754261fcccc552b925029c2a4d5f1652",
    "read": {
     "rows_with_quantity": 2087,
     "not_accepted": 0,

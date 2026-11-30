@@ -14,6 +14,7 @@
     "not_high": 1535,
     "zero_area": 942,
     "unmapped": 0,
+    "feature_of_conflicting_cross_links": 0,
     "feature_of_two_cross_links": 0,
     "smaller_feature_of_a_precursor": 2,
     "rows": 2750,
@@ -344,6 +345,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": 631,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 681,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 673
+    },
+    "missing_by_level": {
+     "residue_pairs": 98,
+     "complete": 0,
+     "missing": {
+      "0.0125": 98,
+      "0.03125": 96,
+      "0.0625": 91,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 0,
+      "1": 0
+     }
     },
     "identities": {
      "runs_with_truth": 7,
@@ -719,6 +734,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": 265,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 266,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 276
+    },
+    "missing_by_level": {
+     "residue_pairs": 47,
+     "complete": 0,
+     "missing": {
+      "0.0125": 47,
+      "0.03125": 46,
+      "0.0625": 43,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 0,
+      "1": 0
+     }
     },
     "identities": {
      "runs_with_truth": 7,
@@ -1125,6 +1154,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": 650,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 657,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 660
+    },
+    "missing_by_level": {
+     "residue_pairs": 188,
+     "complete": 17,
+     "missing": {
+      "0.0125": 181,
+      "0.03125": 187,
+      "0.0625": 180,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 0,
+      "1": 0
+     }
     },
     "identities": {
      "runs_with_truth": 8,
@@ -1578,6 +1621,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": 630,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 636,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 638
+    },
+    "missing_by_level": {
+     "residue_pairs": 182,
+     "complete": 17,
+     "missing": {
+      "0.0125": 175,
+      "0.03125": 181,
+      "0.0625": 174,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 0,
+      "1": 0
+     }
     },
     "identities": {
      "runs_with_truth": 8,
@@ -2047,6 +2104,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 511,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 520
     },
+    "missing_by_level": {
+     "residue_pairs": 138,
+     "complete": 2,
+     "missing": {
+      "0.0125": 138,
+      "0.03125": 125,
+      "0.0625": 116,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 1,
+      "1": 1
+     }
+    },
     "identities": {
      "runs_with_truth": 8,
      "transferred": 0,
@@ -2445,6 +2516,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": 462,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 497,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 504
+    },
+    "missing_by_level": {
+     "residue_pairs": 138,
+     "complete": 2,
+     "missing": {
+      "0.0125": 138,
+      "0.03125": 125,
+      "0.0625": 116,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 1,
+      "1": 1
+     }
     },
     "identities": {
      "runs_with_truth": 8,
@@ -2858,6 +2943,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": 700,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 708,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 710
+    },
+    "missing_by_level": {
+     "residue_pairs": 188,
+     "complete": 17,
+     "missing": {
+      "0.0125": 181,
+      "0.03125": 187,
+      "0.0625": 180,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 0,
+      "1": 0
+     }
     },
     "identities": {
      "runs_with_truth": 8,
@@ -3311,6 +3410,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": 677,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 684,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 686
+    },
+    "missing_by_level": {
+     "residue_pairs": 182,
+     "complete": 17,
+     "missing": {
+      "0.0125": 175,
+      "0.03125": 181,
+      "0.0625": 174,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 0,
+      "1": 0
+     }
     },
     "identities": {
      "runs_with_truth": 8,
@@ -3780,6 +3893,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 651,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 657
     },
+    "missing_by_level": {
+     "residue_pairs": 184,
+     "complete": 17,
+     "missing": {
+      "0.0125": 178,
+      "0.03125": 183,
+      "0.0625": 176,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 0,
+      "1": 0
+     }
+    },
     "identities": {
      "runs_with_truth": 8,
      "transferred": 881,
@@ -4232,6 +4359,20 @@
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng": 616,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng": 631,
      "20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng": 635
+    },
+    "missing_by_level": {
+     "residue_pairs": 178,
+     "complete": 17,
+     "missing": {
+      "0.0125": 172,
+      "0.03125": 177,
+      "0.0625": 170,
+      "0.125": 0,
+      "0.25": 0,
+      "0.5": 0,
+      "0.75": 0,
+      "1": 0
+     }
     },
     "identities": {
      "runs_with_truth": 8,

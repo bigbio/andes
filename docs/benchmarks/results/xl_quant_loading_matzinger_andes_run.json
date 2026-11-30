@@ -2,9 +2,9 @@
  "dataset": "loading_matzinger",
  "group": null,
  "andes": "andes 0.4.0",
- "commit": "0662ff7",
- "binary_sha256": "737e6c956c892e3a62024a486d93b473d3b30aefb950c071cd7c7b8229d3026b",
- "date": "2026-11-29",
+ "commit": "c499f3c",
+ "binary_sha256": "d97524a039085c387498e901076783cd7af892d994fc7ad6296458943c4fee66",
+ "date": "2026-11-30",
  "threads": 4,
  "host": {
   "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
@@ -16,24 +16,24 @@
  "steps": {
   "search": {
    "exit": 0,
-   "wall_s": 100.4,
-   "cpu_s": 245.4,
-   "max_rss_mb": 2311.3,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --output-pin $XLBENCH_DATA/results/final10/loading_matzinger/search.pin"
+   "wall_s": 99.1,
+   "cpu_s": 276.6,
+   "max_rss_mb": 2185.9,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --output-pin $XLBENCH_DATA/results/final11/loading_matzinger/search.pin"
   },
   "fdr": {
    "exit": 0,
-   "wall_s": 1.6,
+   "wall_s": 1.5,
    "cpu_s": 2.3,
-   "max_rss_mb": 165.3,
-   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/final10/loading_matzinger/search.xl.tsv --output $XLBENCH_DATA/results/final10/loading_matzinger/cohort"
+   "max_rss_mb": 178.5,
+   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/final11/loading_matzinger/search.xl.tsv --output $XLBENCH_DATA/results/final11/loading_matzinger/cohort"
   },
   "quant": {
    "exit": 0,
-   "wall_s": 415.1,
-   "cpu_s": 1383.2,
-   "max_rss_mb": 3155.2,
-   "command": "andes --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final10/loading_matzinger/cohort --output-pin $XLBENCH_DATA/results/final10/loading_matzinger/quant.pin"
+   "wall_s": 405.8,
+   "cpu_s": 1391.6,
+   "max_rss_mb": 3194.5,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_10ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_25ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_50ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_100ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_200ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_400ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_600ng.raw --spectrum $XLBENCH_DATA/raw/20220204_E2_RSLC2_Matzinger_MSgroup_VBCF_XLMS_p20220119_DSSO_mainlib_noFAIMS_800ng.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/final11/loading_matzinger/cohort --output-pin $XLBENCH_DATA/results/final11/loading_matzinger/quant.pin"
   }
  },
  "features_sha256": "8928f272e48a6843284c3067a51a689653747b551b679d1cc899f67cdffcea51"

@@ -45,6 +45,10 @@ Peptides with variable mods are excluded (the simulation is on unmodified spectr
 | … at the substituted residue | **2,056 (90.1% of called)** |
 | median absolute offset error | **0.0007 Da** |
 
+Seeds 42, 1 and 2 give 4,128 / 4,134 / 4,117 offsets within 0.02 Da (48.3 / 48.3 / 48.2%) and
+2,056 / 2,060 / 2,048 correct sites, so the numbers are stable at ±0.1 points. The entrapment FDP
+of the open search and its cost are in [`../compare.md`](../compare.md).
+
 Recovery uses the reference PSM's SpecId (scan plus its candidate row). Matching on scan + peptide
 instead gives 4,830 recovered peptides and 4,347 offsets within 0.02 Da (56.5% and 50.8% of the
 8,555 truth cases, median error 0.00072 Da); the SpecId rule above is the conservative one.

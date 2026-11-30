@@ -30,13 +30,21 @@ single-substitution truth cases, 1% FDR.
 | offset within 0.02 Da | **4,347 (50.8%)** | 1,580 (18.5%) |
 | median absolute offset error | **0.00072 Da** | 0.0014 Da |
 | offsets localised to a residue | 2,283 called, **2,056 (90.1%) correct** | not supported |
-| FDR procedure | Percolator 3.7.1, seeds 42 (PSM q) | Sage LDA, `spectrum_q` |
-| wall, end to end | 143 s search + 287 s rescoring | 58 s including its FDR |
+| FDR procedure | Percolator 3.7.1, seeds 42/1/2 (PSM q) | Sage LDA, `spectrum_q` |
+| wall, end to end | 169 s search + 287 s rescoring | 58 s including its FDR |
 
 Settings: andes `--open-search --open-search-delta=-150..150`, carbamidomethyl-C fixed, no
 variable modifications, defaults elsewhere. Sage: precursor `da: [-150, 150]`, the same fixed mod,
 trypsin (one missed cleavage, 6–50 residues), 20 ppm fragments, charges 2–3, `isotope_errors:
 [0, 0]`, defaults elsewhere. Both used 112 threads on one host.
+
+**Seeds.** The andes columns are seed 42; seeds 1 and 2 give the same picture:
+
+| seed | reference PSMs | truth cases | open PSMs | same peptide | offset within 0.02 Da | site correct / called |
+|---|---:|---:|---:|---:|---:|---:|
+| 42 | 23,053 | 8,555 | 20,160 | 4,567 | 4,128 (48.3%) | 2,056 / 2,283 (90.0%) |
+| 1 | 23,075 | 8,560 | 20,126 | 4,579 | 4,134 (48.3%) | 2,060 / 2,288 (90.0%) |
+| 2 | 22,995 | 8,542 | 20,029 | 4,555 | 4,117 (48.2%) | 2,048 / 2,279 (89.9%) |
 
 **Why Sage's offset recovery is lower, and what it is not.** Of the 468 recovered Sage peptides
 whose offset is more than 0.02 Da from the truth, **463 sit one or two C13 neutrons away**
@@ -53,8 +61,42 @@ Percolator and PSM-level q), and the absence of a modification-aware re-score al
 runs. Read the peptide and offset columns as the like-for-like ones; do not rank the tools on the
 PSM totals.
 
-**Cost.** Sage is faster end to end: 58 s against 143 s of search plus 287 s of Percolator. andes
-re-scores 12,931,409 candidate forms on this file.
+## Error control: peptide-level entrapment
+
+The human database has no entrapment component, so the FDR above is nominal. To measure it, both
+arms were searched against a database built by `build_shuffled_entrap.py` (peptide-level shuffle,
+T/E 1.050, so FDP = hits / accepted × 2.050): the plain human database for the reference arm, the
+substituted one for the open arm. Percolator seeds 42, 1 and 2, q ≤ 0.01.
+
+| arm | accepted (seeds 42/1/2) | entrapment hits | true FDP |
+|---|---|---:|---:|
+| reference (declared mods) | 22,797 / 22,768 / 22,788 | 126 / 125 / 129 | **1.13–1.16%** |
+| open search, all rows | 18,757 / 18,849 / 18,703 | 94 / 95 / 96 | **1.03–1.05%** |
+| open search, `\|offset\| ≤ 0.5 Da` | 6,090 / 6,106 / 6,072 | 7 / 6 / 6 | **0.20–0.24%** |
+| open search, `\|offset\| > 0.5 Da` | 12,667 / 12,743 / 12,631 | 87 / 89 / 90 | **1.41–1.46%** |
+
+- The reference search itself reads 1.13–1.16% on this database, so the open search's overall
+  1.03–1.05% is not a deterioration of the same measurement; the offset-bearing rows are, at
+  1.41–1.46%.
+- The entrapment hits are few (87–90 in the offset bucket), so the per-bucket figures carry roughly
+  ±0.2 points at one sigma; treat the zero/offset split as a direction, not a calibration.
+- The entrapment database holds twice the proteins, so its accepted counts are lower than the
+  benchmark run's; the ratios, not the counts, are what transfer.
+
+## Cost
+
+`/usr/bin/time -v`, 112 threads, one Intel Xeon Gold 6330 host (2.00 GHz), 125 GB RAM; andes
+0.4.0 at the commit of this page. The two searches use the benchmark databases (plain and
+substituted), so the times are directly comparable.
+
+| arm | PSMs with a match | search wall | wall, whole process | user + sys CPU | peak RSS |
+|---|---:|---:|---:|---:|---:|
+| reference (narrow) | 40,180 | 9.9 s | 27.2 s | 837 s | 5.6 GB |
+| open search | 41,801 | 151.8 s | 169.4 s | 15,970 s | 8.8 GB |
+
+The open search re-scores 12.9 million candidate forms on this file; Percolator then takes about
+287 s on its PIN. Sage finished the same file in 58 s including its own FDR, so on this dataset Sage
+is the faster engine end to end.
 
 ## Tier 2: the same file at published numbers
 
@@ -152,8 +194,8 @@ to read the sensitivity against.
   (Comet ∩ MS-GF+) are not distributed with the supplementary material, so reproducing its Type-1+2
   precision needs that list rebuilt from scratch; the PRIDE files also download at ~9 KB/s here and
   the Aspera key authentication fails, so the six phospho-enriched runs are not on this host.
-- **Per-tool FDR at matched error.** Neither tool has an entrapment component in the human
-  database, so every FDR here is nominal (target–decoy), not measured.
+- **Per-tool FDR at matched error.** Sage has no entrapment-measured FDR here; andes' is measured
+  on a peptide-level shuffled entrapment database (see *Error control* above), one seed.
 
 ## Reproduce
 

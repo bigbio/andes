@@ -196,7 +196,9 @@ pub(crate) fn parse_tof_calibration(
 ///
 /// The n-th window belongs to the n-th MS2 experiment, so a record with a non-finite or empty
 /// range is an error naming the record: dropping it would give every later experiment its
-/// neighbour's isolation window.
+/// neighbour's isolation window. A stream that ends before the declared number of records is an
+/// error too; a stream shorter than its header yields no windows, which `load_wiff_metadata`
+/// then refuses for any MS2 experiment.
 pub(crate) fn parse_swath_windows(data: &[u8]) -> Result<Vec<(f64, f64)>, String> {
     if data.len() < 40 {
         return Ok(Vec::new());
@@ -214,6 +216,13 @@ pub(crate) fn parse_swath_windows(data: &[u8]) -> Result<Vec<(f64, f64)>, String
             ));
         }
         out.push((lo, hi));
+    }
+    if out.len() < n_windows {
+        return Err(format!(
+            "the SWATH method declares {n_windows} isolation windows but holds {}; the isolation \
+             windows of this run cannot be assigned",
+            out.len()
+        ));
     }
     Ok(out)
 }
@@ -324,7 +333,15 @@ pub(crate) fn load_wiff_metadata<R: Read + Seek>(
                     let half = 0.5 * (hi - lo);
                     (Some(mid), Some(half), Some(half))
                 }
-                None => (None, None, None),
+                None => {
+                    return Err(format!(
+                        "experiment {} is an MS2 experiment without a SWATH isolation window \
+                         ({} windows in the method); the native .wiff reader supports SWATH \
+                         (DIA) acquisitions only, convert other .wiff files to mzML",
+                        e + 1,
+                        swath_windows.len()
+                    ));
+                }
             }
         } else {
             (None, None, None)
@@ -420,5 +437,76 @@ mod tests {
         }
         let e = parse_swath_windows(&sw).unwrap_err();
         assert!(e.contains("SWATH window 2 of 3") && e.contains("406 to 406"), "{e}");
+    }
+
+    #[test]
+    fn a_swath_method_with_fewer_records_than_declared_fails_the_read() {
+        let mut sw = vec![0u8; 40 + 20];
+        LittleEndian::write_u16(&mut sw[38..40], 2);
+        LittleEndian::write_f64(&mut sw[40..48], 399.5);
+        LittleEndian::write_f64(&mut sw[48..56], 406.5);
+        let e = parse_swath_windows(&sw).unwrap_err();
+        assert!(e.contains("declares 2") && e.contains("holds 1"), "{e}");
+    }
+
+    /// An in-memory `.wiff` compound file holding `streams` (CFBF path, bytes).
+    fn compound_file(streams: &[(&str, Vec<u8>)]) -> CompoundFile<std::io::Cursor<Vec<u8>>> {
+        use std::io::Write;
+        let mut cf = CompoundFile::create(std::io::Cursor::new(Vec::new())).unwrap();
+        for (path, bytes) in streams {
+            if let Some((parent, _)) = path.rsplit_once('/') {
+                cf.create_storage_all(parent).unwrap();
+            }
+            cf.create_stream(path).unwrap().write_all(bytes).unwrap();
+        }
+        cf
+    }
+
+    /// The streams of a two-experiment run (MS1, then MS2) with no `SWATHMethod`, as in a
+    /// data-dependent acquisition.
+    fn streams_without_swath_method() -> Vec<(&'static str, Vec<u8>)> {
+        let mut idx = vec![0u8; STREAM_HEADER_BYTES + IDX_RECORD_BYTES];
+        LittleEndian::write_u32(
+            &mut idx[STREAM_HEADER_BYTES + 4..STREAM_HEADER_BYTES + 8],
+            8,
+        );
+        let mut tdc = vec![0u8; 72];
+        LittleEndian::write_f64(&mut tdc[32..40], DEFAULT_TDC_BIN_NS);
+        let mut tof = vec![0u8; TOF_HEADER_BYTES];
+        LittleEndian::write_f64(&mut tof[32..40], 0.0007018860047);
+        LittleEndian::write_f64(&mut tof[40..48], -14.661869181);
+        let mut ps = vec![0u8; 78];
+        LittleEndian::write_u32(&mut ps[0x4A..0x4E], 2);
+        let mut eh0 = vec![0u8; 180];
+        LittleEndian::write_u32(&mut eh0[0xB0..0xB4], 1);
+        let mut eh1 = vec![0u8; 180];
+        LittleEndian::write_u32(&mut eh1[0xB0..0xB4], 2);
+        vec![
+            ("/SampleSubtree/Sample1/Idx", idx),
+            ("/SampleSubtree/Sample1/TDCInfo", tdc),
+            ("/SampleSubtree/Sample1/TOFCalibrationData", tof),
+            (
+                "/MethodSubtree/Method1/DeviceMethod0/Period0/PeriodStream",
+                ps,
+            ),
+            (
+                "/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment0/ExperimentHeader",
+                eh0,
+            ),
+            (
+                "/MethodSubtree/Method1/DeviceMethod0/Period0/Experiment1/ExperimentHeader",
+                eh1,
+            ),
+        ]
+    }
+
+    #[test]
+    fn an_ms2_experiment_without_an_isolation_window_fails_the_read() {
+        let mut cf = compound_file(&streams_without_swath_method());
+        let e = load_wiff_metadata(&mut cf).unwrap_err();
+        assert!(
+            e.contains("experiment 2") && e.contains("SWATH (DIA) acquisitions only"),
+            "{e}"
+        );
     }
 }

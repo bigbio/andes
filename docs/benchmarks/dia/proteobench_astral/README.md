@@ -816,6 +816,137 @@ each tool's own:
 - When the fragment and MS1 ratios disagree (top quartile, gap > 0.7 log2), the fragment ratio
   is right far more often (median |ε| 0.37 and 0.35 against 0.96 and 1.00 for MS1).
 
+## 2026-12-01 (9): three routes at the remaining error
+
+Section 8 left three places where andes loses to DIA-NN: low-intensity precision, single wild
+runs that integrated another peak, and compression from precursors missing in some runs. Each
+was tried offline on the pass-2 tables of 3a27809c (`iq12` build), scored by finalize's
+normalisation (`rt_norm.py`, median |ε| of precursors in ≥ 3 of 6 runs). Two more PXD071205
+studies were added as held-out sets: `TE_5min_50ng` (te5) and `DI_15min_250pg` (di15, 250 pg).
+
+### The layer on new studies
+
+On te5 and di15 the quantities of this PR against the quantities of `main` (same search and
+extract, finalize seeds 42 / 1 / 2):
+
+| study | main | this PR | DIA-NN 2.5.0 (own run) |
+|---|---|---|---|
+| te5, 89,796–89,853 precursors | 0.1956 / 0.1955 / 0.1956 | 0.1645 / 0.1650 / 0.1648 | 0.1696 (104k) |
+| di15, 16,110–16,256 precursors | 0.2248 / 0.2233 / 0.2249 | 0.1945 / 0.1916 / 0.1941 | 0.1708 (25k) |
+
+On the precursors both tools quantify (`error_budget.py`, seed 42), andes measures 0.1571
+against DIA-NN's 0.1511 on te5 (83,251) and 0.1890 against 0.1375 on di15 (15,581). On di15,
+DIA-NN quantifies 14,214 of the shared precursors in all 6 runs and andes 9,650.
+
+### Route 1: low-intensity precision (rejected)
+
+[`quant_lab.py`](quant_lab.py) re-weights the chosen ions by their signal over background
+(inverse variance, `ivw8` / `ivw12` / `ivwall`), only where the ions hold less signal than
+background (`adapt12` / `adaptall`), or keeps only ions above zero in every reported run
+(`cmp8` / `cmp12`). Background is rarely measured where it matters: on PXD071205 A_REP1 the
+lowest intensity fifth has a background above zero for 9.1 % of its ions and no area for
+59.7 % (highest fifth: 21.4 % and 38.5 %).
+
+| arm | module s42 / s1 / s2 | PXD071205 TE 15 min s42 / s1 / s2 |
+|---|---|---|
+| base | 0.1985 / 0.1977 / 0.1978 | 0.1853 / 0.1857 / 0.1852 |
+| adapt12 | 0.1982 / 0.1975 / 0.1977 | 0.1849 / 0.1855 / 0.1851 |
+| adaptall | 0.1982 / 0.1974 / 0.1976 | 0.1850 / 0.1854 / 0.1850 |
+| cmp8 | 0.2053 / 0.2048 / 0.2051 | 0.1889 / 0.1892 / n.d. |
+| cmp12 | 0.2038 / 0.2032 / 0.2036 | 0.1899 / 0.1901 / n.d. |
+
+The weighted sums over more ions lower CV (module `ivwall` 0.123 against 0.135) but compress
+E. coli (quick score E. coli 0.451 against 0.346 on the module, seed 42) and move the quick-score
+median by at most 0.0014, so none is adopted. The adaptive arms move the median by at most
+0.0004.
+
+### Route 3: quantities in the runs where the precursor is missing (rejected)
+
+[`fill_rt.py`](fill_rt.py) gives a reported precursor finalize's quantity in its unreported runs,
+from the run's pass-2 row (`fillall`), or only where that row's quantity window holds the
+precursor's expected apex from its reported runs (`fillrt`). About half of the candidates hold
+it (module seed 42: 94,186 of 188,084). Both are worse on all four studies:
+
+| arm | module s42 / s1 / s2 | TE 15 min s42 / s1 / s2 | te5 s42 | di15 s42 |
+|---|---|---|---|---|
+| base | 0.1985 / 0.1977 / 0.1978 | 0.1853 / 0.1857 / 0.1852 | 0.1645 | 0.1946 |
+| fillall | 0.2483 / 0.2479 / 0.2478 | 0.2282 / 0.2281 / 0.2286 | n.d. | n.d. |
+| fillrt | 0.2195 / 0.2187 / 0.2185 | 0.2024 / 0.2028 / 0.2023 | n.d. | n.d. |
+
+On te5 and di15 (quick score, seed 42), `fillrt` measures 0.1997 and 0.2450 and `fillall`
+0.2278 and 0.2884, against 0.1826 and 0.2193 for base. The filled runs add mostly noise: E. coli
+rises from 0.3587 to 0.4225 and CV from 0.135 to 0.148 (`fillrt`, module seed 42). This
+confirms the earlier rejection of `fill.py`.
+
+### Route 2: a quantity window at the study's anchor
+
+A row's anchor is the precursor's RT in the run expected from its other runs.
+[`anchors.py`](anchors.py) builds it (each run's drift from 20 equal-count bins, leave-one-run-out
+median), and the experimental branch `exp/anchor-quant` makes extract integrate, for every
+anchored target row, also the window reached from the anchor's cycle.
+[`anchor_lab.py`](anchor_lab.py) then moves a row whose own window misses the anchor: always
+(`off`), or when the ions co-elute better there (`offcorr`: the study's chosen ions' median
+correlation; `offc8`: the mean of the row's own 8 best correlations, which extract can compute
+without the study).
+
+With anchors from the reported rows' window centres (an identification extract does not have
+yet):
+
+| arm | module s42 / s1 / s2 | TE 15 min s42 / s1 / s2 | te5 s42 / s1 | di15 s42 / s1 |
+|---|---|---|---|---|
+| base | 0.1985 / 0.1977 / 0.1978 | 0.1853 / 0.1857 / 0.1852 | 0.1645 / 0.1649 | 0.1946 / 0.1917 |
+| off | 0.1970 / 0.1960 / 0.1962 | 0.1798 / 0.1799 / 0.1804 | 0.1588 / 0.1591 | 0.1863 / 0.1872 |
+| offcorr | 0.1953 / 0.1944 / 0.1946 | 0.1819 / 0.1825 / 0.1825 | 0.1602 / 0.1605 | 0.1911 / 0.1896 |
+| offc8 | 0.1950 / 0.1944 / 0.1945 | 0.1819 / 0.1823 / 0.1819 | 0.1602 / 0.1609 | 0.1909 / 0.1899 |
+
+What extract can see before identification, `offc8`, seeds 42 / 1:
+
+| anchor source | module | TE 15 min | te5 | di15 |
+|---|---|---|---|---|
+| none (base) | 0.1985 / 0.1977 | 0.1853 / 0.1857 | 0.1645 / 0.1649 | 0.1946 / 0.1917 |
+| every target nominee's apex RT, drift on the confident | 0.1977 / 0.1969 | 0.1852 / 0.1856 | 0.1627 / 0.1629 | 0.1920 / 0.1907 |
+| every pass-2 target's `p2_rtstar`, drift on the confident | 0.1960 / 0.1948 | 0.1825 / 0.1827 | 0.1605 / 0.1613 | 0.1915 / 0.1902 |
+| pass-2 targets within 1 % run-level FDR only | 0.1974 / 0.1968 | 0.1838 / 0.1839 | 0.1627 / 0.1636 | 0.1937 / 0.1910 |
+
+The pass-2 best-cycle RTs give most of the gain of the reported rows. With nominee apexes more
+rows sit off their anchor (module A_REP1 seed 42: 22,503 against 18,688), and the run-level FDR
+set anchors only about half the rows (58,440 of 115,161). With pass-2 anchors, human, yeast,
+E. coli and CV all improve on every study × seed. Always moving an off row to the pass-2
+anchor (`off`) scores better on the three PXD071205 studies (TE 15 min 0.1819 / 0.1812, te5
+0.1601 / 0.1604, di15 0.1897 / 0.1887) but worse than base on the module (0.2016 / 0.2005), so
+the window moves only where its ions co-elute better (`offc8`).
+
+**Adopted** (4d9905e3 and the schema bump after it, pass-2 schema 1.6). End to end, `quant
+extract` with pass-2 anchors on the same search tables, then finalize (`rt_norm` median |ε|,
+seeds 42 / 1 / 2):
+
+| study | before | anchored | E. coli before → anchored (seed 42) | CV before → anchored (seed 42) |
+|---|---|---|---|---|
+| module | 0.1985 / 0.1977 / 0.1979 | 0.1954 / 0.1947 / 0.1948 | 0.3589 → 0.3522 | 0.1352 → 0.1346 |
+| TE 15 min | 0.1851 / 0.1853 / 0.1853 | 0.1820 / 0.1820 / 0.1820 | 0.3385 → 0.3305 | 0.1299 → 0.1293 |
+| te5 | 0.1645 / 0.1650 / 0.1648 | 0.1606 / 0.1609 / 0.1610 | 0.3278 → 0.3168 | 0.1064 → 0.1054 |
+| di15 | 0.1945 / 0.1916 / 0.1941 | 0.1929 / 0.1910 / 0.1927 | 0.3007 → 0.2839 | 0.1544 → 0.1545 |
+
+The median falls on all 12 study × seed pairs and E. coli on all 12. Human is lower on 11 and
+0.0001 higher on di15 seed 42. The other losses are on di15: yeast 0.2203 → 0.2234 on seed 1
+and CV up by 0.0001–0.0006. Extract moves 20–27 % of the target rows with a quantity window
+(module 673,907–690,397 of 3.32–3.33 M per run), most of them never reported. The first port
+anchored on confident nominees only (about 48,900 targets per module run) and moved 13–693
+rows per run: 0.1980 / 0.1973 / 0.1974 on the module and 0.1849 on TE 15 min.
+
+On the precursors both tools quantify (`error_budget.py`, seed 42; the set before the anchors
+differs by at most 8), andes against DIA-NN:
+
+| study | shared | andes before | andes anchored | DIA-NN |
+|---|---|---|---|---|
+| module | 102,662 | 0.1875 | 0.1848 | 0.1925 |
+| TE 15 min | 138,903 | 0.1734 | 0.1708 | 0.1673 |
+| te5 | 83,250 | 0.1571 | 0.1531 | 0.1511 |
+| di15 | 15,575 | 0.1890 | 0.1888 | 0.1374 |
+
+Cost: extract 5:30–5:39 and 20.3–20.6 GB per module run (4:48–5:44 and 19.0–19.4 GB on
+TE 15 min); finalize 43:22–46:39 on the module and 46:45–50:29 on TE 15 min.
+
 ## Cost (per job, 14 threads)
 
 | step | 6759d761 wall | peak RSS | ede60c47–c8102612 wall | peak RSS |

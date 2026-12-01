@@ -177,6 +177,9 @@ ARMS="$ARMS --arm andes:table:$F --arm andes_detected:table?transferred_min_apex
 for t in 0.004 0.007 0.012 0.017 0.022 0.036; do
   ARMS="$ARMS --arm andes_transfers$t:table?transferred_min_feature_score=$t:$F"
 done
+for q in 0.1 0.2 0.5; do                                       # the transfer q-value sweep of the run
+  ARMS="$ARMS --arm andes_transfer_q$q:table:results/andes/hsa_dilution/quant_t$q.xl.features.parquet"
+done
 python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" $ARMS \
     --out ../../results/xl_quant_hsa_dilution_curve.json        # both tools from complete to strict
 python3 -I ../../render.py

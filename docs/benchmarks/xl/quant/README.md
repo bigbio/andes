@@ -398,8 +398,9 @@ each level is off across the range:
   level](#the-1-level)).
 
 **At the same completeness.** Skyline's filtered views are points on a curve that trades
-residue pairs with a value at every level against accuracy; andes has such a curve too, when
-its transfers are kept only above a feature score
+residue pairs with a value at every level against accuracy; andes has such a curve too, from its
+transfers kept only above a feature score to its transfers accepted up to a looser transfer
+q-value, one quantification run per threshold of `--quant-transfer-fdr`
 ([`xl_quant_hsa_dilution_curve.json`](../../results/xl_quant_hsa_dilution_curve.json)). Rows of
 both tools, sorted by completeness:
 
@@ -409,8 +410,11 @@ both tools, sorted by completeness:
 | Skyline, isotope dot product ≥ 0.5 | 86 | -0.37 | -0.23 | -0.13 | -0.68 | 1.07 | 1.00 | 1.00 | 34 % | 68 % |
 | Skyline, isotope dot product ≥ 0.6 | 81 | -0.34 | -0.38 | +0.06 | -0.80 | 1.10 | 0.89 | 0.87 | 32 % | 61 % |
 | Skyline, isotope dot product ≥ 0.7 | 78 | -0.35 | -0.12 | +0.00 | -0.68 | 1.05 | 0.76 | 0.75 | 33 % | 47 % |
+| andes, transfers at a q-value ≤ 0.5 | 77 | -0.33 | +0.07 | +0.09 | -0.85 | 0.53 | 0.53 | 0.33 | 18 % | 23 % |
 | Skyline, isotope dot product ≥ 0.8 | 70 | -0.16 | +0.08 | +0.08 | -0.62 | 0.93 | 0.72 | 0.61 | 39 % | 41 % |
+| andes, transfers at a q-value ≤ 0.2 | 70 | -0.26 | +0.07 | +0.09 | -0.85 | 0.46 | 0.53 | 0.33 | 17 % | 22 % |
 | Skyline, isotope dot product ≥ 0.85 | 64 | -0.15 | +0.03 | +0.07 | -0.67 | 0.95 | 0.70 | 0.64 | 33 % | 40 % |
+| andes, transfers at a q-value ≤ 0.1 | 60 | -0.26 | +0.09 | +0.06 | -0.85 | 0.38 | 0.47 | 0.31 | 14 % | 19 % |
 | Skyline, isotope dot product ≥ 0.9 | 51 | -0.17 | +0.03 | +0.08 | -0.51 | 0.93 | 0.68 | 0.58 | 36 % | 32 % |
 | andes, every accepted value | 37 | -0.15 | +0.07 | -0.02 | -0.78 | 0.33 | 0.38 | 0.24 | 11 % | 17 % |
 | andes, transfers at a feature score ≥ 0.004 | 37 | -0.15 | +0.07 | -0.02 | -0.78 | 0.33 | 0.38 | 0.24 | 11 % | 17 % |
@@ -423,13 +427,27 @@ both tools, sorted by completeness:
 | andes, transfers at a feature score ≥ 0.036 | 22 | -0.20 | +0.03 | -0.04 | -0.70 | 0.20 | 0.28 | 0.19 | 12 % | 14 % |
 <!-- END generated: xl-quant-hsa-curve -->
 
-- At every completeness, andes has the smaller absolute errors against 0.9× and a third of
-  the CV at 0.1×.
-- The default (every accepted value) is the deepest point of the andes curve, 37 residue
-  pairs at every level: between Skyline's views at 0.9 (51) and at 0.95 (25). Its absolute
+- At every completeness, andes has the smaller absolute errors against 0.9× and a third to
+  about half the CV at 0.1×.
+- The default (every accepted value, at a transfer q-value of 0.05) has 37 residue pairs at
+  every level: between Skyline's views at 0.9 (51) and at 0.95 (25). Its absolute
   errors against 0.9× (0.33, 0.38 and 0.24) are below those of both (0.93, 0.68 and 0.58 at
   0.9; 0.44, 0.52 and 0.43 at 0.95), its CV at 0.1× is 11 % against 36 %, and its steps from
   0.1× to 0.9× are within 0.10 log2 of those of the view at 0.9.
+- **A looser transfer q-value reaches Skyline's depth.** At 0.1 andes has 60 residue pairs at
+  every level, more than Skyline's view at 0.9 (51); at 0.2 it has 70, as many as the view at
+  0.8, with absolute errors against 0.9× of 0.46, 0.53 and 0.33 against 0.93, 0.72 and 0.61
+  and a CV at 0.1× of 17 % against 39 %; at 0.5 it has 77, one fewer than the view at 0.7
+  (absolute errors 0.53, 0.53 and 0.33 against 1.05, 0.76 and 0.75). What the looser
+  threshold costs is the first step: the weak 0.1× values it admits read high, and the step
+  from 0.1× to 0.3× falls from −0.15 to −0.26 at 0.1 and 0.2 and to −0.33 at 0.5, against
+  −0.16 in the view at 0.8. Unlike Skyline's filter, the threshold says what share of what
+  it admits may be false, and the runs that lack a cross-link measure it: at a threshold of
+  0.2, 3.5 % and 3.2 % of the reported transfers are false in the designs with runs of
+  [another linker](#runs-of-another-linker), none of them into those runs, and 10.7 % are
+  false peaks in the design of [another
+  library](#runs-of-another-library-some-cross-links-present-others-absent), each below the
+  20 % the threshold allows.
 - The conservative transfer decoy and the competition within each run ([what was
   tried](#what-was-tried)) cost depth here: with the reordered envelope alone and one
   competition over the experiment, 64 residue pairs had a value at every level.
@@ -455,10 +473,11 @@ both tools, sorted by completeness:
   the level where Skyline's absolute error is largest (0.93 at a dot product of 0.9, against
   0.33 for andes); from 0.3× to 0.9× andes misses one value of these residue pairs. The cost
   is that of the [competition within each run](#what-was-tried): a weak run reaches no low
-  q-value on its own.
+  q-value on its own. At a transfer q-value of 0.1 that run receives 71 transfers.
 - The scores swept are not defaults: the transfer score has no unit of its own (its height
   term is relative to the largest feature of the experiment), and these thresholds are set
-  on this dataset. The default stays every accepted value, at a transfer q-value of 5 %.
+  on this dataset. Nor are the looser q-values: they show where the curve goes. The default
+  stays every accepted value, at a transfer q-value of 5 %.
 
 What andes measured, and what it cost on four cores:
 
@@ -478,17 +497,21 @@ What andes measured, and what it cost on four cores:
 <!-- BEGIN generated: xl-quant-hsa-andes-run (docs/benchmarks/render.py) -->
 | step | wall (min) | CPU (min) | peak memory (GB) |
 |---|---:|---:|---:|
-| cross-link search | 3.8 | 11.1 | 3.3 |
-| cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.1 | 0.5 |
-| the search again, with quantification and match between runs | 5.0 | 13.4 | 4.8 |
+| cross-link search | 5.0 | 14.4 | 3.2 |
+| cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.2 | 0.5 |
+| the search again, with quantification and match between runs | 6.8 | 18.2 | 4.6 |
+| the same at `--quant-transfer-fdr 0.1`, for the curve | 7.3 | 19.2 | 4.7 |
+| the same at `--quant-transfer-fdr 0.2`, for the curve | 6.8 | 18.3 | 4.5 |
+| the same at `--quant-transfer-fdr 0.5`, for the curve | 6.5 | 17.5 | 4.5 |
 <!-- END generated: xl-quant-hsa-andes-run -->
 
 Reading the tables:
 
 - **Depth.** andes has 40 % more residue pairs than the document at the same residue-pair
   FDR, counting only those whose link sites the spectra place. 37 of them have a value at
-  every level: 17 fewer than Skyline's view at an isotope dot product of 0.9 and 11 more than
-  its view at 0.95 ([reference table](#hsa-dilution)). The
+  every level: 14 fewer than Skyline's view at an isotope dot product of 0.9 and 12 more than
+  its view at 0.95 ([reference table](#hsa-dilution)); at a transfer q-value of 0.2, 70, as
+  many as its view at 0.8 ([at the same completeness](#andes-against-the-reference)). The
   every-peak view is complete by construction: Skyline places a peak for every precursor in
   every run and controls none of them.
 - **Precision.** The CV of andes is a third of that of Skyline's filtered views at 0.1× and
@@ -669,6 +692,13 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
   step falls from 0.18 to 0.13. On the loading series it removes the weak transfers of the
   low loads (44 values at 25 ng against 98) and halves the spread of the step from 50 to
   100 ng.
+- **The mass error of a transfer** was measured as a term for the transfer score: the
+  intensity-weighted deviation of a feature's centroids from the m/z they were looked for at.
+  On this dilution it does not tell a transfer from its decoy: the robust standard deviation
+  around each run's median is 3.8 ppm for the transfers and 3.6 ppm for their decoys, and 46 %
+  and 44 % lie more than 3 ppm from it, the transfers at a q-value below 0.01 included. Only
+  strong identified features are accurate to about 1 ppm; transfers are weak, and at their
+  intensities the centroids are no more accurate than those at the decoy's m/z. Not kept.
 - Centring the replicate runs is in the [replicates](#replicates-of-one-sample) section.
 
 ### Replicates of one sample

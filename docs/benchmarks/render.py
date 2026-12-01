@@ -455,6 +455,8 @@ def xlq_curve_label(arm):
         return f"Skyline, isotope dot product ≥ {arm.removeprefix('skyline_idotp')}"
     if arm.startswith("andes_transfers"):
         return f"andes, transfers at a feature score ≥ {arm.removeprefix('andes_transfers')}"
+    if arm.startswith("andes_transfer_q"):
+        return f"andes, transfers at a q-value ≤ {arm.removeprefix('andes_transfer_q')}"
     if arm == "andes_detected":
         return "andes, transfers the run detects (`apex_to_threshold` ≥ 1)"
     return "andes, every accepted value" if arm == "andes" else f"`{arm}`"
@@ -586,7 +588,12 @@ def xlq_andes_run(data):
     def scaled(u, key, divisor):
         return None if u.get(key) is None else u[key] / divisor
 
-    rows = [[names.get(step, step), fmt(u["wall_s"] / 60, ".1f"), fmt(scaled(u, "cpu_s", 60), ".1f"),
+    def label(step):
+        if step.startswith("quant_t"):
+            return f"the same at `--quant-transfer-fdr {step.removeprefix('quant_t')}`, for the curve"
+        return names.get(step, step)
+
+    rows = [[label(step), fmt(u["wall_s"] / 60, ".1f"), fmt(scaled(u, "cpu_s", 60), ".1f"),
              fmt(scaled(u, "max_rss_mb", 1024), ".1f")] for step, u in run["steps"].items()]
     return table(["step", "wall (min)", "CPU (min)", "peak memory (GB)"], ["left", "right", "right", "right"], rows)
 

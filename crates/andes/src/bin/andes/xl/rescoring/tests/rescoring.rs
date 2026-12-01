@@ -683,6 +683,20 @@ fn the_member_seeds_wrap_into_the_seeds_the_engine_accepts() {
     assert_eq!(wrapped.len(), RESCORE_ENSEMBLE_SIZE);
     assert_eq!(wrapped[..4], [max - 2, max - 1, max, 1]);
     assert!(wrapped.iter().all(|s| (1..=max).contains(s)));
+    assert_eq!(member_seeds(max).collect::<Vec<_>>()[..2], [max, 1]);
+}
+
+#[test]
+fn the_log_names_the_member_seeds_as_runs_of_consecutive_seeds() {
+    assert_eq!(seed_runs(&member_seeds(42).collect::<Vec<_>>()), "42..51");
+    assert_eq!(
+        seed_runs(&member_seeds(19_995).collect::<Vec<_>>()),
+        "19995..20000, 1..4"
+    );
+    assert_eq!(
+        seed_runs(&member_seeds(output::PERCOLATOR_MAX_SEED).collect::<Vec<_>>()),
+        "20000, 1..9"
+    );
 }
 
 #[test]
@@ -765,13 +779,68 @@ fn a_row_one_member_left_unscored_is_ranked_last() {
 fn a_search_passes_no_seed_to_the_engine_and_starts_the_members_at_its_seed() {
     let none: Vec<String> = Vec::new();
     assert_eq!(
-        search_engine_args("", 4),
+        search_engine_args("", 4).unwrap(),
         (
             vec!["--num-threads".to_string(), "4".to_string()],
             crate::dia::score::percolator_seed(&none)
         )
     );
-    let (extra, seed) = search_engine_args("--seed 7 --trainFDR 0.05 -S 9", 4);
+    let (extra, seed) = search_engine_args("--seed 7 --trainFDR 0.05 -S 9", 4).unwrap();
     assert_eq!(extra, ["--num-threads", "4", "--trainFDR", "0.05"]);
     assert_eq!(seed, 7);
+    let (extra, seed) = search_engine_args("--seed=7 --trainFDR 0.05", 4).unwrap();
+    assert_eq!(extra, ["--num-threads", "4", "--trainFDR", "0.05"]);
+    assert_eq!(seed, 7);
+    let (extra, seed) = search_engine_args("-S 20000", 4).unwrap();
+    assert_eq!(extra, ["--num-threads", "4"]);
+    assert_eq!(seed, output::PERCOLATOR_MAX_SEED);
+}
+
+#[test]
+fn a_search_seed_the_engine_would_reject_is_an_error_naming_percolator_args() {
+    for bad in [
+        "--seed foo",
+        "--seed 0",
+        "--seed 30000",
+        "--seed=0",
+        "-S -1",
+        "--seed",
+    ] {
+        let e = search_engine_args(bad, 4).unwrap_err();
+        assert!(
+            e.starts_with("--percolator-args: --seed must be an integer from 1 to 20000"),
+            "{bad}: {e}"
+        );
+    }
+}
+
+#[test]
+fn each_member_passes_exactly_its_own_seed_and_every_other_argument_to_the_engine() {
+    let extra: Vec<String> = [
+        "--num-threads",
+        "4",
+        "--seed=7",
+        "--trainFDR",
+        "0.05",
+        "-S",
+        "9",
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    for seed in member_seeds(19_995) {
+        let args = member_args(&extra, seed);
+        assert_eq!(
+            args,
+            [
+                "--num-threads",
+                "4",
+                "--trainFDR",
+                "0.05",
+                "--seed",
+                &seed.to_string()
+            ]
+        );
+        assert_eq!(crate::dia::score::percolator_seed(&args), seed);
+    }
 }

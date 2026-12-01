@@ -268,3 +268,32 @@ fn optimize_is_not_supported_with_glyco() {
         "--optimize is not supported with --glyco",
     );
 }
+
+#[test]
+fn a_cross_link_rescoring_seed_outside_the_engine_range_is_rejected_before_the_search() {
+    let xl = [
+        "--xl",
+        "DSSO",
+        "--rescore",
+        "--percolator-bin",
+        "/opt/percolator",
+    ];
+    let with = |base: &[&str], seed: &str, ok: Option<&str>| {
+        let arg = format!("--percolator-args={seed}");
+        let mut a = base.to_vec();
+        a.push(&arg);
+        match ok {
+            None => accepted(&a),
+            Some(fragment) => rejected(&a, fragment),
+        }
+    };
+    with(&xl, "--seed 7", None);
+    with(&xl, "--seed=20000", None);
+    with(
+        &xl,
+        "--seed 0",
+        Some("--seed must be an integer from 1 to 20000, got '0'"),
+    );
+    with(&xl, "--seed=abc", Some("got 'abc'"));
+    with(&xl[2..], "--seed 0", None);
+}

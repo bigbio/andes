@@ -273,7 +273,8 @@ pub(crate) struct CohortXlFdrArgs {
     #[arg(long, value_name = "FASTA")]
     pub(crate) database: Option<PathBuf>,
     /// Seed of the first of the Percolator runs averaged into each rescoring model (run i uses
-    /// this seed plus i), to measure how much the q-values depend on the seeds
+    /// this seed plus i, continuing at 1 after 20000), to measure how much the q-values depend
+    /// on the seeds
     #[arg(long, value_name = "N", default_value_t = 42, hide = true,
           value_parser = clap::value_parser!(u64).range(1..=output::PERCOLATOR_MAX_SEED))]
     pub(crate) rescore_seed: u64,

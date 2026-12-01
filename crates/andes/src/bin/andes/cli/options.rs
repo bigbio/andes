@@ -350,13 +350,14 @@ pub(crate) struct SearchArgs {
     /// links and one for inter-protein links without the features that compare with the
     /// runner-up pair (inter-links with a near-identical copy in another protein of the
     /// database apart), each the mean of 10 Percolator runs with consecutive seeds from 42
-    /// (or from the --seed in --percolator-args), all trained on all matches of the search;
-    /// homotypic links keep the pair score, and so does every match when the search has fewer
-    /// than 6 decoy matches. The q-values still come from each link class's TT, TD and DD
-    /// counts (no Percolator q-value or PEP, so no --psm-fdr or --pep). Cross-link rescoring
-    /// stays opt-in: it has not been shown to gain for every linker (no gain on one of two
-    /// non-cleavable DSS runs), and inter_ambiguous can be accepted with a false share above
-    /// the nominal FDR when the class is small.
+    /// (or from the --seed in --percolator-args, 1 to 20000; after 20000 they continue at 1),
+    /// all trained on all matches of the search; homotypic links keep the pair score, and so
+    /// does every match when the search has fewer than 6 decoy matches. The q-values still
+    /// come from each link class's TT, TD and DD counts (no Percolator q-value or PEP, so no
+    /// --psm-fdr or --pep). Cross-link rescoring stays opt-in: it can lose identifications
+    /// (fewer true CSMs than the pair score on one of two non-cleavable DSS runs, and mixed on
+    /// one DSSO run), and inter_ambiguous can be accepted with a false share above the nominal
+    /// FDR when the class is small.
     #[arg(long, help_heading = H_FDR)]
     pub(crate) rescore: bool,
 

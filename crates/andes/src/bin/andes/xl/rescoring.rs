@@ -314,19 +314,53 @@ pub(crate) struct RescoreRun<'a> {
     pub(crate) remedy: &'static str,
 }
 
-/// The seeds of the ensemble members whose first seed is `base`: `base`, `base + 1`, ..., wrapped
-/// into the seeds the engine accepts, 1 to `output::PERCOLATOR_MAX_SEED`.
+/// The seeds of the ensemble members whose first seed is `base`, itself a seed the engine
+/// accepts (1 to `output::PERCOLATOR_MAX_SEED`; `--rescore-seed` and [`search_seed`] check
+/// it): `base`, `base + 1`, ..., continuing at 1 after `output::PERCOLATOR_MAX_SEED`.
 pub(crate) fn member_seeds(base: u64) -> impl Iterator<Item = u64> {
     let max = output::PERCOLATOR_MAX_SEED;
-    (0..RESCORE_ENSEMBLE_SIZE as u64).map(move |i| base.wrapping_sub(1).wrapping_add(i) % max + 1)
+    debug_assert!(
+        (1..=max).contains(&base),
+        "base seed {base} outside 1..={max}"
+    );
+    (0..RESCORE_ENSEMBLE_SIZE as u64).map(move |i| (base - 1 + i) % max + 1)
+}
+
+/// The seeds `seeds` for the log, as runs of consecutive seeds: `42..51`, or
+/// `19995..20000, 1..4` where they continue at 1.
+fn seed_runs(seeds: &[u64]) -> String {
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for &s in seeds {
+        match runs.last_mut() {
+            Some((_, last)) if *last + 1 == s => *last = s,
+            _ => runs.push((s, s)),
+        }
+    }
+    runs.iter()
+        .map(|&(a, b)| {
+            if a == b {
+                a.to_string()
+            } else {
+                format!("{a}..{b}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The engine arguments of the ensemble member with `seed`: `extra` with any seed it holds
+/// replaced by `--seed <seed>`.
+fn member_args(extra: &[String], seed: u64) -> Vec<String> {
+    let mut args = extra.to_vec();
+    crate::dia::study::set_seed(&mut args, seed);
+    args
 }
 
 /// The score of every row that the Percolator run with `seed` scored in the pooled PIN `pin`,
 /// targets and decoys, by pooled `SpecId`. Both result files are read before it returns, so the
 /// next member's run can write over them.
 fn run_model(run: &RescoreRun<'_>, pin: &Path, seed: u64) -> Result<HashMap<String, f64>, String> {
-    let mut args = run.extra.to_vec();
-    crate::dia::study::set_seed(&mut args, seed);
+    let args = member_args(run.extra, seed);
     let mut scored =
         output::run_percolator_pooled(run.backend, pin, &args).map_err(|e| format!("{e}"))?;
     let decoys = output::decoy_results_path(pin);
@@ -454,8 +488,7 @@ where
     } else {
         format!("{} runs", thousands(pins.len()))
     };
-    let seeds: Vec<u64> = member_seeds(run.seed).collect();
-    let (first, last) = (seeds[0], seeds[seeds.len() - 1]);
+    let seeds = seed_runs(&member_seeds(run.seed).collect::<Vec<_>>());
     for (model, classes) in wanted {
         let pooled = pool_pins(pins, &layout, &model.dropped, &pin)?;
         if pooled.decoys < MIN_POOL_DECOYS {
@@ -506,7 +539,7 @@ where
         log::info!(
             target: target,
             "{} rescored by the mean of {RESCORE_ENSEMBLE_SIZE} Percolator models (seeds \
-             {first}..{last}) trained on the {} CSMs of {trained_on}: {} CSMs ({} without a \
+             {seeds}) trained on the {} CSMs of {trained_on}: {} CSMs ({} without a \
              score, ranked last) [{:.1}s]",
             model.what,
             thousands(pooled.rows),
@@ -680,18 +713,43 @@ fn side_of(p: &XlPeptide, prepared: &PreparedSearch) -> (Vec<u8>, Vec<String>) {
     (bare, proteins)
 }
 
+/// The seed of the first ensemble member of a search's cross-link rescoring: the seed in the
+/// user's Percolator arguments `percolator_args` (`--percolator-args`; `--seed N`, `--seed=N`
+/// or `-S N`), else andes' default Percolator seed. A seed that is not an integer from 1 to
+/// `output::PERCOLATOR_MAX_SEED` is an error, as the engine would reject it.
+pub(crate) fn search_seed(percolator_args: &str) -> Result<u64, String> {
+    let user: Vec<String> = percolator_args
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let Some(value) = crate::dia::score::seed_value(&user) else {
+        return Ok(crate::dia::score::percolator_seed(&user));
+    };
+    let max = output::PERCOLATOR_MAX_SEED;
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|s| (1..=max).contains(s))
+        .ok_or_else(|| {
+            format!(
+                "--percolator-args: --seed must be an integer from 1 to {max}, got '{value}' \
+                 (cross-link rescoring starts its {RESCORE_ENSEMBLE_SIZE} Percolator runs at it)"
+            )
+        })
+}
+
 /// The engine arguments of a search's cross-link rescoring and the seed of its first ensemble
-/// member, from the user's Percolator arguments `percolator_args` (`--percolator-args`): those
-/// arguments without a seed, with `--num-threads` set to `threads` unless they set it; the seed
-/// is theirs when they give one, else andes' default Percolator seed.
-fn search_engine_args(percolator_args: &str, threads: usize) -> (Vec<String>, u64) {
+/// member ([`search_seed`]), from the user's Percolator arguments `percolator_args`
+/// (`--percolator-args`): those arguments without a seed, with `--num-threads` set to
+/// `threads` unless they set it.
+fn search_engine_args(percolator_args: &str, threads: usize) -> Result<(Vec<String>, u64), String> {
+    let seed = search_seed(percolator_args)?;
     let mut user: Vec<String> = percolator_args
         .split_whitespace()
         .map(str::to_string)
         .collect();
-    let seed = crate::dia::score::percolator_seed(&user);
     crate::dia::study::remove_seed(&mut user);
-    (output::percolator_args_with_threads(&user, threads), seed)
+    Ok((output::percolator_args_with_threads(&user, threads), seed))
 }
 
 /// The scores of a search's CSMs: the pair score, or with `--rescore` the class models of
@@ -756,7 +814,7 @@ pub(crate) fn rescore_search(
     let scratch = crate::cli::dir_or_output_dir(cli.temp_dir.as_deref(), pin);
     let backend = crate::search::percolator_backend(cli, &scratch)?;
     log::info!(target: "xl", "Percolator backend = {}", backend.describe());
-    let (extra, seed) = search_engine_args(&cli.percolator_args, cli.threads);
+    let (extra, seed) = search_engine_args(&cli.percolator_args, cli.threads)?;
     let dir = tempfile::Builder::new()
         .prefix("andes-xl-rescore-")
         .tempdir_in(&scratch)

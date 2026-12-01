@@ -567,12 +567,14 @@ pub(crate) fn study_runs(quant_dir: &Path) -> Result<Vec<String>, String> {
     Ok(stems)
 }
 
-/// Removes any seed (`--seed N`, `-S N`) from the rescoring arguments.
+/// Removes any seed (`--seed N`, `--seed=N`, `-S N`) from the rescoring arguments.
 pub(crate) fn remove_seed(args: &mut Vec<String>) {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--seed" || args[i] == "-S" {
             args.drain(i..(i + 2).min(args.len()));
+        } else if args[i].starts_with("--seed=") {
+            args.remove(i);
         } else {
             i += 1;
         }
@@ -1176,6 +1178,15 @@ mod tests {
         let mut args = vec!["--seed".to_string(), "7".into(), "--trainFDR".into(), "0.05".into()];
         set_seed(&mut args, 3);
         assert_eq!(args, ["--trainFDR", "0.05", "--seed", "3"]);
+        let mut args = vec![
+            "--seed=7".to_string(),
+            "-F".into(),
+            "0.05".into(),
+            "-S".into(),
+            "9".into(),
+        ];
+        set_seed(&mut args, 3);
+        assert_eq!(args, ["-F", "0.05", "--seed", "3"]);
         let mut args = Vec::new();
         set_seed(&mut args, 42);
         assert_eq!(args, ["--seed", "42"]);

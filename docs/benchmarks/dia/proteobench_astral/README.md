@@ -595,8 +595,9 @@ analyte the ion carries in every run:
   profile (apex ± 4), −0.02 for its signal outside the apex ± 2 relative to theirs, and +0.07
   for 1 − its correlation with their trace. These three features track the stored co-elution
   correlation (rank correlation 0.84–0.95 for two of them), so the stored correlation already
-  holds what the traces say about shape. A likely reason is that interference large enough to
-  matter comes from an analyte that co-elutes closely, so its trace looks like the precursor's.
+  holds what the traces say about shape. A likely reason that none of them predicts b is that
+  interference large enough to matter comes from an analyte that co-elutes closely, so its trace
+  looks like the precursor's.
   What is left is evidence from other analytes (fragments shared with co-eluting precursors),
   which is the joint-deconvolution route.
 

@@ -37,7 +37,7 @@ Each stage and where it lives:
 | Index and match | `crates/search` | `fragments/index.rs`, `precursor/matching.rs`, `engine.rs` |
 | Features and learned scores | `crates/scoring` | `features/fragment.rs`, `gbdt.rs`, `rt.rs` |
 | PIN | `crates/output` | `pin.rs` |
-| Rescoring | `crates/rescore` | `run.rs`, `svm.rs`, `pep.rs` |
+| Rescoring | `crates/rescore`, `crates/learn` | `run.rs`, `svm.rs`; `pep.rs`, `tdc.rs` |
 | Protein inference | `crates/output` | `protein_inference.rs` |
 | Quantification | `crates/quant` | `xic.rs`, `lfq.rs`, `isobaric.rs`, `library.rs` |
 | Tables and views | `crates/output` | `qpx.rs`, `pg_parquet.rs`, `quant_out.rs` |

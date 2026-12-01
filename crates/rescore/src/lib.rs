@@ -10,7 +10,6 @@ mod direction;
 mod folds;
 mod merge;
 mod normalize;
-mod pep;
 mod pin;
 mod run;
 mod scores;
@@ -18,7 +17,7 @@ mod svm;
 mod text;
 mod write;
 
-use learn::{budget, codec, pread, store};
+use learn::{budget, codec, pep, pread, store};
 
 pub use learn::RowId;
 

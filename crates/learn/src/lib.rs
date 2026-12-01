@@ -4,8 +4,10 @@
 
 pub mod budget;
 pub mod codec;
+pub mod format;
 pub mod matrix;
 pub mod norm;
+pub mod pep;
 pub mod pread;
 pub mod store;
 pub mod tdc;

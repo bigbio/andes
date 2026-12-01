@@ -166,7 +166,6 @@ crates/rescore/src/direction.rs	1
 crates/rescore/src/folds.rs	1
 crates/rescore/src/merge.rs	1
 crates/rescore/src/normalize.rs	1
-crates/rescore/src/pep.rs	1
 crates/rescore/src/pin.rs	1
 crates/rescore/src/run.rs	1
 crates/rescore/src/scores.rs	1

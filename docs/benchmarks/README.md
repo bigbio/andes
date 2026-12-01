@@ -13,7 +13,7 @@ leaderboard. Each page gives the date and the andes commit behind each row.
 | this page | summary of every benchmark, opt-in modes |
 | [Identification](identification.md) | Astral, TMT (low- and high-res), UPS1, phospho, timsTOF, glyco PXD005553; cost on one host |
 | [Open search, PXD001468](open_search/README.md) | simulated substitutions (Yu et al. 2020): recovery and localization |
-| [Open search compared](open_search/compare.md) | andes against Sage locally, MSFragger LOS published, and the paper's totals |
+| [Open search compared](open_search/compare.md) | andes against MSFragger LOS and Sage locally, and the paper's published totals |
 | [Glycoproteomics, PXD065680](glyco/pxd065680.md) | five published glyco tools on one file |
 | [Label-free quantification](lfq.md) | ProteoBench, eight truth designs, a 500-run study |
 | [Glycopeptide LFQ, PXD005553](glyco/quant_mouse_liver/README.md) | label-free quantification and match between runs of glycopeptides |

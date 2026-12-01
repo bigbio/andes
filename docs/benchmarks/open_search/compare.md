@@ -145,7 +145,8 @@ same statistic: the paper's Type 2 is judged against its Comet ∩ MS-GF+ list, 
 andes narrow search; and the paper computes the share over all PSMs. Read the difference as a
 direction, not a ranking.
 
-MSFragger was not run locally (no directly runnable configuration on this host).
+MSFragger is also run locally on the same file and our substituted database (Tier 1: 4,744
+containing PSMs at 1%); the 5,320 above are the paper's own numbers on its substituted database.
 
 ## Tier 3: the paper's totals over 24 files (context only)
 

@@ -80,15 +80,15 @@ slightly harder).
 ## Comparison with other tools
 
 The paper's published totals, the same-file comparison with a local MSFragger LOS run and the local
-Sage run are on one page: [`../compare.md`](../compare.md). In short, on this file andes reports 6,301
-substitution-containing PSMs against MSFragger LOS's published 5,320 and Sage 0.14.6's locally
-measured 2,790; on the 8,555 truth cases the offsets are recovered for 4,347 (andes) and 1,580
-(Sage). The tools differ in substituted database, FDR procedure and — for Sage — the lack of a
+Sage run are on one page: [`../compare.md`](../compare.md). In short, on this file andes reports
+6,315 substitution-containing PSMs against MSFragger LOS's 4,744 (local) or 5,320 (published, its
+own database) and Sage 0.14.6's locally measured 2,790; on the 8,537 truth cases the offsets are
+recovered for 4,354 (andes), 3,086 (MSFragger) and 1,580 (Sage). The tools differ in substituted database, FDR procedure and — for Sage — the lack of a
 monoisotopic precursor correction, so the page separates like-for-like columns from context.
 
 Parameter optimization: the paper reports an average +10% PSMs across four datasets from mass
 calibration plus parameter optimization (its benchmark search used 20 ppm and 100 peaks); andes
-`--optimize` on one file gives +5.2% (23,053 → 24,261 PSMs). The two procedures optimize
+`--optimize` on one file gives +5.2% (23,020 → 24,261 PSMs). The two procedures optimize
 different knobs (the paper searches fragment tolerance and peak count after a 2-D m/z/RT
 calibration; andes searches precursor tolerance, top-N and charge range, and measures the
 fragment window from the run).
@@ -97,12 +97,12 @@ fragment window from the run).
 
 | reference search | open search | reference PSMs | truth cases | open PSMs | same peptide | offset within 0.02 Da | site correct / called | median offset error |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| default 20 ppm | open search | 23,053 | 8,555 | 20,160 | 4,567 (53.4%) | **4,128 (48.3%)** | 2,056 / 2,283 (90.1%) | 0.00071 Da |
-| **`--optimize` (50 ppm)** | open search | 24,261 | 8,870 | 20,160 | 4,610 (52.0%) | 4,154 (46.8%) | 2,063 / 2,296 (89.9%) | 0.00071 Da |
+| default 20 ppm | open search | 23,020 | 8,537 | 20,167 | 4,573 (53.5%) | **4,129 (48.4%)** | 2,052 / 2,284 (89.8%) | 0.0007 Da |
+| **`--optimize` (50 ppm)** | open search | 24,261 | 8,888 | 20,167 | 4,618 (52.0%) | 4,158 (46.8%) | 2,062 / 2,298 (89.7%) | 0.0007 Da |
 
-The rates use their own truth denominator (8,555 vs 8,870): the optimized reference search
-finds 5.2% more identifications, and the 315 extra single-substitution cases are harder than
-average, so the rate is slightly lower while the recovered count is higher (4,154 vs 4,128).
+The rates use their own truth denominator (8,537 vs 8,888): the optimized reference search
+finds 5.2% more identifications, and the 351 extra single-substitution cases are harder than
+average, so the rate is slightly lower while the recovered count is higher (4,158 vs 4,129).
 The open search is the same run in both rows; only the reference (truth) search differs. An
 earlier development A/B (regular vs shifted votes, pre-review code) is in the section above.
 
@@ -110,17 +110,17 @@ Reference-search settings, same file:
 
 | reference setting | reference PSMs at 1% | truth cases | note |
 |---|---:|---:|---|
-| default 20 ppm | 23,053 | 8,555 | |
-| `--precursor-cal auto` | 21,089 | — | tightens 20 ppm to 4.24 ppm, **−8.5%** |
-| `--optimize` | 24,261 | 8,870 | picks 50 ppm on a strided 5,000-spectrum sample, **+5.2%** |
+| default 20 ppm | 23,020 | 8,537 | |
+| `--precursor-cal auto` | 21,062 | — | tightens 20 ppm to 4.24 ppm, **−8.5%** |
+| `--optimize` | 24,261 | 8,888 | picks 50 ppm on a strided 5,000-spectrum sample, **+5.2%** |
 
 ## Parameter search on the reference search
 
-`--optimize` (a strided 5,000-spectrum sample) chose **50 ppm** (top-N 10, charge 2..=3) for the
-reference search, where the tuned default is 20 ppm, and the reference's Percolator run then had
-**24,261 PSMs at 1%** instead of 23,053 (+5.2%). With that larger truth set (8,870
-single-substitution cases) the open search recovers 4,154 (**46.8%**) with the offset within
-0.02 Da, and 2,063 of 2,296 called sites (**89.9%**) are the substituted residue.
+`--optimize` (a strided 5,000-spectrum sample) chose **50 ppm** (top-N 10, charge 2..=5) for the
+reference search, where the tuned default is 20 ppm, and the reference's rescoring then had
+**24,261 PSMs at 1%** instead of 23,020 (+5.2%). With that larger truth set (8,888
+single-substitution cases) the open search recovers 4,158 (**46.8%**) with the offset within
+0.02 Da, and 2,062 of 2,298 called sites (**89.7%**) are the substituted residue.
 
 The gain is not automatic: a sample of the *first* 1,000 spectra preferred 5 ppm, which lost 7%
 of the full file's PSMs. The grid needs a sample spread across the file and the native
@@ -143,11 +143,11 @@ feature tolerance and node-score window from confident matches), and the open se
 the MS1 monoisotopic correction. Its **precursor** calibration (`--precursor-cal auto`) is a
 file-wide ppm shift followed by a tightened window; it is off by default and was not used here —
 enabling it on the reference search tightens 20 ppm to 4.24 ppm, costs 16 s, and **loses 8.5% of
-the PSMs** (23,053 → 21,089), matching its documented behaviour on the UPS1 benchmark (−7.6%).
+the PSMs** (23,020 → 21,062), matching its documented behaviour on the UPS1 benchmark (−7.6%).
 The paper's supervised m/z- and RT-dependent mass calibration and its parameter-grid
 optimization have no andes equivalent.
 
-The 4,128 recovered offsets are 48.3% of the 8,555 truth cases but only 20% of the 20,160 open
+The 4,129 recovered offsets are 48.4% of the 8,537 truth cases but only 20% of the 20,167 open
 PSMs: most open-search PSMs are background matches, which is expected when the whole proteome is
 eligible at every offset.
 
@@ -173,8 +173,8 @@ it against the same truth. The scripts take no hardcoded host paths.
 - The substituted database is the one already present in the PXD001468 download; its
   substitution rate (~1.3% of residues) is the design used here, not a re-run of the paper's
   generator.
-- Variable-mod reference peptides are excluded, so 3,808 of the 23,053 reference PSMs are not
-  scored; 11,583 more are excluded because their span has zero or several substitutions.
+- Variable-mod reference peptides are excluded, so 3,577 of the 23,020 reference PSMs are not
+  scored; 10,906 more are excluded because their span has zero or several substitutions.
 - The open search's FDR is nominal (target-decoy), not entrapment-measured.
 - The Sage arm is one configuration of its wide-window search (20 ppm fragments, Sage defaults for
   scoring), scored by Sage's own q-value rather than Percolator, and it does not localise offsets.

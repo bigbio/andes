@@ -1,6 +1,7 @@
 //! The evidence a cross-link spectrum match is assembled from once its peptide pair is chosen:
-//! the CSM of the best candidate pair of a spectrum, and the rescores of each peptide on the
-//! spectrum without the peaks the linker's stubs or the partner explain.
+//! the CSM of the best candidate pair of a spectrum, the rescores of each peptide on the
+//! spectrum without the peaks the linker's stubs or the partner explain, and the fragment
+//! evidence of the two peptides (`fragments`).
 
 use model::peptide::Peptide;
 use model::spectrum::Spectrum;
@@ -9,6 +10,7 @@ use xl::crosslinker::{Crosslinker, ISOTOPE_SPACING, PROTON};
 use xl::decoy::PairClass;
 use xl::doublet::DoubletMass;
 
+use super::fragments::{csm_frag_features, CsmFragFeatures};
 use super::stub_mods::StubMods;
 use super::{
     doublet_at, is_intra, link_sites_adjacent, orientation, with_link_mass, Cand, Csm, PairKey,
@@ -74,6 +76,7 @@ pub(super) fn best_csm(
     let pb = &table.peptides[beta.pep as usize];
     let theo =
         pa.peptide.mass() + pb.peptide.mass() + linker.intact + c.pair.iso as f64 * ISOTOPE_SPACING;
+    let (rescores, frag) = csm_evidence(ctx, spec, prepared, table, &alpha, &beta, linker, mods);
     let csm = Csm {
         alpha,
         beta,
@@ -91,7 +94,8 @@ pub(super) fn best_csm(
         n_mass_pairs,
         alpha_doublet: doublet_at(doublets, pa.peptide.mass(), cfg),
         beta_doublet: doublet_at(doublets, pb.peptide.mass(), cfg),
-        rescores: rescores(spec, prepared, z, table, &alpha, &beta, linker, mods),
+        rescores,
+        frag,
         charge: z,
     };
     Some((csm, pairs))
@@ -157,25 +161,44 @@ fn rescore(
         .collect()
 }
 
+/// The rescores and the fragment evidence of the CSM of `alpha` and `beta`, from the two
+/// peptides with the link on them, built once; both default when a hit's link form has no mass
+/// with its partner.
 #[allow(clippy::too_many_arguments)]
-fn rescores(
+fn csm_evidence(
+    ctx: &SpecCtx<'_>,
     spec: &Spectrum,
     prepared: &PreparedSearch<'_>,
-    z: u8,
     table: &XlCandidates,
     alpha: &PeptideHit,
     beta: &PeptideHit,
     linker: &Crosslinker,
     mods: &StubMods,
-) -> Rescores {
+) -> (Rescores, CsmFragFeatures) {
     let ma = table.index.mass(alpha.pep);
     let mb = table.index.mass(beta.pep);
     let (Some(pa), Some(pb)) = (
         hit_peptide(table, alpha, mb, linker, mods),
         hit_peptide(table, beta, ma, linker, mods),
     ) else {
-        return Rescores::default();
+        return Default::default();
     };
+    let rescores = rescores(spec, prepared, ctx.z, linker, [ma, mb], [&pa, &pb]);
+    let frag = csm_frag_features(&ctx.ss, ctx.scorer, ctx.z, (&pa, alpha), (&pb, beta));
+    (rescores, frag)
+}
+
+/// The scores of the two linked peptides `pa` and `pb` (of bare masses `ma` and `mb`) on the
+/// spectrum without the stub peaks of either, and each on the spectrum without the other's
+/// b/y peaks.
+fn rescores(
+    spec: &Spectrum,
+    prepared: &PreparedSearch<'_>,
+    z: u8,
+    linker: &Crosslinker,
+    [ma, mb]: [f64; 2],
+    [pa, pb]: [&Peptide; 2],
+) -> Rescores {
     let max_z = z.saturating_sub(1).max(1);
     let tol = prepared.fragment_tolerance_da;
     let mut stubs = Vec::new();
@@ -188,19 +211,19 @@ fn rescores(
             }
         }
     }
-    let ns = rescore(&without_peaks(spec, &stubs, tol), prepared, z, &[&pa, &pb]);
+    let ns = rescore(&without_peaks(spec, &stubs, tol), prepared, z, &[pa, pb]);
     let frag_z = max_z.min(2);
     let da = rescore(
-        &without_peaks(spec, &by_ions(&pb, frag_z), tol),
+        &without_peaks(spec, &by_ions(pb, frag_z), tol),
         prepared,
         z,
-        &[&pa],
+        &[pa],
     );
     let db = rescore(
-        &without_peaks(spec, &by_ions(&pa, frag_z), tol),
+        &without_peaks(spec, &by_ions(pa, frag_z), tol),
         prepared,
         z,
-        &[&pb],
+        &[pb],
     );
     Rescores {
         alpha_no_stubs: ns[0],

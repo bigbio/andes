@@ -869,6 +869,7 @@ mod tests {
                 alpha_doublet: None,
                 beta_doublet: None,
                 rescores: Default::default(),
+                frag: Default::default(),
                 charge: 3,
             }),
             oracle: None,

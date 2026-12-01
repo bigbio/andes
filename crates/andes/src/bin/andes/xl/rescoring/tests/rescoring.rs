@@ -521,6 +521,7 @@ fn result_with(spec_idx: usize, pair_score: Option<f32>) -> XlSpectrumResult {
             alpha_doublet: None,
             beta_doublet: None,
             rescores: Default::default(),
+            frag: Default::default(),
             charge: 3,
         }),
         oracle: None,

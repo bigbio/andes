@@ -19,8 +19,10 @@ use crate::fragments::index::ChunkFragmentIndex;
 use crate::engine::PreparedSearch;
 
 mod evidence;
+mod fragments;
 mod orientation;
 mod stub_mods;
+pub use fragments::{CsmFragFeatures, PeptideFragFeatures};
 use stub_mods::StubMods;
 
 #[derive(Debug, Clone)]
@@ -457,6 +459,8 @@ pub struct Csm {
     pub alpha_doublet: Option<DoubletMass>,
     pub beta_doublet: Option<DoubletMass>,
     pub rescores: Rescores,
+    /// The fragment evidence of the two peptides, for rescoring; the CSM score does not use it.
+    pub frag: CsmFragFeatures,
     pub charge: u8,
 }
 

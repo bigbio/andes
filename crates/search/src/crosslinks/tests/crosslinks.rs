@@ -233,6 +233,7 @@ fn trial(z: u8, pair: &str, score: f32, second: Option<(&str, f32)>) -> XlSpectr
             alpha_doublet: None,
             beta_doublet: None,
             rescores: Default::default(),
+            frag: Default::default(),
             charge: z,
         }),
         oracle: None,

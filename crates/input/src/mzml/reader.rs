@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::BufRead;
+use std::sync::Arc;
 
 use quick_xml::{events::Event, Reader};
 
@@ -132,7 +133,7 @@ pub struct MzMLReader<R: BufRead> {
     strict: bool,
     skipped: usize,
     skipped_errors: Vec<String>,
-    param_groups: HashMap<String, Vec<CvParamInfo>>,
+    param_groups: Arc<HashMap<String, Vec<CvParamInfo>>>,
     active_group: Option<(String, Vec<CvParamInfo>)>,
 }
 
@@ -163,12 +164,15 @@ impl<R: BufRead> MzMLReader<R> {
             strict: false,
             skipped: 0,
             skipped_errors: Vec::new(),
-            param_groups: HashMap::new(),
+            param_groups: Arc::default(),
             active_group: None,
         }
     }
 
-    pub(super) fn with_param_groups(mut self, groups: HashMap<String, Vec<CvParamInfo>>) -> Self {
+    pub(super) fn with_param_groups(
+        mut self,
+        groups: Arc<HashMap<String, Vec<CvParamInfo>>>,
+    ) -> Self {
         self.param_groups = groups;
         self
     }
@@ -309,7 +313,16 @@ impl<R: BufRead> MzMLReader<R> {
                 .is_some_and(|sb| sb.selected_ions == 1)
     }
 
-    fn apply_cv_param(&mut self, cv: CvParamInfo) {
+    /// Applies the cvParams of the referenceable param group `id`; an unknown id adds nothing.
+    /// The group map is shared with the other readers of the file, so only its `Arc` is cloned.
+    fn apply_param_group(&mut self, id: &str) {
+        let groups = Arc::clone(&self.param_groups);
+        for cv in groups.get(id).into_iter().flatten() {
+            self.apply_cv_param(cv);
+        }
+    }
+
+    fn apply_cv_param(&mut self, cv: &CvParamInfo) {
         let (state, first_ion) = (self.state, self.in_first_selected_ion());
         let (in_scan, activation) = (
             matches!(state, State::Scan | State::Spectrum),
@@ -567,11 +580,7 @@ impl<R: BufRead> MzMLReader<R> {
                         }
                         b"referenceableParamGroupRef" if self.current.is_some() => {
                             if let Some(id) = attr_str(e, b"ref") {
-                                if let Some(cvs) = self.param_groups.get(&id).cloned() {
-                                    for cv in cvs {
-                                        self.apply_cv_param(cv);
-                                    }
-                                }
+                                self.apply_param_group(&id);
                             }
                         }
                         b"spectrum" => {
@@ -641,22 +650,18 @@ impl<R: BufRead> MzMLReader<R> {
                             if let Some((_, list)) = self.active_group.as_mut() {
                                 list.push(cv);
                             } else {
-                                self.apply_cv_param(cv);
+                                self.apply_cv_param(&cv);
                             }
                         }
                     } else if tag == b"referenceableParamGroupRef" && self.current.is_some() {
                         if let Some(id) = attr_str(e, b"ref") {
-                            if let Some(cvs) = self.param_groups.get(&id).cloned() {
-                                for cv in cvs {
-                                    self.apply_cv_param(cv);
-                                }
-                            }
+                            self.apply_param_group(&id);
                         }
                     } else if tag == b"userParam" && self.state == State::Activation {
                         if let Some(accession) =
                             attr_str(e, b"name").and_then(|n| activation_user_param_accession(&n))
                         {
-                            self.apply_cv_param(CvParamInfo {
+                            self.apply_cv_param(&CvParamInfo {
                                 accession: accession.to_string(),
                                 value: String::new(),
                                 unit_accession: String::new(),
@@ -697,7 +702,7 @@ impl<R: BufRead> MzMLReader<R> {
                     match tag.as_slice() {
                         b"referenceableParamGroup" if self.state == State::Outside => {
                             if let Some((id, list)) = self.active_group.take() {
-                                self.param_groups.insert(id, list);
+                                Arc::make_mut(&mut self.param_groups).insert(id, list);
                             }
                         }
                         b"spectrum" => {

@@ -10,6 +10,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use learn::folds::{HashMix, HashedFolds};
+use learn::seed::{Purpose, SeedScheme, Seeds};
 use model_train::gbdt::train::{train_gbdt_from, Dataset, TrainParams, MIN_VAL_AUC};
 use output::dia::pass2::Pass2Table;
 use output::PercolatorPsm;
@@ -168,9 +169,13 @@ pub(crate) fn learned_score(
     let nf = names.len();
     let p = params();
     let min_pos = min_fold_positives(&p);
+    let seeds = Seeds {
+        root: seed,
+        scheme: SeedScheme::DiaV1,
+    };
     let folds = HashedFolds {
         k: FOLDS as usize,
-        seed,
+        seed: seeds.of(Purpose::Folds),
         mix: HashMix::GoldenMul,
     };
     let fold: Vec<u64> = key.iter().map(|&k| folds.fold_of(k) as u64).collect();
@@ -206,7 +211,12 @@ pub(crate) fn learned_score(
                     pr.n_rounds = WARM_ROUNDS;
                 }
                 let init = prev[f as usize].clone();
-                let m = train_gbdt_from(&ds, &pr, seed ^ (round as u64) << 8 ^ f, init)
+                let fit = Purpose::Fit {
+                    fold: f as usize,
+                    round,
+                    member: 0,
+                };
+                let m = train_gbdt_from(&ds, &pr, seeds.of(fit), init)
                     .map_err(|e| format!("fold {f}: {e:?}"))?;
                 let held: Vec<usize> = (0..n).filter(|&i| fold[i] == f).collect();
                 let out: Vec<(usize, f32)> = held

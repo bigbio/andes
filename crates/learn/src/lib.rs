@@ -13,6 +13,7 @@ pub mod norm;
 pub mod pep;
 pub mod pread;
 pub mod sample;
+pub mod seed;
 pub mod store;
 pub mod strata;
 pub mod tdc;

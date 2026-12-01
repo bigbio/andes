@@ -1,6 +1,7 @@
 use learn::antitone::{logit, logit_shift, sigmoid, PepBuilder, PepSteps};
 use learn::folds::{FoldMapId, HashMix, HashedFolds};
 use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
+use learn::seed::{Purpose, SeedScheme, Seeds};
 use learn::strata::{eb_cut, stratum_kappa, StratumWalk};
 use learn::walk::{canonical, walk_scores, SortedMerge, Steps};
 use model_train::gbdt::train::{train_gbdt, Dataset, TrainParams};
@@ -93,10 +94,17 @@ pub struct FdrCounts {
     pub no_q: usize,
 }
 
+pub fn transfer_seeds(seed: u64) -> Seeds {
+    Seeds {
+        root: seed,
+        scheme: SeedScheme::TransferV1,
+    }
+}
+
 pub fn transfer_folds(seed: u64) -> HashedFolds {
     HashedFolds {
         k: N_FOLDS,
-        seed,
+        seed: transfer_seeds(seed).of(Purpose::Folds),
         mix: HashMix::Splitmix,
     }
 }
@@ -139,7 +147,7 @@ fn train_fold(
         n_features: nf,
         feature_names: scoring_crate::gbdt::indexed_feature_names(nf as u32),
     };
-    train_gbdt(&ds, params, seed.wrapping_add(fold as u64 + 1))
+    train_gbdt(&ds, params, seed)
         .map_err(|e| format!("fold {fold}: {e:?}"))
 }
 
@@ -147,14 +155,6 @@ pub struct FoldModels {
     folds: HashedFolds,
     models: Vec<Vec<GbdtPeakModel>>,
     pub failed_folds: Vec<String>,
-}
-
-pub fn member_seed(seed: u64, m: usize) -> u64 {
-    if m == 0 {
-        seed
-    } else {
-        sample_hash(m as u64, seed ^ 0x6d65_6d62_6572_7321)
-    }
 }
 
 pub fn train_folds(rows: &[FdrRow], seed: u64) -> FoldModels {
@@ -192,7 +192,14 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
         .collect();
     let fitted: Vec<Result<GbdtPeakModel, String>> = jobs
         .par_iter()
-        .map(|&(f, m)| train_fold(sets[m], &folds[m], nf, f, member_seed(seed, m), params))
+        .map(|&(f, m)| {
+            let fit = Purpose::Fit {
+                fold: f,
+                round: 0,
+                member: m,
+            };
+            train_fold(sets[m], &folds[m], nf, f, transfer_seeds(seed).of(fit), params)
+        })
         .collect();
     let mut models: Vec<Vec<GbdtPeakModel>> = (0..N_FOLDS).map(|_| Vec::new()).collect();
     let mut errors: Vec<Vec<String>> = vec![Vec::new(); N_FOLDS];

@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use learn::seed::Purpose;
 use output::mbr::{write_mbr_validation, Accepted, EvidenceType, MbrValidation, VALIDATION_Q};
 use quant::align::RunMap;
 use quant::claims::Claim;
@@ -26,7 +27,7 @@ use crate::quant::mbr::{
     row_width_weight, weigh_widths, whole_pattern, width_deviation, ExtractRow, Role,
 };
 use crate::transfers::{
-    member_seed, row_unit, sample_hash, train_bagged_folds, train_folds, transfer_train_params,
+    row_unit, sample_hash, train_bagged_folds, train_folds, transfer_seeds, transfer_train_params,
     Estimate, FdrCounts, FdrRow, FoldModels, FoldScores, QValues, TrainingSample,
     TRANSFER_FEATURES,
 };
@@ -270,8 +271,9 @@ fn normalisation_cells(
     limits: &FinalizeLimits,
     seed: u64,
 ) -> Result<TrainingSample<Key, (NormCell, Option<f64>)>, String> {
-    let cells: Mutex<TrainingSample<Key, (NormCell, Option<f64>)>> =
-        Mutex::new(TrainingSample::new(limits.max_norm_cells, seed));
+    let cells: Mutex<TrainingSample<Key, (NormCell, Option<f64>)>> = Mutex::new(
+        TrainingSample::new(limits.max_norm_cells, transfer_seeds(seed).of(Purpose::Sample)),
+    );
     for_each_block(
         source,
         false,
@@ -391,6 +393,7 @@ pub(crate) fn finalize_stream(
 
     let t0 = Instant::now();
     let w_stride = (w_seen / WRONG_CALIBRATION_ROWS + 1) as u64;
+    let w_seed = transfer_seeds(seed).of(Purpose::Sample);
     let w_held: Mutex<Vec<(f32, bool)>> = Mutex::new(Vec::new());
     let strata = idx.strata();
     let t_store = ScoreStore::new("transfer", dir, limits.max_held_scores, seed, strata);
@@ -446,7 +449,7 @@ pub(crate) fn finalize_stream(
             let mut xs = Vec::new();
             let mut precursors = Vec::new();
             for r in rows {
-                if sample_hash(row_unit(r.precursor, r.run), seed) % w_stride != 0 {
+                if sample_hash(row_unit(r.precursor, r.run), w_seed) % w_stride != 0 {
                     continue;
                 }
                 if let Some((y, x)) = pseudo_example(r, &ctx, &idx) {
@@ -963,14 +966,15 @@ fn train_transfer_models(
         .map(|m| {
             Mutex::new(TrainingSample::new(
                 limits.max_train_rows,
-                member_seed(seed, m),
+                transfer_seeds(seed).of(Purpose::Member(m)),
             ))
         })
         .collect();
+    let sample_seed = transfer_seeds(seed).of(Purpose::Sample);
     let i_sample: Mutex<TrainingSample<Key, FdrRow>> =
-        Mutex::new(TrainingSample::new(limits.max_train_rows, seed));
+        Mutex::new(TrainingSample::new(limits.max_train_rows, sample_seed));
     let w_sample: Mutex<TrainingSample<Key, FdrRow>> =
-        Mutex::new(TrainingSample::new(limits.max_train_rows, seed));
+        Mutex::new(TrainingSample::new(limits.max_train_rows, sample_seed));
     let w_seen = AtomicUsize::new(0);
     let no_features = AtomicUsize::new(0);
     let identified_no_features = AtomicUsize::new(0);

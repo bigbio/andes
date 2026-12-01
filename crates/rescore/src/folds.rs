@@ -1,5 +1,6 @@
 use crate::pin::RowMeta;
 use learn::folds::{fast_uint_hash, place, FoldMap};
+use learn::seed::{Purpose, SeedScheme, Seeds};
 use rayon::prelude::*;
 
 fn scan_hash(m: &RowMeta) -> u32 {
@@ -20,7 +21,15 @@ pub fn folds_by_spectrum(meta: &[RowMeta], k: usize, seed: u64) -> Vec<u8> {
         })
         .collect();
     order.par_sort_unstable();
-    place(&order, |o| o.2, |o| o.4, k, seed)
+    place(&order, |o| o.2, |o| o.4, k, fold_seed(seed))
+}
+
+fn fold_seed(seed: u64) -> u64 {
+    Seeds {
+        root: seed,
+        scheme: SeedScheme::Percolator,
+    }
+    .of(Purpose::Folds)
 }
 
 /// The cross-validation unit of each row: the peptide sequence (`RowMeta::sequence`) of the
@@ -74,5 +83,5 @@ pub fn folds_by_precursor(meta: &[RowMeta], k: usize, seed: u64) -> Vec<u8> {
     if largest_unit(&unit) * 2 * k > n {
         return folds_by_spectrum(meta, k, seed);
     }
-    FoldMap::balanced(unit, |i| meta[i].label, k, seed).into_table()
+    FoldMap::balanced(unit, |i| meta[i].label, k, fold_seed(seed)).into_table()
 }

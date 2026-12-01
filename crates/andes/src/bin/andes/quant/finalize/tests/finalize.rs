@@ -402,6 +402,12 @@ fn tied_wrong_peak_probabilities_share_one_quant_q() {
 /// FNV-1a digest of every per-row readout of the transfer q fixture.
 const TRANSFER_FIXTURE_DIGEST: u64 = 0;
 
+/// Relative difference allowed between the PEP of spilled and of held scores. Merging sorted
+/// spill files presents tied scores in another order than one held run, so the PEP fit sums in
+/// another order; on this fixture the two differ by about 1e-15 relative while every q-value and
+/// acceptance is bit-identical.
+const PEP_ORDER_TOLERANCE: f64 = 1e-12;
+
 /// Rows of the transfer q fixture: 1,500 precursors in 4 prior strata, each with a target,
 /// two mass-shift and two RT-shift decoys, and an identity decoy for about 30 % of them. The
 /// share of true targets grows with the stratum, so the strata differ and the shrinkage is
@@ -524,43 +530,41 @@ fn the_transfer_q_fixture_matches_its_golden_with_strata_spills_and_thresholds()
         transfer_fixture_q(&rows, &strata, &scores, &models.failed_folds, usize::MAX);
     assert_eq!(none, 0);
     let bytes = transfer_fixture_bytes(&rows, &strata, &scores, &spilled);
-    let held_bytes = transfer_fixture_bytes(&rows, &strata, &scores, &held);
-    if bytes != held_bytes {
+    {
         use crate::transfers::Estimate;
-        let mut diffs = Vec::new();
         for (i, r) in rows.iter().enumerate() {
             let fam = pack_family(r.family, strata[i]);
             let s = scores[i].filter(|_| i % 97 != 0);
-            let a = (
-                spilled.q(Estimate::Pooled, r.precursor, fam, s),
-                spilled.pseudo_q(r.precursor, fam, s),
-                spilled.pep(r.precursor, fam, s),
+            let bits = |q: Option<f64>| q.map(f64::to_bits);
+            assert_eq!(
+                bits(spilled.q(Estimate::Pooled, r.precursor, fam, s)),
+                bits(held.q(Estimate::Pooled, r.precursor, fam, s)),
+                "row {i}: pooled q"
             );
-            let b = (
-                held.q(Estimate::Pooled, r.precursor, fam, s),
-                held.pseudo_q(r.precursor, fam, s),
-                held.pep(r.precursor, fam, s),
+            assert_eq!(
+                bits(spilled.pseudo_q(r.precursor, fam, s)),
+                bits(held.pseudo_q(r.precursor, fam, s)),
+                "row {i}: pseudo q"
             );
-            if a != b && diffs.len() < 5 {
-                diffs.push(format!(
-                    "row {i} family {} stratum {} score {s:?}: spilled (q, pseudo q, pep) {a:?} vs held {b:?}",
-                    r.family, strata[i]
-                ));
+            for e in [Estimate::Pooled, Estimate::WrongPeak, Estimate::MassOnly, Estimate::RtOnly] {
+                for t in [0.01, 0.05] {
+                    assert_eq!(
+                        spilled.accepts(e, r.precursor, fam, s, t),
+                        held.accepts(e, r.precursor, fam, s, t),
+                        "row {i}: {e:?} at {t}"
+                    );
+                }
+            }
+            match (spilled.pep(r.precursor, fam, s), held.pep(r.precursor, fam, s)) {
+                (Some(a), Some(b)) => assert!(
+                    (a - b).abs() <= PEP_ORDER_TOLERANCE * a.abs().max(b.abs()),
+                    "row {i}: PEP {a} spilled vs {b} held"
+                ),
+                (a, b) => assert_eq!(a.is_some(), b.is_some(), "row {i}: PEP presence"),
             }
         }
-        let (cs, ch) = (&spilled.counts, &held.counts);
-        panic!(
-            "spilled and held scores give other readouts; counts spilled (unscored {}, no_q {}, steps {}, pooled steps {}) vs held ({}, {}, {}, {}); first differing rows:\n{}",
-            cs.unscored,
-            cs.no_q,
-            spilled.steps(),
-            spilled.pooled_steps(),
-            ch.unscored,
-            ch.no_q,
-            held.steps(),
-            held.pooled_steps(),
-            diffs.join("\n")
-        );
+        assert_eq!(spilled.steps(), held.steps());
+        assert_eq!(spilled.pooled_steps(), held.pooled_steps());
     }
     let digest = model::hash::fnv1a64(&bytes);
     assert_eq!(

@@ -9,11 +9,11 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 /// FNV-1a digest of fold, `w_norm`, `w_raw` and `test_scores` bits of the 1.5 M-row study.
-const SPILL_CV_DIGEST: u64 = 0;
+const SPILL_CV_DIGEST: u64 = 0x45361b945fe3b232;
 
 /// (target rows, decoy rows, FNV-1a digest of the target, decoy and weights files) of the
 /// 1.5 M-row study.
-const SPILL_FILES: (usize, usize, u64) = (0, 0, 0);
+const SPILL_FILES: (usize, usize, u64) = (362681, 137319, 0x87888c02835ce809);
 
 /// As `SPILL_CV_DIGEST`, for the 20 M-row study.
 const SPILL_CV_DIGEST_20M: u64 = 0;

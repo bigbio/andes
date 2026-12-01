@@ -1118,10 +1118,10 @@ mod tests {
     }
 
     /// FNV-1a digest of the bits of every `dia_gb_score` of the learned-score golden.
-    const DIA_GB_SCORE_DIGEST: u64 = 0;
+    const DIA_GB_SCORE_DIGEST: u64 = 0x4c35dc1aacda00ab;
 
     /// FNV-1a digest of every byte of the precursor PIN of the learned-score golden.
-    const DIA_PRECURSOR_PIN_DIGEST: u64 = 0;
+    const DIA_PRECURSOR_PIN_DIGEST: u64 = 0xd906b6b14465327f;
 
     fn unit(i: u64) -> f32 {
         ((mix(i) >> 11) as f64 / (1u64 << 53) as f64) as f32

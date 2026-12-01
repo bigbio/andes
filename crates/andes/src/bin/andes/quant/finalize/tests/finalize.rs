@@ -398,3 +398,139 @@ fn tied_wrong_peak_probabilities_share_one_quant_q() {
         }
     }
 }
+
+/// FNV-1a digest of every per-row readout of the transfer q fixture.
+const TRANSFER_FIXTURE_DIGEST: u64 = 0;
+
+/// Rows of the transfer q fixture: 1,500 precursors in 4 prior strata, each with a target,
+/// two mass-shift and two RT-shift decoys, and an identity decoy for about 30 % of them. The
+/// share of true targets grows with the stratum, so the strata differ and the shrinkage is
+/// finite. Returns the rows and each row's stratum.
+fn transfer_fixture_rows() -> (Vec<crate::transfers::FdrRow>, Vec<u8>) {
+    use crate::transfers::{FdrRow, IDENTITY, MASS_SHIFT, RT_SHIFT, TRANSFER_FEATURES};
+    let mut g = Lcg(0x7a5f_e125);
+    let mut noise = move || {
+        (0..3)
+            .map(|_| g.below(1 << 20) as f32 / (1u32 << 20) as f32)
+            .sum::<f32>()
+            - 1.5
+    };
+    let mut pick = Lcg(0x51de_c0de);
+    let nf = TRANSFER_FEATURES.len();
+    let (mut rows, mut strata) = (Vec::new(), Vec::new());
+    for p in 0..1500u32 {
+        let stratum = ((p / 7) % 4) as u8;
+        let truth = pick.below(10) < 2 + 2 * u64::from(stratum);
+        let mut families = vec![TARGET, MASS_SHIFT, MASS_SHIFT, RT_SHIFT, RT_SHIFT];
+        if pick.below(10) < 3 {
+            families.push(IDENTITY);
+        }
+        for f in families {
+            let shift = if f == TARGET && truth { 1.0 } else { 0.0 };
+            let x: Vec<f32> = (0..nf)
+                .map(|j| noise() + if j < 6 { shift } else { 0.0 })
+                .collect();
+            rows.push(FdrRow {
+                precursor: p,
+                is_decoy: f != TARGET,
+                family: f,
+                x,
+            });
+            strata.push(stratum);
+        }
+    }
+    (rows, strata)
+}
+
+/// The fixture's scores added to a `ScoreStore` holding at most `cap` scores, 500 rows at a
+/// time, finished at thresholds 0.01 and 0.05.
+fn transfer_fixture_q(
+    rows: &[crate::transfers::FdrRow],
+    strata: &[u8],
+    scores: &[Option<f32>],
+    failed: &[String],
+    cap: usize,
+) -> (crate::transfers::QValues, usize) {
+    use crate::transfers::FoldScores;
+    let dir = tempfile::tempdir().unwrap();
+    let store = ScoreStore::new("transfer", dir.path(), cap, 11, 4);
+    let ids: Vec<usize> = (0..rows.len()).collect();
+    for piece in ids.chunks(500) {
+        let mut s = FoldScores::with_strata(11, 4);
+        for &i in piece {
+            let score = scores[i].filter(|_| i % 97 != 0);
+            s.add(rows[i].precursor, pack_family(rows[i].family, strata[i]), score);
+        }
+        store.add(s).unwrap();
+    }
+    store.finish(failed, &[0.01, 0.05]).unwrap()
+}
+
+/// Every readout of the fixture, row by row, as bytes: the score, the pooled q, acceptance by
+/// each estimate at each threshold, the pseudo q and the PEP; then the counts.
+fn transfer_fixture_bytes(
+    rows: &[crate::transfers::FdrRow],
+    strata: &[u8],
+    scores: &[Option<f32>],
+    q: &crate::transfers::QValues,
+) -> Vec<u8> {
+    use crate::transfers::Estimate;
+    let mut out = Vec::new();
+    let opt = |out: &mut Vec<u8>, v: Option<u64>| {
+        out.push(u8::from(v.is_some()));
+        out.extend_from_slice(&v.unwrap_or(0).to_le_bytes());
+    };
+    for (i, r) in rows.iter().enumerate() {
+        let fam = pack_family(r.family, strata[i]);
+        let s = scores[i].filter(|_| i % 97 != 0);
+        opt(&mut out, s.map(|v| u64::from(v.to_bits())));
+        opt(&mut out, q.q(Estimate::Pooled, r.precursor, fam, s).map(f64::to_bits));
+        for e in [
+            Estimate::Pooled,
+            Estimate::WrongPeak,
+            Estimate::MassOnly,
+            Estimate::RtOnly,
+        ] {
+            for t in [0.01, 0.05] {
+                out.push(u8::from(q.accepts(e, r.precursor, fam, s, t)));
+            }
+        }
+        opt(&mut out, q.pseudo_q(r.precursor, fam, s).map(f64::to_bits));
+        opt(&mut out, q.pep(r.precursor, fam, s).map(f64::to_bits));
+    }
+    let c = &q.counts;
+    for v in [c.failed_folds.len(), c.unscored, c.no_q, q.steps(), q.pooled_steps()] {
+        out.extend_from_slice(&(v as u64).to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn the_transfer_q_fixture_matches_its_golden_with_strata_spills_and_thresholds() {
+    use crate::transfers::{train_bagged_folds, transfer_train_params, FdrRow};
+    let (rows, strata) = transfer_fixture_rows();
+    let sets: Vec<&[FdrRow]> = vec![rows.as_slice(), rows.as_slice()];
+    let models = train_bagged_folds(&sets, 11, &transfer_train_params());
+    assert!(models.failed_folds.is_empty(), "{:?}", models.failed_folds);
+    assert_eq!(models.members(), 2);
+    let precursors: Vec<u32> = rows.iter().map(|r| r.precursor).collect();
+    let xs: Vec<&[f32]> = rows.iter().map(|r| r.x.as_slice()).collect();
+    let mut scores = Vec::new();
+    models.score(&precursors, &xs, &mut scores);
+    let (spilled, spills) =
+        transfer_fixture_q(&rows, &strata, &scores, &models.failed_folds, 1000);
+    assert!(spills >= 3, "{spills} spills");
+    let (held, none) =
+        transfer_fixture_q(&rows, &strata, &scores, &models.failed_folds, usize::MAX);
+    assert_eq!(none, 0);
+    let bytes = transfer_fixture_bytes(&rows, &strata, &scores, &spilled);
+    assert!(
+        bytes == transfer_fixture_bytes(&rows, &strata, &scores, &held),
+        "spilled and held scores give other readouts"
+    );
+    let digest = model::hash::fnv1a64(&bytes);
+    assert_eq!(
+        digest, TRANSFER_FIXTURE_DIGEST,
+        "pin: const TRANSFER_FIXTURE_DIGEST: u64 = {digest:#018x};"
+    );
+}

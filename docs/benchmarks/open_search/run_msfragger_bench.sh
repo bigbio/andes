@@ -4,13 +4,14 @@
 #   MSFRAGGER_JAR=/path/MSFragger-4.4.1.jar ./run_msfragger_bench.sh <data-dir> [mzML]
 #
 # Needs a Java 11+ runtime (Java on PATH, or JAVA_CONTAINER=<image> to run inside one) and
-# Docker for Percolator. MSFragger is academic-licensed and is not redistributed here.
+# an `andes` binary on PATH (or $ANDES) for the FDR step. MSFragger is academic-licensed and is
+# not redistributed here.
 #
 # The paper's design with open search: the substituted database and a -150..150 Da precursor
 # window, carbamidomethyl-C fixed, no variable modifications, fragment 20 ppm, trypsin with
 # one missed cleavage, `localize_delta_mass = 1` (the localization-aware mode). Reverse decoys
-# are appended because MSFragger's PIN holds targets only. The PIN is scored by Percolator
-# 3.7.1 seed 42, the same engine and seed used for the andes cross-check.
+# are appended because MSFragger's PIN holds targets only. MSFragger estimates no FDR; its PIN is
+# scored by `andes rescore`, the native engine the andes arm uses.
 set -euo pipefail
 
 DATA="${1:?usage: MSFRAGGER_JAR=<jar> run_msfragger_bench.sh <data-dir> [mzML]}"
@@ -21,8 +22,8 @@ PLAIN="$DATA/PXD001468/UP000005640_9606.fasta"
 OUT="${OUT:-$DATA/results-msfragger}"
 THREADS="${THREADS:-112}"
 JAVA="${JAVA:-java}"
+ANDES="${ANDES:-andes}"
 JAVA_CONTAINER="${JAVA_CONTAINER:-}"
-PIMG=quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 mkdir -p "$OUT/db" "$OUT/input"
@@ -102,12 +103,9 @@ stem="$(basename "${FILE%.*}")"
 pin="$OUT/input/$stem.pin"
 [ -f "$pin" ] || pin="$OUT/$stem.pin"
 cp "$pin" "$OUT/msfragger.pin"
-mkdir -p "$OUT/perc"
-cp "$OUT/msfragger.pin" "$OUT/perc/msfragger.pin"
-docker run --rm -v "$OUT/perc":/r "$PIMG" percolator --seed 42 -Y --only-psms=false \
-  --results-psms /r/msfragger.psms --decoy-results-psms /r/msfragger.dpsms \
-  /r/msfragger.pin > "$OUT/perc/msfragger.percolator.log" 2>&1
-cp "$OUT/perc/msfragger.psms" "$OUT/msfragger.psms"
+"$ANDES" rescore --temp-dir "$OUT/rescore-tmp" -Y \
+  --results-psms "$OUT/msfragger.psms" --decoy-results-psms "$OUT/msfragger.dpsms" \
+  "$OUT/msfragger.pin" > "$OUT/msfragger.rescore.log" 2>&1
 
 python3 -I "$HERE/analyze_msfragger.py" --dir "$OUT" \
   --truth "${TRUTH:-$OUT/truth_by_scan.json}" --plain "$PLAIN" --mutated "$MUT" \

@@ -23,15 +23,15 @@ single-substitution truth cases, 1% FDR.
 
 | | andes 0.4.0 open | Sage 0.14.6 wide-window | MSFragger 4.4.1 LOS |
 |---|---:|---:|---:|
-| PSMs at 1% | **20,167** | 15,145 | 16,472 |
-| substitution-containing PSMs | **6,315** | 2,790 | 4,691 |
-| Type-1+2 share of the containing PSMs | 0.913 | 0.921 | 0.924 |
-| same scan + substituted peptide | **4,845 (56.8% of truth)** | 2,048 (23.9%) | 3,717 (43.5%) |
-| offset within 0.02 Da | **4,354 (51.0%)** | 1,580 (18.5%) | 3,064 (35.9%) |
+| PSMs at 1% | **20,167** | 15,145 | 16,668 |
+| substitution-containing PSMs | **6,315** | 2,790 | 4,744 |
+| Type-1+2 share of the containing PSMs | 0.913 | 0.921 | 0.923 |
+| same scan + substituted peptide | **4,845 (56.8% of truth)** | 2,048 (23.9%) | 3,746 (43.9%) |
+| offset within 0.02 Da | **4,354 (51.0%)** | 1,580 (18.5%) | 3,086 (36.1%) |
 | median absolute offset error | **0.0007 Da** | 0.0014 Da | 0.0013 Da |
 | offsets localised to a residue | 2,284 called, **2,052 (89.8%) correct** | not supported | not reported |
-| FDR procedure | andes native engine (`--rescore`, PSM q) | Sage LDA, `spectrum_q` | Percolator 3.7.1 seed 42 |
-| wall, end to end | 178 s including the 3 s rescoring | 59 s including its FDR | 129 s, plus 3 s of Percolator |
+| FDR procedure | andes native engine (`--rescore`, PSM q) | Sage LDA, `spectrum_q` | andes native engine (`andes rescore`) |
+| wall, end to end | 178 s including the 3 s rescoring | 59 s including its FDR | 129 s, plus 1 s of rescoring |
 
 Settings: andes `--open-search --open-search-delta=-150..150`, carbamidomethyl-C fixed, no
 variable modifications, defaults elsewhere. Sage: precursor `da: [-150, 150]`, the same fixed mod,
@@ -40,8 +40,11 @@ trypsin (one missed cleavage, 6–50 residues), 20 ppm fragments, charges 2–3,
 `localize_delta_mass = 1`, the same fixed mod, no variable mods, trypsin with one missed cleavage,
 20 ppm fragments, reverse decoys, one PSM per spectrum. All ran with 112 threads on one host.
 
-**MSFragger detail.** MSFragger does not ship its own FDR step; the PIN it writes was scored by
-Percolator 3.7.1 seed 42, the same engine and seed as the andes cross-check. Two differences from
+**MSFragger detail.** MSFragger does not estimate FDR: it scores spectra and writes a PIN (and
+pepXML), and the false-discovery estimate comes from a downstream rescorer. Here the PIN is scored
+by `andes rescore`, the same native engine the andes arm uses, so the two searches share their
+post-processing; external Percolator 3.7.1 seed 42 gives 16,472 PSMs, 4,691 containing, 3,717
+peptides and 3,064 offsets, within 1% of the native numbers. Two differences from
 the andes and Sage arms: the precursor is the recorded isolated mass (`precursor_mass_mode =
 selected`, as MSFragger reports it) rather than a monoisotopic correction, and only the best PSM
 per spectrum is reported (`output_report_topN = 1`). The first shows in the offsets: of the 653
@@ -114,15 +117,15 @@ rescoring included. CPU is user + system time; RSS is the peak resident set.
 | andes 0.4.0 | reference (narrow search + `--rescore`) | 32.8 s | 952 s | 6.4 GB |
 | andes 0.4.0 | open search + `--rescore` | 178.3 s | 16,105 s | 8.9 GB |
 | Sage 0.14.6 | wide-window open search (incl. its FDR) | 59.4 s | 1,753 s | 2.9 GB |
-| MSFragger 4.4.1 | open search, localization-aware | 129.3 s | 9,650 s | 26.4 GB |
+| MSFragger 4.4.1 | open search, localization-aware (+ `andes rescore`) | 129.3 s | 9,650 s | 26.4 GB |
 
 - andes' rescoring is in-process and takes about 3 s per arm (external Percolator would add about
   287 s of wall time on these PINs). Most of andes' wall time is the search itself (152 s of the
   178 s); most of its CPU is the 12.9 million modification-aware re-scores.
 - Sage is 3x faster in wall time and 9x cheaper in CPU on this file, at a third of the memory.
 - MSFragger ran in its own container (Java 17) on the same host and thread count; its CPU and
-  RSS are the container's (`time` for CPU, `docker stats` for the peak), and its Percolator pass
-  (3 s) is not included.
+  RSS are the container's (`time` for CPU, `docker stats` for the peak). Its `andes rescore` pass
+  took 0.9 s and is not included.
 - All engines ran on the same host and thread count.
 
 ## Tier 2: the same file at published numbers

@@ -1116,4 +1116,125 @@ mod tests {
     fn min_fold_positives_follows_the_auc_gate() {
         assert_eq!(min_fold_positives(&params()), 910);
     }
+
+    /// FNV-1a digest of the bits of every `dia_gb_score` of the learned-score golden.
+    const DIA_GB_SCORE_DIGEST: u64 = 0;
+
+    /// FNV-1a digest of every byte of the precursor PIN of the learned-score golden.
+    const DIA_PRECURSOR_PIN_DIGEST: u64 = 0;
+
+    fn unit(i: u64) -> f32 {
+        ((mix(i) >> 11) as f64 / (1u64 << 53) as f64) as f32
+    }
+
+    /// 15,000 precursors in target-decoy pairs, one protein a pair; 60 % of the targets carry
+    /// signal on two of four features, so every fold keeps about 3,000 target positives in
+    /// its training rows in every round.
+    fn golden_pass2() -> Pass2Table {
+        const ALPHABET: &[u8] = b"ACDEFGHKLMNPQRSTVWY";
+        let n = 15_000u64;
+        let decoy: Vec<bool> = (0..n).map(|i| i % 2 == 1).collect();
+        let strong: Vec<bool> = (0..n).map(|i| i % 2 == 0 && mix(i + 11) % 5 < 3).collect();
+        let noise = |i: u64, k: u64| {
+            unit(i * 8 + k) + unit(i * 8 + k + 1) + unit(i * 8 + k + 2) - 1.5
+        };
+        let shift = |i: u64, by: f32| if strong[i as usize] { by } else { 0.0 };
+        let seq: Vec<String> = (0..n)
+            .map(|i| {
+                let len = 7 + mix(i + 21) % 14;
+                (0..len)
+                    .map(|j| ALPHABET[(mix(i * 31 + j) % 19) as usize] as char)
+                    .collect()
+            })
+            .collect();
+        Pass2Table {
+            spec_id: (0..n).map(|i| format!("s{i}")).collect(),
+            run: vec![0; n as usize],
+            charge: (0..n).map(|i| 2 + (mix(i + 3) % 3) as u8).collect(),
+            peptide: seq.iter().map(|s| format!("K.{s}.R")).collect(),
+            proteins: (0..n)
+                .map(|i| {
+                    let p = if decoy[i as usize] { "XXX_P" } else { "P" };
+                    format!("{p}{}", i / 2)
+                })
+                .collect(),
+            prec_mz: (0..n).map(|i| 400.0 + 800.0 * f64::from(unit(i + 99))).collect(),
+            features: vec![
+                (
+                    "p2_llr".to_string(),
+                    (0..n).map(|i| 2.0 * noise(i, 0) + shift(i, 4.0)).collect(),
+                ),
+                (
+                    "p2_corr".to_string(),
+                    (0..n).map(|i| noise(i, 3) + shift(i, 1.5)).collect(),
+                ),
+                ("p2_rt".to_string(), (0..n).map(|i| noise(i, 5)).collect()),
+                ("p2_frac".to_string(), (0..n).map(|i| unit(i + 7_000_000)).collect()),
+            ],
+            seq,
+            decoy,
+            ..Default::default()
+        }
+    }
+
+    /// A pass-1 PIN with a row for every fourth precursor of `t`.
+    fn golden_pass1(dir: &Path, t: &Pass2Table) -> PathBuf {
+        let pin = dir.join("run.pin");
+        let mut text = String::from(
+            "SpecId\tLabel\tScanNr\tFileName\tdia_llr\tx\tcharge2\tcharge3\tcharge4\tPeptide\tProteins\n",
+        );
+        for i in (0..t.len()).step_by(4) {
+            let z = |c: u8| u8::from(t.charge[i] == c);
+            text.push_str(&format!(
+                "{}\t{}\t{}\trun\t{:.3}\t{:.3}\t{}\t{}\t{}\t{}\t{}\n",
+                t.spec_id[i],
+                if t.decoy[i] { -1 } else { 1 },
+                i + 1,
+                t.features[0].1[i] + 0.5,
+                unit(i as u64 + 123_456),
+                z(2),
+                z(3),
+                z(4),
+                t.peptide[i],
+                t.proteins[i]
+            ));
+        }
+        std::fs::write(&pin, text).unwrap();
+        pin
+    }
+
+    fn score_bits(l: &Learned) -> Vec<u32> {
+        let s = l.learned.score.as_ref().expect("every round trains");
+        s.iter().map(|v| v.to_bits()).collect()
+    }
+
+    #[test]
+    fn the_learned_score_and_precursor_pin_match_their_golden() {
+        let t = golden_pass2();
+        let seed = 42;
+        let pool = |n: usize| rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap();
+        let wide = pool(8).install(|| learn(&t, &[], seed));
+        let one = pool(1).install(|| learn(&t, &[], seed));
+        assert_eq!(wide.learned.degenerate_folds, 0, "all three rounds train");
+        assert_eq!(score_bits(&wide), score_bits(&one), "learned score at 8 vs 1 thread");
+        let bits = score_bits(&wide);
+        let score_digest = model::hash::fnv1a64_extend(
+            model::hash::FNV1A64_OFFSET,
+            bits.iter().flat_map(|b| b.to_le_bytes()),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let pin = golden_pass1(dir.path(), &t);
+        let out = dir.path().join("run.precursor.pin");
+        let ids = write_precursor_pin_with(&pin, &out, &t, &[], seed, &HashSet::new(), Some(wide))
+            .unwrap();
+        assert!(ids.learned && ids.degenerate_folds == 0);
+        let bytes = std::fs::read(&out).unwrap();
+        let pin_digest = model::hash::fnv1a64_extend(model::hash::FNV1A64_OFFSET, &bytes);
+        assert_eq!(
+            (score_digest, pin_digest),
+            (DIA_GB_SCORE_DIGEST, DIA_PRECURSOR_PIN_DIGEST),
+            "pin:\nconst DIA_GB_SCORE_DIGEST: u64 = {score_digest:#018x};\n\
+             const DIA_PRECURSOR_PIN_DIGEST: u64 = {pin_digest:#018x};"
+        );
+    }
 }

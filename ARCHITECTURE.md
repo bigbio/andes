@@ -53,7 +53,7 @@ Each stage and where it lives:
 | `crates/onnx-infer` | ONNX inference for the fragment-intensity and retention-time predictors. | Know about PSMs or the pipeline. |
 | `crates/glyco` | Glycan compositions and masses, oxonium evidence, sequons and glycan-first matching. | Run its own FDR; it supplies candidates and features. |
 | `crates/xl` | Cross-linkers, peptide-pair candidates, doublets, cross-link decoys, error control and site roll-up. | Replace the linear search; it extends it. |
-| `crates/learn` | The shared modelling core of the target-decoy learners: memory budgets, feature stores, the normalised training matrix, target-decoy q-values, PEPs, cross-validation folds. | Know about PINs, spectra or a client's row metadata; it takes plain arrays and stores. |
+| `crates/learn` | The shared modelling core of the target-decoy learners: memory budgets, feature stores, the normalised training matrix, fold maps, seeds, the cross-fit loop, target-decoy and k-decoy q-values, PEPs. | Know about PINs, spectra or a client's row metadata; it takes plain arrays and stores. |
 | `crates/rescore` | The Percolator algorithm run in process, writing Percolator's result files. | Read spectra or know the search internals; its input is a PIN. |
 | `crates/quant` | Chromatogram extraction, alignment, label-free and isobaric intensities, match-between-runs, normalisation. | Change an identification or its q-value. |
 | `crates/output` | PIN, Parquet and QPX writers, atomic writes, protein inference, provenance. | Compute scores; it serialises results other crates produce. |

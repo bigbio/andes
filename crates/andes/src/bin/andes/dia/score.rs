@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use learn::cv::cross_fit_with;
 use learn::folds::{HashMix, HashedFolds};
 use learn::seed::{Purpose, SeedScheme, Seeds};
 use model_train::gbdt::train::{train_gbdt_from, Dataset, TrainParams, MIN_VAL_AUC};
@@ -186,49 +187,50 @@ pub(crate) fn learned_score(
     for (round, &round_q) in ROUND_Q.iter().enumerate() {
         let t_round = std::time::Instant::now();
         type Fit = (Vec<(usize, f32)>, Vec<scoring_crate::gbdt::Tree>);
-        let fits: Vec<Result<Fit, String>> = (0..FOLDS)
-            .into_par_iter()
-            .map(|f| {
-                let train: Vec<usize> = (0..n)
-                    .filter(|&i| fold[i] != f && (!target[i] || positive[i]))
-                    .collect();
-                let n_pos = train.iter().filter(|&&i| target[i]).count();
-                if n_pos < min_pos {
-                    return Err(format!("fold {f}: {n_pos} positives < {min_pos}"));
-                }
-                let ds = Dataset {
-                    x: train
-                        .iter()
-                        .flat_map(|&i| x[i * nf..(i + 1) * nf].iter().copied())
-                        .collect(),
-                    y: train.iter().map(|&i| u8::from(target[i])).collect(),
-                    groups: train.iter().map(|&i| (key[i] >> 32) as u32).collect(),
-                    n_features: nf,
-                    feature_names: names.to_vec(),
-                };
-                let mut pr = params();
-                if round > 0 {
-                    pr.n_rounds = WARM_ROUNDS;
-                }
-                let init = prev[f as usize].clone();
-                let fit = Purpose::Fit {
-                    fold: f as usize,
-                    round,
-                    member: 0,
-                };
-                let m = train_gbdt_from(&ds, &pr, seeds.of(fit), init)
-                    .map_err(|e| format!("fold {f}: {e:?}"))?;
-                let held: Vec<usize> = (0..n).filter(|&i| fold[i] == f).collect();
-                let out: Vec<(usize, f32)> = held
-                    .into_par_iter()
-                    .map(|i| (i, m.predict_value(&x[i * nf..(i + 1) * nf])))
-                    .collect();
-                if out.len() > 1 && out.iter().all(|&(_, s)| s == out[0].1) {
-                    return Err(format!("fold {f}: constant score"));
-                }
-                Ok((out, m.trees.clone()))
-            })
-            .collect();
+        let fits: Vec<Result<Fit, String>> = cross_fit_with(FOLDS as usize, 1, |f, _| {
+            let f = f as u64;
+            let train: Vec<usize> = (0..n)
+                .filter(|&i| fold[i] != f && (!target[i] || positive[i]))
+                .collect();
+            let n_pos = train.iter().filter(|&&i| target[i]).count();
+            if n_pos < min_pos {
+                return Err(format!("fold {f}: {n_pos} positives < {min_pos}"));
+            }
+            let ds = Dataset {
+                x: train
+                    .iter()
+                    .flat_map(|&i| x[i * nf..(i + 1) * nf].iter().copied())
+                    .collect(),
+                y: train.iter().map(|&i| u8::from(target[i])).collect(),
+                groups: train.iter().map(|&i| (key[i] >> 32) as u32).collect(),
+                n_features: nf,
+                feature_names: names.to_vec(),
+            };
+            let mut pr = params();
+            if round > 0 {
+                pr.n_rounds = WARM_ROUNDS;
+            }
+            let init = prev[f as usize].clone();
+            let fit = Purpose::Fit {
+                fold: f as usize,
+                round,
+                member: 0,
+            };
+            let m = train_gbdt_from(&ds, &pr, seeds.of(fit), init)
+                .map_err(|e| format!("fold {f}: {e:?}"))?;
+            let held: Vec<usize> = (0..n).filter(|&i| fold[i] == f).collect();
+            let out: Vec<(usize, f32)> = held
+                .into_par_iter()
+                .map(|i| (i, m.predict_value(&x[i * nf..(i + 1) * nf])))
+                .collect();
+            if out.len() > 1 && out.iter().all(|&(_, s)| s == out[0].1) {
+                return Err(format!("fold {f}: constant score"));
+            }
+            Ok((out, m.trees.clone()))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
         let bad: Vec<&String> = fits.iter().filter_map(|r| r.as_ref().err()).collect();
         if !bad.is_empty() {
             degenerate_folds += bad.len();

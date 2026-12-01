@@ -118,8 +118,23 @@ fn reported(run: &str, pep: &str, ions: &[(f32, f32)]) -> Reported {
         ions: ions.to_vec(),
         own: Vec::new(),
         mix: Vec::new(),
+        mz: Vec::new(),
         rt_min: f32::NAN,
     }
+}
+
+#[test]
+fn runs_ranking_the_fragments_differently_are_rejected() {
+    let row = |run: &str, mz: [f64; 2]| {
+        let mut r = reported(run, "P", &[(1.0, 0.9), (2.0, 0.9)]);
+        r.mz = mz.to_vec();
+        r
+    };
+    let same = [row("A", [300.1, 400.2]), row("B", [300.1, 400.2]), row("C", [f64::NAN; 2])];
+    assert!(check_ion_identity(&same).is_ok());
+    let swapped = [row("A", [300.1, 400.2]), row("B", [400.2, 300.1])];
+    let e = check_ion_identity(&swapped).unwrap_err();
+    assert!(e.contains("runs A and B"), "{e}");
 }
 
 #[test]

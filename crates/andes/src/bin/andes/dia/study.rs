@@ -138,6 +138,8 @@ pub(crate) struct Reported {
     pub(crate) own: Vec<f32>,
     /// Own share of each ion in the run's window mixture; NaN or missing counts as 1.
     pub(crate) mix: Vec<f32>,
+    /// m/z of each ion (NaN below pass-2 schema 1.4), the identity [`check_ion_identity`] checks.
+    pub(crate) mz: Vec<f64>,
     pub(crate) rt_min: f32,
 }
 
@@ -231,9 +233,34 @@ pub(crate) fn reported_rows(
             ions: c.ions.clone(),
             own,
             mix: c.ion_own.clone(),
+            mz: c.ion_mz.clone(),
             rt_min: c.rt_min,
         })
         .collect()
+}
+
+/// Checks that every row of a precursor (peptide, charge) lists the same ions in the same
+/// order, by m/z, so that [`study_fragment_quantities`] can combine the runs by ion position.
+/// The ions are a run's top predicted fragments; runs searched with different predictor
+/// settings (NCE, instrument) can rank them differently. Rows without finite m/z (pass-2
+/// schema below 1.4) are not checked.
+pub(crate) fn check_ion_identity(rows: &[Reported]) -> Result<(), String> {
+    let mut first: std::collections::HashMap<(&str, u8), &Reported> = std::collections::HashMap::new();
+    for r in rows {
+        if r.mz.is_empty() || r.mz.iter().any(|m| !m.is_finite()) {
+            continue;
+        }
+        let e = first.entry((r.row.peptide.as_str(), r.row.charge)).or_insert(r);
+        if e.mz != r.mz {
+            return Err(format!(
+                "precursor {}/{}: runs {} and {} quantify different predicted fragments (m/z {:?} \
+                 and {:?}); finalize only runs searched with the same predictor settings \
+                 (--predictor-nce, --predictor-instrument)",
+                r.row.peptide, r.row.charge, e.row.filename, r.row.filename, e.mz, r.mz
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Sets every row's fragment quantity (and `quantity` when it is the fragment arm) from its
@@ -863,6 +890,7 @@ pub(crate) fn finalize(
         }
     }
     drop(keys);
+    check_ion_identity(&reported)?;
     let (selected, moved) = study_fragment_quantities(&mut reported);
     log::info!(
         target: "dia",

@@ -214,18 +214,20 @@ Skyline document.
   Default settings but for the two the dataset fixes: the linker with the sites xiSEARCH
   searched (`BS3 (K, S, T, Y, Protein N-term)`) and the residue-pair FDR of the published
   result, 5 % (`--xl-fdr 0.05`).
-- **Version.** andes at c499f3c: censored isotope areas against each run's detection curve
+- **Version.** andes at 02a50ae: censored isotope areas against each run's detection curve
   (with its dropout rate), the pattern checked on the recorded areas, the
   `apex_to_threshold` column, transfers that compete with the stronger of two decoys (a
-  shifted mass and their own traces read through a reordered envelope) within their own
-  run, thin runs placed by a straight line on the times of their component, site margins
+  shifted mass and their own traces read through a reordered envelope) within their sample
+  (the runs of one SDRF `source name`, here the three injections of a level, from the SDRF
+  the harness writes), thin runs placed by a straight line on the times of their component, site margins
   that see the other end assignment of a heterobifunctional linker, and elution groups that
   compete for their sites only on one time scale, with no tie broken by a match below the
   decisive margin. Of the fixes after 0662ff7 only that tie rule changes a number on this
   page: in the HSA replicates, five elution groups that share their sites with another
   group of equal decisive support are no longer site-resolved, which takes 8 of 3,841
   injection values and 35 of 3,714 reaction values out of the residue pairs. Elsewhere some
-  measured areas move in their last digits.
+  measured areas move in their last digits. The competition per sample (02a50ae) changes no
+  identification: the identified rows of the dilution are those of c499f3c.
 - **Record.** [`xl_quant_hsa_dilution_andes_run.json`](../../results/xl_quant_hsa_dilution_andes_run.json)
   holds the commands, commit, date, host and the hashes of the binary and of the feature
   table; [`xl_quant_hsa_dilution_andes.json`](../../results/xl_quant_hsa_dilution_andes.json)
@@ -259,11 +261,11 @@ Each row on its own residue pairs. Errors are in log2 against the 1× level.
 | Skyline, isotope dot product ≥ 0.8 | 89 | 5,139 | 85 % | 70 | 0.79 | 1.16 | 0.86 | 0.81 | 1.00 | 48 % | 39 % | 41 % | 48 of 75 |
 | Skyline, isotope dot product ≥ 0.9 | 89 | 3,198 | 82 % | 51 | 0.85 | 0.91 | 0.86 | 0.53 | 0.62 | 53 % | 36 % | 32 % | 40 of 53 |
 | Skyline, identified peaks only | 90 | 861 | 0 % | 0 | 1.13 | — | 1.48 | 0.90 | 0.54 | — | 21 % | 35 % | 0 of 0 |
-| andes, site-resolved elution groups | 126 | 2,674 | 46 % | 37 | 0.89 | 0.85 | 0.71 | 0.83 | 0.79 | 65 % | 11 % | 17 % | 34 of 37 |
+| andes, site-resolved elution groups | 126 | 2,734 | 47 % | 38 | 0.91 | 0.83 | 0.71 | 0.83 | 0.85 | 68 % | 12 % | 18 % | 34 of 38 |
 | andes, the same without transfers | 126 | 1,448 | 0 % | 19 | 0.96 | 0.74 | 0.59 | 0.77 | 0.75 | 68 % | 8 % | 14 % | 17 of 19 |
-| andes, every elution group (diagnostic) | 142 | 4,671 | 55 % | 47 | 0.84 | 0.89 | 0.71 | 0.90 | 0.78 | 57 % | 11 % | 15 % | 38 of 47 |
-| andes, transfers the run detects | 126 | 2,411 | 40 % | 30 | 0.89 | 0.86 | 0.73 | 0.74 | 0.77 | 67 % | 12 % | 15 % | 27 of 30 |
-| andes, above the quantification limit | 98 | 1,507 | 37 % | 18 | 0.89 | 0.90 | 0.68 | 0.71 | 0.70 | 67 % | 11 % | 11 % | 16 of 18 |
+| andes, every elution group (diagnostic) | 142 | 4,813 | 56 % | 46 | 0.87 | 0.83 | 0.71 | 0.94 | 0.86 | 65 % | 13 % | 15 % | 38 of 46 |
+| andes, transfers the run detects | 126 | 2,459 | 41 % | 29 | 0.91 | 0.77 | 0.71 | 0.74 | 0.81 | 72 % | 11 % | 18 % | 26 of 29 |
+| andes, above the quantification limit | 99 | 1,532 | 38 % | 18 | 0.89 | 0.90 | 0.68 | 0.70 | 0.70 | 78 % | 9 % | 11 % | 16 of 18 |
 <!-- END generated: xl-quant-hsa-andes -->
 
 The same on the residue pairs that every row has:
@@ -275,11 +277,11 @@ The same on the residue pairs that every row has:
 | Skyline, isotope dot product ≥ 0.8 | 56 | 3,307 | 86 % | 43 | 0.88 | 1.18 | 0.73 | 0.70 | 1.01 | 46 % | 40 % | 30 % | 35 of 48 |
 | Skyline, isotope dot product ≥ 0.9 | 56 | 2,164 | 82 % | 34 | 0.97 | 0.89 | 0.83 | 0.52 | 0.59 | 56 % | 37 % | 30 % | 31 of 36 |
 | Skyline, identified peaks only | 56 | 533 | 0 % | 0 | 1.18 | — | 1.39 | 0.94 | 0.51 | — | 41 % | 35 % | 0 of 0 |
-| andes, site-resolved elution groups | 56 | 2,003 | 41 % | 29 | 0.99 | 0.80 | 0.71 | 0.80 | 0.78 | 72 % | 10 % | 13 % | 28 of 29 |
+| andes, site-resolved elution groups | 56 | 2,044 | 42 % | 31 | 0.99 | 0.83 | 0.71 | 0.80 | 0.79 | 74 % | 11 % | 15 % | 29 of 31 |
 | andes, the same without transfers | 56 | 1,183 | 0 % | 18 | 0.97 | 0.83 | 0.60 | 0.77 | 0.76 | 67 % | 8 % | 14 % | 16 of 18 |
-| andes, every elution group (diagnostic) | 56 | 3,331 | 50 % | 33 | 0.99 | 0.78 | 0.71 | 0.90 | 0.82 | 70 % | 11 % | 12 % | 29 of 33 |
-| andes, transfers the run detects | 56 | 1,832 | 35 % | 23 | 1.02 | 0.76 | 0.67 | 0.71 | 0.78 | 74 % | 8 % | 13 % | 23 of 23 |
-| andes, above the quantification limit | 56 | 1,212 | 31 % | 16 | 0.95 | 0.90 | 0.63 | 0.67 | 0.68 | 69 % | 11 % | 10 % | 15 of 16 |
+| andes, every elution group (diagnostic) | 56 | 3,413 | 51 % | 34 | 1.00 | 0.81 | 0.71 | 0.87 | 0.88 | 79 % | 12 % | 11 % | 31 of 34 |
+| andes, transfers the run detects | 56 | 1,859 | 36 % | 23 | 1.04 | 0.76 | 0.66 | 0.72 | 0.80 | 78 % | 8 % | 15 % | 23 of 23 |
+| andes, above the quantification limit | 56 | 1,230 | 32 % | 16 | 0.95 | 0.90 | 0.63 | 0.65 | 0.69 | 81 % | 11 % | 9 % | 15 of 16 |
 <!-- END generated: xl-quant-hsa-andes-common -->
 
 The error of the log2 ratio between neighbouring levels, as median with its 95 % bootstrap
@@ -293,10 +295,10 @@ reference it shifts every error of the tables above:
 | Skyline, every peak with resolved sites | -0.75 [-1.02, -0.47] (90) | -0.59 [-0.91, -0.27] (90) | +0.03 [-0.34, +0.40] (90) | -0.88 [-1.37, -0.54] (90) |
 | Skyline, isotope dot product ≥ 0.8 | -0.16 [-0.46, -0.02] (74) | +0.08 [-0.20, +0.41] (79) | +0.08 [-0.38, +0.33] (79) | -0.62 [-1.01, -0.50] (82) |
 | Skyline, isotope dot product ≥ 0.9 | -0.17 [-0.32, -0.04] (57) | +0.03 [-0.24, +0.24] (67) | +0.08 [-0.15, +0.26] (68) | -0.51 [-0.59, -0.15] (67) |
-| andes, site-resolved elution groups | -0.15 [-0.25, -0.06] (39) | +0.07 [+0.02, +0.18] (64) | -0.02 [-0.12, +0.05] (68) | -0.78 [-1.02, -0.65] (89) |
+| andes, site-resolved elution groups | -0.16 [-0.25, -0.08] (40) | +0.07 [+0.01, +0.17] (68) | -0.00 [-0.10, +0.05] (71) | -0.82 [-1.06, -0.70] (95) |
 | andes, the same without transfers | -0.16 [-0.23, -0.00] (21) | +0.00 [-0.07, +0.25] (35) | -0.01 [-0.10, +0.06] (38) | -0.73 [-0.82, -0.60] (50) |
-| andes, transfers the run detects | -0.19 [-0.28, -0.02] (33) | +0.07 [-0.00, +0.17] (56) | -0.01 [-0.10, +0.04] (64) | -0.76 [-0.89, -0.65] (85) |
-| andes, above the quantification limit | -0.22 [-0.32, -0.07] (20) | +0.02 [-0.10, +0.13] (39) | -0.01 [-0.13, +0.08] (43) | -0.70 [-0.82, -0.61] (55) |
+| andes, transfers the run detects | -0.18 [-0.28, -0.02] (32) | +0.05 [-0.01, +0.16] (57) | -0.02 [-0.12, +0.04] (65) | -0.78 [-0.90, -0.68] (89) |
+| andes, above the quantification limit | -0.22 [-0.28, -0.08] (20) | +0.03 [-0.07, +0.13] (39) | -0.04 [-0.13, +0.07] (45) | -0.70 [-0.82, -0.61] (55) |
 <!-- END generated: xl-quant-hsa-andes-steps -->
 
 The spread of the same step errors over residue pairs, with its 95 % bootstrap interval: the
@@ -309,10 +311,10 @@ of each level reached the instrument, so the 1× level that delivered less does 
 | Skyline, every peak with resolved sites | 0.73 [0.58, 1.00] | 0.77 [0.57, 1.06] | 1.02 [0.73, 1.27] | 1.25 [0.84, 1.65] |
 | Skyline, isotope dot product ≥ 0.8 | 0.59 [0.40, 0.78] | 0.66 [0.44, 0.80] | 0.57 [0.44, 0.86] | 0.79 [0.55, 1.02] |
 | Skyline, isotope dot product ≥ 0.9 | 0.57 [0.23, 0.87] | 0.66 [0.44, 0.81] | 0.57 [0.35, 0.78] | 0.59 [0.43, 0.77] |
-| andes, site-resolved elution groups | 0.13 [0.09, 0.24] | 0.24 [0.15, 0.34] | 0.24 [0.14, 0.31] | 0.34 [0.25, 0.45] |
+| andes, site-resolved elution groups | 0.17 [0.10, 0.25] | 0.24 [0.16, 0.33] | 0.24 [0.13, 0.32] | 0.36 [0.28, 0.45] |
 | andes, the same without transfers | 0.17 [0.07, 0.23] | 0.21 [0.09, 0.32] | 0.15 [0.09, 0.23] | 0.19 [0.13, 0.27] |
-| andes, transfers the run detects | 0.18 [0.12, 0.29] | 0.21 [0.14, 0.34] | 0.22 [0.12, 0.29] | 0.31 [0.19, 0.41] |
-| andes, above the quantification limit | 0.17 [0.07, 0.43] | 0.18 [0.11, 0.39] | 0.22 [0.14, 0.30] | 0.17 [0.12, 0.29] |
+| andes, transfers the run detects | 0.17 [0.12, 0.31] | 0.21 [0.14, 0.30] | 0.22 [0.12, 0.30] | 0.33 [0.20, 0.42] |
+| andes, above the quantification limit | 0.15 [0.04, 0.31] | 0.19 [0.11, 0.33] | 0.23 [0.13, 0.29] | 0.19 [0.12, 0.30] |
 <!-- END generated: xl-quant-hsa-andes-spread -->
 
 The intervals above are each of one arm's own residue pairs and do not compare two tools. The
@@ -323,10 +325,10 @@ dilution experiments):
 <!-- BEGIN generated: xl-quant-hsa-contrast (docs/benchmarks/render.py) -->
 | step | andes − Skyline ≥ 0.8: residue pairs | difference of the median step | difference of the spread | andes − Skyline ≥ 0.9: residue pairs | difference of the median step | difference of the spread |
 |---|---:|---:|---:|---:|---:|---:|
-| 0.1× to 0.3× | 27 | -0.07 [-0.29, +0.10] | -0.12 [-0.38, +0.06] | 21 | -0.06 [-0.30, +0.13] | -0.09 [-0.56, +0.05] |
-| 0.3× to 0.5× | 43 | +0.02 [-0.32, +0.47] | -0.34 [-0.57, -0.15] | 38 | +0.08 [-0.34, +0.42] | -0.47 [-0.62, -0.20] |
-| 0.5× to 0.9× | 45 | -0.16 [-0.44, +0.30] | -0.32 [-0.74, -0.09] | 40 | -0.03 [-0.29, +0.49] | -0.34 [-0.66, -0.09] |
-| 0.9× to 1× | 47 | -0.17 [-0.45, +0.36] | -0.46 [-0.88, -0.20] | 40 | -0.17 [-0.45, -0.05] | -0.26 [-0.47, +0.01] |
+| 0.1× to 0.3× | 29 | -0.10 [-0.29, +0.06] | -0.10 [-0.38, +0.04] | 23 | -0.08 [-0.31, +0.13] | -0.16 [-0.61, +0.01] |
+| 0.3× to 0.5× | 43 | +0.02 [-0.30, +0.47] | -0.35 [-0.55, -0.15] | 38 | +0.06 [-0.40, +0.36] | -0.46 [-0.63, -0.22] |
+| 0.5× to 0.9× | 47 | -0.16 [-0.44, +0.30] | -0.34 [-0.70, -0.09] | 42 | -0.05 [-0.28, +0.30] | -0.29 [-0.64, -0.05] |
+| 0.9× to 1× | 49 | -0.18 [-0.54, +0.33] | -0.51 [-0.89, -0.17] | 41 | -0.19 [-0.49, -0.06] | -0.24 [-0.51, +0.01] |
 <!-- END generated: xl-quant-hsa-contrast -->
 
 The errors against the 0.9× level instead of 1×, each row on its own residue pairs; the
@@ -340,11 +342,11 @@ that level:
 | Skyline, isotope dot product ≥ 0.8 | +0.12 | +0.03 | -0.08 | -0.62 | 0.93 | 0.72 | 0.61 | 1.00 | 57 % | 60 % | 67 % | 50 % |
 | Skyline, isotope dot product ≥ 0.9 | -0.01 | +0.03 | -0.08 | -0.51 | 0.93 | 0.68 | 0.58 | 0.62 | 53 % | 64 % | 72 % | 63 % |
 | Skyline, identified peaks only | +3.37 | +0.72 | +0.36 | -0.47 | 3.37 | 0.72 | 0.66 | 0.54 | 0 % | 57 % | 67 % | 65 % |
-| andes, site-resolved elution groups | +0.13 | -0.16 | +0.02 | -0.78 | 0.33 | 0.38 | 0.24 | 0.79 | 86 % | 86 % | 90 % | 58 % |
+| andes, site-resolved elution groups | +0.09 | -0.16 | +0.00 | -0.82 | 0.35 | 0.37 | 0.25 | 0.85 | 87 % | 86 % | 90 % | 55 % |
 | andes, the same without transfers | +0.06 | -0.05 | +0.01 | -0.73 | 0.17 | 0.20 | 0.15 | 0.75 | 95 % | 100 % | 97 % | 76 % |
-| andes, every elution group (diagnostic) | +0.14 | -0.01 | +0.05 | -0.77 | 0.44 | 0.34 | 0.24 | 0.78 | 79 % | 87 % | 90 % | 60 % |
-| andes, transfers the run detects | +0.04 | -0.17 | +0.01 | -0.76 | 0.33 | 0.33 | 0.22 | 0.77 | 81 % | 84 % | 89 % | 66 % |
-| andes, above the quantification limit | +0.29 | -0.11 | +0.01 | -0.70 | 0.39 | 0.30 | 0.21 | 0.70 | 84 % | 89 % | 95 % | 73 % |
+| andes, every elution group (diagnostic) | +0.12 | -0.05 | +0.01 | -0.85 | 0.44 | 0.35 | 0.22 | 0.86 | 78 % | 87 % | 89 % | 58 % |
+| andes, transfers the run detects | +0.09 | -0.18 | +0.02 | -0.78 | 0.31 | 0.31 | 0.24 | 0.81 | 80 % | 84 % | 91 % | 63 % |
+| andes, above the quantification limit | +0.29 | -0.11 | +0.04 | -0.70 | 0.31 | 0.30 | 0.21 | 0.70 | 84 % | 89 % | 96 % | 73 % |
 <!-- END generated: xl-quant-hsa-andes-against-top -->
 
 **On the same peaks.** Where both tools measure one peak (the same peptides, link sites and
@@ -353,10 +355,10 @@ peak bounds), the difference between them is one of measurement alone, not of wh
 each reports. The steps of each tool on those values, with 95 % bootstrap intervals:
 
 <!-- BEGIN generated: xl-quant-hsa-same-peak (docs/benchmarks/render.py) -->
-| step (expected) | andes, peaks shared with every Skyline value (105 precursors) | Skyline on the same peaks | andes − Skyline (paired) | andes, peaks shared with Skyline at an isotope dot product ≥ 0.9 (89 precursors) | Skyline on the same peaks | andes − Skyline (paired) |
+| step (expected) | andes, peaks shared with every Skyline value (104 precursors) | Skyline on the same peaks | andes − Skyline (paired) | andes, peaks shared with Skyline at an isotope dot product ≥ 0.9 (88 precursors) | Skyline on the same peaks | andes − Skyline (paired) |
 |---|---:|---:|---:|---:|---:|---:|
-| 0.1× to 0.3× (+1.58) | -0.17 [-0.30, -0.05] (20) | -0.05 [-0.17, +0.32] (20) | -0.12 [-0.45, +0.00] | -0.15 [-0.28, -0.05] (19) | -0.09 [-0.23, +0.19] (19) | -0.06 [-0.34, +0.03] |
-| 0.3× to 0.5× (+0.74) | +0.02 [-0.04, +0.27] (21) | +0.16 [+0.03, +0.35] (21) | -0.14 [-0.22, +0.02] | -0.03 [-0.13, +0.19] (18) | +0.10 [-0.05, +0.23] (18) | -0.13 [-0.17, +0.03] |
+| 0.1× to 0.3× (+1.58) | -0.15 [-0.28, -0.04] (21) | -0.02 [-0.17, +0.44] (21) | -0.13 [-0.56, -0.01] | -0.15 [-0.27, -0.05] (20) | -0.05 [-0.17, +0.31] (20) | -0.10 [-0.44, -0.00] |
+| 0.3× to 0.5× (+0.74) | -0.00 [-0.05, +0.22] (22) | +0.15 [+0.00, +0.31] (22) | -0.16 [-0.23, +0.01] | -0.03 [-0.13, +0.18] (19) | +0.07 [-0.06, +0.19] (19) | -0.11 [-0.17, +0.03] |
 | 0.5× to 0.9× (+0.85) | +0.07 [-0.08, +0.10] (15) | +0.12 [+0.04, +0.39] (15) | -0.05 [-0.30, +0.04] | +0.07 [-0.08, +0.09] (14) | +0.14 [+0.06, +0.39] (14) | -0.07 [-0.34, +0.00] |
 | 0.9× to 1× (+0.15) | -0.64 [-0.74, -0.62] (18) | -0.68 [-0.70, -0.61] (18) | +0.04 [-0.06, +0.06] | -0.63 [-0.71, -0.61] (15) | -0.62 [-0.69, -0.53] (15) | -0.00 [-0.09, +0.06] |
 <!-- END generated: xl-quant-hsa-same-peak -->
@@ -368,29 +370,30 @@ each level is off across the range:
 <!-- BEGIN generated: xl-quant-hsa-same-peak-against (docs/benchmarks/render.py) -->
 | level | andes, peaks shared with every Skyline value | Skyline on the same peaks | andes − Skyline (paired) | andes, peaks shared with Skyline at an isotope dot product ≥ 0.9 | Skyline on the same peaks | andes − Skyline (paired) |
 |---|---:|---:|---:|---:|---:|---:|
-| 0.1× to 0.9× | -0.13 [-0.46, +0.06] (9) | +0.56 [-0.26, +1.82] (9) | -0.68 [-1.85, -0.01] | -0.27 [-0.46, +0.06] (7) | -0.06 [-0.26, +0.87] (7) | -0.21 [-0.87, -0.01] |
+| 0.1× to 0.9× | -0.19 [-0.36, +0.03] (8) | +0.27 [-0.26, +1.20] (8) | -0.46 [-1.20, -0.11] | -0.25 [-0.46, +0.06] (7) | -0.01 [-0.26, +0.87] (7) | -0.24 [-0.87, -0.01] |
 | 0.3× to 0.9× | +0.01 [-0.12, +0.18] (13) | +0.18 [+0.03, +0.34] (13) | -0.17 [-0.34, -0.02] | +0.01 [-0.12, +0.18] (13) | +0.18 [+0.03, +0.34] (13) | -0.17 [-0.34, -0.02] |
 | 0.5× to 0.9× | +0.07 [-0.08, +0.10] (15) | +0.12 [+0.04, +0.39] (15) | -0.05 [-0.30, +0.04] | +0.07 [-0.08, +0.09] (14) | +0.14 [+0.06, +0.39] (14) | -0.07 [-0.34, +0.00] |
 | 0.9× to 1× | -0.64 [-0.74, -0.62] (18) | -0.68 [-0.70, -0.61] (18) | +0.04 [-0.06, +0.06] | -0.63 [-0.71, -0.61] (15) | -0.62 [-0.69, -0.53] (15) | -0.00 [-0.09, +0.06] |
 <!-- END generated: xl-quant-hsa-same-peak-against -->
 
 - A pair needs the same precursor m/z in both tools (within 10 ppm): pairs of another
-  modified form of the same peptides, sites and charge are left out (667 with every Skyline
-  value, 263 at a dot product of 0.9). The earlier join without this check paired such
+  modified form of the same peptides, sites and charge are left out (686 with every Skyline
+  value, 282 at a dot product of 0.9). The earlier join without this check paired such
   forms: on the feature table of ab80a62 it read the first step −0.05 for andes and +0.37 for
   Skyline, and matched by m/z the same tables read −0.12 and +0.16.
-- The middle steps: andes holds zero on both (+0.02 and +0.07), Skyline reads both too large
-  (+0.16 [+0.03, +0.35] and +0.12 [+0.04, +0.39]); the paired differences are −0.14 [−0.22,
-  +0.02] and −0.05 [−0.30, +0.04].
-- The first step, 0.1× to 0.3×: andes reads it 0.17 log2 too small, an interval that excludes
-  zero, Skyline −0.05; paired, andes is lower by 0.12 [0.00, 0.45]. Every andes view reads
-  this step small (−0.15 to −0.22, the identified values included).
+- The middle steps: andes holds zero on both (−0.00 and +0.07), Skyline reads both too large
+  (+0.15 [+0.00, +0.31] and +0.12 [+0.04, +0.39]); the paired differences are −0.16 [−0.23,
+  +0.01] and −0.05 [−0.30, +0.04].
+- The first step, 0.1× to 0.3×: andes reads it 0.15 log2 too small, an interval that excludes
+  zero, Skyline −0.02; paired, andes is lower by 0.13 [0.01, 0.56]. Every andes view reads
+  this step small (−0.16 to −0.22, the identified values included).
 - Across the range the picture turns. Against 0.9×, andes holds zero at every level below
-  it: +0.01 at 0.3× and +0.07 at 0.5×, and −0.13 [−0.46, +0.06] at 0.1× on the 9 precursors
+  it: +0.01 at 0.3× and +0.07 at 0.5×, and −0.19 [−0.36, +0.03] at 0.1× on the 8 precursors
   measured there by both. Skyline reads 0.3× and 0.5× against 0.9× too large on the same
   peaks (+0.18 [+0.03, +0.34] and +0.12 [+0.04, +0.39]); paired at 0.3×, andes is closer by
   0.17 [0.02, 0.34]. At 0.1× the few shared precursors decide nothing: Skyline's values read
-  +0.56 [−0.26, +1.82], those at a dot product of 0.9 −0.06 [−0.26, +0.87] on 7. The
+  +0.27 [−0.26, +1.20], those at a dot product of 0.9 −0.01 [−0.26, +0.87] on 7, and each
+  tool's interval holds zero. The
   first-step error of andes is mostly the step from 0.3× to 0.9× being exact while 0.1× is
   within its interval of it.
 - The drop from 0.9× to 1× is the same in both tools on the same peaks (−0.64 and −0.68,
@@ -412,68 +415,72 @@ both tools, sorted by completeness:
 | Skyline, isotope dot product ≥ 0.7 | 78 | -0.35 | -0.12 | +0.00 | -0.68 | 1.05 | 0.76 | 0.75 | 33 % | 47 % |
 | andes, transfers at a q-value ≤ 0.5 | 77 | -0.33 | +0.07 | +0.09 | -0.85 | 0.53 | 0.53 | 0.33 | 18 % | 23 % |
 | Skyline, isotope dot product ≥ 0.8 | 70 | -0.16 | +0.08 | +0.08 | -0.62 | 0.93 | 0.72 | 0.61 | 39 % | 41 % |
-| andes, transfers at a q-value ≤ 0.2 | 70 | -0.26 | +0.07 | +0.09 | -0.85 | 0.46 | 0.53 | 0.33 | 17 % | 22 % |
+| andes, transfers at a q-value ≤ 0.2 | 70 | -0.24 | +0.07 | +0.09 | -0.85 | 0.46 | 0.53 | 0.33 | 17 % | 22 % |
 | Skyline, isotope dot product ≥ 0.85 | 64 | -0.15 | +0.03 | +0.07 | -0.67 | 0.95 | 0.70 | 0.64 | 33 % | 40 % |
-| andes, transfers at a q-value ≤ 0.1 | 60 | -0.26 | +0.09 | +0.06 | -0.85 | 0.38 | 0.47 | 0.31 | 14 % | 19 % |
+| andes, transfers at a q-value ≤ 0.1 | 63 | -0.24 | +0.10 | +0.06 | -0.85 | 0.38 | 0.50 | 0.29 | 14 % | 22 % |
 | Skyline, isotope dot product ≥ 0.9 | 51 | -0.17 | +0.03 | +0.08 | -0.51 | 0.93 | 0.68 | 0.58 | 36 % | 32 % |
-| andes, every accepted value | 37 | -0.15 | +0.07 | -0.02 | -0.78 | 0.33 | 0.38 | 0.24 | 11 % | 17 % |
-| andes, transfers at a feature score ≥ 0.004 | 37 | -0.15 | +0.07 | -0.02 | -0.78 | 0.33 | 0.38 | 0.24 | 11 % | 17 % |
-| andes, transfers at a feature score ≥ 0.007 | 37 | -0.14 | +0.06 | -0.04 | -0.77 | 0.33 | 0.35 | 0.24 | 11 % | 15 % |
-| andes, transfers at a feature score ≥ 0.012 | 35 | -0.17 | +0.05 | -0.03 | -0.75 | 0.33 | 0.32 | 0.24 | 11 % | 15 % |
-| andes, transfers at a feature score ≥ 0.017 | 32 | -0.15 | +0.04 | -0.04 | -0.74 | 0.28 | 0.32 | 0.23 | 11 % | 15 % |
-| andes, transfers the run detects (`apex_to_threshold` ≥ 1) | 30 | -0.19 | +0.07 | -0.01 | -0.76 | 0.33 | 0.33 | 0.22 | 12 % | 15 % |
-| andes, transfers at a feature score ≥ 0.022 | 27 | -0.17 | +0.03 | -0.04 | -0.69 | 0.26 | 0.26 | 0.23 | 12 % | 13 % |
+| andes, every accepted value | 38 | -0.16 | +0.07 | -0.00 | -0.82 | 0.35 | 0.37 | 0.25 | 12 % | 18 % |
+| andes, transfers at a feature score ≥ 0.004 | 38 | -0.16 | +0.07 | -0.00 | -0.82 | 0.35 | 0.37 | 0.25 | 12 % | 18 % |
+| andes, transfers at a feature score ≥ 0.007 | 38 | -0.16 | +0.05 | -0.04 | -0.81 | 0.35 | 0.37 | 0.25 | 12 % | 17 % |
+| andes, transfers at a feature score ≥ 0.012 | 36 | -0.16 | +0.04 | -0.00 | -0.76 | 0.35 | 0.36 | 0.25 | 12 % | 15 % |
+| andes, transfers at a feature score ≥ 0.017 | 33 | -0.17 | +0.04 | -0.03 | -0.74 | 0.28 | 0.32 | 0.20 | 12 % | 15 % |
+| andes, transfers the run detects (`apex_to_threshold` ≥ 1) | 29 | -0.18 | +0.05 | -0.02 | -0.78 | 0.31 | 0.31 | 0.24 | 11 % | 18 % |
+| andes, transfers at a feature score ≥ 0.022 | 27 | -0.17 | +0.03 | -0.04 | -0.67 | 0.24 | 0.26 | 0.25 | 11 % | 14 % |
 | Skyline, isotope dot product ≥ 0.95 | 25 | -0.13 | +0.06 | +0.08 | -0.50 | 0.44 | 0.52 | 0.43 | 36 % | 18 % |
-| andes, transfers at a feature score ≥ 0.036 | 22 | -0.20 | +0.03 | -0.04 | -0.70 | 0.20 | 0.28 | 0.19 | 12 % | 14 % |
+| andes, transfers at a feature score ≥ 0.036 | 23 | -0.18 | +0.03 | -0.04 | -0.71 | 0.24 | 0.29 | 0.19 | 11 % | 14 % |
 <!-- END generated: xl-quant-hsa-curve -->
 
 - At every completeness, andes has the smaller absolute errors against 0.9× and a third to
   about half the CV at 0.1×.
-- The default (every accepted value, at a transfer q-value of 0.05) has 37 residue pairs at
+- The default (every accepted value, at a transfer q-value of 0.05) has 38 residue pairs at
   every level: between Skyline's views at 0.9 (51) and at 0.95 (25). Its absolute
-  errors against 0.9× (0.33, 0.38 and 0.24) are below those of both (0.93, 0.68 and 0.58 at
-  0.9; 0.44, 0.52 and 0.43 at 0.95), its CV at 0.1× is 11 % against 36 %, and its steps from
+  errors against 0.9× (0.35, 0.37 and 0.25) are below those of both (0.93, 0.68 and 0.58 at
+  0.9; 0.44, 0.52 and 0.43 at 0.95), its CV at 0.1× is 12 % against 36 %, and its steps from
   0.1× to 0.9× are within 0.10 log2 of those of the view at 0.9.
-- **A looser transfer q-value reaches Skyline's depth.** At 0.1 andes has 60 residue pairs at
-  every level, more than Skyline's view at 0.9 (51); at 0.2 it has 70, as many as the view at
-  0.8, with absolute errors against 0.9× of 0.46, 0.53 and 0.33 against 0.93, 0.72 and 0.61
-  and a CV at 0.1× of 17 % against 39 %; at 0.5 it has 77, one fewer than the view at 0.7
-  (absolute errors 0.53, 0.53 and 0.33 against 1.05, 0.76 and 0.75). What the looser
-  threshold costs is the first step: the weak 0.1× values it admits read high, and the step
-  from 0.1× to 0.3× falls from −0.15 to −0.26 at 0.1 and 0.2 and to −0.33 at 0.5, against
-  −0.16 in the view at 0.8. Unlike Skyline's filter, the threshold says what share of what
-  it admits may be false, and the runs that lack a cross-link measure it: at a threshold of
-  0.2, 3.5 % and 3.2 % of the reported transfers are false in the designs with runs of
-  [another linker](#runs-of-another-linker), none of them into those runs, and 10.7 % are
-  false peaks in the design of [another
+- **A looser transfer q-value reaches Skyline's depth.** At 0.1 andes has 63 residue pairs at
+  every level, more than Skyline's view at 0.9 (51) and about as many as the view at 0.85
+  (64), with absolute errors against 0.9× of 0.38, 0.50 and 0.29 against 0.95, 0.70 and
+  0.64; at 0.2 it has 70, as many as the view at 0.8, with absolute errors of 0.46, 0.53 and
+  0.33 against 0.93, 0.72 and 0.61 and a CV at 0.1× of 17 % against 39 %; at 0.5 it has 77,
+  one fewer than the view at 0.7 (absolute errors 0.53, 0.53 and 0.33 against 1.05, 0.76 and
+  0.75). What the looser threshold costs is the first step: the weak 0.1× values it admits
+  read high, and the step from 0.1× to 0.3× falls from −0.16 to −0.24 at 0.1 and 0.2 and to
+  −0.33 at 0.5, against −0.16 in the view at 0.8. Unlike Skyline's filter, the threshold says
+  what share of what it admits may be false, and the runs that lack a cross-link measure it:
+  at a threshold of 0.2, 3.5 % and 3.2 % of the reported transfers are false in the designs
+  with runs of [another linker](#runs-of-another-linker), none of them into those runs, and
+  10.0 % are false peaks in the design of [another
   library](#runs-of-another-library-some-cross-links-present-others-absent), each below the
   20 % the threshold allows.
-- The conservative transfer decoy and the competition within each run ([what was
-  tried](#what-was-tried)) cost depth here: with the reordered envelope alone and one
-  competition over the experiment, 64 residue pairs had a value at every level.
+- The conservative transfer decoy and a competition that a sample of absent cross-links
+  cannot raise ([what was tried](#what-was-tried)) cost depth here: with the reordered
+  envelope alone and one competition over the experiment, 64 residue pairs had a value at
+  every level.
 - The step from 0.9× to 1× is a drop at every point of both curves ([the 1×
   level](#the-1-level)).
 - **Where the values are missing.** For the residue pairs that lack a value in one to three
   of the 15 runs, the missing values of andes are at 0.1×. Nearly all are transfers that andes
-  measured but that miss a q-value of 5 % in their run's own competition: in one of the three
-  0.1× runs the smallest transfer q-value is 0.082, so that run receives no transfer at all;
-  five fail the pattern check and one finds no signal. Those of Skyline's filtered views are
-  spread over every level, where its dot-product filter drops a peak it placed:
+  measured but that miss a q-value of 5 % in the competition of their sample, the three 0.1×
+  runs, whose smallest transfer q-value is 0.043 (42 of the 50); five fail the pattern check,
+  two find no signal and one is the peak of another elution group. Those of Skyline's
+  filtered views are spread over every level, where its dot-product filter drops a peak it
+  placed:
 
 <!-- BEGIN generated: xl-quant-hsa-missing (docs/benchmarks/render.py) -->
 | values | residue pairs in all 15 runs | missing 1 to 3 runs | missing at 0.1× | missing at 0.3× | missing at 0.5× | missing at 0.9× | missing at 1× |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Skyline, isotope dot product ≥ 0.8 | 51 | 21 | 6 | 4 | 12 | 4 | 9 |
 | Skyline, isotope dot product ≥ 0.9 | 23 | 33 | 20 | 5 | 12 | 8 | 15 |
-| andes, site-resolved elution groups | 19 | 30 | 50 | 0 | 1 | 0 | 3 |
+| andes, site-resolved elution groups | 27 | 25 | 50 | 1 | 1 | 0 | 1 |
 | andes, the same without transfers | 13 | 11 | 16 | 0 | 1 | 1 | 6 |
 <!-- END generated: xl-quant-hsa-missing -->
 
   The residue pairs Skyline completes and andes does not are therefore completed at 0.1×,
   the level where Skyline's absolute error is largest (0.93 at a dot product of 0.9, against
-  0.33 for andes); from 0.3× to 0.9× andes misses one value of these residue pairs. The cost
-  is that of the [competition within each run](#what-was-tried): a weak run reaches no low
-  q-value on its own. At a transfer q-value of 0.1 that run receives 71 transfers.
+  0.35 for andes); from 0.3× to 0.9× andes misses two values of these residue pairs. With a
+  competition per run (c499f3c) one of the three 0.1× runs reached no transfer q-value below
+  0.082 and received no transfer; in the competition of its sample it receives 25, and 27
+  residue pairs have a value in all 15 runs, against 19.
 - The scores swept are not defaults: the transfer score has no unit of its own (its height
   term is relative to the largest feature of the experiment), and these thresholds are set
   on this dataset. Nor are the looser q-values: they show where the curve goes. The default
@@ -485,11 +492,11 @@ What andes measured, and what it cost on four cores:
 | | count |
 |---|---:|
 | features measured (a charge of an elution group in a run) | 8,119 |
-| of these, rejected by andes and not scored | 3,448 |
-| accepted values, every elution group | 4,671 |
-| of these, from a run without an identification of the group | 2,552 |
-| of the accepted values, of groups whose link sites are not resolved (not scored) | 1,997 |
-| accepted values of site-resolved elution groups | 2,674 |
+| of these, rejected by andes and not scored | 3,306 |
+| accepted values, every elution group | 4,813 |
+| of these, from a run without an identification of the group | 2,694 |
+| of the accepted values, of groups whose link sites are not resolved (not scored) | 2,079 |
+| accepted values of site-resolved elution groups | 2,734 |
 | residue pairs with a site-resolved elution group | 126 |
 | residue pairs that only unresolved groups name (not scored) | 16 |
 <!-- END generated: xl-quant-hsa-andes-depth -->
@@ -497,58 +504,60 @@ What andes measured, and what it cost on four cores:
 <!-- BEGIN generated: xl-quant-hsa-andes-run (docs/benchmarks/render.py) -->
 | step | wall (min) | CPU (min) | peak memory (GB) |
 |---|---:|---:|---:|
-| cross-link search | 5.0 | 14.4 | 3.2 |
+| cross-link search | 13.3 | 13.3 | 3.4 |
 | cohort FDR (`andes cohort xl-fdr`) | 0.1 | 0.2 | 0.5 |
-| the search again, with quantification and match between runs | 6.8 | 18.2 | 4.6 |
-| the same at `--quant-transfer-fdr 0.1`, for the curve | 7.3 | 19.2 | 4.7 |
-| the same at `--quant-transfer-fdr 0.2`, for the curve | 6.8 | 18.3 | 4.5 |
-| the same at `--quant-transfer-fdr 0.5`, for the curve | 6.5 | 17.5 | 4.5 |
+| the search again, with quantification and match between runs | 6.9 | 17.8 | 4.7 |
+| the same at `--quant-transfer-fdr 0.1`, for the curve | 6.9 | 18.6 | 4.4 |
+| the same at `--quant-transfer-fdr 0.2`, for the curve | 7.0 | 18.3 | 4.6 |
+| the same at `--quant-transfer-fdr 0.5`, for the curve | 6.9 | 18.6 | 4.8 |
 <!-- END generated: xl-quant-hsa-andes-run -->
 
 Reading the tables:
 
 - **Depth.** andes has 40 % more residue pairs than the document at the same residue-pair
-  FDR, counting only those whose link sites the spectra place. 37 of them have a value at
-  every level: 14 fewer than Skyline's view at an isotope dot product of 0.9 and 12 more than
+  FDR, counting only those whose link sites the spectra place. 38 of them have a value at
+  every level: 13 fewer than Skyline's view at an isotope dot product of 0.9 and 13 more than
   its view at 0.95 ([reference table](#hsa-dilution)); at a transfer q-value of 0.2, 70, as
   many as its view at 0.8 ([at the same completeness](#andes-against-the-reference)). The
   every-peak view is complete by construction: Skyline places a peak for every precursor in
   every run and controls none of them.
 - **Precision.** The CV of andes is a third of that of Skyline's filtered views at 0.1× and
   about half at 1×, with and without transfers. Skyline's strictest view (dot product ≥ 0.95)
-  reaches 19 % at 1×, on 26 residue pairs with a value at every level.
+  reaches 18 % at 1×, on 25 residue pairs with a value at every level.
 - **Accuracy, against the 0.9× level.** andes has the smaller absolute error at 0.1×, 0.3×
-  and 0.5× (0.33, 0.38 and 0.24 against 0.84, 0.61 and 0.58) and more residue pairs within
-  2× at each; its median errors are +0.13, −0.16 and +0.02 log2. The
+  and 0.5× (0.35, 0.37 and 0.25 against 0.93, 0.68 and 0.58 in the better of Skyline's
+  filtered views) and a larger share of residue pairs within 2× at each; its median errors
+  are +0.09, −0.16 and +0.00 log2. The
   identified values of andes have a median absolute error of 0.2 log2 or less at every
   level.
 - **Accuracy, against the 1× level** (the first tables), the errors of every row carry the
   1× level, which reads low ([below](#the-1-level)); a row whose low levels read low too
   gets smaller errors there for it.
-- **Steps.** On the two middle steps andes is within 0.07 and 0.02 log2 of the expected ratio
-  and Skyline's filtered views within 0.09 and 0.07; from 0.1× to 0.3× the error is −0.15
-  against −0.17 and −0.19. On the residue pairs both have, the paired differences of the
+- **Steps.** On the two middle steps andes is within 0.07 and 0.00 log2 of the expected ratio
+  and Skyline's filtered views within 0.08 and 0.08; from 0.1× to 0.3× the error is −0.16
+  against −0.16 and −0.17. On the residue pairs both have, the paired differences of the
   median steps hold zero on these three steps. The step from 0.9× to 1× is a drop in every
-  row, where +0.15 is expected: −0.78 in andes, −0.62 in Skyline's view at 0.8 and −0.51 in
-  its view at 0.9; paired, andes reads it larger than the view at 0.9 by 0.18 [0.05, 0.50].
-- **Spread.** The steps of single residue pairs scatter around the median step by 0.13 to
-  0.34 log2 in andes and by 0.50 to 0.78 in Skyline's filtered views. On the residue pairs
-  both have, the spread of andes is smaller on the three steps from 0.3× up, by 0.32 to 0.38
-  against the view at 0.8 and by 0.26 to 0.47 against the view at 0.9, each paired interval
-  below zero; on the first step both paired intervals hold zero. Without transfers the
+  row, where +0.15 is expected: −0.82 in andes, −0.62 in Skyline's view at 0.8 and −0.51 in
+  its view at 0.9; paired, andes reads it larger than the view at 0.9 by 0.19 [0.06, 0.49].
+- **Spread.** The steps of single residue pairs scatter around the median step by 0.17 to
+  0.36 log2 in andes and by 0.57 to 0.79 in Skyline's filtered views. On the residue pairs
+  both have, the spread of andes is smaller on the three steps from 0.3× up, by 0.34 to 0.51
+  against the view at 0.8 and by 0.24 to 0.46 against the view at 0.9, each paired interval
+  below zero but that of the drop to 1× against the view at 0.9 (−0.24 [−0.51, +0.01]); on
+  the first step both paired intervals hold zero. Without transfers the
   spread of andes is 0.15 to 0.21. Unlike the errors, the spread does not depend on the 1×
   level.
-- **Values near the detection limit.** The median apex is 5.5 to 8.0 times the detection
-  limit from 0.1× to 0.5× and 10.4 times at 0.9×, so the flanks of many peaks in the lower half of the series go
-  unrecorded. The isotope areas are censored fits for that reason ([what was
+- **Values near the detection limit.** The median apex is 5.7 to 7.7 times the detection
+  limit from 0.1× to 0.5× and 10.3 times at 0.9×, so the flanks of many peaks in the lower
+  half of the series go unrecorded. The isotope areas are censored fits for that reason ([what was
   tried](#what-was-tried)): before, the middle steps were stretched by +0.27 log2 each. Above
-  the quantification limit the absolute errors against 0.9× are 0.21 to 0.39 log2, on 18
+  the quantification limit the absolute errors against 0.9× are 0.21 to 0.31 log2, on 18
   residue pairs with a value at every level: the trade Skyline's dot-product filter makes.
 - **Transfers are counted apart.** The row without transfers has the same residue pairs but
   few with values at every level: match between runs is what makes the series complete.
   A transfer is a quantity only at a q-value of 5 % against the stronger of its two decoys,
-  in the competition of its run, and when its peak is not that of another elution group; the counts table gives the features that were measured
-  and rejected.
+  in the competition of its sample, and when its peak is not that of another elution group;
+  the counts table gives the features that were measured and rejected.
   Its false-transfer rate is not measured here, where every cross-link is in every run
   ([below](#two-samples-that-share-no-cross-link)). No tool compared on this page gives an
   error rate for a value placed without an identification: Skyline places a peak in every
@@ -556,8 +565,8 @@ Reading the tables:
   published apQuant values of the loading series are identifications alone. The transfer
   q-value of andes is measured on real absence on the
   [runs of another linker](#runs-of-another-linker): a run that lacks every searched
-  cross-link receives no transfer at 0.05, in the design that motivated the per-run
-  competition and in a held-out one.
+  cross-link receives no transfer at 0.05, in the design that motivated a competition that
+  such runs cannot raise and in a held-out one.
 - **Site isomers.** Of the residue pairs of andes, the ones that only unresolved groups name
   are not in the first row. The Skyline rows include their counterpart: 60 of the 638
   precursors of the document share a peak with another site of the same peptide pair.
@@ -617,7 +626,8 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
 | a dropout rate in the detection curve | +0.08, +0.04 | −0.26 | 0.87 | 72 | yes |
 | transfers compete with their own traces read through a reordered envelope | +0.10, +0.08 | −0.24 | 0.85 | 64 | replaced (below) |
 | transfers compete with the stronger of that and the shifted mass (with the search and placement changes of ebe7627, full run) | +0.05, +0.00 | −0.17 | 0.82 | 39 | yes |
-| the transfer competition held within each run, not over the experiment (0662ff7, full run) | +0.07, −0.02 | −0.15 | 0.85 | 37 | yes |
+| the transfer competition held within each run, not over the experiment (0662ff7, full run) | +0.07, −0.02 | −0.15 | 0.85 | 37 | replaced (below) |
+| the transfer competition held within each sample, the runs of one SDRF source name: here the three injections of a level (02a50ae, full run) | +0.07, −0.00 | −0.16 | 0.83 | 38 | yes |
 
 - **The fit** leaves out the scans where an isotope was not recorded, so that the missing flanks
   of a weak peak do not pull its area down. It fixes the middle of the series and breaks the
@@ -692,6 +702,24 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
   step falls from 0.18 to 0.13. On the loading series it removes the weak transfers of the
   low loads (44 values at 25 ng against 98) and halves the spread of the step from 50 to
   100 ng.
+- **The transfer competition within each sample.** Alone, a weak run reaches no low q-value:
+  with few candidates its q-values, (d + 1)/t, move in coarse steps, and on this dilution one
+  of the three 0.1× runs reached nothing below 0.082 and received no transfer. The runs of one sample hold the same cross-links, so a run of another sample
+  still cannot raise their q-values when the runs of each sample compete together. The
+  sample is the SDRF's `source name`; without an SDRF each run is its own. On this dilution,
+  with each level a sample, the weak run receives 25 transfers, the residue pairs with a
+  value in all 15 runs rise from 19 to 27 and those at every level from 37 to 38, and the
+  absolute errors against 0.9× move by 0.02 or less (0.35, 0.37 and 0.25). On the
+  [replicates](#replicates-of-one-sample) the precursors in every run rise from 168 to 199
+  (injections) and from 116 to 161 (reactions) at CVs within 0.4 points. On the runs of
+  [another linker](#runs-of-another-linker) none receives a transfer at any threshold up to
+  0.5, and at 0.05 the counts are within 2 % of those per run; at 0.01, where the DSSO runs
+  pass more transfers (481 against 244, and 405 against 369), the wrong identities carried
+  into them are 3.3 % in the DSBU design (1.6 % per run) and 1.2 % in the CDI design (2.7 %). On the [two
+  libraries](#runs-of-another-library-some-cross-links-present-others-absent) the
+  main-library runs lose their transfers at 0.05 (none, against 154 into one of them) and the
+  enrichable-library runs gain (454 against 377); from 0.1 up the two competitions report
+  within 3 % of each other. No setting of the change was chosen on any of these runs.
 - **The mass error of a transfer** was measured as a term for the transfer score: the
   intensity-weighted deviation of a feature's centroids from the m/z they were looked for at.
   On this dilution it does not tell a transfer from its decoy: the robust standard deviation
@@ -700,8 +728,8 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
   strong identified features are accurate to about 1 ppm; transfers are weak, and at their
   intensities the centroids are no more accurate than those at the decoy's m/z. Not kept.
 - **What else could tell the weak 0.1× transfers from their decoys** was looked for in the
-  runs, and nothing was found to use. In the 0.1× run that reaches no transfer q-value below
-  0.082, 8 of the 40 best scores are decoys, about half at a shifted mass and half the
+  runs at c499f3c, with a competition per run, and nothing was found to use. In the 0.1× run
+  that reached no transfer q-value below 0.082, 8 of the 40 best scores are decoys, about half at a shifted mass and half the
   reordered envelope. A feature on the peak of an identified linear peptide would be neither
   the transfer's nor its decoy's, but the 117 linear peptides that anchor the alignment hold
   none of the features measured. A spectrum match of the transfer's peptide pair and charge
@@ -713,7 +741,7 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
   one charge, and with fewer competitors per run the one added decoy of the q-value weighs
   more, so two of the three 0.1× runs accept no transfer and 23 residue pairs have a value at
   every level, against 37. A weak run needs more competitors, not fewer: those of the other
-  runs of its sample.
+  runs of its sample (above).
 - Centring the replicate runs is in the [replicates](#replicates-of-one-sample) section.
 
 ### Replicates of one sample
@@ -782,8 +810,9 @@ the precursors it has in every run.
 
 ### A second dilution: the Matzinger loading series
 
-`loading_matzinger` is a dataset that no setting of andes was chosen on (andes at c499f3c, the
-version of every andes number on this page): a synthetic library of
+`loading_matzinger` is a dataset that no setting of andes was chosen on (andes at c499f3c; its
+runs are each a sample of their own, so the competition per sample of 02a50ae, the version of
+the other andes numbers on this page, is the competition per run there): a synthetic library of
 DSSO cross-linked peptides of known composition (Matzinger et al., Anal. Chem. 2022), loaded at
 eight amounts from 10 to 800 ng on an Orbitrap Exploris 480, one injection each. It differs
 from the HSA dilution in lab, instrument, linker (MS-cleavable) and sample. andes ran with

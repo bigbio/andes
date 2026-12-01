@@ -207,7 +207,8 @@ A cross-link precursor is keyed by
 - **Targets.** Every accepted cross-link precursor, measured with `lfq::quantify_at` or the
   `evidence.rs` measurement and the D3 envelope.
 - **Per-run q-values.** Each run has its own decoys (m/z-shifted traces) and picked
-  target-decoy q-values.
+  target-decoy q-values. As implemented, the runs of one sample compete together (see
+  per-sample q-values below).
 - **Interference.** Linear and cross-link precursors form one library for `claims.rs`.
 - **Site isomers.** Isobaric site isomers of one peptide pair whose retention-time windows
   overlap are claims on one feature. `claims.rs` gives them one shared measurement, which

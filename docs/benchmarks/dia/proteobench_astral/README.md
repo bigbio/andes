@@ -577,6 +577,17 @@ analyte the ion carries in every run:
 - A useful interference estimate has to come from evidence inside a run, where it does not need
   the precursor to change. The cross-run fit can label it: on precursors that change, b is
   identified.
+- **The per-ion evidence the pass-2 table stores barely predicts those labels**
+  (`ion_interf_diag.py`, seed 42). On the ions whose b is well determined (sampling variance
+  below τ²: 27.6 % and 27.0 % of ions), the Spearman correlation with b / mean area is −0.05 and
+  −0.14 for the median co-elution correlation (PXD071205 quintile means 0.45 to 0.21), +0.01 and
+  −0.06 for its minimum, −0.02 and 0.00 for the background fraction, +0.05 and 0.00 for the
+  predicted-intensity rank, and +0.07 and +0.10 for the cross-run share deviation. The labels
+  are biased up as well: their median is 0.33 and 0.24, and noise in P flattens the fitted
+  slope, which raises the intercept (the overshoot of "areas less b" on PXD071205, log2 E
+  −2.16). A learned interference model needs richer per-ion evidence (fragments shared with
+  co-eluting precursors, the ion's trace against the precursor's consensus shape in each run)
+  and labels corrected for that bias.
 
 ## Cost (per job, 14 threads)
 

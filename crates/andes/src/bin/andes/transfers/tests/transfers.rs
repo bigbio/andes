@@ -140,7 +140,7 @@ fn folds_group_by_precursor() {
     let mut fold_of_precursor = std::collections::HashMap::new();
     let mut sizes = [0usize; N_FOLDS];
     for r in &rows {
-        let f = fold_of(r.precursor, 7);
+        let f = transfer_folds(7).fold_of(u64::from(r.precursor));
         assert!(f < N_FOLDS);
         let first = *fold_of_precursor.entry(r.precursor).or_insert(f);
         assert_eq!(first, f, "precursor {} spans folds", r.precursor);
@@ -150,7 +150,9 @@ fn folds_group_by_precursor() {
     }
     assert!(sizes.iter().all(|&s| s > 150), "fold sizes {sizes:?}");
     let moved = (0..600u32)
-        .filter(|&p| fold_of(p, 7) != fold_of(p, 8))
+        .filter(|&p| {
+            transfer_folds(7).fold_of(u64::from(p)) != transfer_folds(8).fold_of(u64::from(p))
+        })
         .count();
     assert!(moved > 200, "the seed changes {moved} of 600 folds");
 }
@@ -176,11 +178,11 @@ fn fdr_degenerate_inputs_yield_none() {
     let seed = 5;
     let mixed: Vec<FdrRow> = rows(600, 3.0, &[1, 2], 4)
         .into_iter()
-        .filter(|r| !(r.is_decoy && fold_of(r.precursor, seed) == 0))
+        .filter(|r| !(r.is_decoy && transfer_folds(seed).fold_of(u64::from(r.precursor)) == 0))
         .collect();
     let r = transfer_fdr(&mixed, seed);
     for (row, q) in mixed.iter().zip(&r.result.q) {
-        if fold_of(row.precursor, seed) == 0 {
+        if transfer_folds(seed).fold_of(u64::from(row.precursor)) == 0 {
             assert!(q.is_none(), "one-class fold row got q {q:?}");
         }
     }
@@ -204,7 +206,7 @@ fn q_values_are_monotone_in_score_within_a_fold() {
     let mut by_fold: Vec<Vec<(f32, f64)>> = vec![Vec::new(); N_FOLDS];
     for (i, row) in rows.iter().enumerate() {
         if let Some(q) = r.q[i] {
-            by_fold[fold_of(row.precursor, 3)].push((r.score[i], q));
+            by_fold[transfer_folds(3).fold_of(u64::from(row.precursor))].push((r.score[i], q));
         }
     }
     for f in by_fold.iter_mut() {
@@ -455,7 +457,7 @@ fn bagged_scores_are_the_mean_of_the_members() {
     for (fold, members) in bagged.models.iter().enumerate() {
         assert_eq!(members.len(), 3);
         for (i, r) in rows.iter().enumerate() {
-            if fold_of(r.precursor, 4) != fold {
+            if transfer_folds(4).fold_of(u64::from(r.precursor)) != fold {
                 continue;
             }
             let sum: f32 = members.iter().map(|m| m.predict_value(&r.x)).sum();
@@ -668,4 +670,15 @@ fn shrinkage_follows_the_between_stratum_spread() {
     let alike = [(5000.0, 52.0), (5000.0, 48.0), (5000.0, 50.0)];
     assert!(stratum_kappa(&alike, 1.0).is_infinite());
     assert!(stratum_kappa(&[(100.0, 1.0)], 1.0).is_infinite());
+}
+
+#[test]
+fn held_out_scores_of_another_fold_map_are_not_merged() {
+    let mut a = FoldScores::new(1);
+    a.add(0, 0, Some(1.0));
+    assert!(a.merge(FoldScores::new(2)).is_err());
+    assert!(a.merge(FoldScores::new(1)).is_ok());
+    let models = train_folds(&[], 1);
+    assert_eq!(a.finish(&[]).fold_map(), models.fold_map());
+    assert_ne!(FoldScores::new(2).finish(&[]).fold_map(), models.fold_map());
 }

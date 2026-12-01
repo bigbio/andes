@@ -1,3 +1,4 @@
+use learn::folds::{FoldMapId, HashMix, HashedFolds};
 use model::hash::{splitmix64, SPLITMIX_GOLDEN};
 use model_train::gbdt::train::{train_gbdt, Dataset, TrainParams};
 use rayon::prelude::*;
@@ -115,9 +116,12 @@ pub struct FdrCounts {
     pub no_q: usize,
 }
 
-pub fn fold_of(precursor: u32, seed: u64) -> usize {
-    let z = splitmix64(seed ^ (precursor as u64).wrapping_mul(SPLITMIX_GOLDEN));
-    (z % N_FOLDS as u64) as usize
+pub fn transfer_folds(seed: u64) -> HashedFolds {
+    HashedFolds {
+        k: N_FOLDS,
+        seed,
+        mix: HashMix::Splitmix,
+    }
 }
 
 #[cfg(test)]
@@ -163,7 +167,7 @@ fn train_fold(
 }
 
 pub struct FoldModels {
-    seed: u64,
+    folds: HashedFolds,
     models: Vec<Vec<GbdtPeakModel>>,
     pub failed_folds: Vec<String>,
 }
@@ -201,9 +205,10 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
             .all(|r| r.x.len() == nf),
         "transfer FDR rows have different feature counts"
     );
+    let map = transfer_folds(seed);
     let folds: Vec<Vec<usize>> = sets
         .iter()
-        .map(|rows| rows.iter().map(|r| fold_of(r.precursor, seed)).collect())
+        .map(|rows| rows.iter().map(|r| map.fold_of(r.precursor as u64)).collect())
         .collect();
     let jobs: Vec<(usize, usize)> = (0..N_FOLDS)
         .flat_map(|f| (0..sets.len()).map(move |m| (f, m)))
@@ -239,7 +244,7 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
         }
     }
     FoldModels {
-        seed,
+        folds: map,
         models,
         failed_folds,
     }
@@ -256,7 +261,7 @@ impl FoldModels {
                 continue;
             }
             let at: Vec<usize> = (0..xs.len())
-                .filter(|&i| fold_of(precursors[i], self.seed) == fold)
+                .filter(|&i| self.folds.fold_of(precursors[i] as u64) == fold)
                 .collect();
             if at.is_empty() {
                 continue;
@@ -275,6 +280,10 @@ impl FoldModels {
 
     pub fn members(&self) -> usize {
         self.models.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    pub fn fold_map(&self) -> FoldMapId {
+        self.folds.id()
     }
 }
 
@@ -416,7 +425,7 @@ impl Steps {
 }
 
 pub struct FoldScores {
-    seed: u64,
+    folds: HashedFolds,
     strata: usize,
     scores: Vec<[Vec<f32>; 4]>,
     counts: Vec<[usize; 4]>,
@@ -432,7 +441,7 @@ impl FoldScores {
     pub fn with_strata(seed: u64, strata: usize) -> Self {
         let groups = N_FOLDS * strata.max(1);
         Self {
-            seed,
+            folds: transfer_folds(seed),
             strata: strata.max(1),
             scores: (0..groups).map(|_| Default::default()).collect(),
             counts: vec![[0; 4]; groups],
@@ -443,7 +452,8 @@ impl FoldScores {
 
     pub fn add(&mut self, precursor: u32, family: u32, score: Option<f32>) {
         let (family, stratum) = unpack_family(family);
-        let group = fold_of(precursor, self.seed) * self.strata + stratum.min(self.strata - 1);
+        let group =
+            self.folds.fold_of(precursor as u64) * self.strata + stratum.min(self.strata - 1);
         match score {
             None => self.unscored += 1,
             Some(s) => {
@@ -457,8 +467,11 @@ impl FoldScores {
         }
     }
 
-    pub fn merge(&mut self, other: FoldScores) {
-        assert_eq!(self.seed, other.seed, "fold scores of different seeds");
+    pub fn merge(&mut self, other: FoldScores) -> Result<(), String> {
+        if self.folds.id() != other.folds.id() {
+            let (a, b) = (self.folds, other.folds);
+            return Err(format!("held-out scores of different fold maps: {a:?} and {b:?}"));
+        }
         assert_eq!(self.strata, other.strata, "fold scores of different strata");
         for (fold, by_family) in other.scores.into_iter().enumerate() {
             for (f, v) in by_family.into_iter().enumerate() {
@@ -473,6 +486,7 @@ impl FoldScores {
             self.members[fold] += other.members[fold];
         }
         self.unscored += other.unscored;
+        Ok(())
     }
 
     pub fn held(&self) -> usize {
@@ -622,7 +636,7 @@ impl FoldScores {
             steps.push(fold_steps);
         }
         QValues {
-            seed: self.seed,
+            folds: self.folds,
             strata,
             steps,
             stratum_steps,
@@ -971,7 +985,7 @@ fn kdecoy_steps(by_family: &[Vec<f32>; 4], e: Estimate) -> Option<Steps> {
 }
 
 pub struct QValues {
-    seed: u64,
+    folds: HashedFolds,
     strata: usize,
     steps: Vec<[Option<Steps>; 4]>,
     stratum_steps: Vec<Vec<Option<Steps>>>,
@@ -985,7 +999,7 @@ pub struct QValues {
 impl QValues {
     pub fn pep(&self, precursor: u32, family: u32, score: Option<f32>) -> Option<f64> {
         let s = score.filter(|s| s.is_finite())?;
-        let fold = fold_of(precursor, self.seed);
+        let fold = self.folds.fold_of(precursor as u64);
         let (wrong_peak, identity) = self.peps.get(fold)?.as_ref()?.of(s);
         let stratum = unpack_family(family).1.min(self.strata - 1);
         let beta = self
@@ -995,6 +1009,10 @@ impl QValues {
             .copied()
             .unwrap_or(0.0);
         Some((sigmoid(logit(wrong_peak) + beta) + identity).min(1.0))
+    }
+
+    pub fn fold_map(&self) -> FoldMapId {
+        self.folds.id()
     }
 
     pub fn steps(&self) -> usize {
@@ -1044,7 +1062,7 @@ impl QValues {
         if !e.keeps(family) {
             return None;
         }
-        let fold = fold_of(precursor, self.seed);
+        let fold = self.folds.fold_of(precursor as u64);
         if e == Estimate::Pooled {
             if let Some(Some(steps)) = self.stratum_steps_of(fold, stratum) {
                 return Some(steps.of_member(s));
@@ -1062,7 +1080,7 @@ impl QValues {
 
     pub fn pseudo_q(&self, precursor: u32, family: u32, score: Option<f32>) -> Option<f64> {
         let s = score?;
-        let fold = fold_of(precursor, self.seed);
+        let fold = self.folds.fold_of(precursor as u64);
         if let Some(Some(steps)) = self.stratum_steps_of(fold, unpack_family(family).1) {
             return Some(steps.at_or_below(s));
         }

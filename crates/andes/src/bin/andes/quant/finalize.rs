@@ -493,6 +493,11 @@ pub(crate) fn finalize_stream(
         || i_store.finish(&i_models.failed_folds, &[]),
     );
     let ((fdr, t_spills), (id_fdr, i_spills)) = (t_done?, i_done?);
+    for (q, m, name) in [(&fdr, &t_models, "transfer"), (&id_fdr, &i_models, "identified")] {
+        if q.fold_map() != m.fold_map() {
+            return Err(format!("{name} q-values: fitted on another fold map than their models"));
+        }
+    }
     log::debug!(
         target: "finalize",
         "held-out scores {:.1} s, step functions {:.1} s ({} and {} steps, {} and {} pooled; {t_spills} and {i_spills} score spills)",

@@ -20,6 +20,7 @@ output = { path = "../output" }
 input = { path = "../input" }
 quant = { path = "../quant" }
 model-train = { path = "../model-train" }
+learn = { path = "../learn" }
 # Predicted-spectrum / RT features for the PIN (`--predict`).
 onnx-infer = { path = "../onnx-infer" }
 clap = { workspace = true }

@@ -1,7 +1,9 @@
 //! Cross-validation folds balanced over units: every row of a unit goes to one fold, units are
 //! placed in a seeded ParkMiller order as Percolator places spectra, fold sizes stay balanced and
-//! no fold is left empty while units remain.
+//! no fold is left empty while units remain. A hashed map gives the fold of a unit from a seeded
+//! hash instead, so streamed rows can be scored without a table.
 
+use model::hash::{fnv1a64_extend, splitmix64, FNV1A64_OFFSET, SPLITMIX_GOLDEN};
 use rayon::prelude::*;
 
 const PARK_MILLER_MODULUS: u64 = 4_294_967_291;
@@ -32,6 +34,58 @@ pub fn fast_uint_hash(x: u32) -> u32 {
 pub enum FoldMap {
     /// The fold of each row, out of `k` folds.
     Table { k: usize, fold: Vec<u8> },
+    /// The fold of each row is a function of its unit.
+    Hashed(HashedFolds),
+}
+
+/// The hash that maps a unit and a seed to a fold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HashMix {
+    /// SplitMix64 of the seed xor the unit times the golden ratio constant.
+    Splitmix,
+    /// The unit xor the seed, times the golden ratio constant.
+    GoldenMul,
+}
+
+/// Folds as a function of the unit: `k` folds, the seed and the hash that mixes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HashedFolds {
+    pub k: usize,
+    pub seed: u64,
+    pub mix: HashMix,
+}
+
+/// Identity of a fold map: equal ids mean the same fold for every row. Results kept by fold
+/// (held-out scores, q-value step functions) record the id of the map they were made with, so
+/// two of them made with different maps are never combined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoldMapId(pub u64);
+
+impl HashedFolds {
+    /// The fold of `unit`.
+    #[inline]
+    pub fn fold_of(&self, unit: u64) -> usize {
+        match self.mix {
+            HashMix::Splitmix => {
+                let z = splitmix64(self.seed ^ unit.wrapping_mul(SPLITMIX_GOLDEN));
+                (z % self.k as u64) as usize
+            }
+            HashMix::GoldenMul => {
+                ((unit ^ self.seed).wrapping_mul(SPLITMIX_GOLDEN) % self.k as u64) as usize
+            }
+        }
+    }
+
+    /// The id of this map.
+    pub fn id(&self) -> FoldMapId {
+        let mix = match self.mix {
+            HashMix::Splitmix => 0u8,
+            HashMix::GoldenMul => 1u8,
+        };
+        let h = fnv1a64_extend(FNV1A64_OFFSET, [1u8, mix]);
+        let h = fnv1a64_extend(h, (self.k as u64).to_le_bytes());
+        FoldMapId(fnv1a64_extend(h, self.seed.to_le_bytes()))
+    }
 }
 
 impl FoldMap {
@@ -57,10 +111,34 @@ impl FoldMap {
         }
     }
 
-    /// The fold of each row.
+    /// The fold of row `i`, whose unit is `unit`.
+    #[inline]
+    pub fn fold_of_row(&self, i: usize, unit: u64) -> usize {
+        match self {
+            FoldMap::Table { fold, .. } => usize::from(fold[i]),
+            FoldMap::Hashed(h) => h.fold_of(unit),
+        }
+    }
+
+    /// The id of this map: of its folds for a table, of its parameters for a hashed map.
+    pub fn id(&self) -> FoldMapId {
+        match self {
+            FoldMap::Table { k, fold } => {
+                let h = fnv1a64_extend(FNV1A64_OFFSET, [0u8]);
+                let h = fnv1a64_extend(h, (*k as u64).to_le_bytes());
+                FoldMapId(fnv1a64_extend(h, fold.iter()))
+            }
+            FoldMap::Hashed(h) => h.id(),
+        }
+    }
+
+    /// The fold of each row of a table map. A hashed map has no per-row table and gives an
+    /// empty one; [`FoldMap::balanced`] always builds a table.
     pub fn into_table(self) -> Vec<u8> {
-        let FoldMap::Table { fold, .. } = self;
-        fold
+        match self {
+            FoldMap::Table { fold, .. } => fold,
+            FoldMap::Hashed(_) => Vec::new(),
+        }
     }
 }
 
@@ -123,4 +201,31 @@ pub fn place<R>(
         previous = current;
     }
     fold
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashed_maps_of_other_parameters_have_other_ids() {
+        let a = HashedFolds { k: 3, seed: 7, mix: HashMix::Splitmix };
+        assert_eq!(a.id(), HashedFolds { k: 3, seed: 7, mix: HashMix::Splitmix }.id());
+        assert_ne!(a.id(), HashedFolds { seed: 8, ..a }.id());
+        assert_ne!(a.id(), HashedFolds { k: 4, ..a }.id());
+        assert_ne!(a.id(), HashedFolds { mix: HashMix::GoldenMul, ..a }.id());
+        assert_eq!(FoldMap::Hashed(a).id(), a.id());
+    }
+
+    #[test]
+    fn hashed_folds_match_the_hashes_they_replace() {
+        for unit in 0..10_000u64 {
+            let s = HashedFolds { k: 3, seed: 7, mix: HashMix::Splitmix };
+            let z = splitmix64(7 ^ unit.wrapping_mul(SPLITMIX_GOLDEN));
+            assert_eq!(s.fold_of(unit), (z % 3) as usize);
+            let g = HashedFolds { k: 3, seed: 42, mix: HashMix::GoldenMul };
+            let want = (unit ^ 42).wrapping_mul(0x9e37_79b9_7f4a_7c15) % 3;
+            assert_eq!(g.fold_of(unit) as u64, want);
+        }
+    }
 }

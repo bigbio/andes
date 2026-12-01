@@ -128,10 +128,7 @@ fn decode_rt_cal(s: &str) -> Result<Option<RtCalibration>, String> {
     let mut it = s.split(' ');
     let kind = it.next().unwrap_or_default();
     let v: Vec<f64> = it
-        .map(|x| {
-            x.parse::<f64>()
-                .map_err(|_| format!("unreadable {RT_CAL_KEY} value {x:?}"))
-        })
+        .map(|x| x.parse::<f64>().map_err(|_| format!("unreadable {RT_CAL_KEY} value {x:?}")))
         .collect::<Result<_, _>>()?;
     match (kind, v.len()) {
         ("none", 0) => Ok(None),

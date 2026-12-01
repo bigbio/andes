@@ -4,8 +4,8 @@
 
 mod calibrate;
 mod collect;
-mod entrapment;
 mod files;
+mod entrapment;
 mod finish;
 mod outputs;
 mod rescored;

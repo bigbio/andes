@@ -4,9 +4,9 @@ use std::sync::mpsc::SyncSender;
 
 use input::{detect_instrument_type, MgfReader, Ms1Link, MzMLReader};
 use model::scan::Ms1Scan;
-use model::tolerance::PrecursorTolerance;
 use model::{activation::ActivationMethod, InstrumentType, Spectrum, Tolerance};
 use search::precursor::calibration::{constants as cal_constants, sample_every_nth};
+use model::tolerance::PrecursorTolerance;
 use search::{
     apply_shift_for_mode, apply_tightened_precursor_tolerance, learn_calibration_stats,
     CalibrationStats, PrecursorCalMode, PreparedSearch, SearchParams, SpecKey,

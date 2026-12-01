@@ -295,6 +295,7 @@ fn xfer_column_marks_transferred_rows() {
                     ..IonQuant::default()
                 }),
                 place: Some(output::dia::pass2::QuantPlace { window: 4, rt_min: [1.0, 1.5] }),
+                ion_own: Some([0.25; TOP_IONS]),
             },
             RowQuant::default(),
         ],
@@ -310,6 +311,7 @@ fn xfer_column_marks_transferred_rows() {
     assert_eq!(t.quant_ions.rows(), 3);
     assert_eq!(t.quant_ions.row(0).len(), 2);
     assert_eq!(t.quant_ions.area, vec![3.0, 3.0]);
+    assert!(t.quant_ions.own.iter().all(|o| o.is_nan()), "a row without a mixture fit has no own share");
     assert_eq!(t.quant_ions.mz[0], 300.0, "ions carry the nominee's m/z");
     assert!(t.quant_ions.mz[1].is_nan(), "an ion beyond the nominee's list has none");
     assert_eq!(t.quant_place[1].map(|p| p.window), Some(4));

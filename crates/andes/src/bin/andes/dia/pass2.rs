@@ -19,7 +19,9 @@
 //! ratio between runs compares like with like; the MS1 quantity is the summed intensity of the
 //! monoisotopic and M+1 MS1 traces over the same retention-time span. A row whose window does
 //! not lie inside its traced cycles (the peak is cut by the run's first or last spectrum or by
-//! the trace) or that has no signal has no quantity; a quantity is never 0.
+//! the trace) or that has no signal has no quantity; a quantity is never 0. Each ion of a target
+//! row with a quantity window also gets its own share in a joint mixture of the window's rows
+//! ([`mixture`]).
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -34,6 +36,7 @@ use rayon::prelude::*;
 
 use crate::dia::rt::{PinTable, PredictedMs2, NONE};
 
+mod mixture;
 mod quantity;
 use quantity::row_quantity;
 #[cfg(test)]
@@ -198,6 +201,8 @@ pub(crate) struct RowQuant {
     /// The run's isolation window and the retention-time range of the quantity window; `None`
     /// without a contained peak.
     pub(crate) place: Option<output::dia::pass2::QuantPlace>,
+    /// Own share of each ion in its window's mixture ([`mixture`]); `None` without a fit.
+    pub(crate) ion_own: Option<[f32; TOP_IONS]>,
 }
 
 /// Per-ion quantities of a row over its quantity window, for the row's `n` ions in predicted
@@ -1125,14 +1130,16 @@ pub(crate) fn extract(
                  confident targets with a peak, {QUANT_WIDTH_MIN_TARGETS} needed)"
             );
         }
-        let per_win: Vec<Vec<(usize, RowFeatures)>> = by_win
+        let per_win: Vec<(Vec<(usize, RowFeatures)>, usize, usize)> = by_win
             .par_iter()
             .enumerate()
             .map(|(w, ks)| {
                 let (scans, win) = &wins[w];
+                let (mut mix_at, mut mix_rows) = (Vec::new(), Vec::new());
                 let mut out: Vec<(usize, RowFeatures)> = ks
                     .iter()
-                    .map(|&k| {
+                    .enumerate()
+                    .map(|(pos, &k)| {
                         let t = trace(win, refs[k], rt_cal[k], shift);
                         let mut f = row_features(win, scans, refs[k], &t, &terms, rt_cal[k]);
                         (f.quant, f.quant_window) = row_quantity(&t, refs[k].ions.len(), f.apex, half);
@@ -1140,9 +1147,18 @@ pub(crate) fn extract(
                             window: w as u32,
                             rt_min: [f.tt[q.start] as f32, f.tt[q.end - 1] as f32],
                         });
+                        if let (Some(q), Some(ions), false) = (&f.quant_window, &f.quant.ions, refs[k].decoy) {
+                            mix_at.push(pos);
+                            mix_rows.push(mixture::mix_row(refs[k], &t, q, &ions.background));
+                        }
                         (k, f)
                     })
                     .collect();
+                let (fits, sweeps) = mixture::fit_window(&mix_rows, half);
+                for (&pos, mixed) in mix_at.iter().zip(&fits) {
+                    let q = &mut out[pos].1.quant;
+                    q.ion_own = q.ions.map(|ions| mixture::own_shares(&ions.area, mixed));
+                }
                 share_peaks(&mut out);
                 if let Some(Some(m1)) = ms1.get(run) {
                     for (k, f) in out.iter_mut() {
@@ -1160,16 +1176,29 @@ pub(crate) fn extract(
                         }
                     }
                 }
-                out
+                (out, mix_rows.len(), sweeps)
             })
             .collect();
-        for (k, f) in per_win.into_iter().flatten() {
-            let row = idx[k];
-            for (c, v) in cols.iter_mut().zip(f.vals) {
-                c[row] = v;
+        let (mut mixed_rows, mut sweeps) = (0usize, 0usize);
+        for (out, m, s) in &per_win {
+            mixed_rows += m;
+            sweeps += s;
+            for (k, f) in out {
+                let row = idx[*k];
+                for (c, v) in cols.iter_mut().zip(&f.vals) {
+                    c[row] = *v;
+                }
+                quant[row] = f.quant;
             }
-            quant[row] = f.quant;
         }
+        drop(per_win);
+        log::info!(
+            target: "dia",
+            "pass 2 mixture, run {run}: {mixed_rows} target rows with a quantity window in {} \
+             windows, {:.1} sweeps per window",
+            by_win.len(),
+            sweeps as f64 / by_win.len().max(1) as f64
+        );
         let win_refs: Vec<&Window> = wins.iter().map(|(_, w)| w).collect();
         let jf = crate::dia::joint::run(&crate::dia::joint::RunInput {
             wins: &win_refs,
@@ -1289,7 +1318,8 @@ pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass
                 match p2.quant[i].ions.filter(|_| !noms[i].decoy) {
                     Some(ions) => q.push_row((0..usize::from(ions.n)).map(|j| {
                         let (mz, pred) = noms[i].ions.get(j).copied().unwrap_or((f64::NAN, f32::NAN));
-                        (ions.area[j], ions.background[j], ions.corr[j], mz, pred)
+                        let own = p2.quant[i].ion_own.map_or(f32::NAN, |o| o[j]);
+                        (ions.area[j], ions.background[j], ions.corr[j], mz, pred, own)
                     })),
                     None => q.push_row(std::iter::empty()),
                 }

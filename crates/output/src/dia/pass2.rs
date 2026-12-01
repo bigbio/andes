@@ -11,8 +11,9 @@
 //! different quantities. Schema 1.4 adds each ion's m/z and predicted intensity
 //! ([`ION_IDENTITY_COLUMNS`]) and each row's quantity-window place ([`PLACE_COLUMNS`]), so the
 //! study can find ions shared between precursors; a 1.3 table reads as having none of them and
-//! its study quantities treat every ion as unshared. A study's runs must share one version
-//! ([`DIA_PASS2_SCHEMA_KEY`]).
+//! its study quantities treat every ion as unshared. Schema 1.5 adds each ion's own share in
+//! its window's mixture ([`ION_OWN_COLUMN`]); a 1.4 table reads it as NaN (no share). A study's
+//! runs must share one version ([`DIA_PASS2_SCHEMA_KEY`]).
 
 use std::fs::File;
 use std::path::Path;
@@ -33,7 +34,7 @@ use crate::versioned::{write_table, TableVersion, BATCH_ROWS};
 pub const DIA_PASS2_SCHEMA_MAJOR: u32 = 1;
 /// Metadata key of the table's schema version.
 pub const DIA_PASS2_SCHEMA_KEY: &str = "andes.dia_pass2.schema";
-const SCHEMA_VERSION: &str = "1.4";
+const SCHEMA_VERSION: &str = "1.5";
 const TABLE: TableVersion = TableVersion {
     key: DIA_PASS2_SCHEMA_KEY,
     version: SCHEMA_VERSION,
@@ -51,6 +52,9 @@ pub const QUANT_COLUMNS: [&str; 3] = ["quant_frag", "quant_ms1", "quant_n_frag"]
 pub const ION_QUANT_COLUMNS: [&str; 3] = ["quant_ion_area", "quant_ion_background", "quant_ion_corr"];
 /// Per-ion identity columns (schema 1.4): each ion's m/z (Th) and its predicted intensity.
 pub const ION_IDENTITY_COLUMNS: [&str; 2] = ["quant_ion_mz", "quant_ion_pred"];
+/// Per-ion own share in the window's mixture (schema 1.5): the ion's deconvolved area over its
+/// area above background, at most 1; NaN without a mixture fit.
+pub const ION_OWN_COLUMN: &str = "quant_ion_own";
 /// Per-row place of the quantity window (schema 1.4): the run's isolation window index and the
 /// first and last retention time (minutes) of the window; null without a quantity window.
 pub const PLACE_COLUMNS: [&str; 3] = ["quant_window", "quant_rt_lo", "quant_rt_hi"];
@@ -64,11 +68,12 @@ pub struct QuantPlace {
 }
 
 /// One ion of a row: area above background, background per cycle, co-elution correlation,
-/// m/z (Th) and predicted intensity (NaN m/z and intensity in a table below schema 1.4).
-pub type IonRow = (f32, f32, f32, f64, f32);
+/// m/z (Th), predicted intensity (NaN m/z and intensity in a table below schema 1.4) and own
+/// share in the window's mixture (NaN without one, and in a table below schema 1.5).
+pub type IonRow = (f32, f32, f32, f64, f32, f32);
 
 /// Per-ion quantities of every row, flattened: the ions of row `i` are
-/// `offsets[i]..offsets[i + 1]` of `area`, `background`, `corr`, `mz` and `pred`, in the row's
+/// `offsets[i]..offsets[i + 1]` of `area`, `background`, `corr`, `mz`, `pred` and `own`, in the row's
 /// predicted intensity order. Empty `offsets` means the table has none.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct IonQuantities {
@@ -78,6 +83,7 @@ pub struct IonQuantities {
     pub corr: Vec<f32>,
     pub mz: Vec<f64>,
     pub pred: Vec<f32>,
+    pub own: Vec<f32>,
 }
 
 impl IonQuantities {
@@ -86,12 +92,13 @@ impl IonQuantities {
         if self.offsets.is_empty() {
             self.offsets.push(0);
         }
-        for (a, b, c, m, p) in ions {
+        for (a, b, c, m, p, o) in ions {
             self.area.push(a);
             self.background.push(b);
             self.corr.push(c);
             self.mz.push(m);
             self.pred.push(p);
+            self.own.push(o);
         }
         self.offsets.push(self.area.len());
     }
@@ -176,6 +183,7 @@ fn schema(features: &[(String, Vec<f32>)]) -> Arc<Schema> {
     fields.extend(ION_QUANT_COLUMNS.map(|n| Field::new(n, ion_list_type(DataType::Float32), false)));
     fields.push(Field::new(ION_IDENTITY_COLUMNS[0], ion_list_type(DataType::Float64), false));
     fields.push(Field::new(ION_IDENTITY_COLUMNS[1], ion_list_type(DataType::Float32), false));
+    fields.push(Field::new(ION_OWN_COLUMN, ion_list_type(DataType::Float32), false));
     fields.push(Field::new(PLACE_COLUMNS[0], DataType::UInt32, true));
     fields.extend(PLACE_COLUMNS[1..].iter().map(|n| Field::new(*n, DataType::Float32, true)));
     Arc::new(Schema::new(fields))
@@ -237,6 +245,7 @@ pub fn write_pass2_with(path: &Path, t: &Pass2Table, meta: &[(&str, String)]) ->
             || q.area.len() != q.corr.len()
             || q.area.len() != q.mz.len()
             || q.area.len() != q.pred.len()
+            || q.area.len() != q.own.len()
             || q.offsets.last() != Some(&q.area.len()))
     {
         return Err(format!(
@@ -291,6 +300,7 @@ pub fn write_pass2_with(path: &Path, t: &Pass2Table, meta: &[(&str, String)]) ->
             Arc::new(Float64Array::from(v)) as ArrayRef
         })?);
         cols.push(ion_list(q, &q.pred, r.clone(), DataType::Float32, f32_list)?);
+        cols.push(ion_list(q, &q.own, r.clone(), DataType::Float32, f32_list)?);
         let place = |i: usize| t.quant_place.get(i).copied().flatten();
         cols.push(Arc::new(UInt32Array::from(r.clone().map(|i| place(i).map(|p| p.window)).collect::<Vec<_>>())));
         for k in 0..2 {
@@ -526,12 +536,14 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
                 let pred = identity(ION_IDENTITY_COLUMNS[1])?
                     .map(|l| values(l, ION_IDENTITY_COLUMNS[1]))
                     .transpose()?;
+                let own = identity(ION_OWN_COLUMN)?.map(|l| values(l, ION_OWN_COLUMN)).transpose()?;
                 for i in 0..b.num_rows() {
                     let r = offs[i] as usize..offs[i + 1] as usize;
                     q.push_row(r.map(|k| {
                         let m = mz.as_ref().map_or(f64::NAN, |v| v[k]);
                         let p = pred.as_ref().map_or(f32::NAN, |v| v[k]);
-                        (a[k], g[k], c[k], m, p)
+                        let o = own.as_ref().map_or(f32::NAN, |v| v[k]);
+                        (a[k], g[k], c[k], m, p, o)
                     }));
                 }
             }
@@ -570,6 +582,7 @@ fn is_quantity_column(n: &str) -> bool {
     QUANT_COLUMNS.contains(&n)
         || ION_QUANT_COLUMNS.contains(&n)
         || ION_IDENTITY_COLUMNS.contains(&n)
+        || n == ION_OWN_COLUMN
         || PLACE_COLUMNS.contains(&n)
 }
 
@@ -596,9 +609,9 @@ mod tests {
             quant_n_frag: vec![6, 0, 3],
             quant_ions: {
                 let mut q = IonQuantities::default();
-                q.push_row([(1.0e6, 5.0, 0.9, 300.15, 1.0), (5.0e5, 0.0, 0.7, 512.27, 0.4)]);
+                q.push_row([(1.0e6, 5.0, 0.9, 300.15, 1.0, 0.8), (5.0e5, 0.0, 0.7, 512.27, 0.4, 1.0)]);
                 q.push_row(std::iter::empty());
-                q.push_row([(2.0e5, 1.0, 0.4, f64::NAN, f32::NAN)]);
+                q.push_row([(2.0e5, 1.0, 0.4, f64::NAN, f32::NAN, f32::NAN)]);
                 q
             },
             quant_place: vec![
@@ -616,10 +629,12 @@ mod tests {
         let t = table();
         write_pass2(&p, &t).unwrap();
         let r = read_pass2(&p, None).unwrap();
-        assert!(r.quant_ions.mz[2].is_nan() && r.quant_ions.pred[2].is_nan());
+        assert!(r.quant_ions.mz[2].is_nan() && r.quant_ions.pred[2].is_nan() && r.quant_ions.own[2].is_nan());
+        assert_eq!(r.quant_ions.own[..2], [0.8, 1.0]);
         let nan_free = |mut t: Pass2Table| {
             t.quant_ions.mz[2] = 0.0;
             t.quant_ions.pred[2] = 0.0;
+            t.quant_ions.own[2] = 0.0;
             t
         };
         assert_eq!(nan_free(r), nan_free(t));
@@ -693,13 +708,13 @@ mod tests {
             t.proteins.push("P1".into());
             t.seq.push("PEPTIDEK".into());
             t.prec_mz.push(464.7);
-            t.quant_ions.push_row((0..i % 4).map(|j| (i as f32, j as f32, 0.5, 100.0 + j as f64, 1.0)));
+            t.quant_ions.push_row((0..i % 4).map(|j| (i as f32, j as f32, 0.5, 100.0 + j as f64, 1.0, 0.5)));
         }
         write_pass2(&p, &t).unwrap();
         let r = read_pass2(&p, None).unwrap();
         assert_eq!(r.quant_ions, t.quant_ions);
         assert_eq!(r.quant_ions.row(n - 1).len(), (n - 1) % 4);
-        t.quant_ions.push_row([(1.0, 1.0, 1.0, 1.0, 1.0)]);
+        t.quant_ions.push_row([(1.0, 1.0, 1.0, 1.0, 1.0, 1.0)]);
         assert!(write_pass2(&p, &t).is_err(), "per-ion rows of the wrong count");
     }
 }

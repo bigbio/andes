@@ -238,6 +238,7 @@ pub(super) fn row_quantity(
             ms1: None,
             ions: Some(ions),
             place: None,
+            ion_own: None,
         },
         Some(win),
     )

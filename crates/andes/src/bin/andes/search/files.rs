@@ -11,7 +11,9 @@ use search::fragments::index::{index_chunk_len, index_order_mass, INDEX_CHUNK_SI
 use search::precursor::monoisotopic::{MonoCorrection, MonoParams};
 use search::{PreparedSearch, SearchParams, TopNQueue};
 
-use super::calibrate::{calibrate_dia_rt, recalibrate_dia_ms1, FragmentErrorMeasurer};
+use super::calibrate::{
+    calibrate_dia_rt, recalibrate_dia_ms1, FragmentErrorMeasurer, DIA_PASEF_MS1_WINDOW_PPM,
+};
 use super::outputs::xl_precursor_snap;
 use super::stream::{spawn_streamed, StreamSettings, StreamedRead, STREAM_CHANNEL_CHUNKS};
 use super::{Ms1Peaks, CHUNK_SIZE};
@@ -1046,12 +1048,20 @@ fn search_enumerated<'a>(
         } else {
             std::mem::take(&mut run_scans.ms1)
         });
+        let span_da = index_chunk_span_da(cli.fragment_index_slice_da);
         if file_is_d {
+            recalibrate_dia_ms1(prepared, &pending, span_da, DIA_PASEF_MS1_WINDOW_PPM);
+        } else {
+            prepared.set_dia_rt_prior(None);
+            let materialized = prepared.materialized_len();
+            measurer.measure(prepared, pending.iter(), Some(span_da));
             recalibrate_dia_ms1(
                 prepared,
                 &pending,
-                index_chunk_span_da(cli.fragment_index_slice_da),
+                span_da,
+                search::fragments::error::MEASURE_WINDOW_PPM,
             );
+            prepared.truncate_materialized(materialized);
         }
     }
     if mass_ordered {

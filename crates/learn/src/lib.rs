@@ -4,6 +4,7 @@
 
 pub mod budget;
 pub mod codec;
+pub mod folds;
 pub mod format;
 pub mod matrix;
 pub mod norm;

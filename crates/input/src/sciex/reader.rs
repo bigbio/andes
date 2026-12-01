@@ -14,8 +14,8 @@ use thiserror::Error;
 
 use crate::mzml::Ms1Link;
 use crate::resolution::Ms2MetaSample;
-use crate::sciex::scan::read_and_centroid_block;
-use crate::sciex::wiff::{load_wiff_metadata, WiffMetadata, DEFAULT_TDC_BIN_NS};
+use crate::sciex::scan::{read_and_centroid_block, SCAN_FILE_HEADER_BYTES};
+use crate::sciex::wiff::{check_scan_layout, load_wiff_metadata, WiffMetadata, DEFAULT_TDC_BIN_NS};
 
 #[derive(Debug, Error)]
 pub enum SciexParseError {
@@ -182,6 +182,12 @@ impl SciexReader {
                 source: e,
             })?
             .len();
+        check_scan_layout(&meta.idx, SCAN_FILE_HEADER_BYTES, scan_file_len).map_err(|reason| {
+            SciexParseError::Format {
+                path: scan_path.display().to_string(),
+                reason,
+            }
+        })?;
 
         Ok(Self {
             meta,

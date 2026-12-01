@@ -161,6 +161,41 @@ pub(crate) fn parse_idx(data: &[u8]) -> Result<Vec<IdxRecord>, String> {
     Ok(out)
 }
 
+/// Checks that the `Idx` records describe a plausible `.wiff.scan` layout of `scan_file_len`
+/// bytes: the blocks of non-empty records start at non-decreasing offsets and end within the
+/// file. Offsets are read as `u32`, so a file past 4 GiB, or a misread record layout, fails here
+/// naming the 1-based scan instead of yielding empty or garbage spectra. Records of size 0 hold
+/// no block and are not checked.
+pub(crate) fn check_scan_layout(
+    idx: &[IdxRecord],
+    scan_file_header_bytes: u64,
+    scan_file_len: u64,
+) -> Result<(), String> {
+    let mut prev_offset = 0u64;
+    for (k, rec) in idx.iter().enumerate().filter(|(_, r)| r.scan_size > 0) {
+        if rec.scan_offset < prev_offset {
+            return Err(format!(
+                "scan {} starts at block offset {} before the previous scan's offset {prev_offset}; \
+                 the scan index does not match the file layout",
+                k + 1,
+                rec.scan_offset
+            ));
+        }
+        let end = scan_file_header_bytes
+            .saturating_add(rec.scan_offset)
+            .saturating_add(rec.scan_size);
+        if end > scan_file_len {
+            return Err(format!(
+                "scan {} ends at byte {end}, past the end of the {scan_file_len}-byte .wiff.scan \
+                 file; the scan index does not match the file",
+                k + 1
+            ));
+        }
+        prev_offset = rec.scan_offset;
+    }
+    Ok(())
+}
+
 /// Parse `SampleSubtree/Sample1/TDCInfo` (`dt_bin` at byte offset `0x20`).
 ///
 /// The bin width scales every m/z of the run, so a stream too short to hold it or a value
@@ -411,6 +446,33 @@ mod tests {
         assert_eq!(parsed[0].scan_size, 532);
         assert!((parsed[0].rt_ms - 231.0).abs() < 1e-12);
         assert!((parsed[0].tic - 16611.0).abs() < 1e-12);
+    }
+
+    fn idx_record(scan_offset: u64, scan_size: u64) -> IdxRecord {
+        IdxRecord {
+            scan_offset,
+            scan_size,
+            rt_ms: 0.0,
+            tic: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_scan_record_past_the_end_of_the_scan_file_fails_naming_the_scan() {
+        let idx = [idx_record(0, 100), idx_record(100, 0), idx_record(100, 60)];
+        let e = check_scan_layout(&idx, 48, 200).unwrap_err();
+        assert!(
+            e.contains("scan 3 ends at byte 208") && e.contains("200-byte"),
+            "{e}"
+        );
+        assert!(check_scan_layout(&idx, 48, 208).is_ok());
+    }
+
+    #[test]
+    fn a_scan_record_before_its_predecessor_fails_naming_the_scan() {
+        let idx = [idx_record(0, 100), idx_record(100, 50), idx_record(40, 10)];
+        let e = check_scan_layout(&idx, 48, 1_000).unwrap_err();
+        assert!(e.contains("scan 3 starts at block offset 40"), "{e}");
     }
 
     #[test]

@@ -171,6 +171,46 @@ pub(crate) fn pin_columns(reference: &[String], header: &[String]) -> Option<Vec
     )
 }
 
+fn has_fragment_evidence(header: &[String]) -> bool {
+    header
+        .iter()
+        .any(|c| crate::xl::fragments::FEATURES.contains(&c.as_str()))
+}
+
+/// Why `pin`, with the columns `header`, cannot join a pool whose columns are those of
+/// `reference_pin`. A PIN without the fragment-evidence columns, when the other has them, was
+/// written by an andes version before them; its rows have no such evidence to fill in, so the
+/// remedy is to search that run again.
+fn column_mismatch(
+    pin: &Path,
+    header: &[String],
+    reference_pin: &Path,
+    reference: &[String],
+) -> String {
+    let older = match (
+        has_fragment_evidence(header),
+        has_fragment_evidence(reference),
+    ) {
+        (false, true) => Some(pin),
+        (true, false) => Some(reference_pin),
+        _ => None,
+    };
+    match older {
+        Some(older) => format!(
+            "{}: the cross-link PIN has no fragment-evidence columns ({} and the others), which \
+             the other runs' PINs have; it was written by an earlier andes version, so search \
+             that run again with this version to pool it",
+            older.display(),
+            crate::xl::fragments::FEATURES[0]
+        ),
+        None => format!(
+            "{}: its PIN columns differ from {}; search all runs with the same andes version",
+            pin.display(),
+            reference_pin.display()
+        ),
+    }
+}
+
 /// How the PINs of a pool line up: the pooled columns, where each PIN holds each of them, and
 /// how many PINs fill the fragment-intensity columns as missing.
 struct PoolLayout {
@@ -185,15 +225,16 @@ fn pool_layout(pins: &[PathBuf]) -> Result<PoolLayout, Box<dyn Error>> {
         .map(|p| pin_header(p))
         .collect::<Result<_, _>>()?;
     let reference = pin_reference(&headers);
+    let reference_pin = headers
+        .iter()
+        .position(|h| *h == reference)
+        .map_or(&pins[0], |i| &pins[i]);
     let mut maps = Vec::with_capacity(pins.len());
     for (pin, header) in pins.iter().zip(&headers) {
-        maps.push(pin_columns(&reference, header).ok_or_else(|| {
-            format!(
-                "{}: its PIN columns differ from {}; search all runs with the same andes version",
-                pin.display(),
-                pins[0].display()
-            )
-        })?);
+        maps.push(
+            pin_columns(&reference, header)
+                .ok_or_else(|| column_mismatch(pin, header, reference_pin, &reference))?,
+        );
     }
     let filled = maps
         .iter()

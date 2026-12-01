@@ -1,5 +1,6 @@
 pub(crate) mod ambiguity;
 pub(crate) mod fdr;
+pub(crate) mod fragments;
 pub(crate) mod ms2;
 pub(crate) mod quantities;
 pub(crate) mod rescoring;

@@ -95,3 +95,19 @@ fn a_protein_pair_whose_best_csm_is_a_near_copy_has_no_ppi_q_value() {
     );
     assert!(matches!(ppi_q("P3 -- P4"), (Inter, Some(_))));
 }
+
+#[test]
+fn every_crosslink_pin_column_has_its_own_name() {
+    let fixed = [
+        "SpecId", "Label", "ScanNr", "ExpMass", "CalcMass", "FileName", "Peptide", "Proteins",
+    ];
+    let mut names: Vec<&str> = fixed.to_vec();
+    names.extend(FEATURES);
+    names.extend(crate::xl::fragments::FEATURES);
+    names.extend(crate::xl::ms2::FEATURES);
+    let n = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), n);
+    assert!(GAP_FEATURES.iter().all(|g| FEATURES.contains(g)));
+}

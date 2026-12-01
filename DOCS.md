@@ -1900,6 +1900,31 @@ match of a peptide pair and breaks ties by it, so quantification does not depend
 a model gives a class. The hidden `--xl-rescore-intra` and `--xl-rescore-inter` of earlier
 versions, which trained one class at a time on an external Percolator, are gone.
 
+**Fragment evidence in the cross-link PIN.** Besides the pair-score features, every row of
+`<base>.xl.pin` has 20 fragment-evidence columns, for Percolator only: the CSM score and the
+q-values without `--rescore` do not use them. They are computed on the chosen pair, each
+peptide with the link on it (`alpha` the higher-scoring peptide, `beta` the other), matching
+b/y ions within the tolerance of the linear PIN features. A fragment without the link is
+matched at 1+; a fragment that carries the intact link (and so the partner peptide) at 1+ up to
+one below the precursor charge; a fragment with a cleaved stub at 1+.
+
+| Columns | Value |
+|---|---|
+| `alpha_frag_matched`, `beta_frag_matched`, `min_frag_matched` | backbone positions matched by a b or y ion, per residue |
+| `alpha_frag_linked`, `beta_frag_linked`, `min_frag_linked` | share of the positions whose fragment carries the link that are matched |
+| `alpha_frag_ion_current`, `beta_frag_ion_current`, `min_frag_ion_current` | intensity of the peaks the peptide's fragments match, each peak once, over the spectrum's |
+| `alpha_frag_ladder`, `beta_frag_ladder` | longest run of matched b or y positions, per residue |
+| `alpha_frag_unique`, `beta_frag_unique` | mean over matched ions of 1 / (1 + the other theoretical fragments of the peptide and all of its partner's within tolerance of the peak) |
+| `alpha_frag_rank`, `beta_frag_rank` | mean intensity rank of the matched peaks (the spectrum's peak count + 1 without a match) |
+| `alpha_frag_ppm`, `beta_frag_ppm` | mean absolute ppm error of the 7 most intense matched ions (the tolerance in ppm without a match) |
+| `frag_ppm_diff` | difference of the two peptides' mean signed ppm errors |
+| `pair_frag_ion_current` | intensity of the peaks either peptide matches, each once, over the spectrum's |
+| `shared_frag_ion_current` | intensity of the peaks both peptides match over that of the peaks either matches |
+
+`andes cohort xl-fdr` refuses to pool a cross-link PIN written before these columns existed
+with one that has them, naming the older PIN: its rows carry no fragment evidence to fill in,
+so search that run again.
+
 ---
 
 ### Cross-link quantification (`--xl --lfq`, experimental)

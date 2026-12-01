@@ -584,3 +584,51 @@ fn a_rescored_row_writes_the_model_score_and_keeps_the_pair_score_as_search_scor
         "--xl --lfq and the cohort read the pair score, never the model's"
     );
 }
+
+#[test]
+fn a_pin_from_before_the_fragment_evidence_cannot_join_a_pool_that_has_it() {
+    let t = tempfile::tempdir().unwrap();
+    let write = |name: &str, frag: bool, ms2: bool| {
+        let mut head = vec!["SpecId", "Label", "ScanNr", "pair_score"];
+        if frag {
+            head.extend(crate::xl::fragments::FEATURES);
+        }
+        if ms2 {
+            head.extend(crate::xl::ms2::FEATURES);
+        }
+        head.extend(["Peptide", "Proteins"]);
+        let pin = t.path().join(name);
+        std::fs::write(&pin, format!("{}\n", head.join("\t"))).unwrap();
+        pin
+    };
+    let new_ms2 = write("new_ms2.xl.pin", true, true);
+    let new_plain = write("new_plain.xl.pin", true, false);
+    let old = write("old.xl.pin", false, false);
+    let old_ms2 = write("old_ms2.xl.pin", false, true);
+
+    let layout = pool_layout(&[new_plain.clone(), new_ms2.clone()]).unwrap();
+    assert_eq!(layout.filled, 1, "the run without ms2 fills those columns");
+    for c in crate::xl::fragments::FEATURES {
+        assert!(layout.reference.iter().any(|r| r == c));
+    }
+
+    for (pins, older) in [
+        (vec![new_plain.clone(), old.clone()], &old),
+        (vec![old.clone(), new_plain.clone()], &old),
+        (vec![new_ms2.clone(), old.clone()], &old),
+        (vec![new_plain.clone(), old_ms2.clone()], &old_ms2),
+    ] {
+        let Some(e) = pool_layout(&pins).err() else {
+            panic!("{pins:?} pooled");
+        };
+        let e = e.to_string();
+        assert!(
+            e.starts_with(&older.display().to_string()) && e.contains("search that run again"),
+            "{e}"
+        );
+    }
+    assert!(
+        pool_layout(&[old.clone(), old_ms2]).is_ok(),
+        "old runs pool among themselves"
+    );
+}

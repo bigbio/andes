@@ -663,9 +663,25 @@ seeds 42 / 1 / 2:
 - Cost: extract 4.5–5.7 min and 18.1–19.5 GB per run. Finalize took 44–45 min on the module
   and 47–48 min on PXD071205, at a peak RSS of 47.6–48.5 GB and 44.2–44.9 GB (42.9–46.5 GB
   over both studies before).
-- Not tried yet: a full joint fit over shared fragments (non-negative least squares per
-  window, as the identification-only mixture of `wip/dia-joint`), which could also split ions
-  shared with precursors that are not reported.
+- **A joint fit does not help** (`ion_share.py` arms jexcl, jnnls, jnnls_x8, on the 7f27f44b
+  extract, seeds 42 / 1 / 2). Rows that share ions form groups (median 3–4 rows, at most 584;
+  groups above 400 rows, 0–4 per run, keep the pairwise estimate). Per group, non-negative
+  scales of all its precursors are fitted to every ion's area against the predicted
+  intensities and RT overlaps (relative residuals, scipy `nnls`), and the own shares follow
+  from them.
+
+  | arm | module median \|ε\| | E. coli | CV | PXD071205 median \|ε\| | E. coli | CV |
+  |---|---|---|---|---|---|---|
+  | exclmaj (adopted) | 0.1983–0.1990 | 0.373–0.376 | 0.134 | 0.1859–0.1862 | 0.344–0.347 | 0.129 |
+  | jexcl: exclmaj with joint own shares | 0.1990–0.1999 | 0.377–0.380 | 0.133–0.134 | 0.1862–0.1864 | 0.347–0.348 | 0.129 |
+  | jnnls: exclmaj, shared areas split by joint shares | 0.2030–0.2033 | 0.357–0.360 | 0.138–0.139 | 0.1907–0.1909 | 0.336–0.339 | 0.134 |
+  | jnnls_x8: xcorr8, shared areas split by joint shares | 0.2055–0.2060 | 0.366–0.369 | 0.139–0.140 | 0.1926–0.1933 | 0.340–0.343 | 0.135 |
+
+  The joint shares choose ions slightly worse than the pairwise ones, and splitting areas
+  costs human precision (|ε| +0.005) for a smaller E. coli gain, as alloc did. Not adopted.
+  Interference from precursors that are not reported cannot be fitted from the stored areas;
+  it needs the traces (a mixture over each window's spectra, as the identification-only
+  model of `wip/dia-joint`).
 
 ## Cost (per job, 14 threads)
 

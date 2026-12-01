@@ -25,6 +25,10 @@ co-elution correlation (xcorr8).
               p's scale from all its unshared ions, 1 for an unshared ion, an ion without an
               estimate counted as shared
   exclmaj_alloc  exclmaj, then each shared ion's area times its own share in that run
+  jexcl       exclmaj with own shares from a joint fit (joint_shares: non-negative scales of all
+              precursors of a group of rows that share ions, fitted to every ion's area)
+  jnnls       exclmaj, then each shared ion's area times its joint own share
+  jnnls_x8    xcorr8, then each shared ion's area times its joint own share
 
 Normalisation and the quick score are those of ion_arms.py; rt_norm.py applies finalize's
 normalisation to an arm's table.
@@ -153,6 +157,75 @@ def own_shares(m, partners):
     return out
 
 
+def joint_shares(m, partners, max_rows=400):
+    """Own share of every ion from a joint fit: per connected group of rows that share ions, the
+    non-negative scales x minimising the relative residual of every ion's area against
+    x_p pred_p + sum over partners x_q pred_q overlap (scipy nnls). Groups above `max_rows` keep
+    the own_shares estimate."""
+    from scipy.optimize import nnls
+    n = len(m)
+    parent = list(range(n))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for (r, _), lst in partners.items():
+        for (r2, _, _) in lst:
+            a, b = find(r), find(r2)
+            if a != b:
+                parent[a] = b
+    comps = {}
+    for r in sorted({r for (r, _) in partners}):
+        comps.setdefault(find(r), []).append(r)
+    out = [np.array(o, float) for o in m.own]
+    areas = [np.asarray(a, float) for a in m.quant_ion_area]
+    sizes, big = [], 0
+    for comp in comps.values():
+        sizes.append(len(comp))
+        if len(comp) > max_rows:
+            big += 1
+            continue
+        k = {r: c for c, r in enumerate(comp)}
+        ok = [r for r in comp if len(m.pred[r]) == len(areas[r]) and len(m.shared[r]) == len(areas[r])]
+        scale0 = {}
+        for r in ok:
+            pos, p, sh = np.maximum(areas[r], 0), m.pred[r], m.shared[r]
+            c = ~sh & (pos > 0)
+            s = pos[c].sum() / p[c].sum() if c.any() and p[c].sum() > 0 else np.nan
+            if not np.isfinite(s):
+                s = pos.sum() / p.sum() if p.sum() > 0 else np.nan
+            scale0[r] = s
+        X, y, w = [], [], []
+        for r in ok:
+            pos, p = np.maximum(areas[r], 0), m.pred[r]
+            for j in range(len(p)):
+                if not (np.isfinite(p[j]) and p[j] > 0 and np.isfinite(scale0[r]) and scale0[r] > 0):
+                    continue
+                row = np.zeros(len(comp))
+                row[k[r]] = p[j]
+                for (r2, j2, ovf) in partners.get((r, j), []):
+                    if r2 in k and len(m.pred[r2]) > j2:
+                        row[k[r2]] += m.pred[r2][j2] * ovf
+                X.append(row); y.append(pos[j]); w.append(1.0 / (scale0[r] * p[j]))
+        if not X:
+            continue
+        X, y, w = np.array(X), np.array(y), np.array(w)
+        x, _ = nnls(X * w[:, None], y * w)
+        for r in ok:
+            p = m.pred[r]
+            for j in np.flatnonzero(m.shared[r]):
+                mine = x[k[r]] * p[j]
+                theirs = sum(x[k[r2]] * m.pred[r2][j2] * ovf for (r2, j2, ovf) in partners.get((r, j), [])
+                             if r2 in k and len(m.pred[r2]) > j2)
+                out[r][j] = mine / (mine + theirs) if mine + theirs > 0 else np.nan
+    if sizes:
+        print(f"joint: {len(sizes)} groups, rows per group median {int(np.median(sizes))}, max {max(sizes)}, "
+              f"{big} above {max_rows} kept the own_shares estimate", flush=True)
+    return out
+
+
 def main():
     qdir, src, out = sys.argv[1:4]
     os.makedirs(out, exist_ok=True)
@@ -168,12 +241,13 @@ def main():
         n_sh = sum(int(f.sum()) for f in flags)
         print(f"{stem}: {n_sh} of {n_ions} ions shared ({n_sh / max(n_ions, 1):.1%})", flush=True)
         m["own"] = own_shares(m, partners)
+        m["jown"] = joint_shares(m, partners)
         per_run[stem] = (m, partners)
     keyed = {stem: {(p, z): i for i, (p, z) in enumerate(zip(m.peptide, m.charge))} for stem, (m, _) in per_run.items()}
     allkeys = sorted(set().union(*[set(k) for k in keyed.values()]))
     sel_of, unsh_of = {}, {}
     for key in allkeys:
-        areas, corrs, shared, owns = [], [], [], []
+        areas, corrs, shared, owns, jowns = [], [], [], [], []
         for stem in runs:
             i = keyed[stem].get(key)
             if i is None:
@@ -185,6 +259,8 @@ def main():
             areas.append(a); corrs.append(np.asarray(m.quant_ion_corr[i], float))
             ow = m.own[i]
             owns.append(ow if len(ow) == len(a) else np.ones(len(a)))
+            jw = m.jown[i]
+            jowns.append(jw if len(jw) == len(a) else np.ones(len(a)))
             sh = m.shared[i]
             shared.append(sh if len(sh) == len(a) else np.zeros(len(a), bool))
         if not areas:
@@ -206,10 +282,15 @@ def main():
             mo = np.nanmedian(O, axis=0)
         maj = ~(mo >= 0.5)
         exclmaj = sorted(np.flatnonzero(np.isfinite(mc)), key=lambda j: (maj[j], -mc[j]))[:N_SEL]
+        J = pad(jowns, np.nan)
+        J = np.where(np.isnan(A), np.nan, np.where(np.isnan(J) & ~np.isnan(A), 0.0, J))
+        with np.errstate(all="ignore"):
+            jmaj = ~(np.nanmedian(J, axis=0) >= 0.5)
+        jexcl = sorted(np.flatnonzero(np.isfinite(mc)), key=lambda j: (jmaj[j], -mc[j]))[:N_SEL]
         sel_of[key] = {"xcorr8": x8, "excl": np.asarray(excl, int), "exclall": np.asarray(exclall, int),
-                       "exclmaj": np.asarray(exclmaj, int)}
+                       "exclmaj": np.asarray(exclmaj, int), "jexcl": np.asarray(jexcl, int)}
         unsh_of[key] = ~ever
-    arms = {a: [] for a in ("xcorr8", "excl", "exclall", "alloc", "exclmaj", "exclmaj_alloc")}
+    arms = {a: [] for a in ("xcorr8", "excl", "exclall", "alloc", "exclmaj", "exclmaj_alloc", "jexcl", "jnnls", "jnnls_x8")}
     n_alloc, frac = 0, []
     for stem in runs:
         m, partners = per_run[stem]
@@ -220,7 +301,7 @@ def main():
                     arms[arm].append((stem, key[0], key[1], np.nan))
                 continue
             pos = np.where(a > 0, a, 0.0)
-            for arm in ("xcorr8", "excl", "exclall", "exclmaj"):
+            for arm in ("xcorr8", "excl", "exclall", "exclmaj", "jexcl"):
                 s = sel_of[key][arm]
                 s = s[s < len(a)]
                 v = pos[s].sum() if len(s) and (a[s] > 0).any() else np.nan
@@ -231,6 +312,13 @@ def main():
             ow = np.where(np.isnan(ow), 1.0, ow)
             v = (pos[s] * ow[s]).sum() if len(s) and (a[s] > 0).any() else np.nan
             arms["exclmaj_alloc"].append((stem, key[0], key[1], v))
+            jw = m.jown[i] if len(m.jown[i]) == len(a) else np.ones(len(a))
+            jw = np.where(np.isnan(jw), 1.0, jw)
+            for arm, sel in (("jnnls", "exclmaj"), ("jnnls_x8", "xcorr8")):
+                s = sel_of[key][sel]
+                s = s[s < len(a)]
+                v = (pos[s] * jw[s]).sum() if len(s) and (a[s] > 0).any() else np.nan
+                arms[arm].append((stem, key[0], key[1], v))
             s = sel_of[key]["xcorr8"]
             s = s[s < len(a)]
             alloc = pos.copy()

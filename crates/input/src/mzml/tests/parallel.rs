@@ -275,3 +275,19 @@ fn ms1_linked_piece_read_with_ms3_matches_the_streamed_reader() {
     }
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn a_malformed_param_group_header_is_an_error_not_a_partial_group_map() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<mzML xmlns="http://psi.hupo.org/ms/mzml">
+  <referenceableParamGroupList count="1">
+    <referenceableParamGroup id="ms2_params">
+      <cvParam accession="MS:1000511" name="ms level" value="2"/>
+  </referenceableParamGroupList>
+</mzML>"#;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("malformed.mzML");
+    std::fs::write(&path, xml).expect("write");
+    let e = crate::mzml::parallel::header_param_groups(&path).unwrap_err();
+    assert!(e.to_string().contains("malformed mzML header"), "{e}");
+}

@@ -10,12 +10,16 @@ use model::Spectrum;
 use super::attr_str;
 use super::reader::{CvParamInfo, MzMLReader};
 
-fn header_param_groups(path: &std::path::Path) -> HashMap<String, Vec<CvParamInfo>> {
+/// The referenceable param groups defined in the header of the mzML file at `path`, by id.
+///
+/// Reading stops at the first spectrum or at the end of the group list. An unreadable file or
+/// malformed XML in the header is an error naming the file, not a partial group map.
+pub(super) fn header_param_groups(
+    path: &std::path::Path,
+) -> std::io::Result<HashMap<String, Vec<CvParamInfo>>> {
     use quick_xml::{events::Event, Reader};
     use std::io::BufReader;
-    let Ok(file) = std::fs::File::open(path) else {
-        return HashMap::new();
-    };
+    let file = std::fs::File::open(path)?;
     let mut xml = Reader::from_reader(BufReader::new(file));
     xml.trim_text(true);
     let mut buf = Vec::with_capacity(4096);
@@ -33,13 +37,10 @@ fn header_param_groups(path: &std::path::Path) -> HashMap<String, Vec<CvParamInf
             },
             Ok(Event::Empty(ref e)) => {
                 if e.local_name().as_ref() == b"cvParam" {
-                    if let (Some((_, list)), Some(acc)) =
-                        (active.as_mut(), attr_str(e, b"accession"))
+                    if let (Some((_, list)), Some(cv)) =
+                        (active.as_mut(), CvParamInfo::from_bytes_start(e))
                     {
-                        let _ = acc;
-                        if let Some(cv) = CvParamInfo::from_bytes_start(e) {
-                            list.push(cv);
-                        }
+                        list.push(cv);
                     }
                 }
             }
@@ -52,11 +53,21 @@ fn header_param_groups(path: &std::path::Path) -> HashMap<String, Vec<CvParamInf
                 b"referenceableParamGroupList" | b"run" => break,
                 _ => {}
             },
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "{}: malformed mzML header at byte {}: {e}",
+                        path.display(),
+                        xml.buffer_position()
+                    ),
+                ));
+            }
             _ => {}
         }
     }
-    groups
+    Ok(groups)
 }
 
 const PARALLEL_PIECE_BYTES: u64 = 16 << 20;
@@ -185,7 +196,7 @@ pub(super) fn read_spectra_in_pieces(
     piece_bytes_target: u64,
 ) -> std::io::Result<(Vec<Spectrum>, Vec<String>)> {
     let pieces = spectrum_pieces(path, piece_bytes_target)?;
-    let groups = Arc::new(header_param_groups(path));
+    let groups = Arc::new(header_param_groups(path)?);
     type PieceResult = std::io::Result<(Vec<Spectrum>, Vec<String>)>;
     let parse_piece = |i: usize| -> PieceResult {
         let bytes = piece_bytes(path, &pieces, i)?;
@@ -257,7 +268,7 @@ pub(super) fn read_ms1_linked_in_pieces(
     piece_bytes_target: u64,
 ) -> std::io::Result<Option<Ms1LinkedRead>> {
     let pieces = spectrum_pieces(path, piece_bytes_target)?;
-    let groups = Arc::new(header_param_groups(path));
+    let groups = Arc::new(header_param_groups(path)?);
     let parse_piece = |i: usize| -> std::io::Result<Option<(Ms1LinkedRead, Vec<Ms2Seen>)>> {
         let bytes = piece_bytes(path, &pieces, i)?;
         let mut reader = MzMLReader::new(bytes.as_slice())

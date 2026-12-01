@@ -172,7 +172,8 @@ pub(crate) fn complete_psm_features(
     features.mod_site_det_count = kept.mod_site[FEAT_SITE_DET_COUNT];
 }
 
-fn longest_run(matched: &[bool]) -> u32 {
+/// The longest run of `true` in `matched`.
+pub(crate) fn longest_run(matched: &[bool]) -> u32 {
     let mut best = 0u32;
     let mut cur = 0u32;
     for &m in matched {
@@ -224,7 +225,7 @@ fn doubly_charged_matches(
 
 /// Mean and population standard deviation of the absolute and of the signed ppm errors of the
 /// seven most intense matched ions.
-fn top7_ppm_error_stats(top7: &[MatchedIon]) -> ((f32, f32), (f32, f32)) {
+pub(crate) fn top7_ppm_error_stats(top7: &[MatchedIon]) -> ((f32, f32), (f32, f32)) {
     let abs_ppm_errors: Vec<f64> = top7
         .iter()
         .filter(|&&(_, _, pred, _, _)| pred > 0.0)
@@ -633,20 +634,22 @@ pub(crate) fn compute_psm_features_with_edge(
     }
 }
 
-/// The singly charged b/y (c/z) ions matched to the spectrum: per backbone site whether each
+/// The predicted b/y (c/z) ions matched to the spectrum: per backbone site whether each
 /// series matched and its best intensity rank, every matched ion with its rank, and how many
-/// matched ions also have an H2O or NH3 loss peak.
-struct MainIonMatches {
-    b_matched: SmallVec<[bool; 64]>,
-    y_matched: SmallVec<[bool; 64]>,
-    b_rank: SmallVec<[u32; 64]>,
-    y_rank: SmallVec<[u32; 64]>,
-    matched_ions: SmallVec<[MatchedIon; 96]>,
-    matched_ion_ranks: SmallVec<[u32; 96]>,
-    neutral_loss_ion_count: u32,
+/// matched ions also have an H2O or NH3 loss peak (at the loss mass over the ion's charge).
+pub(crate) struct MainIonMatches {
+    pub(crate) b_matched: SmallVec<[bool; 64]>,
+    pub(crate) y_matched: SmallVec<[bool; 64]>,
+    pub(crate) b_rank: SmallVec<[u32; 64]>,
+    pub(crate) y_rank: SmallVec<[u32; 64]>,
+    pub(crate) matched_ions: SmallVec<[MatchedIon; 96]>,
+    pub(crate) matched_ion_ranks: SmallVec<[u32; 96]>,
+    pub(crate) neutral_loss_ion_count: u32,
 }
 
-fn main_ion_matches(
+/// The matches of the `predicted` ions of a peptide of `n` residues (`n >= 1`) within the
+/// feature tolerance; see `MainIonMatches`.
+pub(crate) fn main_ion_matches(
     scored_spec: &ScoredSpectrum<'_>,
     predicted: &[scoring_crate::psm::PredictedIon],
     n: usize,
@@ -695,7 +698,7 @@ fn main_ion_matches(
                 }
             }
 
-            let ion_charge = 1.0_f64;
+            let ion_charge = f64::from(p.charge);
             let h2o_target = p.mz - H2O_LOSS_DA / ion_charge;
             let nh3_target = p.mz - NH3_LOSS_DA / ion_charge;
             if scored_spec.nearest_peak_full(h2o_target, tol_da).is_some()

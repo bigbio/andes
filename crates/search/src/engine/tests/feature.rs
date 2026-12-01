@@ -491,6 +491,29 @@ fn compute_psm_features_neutral_loss_ion_count() {
 }
 
 #[test]
+fn the_water_loss_partner_of_a_doubly_charged_ion_is_half_the_water_mass_below_it() {
+    let pep = ala_peptide(4);
+    let predicted = predict_by_ions(&pep, 2..=2);
+    let ala = AminoAcid::standard(b'A').unwrap().mass;
+    let b3_mz = (3.0 * ala + 2.0 * PROTON) / 2.0;
+    let b3 = predicted
+        .iter()
+        .find(|p| matches!(p.kind, IonKind::B) && p.position == 3)
+        .expect("b3 2+ should exist");
+    assert!((b3.mz - b3_mz).abs() < 1e-9);
+    let at_half = vec![(b3_mz - model::mass::H2O / 2.0, 50.0_f32), (b3_mz, 100.0)];
+    let at_full = vec![(b3_mz - model::mass::H2O, 50.0_f32), (b3_mz, 100.0)];
+    let count = |peaks: Vec<(f64, f32)>| {
+        let spec = make_spectrum(peaks);
+        let ss = ScoredSpectrum::new_without_filtering(&spec);
+        main_ion_matches(&ss, std::slice::from_ref(b3), pep.length(), 0.01, false)
+            .neutral_loss_ion_count
+    };
+    assert_eq!(count(at_half), 1);
+    assert_eq!(count(at_full), 0);
+}
+
+#[test]
 fn compute_psm_features_strong_score_stage1_bolt_ons() {
     let pep = ala_peptide(3);
     let predicted = predict_by_ions(&pep, 1..=1);

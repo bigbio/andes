@@ -17,10 +17,15 @@ const TOF_HEADER_BYTES: usize = 56;
 /// Size in bytes of one per-scan calibration record of `TOFCalibrationData` (`a`, `b` as
 /// `f64`, then 4 bytes not read). Format layout.
 const TOF_RECORD_BYTES: usize = 20;
-/// TDC bin width in nanoseconds used when `TDCInfo` is missing or holds no plausible value:
-/// 25 ps, the TripleTOF 6600 bin (PXD030304) with which the quadratic calibration reproduces
-/// the converted mzML's m/z.
-const DEFAULT_TDC_BIN_NS: f64 = 0.025;
+/// TDC bin width in nanoseconds used when the `TDCInfo` stream is missing: 25 ps, the
+/// TripleTOF 6600 bin (PXD030304) with which the quadratic calibration reproduces the converted
+/// mzML's m/z.
+pub(crate) const DEFAULT_TDC_BIN_NS: f64 = 0.025;
+/// Byte range of the `f64` TDC bin width (nanoseconds) in the `TDCInfo` stream. Format layout.
+const TDC_BIN_RANGE: std::ops::Range<usize> = 32..40;
+/// Exclusive upper bound, in nanoseconds, of a plausible TDC bin width; a larger value means the
+/// stream layout was misread.
+const MAX_TDC_BIN_NS: f64 = 10.0;
 
 /// One scan entry parsed from `SampleSubtree/Sample1/Idx`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,6 +90,8 @@ pub(crate) struct WiffMetadata {
     pub(crate) scan_cals: Vec<(f64, f64)>,
     pub(crate) experiments: Vec<ExperimentMeta>,
     pub(crate) has_tof_data: bool,
+    /// The file has no `TDCInfo` stream, so `default_cal.dt_bin` is `DEFAULT_TDC_BIN_NS`.
+    pub(crate) tdc_bin_defaulted: bool,
 }
 
 impl WiffMetadata {
@@ -155,11 +162,27 @@ pub(crate) fn parse_idx(data: &[u8]) -> Result<Vec<IdxRecord>, String> {
 }
 
 /// Parse `SampleSubtree/Sample1/TDCInfo` (`dt_bin` at byte offset `0x20`).
-pub(crate) fn parse_tdc_bin_ns(data: &[u8]) -> f64 {
-    data.get(32..40)
+///
+/// The bin width scales every m/z of the run, so a stream too short to hold it or a value
+/// outside `(0, MAX_TDC_BIN_NS)` is an error rather than a silent fallback to the default.
+pub(crate) fn parse_tdc_bin_ns(data: &[u8]) -> Result<f64, String> {
+    let v = data
+        .get(TDC_BIN_RANGE)
         .map(LittleEndian::read_f64)
-        .filter(|v| v.is_finite() && *v > 0.0 && *v < 10.0)
-        .unwrap_or(DEFAULT_TDC_BIN_NS)
+        .ok_or_else(|| {
+            format!(
+                "TDCInfo stream is {} bytes, too short to hold the TDC bin width",
+                data.len()
+            )
+        })?;
+    if v.is_finite() && v > 0.0 && v < MAX_TDC_BIN_NS {
+        Ok(v)
+    } else {
+        Err(format!(
+            "TDCInfo holds an implausible TDC bin width of {v} ns (expected above 0 and below \
+             {MAX_TDC_BIN_NS} ns); the run's m/z cannot be calibrated"
+        ))
+    }
 }
 
 /// Parse `SampleSubtree/Sample1/TOFCalibrationData`.
@@ -284,9 +307,11 @@ pub(crate) fn load_wiff_metadata<R: Read + Seek>(
         .ok_or_else(|| "missing /SampleSubtree/Sample1/Idx stream".to_string())?;
     let idx = parse_idx(&idx_bytes)?;
 
-    let dt_bin = read_stream(cf, "/SampleSubtree/Sample1/TDCInfo")
+    let tdc_bin = read_stream(cf, "/SampleSubtree/Sample1/TDCInfo")
         .map(|b| parse_tdc_bin_ns(&b))
-        .unwrap_or(DEFAULT_TDC_BIN_NS);
+        .transpose()?;
+    let tdc_bin_defaulted = tdc_bin.is_none();
+    let dt_bin = tdc_bin.unwrap_or(DEFAULT_TDC_BIN_NS);
 
     let (default_cal, scan_cals, has_tof_data) =
         match read_stream(cf, "/SampleSubtree/Sample1/TOFCalibrationData")
@@ -363,6 +388,7 @@ pub(crate) fn load_wiff_metadata<R: Read + Seek>(
         scan_cals,
         experiments,
         has_tof_data,
+        tdc_bin_defaulted,
     })
 }
 
@@ -498,6 +524,51 @@ mod tests {
                 eh1,
             ),
         ]
+    }
+
+    #[test]
+    fn an_implausible_tdc_bin_width_fails_the_read() {
+        let mut tdc = vec![0u8; 72];
+        LittleEndian::write_f64(&mut tdc[32..40], 50.0);
+        let e = parse_tdc_bin_ns(&tdc).unwrap_err();
+        assert!(e.contains("implausible TDC bin width of 50 ns"), "{e}");
+        assert!(parse_tdc_bin_ns(&tdc[..16]).is_err());
+        LittleEndian::write_f64(&mut tdc[32..40], 0.025);
+        assert_eq!(parse_tdc_bin_ns(&tdc), Ok(0.025));
+
+        let mut streams = streams_with_one_swath_window();
+        for (path, bytes) in &mut streams {
+            if path.ends_with("TDCInfo") {
+                LittleEndian::write_f64(&mut bytes[32..40], -1.0);
+            }
+        }
+        let e = load_wiff_metadata(&mut compound_file(&streams)).unwrap_err();
+        assert!(e.contains("implausible TDC bin width of -1 ns"), "{e}");
+    }
+
+    #[test]
+    fn a_missing_tdc_info_stream_uses_the_default_bin_and_is_flagged() {
+        let streams: Vec<_> = streams_with_one_swath_window()
+            .into_iter()
+            .filter(|(path, _)| !path.ends_with("TDCInfo"))
+            .collect();
+        let meta = load_wiff_metadata(&mut compound_file(&streams)).unwrap();
+        assert!(meta.tdc_bin_defaulted);
+        assert_eq!(meta.default_cal.dt_bin, DEFAULT_TDC_BIN_NS);
+        let mut cf = compound_file(&streams_with_one_swath_window());
+        assert!(!load_wiff_metadata(&mut cf).unwrap().tdc_bin_defaulted);
+    }
+
+    /// `streams_without_swath_method` plus a `SWATHMethod` with one window, so the MS2
+    /// experiment has an isolation window.
+    fn streams_with_one_swath_window() -> Vec<(&'static str, Vec<u8>)> {
+        let mut sw = vec![0u8; 40 + 20];
+        LittleEndian::write_u16(&mut sw[38..40], 1);
+        LittleEndian::write_f64(&mut sw[40..48], 399.5);
+        LittleEndian::write_f64(&mut sw[48..56], 406.5);
+        let mut streams = streams_without_swath_method();
+        streams.push(("/MethodSubtree/Method1/DeviceMethod0/SWATHMethod", sw));
+        streams
     }
 
     #[test]

@@ -1,8 +1,10 @@
 //! Streaming reader for paired `.wiff` / `.wiff.scan` SCIEX TripleTOF runs.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use cfb::CompoundFile;
 use model::activation::ActivationMethod;
@@ -13,7 +15,7 @@ use thiserror::Error;
 use crate::mzml::Ms1Link;
 use crate::resolution::Ms2MetaSample;
 use crate::sciex::scan::read_and_centroid_block;
-use crate::sciex::wiff::{load_wiff_metadata, WiffMetadata};
+use crate::sciex::wiff::{load_wiff_metadata, WiffMetadata, DEFAULT_TDC_BIN_NS};
 
 #[derive(Debug, Error)]
 pub enum SciexParseError {
@@ -44,6 +46,27 @@ pub fn scan_path_for_wiff(wiff_path: &Path) -> PathBuf {
     let mut os = wiff_path.as_os_str().to_os_string();
     os.push(".scan");
     PathBuf::from(os)
+}
+
+/// Warns, once per file per run, that `wiff_path` has no `TDCInfo` stream and its m/z uses the
+/// default TDC bin width. A run opens the same file several times, so the files already warned
+/// about are remembered.
+fn warn_default_tdc_bin_once(wiff_path: &Path) {
+    static WARNED: OnceLock<Mutex<BTreeSet<PathBuf>>> = OnceLock::new();
+    let first = match WARNED.get_or_init(|| Mutex::new(BTreeSet::new())).lock() {
+        Ok(mut warned) => warned.insert(wiff_path.to_path_buf()),
+        Err(_) => true,
+    };
+    if first {
+        log::warn!(
+            target: "input",
+            "{} has no TDCInfo stream; its m/z uses the {} ns TDC bin of the TripleTOF 6600 and \
+             may be wrong for other instruments. Convert the run to mzML if its identifications \
+             or mass errors look off",
+            wiff_path.display(),
+            DEFAULT_TDC_BIN_NS
+        );
+    }
 }
 
 fn scan_native_id(cycle: usize, exp_one_based: usize) -> String {
@@ -143,6 +166,9 @@ impl SciexReader {
             path: wiff_path.display().to_string(),
             reason,
         })?;
+        if meta.tdc_bin_defaulted {
+            warn_default_tdc_bin_once(wiff_path);
+        }
 
         let scan_path = scan_path_for_wiff(wiff_path);
         let scan_file = File::open(&scan_path).map_err(|e| SciexParseError::OpenScan {

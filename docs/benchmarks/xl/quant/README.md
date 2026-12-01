@@ -707,7 +707,13 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
   none of the features measured. A spectrum match of the transfer's peptide pair and charge
   below the threshold, inside its peak, would support it, but of the 645 site-resolved
   transfers with a feature in the 0.1× runs 3 have one at a match q-value from 0.05 to 0.2
-  and 11 from 0.2 to 0.5: the weak precursors of these runs were rarely fragmented.
+  and 11 from 0.2 to 0.5: the weak precursors of these runs were rarely fragmented. Nor does
+  it help to let the charges of an elution group compete together, their scores and those of
+  their decoys summed (simulated on the feature table): four in five transferred groups have
+  one charge, and with fewer competitors per run the one added decoy of the q-value weighs
+  more, so two of the three 0.1× runs accept no transfer and 23 residue pairs have a value at
+  every level, against 37. A weak run needs more competitors, not fewer: those of the other
+  runs of its sample.
 - Centring the replicate runs is in the [replicates](#replicates-of-one-sample) section.
 
 ### Replicates of one sample

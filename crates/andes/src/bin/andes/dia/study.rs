@@ -241,8 +241,8 @@ pub(crate) fn reported_rows(
 
 /// Checks that every row of a precursor (peptide, charge) lists the same ions in the same
 /// order, by m/z, so that [`study_fragment_quantities`] can combine the runs by ion position.
-/// The ions are a run's top predicted fragments; runs searched with different predictor
-/// settings (NCE, instrument) can rank them differently. Rows without finite m/z (pass-2
+/// The ions are a run's top predicted fragments; runs searched with different fragment
+/// predictors (`--model`) can rank them differently. Rows without finite m/z (pass-2
 /// schema below 1.4) are not checked.
 pub(crate) fn check_ion_identity(rows: &[Reported]) -> Result<(), String> {
     let mut first: std::collections::HashMap<(&str, u8), &Reported> = std::collections::HashMap::new();
@@ -254,8 +254,8 @@ pub(crate) fn check_ion_identity(rows: &[Reported]) -> Result<(), String> {
         if e.mz != r.mz {
             return Err(format!(
                 "precursor {}/{}: runs {} and {} quantify different predicted fragments (m/z {:?} \
-                 and {:?}); finalize only runs searched with the same predictor settings \
-                 (--predictor-nce, --predictor-instrument)",
+                 and {:?}); finalize only runs searched with the same fragment predictor \
+                 (--model) and andes version",
                 r.row.peptide, r.row.charge, e.row.filename, r.row.filename, e.mz, r.mz
             ));
         }

@@ -223,6 +223,10 @@ fn doubly_charged_matches(
     count
 }
 
+/// The matched ions, most intense first, whose ppm errors the PIN averages (`MeanErrorTop7`,
+/// `MeanRelErrorTop7` and the cross-link `frag_ppm` columns).
+pub(crate) const TOP_PPM_IONS: usize = 7;
+
 /// Mean and population standard deviation of the absolute and of the signed ppm errors of the
 /// seven most intense matched ions.
 pub(crate) fn top7_ppm_error_stats(top7: &[MatchedIon]) -> ((f32, f32), (f32, f32)) {
@@ -502,7 +506,7 @@ pub(crate) fn compute_psm_features_with_edge(
     let isolation_window_efficiency = 0.0_f32;
 
     matched_ions.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    let top7 = &matched_ions[..matched_ions.len().min(7)];
+    let top7 = &matched_ions[..matched_ions.len().min(TOP_PPM_IONS)];
 
     let ((mean_error_top7, stdev_error_top7), (mean_rel_error_top7, stdev_rel_error_top7)) =
         top7_ppm_error_stats(top7);

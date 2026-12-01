@@ -1901,12 +1901,16 @@ a model gives a class. The hidden `--xl-rescore-intra` and `--xl-rescore-inter` 
 versions, which trained one class at a time on an external Percolator, are gone.
 
 **Fragment evidence in the cross-link PIN.** Besides the pair-score features, every row of
-`<base>.xl.pin` has 20 fragment-evidence columns, for Percolator only: the CSM score and the
-q-values without `--rescore` do not use them. They are computed on the chosen pair, each
-peptide with the link on it (`alpha` the higher-scoring peptide, `beta` the other), matching
-b/y ions within the tolerance of the linear PIN features. A fragment without the link is
-matched at 1+; a fragment that carries the intact link (and so the partner peptide) at 1+ up to
-one below the precursor charge; a fragment with a cleaved stub at 1+.
+`<base>.xl.pin` has 20 fragment-evidence columns, for an external Percolator and for their
+evaluation: no andes model trains on them yet, so neither the CSM score nor the q-values use
+them, with or without `--rescore` (and `andes cohort xl-fdr`). They are computed on the chosen
+pair, each peptide with the link on it (`alpha` the higher-scoring peptide, `beta` the other),
+matching b/y ions within the tolerance of the linear PIN features. A fragment without the link
+is predicted at 1+; a fragment that carries the intact link (and so the partner peptide) at 1+
+up to one below the precursor charge; a fragment with a cleaved stub at 1+. On a spectrum the
+scoring model deconvolutes, a multiply charged fragment whose isotope peaks were resolved has
+already been moved to its 1+ m/z and matches there; the higher charges match only the peaks
+left in place.
 
 | Columns | Value |
 |---|---|
@@ -1915,9 +1919,9 @@ one below the precursor charge; a fragment with a cleaved stub at 1+.
 | `alpha_frag_ion_current`, `beta_frag_ion_current`, `min_frag_ion_current` | intensity of the peaks the peptide's fragments match, each peak once, over the spectrum's |
 | `alpha_frag_ladder`, `beta_frag_ladder` | longest run of matched b or y positions, per residue |
 | `alpha_frag_unique`, `beta_frag_unique` | mean over matched ions of 1 / (1 + the other theoretical fragments of the peptide and all of its partner's within tolerance of the peak) |
-| `alpha_frag_rank`, `beta_frag_rank` | mean intensity rank of the matched peaks (the spectrum's peak count + 1 without a match) |
-| `alpha_frag_ppm`, `beta_frag_ppm` | mean absolute ppm error of the 7 most intense matched ions (the tolerance in ppm without a match) |
-| `frag_ppm_diff` | difference of the two peptides' mean signed ppm errors |
+| `alpha_frag_rank`, `beta_frag_rank` | mean intensity rank of the matched peaks (the number of ranked peaks of the spectrum, those kept after filtering, + 1 without a match) |
+| `alpha_frag_ppm`, `beta_frag_ppm` | mean absolute ppm error of the 7 most intense matched ions (without a match, the largest error a match could have: the tolerance in ppm, or a Da tolerance in ppm at the peptide's lowest fragment m/z) |
+| `frag_ppm_diff` | absolute difference of the two peptides' mean signed ppm errors over their 7 most intense matches (when a peptide matches nothing, the largest the difference can be: the sum of the two peptides' largest errors) |
 | `pair_frag_ion_current` | intensity of the peaks either peptide matches, each once, over the spectrum's |
 | `shared_frag_ion_current` | intensity of the peaks both peptides match over that of the peaks either matches |
 

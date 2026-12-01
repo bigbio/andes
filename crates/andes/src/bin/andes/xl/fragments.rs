@@ -9,6 +9,7 @@
 use search::crosslinks::CsmFragFeatures;
 
 /// The fragment-evidence PIN columns, after the pair-score features and before `--predict ms2`'s.
+/// No andes model trains on them yet (`rescoring::class_models` leaves them out).
 pub(crate) const FEATURES: [&str; 20] = [
     "alpha_frag_matched",
     "beta_frag_matched",
@@ -36,10 +37,16 @@ pub(crate) type FragRow = [f64; FEATURES.len()];
 
 /// The values of `FEATURES` for a CSM with the fragment evidence `f`. `beta` is the peptide
 /// with the lower score; the `min_` columns cover the coverage features, where the shorter,
-/// higher-scoring peptide can still have the lower value.
+/// higher-scoring peptide can still have the lower value. `frag_ppm_diff` of a CSM with a
+/// peptide that matches nothing is the largest the difference can be, the sum of the two
+/// peptides' largest ppm errors, as `abs_ppm` without a match is the largest error.
 pub(crate) fn row(f: &CsmFragFeatures) -> FragRow {
     let (a, b) = (&f.alpha, &f.beta);
     let v = |x: f32| f64::from(x);
+    let ppm_diff = match (a.rel_ppm, b.rel_ppm) {
+        (Some(x), Some(y)) => (v(x) - v(y)).abs(),
+        _ => v(a.max_ppm) + v(b.max_ppm),
+    };
     [
         v(a.matched),
         v(b.matched),
@@ -58,7 +65,7 @@ pub(crate) fn row(f: &CsmFragFeatures) -> FragRow {
         v(b.mean_rank),
         v(a.abs_ppm),
         v(b.abs_ppm),
-        (v(a.rel_ppm) - v(b.rel_ppm)).abs(),
+        ppm_diff,
         v(f.pair_ion_current),
         v(f.shared_ion_current),
     ]

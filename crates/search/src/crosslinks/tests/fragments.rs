@@ -164,7 +164,7 @@ fn a_full_ladder_matches_every_position_and_every_linked_fragment() {
     assert_eq!(f.ion_current, 1.0);
     assert_eq!(f.unique, 1.0);
     assert!((f.mean_rank - 5.5).abs() < 1e-6);
-    assert!(f.abs_ppm < 1e-3 && f.rel_ppm.abs() < 1e-3);
+    assert!(f.abs_ppm < 1e-3 && f.rel_ppm.unwrap().abs() < 1e-3);
 
     let unlinked = spectrum(peaks_of(&p, 2, false));
     let g = features_of(&p, 2, &unlinked, DA);
@@ -221,7 +221,8 @@ fn a_spectrum_without_fragments_fills_every_feature_without_nan() {
     assert_eq!(f.ion_current, 0.0);
     assert_eq!(f.unique, 0.0);
     assert_eq!(f.abs_ppm, 20.0);
-    assert_eq!(f.rel_ppm, 0.0);
+    assert_eq!(f.max_ppm, 20.0);
+    assert_eq!(f.rel_ppm, None);
     assert_eq!(f.mean_rank, 2.0);
 
     let empty = spectrum(Vec::new());
@@ -240,19 +241,139 @@ fn a_spectrum_without_fragments_fills_every_feature_without_nan() {
             p.unique,
             p.mean_rank,
             p.abs_ppm,
-            p.rel_ppm,
+            p.max_ppm,
         ];
         assert!(v.iter().all(|x| x.is_finite()), "{p:?}");
+        assert_eq!(p.rel_ppm, None);
         assert_eq!(p.mean_rank, 1.0);
     }
 }
 
 #[test]
-fn a_da_tolerance_fills_the_ppm_error_with_its_mean_over_the_ions() {
-    let ions = xl_ions(&linked(b"GAKLVR", 2), 2, LinkForm::Intact, 2, false);
-    let expected = ions.iter().map(|i| 0.01 / i.mz * 1e6).sum::<f64>() / ions.len() as f64;
-    assert!((f64::from(DA.ppm_over(&ions)) - expected).abs() < 1e-3);
-    assert_eq!(PPM_20.ppm_over(&ions), 20.0);
+fn a_da_tolerance_fills_the_ppm_error_with_the_largest_a_match_can_have() {
+    let p = linked(b"GAKLVR", 2);
+    let ions = xl_ions(&p, 2, LinkForm::Intact, 4, false);
+    let lowest = ions.iter().map(|i| i.mz).fold(f64::INFINITY, f64::min);
+    let b1 = residue(b'G') + PROTON;
+    assert!((lowest - b1).abs() < 1e-9);
+    assert!((f64::from(DA.max_ppm_over(&ions)) - 0.01 / lowest * 1e6).abs() < 1e-3);
+    assert_eq!(PPM_20.max_ppm_over(&ions), 20.0);
+    assert_eq!(DA.max_ppm_over(&[]), 0.0);
+
+    let edge = spectrum(vec![(b1 + 0.0099, 100.0)]);
+    let matched = features_of(&p, 2, &edge, DA);
+    assert_eq!(matched.matched, 1.0 / 6.0);
+    assert!(matched.rel_ppm.is_some());
+    let none = features_of(&p, 2, &spectrum(vec![(50.0, 100.0)]), DA);
+    assert_eq!(none.rel_ppm, None);
+    assert!(none.abs_ppm >= matched.abs_ppm, "{none:?} {matched:?}");
+    let mean = ions.iter().map(|i| 0.01 / i.mz * 1e6).sum::<f64>() / ions.len() as f64;
+    assert!(
+        mean < f64::from(matched.abs_ppm),
+        "a mean over the ions is not the bound"
+    );
+}
+
+#[test]
+fn a_linked_fragment_seen_only_at_2_plus_counts_as_linked() {
+    let p = linked(b"GAKLVR", 2);
+    let b3 = residue(b'G') + residue(b'A') + residue(b'K') + PARTNER_DA;
+    let spec = spectrum(vec![((b3 + 2.0 * PROTON) / 2.0, 100.0)]);
+    let f = features_of(&p, 2, &spec, DA);
+    assert_eq!(f.matched, 1.0 / 6.0);
+    assert_eq!(f.linked, 1.0 / 5.0);
+    assert_eq!(f.ion_current, 1.0);
+}
+
+#[test]
+fn a_peak_two_ions_of_one_peptide_match_counts_once() {
+    let p = linked(b"GAKLVR", 2);
+    let b2 = residue(b'G') + residue(b'A') + PROTON;
+    let y1 = residue(b'R') + model::mass::H2O + PROTON;
+    let wide = MatchTol {
+        value: (y1 - b2) / 2.0 + 0.05,
+        is_ppm: false,
+    };
+    let spec = spectrum(vec![((b2 + y1) / 2.0, 100.0), (1000.0, 300.0)]);
+    let ss = ScoredSpectrum::new_without_filtering(&spec);
+    let ions = xl_ions(&p, 2, LinkForm::Intact, 4, false);
+    let own = theoretical_fragment_ions(&ions);
+    let (f, peaks) = peptide_features(&ss, &ions, 6, 2, wide, &own, &[]);
+    assert_eq!(f.matched, 2.0 / 6.0, "b2 and y1 both match the one peak");
+    assert_eq!(peaks.len(), 1);
+    assert_eq!(f.ion_current, 0.25);
+}
+
+#[test]
+fn the_csm_features_are_each_peptides_at_its_own_site_against_its_partner() {
+    let alpha = linked(b"GAKLVR", 2);
+    let beta = linked(b"GAPKEK", 3);
+    let alpha_y3 = residue(b'L') + residue(b'V') + residue(b'R') + model::mass::H2O + PROTON;
+    let beta_b3 = residue(b'G') + residue(b'A') + residue(b'P') + PROTON;
+    let mut peaks = peaks_of(&alpha, 2, false);
+    peaks.extend(peaks_of(&beta, 3, false));
+    peaks.retain(|p| (p.0 - alpha_y3).abs() > 1e-6 && (p.0 - beta_b3).abs() > 1e-6);
+    let alpha_b3 = residue(b'G') + residue(b'A') + residue(b'K') + PARTNER_DA;
+    let beta_y3 = residue(b'K') + residue(b'E') + residue(b'K') + PARTNER_DA + model::mass::H2O;
+    peaks.extend([
+        ((alpha_b3 + 2.0 * PROTON) / 2.0, 90.0),
+        ((beta_y3 + 2.0 * PROTON) / 2.0, 80.0),
+    ]);
+    let unexplained = [(1000.0, 500.0), (1100.0, 400.0)];
+    peaks.extend(unexplained);
+    let spec = spectrum(peaks);
+    let ss = ScoredSpectrum::new_without_filtering(&spec);
+    let scorer = crate::engine::coisolation::tests::tiny_scorer();
+    let c = csm_frag_features(&ss, &scorer, 4, (&alpha, &hit(2)), (&beta, &hit(3)));
+
+    let losses = scorer
+        .param()
+        .data_type
+        .activation
+        .predicts_neutral_losses();
+    let tol = MatchTol::of(scorer.pin_match_tolerance());
+    let ions_a = xl_ions(&alpha, 2, LinkForm::Intact, 4, losses);
+    let ions_b = xl_ions(&beta, 3, LinkForm::Intact, 4, losses);
+    let (theo_a, theo_b) = (
+        theoretical_fragment_ions(&ions_a),
+        theoretical_fragment_ions(&ions_b),
+    );
+    let (fa, _) = peptide_features(&ss, &ions_a, 6, 2, tol, &theo_a, &theo_b);
+    let (fb, _) = peptide_features(&ss, &ions_b, 6, 3, tol, &theo_b, &theo_a);
+    assert_eq!(c.alpha, fa);
+    assert_eq!(c.beta, fb);
+    assert_eq!(
+        c.alpha.linked,
+        1.0 / 5.0,
+        "b3 at 2+ carries the link at site 2"
+    );
+    assert_eq!(
+        c.beta.linked,
+        1.0 / 5.0,
+        "y3 at 2+ carries the link at site 3"
+    );
+    assert_eq!(c.alpha.matched, 5.0 / 6.0, "every position but y3");
+    assert_eq!(c.beta.matched, 5.0 / 6.0, "every position but b3");
+    assert!(
+        c.alpha.unique < 1.0 && c.beta.unique < 1.0,
+        "b1 and b2 are shared"
+    );
+
+    let total = ss.total_intensity();
+    let union = total - unexplained.iter().map(|p| f64::from(p.1)).sum::<f64>();
+    assert!(((f64::from(c.pair_ion_current)) - union / total).abs() < 1e-6);
+    assert!(c.pair_ion_current < 1.0);
+    let b1 = residue(b'G') + PROTON;
+    let b2 = b1 + residue(b'A');
+    let b1_b2: f64 = spec
+        .peaks
+        .iter()
+        .filter(|&&(mz, _)| mz.to_bits() == b1.to_bits() || mz.to_bits() == b2.to_bits())
+        .map(|p| f64::from(p.1))
+        .sum();
+    assert!(b1_b2 > 0.0);
+    assert!((f64::from(c.shared_ion_current) - b1_b2 / union).abs() < 1e-6);
+    assert!((b1_b2 / union - b1_b2 / total).abs() > 1e-2);
 }
 
 #[test]
@@ -268,7 +389,22 @@ fn a_ppm_shift_of_one_peptide_shows_in_its_signed_error() {
     let spec = spectrum(peaks);
     let fa = features_of(&alpha, 2, &spec, PPM_20);
     let fb = features_of(&beta, 5, &spec, PPM_20);
-    assert!(fa.rel_ppm.abs() < 0.1, "{fa:?}");
-    assert!((fb.rel_ppm - 5.0).abs() < 0.1, "{fb:?}");
-    assert!(((fa.rel_ppm - fb.rel_ppm).abs() - 5.0).abs() < 0.1);
+    let (ra, rb) = (fa.rel_ppm.unwrap(), fb.rel_ppm.unwrap());
+    assert!(ra.abs() < 0.1, "{fa:?}");
+    assert!((rb - 5.0).abs() < 0.1, "{fb:?}");
+    assert!(((ra - rb).abs() - 5.0).abs() < 0.1);
+}
+
+#[test]
+fn a_peptide_that_matches_nothing_has_no_signed_ppm_error() {
+    let alpha = linked(b"GAKLVR", 2);
+    let beta = linked(b"SEDFWK", 5);
+    let spec = spectrum(peaks_of(&alpha, 2, true));
+    let ss = ScoredSpectrum::new_without_filtering(&spec);
+    let scorer = crate::engine::coisolation::tests::tiny_scorer();
+    let c = csm_frag_features(&ss, &scorer, 4, (&alpha, &hit(2)), (&beta, &hit(5)));
+    assert!(c.alpha.rel_ppm.is_some(), "{c:?}");
+    assert_eq!(c.beta.rel_ppm, None);
+    assert_eq!(c.beta.abs_ppm, c.beta.max_ppm);
+    assert!(c.beta.max_ppm >= c.alpha.abs_ppm);
 }

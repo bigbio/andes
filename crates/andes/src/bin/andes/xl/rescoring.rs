@@ -56,26 +56,30 @@ pub(crate) struct ClassModel {
     pub(crate) what: &'static str,
 }
 
-/// The models of `pins`: intra-protein links with every feature, then, with `inter`, the
-/// inter-links without the gap to the next candidate pair. When a PIN carries
-/// fragment-intensity features (`--predict ms2`), `InterAmbiguous` gets a model of its own
-/// without them too: a peptide's fragment intensities confirm the peptide but not which of
-/// its near-identical proteins it came from, which is what the class is uncertain about.
-/// Homotypic links are in no model and keep the pair score.
+/// The models of `pins`: intra-protein links, then, with `inter`, the inter-links without the
+/// gap to the next candidate pair. No model trains on the fragment-evidence columns
+/// (`xl::fragments::FEATURES`): the PIN carries them for an external Percolator and for their
+/// evaluation, which has not shown that they help. When a PIN carries fragment-intensity
+/// features (`--predict ms2`), `InterAmbiguous` gets a model of its own without them too: a
+/// peptide's fragment intensities confirm the peptide but not which of its near-identical
+/// proteins it came from, which is what the class is uncertain about. Homotypic links are in
+/// no model and keep the pair score.
 pub(crate) fn class_models(
     pins: &[PathBuf],
     inter: bool,
 ) -> Result<Vec<ClassModel>, Box<dyn Error>> {
     use LinkClass::{Inter, InterAmbiguous, Intra};
+    let unevaluated = crate::xl::fragments::FEATURES.to_vec();
     let mut models = vec![ClassModel {
         classes: vec![Intra],
-        dropped: Vec::new(),
+        dropped: unevaluated.clone(),
         what: "intra-protein links",
     }];
     if !inter {
         return Ok(models);
     }
-    let gap = crate::xl::fdr::GAP_FEATURES.to_vec();
+    let mut gap = crate::xl::fdr::GAP_FEATURES.to_vec();
+    gap.extend(unevaluated);
     let mut any_ms2 = false;
     for pin in pins.iter().filter(|p| p.exists()) {
         any_ms2 |= has_ms2(&pin_header(pin)?);

@@ -14,11 +14,7 @@ use scoring_crate::psm::{
 use xl::crosslinker::LinkForm;
 
 use super::PeptideHit;
-use crate::engine::{longest_run, main_ion_matches, top7_ppm_error_stats};
-
-/// The matched ions, most intense first, whose ppm errors are averaged: as many as the linear
-/// features average (`MeanErrorTop7`).
-const PPM_TOP_IONS: usize = 7;
+use crate::engine::{longest_run, main_ion_matches, top7_ppm_error_stats, TOP_PPM_IONS};
 
 /// Parts per million in one.
 const PPM: f64 = 1e6;
@@ -38,13 +34,16 @@ pub struct PeptideFragFeatures {
     /// this peptide and all of its partner's within tolerance of the matched peak.
     pub unique: f32,
     /// The mean intensity rank of the matched peaks; without a match, one past the spectrum's
-    /// lowest rank.
+    /// lowest rank (the number of ranked peaks, those kept after filtering, + 1).
     pub mean_rank: f32,
-    /// The mean absolute ppm error of the most intense matched ions; without a match, the
-    /// match tolerance in ppm.
+    /// The mean absolute ppm error of the most intense matched ions; without a match,
+    /// `max_ppm`.
     pub abs_ppm: f32,
-    /// The mean signed ppm error of the most intense matched ions; 0 without a match.
-    pub rel_ppm: f32,
+    /// The mean signed ppm error of the most intense matched ions; `None` without a match.
+    pub rel_ppm: Option<f32>,
+    /// The largest ppm error a matched ion of this peptide can have: the match tolerance in
+    /// ppm, or a Da tolerance at the lowest m/z of its predicted ions.
+    pub max_ppm: f32,
 }
 
 /// The fragment evidence of a CSM: each peptide's, and that of the peaks of the pair.
@@ -82,16 +81,18 @@ impl MatchTol {
         }
     }
 
-    /// The tolerance in ppm: a Da tolerance as the mean over `ions` of its ppm at each ion.
-    fn ppm_over(self, ions: &[PredictedIon]) -> f32 {
+    /// The largest ppm error an ion of `ions` can match with: a ppm tolerance itself, a Da
+    /// tolerance at the lowest m/z of `ions`; 0 without ions.
+    fn max_ppm_over(self, ions: &[PredictedIon]) -> f32 {
         if self.is_ppm {
             return self.value as f32;
         }
-        if ions.is_empty() {
-            return 0.0;
+        let lowest = ions.iter().map(|p| p.mz).fold(f64::INFINITY, f64::min);
+        if lowest.is_finite() && lowest > 0.0 {
+            (self.value / lowest * PPM) as f32
+        } else {
+            0.0
         }
-        let sum: f64 = ions.iter().map(|p| self.value / p.mz * PPM).sum();
-        (sum / ions.len() as f64) as f32
     }
 }
 
@@ -127,9 +128,11 @@ fn peptide_features(
     own: &[(f64, FragmentIon)],
     partner: &[(f64, FragmentIon)],
 ) -> (PeptideFragFeatures, Vec<(u64, f32)>) {
+    let max_ppm = tol.max_ppm_over(ions);
     let no_match = PeptideFragFeatures {
         mean_rank: ss.peak_count_after_filtering() as f32 + 1.0,
-        abs_ppm: tol.ppm_over(ions),
+        abs_ppm: max_ppm,
+        max_ppm,
         ..Default::default()
     };
     if n < 2 {
@@ -174,7 +177,7 @@ fn peptide_features(
     peaks.sort_unstable_by_key(|p| p.0);
     peaks.dedup_by_key(|p| p.0);
     m.matched_ions.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let top = &m.matched_ions[..m.matched_ions.len().min(PPM_TOP_IONS)];
+    let top = &m.matched_ions[..m.matched_ions.len().min(TOP_PPM_IONS)];
     let ((abs_ppm, _), (rel_ppm, _)) = top7_ppm_error_stats(top);
     let ladder = longest_run(&m.b_matched).max(longest_run(&m.y_matched));
     let features = PeptideFragFeatures {
@@ -185,7 +188,8 @@ fn peptide_features(
         unique: unique as f32,
         mean_rank,
         abs_ppm,
-        rel_ppm,
+        rel_ppm: Some(rel_ppm),
+        max_ppm,
     };
     (features, peaks)
 }

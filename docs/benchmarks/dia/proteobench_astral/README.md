@@ -4,9 +4,10 @@ andes `--dia` study mode on the six runs of the ProteoBench "Quant LFQ DIA ion" 
 scored locally with the `proteobench` package and compared with the public DIA-NN entries
 (2026-11-21).
 
-**Current status (commit 482eb3e8):** 116,055 precursors in at least 3 of 6 runs, median |ε|
-0.1985 / 0.1978 / 0.1980 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
-entry. See [section (7)](#2026-12-01-7-a-mixture-of-each-windows-raw-peaks).
+**Current status (commit 3a27809c):** 116,055 precursors in at least 3 of 6 runs, median |ε|
+0.1985 / 0.1977 / 0.1979 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
+entry. See [section (7)](#2026-12-01-7-a-mixture-of-each-windows-raw-peaks) and, for where the
+remaining error comes from, [section (8)](#2026-12-01-8-where-the-remaining-error-comes-from).
 The sections below are dated and keep the numbers of the commit they name.
 
 ## Data and settings
@@ -757,6 +758,63 @@ share over the precursor's reported runs. End to end on a new extract, seeds 42 
 - Cost: extract 5.1–5.6 min and 20.3–20.6 GB per run on the module (19.3–19.5 GB at
   7f27f44b), 4.8–5.1 min and 19.0–19.3 GB on PXD071205 (18.1–18.4 GB). Finalize took 46.6–48.4
   min on the module and 48.7–51.6 min on PXD071205, at a peak RSS of 47.8–48.9 GB and 45.9–46.2 GB.
+- **Fix (3a27809c, review).** Two ions of one row can meet the same peak (the top ions are not
+  deduplicated by m/z, and each looks up its peak in its own 7 ppm window). The coordinate
+  descent treated them as two equations, which loses the cross term of the row's summed
+  coefficient, so it did not reach the least-squares amplitudes. The fit now has one equation
+  per peak. On a new extract it changes the quantity of 2,380 of 689,013 rows on the module and
+  3,160 of 925,766 on PXD071205 (seed 42, relative change > 1e-4). Median |ε| 0.1985 / 0.1977 /
+  0.1979 and 0.1851 / 0.1853 / 0.1853 (E. coli 0.3589 / 0.3562 / 0.3569 and 0.3385 / 0.3346 /
+  0.3366); the official score is unchanged (116,055 precursors, 0.1985, E. coli 0.3589, CV
+  0.135). Sweeps per window 11.8–14.7, extract 4.6–5.5 min at 19.2–20.6 GB, finalize
+  43.5–45.7 min (module) and 47.4–48.7 min (PXD071205) at 48.0–49.4 GB and 46.1–46.3 GB.
+
+## 2026-12-01 (8): where the remaining error comes from
+
+[`error_budget.py`](error_budget.py) splits each tool's error e (log2 A/B less the expected
+ratio, precursors in ≥ 3 runs) by species, intensity fifth and runs quantified: the median of e
+(bias: compression, or a normalisation offset for human), and on the precursors with all 6 runs
+its robust spread (1.4826 × MAD) into replicate noise (from the within-condition variances) and
+a repeated part that the replicates share. 482eb3e8, seed 42 (on 3a27809c the
+medians of the table move by at most 0.0003), against DIA-NN 2.5.0 on the
+precursors both quantify (102,670 on the module, 138,908 on PXD071205); the intensity fifths are
+each tool's own:
+
+| | module andes | module DIA-NN | PXD071205 andes | PXD071205 DIA-NN |
+|---|---|---|---|---|
+| median \|ε\| | 0.1875 | 0.1925 | 0.1735 | 0.1673 |
+| without any species × intensity bias | 0.1847 | 0.1883 | 0.1717 | 0.1622 |
+| bias Y / E | −0.084 / +0.218 | −0.018 / +0.245 | −0.064 / +0.197 | −0.098 / +0.310 |
+| human, 6 runs: spread / noise / repeated | 0.234 / 0.178 / 0.151 | 0.254 / 0.207 / 0.147 | 0.214 / 0.171 / 0.129 | 0.217 / 0.179 / 0.123 |
+| human, 6 runs: noisy tail (variance > 4 × median) | 17.8 % | 15.5 % | 18.2 % | 11.9 % |
+| lowest intensity fifth \|ε\| | 0.4222 | 0.3598 | 0.3845 | 0.2919 |
+| lowest fifth, human noise / repeated | 0.434 / 0.356 | 0.411 / 0.189 | 0.423 / 0.291 | 0.308 / 0.165 |
+| highest fifth \|ε\| | 0.0855 | 0.1039 | 0.0825 | 0.0988 |
+| without the wild run of a condition | 0.1858 | 0.1957 | 0.1719 | 0.1690 |
+
+- Bias is a small part of the median: removing every species × intensity bias would lower it by
+  0.002–0.003 for andes. It decides the E. coli and yeast errors, where andes is already less
+  compressed for E. coli than DIA-NN on both studies.
+- On the precursors with all 6 runs, andes's typical spread equals DIA-NN's (human 0.214 against
+  0.217 on PXD071205). The PXD071205 gap is the lowest two intensity fifths, where andes has both
+  more replicate noise and about 1.8 times the repeated error. andes is better in the highest two.
+- andes has a heavier tail of single wild runs. A wild run is one more than 1 log2 from the mean
+  of its condition's other two runs while those agree within 0.5. Dropping it, a label-free rule
+  that uses only the replicates, lowers andes's median and raises DIA-NN's.
+- **A wild run often integrated another peak** ([`outlier_runs.py`](outlier_runs.py), all
+  of andes's precursors). Wild runs are 6.1 % and 5.8 % of the conditions with 3 runs; 70 % and
+  68 % of them are below their mates. The centre of their quantity window lies more than half a
+  window from the precursor's median centre over its runs (after each run's RT drift) in 41.8 %
+  and 36.6 % of them, against 13.9 % and 12.4 % of their mates and 6.9 % and 5.1 % of all rows.
+  Their ions barely co-elute (median correlation 0.00 and 0.01, all rows 0.41 and 0.59), and
+  the MS1 quantity hardly moves (median −0.19 and −0.07 log2 against −1.38 for the fragments),
+  so MS1 sees the precursor at its usual level. Transferred rows are not over-represented (15.6 %
+  and 19.1 %, mates 14.0 % and 18.6 %).
+- Transfers are not the low-intensity problem: within an intensity fifth, precursors with
+  transferred rows score like the others in the lowest two fifths (PXD071205 0.408 / 0.391 /
+  0.407 for none / some / at least half) and worse only higher up, where they are few.
+- When the fragment and MS1 ratios disagree (top quartile, gap > 0.7 log2), the fragment ratio
+  is right far more often (median |ε| 0.37 and 0.35 against 0.96 and 1.00 for MS1).
 
 ## Cost (per job, 14 threads)
 

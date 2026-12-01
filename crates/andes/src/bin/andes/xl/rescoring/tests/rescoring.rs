@@ -371,21 +371,19 @@ fn a_missing_pin_keeps_the_pair_score() {
 }
 
 #[test]
-fn the_models_are_intra_then_inter_without_the_gap_none_on_the_fragment_evidence() {
+fn the_models_are_intra_then_inter_without_the_gap_all_on_the_fragment_evidence() {
     let t = tempfile::tempdir().unwrap();
     let pin = t.path().join("A.r1.xl.pin");
     let mut head = vec!["SpecId", "Label", "ScanNr", "pair_score"];
     head.extend(crate::xl::fdr::GAP_FEATURES);
     std::fs::write(&pin, format!("{}\tPeptide\tProteins\n", head.join("\t"))).unwrap();
     let pins = [pin.clone()];
-    let unevaluated = crate::xl::fragments::FEATURES.to_vec();
     let intra = ClassModel {
         classes: vec![Intra],
-        dropped: unevaluated.clone(),
+        dropped: Vec::new(),
         what: "intra-protein links",
     };
-    let mut gap = crate::xl::fdr::GAP_FEATURES.to_vec();
-    gap.extend(&unevaluated);
+    let gap = crate::xl::fdr::GAP_FEATURES.to_vec();
     assert_eq!(class_models(&pins, false).unwrap(), vec![intra.clone()]);
     let models = class_models(&pins, true).unwrap();
     assert_eq!(
@@ -400,6 +398,9 @@ fn the_models_are_intra_then_inter_without_the_gap_none_on_the_fragment_evidence
         ]
     );
     assert!(models.iter().all(|m| !m.classes.contains(&Homotypic)));
+    assert!(models.iter().all(|m| crate::xl::fragments::FEATURES
+        .iter()
+        .all(|f| !m.dropped.contains(f))));
     head.extend(crate::xl::ms2::FEATURES);
     let other = t.path().join("B.r1.xl.pin");
     std::fs::write(&other, format!("{}\tPeptide\tProteins\n", head.join("\t"))).unwrap();

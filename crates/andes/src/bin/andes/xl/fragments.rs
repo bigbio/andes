@@ -9,7 +9,7 @@
 use search::crosslinks::CsmFragFeatures;
 
 /// The fragment-evidence PIN columns, after the pair-score features and before `--predict ms2`'s.
-/// No andes model trains on them yet (`rescoring::class_models` leaves them out).
+/// Every cross-link rescoring model trains on them (`rescoring::class_models`).
 pub(crate) const FEATURES: [&str; 20] = [
     "alpha_frag_matched",
     "beta_frag_matched",

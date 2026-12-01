@@ -110,7 +110,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--psm-fdr` | fraction | *(0.01)* | `0..1` | PSM-level FDR: the q-value threshold of the reported PSMs [default: 0.01] It sets the filtered <stem>.q<fdr>.tsv output (target PSMs at q <= this), the PSMs that quantification measures, the match-between-runs donors and the confident anchors of --refine. andes computes q-values only with --rescore; without it, setting it warns and writes no filtered output. | — |
 | `--protein-fdr` | fraction | *(off)* | `0..1` | Protein-group q-value threshold of the filtered output [default: none] With --rescore, protein groups and their q-values (<stem>.protein_groups.tsv, picked target-decoy competition per protein family) are written either way; with this threshold the filtered TSV keeps only PSMs whose peptide counts for a group at or below it, and the proteoform table only the families of such groups. With --mbr and --output-parquet, the QPX pg and feature views keep the groups at or below it, 0.01 when it is not given. | — |
 | `--quant-fdr` | fraction | *(0.01)* | `0..1` | Quantification FDR: q-value threshold of values measured without an identification [default: 0.01] It covers the match-between-runs transfers of --lfq, --tmt, --label and --glyco --lfq, the --label channels matched without an identification and, with --lfq, the feature q-value of `accepted` in lfq.parquet. A quantification-quality q-value, not an identification FDR. When neither this nor the value's advanced flag is given, the --label channels and transfers, the lfq.parquet `accepted` flag and the --glyco --lfq --mbr transfers use 0.05: their q-values come from one target/decoy competition per run with few decoys. | — |
-| `--rescore` | — | *(off)* | — | Rescore the PIN with Percolator and write q-values, PEPs and the PSMs at --psm-fdr Percolator's PEP and q-value are joined into the outputs (QPX posterior_error_probability and a q-value score) and the filtered <stem>.q<fdr>.tsv is written. Every Percolator pass (the main run, the per-run q-values, the PEP repair and the scores of every PIN row) runs in process with the native engine, which implements the Percolator algorithm (Käll et al., Nat. Methods 2007), tracks upstream Percolator master (commit a9783ee8) and writes Percolator's output files; no Percolator binary or Docker is needed. --percolator-bin or --percolator-docker runs an external Percolator instead. With --xl it rescores the cross-link matches instead of PSMs, on the same engine: one model for intra-protein links and one for inter-protein links without the features that compare with the runner-up pair (inter-links with a near-identical copy in another protein of the database go to inter_ambiguous, which gets no q-value and is never accepted), each the mean of 10 Percolator runs with consecutive seeds from 42 (or from the --seed in --percolator-args, 1 to 20000; after 20000 they continue at 1), all trained on all matches of the search; homotypic links keep the pair score, and so does every match when the search has fewer than 6 decoy matches. The q-values still come from each link class's TT, TD and DD counts (no Percolator q-value or PEP, so no --psm-fdr or --pep). Cross-link rescoring stays opt-in: it can lose identifications (fewer true CSMs than the pair score on one of two non-cleavable DSS runs, and mixed on one DSSO run). | — |
+| `--rescore` | — | *(off)* | — | Rescore the PIN with Percolator and write q-values, PEPs and the PSMs at --psm-fdr Percolator's PEP and q-value are joined into the outputs (QPX posterior_error_probability and a q-value score) and the filtered <stem>.q<fdr>.tsv is written. Every Percolator pass (the main run, the per-run q-values, the PEP repair and the scores of every PIN row) runs in process with the native engine, which implements the Percolator algorithm (Käll et al., Nat. Methods 2007), tracks upstream Percolator master (commit a9783ee8) and writes Percolator's output files; no Percolator binary or Docker is needed. --percolator-bin or --percolator-docker runs an external Percolator instead. With --xl it rescores the cross-link matches instead of PSMs, on the same engine: one model for intra-protein links and one for inter-protein links without the features that compare with the runner-up pair, both with the fragment-evidence columns of the PIN (inter-links with a near-identical copy in another protein of the database go to inter_ambiguous, which gets no q-value and is never accepted), each the mean of 10 Percolator runs with consecutive seeds from 42 (or from the --seed in --percolator-args, 1 to 20000; after 20000 they continue at 1), all trained on all matches of the search; homotypic links keep the pair score, and so does every match when the search has fewer than 6 decoy matches. The q-values still come from each link class's TT, TD and DD counts (no Percolator q-value or PEP, so no --psm-fdr or --pep). Cross-link rescoring stays opt-in: its gain was measured only on high-resolution Orbitrap data. | — |
 
 ### Modes
 
@@ -1888,7 +1888,8 @@ own decoys, few in a small pool), and the mean of 10 runs has about a tenth of o
 variance. One model scores the intra-protein links with every PIN feature; one scores the
 inter-protein links
 without the features that compare the match with the runner-up pair of its spectrum (with
-them a model separates target-decoy from false target-target inter-links). Inter-links with
+them a model separates target-decoy from false target-target inter-links). Both train on the
+fragment-evidence columns (below). Inter-links with
 a peptide that has a near-identical copy (two substitutions, I = L) in another target protein
 of the searched database are first moved to `inter_ambiguous`, which gets no q-value: its
 rows are written with their score and the q-value `NA`, and none of them is accepted, at the
@@ -1917,12 +1918,15 @@ always the pair score: `andes cohort xl-fdr` pools on it, and `--xl --lfq` picks
 match of a peptide pair and breaks ties by it, so quantification does not depend on the scale
 a model gives a class. The hidden `--xl-rescore-intra` and `--xl-rescore-inter` of earlier
 versions, which trained one class at a time on an external Percolator, are gone.
-`--rescore` stays opt-in for cross-links: it can lose identifications. On the benchmark runs
-the ensemble accepted fewer true CSMs than the pair score on one of the two non-cleavable DSS
-runs (440-473 against 478 at 1 %, over three sets of seeds), and on a held-out DSSO run it was
-mixed (65 fewer to 36 more).
+`--rescore` stays opt-in for cross-links: its gain was measured only on high-resolution
+Orbitrap data, and the matches the fragment evidence adds are false more often than the rest.
+On the eleven benchmark runs, over three sets of seeds, the models accepted 20,670-20,781 true
+CSMs at 1 % with the fragment evidence against 18,620-18,686 without it and 17,132 for the pair
+score (more than the pair score on every run and set of seeds, and on four held-out runs), at a
+pooled false share of 1.03-1.07 % against 0.82-0.84 % without it and the pair score's 1.06 %.
 `inter_ambiguous` gets no q-value because no decoy-based estimate held its false share near
-the cut. On the eleven benchmark runs, with the ensemble's scores over three sets of seeds,
+the cut. On the eleven benchmark runs, with the ensemble's scores over three sets of seeds
+(before the models used the fragment evidence),
 the near-copy CSMs accepted at 1 % were false in up to 6.6 % on their own class's decoys, in
 3.7-7.8 % when pooled with `inter`, and more when ranked on `inter`'s curve. Without a
 q-value, every class, `inter` and `inter_ambiguous` together, and the whole list stayed within
@@ -1933,9 +1937,10 @@ above 1 %. Without `--rescore` there is no split: the near-copy CSMs stay in `in
 pair score accepts them at a false share of 1.8-7.6 % within its 1 % cut, a known issue.
 
 **Fragment evidence in the cross-link PIN.** Besides the pair-score features, every row of
-`<base>.xl.pin` has 20 fragment-evidence columns, for an external Percolator and for their
-evaluation: no andes model trains on them yet, so neither the CSM score nor the q-values use
-them, with or without `--rescore` (and `andes cohort xl-fdr`). They are computed on the chosen
+`<base>.xl.pin` has 20 fragment-evidence columns. With `--rescore` (and in `andes cohort
+xl-fdr`) every rescoring model trains on them, the inter-link models included; without it the
+matches are ranked by the pair score and the columns are only in the PIN, for an external
+Percolator. They are computed on the chosen
 pair, each peptide with the link on it (`alpha` the higher-scoring peptide, `beta` the other),
 matching b/y ions within the tolerance of the linear PIN features. A fragment without the link
 is predicted at 1+; a fragment that carries the intact link (and so the partner peptide) at 1+

@@ -345,7 +345,11 @@ pub(crate) fn roll_up(
 
 /// The CSM, residue-pair and protein-pair levels with their q-values, from scored CSMs:
 /// `csm_items` keyed by residue pair, `ppi_of_csm` the protein-pair key of each, and
-/// `csm_rows` each CSM's row in the caller's own table.
+/// `csm_rows` each CSM's row in the caller's own table. An `InterAmbiguous` CSM, or a residue
+/// pair it leads, gets no q-value and so is never accepted: its errors are near-copies of the
+/// true partner, which no decoy resembles (`xl::ambiguity`), so no decoy count estimates them.
+/// It ranks last when a residue pair takes its best member, so a pair that also holds an
+/// inter-link is led by that one.
 pub(crate) fn levels_of(
     csm_items: Vec<Item>,
     ppi_of_csm: Vec<String>,
@@ -364,10 +368,11 @@ pub(crate) fn levels_of(
             best: i,
         })
         .collect();
-    let csm_q = split_q_values(&csm_groups, |_| true);
+    let has_q = |g: &Group| g.link != LinkClass::InterAmbiguous;
+    let csm_q = split_q_values(&csm_groups, has_q);
     let rp = group_by_q(&csm_items, &csm_q);
-    let rp_q = split_q_values(&rp, |_| true);
-    let rp_q2 = split_q_values(&rp, |g| g.n_csms >= 2);
+    let rp_q = split_q_values(&rp, has_q);
+    let rp_q2 = split_q_values(&rp, |g| has_q(g) && g.n_csms >= 2);
     let rp_items = as_items(&rp, |g| ppi_of_csm[g.best].clone());
     let ppi = group_by_q(&rp_items, &rp_q);
     let ppi_q = split_q_values(&ppi, |g| g.link == LinkClass::Inter);

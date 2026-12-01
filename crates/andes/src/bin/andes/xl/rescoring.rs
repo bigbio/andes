@@ -593,7 +593,8 @@ pub(crate) fn flag_ambiguous<R: Rescorable>(
     log::info!(
         target: target,
         "{} of the inter-link CSMs have a peptide with a near-identical copy in another protein \
-         of {source}; their FDR is estimated apart (inter_ambiguous) [{:.1}s]",
+         of {source}; they are written as inter_ambiguous without a q-value and not accepted, as \
+         decoys cannot estimate their error [{:.1}s]",
         thousands(n),
         t.elapsed().as_secs_f64()
     );

@@ -127,7 +127,8 @@ impl Texts {
         Ok(())
     }
 
-    pub(crate) fn is_spilled(&self) -> bool {
+    /// Whether the records are spilled to disk.
+    pub fn is_spilled(&self) -> bool {
         matches!(self.data, Data::Spill(..))
     }
 

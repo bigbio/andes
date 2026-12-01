@@ -49,6 +49,12 @@ pub struct CvResult {
     pub w_raw: [Vec<f64>; 3],
     pub test_scores: Vec<f64>,
     pub fold: Vec<u8>,
+    /// Whether the training rows of some iteration were spilled to disk. Read only; tests use
+    /// it to check that a small budget really takes the on-disk path.
+    pub rows_on_disk: bool,
+    /// Whether the training rows of some iteration were held in memory in the compact coded
+    /// layout. Read only, like `rows_on_disk`.
+    pub rows_coded: bool,
 }
 
 struct Fold {
@@ -256,6 +262,7 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
     let mut fixed: Option<[usize; FOLDS]> = None;
     let (mut found_old_old, mut found_old) = (0i64, 0i64);
     let mut widest = 0usize;
+    let (mut rows_on_disk, mut rows_coded) = (false, false);
     for it in 0..cfg.iterations {
         let fdr = if it == 0 {
             cfg.initial_selection_fdr
@@ -271,26 +278,9 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
         let x: &Rows = match &full {
             Some(x) => x,
             None => {
-                let union = example_union(&sets);
-                let codec = codec.get_or_insert_with(|| {
-                    let stride = crate::svm::stride_for(pin.rows.nfeat() + 1);
-                    Arc::new(RowCodec::scan(&pin.rows, norm, stride))
-                });
-                compact = Rows::gather_within(&pin.rows, norm, &union, &pin.budget, codec)?;
-                if compact.is_spilled() {
-                    log::debug!(
-                        target: "rescore",
-                        "iteration {}: training rows {}, {} bytes a row ({} of {} features as one byte)",
-                        it + 1,
-                        if compact.on_disk() { "spilled" } else { "compact in memory" },
-                        codec.width(),
-                        codec.coded(),
-                        pin.rows.nfeat()
-                    );
-                }
-                for t in sets.iter_mut() {
-                    to_positions(&mut t.ex.rows, &union);
-                }
+                compact = gather_examples(pin, norm, &mut sets, &mut codec, it)?;
+                rows_on_disk |= compact.on_disk();
+                rows_coded |= compact.is_spilled() && !compact.on_disk();
                 &compact
             }
         };
@@ -452,7 +442,42 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
         w_norm: std::array::from_fn(|f| w[f].clone()),
         test_scores,
         fold,
+        rows_on_disk,
+        rows_coded,
     })
+}
+
+/// The normalised rows of this iteration's training examples when the budget does not hold
+/// every row: gathered within the budget (in memory, compact, or on disk), with each set's
+/// example rows turned into positions in the gathered rows. The codec is made on first use.
+fn gather_examples(
+    pin: &Pin,
+    norm: &Norm,
+    sets: &mut [TrainSet],
+    codec: &mut Option<Arc<RowCodec>>,
+    it: usize,
+) -> Result<Rows, String> {
+    let union = example_union(sets);
+    let codec = codec.get_or_insert_with(|| {
+        let stride = crate::svm::stride_for(pin.rows.nfeat() + 1);
+        Arc::new(RowCodec::scan(&pin.rows, norm, stride))
+    });
+    let compact = Rows::gather_within(&pin.rows, norm, &union, &pin.budget, codec)?;
+    if compact.is_spilled() {
+        log::debug!(
+            target: "rescore",
+            "iteration {}: training rows {}, {} bytes a row ({} of {} features as one byte)",
+            it + 1,
+            if compact.on_disk() { "spilled" } else { "compact in memory" },
+            codec.width(),
+            codec.coded(),
+            pin.rows.nfeat()
+        );
+    }
+    for t in sets.iter_mut() {
+        to_positions(&mut t.ex.rows, &union);
+    }
+    Ok(compact)
 }
 
 /// The cross-validation folds of `fold` and the number of target PSMs.

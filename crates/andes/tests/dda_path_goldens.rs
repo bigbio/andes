@@ -1,6 +1,8 @@
 //! Goldens for the default DDA `--rescore` path: the rescored target and decoy PSMs, the protein
-//! groups and the QPX PSM Parquet of one E. coli search. Each golden is (rows, digest of every
-//! non-float column), so scores may move in the last digits while identities stay pinned.
+//! groups and the QPX PSM Parquet of one E. coli search. Each identity golden is (rows, digest
+//! of every non-float column), so scores may move in the last digits while identities stay
+//! pinned. Each full-byte golden digests every byte of the text outputs and every cell of the
+//! Parquet, float columns included, so a change meant to be result-neutral must keep them.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,6 +18,18 @@ const RESCORE_TARGETS: PathGolden = (1652, 0x8ce502673e2ac565);
 const RESCORE_DECOYS: PathGolden = (1696, 0xb5943a0c8ad0d873);
 const PROTEIN_GROUPS: PathGolden = (1266, 0xe6998cea1bb619ca);
 const QPX_PSMS: PathGolden = (3348, 0x1315923a08d51523);
+
+const RESCORE_TARGETS_BYTES: u64 = 0;
+const RESCORE_DECOYS_BYTES: u64 = 0;
+const PROTEIN_GROUPS_BYTES: u64 = 0;
+const QPX_PSMS_BYTES: u64 = 0;
+
+const BYTE_GOLDEN_NAMES: [&str; 4] = [
+    "RESCORE_TARGETS_BYTES",
+    "RESCORE_DECOYS_BYTES",
+    "PROTEIN_GROUPS_BYTES",
+    "QPX_PSMS_BYTES",
+];
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -143,7 +157,42 @@ fn parquet_digest(path: &Path) -> PathGolden {
     identity_digest(&header.join("\t"), &rows)
 }
 
-fn run_rescore(threads: usize, dir: &Path) -> [PathGolden; 4] {
+/// FNV-1a digest of every byte of a file.
+fn file_bytes_digest(path: &Path) -> u64 {
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    model::hash::fnv1a64_extend(model::hash::FNV1A64_OFFSET, &bytes)
+}
+
+/// FNV-1a digest of a Parquet file's schema and every cell of every column in file order,
+/// floats included (formatted as the shortest text that reads back to the same value). The
+/// cells are digested rather than the file bytes, so the writer's version string does not
+/// enter the golden.
+fn parquet_cells_digest(path: &Path) -> u64 {
+    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file).expect("parquet reader");
+    let schema = builder.schema().clone();
+    let mut h = model::hash::FNV1A64_OFFSET;
+    for f in schema.fields() {
+        h = model::hash::fnv1a64_extend(h, format!("{}:{}\t", f.name(), f.data_type()).as_bytes());
+    }
+    h = model::hash::fnv1a64_extend(h, b"\n");
+    for batch in builder.build().expect("parquet batches") {
+        let batch = batch.expect("read batch");
+        let all: Vec<usize> = (0..batch.num_columns()).collect();
+        for (_, row) in batch_rows(&batch, &all) {
+            h = model::hash::fnv1a64_extend(h, row.as_bytes());
+            h = model::hash::fnv1a64_extend(h, b"\n");
+        }
+    }
+    h
+}
+
+struct RescoreGoldens {
+    identity: [PathGolden; 4],
+    bytes: [u64; 4],
+}
+
+fn run_rescore(threads: usize, dir: &Path) -> RescoreGoldens {
     let qpx = dir.join("qpx");
     let output = Command::new(env!("CARGO_BIN_EXE_andes"))
         .current_dir(workspace_root())
@@ -174,12 +223,33 @@ fn run_rescore(threads: usize, dir: &Path) -> [PathGolden; 4] {
         "andes --rescore --threads {threads} failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    [
-        text_digest(&dir.join("run.percolator.target.psms.txt")),
-        text_digest(&dir.join("run.percolator.decoy.psms.txt")),
-        text_digest(&dir.join("run.protein_groups.tsv")),
-        parquet_digest(&qpx.join("psms.parquet")),
-    ]
+    let targets = dir.join("run.percolator.target.psms.txt");
+    let decoys = dir.join("run.percolator.decoy.psms.txt");
+    let groups = dir.join("run.protein_groups.tsv");
+    let psms = qpx.join("psms.parquet");
+    RescoreGoldens {
+        identity: [
+            text_digest(&targets),
+            text_digest(&decoys),
+            text_digest(&groups),
+            parquet_digest(&psms),
+        ],
+        bytes: [
+            file_bytes_digest(&targets),
+            file_bytes_digest(&decoys),
+            file_bytes_digest(&groups),
+            parquet_cells_digest(&psms),
+        ],
+    }
+}
+
+fn show_bytes(found: &[u64; 4]) -> String {
+    BYTE_GOLDEN_NAMES
+        .iter()
+        .zip(found)
+        .map(|(n, digest)| format!("const {n}: u64 = {digest:#018x};"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn show(found: &[PathGolden; 4]) -> String {
@@ -196,7 +266,7 @@ fn show(found: &[PathGolden; 4]) -> String {
 #[ignore = "runs a full E. coli search with rescoring"]
 fn ecoli_rescore_path_matches_golden() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let found = run_rescore(1, dir.path());
+    let found = run_rescore(1, dir.path()).identity;
     let golden = [RESCORE_TARGETS, RESCORE_DECOYS, PROTEIN_GROUPS, QPX_PSMS];
     assert_eq!(
         found,
@@ -208,17 +278,43 @@ fn ecoli_rescore_path_matches_golden() {
 
 #[test]
 #[ignore = "runs a full E. coli search with rescoring"]
+fn ecoli_rescore_path_matches_full_byte_golden() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let found = run_rescore(1, dir.path()).bytes;
+    let golden = [
+        RESCORE_TARGETS_BYTES,
+        RESCORE_DECOYS_BYTES,
+        PROTEIN_GROUPS_BYTES,
+        QPX_PSMS_BYTES,
+    ];
+    assert_eq!(
+        found,
+        golden,
+        "full-byte digests differ from the goldens; pin:\n{}",
+        show_bytes(&found)
+    );
+}
+
+#[test]
+#[ignore = "runs a full E. coli search with rescoring"]
 fn ecoli_rescore_path_is_thread_stable() {
     let one = tempfile::tempdir().expect("tempdir");
     let four = tempfile::tempdir().expect("tempdir");
     let single = run_rescore(1, one.path());
     let multi = run_rescore(4, four.path());
     assert_eq!(
-        single,
-        multi,
+        single.identity,
+        multi.identity,
         "--threads 4 differs from --threads 1; 1 thread:\n{}\n4 threads:\n{}",
-        show(&single),
-        show(&multi)
+        show(&single.identity),
+        show(&multi.identity)
+    );
+    assert_eq!(
+        single.bytes,
+        multi.bytes,
+        "--threads 4 differs from --threads 1 in full bytes; 1 thread:\n{}\n4 threads:\n{}",
+        show_bytes(&single.bytes),
+        show_bytes(&multi.bytes)
     );
 }
 

@@ -73,12 +73,16 @@ pub(super) fn mix_row(n: &Nominee, t: &Trace, win: &Range<usize>, bg: &[f32; TOP
     }
 }
 
-/// Own share of each ion: the deconvolved area over the plain area `area`, at most 1; 1 where
-/// the plain area is not positive.
-pub(super) fn own_shares(area: &[f32; TOP_IONS], mixed: &[f32; TOP_IONS]) -> [f32; TOP_IONS] {
+/// Own share of each ion: the deconvolved area over the plain area `area`, at most 1; NaN (no
+/// fit, which the study counts as 1) where the predicted intensity `pred` is not positive, as
+/// [`fit_window`] leaves such an ion out; 1 where the plain area is not positive.
+pub(super) fn own_shares(area: &[f32; TOP_IONS], mixed: &[f32; TOP_IONS], pred: &[f32]) -> [f32; TOP_IONS] {
     let mut own = [1f32; TOP_IONS];
-    for ((o, &a), &d) in own.iter_mut().zip(area).zip(mixed) {
-        if a > 0.0 {
+    for (j, ((o, &a), &d)) in own.iter_mut().zip(area).zip(mixed).enumerate() {
+        let p = pred.get(j).copied().unwrap_or(0.0);
+        if !(p > 0.0 && p.is_finite()) {
+            *o = f32::NAN;
+        } else if a > 0.0 {
             *o = (f64::from(d) / f64::from(a)).min(1.0) as f32;
         }
     }
@@ -303,7 +307,18 @@ mod tests {
         let mut mixed = [0f32; TOP_IONS];
         area[..3].copy_from_slice(&[10.0, 4.0, 0.0]);
         mixed[..3].copy_from_slice(&[5.0, 6.0, 3.0]);
-        let own = own_shares(&area, &mixed);
+        let own = own_shares(&area, &mixed, &[1.0, 1.0, 1.0]);
         assert_eq!(own[..3], [0.5, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn an_ion_without_a_prediction_has_no_own_share() {
+        let r = row(0, vec![4.0, 6.0], vec![1, 2], &[1.0, 0.0], true);
+        let (out, _) = fit_window(&[r], 1);
+        let mut area = [0f32; TOP_IONS];
+        area[..2].copy_from_slice(&[4.0, 6.0]);
+        let own = own_shares(&area, &out[0], &[1.0, 0.0]);
+        assert_eq!(own[0], 1.0);
+        assert!(own[1].is_nan(), "the skipped ion keeps its area in the study: {}", own[1]);
     }
 }

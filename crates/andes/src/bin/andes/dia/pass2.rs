@@ -1174,8 +1174,10 @@ pub(crate) fn extract(
                     .collect();
                 let (fits, sweeps) = mixture::fit_window(&mix_rows, half);
                 for (&pos, mixed) in mix_at.iter().zip(&fits) {
+                    let k = out[pos].0;
+                    let pred: Vec<f32> = refs[k].ions.iter().map(|&(_, p)| p).collect();
                     let q = &mut out[pos].1.quant;
-                    q.ion_own = q.ions.map(|ions| mixture::own_shares(&ions.area, mixed));
+                    q.ion_own = q.ions.map(|ions| mixture::own_shares(&ions.area, mixed, &pred));
                 }
                 share_peaks(&mut out);
                 if let Some(Some(m1)) = ms1.get(run) {

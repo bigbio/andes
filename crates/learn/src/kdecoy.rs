@@ -17,6 +17,11 @@ pub enum Role {
     Ignored,
 }
 
+/// The rows of `n` whose family has role `r`.
+pub fn by_role<const F: usize>(roles: &[Role; F], n: &[usize; F], r: Role) -> usize {
+    (0..F).filter(|&f| roles[f] == r).map(|f| n[f]).sum()
+}
+
 /// One walk: the role of each of the `F` families, and whether it keeps every step when
 /// thresholds are given (else only the steps where its q-value crosses one).
 #[derive(Debug, Clone, Copy)]

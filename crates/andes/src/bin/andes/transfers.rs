@@ -1,3 +1,4 @@
+use learn::antitone::{logit, logit_shift, sigmoid, PepBuilder, PepSteps};
 use learn::folds::{FoldMapId, HashMix, HashedFolds};
 use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
 use learn::strata::{eb_cut, stratum_kappa, StratumWalk};
@@ -506,7 +507,7 @@ impl FoldScores {
                 SortedMerge::new(runs)
             });
             let mut builder = steps_builder(totals, thresholds);
-            let mut pep = PepBuilder::new(totals);
+            let mut pep = PepBuilder::new(totals, ROLES);
             walk_scores(streams, |c, at| {
                 builder.visit(c, at);
                 pep.visit(c, at);
@@ -613,147 +614,6 @@ impl FoldScores {
                 no_q,
             },
         }
-    }
-}
-
-fn logit(p: f64) -> f64 {
-    let p = p.clamp(1e-9, 1.0 - 1e-9);
-    (p / (1.0 - p)).ln()
-}
-
-fn sigmoid(z: f64) -> f64 {
-    1.0 / (1.0 + (-z).exp())
-}
-
-fn logit_shift(targets: &[f64], decoys: &[f64], k: f64) -> f64 {
-    if targets.is_empty() || decoys.is_empty() {
-        return 0.0;
-    }
-    let score = |b: f64| {
-        let term = |z: f64| {
-            let pep = sigmoid(z + b);
-            let p = k * pep / (k * pep + 1.0);
-            (p, 1.0 - pep)
-        };
-        let up: f64 = decoys.iter().map(|&z| { let (p, w) = term(z); (1.0 - p) * w }).sum();
-        let down: f64 = targets.iter().map(|&z| { let (p, w) = term(z); p * w }).sum();
-        up - down
-    };
-    let (mut lo, mut hi) = (-30.0, 30.0);
-    for _ in 0..60 {
-        let mid = 0.5 * (lo + hi);
-        if score(mid) > 0.0 {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    0.5 * (lo + hi)
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PepSteps {
-    wrong_peak: Antitone,
-    identity: Antitone,
-}
-
-impl PepSteps {
-    pub(crate) fn of(&self, s: f32) -> (f64, f64) {
-        (self.wrong_peak.of(s), self.identity.of(s))
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Antitone {
-    lo: Vec<f32>,
-    rate: Vec<f64>,
-}
-
-impl Antitone {
-    fn of(&self, s: f32) -> f64 {
-        if self.rate.is_empty() {
-            return 0.0;
-        }
-        let k = self.lo.partition_point(|&a| a <= s);
-        self.rate[k.saturating_sub(1)]
-    }
-}
-
-#[derive(Default)]
-struct AntitoneFit {
-    blocks: Vec<(f32, f64, f64)>,
-}
-
-impl AntitoneFit {
-    fn push(&mut self, c: f32, t: f64, f: f64) {
-        if t == 0.0 && f == 0.0 {
-            return;
-        }
-        self.blocks.push((c, t, f));
-        let rate = |t: f64, f: f64| if t > 0.0 { f / t } else { f64::INFINITY };
-        while self.blocks.len() >= 2 {
-            let n = self.blocks.len();
-            let (_, ta, fa) = self.blocks[n - 2];
-            let (_, tb, fb) = self.blocks[n - 1];
-            if rate(tb, fb) <= rate(ta, fa) {
-                break;
-            }
-            self.blocks.pop();
-            let a = self.blocks.last_mut().expect("two blocks");
-            a.1 += tb;
-            a.2 += fb;
-        }
-    }
-
-    fn finish(self) -> Antitone {
-        let (lo, rate) = self
-            .blocks
-            .iter()
-            .map(|&(c, t, f)| (c, if t > 0.0 { (f / t).min(1.0) } else { 1.0 }))
-            .unzip();
-        Antitone { lo, rate }
-    }
-}
-
-pub(crate) struct PepBuilder {
-    k: f64,
-    wrong_peak: AntitoneFit,
-    identity: AntitoneFit,
-}
-
-impl PepBuilder {
-    pub(crate) fn new(totals: [usize; 4]) -> Self {
-        let decoys = totals[MASS_SHIFT as usize] + totals[RT_SHIFT as usize];
-        let targets = totals[TARGET as usize];
-        Self {
-            k: if targets > 0 && decoys > 0 {
-                decoys as f64 / targets as f64
-            } else {
-                0.0
-            },
-            wrong_peak: AntitoneFit::default(),
-            identity: AntitoneFit::default(),
-        }
-    }
-
-    pub(crate) fn visit(&mut self, c: f32, at: [usize; 4]) {
-        if self.k <= 0.0 {
-            return;
-        }
-        let t = at[TARGET as usize] as f64;
-        let d = (at[MASS_SHIFT as usize] + at[RT_SHIFT as usize]) as f64 / self.k;
-        self.wrong_peak.push(c, t, d);
-        self.identity.push(c, t, at[IDENTITY as usize] as f64);
-    }
-
-    pub(crate) fn finish(self) -> Option<PepSteps> {
-        if self.wrong_peak.blocks.is_empty() {
-            return None;
-        }
-        Some(PepSteps {
-            wrong_peak: self.wrong_peak.finish(),
-            identity: self.identity.finish(),
-        })
     }
 }
 

@@ -2,7 +2,7 @@
 //! fold's global step function with an empirical-Bayes weight `kappa`, estimated by moments
 //! from the strata's counts above the score where the global q first reaches a level.
 
-use crate::kdecoy::Role;
+use crate::kdecoy::{by_role, Role};
 use crate::walk::Steps;
 
 /// Shrinkage weight, in pseudo-targets, of the strata `(n, x)` (targets and k-scaled decoys
@@ -48,10 +48,6 @@ pub fn eb_cut(global: &Steps, level: f64) -> Option<f32> {
         .find(|(_, &q)| q <= level)
         .or_else(|| global.at.iter().zip(&global.q).next_back())
         .map(|(a, _)| *a)
-}
-
-fn by_role<const F: usize>(roles: &[Role; F], n: &[usize; F], r: Role) -> usize {
-    (0..F).filter(|&f| roles[f] == r).map(|f| n[f]).sum()
 }
 
 /// The k-decoy walk of one stratum shrunk toward the fold's global steps:

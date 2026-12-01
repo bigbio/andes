@@ -1044,12 +1044,19 @@ def xlf_runs(data, group):
 
 def xlf_kinds(data):
     """Fragment evidence in the rescoring: accepted CSMs and false shares per link class and per pair kind
-    (the PIN's full_pair), summed over the runs, as a range over the three draws."""
+    (the PIN's full_pair), summed over the runs, as a range over the three draws; A's per class from
+    its runs (A has no pair kind)."""
     r = data["xl_fragment_features"]
     rows = []
     for group, label in (("main", "11 runs"), ("heldout", "4 held-out runs")):
-        ta = r["arms"]["A"]["totals"][group]
-        rows.append([f"{label}: A", "", "", "", "", "", "", percent(xlr_fdp(ta), 2)])
+        a = r["arms"]["A"]
+        ta = a["totals"][group]
+        a_cls = []
+        for c in ("intra", "inter"):
+            n = sum(a["runs"][x]["classes"][c][0] for x in r["datasets"][group])
+            f = sum(a["runs"][x]["classes"][c][1] for x in r["datasets"][group])
+            a_cls.append(f"{fmt(n)}; {100 * f / n:.2f} %")
+        rows.append([f"{label}: A", *a_cls, "", "", "", "", percent(xlr_fdp(ta), 2)])
         for v in XLF_VARIANTS:
             t = [x["totals"][group] for x in xlf_draws(data, v)]
 

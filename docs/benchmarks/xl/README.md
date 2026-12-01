@@ -507,11 +507,17 @@ From 17b5b28 on, the cross-link PIN has 20 fragment-evidence columns per CSM (DO
 "Fragment evidence in the cross-link PIN"): per peptide, how much of its b/y ladder, of its
 fragments that carry the link and of the spectrum's ion current its fragments explain, and the
 uniqueness, intensity rank and ppm error of those matches. At 17b5b28 no andes model trained on
-them yet; since ef9b24f both class models do (V1 below). The search tables of 17b5b28 are
+them yet; since ef9b24f every class model does (V1 below). The search tables of 17b5b28 are
 byte-identical to A2's on all 15 runs, so only the rescoring changes.
 
-Three variants and the rule that picks one were fixed before any variant was measured
-([`results/xl_fragment_features.json`](../results/xl_fragment_features.json), `criteria`):
+Three variants and the rule that picks one were fixed before V1 or V2 was measured on the
+benchmark ([`results/xl_fragment_features.json`](../results/xl_fragment_features.json),
+`criteria`). V0's numbers were already published, as the `ENSseed` arms above, and rules (2)
+and (3) are set against them. One exploratory run came earlier (f3c1e35,
+`earlier_measurement`): on `bev_dsso_qe`, with one model at seed 42, `--rescore` with the 20
+columns accepted 567 intra TT CSMs at 1 % against 601 without them. That negative result did
+not enter the rule; on the same run, with the mean of 10 over three draws, V1 accepts 634–656
+intra TT CSMs against V0's 612–648.
 
 - **V0**: the PIN without the 20 columns, which is the rescoring above (6b98a22).
 - **V1**: all 20 columns in both class models.
@@ -533,14 +539,15 @@ choice.
 Each variant ran the 17b5b28 table with the variant's PIN through `andes cohort xl-fdr` of the
 6b98a22 build (it trains on whichever columns its PIN holds), with base seeds 1, 11 and 21
 (members 1–10, 11–20, 21–30), joined and scored as `rescore_seeds.py` does, in the offline
-harness of the decision record. Before any variant was computed, V0 reproduced the mean-of-10
-arms above byte for byte in all three output tables, on all 15 runs and draws; so did the
-17b5b28 build on the full PIN. V0 and V1 can be rerun from the repository with
-`rescore_seeds.py` (V1 with the ef9b24f build, which, as a debug build, gave the harness's V1
-numbers on all 15 runs at base seed 1); V2 is recorded, not reproducible from the repository (no andes build
-trains on that subset). Cells give true CSMs at andes q ≤ 1 % per draw; the last two columns
-give the actual false share and the worst link class of A and, as a range over the draws, of
-each variant.
+harness that is not in the repository. Before V1 or V2 was computed, V0 reproduced the
+mean-of-10 arms above byte for byte in all three output tables, on all 15 runs and draws; so
+did the 17b5b28 build on the full PIN. V0 and V1 can be rerun from the repository with
+`rescore_seeds.py`: the ef9b24f release build, run through `rescore_seeds.py`, gave the
+harness's V1 numbers on all 15 runs and all three draws (`rule_build_check`), and its search
+with `--rescore` on `bev_dss_qe` equals its cohort at seed 42. V2 is recorded, not
+reproducible from the repository (no andes build trains on that subset). Cells give true CSMs
+at andes q ≤ 1 % per draw; the last two columns give the actual false share and the worst link
+class of A and, as a range over the draws, of each variant.
 
 <!-- BEGIN generated: xl-frag-main (docs/benchmarks/render.py) -->
 | Dataset | A: pair score | V0: without the columns (6b98a22) | V1: all 20 (adopted) | V2: 8 of the 20 | false share: A; V0; V1; V2 | worst class: A; V0; V1; V2 |
@@ -602,16 +609,17 @@ V2 fails S1 on `mat_dsso_eclipse_rep2` on two draws (2.00 % and 1.96 % against a
 Accepted CSMs and false shares per link class and per pair kind (the PIN's `full_pair`: 1 for a
 full pair, both peptides found by their doublets; 0, counted as "half pairs" here, for a half
 pair, one peptide by its doublet and the other by mass, and for a match found without
-doublets), summed over the runs, as a range over the draws:
+doublets), summed over the runs, as a range over the draws. A has no pair kind; its class cells
+are summed from its runs:
 
 <!-- BEGIN generated: xl-frag-kinds (docs/benchmarks/render.py) -->
 | | intra: accepted; false share | inter: accepted; false share | full pairs: accepted | full pairs: false share | half pairs: accepted | half pairs: false share | all: false share |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 11 runs: A | | | | | | | 1.06 % |
+| 11 runs: A | 4,905; 0.08 % | 8,028; 1.74 % | | | | | 1.06 % |
 | 11 runs: V0 | 6,160–6,204; 0.11–0.13 % | 8,232–8,275; 1.28–1.34 % | 15,374–15,395 | 0.52–0.55 % | 3,401–3,445 | 2.15–2.18 % | 0.82–0.84 % |
 | 11 runs: V1 | 6,623–6,761; 0.12–0.15 % | 9,854–9,895; 1.70–1.75 % | 16,568–16,641 | 0.58–0.59 % | 4,325–4,363 | 2.75–2.91 % | 1.03–1.07 % |
 | 11 runs: V2 | 6,246–6,367; 0.11 % | 9,270–9,352; 1.22–1.42 % | 16,053–16,115 | 0.45–0.48 % | 3,897–3,950 | 2.23–2.61 % | 0.80–0.89 % |
-| 4 held-out runs: A | | | | | | | 1.37 % |
+| 4 held-out runs: A | 450; 0.67 % | 5,221; 1.67 % | | | | | 1.37 % |
 | 4 held-out runs: V0 | 476–521; 0.58–0.63 % | 5,297–5,395; 0.96–1.12 % | 6,285–6,371 | 0.66–0.71 % | 1,623–1,672 | 1.85–2.09 % | 0.90–1.00 % |
 | 4 held-out runs: V1 | 582–654; 0.31–0.34 % | 6,142–6,220; 1.27–1.38 % | 6,906–6,957 | 0.67–0.76 % | 1,958–2,029 | 2.60–2.66 % | 1.09–1.18 % |
 | 4 held-out runs: V2 | 449–586; 0.67–1.05 % | 5,809–5,840; 0.91–0.94 % | 6,684–6,707 | 0.54–0.55 % | 1,698–1,842 | 2.18–2.23 % | 0.88–0.90 % |
@@ -622,12 +630,29 @@ What the rule did not weigh (reported, not criteria):
 - **The CSMs V1 adds are false more often.** Over V0, V1 accepts 2,053–2,223 more CSMs on the
   eleven runs per draw, of which 59–69 more are false: 2.8–3.4 %, against V0's overall
   0.82–0.84 %. V1's pooled false share, 1.03–1.07 %, is back at A's 1.06 %. 44–52 of those
-  false CSMs are half-pair matches: the half-pair false share rises from 2.15–2.18 % (V0) to
-  2.75–2.91 % (held-out: 1.85–2.09 % to 2.60–2.66 %), the full-pair one from 0.52–0.55 % to
-  0.58–0.59 %. V2 adds 1,141–1,228 CSMs over V0, of which 0.1–2.0 % are false.
+  false CSMs are half pairs with one peptide found by its doublet: the matches without
+  doublets, counted with the half pairs in the table (V1 553–606 accepted, V0 448–481), are
+  8 false on every draw for both (`pair_kind_split`). The half-pair false share rises from
+  2.15–2.18 % (V0) to 2.75–2.91 % (held-out: 1.85–2.09 % to 2.60–2.66 %), the full-pair one
+  from 0.52–0.55 % to 0.58–0.59 %. V2 adds 1,141–1,228 CSMs over V0, of which 0.1–2.0 % are
+  false.
+- **Inter-links.** At q ≤ 1 % V1's `inter` class is 1.70–1.75 % false on the eleven runs: A's
+  level (1.74 %) and above the nominal 1 %, where V0's is 1.28–1.34 %, so V1 gives back what
+  V0 had gained there. On the held-out runs it is 1.27–1.38 %, against V0's 0.96–1.12 % and
+  A's 1.67 %.
 - **`@act`** on the eleven runs is higher for V2 (21,707–21,961) than for V1. On `mat_dsbu`
   V1's is unstable: 1,581, 1,039 and 1,138 over the draws, two of three below V0's
   1,409–1,459 (V2 1,974–2,147). On the held-out runs V1's is the highest.
-- **Data.** All 15 runs are high-resolution Orbitrap data; nothing was measured on
-  low-resolution or other data, so this is no validated gain, and `--rescore` stays opt-in.
+- **(3a) had no margin.** V0 had no false intra CSM on `bev_dss_qe` (nor on `bev_dss_qe_r2`)
+  on any draw, so its bound was 0 + 0 and a single false intra CSM failed it.
+- **Data.** All 15 runs are high-resolution Orbitrap data, searched and rescored without
+  `--predict ms2`. Nothing was measured on low-resolution or other data, nor the 20 columns
+  together with the fragment-intensity features of `--predict ms2` (a search with an
+  MS-cleavable linker, whose separate `inter_ambiguous` model also trains on the columns since
+  ef9b24f). So this is no validated gain, and `--rescore` stays opt-in.
+- **Cost.** `cost` in the JSON records the wall time, CPU time and peak RSS of the 17b5b28
+  searches next to A2's and of the ef9b24f cohort runs, but on a shared host while other jobs
+  ran: F2's search wall time ranges from 0.61 to 1.26 times A2's over the runs, so what the
+  fragment evidence costs the search was not measured. The ef9b24f cohort took 3.3–13.2 s per
+  run and draw, at most 262 MB.
 - **Held-out runs.** Read once, after the choice, to confirm it.

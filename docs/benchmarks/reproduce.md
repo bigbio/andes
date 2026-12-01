@@ -324,22 +324,33 @@ The fragment evidence in the rescoring models (`results/xl_fragment_features.jso
 build without `--rescore` (it writes the 20 fragment-evidence columns into the PIN; its tables
 equal A2's), then rescore those tables over three draws with the ef9b24f build, whose models
 train on the 20 columns (V1, adopted), and with the 17b5b28 build, whose models leave them out
-(V0, the same as the `ENSseed` arms). 17b5b28 and ef9b24f are commits of PR #626.
+(V0, the same as the `ENSseed` arms). This block continues the one above: the same exports
+(`XLBENCH_DATA`, `DOTNET_ROOT`), the same release builds, and its arm `A`. 17b5b28 and ef9b24f
+are commits of PR #626; if a squash merge leaves them off the branches, `git fetch origin
+pull/626/head` fetches them. The last two lines are the seed-42 check of the ef9b24f build: a
+search with `--rescore` on `bev_dss_qe` and the cohort on its 17b5b28 table give the same
+numbers.
 
 ```bash
 cd docs/benchmarks/xl
 for D in datasets.json heldout.json; do
-  XLBENCH_DATASETS=$D python3 -I run.py F2 ./andes-17b5b28 --threads 4                       # fragment-evidence PIN
+  XLBENCH_DATASETS=$D python3 -I run.py F2 ./andes-17b5b28 --threads 4                    # fragment-evidence PIN
   XLBENCH_DATASETS=$D python3 -I rescore_seeds.py F2 ./andes-ef9b24f FRAGseed 1 11 21     # V1: all 20 columns
-  XLBENCH_DATASETS=$D python3 -I rescore_seeds.py F2 ./andes-17b5b28 ENSFseed 1 11 21        # V0: none of them
+  XLBENCH_DATASETS=$D python3 -I rescore_seeds.py F2 ./andes-17b5b28 ENSFseed 1 11 21     # V0: none of them
 done
 python3 -I compare.py A ENSFseed1 ENSFseed11 ENSFseed21 FRAGseed1 FRAGseed11 FRAGseed21
 XLBENCH_DATASETS=heldout.json python3 -I compare.py A ENSFseed1 ENSFseed11 ENSFseed21 FRAGseed1 FRAGseed11 FRAGseed21
+ONLY=bev_dss_qe python3 -I run.py FV1search ./andes-ef9b24f --threads 4 --rescore       # seeds 42..51
+ONLY=bev_dss_qe python3 -I rescore_seeds.py F2 ./andes-ef9b24f FV1c 42
+python3 -I ../render.py                                              # tables of xl/README.md
 ```
 
-The numbers in the JSON came from the offline harness of the decision record, which ran the
-6b98a22 build's `cohort xl-fdr` on the 17b5b28 tables with each variant's PIN; V2 (8 of the 20
-columns) and the split by `full_pair` are recorded, not reproducible from the repository.
+The numbers in the JSON came from an offline harness that is not in the repository, which ran
+the 6b98a22 build's `cohort xl-fdr` on the 17b5b28 tables with each variant's PIN under the
+pre-set criteria (`criteria` in the JSON). The ef9b24f release build, through
+`rescore_seeds.py`, gave the same V1 numbers on all 15 runs and all three draws
+(`rule_build_check`). V2 (8 of the 20 columns) and the split by `full_pair` are recorded, not
+reproducible from the repository.
 
 ## TMT match between runs (commands, not a tested script)
 

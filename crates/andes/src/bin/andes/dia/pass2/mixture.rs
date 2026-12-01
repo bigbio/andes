@@ -11,8 +11,9 @@
 //! centre of its quantity window whose full width at half maximum is the run's learned width.
 //! An observation is the peak less the mean background of the candidates' ions on it, floored
 //! at 0. The amplitudes `a` are the non-negative least-squares fit over the window (coordinate
-//! descent). Any other target row is fitted alone against its own ions and takes its part of
-//! the peaks it shares with the candidates.
+//! descent). Two ions of one row can meet the same peak; the fit then uses the row's summed
+//! coefficient on that peak, so each peak is one equation. Any other target row is fitted alone
+//! against its own ions and takes its part of the peaks it shares with the candidates.
 //!
 //! A row's deconvolved ion area sums, over its quantity window, the ion's intensity above its
 //! background times the row's share of the peak (its prediction over the summed prediction on
@@ -132,12 +133,43 @@ pub(super) fn fit_window(rows: &[MixRow], half: usize) -> (Vec<[f32; TOP_IONS]>,
         .map(|o| if hits[o] == 0 { 0.0 } else { (y[o] - bg_sum[o] / f64::from(hits[o])).max(0.0) })
         .collect();
     let n = rows.len();
-    let den: Vec<f64> = (0..n).map(|u| e_coef[off[u]..off[u + 1]].iter().map(|c| c * c).sum()).collect();
     let own_y = |u: usize, e: usize| -> f64 {
         let row = &rows[u];
         let j = e_ion[e] as usize;
         (f64::from(row.x[e_c[e] as usize * row.nj + j]) - f64::from(row.bg[j])).max(0.0)
     };
+    let (mut f_obs, mut f_coef, mut f_own): (Vec<u32>, Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new(), Vec::new());
+    let mut f_off = vec![0usize];
+    let mut e_f = vec![0u32; e_obs.len()];
+    let mut den = vec![0f64; n];
+    let mut order: Vec<usize> = Vec::new();
+    for u in 0..n {
+        order.clear();
+        order.extend((off[u]..off[u + 1]).filter(|&e| e_obs[e] != NO_PEAK));
+        order.sort_unstable_by_key(|&e| e_obs[e]);
+        let mut k = 0;
+        while k < order.len() {
+            let o = e_obs[order[k]];
+            let (mut coef, mut own, mut m) = (0.0, 0.0, 0.0);
+            while k < order.len() && e_obs[order[k]] == o {
+                let e = order[k];
+                coef += e_coef[e];
+                own += own_y(u, e);
+                m += 1.0;
+                e_f[e] = f_obs.len() as u32;
+                k += 1;
+            }
+            f_obs.push(o);
+            f_coef.push(coef);
+            f_own.push(own / m);
+            den[u] += coef * coef;
+        }
+        f_off.push(f_obs.len());
+        den[u] += (off[u]..off[u + 1])
+            .filter(|&e| e_obs[e] == NO_PEAK)
+            .map(|e| e_coef[e] * e_coef[e])
+            .sum::<f64>();
+    }
     let mut amp = vec![0f64; n];
     let mut mu = vec![0f64; y.len()];
     for u in 0..n {
@@ -145,24 +177,13 @@ pub(super) fn fit_window(rows: &[MixRow], half: usize) -> (Vec<[f32; TOP_IONS]>,
             continue;
         }
         let member = rows[u].member;
-        let num: f64 = (off[u]..off[u + 1])
-            .map(|e| {
-                let v = if e_obs[e] == NO_PEAK {
-                    0.0
-                } else if member {
-                    yp[e_obs[e] as usize]
-                } else {
-                    own_y(u, e)
-                };
-                e_coef[e] * v
-            })
+        let num: f64 = (f_off[u]..f_off[u + 1])
+            .map(|f| f_coef[f] * if member { yp[f_obs[f] as usize] } else { f_own[f] })
             .sum();
         amp[u] = (num / den[u]).max(0.0);
         if member {
-            for e in off[u]..off[u + 1] {
-                if e_obs[e] != NO_PEAK {
-                    mu[e_obs[e] as usize] += amp[u] * e_coef[e];
-                }
+            for f in f_off[u]..f_off[u + 1] {
+                mu[f_obs[f] as usize] += amp[u] * f_coef[f];
             }
         }
     }
@@ -173,19 +194,15 @@ pub(super) fn fit_window(rows: &[MixRow], half: usize) -> (Vec<[f32; TOP_IONS]>,
         let (mut change, mut scale) = (0.0, 0.0);
         for &u in &members {
             let mut num = 0.0;
-            for e in off[u]..off[u + 1] {
-                if e_obs[e] != NO_PEAK {
-                    let o = e_obs[e] as usize;
-                    num += e_coef[e] * (yp[o] - mu[o] + amp[u] * e_coef[e]);
-                }
+            for f in f_off[u]..f_off[u + 1] {
+                let o = f_obs[f] as usize;
+                num += f_coef[f] * (yp[o] - mu[o] + amp[u] * f_coef[f]);
             }
             let new = (num / den[u]).max(0.0);
             let d = new - amp[u];
             if d != 0.0 {
-                for e in off[u]..off[u + 1] {
-                    if e_obs[e] != NO_PEAK {
-                        mu[e_obs[e] as usize] += d * e_coef[e];
-                    }
+                for f in f_off[u]..f_off[u + 1] {
+                    mu[f_obs[f] as usize] += d * f_coef[f];
                 }
                 amp[u] = new;
             }
@@ -206,7 +223,7 @@ pub(super) fn fit_window(rows: &[MixRow], half: usize) -> (Vec<[f32; TOP_IONS]>,
                 }
                 let o = e_obs[e] as usize;
                 let mine = amp[u] * e_coef[e];
-                let total = if member { mu[o] } else { mu[o] + mine };
+                let total = if member { mu[o] } else { mu[o] + amp[u] * f_coef[e_f[e] as usize] };
                 let share = if total > 0.0 {
                     mine / total
                 } else if member && hits[o] > 0 {
@@ -267,6 +284,17 @@ mod tests {
         let (out, _) = fit_window(&[c, o], 1);
         assert_eq!(out[0][0], 10.0, "the candidate keeps its whole peak");
         assert!(out[1][0] < 10.0, "the other row shares the candidate's peak");
+    }
+
+    #[test]
+    fn two_ions_of_a_row_on_one_peak_are_one_equation() {
+        let a = row(0, vec![6.4, 6.4], vec![7, 7], &[1.0, 1.0], true);
+        let b = row(0, vec![4.0, 6.4], vec![2, 7], &[1.0, 0.1], true);
+        let (out, sweeps) = fit_window(&[a, b], 1);
+        assert!((out[1][1] - 0.4).abs() < 1e-4, "B takes 0.4 of the shared peak: {}", out[1][1]);
+        assert!((out[0][0] - 3.0).abs() < 1e-4 && (out[0][1] - 3.0).abs() < 1e-4, "{:?}", &out[0][..2]);
+        assert_eq!(out[1][0], 4.0);
+        assert!(sweeps < 10, "exact fit converges quickly: {sweeps}");
     }
 
     #[test]

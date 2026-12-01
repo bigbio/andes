@@ -670,6 +670,8 @@ fn collect_rates(w: &Window, n: &Nominee, t: &Trace) -> Rates {
 
 /// A peak claimed by a nominee at its best cycle: (cycle spectrum, peak id) -> claimants.
 type PeakKey = (u32, u32);
+/// One window's rows with their features, the rows in its mixture and the mixture's sweeps.
+type WindowRows = (Vec<(usize, RowFeatures)>, usize, usize);
 
 struct RowFeatures {
     vals: [f32; COLUMNS.len()],
@@ -1130,7 +1132,7 @@ pub(crate) fn extract(
                  confident targets with a peak, {QUANT_WIDTH_MIN_TARGETS} needed)"
             );
         }
-        let per_win: Vec<(Vec<(usize, RowFeatures)>, usize, usize)> = by_win
+        let per_win: Vec<WindowRows> = by_win
             .par_iter()
             .enumerate()
             .map(|(w, ks)| {

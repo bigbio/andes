@@ -243,6 +243,107 @@ fn detect_instrument_qtrap_model_is_not_tof() {
     assert_eq!(detect_instrument_type(Cursor::new(xml)), None);
 }
 
+fn sciex_ic_with_analyzers(
+    model_acc: &str,
+    model_name: &str,
+    analyzers: &[(&str, &str)],
+) -> String {
+    let analyzers: String = analyzers
+        .iter()
+        .enumerate()
+        .map(|(i, (acc, name))| {
+            format!(
+                r#"<analyzer order="{}"><cvParam cvRef="MS" accession="{acc}" name="{name}" /></analyzer>"#,
+                i + 2
+            )
+        })
+        .collect();
+    format!(
+        r#"<instrumentConfiguration id="IC1">
+            <cvParam cvRef="MS" accession="{model_acc}" name="{model_name}" />
+            <componentList count="4">
+              <source order="1"><cvParam cvRef="MS" accession="MS:1000073" name="electrospray ionization" /></source>
+              {analyzers}
+              <detector order="9"><cvParam cvRef="MS" accession="MS:1000253" name="electron multiplier" /></detector>
+            </componentList>
+          </instrumentConfiguration>"#
+    )
+}
+
+fn detected(ic: &str) -> Option<InstrumentType> {
+    let xml = wrap_with_instrument_configs(ic, "IC1", &ms2_spectrum_with_ic_ref("IC1"));
+    detect_instrument_type(Cursor::new(xml))
+}
+
+#[test]
+fn the_generic_sciex_model_with_only_the_generic_analyzer_is_tof() {
+    let ic = sciex_ic_with_analyzers(
+        "MS:1000121",
+        "SCIEX instrument model",
+        &[("MS:1000443", "mass analyzer type")],
+    );
+    assert_eq!(detected(&ic), Some(InstrumentType::TOF));
+    let ic = sciex_ic_with_analyzers("MS:1000121", "SCIEX instrument model", &[]);
+    assert_eq!(detected(&ic), Some(InstrumentType::TOF));
+}
+
+#[test]
+fn the_generic_sciex_model_with_a_quadrupole_and_linear_trap_is_not_tof() {
+    let ic = sciex_ic_with_analyzers(
+        "MS:1000121",
+        "SCIEX instrument model",
+        &[
+            ("MS:1000081", "quadrupole"),
+            ("MS:1000078", "axial ejection linear ion trap"),
+        ],
+    );
+    assert_eq!(detected(&ic), Some(InstrumentType::LowRes));
+}
+
+#[test]
+fn a_quadrupole_only_configuration_does_not_inherit_tof_from_a_model_term() {
+    for (acc, name) in [
+        ("MS:1000121", "SCIEX instrument model"),
+        ("MS:1002533", "TripleTOF 6600"),
+    ] {
+        let ic = sciex_ic_with_analyzers(acc, name, &[("MS:1000081", "quadrupole")]);
+        assert_eq!(detected(&ic), None, "{name}");
+    }
+}
+
+#[test]
+fn the_generic_sciex_model_with_a_declared_tof_analyzer_is_tof() {
+    let ic = sciex_ic_with_analyzers(
+        "MS:1000121",
+        "SCIEX instrument model",
+        &[("MS:1000081", "quadrupole"), ("MS:1000084", "time-of-flight")],
+    );
+    assert_eq!(detected(&ic), Some(InstrumentType::TOF));
+}
+
+#[test]
+fn a_qtrap_6500_model_is_not_tof_and_a_tripletof_6600_model_is() {
+    let ic = sciex_ic("MS:1002581", "QTRAP 6500");
+    assert_eq!(detected(&ic), None);
+    let ic = sciex_ic_with_analyzers(
+        "MS:1002581",
+        "QTRAP 6500",
+        &[
+            ("MS:1000081", "quadrupole"),
+            ("MS:1000078", "axial ejection linear ion trap"),
+        ],
+    );
+    assert_eq!(detected(&ic), Some(InstrumentType::LowRes));
+    let ic = sciex_ic("MS:1002533", "TripleTOF 6600");
+    assert_eq!(detected(&ic), Some(InstrumentType::TOF));
+    let ic = sciex_ic_with_analyzers(
+        "MS:1002533",
+        "TripleTOF 6600",
+        &[("MS:1000081", "quadrupole"), ("MS:1000084", "time-of-flight")],
+    );
+    assert_eq!(detected(&ic), Some(InstrumentType::TOF));
+}
+
 #[test]
 fn detect_instrument_astral_model_in_referenceable_param_group() {
     let xml = r#"<?xml version="1.0" encoding="utf-8"?>

@@ -10,11 +10,50 @@ use model::InstrumentType;
 
 use super::attr_str;
 use super::cv::{
-    CV_ANALYZER_FTICR, CV_ANALYZER_ION_TRAP, CV_ANALYZER_LINEAR_ION_TRAP, CV_ANALYZER_ORBITRAP,
-    CV_ANALYZER_QUAD_ION_TRAP, CV_ANALYZER_RADIAL_LIT, CV_ANALYZER_TOF, CV_MODEL_ORBITRAP_ASTRAL,
-    CV_MODELS_SCIEX_QTOF, CV_MODEL_ORBITRAP_FUSION, CV_MODEL_Q_EXACTIVE, CV_MODEL_Q_EXACTIVE_HF,
-    CV_MODEL_Q_EXACTIVE_HF_X, CV_MODEL_Q_EXACTIVE_PLUS, CV_MODEL_SCIEX, CV_MS_LEVEL,
+    CV_ANALYZER_AXIAL_LIT, CV_ANALYZER_FTICR, CV_ANALYZER_ION_TRAP, CV_ANALYZER_LINEAR_ION_TRAP,
+    CV_ANALYZER_ORBITRAP, CV_ANALYZER_QUAD_ION_TRAP, CV_ANALYZER_RADIAL_LIT, CV_ANALYZER_TOF,
+    CV_ANALYZER_TYPES, CV_MODEL_ORBITRAP_ASTRAL, CV_MODELS_SCIEX_QTOF, CV_MODEL_ORBITRAP_FUSION,
+    CV_MODEL_Q_EXACTIVE, CV_MODEL_Q_EXACTIVE_HF, CV_MODEL_Q_EXACTIVE_HF_X,
+    CV_MODEL_Q_EXACTIVE_PLUS, CV_MODEL_SCIEX, CV_MS_LEVEL,
 };
+
+/// What an instrument model term says about the configuration's analyzer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelHint {
+    /// The model has this analyzer type.
+    Known(InstrumentType),
+    /// The brand-level SCIEX term ([`CV_MODEL_SCIEX`]): time-of-flight when the configuration
+    /// declares no specific analyzer, as SCIEX's converter writes it for TripleTOF and ZenoTOF
+    /// runs; otherwise the declared analyzer decides, since the term also covers QTRAP and
+    /// triple quadrupole models.
+    SciexBrand,
+}
+
+/// The analyzer type of one instrument configuration from its first recognised analyzer
+/// (`analyzer`), its model term (`model`) and whether it declares any specific analyzer type
+/// (`specific`). An ion-trap analyzer always wins; a model wins over a high-resolution analyzer,
+/// except that a model implying time-of-flight never overrides declared analyzers none of which
+/// is time-of-flight (a quadrupole-only configuration stays unknown).
+fn configuration_type(
+    analyzer: Option<InstrumentType>,
+    model: Option<ModelHint>,
+    specific: bool,
+) -> Option<InstrumentType> {
+    if analyzer == Some(InstrumentType::LowRes) {
+        return analyzer;
+    }
+    match model {
+        Some(ModelHint::SciexBrand) if !specific => Some(InstrumentType::TOF),
+        Some(ModelHint::SciexBrand) => analyzer,
+        Some(ModelHint::Known(InstrumentType::TOF))
+            if specific && analyzer != Some(InstrumentType::TOF) =>
+        {
+            analyzer
+        }
+        Some(ModelHint::Known(t)) => Some(t),
+        None => analyzer,
+    }
+}
 
 pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
     let mut xml = Reader::from_reader(reader);
@@ -38,12 +77,13 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
 
     let mut ic_map: HashMap<String, InstrumentType> = HashMap::new();
     let mut current_ic_id: Option<String> = None;
-    let mut current_ic_type: Option<InstrumentType> = None;
+    let mut current_ic_model: Option<ModelHint> = None;
     let mut current_ic_analyzer: Option<InstrumentType> = None;
+    let mut current_ic_specific = false;
 
-    let mut rpg_map: HashMap<String, InstrumentType> = HashMap::new();
+    let mut rpg_map: HashMap<String, ModelHint> = HashMap::new();
     let mut current_rpg_id: Option<String> = None;
-    let mut current_rpg_type: Option<InstrumentType> = None;
+    let mut current_rpg_type: Option<ModelHint> = None;
 
     let mut default_ic_ref: Option<String> = None;
 
@@ -79,8 +119,9 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
                     }
                     b"instrumentConfiguration" if state == S::InstrumentConfigurationList => {
                         current_ic_id = attr_str(e, b"id");
-                        current_ic_type = None;
+                        current_ic_model = None;
                         current_ic_analyzer = None;
+                        current_ic_specific = false;
                         state = S::InstrumentConfiguration;
                     }
                     b"analyzer" if state == S::InstrumentConfiguration => {
@@ -115,7 +156,7 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
                 if tag == b"referenceableParamGroupRef" && state == S::InstrumentConfiguration {
                     if let Some(r) = attr_str(e, b"ref") {
                         if let Some(&t) = rpg_map.get(&r) {
-                            current_ic_type = Some(t);
+                            current_ic_model = Some(t);
                         }
                     }
                 }
@@ -123,6 +164,7 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
                     let acc = attr_str(e, b"accession").unwrap_or_default();
                     match state {
                         S::ComponentListAnalyzer => {
+                            current_ic_specific |= CV_ANALYZER_TYPES.contains(&acc.as_str());
                             let typ = match acc.as_str() {
                                 CV_ANALYZER_ORBITRAP => Some(InstrumentType::QExactive),
                                 CV_ANALYZER_FTICR => Some(InstrumentType::HighRes),
@@ -130,20 +172,18 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
                                 CV_ANALYZER_ION_TRAP
                                 | CV_ANALYZER_QUAD_ION_TRAP
                                 | CV_ANALYZER_RADIAL_LIT
+                                | CV_ANALYZER_AXIAL_LIT
                                 | CV_ANALYZER_LINEAR_ION_TRAP => Some(InstrumentType::LowRes),
                                 _ => None,
                             };
                             if let Some(t) = typ {
-                                if current_ic_type.is_none() {
-                                    current_ic_type = Some(t);
-                                }
                                 current_ic_analyzer.get_or_insert(t);
                             }
                         }
                         S::InstrumentConfiguration => {
                             let cv_name = attr_str(e, b"name").unwrap_or_default();
                             if let Some(t) = instrument_model_type(acc.as_str(), &cv_name) {
-                                current_ic_type = Some(t);
+                                current_ic_model = Some(t);
                             }
                         }
                         S::ReferenceableParamGroup => {
@@ -183,10 +223,11 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
                         state = S::InstrumentConfiguration;
                     }
                     b"instrumentConfiguration" if state == S::InstrumentConfiguration => {
-                        let ic_type = match current_ic_analyzer.take() {
-                            Some(InstrumentType::LowRes) => Some(InstrumentType::LowRes),
-                            _ => current_ic_type.take(),
-                        };
+                        let ic_type = configuration_type(
+                            current_ic_analyzer.take(),
+                            current_ic_model.take(),
+                            std::mem::take(&mut current_ic_specific),
+                        );
                         if let (Some(id), Some(t)) = (current_ic_id.take(), ic_type) {
                             ic_map.insert(id, t);
                         }
@@ -249,22 +290,18 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
     None
 }
 
-fn instrument_model_type(acc: &str, name: &str) -> Option<InstrumentType> {
-    match acc {
-        CV_MODEL_ORBITRAP_ASTRAL => Some(InstrumentType::OrbitrapAstral),
+fn instrument_model_type(acc: &str, name: &str) -> Option<ModelHint> {
+    let known = match acc {
+        CV_MODEL_ORBITRAP_ASTRAL => InstrumentType::OrbitrapAstral,
         CV_MODEL_Q_EXACTIVE
         | CV_MODEL_Q_EXACTIVE_HF
         | CV_MODEL_Q_EXACTIVE_HF_X
         | CV_MODEL_Q_EXACTIVE_PLUS
-        | CV_MODEL_ORBITRAP_FUSION => Some(InstrumentType::QExactive),
-        CV_MODEL_SCIEX => Some(InstrumentType::TOF),
-        _ if CV_MODELS_SCIEX_QTOF.contains(&acc) => Some(InstrumentType::TOF),
-        _ => {
-            if name.to_ascii_lowercase().contains("astral") {
-                Some(InstrumentType::OrbitrapAstral)
-            } else {
-                None
-            }
-        }
-    }
+        | CV_MODEL_ORBITRAP_FUSION => InstrumentType::QExactive,
+        CV_MODEL_SCIEX => return Some(ModelHint::SciexBrand),
+        _ if CV_MODELS_SCIEX_QTOF.contains(&acc) => InstrumentType::TOF,
+        _ if name.to_ascii_lowercase().contains("astral") => InstrumentType::OrbitrapAstral,
+        _ => return None,
+    };
+    Some(ModelHint::Known(known))
 }

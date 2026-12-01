@@ -1552,7 +1552,9 @@ Each CSM table's `score_source` column says where a row's `score` comes from: `p
 search's pair score, which is on one scale across runs, or `percolator` when the search was
 run with `--rescore` and a model of its own rescored the row's link class. Such scores are
 not comparable between runs, so the stage reads every row's `search_score` column, the pair
-score the search ranked by, and pools rescored and unrescored runs alike on it. A
+score the search ranked by, and pools rescored and unrescored runs alike on it. Its own
+models are trained on the pooled PINs, so its result is the same whether or not the runs
+were searched with `--rescore`. A
 `--rescore` search also writes `inter_ambiguous` for its near-copy inter-links, split against
 that search's own proteins; the stage reads these rows as `inter` and makes its own split from
 `--database` (or none without it), so a CSM lands in the same class however its run was

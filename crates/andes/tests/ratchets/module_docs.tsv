@@ -161,7 +161,6 @@ crates/quant/src/transfer.rs	1
 crates/quant/src/unmix.rs	1
 crates/quant/src/xic.rs	1
 crates/rescore/src/args.rs	1
-crates/rescore/src/budget.rs	1
 crates/rescore/src/cv.rs	1
 crates/rescore/src/direction.rs	1
 crates/rescore/src/folds.rs	1

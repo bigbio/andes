@@ -5,7 +5,6 @@
 //! a9783ee8) and writes Percolator's result files.
 
 mod args;
-mod budget;
 mod codec;
 mod cv;
 mod direction;
@@ -21,6 +20,8 @@ mod store;
 mod svm;
 mod text;
 mod write;
+
+use learn::budget;
 
 /// A PSM's row number in the PIN. A PIN holds fewer than 2^32 PSMs, so index lists that scale
 /// with the PSM count store 4 bytes a row.

@@ -524,10 +524,44 @@ fn the_transfer_q_fixture_matches_its_golden_with_strata_spills_and_thresholds()
         transfer_fixture_q(&rows, &strata, &scores, &models.failed_folds, usize::MAX);
     assert_eq!(none, 0);
     let bytes = transfer_fixture_bytes(&rows, &strata, &scores, &spilled);
-    assert!(
-        bytes == transfer_fixture_bytes(&rows, &strata, &scores, &held),
-        "spilled and held scores give other readouts"
-    );
+    let held_bytes = transfer_fixture_bytes(&rows, &strata, &scores, &held);
+    if bytes != held_bytes {
+        use crate::transfers::Estimate;
+        let mut diffs = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            let fam = pack_family(r.family, strata[i]);
+            let s = scores[i].filter(|_| i % 97 != 0);
+            let a = (
+                spilled.q(Estimate::Pooled, r.precursor, fam, s),
+                spilled.pseudo_q(r.precursor, fam, s),
+                spilled.pep(r.precursor, fam, s),
+            );
+            let b = (
+                held.q(Estimate::Pooled, r.precursor, fam, s),
+                held.pseudo_q(r.precursor, fam, s),
+                held.pep(r.precursor, fam, s),
+            );
+            if a != b && diffs.len() < 5 {
+                diffs.push(format!(
+                    "row {i} family {} stratum {} score {s:?}: spilled (q, pseudo q, pep) {a:?} vs held {b:?}",
+                    r.family, strata[i]
+                ));
+            }
+        }
+        let (cs, ch) = (&spilled.counts, &held.counts);
+        panic!(
+            "spilled and held scores give other readouts; counts spilled (unscored {}, no_q {}, steps {}, pooled steps {}) vs held ({}, {}, {}, {}); first differing rows:\n{}",
+            cs.unscored,
+            cs.no_q,
+            spilled.steps(),
+            spilled.pooled_steps(),
+            ch.unscored,
+            ch.no_q,
+            held.steps(),
+            held.pooled_steps(),
+            diffs.join("\n")
+        );
+    }
     let digest = model::hash::fnv1a64(&bytes);
     assert_eq!(
         digest, TRANSFER_FIXTURE_DIGEST,

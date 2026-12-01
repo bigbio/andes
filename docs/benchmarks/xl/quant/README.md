@@ -721,7 +721,8 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
 `hsa_replicates` is a second set of runs of cross-linked HSA, of another year: ten injections
 of one digest and ten separate cross-linking reactions. Each group is run as an experiment of
 its own (`xlq.andes --group`, 31 GB of raw files a group), with the settings of the dilution
-series, by andes at c499f3c, the version of the dilution numbers above. The
+series, by andes at 02a50ae, the version of the dilution numbers above, the ten runs of a group
+one sample of the SDRF the harness writes. The
 reference is Skyline's published CV report of the same runs.
 Its areas are not published, so only the CVs can be set next to each other, and they are not
 the same quantity: the report gives the CV of the monoisotopic peak of every precursor of the
@@ -731,25 +732,26 @@ the precursors it has in every run.
 <!-- BEGIN generated: xl-quant-hsa-replicates-andes (docs/benchmarks/render.py) -->
 | replicates | runs | Skyline report: precursors | median CV | andes: precursors in every run | median CV | median CV, runs centred | without transfers | median CV | every elution group (diagnostic) | median CV | residue pairs in every run | share of its residue pairs | median CV | residue pairs called changed between halves |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| injection | 10 | 518 | 13.8 % | 168 | 10.1 % | 9.7 % | 21 | 7.5 % | 332 | 13.1 % | 80 | 54 % | 8.2 % | 0 of 122 |
-| reaction | 10 | 533 | 33.0 % | 116 | 37.7 % | 21.8 % | 41 | 37.5 % | 164 | 38.3 % | 60 | 33 % | 34.4 % | 0 of 135 |
+| injection | 10 | 518 | 13.8 % | 199 | 10.5 % | 10.0 % | 21 | 7.5 % | 381 | 13.8 % | 91 | 61 % | 8.9 % | 0 of 123 |
+| reaction | 10 | 533 | 33.0 % | 161 | 37.5 % | 22.3 % | 41 | 37.5 % | 242 | 37.5 % | 73 | 40 % | 33.8 % | 0 of 133 |
 <!-- END generated: xl-quant-hsa-replicates-andes -->
 
 - **Injection replicates.** The site-resolved precursors that andes has in all ten runs have a
-  lower median CV than the report's (10.1 % against 13.8 %), and there are fewer than half as
-  many of them (168 against 518). With the groups whose sites are not resolved (the report
-  counts site isomers as precursors too), there are 332 at 13.1 %.
+  lower median CV than the report's (10.5 % against 13.8 %), and there are fewer than half as
+  many of them (199 against 518). With the groups whose sites are not resolved (the report
+  counts site isomers as precursors too), there are 381 at 13.8 %.
 - **Match between runs makes the set complete.** Without transfers, few precursors have a
-  value in every run. With the transfer competition held within each run, the weaker runs
-  keep fewer transfers: 168 precursors in every injection run and 116 in every reaction run,
-  against 199 and 164 with one competition over the experiment, at CVs that move by 0.5
-  points or less.
+  value in every run. The transfers of the ten runs of a group compete together, as the runs
+  of one sample: 199 precursors are in every injection run and 161 in every reaction run.
+  Held within each run, the weaker runs kept fewer transfers (168 and 116, at c499f3c); with
+  one competition over the experiment, as at first, there were 199 and 164. The CVs move by
+  0.5 points or less between the three.
 - **No false differential call.** Between two halves of the ten injections, split so that a
   drift over the injection order cancels, no residue pair is called changed.
-- **Reaction replicates.** As measured, andes has the higher CV, 37.7 % against the report's
+- **Reaction replicates.** As measured, andes has the higher CV, 37.5 % against the report's
   33.0 %. The ten reactions differ in overall signal: the offset of each run from the group
-  spans 1.2 log2 in the andes values (−0.51 to +0.64; 0.18 among the injections), which alone
-  makes a CV of 27 %. The paper gives its replicate areas "after integration and
+  spans 1.1 log2 in the andes values (−0.49 to +0.63; 0.18 among the injections), which alone
+  makes a CV of 26 %. The paper gives its replicate areas "after integration and
   normalization" (Müller et al., J. Am. Soc. Mass Spectrom. 2018, Fig. 2) without naming the
   method, and the report does not say which areas its CVs are of.
 - **The offsets are signal, not error.** They follow the cross-link matches of each run at
@@ -759,22 +761,22 @@ the precursors it has in every run.
 <!-- BEGIN generated: xl-quant-hsa-replicates-offsets (docs/benchmarks/render.py) -->
 | replicates | offset of each run (log2, in run order) | cross-link matches of each run (before measurement) | correlation | CV of the offsets alone |
 |---|---|---|---:|---:|
-| injection | +0.06, +0.07, +0.05, +0.08, +0.03, +0.00, +0.03, -0.01, -0.08, -0.10 | 405, 418, 395, 398, 419, 438, 433, 421, 387, 374 | 0.44 | 4 % |
-| reaction | -0.38, +0.26, +0.07, -0.38, +0.37, +0.03, -0.51, +0.42, +0.64, -0.19 | 363, 533, 500, 444, 566, 523, 405, 579, 612, 473 | 0.95 | 27 % |
+| injection | +0.06, +0.08, +0.06, +0.09, +0.02, +0.01, +0.03, -0.01, -0.07, -0.09 | 405, 418, 395, 398, 419, 438, 433, 421, 387, 374 | 0.40 | 4 % |
+| reaction | -0.38, +0.23, +0.06, -0.38, +0.36, +0.02, -0.49, +0.37, +0.63, -0.22 | 363, 533, 500, 444, 566, 523, 405, 579, 612, 473 | 0.95 | 26 % |
 <!-- END generated: xl-quant-hsa-replicates-offsets -->
 
-  Every tool's raw areas carry them. Added in quadrature, the CV of the offsets (27 %), the
+  Every tool's raw areas carry them. Added in quadrature, the CV of the offsets (26 %), the
   injection CV of the report (13.8 %) and the variation of single cross-links from reaction
-  to reaction (about 20 %: andes's centred reaction CV of 21.8 % beside its centred injection
-  CV of 9.7 %, a property of the reactions, not of a tool) give about 36 % for raw areas:
-  close to what andes reads raw (37.7 %), and not far above the report's 33.0 %. The
+  to reaction (about 20 %: andes's centred reaction CV of 22.3 % beside its centred injection
+  CV of 10.0 %, a property of the reactions, not of a tool) give about 36 % for raw areas:
+  close to what andes reads raw (37.5 %), and not far above the report's 33.0 %. The
   quadrature alone does not settle which areas the report's CVs are of; the paper's statement
   that its replicate areas are normalised does.
 - **With the runs centred** (each run shifted by its offset, the median deviation of its
-  precursors from their group means; column "runs centred"), the CV of andes is 21.8 % for
-  the reactions and 9.7 % for the injections, which the shift barely changes. Against a
+  precursors from their group means; column "runs centred"), the CV of andes is 22.3 % for
+  the reactions and 10.0 % for the injections, which the shift barely changes. Against a
   normalised report, andes is the more precise in both groups; were the report's reaction CV
-  of raw areas, andes's raw CV would be 4.7 points above it.
+  of raw areas, andes's raw CV would be 4.5 points above it.
 - Result files: [`xl_quant_hsa_replicates_andes.json`](../../results/xl_quant_hsa_replicates_andes.json)
   and the run record of each group, `xl_quant_hsa_replicates_<group>_andes_run.json`.
 
@@ -964,20 +966,22 @@ The DSBU design decided how transfers compete. With one competition over every t
 experiment, the first implementation, it accepted no transfer at the default 0.05: the absent
 candidates of the DSBU runs, and the decoys that meet the unrelated ions there, set the
 q-values of the transfers into the DSSO runs too (smallest q-value 0.08; at a threshold of
-0.1, 457 transfers, 45 of them false for certain). The competition is now held within each
+0.1, 457 transfers, 45 of them false for certain). The competition was then held within each
 run, as the design planned (D4). The CDI design is the check on data that took no part in
-that decision: its runs were fetched and measured only after the change was committed.
+that decision: its runs were fetched and measured only after the change was committed. Since
+02a50ae the runs of one sample, the SDRF's source name, compete together, here the three runs
+of each linker; nothing of that change was chosen on these runs.
 
 The transfers andes reports, site-resolved, at each threshold, DSBU design:
 
 <!-- BEGIN generated: xl-quant-linker-reported (docs/benchmarks/render.py) -->
 | `--quant-transfer-fdr` of the run | transfers into DSSO runs | of these, outside the library | transfers into DSBU runs | all transfers | false for certain | share |
 |---|---:|---:|---:|---:|---:|---:|
-| 0.01 | 244 | 4 | 0 | 244 | 4 | 1.6 % |
-| 0.05 | 648 | 22 | 0 | 648 | 22 | 3.4 % |
-| 0.1 | 738 | 24 | 0 | 738 | 24 | 3.3 % |
+| 0.01 | 481 | 16 | 0 | 481 | 16 | 3.3 % |
+| 0.05 | 639 | 22 | 0 | 639 | 22 | 3.4 % |
+| 0.1 | 774 | 24 | 0 | 774 | 24 | 3.1 % |
 | 0.2 | 794 | 28 | 0 | 794 | 28 | 3.5 % |
-| 0.5 | 794 | 28 | 2 | 796 | 30 | 3.8 % |
+| 0.5 | 794 | 28 | 0 | 794 | 28 | 3.5 % |
 <!-- END generated: xl-quant-linker-reported -->
 
 CDI design, held out:
@@ -985,9 +989,9 @@ CDI design, held out:
 <!-- BEGIN generated: xl-quant-cdi-reported (docs/benchmarks/render.py) -->
 | `--quant-transfer-fdr` of the run | transfers into DSSO runs | of these, outside the library | transfers into CDI runs | all transfers | false for certain | share |
 |---|---:|---:|---:|---:|---:|---:|
-| 0.01 | 369 | 10 | 0 | 369 | 10 | 2.7 % |
-| 0.05 | 666 | 20 | 0 | 666 | 20 | 3.0 % |
-| 0.1 | 734 | 21 | 0 | 734 | 21 | 2.9 % |
+| 0.01 | 405 | 5 | 0 | 405 | 5 | 1.2 % |
+| 0.05 | 673 | 19 | 0 | 673 | 19 | 2.8 % |
+| 0.1 | 762 | 22 | 0 | 762 | 22 | 2.9 % |
 | 0.2 | 789 | 25 | 0 | 789 | 25 | 3.2 % |
 | 0.5 | 789 | 25 | 0 | 789 | 25 | 3.2 % |
 <!-- END generated: xl-quant-cdi-reported -->
@@ -1002,12 +1006,12 @@ library pair at none of their positions. DSBU design:
 <!-- BEGIN generated: xl-quant-linker-calibration (docs/benchmarks/render.py) -->
 | `quant_q` at most | scored transfers | into DSBU runs | share | outside the library, in DSSO runs | share of both |
 |---|---:|---:|---:|---:|---:|
-| 0.01 | 254 | 0 | 0.0 % | 4 | 1.6 % |
-| 0.05 | 719 | 0 | 0.0 % | 24 | 3.3 % |
-| 0.1 | 858 | 0 | 0.0 % | 27 | 3.1 % |
+| 0.01 | 505 | 0 | 0.0 % | 16 | 3.2 % |
+| 0.05 | 703 | 0 | 0.0 % | 23 | 3.3 % |
+| 0.1 | 896 | 0 | 0.0 % | 26 | 2.9 % |
 | 0.2 | 922 | 0 | 0.0 % | 31 | 3.4 % |
 | 0.3 | 922 | 0 | 0.0 % | 31 | 3.4 % |
-| 0.5 | 924 | 2 | 0.2 % | 31 | 3.6 % |
+| 0.5 | 922 | 0 | 0.0 % | 31 | 3.4 % |
 | 1 | 1,354 | 432 | 31.9 % | 31 | 34.2 % |
 <!-- END generated: xl-quant-linker-calibration -->
 
@@ -1016,9 +1020,9 @@ CDI design:
 <!-- BEGIN generated: xl-quant-cdi-calibration (docs/benchmarks/render.py) -->
 | `quant_q` at most | scored transfers | into CDI runs | share | outside the library, in DSSO runs | share of both |
 |---|---:|---:|---:|---:|---:|
-| 0.01 | 382 | 0 | 0.0 % | 10 | 2.6 % |
-| 0.05 | 704 | 0 | 0.0 % | 21 | 3.0 % |
-| 0.1 | 797 | 0 | 0.0 % | 23 | 2.9 % |
+| 0.01 | 413 | 0 | 0.0 % | 5 | 1.2 % |
+| 0.05 | 704 | 0 | 0.0 % | 19 | 2.7 % |
+| 0.1 | 821 | 0 | 0.0 % | 24 | 2.9 % |
 | 0.2 | 862 | 0 | 0.0 % | 28 | 3.2 % |
 | 0.3 | 862 | 0 | 0.0 % | 28 | 3.2 % |
 | 0.5 | 862 | 0 | 0.0 % | 28 | 3.2 % |
@@ -1030,9 +1034,9 @@ Per run at the default threshold 0.05, DSBU design:
 <!-- BEGIN generated: xl-quant-linker-runs (docs/benchmarks/render.py) -->
 | run | linker | identified | of these, cannot be in the run | transferred | of these, cannot be in the run |
 |---|---|---:|---:|---:|---:|
-| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | DSSO | 701 | 10 | 189 | 5 |
-| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | DSSO | 853 | 12 | 189 | 7 |
-| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | DSSO | 726 | 5 | 270 | 10 |
+| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | DSSO | 701 | 10 | 197 | 5 |
+| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | DSSO | 853 | 12 | 182 | 7 |
+| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | DSSO | 726 | 5 | 260 | 10 |
 | `20210122_QExHFX2_RSLC3_DSBU_mainlib_rep1` | DSBU | 0 | 0 | 0 | 0 |
 | `20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2` | DSBU | 1 | 1 | 0 | 0 |
 | `20210319_QExHFX2_RSLC3__DSBU_mainlib_rep3` | DSBU | 0 | 0 | 0 | 0 |
@@ -1043,29 +1047,34 @@ CDI design:
 <!-- BEGIN generated: xl-quant-cdi-runs (docs/benchmarks/render.py) -->
 | run | linker | identified | of these, cannot be in the run | transferred | of these, cannot be in the run |
 |---|---|---:|---:|---:|---:|
-| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | DSSO | 694 | 9 | 178 | 4 |
-| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | DSSO | 849 | 11 | 197 | 7 |
-| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | DSSO | 725 | 5 | 291 | 9 |
+| `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | DSSO | 694 | 9 | 207 | 4 |
+| `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | DSSO | 849 | 11 | 195 | 7 |
+| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | DSSO | 725 | 5 | 271 | 8 |
 | `20210122_QExHFX2_RSLC3_CDI_mainlib_rep1` | CDI | 0 | 0 | 0 | 0 |
 | `20210315_QExHFX2_RSLC3_CDI_mainlib_rep2` | CDI | 0 | 0 | 0 | 0 |
 | `20210319_QExHFX2_RSLC3_CDI_mainlib_rep3` | CDI | 0 | 0 | 0 | 0 |
 <!-- END generated: xl-quant-cdi-runs -->
 
-- **A run that lacks every cross-link receives no transfer.** Within a run of absent candidates
-  the decoys win as often as the targets, so its q-values stay high: the smallest is 0.5 in
-  the DSBU runs and 1.0 in the CDI runs. No transfer enters a CDI run at any threshold up to
-  0.5, and none enters a DSBU run up to 0.2 (two at 0.5).
-- **The DSSO runs get their transfers.** 648 at the default 0.05 in the DSBU design and 666 in
-  the held-out CDI design, where the competition over the experiment gave none.
+- **A run that lacks every cross-link receives no transfer.** Among absent candidates the
+  decoys win as often as the targets, so the q-values of a sample of such runs stay high: no
+  transfer into a run of the other linker has a q-value of 0.5 or less, in either design.
+  With a competition per run (c499f3c), two transfers entered a DSBU run at 0.5.
+- **The DSSO runs get their transfers.** 639 at the default 0.05 in the DSBU design and 673 in
+  the held-out CDI design, where the competition over the experiment gave none (648 and 666
+  with a competition per run). At 0.01 the three DSSO runs together pass 481 and 405, against
+  244 and 369 per run.
 - **What these designs do not measure.** They test runs that lack all of the searched
   cross-links. A run that holds some and lacks others, where absent and present candidates
   compete in one run, is the [design of two libraries](#runs-of-another-library-some-cross-links-present-others-absent)
   below.
 - **Wrong identities.** About 3 % of the transfers into DSSO runs are of cross-links outside
-  the library (22 of 648 and 20 of 666 at 0.05), against 1.2 % of the identified values (27 of
+  the library (22 of 639 and 19 of 673 at 0.05), against 1.2 % of the identified values (27 of
   2,281 in the DSBU design, and one DSSO cross-link identified in a DSBU run). A wrong
   identification of one run is measured in the others; the transfer q-value judges the peak,
-  not the identification, which is the residue-pair FDR's to control.
+  not the identification, which is the residue-pair FDR's to control. At 0.01 the share is
+  3.3 % in the DSBU design (16 of 481; 1.6 % with a competition per run, 4 of 244) and 1.2 %
+  in the CDI design (5 of 405; 2.7 %, 10 of 369): none of these is a false peak, and the two
+  designs move in opposite directions.
 
 ### Runs of another library: some cross-links present, others absent
 
@@ -1087,10 +1096,10 @@ The transfers andes reports, site-resolved, at each threshold:
 | `--quant-transfer-fdr` of the run | into main-library runs | false peaks | wrong identities | into enrichable-library runs | false peaks | wrong identities | all transfers | false peaks | wrong identities |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 0.01 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — | — |
-| 0.05 | 154 | 5 | 2 | 377 | 13 | 1 | 531 | 3.4 % | 0.6 % |
-| 0.1 | 464 | 21 | 5 | 559 | 50 | 4 | 1,023 | 6.9 % | 0.9 % |
-| 0.2 | 692 | 56 | 9 | 651 | 88 | 4 | 1,343 | 10.7 % | 1.0 % |
-| 0.5 | 960 | 171 | 11 | 935 | 288 | 6 | 1,895 | 24.2 % | 0.9 % |
+| 0.05 | 0 | 0 | 0 | 454 | 16 | 2 | 454 | 3.5 % | 0.4 % |
+| 0.1 | 471 | 19 | 7 | 548 | 45 | 3 | 1,019 | 6.3 % | 1.0 % |
+| 0.2 | 703 | 55 | 9 | 659 | 81 | 4 | 1,362 | 10.0 % | 1.0 % |
+| 0.5 | 972 | 175 | 10 | 940 | 293 | 6 | 1,912 | 24.5 % | 0.8 % |
 <!-- END generated: xl-quant-libraries-reported -->
 
 Every transfer andes scored, before acceptance and peak claims, at limits of its q-value:
@@ -1099,11 +1108,11 @@ Every transfer andes scored, before acceptance and peak claims, at limits of its
 | `quant_q` at most | scored transfers | false peaks | share | wrong identities | share of both |
 |---|---:|---:|---:|---:|---:|
 | 0.01 | 0 | 0 | — | 0 | — |
-| 0.05 | 561 | 21 | 3.7 % | 3 | 4.3 % |
-| 0.1 | 1,110 | 77 | 6.9 % | 9 | 7.7 % |
-| 0.2 | 1,524 | 163 | 10.7 % | 13 | 11.5 % |
-| 0.3 | 1,799 | 243 | 13.5 % | 14 | 14.3 % |
-| 0.5 | 2,317 | 516 | 22.3 % | 20 | 23.1 % |
+| 0.05 | 480 | 19 | 4.0 % | 2 | 4.4 % |
+| 0.1 | 1,098 | 71 | 6.5 % | 10 | 7.4 % |
+| 0.2 | 1,525 | 154 | 10.1 % | 13 | 11.0 % |
+| 0.3 | 1,804 | 251 | 13.9 % | 13 | 14.6 % |
+| 0.5 | 2,341 | 528 | 22.6 % | 19 | 23.4 % |
 | 1 | 2,546 | 650 | 25.5 % | 24 | 26.5 % |
 <!-- END generated: xl-quant-libraries-calibration -->
 
@@ -1114,23 +1123,25 @@ Per run at the default threshold 0.05:
 |---|---|---:|---:|---:|---:|---:|
 | `20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1` | main | 539 | 4 | 0 | 0 | 0 |
 | `20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3` | main | 644 | 5 | 0 | 0 | 0 |
-| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | main | 536 | 4 | 154 | 5 | 2 |
-| `20210409_QExHFX2_RSLC3_DSSO_enrichable-lib_rep1` | enrichable | 683 | 3 | 136 | 5 | 1 |
-| `20210412_QExHFX2_RSLC3_DSSO_enrichable-lib_rep2` | enrichable | 614 | 7 | 165 | 5 | 0 |
-| `20210509_QExHFX2_RSLC3_DSSO_enrichable-lib_rep3` | enrichable | 549 | 6 | 76 | 3 | 0 |
+| `20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2` | main | 536 | 4 | 0 | 0 | 0 |
+| `20210409_QExHFX2_RSLC3_DSSO_enrichable-lib_rep1` | enrichable | 683 | 3 | 135 | 5 | 1 |
+| `20210412_QExHFX2_RSLC3_DSSO_enrichable-lib_rep2` | enrichable | 614 | 7 | 172 | 6 | 0 |
+| `20210509_QExHFX2_RSLC3_DSSO_enrichable-lib_rep3` | enrichable | 549 | 6 | 147 | 5 | 1 |
 <!-- END generated: xl-quant-libraries-runs -->
 
 - **The share of false peaks stays below the q-value in runs of mixed content.** Among the
-  scored transfers it is 3.7 % at q ≤ 0.05, 6.9 % at 0.1, 10.7 % at 0.2, 13.5 % at 0.3 and
-  22.3 % at 0.5. The bound is close here: a pair of a run's own library is in its sample, so
+  scored transfers it is 4.0 % at q ≤ 0.05, 6.5 % at 0.1, 10.1 % at 0.2, 13.9 % at 0.3 and
+  22.6 % at 0.5. The bound is close here: a pair of a run's own library is in its sample, so
   only a peak read off another ion at such a pair goes uncounted. One experiment's false share
   may still exceed an FDR that holds in expectation; this is evidence, not proof.
-- **Reported values.** 531 transfers at the default 0.05, with 18 false peaks (3.4 %) and 3
-  wrong identities (0.6 %); 1,023 at 0.1, with 6.9 % false peaks.
-- **Not every run reaches 0.05.** Within its own competition, the smallest transfer q-value of
-  a run is 0.027 to 0.046 in four runs, and 0.067 and 0.083 in two main-library runs, which
-  receive no transfer at 0.05. A run's q-values depend on its own mix of present and absent
-  candidates.
+- **Reported values.** 454 transfers at the default 0.05, with 16 false peaks (3.5 %) and 2
+  wrong identities (0.4 %); 1,019 at 0.1, with 6.3 % false peaks.
+- **Not every sample reaches 0.05.** The three runs of each library compete together. The
+  enrichable-library runs receive 454 transfers at 0.05; the main-library runs receive none.
+  With a competition per run (c499f3c) one main-library run received 154 and the other two,
+  whose smallest q-values were 0.067 and 0.083, none, and the enrichable-library runs 377. A
+  sample's q-values depend on the mix of present and absent candidates of all its runs; at
+  0.1 and above the two competitions report within 3 % of each other.
 - **Wrong identities** are about 1 % of the transfers and 0.5 to 1.1 % of the identified
   values, at a residue-pair FDR of 1 %.
 

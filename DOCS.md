@@ -1980,10 +1980,10 @@ sample: with `--sdrf`, the runs of one `source name` compete together, so that a
 is judged with the others of its sample; without an SDRF, or for a run the SDRF does not list,
 each run competes alone. The q-value of a value says what share of its sample's values at or
 below it may be false, so a run of another sample, which lacks the cross-links of the others,
-does not raise the q-values of the rest. The q-value of that competition is `quant_q`, and a transfer is an
-accepted quantity at `--quant-transfer-fdr` (default: `--quant-fdr`, 0.05). The same mass at a
-shifted retention time is not used as a decoy: site isomers have that mass and elute elsewhere
-in the gradient.
+does not raise the q-values of the rest. The q-value of that competition is `quant_q`, and a
+transfer is an accepted quantity at `--quant-transfer-fdr` (default: `--quant-fdr`, 0.05). The
+same mass at a shifted retention time is not used as a decoy: site isomers have that mass and
+elute elsewhere in the gradient.
 
 One peak belongs to one elution group. The largest feature near a predicted retention time
 can be the peak of another group of the same peptide pair, so among the rows of one charge and

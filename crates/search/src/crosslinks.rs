@@ -22,6 +22,7 @@ mod order;
 mod orientation;
 mod stub_mods;
 use order::{hit_order_key, pair_order, PairCand};
+use orientation::{site_margin, site_penalty};
 use stub_mods::StubMods;
 
 #[derive(Debug, Clone)]
@@ -628,24 +629,6 @@ fn ms3_score(ctx: &SpecCtx<'_>, stub_peptide: &Peptide) -> Option<f32> {
     best
 }
 
-fn site_penalty(
-    penalty: f32,
-    p: &Peptide,
-    site: &LinkSite,
-    linker: &Crosslinker,
-    end: usize,
-) -> f32 {
-    let e = &linker.ends[end];
-    let selective_amine = e.reacts_with(b'K') && !e.reacts_with(b'G');
-    if penalty == 0.0 || site.n_term || site.c_term || !selective_amine {
-        return 0.0;
-    }
-    match p.residues.get(site.pos).map(|aa| aa.residue) {
-        Some(b'S' | b'T' | b'Y') => penalty,
-        _ => 0.0,
-    }
-}
-
 fn stub_bonus(ctx: &SpecCtx<'_>, mass: f64, linker: &Crosslinker) -> f32 {
     if ctx.stub_weight == 0.0 {
         return 0.0;
@@ -722,23 +705,6 @@ fn score_peptide(
         mass_err_ppm: 0.0,
         ms3,
     })
-}
-
-/// The best score at the position of `chosen` minus the best score at any other position,
-/// from the best score of each site in `by_site`; `None` when no other position was scored.
-/// A terminus and the residue it sits on are one position: their fragments are the same, so
-/// they always tie and say nothing about where the link is.
-fn site_margin(by_site: &[f32], sites: &[LinkSite], chosen: &LinkSite) -> Option<f32> {
-    let mut best = f32::NEG_INFINITY;
-    let mut other = f32::NEG_INFINITY;
-    for (site, &s) in sites.iter().zip(by_site) {
-        if site.pos == chosen.pos {
-            best = best.max(s);
-        } else {
-            other = other.max(s);
-        }
-    }
-    (other.is_finite() && best.is_finite()).then_some(best - other)
 }
 
 #[allow(clippy::too_many_arguments)]

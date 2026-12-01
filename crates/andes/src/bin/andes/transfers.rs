@@ -1,5 +1,6 @@
 use learn::folds::{FoldMapId, HashMix, HashedFolds};
 use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
+use learn::strata::{eb_cut, stratum_kappa, StratumWalk};
 use learn::walk::{canonical, walk_scores, SortedMerge, Steps};
 use model::hash::{splitmix64, SPLITMIX_GOLDEN};
 use model_train::gbdt::train::{train_gbdt, Dataset, TrainParams};
@@ -50,34 +51,6 @@ pub fn stratum_of(prior: f64, edges: &[f64]) -> u8 {
         return 0;
     }
     edges.iter().filter(|&&e| prior > e).count() as u8
-}
-
-pub fn stratum_kappa(strata: &[(f64, f64)], k: f64) -> f64 {
-    let live: Vec<&(f64, f64)> = strata.iter().filter(|(n, _)| *n > 0.0).collect();
-    let s = live.len() as f64;
-    let n_tot: f64 = live.iter().map(|(n, _)| n).sum();
-    let x_tot: f64 = live.iter().map(|(_, x)| x).sum();
-    if live.len() < 2 || x_tot <= 0.0 || k <= 0.0 {
-        return f64::INFINITY;
-    }
-    let p = x_tot / n_tot;
-    let v0 = p / k;
-    let z: f64 = live
-        .iter()
-        .map(|(n, x)| n * (x / n - p).powi(2))
-        .sum::<f64>()
-        / v0;
-    let sq: f64 = live.iter().map(|(n, _)| n * n).sum::<f64>() / n_tot;
-    let denom = n_tot - sq - (s - 1.0);
-    if denom <= 0.0 {
-        return f64::INFINITY;
-    }
-    let rho = (z - (s - 1.0)) / denom;
-    if rho <= 0.0 {
-        f64::INFINITY
-    } else {
-        ((1.0 - rho) / rho).max(0.0)
-    }
 }
 
 pub fn pack_family(family: u8, stratum: impl Into<u32>) -> u32 {
@@ -553,13 +526,7 @@ impl FoldScores {
                     / totals[TARGET as usize].max(1) as f64;
                 let global = fold_steps[Estimate::Pooled as usize].as_ref();
                 let mut kappa = f64::INFINITY;
-                if let Some(c_op) = global.and_then(|g| {
-                    g.at.iter()
-                        .zip(&g.q)
-                        .find(|(_, &q)| q <= EB_LEVEL)
-                        .or_else(|| g.at.iter().zip(&g.q).next_back())
-                        .map(|(a, _)| *a)
-                }) {
+                if let Some(c_op) = global.and_then(|g| eb_cut(g, EB_LEVEL)) {
                     let mut counts = Vec::with_capacity(strata);
                     for g in groups.clone() {
                         let local = self.counts[g];
@@ -615,7 +582,7 @@ impl FoldScores {
                         per_stratum.push(None);
                         continue;
                     };
-                    let mut w = StratumWalk::new(k, local, global, kappa);
+                    let mut w = StratumWalk::new(k, ROLES, local, global, kappa);
                     let streams: [SortedMerge<'_>; 4] = std::array::from_fn(|f| {
                         let mut runs: Vec<Box<dyn Iterator<Item = f32> + '_>> = taken(g, f);
                         runs.push(Box::new(self.scores[g][f].iter().copied()));
@@ -787,55 +754,6 @@ impl PepBuilder {
             wrong_peak: self.wrong_peak.finish(),
             identity: self.identity.finish(),
         })
-    }
-}
-
-struct StratumWalk<'g> {
-    k: f64,
-    t: usize,
-    d: usize,
-    d_id: usize,
-    global: &'g Steps,
-    kappa: f64,
-    running: f64,
-    steps: Steps,
-}
-
-impl<'g> StratumWalk<'g> {
-    fn new(k: f64, local: [usize; 4], global: &'g Steps, kappa: f64) -> Self {
-        Self {
-            k,
-            t: local[TARGET as usize],
-            d: local[MASS_SHIFT as usize] + local[RT_SHIFT as usize],
-            d_id: local[IDENTITY as usize],
-            global,
-            kappa,
-            running: 1.0,
-            steps: Steps::default(),
-        }
-    }
-
-    fn visit(&mut self, c: f32, at: [usize; 4]) {
-        if at.iter().all(|&n| n == 0) {
-            return;
-        }
-        let kappa = self.kappa;
-        let local =
-            ((self.d + 1) as f64 / self.k + self.d_id as f64 + kappa * self.global.at_or_below(c))
-                / (self.t as f64 + kappa).max(1.0);
-        let v = local.min(1.0);
-        if v < self.running || self.steps.at.is_empty() {
-            self.running = self.running.min(v);
-            self.steps.at.push(c);
-            self.steps.q.push(self.running);
-        }
-        self.t -= at[TARGET as usize];
-        self.d -= at[MASS_SHIFT as usize] + at[RT_SHIFT as usize];
-        self.d_id -= at[IDENTITY as usize];
-    }
-
-    fn finish(self) -> Option<Steps> {
-        (!self.steps.at.is_empty()).then_some(self.steps)
     }
 }
 

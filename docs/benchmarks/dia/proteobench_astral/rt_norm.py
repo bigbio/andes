@@ -50,9 +50,16 @@ def rts(qdir, stem, rows):
 
 
 def curve(rt, dev, b):
-    """Bin centres and median deviations of b equal-count bins of rt."""
+    """Bin centres and median deviations of b equal-count bins of rt, over the precursors with
+    both an rt and a deviation (at most one bin per precursor). Without an rt: the median
+    deviation as a level; without any deviation: 0."""
+    ok = np.isfinite(rt) & np.isfinite(dev)
+    if not ok.any():
+        d = dev[np.isfinite(dev)]
+        return np.array([0.0]), np.array([float(np.median(d)) if len(d) else 0.0])
+    rt, dev = rt[ok], dev[ok]
     o = np.argsort(rt, kind="stable")
-    parts = np.array_split(o, b)
+    parts = np.array_split(o, min(b, len(o)))
     return np.array([rt[p].mean() for p in parts]), np.array([np.median(dev[p]) for p in parts])
 
 
@@ -93,11 +100,13 @@ def main():
         parts.append(r)
     e = rep.merge(pd.concat(parts, ignore_index=True), on=["filename", "peptide", "charge"], how="left")
     print(f"rows with an apex RT: {e.p2_rtstar.notna().sum()} of {len(e)}", flush=True)
-    w = e.pivot_table(index=["peptide", "charge"], columns="filename", values="quantity", aggfunc="first")
+    w = e.pivot_table(index=["peptide", "charge"], columns="filename", values="quantity", aggfunc="first").reindex(columns=runs)
     full = w[(w > 0).all(axis=1)].dropna()
+    if full.empty:
+        raise SystemExit(f"arm {arm}: no precursor quantified in all {len(runs)} runs; nothing to calibrate")
     dev = np.log2(full)
     dev = dev.sub(dev.mean(axis=1), axis=0)
-    prt = e.pivot_table(index=["peptide", "charge"], columns="filename", values="p2_rtstar", aggfunc="first")
+    prt = e.pivot_table(index=["peptide", "charge"], columns="filename", values="p2_rtstar", aggfunc="first").reindex(columns=runs)
     med_rt = prt.median(axis=1)
     e["prec_rt"] = e.set_index(["peptide", "charge"]).index.map(med_rt)
     own_rt = prt.reindex(dev.index)

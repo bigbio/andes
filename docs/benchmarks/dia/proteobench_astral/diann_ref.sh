@@ -19,8 +19,11 @@ convert)
   i=$((SLURM_ARRAY_TASK_ID - 1))
   if [ $i -lt 6 ]; then s=${P7[$i]}; raw=$M7/raw/$s.raw; o=$R/diann_pb7/mzml; else s=${PH[$((i-6))]}; raw=$HO/raw/$s.raw; o=$R/diann_ho/mzml; fi
   mkdir -p $o; [ -s $o/$s.mzML ] && { echo "have $s"; exit 0; }
-  singularity exec -B "$DATA" -B "$R" $SIF/depot.galaxyproject.org-singularity-thermorawfileparser-2.0.0.dev--h9ee0642_0.img thermorawfileparser -i $raw -b $o/$s.mzML -f 2 > $o/$s.trfp.log 2>&1
-  rc=$?; echo "convert $s rc=$rc bytes=$(stat -c %s $o/$s.mzML)"; exit $rc ;;
+  tmp=$o/.tmp_${SLURM_ARRAY_TASK_ID}_$s; rm -rf $tmp; mkdir -p $tmp
+  singularity exec -B "$DATA" -B "$R" $SIF/depot.galaxyproject.org-singularity-thermorawfileparser-2.0.0.dev--h9ee0642_0.img thermorawfileparser -i $raw -b $tmp/$s.mzML -f 2 > $o/$s.trfp.log 2>&1
+  rc=$?; [ $rc = 0 ] && [ ! -s $tmp/$s.mzML ] && rc=1
+  [ $rc = 0 ] && mv $tmp/$s.mzML $o/$s.mzML; rm -rf $tmp
+  echo "convert $s rc=$rc bytes=$(stat -c %s $o/$s.mzML 2>/dev/null || echo 0)"; exit $rc ;;
 diann)
   if [ $SLURM_ARRAY_TASK_ID = 1 ]; then o=$R/diann_pb7; L=("${P7[@]}"); else o=$R/diann_ho; L=("${PH[@]}"); fi
   cd $o; F=""; for s in "${L[@]}"; do F="$F --f $o/mzml/$s.mzML"; done

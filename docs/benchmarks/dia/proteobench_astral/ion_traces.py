@@ -28,7 +28,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ion_arms import factors, pass2_path, quick, species  # noqa: E402
+from ion_arms import factors, match_rows, pass2_path, quick, species  # noqa: E402
 
 TRACE_W = 17
 MID = TRACE_W // 2
@@ -38,16 +38,18 @@ MAX_IONS = 12
 
 
 def load_run(qdir, stem, rows):
-    t = pq.read_table(pass2_path(qdir, stem),
+    path = pass2_path(qdir, stem)
+    xfer = "xfer" in pq.read_schema(path).names
+    t = pq.read_table(path,
                       columns=["peptide", "charge", "decoy", "quant_frag", "quant_ion_area",
-                               "quant_ion_background", "quant_ion_corr", "quant_ion_trace"])
+                               "quant_ion_background", "quant_ion_corr", "quant_ion_trace"] + (["xfer"] if xfer else []))
     t = t.filter(pc.invert(t["decoy"]))
     keys = pd.DataFrame({"peptide": t["peptide"].to_numpy(zero_copy_only=False),
                          "charge": t["charge"].to_numpy(), "quant_frag": t["quant_frag"].to_numpy(zero_copy_only=False)})
+    if xfer:
+        keys["xfer"] = t["xfer"].to_numpy(zero_copy_only=False)
     keys["ix"] = np.arange(len(keys))
-    m = keys.merge(rows[["peptide", "charge", "quantity_frag"]], on=["peptide", "charge"], how="inner")
-    m = m[np.isclose(m.quant_frag.fillna(-1), m.quantity_frag.fillna(-1), rtol=1e-9)]
-    m = m.drop_duplicates(["peptide", "charge"])
+    m = match_rows(keys, rows)
     sub = t.take(pa.array(m.ix.values))
     n = len(sub)
     area = np.full((n, MAX_IONS), np.nan, np.float32)

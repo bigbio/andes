@@ -50,15 +50,15 @@ def pass2_path(qdir, stem):
 
 def match_rows(d, rows):
     """The pass-2 target rows `d` of a run that finalize reported in `rows`: matched by
-    (peptide, charge) and the pass-2 fragment quantity; when finalize rebuilt that quantity
-    (study ion choice), by (peptide, charge) and own or transferred row instead."""
+    (peptide, charge) and the pass-2 fragment quantity; the rows whose quantity finalize rebuilt
+    (study ion choice) by (peptide, charge) and own or transferred row instead."""
     m = d.merge(rows[["peptide", "charge", "quantity_frag", "evidence_type"]], on=["peptide", "charge"], how="inner")
-    same = m[np.isclose(m.quant_frag.fillna(-1), m.quantity_frag.fillna(-1), rtol=1e-9)]
-    if len(same.drop_duplicates(["peptide", "charge"])) >= 0.9 * len(rows):
-        return same.drop_duplicates(["peptide", "charge"])
-    xfer = m["xfer"] > 0.5 if "xfer" in m else np.zeros(len(m), bool)
-    m = m[xfer == (m.evidence_type == "transfer")]
-    return m.drop_duplicates(["peptide", "charge"])
+    same = m[np.isclose(m.quant_frag.fillna(-1), m.quantity_frag.fillna(-1), rtol=1e-9)].drop_duplicates(["peptide", "charge"])
+    done = pd.MultiIndex.from_frame(same[["peptide", "charge"]])
+    rest = m[~pd.MultiIndex.from_frame(m[["peptide", "charge"]]).isin(done)]
+    xfer = rest["xfer"] > 0.5 if "xfer" in rest else np.zeros(len(rest), bool)
+    rest = rest[xfer == (rest.evidence_type == "transfer")]
+    return pd.concat([same, rest]).drop_duplicates(["peptide", "charge"])
 
 
 def load_run(qdir, stem, rows):
@@ -168,11 +168,15 @@ def half_sample_mode(x):
 
 def factors(d, col, runs, how="median"):
     w = d.pivot_table(index=["peptide", "charge"], columns="filename", values=col, aggfunc="first")
-    full = w[(w > 0).all(axis=1)].dropna()
-    l = np.log2(full)
-    dev = l.sub(l.mean(axis=1), axis=0)
     if how == "none":
         return {r: 1.0 for r in runs}
+    w = w.reindex(columns=runs)
+    full = w[(w > 0).all(axis=1)].dropna()
+    if full.empty:
+        print(f"{col}: no precursor quantified in all {len(runs)} runs; not normalised", file=sys.stderr)
+        return {r: 1.0 for r in runs}
+    l = np.log2(full)
+    dev = l.sub(l.mean(axis=1), axis=0)
     if how == "mode":
         return {r: float(2 ** half_sample_mode(dev[r].values)) for r in runs}
     return {r: float(2 ** dev[r].median()) for r in runs}

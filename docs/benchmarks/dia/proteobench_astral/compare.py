@@ -14,8 +14,11 @@ d["key"] = d["Stripped.Sequence"] + "/" + d["Modified.Sequence"].str.count("UniM
 for t in (a, d):
     t["species"] = t.proteins.map(species)
 def ok3(t):
-    c = t[t.quantity_normalized > 0].groupby("key").filename.nunique()
-    return set(c[c >= 3].index)
+    """Keys `quick` can score: a species, quantified in at least 3 runs, at least one of each condition."""
+    p = t[(t.quantity_normalized > 0) & t.species.notna()]
+    g = p.groupby("key").filename
+    n, a, b = g.nunique(), g.agg(lambda f: f.str.contains("_A_").any()), g.agg(lambda f: f.str.contains("_B_").any())
+    return set(n[(n >= 3) & a & b].index)
 both = ok3(a) & ok3(d)
 print(f"keys >=3 runs: andes {len(ok3(a))}, DIA-NN {len(ok3(d))}, both {len(both)}")
 def show(name, t):

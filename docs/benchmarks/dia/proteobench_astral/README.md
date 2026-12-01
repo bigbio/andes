@@ -4,9 +4,9 @@ andes `--dia` study mode on the six runs of the ProteoBench "Quant LFQ DIA ion" 
 scored locally with the `proteobench` package and compared with the public DIA-NN entries
 (2026-11-21).
 
-**Current status (commit 28029350):** 116,058 precursors in at least 3 of 6 runs, median |ε|
-0.2010 / 0.1999 / 0.2003 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
-entry. See [section (4)](#2026-11-30-4-integration-boundaries).
+**Current status (commit 7f27f44b):** 116,056 precursors in at least 3 of 6 runs, median |ε|
+0.1991 / 0.1983 / 0.1988 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
+entry. See [section (6)](#2026-12-01-6-fragments-shared-with-co-eluting-precursors).
 The sections below are dated and keep the numbers of the commit they name.
 
 ## Data and settings
@@ -600,6 +600,72 @@ analyte the ion carries in every run:
   looks like the precursor's.
   What is left is evidence from other analytes (fragments shared with co-eluting precursors),
   which is the joint-deconvolution route.
+
+## 2026-12-01 (6): fragments shared with co-eluting precursors
+
+A lite joint deconvolution ([`ion_share.py`](ion_share.py)). In a run, ion i of a reported
+precursor p is shared when another reported precursor q of the same isolation window, whose
+quantity window overlaps p's in retention time, has an ion within twice the fragment trace
+tolerance of i (2 × 7 ppm: the two extraction windows overlap). The trace of i then holds q's
+signal too. The own share of a shared ion is p's expected part of its area: p's scale (summed
+area over summed predicted intensity of its unshared ions) times i's predicted intensity, against
+each partner's scale times its matching ion's predicted intensity times the fraction of the
+partner's window that overlaps p's.
+
+- 11.1–11.2 % of the reported ions are shared on the module, 12.2–12.3 % on PXD071205; 51 % of
+  the precursors have a shared ion among their 8. The own share of a shared ion has median
+  0.47 (quartiles 0.14 / 0.82) on the module and 0.46 (0.12 / 0.83) on PXD071205: a quarter of
+  them are mostly the partner's signal.
+
+Arms, seeds 42 / 1 / 2 (range), finalize's normalisation ([`rt_norm.py`](rt_norm.py)); the ion
+m/z and windows came from a sidecar of the throwaway branch `exp/ion-share` (now in the pass-2
+table, schema 1.4):
+
+| arm | module median \|ε\| | H / Y / E | log2 Y / E | CV | PXD071205 median \|ε\| | H / Y / E | log2 Y / E | CV |
+|---|---|---|---|---|---|---|---|---|
+| xcorr8 (finalize before) | 0.2000–0.2007 | 0.184 / 0.235–0.236 / 0.413–0.415 | 0.88 / −1.70 | 0.130–0.131 | 0.1868–0.1879 | 0.168 / 0.232–0.233 / 0.385–0.386 | 0.90 / −1.72 | 0.125–0.126 |
+| excl: never-shared ions first | 0.2008–0.2014 | 0.188 / 0.224–0.225 / 0.351–0.355 | 0.91 / −1.79 | 0.137–0.138 | 0.1875–0.1883 | 0.172–0.173 / 0.220–0.221 / 0.332–0.333 | 0.93 / −1.80 | 0.132 |
+| exclall: only never-shared ions | 0.2017–0.2022 | 0.189 / 0.225–0.226 / 0.352–0.355 | 0.91 / −1.79 | 0.138–0.139 | 0.1886–0.1892 | 0.173–0.174 / 0.220–0.222 / 0.330–0.331 | 0.93 / −1.81 | 0.133–0.134 |
+| alloc: shared areas split by own share | 0.2009–0.2019 | 0.188–0.189 / 0.224–0.225 / 0.348–0.353 | 0.91 / −1.79 | 0.137 | 0.1878–0.1880 | 0.172 / 0.221–0.222 / 0.326–0.332 | 0.93 / −1.81 | 0.132 |
+| **exclmaj: ions with median own share < 1/2 last** | **0.1983–0.1990** | 0.184–0.185 / 0.223–0.224 / 0.373–0.376 | 0.90 / −1.75 | 0.134 | **0.1859–0.1862** | 0.169–0.170 / 0.220–0.221 / 0.344–0.347 | 0.92 / −1.77 | 0.129 |
+| exclmaj, then alloc | 0.1994–0.2001 | 0.187 / 0.222–0.223 / 0.351–0.354 | 0.91 / −1.78 | 0.136 | 0.1865–0.1869 | 0.171–0.172 / 0.219–0.220 / 0.327–0.332 | 0.93 / −1.80 | 0.131 |
+
+- Every arm lowers yeast and E. coli error and compresses less: interference from co-eluting
+  precursors is part of the repeated error of section (5). Dropping every shared ion costs
+  human precision (the replacements co-elute less well), so the median stays flat. Ranking
+  last only the ions that are mostly another precursor's signal keeps most of the E. coli gain
+  (−0.04 of the −0.06) and lowers the median on all six study × seed pairs. The one-half cut
+  is the majority of the expected area, not a tuned value.
+- With the fragment × MS1 mix of section (5) (w = 0.15, not adopted), excl gives 0.1915–0.1925
+  and 0.1794–0.1798, no better than the mix alone (0.1925 and 0.1790, seed 42).
+
+**Adopted: exclmaj (7f27f44b).** Pass 2 stores each ion's m/z and predicted intensity and
+each row's window index and quantity-window RT range (schema 1.4); finalize computes the own
+shares per run over the reported rows and ranks those ions last. End to end on a new extract,
+seeds 42 / 1 / 2:
+
+| study | before (28029350) | 7f27f44b | E. coli \|ε\| | log2 Y / E | CV |
+|---|---|---|---|---|---|
+| module | 0.2010 / 0.1999 / 0.2003 | 0.1991 / 0.1983 / 0.1988 | 0.3755 / 0.3703 / 0.3721 | 0.90 / −1.75 | 0.134 |
+| PXD071205 | 0.1868 / 0.1880 / 0.1873 | 0.1859 / 0.1865 / 0.1862 | 0.3470 / 0.3444 / 0.3454 | 0.92 / −1.77 | 0.129–0.130 |
+
+- Finalize's quantities equal the harness's exclmaj arm on every row (689,018 of 689,018 on
+  the module, 925,772 of 925,772 on PXD071205, seed 42), and xcorr8 on the new extract scores
+  as before (0.2007, 0.1868), so the extract is otherwise unchanged.
+- Official `proteobench` 0.17.6 score, seed 42: 116,056 precursors, median |ε| 0.1991 (human
+  0.1855, yeast 0.2242, E. coli 0.3755), CV 0.134.
+- On the precursors both tools quantify ([`compare.py`](compare.py), seed 42): module 0.189
+  for andes against 0.195 for DIA-NN (E. coli 0.351 against 0.340), PXD071205 0.175 against
+  0.169 (E. coli 0.322 against 0.345). On all its precursors andes measures 0.185 on PXD071205
+  against DIA-NN's 0.182.
+- The ion choice changed for 42,751–43,190 precursors on the module and 55,552–55,699 on
+  PXD071205 (finalize log).
+- Cost: extract 4.5–5.7 min and 18.1–19.5 GB per run. Finalize took 44–45 min on the module
+  and 47–48 min on PXD071205, at a peak RSS of 47.6–48.5 GB and 44.2–44.9 GB (42.9–46.5 GB
+  over both studies before).
+- Not tried yet: a full joint fit over shared fragments (non-negative least squares per
+  window, as the identification-only mixture of `wip/dia-joint`), which could also split ions
+  shared with precursors that are not reported.
 
 ## Cost (per job, 14 threads)
 

@@ -970,13 +970,13 @@ metadata.
 
 | File | Schema | Content |
 |---|---|---|
-| `<pin>.dia_pass2.parquet` (single run) | `andes.dia_pass2.schema` 1.3 | One row per nominated precursor, targets and decoys, with the `p2_*` and `dia_jf_*` columns and the row's quantities in its run: `quant_frag` (summed intensity, over the quantity window (Quantities below), of the 6 most intense predicted fragments, each above its background), `quant_ms1` (monoisotopic and M+1 MS1 traces over the same span) and `quant_n_frag` (fragments summed); a quantity is null when the elution window is not contained in the traced cycles or has no signal, never 0. Target rows with a quantity window also carry one list entry per top predicted ion (12, most intense first): `quant_ion_area` (area above background over the window), `quant_ion_background` (background per cycle) and `quant_ion_corr` (correlation of the ion's trace with the other ions' summed trace over the apex ± 2 widths); other rows have empty lists. The quantities are not PIN features |
-| `<quant-dir>/dia_pass2/<stem>.pin`, `<stem>.parquet` | pass-1 PIN, `andes.dia_pass2.schema` 1.3 | A study run's pass-1 PIN and pass-2 table, with the run's rescoring settings in the metadata |
+| `<pin>.dia_pass2.parquet` (single run) | `andes.dia_pass2.schema` 1.4 | One row per nominated precursor, targets and decoys, with the `p2_*` and `dia_jf_*` columns and the row's quantities in its run: `quant_frag` (summed intensity, over the quantity window (Quantities below), of the 6 most intense predicted fragments, each above its background), `quant_ms1` (monoisotopic and M+1 MS1 traces over the same span) and `quant_n_frag` (fragments summed); a quantity is null when the elution window is not contained in the traced cycles or has no signal, never 0. Target rows with a quantity window also carry one list entry per top predicted ion (12, most intense first): `quant_ion_area` (area above background over the window), `quant_ion_background` (background per cycle) and `quant_ion_corr` (correlation of the ion's trace with the other ions' summed trace over the apex ± 2 widths), `quant_ion_mz` (m/z, Th) and `quant_ion_pred` (predicted intensity); other rows have empty lists. Rows with a quantity window also carry its place: `quant_window` (the run's isolation window index), `quant_rt_lo` and `quant_rt_hi` (first and last retention time of the window, minutes; null without one). The quantities are not PIN features |
+| `<quant-dir>/dia_pass2/<stem>.pin`, `<stem>.parquet` | pass-1 PIN, `andes.dia_pass2.schema` 1.4 | A study run's pass-1 PIN and pass-2 table, with the run's rescoring settings in the metadata |
 | `<quant-dir>/dia_pass2/nominees/<stem>.parquet` | `andes.dia_nominees.schema` 1.2 | The run's nominees (precursor, predicted RT, raw andes-rt prediction and missing flag, nominating scan RT, `dia_llr`, top predicted fragments, mobility centre of the window), with the run's andes-rt calibration and `--dia-mobility-slices` in the metadata |
-| `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 1.3 | The pass-2 table over own and transferred nominees; column `xfer` is 1 for a transferred row |
+| `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 1.4 | The pass-2 table over own and transferred nominees; column `xfer` is 1 for a transferred row |
 | `<base>.<stem>.pin` and the Percolator results beside it | PIN, Percolator output | Per run: the precursor PIN and its results with the precursor-level q |
 | `<base>.pg.parquet` | protein groups | Protein groups over all runs (with `--database`) |
-| `<base>.dia_quant.parquet` | `andes.dia_quant.schema` 1.0 | One row per run and target precursor at reported q ≤ `--quant-fdr` (default 0.01), own and transferred: `filename peptide charge proteins evidence_type q_value quantity quantity_frag quantity_ms1 quantity_normalized`. `evidence_type` is `identified` (the run's own nominee) or `transfer`; `peptide` is as in the precursor PIN; `quantity` is the fragment quantity (`quantity_frag`; the metadata key `andes.dia_quant.default` names the arm), `quantity_ms1` the MS1 quantity; `quantity_frag` sums, in every run, the 8 of the precursor's 12 top predicted ions with the highest median `quant_ion_corr` over its reported runs (below); `quantity_normalized` divides `quantity` by the run's factor at the row's apex retention time (below), over the precursors quantified in every normalised run (a run sharing fewer than 20 with the others is left unscaled and logged). Missing quantities are null, never 0; precursors above the q threshold have no row and are not filled from other runs |
+| `<base>.dia_quant.parquet` | `andes.dia_quant.schema` 1.0 | One row per run and target precursor at reported q ≤ `--quant-fdr` (default 0.01), own and transferred: `filename peptide charge proteins evidence_type q_value quantity quantity_frag quantity_ms1 quantity_normalized`. `evidence_type` is `identified` (the run's own nominee) or `transfer`; `peptide` is as in the precursor PIN; `quantity` is the fragment quantity (`quantity_frag`; the metadata key `andes.dia_quant.default` names the arm), `quantity_ms1` the MS1 quantity; `quantity_frag` sums, in every run, the 8 of the precursor's 12 top predicted ions with the highest median `quant_ion_corr` over its reported runs, ions that are mostly another reported precursor's signal last (below); `quantity_normalized` divides `quantity` by the run's factor at the row's apex retention time (below), over the precursors quantified in every normalised run (a run sharing fewer than 20 with the others is left unscaled and logged). Missing quantities are null, never 0; precursors above the q threshold have no row and are not filled from other runs |
 
 **Quantities.** Pass 2 measures every precursor's quantity in its run, and finalize writes the
 rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above).
@@ -989,12 +989,20 @@ rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above)
   the cycles beyond one more learned width on each side, out to six widths from the apex.
 - In a study, finalize chooses the fragments across the runs: of the precursor's 12 top
   predicted ions, the 8 whose traces co-elute best with the others (median correlation over the
-  runs that report the precursor), the same 8 in every run. Finalize refuses a study whose
-  runs' pass-2 tables have different schema versions (1.3 measures over the moved window, 1.2
-  over the first one, 1.1 has no per-ion areas) and names the runs to rebuild; a study whose
-  tables all predate 1.2 keeps each run's 6-fragment quantity. The fragment quantity is the
-  default because it had the lower fold-change error and more precursors than the MS1 quantity
-  on the ProteoBench DIA Astral module.
+  runs that report the precursor), the same 8 in every run. An ion that is mostly another
+  reported precursor's signal is ranked after the others. In a run, an ion is shared when
+  another reported precursor of the same isolation window, whose quantity window overlaps in
+  retention time, has an ion within twice the fragment trace tolerance (the two extraction
+  windows overlap). Its own share is the precursor's expected part of the area: each
+  precursor's scale (area over predicted intensity of its unshared ions) times the ion's
+  predicted intensity, the partner's weighted by the overlapping fraction of its window. The
+  ion is ranked last when its median own share over the runs is below one half. Finalize
+  refuses a study whose runs' pass-2 tables have different schema versions (1.4 adds the ions'
+  m/z and the window place, 1.3 measures over the moved window, 1.2 over the first one, 1.1 has
+  no per-ion areas) and names the runs to rebuild; a study whose tables all predate 1.2 keeps
+  each run's 6-fragment quantity, and in a 1.3 study no ion counts as shared. The fragment
+  quantity is the default because it had the lower fold-change error and more precursors than
+  the MS1 quantity on the ProteoBench DIA Astral module.
 - Normalisation follows retention time: over the precursors quantified in every run, a run's
   log2 factor is the median deviation from the precursors' means in each of B equal-count
   retention-time bins, interpolated between bins. B is chosen from the data by two-fold
@@ -1004,8 +1012,8 @@ rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above)
   varies least over the runs. Precursors that change between conditions then no longer pull
   the factors away from the unchanged majority. The log names B, the precursors used and the
   range of each run's factor.
-- On that module the study measures a median |ε| of 0.201 at 116k precursors (DIA-NN 2.5.0:
-  0.207 at 104k); E. coli log2(A/B) measures −1.70 against −2. See
+- On that module the study measures a median |ε| of 0.199 at 116k precursors (DIA-NN 2.5.0:
+  0.207 at 104k); E. coli log2(A/B) measures −1.75 against −2. See
   [the benchmark](docs/benchmarks/dia/proteobench_astral/README.md).
 
 **Resources.** Per Astral run (15 min gradient, 3.5 million nominees): the search with `--dia

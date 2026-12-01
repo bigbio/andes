@@ -12,7 +12,10 @@
 //! ([`ION_IDENTITY_COLUMNS`]) and each row's quantity-window place ([`PLACE_COLUMNS`]), so the
 //! study can find ions shared between precursors; a 1.3 table reads as having none of them and
 //! its study quantities treat every ion as unshared. Schema 1.5 adds each ion's own share in
-//! its window's mixture ([`ION_OWN_COLUMN`]); a 1.4 table reads it as NaN (no share). A study's
+//! its window's mixture ([`ION_OWN_COLUMN`]); a 1.4 table reads it as NaN (no share). Schema 1.6
+//! has the columns of 1.5, but `andes quant extract` moves a target row's quantity window onto
+//! the row's anchor (its RT expected from the study's other runs) where its ions co-elute better
+//! there, so a 1.5 and a 1.6 transfer table measure different quantities. A study's
 //! runs must share one version ([`DIA_PASS2_SCHEMA_KEY`]).
 
 use std::fs::File;
@@ -34,7 +37,7 @@ use crate::versioned::{write_table, TableVersion, BATCH_ROWS};
 pub const DIA_PASS2_SCHEMA_MAJOR: u32 = 1;
 /// Metadata key of the table's schema version.
 pub const DIA_PASS2_SCHEMA_KEY: &str = "andes.dia_pass2.schema";
-const SCHEMA_VERSION: &str = "1.5";
+const SCHEMA_VERSION: &str = "1.6";
 const TABLE: TableVersion = TableVersion {
     key: DIA_PASS2_SCHEMA_KEY,
     version: SCHEMA_VERSION,

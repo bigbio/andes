@@ -510,6 +510,7 @@ fn result_with(spec_idx: usize, pair_score: Option<f32>) -> XlSpectrumResult {
             pair_key: [b"PEPTIDEK".to_vec(), b"PEPTIDEK".to_vec()],
             pair_score: score,
             second_pair_score: None,
+            second_pair: None,
             kind: search::crosslinks::PairKind::Full,
             iso: 0,
             class: TT,

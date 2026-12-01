@@ -678,14 +678,14 @@ fn the_open_index_finds_both_i_l_twins_under_their_merged_row() {
     let twins: Vec<&XlPeptide> = table
         .peptides()
         .iter()
-        .filter(|p| !p.is_decoy && matches!(bare(p).as_slice(), b"LFDDDETGK" | b"IFDDDETGK"))
+        .filter(|p| !p.is_decoy && matches!(bare(p).as_slice(), b"AFKLFDDDETGK" | b"AFKIFDDDETGK"))
         .collect();
     assert_eq!(twins.len(), 1, "one candidate for the I/L twins");
     assert_eq!(twins[0].proteins.len(), 2);
     let open = table.open.as_ref().unwrap();
     let row = open.row_of.get(&il_key(&twins[0].peptide)).copied();
     assert!(row.is_some());
-    for seq in [b"LFDDDETGK".as_slice(), b"IFDDDETGK"] {
+    for seq in [b"AFKLFDDDETGK".as_slice(), b"AFKIFDDDETGK"] {
         assert_eq!(open.row_of.get(&il_key(&pep(seq))).copied(), row);
     }
 }

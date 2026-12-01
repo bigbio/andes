@@ -16,7 +16,12 @@
   "normalise": false,
   "search": {
    "xl": "BS3 (K, S, T, Y, Protein N-term)",
-   "xl_fdr": 0.05
+   "xl_fdr": 0.05,
+   "transfer_fdr_sweep": [
+    0.1,
+    0.2,
+    0.5
+   ]
   },
   "published": {
    "skyline_document": {

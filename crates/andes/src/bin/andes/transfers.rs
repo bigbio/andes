@@ -1,4 +1,5 @@
 use learn::antitone::{logit, logit_shift, sigmoid, PepBuilder, PepSteps};
+use learn::cv::{cross_fit_with, score_held_with};
 use learn::folds::{FoldMapId, HashMix, HashedFolds};
 use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
 use learn::seed::{Purpose, SeedScheme, Seeds};
@@ -187,27 +188,23 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
         .iter()
         .map(|rows| rows.iter().map(|r| map.fold_of(r.precursor as u64)).collect())
         .collect();
-    let jobs: Vec<(usize, usize)> = (0..N_FOLDS)
-        .flat_map(|f| (0..sets.len()).map(move |m| (f, m)))
-        .collect();
-    let fitted: Vec<Result<GbdtPeakModel, String>> = jobs
-        .par_iter()
-        .map(|&(f, m)| {
-            let fit = Purpose::Fit {
-                fold: f,
-                round: 0,
-                member: m,
-            };
-            train_fold(sets[m], &folds[m], nf, f, transfer_seeds(seed).of(fit), params)
-        })
-        .collect();
+    let fitted = cross_fit_with(N_FOLDS, sets.len(), |f, m| {
+        let fit = Purpose::Fit {
+            fold: f,
+            round: 0,
+            member: m,
+        };
+        train_fold(sets[m], &folds[m], nf, f, transfer_seeds(seed).of(fit), params)
+    });
     let mut models: Vec<Vec<GbdtPeakModel>> = (0..N_FOLDS).map(|_| Vec::new()).collect();
     let mut errors: Vec<Vec<String>> = vec![Vec::new(); N_FOLDS];
-    for (&(f, m), fit) in jobs.iter().zip(fitted) {
-        match fit {
-            Ok(model) => models[f].push(model),
-            Err(e) if sets.len() == 1 => errors[f].push(e),
-            Err(e) => errors[f].push(format!("member {m}: {e}")),
+    for (f, fits) in fitted.into_iter().enumerate() {
+        for (m, fit) in fits.into_iter().enumerate() {
+            match fit {
+                Ok(model) => models[f].push(model),
+                Err(e) if sets.len() == 1 => errors[f].push(e),
+                Err(e) => errors[f].push(format!("member {m}: {e}")),
+            }
         }
     }
     let mut failed_folds = Vec::new();
@@ -240,16 +237,10 @@ impl FoldModels {
     pub fn score(&self, precursors: &[u32], xs: &[&[f32]], out: &mut Vec<Option<f32>>) {
         out.clear();
         out.resize(xs.len(), None);
-        for (fold, members) in self.models.iter().enumerate() {
-            if members.is_empty() {
-                continue;
-            }
-            let at: Vec<usize> = (0..xs.len())
-                .filter(|&i| self.folds.fold_of(precursors[i] as u64) == fold)
-                .collect();
-            if at.is_empty() {
-                continue;
-            }
+        let unit = |i: usize| precursors[i] as u64;
+        let live = |f: usize| !self.models[f].is_empty();
+        score_held_with(&self.folds, xs.len(), unit, live, |fold, at| {
+            let members = &self.models[fold];
             let batch: Vec<&[f32]> = at.iter().map(|&i| xs[i]).collect();
             let mut s = vec![0.0f32; at.len()];
             batch
@@ -259,7 +250,7 @@ impl FoldModels {
             for (&i, v) in at.iter().zip(s) {
                 out[i] = Some(v);
             }
-        }
+        });
     }
 
     pub fn members(&self) -> usize {

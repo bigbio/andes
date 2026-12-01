@@ -5,6 +5,7 @@
 pub mod antitone;
 pub mod budget;
 pub mod codec;
+pub mod cv;
 pub mod folds;
 pub mod format;
 pub mod kdecoy;

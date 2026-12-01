@@ -15,7 +15,7 @@ const CODES: usize = 256;
 const EXACT_INTEGERS: f32 = 16_777_216.0;
 
 /// A feature's normalised value, as the training rows hold it.
-pub fn normalised(x: f32, mean: f64, inv_sd: f64) -> f32 {
+pub(crate) fn normalised(x: f32, mean: f64, inv_sd: f64) -> f32 {
     ((f64::from(x) - mean) * inv_sd) as f32
 }
 
@@ -126,7 +126,7 @@ impl RowCodec {
     }
 
     /// A row before decoding: zeros, the bias 1 after the features.
-    pub fn blank(&self) -> Vec<f32> {
+    pub(crate) fn blank(&self) -> Vec<f32> {
         let mut row = vec![0.0f32; self.stride];
         if self.nfeat < self.stride {
             row[self.nfeat] = 1.0;
@@ -135,7 +135,7 @@ impl RowCodec {
     }
 
     /// Writes the row of raw features `raw`, normalised as `normed`, to `out` (`width` bytes).
-    pub fn encode(&self, raw: &[f32], normed: &[f32], out: &mut [u8]) {
+    pub(crate) fn encode(&self, raw: &[f32], normed: &[f32], out: &mut [u8]) {
         for ((o, &j), &lo) in out.iter_mut().zip(&self.coded).zip(&self.lo) {
             *o = (raw[j] - lo) as u8;
         }
@@ -146,7 +146,7 @@ impl RowCodec {
     }
 
     /// Sets the features of `row` (from `blank`) to those of the written row `bytes`.
-    pub fn decode(&self, bytes: &[u8], row: &mut [f32]) {
+    pub(crate) fn decode(&self, bytes: &[u8], row: &mut [f32]) {
         for ((&b, &j), t) in bytes.iter().zip(&self.coded).zip(&self.tables) {
             row[j] = t[usize::from(b)];
         }

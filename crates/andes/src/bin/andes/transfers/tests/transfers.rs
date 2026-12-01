@@ -553,11 +553,11 @@ fn training_sample_wants_what_push_keeps() {
 #[test]
 fn training_sample_keeps_whole_precursors_whatever_the_order() {
     let rows = rows(3000, 1.0, &[1, 2], 5);
-    let mut a: TrainingSample<usize> = TrainingSample::new(2500, 42);
+    let mut a: TrainingSample<usize, FdrRow> = TrainingSample::new(2500, 42);
     for (i, r) in rows.iter().enumerate() {
         a.push(i, r.precursor as u64, r.clone());
     }
-    let mut b: TrainingSample<usize> = TrainingSample::new(2500, 42);
+    let mut b: TrainingSample<usize, FdrRow> = TrainingSample::new(2500, 42);
     for (i, r) in rows.iter().enumerate().rev() {
         b.push(i, r.precursor as u64, r.clone());
     }
@@ -575,7 +575,7 @@ fn training_sample_keeps_whole_precursors_whatever_the_order() {
         *per.entry(r.precursor).or_default() += 1;
     }
     assert!(per.values().all(|&c| c == 3));
-    let mut all: TrainingSample<usize> = TrainingSample::new(10_000, 42);
+    let mut all: TrainingSample<usize, FdrRow> = TrainingSample::new(10_000, 42);
     for (i, r) in rows.iter().enumerate() {
         all.push(i, r.precursor as u64, r.clone());
     }

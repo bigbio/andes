@@ -435,8 +435,8 @@ fn reference(
     let mut summary = FinalizeSummary::default();
 
     type Key = (u16, u32, u64);
-    let mut t_sample: TrainingSample<Key> = TrainingSample::new(usize::MAX, seed);
-    let mut i_sample: TrainingSample<Key> = TrainingSample::new(usize::MAX, seed);
+    let mut t_sample: TrainingSample<Key, FdrRow> = TrainingSample::new(usize::MAX, seed);
+    let mut i_sample: TrainingSample<Key, FdrRow> = TrainingSample::new(usize::MAX, seed);
     let mut seq = 0u64;
     shards.for_each(|rows| {
         if let Some(r) = rows
@@ -481,7 +481,7 @@ fn reference(
     })?;
     let t_models = train_bagged_folds(&[&t_sample.into_items()], seed, &transfer_train_params());
     let i_models = train_folds(&i_sample.into_items(), seed);
-    let mut w_sample: TrainingSample<u64> = TrainingSample::new(usize::MAX, seed);
+    let mut w_sample: TrainingSample<u64, FdrRow> = TrainingSample::new(usize::MAX, seed);
     let mut w_seq = 0u64;
     shards.for_each(|rows| {
         let ctx = BlockContext::new(rows, maps)?;

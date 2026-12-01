@@ -959,7 +959,7 @@ fn train_transfer_models(
     } = *inputs;
     let t0 = Instant::now();
     let members = limits.transfer_models.max(1);
-    let t_samples: Vec<Mutex<TrainingSample<Key>>> = (0..members)
+    let t_samples: Vec<Mutex<TrainingSample<Key, FdrRow>>> = (0..members)
         .map(|m| {
             Mutex::new(TrainingSample::new(
                 limits.max_train_rows,
@@ -967,9 +967,9 @@ fn train_transfer_models(
             ))
         })
         .collect();
-    let i_sample: Mutex<TrainingSample<Key>> =
+    let i_sample: Mutex<TrainingSample<Key, FdrRow>> =
         Mutex::new(TrainingSample::new(limits.max_train_rows, seed));
-    let w_sample: Mutex<TrainingSample<Key>> =
+    let w_sample: Mutex<TrainingSample<Key, FdrRow>> =
         Mutex::new(TrainingSample::new(limits.max_train_rows, seed));
     let w_seen = AtomicUsize::new(0);
     let no_features = AtomicUsize::new(0);
@@ -1056,7 +1056,7 @@ fn train_transfer_models(
     )?;
     summary.no_features = no_features.into_inner();
     summary.identified_no_features = identified_no_features.into_inner();
-    let t_samples: Vec<TrainingSample<Key>> = t_samples
+    let t_samples: Vec<TrainingSample<Key, FdrRow>> = t_samples
         .into_iter()
         .map(|s| s.into_inner().expect("training sample lock"))
         .collect();

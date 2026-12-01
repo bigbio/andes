@@ -3,10 +3,11 @@ use learn::folds::{FoldMapId, HashMix, HashedFolds};
 use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
 use learn::strata::{eb_cut, stratum_kappa, StratumWalk};
 use learn::walk::{canonical, walk_scores, SortedMerge, Steps};
-use model::hash::{splitmix64, SPLITMIX_GOLDEN};
 use model_train::gbdt::train::{train_gbdt, Dataset, TrainParams};
 use rayon::prelude::*;
 use scoring_crate::gbdt::GbdtPeakModel;
+
+pub use learn::sample::{sample_hash, TrainingSample};
 
 pub const N_FOLDS: usize = 3;
 
@@ -284,67 +285,8 @@ fn predict_mean(members: &[GbdtPeakModel], rows: &[&[f32]], out: &mut [f32]) {
     }
 }
 
-pub struct TrainingSample<K, T = FdrRow> {
-    cap: usize,
-    seed: u64,
-    level: u32,
-    seen: usize,
-    items: Vec<(K, u64, T)>,
-}
-
-impl<K: Ord, T> TrainingSample<K, T> {
-    pub fn new(cap: usize, seed: u64) -> Self {
-        Self {
-            cap: cap.max(1),
-            seed,
-            level: 0,
-            seen: 0,
-            items: Vec::new(),
-        }
-    }
-
-    fn kept(seed: u64, unit: u64, level: u32) -> bool {
-        level == 0 || sample_hash(unit, seed) >> (64 - level) == 0
-    }
-
-    pub fn wants(&self, unit: u64) -> bool {
-        Self::kept(self.seed, unit, self.level)
-    }
-
-    pub fn skip(&mut self) {
-        self.seen += 1;
-    }
-
-    pub fn push(&mut self, key: K, unit: u64, item: T) {
-        self.seen += 1;
-        if !Self::kept(self.seed, unit, self.level) {
-            return;
-        }
-        self.items.push((key, unit, item));
-        while self.items.len() > self.cap && self.level < 63 {
-            self.level += 1;
-            let (seed, level) = (self.seed, self.level);
-            self.items.retain(|(_, u, _)| Self::kept(seed, *u, level));
-        }
-    }
-
-    pub fn stats(&self) -> (usize, usize, f64) {
-        (self.seen, self.items.len(), 0.5f64.powi(self.level as i32))
-    }
-
-    pub fn into_items(self) -> Vec<T> {
-        let mut items = self.items;
-        items.sort_by(|a, b| a.0.cmp(&b.0));
-        items.into_iter().map(|(_, _, t)| t).collect()
-    }
-}
-
 pub fn row_unit(precursor: u32, run: u16) -> u64 {
     ((precursor as u64) << 16) | run as u64
-}
-
-pub fn sample_hash(unit: u64, seed: u64) -> u64 {
-    splitmix64(seed ^ 0x5bd1_e995_7a4f_3c21 ^ unit.wrapping_mul(SPLITMIX_GOLDEN))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

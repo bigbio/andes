@@ -319,6 +319,28 @@ in the JSON: the variants table, the `inter_ambiguous` options table except rows
 the fold-scaling numbers) used a harness that is not in the repository; its numbers are recorded,
 not reproducible from the repository.
 
+The fragment evidence in the rescoring models (`results/xl_fragment_features.json`, section
+"Fragment evidence in the PIN" of [`xl/`](xl/README.md)): search every run with the 17b5b28
+build without `--rescore` (it writes the 20 fragment-evidence columns into the PIN; its tables
+equal A2's), then rescore those tables over three draws with the ef9b24f build, whose models
+train on the 20 columns (V1, adopted), and with the 17b5b28 build, whose models leave them out
+(V0, the same as the `ENSseed` arms). 17b5b28 and ef9b24f are commits of PR #626.
+
+```bash
+cd docs/benchmarks/xl
+for D in datasets.json heldout.json; do
+  XLBENCH_DATASETS=$D python3 -I run.py F2 ./andes-17b5b28 --threads 4                       # fragment-evidence PIN
+  XLBENCH_DATASETS=$D python3 -I rescore_seeds.py F2 ./andes-ef9b24f FRAGseed 1 11 21     # V1: all 20 columns
+  XLBENCH_DATASETS=$D python3 -I rescore_seeds.py F2 ./andes-17b5b28 ENSFseed 1 11 21        # V0: none of them
+done
+python3 -I compare.py A ENSFseed1 ENSFseed11 ENSFseed21 FRAGseed1 FRAGseed11 FRAGseed21
+XLBENCH_DATASETS=heldout.json python3 -I compare.py A ENSFseed1 ENSFseed11 ENSFseed21 FRAGseed1 FRAGseed11 FRAGseed21
+```
+
+The numbers in the JSON came from the offline harness of the decision record, which ran the
+6b98a22 build's `cohort xl-fdr` on the 17b5b28 tables with each variant's PIN; V2 (8 of the 20
+columns) and the split by `full_pair` are recorded, not reproducible from the repository.
+
 ## TMT match between runs (commands, not a tested script)
 
 PXD014750 hrMS2 (six files, TMT11 impurity sheet, human + yeast + entrapment database); the two runs

@@ -588,6 +588,17 @@ analyte the ion carries in every run:
   −2.16). A learned interference model needs richer per-ion evidence (fragments shared with
   co-eluting precursors, the ion's trace against the precursor's consensus shape in each run)
   and labels corrected for that bias.
+- **Per-run trace features do not predict them either** (`ion_interf_trace.py`, the trace tables
+  of the throwaway build, module, seed 42; on PXD071205 the trace tables join only 239 ions to
+  that finalize table, so it is not scored). On the 27.3 % of ions with a well-determined b, the
+  Spearman correlation with b / mean area is +0.04 for the ion's signal above the other 7 ions'
+  profile (apex ± 4), −0.02 for its signal outside the apex ± 2 relative to theirs, and +0.07
+  for 1 − its correlation with their trace. These three features track the stored co-elution
+  correlation (rank correlation 0.84–0.95 for two of them), so the stored correlation already
+  holds what the traces say about shape. A likely reason is that interference large enough to
+  matter comes from an analyte that co-elutes closely, so its trace looks like the precursor's.
+  What is left is evidence from other analytes (fragments shared with co-eluting precursors),
+  which is the joint-deconvolution route.
 
 ## Cost (per job, 14 threads)
 

@@ -6,7 +6,7 @@
 //! - `0x00..=0x7f`: intensity token (`<= 0x7b` literal; `0x7c`, `0x7d`, `0x7e`, `0x7f` precede
 //!   a 1-, 2-, 4- or 8-byte LE value).
 //!   Each intensity token emits `(init_u32 + 4 * cur_t, intensity)` when non-zero and advances
-//!   `cur_t += 1`.
+//!   `cur_t += 1`; decoding stops where a tick would pass `u32::MAX`.
 //! - `0x80..=0xff`: time-bin gap token (`<= 0xfb` = `b & 0x7f`; `0xfc..=0xff` precede a value of
 //!   the same widths) adding `dt` to `cur_t`.
 
@@ -47,12 +47,16 @@ pub struct RawTofPoint {
 }
 
 /// Decode a single `.wiff.scan` block slice starting at `48 + scan_offset`.
+///
+/// Ticks are strictly increasing by construction: decoding stops at the first token whose time
+/// step or tick would leave the `u32` tick range, so no later sample is emitted from a wrapped
+/// position.
 pub fn decode_scan_block(block: &[u8]) -> Vec<RawTofPoint> {
     if block.len() < 4 {
         return Vec::new();
     }
-    let init_tick = LittleEndian::read_u32(&block[0..4]);
-    let mut cur_t: u32 = 0;
+    let init_tick = u64::from(LittleEndian::read_u32(&block[0..4]));
+    let mut cur_t: u64 = 0;
     let mut i = 4usize;
     let mut points = Vec::new();
 
@@ -75,13 +79,13 @@ pub fn decode_scan_block(block: &[u8]) -> Vec<RawTofPoint> {
                     None => break,
                 }
             };
+            let Some(tick) = tick_at(init_tick, cur_t) else {
+                break;
+            };
             if count > 0 {
-                points.push(RawTofPoint {
-                    tick: init_tick.wrapping_add(TICKS_PER_STEP.wrapping_mul(cur_t)),
-                    count,
-                });
+                points.push(RawTofPoint { tick, count });
             }
-            cur_t = cur_t.wrapping_add(1);
+            cur_t += 1;
             i += step;
         } else {
             let (dt, step) = if b <= 0xfb {
@@ -92,11 +96,23 @@ pub fn decode_scan_block(block: &[u8]) -> Vec<RawTofPoint> {
                     None => break,
                 }
             };
-            cur_t = cur_t.wrapping_add(dt);
+            match cur_t.checked_add(u64::from(dt)) {
+                Some(next) if tick_at(init_tick, next).is_some() => cur_t = next,
+                _ => break,
+            }
             i += step;
         }
     }
     points
+}
+
+/// The tick of time step `cur_t` after `init_tick`, or `None` when it lies beyond `u32::MAX`
+/// (or the arithmetic overflows `u64`).
+fn tick_at(init_tick: u64, cur_t: u64) -> Option<u32> {
+    cur_t
+        .checked_mul(u64::from(TICKS_PER_STEP))
+        .and_then(|d| d.checked_add(init_tick))
+        .and_then(|t| u32::try_from(t).ok())
 }
 
 /// Reads the little-endian value that follows a wide token at `block[i]`.
@@ -125,7 +141,10 @@ pub fn centroid_tof_points(points: &[RawTofPoint], cal: TofCalParams) -> Vec<(f6
     while start < points.len() {
         let mut end = start + 1;
         while end < points.len()
-            && points[end].tick.saturating_sub(points[end - 1].tick) <= CLUSTER_GAP_TICKS
+            && points[end]
+                .tick
+                .checked_sub(points[end - 1].tick)
+                .is_some_and(|d| d <= CLUSTER_GAP_TICKS)
         {
             end += 1;
         }
@@ -380,6 +399,53 @@ mod tests {
                 count: 7
             }]
         );
+    }
+
+    #[test]
+    fn a_block_whose_ticks_reach_the_u32_limit_stops_decoding_and_centroids() {
+        let mut blk = Vec::new();
+        blk.extend_from_slice(&0xFFFF_FFF0u32.to_le_bytes());
+        blk.extend_from_slice(&[0x10, 0x20, 0x30, 0x20, 0x10, 0x05]);
+        blk.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+        let pts = decode_scan_block(&blk);
+        let ticks: Vec<u32> = pts.iter().map(|p| p.tick).collect();
+        assert_eq!(ticks, vec![0xFFFF_FFF0, 0xFFFF_FFF4, 0xFFFF_FFF8, 0xFFFF_FFFC]);
+        assert!(ticks.windows(2).all(|w| w[0] < w[1]));
+        let cal = TofCalParams {
+            a: 0.0007018860047,
+            b: -14.661869181,
+            dt_bin: 0.025,
+        };
+        let centroids = centroid_tof_points(&pts, cal);
+        assert!(centroids.iter().all(|&(mz, i)| mz.is_finite() && i > 0.0));
+    }
+
+    #[test]
+    fn a_wide_gap_beyond_the_tick_range_stops_decoding() {
+        let mut blk = Vec::new();
+        blk.extend_from_slice(&1_000_000u32.to_le_bytes());
+        blk.extend_from_slice(&[0x07, 0x08]);
+        blk.extend_from_slice(&[0xff, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]);
+        blk.extend_from_slice(&[0x09]);
+        blk.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+        let pts = decode_scan_block(&blk);
+        assert_eq!(pts.len(), 2);
+        assert_eq!(pts[1].tick, 1_000_004);
+    }
+
+    #[test]
+    fn a_falling_tick_starts_a_new_cluster() {
+        let cal = TofCalParams {
+            a: 0.0007018860047,
+            b: -14.661869181,
+            dt_bin: 0.025,
+        };
+        let pts: Vec<RawTofPoint> = [1_201_764, 1_201_768, 1_201_772, 1_201_760, 1_201_764]
+            .iter()
+            .map(|&tick| RawTofPoint { tick, count: 1000 })
+            .collect();
+        let centroids = centroid_tof_points(&pts, cal);
+        assert_eq!(centroids.len(), 2);
     }
 
     #[test]

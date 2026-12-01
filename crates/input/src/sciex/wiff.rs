@@ -193,20 +193,29 @@ pub(crate) fn parse_tof_calibration(
 }
 
 /// Parse `MethodSubtree/Method1/DeviceMethod0/SWATHMethod` isolation windows `(start, end)`.
-pub(crate) fn parse_swath_windows(data: &[u8]) -> Vec<(f64, f64)> {
+///
+/// The n-th window belongs to the n-th MS2 experiment, so a record with a non-finite or empty
+/// range is an error naming the record: dropping it would give every later experiment its
+/// neighbour's isolation window.
+pub(crate) fn parse_swath_windows(data: &[u8]) -> Result<Vec<(f64, f64)>, String> {
     if data.len() < 40 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let n_windows = usize::from(LittleEndian::read_u16(&data[38..40]));
     let mut out = Vec::with_capacity(n_windows);
-    for rec in data[40..].chunks_exact(20).take(n_windows) {
+    for (k, rec) in data[40..].chunks_exact(20).take(n_windows).enumerate() {
         let lo = LittleEndian::read_f64(&rec[0..8]);
         let hi = LittleEndian::read_f64(&rec[8..16]);
-        if lo.is_finite() && hi.is_finite() && hi > lo {
-            out.push((lo, hi));
+        if !(lo.is_finite() && hi.is_finite() && hi > lo) {
+            return Err(format!(
+                "SWATH window {} of {n_windows} in the method has an invalid m/z range \
+                 ({lo} to {hi}); the isolation windows of this run cannot be assigned",
+                k + 1
+            ));
         }
+        out.push((lo, hi));
     }
-    out
+    Ok(out)
 }
 
 fn parse_experiment_ms_level(header: &[u8]) -> Option<u8> {
@@ -282,6 +291,7 @@ pub(crate) fn load_wiff_metadata<R: Read + Seek>(
 
     let swath_windows = read_stream(cf, "/MethodSubtree/Method1/DeviceMethod0/SWATHMethod")
         .map(|b| parse_swath_windows(&b))
+        .transpose()?
         .unwrap_or_default();
 
     let n_exp = count_period_experiments(cf).max(if swath_windows.is_empty() {
@@ -392,7 +402,23 @@ mod tests {
         LittleEndian::write_f64(&mut sw[68..76], 412.5);
         LittleEndian::write_f32(&mut sw[76..80], 5.0);
 
-        let wins = parse_swath_windows(&sw);
+        let wins = parse_swath_windows(&sw).unwrap();
         assert_eq!(wins, vec![(399.5, 406.5), (405.5, 412.5)]);
+    }
+
+    #[test]
+    fn a_zero_width_swath_window_fails_the_read_naming_the_record() {
+        let mut sw = vec![0u8; 40 + 3 * 20];
+        LittleEndian::write_u16(&mut sw[38..40], 3);
+        for (k, (lo, hi)) in [(399.5, 406.5), (406.0, 406.0), (405.5, 412.5)]
+            .into_iter()
+            .enumerate()
+        {
+            let at = 40 + 20 * k;
+            LittleEndian::write_f64(&mut sw[at..at + 8], lo);
+            LittleEndian::write_f64(&mut sw[at + 8..at + 16], hi);
+        }
+        let e = parse_swath_windows(&sw).unwrap_err();
+        assert!(e.contains("SWATH window 2 of 3") && e.contains("406 to 406"), "{e}");
     }
 }

@@ -737,3 +737,26 @@ fn dia_refuses_the_searches_without_its_window_and_ms1_gate() {
         assert!(stderr.contains(message), "{extra:?}: {stderr}");
     }
 }
+
+#[test]
+fn crosslink_rescoring_writes_the_search_score_and_no_class_pins() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pin_path = dir.path().join("s.pin");
+    let out = base_cmd(
+        "test-fixtures/test.mgf.gz",
+        "test-fixtures/BSA.fasta",
+        &pin_path,
+    )
+    .args(["--xl", "DSSO", "--rescore"])
+    .output()
+    .expect("run andes --xl --rescore");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "stderr: {stderr}");
+    let table = std::fs::read_to_string(dir.path().join("s.xl.tsv")).expect("CSM table");
+    let header: Vec<&str> = table.lines().next().unwrap_or("").split('\t').collect();
+    let at = |c: &str| header.iter().position(|h| *h == c);
+    assert_eq!(at("search_score"), at("score_source").map(|i| i + 1));
+    for gone in ["s.xl.intra.pin", "s.xl.inter.pin"] {
+        assert!(!dir.path().join(gone).exists(), "{gone}");
+    }
+}

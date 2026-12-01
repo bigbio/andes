@@ -46,15 +46,46 @@ fn substitutions(a: &[u8], b: &[u8]) -> usize {
     a.iter().zip(b).filter(|(x, y)| x != y).count()
 }
 
-/// For each of `peptides` (folded), the accessions of the proteins of `db` holding a
-/// cleavage-bounded window within `NEAR_COPY_MAX_SUBSTITUTIONS` substitutions of it, at most
-/// `cap` per peptide. A window starts at the protein N-terminus or after K/R and ends at the
-/// C-terminus or on K/R (tryptic and Lys-C peptides; the cohort's cross-link searches).
+/// For each of `peptides` (folded), the accessions of the proteins of the FASTA file `db`
+/// holding a near-copy of it, as [`near_copies_in`].
 pub(crate) fn near_copies(
     db: &Path,
     peptides: &[Vec<u8>],
     cap: usize,
 ) -> Result<Vec<Vec<String>>, String> {
+    let text =
+        std::fs::read_to_string(db).map_err(|e| format!("cannot read {}: {e}", db.display()))?;
+    let mut proteins: Vec<(String, Vec<u8>)> = Vec::new();
+    for line in text.lines() {
+        if let Some(h) = line.strip_prefix('>') {
+            proteins.push((
+                h.split_whitespace().next().unwrap_or("").to_string(),
+                Vec::new(),
+            ));
+        } else if let Some((_, seq)) = proteins.last_mut() {
+            seq.extend_from_slice(line.trim().as_bytes());
+        }
+    }
+    Ok(near_copies_in(
+        proteins
+            .iter()
+            .filter(|(a, _)| !a.is_empty())
+            .map(|(a, s)| (a.as_str(), s.as_slice())),
+        peptides,
+        cap,
+    ))
+}
+
+/// For each of `peptides` (folded), the accessions of `proteins` (accession and sequence)
+/// holding a cleavage-bounded window within `NEAR_COPY_MAX_SUBSTITUTIONS` substitutions of it,
+/// at most `cap` per peptide. A window starts at the protein N-terminus or after K/R and ends
+/// at the C-terminus or on K/R (tryptic and Lys-C peptides; the cross-link searches this
+/// check was measured on).
+pub(crate) fn near_copies_in<'p>(
+    proteins: impl Iterator<Item = (&'p str, &'p [u8])>,
+    peptides: &[Vec<u8>],
+    cap: usize,
+) -> Vec<Vec<String>> {
     let mut index: HashMap<(usize, usize, &[u8]), Vec<u32>> = HashMap::new();
     let mut lengths: HashSet<usize> = HashSet::new();
     for (i, p) in peptides.iter().enumerate() {
@@ -71,9 +102,7 @@ pub(crate) fn near_copies(
     }
     let max_len = lengths.iter().copied().max().unwrap_or(0);
     let mut out: Vec<Vec<String>> = vec![Vec::new(); peptides.len()];
-    let text =
-        std::fs::read_to_string(db).map_err(|e| format!("cannot read {}: {e}", db.display()))?;
-    let mut scan = |accession: &str, seq: &[u8]| {
+    for (accession, seq) in proteins {
         let seq: Vec<u8> = seq
             .iter()
             .filter(|b| b.is_ascii_alphabetic())
@@ -114,24 +143,8 @@ pub(crate) fn near_copies(
                 }
             }
         }
-    };
-    let mut accession = String::new();
-    let mut seq: Vec<u8> = Vec::new();
-    for line in text.lines() {
-        if let Some(h) = line.strip_prefix('>') {
-            if !accession.is_empty() {
-                scan(&accession, &seq);
-            }
-            accession = h.split_whitespace().next().unwrap_or("").to_string();
-            seq.clear();
-        } else {
-            seq.extend_from_slice(line.trim().as_bytes());
-        }
     }
-    if !accession.is_empty() {
-        scan(&accession, &seq);
-    }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -161,5 +174,16 @@ mod tests {
         );
         let capped = near_copies(&db, &[b"TLDEAGHSK".to_vec()], 1).unwrap();
         assert_eq!(capped[0].len(), 1);
+        let in_memory = [
+            ("P1", b"MKTLDEAGHSKR".as_slice()),
+            ("P2", b"AKTIDEAGNSKR".as_slice()),
+            ("P3", b"AKTWWWWWWSKR".as_slice()),
+            ("P4", b"ATIDEAGHSKR".as_slice()),
+        ];
+        assert_eq!(
+            near_copies_in(in_memory.into_iter(), &[b"TLDEAGHSK".to_vec()], 8),
+            hits,
+            "the proteins held in memory give the copies the FASTA file gives"
+        );
     }
 }

@@ -1,14 +1,14 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::cli::Cli;
 use model::Spectrum;
 use search::crosslinks::{Csm, PeptideHit, XlCandidates, XlPeptide, XlSpectrumResult};
+use std::collections::BTreeMap;
 use xl::crosslinker::Crosslinker;
 use xl::crosslinker::{LinkForm, MAX_STUBS};
 use xl::decoy::PairClass;
 use xl::fdr::ClassCounts;
-use xl::rollup::{as_items, group_by, split_q_values, Group, Item, LinkClass};
+use xl::rollup::{as_items, split_q_values, Group, Item, LinkClass};
 
 pub(crate) struct XlRun {
     pub linker: Crosslinker,
@@ -191,7 +191,6 @@ pub(crate) fn write_xl_pin(
     runs: &[XlRun],
     prepared: &PreparedSearch,
     run_of: &dyn Fn(usize) -> String,
-    intra: Option<bool>,
     ms2: Option<&[Option<crate::xl::ms2::Ms2Row>]>,
 ) -> std::io::Result<usize> {
     let mut w = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -207,9 +206,6 @@ pub(crate) fn write_xl_pin(
     let mut n = 0;
     for (ri, r) in results.iter().enumerate() {
         let Some(c) = &r.csm else { continue };
-        if intra.is_some_and(|i| i != c.intra) {
-            continue;
-        }
         let spec = &spectra[r.spec_idx];
         let run = &runs[r.linker];
         let table = &run.table;
@@ -257,53 +253,6 @@ pub(crate) fn write_xl_pin(
     Ok(n)
 }
 
-pub(crate) fn percolator_scores(
-    cli: &Cli,
-    pin: &Path,
-    results: &[XlSpectrumResult],
-) -> Result<Vec<Option<f64>>, Box<dyn std::error::Error>> {
-    let backend = output::resolve_backend(
-        cli.percolator_bin.as_deref(),
-        cli.percolator_docker,
-        &cli.percolator_image,
-    )
-    .map_err(|e| format!("{e}"))?;
-    let user_args: Vec<String> = cli
-        .percolator_args
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
-    let extra = output::percolator_args_with_threads(&user_args, cli.threads);
-    let t = std::time::Instant::now();
-    let targets =
-        output::run_percolator_pooled(&backend, pin, &extra).map_err(|e| format!("{e}"))?;
-    let decoy_text = std::fs::read_to_string(output::decoy_results_path(pin))?;
-    let decoys = output::parse_psm_results(&decoy_text).map_err(|e| format!("{e}"))?;
-    let mut missing = 0usize;
-    let scores: Vec<Option<f64>> = results
-        .iter()
-        .map(|r| {
-            r.csm.as_ref()?;
-            let id = spec_id(r);
-            let row = targets.get(&id).or_else(|| decoys.get(&id))?;
-            if row.score.is_none() {
-                missing += 1;
-            }
-            row.score
-        })
-        .collect();
-    log::info!(
-        target: "xl",
-        "Percolator ({}): {} target and {} decoy rows scored, {missing} CSMs without a score \
-         [{:.2}s]",
-        backend.describe(),
-        targets.len(),
-        decoys.len(),
-        t.elapsed().as_secs_f64()
-    );
-    Ok(scores)
-}
-
 fn rp_side(h: &PeptideHit, table: &XlCandidates, prepared: &PreparedSearch) -> String {
     let p = &table.peptides()[h.pep as usize];
     let mut v: Vec<String> = accessions_of(p, p.occurrences_at(&h.site), prepared)
@@ -342,8 +291,14 @@ pub(crate) fn pair_keys(
     prepared: &PreparedSearch,
 ) -> (String, String) {
     (
-        pair_key(rp_side(&c.alpha, table, prepared), rp_side(&c.beta, table, prepared)),
-        pair_key(ppi_side(&c.alpha, table, prepared), ppi_side(&c.beta, table, prepared)),
+        pair_key(
+            rp_side(&c.alpha, table, prepared),
+            rp_side(&c.beta, table, prepared),
+        ),
+        pair_key(
+            ppi_side(&c.alpha, table, prepared),
+            ppi_side(&c.beta, table, prepared),
+        ),
     )
 }
 
@@ -358,16 +313,19 @@ pub(crate) struct Levels {
     pub ppi_q: Vec<Option<f64>>,
 }
 
+/// The levels of a search's CSMs: `score` and `link` are each result row's score and link
+/// class (`InterAmbiguous` once rescoring has split it off).
 pub(crate) fn roll_up(
     results: &[XlSpectrumResult],
     score: &[Option<f64>],
+    link: &[LinkClass],
     runs: &[XlRun],
     prepared: &PreparedSearch,
 ) -> Levels {
     let mut csm_items = Vec::new();
     let mut csm_rows = Vec::new();
     let mut ppi_of_csm = Vec::new();
-    for (i, (r, s)) in results.iter().zip(score).enumerate() {
+    for (i, ((r, s), link)) in results.iter().zip(score).zip(link).enumerate() {
         let (Some(c), Some(s)) = (&r.csm, s) else {
             continue;
         };
@@ -376,7 +334,7 @@ pub(crate) fn roll_up(
             key: rp_key,
             score: *s,
             class: c.class,
-            link: LinkClass::of(c.intra, c.homotypic),
+            link: *link,
             n_csms: 1,
         });
         ppi_of_csm.push(ppi_key);
@@ -407,11 +365,11 @@ pub(crate) fn levels_of(
         })
         .collect();
     let csm_q = split_q_values(&csm_groups, |_| true);
-    let rp = group_by(&csm_items, |_, it| it.key.clone());
+    let rp = group_by_q(&csm_items, &csm_q);
     let rp_q = split_q_values(&rp, |_| true);
     let rp_q2 = split_q_values(&rp, |g| g.n_csms >= 2);
     let rp_items = as_items(&rp, |g| ppi_of_csm[g.best].clone());
-    let ppi = group_by(&rp_items, |_, it| it.key.clone());
+    let ppi = group_by_q(&rp_items, &rp_q);
     let ppi_q = split_q_values(&ppi, |g| g.link == LinkClass::Inter);
     Levels {
         csm_items,
@@ -423,6 +381,38 @@ pub(crate) fn levels_of(
         ppi,
         ppi_q,
     }
+}
+
+/// Group `items` by key, as `xl::rollup::group_by`, but take each group's best member, and
+/// with it the group's score and link class, by the members' own class-wise q-values `q`
+/// (lowest first, a higher score breaking a tie). One residue pair or protein pair can hold
+/// members of more than one link class (an intra-link and the homotypic link of the same two
+/// sites, an inter-link and a near-copy one), and with `--rescore` each class is on its own
+/// model's scale or keeps the pair score, so raw scores cannot be compared across them.
+fn group_by_q(items: &[Item], q: &[Option<f64>]) -> Vec<Group> {
+    let rank = |i: usize| q.get(i).copied().flatten().unwrap_or(f64::INFINITY);
+    let mut groups: BTreeMap<&str, Group> = BTreeMap::new();
+    for (i, it) in items.iter().enumerate() {
+        let g = groups.entry(it.key.as_str()).or_insert_with(|| Group {
+            key: it.key.clone(),
+            score: it.score,
+            class: it.class,
+            link: it.link,
+            n_members: 0,
+            n_csms: 0,
+            best: i,
+        });
+        g.n_members += 1;
+        g.n_csms += it.n_csms;
+        let (r, best) = (rank(i), rank(g.best));
+        if r < best || (r == best && it.score > g.score) {
+            g.score = it.score;
+            g.class = it.class;
+            g.link = it.link;
+            g.best = i;
+        }
+    }
+    groups.into_values().collect()
 }
 
 fn counts_line(classes: impl Iterator<Item = (PairClass, LinkClass, Option<f64>)>) -> String {
@@ -541,3 +531,7 @@ pub(crate) fn write_levels(
     }
     w.flush()
 }
+
+#[cfg(test)]
+#[path = "fdr/tests/fdr.rs"]
+mod tests;

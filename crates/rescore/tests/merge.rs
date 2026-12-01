@@ -1,6 +1,6 @@
 use rescore::{
     fmt_fixed, fmt_g, merge_folds, normalize_fold_scores, read_pin, write_results, write_weights,
-    CvResult, MemLimit, Pin, Results,
+    CvResult, MemLimit, Pin, Results, MIN_FOLD_DECOYS,
 };
 use std::path::PathBuf;
 
@@ -262,4 +262,17 @@ fn weights_file_readable_by_init_weights_reader() {
         text.lines().nth(7).unwrap(),
         "-1.814\t0.0417\t-0.2749\t-0.0547"
     );
+}
+
+#[test]
+fn a_fold_rescales_only_from_min_fold_decoys_decoys_on() {
+    let fold = |decoys: usize| {
+        let mut s: Vec<f64> = (0..50).map(|i| 10.0 + i as f64 * 0.1).collect();
+        let mut d = vec![false; s.len()];
+        s.extend((0..decoys).map(|i| i as f64 * 0.1));
+        d.extend(std::iter::repeat_n(true, decoys));
+        normalize_fold_scores(&s, &d, 0.01).1
+    };
+    assert!(fold(MIN_FOLD_DECOYS - 1) <= 0.0);
+    assert!(fold(MIN_FOLD_DECOYS) > 0.0);
 }

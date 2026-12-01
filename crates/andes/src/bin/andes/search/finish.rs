@@ -9,7 +9,7 @@ use model::Spectrum;
 use rayon::prelude::*;
 use search::TopNQueue;
 
-use super::outputs::{PsmTables, release_at_exit, write_proteoform_table, write_search_tsv};
+use super::outputs::{release_at_exit, write_proteoform_table, write_search_tsv, PsmTables};
 use super::*;
 use crate::cli::Cli;
 use crate::quant::run::QuantCollector;
@@ -872,7 +872,6 @@ pub(super) fn write_pin_and_rescore(
             output_pin_path: &output_pin_path,
             spectrum_path: &spectrum_path,
             scratch_dir: &scratch_dir,
-            use_native,
             use_percolator,
             free_peaks: fact_rows.is_some(),
             has_site_claims,

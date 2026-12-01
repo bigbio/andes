@@ -94,7 +94,33 @@ fn percolator_options_need_an_external_percolator() {
         &["--rescore", "--percolator-image", "other:1"],
         "--percolator-image has no effect without --percolator-docker",
     );
-    accepted(&["--xl", "DSSO", "--percolator-args=--maxiter 3"]);
+    rejected(
+        &["--xl", "DSSO", "--percolator-args=--maxiter 3"],
+        "native rescoring takes no percolator_args",
+    );
+}
+
+#[test]
+fn crosslink_rescoring_follows_the_engine_rule_of_psms() {
+    accepted(&["--xl", "DSSO", "--rescore"]);
+    accepted(&[
+        "--xl",
+        "DSSO",
+        "--rescore",
+        "--percolator-bin",
+        "/opt/percolator",
+        "--percolator-args=--maxiter 3",
+    ]);
+    let cli = args(&["--xl", "DSSO", "--rescore"]);
+    assert!(cli.rescore && !cli.external_percolator());
+    for removed in ["--xl-rescore-intra", "--xl-rescore-inter"] {
+        let err = Wrap::try_parse_from(["andes", "--xl", "DSSO", removed]).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            clap::error::ErrorKind::UnknownArgument,
+            "{removed}"
+        );
+    }
 }
 
 #[test]
@@ -196,7 +222,9 @@ fn xl_quantification_rejects_two_inputs_that_share_a_run_name() {
         ];
         argv.extend_from_slice(extra);
         let mut cli = args(&argv);
-        super::inputs::prepare_run(&mut cli).map(|_| ()).map_err(|e| e.to_string())
+        super::inputs::prepare_run(&mut cli)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     };
     for quantified in [&["--lfq"][..], &["--lfq", "--mbr"]] {
         let e = run(quantified).expect_err("two runs named `sample`");

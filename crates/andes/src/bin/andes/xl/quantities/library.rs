@@ -309,7 +309,7 @@ pub(super) fn build(
             run,
             rt,
             scan: spec.scan.unwrap_or(0),
-            score: search.score[row].unwrap_or(f64::NEG_INFINITY),
+            score: search.search_score[row].unwrap_or(f64::NEG_INFINITY),
             site_margin: site_margin_of(csm),
         });
     }

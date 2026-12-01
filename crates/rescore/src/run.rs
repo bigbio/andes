@@ -11,7 +11,7 @@ use crate::write::{write_results, write_weights, Results};
 use std::collections::HashMap;
 use std::path::Path;
 
-const FOLDS: usize = 3;
+use crate::FOLDS;
 const SEPARATION: &str =
     "Error in the input data: too good separation between target and decoy PSMs.\nTerminating.";
 

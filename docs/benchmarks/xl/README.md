@@ -45,10 +45,13 @@ The quantification of cross-links has its own benchmark in [`quant/`](quant/READ
 
 - `true@1%`: true CSMs at andes q ≤ 1 %;
 - `fdp`: the actual false share of those CSMs;
-- `wcls`: the worst actual false share of any link class with at least 50 accepted CSMs;
+- `wcls`: the worst actual false share of any link class (inter_ambiguous included) with at
+  least 50 accepted CSMs;
 - `@act`: the true CSMs at an actual false share of 1 %, ranked by the andes score, with
   each set of tied scores taken whole. This measures the score independently of the FDR
-  estimate.
+  estimate. It is taken within each link class (intra, homotypic, inter, inter_ambiguous)
+  and summed, because with `--rescore` the classes are scored by different models whose
+  scores are not on one scale. Numbers recorded before this rule ranked all classes together.
 
 ## What xiSEARCH does that the andes crosslink search did not
 

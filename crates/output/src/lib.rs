@@ -8,7 +8,10 @@ pub mod tsv;
 pub use tsv::{write_tsv, write_tsv_to};
 
 pub mod pin;
-pub use pin::{emitted_row_candidates, emitted_row_evidence, format_spec_id, spec_id_run, write_pin, write_pin_to};
+pub use pin::{
+    emitted_row_candidates, emitted_row_evidence, format_spec_id, spec_id_run, write_pin,
+    write_pin_to,
+};
 
 pub mod statistics;
 pub use statistics::{
@@ -29,8 +32,8 @@ pub mod rt;
 pub use rt::{populate_rt_features, populate_rt_features_per_run};
 
 pub mod provenance;
-pub use provenance::populate_provenance_features;
 pub use fdr::class::{apply_class_fdr, ClassCount, Cutoffs};
+pub use provenance::populate_provenance_features;
 
 pub mod isobaric;
 pub use isobaric::share_isobaric_references;
@@ -39,26 +42,29 @@ pub mod ipf;
 mod spectra;
 pub use fdr::knockoff::{apply_knockoff_fdr, KnockoffCount, KnockoffOutcome};
 pub use fdr::sites::{site_claims, write_sites_tsv, SiteCount, SiteOutcome, SiteRow};
+pub use glycopeptides::rt::populate_glyco_rt_features;
 pub use protein::groups::{write_pg_parquet, FeatureCounts};
-pub use protein::quantities::ProteinQuant;
 pub use protein::inference::{
     infer_protein_groups, write_protein_groups_tsv, GroupAt, Inference, ProteinGroup,
 };
 pub use protein::proteoforms::{proteoform_table, write_proteoform_tsv, QuantSummary};
-pub use glycopeptides::rt::populate_glyco_rt_features;
+pub use protein::quantities::ProteinQuant;
 
 pub mod offsets;
 pub mod percolator;
 pub use percolator::{
     apply_per_run_q, decoy_results_path, parse_psm_results, pep_is_degenerate,
-    percolator_args_with_threads, resolve_backend, run_percolator, run_percolator_pooled,
-    run_percolator_with_decoys, score_all_rows, PercolatorBackend, PercolatorError, PercolatorPsm,
-    PsmResultReader, PsmResultRow, RowScores, read_psm_results, DEFAULT_PERCOLATOR_IMAGE,
+    percolator_args_with_threads, read_psm_results, resolve_backend, run_percolator,
+    run_percolator_pooled, run_percolator_with_decoys, score_all_rows, PercolatorBackend,
+    PercolatorError, PercolatorPsm, PsmResultReader, PsmResultRow, RowScores,
+    DEFAULT_PERCOLATOR_IMAGE,
 };
-pub use rescore::{run as run_native_percolator, MemLimit, Sizing};
+pub use rescore::{
+    run as run_native_percolator, MemLimit, Sizing, FOLDS as RESCORE_FOLDS, MIN_FOLD_DECOYS,
+};
 pub(crate) mod rows;
-pub use rows::emitted_rows;
 pub use glycopeptides::pin::write_glyco_pin;
+pub use rows::emitted_rows;
 
 pub mod quantities;
 pub use quantities::{
@@ -67,21 +73,21 @@ pub use quantities::{
     ModRecord, QuantId, TmtRow, TransferInfo, UnmixMeta,
 };
 
-pub mod extract;
 pub mod decoys;
-pub mod tmt;
+pub mod extract;
 pub mod library;
 pub mod ms1;
 pub mod ms2;
+pub mod tmt;
 
-pub mod features;
-pub mod mbr;
-pub mod versioned;
 pub mod crosslinks;
-pub mod fdr;
-pub mod protein;
-pub mod glycopeptides;
 pub mod dia;
+pub mod fdr;
+pub mod features;
+pub mod glycopeptides;
+pub mod mbr;
+pub mod protein;
+pub mod versioned;
 pub use features::{
     write_feature_parquet, FeatureGroup, FeatureParquetWriter, FeatureRecord, ProteinPosition,
 };

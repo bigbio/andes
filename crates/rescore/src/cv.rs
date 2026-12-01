@@ -9,7 +9,7 @@ use crate::svm::{mfn_from, warm_scores, Examples, MfnOpts, Rows, GRAM_BYTES};
 use rayon::prelude::*;
 use std::sync::Arc;
 
-const FOLDS: usize = 3;
+use crate::FOLDS;
 
 const GRID_ITERATIONS: usize = 3;
 

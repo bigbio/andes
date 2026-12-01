@@ -249,6 +249,8 @@ pub fn write_pass2_with(path: &Path, t: &Pass2Table, meta: &[(&str, String)]) ->
             || q.area.len() != q.mz.len()
             || q.area.len() != q.pred.len()
             || q.area.len() != q.own.len()
+            || q.offsets.first() != Some(&0)
+            || q.offsets.windows(2).any(|w| w[1] < w[0])
             || q.offsets.last() != Some(&q.area.len()))
     {
         return Err(format!(
@@ -550,10 +552,18 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
                     }));
                 }
             }
-            _ => {
+            [None, None, None] => {
                 for _ in 0..b.num_rows() {
                     q.push_row(std::iter::empty());
                 }
+            }
+            _ => {
+                return Err(format!(
+                    "{}: per-ion columns incomplete: {} needs all of {}",
+                    path.display(),
+                    ION_QUANT_COLUMNS.iter().zip(&lists).filter(|(_, l)| l.is_some()).map(|(n, _)| *n).collect::<Vec<_>>().join(", "),
+                    ION_QUANT_COLUMNS.join(", ")
+                ));
             }
         }
         let place = PLACE_COLUMNS.map(|n| b.column_by_name(n));
@@ -719,5 +729,39 @@ mod tests {
         assert_eq!(r.quant_ions.row(n - 1).len(), (n - 1) % 4);
         t.quant_ions.push_row([(1.0, 1.0, 1.0, 1.0, 1.0, 1.0)]);
         assert!(write_pass2(&p, &t).is_err(), "per-ion rows of the wrong count");
+    }
+
+    #[test]
+    fn decreasing_per_ion_offsets_are_an_error_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = table();
+        t.quant_ions.offsets = vec![0, 3, 2, 3];
+        assert!(write_pass2(&dir.path().join("run.parquet"), &t).is_err());
+    }
+
+    #[test]
+    fn a_file_with_some_per_ion_columns_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let (full, part) = (dir.path().join("full.parquet"), dir.path().join("part.parquet"));
+        write_pass2(&full, &table()).unwrap();
+        let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(&full).unwrap()).unwrap();
+        let kv = builder.metadata().file_metadata().key_value_metadata().cloned();
+        let props = parquet::file::properties::WriterProperties::builder().set_key_value_metadata(kv).build();
+        let reader = builder.build().unwrap();
+        let mut writer = None;
+        for b in reader {
+            let mut b = b.unwrap();
+            b.remove_column(b.schema().index_of(ION_QUANT_COLUMNS[1]).unwrap());
+            writer
+                .get_or_insert_with(|| {
+                    let f = File::create(&part).unwrap();
+                    parquet::arrow::ArrowWriter::try_new(f, b.schema(), Some(props.clone())).unwrap()
+                })
+                .write(&b)
+                .unwrap();
+        }
+        writer.unwrap().close().unwrap();
+        let e = read_pass2(&part, None).unwrap_err();
+        assert!(e.contains("per-ion columns incomplete"), "{e}");
     }
 }

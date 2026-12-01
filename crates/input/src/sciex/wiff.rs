@@ -162,15 +162,19 @@ pub(crate) fn parse_idx(data: &[u8]) -> Result<Vec<IdxRecord>, String> {
 }
 
 /// Checks that the `Idx` records describe a plausible `.wiff.scan` layout of `scan_file_len`
-/// bytes: the blocks of non-empty records start at non-decreasing offsets and end within the
-/// file. Offsets are read as `u32`, so a file past 4 GiB, or a misread record layout, fails here
-/// naming the 1-based scan instead of yielding empty or garbage spectra. Records of size 0 hold
-/// no block and are not checked.
+/// bytes: the blocks of non-empty records start at non-decreasing offsets inside the file, and
+/// every block but the last ends within it. The last block may run past the end of the file:
+/// real files cut its trailing end marker short (on PXD030304 run 190115_9131_004HL_007L9 the
+/// last block's recorded end lies 4 bytes past the end of the file), and the block reader clamps
+/// that read. Offsets are read as `u32`, so a file past 4 GiB, or a misread record layout, fails
+/// here naming the 1-based scan instead of yielding empty or garbage spectra. Records of size 0
+/// hold no block and are not checked.
 pub(crate) fn check_scan_layout(
     idx: &[IdxRecord],
     scan_file_header_bytes: u64,
     scan_file_len: u64,
 ) -> Result<(), String> {
+    let last = idx.iter().rposition(|r| r.scan_size > 0);
     let mut prev_offset = 0u64;
     for (k, rec) in idx.iter().enumerate().filter(|(_, r)| r.scan_size > 0) {
         if rec.scan_offset < prev_offset {
@@ -181,10 +185,16 @@ pub(crate) fn check_scan_layout(
                 rec.scan_offset
             ));
         }
-        let end = scan_file_header_bytes
-            .saturating_add(rec.scan_offset)
-            .saturating_add(rec.scan_size);
-        if end > scan_file_len {
+        let start = scan_file_header_bytes.saturating_add(rec.scan_offset);
+        if start >= scan_file_len {
+            return Err(format!(
+                "scan {} starts at byte {start}, past the end of the {scan_file_len}-byte \
+                 .wiff.scan file; the scan index does not match the file",
+                k + 1
+            ));
+        }
+        let end = start.saturating_add(rec.scan_size);
+        if end > scan_file_len && Some(k) != last {
             return Err(format!(
                 "scan {} ends at byte {end}, past the end of the {scan_file_len}-byte .wiff.scan \
                  file; the scan index does not match the file",
@@ -459,13 +469,21 @@ mod tests {
 
     #[test]
     fn a_scan_record_past_the_end_of_the_scan_file_fails_naming_the_scan() {
-        let idx = [idx_record(0, 100), idx_record(100, 0), idx_record(100, 60)];
+        let idx = [idx_record(0, 100), idx_record(100, 60), idx_record(160, 0), idx_record(160, 30)];
         let e = check_scan_layout(&idx, 48, 200).unwrap_err();
         assert!(
-            e.contains("scan 3 ends at byte 208") && e.contains("200-byte"),
+            e.contains("scan 2 ends at byte 208") && e.contains("200-byte"),
             "{e}"
         );
-        assert!(check_scan_layout(&idx, 48, 208).is_ok());
+        assert!(check_scan_layout(&idx, 48, 238).is_ok());
+    }
+
+    #[test]
+    fn the_last_block_may_run_past_the_end_of_the_scan_file_but_must_start_inside_it() {
+        let idx = [idx_record(0, 100), idx_record(100, 60)];
+        assert!(check_scan_layout(&idx, 48, 204).is_ok());
+        let e = check_scan_layout(&idx, 48, 148).unwrap_err();
+        assert!(e.contains("scan 2 starts at byte 148"), "{e}");
     }
 
     #[test]

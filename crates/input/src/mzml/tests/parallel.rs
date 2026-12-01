@@ -288,6 +288,8 @@ fn a_malformed_param_group_header_is_an_error_not_a_partial_group_map() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("malformed.mzML");
     std::fs::write(&path, xml).expect("write");
-    let e = crate::mzml::parallel::header_param_groups(&path).unwrap_err();
+    let Err(e) = crate::mzml::parallel::header_param_groups(&path) else {
+        panic!("a malformed header must be an error");
+    };
     assert!(e.to_string().contains("malformed mzML header"), "{e}");
 }

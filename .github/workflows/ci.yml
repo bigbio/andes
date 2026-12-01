@@ -103,7 +103,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: clippy (sciex feature)
-        run: cargo clippy --locked -p input -p andes --all-targets --features andes/sciex -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --features andes/sciex -- -D warnings
 
   benchmarks:
     name: Benchmarks (Python)

@@ -1,10 +1,14 @@
 """ion_interf_diag.py <quant_dir> <dia_quant.parquet> <out_dir>: does evidence inside a run predict the
-interference that the cross-run fit of ion_offset.py identifies?
+offset that the cross-run fit of ion_offset.py assigns to each ion?
+
+The fit does not identify that offset: P + c and b - c s fit the same areas for any c, and the
+fit's start picks one solution. rel is a relative offset under that convention, not
+interference ground truth (README, 2026-11-30 (5)).
 
 Each of a precursor's 8 quantity ions gets its relative interference rel = b / mean area and that
-estimate's sampling variance from the cross-run fit P[r] s[i] + b[i]. Only ions whose estimate is
-well determined (sampling variance below the study prior tau2, which needs a precursor that
-changes over the runs) are scored. For each within-run feature the script prints its Spearman
+estimate's sampling variance given the fitted P, from the cross-run fit P[r] s[i] + b[i]. Only
+ions whose sampling variance is below the study prior tau2 are scored. For each within-run
+feature the script prints its Spearman
 correlation with rel and the mean rel per feature quintile:
 
   corr_med    median over the runs of the ion's co-elution correlation (quant_ion_corr)

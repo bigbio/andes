@@ -567,30 +567,37 @@ analyte the ion carries in every run:
 | b shrunk, precursor's own ions | 0.2328–0.2341 | 0.222–0.223 / 0.247–0.249 / 0.384–0.385 | 0.94 / −1.76 | 0.153 | 0.2155–0.2157 | 0.200–0.201 / 0.247–0.248 / 0.354–0.357 | 0.91 / −1.86 | 0.145 |
 | P sum(s), b = 0 | 0.2225–0.2238 | 0.205–0.206 / 0.257–0.259 / 0.406–0.411 | 0.91 / −1.79 | 0.146–0.147 | 0.2056–0.2061 | 0.185–0.186 / 0.254 / 0.395–0.397 | 0.92 / −1.79 | 0.135–0.136 |
 
-- Removing b takes the module's ratios to the expected 1 / −2, so the remaining compression is
-  additive interference that repeats in every run, as `error_parts.py` suggested.
-- Six runs do not determine b. Where a precursor does not change, b is not identified at all,
-  and every estimate of it, shrunk by its sampling variance or not, adds noise to the human
+- Removing b takes the module's ratios to the expected 1 / −2. That does not show that the
+  compression is additive interference: the model does not identify b (review). For any c,
+  P + c and b − c s fit the same areas, and the fold change depends on c (P = (1, 2, 3),
+  s = (1, 2), b = (1, 2) and P = (2, 3, 4), b = 0 give the same areas, fold changes 3 and 2).
+  The bound b ≤ the ion's smallest area does not remove that freedom. The fit's start (P at the
+  summed areas, b = 0) picks one solution, so the b of each arm is a convention, not a
+  measurement. Only the differences of b / s between the ions of one precursor are identified.
+- Every estimate of b, shrunk by its sampling variance or not, adds noise to the human
   precursors (|ε| 0.184 to 0.22). The best arm improves E. coli by 0.03 on both studies and
   loses 0.033 and 0.028 on the median. The study prior (τ² 0.33 module, 0.20 PXD071205) is
-  smaller than the median sampling variance of an intercept (0.64 and 0.44).
-- A useful interference estimate has to come from evidence inside a run, where it does not need
-  the precursor to change. The cross-run fit can label it: on precursors that change, b is
-  identified.
-- **The per-ion evidence the pass-2 table stores barely predicts those labels**
-  (`ion_interf_diag.py`, seed 42). On the ions whose b is well determined (sampling variance
-  below τ²: 27.6 % and 27.0 % of ions), the Spearman correlation with b / mean area is −0.05 and
+  smaller than the median sampling variance of an intercept (0.64 and 0.44); that variance is
+  conditional on the fitted P and does not measure the translation freedom above.
+- An interference estimate has to come from evidence inside a run, or from an external anchor
+  (a fragment known to be clean, a known abundance ratio). The b of the cross-run fit is a
+  relative offset under the fit's convention, not interference ground truth, so the diagnostics
+  below test whether stored features predict that offset, not whether they predict
+  interference.
+- **The per-ion evidence the pass-2 table stores barely predicts those offsets**
+  (`ion_interf_diag.py`, seed 42). On the ions whose b has a small sampling variance given the
+  fitted P (below τ²: 27.6 % and 27.0 % of ions), the Spearman correlation with b / mean area is −0.05 and
   −0.14 for the median co-elution correlation (PXD071205 quintile means 0.45 to 0.21), +0.01 and
   −0.06 for its minimum, −0.02 and 0.00 for the background fraction, +0.05 and 0.00 for the
-  predicted-intensity rank, and +0.07 and +0.10 for the cross-run share deviation. The labels
+  predicted-intensity rank, and +0.07 and +0.10 for the cross-run share deviation. The offsets
   are biased up as well: their median is 0.33 and 0.24, and noise in P flattens the fitted
   slope, which raises the intercept (the overshoot of "areas less b" on PXD071205, log2 E
   −2.16). A learned interference model needs richer per-ion evidence (fragments shared with
   co-eluting precursors, the ion's trace against the precursor's consensus shape in each run)
-  and labels corrected for that bias.
+  and labels with an external anchor.
 - **Per-run trace features do not predict them either** (`ion_interf_trace.py`, the trace tables
   of the throwaway build, module, seed 42; on PXD071205 the trace tables join only 239 ions to
-  that finalize table, so it is not scored). On the 27.3 % of ions with a well-determined b, the
+  that finalize table, so it is not scored). On the 27.3 % of ions with a small sampling variance of b, the
   Spearman correlation with b / mean area is +0.04 for the ion's signal above the other 7 ions'
   profile (apex ± 4), −0.02 for its signal outside the apex ± 2 relative to theirs, and +0.07
   for 1 − its correlation with their trace. These three features track the stored co-elution

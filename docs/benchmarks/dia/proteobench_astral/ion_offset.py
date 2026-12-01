@@ -8,6 +8,10 @@ for signal of another analyte that the ion carries in every run. A constant adde
 compresses the precursor's ratios; a clean ion gets b near 0. P, s and b are fitted by alternating
 least squares over the study's 8 best co-eluting ions (finalize's set).
 
+The model does not identify b: P + c and b - c s give the same areas for any c, and the fold
+change of P depends on c. The start (P at the summed areas, b = 0) picks one solution; only the
+differences of b / s between one precursor's ions are identified.
+
   xcorr8      the summed areas of the 8 ions (finalize; checked against quantity_frag)
   off         the summed areas less sum(b)
   offeb       the summed areas less each ion's intercept on P, shrunk toward 0 by

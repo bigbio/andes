@@ -1,5 +1,6 @@
 """ion_interf_trace.py <trace_quant_dir> <dia_quant.parquet>: do per-run trace features of an ion predict
-the interference that the cross-run fit of ion_offset.py identifies?
+the offset that the cross-run fit of ion_offset.py assigns to it? That offset is not identified
+(see ion_interf_diag.py); it is a relative offset under the fit's convention.
 
 Reads the per-ion traces of the experimental pass-2 tables (ion_traces.py; apex +- 8 cycles). The
 study's 8 best co-eluting ions give per-run areas (trace less background, floored at 0, apex +- 2),

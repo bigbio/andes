@@ -38,6 +38,10 @@ const APEX_CENTROID_FRACTION: f64 = 0.3;
 /// which the two are split into separate peaks; a shallower dip merges them. Chosen when the
 /// decoder was written to limit MS1 over-splitting of noisy dense profiles, not fitted on data.
 const MAX_VALLEY_RATIO: f64 = 0.55;
+/// Largest span, in decoder time steps (`TICKS_PER_STEP` ticks each), of the samples centroided
+/// on one smoothing grid. Bounds the per-cluster grid allocation; a longer cluster is split into
+/// pieces within this span (see `grid_pieces`), so no signal is dropped.
+const MAX_CLUSTER_STEPS: usize = 16_384;
 
 /// One decoded non-zero TOF bin sample `(x_tick, raw_count)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,9 +152,10 @@ pub fn centroid_tof_points(points: &[RawTofPoint], cal: TofCalParams) -> Vec<(f6
         {
             end += 1;
         }
-        let cluster = &points[start..end];
-        if cluster.len() >= MIN_CLUSTER_POINTS {
-            centroid_cluster(cluster, cal, &mut out);
+        for piece in grid_pieces(&points[start..end]) {
+            if piece.len() >= MIN_CLUSTER_POINTS {
+                centroid_cluster(piece, cal, &mut out);
+            }
         }
         start = end;
     }
@@ -159,6 +164,42 @@ pub fn centroid_tof_points(points: &[RawTofPoint], cal: TofCalParams) -> Vec<(f6
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
     out
+}
+
+/// Number of grid steps from tick `x0` through tick `x1` (both included); `x1 >= x0` within a
+/// cluster.
+fn span_steps(x0: u32, x1: u32) -> usize {
+    (x1.saturating_sub(x0) / TICKS_PER_STEP) as usize + 1
+}
+
+/// Splits a cluster into consecutive pieces whose span is at most `MAX_CLUSTER_STEPS`.
+///
+/// A cluster within the limit is one piece. Otherwise each piece ends at the lowest-count sample
+/// (the latest one on ties) in the second half of the longest prefix that fits, so the cut falls
+/// in a valley next to the limit rather than through a peak where possible.
+fn grid_pieces(cluster: &[RawTofPoint]) -> impl Iterator<Item = &[RawTofPoint]> {
+    let mut rest = cluster;
+    std::iter::from_fn(move || {
+        let first = rest.first()?.tick;
+        let fits = rest
+            .iter()
+            .position(|p| span_steps(first, p.tick) > MAX_CLUSTER_STEPS)
+            .unwrap_or(rest.len());
+        let cut = if fits == rest.len() {
+            fits
+        } else {
+            let lo = fits / 2;
+            rest[lo..fits]
+                .iter()
+                .enumerate()
+                .rev()
+                .min_by_key(|(_, p)| p.count)
+                .map_or(fits, |(k, _)| lo + k + 1)
+        };
+        let (piece, tail) = rest.split_at(cut);
+        rest = tail;
+        Some(piece)
+    })
 }
 
 fn count_points_in_span(cluster: &[RawTofPoint], x0: u32, l: usize, r: usize) -> usize {
@@ -190,10 +231,8 @@ fn centroid_cluster(cluster: &[RawTofPoint], cal: TofCalParams, out: &mut Vec<(f
 
     let x0 = cluster[0].tick;
     let x1 = cluster[cluster.len() - 1].tick;
-    let inner_len =
-        usize::try_from(u64::from(x1.saturating_sub(x0)) / u64::from(TICKS_PER_STEP) + 1)
-            .unwrap_or(0);
-    if inner_len == 0 || inner_len > 16_384 {
+    let inner_len = span_steps(x0, x1);
+    if inner_len > MAX_CLUSTER_STEPS {
         return;
     }
     let grid_len = inner_len + 2;
@@ -446,6 +485,45 @@ mod tests {
             .collect();
         let centroids = centroid_tof_points(&pts, cal);
         assert_eq!(centroids.len(), 2);
+    }
+
+    #[test]
+    fn a_cluster_longer_than_the_grid_limit_is_split_and_every_peak_centroided() {
+        let cal = TofCalParams {
+            a: 0.0007018860047,
+            b: -14.661869181,
+            dt_bin: 0.025,
+        };
+        const N_STEPS: u32 = 20_000;
+        const PEAK_EVERY_STEPS: u32 = 50;
+        const SHAPE: [u32; 7] = [10, 100, 400, 1000, 400, 100, 10];
+        let x0 = 1_000_000u32;
+        let pts: Vec<RawTofPoint> = (0..N_STEPS)
+            .map(|s| {
+                let offset = (s % PEAK_EVERY_STEPS) as i64 - i64::from(PEAK_EVERY_STEPS / 2);
+                let count = usize::try_from(offset + 3)
+                    .ok()
+                    .and_then(|k| SHAPE.get(k))
+                    .copied()
+                    .unwrap_or(1);
+                RawTofPoint {
+                    tick: x0 + TICKS_PER_STEP * s,
+                    count,
+                }
+            })
+            .collect();
+        assert!(span_steps(pts[0].tick, pts[pts.len() - 1].tick) > MAX_CLUSTER_STEPS);
+        let centroids = centroid_tof_points(&pts, cal);
+        let centres: Vec<f64> = (0..N_STEPS / PEAK_EVERY_STEPS)
+            .map(|k| {
+                let step = k * PEAK_EVERY_STEPS + PEAK_EVERY_STEPS / 2;
+                cal.mz(f64::from(x0 + TICKS_PER_STEP * step))
+            })
+            .collect();
+        assert_eq!(centroids.len(), centres.len());
+        for (&(mz, _), &want) in centroids.iter().zip(&centres) {
+            assert!((mz - want).abs() < 1e-6, "centroid {mz} for peak at {want}");
+        }
     }
 
     #[test]

@@ -47,6 +47,7 @@ pub use protein::inference::{
 pub use protein::proteoforms::{proteoform_table, write_proteoform_tsv, QuantSummary};
 pub use glycopeptides::rt::populate_glyco_rt_features;
 
+pub mod offset_fdr;
 pub mod offsets;
 pub mod percolator;
 pub use percolator::{

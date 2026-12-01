@@ -320,7 +320,7 @@ fn runs_differing_only_in_the_spill_dir_and_budget_share_their_settings() {
                 memory: output::MemLimit {
                     bytes: gb << 30,
                     spill_dir: PathBuf::from(dir),
-                    sizing: output::Sizing::Fixed,
+                    sizing: output::Sizing::Cap,
                 },
             },
             &args,
@@ -358,7 +358,7 @@ fn rescore_settings_round_trip() {
         memory: output::MemLimit {
             bytes: 1 << 33,
             spill_dir: PathBuf::from("/tmp/x"),
-            sizing: output::Sizing::Fixed,
+            sizing: output::Sizing::Cap,
         },
     };
     let (n2, _) = decode_rescore(&encode_rescore(&n, &[])).unwrap();

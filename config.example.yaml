@@ -42,6 +42,7 @@ search:
   # open_search: false                  # --open-search (advanced): Open (mass-offset) search: any peptide within --open-search-delta of the precursor
   # open_search_delta: "-100..300"      # --open-search-delta (advanced): Mass-offset window for --open-search, as MIN..MAX in Da [default: -100..300]
   # open_search_top_k: 100              # --open-search-top-k (advanced): Candidates scored per spectrum under --open-search [default: 100]
+  # open_search_fdr: global             # --open-search-fdr (advanced): FDR for --open-search: one q for the run, or conditioned on the offset group (needs --rescore); global | offset
   # optimize: false                     # --optimize (advanced): Parameter search: grid precursor tolerance, top-N and charge on a sample, then run
   # max_missed_cleavages: 2             # --max-missed-cleavages (advanced): Missed cleavages per peptide (not applied to a non-specific digest)
   # enzyme_specificity: fully           # --enzyme-specificity (advanced): Peptide ends that must be cleavage sites; non-specific | semi | fully

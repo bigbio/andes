@@ -414,6 +414,18 @@ fn apply_open_search(
     retrieval_excluded: Option<&str>,
     params: &mut SearchParams,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if cli.open_search_fdr == crate::cli::OpenFdrMode::Offset {
+        if !cli.open_search {
+            return Err("--open-search-fdr offset needs --open-search".into());
+        }
+        if !cli.rescore {
+            return Err(
+                "--open-search-fdr offset needs --rescore: the grouped q is computed in the \
+                 in-process rescorer, and an external Percolator cannot apply it"
+                    .into(),
+            );
+        }
+    }
     if cli.open_search {
         if !use_index {
             let why = retrieval_excluded.unwrap_or("it was disabled with --fragment-index off");

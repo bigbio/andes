@@ -453,7 +453,7 @@ fn encode_rescore(backend: &PercolatorBackend, args: &[String]) -> String {
         PercolatorBackend::Native { memory } => format!(
             "native\n{}\n{}",
             match memory.sizing {
-                output::Sizing::Fixed => memory.bytes.to_string(),
+                output::Sizing::Fixed | output::Sizing::Cap => memory.bytes.to_string(),
                 output::Sizing::FitInput { .. } => "auto".to_string(),
             },
             memory.spill_dir.display()
@@ -485,7 +485,7 @@ fn decode_rescore(s: &str) -> Result<(PercolatorBackend, Vec<String>), String> {
                 memory: output::MemLimit {
                     bytes: bytes.parse().map_err(|_| bad())?,
                     spill_dir: PathBuf::from(spill),
-                    sizing: output::Sizing::Fixed,
+                    sizing: output::Sizing::Cap,
                 },
             },
             args(a),
@@ -531,10 +531,10 @@ fn study_rescore(
         PercolatorBackend::Native { memory } => (
             PercolatorBackend::Native {
                 memory: match memory.sizing {
-                    output::Sizing::Fixed => output::MemLimit {
+                    output::Sizing::Fixed | output::Sizing::Cap => output::MemLimit {
                         bytes: memory.bytes,
                         spill_dir: scratch.to_path_buf(),
-                        sizing: output::Sizing::Fixed,
+                        sizing: memory.sizing,
                     },
                     output::Sizing::FitInput { .. } => {
                         crate::memory::rescore_memory(None, scratch.to_path_buf())

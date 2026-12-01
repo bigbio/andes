@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use learn::folds::{HashMix, HashedFolds};
 use model_train::gbdt::train::{train_gbdt_from, Dataset, TrainParams, MIN_VAL_AUC};
 use output::dia::pass2::Pass2Table;
 use output::PercolatorPsm;
@@ -167,10 +168,12 @@ pub(crate) fn learned_score(
     let nf = names.len();
     let p = params();
     let min_pos = min_fold_positives(&p);
-    let fold: Vec<u64> = key
-        .iter()
-        .map(|k| (k ^ seed).wrapping_mul(0x9e37_79b9_7f4a_7c15) % FOLDS)
-        .collect();
+    let folds = HashedFolds {
+        k: FOLDS as usize,
+        seed,
+        mix: HashMix::GoldenMul,
+    };
+    let fold: Vec<u64> = key.iter().map(|&k| folds.fold_of(k) as u64).collect();
     let mut positive: Vec<bool> = target.to_vec();
     let mut kept: Option<Vec<f32>> = None;
     let mut degenerate_folds = 0usize;

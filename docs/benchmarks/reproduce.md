@@ -280,6 +280,45 @@ cp "$XLBENCH_DATA/$O/run.json" ../../results/xl_quant_${N}_andes_run.json
 python3 -I ../../render.py
 ```
 
+## Cross-link identification and rescoring (commands; scorer and join tested on synthetic data)
+
+The eleven ground-truth runs and the four held-out runs of [`xl/`](xl/README.md), searched by
+the pair score (A, A2) and with `--rescore` (B), then each A2 table rescored with `andes cohort
+xl-fdr` at several seeds; `results/xl_rescore.json` records the results, with the commits and
+commands. Each arm needs its own andes build (`cargo build --release --locked --features thermo
+-p andes` at the commit, copied out of `target/` as `andes-<commit>` into `docs/benchmarks/xl`),
+and the .NET 8 runtime for the `.raw` files. The scripts start the binary by the path they are
+given, so give it with `./` (or put it on `PATH`). 45ecd02 is the head of PR #617 and 31a3eba
+and 6b98a22 are commits of PR #623; if a squash merge leaves them off the branches, `git fetch
+origin pull/617/head pull/623/head` fetches them.
+
+```bash
+cd docs/benchmarks/xl
+export XLBENCH_DATA=/data/xl DOTNET_ROOT=/path/to/dotnet
+python3 -I fetch.py "$XLBENCH_DATA"                                  # 11 runs, about 13 GB
+XLBENCH_DATASETS=heldout.json python3 -I fetch.py "$XLBENCH_DATA"    # the 4 held-out runs
+for D in datasets.json heldout.json; do
+  XLBENCH_DATASETS=$D python3 -I run.py A  ./andes-45ecd02 --threads 4             # pair score
+  XLBENCH_DATASETS=$D python3 -I run.py A2 ./andes-31a3eba --threads 4             # the same, input of the draws
+  XLBENCH_DATASETS=$D python3 -I run.py B  ./andes-31a3eba --threads 4 --rescore   # one model, seed 42
+  XLBENCH_DATASETS=$D python3 -I rescore_seeds.py A2 ./andes-31a3eba Bseed 42 1 2 3      # one model per seed
+  XLBENCH_DATASETS=$D python3 -I rescore_seeds.py A2 ./andes-6b98a22 ENSseed 1 11 21     # mean of 10, three draws
+done
+ONLY=bev_dsso_qe python3 -I run.py ENSsearch ./andes-6b98a22 --threads 4 --rescore    # final code in a search
+python3 -I compare.py A B Bseed42 Bseed1 Bseed2 Bseed3 ENSseed1 ENSseed11 ENSseed21
+XLBENCH_DATASETS=heldout.json python3 -I compare.py A B Bseed42 Bseed1 Bseed2 Bseed3 ENSseed1 ENSseed11 ENSseed21
+python3 -I ../render.py                                              # tables of xl/README.md
+```
+
+`rescore_seeds.py` writes `results/<tag><seed>/summary.json` in the format of `run.py`; its
+docstring says why the cohort on one search's table gives that search's `--rescore`. The one-model
+and mean-of-10 arms in `results/xl_rescore.json` were made by earlier scripts with the same cohort
+command, join and scoring (`produced_by` of each arm); the join of `rescore_seeds.py` reproduces
+their 105 joined tables byte for byte from the saved cohort outputs. The offline variant study of the decision record (`offline_study`
+in the JSON: the variants table, the `inter_ambiguous` options table except rows (a) and (e4), and
+the fold-scaling numbers) used a harness that is not in the repository; its numbers are recorded,
+not reproducible from the repository.
+
 ## TMT match between runs (commands, not a tested script)
 
 PXD014750 hrMS2 (six files, TMT11 impurity sheet, human + yeast + entrapment database); the two runs

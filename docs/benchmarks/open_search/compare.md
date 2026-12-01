@@ -21,22 +21,36 @@ PXD001468 `b1906_293T_proteinID_01A_QE3_122212` (HEK293T, Q Exactive, 41,820 MS2
 `UP000005640_9606_modified.fasta` (58,015 substitutions over 8,832 proteins), 8,537
 single-substitution truth cases, 1% FDR.
 
-| | andes 0.4.0 open | Sage 0.14.6 wide-window |
-|---|---:|---:|
-| PSMs at 1% | 20,167 | 15,145 |
-| substitution-containing PSMs | **6,315** | 2,790 |
-| Type-1+2 share of the containing PSMs | 0.913 | 0.921 |
-| same scan + substituted peptide | **4,845 (56.8% of truth)** | 2,048 (23.9%) |
-| offset within 0.02 Da | **4,354 (51.0%)** | 1,580 (18.5%) |
-| median absolute offset error | **0.0007 Da** | 0.0014 Da |
-| offsets localised to a residue | 2,284 called, **2,052 (89.8%) correct** | not supported |
-| FDR procedure | andes native engine (`--rescore`, PSM q) | Sage LDA, `spectrum_q` |
-| wall, end to end | 178 s including the 3 s rescoring | 59 s including its FDR |
+| | andes 0.4.0 open | Sage 0.14.6 wide-window | MSFragger 4.4.1 LOS |
+|---|---:|---:|---:|
+| PSMs at 1% | **20,167** | 15,145 | 16,472 |
+| substitution-containing PSMs | **6,315** | 2,790 | 4,691 |
+| Type-1+2 share of the containing PSMs | 0.913 | 0.921 | 0.924 |
+| same scan + substituted peptide | **4,845 (56.8% of truth)** | 2,048 (23.9%) | 3,717 (43.5%) |
+| offset within 0.02 Da | **4,354 (51.0%)** | 1,580 (18.5%) | 3,064 (35.9%) |
+| median absolute offset error | **0.0007 Da** | 0.0014 Da | 0.0013 Da |
+| offsets localised to a residue | 2,284 called, **2,052 (89.8%) correct** | not supported | not reported |
+| FDR procedure | andes native engine (`--rescore`, PSM q) | Sage LDA, `spectrum_q` | Percolator 3.7.1 seed 42 |
+| wall, end to end | 178 s including the 3 s rescoring | 59 s including its FDR | 129 s, plus 3 s of Percolator |
 
 Settings: andes `--open-search --open-search-delta=-150..150`, carbamidomethyl-C fixed, no
 variable modifications, defaults elsewhere. Sage: precursor `da: [-150, 150]`, the same fixed mod,
 trypsin (one missed cleavage, 6–50 residues), 20 ppm fragments, charges 2–3, `isotope_errors:
-[0, 0]`, defaults elsewhere. Both used 112 threads on one host.
+[0, 0]`, defaults elsewhere. MSFragger: `precursor_mass_lower/upper = -150/150` Da,
+`localize_delta_mass = 1`, the same fixed mod, no variable mods, trypsin with one missed cleavage,
+20 ppm fragments, reverse decoys, one PSM per spectrum. All ran with 112 threads on one host.
+
+**MSFragger detail.** MSFragger does not ship its own FDR step; the PIN it writes was scored by
+Percolator 3.7.1 seed 42, the same engine and seed as the andes cross-check. Two differences from
+the andes and Sage arms: the precursor is the recorded isolated mass (`precursor_mass_mode =
+selected`, as MSFragger reports it) rather than a monoisotopic correction, and only the best PSM
+per spectrum is reported (`output_report_topN = 1`). The first shows in the offsets: of the 653
+recovered peptides whose offset is more than 0.02 Da from the truth, **646 are one or two C13
+neutrons away** (+1: 494, +2: 136, −1: 16), as with Sage. The second explains part of the gap in
+containing PSMs (4,691 against andes' 6,315): andes scores 100 candidates per spectrum and
+Percolator keeps the best, while MSFragger reports one candidate. The localization-aware mode was
+active, but the PIN's peptide string does not carry the localized delta, so the site metrics are
+not reported for this arm.
 
 **Engines and seeds.** andes' own rescorer is deterministic (3-fold cross-validation at a fixed
 seed), so there is no seed range. As a cross-check, external Percolator 3.7.1 on the same PINs,
@@ -100,12 +114,16 @@ rescoring included. CPU is user + system time; RSS is the peak resident set.
 | andes 0.4.0 | reference (narrow search + `--rescore`) | 32.8 s | 952 s | 6.4 GB |
 | andes 0.4.0 | open search + `--rescore` | 178.3 s | 16,105 s | 8.9 GB |
 | Sage 0.14.6 | wide-window open search (incl. its FDR) | 59.4 s | 1,753 s | 2.9 GB |
+| MSFragger 4.4.1 | open search, localization-aware | 129.3 s | 9,650 s | 26.4 GB |
 
 - andes' rescoring is in-process and takes about 3 s per arm (external Percolator would add about
   287 s of wall time on these PINs). Most of andes' wall time is the search itself (152 s of the
   178 s); most of its CPU is the 12.9 million modification-aware re-scores.
 - Sage is 3x faster in wall time and 9x cheaper in CPU on this file, at a third of the memory.
-- Both engines ran on the same host and thread count with their FDR step included.
+- MSFragger ran in its own container (Java 17) on the same host and thread count; its CPU and
+  RSS are the container's (`time` for CPU, `docker stats` for the peak), and its Percolator pass
+  (3 s) is not included.
+- All engines ran on the same host and thread count.
 
 ## Tier 2: the same file at published numbers
 
@@ -200,7 +218,8 @@ to read the sensitivity against.
 
 ## Not compared
 
-- **MSFragger, pFind3, MetaMorpheus, TagGraph locally.** Only the published numbers above.
+- **pFind3, MetaMorpheus, TagGraph locally.** Only the published numbers above. MSFragger is run
+  locally (Tier 1); its published numbers stay in Tier 2 for the paper's own database.
 - **The phosphorylation arm (PXD004940).** The paper's 26,878 high-confidence phosphorylated PSMs
   (Comet ∩ MS-GF+) are not distributed with the supplementary material, so reproducing its Type-1+2
   precision needs that list rebuilt from scratch; the PRIDE files also download at ~9 KB/s here and
@@ -215,6 +234,12 @@ cargo build --release -p andes --bin andes
 
 ./run_substitution_bench.sh /path/to/pxd001468-parent
 # SAGE=/path/to/sage adds the Sage arm and writes sage_report.json
+
+# MSFragger arm (its jar is license-gated and not redistributed in this repository)
+MSFRAGGER_JAR=/path/to/MSFragger-4.4.1.jar \
+  JAVA_CONTAINER=fcyucn/fragpipe:latest \
+  TRUTH=/path/to/truth_by_scan.json \
+  ./run_msfragger_bench.sh /path/to/pxd001468-parent
 ```
 
 The andes analysis writes `report.json` and `truth_by_scan.json`; `analyze_sage.py` scores Sage

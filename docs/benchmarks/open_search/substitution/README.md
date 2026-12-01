@@ -79,8 +79,8 @@ slightly harder).
 
 ## Comparison with other tools
 
-The paper's published totals, the same-file comparison with MSFragger LOS and the local Sage run are
-on one page: [`../compare.md`](../compare.md). In short, on this file andes reports 6,301
+The paper's published totals, the same-file comparison with a local MSFragger LOS run and the local
+Sage run are on one page: [`../compare.md`](../compare.md). In short, on this file andes reports 6,301
 substitution-containing PSMs against MSFragger LOS's published 5,320 and Sage 0.14.6's locally
 measured 2,790; on the 8,555 truth cases the offsets are recovered for 4,347 (andes) and 1,580
 (Sage). The tools differ in substituted database, FDR procedure and — for Sage — the lack of a

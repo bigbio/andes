@@ -6,11 +6,21 @@ use std::io::{Read, Seek};
 use byteorder::{ByteOrder, LittleEndian};
 use cfb::CompoundFile;
 
-pub(crate) const STREAM_HEADER_BYTES: usize = 32;
-pub(crate) const IDX_RECORD_BYTES: usize = 54;
-pub(crate) const TOF_HEADER_BYTES: usize = 56;
-pub(crate) const TOF_RECORD_BYTES: usize = 20;
-pub(crate) const DEFAULT_TDC_BIN_NS: f64 = 0.025;
+/// Size in bytes of the header that precedes the records of the `Idx` stream. Format layout.
+const STREAM_HEADER_BYTES: usize = 32;
+/// Size in bytes of one scan record of the `Idx` stream (block offset, block size, RT, TIC).
+/// Format layout.
+const IDX_RECORD_BYTES: usize = 54;
+/// Size in bytes of the `TOFCalibrationData` header (with the default `a`, `b` at bytes
+/// 32..48) that precedes the per-scan calibration records. Format layout.
+const TOF_HEADER_BYTES: usize = 56;
+/// Size in bytes of one per-scan calibration record of `TOFCalibrationData` (`a`, `b` as
+/// `f64`, then 4 bytes not read). Format layout.
+const TOF_RECORD_BYTES: usize = 20;
+/// TDC bin width in nanoseconds used when `TDCInfo` is missing or holds no plausible value:
+/// 25 ps, the TripleTOF 6600 bin (PXD030304) with which the quadratic calibration reproduces
+/// the converted mzML's m/z.
+const DEFAULT_TDC_BIN_NS: f64 = 0.025;
 
 /// One scan entry parsed from `SampleSubtree/Sample1/Idx`.
 #[derive(Debug, Clone, Copy, PartialEq)]

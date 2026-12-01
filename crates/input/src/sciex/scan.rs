@@ -16,11 +16,27 @@ use byteorder::{ByteOrder, LittleEndian};
 
 use crate::sciex::wiff::TofCalParams;
 
+/// Size in bytes of the `.wiff.scan` file header; block offsets in `Idx` count from its end.
+/// Format layout. Public because the reader's integration tests build `.wiff.scan` files.
 pub const SCAN_FILE_HEADER_BYTES: u64 = 48;
-pub(crate) const TICKS_PER_STEP: u32 = 4;
+/// Raw TOF ticks per decoder time step (`cur_t` += 1): a sample sits at
+/// `init_tick + TICKS_PER_STEP * cur_t`. Format layout; the calibration's mass width per bin
+/// (`TofCalParams::dm_per_step`) assumes the same 4 ticks.
+const TICKS_PER_STEP: u32 = 4;
+/// Largest tick distance between consecutive samples of one cluster (5 steps, i.e. up to 4
+/// empty bins bridged). Measured against the SCIEX-converted centroided mzML of PXD030304 run
+/// 007L9: gaps of up to 4 empty bins bridge, 5 or more never do, at any m/z.
 const CLUSTER_GAP_TICKS: u32 = 20;
+/// Fewest samples a cluster or a split peak needs to give a centroid. A single sample has zero
+/// trapezoid area; the SCIEX-converted mzML of PXD030304 run 007L9 has no single-sample peaks.
 const MIN_CLUSTER_POINTS: usize = 2;
+/// Fraction of a peak's smoothed apex (unitless) above which samples enter its intensity-weighted
+/// centroid m/z. Chosen when the decoder was written, not fitted on data; the SCIEX centroid
+/// formula is not known.
 const APEX_CENTROID_FRACTION: f64 = 0.3;
+/// Largest valley between two smoothed apexes, as a fraction (unitless) of the smaller apex, at
+/// which the two are split into separate peaks; a shallower dip merges them. Chosen when the
+/// decoder was written to limit MS1 over-splitting of noisy dense profiles, not fitted on data.
 const MAX_VALLEY_RATIO: f64 = 0.55;
 
 /// One decoded non-zero TOF bin sample `(x_tick, raw_count)`.

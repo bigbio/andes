@@ -4,9 +4,9 @@ andes `--dia` study mode on the six runs of the ProteoBench "Quant LFQ DIA ion" 
 scored locally with the `proteobench` package and compared with the public DIA-NN entries
 (2026-11-21).
 
-**Current status (commit 7f27f44b):** 116,056 precursors in at least 3 of 6 runs, median |ε|
-0.1991 / 0.1983 / 0.1988 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
-entry. See [section (6)](#2026-12-01-6-fragments-shared-with-co-eluting-precursors).
+**Current status (commit 482eb3e8):** 116,055 precursors in at least 3 of 6 runs, median |ε|
+0.1985 / 0.1978 / 0.1980 on finalize seeds 42 / 1 / 2, against 0.207 for DIA-NN's leaderboard
+entry. See [section (7)](#2026-12-01-7-a-mixture-of-each-windows-raw-peaks).
 The sections below are dated and keep the numbers of the commit they name.
 
 ## Data and settings
@@ -682,6 +682,74 @@ seeds 42 / 1 / 2:
   Interference from precursors that are not reported cannot be fitted from the stored areas;
   it needs the traces (a mixture over each window's spectra, as the identification-only
   model of `wip/dia-joint`).
+
+## 2026-12-01 (7): a mixture of each window's raw peaks
+
+Section (6) splits ions only between reported precursors and only from their stored areas.
+Here pass 2 fits, per isolation window, a mixture over the raw peaks
+([`mixture.rs`](../../../../crates/andes/src/bin/andes/dia/pass2/mixture.rs)). The idea of
+separating co-fragmented precursors by a non-negative linear fit of their predicted spectra to
+the observed peaks is Specter's (Peckner et al., Nat. Methods 2018,
+[doi:10.1038/nmeth.4643](https://doi.org/10.1038/nmeth.4643)); here the fit spans each row's
+elution profile. Each candidate
+row predicts its amplitude × its ions' predicted intensities × a Gaussian elution profile of
+the run's learned width at the centre of its quantity window. Every peak an ion meets in a
+cycle is one observation, shared by every candidate whose ion meets the same peak; an ion with
+no peak is an observation of 0. The amplitudes are the non-negative least-squares fit
+(coordinate descent, 11.9–14.7 sweeps per window on average over the 12 runs, 2.86–3.33 million
+target rows per run). A row's deconvolved area of an ion
+sums its intensity above background times the row's share of each peak; the ion's own share is
+that over its plain area, at most 1.
+
+The experiment ran on the throwaway branch `exp/ion-mix` (7b6934e6, a sidecar of the deconvolved
+areas) with [`ion_mix.py`](ion_mix.py), on three candidate sets: every target (`tgt`), the
+confident and transferred targets (`conf`; every other target fitted alone) and every row with
+decoys (`all`). Arms, seeds 42 / 1 / 2 (range), finalize's normalisation
+([`rt_norm.py`](rt_norm.py)):
+
+| arm | module median \|ε\| | H / E | CV | PXD071205 median \|ε\| | H / E | CV |
+|---|---|---|---|---|---|---|
+| exclmaj (section 6) | 0.1983–0.1990 | 0.184–0.185 / 0.373–0.376 | 0.134 | 0.1859–0.1862 | 0.169–0.170 / 0.344–0.347 | 0.129 |
+| conf_area: exclmaj's ions, deconvolved areas | 0.2082–0.2091 | 0.196–0.197 / 0.346–0.349 | 0.146–0.147 | 0.1942–0.1943 | 0.180 / 0.326–0.329 | 0.141 |
+| tgt_area | 0.2200–0.2210 | 0.208–0.209 / 0.350–0.352 | 0.154–0.155 | 0.2038–0.2042 | 0.190 / 0.316–0.321 | 0.147 |
+| all_area | 0.2381–0.2397 | 0.226–0.228 / 0.376–0.383 | 0.167–0.168 | 0.2197–0.2202 | 0.205–0.206 / 0.333–0.334 | 0.158 |
+| conf_amp: the fitted amplitude | 0.2244–0.2253 | 0.210 / 0.381–0.386 | 0.156–0.157 | 0.2242–0.2249 | 0.208–0.209 / 0.350–0.352 | 0.157 |
+| conf_sel: exclmaj ranking by the mixture's share | 0.1993–0.1999 | 0.186 / 0.364–0.370 | 0.135 | 0.1859–0.1863 | 0.170 / 0.337–0.340 | 0.130 |
+| tgt_med: exclmaj, areas × median share over the runs | 0.1981–0.1990 | 0.186 / 0.345–0.348 | 0.136–0.137 | 0.1855–0.1860 | 0.170–0.171 / 0.323–0.327 | 0.132 |
+| **conf_med** | **0.1977–0.1984** | 0.185–0.186 / 0.356–0.359 | 0.135 | **0.1853–0.1858** | 0.170 / 0.336–0.338 | 0.130 |
+| all_med | 0.1997–0.2007 | 0.188–0.189 / 0.334–0.337 | 0.139 | 0.1862–0.1868 | 0.171–0.172 / 0.316–0.320 | 0.133 |
+
+- Deconvolved areas and the amplitude move the ratios toward the truth (E. coli log2 −1.89 to
+  −1.95 with tgt_area and all_area, against −1.75 to −1.77) but cost human precision (+0.01 to
+  +0.08 over the area and amplitude arms of the three sets): the per-run fit is noisy. The median
+  share over the runs keeps part of the bias correction without the per-run noise.
+- The more rows the fit holds, the more it corrects E. coli and the more it costs human: `all`
+  (decoys included) is worst on the median, `tgt` is flat on the module, `conf` lowers the median
+  on all six study × seed pairs (−0.0006 / −0.0006 / −0.0007 on the module, −0.0006 / −0.0003 /
+  −0.0005 on PXD071205), with E. coli −0.016 to −0.017 and −0.008 to −0.009, human +0.0001 to
+  +0.0006 and CV +0.0007 to +0.0011.
+
+**Adopted: conf_med (482eb3e8).** Pass 2 fits the `conf` mixture and stores each ion's own
+share (`quant_ion_own`, pass-2 schema 1.5); finalize scales each chosen ion's area by its median
+share over the precursor's reported runs. End to end on a new extract, seeds 42 / 1 / 2:
+
+| study | before (7f27f44b) | 482eb3e8 | E. coli \|ε\| | log2 Y / E | CV |
+|---|---|---|---|---|---|
+| module | 0.1991 / 0.1983 / 0.1988 | 0.1985 / 0.1978 / 0.1980 | 0.3590 / 0.3560 / 0.3569 | 0.91 / −1.76 | 0.135 |
+| PXD071205 | 0.1859 / 0.1865 / 0.1862 | 0.1852 / 0.1853 / 0.1854 | 0.3386 / 0.3350 / 0.3371 | 0.92–0.93 / −1.78 | 0.130 |
+
+- Finalize's quantities equal the harness's conf_med arm on every row with a quantity, on all
+  six study × seed pairs (689,013 of 689,013 on the module and 925,766 of 925,766 on PXD071205
+  for seed 42; largest relative difference 5.1e-7).
+- Official `proteobench` 0.17.6 score, seed 42: 116,055 precursors, median |ε| 0.1985 (human
+  0.1855, yeast 0.2202, E. coli 0.3590), CV 0.135.
+- On the precursors both tools quantify ([`compare.py`](compare.py), seed 42): module 0.189
+  for andes against 0.195 for DIA-NN (E. coli 0.340 against 0.340), PXD071205 0.174 against
+  0.169 (E. coli 0.316 against 0.345). On all its precursors andes measures 0.184 on PXD071205
+  against DIA-NN's 0.182.
+- Cost: extract 5.1–5.6 min and 20.3–20.6 GB per run on the module (19.3–19.5 GB at
+  7f27f44b), 4.8–5.1 min and 19.0–19.3 GB on PXD071205 (18.1–18.4 GB). Finalize took 46.6–48.4
+  min on the module and 48.7–51.6 min on PXD071205, at a peak RSS of 47.8–48.9 GB and 45.9–46.2 GB.
 
 ## Cost (per job, 14 threads)
 

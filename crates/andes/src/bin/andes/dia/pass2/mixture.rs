@@ -1,5 +1,7 @@
 //! Own share of each ion in a joint mixture of the rows of one isolation window over the raw
-//! peaks of their quantity windows.
+//! peaks of their quantity windows. As in Specter [cite:peckner2018_specter], co-fragmented
+//! precursors are separated by a non-negative linear fit of their predicted spectra to the
+//! observed peaks; here the fit spans each row's elution profile over its quantity window.
 //!
 //! The candidates are the window's confident and transferred target rows ([`confident`] or
 //! transferred). Every peak a candidate's ion meets in a cycle of its quantity window is one

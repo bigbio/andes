@@ -404,16 +404,38 @@ pub(crate) fn centre(mz: f64, shift_ppm: f64) -> f64 {
 /// fragment m/z offset (ppm) by which the first pass recentred its peaks. A run without an
 /// entry, or with 0, was not recentred (fixed fragment tolerance, low-resolution acquisition, or
 /// a measurement that did not run); its fragments are looked up at their theoretical m/z.
+/// `ms1_shift_ppm` is each run's MS1 m/z offset (ppm) by which its survey peaks were recentred
+/// (0 or no entry: not recentred); it is stored with a study run's nominees so the transfer
+/// re-read recentres the same way.
 #[derive(Clone, Copy)]
 pub(crate) struct Runs<'a> {
     pub(crate) ends: &'a [usize],
     pub(crate) shift_ppm: &'a [f64],
+    pub(crate) ms1_shift_ppm: &'a [f64],
 }
 
 impl<'a> Runs<'a> {
-    /// The runs ending at `ends` with first-pass offsets `shift_ppm` (one per run, or empty).
+    /// The runs ending at `ends` with first-pass offsets `shift_ppm` (one per run, or empty)
+    /// and no MS1 recentring.
     pub(crate) fn new(ends: &'a [usize], shift_ppm: &'a [f64]) -> Self {
-        Self { ends, shift_ppm }
+        Self {
+            ends,
+            shift_ppm,
+            ms1_shift_ppm: &[],
+        }
+    }
+
+    /// The same runs with MS1 offsets `ms1_shift_ppm` (one per run, or empty).
+    pub(crate) fn with_ms1_shift_ppm(self, ms1_shift_ppm: &'a [f64]) -> Self {
+        Self {
+            ms1_shift_ppm,
+            ..self
+        }
+    }
+
+    /// The MS1 m/z offset (ppm) by which run `run`'s survey peaks were recentred.
+    pub(crate) fn run_ms1_shift_ppm(&self, run: usize) -> f64 {
+        self.ms1_shift_ppm.get(run).copied().unwrap_or(0.0)
     }
 
     /// The first-pass fragment m/z offset (ppm) of run `run`.

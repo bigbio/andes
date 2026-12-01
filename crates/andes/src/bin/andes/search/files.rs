@@ -1049,20 +1049,22 @@ fn search_enumerated<'a>(
             std::mem::take(&mut run_scans.ms1)
         });
         let span_da = index_chunk_span_da(cli.fragment_index_slice_da);
-        if file_is_d {
-            recalibrate_dia_ms1(prepared, &pending, span_da, DIA_PASEF_MS1_WINDOW_PPM);
+        let ms1_ppm = if file_is_d {
+            recalibrate_dia_ms1(prepared, &pending, span_da, DIA_PASEF_MS1_WINDOW_PPM)
         } else {
             prepared.set_dia_rt_prior(None);
             let materialized = prepared.materialized_len();
             measurer.measure(prepared, pending.iter(), Some(span_da));
-            recalibrate_dia_ms1(
+            let ppm = recalibrate_dia_ms1(
                 prepared,
                 &pending,
                 span_da,
                 search::fragments::error::MEASURE_WINDOW_PPM,
             );
             prepared.truncate_materialized(materialized);
-        }
+            ppm
+        };
+        measurer.set_ms1_shift_ppm(ms1_ppm);
     }
     if mass_ordered {
         score_mass_ordered(

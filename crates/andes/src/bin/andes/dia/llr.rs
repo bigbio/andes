@@ -903,10 +903,7 @@ mod tests {
         let ends = [1usize];
         let seeds = [seed_ppm];
         let first = first_calibrations(
-            Runs {
-                ends: &ends,
-                shift_ppm: &seeds,
-            },
+            Runs::new(&ends, &seeds),
             1,
             tol,
         );

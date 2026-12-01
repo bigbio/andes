@@ -158,6 +158,7 @@ pub(crate) fn run(
         enabled: inputs.acquisition.high_res && model.frag_tol_override.is_none() && !standalone,
         done: false,
         per_file: Vec::with_capacity(spectrum_paths.len()),
+        ms1_shift_ppm: Vec::with_capacity(spectrum_paths.len()),
     };
     let file_inputs = FileInputs {
         cli: &cli,

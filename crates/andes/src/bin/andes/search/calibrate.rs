@@ -186,13 +186,14 @@ fn splitmix64(x: u64) -> u64 {
 
 /// Measures a DIA run's MS1 m/z offset and recentres the survey peaks by it: a sample of
 /// mid-mass spectra is searched with the MS1 gate widened to `window_ppm`, and the median signed
-/// error of the confident PSMs' MS1 peaks within `window_ppm` becomes the shift.
+/// error of the confident PSMs' MS1 peaks within `window_ppm` becomes the shift. Returns the
+/// applied shift (ppm), 0 when it was not measured.
 pub(super) fn recalibrate_dia_ms1(
     prepared: &mut PreparedSearch,
     pending: &[Spectrum],
     span_da: f64,
     window_ppm: f64,
-) {
+) -> f64 {
     let t = std::time::Instant::now();
     let mut refs: Vec<&Spectrum> = pending.iter().filter(|s| s.peaks.len() >= 10).collect();
     refs.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
@@ -215,12 +216,16 @@ pub(super) fn recalibrate_dia_ms1(
                 "MS1 m/z offset {ppm:+.2} ppm from {n} confident PSMs; survey peaks recentred ({:.1}s)",
                 t.elapsed().as_secs_f64()
             );
+            ppm
         }
-        None => log::info!(
-            target: "dia",
-            "MS1 m/z offset not measured (too few confident PSMs) ({:.1}s)",
-            t.elapsed().as_secs_f64()
-        ),
+        None => {
+            log::info!(
+                target: "dia",
+                "MS1 m/z offset not measured (too few confident PSMs) ({:.1}s)",
+                t.elapsed().as_secs_f64()
+            );
+            0.0
+        }
     }
 }
 
@@ -228,6 +233,9 @@ pub(super) struct FragmentErrorMeasurer {
     pub(super) enabled: bool,
     pub(super) done: bool,
     pub(super) per_file: Vec<Option<scoring_crate::psm::FragmentErrorModel>>,
+    /// Each searched file's MS1 m/z offset (ppm) by which its DIA survey peaks were recentred
+    /// ([`recalibrate_dia_ms1`]), 0 when it was not measured or the search is not DIA.
+    pub(super) ms1_shift_ppm: Vec<f64>,
 }
 
 impl FragmentErrorMeasurer {
@@ -249,9 +257,25 @@ impl FragmentErrorMeasurer {
             .collect()
     }
 
+    /// Each of `n_runs` runs' MS1 m/z offset (ppm) by which its DIA survey peaks were
+    /// recentred, 0 for a run without a measurement.
+    pub(super) fn ms1_recentre_ppm(&self, n_runs: usize) -> Vec<f64> {
+        (0..n_runs)
+            .map(|f| self.ms1_shift_ppm.get(f).copied().unwrap_or(0.0))
+            .collect()
+    }
+
+    /// Records the MS1 m/z offset (ppm) applied to the current file's survey peaks.
+    pub(super) fn set_ms1_shift_ppm(&mut self, ppm: f64) {
+        if let Some(last) = self.ms1_shift_ppm.last_mut() {
+            *last = ppm;
+        }
+    }
+
     pub(super) fn start_file(&mut self, prepared: &PreparedSearch) {
         self.done = false;
         self.per_file.push(None);
+        self.ms1_shift_ppm.push(0.0);
         if self.enabled {
             prepared.set_fragment_error(None);
         }

@@ -1,6 +1,6 @@
 //! What each transfer competition holds: one debug line per competition, and one warning that
-//! names the competitions where no transfer reaches the transfer q-value threshold, with the
-//! counts that show why.
+//! names up to [`MAX_LISTED`] of the competitions where no transfer reaches the transfer q-value
+//! threshold, with the counts that show why, and counts the others.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +11,9 @@ use super::{Row, Settings};
 
 /// Most competitions the warning names; it counts the others.
 const MAX_LISTED: usize = 5;
+
+/// Decimals of a q-value in the log, unless more are needed to keep it above the threshold.
+const Q_DECIMALS: usize = 3;
 
 /// One transfer competition: a run, or the runs of one sample of the SDRF.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,22 +68,16 @@ pub(super) fn strata(
         .collect()
 }
 
-/// Logs one debug line per competition, and one warning for the competitions with a scored
-/// transfer or decoy and no transfer at or below the threshold.
+/// Logs one debug line per competition, with the counts the warning gives, and one warning
+/// for the competitions with a scored transfer or decoy and no transfer at or below the
+/// threshold.
 pub(super) fn report(strata: &[Stratum], settings: &Settings, sdrf: bool) {
     let alpha = settings.transfer_fdr;
     for s in strata {
         log::debug!(
             target: "xl-mbr",
-            "transfer competition {} ({}): {} transfers and {} decoys won, smallest q {}, {} at \
-             q <= {alpha}",
-            s.name,
-            runs(s.runs),
-            thousands(s.competition.targets as usize),
-            thousands(s.competition.decoys as usize),
-            s.competition
-                .best
-                .map_or_else(|| "none".to_string(), |b| format!("{:.3}", b.q)),
+            "transfer competition {}; {} at q <= {alpha}",
+            describe(s, alpha),
             thousands(s.accepted)
         );
     }
@@ -111,11 +108,11 @@ pub(super) fn unreached_warning(strata: &[Stratum], alpha: f64, sdrf: bool) -> O
         ));
     }
     let needed = fewest_targets_for(alpha).map_or_else(
-        || "more transfers than any competition holds".to_string(),
+        || "with more transfers than any competition holds".to_string(),
         |n| {
             format!(
-                "at least {} transfers above its first decoy win, and about {} more for each \
-                 further decoy win",
+                "at a score with at least {} transfers at or above it, and about {} more for each \
+                 decoy win at or above it",
                 thousands(n as usize),
                 thousands(n as usize)
             )
@@ -130,7 +127,7 @@ pub(super) fn unreached_warning(strata: &[Stratum], alpha: f64, sdrf: bool) -> O
     };
     Some(format!(
         "no transfer reaches q <= {alpha} in {} of {} transfer competitions, so their runs get \
-         no transferred values: {}. A competition reaches q <= {alpha} only with {needed}. \
+         no transferred values: {}. A competition reaches q <= {alpha} only {needed}. \
          {grouping}. Transfers into a run of another sample or fraction are mostly ions that \
          are absent there and are expected to fail. --quant-transfer-fdr sets the threshold",
         thousands(unreached.len()),
@@ -154,8 +151,8 @@ fn describe(s: &Stratum, alpha: f64) -> String {
     );
     if let Some(best) = c.best {
         out.push_str(&format!(
-            ", smallest q {:.3} ({} transfers, {} decoys)",
-            best.q,
+            ", smallest q {} ({} transfers, {} decoys)",
+            q_text(best.q, alpha),
             thousands(best.targets as usize),
             thousands(best.decoys as usize)
         ));
@@ -180,6 +177,19 @@ fn describe(s: &Stratum, alpha: f64) -> String {
         });
     }
     out
+}
+
+/// `q` with [`Q_DECIMALS`] decimals, or with as many more as it takes for a `q` above `alpha`
+/// to print above it, so that a competition that just misses the threshold does not show it.
+fn q_text(q: f64, alpha: f64) -> String {
+    let short = format!("{q:.Q_DECIMALS$}");
+    if q.is_nan() || alpha.is_nan() || q <= alpha {
+        return short;
+    }
+    (Q_DECIMALS..)
+        .map(|decimals| format!("{q:.decimals$}"))
+        .find(|text| text.parse::<f64>().is_ok_and(|v| v > alpha))
+        .unwrap_or(short)
 }
 
 /// `n` runs, as "1 run" or "n runs".

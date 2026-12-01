@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 
 use model::fdr::{ranked_q, Counts, Eval};
 
+/// The largest q-value: a false share cannot exceed all of the winners.
+const Q_CAP: f64 = 1.0;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Pair {
     pub target: Option<f32>,
@@ -41,7 +44,7 @@ fn tied(winners: &[(f32, bool, usize)], start: usize, rank: usize) -> bool {
 }
 
 /// The q-value of each of `winners`, in rank order: `(D + 1) / T` at the end of each tied
-/// group, then the suffix minimum, capped at 1.
+/// group, then the suffix minimum, capped at [`Q_CAP`].
 fn winner_qvalues(winners: &[(f32, bool, usize)]) -> Vec<f64> {
     ranked_q::<Counts>(
         winners.len(),
@@ -49,7 +52,7 @@ fn winner_qvalues(winners: &[(f32, bool, usize)]) -> Vec<f64> {
         |start, rank| tied(winners, start, rank),
         Eval::GroupEnd,
         Counts::ratio_plus_one,
-        1.0,
+        Q_CAP,
     )
 }
 
@@ -76,7 +79,8 @@ pub struct Best {
     /// The q-value of the highest-ranked winning target, the smallest any target gets.
     pub q: f64,
     /// The winning targets and decoys down to the last rank whose `(D + 1) / T` is `q`, so
-    /// `targets` is how many targets get `q`; the totals when the cap of 1 sets `q`.
+    /// `targets` is how many targets get `q`; the totals when `q` is the cap of 1, which
+    /// every target then gets, even where a `(D + 1) / T` of 1 comes before a larger one.
     pub targets: u64,
     pub decoys: u64,
 }
@@ -122,7 +126,11 @@ impl Competition {
                 }
                 start = end;
             }
-            let at = at.unwrap_or(total);
+            let at = if q >= Q_CAP {
+                total
+            } else {
+                at.unwrap_or(total)
+            };
             Best {
                 q,
                 targets: at.targets,
@@ -403,6 +411,41 @@ mod tests {
         let (_, none) = picked_competition(&[p(Some(0.1), Some(0.2))]);
         assert_eq!(none.best, None);
         assert!(none.unreachable(0.05));
+    }
+
+    /// Winners D 0.9, T 0.8, T 0.7, D 0.6, D 0.55, T 0.5: `(D + 1) / T` is 2, 2, 1, 1.5, 2 and
+    /// 4 / 3 at the ranks with a target, so every target gets the cap of 1, the third as well,
+    /// although a ratio of exactly 1 comes before it.
+    #[test]
+    fn a_ratio_of_one_before_a_larger_one_still_counts_every_winner_at_the_cap() {
+        let pairs = vec![
+            p(None, Some(0.9)),
+            p(Some(0.8), None),
+            p(Some(0.7), None),
+            p(None, Some(0.6)),
+            p(None, Some(0.55)),
+            p(Some(0.5), None),
+        ];
+        let (q, summary) = picked_competition(&pairs);
+        assert_eq!(q.iter().flatten().count(), 3);
+        assert!(q.iter().flatten().all(|&q| q == 1.0), "{q:?}");
+        let best = summary.best.expect("a target wins");
+        assert_eq!((best.q, best.targets, best.decoys), (1.0, 3, 3));
+        implied(&pairs, &summary);
+    }
+
+    /// A decoy has the highest score and 40 transfers rank below it: no transfer ranks above
+    /// the first decoy win, and still `(1 + 1) / 40` puts all 40 at 0.05.
+    #[test]
+    fn a_competition_reaches_the_threshold_with_no_target_above_its_first_decoy_win() {
+        let mut pairs = vec![p(None, Some(0.99))];
+        pairs.extend((0..40).map(|i| p(Some(0.9 - i as f32 * 0.01), None)));
+        let (q, summary) = picked_competition(&pairs);
+        assert_eq!(summary.above_first_decoy, 0);
+        let best = summary.best.expect("a target wins");
+        assert_eq!((best.q, best.targets, best.decoys), (0.05, 40, 1));
+        assert!(q.iter().flatten().all(|&q| q <= 0.05), "{q:?}");
+        implied(&pairs, &summary);
     }
 
     #[test]

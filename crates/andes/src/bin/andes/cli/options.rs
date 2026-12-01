@@ -644,10 +644,11 @@ pub(crate) struct SearchArgs {
     /// its own isotope traces read with the envelope's shares reordered); its q-value is
     /// `quant_q` in <base>.xl.features.parquet and --quant-transfer-fdr the threshold of an
     /// accepted quantity. The competition is held within each sample: without --sdrf each run
-    /// competes alone, and at 0.05 a run needs about 20 transfers above its first decoy win;
-    /// replicate injections of one sample should share an SDRF source name. Transfers between
-    /// fractions or samples are mostly ions that are absent and are expected to fail; the log
-    /// names each run or sample where no transfer reaches the threshold.
+    /// competes alone, and at 0.05 a run needs about 20 transfers, plus 20 per decoy win among
+    /// them, above some score; replicate injections of one sample should share an SDRF source
+    /// name. Transfers between fractions or samples are mostly ions that are absent and are
+    /// expected to fail; the log names up to 5 runs or samples where no transfer reaches the
+    /// threshold and counts the rest, and --verbose gives a line for each competition.
     #[arg(long, help_heading = H_QUANT)]
     pub(crate) mbr: bool,
 

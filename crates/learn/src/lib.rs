@@ -6,6 +6,7 @@ pub mod budget;
 pub mod codec;
 pub mod folds;
 pub mod format;
+pub mod kdecoy;
 pub mod matrix;
 pub mod norm;
 pub mod pep;

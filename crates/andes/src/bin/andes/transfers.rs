@@ -1,4 +1,5 @@
 use learn::folds::{FoldMapId, HashMix, HashedFolds};
+use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
 use learn::walk::{canonical, walk_scores, SortedMerge, Steps};
 use model::hash::{splitmix64, SPLITMIX_GOLDEN};
 use model_train::gbdt::train::{train_gbdt, Dataset, TrainParams};
@@ -396,6 +397,27 @@ impl Estimate {
             Estimate::RtOnly => family == TARGET || family == RT_SHIFT,
         }
     }
+
+    fn spec(self) -> KdecoySpec<4> {
+        KdecoySpec {
+            roles: std::array::from_fn(|f| {
+                if self.keeps(f as u8) {
+                    ROLES[f]
+                } else {
+                    Role::Ignored
+                }
+            }),
+            whole: self == Estimate::Pooled,
+        }
+    }
+}
+
+/// The role of each family in the k-decoy walks: targets, the mass-shift and RT-shift decoys
+/// scaled by k, identity decoys counted one to one.
+const ROLES: [Role; 4] = [Role::Target, Role::Scaled, Role::Scaled, Role::Counted];
+
+fn steps_builder(totals: [usize; 4], thresholds: Option<&[f64]>) -> StepsBuilder<4, 4> {
+    StepsBuilder::new(totals, ESTIMATES.map(Estimate::spec), thresholds)
 }
 
 pub struct FoldScores {
@@ -510,7 +532,7 @@ impl FoldScores {
                 }
                 SortedMerge::new(runs)
             });
-            let mut builder = StepsBuilder::new(totals, thresholds);
+            let mut builder = steps_builder(totals, thresholds);
             let mut pep = PepBuilder::new(totals);
             walk_scores(streams, |c, at| {
                 builder.visit(c, at);
@@ -817,87 +839,9 @@ impl<'g> StratumWalk<'g> {
     }
 }
 
-pub(crate) struct StepsBuilder {
-    walks: [Option<KdecoyWalk>; 4],
-}
-
-struct KdecoyWalk {
-    e: Estimate,
-    k: f64,
-    t: usize,
-    d: usize,
-    d_id: usize,
-    running: f64,
-    steps: Steps,
-    only_at: Option<Vec<f64>>,
-}
-
-impl StepsBuilder {
-    pub fn new(totals: [usize; 4], thresholds: Option<&[f64]>) -> Self {
-        Self {
-            walks: ESTIMATES.map(|e| {
-                let total = |f: u8| if e.keeps(f) { totals[f as usize] } else { 0 };
-                let targets = total(TARGET);
-                let decoys = total(MASS_SHIFT) + total(RT_SHIFT);
-                (targets > 0 && decoys > 0).then(|| KdecoyWalk {
-                    e,
-                    k: decoys as f64 / targets as f64,
-                    t: targets,
-                    d: decoys,
-                    d_id: total(IDENTITY),
-                    running: 1.0,
-                    steps: Steps::default(),
-                    only_at: thresholds
-                        .filter(|_| e != Estimate::Pooled)
-                        .map(<[f64]>::to_vec),
-                })
-            }),
-        }
-    }
-
-    pub(crate) fn visit(&mut self, c: f32, at: [usize; 4]) {
-        for w in self.walks.iter_mut().flatten() {
-            let kept = |f: usize| w.e.keeps(f as u8);
-            if !(0..4).any(|f| kept(f) && at[f] > 0) {
-                continue;
-            }
-            let tf = w.t.max(1) as f64;
-            let v = ((w.d + 1) as f64 / (w.k * tf) + w.d_id as f64 / tf).min(1.0);
-            if v < w.running || w.steps.at.is_empty() {
-                let before = w.running;
-                w.running = w.running.min(v);
-                let kept = match &w.only_at {
-                    None => true,
-                    Some(ts) => {
-                        w.steps.at.is_empty() || ts.iter().any(|&t| w.running <= t && before > t)
-                    }
-                };
-                if kept {
-                    w.steps.at.push(c);
-                    w.steps.q.push(w.running);
-                }
-            }
-            for (f, &n) in at.iter().enumerate() {
-                if !kept(f) {
-                    continue;
-                }
-                match f as u8 {
-                    TARGET => w.t -= n,
-                    IDENTITY => w.d_id -= n,
-                    _ => w.d -= n,
-                }
-            }
-        }
-    }
-
-    pub fn finish(self) -> [Option<Steps>; 4] {
-        self.walks.map(|w| w.map(|w| w.steps))
-    }
-}
-
 #[cfg(test)]
 fn kdecoy_steps(by_family: &[Vec<f32>; 4], e: Estimate) -> Option<Steps> {
-    let mut builder = StepsBuilder::new([0, 1, 2, 3].map(|f| by_family[f].len()), None);
+    let mut builder = steps_builder([0, 1, 2, 3].map(|f| by_family[f].len()), None);
     let streams = [0, 1, 2, 3].map(|f| {
         SortedMerge::new(vec![
             Box::new(by_family[f].iter().copied()) as Box<dyn Iterator<Item = f32>>

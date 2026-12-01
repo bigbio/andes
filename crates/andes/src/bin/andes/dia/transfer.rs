@@ -496,7 +496,7 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     let own = read_nominees(&own_path, None)?;
     let own_key_list = keys_of(&own.peptide, &own.charge, &own.decoy);
     let mut apexes: Vec<Option<anchors::RunApexes>> = (0..stems.len()).map(|_| None).collect();
-    apexes[me] = Some(anchors::RunApexes::confident(&own_key_list, &own.decoy, &own.dia_llr, &own.apex_rt));
+    apexes[me] = Some(anchors::RunApexes::targets(&own_key_list, &own.decoy, &own.dia_llr, &own.apex_rt));
     let own_keys: HashSet<u128> = own_key_list.into_iter().collect();
     let mut noms = nominees_of(&own, None, None);
     drop(own);
@@ -505,7 +505,7 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         let k = read_nominee_keys(&nominee_path(quant_dir, s))?;
         let keys = keys_of(&k.peptide, &k.charge, &k.decoy);
         offer(&mut best, &own_keys, o as u32, &keys, &k.dia_llr);
-        apexes[o] = Some(anchors::RunApexes::confident(&keys, &k.decoy, &k.dia_llr, &k.apex_rt));
+        apexes[o] = Some(anchors::RunApexes::targets(&keys, &k.decoy, &k.dia_llr, &k.apex_rt));
     }
     drop(own_keys);
     let n_own = noms.len();
@@ -520,10 +520,15 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     }
     let apexes: Vec<anchors::RunApexes> = apexes.into_iter().flatten().collect();
     let anchored = if apexes.len() == stems.len() {
-        let anchor = anchors::study_anchors(&apexes, me);
+        let keys: Vec<Option<u128>> = noms
+            .iter()
+            .map(|n| (!n.decoy).then(|| precursor_key(&n.peptide, n.charge, false)))
+            .collect();
+        let wanted: HashSet<u128> = keys.iter().flatten().copied().collect();
+        let anchor = anchors::study_anchors(&apexes, me, &wanted);
         let mut n_set = 0usize;
-        for n in noms.iter_mut().filter(|n| !n.decoy) {
-            if let Some(&rt) = anchor.get(&precursor_key(&n.peptide, n.charge, false)) {
+        for (n, k) in noms.iter_mut().zip(&keys) {
+            if let Some(&rt) = k.and_then(|k| anchor.get(&k)) {
                 n.anchor_rt = rt;
                 n_set += 1;
             }

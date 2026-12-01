@@ -836,8 +836,8 @@ Two calibration steps run under `--dia` before the search:
   is measured and the fragment peaks are recentred, with a 50 ppm gate: a TripleTOF run in
   PXD030304 sits about 29 ppm off on MS1 and MS2, outside a 25 ppm gate.
 - Fragment m/z offset, when `--fragment-tol-*` is unset. When the sample has too few confident
-  PSMs (fewer than 100) at the MS1 gate and fragment tolerances, andes searches it again with the
-  MS1 gate at 50 ppm and the fragment peaks recentred by trial offsets one fragment tolerance
+  PSMs (fewer than 100) at the MS1 gate and fragment tolerances, andes searches 20,000 mid-mass
+  spectra (the MS1 step's sample) with the MS1 gate at 50 ppm and the fragment peaks recentred by trial offsets one fragment tolerance
   apart across ±50 ppm, and measures the offset from the trial with the most confident PSMs.
 
 On diaPASEF (`.d`) input, one more step runs under `--dia`:

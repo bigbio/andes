@@ -27,6 +27,10 @@ const DIA_MOBILITY_MARGIN_QUANTILE: f64 = 0.9;
 /// MS1 m/z window of the diaPASEF survey-peak recentring, which runs before the fragment error
 /// is measured.
 pub(super) const DIA_PASEF_MS1_WINDOW_PPM: f64 = 25.0;
+/// Mid-mass spectra of the DIA MS1 recentring and of the fragment offset scan: on a run whose
+/// masses sit far off, the fragment measurement's own sample can hold fewer confident PSMs than
+/// the measurement needs even at the right offset.
+const DIA_OFFSET_SCAN_SPECTRA: usize = 20_000;
 
 /// Calibration sample sizes in search order: the first sample (`DIA_RT_CAL_FRACTION` of the
 /// run, at least `DIA_RT_CAL_MIN_SPECTRA`), then doubling up to every spectrum of the run.
@@ -189,13 +193,10 @@ pub(super) fn recalibrate_dia_ms1(
     span_da: f64,
     window_ppm: f64,
 ) {
-    const SAMPLE: usize = 20_000;
     let t = std::time::Instant::now();
     let mut refs: Vec<&Spectrum> = pending.iter().filter(|s| s.peaks.len() >= 10).collect();
     refs.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
-    let n = SAMPLE.min(refs.len());
-    let lo = (refs.len() / 2).saturating_sub(n / 2);
-    let sample: Vec<Spectrum> = refs[lo..lo + n].iter().map(|s| (*s).clone()).collect();
+    let sample = mid_mass_sample(&refs, DIA_OFFSET_SCAN_SPECTRA);
     drop(refs);
     let mut wide = prepared.params.clone();
     wide.dia_ms1_tol_ppm = window_ppm;
@@ -251,19 +252,18 @@ impl FragmentErrorMeasurer {
         let t = std::time::Instant::now();
         let mut refs: Vec<&Spectrum> = spectra.filter(|s| s.peaks.len() >= 10).collect();
         refs.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
-        let n = search::fragments::error::SAMPLE_SPECTRA.min(refs.len());
-        let lo = (refs.len() / 2).saturating_sub(n / 2);
-        let sample: Vec<Spectrum> = refs[lo..lo + n].iter().map(|s| (*s).clone()).collect();
-        drop(refs);
+        let sample = mid_mass_sample(&refs, search::fragments::error::SAMPLE_SPECTRA);
         let queues = sample_queues(prepared, &sample, prepared.params, index_span_da);
         let mut result = search::fragments::error::measure_on_queues(prepared, &sample, &queues);
         if prepared.params.dia
             && matches!(result, Err(search::fragments::error::NotMeasured::TooFewPsms { .. }))
         {
-            if let Some(m) = measure_dia_offset_scan(prepared, &sample, index_span_da) {
+            let wide = mid_mass_sample(&refs, DIA_OFFSET_SCAN_SPECTRA);
+            if let Some(m) = measure_dia_offset_scan(prepared, &wide, index_span_da) {
                 result = Ok(m);
             }
         }
+        drop(refs);
         match result {
             Ok(m) => {
                 prepared.set_fragment_error(Some(m));
@@ -296,6 +296,13 @@ impl FragmentErrorMeasurer {
             ),
         }
     }
+}
+
+/// The `n` spectra in the middle of `refs` (sorted by index order mass), or all of them.
+fn mid_mass_sample(refs: &[&Spectrum], n: usize) -> Vec<Spectrum> {
+    let n = n.min(refs.len());
+    let lo = (refs.len() / 2).saturating_sub(n / 2);
+    refs[lo..lo + n].iter().map(|s| (*s).clone()).collect()
 }
 
 /// The top match of each `sample` spectrum under `params`, searched in index chunks of at most

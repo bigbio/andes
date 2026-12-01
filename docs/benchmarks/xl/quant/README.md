@@ -699,6 +699,15 @@ the site-margin run. The absolute error at 0.1× is against the 1× level, which
   and 44 % lie more than 3 ppm from it, the transfers at a q-value below 0.01 included. Only
   strong identified features are accurate to about 1 ppm; transfers are weak, and at their
   intensities the centroids are no more accurate than those at the decoy's m/z. Not kept.
+- **What else could tell the weak 0.1× transfers from their decoys** was looked for in the
+  runs, and nothing was found to use. In the 0.1× run that reaches no transfer q-value below
+  0.082, 8 of the 40 best scores are decoys, about half at a shifted mass and half the
+  reordered envelope. A feature on the peak of an identified linear peptide would be neither
+  the transfer's nor its decoy's, but the 117 linear peptides that anchor the alignment hold
+  none of the features measured. A spectrum match of the transfer's peptide pair and charge
+  below the threshold, inside its peak, would support it, but of the 645 site-resolved
+  transfers with a feature in the 0.1× runs 3 have one at a match q-value from 0.05 to 0.2
+  and 11 from 0.2 to 0.5: the weak precursors of these runs were rarely fragmented.
 - Centring the replicate runs is in the [replicates](#replicates-of-one-sample) section.
 
 ### Replicates of one sample

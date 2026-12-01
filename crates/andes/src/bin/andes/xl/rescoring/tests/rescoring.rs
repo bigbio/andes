@@ -153,12 +153,63 @@ fn run_models(pins: &[PathBuf], rows: &mut [Row], models: &[ClassModel], dir: &P
         &RescoreRun {
             backend: &backend,
             extra: &extra,
+            seed: crate::dia::score::percolator_seed(&[]),
             dir,
             target: "xl",
             remedy: "",
         },
     )
     .unwrap();
+}
+
+/// The pooled `SpecId` of every row of the pooled PIN `pin`, and whether its header has `col`.
+fn pooled(pin: &Path, col: &str) -> (Vec<String>, bool) {
+    let text = std::fs::read_to_string(pin).unwrap();
+    let mut lines = text.lines();
+    let has = lines.next().unwrap().split('\t').any(|c| c == col);
+    let ids = lines
+        .map(|l| l.split('\t').next().unwrap().to_string())
+        .collect();
+    (ids, has)
+}
+
+/// The row index `i` of the pooled `SpecId` `k|xl{i}`.
+fn row_of(id: &str) -> f64 {
+    id.rsplit("|xl").next().unwrap().parse().unwrap()
+}
+
+/// Runs `models` on `pins` with `member` in place of the engine, from the base seed `seed`.
+fn run_stub<F>(
+    pins: &[PathBuf],
+    rows: &mut [Row],
+    models: &[ClassModel],
+    dir: &Path,
+    seed: u64,
+    member: &mut F,
+) where
+    F: FnMut(&Path, u64) -> Result<HashMap<String, f64>, String>,
+{
+    let backend = native(dir);
+    rescore_classes_with(
+        pins,
+        rows,
+        models,
+        &RescoreRun {
+            backend: &backend,
+            extra: &[],
+            seed,
+            dir,
+            target: "xl",
+            remedy: "",
+        },
+        member,
+    )
+    .unwrap();
+}
+
+/// The `RESCORE_ENSEMBLE_SIZE` seeds from `base` on, as numbers.
+fn seeds_from(base: u64) -> Vec<u64> {
+    (base..base + RESCORE_ENSEMBLE_SIZE as u64).collect()
 }
 
 /// Intra TT CSMs at a class-wise q-value <= 1 %, ranked by `score`.
@@ -634,4 +685,214 @@ fn a_pin_from_before_the_fragment_evidence_cannot_join_a_pool_that_has_it() {
         pool_layout(&[old.clone(), old_ms2]).is_ok(),
         "old runs pool among themselves"
     );
+}
+
+#[test]
+fn the_members_train_with_the_seeds_from_the_base_on_and_a_row_gets_the_mean_of_their_scores() {
+    let t = tempfile::tempdir().unwrap();
+    let (pins, mut rows) = pins_of(t.path(), &separable(1), 1);
+    let mut seeds = Vec::new();
+    run_stub(
+        &pins,
+        &mut rows,
+        &class_models(&pins, false).unwrap(),
+        t.path(),
+        7,
+        &mut |pin, seed| {
+            seeds.push(seed);
+            Ok(pooled(pin, "")
+                .0
+                .into_iter()
+                .map(|id| {
+                    let s = row_of(&id) * seed as f64;
+                    (id, s)
+                })
+                .collect())
+        },
+    );
+    assert_eq!(seeds, seeds_from(7));
+    let mean_seed = seeds_from(7).iter().sum::<u64>() as f64 / RESCORE_ENSEMBLE_SIZE as f64;
+    for (i, r) in rows.iter().enumerate() {
+        if r.link == Intra {
+            assert_eq!(r.source, PERCOLATOR_SOURCE);
+            assert!(
+                (r.score - i as f64 * mean_seed).abs() < 1e-9,
+                "{} {}",
+                r.spec_id,
+                r.score
+            );
+        } else {
+            assert_eq!((r.source, r.score), (PAIR_SOURCE, r.pair));
+        }
+    }
+}
+
+#[test]
+fn the_member_seeds_wrap_into_the_seeds_the_engine_accepts() {
+    let max = output::PERCOLATOR_MAX_SEED;
+    assert_eq!(member_seeds(42).collect::<Vec<_>>(), seeds_from(42));
+    let wrapped: Vec<u64> = member_seeds(max - 2).collect();
+    assert_eq!(wrapped.len(), RESCORE_ENSEMBLE_SIZE);
+    assert_eq!(wrapped[..4], [max - 2, max - 1, max, 1]);
+    assert!(wrapped.iter().all(|s| (1..=max).contains(s)));
+    assert_eq!(member_seeds(max).collect::<Vec<_>>()[..2], [max, 1]);
+}
+
+#[test]
+fn the_log_names_the_member_seeds_as_runs_of_consecutive_seeds() {
+    assert_eq!(seed_runs(&member_seeds(42).collect::<Vec<_>>()), "42..51");
+    assert_eq!(
+        seed_runs(&member_seeds(19_995).collect::<Vec<_>>()),
+        "19995..20000, 1..4"
+    );
+    assert_eq!(
+        seed_runs(&member_seeds(output::PERCOLATOR_MAX_SEED).collect::<Vec<_>>()),
+        "20000, 1..9"
+    );
+}
+
+#[test]
+fn a_failing_member_keeps_the_pair_score_for_the_classes_of_its_model_only() {
+    let t = tempfile::tempdir().unwrap();
+    let mut csms = separable(1);
+    for (i, c) in csms.iter_mut().enumerate() {
+        if c.link == Intra && i % 3 == 0 {
+            c.link = Inter;
+        }
+    }
+    let (pins, mut rows) = pins_of(t.path(), &csms, 1);
+    let models = [
+        ClassModel {
+            classes: vec![Intra],
+            dropped: Vec::new(),
+            what: "intra-protein links",
+        },
+        ClassModel {
+            classes: vec![Inter],
+            dropped: vec!["good"],
+            what: "inter-links",
+        },
+    ];
+    let mut inter_seeds = Vec::new();
+    run_stub(&pins, &mut rows, &models, t.path(), 7, &mut |pin, seed| {
+        let (ids, with_good) = pooled(pin, "good");
+        if !with_good {
+            inter_seeds.push(seed);
+            if seed == 10 {
+                return Err("no model".to_string());
+            }
+        }
+        Ok(ids.into_iter().map(|id| (id, 1.0)).collect())
+    });
+    assert_eq!(
+        inter_seeds,
+        [7, 8, 9, 10],
+        "the ensemble stops at the first failing member"
+    );
+    assert!(rows.iter().any(|r| r.link == Inter));
+    for r in &rows {
+        match r.link {
+            Intra => assert_eq!((r.source, r.score), (PERCOLATOR_SOURCE, 1.0)),
+            _ => assert_eq!((r.source, r.score), (PAIR_SOURCE, r.pair)),
+        }
+    }
+}
+
+#[test]
+fn a_row_one_member_left_unscored_is_ranked_last() {
+    let t = tempfile::tempdir().unwrap();
+    let (pins, mut rows) = pins_of(t.path(), &separable(1), 1);
+    run_stub(
+        &pins,
+        &mut rows,
+        &class_models(&pins, false).unwrap(),
+        t.path(),
+        7,
+        &mut |pin, seed| {
+            Ok(pooled(pin, "")
+                .0
+                .into_iter()
+                .filter(|id| !(seed == 9 && id == "0|xl5"))
+                .map(|id| (id, 2.0))
+                .collect())
+        },
+    );
+    assert_eq!(rows[5].link, Intra);
+    assert_eq!(rows[5].source, PERCOLATOR_SOURCE);
+    assert_eq!(rows[5].score, f64::NEG_INFINITY);
+    assert!(rows
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| *i != 5 && r.link == Intra)
+        .all(|(_, r)| r.score == 2.0));
+}
+
+#[test]
+fn a_search_passes_no_seed_to_the_engine_and_starts_the_members_at_its_seed() {
+    let none: Vec<String> = Vec::new();
+    assert_eq!(
+        search_engine_args("", 4).unwrap(),
+        (
+            vec!["--num-threads".to_string(), "4".to_string()],
+            crate::dia::score::percolator_seed(&none)
+        )
+    );
+    let (extra, seed) = search_engine_args("--seed 7 --trainFDR 0.05 -S 9", 4).unwrap();
+    assert_eq!(extra, ["--num-threads", "4", "--trainFDR", "0.05"]);
+    assert_eq!(seed, 7);
+    let (extra, seed) = search_engine_args("--seed=7 --trainFDR 0.05", 4).unwrap();
+    assert_eq!(extra, ["--num-threads", "4", "--trainFDR", "0.05"]);
+    assert_eq!(seed, 7);
+    let (extra, seed) = search_engine_args("-S 20000", 4).unwrap();
+    assert_eq!(extra, ["--num-threads", "4"]);
+    assert_eq!(seed, output::PERCOLATOR_MAX_SEED);
+}
+
+#[test]
+fn a_search_seed_the_engine_would_reject_is_an_error_naming_percolator_args() {
+    for bad in [
+        "--seed foo",
+        "--seed 0",
+        "--seed 30000",
+        "--seed=0",
+        "-S -1",
+        "--seed",
+    ] {
+        let e = search_engine_args(bad, 4).unwrap_err();
+        assert!(
+            e.starts_with("--percolator-args: --seed must be an integer from 1 to 20000"),
+            "{bad}: {e}"
+        );
+    }
+}
+
+#[test]
+fn each_member_passes_exactly_its_own_seed_and_every_other_argument_to_the_engine() {
+    let extra: Vec<String> = [
+        "--num-threads",
+        "4",
+        "--seed=7",
+        "--trainFDR",
+        "0.05",
+        "-S",
+        "9",
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    for seed in member_seeds(19_995) {
+        let args = member_args(&extra, seed);
+        assert_eq!(
+            args,
+            [
+                "--num-threads",
+                "4",
+                "--trainFDR",
+                "0.05",
+                "--seed",
+                &seed.to_string()
+            ]
+        );
+        assert_eq!(crate::dia::score::percolator_seed(&args), seed);
+    }
 }

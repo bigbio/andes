@@ -4,7 +4,8 @@
 //! correct peptide with a wrong partner that is a near-copy of the true one (a homolog one
 //! or two residues away, or the same sequence up to I/L). A reversed decoy is never that
 //! close, so the decoys undercount these errors. An inter-link whose peptide has such a copy
-//! in a protein it does not list is estimated apart, as `LinkClass::InterAmbiguous`.
+//! in a protein it does not list is moved to `LinkClass::InterAmbiguous`, which gets no
+//! q-value (`crate::xl::fdr::levels_of`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

@@ -67,10 +67,46 @@ fn a_residue_pair_takes_the_class_of_its_lowest_q_csm_not_its_highest_score() {
 }
 
 #[test]
-fn a_protein_pair_whose_best_csm_is_a_near_copy_has_no_ppi_q_value() {
+fn a_near_copy_inter_link_gets_no_q_value_at_any_level() {
+    let mut rows = vec![
+        row("P1:5 -- P2:9", "P1 -- P2", 30.0, TT, InterAmbiguous),
+        row("P1:6 -- P2:9", "P1 -- P2", 29.0, TT, InterAmbiguous),
+        row("P1:7 -- P5:2", "P1 -- P5", 1.0, TD, InterAmbiguous),
+        row("P3:2 -- P4:6", "P3 -- P4", 12.0, TT, Inter),
+        row("P3:3 -- P4:6", "P3 -- P4", 11.0, TT, Inter),
+    ];
+    rows.extend(leaders(InterAmbiguous, 20.0));
+    let l = levels(&rows);
+    for (it, q) in l.csm_items.iter().zip(&l.csm_q) {
+        assert_eq!(
+            q.is_some(),
+            it.link == Inter,
+            "{} {:?}: only the inter-links have a CSM q-value",
+            it.key,
+            it.link
+        );
+    }
+    for (g, (q, q2)) in l.rp.iter().zip(l.rp_q.iter().zip(&l.rp_q2)) {
+        assert_eq!(q.is_some(), g.link == Inter, "{}", g.key);
+        assert!(g.link == Inter || q2.is_none(), "{}", g.key);
+    }
+    let ppi = |key: &str| {
+        l.ppi
+            .iter()
+            .zip(&l.ppi_q)
+            .find(|(g, _)| g.key == key)
+            .map(|(g, q)| (g.link, g.n_csms, *q))
+            .unwrap()
+    };
+    assert_eq!(ppi("P1 -- P2"), (InterAmbiguous, 2, None));
+    assert!(matches!(ppi("P3 -- P4"), (Inter, 2, Some(_))));
+}
+
+#[test]
+fn a_pair_that_also_holds_an_inter_link_is_led_by_it_and_keeps_its_q_value() {
     let site = "P1:5 -- P2:9";
     let mut rows = vec![
-        row(site, "P1 -- P2", 3.0, TT, InterAmbiguous),
+        row(site, "P1 -- P2", 30.0, TT, InterAmbiguous),
         row(site, "P1 -- P2", 9.0, TT, Inter),
         row("P1:7 -- P5:2", "P1 -- P5", 10.0, TD, Inter),
         row("P1:8 -- P6:2", "P1 -- P6", 11.0, DD, Inter),
@@ -78,8 +114,19 @@ fn a_protein_pair_whose_best_csm_is_a_near_copy_has_no_ppi_q_value() {
     ];
     rows.extend(leaders(InterAmbiguous, 3.0));
     let l = levels(&rows);
-    let rp = l.rp.iter().find(|g| g.key == site).unwrap();
-    assert_eq!((rp.link, rp.score, rp.n_csms), (InterAmbiguous, 3.0, 2));
+    let (rp, q, q2) =
+        l.rp.iter()
+            .zip(l.rp_q.iter().zip(&l.rp_q2))
+            .find(|(g, _)| g.key == site)
+            .map(|(g, (q, q2))| (g, *q, *q2))
+            .unwrap();
+    assert_eq!(
+        (rp.link, rp.score, rp.best, rp.n_csms),
+        (Inter, 9.0, 1, 2),
+        "the near-copy CSM has no q-value and ranks last, whatever its score"
+    );
+    assert_eq!(q, l.csm_q[1]);
+    assert!(q.is_some() && q2.is_some());
     let ppi_q = |key: &str| {
         l.ppi
             .iter()
@@ -88,11 +135,7 @@ fn a_protein_pair_whose_best_csm_is_a_near_copy_has_no_ppi_q_value() {
             .map(|(g, q)| (g.link, *q))
             .unwrap()
     };
-    assert_eq!(
-        ppi_q("P1 -- P2"),
-        (InterAmbiguous, None),
-        "protein-pair q-values cover inter-links only"
-    );
+    assert!(matches!(ppi_q("P1 -- P2"), (Inter, Some(_))));
     assert!(matches!(ppi_q("P3 -- P4"), (Inter, Some(_))));
 }
 

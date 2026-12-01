@@ -330,3 +330,14 @@ fn each_project_share_is_counted_at_the_pooled_cuts() {
     assert_eq!(rows.len(), 6);
     assert_eq!(project_of("PXD1.run.with.dots", &Projects::new()), "PXD1");
 }
+
+#[test]
+fn the_cohort_passes_no_seed_to_the_engine_and_starts_the_members_at_rescore_seed() {
+    let t = tempfile::tempdir().unwrap();
+    let backend = output::PercolatorBackend::Native {
+        memory: crate::memory::rescore_memory(Some(1), t.path().to_path_buf()),
+    };
+    let run = cohort_rescore_run(&backend, t.path(), 5);
+    assert!(run.extra.iter().all(|a| a != "--seed" && a != "-S"));
+    assert_eq!(run.seed, 5);
+}

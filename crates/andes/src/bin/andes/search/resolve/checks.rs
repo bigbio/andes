@@ -32,6 +32,9 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
             );
         }
     }
+    if cli.xl.is_some() && cli.rescore {
+        crate::xl::rescoring::search_seed(&cli.percolator_args)?;
+    }
     if cli.dia {
         if cli.chimeric {
             return Err("--dia and --chimeric cannot be combined: --dia searches every scan across its whole window".into());

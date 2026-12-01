@@ -40,3 +40,6 @@ pub use write::{fmt_fixed, fmt_g, write_results, write_weights, Results};
 /// Cross-validation folds of a rescoring run, as in Percolator: each fold's rows are scored by
 /// a model trained on the other folds.
 pub const FOLDS: usize = 3;
+
+/// Largest seed `--seed` accepts, as in Percolator; seeds run from 1 to it.
+pub const MAX_SEED: u64 = 20000;

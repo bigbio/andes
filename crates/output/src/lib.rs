@@ -60,7 +60,8 @@ pub use percolator::{
     DEFAULT_PERCOLATOR_IMAGE,
 };
 pub use rescore::{
-    run as run_native_percolator, MemLimit, Sizing, FOLDS as RESCORE_FOLDS, MIN_FOLD_DECOYS,
+    run as run_native_percolator, MemLimit, Sizing, FOLDS as RESCORE_FOLDS,
+    MAX_SEED as PERCOLATOR_MAX_SEED, MIN_FOLD_DECOYS,
 };
 pub(crate) mod rows;
 pub use glycopeptides::pin::write_glyco_pin;

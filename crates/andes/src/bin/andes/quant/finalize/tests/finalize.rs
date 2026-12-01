@@ -400,7 +400,7 @@ fn tied_wrong_peak_probabilities_share_one_quant_q() {
 }
 
 /// FNV-1a digest of every per-row readout of the transfer q fixture.
-const TRANSFER_FIXTURE_DIGEST: u64 = 0;
+const TRANSFER_FIXTURE_DIGEST: u64 = 0xd25b74ce82b7b7a1;
 
 /// Relative difference allowed between the PEP of spilled and of held scores. Merging sorted
 /// spill files presents tied scores in another order than one held run, so the PEP fit sums in

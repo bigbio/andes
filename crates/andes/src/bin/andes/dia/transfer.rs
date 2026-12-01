@@ -17,6 +17,10 @@
 //! null. The resulting pass-2 table (`dia_pass2/xfer/<stem>.parquet`, column `xfer` 1 for a
 //! transferred row) replaces the run's own table in `andes quant finalize`.
 //!
+//! Every target nominee of r, own or transferred, also gets its anchor: its retention time in r
+//! expected from the study's other runs ([`anchors`]). Pass 2 moves the quantity window of a row
+//! whose window does not hold its anchor onto it.
+//!
 //! The transfer table records a fingerprint of every run's stored inputs (nominee table,
 //! pass-2 table, pass-1 PIN); `andes quant finalize` refuses a transfer table whose inputs
 //! were stored again after it was built.
@@ -38,6 +42,8 @@ use rayon::prelude::*;
 
 use crate::dia::pass2::{Nominee, TRANSFER_DIA_LLR};
 use crate::dia::study::{precursor_key, PASS2_DIR};
+
+mod anchors;
 
 /// Subdirectory of `dia_pass2/` with each run's nominee table.
 const NOMINEE_DIR: &str = "nominees";
@@ -333,6 +339,7 @@ fn nominees_of(
                 None => t.spec_id[i].as_str().into(),
             },
             xfer: source.is_some(),
+            anchor_rt: f64::NAN,
         })
         .collect()
 }
@@ -487,9 +494,10 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         .collect::<Result<_, _>>()?;
     let read = run_read(&own_path)?;
     let own = read_nominees(&own_path, None)?;
-    let own_keys: HashSet<u128> = keys_of(&own.peptide, &own.charge, &own.decoy)
-        .into_iter()
-        .collect();
+    let own_key_list = keys_of(&own.peptide, &own.charge, &own.decoy);
+    let mut apexes: Vec<Option<anchors::RunApexes>> = (0..stems.len()).map(|_| None).collect();
+    apexes[me] = Some(anchors::RunApexes::confident(&own_key_list, &own.decoy, &own.dia_llr, &own.apex_rt));
+    let own_keys: HashSet<u128> = own_key_list.into_iter().collect();
     let mut noms = nominees_of(&own, None, None);
     drop(own);
     let mut best: HashMap<u128, (u32, u32, f64)> = HashMap::new();
@@ -497,6 +505,7 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         let k = read_nominee_keys(&nominee_path(quant_dir, s))?;
         let keys = keys_of(&k.peptide, &k.charge, &k.decoy);
         offer(&mut best, &own_keys, o as u32, &keys, &k.dia_llr);
+        apexes[o] = Some(anchors::RunApexes::confident(&keys, &k.decoy, &k.dia_llr, &k.apex_rt));
     }
     drop(own_keys);
     let n_own = noms.len();
@@ -509,6 +518,21 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         per_source.push(format!("{} from {}", t.len(), stems[o]));
         noms.extend(nominees_of(&t, Some(&stems[o]), read.rt_cal.as_ref()));
     }
+    let apexes: Vec<anchors::RunApexes> = apexes.into_iter().flatten().collect();
+    let anchored = if apexes.len() == stems.len() {
+        let anchor = anchors::study_anchors(&apexes, me);
+        let mut n_set = 0usize;
+        for n in noms.iter_mut().filter(|n| !n.decoy) {
+            if let Some(&rt) = anchor.get(&precursor_key(&n.peptide, n.charge, false)) {
+                n.anchor_rt = rt;
+                n_set += 1;
+            }
+        }
+        n_set
+    } else {
+        0
+    };
+    drop(apexes);
     let count = |r: std::ops::Range<usize>, decoy: bool| {
         noms[r].iter().filter(|n| n.decoy == decoy).count()
     };
@@ -523,7 +547,7 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     log::info!(
         target: "dia",
         "run {stem}: {n_own} own nominees ({} targets, {} decoys), {} transferred ({} targets, \
-         {} decoys; {}) [{:.2}s]",
+         {} decoys; {}), {anchored} targets anchored by the study's other runs [{:.2}s]",
         count(0..n_own, false),
         count(0..n_own, true),
         noms.len() - n_own,
@@ -750,6 +774,7 @@ mod tests {
             proteins: "P1".into(),
             spec_id: "s_9_1".into(),
             xfer: false,
+            anchor_rt: f64::NAN,
         }
     }
 

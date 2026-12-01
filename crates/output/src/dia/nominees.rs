@@ -92,13 +92,15 @@ impl NomineeTable {
     }
 }
 
-/// The precursor keys of a nominee table with each row's `dia_llr`, for study-level joins.
+/// The precursor keys of a nominee table with each row's `dia_llr` and `apex_rt`, for
+/// study-level joins.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NomineeKeys {
     pub decoy: Vec<bool>,
     pub charge: Vec<u8>,
     pub peptide: Vec<String>,
     pub dia_llr: Vec<f64>,
+    pub apex_rt: Vec<f64>,
 }
 
 fn list(item: DataType) -> DataType {
@@ -239,9 +241,9 @@ fn column<'b, A: 'static>(b: &'b RecordBatch, n: &str, path: &Path) -> Result<&'
         .ok_or_else(|| format!("{}: column {n} is missing or has the wrong type", path.display()))
 }
 
-/// Reads only `decoy`, `charge`, `peptide` and `dia_llr` of a nominee table.
+/// Reads only `decoy`, `charge`, `peptide`, `dia_llr` and `apex_rt` of a nominee table.
 pub fn read_nominee_keys(path: &Path) -> Result<NomineeKeys, String> {
-    let reader = projected(path, &["decoy", "charge", "peptide", "dia_llr"])?;
+    let reader = projected(path, &["decoy", "charge", "peptide", "dia_llr", "apex_rt"])?;
     let mut t = NomineeKeys::default();
     for b in reader {
         let b = b.map_err(|e| format!("{}: {e}", path.display()))?;
@@ -249,12 +251,14 @@ pub fn read_nominee_keys(path: &Path) -> Result<NomineeKeys, String> {
         let charge = column::<UInt8Array>(&b, "charge", path)?;
         let pep = column::<StringArray>(&b, "peptide", path)?;
         let llr = column::<Float64Array>(&b, "dia_llr", path)?;
+        let apex = column::<Float64Array>(&b, "apex_rt", path)?;
         for i in 0..b.num_rows() {
             t.decoy.push(decoy.value(i));
             t.charge.push(charge.value(i));
             t.peptide.push(pep.value(i).to_string());
         }
         t.dia_llr.extend(llr.values().iter().copied());
+        t.apex_rt.extend(apex.values().iter().copied());
     }
     Ok(t)
 }

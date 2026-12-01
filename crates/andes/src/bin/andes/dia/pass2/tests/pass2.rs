@@ -18,6 +18,7 @@ fn nominee(decoy: bool, llr: f64, ions: Vec<(f64, f32)>) -> Nominee {
         proteins: "P1".into(),
         spec_id: "s_1_1".into(),
         xfer: false,
+        anchor_rt: f64::NAN,
     }
 }
 
@@ -539,4 +540,51 @@ fn ridge_recovers_a_linear_rt_map() {
     for (n, c) in noms.iter().zip(&cal) {
         assert!((n.apex_rt - c).abs() < 0.05, "{} vs {}", n.apex_rt, c);
     }
+}
+
+/// A trace of 4 ions with a strong peak near cycle 20, each ion's apex `shift` cycles after the
+/// previous one's, and a weaker co-eluting one at cycle 50.
+fn two_peak_trace(shift: f32) -> (Trace, [f64; CYCLES]) {
+    let mut x = vec![[0f32; TOP_IONS]; CYCLES];
+    for (k, row) in x.iter_mut().enumerate() {
+        let b = 30.0 * (-((k as f32 - 50.0) / 1.5).powi(2)).exp();
+        for (j, v) in row.iter_mut().take(4).enumerate() {
+            let a = 100.0 * (-((k as f32 - 18.0 - shift * j as f32) / 1.5).powi(2)).exp();
+            *v = a + b;
+        }
+    }
+    let mut tt = [0f64; CYCLES];
+    for (k, t) in tt.iter_mut().enumerate() {
+        *t = 10.0 + 0.01 * k as f64;
+    }
+    let t = Trace {
+        c0: 0,
+        valid: [true; CYCLES],
+        x,
+        peak: vec![[u32::MAX; TOP_IONS]; CYCLES],
+    };
+    (t, tt)
+}
+
+#[test]
+fn quantity_window_moves_to_an_anchor_where_the_ions_co_elute_better() {
+    let (t, tt) = two_peak_trace(1.5);
+    let (own, win) = row_quantity(&t, 4, 20, 2);
+    let win = win.unwrap();
+    assert!(!win.contains(&49));
+    let (moved, at) = anchor::moved_to_anchor(&t, 4, &tt, tt[49], 2, &own, Some(&win)).unwrap();
+    assert!(at.contains(&50), "{at:?}");
+    assert!(moved.frag.unwrap() < own.frag.unwrap());
+    let inside = (win.start + win.end) / 2;
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, tt[inside], 2, &own, Some(&win)).is_none());
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, tt[49], 2, &own, None).is_none());
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, f64::NAN, 2, &own, Some(&win)).is_none());
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, 99.0, 2, &own, Some(&win)).is_none());
+}
+
+#[test]
+fn quantity_window_stays_where_the_ions_co_elute_as_well() {
+    let (t, tt) = two_peak_trace(0.0);
+    let (own, win) = row_quantity(&t, 4, 20, 2);
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, tt[49], 2, &own, win.as_ref()).is_none());
 }

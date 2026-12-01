@@ -36,6 +36,7 @@ use rayon::prelude::*;
 
 use crate::dia::rt::{PinTable, PredictedMs2, NONE};
 
+mod anchor;
 mod mixture;
 mod quantity;
 use quantity::row_quantity;
@@ -45,7 +46,8 @@ pub(crate) use quantity::ms1_quantity;
 
 pub(crate) const TOP_IONS: usize = 12;
 const NOMINATE_MIN_LLR: f64 = -15.0;
-const CONFIDENT_LLR: f64 = 15.0;
+/// Pool `dia_llr` above which a target nominee is confident ([`confident`]).
+pub(crate) const CONFIDENT_LLR: f64 = 15.0;
 /// `dia_llr` of a nominee transferred from another run of a study (no pool row in this run).
 pub(crate) const TRANSFER_DIA_LLR: f64 = -50.0;
 /// Name of the pass-2 column that marks transferred nominees (1) against the run's own (0).
@@ -168,6 +170,9 @@ pub(crate) struct Nominee {
     pub(crate) spec_id: Box<str>,
     /// Nominated in another run of the study and scored here: never in a fit set.
     pub(crate) xfer: bool,
+    /// Expected RT (min) of the precursor in this run from the study's other runs
+    /// ([`anchor`]); NaN without one.
+    pub(crate) anchor_rt: f64,
 }
 
 /// A confident target of the run: the RT ridge, the presence rates at the apex and the joint
@@ -350,6 +355,7 @@ pub(crate) fn nominate(
                 proteins: proteins.into(),
                 spec_id: spec_id.into(),
                 xfer: false,
+                anchor_rt: f64::NAN,
             }
         })
         .filter(|n| !n.ions.is_empty())
@@ -670,8 +676,9 @@ fn collect_rates(w: &Window, n: &Nominee, t: &Trace) -> Rates {
 
 /// A peak claimed by a nominee at its best cycle: (cycle spectrum, peak id) -> claimants.
 type PeakKey = (u32, u32);
-/// One window's rows with their features, the rows in its mixture and the mixture's sweeps.
-type WindowRows = (Vec<(usize, RowFeatures)>, usize, usize);
+/// One window's rows with their features, the rows in its mixture, the mixture's sweeps and the
+/// rows moved to their anchor.
+type WindowRows = (Vec<(usize, RowFeatures)>, usize, usize, usize);
 
 struct RowFeatures {
     vals: [f32; COLUMNS.len()],
@@ -1138,6 +1145,7 @@ pub(crate) fn extract(
             .map(|(w, ks)| {
                 let (scans, win) = &wins[w];
                 let (mut mix_at, mut mix_rows) = (Vec::new(), Vec::new());
+                let mut moved = 0usize;
                 let mut out: Vec<(usize, RowFeatures)> = ks
                     .iter()
                     .enumerate()
@@ -1145,6 +1153,14 @@ pub(crate) fn extract(
                         let t = trace(win, refs[k], rt_cal[k], shift);
                         let mut f = row_features(win, scans, refs[k], &t, &terms, rt_cal[k]);
                         (f.quant, f.quant_window) = row_quantity(&t, refs[k].ions.len(), f.apex, half);
+                        if !refs[k].decoy {
+                            let (own, own_window) = (&f.quant, f.quant_window.as_ref());
+                            let nj = refs[k].ions.len();
+                            if let Some(m) = anchor::moved_to_anchor(&t, nj, &f.tt, refs[k].anchor_rt, half, own, own_window) {
+                                (f.quant, f.quant_window) = (m.0, Some(m.1));
+                                moved += 1;
+                            }
+                        }
                         f.quant.place = f.quant_window.as_ref().map(|q| output::dia::pass2::QuantPlace {
                             window: w as u32,
                             rt_min: [f.tt[q.start] as f32, f.tt[q.end - 1] as f32],
@@ -1178,13 +1194,14 @@ pub(crate) fn extract(
                         }
                     }
                 }
-                (out, mix_rows.len(), sweeps)
+                (out, mix_rows.len(), sweeps, moved)
             })
             .collect();
-        let (mut mixed_rows, mut sweeps) = (0usize, 0usize);
-        for (out, m, s) in &per_win {
+        let (mut mixed_rows, mut sweeps, mut moved) = (0usize, 0usize, 0usize);
+        for (out, m, s, a) in &per_win {
             mixed_rows += m;
             sweeps += s;
+            moved += a;
             for (k, f) in out {
                 let row = idx[*k];
                 for (c, v) in cols.iter_mut().zip(&f.vals) {
@@ -1197,7 +1214,7 @@ pub(crate) fn extract(
         log::info!(
             target: "dia",
             "pass 2 mixture, run {run}: {mixed_rows} target rows with a quantity window in {} \
-             windows, {:.1} sweeps per window",
+             windows ({moved} moved to their anchor), {:.1} sweeps per window",
             by_win.len(),
             sweeps as f64 / by_win.len().max(1) as f64
         );

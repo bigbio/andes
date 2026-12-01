@@ -674,6 +674,23 @@ fn pin_of(table: &Path) -> PathBuf {
     ))
 }
 
+/// How the cohort's rescoring models run: on `backend`, in `dir`, with no engine argument but
+/// the seeds, which start at `seed` (--rescore-seed).
+fn cohort_rescore_run<'a>(
+    backend: &'a output::PercolatorBackend,
+    dir: &'a Path,
+    seed: u64,
+) -> RescoreRun<'a> {
+    RescoreRun {
+        backend,
+        extra: &[],
+        seed,
+        dir,
+        target: "cohort",
+        remedy: "add more runs to the cohort",
+    }
+}
+
 /// Crosslink q-values over every CSM of `tables`, written to `<output>.xl.*`. With the
 /// database the runs searched, inter-links whose peptide has a near-copy in another protein
 /// are estimated apart and every inter-link is rescored; without it inter-links keep the
@@ -721,13 +738,7 @@ fn xl_fdr_tables(
         &pins,
         &mut csms,
         &class_models(&pins, database.is_some())?,
-        &RescoreRun {
-            backend: &backend,
-            extra: &["--seed".to_string(), seed.to_string()],
-            dir: dir.path(),
-            target: "cohort",
-            remedy: "add more runs to the cohort",
-        },
+        &cohort_rescore_run(&backend, dir.path(), seed),
     )?;
     let items: Vec<xl::rollup::Item> = csms
         .iter()

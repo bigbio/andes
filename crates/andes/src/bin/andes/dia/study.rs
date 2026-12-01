@@ -567,8 +567,8 @@ pub(crate) fn study_runs(quant_dir: &Path) -> Result<Vec<String>, String> {
     Ok(stems)
 }
 
-/// Replaces any seed in the rescoring arguments by `--seed <seed>`.
-fn set_seed(args: &mut Vec<String>, seed: u64) {
+/// Removes any seed (`--seed N`, `-S N`) from the rescoring arguments.
+pub(crate) fn remove_seed(args: &mut Vec<String>) {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--seed" || args[i] == "-S" {
@@ -577,6 +577,11 @@ fn set_seed(args: &mut Vec<String>, seed: u64) {
             i += 1;
         }
     }
+}
+
+/// Replaces any seed in the rescoring arguments by `--seed <seed>`.
+pub(crate) fn set_seed(args: &mut Vec<String>, seed: u64) {
+    remove_seed(args);
     args.extend(["--seed".to_string(), seed.to_string()]);
 }
 

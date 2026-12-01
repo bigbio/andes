@@ -1,17 +1,22 @@
 //! The anchor of each target precursor in a run of a DIA study: its retention time in the run
 //! expected from the study's other runs ([`crate::dia::pass2`] moves a quantity window that does
-//! not hold it). Each run's target nominees are observations (precursor, run, nominating scan
-//! RT). The study's runs are aligned on the confident ones only (pool `dia_llr` above the
-//! confident level of pass 2) with [`quant::align::align`], the alignment of match between runs.
-//! A precursor's anchor in run r is then the median over its other runs, confident or not, of
-//! their observations mapped to the consensus time and onto r.
+//! not hold it). Each run's own pass-2 targets (the search's pass-2 table, before transfer) are
+//! observations (precursor, run, pass-2 best-cycle RT `p2_rtstar`). The study's runs are aligned
+//! on the confident ones only (`p2_dia_llr` above the confident level of pass 2) with
+//! [`quant::align::align`], the alignment of match between runs. A precursor's anchor in run r is
+//! then the median over its other runs, confident or not, of their observations mapped to the
+//! consensus time and onto r.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
+use output::dia::pass2::read_pass2_keys;
 use quant::align::{align, AlignParams, Observation};
 
-/// Target nominees of one run: precursor keys, nominating scan RTs (min) and whether each is
-/// confident. A key appears at most once.
+use crate::dia::study::precursor_key;
+
+/// Target rows of one run's pass-2 table: precursor keys, best-cycle RTs (min) and whether each
+/// is confident. A key appears at most once.
 pub(super) struct RunApexes {
     pub(super) keys: Vec<u128>,
     pub(super) apex_rt: Vec<f64>,
@@ -19,9 +24,20 @@ pub(super) struct RunApexes {
 }
 
 impl RunApexes {
-    /// The targets of a run's nominee keys (`keys` from [`crate::dia::study::precursor_key`]),
-    /// the first row of each key.
-    pub(super) fn targets(keys: &[u128], decoy: &[bool], dia_llr: &[f64], apex_rt: &[f64]) -> Self {
+    /// The targets of a run's pass-2 table at `path`, the first row of each key.
+    pub(super) fn read(path: &Path) -> Result<Self, String> {
+        let t = read_pass2_keys(path, ["p2_dia_llr", "p2_rtstar"])?;
+        let keys: Vec<u128> = (0..t.decoy.len())
+            .map(|i| precursor_key(&t.peptide[i], t.charge[i], t.decoy[i]))
+            .collect();
+        let llr: Vec<f64> = t.features[0].iter().map(|&v| v as f64).collect();
+        let rt: Vec<f64> = t.features[1].iter().map(|&v| v as f64).collect();
+        Ok(Self::targets(&keys, &t.decoy, &llr, &rt))
+    }
+
+    /// The targets of a run's keys (`keys` from [`crate::dia::study::precursor_key`]), the first
+    /// row of each key.
+    fn targets(keys: &[u128], decoy: &[bool], dia_llr: &[f64], apex_rt: &[f64]) -> Self {
         let mut seen = HashSet::new();
         let keep: Vec<usize> = (0..keys.len())
             .filter(|&i| !decoy[i] && apex_rt[i].is_finite() && seen.insert(keys[i]))

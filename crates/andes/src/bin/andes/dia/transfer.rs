@@ -494,10 +494,9 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         .collect::<Result<_, _>>()?;
     let read = run_read(&own_path)?;
     let own = read_nominees(&own_path, None)?;
-    let own_key_list = keys_of(&own.peptide, &own.charge, &own.decoy);
-    let mut apexes: Vec<Option<anchors::RunApexes>> = (0..stems.len()).map(|_| None).collect();
-    apexes[me] = Some(anchors::RunApexes::targets(&own_key_list, &own.decoy, &own.dia_llr, &own.apex_rt));
-    let own_keys: HashSet<u128> = own_key_list.into_iter().collect();
+    let own_keys: HashSet<u128> = keys_of(&own.peptide, &own.charge, &own.decoy)
+        .into_iter()
+        .collect();
     let mut noms = nominees_of(&own, None, None);
     drop(own);
     let mut best: HashMap<u128, (u32, u32, f64)> = HashMap::new();
@@ -505,7 +504,6 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         let k = read_nominee_keys(&nominee_path(quant_dir, s))?;
         let keys = keys_of(&k.peptide, &k.charge, &k.decoy);
         offer(&mut best, &own_keys, o as u32, &keys, &k.dia_llr);
-        apexes[o] = Some(anchors::RunApexes::targets(&keys, &k.decoy, &k.dia_llr, &k.apex_rt));
     }
     drop(own_keys);
     let n_own = noms.len();
@@ -518,8 +516,11 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         per_source.push(format!("{} from {}", t.len(), stems[o]));
         noms.extend(nominees_of(&t, Some(&stems[o]), read.rt_cal.as_ref()));
     }
-    let apexes: Vec<anchors::RunApexes> = apexes.into_iter().flatten().collect();
-    let anchored = if apexes.len() == stems.len() {
+    let apexes: Vec<anchors::RunApexes> = stems
+        .iter()
+        .map(|s| anchors::RunApexes::read(&quant_dir.join(PASS2_DIR).join(format!("{s}.parquet"))))
+        .collect::<Result<_, _>>()?;
+    let anchored = {
         let keys: Vec<Option<u128>> = noms
             .iter()
             .map(|n| (!n.decoy).then(|| precursor_key(&n.peptide, n.charge, false)))
@@ -534,8 +535,6 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
             }
         }
         n_set
-    } else {
-        0
     };
     drop(apexes);
     let count = |r: std::ops::Range<usize>, decoy: bool| {

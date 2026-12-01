@@ -3,6 +3,7 @@
 /crates/andes/ @ypriverol
 /crates/glyco/ @ypriverol
 /crates/input/ @ypriverol
+/crates/learn/ @ypriverol
 /crates/model/ @ypriverol
 /crates/model-train/ @ypriverol
 /crates/onnx-infer/ @ypriverol

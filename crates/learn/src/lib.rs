@@ -3,3 +3,12 @@
 //! rescorer uses it today; other learners that score target and decoy rows can build on it.
 
 pub mod budget;
+pub mod codec;
+pub mod matrix;
+pub mod norm;
+pub mod pread;
+pub mod store;
+
+/// A PSM's row number in the PIN. A PIN holds fewer than 2^32 PSMs, so index lists that scale
+/// with the PSM count store 4 bytes a row.
+pub type RowId = u32;

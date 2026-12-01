@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io;
 
 /// Reads exactly `buf.len()` bytes of a file starting at byte `offset`.
-pub(crate) trait ReadAt {
+pub trait ReadAt {
     /// Fills `buf` from byte `offset`; fails with `UnexpectedEof` if the file ends first.
     fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()>;
 }

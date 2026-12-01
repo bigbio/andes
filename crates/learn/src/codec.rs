@@ -4,7 +4,7 @@
 //! Decoding gives back, bit for bit, the normalised row that the rows in memory hold, with
 //! fewer bytes to read in each pass over spilled rows.
 
-use crate::normalize::Norm;
+use crate::norm::Norm;
 use crate::store::Store;
 use std::sync::Mutex;
 
@@ -15,7 +15,7 @@ const CODES: usize = 256;
 const EXACT_INTEGERS: f32 = 16_777_216.0;
 
 /// A feature's normalised value, as the training rows hold it.
-pub(crate) fn normalised(x: f32, mean: f64, inv_sd: f64) -> f32 {
+pub fn normalised(x: f32, mean: f64, inv_sd: f64) -> f32 {
     ((f64::from(x) - mean) * inv_sd) as f32
 }
 
@@ -63,7 +63,7 @@ impl Span {
     }
 }
 
-pub(crate) struct RowCodec {
+pub struct RowCodec {
     nfeat: usize,
     stride: usize,
     coded: Vec<usize>,
@@ -74,7 +74,7 @@ pub(crate) struct RowCodec {
 
 impl RowCodec {
     /// The layout of `store`'s rows normalised with `norm`, from one pass over the store.
-    pub(crate) fn scan(store: &Store, norm: &Norm, stride: usize) -> RowCodec {
+    pub fn scan(store: &Store, norm: &Norm, stride: usize) -> RowCodec {
         let nf = store.nfeat();
         let all = Mutex::new(vec![Span::new(); nf]);
         store.par_for_each_block(|_, block| {
@@ -116,17 +116,17 @@ impl RowCodec {
     }
 
     /// Bytes of one written row.
-    pub(crate) fn width(&self) -> usize {
+    pub fn width(&self) -> usize {
         self.coded.len() + 4 * self.plain.len()
     }
 
     /// Features written as one byte.
-    pub(crate) fn coded(&self) -> usize {
+    pub fn coded(&self) -> usize {
         self.coded.len()
     }
 
     /// A row before decoding: zeros, the bias 1 after the features.
-    pub(crate) fn blank(&self) -> Vec<f32> {
+    pub fn blank(&self) -> Vec<f32> {
         let mut row = vec![0.0f32; self.stride];
         if self.nfeat < self.stride {
             row[self.nfeat] = 1.0;
@@ -135,7 +135,7 @@ impl RowCodec {
     }
 
     /// Writes the row of raw features `raw`, normalised as `normed`, to `out` (`width` bytes).
-    pub(crate) fn encode(&self, raw: &[f32], normed: &[f32], out: &mut [u8]) {
+    pub fn encode(&self, raw: &[f32], normed: &[f32], out: &mut [u8]) {
         for ((o, &j), &lo) in out.iter_mut().zip(&self.coded).zip(&self.lo) {
             *o = (raw[j] - lo) as u8;
         }
@@ -146,7 +146,7 @@ impl RowCodec {
     }
 
     /// Sets the features of `row` (from `blank`) to those of the written row `bytes`.
-    pub(crate) fn decode(&self, bytes: &[u8], row: &mut [f32]) {
+    pub fn decode(&self, bytes: &[u8], row: &mut [f32]) {
         for ((&b, &j), t) in bytes.iter().zip(&self.coded).zip(&self.tables) {
             row[j] = t[usize::from(b)];
         }
@@ -186,7 +186,7 @@ mod tests {
             mean: vec![1.3, 140.0, 0.9, -0.1, 3.0, 0.7],
             inv_sd: vec![0.37, 0.011, 1.7, 0.66, 1.0, 2.3],
         };
-        let stride = crate::svm::stride_for(nf + 1);
+        let stride = crate::matrix::stride_for(nf + 1);
         let c = RowCodec::scan(&store, &norm, stride);
         assert_eq!(c.coded, vec![0, 4]);
         assert_eq!(c.width(), 2 + 4 * 4);

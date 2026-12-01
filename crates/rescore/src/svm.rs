@@ -3,6 +3,7 @@ use crate::codec::{normalised, RowCodec};
 use crate::normalize::Norm;
 use crate::store::Store;
 use crate::RowId;
+use learn::matrix::LANES;
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::fs::File;
@@ -10,6 +11,8 @@ use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+pub(crate) use learn::matrix::stride_for;
 
 pub struct Rows {
     data: RowData,
@@ -28,8 +31,6 @@ enum RowData {
 
 static ROWS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) const LANES: usize = 8;
-
 const CHUNK: usize = 4096;
 
 pub(crate) const GRAM_BYTES: usize = 64 << 20;
@@ -46,10 +47,6 @@ const FRESH: u32 = u32::MAX;
 
 /// Breakpoints from which the line search sorts them on the thread pool.
 const PAR_SORT_MIN: usize = 1 << 15;
-
-pub(crate) fn stride_for(ncols: usize) -> usize {
-    ncols.div_ceil(LANES) * LANES
-}
 
 pub(crate) fn fill(
     store: &Store,

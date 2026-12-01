@@ -5,7 +5,6 @@
 //! a9783ee8) and writes Percolator's result files.
 
 mod args;
-mod codec;
 mod cv;
 mod direction;
 mod folds;
@@ -13,19 +12,15 @@ mod merge;
 mod normalize;
 mod pep;
 mod pin;
-mod pread;
 mod run;
 mod scores;
-mod store;
 mod svm;
 mod text;
 mod write;
 
-use learn::budget;
+use learn::{budget, codec, pread, store};
 
-/// A PSM's row number in the PIN. A PIN holds fewer than 2^32 PSMs, so index lists that scale
-/// with the PSM count store 4 bytes a row.
-pub type RowId = u32;
+pub use learn::RowId;
 
 pub use budget::{Budget, Reservation};
 pub use cv::{train, CvConfig, CvResult};

@@ -170,7 +170,6 @@ crates/rescore/src/pep.rs	1
 crates/rescore/src/pin.rs	1
 crates/rescore/src/run.rs	1
 crates/rescore/src/scores.rs	1
-crates/rescore/src/store.rs	1
 crates/rescore/src/svm.rs	1
 crates/rescore/src/text.rs	1
 crates/rescore/src/write.rs	1

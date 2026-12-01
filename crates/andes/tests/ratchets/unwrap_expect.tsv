@@ -29,6 +29,8 @@ crates/input/src/mzml/reader.rs	1
 crates/input/src/timstof.rs	5
 crates/input/src/timstof/archive.rs	1
 crates/input/src/uniprot.rs	1
+crates/learn/src/norm.rs	1
+crates/learn/src/store.rs	2
 crates/model-train/src/select.rs	1
 crates/model-train/src/store/write.rs	7
 crates/model/src/amino_acid/set.rs	1
@@ -53,8 +55,6 @@ crates/quant/src/library.rs	4
 crates/quant/src/shared.rs	2
 crates/rescore/src/cv.rs	2
 crates/rescore/src/direction.rs	1
-crates/rescore/src/normalize.rs	1
-crates/rescore/src/store.rs	2
 crates/rescore/src/svm.rs	4
 crates/rescore/src/text.rs	1
 crates/scoring/src/gbdt.rs	10

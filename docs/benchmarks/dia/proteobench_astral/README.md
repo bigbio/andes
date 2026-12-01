@@ -947,6 +947,43 @@ differs by at most 8), andes against DIA-NN:
 Cost: extract 5:30–5:39 and 20.3–20.6 GB per module run (4:48–5:44 and 19.0–19.4 GB on
 TE 15 min); finalize 43:22–46:39 on the module and 46:45–50:29 on TE 15 min.
 
+### The runs andes misses where DIA-NN reports the precursor
+
+[`missing_runs.py`](missing_runs.py), on the anchored tables (seed 42 profile). A missing run is a
+run where finalize did not report a precursor it reports elsewhere; DIA-NN 2.5.0's run-level
+report serves as a diagnostic label only.
+
+| | module | TE 15 min | te5 | di15 |
+|---|---|---|---|---|
+| missing runs DIA-NN reports / does not | 70,295 / 123,675 | 76,102 / 136,849 | 63,139 / 84,850 | 26,271 / 20,156 |
+| andes row with a quantity, of those DIA-NN reports | 97 % | 97 % | 98 % | 96 % |
+| window holds the expected apex: DIA-NN reports / not | 0.69 / 0.54 | 0.71 / 0.55 | 0.73 / 0.59 | 0.67 / 0.50 |
+| median Percolator q: DIA-NN reports / not | 0.035 / 0.094 | 0.033 / 0.083 | 0.037 / 0.093 | 0.064 / 0.359 |
+
+andes nearly always has the row and scores it close to the cut. Filling those runs with andes's
+own quantity, scored on the precursors base already scores (a fixed set, `rt_norm` median |ε|,
+seeds 42 / 1 / 2):
+
+| arm | module | TE 15 min | te5 | di15 |
+|---|---|---|---|---|
+| base | 0.1956 / 0.1948 / 0.1951 | 0.1818 / 0.1820 / 0.1818 | 0.1604 / 0.1609 / 0.1608 | 0.1934 / 0.1914 / 0.1927 |
+| oracle: every run DIA-NN reports (s42) | 0.1953 | 0.1818 | 0.1605 | 0.1946 |
+| oracle, window holding the expected apex | 0.1932 / 0.1925 / 0.1928 | 0.1800 / 0.1799 / 0.1801 | 0.1583 / 0.1586 / 0.1585 | 0.1885 / 0.1857 / 0.1869 |
+| fillrt: every window holding the expected apex | 0.1924 / 0.1916 / 0.1918 | 0.1792 / 0.1789 / 0.1791 | 0.1580 / 0.1584 / 0.1579 | 0.1875 / 0.1860 / 0.1869 |
+| fill4: fillrt for precursors in ≥ 4 of 6 runs | 0.1938 / 0.1927 / 0.1932 | 0.1802 / 0.1801 / 0.1803 | 0.1592 / 0.1591 / 0.1590 | 0.1885 / 0.1881 / 0.1884 |
+| q ≤ 0.05 (s42) | 0.1940 | 0.1804 | 0.1599 | 0.1924 |
+
+- DIA-NN's identification is not what helps: filling every run DIA-NN reports moves the median
+  by −0.0003 to +0.0012, and a relaxed q cut helps less than the RT check. What helps is a
+  window where the study expects the peptide, with or without DIA-NN's call.
+- Fill only where it cannot add precursors: `fill4` adds no precursor to the scored set, so it is
+  what a user would get. It lowers the median, human, yeast and E. coli on all 12 study × seed
+  pairs, and raises CV by 0.004–0.0065 (e.g. di15 0.1534 → 0.1599, module 0.1336 → 0.1383).
+  `fillrt` over every precursor brings new ones into the scored set with 3 runs, and those score
+  badly (all precursors, seed 42: module 0.2380 against 0.2159 quick score), as route 3 found.
+- The di15 gap to DIA-NN is mostly elsewhere: the best fill lowers di15 by 0.005–0.006, while
+  andes trails DIA-NN by 0.051 on the shared precursors.
+
 ## Cost (per job, 14 threads)
 
 | step | 6759d761 wall | peak RSS | ede60c47–c8102612 wall | peak RSS |

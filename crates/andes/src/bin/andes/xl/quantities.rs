@@ -6,6 +6,7 @@
 mod accept;
 mod align;
 mod claims;
+mod competition;
 mod groups;
 mod library;
 mod measure;
@@ -20,7 +21,7 @@ use model::stats::{median_mut, Even};
 use model::Tolerance;
 use output::statistics::thousands;
 use quant::lfq::{FeatureQuant, LfqParams};
-use quant::tdc::{picked_qvalues_by, Pair};
+use quant::tdc::{picked_competitions_by, Competition, Pair};
 use search::crosslinks::XlSpectrumResult;
 use search::PreparedSearch;
 
@@ -177,8 +178,9 @@ fn feature_score(f: &FeatureQuant, spot: &Spot, max_apex: f32, settings: &Settin
 /// the q-value of a value says what share of its sample's values at or below it may be false,
 /// whatever the runs of other samples hold. Runs of one sample hold the same cross-links, so a
 /// weak run is judged with its replicates; without an SDRF each run is a sample of its own.
-/// The score's reference height is the largest of all `rows`.
-fn score_rows(rows: &mut [Row], settings: &Settings) {
+/// The score's reference height is the largest of all `rows`. Returns the summary of each
+/// sample's competition, from the same ranked winners as the q-values.
+fn score_rows(rows: &mut [Row], settings: &Settings) -> BTreeMap<usize, Competition> {
     let max_apex = rows
         .iter()
         .flat_map(|r| [r.feature.as_ref(), r.decoy.as_ref()])
@@ -199,11 +201,12 @@ fn score_rows(rows: &mut [Row], settings: &Settings) {
         })
         .collect();
     let strata: Vec<usize> = rows.iter().map(|r| settings.stratum(r.spot.run)).collect();
-    let q = picked_qvalues_by(&pairs, &strata);
+    let (q, competitions) = picked_competitions_by(&pairs, &strata);
     for ((row, pair), q) in rows.iter_mut().zip(&pairs).zip(q) {
         row.score = pair.target;
         row.q = q;
     }
+    competitions
 }
 
 /// The alignment that gives the common time scale: on the linear peptides, or, when they do
@@ -352,7 +355,8 @@ pub(crate) fn run(
 ) -> Result<(), String> {
     let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
     let mut settings = Settings::from_cli(cli);
-    settings.sample_of = samples::of_runs(cli.sdrf.as_deref(), &run_names)?;
+    let samples = samples::of_runs(cli.sdrf.as_deref(), &run_names)?;
+    settings.sample_of = samples.of_run;
     let cohort = match &cli.xl_cohort_fdr {
         Some(base) => Some(accept::CohortFdr::read(base)?),
         None => None,
@@ -417,7 +421,14 @@ pub(crate) fn run(
         let targets = align::transfers(&groups, &peaks, &aligned, runs.len());
         let mut transferred =
             measure::transferred(&lib, &targets, &matched.scales, runs, &settings)?;
-        score_rows(&mut transferred, &settings);
+        let competitions = score_rows(&mut transferred, &settings);
+        let strata = competition::strata(
+            &transferred,
+            &competitions,
+            &settings,
+            &run_names,
+            &samples.names,
+        );
         let measured = transferred.iter().filter(|r| r.feature.is_some()).count();
         let passed = transferred.iter().filter(|r| passes(r, &settings)).count();
         rows.append(&mut transferred);
@@ -437,6 +448,7 @@ pub(crate) fn run(
             settings.transfer_fdr,
             thousands(lost)
         );
+        competition::report(&strata, &settings, cli.sdrf.is_some());
         if aligned.counts.line_runs > 0 {
             log::info!(
                 target: "xl-mbr",

@@ -237,6 +237,7 @@ pub(super) fn row_quantity(
             n_frag,
             ms1: None,
             ions: Some(ions),
+            place: None,
         },
         Some(win),
     )

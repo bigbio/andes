@@ -52,7 +52,7 @@ pub(crate) const CYCLES: usize = 2 * HALF_CYCLES + 1;
 /// m/z tolerance (ppm) of a predicted fragment's peak in a cycle of its trace, around the run's
 /// shifted fragment position; tighter than the pool search's tolerance because the shift is
 /// learned first.
-const FRAG_TRACE_PPM: f64 = 7.0;
+pub(crate) const FRAG_TRACE_PPM: f64 = 7.0;
 /// m/z tolerance (ppm) of the precursor's isotope peaks in the MS1 scans around the fragment apex.
 const MS1_TRACE_PPM: f64 = 7.0;
 const MS1_HALF: usize = 5;
@@ -195,6 +195,9 @@ pub(crate) struct RowQuant {
     pub(crate) ms1: Option<f64>,
     /// Per-ion quantities of a target row with a contained peak; `None` otherwise.
     pub(crate) ions: Option<IonQuant>,
+    /// The run's isolation window and the retention-time range of the quantity window; `None`
+    /// without a contained peak.
+    pub(crate) place: Option<output::dia::pass2::QuantPlace>,
 }
 
 /// Per-ion quantities of a row over its quantity window, for the row's `n` ions in predicted
@@ -1133,6 +1136,10 @@ pub(crate) fn extract(
                         let t = trace(win, refs[k], rt_cal[k], shift);
                         let mut f = row_features(win, scans, refs[k], &t, &terms, rt_cal[k]);
                         (f.quant, f.quant_window) = row_quantity(&t, refs[k].ions.len(), f.apex, half);
+                        f.quant.place = f.quant_window.as_ref().map(|q| output::dia::pass2::QuantPlace {
+                            window: w as u32,
+                            rt_min: [f.tt[q.start] as f32, f.tt[q.end - 1] as f32],
+                        });
                         (k, f)
                     })
                     .collect();
@@ -1280,14 +1287,16 @@ pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass
             let mut q = output::dia::pass2::IonQuantities::default();
             for &i in &keep {
                 match p2.quant[i].ions.filter(|_| !noms[i].decoy) {
-                    Some(ions) => q.push_row(
-                        (0..usize::from(ions.n)).map(|j| (ions.area[j], ions.background[j], ions.corr[j])),
-                    ),
+                    Some(ions) => q.push_row((0..usize::from(ions.n)).map(|j| {
+                        let (mz, pred) = noms[i].ions.get(j).copied().unwrap_or((f64::NAN, f32::NAN));
+                        (ions.area[j], ions.background[j], ions.corr[j], mz, pred)
+                    })),
                     None => q.push_row(std::iter::empty()),
                 }
             }
             q
         },
+        quant_place: keep.iter().map(|&i| p2.quant[i].place).collect(),
     }
 }
 

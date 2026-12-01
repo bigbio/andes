@@ -8,7 +8,11 @@
 //! [`ION_QUANT_COLUMNS`] (one list per row, empty for a row without per-ion quantities; an
 //! older table reads as having none). Schema 1.3 has the columns of 1.2, but its quantities are
 //! taken over the window moved onto the best co-eluting ions, so a 1.2 and a 1.3 table measure
-//! different quantities. A study's runs must share one version ([`DIA_PASS2_SCHEMA_KEY`]).
+//! different quantities. Schema 1.4 adds each ion's m/z and predicted intensity
+//! ([`ION_IDENTITY_COLUMNS`]) and each row's quantity-window place ([`PLACE_COLUMNS`]), so the
+//! study can find ions shared between precursors; a 1.3 table reads as having none of them and
+//! its study quantities treat every ion as unshared. A study's runs must share one version
+//! ([`DIA_PASS2_SCHEMA_KEY`]).
 
 use std::fs::File;
 use std::path::Path;
@@ -29,7 +33,7 @@ use crate::versioned::{write_table, TableVersion, BATCH_ROWS};
 pub const DIA_PASS2_SCHEMA_MAJOR: u32 = 1;
 /// Metadata key of the table's schema version.
 pub const DIA_PASS2_SCHEMA_KEY: &str = "andes.dia_pass2.schema";
-const SCHEMA_VERSION: &str = "1.3";
+const SCHEMA_VERSION: &str = "1.4";
 const TABLE: TableVersion = TableVersion {
     key: DIA_PASS2_SCHEMA_KEY,
     version: SCHEMA_VERSION,
@@ -45,28 +49,49 @@ pub const QUANT_COLUMNS: [&str; 3] = ["quant_frag", "quant_ms1", "quant_n_frag"]
 /// Per-ion quantity columns: each ion's area above background, its background per cycle and
 /// its correlation with the other ions' summed trace.
 pub const ION_QUANT_COLUMNS: [&str; 3] = ["quant_ion_area", "quant_ion_background", "quant_ion_corr"];
+/// Per-ion identity columns (schema 1.4): each ion's m/z (Th) and its predicted intensity.
+pub const ION_IDENTITY_COLUMNS: [&str; 2] = ["quant_ion_mz", "quant_ion_pred"];
+/// Per-row place of the quantity window (schema 1.4): the run's isolation window index and the
+/// first and last retention time (minutes) of the window; null without a quantity window.
+pub const PLACE_COLUMNS: [&str; 3] = ["quant_window", "quant_rt_lo", "quant_rt_hi"];
+
+/// Where a row's quantities were taken: the run's isolation window (index) and the retention
+/// time range (minutes) of its quantity window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QuantPlace {
+    pub window: u32,
+    pub rt_min: [f32; 2],
+}
+
+/// One ion of a row: area above background, background per cycle, co-elution correlation,
+/// m/z (Th) and predicted intensity (NaN m/z and intensity in a table below schema 1.4).
+pub type IonRow = (f32, f32, f32, f64, f32);
 
 /// Per-ion quantities of every row, flattened: the ions of row `i` are
-/// `offsets[i]..offsets[i + 1]` of `area`, `background` and `corr`, in the row's predicted
-/// intensity order. Empty `offsets` means the table has none.
+/// `offsets[i]..offsets[i + 1]` of `area`, `background`, `corr`, `mz` and `pred`, in the row's
+/// predicted intensity order. Empty `offsets` means the table has none.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct IonQuantities {
     pub offsets: Vec<usize>,
     pub area: Vec<f32>,
     pub background: Vec<f32>,
     pub corr: Vec<f32>,
+    pub mz: Vec<f64>,
+    pub pred: Vec<f32>,
 }
 
 impl IonQuantities {
-    /// Appends one row's ions (`(area, background, corr)` each).
-    pub fn push_row(&mut self, ions: impl IntoIterator<Item = (f32, f32, f32)>) {
+    /// Appends one row's ions.
+    pub fn push_row(&mut self, ions: impl IntoIterator<Item = IonRow>) {
         if self.offsets.is_empty() {
             self.offsets.push(0);
         }
-        for (a, b, c) in ions {
+        for (a, b, c, m, p) in ions {
             self.area.push(a);
             self.background.push(b);
             self.corr.push(c);
+            self.mz.push(m);
+            self.pred.push(p);
         }
         self.offsets.push(self.area.len());
     }
@@ -106,6 +131,8 @@ pub struct Pass2Table {
     pub quant_n_frag: Vec<u8>,
     /// Per-ion quantities; empty (no rows) or one entry per row.
     pub quant_ions: IonQuantities,
+    /// Quantity-window place of each row; empty (none) or one entry per row.
+    pub quant_place: Vec<Option<QuantPlace>>,
 }
 
 impl Pass2Table {
@@ -146,17 +173,27 @@ fn schema(features: &[(String, Vec<f32>)]) -> Arc<Schema> {
         Field::new(QUANT_COLUMNS[1], DataType::Float64, true),
         Field::new(QUANT_COLUMNS[2], DataType::UInt8, false),
     ]);
-    fields.extend(ION_QUANT_COLUMNS.map(|n| Field::new(n, ion_list_type(), false)));
+    fields.extend(ION_QUANT_COLUMNS.map(|n| Field::new(n, ion_list_type(DataType::Float32), false)));
+    fields.push(Field::new(ION_IDENTITY_COLUMNS[0], ion_list_type(DataType::Float64), false));
+    fields.push(Field::new(ION_IDENTITY_COLUMNS[1], ion_list_type(DataType::Float32), false));
+    fields.push(Field::new(PLACE_COLUMNS[0], DataType::UInt32, true));
+    fields.extend(PLACE_COLUMNS[1..].iter().map(|n| Field::new(*n, DataType::Float32, true)));
     Arc::new(Schema::new(fields))
 }
 
-fn ion_list_type() -> DataType {
-    DataType::List(Arc::new(Field::new_list_field(DataType::Float32, false)))
+fn ion_list_type(item: DataType) -> DataType {
+    DataType::List(Arc::new(Field::new_list_field(item, false)))
 }
 
 /// One per-ion column of rows `r` as a list array (empty lists without per-ion quantities).
-fn ion_list(q: &IonQuantities, values: &[f32], r: std::ops::Range<usize>) -> Result<ArrayRef, String> {
-    let (offsets, vals): (Vec<i32>, Vec<f32>) = if q.offsets.is_empty() {
+fn ion_list<T: Copy>(
+    q: &IonQuantities,
+    values: &[T],
+    r: std::ops::Range<usize>,
+    item: DataType,
+    array: impl Fn(Vec<T>) -> ArrayRef,
+) -> Result<ArrayRef, String> {
+    let (offsets, vals): (Vec<i32>, Vec<T>) = if q.offsets.is_empty() {
         (vec![0; r.len() + 1], Vec::new())
     } else {
         let base = q.offsets[r.start];
@@ -167,14 +204,9 @@ fn ion_list(q: &IonQuantities, values: &[f32], r: std::ops::Range<usize>) -> Res
             .collect::<Result<_, _>>()?;
         (offsets, values[base..end].to_vec())
     };
-    let field = Arc::new(Field::new_list_field(DataType::Float32, false));
-    let list = ListArray::try_new(
-        field,
-        OffsetBuffer::new(offsets.into()),
-        Arc::new(Float32Array::from(vals)),
-        None,
-    )
-    .map_err(|e| e.to_string())?;
+    let field = Arc::new(Field::new_list_field(item, false));
+    let list = ListArray::try_new(field, OffsetBuffer::new(offsets.into()), array(vals), None)
+        .map_err(|e| e.to_string())?;
     Ok(Arc::new(list))
 }
 
@@ -203,12 +235,21 @@ pub fn write_pass2_with(path: &Path, t: &Pass2Table, meta: &[(&str, String)]) ->
         && (q.rows() != n
             || q.area.len() != q.background.len()
             || q.area.len() != q.corr.len()
+            || q.area.len() != q.mz.len()
+            || q.area.len() != q.pred.len()
             || q.offsets.last() != Some(&q.area.len()))
     {
         return Err(format!(
             "{}: per-ion quantities describe {} rows for {n} rows",
             path.display(),
             q.rows()
+        ));
+    }
+    if !t.quant_place.is_empty() && t.quant_place.len() != n {
+        return Err(format!(
+            "{}: {} quantity-window places for {n} rows",
+            path.display(),
+            t.quant_place.len()
         ));
     }
     let opt = |v: &[Option<f64>], r: std::ops::Range<usize>| -> ArrayRef {
@@ -242,8 +283,20 @@ pub fn write_pass2_with(path: &Path, t: &Pass2Table, meta: &[(&str, String)]) ->
         } else {
             t.quant_n_frag[r.clone()].to_vec()
         })));
+        let f32_list = |v: Vec<f32>| Arc::new(Float32Array::from(v)) as ArrayRef;
         for values in [&q.area, &q.background, &q.corr] {
-            cols.push(ion_list(q, values, r.clone())?);
+            cols.push(ion_list(q, values, r.clone(), DataType::Float32, f32_list)?);
+        }
+        cols.push(ion_list(q, &q.mz, r.clone(), DataType::Float64, |v| {
+            Arc::new(Float64Array::from(v)) as ArrayRef
+        })?);
+        cols.push(ion_list(q, &q.pred, r.clone(), DataType::Float32, f32_list)?);
+        let place = |i: usize| t.quant_place.get(i).copied().flatten();
+        cols.push(Arc::new(UInt32Array::from(r.clone().map(|i| place(i).map(|p| p.window)).collect::<Vec<_>>())));
+        for k in 0..2 {
+            cols.push(Arc::new(Float32Array::from(
+                r.clone().map(|i| place(i).map(|p| p.rt_min[k])).collect::<Vec<_>>(),
+            )));
         }
         RecordBatch::try_new(sch.clone(), cols).map_err(|e| e.to_string())
     });
@@ -358,8 +411,7 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
         .enumerate()
         .filter(|(_, n)| {
             META.contains(&n.as_str())
-                || QUANT_COLUMNS.contains(&n.as_str())
-                || ION_QUANT_COLUMNS.contains(&n.as_str())
+                || is_quantity_column(n)
                 || only.is_none_or(|o| o.contains(&n.as_str()))
         })
         .map(|(i, _)| i)
@@ -374,11 +426,7 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
     let feat_names: Vec<String> = keep
         .iter()
         .map(|&i| names[i].clone())
-        .filter(|n| {
-            !META.contains(&n.as_str())
-                && !QUANT_COLUMNS.contains(&n.as_str())
-                && !ION_QUANT_COLUMNS.contains(&n.as_str())
-        })
+        .filter(|n| !META.contains(&n.as_str()) && !is_quantity_column(n))
         .collect();
     t.features = feat_names.iter().map(|n| (n.clone(), Vec::new())).collect();
     for b in reader {
@@ -458,9 +506,33 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
                 if offs != bg.offsets() || offs != corr.offsets() {
                     return Err(format!("{}: per-ion columns differ in length", path.display()));
                 }
+                let identity = |n: &str| -> Result<Option<&ListArray>, String> {
+                    let Some(c) = b.column_by_name(n) else { return Ok(None) };
+                    let l = c.as_any().downcast_ref::<ListArray>().ok_or_else(|| bad(n))?;
+                    if l.offsets() != offs {
+                        return Err(format!("{}: per-ion columns differ in length", path.display()));
+                    }
+                    Ok(Some(l))
+                };
+                let mz: Option<Vec<f64>> = identity(ION_IDENTITY_COLUMNS[0])?
+                    .map(|l| {
+                        l.values()
+                            .as_any()
+                            .downcast_ref::<Float64Array>()
+                            .map(|a| a.values().to_vec())
+                            .ok_or_else(|| bad(ION_IDENTITY_COLUMNS[0]))
+                    })
+                    .transpose()?;
+                let pred = identity(ION_IDENTITY_COLUMNS[1])?
+                    .map(|l| values(l, ION_IDENTITY_COLUMNS[1]))
+                    .transpose()?;
                 for i in 0..b.num_rows() {
                     let r = offs[i] as usize..offs[i + 1] as usize;
-                    q.push_row(r.map(|k| (a[k], g[k], c[k])));
+                    q.push_row(r.map(|k| {
+                        let m = mz.as_ref().map_or(f64::NAN, |v| v[k]);
+                        let p = pred.as_ref().map_or(f32::NAN, |v| v[k]);
+                        (a[k], g[k], c[k], m, p)
+                    }));
                 }
             }
             _ => {
@@ -469,11 +541,36 @@ pub fn read_pass2(path: &Path, only: Option<&[&str]>) -> Result<Pass2Table, Stri
                 }
             }
         }
+        let place = PLACE_COLUMNS.map(|n| b.column_by_name(n));
+        match place {
+            [Some(w), Some(lo), Some(hi)] => {
+                let w = w.as_any().downcast_ref::<UInt32Array>().ok_or_else(|| bad(PLACE_COLUMNS[0]))?;
+                let f = |c: &ArrayRef, n: &str| c.as_any().downcast_ref::<Float32Array>().cloned().ok_or_else(|| bad(n));
+                let (lo, hi) = (f(lo, PLACE_COLUMNS[1])?, f(hi, PLACE_COLUMNS[2])?);
+                t.quant_place.extend((0..b.num_rows()).map(|i| {
+                    (w.is_valid(i) && lo.is_valid(i) && hi.is_valid(i)).then(|| QuantPlace {
+                        window: w.value(i),
+                        rt_min: [lo.value(i), hi.value(i)],
+                    })
+                }));
+            }
+            _ => t.quant_place.extend(std::iter::repeat_n(None, b.num_rows())),
+        }
     }
     if t.quant_ions.area.is_empty() {
         t.quant_ions = IonQuantities::default();
     }
+    if t.quant_place.iter().all(Option::is_none) {
+        t.quant_place.clear();
+    }
     Ok(t)
+}
+
+fn is_quantity_column(n: &str) -> bool {
+    QUANT_COLUMNS.contains(&n)
+        || ION_QUANT_COLUMNS.contains(&n)
+        || ION_IDENTITY_COLUMNS.contains(&n)
+        || PLACE_COLUMNS.contains(&n)
 }
 
 #[cfg(test)]
@@ -499,11 +596,16 @@ mod tests {
             quant_n_frag: vec![6, 0, 3],
             quant_ions: {
                 let mut q = IonQuantities::default();
-                q.push_row([(1.0e6, 5.0, 0.9), (5.0e5, 0.0, 0.7)]);
+                q.push_row([(1.0e6, 5.0, 0.9, 300.15, 1.0), (5.0e5, 0.0, 0.7, 512.27, 0.4)]);
                 q.push_row(std::iter::empty());
-                q.push_row([(2.0e5, 1.0, 0.4)]);
+                q.push_row([(2.0e5, 1.0, 0.4, f64::NAN, f32::NAN)]);
                 q
             },
+            quant_place: vec![
+                Some(QuantPlace { window: 3, rt_min: [10.0, 10.2] }),
+                None,
+                Some(QuantPlace { window: 0, rt_min: [10.1, 10.3] }),
+            ],
         }
     }
 
@@ -513,7 +615,14 @@ mod tests {
         let p = dir.path().join("run.dia_pass2.parquet");
         let t = table();
         write_pass2(&p, &t).unwrap();
-        assert_eq!(read_pass2(&p, None).unwrap(), t);
+        let r = read_pass2(&p, None).unwrap();
+        assert!(r.quant_ions.mz[2].is_nan() && r.quant_ions.pred[2].is_nan());
+        let nan_free = |mut t: Pass2Table| {
+            t.quant_ions.mz[2] = 0.0;
+            t.quant_ions.pred[2] = 0.0;
+            t
+        };
+        assert_eq!(nan_free(r), nan_free(t));
     }
 
     #[test]
@@ -553,6 +662,7 @@ mod tests {
         t.quant_ms1.clear();
         t.quant_n_frag.clear();
         t.quant_ions = IonQuantities::default();
+        t.quant_place.clear();
         write_pass2(&p, &t).unwrap();
         let r = read_pass2(&p, None).unwrap();
         assert_eq!(r.features, t.features);
@@ -560,6 +670,10 @@ mod tests {
         assert_eq!(r.quant_ms1, vec![None; 3]);
         assert_eq!(r.quant_n_frag, vec![0; 3]);
         assert_eq!(r.quant_ions, IonQuantities::default());
+        assert!(r.quant_place.is_empty());
+        t.quant_place = vec![None];
+        assert!(write_pass2(&p, &t).is_err(), "places of the wrong length");
+        t.quant_place.clear();
         t.quant_frag = vec![Some(1.0)];
         assert!(write_pass2(&p, &t).is_err(), "a quantity column of the wrong length");
     }
@@ -579,13 +693,13 @@ mod tests {
             t.proteins.push("P1".into());
             t.seq.push("PEPTIDEK".into());
             t.prec_mz.push(464.7);
-            t.quant_ions.push_row((0..i % 4).map(|j| (i as f32, j as f32, 0.5)));
+            t.quant_ions.push_row((0..i % 4).map(|j| (i as f32, j as f32, 0.5, 100.0 + j as f64, 1.0)));
         }
         write_pass2(&p, &t).unwrap();
         let r = read_pass2(&p, None).unwrap();
         assert_eq!(r.quant_ions, t.quant_ions);
         assert_eq!(r.quant_ions.row(n - 1).len(), (n - 1) % 4);
-        t.quant_ions.push_row([(1.0, 1.0, 1.0)]);
+        t.quant_ions.push_row([(1.0, 1.0, 1.0, 1.0, 1.0)]);
         assert!(write_pass2(&p, &t).is_err(), "per-ion rows of the wrong count");
     }
 }

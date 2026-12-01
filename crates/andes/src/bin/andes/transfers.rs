@@ -1,4 +1,5 @@
 use learn::folds::{FoldMapId, HashMix, HashedFolds};
+use learn::walk::{canonical, walk_scores, SortedMerge, Steps};
 use model::hash::{splitmix64, SPLITMIX_GOLDEN};
 use model_train::gbdt::train::{train_gbdt, Dataset, TrainParams};
 use rayon::prelude::*;
@@ -394,33 +395,6 @@ impl Estimate {
             Estimate::MassOnly => family == TARGET || family == MASS_SHIFT,
             Estimate::RtOnly => family == TARGET || family == RT_SHIFT,
         }
-    }
-}
-
-fn canonical(s: f32) -> f32 {
-    if s == 0.0 {
-        0.0
-    } else {
-        s
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Steps {
-    at: Vec<f32>,
-    q: Vec<f64>,
-}
-
-impl Steps {
-    fn of_member(&self, s: f32) -> f64 {
-        let s = canonical(s);
-        let k = self.at.partition_point(|&a| a.total_cmp(&s).is_le());
-        self.q[k.max(1) - 1]
-    }
-
-    fn at_or_below(&self, s: f32) -> f64 {
-        let k = self.at.partition_point(|&a| a <= s);
-        self.q[k.max(1) - 1]
     }
 }
 
@@ -840,53 +814,6 @@ impl<'g> StratumWalk<'g> {
 
     fn finish(self) -> Option<Steps> {
         (!self.steps.at.is_empty()).then_some(self.steps)
-    }
-}
-
-struct SortedMerge<'a> {
-    runs: Vec<Box<dyn Iterator<Item = f32> + 'a>>,
-    heads: Vec<Option<f32>>,
-}
-
-impl<'a> SortedMerge<'a> {
-    fn new(mut runs: Vec<Box<dyn Iterator<Item = f32> + 'a>>) -> Self {
-        let heads = runs.iter_mut().map(|r| r.next()).collect();
-        Self { runs, heads }
-    }
-
-    fn peek(&self) -> Option<f32> {
-        self.heads.iter().flatten().copied().min_by(f32::total_cmp)
-    }
-
-    fn take_equal(&mut self, c: f32) -> usize {
-        let mut n = 0;
-        for (head, run) in self.heads.iter_mut().zip(&mut self.runs) {
-            while *head == Some(c) {
-                n += 1;
-                *head = run.next();
-            }
-        }
-        n
-    }
-}
-
-fn walk_scores(
-    mut by_family: [SortedMerge<'_>; 4],
-    mut visit: impl FnMut(f32, [usize; 4]) -> bool,
-) {
-    loop {
-        let low = by_family
-            .iter()
-            .filter_map(SortedMerge::peek)
-            .min_by(f32::total_cmp);
-        let Some(c) = low else { break };
-        let mut at = [0usize; 4];
-        for (n, s) in at.iter_mut().zip(&mut by_family) {
-            *n = s.take_equal(c);
-        }
-        if !visit(c, at) {
-            break;
-        }
     }
 }
 

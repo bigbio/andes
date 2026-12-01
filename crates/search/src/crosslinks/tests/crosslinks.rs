@@ -511,6 +511,7 @@ fn tied_hit(pep: u32, score: f32) -> PeptideHit {
         score,
         form_scores: Default::default(),
         n_sites: 1,
+        site_margin: None,
         gap_next: None,
         mass_err_ppm: 0.0,
         ms3: None,

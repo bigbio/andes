@@ -18,8 +18,9 @@ Why one table through the cohort is the per-search --rescore. `andes --xl --resc
 its tables, here the one search's `<run>.xl.pin`, and trains the same class models on them
 (intra-protein links with every feature, inter-links without the runner-up features,
 homotypic links on the pair score), starting from the `search_score` column, which is the
-pair score whether or not the search rescored. Each model is the mean of 10 engine runs
-with seeds SEED to SEED + 9; a search starts them at 42 (or the --seed of --percolator-args).
+pair score whether or not the search rescored. With andes at 7c46da6 or later each model is
+the mean of 10 engine runs (seeds SEED to SEED + 9); at 31a3eba it is one model with seed
+SEED. A search starts the seeds at 42 (or the --seed of --percolator-args).
 The cohort makes the near-copy (inter_ambiguous) split against --database, a search against
 the target proteins it searched. Three things can differ: the cohort runs the engine at its
 default 3 threads and a search at --threads (the engine can differ slightly between thread
@@ -92,6 +93,9 @@ def main(source, binary, tag, seeds):
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] in ('-h', '--help'):
+        print(__doc__)
+        sys.exit(0)
     if len(sys.argv) < 5:
         sys.exit(__doc__)
     main(sys.argv[1], sys.argv[2], sys.argv[3], [int(s) for s in sys.argv[4:]])

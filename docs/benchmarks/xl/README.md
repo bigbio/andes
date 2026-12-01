@@ -40,8 +40,10 @@ also holds the search's wall time (`wall_s`), CPU time (`cpu_s`) and peak reside
 (`max_rss_mb`).
 
 `heldout.json` lists four more runs of the same designs: the second replicates of `mat_dsbu`,
-`mat_dsso` and `mat_dsso_eclipse` (PXD029252) and Beveridge DSS R2 (PXD014337). They were never
-used to choose anything; they are looked at only to confirm a choice made on the eleven runs.
+`mat_dsso` and `mat_dsso_eclipse` (PXD029252) and Beveridge DSS R2 (PXD014337). They were used
+only to confirm choices made on the eleven runs. Their result for the mean of 10 with option (a)
+(`inter_ambiguous` failing the worst-class check) started the `inter_ambiguous` study, so they are
+not blind for that study (see [Rescoring](#rescoring---rescore)).
 `XLBENCH_DATASETS=heldout.json` makes `fetch.py`, `run.py`, `compare.py` and `rescore_seeds.py`
 work on them instead (`manifest.py`). `rescore_seeds.py` rescores the tables of a search without
 `--rescore` with `andes cohort xl-fdr` at several seeds, without searching again (see
@@ -225,6 +227,10 @@ them is accepted. The q-values are still the TT/TD/DD estimates of each link cla
 the model's score. `andes cohort xl-fdr` runs the same models over the tables of one or more
 searches. DOCS.md has the details. `--rescore` stays opt-in for cross-links (below).
 
+All 15 runs are high-resolution Orbitrap data (HCD or stepped HCD) with a ground-truth design, so
+the false shares below come from the truth, not from an entrapment database. There is no
+low-resolution or other kind of dataset, so the totals below are not a validated gain.
+
 The arms, all searched with 4 threads
 ([`results/xl_rescore.json`](../results/xl_rescore.json) has every command, the binaries'
 checksums and the host):
@@ -258,14 +264,15 @@ three draws, of the mean of 10.
 | mat_dsso_hek | 816 | 786 / 806 / 722 / 773 | 839 / 856 / 853 | 0.5 %; 0.5–0.7 % | 0.5 %; 0.5–0.8 % |
 | bev_dsso_lumos | 1,351 | 1,553 / 1,420 / 1,582 / 1,321 | 1,585 / 1,613 / 1,612 | 0.3 %; 0.3–0.4 % | 0.5 %; 0.5 % |
 | cla_b4 | 1,824 | 2,126 / 2,031 / 2,054 / 2,122 | 2,154 / 2,178 / 2,126 | 0.0 %; 0.0 % | 0.0 %; 0.0 % |
-| mat_dsso_eclipse | 2,801 | 2,985 / 2,985 / 2,989 / 3,002 | 3,004 / 3,012 / 3,009 | 1.6 %; 0.9–1.1 % | 1.8 %; 1.1–1.2 % |
-| bev_dss_qe | 478 | 425 / 472 / 478 / 472 | 473 / 440 / 468 | 1.7 %; 1.7–1.8 % | 3.6 %; 3.6 % |
+| mat_dsso_eclipse | 2,801 | 2,985 / 2,985 / 2,989 / 3,002 | 3,004 / 3,012 / 3,009 | 1.5 %; 1.0–1.1 % | 1.8 %; 1.1–1.2 % |
+| bev_dss_qe | 478 | 425 / 472 / 478 / 472 | 473 / 440 / 468 | 1.6 %; 1.7–1.8 % | 3.6 %; 3.6 % |
 | **true CSMs at q ≤ 1 %** | **17,132** | 18,306 / 18,294 / 18,100 / 18,309 | **18,686 / 18,620 / 18,665** | 1.1 %; 0.8 % | |
 | **true CSMs at actual 1 %** (`@act`) | 17,958 | 19,351 / 19,629 / 19,433 / 19,590 | 20,022 / 20,091 / 20,100 | | |
 <!-- END generated: xl-rescore-main -->
 
-The four held-out runs (`heldout.json`) were never used to choose anything; they were looked at
-only to confirm the choices made on the eleven runs above.
+The four held-out runs (`heldout.json`) were used only to confirm choices made on the eleven runs
+above. Their result for the mean of 10 with option (a) (`inter_ambiguous` failing the worst-class
+check) started the `inter_ambiguous` study, so they are not blind for that study.
 
 <!-- BEGIN generated: xl-rescore-heldout (docs/benchmarks/render.py) -->
 | Dataset | A: pair score | one model, seeds 42 / 1 / 2 / 3 | mean of 10, base seeds 1 / 11 / 21 | false share: A; mean of 10 | worst class: A; mean of 10 |
@@ -350,7 +357,12 @@ score and q-value, the scores of B in every row, and later the true CSMs of the 
 binary per run and class on all 15 runs. Each variant was measured over at least five seeds,
 with `inter_ambiguous` in its own q-value class (option a below) unless said otherwise, and a
 variant that looked better on seeds 1–5 was checked again on seeds 6–10. The held-out runs were
-read once per decision, after the choice.
+read once per decision, after the choice. The harness is not in the repository: the variants
+table, the `inter_ambiguous` options table (except the rows named below it) and the fold-scaling
+numbers are recorded in [`results/xl_rescore.json`](../results/xl_rescore.json)
+(`offline_study`), not reproducible from the repository.
+
+Variants on the eleven runs (recorded, not reproducible from the repository):
 
 <!-- BEGIN generated: xl-rescore-variants (docs/benchmarks/render.py) -->
 | variant | seeds | true CSMs at q ≤ 1 %, lowest / mean / highest | sum of per-run sd | runs below A on a seed or draw |
@@ -374,18 +386,19 @@ code, with option (e4) below, finds 18,620–18,686 on the same runs.
 
 - **One model per class** (31a3eba): 17,909–18,848 true CSMs over 30 seeds, with 8 of the 11
   runs below A on at least one of seeds 1–10; `bev_dsbu_qe` accepted no intra-link on seed 2.
-  On the held-out runs 7,125–8,161 over 30 seeds, and `bev_dss_qe_r2` fell to 313 on 12 of 30.
-  Replaced by the mean of 10.
-- **Mean of k models** (adopted, k = 10). Averaging k independent runs cuts the seed variance
-  about k-fold: the summed per-run sd falls from 877 to 191 and the total rises to
-  19,178–19,237. Five models leave twice the spread (382) and accept `mat_dsso_eclipse`'s
+  On the held-out runs 7,125–8,161 over 30 seeds, and `bev_dss_qe_r2` fell to 313, with no
+  intra-link accepted, on 13 of 30. Replaced by the mean of 10.
+- **Mean of k models** (adopted, k = 10). Averaging the models lowers the seed spread: the
+  summed per-run sd is 877 for one model over 30 single seeds and 191 for the mean of 10 over
+  three draws (three draws make that sd rough), and the total rises to 19,178–19,237. Five
+  models leave twice the spread (382, also over three draws) and accept `mat_dsso_eclipse`'s
   `inter_ambiguous` at 7.1 % false on one draw. Averaging within-class ranks instead of scores
   is equivalent (19,143–19,189); the mean needs no ranking step. The size, 10, was fixed before
   any result, within a 10-fold engine-time budget.
 - **Per-class pools** (each model trained only on its own classes' rows): the intra pools hold
-  57–325 decoys, too few for the engine's per-fold scaling; `bev_dss_qe` accepted no intra-link
-  on 3 of 5 seeds, and the false share or the worst class was more than 0.3 points above A's on
-  6 to 8 runs.
+  33–299 decoys (the TD and DD rows of the intra class), too few for the engine's per-fold
+  scaling; `bev_dss_qe` accepted no intra-link on 3 of 5 seeds, and the false share or the worst
+  class was more than 0.3 points above A's on 6 to 8 runs.
 - **TT against DD labels**: the model learns "contains a target peptide", the TD matches rise
   to the top, and only homotypic links (on the pair score) are accepted: 4,343 on every seed.
   Training on DD plus TD − DD random TD rows gives 18,171 on average, 7 runs below A.
@@ -394,34 +407,58 @@ code, with option (e4) below, finds 18,620–18,686 on the same runs.
   starting feature fall from 22 of 110 fits to 3. But `mat_dsbu`'s `inter_ambiguous` reached
   6.9 % false and `mat_dsso_hek` 0.9 % against A's 0.5 % on one seed, and the mean of 10 gains
   more with less than a third of the spread. FDR 5 % inside the ensemble is not measured.
-- **Pair-score anchors**: the rank average of the model and the pair score halves the spread
-  (sd 480) but lowers the mean (18,279 against 18,344). It looked better than one model on seeds
-  1–5 (18,364 against 18,314) and worse on seeds 6–10 (18,194 against 18,375). Choosing the
-  model or the pair score per class by the whole class's AUC misses gains at the top:
-  `bev_dsso_lumos` falls back to the pair score (1,351) on 9 of 10 seeds although the model
-  adds 100–240 true CSMs there.
+- **Pair-score anchors**: the rank average of the model and the pair score cuts the spread by
+  about 40 % (sd 480 against 827) but lowers the mean (18,279 against 18,344). It looked better
+  than one model on seeds 1–5 (18,364 against 18,314) and worse on seeds 6–10 (18,194 against
+  18,375). Choosing the model or the pair score per class by the whole class's AUC misses gains
+  at the top: `bev_dsso_lumos` falls back to the pair score (1,351) on 9 of 10 seeds although
+  one model adds up to 236 true CSMs there (−30 to +236 on those nine seeds, more than 100 on
+  six).
 
-No variant met every criterion fixed before the measurement: every rescoring arm accepted
-`mat_dsbu`'s `inter_ambiguous` at 5–8 % false against A's worst class of 3.0 %, and the mean of
-10 kept `bev_dss_qe` below A. The mean of 10 failed the fewest criteria by the smallest margins
-and replaced the single model. On the held-out runs it was above A in total on every draw, at a
-lower false share on every run, but `inter_ambiguous` again failed the worst-class check on
-`mat_dsbu_rep2` (2.9–4.4 % on all draws) and `mat_dsso_eclipse_rep2` (5.9 % on one draw).
+The variants were judged on the eleven runs against five criteria set before the measurement:
+
+1. the total true CSMs at q ≤ 1 % above A's on every seed or draw;
+2. no run below A on any seed or draw by more than the seed noise (taken, when judging, as twice
+   one model's per-run sd over seeds 1–10);
+3. per run, the false share and the worst class each at most 0.3 points above A's;
+4. gains in each of the three dataset families (Beveridge, Matzinger, Clasen);
+5. no number tuned per run.
+
+No variant met all five, and no improvement is claimed. Every variant failed (3). All but TT
+against DD (which accepts only homotypic links, and failed (3) on `bev_dss_qe`) accepted
+`mat_dsbu`'s `inter_ambiguous` on at least one seed or draw, at 5–8 % false against A's worst
+class of 3.0 % (one model at seed 42 accepted none). The mean of 10 also failed (2) on
+`bev_dss_qe`, 5 to 38 true CSMs below A on the three draws, and met (1), (4) and (5). The rank
+average of model and pair score met (2) only through the wide noise band of one model; its
+lowest seeds were below A on six runs and its mean below one model's. The mean of 10 replaced
+the single model because it had the smallest spread, the fewest runs below A (one) and totals of
+19,178–19,237; `--rescore` stays opt-in. On the held-out runs it was above A in total on every
+draw, at a lower false share on every run, but `inter_ambiguous` again failed the worst-class
+check on `mat_dsbu_rep2` (2.9–4.4 % on all draws) and `mat_dsso_eclipse_rep2` (5.9 % on one
+draw). That result started the study below.
 
 **`inter_ambiguous`.** The options below were scored with the mean of 10 (three draws) against
-checks fixed before any of them was computed: per run and draw, the worst q-value class (S1),
-`inter` and `inter_ambiguous` together against A's `inter` (S2) and the whole list (S3) each at
-most 0.3 points above A's. The eligible option is the one without a failed check on the eleven
-runs, then the highest lowest total; the held-out runs were scored once, without changing the
-choice.
+checks fixed before options (b), (d), (e1), (e2) and (e4) were computed: per run and draw, the
+worst q-value class (S1), `inter` and `inter_ambiguous` together against A's `inter` (S2) and
+the whole list (S3) each at most 0.3 points above A's. (a) was already known on all 15 runs and
+(c) on the eleven (computed after the fact when the seed ensemble was judged), and the held-out
+failure of (a) started this study, so the held-out check confirms the choice among options but
+is not blind for (a). The eligible option is the one without a failed check on the eleven runs,
+then the highest lowest total; the held-out runs were scored once, without changing the choice.
+The checks are computed from the counts of each option and of A.
+
+Options on the eleven and the held-out runs (recorded, not reproducible from the repository,
+except two rows: (e4) is the mean-of-10 arms above, reproduced with `rescore_seeds.py` and the
+6b98a22 binary; (a) can be rerun the same way with a 7c46da6 binary, which was not done for this
+table):
 
 <!-- BEGIN generated: xl-rescore-inter-ambiguous (docs/benchmarks/render.py) -->
 | inter_ambiguous | 11 runs: true CSMs at q ≤ 1 %, draws 1 / 2 / 3 | failed checks | largest excess, points | held-out: true CSMs, draws 1 / 2 / 3 | held-out: failed checks |
 |---|---:|---:|---:|---:|---:|
 | (a) own q-value class (31a3eba, 7c46da6) | 19,237 / 19,178 / 19,218 | 3 | 3.3 | 8,323 / 8,156 / 8,207 | 4 |
 | (b) merged into inter for the q-values | 19,907 / 19,683 / 19,845 | 8 | 0.6 | 8,418 / 8,472 / 8,342 | 0 |
-| (c) own class, on the pair score | 18,942 / 18,876 / 18,921 | 3 | 0.9 | 7,841 / 7,922 / 7,906 | 0 |
-| (d) the q-value of an inter row of the same score | 20,267 / 20,215 / 20,280 | 31 | 6.2 | 8,819 / 8,945 / 8,904 | 17 |
+| (c) own class, on the pair score | 18,942 / 18,876 / 18,921 | 3 | 1.0 | 7,841 / 7,922 / 7,906 | 0 |
+| (d) the q-value of an inter row of the same score | 20,267 / 20,215 / 20,280 | 32 | 6.2 | 8,819 / 8,945 / 8,904 | 17 |
 | (e1) the larger of a and d | 19,237 / 19,178 / 19,218 | 3 | 3.3 | 8,323 / 8,156 / 8,207 | 4 |
 | (e2) own class only with at least 1,000 TT rows, else b | 19,237 / 19,178 / 19,218 | 3 | 3.3 | 8,323 / 8,156 / 8,207 | 4 |
 | (e4) no q-value, never accepted (6b98a22) | 18,686 / 18,620 / 18,665 | 0 | — | 7,841 / 7,922 / 7,906 | 0 |
@@ -429,26 +466,30 @@ choice.
 
 (e4) is the only option without a failed check on the eleven runs, and it has none on the
 held-out runs either. Every decoy-based estimate of the class lets near-copy errors through:
-accepted in its own class (a, e1, e2) the near-copy CSMs were up to 6.6 % false, merged with
-`inter` (b) up to 7.8 %, on `inter`'s curve (d) up to 8.3 %; their errors are mostly near-copies
-of the true partner, which no decoy resembles. (b) misses the checks narrowly (`mat_dsso_hek`
-1.1–1.4 % against 0.5 %) and finds 1,063–1,221 more true CSMs than (e4); it would need an
-estimator that sees near-copy errors. The class is large (479–5,313 TT rows per run), so the
-size rule of (e2) never applies where it matters. Without `--rescore` the near-copy CSMs stay
-in `inter`: in A they are 1.8–6.2 % false on the eleven runs and 2.1–7.6 % on the held-out
-runs, a known issue for a separate decision.
+accepted in its own class (a, e1, e2) the near-copy CSMs were up to 6.6 % false on the eleven
+runs (5.9 % on the held-out runs), merged with `inter` (b) up to 7.8 % (8.4 %), on `inter`'s
+curve (d) up to 8.3 % (10.2 %); their errors are mostly near-copies of the true partner, which
+no decoy resembles. (b) fails 8 checks on two runs, by at most 0.6 points over the bound:
+`mat_dsso_hek` on two draws (1.1–1.4 % against A's 0.5 % in the worst class and in `inter` with
+`inter_ambiguous`, 1.0–1.2 % overall against 0.5 %) and `mat_dsso_eclipse` on one (2.1 % against
+1.8 %). It finds 1,063–1,221 more true CSMs than (e4); it would need an estimator that sees
+near-copy errors. The class is large (479–5,313 TT rows per run), so the size rule of (e2) never
+applies where it matters. Without `--rescore` the near-copy CSMs stay in `inter`: in A they are
+1.8–6.2 % false on the eleven runs and 2.1–7.6 % on the held-out runs, a known issue for a
+separate decision.
 
 **Open: the engine.** One model is seed-unstable because of how the engine joins its three
 cross-validation folds. It (`crates/rescore/src/merge.rs`) rescales each fold so that the fold's
 lowest score at q < 1 % (counting the decoys of all classes) becomes 0 and its median decoy −1;
-with 1,500–6,600 rows per fold that point is the fold's first decoy, so folds get very different
-scales (`bev_dsbu_qe` at seed 2: weights 0.42 and 1.06 on the same feature in two folds). And
-when the trained model finds fewer test positives than its starting direction, the engine
-(`crates/rescore/src/cv.rs`) keeps that direction, one feature chosen per fold: 7 of 55 intra
-and 15 of 55 inter fits at seeds 1–5. The mean of 10 averages these effects out but does not
-remove them. Scaling each fold by its decoy quantiles instead, offline with the same models,
-raised one model's totals to 18,381–18,786 and cut the summed range over seeds 42, 1, 2 and 3
-from 1,882 to 1,194; it is a diagnostic, not a validated change.
+with about 1,600–8,000 rows per fold (a third of the 4,719–23,889 CSMs a model trains on) that
+point is the fold's first decoy, so folds get very different scales (`bev_dsbu_qe` at seed 2:
+weights 0.42 and 1.06 on the same feature in two folds). And when the trained model finds fewer
+test positives than its starting direction, the engine (`crates/rescore/src/cv.rs`) keeps that
+direction, one feature chosen per fold: 7 of 55 intra and 15 of 55 inter fits at seeds 1–5. The
+mean of 10 averages these effects out but does not remove them. Scaling each fold by its decoy
+quantiles instead, offline with the same models (recorded, not reproducible from the
+repository), raised one model's totals to 18,381–18,786 and cut the summed range over seeds 42,
+1, 2 and 3 from 1,882 to 1,194; it is a diagnostic, not a validated change.
 
 **Why `--rescore` stays opt-in.** On these runs it can lose: `bev_dss_qe` is below A on all
 three draws and `mat_dsso_rep2` on two of three. The open items are the fold scaling and the

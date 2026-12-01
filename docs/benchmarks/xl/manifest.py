@@ -1,9 +1,11 @@
 """The dataset list the benchmark scripts read.
 
 `datasets.json` holds the eleven runs every change is measured on; `heldout.json` holds four
-more runs of the same designs that were never used to choose anything. XLBENCH_DATASETS names
-the list to use: a file name in this directory (`heldout.json`) or a path. Unset, it is
-`datasets.json`.
+more runs of the same designs. They were used only to confirm choices made on the eleven runs.
+Their result for the mean of 10 with option (a) (inter_ambiguous failing the worst-class check)
+started the inter_ambiguous study, so they are not blind for that study (README.md, Rescoring).
+XLBENCH_DATASETS names the list to use: a file name in this directory (`heldout.json`) or a
+path. Unset, it is `datasets.json`.
 """
 import json
 import os

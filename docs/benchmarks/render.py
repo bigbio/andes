@@ -855,12 +855,24 @@ XLR_FINAL = ("final_s1", "final_s11", "final_s21")
 
 def xlr_pct_range(vals):
     lo, hi = min(vals), max(vals)
-    return percent(lo, 1) if f"{lo:.3f}" == f"{hi:.3f}" else f"{100 * lo:.1f}–{100 * hi:.1f} %"
+    a, b = f"{100 * lo:.1f}", f"{100 * hi:.1f}"
+    return f"{a} %" if a == b else f"{a}–{b} %"
 
 
 def xlr_s_range(vals):
     lo, hi = f"{min(vals):.1f}", f"{max(vals):.1f}"
     return lo if lo == hi else f"{lo}–{hi}"
+
+
+def xlr_fdp(entry):
+    """The actual false share of a run or total entry, from its counts (its `fdp` field is rounded
+    to 4 decimals, and rounding that again to 0.1 % can be off by one in the last digit)."""
+    return entry["false"] / entry["csm"] if entry["csm"] else 0.0
+
+
+def xlr_worst(entry):
+    """The worst false share of a link class with at least 50 accepted CSMs, from the counts."""
+    return max([f / c for c, f in entry["classes"].values() if c >= 50] or [0.0])
 
 
 def xlr_runs(data, group):
@@ -876,13 +888,13 @@ def xlr_runs(data, group):
         rows.append([n, fmt(a["runs"][n]["true"]),
                      " / ".join(fmt(arms[k]["runs"][n]["true"]) for k in XLR_SINGLE),
                      " / ".join(fmt(x["true"]) for x in f),
-                     f"{percent(a['runs'][n]['fdp'], 1)}; {xlr_pct_range([x['fdp'] for x in f])}",
-                     f"{percent(a['runs'][n]['worst_class_fdp'], 1)}; {xlr_pct_range([x['worst_class_fdp'] for x in f])}"])
+                     f"{percent(xlr_fdp(a['runs'][n]), 1)}; {xlr_pct_range([xlr_fdp(x) for x in f])}",
+                     f"{percent(xlr_worst(a['runs'][n]), 1)}; {xlr_pct_range([xlr_worst(x) for x in f])}"])
     t = {k: arms[k]["totals"][group] for k in ("A",) + XLR_SINGLE + XLR_FINAL}
     rows.append(["**true CSMs at q ≤ 1 %**", f"**{fmt(t['A']['true'])}**",
                  " / ".join(fmt(t[k]["true"]) for k in XLR_SINGLE),
                  "**" + " / ".join(fmt(t[k]["true"]) for k in XLR_FINAL) + "**",
-                 f"{percent(t['A']['fdp'], 1)}; {xlr_pct_range([t[k]['fdp'] for k in XLR_FINAL])}", ""])
+                 f"{percent(xlr_fdp(t['A']), 1)}; {xlr_pct_range([xlr_fdp(t[k]) for k in XLR_FINAL])}", ""])
     rows.append(["**true CSMs at actual 1 %** (`@act`)", fmt(t["A"]["act"]),
                  " / ".join(fmt(t[k]["act"]) for k in XLR_SINGLE),
                  " / ".join(fmt(t[k]["act"]) for k in XLR_FINAL), "", ""])

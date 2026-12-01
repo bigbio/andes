@@ -1,10 +1,12 @@
 """compare.py tagA tagB ...: per dataset, true CSMs at andes q<=1% (all classes), actual false share,
 worst per-class false share (classes with >=50 accepted), and true CSMs at 1% actual FDP (within
-each link class, summed)."""
+each link class, summed). XLBENCH_DATASETS=heldout.json compares the held-out runs (manifest.py)."""
 import json, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import manifest
 tags = sys.argv[1:]
 S = {t: json.load(open(os.path.join(os.environ.get('XLBENCH_DATA', '.'), 'results', t, 'summary.json'))) for t in tags}
-names = [n for n in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'datasets.json'))) if all(n['name'] in S[t] and 'all' in S[t][n['name']] for t in tags)]
+names = [n for n in manifest.load() if all(n['name'] in S[t] and 'all' in S[t][n['name']] for t in tags)]
 print(f"{'dataset':18}" + ''.join(f"| {t[:22]:>22} " for t in tags))
 print(f"{'':18}" + ''.join(f"| {'true@1%  fdp  wcls  @act':>22} " for t in tags))
 tot = {t: [0, 0] for t in tags}

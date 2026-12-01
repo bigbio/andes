@@ -231,6 +231,24 @@ pub(super) struct FragmentErrorMeasurer {
 }
 
 impl FragmentErrorMeasurer {
+    /// Each of `n_runs` runs' fragment m/z offset (ppm) by which the first pass recentred its
+    /// peaks, as `RankScorer::fragment_recentre_ppm` gave it while the run was searched: the
+    /// file's measured offset, or 0 when recentring is off (fixed fragment tolerance,
+    /// low-resolution acquisition, glyco or crosslink search) or the file's measurement did not
+    /// run or failed.
+    pub(super) fn recentre_ppm(&self, n_runs: usize) -> Vec<f64> {
+        (0..n_runs)
+            .map(|f| {
+                self.per_file
+                    .get(f)
+                    .copied()
+                    .flatten()
+                    .filter(|m| self.enabled && m.offset_ppm.is_finite())
+                    .map_or(0.0, |m| m.offset_ppm)
+            })
+            .collect()
+    }
+
     pub(super) fn start_file(&mut self, prepared: &PreparedSearch) {
         self.done = false;
         self.per_file.push(None);

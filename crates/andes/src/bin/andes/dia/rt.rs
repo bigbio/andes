@@ -336,14 +336,16 @@ impl Predictors {
 
     /// Adds the predicted-feature columns to the PIN; with `keep_ms2`, also returns the first
     /// MS2 source's predictions and the PIN table they index, which describes the rewritten
-    /// PIN (same rows, the new columns before `Peptide`).
+    /// PIN (same rows, the new columns before `Peptide`). In DIA the fragments are looked up at
+    /// their centre under each run's first-pass offset in `runs`; the DDA features ignore it.
     pub(crate) fn add_to_pin(
         &self,
         pin: &Path,
         spectra: &[Spectrum],
-        run_ends: &[usize],
+        runs: crate::dia::Runs,
         keep_ms2: bool,
     ) -> Result<Option<(PredictedMs2, PinTable)>, String> {
+        let run_ends = runs.ends;
         let t0 = Instant::now();
         let c0 = process_cpu_seconds();
         let new_cols = self.columns();
@@ -376,8 +378,7 @@ impl Predictors {
             let mut cols: Vec<Vec<f64>> = Vec::new();
             if src.ms2 {
                 let keep = (keep_ms2 && kept.is_none()).then_some(&mut kept);
-                let (ms2_cols, msg) =
-                    self.ms2_block(src, &table, spectra, run_ends, &mut miss, keep)?;
+                let (ms2_cols, msg) = self.ms2_block(src, &table, spectra, runs, &mut miss, keep)?;
                 cols.extend(ms2_cols);
                 report.push(msg);
             }
@@ -541,7 +542,7 @@ impl Predictors {
         src: &Source,
         table: &PinTable,
         spectra: &[Spectrum],
-        run_ends: &[usize],
+        runs: crate::dia::Runs,
         miss: &mut [bool],
         keep: Option<&mut Option<PredictedMs2>>,
     ) -> Result<(Vec<Vec<f64>>, String), String> {
@@ -601,7 +602,7 @@ impl Predictors {
             self.batch,
         );
         let tol = self.tol;
-        let dia = self.dia.then(|| crate::dia::windows(spectra, run_ends));
+        let dia = self.dia.then(|| crate::dia::windows(spectra, runs.ends));
         let width = MS2_FEATURES.len()
             + if dia.is_some() {
                 crate::dia::EVIDENCE_COLUMNS.len()
@@ -628,7 +629,8 @@ impl Predictors {
             shared.reset(prediction, pred.ions(), mass, charge);
             for &row in rows {
                 let spec = table.rows[row as usize].spec as usize;
-                let (ns, center) = shared.row(spectra, slot, windows, spec, tol);
+                let shift_ppm = runs.spectrum_shift_ppm(spec);
+                let (ns, center) = shared.row(spectra, slot, windows, spec, tol, shift_ppm);
                 let traces = shared.traces();
                 let v = ms2_features_with(prediction, pred.ions(), mass, charge, |k, _| {
                     traces[k * ns + center]
@@ -1355,7 +1357,7 @@ mod tests {
             dia: false,
         };
         preds
-            .add_to_pin(&pin, &spectra, &[spectra.len()], false)
+            .add_to_pin(&pin, &spectra, crate::dia::Runs::new(&[spectra.len()], &[]), false)
             .unwrap();
         let out = std::fs::read_to_string(&pin).unwrap();
         let mut lines = out.lines();
@@ -1374,7 +1376,7 @@ mod tests {
         }
         assert!(!dir.path().join("x.pin.predict.tmp").exists());
         assert!(preds
-            .add_to_pin(&pin, &spectra, &[spectra.len()], false)
+            .add_to_pin(&pin, &spectra, crate::dia::Runs::new(&[spectra.len()], &[]), false)
             .is_err());
 
         std::fs::write(&pin, &text).unwrap();
@@ -1382,7 +1384,7 @@ mod tests {
             s.rt_seconds = None;
         }
         preds
-            .add_to_pin(&pin, &spectra, &[spectra.len()], false)
+            .add_to_pin(&pin, &spectra, crate::dia::Runs::new(&[spectra.len()], &[]), false)
             .unwrap();
         let out = std::fs::read_to_string(&pin).unwrap();
         let mut lines = out.lines();

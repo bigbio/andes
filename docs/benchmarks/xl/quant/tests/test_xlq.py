@@ -847,6 +847,20 @@ class RunnerThresholds(unittest.TestCase):
         self.assertEqual(threshold(commands["quant_t0.2"]), ["0.2"])
         self.assertTrue(commands["quant_t0.2"][commands["quant_t0.2"].index("--output-pin") + 1].endswith("quant_t0.2.pin"))
         self.assertEqual(list(record["sweep_features_sha256"]), ["0.2"])
+        self.assertNotIn("--sdrf", commands["quant"], "no sample field, no SDRF")
+
+    def test_the_runs_of_one_sample_share_a_source_name_in_the_sdrf_of_the_quantification(self):
+        from xlq import andes as runner
+        runs = [{"run": "a1", "level": 0.1}, {"run": "a2", "level": 0.1}, {"run": "b1", "level": 1.0},
+                {"run": "c1"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "s.sdrf.tsv")
+            runner.write_samples_sdrf(path, runs, [Path(tmp, f"{r['run']}.raw") for r in runs], "level")
+            rows = [line.split("\t") for line in path.read_text().splitlines()]
+        self.assertEqual(rows[0], ["source name", "comment[label]", "comment[data file]"])
+        self.assertEqual([(r[0], r[2]) for r in rows[1:]],
+                         [("level=0.1", "a1.raw"), ("level=0.1", "a2.raw"), ("level=1.0", "b1.raw"),
+                          ("run=c1", "c1.raw")])
 
     def test_a_wrong_binary_path_is_an_error_before_any_output(self):
         from xlq import andes as runner

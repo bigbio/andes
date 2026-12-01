@@ -17,6 +17,7 @@
   "search": {
    "xl": "BS3 (K, S, T, Y, Protein N-term)",
    "xl_fdr": 0.05,
+   "sample_by": "level",
    "transfer_fdr_sweep": [
     0.1,
     0.2,
@@ -142,7 +143,8 @@
   "run_order": "injection",
   "search": {
    "xl": "BS3 (K, S, T, Y, Protein N-term)",
-   "xl_fdr": 0.05
+   "xl_fdr": 0.05,
+   "sample_by": "group"
   },
   "published": {
    "skyline_cv_injection": {
@@ -465,7 +467,8 @@
     0.1,
     0.2,
     0.5
-   ]
+   ],
+   "sample_by": "linker"
   },
   "runs": [
    {
@@ -532,7 +535,8 @@
     0.1,
     0.2,
     0.5
-   ]
+   ],
+   "sample_by": "linker"
   },
   "runs": [
    {
@@ -598,7 +602,8 @@
     0.1,
     0.2,
     0.5
-   ]
+   ],
+   "sample_by": "library"
   },
   "measures": "false transfers into runs that hold some of the cross-links of the others and lack the rest, held out",
   "runs": [

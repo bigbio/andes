@@ -9,6 +9,7 @@ mod claims;
 mod groups;
 mod library;
 mod measure;
+mod samples;
 mod tables;
 
 use std::collections::BTreeMap;
@@ -97,6 +98,10 @@ pub(crate) struct Settings {
     pub(crate) xl_fdr: f64,
     pub(crate) transfer_fdr: f64,
     pub(crate) mbr: bool,
+    /// The sample of each run, by run index, from the `source name` of `--sdrf`
+    /// (`samples::of_runs`): the runs of one sample share their transfer competition
+    /// (`score_rows`). Empty without an SDRF, and then each run competes alone.
+    pub(crate) sample_of: Vec<usize>,
 }
 
 impl Settings {
@@ -112,7 +117,14 @@ impl Settings {
             xl_fdr: cli.xl_fdr,
             transfer_fdr: cli.coarse_transfer_fdr(),
             mbr: cli.mbr,
+            sample_of: Vec::new(),
         }
+    }
+
+    /// The stratum of `run` in the transfer competition: its sample, or the run itself
+    /// without an SDRF.
+    fn stratum(&self, run: usize) -> usize {
+        self.sample_of.get(run).copied().unwrap_or(run)
     }
 
     /// Whether the isotope pattern of a feature fits.
@@ -161,8 +173,10 @@ fn feature_score(f: &FeatureQuant, spot: &Spot, max_apex: f32, settings: &Settin
 }
 
 /// The feature score of every row and the q-values of a target-decoy competition between each
-/// row's feature and the feature of its decoy, held within each run: the q-value of a value says
-/// what share of the run's own values at or below it may be false, whatever the other runs hold.
+/// row's feature and the feature of its decoy, held within each sample (`Settings::stratum`):
+/// the q-value of a value says what share of its sample's values at or below it may be false,
+/// whatever the runs of other samples hold. Runs of one sample hold the same cross-links, so a
+/// weak run is judged with its replicates; without an SDRF each run is a sample of its own.
 /// The score's reference height is the largest of all `rows`.
 fn score_rows(rows: &mut [Row], settings: &Settings) {
     let max_apex = rows
@@ -184,8 +198,8 @@ fn score_rows(rows: &mut [Row], settings: &Settings) {
             }
         })
         .collect();
-    let runs: Vec<usize> = rows.iter().map(|r| r.spot.run).collect();
-    let q = picked_qvalues_by(&pairs, &runs);
+    let strata: Vec<usize> = rows.iter().map(|r| settings.stratum(r.spot.run)).collect();
+    let q = picked_qvalues_by(&pairs, &strata);
     for ((row, pair), q) in rows.iter_mut().zip(&pairs).zip(q) {
         row.score = pair.target;
         row.q = q;
@@ -332,14 +346,15 @@ pub(crate) fn run(
     runs: &[RunMs1<'_>],
     cli: &Cli,
 ) -> Result<(), String> {
-    let settings = Settings::from_cli(cli);
+    let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
+    let mut settings = Settings::from_cli(cli);
+    settings.sample_of = samples::of_runs(cli.sdrf.as_deref(), &run_names)?;
     let cohort = match &cli.xl_cohort_fdr {
         Some(base) => Some(accept::CohortFdr::read(base)?),
         None => None,
     };
     log_settings(&settings, cohort.is_some());
     let lib = library::build(search, cohort.as_ref(), runs, &settings);
-    let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
     if lib.matches.is_empty() {
         log::warn!(
             target: "xl-quant",

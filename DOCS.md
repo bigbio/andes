@@ -1401,7 +1401,14 @@ andes inference \
 ```
 
 - The scores must be on one scale: give the results of one Percolator run over all the runs (one
-  file, or one file per run from that run). Separate Percolator runs are not comparable.
+  file, or one file per run from that run). Separate Percolator runs are not comparable. Search the
+  runs without `--rescore`, concatenate their PINs (one header) and rescore them together:
+  `andes rescore --temp-dir spill/ -Y --results-psms all.t.psms --decoy-results-psms all.d.psms all.pin`.
+- `<stem>.protein_groups.tsv` of a search with `--rescore` holds that run's groups and q-values.
+  The union of several runs' lists at q <= 0.01 is not a list at 1% FDR: false groups of different
+  runs are different proteins, so they add up. On 12 TMT runs of PXD054559 the union held 9,565
+  target and 454 decoy groups (4.7%); this inference over one Percolator run of the same 12 runs
+  gives 9,108 targets and 91 decoys (1.0%) at q <= 0.01.
 - Give the search's database options (`--annotations`, `--uniprot-*`, `--knockoffs`,
   `--enzyme`, `--decoy-prefix`/`--decoy-suffix`), so families, knockoff entries, knockoff sites
   and decoy pairs are the search's. Knockoff entries are evidence for no protein.
@@ -2963,7 +2970,7 @@ every reporter row:
 andes --spectrum Fr01.raw --database human.fasta --sdrf study.sdrf.tsv --tmt tmt10 \
       --output-pin tmt/Fr01.pin
 # once: rescore every run's PIN together (all.pin: the PINs concatenated, one header), then the study step
-andes rescore --temp-dir spill/ --results-psms all.t.psms --decoy-results-psms all.d.psms all.pin
+andes rescore --temp-dir spill/ -Y --results-psms all.t.psms --decoy-results-psms all.d.psms all.pin
 andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf study.sdrf.tsv \
       --psms all.t.psms --decoy-psms all.d.psms [--output-parquet qpx/]
 ```

@@ -217,6 +217,9 @@ impl Drop for Held {
 #[path = "mbr/tests/tracking.rs"]
 mod tracking;
 
+#[path = "mbr/overlap.rs"]
+mod overlap;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Group {
     Whole,
@@ -804,10 +807,21 @@ pub(crate) fn extract_run(
         .filter(|&i| matches!(groups[i], Group::Series(_)))
         .collect();
     let foreign = groups.iter().filter(|&&g| g == Group::Foreign).count();
+    let mut series = vec![0u32; lib.meta.len()];
+    for (e, g) in lib.entries.iter().zip(&groups) {
+        if let Some(s) = series.get_mut(e.precursor as usize) {
+            *s = match g {
+                Group::Whole => 0,
+                Group::Series(k) => *k as u32 + 1,
+                Group::Foreign => u32::MAX,
+            };
+        }
+    }
     let mut slots: Vec<Option<EntryRows>> = (0..n).map(|_| None).collect();
     let finish = |slots, width_fits: usize, wp: &WidthPrior, scales: RunScales| {
         let mut out = assemble(slots, width_fits, wp.is_default());
         let windows = assign_claims(&mut out.rows, lib);
+        overlap::assign_overlaps(&mut out.rows, lib, &series, ep.tol_ppm);
         out.counts.unaligned = !aligned;
         out.counts.foreign_cv = foreign;
         out.counts.scales = scales;

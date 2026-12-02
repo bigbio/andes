@@ -17,10 +17,10 @@ use quant::shared::SharedEvidence;
 
 use crate::versioned::{column_at as column, TableVersion, TableWriter};
 
-pub const EXTRACT_SCHEMA_MAJOR: u32 = 7;
+pub const EXTRACT_SCHEMA_MAJOR: u32 = 8;
 
 const SCHEMA_KEY: &str = "andes.extract.schema";
-const SCHEMA_VERSION: &str = "7.0";
+const SCHEMA_VERSION: &str = "8.0";
 const BATCH_ROWS: usize = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +96,7 @@ const N_KEY_COLUMNS: usize = 7;
 const MS2_COLUMNS: [&str; 4] = ["ms2_n_scans", "ms2_n_matched", "ms2_angle", "ms2_explained"];
 const CLAIM_COLUMNS: usize = 7;
 const CLAIM_EXTRA_COLUMNS: usize = 3;
+const OVERLAP_COLUMNS: usize = 2;
 const SHARED_COLUMNS: usize = 11;
 const N_COLUMNS: usize = N_KEY_COLUMNS
     + F64_EVIDENCE.len()
@@ -103,6 +104,7 @@ const N_COLUMNS: usize = N_KEY_COLUMNS
     + MS2_COLUMNS.len()
     + CLAIM_COLUMNS
     + CLAIM_EXTRA_COLUMNS
+    + OVERLAP_COLUMNS
     + SHARED_COLUMNS;
 
 fn schema() -> Schema {
@@ -140,6 +142,8 @@ fn schema() -> Schema {
     fields.push(Field::new("claim_precursor2", DataType::UInt32, true));
     fields.push(Field::new("claim_precursor3", DataType::UInt32, true));
     fields.push(Field::new("claim_min_dt_s", DataType::Float32, true));
+    fields.push(Field::new("overlap_n", DataType::UInt16, false));
+    fields.push(Field::new("overlap_share", DataType::Float32, false));
     for n in [
         "shared_n_scans",
         "shared_n_unid",
@@ -223,6 +227,8 @@ fn batch(schema: &Arc<Schema>, rows: &[ExtractRow]) -> Result<RecordBatch, Strin
     let mut claim2 = UInt32Builder::new();
     let mut claim3 = UInt32Builder::new();
     let mut claim_min_dt = Float32Builder::new();
+    let mut overlap_n = UInt16Builder::new();
+    let mut overlap_share = Float32Builder::new();
     let mut sh16: Vec<UInt16Builder> = (0..5).map(|_| UInt16Builder::new()).collect();
     let mut sh32: Vec<UInt32Builder> = (0..4).map(|_| UInt32Builder::new()).collect();
     let mut sh_f: Vec<Float32Builder> = (0..2).map(|_| Float32Builder::new()).collect();
@@ -230,6 +236,8 @@ fn batch(schema: &Arc<Schema>, rows: &[ExtractRow]) -> Result<RecordBatch, Strin
         claim2.append_option(r.claim.others[0]);
         claim3.append_option(r.claim.others[1]);
         claim_min_dt.append_option(r.claim.min_abs_dt_s);
+        overlap_n.append_value(r.claim.overlap_n);
+        overlap_share.append_value(r.claim.overlap_share);
         let sh = r.shared.as_deref().copied();
         let o16 = |f: fn(&SharedEvidence) -> u16| sh.as_ref().map(f);
         let o32 = |f: fn(&SharedEvidence) -> u32| sh.as_ref().map(f);
@@ -316,6 +324,8 @@ fn batch(schema: &Arc<Schema>, rows: &[ExtractRow]) -> Result<RecordBatch, Strin
     cols.push(Arc::new(claim2.finish()));
     cols.push(Arc::new(claim3.finish()));
     cols.push(Arc::new(claim_min_dt.finish()));
+    cols.push(Arc::new(overlap_n.finish()));
+    cols.push(Arc::new(overlap_share.finish()));
     cols.extend(sh16.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
     cols.extend(sh32.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
     cols.extend(sh_f.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
@@ -672,14 +682,16 @@ fn decode_batch(b: &RecordBatch, path: &Path) -> Result<Vec<ExtractRow>, String>
     let claim2 = column::<UInt32Array>(b, after + 13, path)?;
     let claim3 = column::<UInt32Array>(b, after + 14, path)?;
     let claim_min_dt = column::<Float32Array>(b, after + 15, path)?;
+    let overlap_n = column::<UInt16Array>(b, after + 16, path)?;
+    let overlap_share = column::<Float32Array>(b, after + 17, path)?;
     let sh16: Vec<&UInt16Array> = (0..5)
-        .map(|k| column::<UInt16Array>(b, after + 16 + k, path))
+        .map(|k| column::<UInt16Array>(b, after + 18 + k, path))
         .collect::<Result<_, _>>()?;
     let sh32: Vec<&UInt32Array> = (0..4)
-        .map(|k| column::<UInt32Array>(b, after + 21 + k, path))
+        .map(|k| column::<UInt32Array>(b, after + 23 + k, path))
         .collect::<Result<_, _>>()?;
     let sh_f: Vec<&Float32Array> = (0..2)
-        .map(|k| column::<Float32Array>(b, after + 25 + k, path))
+        .map(|k| column::<Float32Array>(b, after + 27 + k, path))
         .collect::<Result<_, _>>()?;
 
     for i in 0..b.num_rows() {
@@ -776,6 +788,8 @@ fn decode_batch(b: &RecordBatch, path: &Path) -> Result<Vec<ExtractRow>, String>
                 n: claim_n.value(i),
                 n_co_apex: claim_n_co.value(i),
                 n_identified_co_apex: claim_n_id_co.value(i),
+                overlap_n: overlap_n.value(i),
+                overlap_share: overlap_share.value(i),
             },
         });
     }
@@ -854,6 +868,8 @@ mod tests {
                         n: 3,
                         n_co_apex: 2,
                         n_identified_co_apex: 1,
+                        overlap_n: 2,
+                        overlap_share: 0.75,
                     }
                 } else {
                     Claim::default()
@@ -950,7 +966,7 @@ mod tests {
     fn extract_table_rejects_unknown_major_version() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("b.extract.parquet");
-        for version in ["8.0", "6.0"] {
+        for version in ["9.0", "7.0"] {
             write_with_schema_version(&p, &rows(), version).unwrap();
             let e = read_extract_table(&p).unwrap_err();
             assert!(

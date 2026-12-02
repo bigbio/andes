@@ -95,6 +95,10 @@ pub(crate) const DEFAULT_MAX_TRAIN_ROWS: usize = 3_000_000;
 /// still scored. Applies only when the prior is local (`EntryIndex::prior_is_local`); smaller
 /// studies train on every pair.
 const TRANSFER_TRAIN_MIN_PRIOR: f64 = 0.25;
+/// An accepted transfer is reported as `shared_feature` when an identified ion of the run puts an
+/// isotope peak at least this many times the transfer's own height on one of the transfer's used
+/// traces, co-eluting (`quant::overlap`): the trace is then more the other ion's than its own.
+const IDENTIFIED_OVERLAP_SHARE: f32 = 1.0;
 pub(crate) const DEFAULT_TRACE_FRACTION: f64 = 0.1;
 pub(crate) const DEFAULT_TRANSFER_MODELS: usize = 8;
 pub(crate) const DEFAULT_MAX_NORM_CELLS: usize = 20_000_000;
@@ -847,17 +851,19 @@ fn output_block(
                     v.ms2_supported[0] += usize::from(m.supports());
                 }
                 let acc = transfer_accepted(q, mbr_fdr, quantity.is_some());
+                let overlapped = r.claim.overlap_share >= IDENTIFIED_OVERLAP_SHARE;
                 let downgrade = acc
-                    && q.is_some_and(|q| {
-                        shared_feature.is_shared(&shared::Row {
-                            claim: &r.claim,
-                            shared: r.shared.as_deref(),
-                            ms2_supported: supported,
-                            transfer_q: q,
-                            llr: e.map_or(0.0, |e| e.llr),
-                            width: e.map_or(0.0, |e| e.w),
-                        })
-                    });
+                    && (overlapped
+                        || q.is_some_and(|q| {
+                            shared_feature.is_shared(&shared::Row {
+                                claim: &r.claim,
+                                shared: r.shared.as_deref(),
+                                ms2_supported: supported,
+                                transfer_q: q,
+                                llr: e.map_or(0.0, |e| e.llr),
+                                width: e.map_or(0.0, |e| e.w),
+                            })
+                        }));
                 let t = match (acc, supported, downgrade) {
                     (true, _, true) => {
                         v.shared_feature += 1;

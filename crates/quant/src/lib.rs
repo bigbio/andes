@@ -17,6 +17,7 @@ pub mod ms1;
 pub mod ms2;
 pub mod nnls;
 pub mod normalize;
+pub mod overlap;
 pub mod purity;
 pub mod shared;
 pub mod tdc;

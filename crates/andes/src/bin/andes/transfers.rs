@@ -148,8 +148,11 @@ fn train_fold(
         n_features: nf,
         feature_names: scoring_crate::gbdt::indexed_feature_names(nf as u32),
     };
-    train_gbdt(&ds, params, seed)
-        .map_err(|e| format!("fold {fold}: {e:?}"))
+    let model = train_gbdt(&ds, params, seed).map_err(|e| format!("fold {fold}: {e:?}"))?;
+    if model.trees.is_empty() {
+        return Err(format!("fold {fold}: the classifier found no useful split"));
+    }
+    Ok(model)
 }
 
 pub struct FoldModels {
@@ -162,6 +165,9 @@ pub fn train_folds(rows: &[FdrRow], seed: u64) -> FoldModels {
     train_bagged_folds(&[rows], seed, &TrainParams::default())
 }
 
+/// The transfer classifier's training parameters. A fold whose held-out AUC is below the
+/// training gate keeps its model (`allow_degenerate`); a fold whose gate fails for any other
+/// reason gives no trees, and `train_fold` reports it as a failed fold.
 pub fn transfer_train_params() -> TrainParams {
     TrainParams {
         learning_rate: TRANSFER_LEARNING_RATE,

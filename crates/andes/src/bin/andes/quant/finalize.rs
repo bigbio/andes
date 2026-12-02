@@ -91,13 +91,9 @@ pub(crate) struct FinalizeLimits {
 pub(crate) const DEFAULT_MAX_TRAIN_ROWS: usize = 3_000_000;
 
 /// Smallest presence prior (share of the run's nearest runs that identified the precursor) of a
-/// (precursor, run) pair whose target and decoy rows train the transfer classifier. Most pairs
-/// without neighbour donors are true absences that look like decoys; training on them teaches
-/// "target candidate against decoy". Pairs with neighbour donors are mostly present, so the model
-/// learns "present against decoy". Their decoys share every prior-derived feature, so the model
-/// cannot separate on the prior itself. Every row is still scored, and q-values are per stratum.
-/// Applies only when the prior is local (`EntryIndex::prior_is_local`); smaller studies train on
-/// every pair.
+/// (precursor, run) pair whose target and decoy rows train the transfer classifier. Every row is
+/// still scored. Applies only when the prior is local (`EntryIndex::prior_is_local`); smaller
+/// studies train on every pair.
 const TRANSFER_TRAIN_MIN_PRIOR: f64 = 0.25;
 pub(crate) const DEFAULT_TRACE_FRACTION: f64 = 0.1;
 pub(crate) const DEFAULT_TRANSFER_MODELS: usize = 8;

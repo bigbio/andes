@@ -354,10 +354,10 @@ impl MbrValidation {
     }
 
     /// The share of false transfers among the transfers accepted in `a` that decoy family `f`
-    /// (0 mass-shift, 1 random RT) estimates: its accepted decoys divided by its decoys per
-    /// transfer candidate, over the accepted transfers.
+    /// (0 mass-shift, 1 random RT) estimates: its accepted decoys divided by its scored decoys
+    /// per scored transfer candidate, over the accepted transfers.
     pub fn family_error(&self, a: &Accepted, f: usize) -> Option<f64> {
-        let per_candidate = ratio(self.decoy_transfers[f], self.transfers)?;
+        let per_candidate = ratio(self.decoy_transfers[f], self.transfers_scored)?;
         let accepted = ratio(a.decoys[f], a.pooled)?;
         (per_candidate > 0.0).then(|| accepted / per_candidate)
     }
@@ -1032,11 +1032,11 @@ mod tests {
         );
         assert_eq!(
             get("mass_shift_error_q01"),
-            Value(Some((1.0 / 40.0) / (95.0 / 100.0)))
+            Value(Some((1.0 / 40.0) / (95.0 / 90.0)))
         );
         assert_eq!(
             get("rt_shift_error_at_threshold"),
-            Value(Some((5.0 / 60.0) / (85.0 / 100.0)))
+            Value(Some((5.0 / 60.0) / (85.0 / 90.0)))
         );
         assert_eq!(names.last(), Some(&"rt_shift_error_at_threshold"));
     }

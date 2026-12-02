@@ -144,7 +144,7 @@ impl Default for TransferSelection {
 /// Runs most similar to the receiving run whose identifications make a transfer candidate: a
 /// precursor is extracted in a run only when at least one of these runs identified it. A study
 /// with no more runs than this plus the receiving run keeps every pair.
-pub(crate) const CANDIDATE_NEIGHBOURS: usize = 20;
+pub(crate) const CANDIDATE_NEIGHBOURS: usize = crate::quant::finalize::index::PRIOR_NEIGHBOURS;
 
 #[derive(Debug, Clone)]
 struct PairGate {

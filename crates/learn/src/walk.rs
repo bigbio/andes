@@ -39,23 +39,6 @@ impl Steps {
     }
 }
 
-#[cfg(test)]
-mod steps_tests {
-    use super::*;
-
-    #[test]
-    fn a_step_function_without_steps_gives_q_one() {
-        let empty = Steps::default();
-        assert_eq!(empty.of_member(3.0), 1.0);
-        assert_eq!(empty.at_or_below(-2.0), 1.0);
-        let one = Steps {
-            at: vec![1.0],
-            q: vec![0.25],
-        };
-        assert_eq!((one.of_member(0.5), one.at_or_below(2.0)), (0.25, 0.25));
-    }
-}
-
 /// A merge of ascending score runs.
 pub struct SortedMerge<'a> {
     runs: Vec<Box<dyn Iterator<Item = f32> + 'a>>,
@@ -103,5 +86,22 @@ pub fn walk_scores<const F: usize>(
         if !visit(c, at) {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod steps_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_function_without_steps_gives_q_one() {
+        let empty = Steps::default();
+        assert_eq!(empty.of_member(3.0), 1.0);
+        assert_eq!(empty.at_or_below(-2.0), 1.0);
+        let one = Steps {
+            at: vec![1.0],
+            q: vec![0.25],
+        };
+        assert_eq!((one.of_member(0.5), one.at_or_below(2.0)), (0.25, 0.25));
     }
 }

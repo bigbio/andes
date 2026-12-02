@@ -294,6 +294,7 @@ pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn s
                 restricted_site_masses: &restricted_site_masses,
                 fixed_terminal_mods: &fixed_terminal_mods,
                 report_base: &report_base,
+                output_pin_path: &output_pin_path,
                 ipf_scoring: &ipf_scoring,
                 run_ends: &run_ends,
                 measurer: &measurer,

@@ -19,10 +19,10 @@ pub(crate) use commands::{
 };
 pub(crate) use flags::{
     decoy_strategy_name, parse_decoy_strategy, parse_enum, parse_enzyme_list, parse_fixed_mods,
-    parse_plex, parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods,
+    parse_open_fdr, parse_plex, parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods,
     EnzymeSpecificity, EthcdActivationFlag, FragmentIndexFlag, Fragmentation, GlycoCoreFlag,
-    GlycoSpeciesFlag, ModList, PrecursorMonoFlag, PredictFeature, PredictorBackend, Protocol,
-    ScoreFlag, TmtUnmix, XlSet,
+    GlycoSpeciesFlag, ModList, OpenFdrMode, PrecursorMonoFlag, PredictFeature, PredictorBackend,
+    Protocol, ScoreFlag, TmtUnmix, XlSet,
 };
 pub(crate) use options::{DatabaseArgs, GeometryArgs, SearchArgs};
 
@@ -123,6 +123,11 @@ pub(crate) const PRECURSOR_CAL_MODES: &[(&str, &str)] = &[
     ("off", ""),
     ("auto", "skip the correction when the sample is too small"),
     ("on", ""),
+];
+
+pub(crate) const OPEN_FDR_MODES: &[(&str, &str)] = &[
+    ("global", "one q-value over the run"),
+    ("offset", "q computed within each mass-offset group"),
 ];
 
 /// Highest storage budget of the native Percolator engine when --rescore-memory-gb is not

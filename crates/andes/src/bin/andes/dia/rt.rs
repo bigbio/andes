@@ -22,7 +22,7 @@ use onnx_infer::predictors::{
     DeepLc, Engine, NativeMs2, NativeRt, PeptDeep, Predictor, DEEPLC_FILE, PEPTDEEP_FILES,
 };
 use onnx_infer::{BackendKind, BackendOptions, OnnxSession};
-use search::tdc::{qvalues, ScoredLabel};
+use search::tdc::{calibration_targets, CalibrationScore, ScoredLabel};
 
 use crate::cli::{Cli, PredictFeature, PredictorBackend};
 pub(crate) use crate::dia::pin::read_pin;
@@ -388,7 +388,7 @@ impl Predictors {
                 let mut cal_rt = vec![f64::NAN; n];
                 let mut per_run = Vec::new();
                 let mut run_cals: Vec<Option<RtCalibration>> = Vec::with_capacity(anchors.len());
-                for (run, rows) in anchors.iter().enumerate() {
+                for (run, (rows, ranked_by)) in anchors.iter().enumerate() {
                     let anchor_pts: Vec<(usize, f64, f64)> = rows
                         .iter()
                         .filter_map(|&i| {
@@ -408,8 +408,12 @@ impl Predictors {
                         r.get(r.len() / 2).copied().unwrap_or(f64::NAN)
                     });
                     per_run.push(format!(
-                        "file {run}: {} anchors{}",
+                        "file {run}: {} anchors{}{}",
                         pts.len(),
+                        match ranked_by {
+                            CalibrationScore::Search => String::new(),
+                            by => format!(" ranked by {}", by.name()),
+                        },
                         resid.map_or(" (no calibration)".to_string(), |m| format!(
                             ", median |residual| {m:.2} min"
                         ))
@@ -732,6 +736,8 @@ pub(crate) struct PinRow {
     pub(crate) charge: u8,
     pub(crate) decoy: bool,
     pub(crate) score: f64,
+    /// The row's `RichIonLLR`, NaN when the PIN has no such column.
+    pub(crate) rich_ion_llr: f32,
 }
 
 pub(crate) struct PinTable {
@@ -849,11 +855,15 @@ pub(crate) fn check_new_columns(pin: &Path, new_cols: &[String]) -> Result<(), S
     }
 }
 
+/// The RT anchors of each run: the best row of each spectrum (by `score`) that is a target at
+/// q <= `ANCHOR_Q`, in spectrum order, and the score that ranked them. A run whose scores give
+/// fewer than [`search::dia::MIN_ANCHORS`] is ranked by the same rows' `RichIonLLR` when that
+/// gives more ([`search::tdc::calibration_targets`]).
 pub(crate) fn anchor_rows(
     rows: &[PinRow],
     n_runs: usize,
     run_of: &dyn Fn(u32) -> usize,
-) -> Vec<Vec<usize>> {
+) -> Vec<(Vec<usize>, CalibrationScore)> {
     let mut best: FxHashMap<u32, usize> = FxHashMap::default();
     for (i, r) in rows.iter().enumerate() {
         if r.spec == NONE {
@@ -883,12 +893,23 @@ pub(crate) fn anchor_rows(
                     is_decoy: rows[i].decoy,
                 })
                 .collect();
-            let q = qvalues(&items);
-            ix.into_iter()
-                .zip(q)
-                .filter(|(i, q)| !rows[*i].decoy && *q <= ANCHOR_Q)
+            let (confident, by) = calibration_targets(
+                &items,
+                || ix.iter().map(|&i| rows[i].rich_ion_llr).collect(),
+                ANCHOR_Q,
+                search::dia::MIN_ANCHORS,
+            );
+            let mut keep = vec![false; ix.len()];
+            for k in confident {
+                keep[k] = true;
+            }
+            let anchors = ix
+                .into_iter()
+                .zip(keep)
+                .filter(|(_, k)| *k)
                 .map(|(i, _)| i)
-                .collect()
+                .collect();
+            (anchors, by)
         })
         .collect()
 }
@@ -1153,6 +1174,7 @@ mod tests {
             charge: 2,
             decoy: false,
             score: 0.0,
+            rich_ion_llr: f32::NAN,
         };
         let rows = [row(0, 7), row(NONE, 7), row(1, 7), row(0, 8)];
         let fz_ix = FxHashMap::from_iter([((7u32, 2u8), 0u32)]);
@@ -1186,6 +1208,7 @@ mod tests {
                 charge: 2,
                 decoy: s == 39,
                 score: 100.0 - s as f64,
+                rich_ion_llr: f32::NAN,
             });
             rows.push(PinRow {
                 spec: s,
@@ -1193,12 +1216,33 @@ mod tests {
                 charge: 2,
                 decoy: false,
                 score: 0.0,
+                rich_ion_llr: f32::NAN,
             });
         }
         let a = anchor_rows(&rows, 1, &|_| 0);
         assert_eq!(a.len(), 1);
-        assert_eq!(a[0].len(), 39);
-        assert!(a[0].iter().all(|&i| i % 2 == 0 && !rows[i].decoy));
+        assert_eq!(a[0].0.len(), 39);
+        assert_eq!(a[0].1, CalibrationScore::Search);
+        assert!(a[0].0.iter().all(|&i| i % 2 == 0 && !rows[i].decoy));
+    }
+
+    #[test]
+    fn a_run_without_confident_scores_takes_its_anchors_from_the_rich_ion_llr() {
+        let rows: Vec<PinRow> = (0..200u32)
+            .map(|s| PinRow {
+                spec: s,
+                form: s,
+                charge: 2,
+                decoy: s % 4 == 0,
+                score: 1.0,
+                rich_ion_llr: if s % 4 == 0 { -1.0 } else { s as f32 },
+            })
+            .collect();
+        let a = anchor_rows(&rows, 1, &|_| 0);
+        assert_eq!(a[0].1, CalibrationScore::RichIonLlr);
+        assert_eq!(a[0].0.len(), 150);
+        assert!(a[0].0.windows(2).all(|w| w[0] < w[1]));
+        assert!(a[0].0.iter().all(|&i| !rows[i].decoy));
     }
 
     #[test]
@@ -1210,6 +1254,7 @@ mod tests {
                 charge: 2,
                 decoy: false,
                 score: 1.0,
+                rich_ion_llr: f32::NAN,
             })
             .collect();
         let anchors: Vec<(usize, f64, f64)> = (0..90)

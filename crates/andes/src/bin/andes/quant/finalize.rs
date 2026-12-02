@@ -949,14 +949,37 @@ struct StreamInputs<'a> {
     seed: u64,
 }
 
-/// The first pass of `finalize_stream`: samples the training rows of every block (transfers,
-/// identified quality, wrong peaks) and trains the fold models on them. Records the rows without
-/// features in `summary`; returns the transfer, identified and wrong-peak models and the number of
-/// wrong-peak rows seen.
+/// The first pass of `finalize_stream`: trains the fold models with the likely-present training
+/// rule, and trains them again on every transfer row when a transfer fold fails with that rule
+/// (a study where few transfer pairs reach the training prior). Returns the transfer, identified
+/// and wrong-peak models and the number of wrong-peak rows seen.
 fn train_transfer_models(
     inputs: &StreamInputs<'_>,
     summary: &mut FinalizeSummary,
 ) -> Result<(FoldModels, FoldModels, FoldModels, usize), String> {
+    let (t, i, w, w_seen, below) = train_pass(inputs, summary, true)?;
+    if t.failed_folds.is_empty() || below == 0 {
+        return Ok((t, i, w, w_seen));
+    }
+    log::warn!(
+        target: "mbr",
+        "{} of the transfer classifier's folds failed when trained on the pairs with a presence prior of at least {TRANSFER_TRAIN_MIN_PRIOR}; training again on every transfer row",
+        t.failed_folds.len()
+    );
+    let (t, i, w, w_seen, _) = train_pass(inputs, summary, false)?;
+    Ok((t, i, w, w_seen))
+}
+
+/// One training pass: samples the training rows of every block (transfers, identified quality,
+/// wrong peaks) and trains the fold models on them. With `prior_rule`, transfer rows of pairs
+/// whose presence prior is below `TRANSFER_TRAIN_MIN_PRIOR` are left out of training. Records the
+/// rows without features in `summary`; returns the three models, the number of wrong-peak rows
+/// seen and the number of transfer rows the prior rule left out.
+fn train_pass(
+    inputs: &StreamInputs<'_>,
+    summary: &mut FinalizeSummary,
+    prior_rule: bool,
+) -> Result<(FoldModels, FoldModels, FoldModels, usize, usize), String> {
     let StreamInputs {
         source,
         bounds,
@@ -1010,7 +1033,8 @@ fn train_transfer_models(
                     continue;
                 };
                 let r = &rows[i];
-                if t != Table::Identified
+                if prior_rule
+                    && t != Table::Identified
                     && fam != IDENTITY
                     && idx.prior_is_local()
                     && idx.presence_prior(r) < TRANSFER_TRAIN_MIN_PRIOR
@@ -1084,7 +1108,8 @@ fn train_transfer_models(
     if below_train_prior > 0 {
         log::info!(
             target: "mbr",
-            "transfer classifier: {below_train_prior} transfer rows of pairs with a presence prior below {TRANSFER_TRAIN_MIN_PRIOR} left out of training (every row is still scored)"
+            "transfer classifier: {} transfer rows of pairs with a presence prior below {TRANSFER_TRAIN_MIN_PRIOR} left out of training (every row is still scored)",
+            output::statistics::thousands(below_train_prior)
         );
     }
     for (name, s) in [
@@ -1136,7 +1161,13 @@ fn train_transfer_models(
         secs(t1),
         t_models.members()
     );
-    Ok((t_models, i_models, w_models, w_seen.into_inner()))
+    Ok((
+        t_models,
+        i_models,
+        w_models,
+        w_seen.into_inner(),
+        below_train_prior,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]

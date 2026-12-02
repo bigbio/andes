@@ -144,6 +144,22 @@ fn a_pair_that_also_holds_an_inter_link_is_led_by_it_and_keeps_its_q_value() {
 }
 
 #[test]
+fn every_crosslink_pin_column_has_its_own_name() {
+    let fixed = [
+        "SpecId", "Label", "ScanNr", "ExpMass", "CalcMass", "FileName", "Peptide", "Proteins",
+    ];
+    let mut names: Vec<&str> = fixed.to_vec();
+    names.extend(FEATURES);
+    names.extend(crate::xl::fragments::FEATURES);
+    names.extend(crate::xl::ms2::FEATURES);
+    let n = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), n);
+    assert!(GAP_FEATURES.iter().all(|g| FEATURES.contains(g)));
+}
+
+#[test]
 fn a_csm_without_a_model_score_gets_no_q_value_and_moves_no_other() {
     let mut scored: Vec<Row> = (0..100)
         .map(|k| {

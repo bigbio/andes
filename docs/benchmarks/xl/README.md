@@ -221,11 +221,14 @@ native engine and per link class. One model scores the intra-protein links with 
 feature, one scores the inter-protein links without the features that compare a match with the
 runner-up pair of its spectrum, and homotypic links keep the pair score. Each model is the mean
 of 10 engine runs on the search's PIN, with the seeds 42 to 51 (or from the `--seed` of
-`--percolator-args`). Inter-links with a peptide that has a near-identical copy in another
-target protein are written as `inter_ambiguous`, with their score and no q-value, so none of
-them is accepted. The q-values are still the TT/TD/DD estimates of each link class, ranked by
-the model's score. `andes cohort xl-fdr` runs the same models over the tables of one or more
-searches. DOCS.md has the details. `--rescore` stays opt-in for cross-links (below).
+`--percolator-args`). Since ef9b24f both models also train on the 20 fragment-evidence
+columns of the PIN ([Fragment evidence in the PIN](#fragment-evidence-in-the-pin)); the tables
+before that subsection are of 6b98a22, without them. Inter-links with a peptide that has a
+near-identical copy in another target protein are written as `inter_ambiguous`, with their
+score and no q-value, so none of them is accepted. The q-values are still the TT/TD/DD
+estimates of each link class, ranked by the model's score. `andes cohort xl-fdr` runs the same
+models over the tables of one or more searches. DOCS.md has the details. `--rescore` stays
+opt-in for cross-links (below).
 
 All 15 runs are high-resolution Orbitrap data (HCD or stepped HCD) with a ground-truth design, so
 the false shares below come from the truth, not from an entrapment database. There is no
@@ -491,7 +494,172 @@ quantiles instead, offline with the same models (recorded, not reproducible from
 repository), raised one model's totals to 18,381–18,786 and cut the summed range over seeds 42,
 1, 2 and 3 from 1,882 to 1,194; it is a diagnostic, not a validated change.
 
-**Why `--rescore` stays opt-in.** On these runs it can lose: `bev_dss_qe` is below A on all
-three draws and `mat_dsso_rep2` on two of three. The open items are the fold scaling and the
-single-feature fallback of the engine above, the engine FDR of 5 % inside the ensemble, and the
-near-copy CSMs that stay in `inter` without `--rescore`.
+**Why `--rescore` stays opt-in.** With the models of 6b98a22 it lost on these runs: `bev_dss_qe`
+is below A on all three draws and `mat_dsso_rep2` on two of three. With the fragment evidence
+(below) no run is below A on any draw, but every run is high-resolution Orbitrap data and the
+CSMs the fragment evidence adds are false more often than the rest. The open items are the fold
+scaling and the single-feature fallback of the engine above, the engine FDR of 5 % inside the
+ensemble, the near-copy CSMs that stay in `inter` without `--rescore`, and data of another kind.
+
+### Fragment evidence in the PIN
+
+From 17b5b28 on, the cross-link PIN has 20 fragment-evidence columns per CSM (DOCS.md,
+"Fragment evidence in the cross-link PIN"): per peptide, how much of its b/y ladder, of its
+fragments that carry the link and of the spectrum's ion current its fragments explain, and the
+uniqueness, intensity rank and ppm error of those matches. At 17b5b28 no andes model trained on
+them yet; since ef9b24f every class model does (V1 below). The search tables of 17b5b28 are
+byte-identical to A2's on all 15 runs, so only the rescoring changes.
+
+Three variants and the rule that picks one were fixed before V1 or V2 was measured on the
+benchmark ([`results/xl_fragment_features.json`](../results/xl_fragment_features.json),
+`criteria`). V0's numbers were already published, as the `ENSseed` arms above, and rules (2)
+and (3) are set against them. One exploratory run came earlier (f3c1e35,
+`earlier_measurement`): on `bev_dsso_qe`, with one model at seed 42, `--rescore` with the 20
+columns accepted 567 intra TT CSMs at 1 % against 601 without them. That negative result did
+not enter the rule; on the same run, with the mean of 10 over three draws, V1 accepts 634–656
+intra TT CSMs against V0's 612–648.
+
+- **V0**: the PIN without the 20 columns, which is the rescoring above (6b98a22).
+- **V1**: all 20 columns in both class models.
+- **V2**: 8 of them (`alpha_frag_linked`, `beta_frag_linked`, `min_frag_linked`,
+  `alpha_frag_ppm`, `beta_frag_ppm`, `frag_ppm_diff`, `pair_frag_ion_current`,
+  `shared_frag_ion_current`), the subset planned as safe for non-cleavable linkers.
+
+Safety, per run and draw: the worst link class (S1), `inter` and `inter_ambiguous` together
+against A's `inter` (S2) and the whole list (S3) each at most 0.3 points above A's false share.
+V1 or V2 is adopted only if (1) it passes S1–S3 on all eleven runs and three draws; (2) its
+lowest total of true CSMs at q ≤ 1 % over the draws is above V0's highest; and (3) on
+`bev_dss_qe` (non-cleavable DSS, where fragment-intensity features had put intra CSMs false,
+b80eee1) its highest intra false share is at most V0's highest plus V0's range over the draws,
+and its lowest true CSMs at least V0's lowest minus V0's range. If both qualify, the one with
+the higher lowest total; within 1 % of each other, V2 (fewer columns). If neither qualifies,
+V0. The four held-out runs were then scored once, for all three variants, without changing the
+choice.
+
+Each variant ran the 17b5b28 table with the variant's PIN through `andes cohort xl-fdr` of the
+6b98a22 build (it trains on whichever columns its PIN holds), with base seeds 1, 11 and 21
+(members 1–10, 11–20, 21–30), joined and scored as `rescore_seeds.py` does, in the offline
+harness that is not in the repository. Before V1 or V2 was computed, V0 reproduced the
+mean-of-10 arms above byte for byte in all three output tables, on all 15 runs and draws; so
+did the 17b5b28 build on the full PIN. V0 and V1 can be rerun from the repository with
+`rescore_seeds.py`: the ef9b24f release build, run through `rescore_seeds.py`, gave the
+harness's V1 numbers on all 15 runs and all three draws (`rule_build_check`), and its search
+with `--rescore` on `bev_dss_qe` equals its cohort at seed 42. V2 is recorded, not
+reproducible from the repository (no andes build trains on that subset). Cells give true CSMs
+at andes q ≤ 1 % per draw; the last two columns give the actual false share and the worst link
+class of A and, as a range over the draws, of each variant.
+
+<!-- BEGIN generated: xl-frag-main (docs/benchmarks/render.py) -->
+| Dataset | A: pair score | V0: without the columns (6b98a22) | V1: all 20 (adopted) | V2: 8 of the 20 | false share: A; V0; V1; V2 | worst class: A; V0; V1; V2 |
+|---|---:|---:|---:|---:|---:|---:|
+| bev_dsso_qe | 769 | 1,054 / 1,018 / 1,040 | 1,039 / 1,062 / 1,045 | 968 / 952 / 1,007 | 0.8 %; 0.7–0.8 %; 0.7–0.8 %; 0.6–0.7 % | 1.0 %; 1.0 %; 1.0 %; 1.0 % |
+| bev_dsbu_qe | 563 | 756 / 738 / 732 | 796 / 808 / 802 | 782 / 815 / 807 | 0.4 %; 0.3 %; 0.4 %; 0.2–0.4 % | 0.4 %; 0.3 %; 0.4 %; 0.3–0.4 % |
+| mat_dsso | 2,520 | 2,531 / 2,542 / 2,549 | 2,841 / 2,852 / 2,867 | 2,751 / 2,775 / 2,753 | 1.2 %; 1.1–1.2 %; 1.3–1.4 %; 0.8–0.9 % | 1.4 %; 1.2–1.4 %; 1.5–1.6 %; 0.8–1.0 % |
+| cla_b1 | 1,403 | 1,434 / 1,425 / 1,441 | 1,467 / 1,474 / 1,470 | 1,444 / 1,461 / 1,454 | 0.0 %; 0.0 %; 0.0 %; 0.0 % | 0.0 %; 0.0 %; 0.0 %; 0.0 % |
+| mat_dsbu | 2,417 | 2,464 / 2,471 / 2,504 | 2,953 / 2,945 / 2,957 | 2,765 / 2,773 / 2,751 | 2.6 %; 1.8–2.0 %; 2.4–2.7 %; 2.0–2.1 % | 3.0 %; 1.9–2.2 %; 2.7–3.0 %; 2.1–2.3 % |
+| mat_dsbso | 2,190 | 2,392 / 2,327 / 2,331 | 2,798 / 2,765 / 2,771 | 2,685 / 2,620 / 2,644 | 0.9 %; 0.7–0.9 %; 0.9–1.2 %; 0.8–0.9 % | 1.2 %; 0.9–1.1 %; 1.1–1.5 %; 0.9–1.1 % |
+| mat_dsso_hek | 816 | 839 / 856 / 853 | 1,004 / 1,015 / 1,014 | 965 / 951 / 952 | 0.5 %; 0.5–0.7 %; 0.4–0.5 %; 0.2–0.3 % | 0.5 %; 0.5–0.8 %; 0.5 %; 0.5 % |
+| bev_dsso_lumos | 1,351 | 1,585 / 1,613 / 1,612 | 1,624 / 1,708 / 1,713 | 1,578 / 1,586 / 1,610 | 0.3 %; 0.3–0.4 %; 0.2–0.3 %; 0.3 % | 0.5 %; 0.5 %; 0.5 %; 0.5 % |
+| cla_b4 | 1,824 | 2,154 / 2,178 / 2,126 | 2,357 / 2,344 / 2,347 | 2,234 / 2,230 / 2,262 | 0.0 %; 0.0 %; 0.0 %; 0.0 % | 0.0 %; 0.0 %; 0.0 %; 0.0 % |
+| mat_dsso_eclipse | 2,801 | 3,004 / 3,012 / 3,009 | 3,223 / 3,210 / 3,217 | 3,154 / 3,163 / 3,149 | 1.5 %; 1.0–1.1 %; 1.3–1.5 %; 1.2–1.5 % | 1.8 %; 1.1–1.2 %; 1.6–1.8 %; 1.4–1.8 % |
+| bev_dss_qe | 478 | 473 / 440 / 468 | 568 / 598 / 545 | 484 / 498 / 471 | 1.6 %; 1.7–1.8 %; 1.3–1.4 %; 1.6–1.7 % | 3.6 %; 3.6 %; 3.6 %; 3.6 % |
+| **true CSMs at q ≤ 1 %** | **17,132** | **18,686 / 18,620 / 18,665** | **20,670 / 20,781 / 20,748** | **19,810 / 19,824 / 19,860** | 1.1 %; 0.8 %; 1.0–1.1 %; 0.8–0.9 % | |
+| **true CSMs at actual 1 %** (`@act`) | 17,958 | 20,022 / 20,091 / 20,100 | 21,442 / 20,922 / 21,104 | 21,707 / 21,877 / 21,961 | | |
+<!-- END generated: xl-frag-main -->
+
+Held-out runs, scored once after the choice:
+
+<!-- BEGIN generated: xl-frag-heldout (docs/benchmarks/render.py) -->
+| Dataset | A: pair score | V0: without the columns (6b98a22) | V1: all 20 (adopted) | V2: 8 of the 20 | false share: A; V0; V1; V2 | worst class: A; V0; V1; V2 |
+|---|---:|---:|---:|---:|---:|---:|
+| mat_dsbu_rep2 | 2,455 | 2,528 / 2,555 / 2,576 | 2,794 / 2,812 / 2,839 | 2,685 / 2,682 / 2,705 | 1.8 %; 1.2–1.4 %; 1.1–1.5 %; 1.2–1.3 % | 2.1 %; 1.4–1.6 %; 1.2–1.7 %; 1.3–1.4 % |
+| mat_dsso_rep2 | 1,714 | 1,663 / 1,750 / 1,649 | 2,029 / 2,045 / 2,056 | 1,912 / 1,931 / 1,928 | 0.9 %; 0.6–0.7 %; 0.8–0.9 %; 0.5 % | 1.1 %; 0.6–0.8 %; 0.9–1.0 %; 0.6 % |
+| mat_dsso_eclipse_rep2 | 2,995 | 3,083 / 3,071 / 3,091 | 3,279 / 3,282 / 3,276 | 3,197 / 3,188 / 3,195 | 1.3 %; 0.7–0.8 %; 1.1–1.3 %; 0.8 % | 1.6 %; 1.2 %; 1.4–1.6 %; 1.2–2.0 % |
+| bev_dss_qe_r2 | 523 | 567 / 546 / 590 | 665 / 720 / 649 | 636 / 517 / 644 | 1.3 %; 1.2–1.3 %; 1.0–1.1 %; 1.1–1.3 % | 2.2 %; 2.2 %; 2.2 %; 2.2 % |
+| **true CSMs at q ≤ 1 %** | **7,687** | **7,841 / 7,922 / 7,906** | **8,767 / 8,859 / 8,820** | **8,430 / 8,318 / 8,472** | 1.4 %; 0.9–1.0 %; 1.1–1.2 %; 0.9 % | |
+| **true CSMs at actual 1 %** (`@act`) | 6,810 | 7,798 / 8,069 / 8,018 | 8,938 / 8,891 / 8,815 | 8,635 / 8,576 / 8,627 | | |
+<!-- END generated: xl-frag-heldout -->
+
+The rule:
+
+<!-- BEGIN generated: xl-frag-rule (docs/benchmarks/render.py) -->
+| check | 11 runs: V1 | 11 runs: V2 | held-out: V1 | held-out: V2 |
+|---|---:|---:|---:|---:|
+| S1–S3 checks failed (of 3 × runs × draws) | 0 | 0 | 0 | 2 |
+| (2) lowest total over the draws; V0's highest | 20,670; 18,686 (yes) | 19,810; 18,686 (yes) | 8,767; 7,922 (yes) | 8,318; 7,922 (yes) |
+| (3a) non-cleavable DSS run: highest intra false share; V0's | 0.00 %; 0.00 % (yes) | 0.00 %; 0.00 % (yes) | 0.00 %; 0.00 % (yes) | 0.31 %; 0.00 % (**no**) |
+| (3b) non-cleavable DSS run: lowest true CSMs; bound | 545; 407 (yes) | 471; 407 (yes) | 649; 502 (yes) | 517; 502 (yes) |
+| qualifies | yes | yes | yes | **no** |
+<!-- END generated: xl-frag-rule -->
+
+Both V1 and V2 qualify on the eleven runs. V1's lowest total, 20,670, is 4.3 % above V2's
+19,810, outside the 1 % band, so V1 was adopted. On the held-out runs V1 passes every check;
+V2 fails S1 on `mat_dsso_eclipse_rep2` on two draws (2.00 % and 1.96 % against a bound of
+1.92 %) and (3a) on `bev_dss_qe_r2` (0.31 % intra false share on one draw, against V0's 0 %).
+
+- **Totals.** On the eleven runs V1 finds 20,670–20,781 true CSMs at 1 % against V0's
+  18,620–18,686 and A's 17,132, and 20,922–21,442 at an actual 1 % against V0's
+  20,022–20,100 and A's 17,958. On the held-out runs: 8,767–8,859 against 7,841–7,922 and
+  7,687; at an actual 1 % 8,815–8,938 against 7,798–8,069 and 6,810. V1 is above A on every
+  run and draw, `bev_dss_qe` included (545–598 against 478; V0 440–473).
+- **Tightest margins of V1** on the eleven runs: `mat_dsbso` on draw 1, worst class and `inter`
+  1.45 % against a bound of 1.50 % and overall 1.20 % against 1.25 %; `mat_dsso` on draw 3,
+  worst class and `inter` 1.63 % against 1.71 %.
+
+Accepted CSMs and false shares per link class and per pair kind (the PIN's `full_pair`: 1 for a
+full pair, both peptides found by their doublets; 0, counted as "half pairs" here, for a half
+pair, one peptide by its doublet and the other by mass, and for a match found without
+doublets), summed over the runs, as a range over the draws. A has no pair kind; its class cells
+are summed from its runs:
+
+<!-- BEGIN generated: xl-frag-kinds (docs/benchmarks/render.py) -->
+| | intra: accepted; false share | inter: accepted; false share | full pairs: accepted | full pairs: false share | half pairs: accepted | half pairs: false share | all: false share |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 11 runs: A | 4,905; 0.08 % | 8,028; 1.74 % | | | | | 1.06 % |
+| 11 runs: V0 | 6,160–6,204; 0.11–0.13 % | 8,232–8,275; 1.28–1.34 % | 15,374–15,395 | 0.52–0.55 % | 3,401–3,445 | 2.15–2.18 % | 0.82–0.84 % |
+| 11 runs: V1 | 6,623–6,761; 0.12–0.15 % | 9,854–9,895; 1.70–1.75 % | 16,568–16,641 | 0.58–0.59 % | 4,325–4,363 | 2.75–2.91 % | 1.03–1.07 % |
+| 11 runs: V2 | 6,246–6,367; 0.11 % | 9,270–9,352; 1.22–1.42 % | 16,053–16,115 | 0.45–0.48 % | 3,897–3,950 | 2.23–2.61 % | 0.80–0.89 % |
+| 4 held-out runs: A | 450; 0.67 % | 5,221; 1.67 % | | | | | 1.37 % |
+| 4 held-out runs: V0 | 476–521; 0.58–0.63 % | 5,297–5,395; 0.96–1.12 % | 6,285–6,371 | 0.66–0.71 % | 1,623–1,672 | 1.85–2.09 % | 0.90–1.00 % |
+| 4 held-out runs: V1 | 582–654; 0.31–0.34 % | 6,142–6,220; 1.27–1.38 % | 6,906–6,957 | 0.67–0.76 % | 1,958–2,029 | 2.60–2.66 % | 1.09–1.18 % |
+| 4 held-out runs: V2 | 449–586; 0.67–1.05 % | 5,809–5,840; 0.91–0.94 % | 6,684–6,707 | 0.54–0.55 % | 1,698–1,842 | 2.18–2.23 % | 0.88–0.90 % |
+<!-- END generated: xl-frag-kinds -->
+
+What the rule did not weigh (reported, not criteria):
+
+- **The CSMs V1 adds are false more often.** Matched by spectrum within each run, V1 accepts
+  2,396–2,498 CSMs on the eleven runs per draw that V0 does not, of which 107–113 are false
+  (4.3–4.7 %), against V0's overall 0.82–0.84 %, and drops 275–343 that V0 accepts, of which
+  44–49 are false (12.8–17.4 %) (`added_dropped`). Net, V1 accepts 2,053–2,223 more CSMs and
+  59–69 more false ones (2.8–3.4 % of the net gain), and its pooled false share, 1.03–1.07 %,
+  is back at A's 1.06 %. Of the added CSMs, the inter-links are 6.1–6.3 % false (104–110 of
+  1,712–1,735) and the intra-links 3 of 661–780; the half pairs with one peptide found by its
+  doublet are 7.6–8.7 % false (68–76 of 871–890), the full pairs 2.5–2.8 % (36–40 of
+  1,419–1,453), and the 89–160 matches without doublets none. On the held-out runs V1 adds
+  1,046–1,071 CSMs, 3.9–4.6 % false, and drops 84–125, 17.6–21.5 % false. Over all accepted
+  CSMs, the half-pair false share rises from 2.15–2.18 % (V0) to 2.75–2.91 % (held-out:
+  1.85–2.09 % to 2.60–2.66 %), the full-pair one from 0.52–0.55 % to 0.58–0.59 %; the matches
+  without doublets, counted with the half pairs in the table (V1 553–606 accepted, V0
+  448–481), are 8 false on every draw for both (`pair_kind_split`). V2 accepts 1,141–1,228
+  more CSMs than V0 and 1–24 more false ones (0.1–2.0 % of the net gain); its added and
+  dropped CSMs were not split.
+- **Inter-links.** At q ≤ 1 % V1's `inter` class is 1.70–1.75 % false on the eleven runs: A's
+  level (1.74 %) and above the nominal 1 %, where V0's is 1.28–1.34 %, so V1 gives back what
+  V0 had gained there. On the held-out runs it is 1.27–1.38 %, against V0's 0.96–1.12 % and
+  A's 1.67 %.
+- **`@act`** on the eleven runs is higher for V2 (21,707–21,961) than for V1. On `mat_dsbu`
+  V1's is unstable: 1,581, 1,039 and 1,138 over the draws, two of three below V0's
+  1,409–1,459 (V2 1,974–2,147). On the held-out runs V1's is the highest.
+- **(3a) had no margin.** V0 had no false intra CSM on `bev_dss_qe` (nor on `bev_dss_qe_r2`)
+  on any draw, so its bound was 0 + 0 and a single false intra CSM failed it.
+- **Data.** All 15 runs are high-resolution Orbitrap data, searched and rescored without
+  `--predict ms2`. Nothing was measured on low-resolution or other data, nor the 20 columns
+  together with the fragment-intensity features of `--predict ms2` (a search with an
+  MS-cleavable linker, whose separate `inter_ambiguous` model also trains on the columns since
+  ef9b24f). So this is no validated gain, and `--rescore` stays opt-in.
+- **Cost.** `cost` in the JSON records the wall time, CPU time and peak RSS of the 17b5b28
+  searches next to A2's and of the ef9b24f cohort runs, but on a shared host while other jobs
+  ran: F2's search wall time ranges from 0.61 to 1.26 times A2's over the runs, so what the
+  fragment evidence costs the search was not measured. The ef9b24f cohort took 3.3–13.2 s per
+  run and draw, at most 262 MB.
+- **Held-out runs.** Read once, after the choice, to confirm it.

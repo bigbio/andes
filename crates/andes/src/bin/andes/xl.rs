@@ -1,5 +1,6 @@
 pub(crate) mod ambiguity;
 pub(crate) mod fdr;
+pub(crate) mod fragments;
 pub(crate) mod ms2;
 pub(crate) mod quantities;
 pub(crate) mod rescoring;
@@ -869,6 +870,7 @@ mod tests {
                 alpha_doublet: None,
                 beta_doublet: None,
                 rescores: Default::default(),
+                frag: Default::default(),
                 charge: 3,
             }),
             oracle: None,

@@ -198,6 +198,7 @@ pub(crate) fn write_xl_pin(
         "SpecId", "Label", "ScanNr", "ExpMass", "CalcMass", "FileName",
     ];
     head.extend(FEATURES);
+    head.extend(crate::xl::fragments::FEATURES);
     if ms2.is_some() {
         head.extend(crate::xl::ms2::FEATURES);
     }
@@ -225,6 +226,11 @@ pub(crate) fn write_xl_pin(
             run_of(r.spec_idx),
         ];
         row.extend(f.iter().map(|v| format!("{v:.5}")));
+        row.extend(
+            crate::xl::fragments::row(&c.frag)
+                .iter()
+                .map(|v| format!("{v:.5}")),
+        );
         if let Some(rows) = ms2 {
             let m = rows
                 .get(ri)

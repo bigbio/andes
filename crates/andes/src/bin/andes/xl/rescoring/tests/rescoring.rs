@@ -382,7 +382,7 @@ fn a_missing_pin_keeps_the_pair_score() {
 }
 
 #[test]
-fn the_models_are_intra_then_inter_without_the_gap_and_homotypic_in_none() {
+fn the_models_are_intra_then_inter_without_the_gap_all_on_the_fragment_evidence() {
     let t = tempfile::tempdir().unwrap();
     let pin = t.path().join("A.r1.xl.pin");
     let mut head = vec!["SpecId", "Label", "ScanNr", "pair_score"];
@@ -394,6 +394,7 @@ fn the_models_are_intra_then_inter_without_the_gap_and_homotypic_in_none() {
         dropped: Vec::new(),
         what: "intra-protein links",
     };
+    let gap = crate::xl::fdr::GAP_FEATURES.to_vec();
     assert_eq!(class_models(&pins, false).unwrap(), vec![intra.clone()]);
     let models = class_models(&pins, true).unwrap();
     assert_eq!(
@@ -402,16 +403,19 @@ fn the_models_are_intra_then_inter_without_the_gap_and_homotypic_in_none() {
             intra.clone(),
             ClassModel {
                 classes: vec![Inter, InterAmbiguous],
-                dropped: crate::xl::fdr::GAP_FEATURES.to_vec(),
+                dropped: gap.clone(),
                 what: "inter-links",
             }
         ]
     );
     assert!(models.iter().all(|m| !m.classes.contains(&Homotypic)));
+    assert!(models.iter().all(|m| crate::xl::fragments::FEATURES
+        .iter()
+        .all(|f| !m.dropped.contains(f))));
     head.extend(crate::xl::ms2::FEATURES);
     let other = t.path().join("B.r1.xl.pin");
     std::fs::write(&other, format!("{}\tPeptide\tProteins\n", head.join("\t"))).unwrap();
-    let mut without = crate::xl::fdr::GAP_FEATURES.to_vec();
+    let mut without = gap.clone();
     without.extend(crate::xl::ms2::FEATURES);
     assert_eq!(
         class_models(&[pin, other], true).unwrap(),
@@ -419,7 +423,7 @@ fn the_models_are_intra_then_inter_without_the_gap_and_homotypic_in_none() {
             intra,
             ClassModel {
                 classes: vec![Inter],
-                dropped: crate::xl::fdr::GAP_FEATURES.to_vec(),
+                dropped: gap.clone(),
                 what: "inter-links",
             },
             ClassModel {
@@ -617,6 +621,7 @@ fn result_with(spec_idx: usize, pair_score: Option<f32>) -> XlSpectrumResult {
             alpha_doublet: None,
             beta_doublet: None,
             rescores: Default::default(),
+            frag: Default::default(),
             charge: 3,
         }),
         oracle: None,
@@ -677,6 +682,54 @@ fn a_rescored_row_writes_the_model_score_and_keeps_the_pair_score_as_search_scor
         scores.search_score,
         [Some(pair(0)), Some(pair(1)), None],
         "--xl --lfq and the cohort read the pair score, never the model's"
+    );
+}
+
+#[test]
+fn a_pin_from_before_the_fragment_evidence_cannot_join_a_pool_that_has_it() {
+    let t = tempfile::tempdir().unwrap();
+    let write = |name: &str, frag: bool, ms2: bool| {
+        let mut head = vec!["SpecId", "Label", "ScanNr", "pair_score"];
+        if frag {
+            head.extend(crate::xl::fragments::FEATURES);
+        }
+        if ms2 {
+            head.extend(crate::xl::ms2::FEATURES);
+        }
+        head.extend(["Peptide", "Proteins"]);
+        let pin = t.path().join(name);
+        std::fs::write(&pin, format!("{}\n", head.join("\t"))).unwrap();
+        pin
+    };
+    let new_ms2 = write("new_ms2.xl.pin", true, true);
+    let new_plain = write("new_plain.xl.pin", true, false);
+    let old = write("old.xl.pin", false, false);
+    let old_ms2 = write("old_ms2.xl.pin", false, true);
+
+    let layout = pool_layout(&[new_plain.clone(), new_ms2.clone()]).unwrap();
+    assert_eq!(layout.filled, 1, "the run without ms2 fills those columns");
+    for c in crate::xl::fragments::FEATURES {
+        assert!(layout.reference.iter().any(|r| r == c));
+    }
+
+    for (pins, older) in [
+        (vec![new_plain.clone(), old.clone()], &old),
+        (vec![old.clone(), new_plain.clone()], &old),
+        (vec![new_ms2.clone(), old.clone()], &old),
+        (vec![new_plain.clone(), old_ms2.clone()], &old_ms2),
+    ] {
+        let Some(e) = pool_layout(&pins).err() else {
+            panic!("{pins:?} pooled");
+        };
+        let e = e.to_string();
+        assert!(
+            e.starts_with(&older.display().to_string()) && e.contains("search that run again"),
+            "{e}"
+        );
+    }
+    assert!(
+        pool_layout(&[old.clone(), old_ms2]).is_ok(),
+        "old runs pool among themselves"
     );
 }
 

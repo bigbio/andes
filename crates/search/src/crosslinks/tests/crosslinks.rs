@@ -1,3 +1,4 @@
+use super::evidence::{by_ions, without_peaks};
 use super::*;
 use model::isotope::max_isolated_isotope;
 
@@ -232,6 +233,7 @@ fn trial(z: u8, pair: &str, score: f32, second: Option<(&str, f32)>) -> XlSpectr
             alpha_doublet: None,
             beta_doublet: None,
             rescores: Default::default(),
+            frag: Default::default(),
             charge: z,
         }),
         oracle: None,

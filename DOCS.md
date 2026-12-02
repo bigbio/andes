@@ -2901,15 +2901,12 @@ million PSMs). Two settings shorten it; neither is applied by andes, which passe
   its own null; a stratum's q-value is its local K-decoy estimate with kappa pseudo-targets at the
   fold's pooled q-value of the same score, kappa estimated per fold from the spread of the strata's
   decoy-implied false rates at the 1% level beyond what the decoy counts alone give (empirical Bayes;
-  mostly 100 to 1,000 on the benchmark sets), so a small stratum takes the pooled estimate. A precursor
-  identified in no similar run is held to the local rate of such precursors, which the pooled estimate hides (PXD014415, yeast peptides
-  in the 20 human-only runs, transfers at transfer q 0.01: 2,360 before, 1,118 after; UPS1
-  transfers into the lowest spike levels of PXD009740 and PXD009815: 726 and 662 before, 1,062
-  and 699 after; 2026-11-01, one seed). When the pairs without a neighbour donor alone hold at least
-  an equal share of the pairs (a heterogeneous cohort), they are kept as their own stratum and the
-  others are split by equal mass over the remaining strata. Above 21 runs (when the presence prior
-  counts a subset of the study, not every other run) the classifier skips the target and
-  decoy rows of the pairs whose presence prior is below 0.25: most pairs
+  mostly 100 to 1,000 on the benchmark sets), so a small stratum takes the pooled estimate. Above 21 runs
+  a precursor identified in no similar run is not a transfer candidate in that run (the candidate
+  gate of extract), so the strata are cut over the pairs with at least one neighbour donor. Above
+  21 runs (when the presence prior counts a subset of the study, not every other run) the
+  classifier also skips the target, mass-shift and random-RT rows of the pairs whose presence
+  prior is below 0.25 (identity decoys always train): most pairs
   without neighbour donors are true absences that look like decoys, and training on them teaches
   "target candidate against decoy" instead of "present against decoy"; their decoys share every
   prior-derived feature, so the model cannot separate on the prior itself. Identified rows are
@@ -2922,7 +2919,8 @@ million PSMs). Two settings shorten it; neither is applied by andes, which passe
   weak fold scores with its model instead of failing the fold. No donor PSM threshold beyond the donor PSM q-value
   applies: the log10 Percolator PEP of the entry's best donor PSM is a transfer feature, and the
   identity decoys, whose donor PSMs are decoys of the same confidence range, teach the classifier
-  what a weak donor costs. Against a 0.001 donor gate (2026-11-12, seeds 42, 1 and 7): on the
+  what a weak donor costs (leaving the identity decoys below the prior out of training too accepted
+  25 to 44 % more of them and 12 % fewer transfers on PXD001819 and PXD009815, three seeds). Against a 0.001 donor gate (2026-11-12, seeds 42, 1 and 7): on the
   single-cell set PXD016921 the accepted transfers into the blank run went from 18, 20 and 5 to
   9, 4 and 9, and those into the four single-cell runs together from 3,184, 3,140 and 2,991 to
   3,644, 3,937 and 3,772 (14 to 26 % more); on PXD014415 the yeast transfers into

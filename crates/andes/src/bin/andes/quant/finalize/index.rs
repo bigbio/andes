@@ -158,6 +158,7 @@ pub(crate) fn strata_edges(
         return Vec::new();
     }
     let stride = entries.len().div_ceil(PRIOR_SAMPLE).max(1);
+    let gated = runs > PRIOR_NEIGHBOURS + 1;
     let hist = entries
         .iter()
         .step_by(stride)
@@ -174,6 +175,9 @@ pub(crate) fn strata_edges(
                         .iter()
                         .filter(|n| e.donors.binary_search(n).is_ok())
                         .count();
+                    if hits == 0 && gated {
+                        continue;
+                    }
                     h[hits] += 1;
                 }
                 h
@@ -192,23 +196,11 @@ pub(crate) fn strata_edges(
 }
 
 /// Equal-mass strata edges over a histogram of neighbour-donor hits (bin i = i of m neighbours).
-///
-/// When the zero bin alone holds at least one stratum's share, as in a heterogeneous cohort where
-/// most (entry, run) pairs have no donor among the run's neighbours, "no neighbour donor" is kept
-/// as its own stratum and the pairs with at least one neighbour donor are split by equal mass among
-/// the remaining strata. Pooling them would bury the likely-present pairs among the absent ones.
 pub(super) fn edges_of_hist(hist: &[u64]) -> Vec<f64> {
     let m = hist.len().saturating_sub(1);
     let total: u64 = hist.iter().sum();
     if total == 0 || m == 0 {
         return Vec::new();
-    }
-    let share = total as f64 / MAX_STRATA as f64;
-    let positive: u64 = hist[1..].iter().sum();
-    if hist[0] as f64 >= share && positive > 0 {
-        let mut edges = vec![0.0];
-        edges.extend(equal_mass_edges(&hist[1..], 1, m, MAX_STRATA - 1));
-        return edges;
     }
     equal_mass_edges(hist, 0, m, MAX_STRATA)
 }

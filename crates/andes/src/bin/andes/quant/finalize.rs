@@ -29,7 +29,7 @@ use crate::quant::mbr::{
 use crate::transfers::{
     row_unit, sample_hash, train_bagged_folds, train_folds, transfer_seeds, transfer_train_params,
     Estimate, FdrCounts, FdrRow, FoldModels, FoldScores, QValues, TrainingSample,
-    TRANSFER_FEATURES,
+    IDENTITY, TRANSFER_FEATURES,
 };
 #[cfg(test)]
 pub(crate) use extract::ExtractRuns;
@@ -1011,6 +1011,7 @@ fn train_transfer_models(
                 };
                 let r = &rows[i];
                 if t != Table::Identified
+                    && fam != IDENTITY
                     && idx.prior_is_local()
                     && idx.presence_prior(r) < TRANSFER_TRAIN_MIN_PRIOR
                 {

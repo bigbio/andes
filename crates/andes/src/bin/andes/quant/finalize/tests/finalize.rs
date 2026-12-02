@@ -220,23 +220,6 @@ fn an_even_prior_histogram_gives_max_strata() {
     assert!(edges_of_hist(&[0, 0, 0]).is_empty());
 }
 
-#[test]
-fn a_prior_histogram_dominated_by_zero_keeps_the_pairs_with_neighbour_donors_apart() {
-    let mut hist = vec![0u64; 21];
-    hist[0] = 960;
-    hist[1] = 20;
-    hist[3] = 10;
-    hist[20] = 10;
-    let edges = edges_of_hist(&hist);
-    assert_eq!(edges.first(), Some(&0.0), "{edges:?}");
-    assert_eq!(stratum_of(0.0, &edges), 0);
-    assert!(stratum_of(1.0 / 20.0, &edges) >= 1);
-    assert!(
-        stratum_of(1.0, &edges) > stratum_of(1.0 / 20.0, &edges),
-        "{edges:?}"
-    );
-}
-
 use super::*;
 
 struct Lcg(u64);

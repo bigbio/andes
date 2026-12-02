@@ -244,7 +244,8 @@
   "V0": "python3 -I rescore_seeds.py F2 ./andes-17b5b28 ENSFseed 1 11 21  # 17b5b28 drops the 20 columns; gives the ENSseed arms of xl_rescore.json",
   "V2": "not reproducible from the repository: no andes build trains on that subset (the harness removed the other 12 columns from the PIN)",
   "V1_search_check": "ONLY=bev_dss_qe python3 -I run.py FV1search ./andes-ef9b24f --threads 4 --rescore  # per-search --rescore, seeds 42..51",
-  "V1_cohort_check": "ONLY=bev_dss_qe python3 -I rescore_seeds.py F2 ./andes-ef9b24f FV1c 42  # cohort xl-fdr at base seed 42"
+  "V1_cohort_check": "ONLY=bev_dss_qe python3 -I rescore_seeds.py F2 ./andes-ef9b24f FV1c 42  # cohort xl-fdr at base seed 42",
+  "added_dropped": "for S in 1 11 21; do python3 -I added.py ENSFseed$S FRAGseed$S; XLBENCH_DATASETS=heldout.json python3 -I added.py ENSFseed$S FRAGseed$S; done  # added and dropped CSMs of V1 against V0, and each side per pair kind (pair_kind_split)"
  },
  "reproducibility": "V0 and V1 can be rerun with rescore_seeds.py as in commands (V1 with the adopted rule's build, whose class models are V1's: intra with every column, inter without the 6 runner-up features); the numbers here were made by the harness with the 6b98a22 binary, which trains on whatever PIN columns it is given, and the ef9b24f release build reproduces V1 on all 15 runs and three draws (rule_build_check). V2 is recorded, not reproducible from the repository.",
  "rule_build_check": "The ef9b24f release build (sha256 in binary_sha256) through rescore_seeds.py on the 17b5b28 (F2) tables at base seeds 1, 11 and 21 (commands.V1): the eval dict of 45 of 45 runs and draws equal to V1 in every field (an earlier debug build of ef9b24f had given the same at base seed 1). On bev_dss_qe the search with --rescore (commands.V1_search_check) and cohort xl-fdr at base seed 42 (commands.V1_cohort_check) gave the same eval dict: 568 accepted TT CSMs at q <= 1 %, 8 false.",
@@ -378,6 +379,337 @@
      "open": [
       656,
       7
+     ]
+    }
+   }
+  }
+ },
+ "added_dropped": {
+  "note": "The TT CSMs at q <= 1 % that V1 accepts and V0 does not (added) and that V0 accepts and V1 does not (dropped), matched by spectrum within each run, from the joined tables of the V0 (ENSseed) and V1 (rule_build_check) cohort runs and eval.py's truth: [accepted, false] summed over the runs, per base seed, over all, per link class and per pair kind (full, half, open as in pair_kind_split). Made by added.py (python3 -I added.py ENSseedS FV1S, FV1S being the rule_build_check runs), whose per-tag pair kinds equal pair_kind_split. Added minus dropped equals the difference of the V1 and V0 arms' totals. V2 was not split.",
+  "main": {
+   "1": {
+    "added": {
+     "all": [
+      2396,
+      113
+     ],
+     "full": [
+      1419,
+      37
+     ],
+     "half": [
+      871,
+      76
+     ],
+     "inter": [
+      1735,
+      110
+     ],
+     "intra": [
+      661,
+      3
+     ],
+     "open": [
+      106,
+      0
+     ]
+    },
+    "dropped": {
+     "all": [
+      343,
+      44
+     ],
+     "full": [
+      246,
+      20
+     ],
+     "half": [
+      86,
+      24
+     ],
+     "inter": [
+      101,
+      43
+     ],
+     "intra": [
+      242,
+      1
+     ],
+     "open": [
+      11,
+      0
+     ]
+    }
+   },
+   "11": {
+    "added": {
+     "all": [
+      2498,
+      107
+     ],
+     "full": [
+      1453,
+      36
+     ],
+     "half": [
+      885,
+      71
+     ],
+     "inter": [
+      1718,
+      104
+     ],
+     "intra": [
+      780,
+      3
+     ],
+     "open": [
+      160,
+      0
+     ]
+    },
+    "dropped": {
+     "all": [
+      275,
+      45
+     ],
+     "full": [
+      192,
+      21
+     ],
+     "half": [
+      81,
+      24
+     ],
+     "inter": [
+      96,
+      44
+     ],
+     "intra": [
+      179,
+      1
+     ],
+     "open": [
+      2,
+      0
+     ]
+    }
+   },
+   "21": {
+    "added": {
+     "all": [
+      2423,
+      108
+     ],
+     "full": [
+      1444,
+      40
+     ],
+     "half": [
+      890,
+      68
+     ],
+     "inter": [
+      1712,
+      105
+     ],
+     "intra": [
+      711,
+      3
+     ],
+     "open": [
+      89,
+      0
+     ]
+    },
+    "dropped": {
+     "all": [
+      281,
+      49
+     ],
+     "full": [
+      193,
+      25
+     ],
+     "half": [
+      76,
+      24
+     ],
+     "inter": [
+      92,
+      46
+     ],
+     "intra": [
+      189,
+      3
+     ],
+     "open": [
+      12,
+      0
+     ]
+    }
+   }
+  },
+  "heldout": {
+   "1": {
+    "added": {
+     "all": [
+      1071,
+      42
+     ],
+     "full": [
+      690,
+      14
+     ],
+     "half": [
+      261,
+      28
+     ],
+     "inter": [
+      944,
+      42
+     ],
+     "intra": [
+      127,
+      0
+     ],
+     "open": [
+      120,
+      0
+     ]
+    },
+    "dropped": {
+     "all": [
+      125,
+      22
+     ],
+     "full": [
+      69,
+      11
+     ],
+     "half": [
+      34,
+      11
+     ],
+     "inter": [
+      99,
+      21
+     ],
+     "intra": [
+      26,
+      1
+     ],
+     "open": [
+      22,
+      0
+     ]
+    }
+   },
+   "11": {
+    "added": {
+     "all": [
+      1051,
+      48
+     ],
+     "full": [
+      617,
+      16
+     ],
+     "half": [
+      258,
+      32
+     ],
+     "inter": [
+      867,
+      48
+     ],
+     "intra": [
+      184,
+      0
+     ],
+     "open": [
+      176,
+      0
+     ]
+    },
+    "dropped": {
+     "all": [
+      84,
+      18
+     ],
+     "full": [
+      56,
+      10
+     ],
+     "half": [
+      26,
+      8
+     ],
+     "inter": [
+      78,
+      17
+     ],
+     "intra": [
+      6,
+      1
+     ],
+     "open": [
+      2,
+      0
+     ]
+    }
+   },
+   "21": {
+    "added": {
+     "all": [
+      1046,
+      48
+     ],
+     "full": [
+      696,
+      19
+     ],
+     "half": [
+      261,
+      29
+     ],
+     "inter": [
+      951,
+      48
+     ],
+     "intra": [
+      95,
+      0
+     ],
+     "open": [
+      89,
+      0
+     ]
+    },
+    "dropped": {
+     "all": [
+      107,
+      23
+     ],
+     "full": [
+      53,
+      11
+     ],
+     "half": [
+      24,
+      12
+     ],
+     "inter": [
+      73,
+      22
+     ],
+     "intra": [
+      34,
+      1
+     ],
+     "open": [
+      30,
+      0
      ]
     }
    }

@@ -339,7 +339,6 @@ search with `--rescore` on `bev_dss_qe` and the cohort on its 17b5b28 table give
 numbers.
 
 ```bash
-cd docs/benchmarks/xl
 for D in datasets.json heldout.json; do
   XLBENCH_DATASETS=$D python3 -I run.py F2 ./andes-17b5b28 --threads 4                    # fragment-evidence PIN
   XLBENCH_DATASETS=$D python3 -I rescore_seeds.py F2 ./andes-ef9b24f FRAGseed 1 11 21     # V1: all 20 columns
@@ -347,6 +346,10 @@ for D in datasets.json heldout.json; do
 done
 python3 -I compare.py A ENSFseed1 ENSFseed11 ENSFseed21 FRAGseed1 FRAGseed11 FRAGseed21
 XLBENCH_DATASETS=heldout.json python3 -I compare.py A ENSFseed1 ENSFseed11 ENSFseed21 FRAGseed1 FRAGseed11 FRAGseed21
+for S in 1 11 21; do                                                 # added and dropped CSMs, pair kinds
+  python3 -I added.py ENSFseed$S FRAGseed$S
+  XLBENCH_DATASETS=heldout.json python3 -I added.py ENSFseed$S FRAGseed$S
+done
 ONLY=bev_dss_qe python3 -I run.py FV1search ./andes-ef9b24f --threads 4 --rescore       # seeds 42..51
 ONLY=bev_dss_qe python3 -I rescore_seeds.py F2 ./andes-ef9b24f FV1c 42
 python3 -I ../render.py                                              # tables of xl/README.md
@@ -356,8 +359,11 @@ The numbers in the JSON came from an offline harness that is not in the reposito
 the 6b98a22 build's `cohort xl-fdr` on the 17b5b28 tables with each variant's PIN under the
 pre-set criteria (`criteria` in the JSON). The ef9b24f release build, through
 `rescore_seeds.py`, gave the same V1 numbers on all 15 runs and all three draws
-(`rule_build_check`). V2 (8 of the 20 columns) and the split by `full_pair` are recorded, not
-reproducible from the repository.
+(`rule_build_check`). `added.py` gives the split by pair kind (`pair_kind_split`) and the CSMs
+V1 adds and drops against V0 (`added_dropped`) from the joined tables of the two arms; the
+recorded numbers are its output on the ENSseed and `rule_build_check` tables. V2 (8 of the 20
+columns) is recorded, not reproducible from the repository: no andes build trains on that
+subset, and the harness that removed the other 12 columns from the PIN is not published.
 
 ## TMT match between runs (commands, not a tested script)
 

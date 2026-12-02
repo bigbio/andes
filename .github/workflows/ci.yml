@@ -154,5 +154,5 @@ jobs:
         working-directory: docs/benchmarks/xl/quant
 
       - name: Cross-link benchmark scorer
-        run: python3 tests/test_eval.py && python3 tests/test_rescore_seeds.py
+        run: python3 tests/test_eval.py && python3 tests/test_rescore_seeds.py && python3 tests/test_added.py
         working-directory: docs/benchmarks/xl

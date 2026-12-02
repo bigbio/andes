@@ -627,15 +627,22 @@ are summed from its runs:
 
 What the rule did not weigh (reported, not criteria):
 
-- **The CSMs V1 adds are false more often.** Over V0, V1 accepts 2,053–2,223 more CSMs on the
-  eleven runs per draw, of which 59–69 more are false: 2.8–3.4 %, against V0's overall
-  0.82–0.84 %. V1's pooled false share, 1.03–1.07 %, is back at A's 1.06 %. 44–52 of those
-  false CSMs are half pairs with one peptide found by its doublet: the matches without
-  doublets, counted with the half pairs in the table (V1 553–606 accepted, V0 448–481), are
-  8 false on every draw for both (`pair_kind_split`). The half-pair false share rises from
-  2.15–2.18 % (V0) to 2.75–2.91 % (held-out: 1.85–2.09 % to 2.60–2.66 %), the full-pair one
-  from 0.52–0.55 % to 0.58–0.59 %. V2 adds 1,141–1,228 CSMs over V0, of which 0.1–2.0 % are
-  false.
+- **The CSMs V1 adds are false more often.** Matched by spectrum within each run, V1 accepts
+  2,396–2,498 CSMs on the eleven runs per draw that V0 does not, of which 107–113 are false
+  (4.3–4.7 %), against V0's overall 0.82–0.84 %, and drops 275–343 that V0 accepts, of which
+  44–49 are false (12.8–17.4 %) (`added_dropped`). Net, V1 accepts 2,053–2,223 more CSMs and
+  59–69 more false ones (2.8–3.4 % of the net gain), and its pooled false share, 1.03–1.07 %,
+  is back at A's 1.06 %. Of the added CSMs, the inter-links are 6.1–6.3 % false (104–110 of
+  1,712–1,735) and the intra-links 3 of 661–780; the half pairs with one peptide found by its
+  doublet are 7.6–8.7 % false (68–76 of 871–890), the full pairs 2.5–2.8 % (36–40 of
+  1,419–1,453), and the 89–160 matches without doublets none. On the held-out runs V1 adds
+  1,046–1,071 CSMs, 3.9–4.6 % false, and drops 84–125, 17.6–21.5 % false. Over all accepted
+  CSMs, the half-pair false share rises from 2.15–2.18 % (V0) to 2.75–2.91 % (held-out:
+  1.85–2.09 % to 2.60–2.66 %), the full-pair one from 0.52–0.55 % to 0.58–0.59 %; the matches
+  without doublets, counted with the half pairs in the table (V1 553–606 accepted, V0
+  448–481), are 8 false on every draw for both (`pair_kind_split`). V2 accepts 1,141–1,228
+  more CSMs than V0 and 1–24 more false ones (0.1–2.0 % of the net gain); its added and
+  dropped CSMs were not split.
 - **Inter-links.** At q ≤ 1 % V1's `inter` class is 1.70–1.75 % false on the eleven runs: A's
   level (1.74 %) and above the nominal 1 %, where V0's is 1.28–1.34 %, so V1 gives back what
   V0 had gained there. On the held-out runs it is 1.27–1.38 %, against V0's 0.96–1.12 % and

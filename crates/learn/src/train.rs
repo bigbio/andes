@@ -16,6 +16,10 @@ use crate::seed::{Purpose, Seeds};
 /// Rows per parallel scoring chunk.
 pub const SCORE_BATCH: usize = 4096;
 
+/// The q-values a schedule selects positives with: held-out scores and target flags in, one
+/// q-value per row out.
+pub type QFn = dyn Fn(&[f32], &[bool]) -> Vec<f64> + Sync;
+
 /// The training rows of one member, `nf` features a row, and per row the unit that decides
 /// its fold, whether it is a target, and its sampling group.
 pub struct Member<'a> {
@@ -58,7 +62,7 @@ pub struct Schedule<'a> {
     pub task: &'static str,
     pub rounds: Vec<Round>,
     pub on_failure: OnFailure,
-    pub q: &'a (dyn Fn(&[f32], &[bool]) -> Vec<f64> + Sync),
+    pub q: &'a QFn,
     pub feature_names: &'a [String],
     /// Compute held-out scores of member 0 after each round.
     pub held: bool,
@@ -160,7 +164,7 @@ fn selection(
     select: &Select,
     held: Option<&[f32]>,
     members: &[Member<'_>],
-    q: &(dyn Fn(&[f32], &[bool]) -> Vec<f64> + Sync),
+    q: &QFn,
 ) -> Option<Vec<bool>> {
     let (Select::TargetsAtQ(cut), Some(held), Some(m)) = (select, held, members.first()) else {
         return None;

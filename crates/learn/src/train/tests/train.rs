@@ -134,7 +134,7 @@ fn round(select: Select, warm: bool) -> Round {
 fn schedule<'a>(
     rounds: Vec<Round>,
     on_failure: OnFailure,
-    q: &'a (dyn Fn(&[f32], &[bool]) -> Vec<f64> + Sync),
+    q: &'a QFn,
     names: &'a [String],
 ) -> Schedule<'a> {
     Schedule {

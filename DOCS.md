@@ -1611,13 +1611,19 @@ search's pair score, which is on one scale across runs, or `percolator` when the
 run with `--rescore` and a model of its own rescored the row's link class. Such scores are
 not comparable between runs, so the stage reads every row's `search_score` column, the pair
 score the search ranked by, and pools rescored and unrescored runs alike on it. Its own
-models are trained on the pooled PINs, so its result is the same whether or not the runs
-were searched with `--rescore`. A
-`--rescore` search also writes `inter_ambiguous` for its near-copy inter-links, split against
-that search's own proteins; the stage reads these rows as `inter` and makes its own split from
-`--database` (or none without it), so a CSM lands in the same class however its run was
-searched. As in a search, the stage's `inter_ambiguous` rows get no q-value and are never
-accepted. A table
+models are trained on the pooled PINs, so its scores are the same whether or not the runs
+were searched with `--rescore`; its link classes, and so its q-values, are only with
+`--database`. A `--rescore` search also writes `inter_ambiguous` for its near-copy
+inter-links, split against that search's own proteins. With `--database` the stage reads these rows as `inter` and makes
+its own split from the database, so a CSM lands in the same class however its run was
+searched. Without `--database` it cannot check near-copies: the rows a `--rescore` search wrote
+as `inter_ambiguous` keep that class, as in that search's own output, and the inter-links of
+runs searched without `--rescore` stay `inter`, unchecked; the log says how many rows kept the
+search's flag. As in a search, the decoy proteins of `--database` hold no near-copy: those its
+`--decoy-prefix` (default `XXX_`) or `--decoy-suffix` marks, as the search's flags of the same
+names. `andes cohort xl-fdr` does not read them from the runs' searches, so a custom affix is
+given to it again; `andes cohort run` takes them from each run's search settings. As in a
+search, the stage's `inter_ambiguous` rows get no q-value and are never accepted. A table
 without `search_score` (an older andes version) must hold `pair` rows only; a `percolator`
 row in it is an error.
 Each CSM table also has a `spec_id` column, the `SpecId` of the spectrum's row in the run's
@@ -1967,7 +1973,9 @@ rescales each of its 3 cross-validation folds by that fold's decoys and needs at
 2 in each. A model the engine cannot train (too few confident targets, or targets and decoys
 separated perfectly, in any of its 10 runs) leaves its classes on the pair score with a warning
 that suggests pooling more runs with `andes cohort xl-fdr` (or an external Percolator); a mean
-of fewer runs is never used. A match that not every run scored gets `-inf` and ranks last.
+of fewer runs is never used. A match that not every run scored gets the score `-inf` and no
+q-value, and is not counted in its class's TT/TD/DD estimate, so it cannot change the q-values
+of the scored matches.
 The q-values stay this section's TT/TD/DD estimates per link class, now ranked by the
 Percolator score; there is no Percolator q-value
 or PEP, so `--psm-fdr` and `--pep` stay errors with `--xl`. In `<base>.xl.tsv`, `score` is the

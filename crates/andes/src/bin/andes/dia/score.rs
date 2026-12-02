@@ -393,7 +393,12 @@ pub(crate) fn percolator_seed(args: &[String]) -> u64 {
 /// The value of the first seed in Percolator arguments as written, from `--seed N`,
 /// `--seed=N` or `-S N`: `Some("")` for a seed flag without a value, `None` without a seed.
 pub(crate) fn seed_value(args: &[String]) -> Option<&str> {
-    args.iter().enumerate().find_map(|(i, a)| {
+    seed_values(args).next()
+}
+
+/// The value of every seed in Percolator arguments as written, in order, as [`seed_value`].
+pub(crate) fn seed_values(args: &[String]) -> impl Iterator<Item = &str> {
+    args.iter().enumerate().filter_map(|(i, a)| {
         if a == "--seed" || a == "-S" {
             Some(args.get(i + 1).map_or("", String::as_str))
         } else {
@@ -775,6 +780,18 @@ mod tests {
         assert_eq!(seed_value(&args(&["-S", "9"])), Some("9"));
         assert_eq!(seed_value(&args(&["--seed"])), Some(""));
         assert_eq!(seed_value(&args(&["--seeds", "7"])), None);
+        assert_eq!(
+            seed_values(&args(&[
+                "--seed=7",
+                "-F",
+                "0.05",
+                "-S",
+                "--trainFDR=0.05",
+                "--seed"
+            ]))
+            .collect::<Vec<_>>(),
+            ["7", "--trainFDR=0.05", ""]
+        );
         assert_eq!(percolator_seed(&args(&["--seed=7"])), 7);
         assert_eq!(percolator_seed(&args(&[])), 42);
     }

@@ -313,6 +313,9 @@ pub(crate) struct Levels {
     pub csm_rows: Vec<usize>,
     pub csm_q: Vec<Option<f64>>,
     pub rp: Vec<Group>,
+    /// The number of each residue pair's CSMs that have a CSM q-value; a pair needs two for
+    /// `rp_q2`, while `Group::n_csms` counts every CSM.
+    pub rp_n_q: Vec<usize>,
     pub rp_q: Vec<Option<f64>>,
     pub rp_q2: Vec<Option<f64>>,
     pub ppi: Vec<Group>,
@@ -355,7 +358,10 @@ pub(crate) fn roll_up(
 /// pair it leads, gets no q-value and so is never accepted: its errors are near-copies of the
 /// true partner, which no decoy resembles (`xl::ambiguity`), so no decoy count estimates them.
 /// It ranks last when a residue pair takes its best member, so a pair that also holds an
-/// inter-link is led by that one.
+/// inter-link is led by that one. A CSM without a score (`-inf`, a row a rescoring model left
+/// unscored) is treated the same way: it gets no q-value and is not counted in its class, so
+/// it cannot move the q-values of the scored CSMs. Neither kind counts towards the two CSMs a
+/// residue pair needs for its two-CSM q-value (`rp_q2`).
 pub(crate) fn levels_of(
     csm_items: Vec<Item>,
     ppi_of_csm: Vec<String>,
@@ -374,19 +380,26 @@ pub(crate) fn levels_of(
             best: i,
         })
         .collect();
-    let has_q = |g: &Group| g.link != LinkClass::InterAmbiguous;
+    let has_q = |g: &Group| g.link != LinkClass::InterAmbiguous && g.score.is_finite();
     let csm_q = split_q_values(&csm_groups, has_q);
     let rp = group_by_q(&csm_items, &csm_q);
+    let mut n_q: BTreeMap<&str, usize> = BTreeMap::new();
+    for (it, q) in csm_items.iter().zip(&csm_q) {
+        *n_q.entry(it.key.as_str()).or_default() += usize::from(q.is_some());
+    }
+    let n_q_of = |g: &Group| n_q.get(g.key.as_str()).copied().unwrap_or(0);
+    let rp_n_q: Vec<usize> = rp.iter().map(n_q_of).collect();
     let rp_q = split_q_values(&rp, has_q);
-    let rp_q2 = split_q_values(&rp, |g| has_q(g) && g.n_csms >= 2);
+    let rp_q2 = split_q_values(&rp, |g| has_q(g) && n_q_of(g) >= 2);
     let rp_items = as_items(&rp, |g| ppi_of_csm[g.best].clone());
     let ppi = group_by_q(&rp_items, &rp_q);
-    let ppi_q = split_q_values(&ppi, |g| g.link == LinkClass::Inter);
+    let ppi_q = split_q_values(&ppi, |g| g.link == LinkClass::Inter && g.score.is_finite());
     Levels {
         csm_items,
         csm_rows,
         csm_q,
         rp,
+        rp_n_q,
         rp_q,
         rp_q2,
         ppi,
@@ -468,12 +481,12 @@ pub(crate) fn report_levels(l: &Levels) {
     );
     log::info!(
         target: "xl",
-        "residue pair (>=2 CSMs): {}",
+        "residue pair (>=2 CSMs with a q-value): {}",
         counts_line(
             l.rp.iter()
-                .zip(&l.rp_q2)
-                .filter(|(g, _)| g.n_csms >= 2)
-                .map(|(g, q)| (g.class, g.link, *q))
+                .zip(l.rp_q2.iter().zip(&l.rp_n_q))
+                .filter(|(_, (_, n))| **n >= 2)
+                .map(|(g, (q, _))| (g.class, g.link, *q))
         )
     );
     log::info!(

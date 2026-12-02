@@ -10,8 +10,8 @@ without --rescore, and for every SEED, this runs
 on that single table, joins the cohort's score, score_source, link and q_value back onto the
 table by spectrum (join()), scores the joined table with eval.evaluate and writes
 $XLBENCH_DATA/results/<TAG><SEED>/summary.json (one entry per dataset, as run.py writes it, with
-the cohort command's wall time, CPU time and peak memory). A dataset already in a summary is
-skipped.
+the cohort command's wall time, CPU time and peak memory). A dataset already scored in a summary
+is skipped; one whose cohort command failed (an `error` entry) is run again.
 
 Why one table through the cohort is the per-search --rescore. `andes --xl --rescore` and
 `andes cohort xl-fdr` run the same code (xl/rescoring.rs): the cohort pools the PIN rows of
@@ -57,6 +57,12 @@ def join(table, cohort):
     return table.drop(columns=COHORT_COLUMNS[1:]).merge(cohort[COHORT_COLUMNS], on='spectrum', how='inner')
 
 
+def done(summary, name):
+    """Whether `summary` (a summary.json) holds the scored result of the dataset `name`, not an
+    error entry of a failed run."""
+    return 'all' in summary.get(name, {})
+
+
 def main(source, binary, tag, seeds):
     B = os.environ.get('XLBENCH_DATA', '.')
     for d in manifest.load():
@@ -69,7 +75,7 @@ def main(source, binary, tag, seeds):
             os.makedirs(od, exist_ok=True)
             sp = f'{B}/results/{tag}{s}/summary.json'
             summary = json.load(open(sp)) if os.path.exists(sp) else {}
-            if n in summary:
+            if done(summary, n):
                 continue
             out = f'{od}/{n}'
             cmd = [binary, 'cohort', 'xl-fdr', '--database', f'{B}/{d["fasta"]}', '--rescore-seed', str(s),

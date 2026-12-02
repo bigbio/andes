@@ -295,6 +295,8 @@ origin pull/617/head pull/623/head` fetches them.
 ```bash
 cd docs/benchmarks/xl
 export XLBENCH_DATA=/data/xl DOTNET_ROOT=/path/to/dotnet
+python3 -m venv "$XLBENCH_DATA/venv" && . "$XLBENCH_DATA/venv/bin/activate"   # python3 -I sees its packages
+python3 -m pip install pandas openpyxl                               # the scorer reads the .xlsx truth tables
 python3 -I fetch.py "$XLBENCH_DATA"                                  # 11 runs, about 13 GB
 XLBENCH_DATASETS=heldout.json python3 -I fetch.py "$XLBENCH_DATA"    # the 4 held-out runs
 for D in datasets.json heldout.json; do
@@ -307,11 +309,16 @@ done
 ONLY=bev_dsso_qe python3 -I run.py ENSsearch ./andes-6b98a22 --threads 4 --rescore    # final code in a search
 python3 -I compare.py A B Bseed42 Bseed1 Bseed2 Bseed3 ENSseed1 ENSseed11 ENSseed21
 XLBENCH_DATASETS=heldout.json python3 -I compare.py A B Bseed42 Bseed1 Bseed2 Bseed3 ENSseed1 ENSseed11 ENSseed21
-python3 -I ../render.py                                              # tables of xl/README.md
+python3 -I ../render.py                                              # tables of xl/README.md, from results/xl_rescore.json
 ```
 
-`rescore_seeds.py` writes `results/<tag><seed>/summary.json` in the format of `run.py`; its
-docstring says why the cohort on one search's table gives that search's `--rescore`. The one-model
+`rescore_seeds.py` writes `results/<tag><seed>/summary.json` in the format of `run.py`, and runs
+a dataset again whose cohort command failed; `compare.py` exits naming any selected dataset a
+tag has no scored result for, so its totals are always over every dataset. `render.py` draws
+the tables from `results/xl_rescore.json` as recorded, not from the rerun: no script assembles
+that file from the summaries, so a rerun is checked against it with the `compare.py` output.
+The `rescore_seeds.py` docstring says why the cohort on one search's table gives that search's
+`--rescore`. The one-model
 and mean-of-10 arms in `results/xl_rescore.json` were made by earlier scripts with the same cohort
 command, join and scoring (`produced_by` of each arm); the join of `rescore_seeds.py` reproduces
 their 105 joined tables byte for byte from the saved cohort outputs. The offline variant study of the decision record (`offline_study`

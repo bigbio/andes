@@ -43,4 +43,4 @@ pub use protocol::Protocol;
 pub use scan::{Ms1Scan, NoiseProfile, ProductScan};
 pub use spectrum::Spectrum;
 pub use tolerance::{PrecursorTolerance, Tolerance};
-pub use unimod::{UnimodDb, UnimodMod, UnimodResolveError};
+pub use unimod::{Composition, CompositionError, UnimodDb, UnimodMod, UnimodResolveError};

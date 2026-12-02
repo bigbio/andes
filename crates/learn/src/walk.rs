@@ -11,7 +11,8 @@ pub fn canonical(s: f32) -> f32 {
     }
 }
 
-/// A step function of q-values: `q[j]` holds from the score `at[j]` up to the next step.
+/// A step function of q-values: `q[j]` holds from the score `at[j]` up to the next step. A
+/// step function without steps gives q = 1 everywhere.
 #[derive(Debug, Clone, Default)]
 pub struct Steps {
     pub at: Vec<f32>,
@@ -23,13 +24,35 @@ impl Steps {
     pub fn of_member(&self, s: f32) -> f64 {
         let s = canonical(s);
         let k = self.at.partition_point(|&a| a.total_cmp(&s).is_le());
-        self.q[k.max(1) - 1]
+        self.step(k)
     }
 
     /// The q-value of the last step at or below `s`.
     pub fn at_or_below(&self, s: f32) -> f64 {
         let k = self.at.partition_point(|&a| a <= s);
-        self.q[k.max(1) - 1]
+        self.step(k)
+    }
+
+    /// The q-value of the step before position `k`, or of the first step when `k` is 0.
+    fn step(&self, k: usize) -> f64 {
+        self.q.get(k.max(1) - 1).copied().unwrap_or(1.0)
+    }
+}
+
+#[cfg(test)]
+mod steps_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_function_without_steps_gives_q_one() {
+        let empty = Steps::default();
+        assert_eq!(empty.of_member(3.0), 1.0);
+        assert_eq!(empty.at_or_below(-2.0), 1.0);
+        let one = Steps {
+            at: vec![1.0],
+            q: vec![0.25],
+        };
+        assert_eq!((one.of_member(0.5), one.at_or_below(2.0)), (0.25, 0.25));
     }
 }
 

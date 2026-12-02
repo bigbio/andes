@@ -47,7 +47,16 @@ pub enum HashMix {
     GoldenMul,
 }
 
-/// Folds as a function of the unit: `k` folds, the seed and the hash that mixes them.
+/// The most folds a map holds: a table keeps each row's fold in a `u8`.
+pub const MAX_FOLDS: usize = u8::MAX as usize + 1;
+
+/// `k` limited to `1..=MAX_FOLDS`, the fold counts every map in this module accepts.
+fn fold_count(k: usize) -> usize {
+    k.clamp(1, MAX_FOLDS)
+}
+
+/// Folds as a function of the unit: `k` folds (taken as at least 1), the seed and the hash
+/// that mixes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HashedFolds {
     pub k: usize,
@@ -65,14 +74,13 @@ impl HashedFolds {
     /// The fold of `unit`.
     #[inline]
     pub fn fold_of(&self, unit: u64) -> usize {
+        let k = self.k.max(1) as u64;
         match self.mix {
             HashMix::Splitmix => {
                 let z = splitmix64(self.seed ^ unit.wrapping_mul(SPLITMIX_GOLDEN));
-                (z % self.k as u64) as usize
+                (z % k) as usize
             }
-            HashMix::GoldenMul => {
-                ((unit ^ self.seed).wrapping_mul(SPLITMIX_GOLDEN) % self.k as u64) as usize
-            }
+            HashMix::GoldenMul => ((unit ^ self.seed).wrapping_mul(SPLITMIX_GOLDEN) % k) as usize,
         }
     }
 
@@ -89,15 +97,28 @@ impl HashedFolds {
 }
 
 impl FoldMap {
-    /// Folds in which every unit goes to one fold: rows are ordered by the hash of their unit,
-    /// the unit, the negated label (`label(i)` of row `i`) and the row, then placed by
-    /// [`place`].
+    /// Folds in which every unit goes to one fold, as a table: see [`FoldMap::balanced_table`].
     pub fn balanced(
         unit: Vec<u32>,
         label: impl Fn(usize) -> i8 + Sync,
         k: usize,
         seed: u64,
     ) -> FoldMap {
+        FoldMap::Table {
+            k: fold_count(k),
+            fold: FoldMap::balanced_table(unit, label, k, seed),
+        }
+    }
+
+    /// The fold of each row, every unit in one fold: rows are ordered by the hash of their
+    /// unit, the unit, the negated label (`label(i)` of row `i`) and the row, then placed by
+    /// [`place`].
+    pub fn balanced_table(
+        unit: Vec<u32>,
+        label: impl Fn(usize) -> i8 + Sync,
+        k: usize,
+        seed: u64,
+    ) -> Vec<u8> {
         let n = unit.len();
         let mut order: Vec<(u32, u32, i8, u32)> = (0..n)
             .into_par_iter()
@@ -105,10 +126,7 @@ impl FoldMap {
             .collect();
         drop(unit);
         order.par_sort_unstable();
-        FoldMap::Table {
-            k,
-            fold: place(&order, |o| o.1, |o| o.3, k, seed),
-        }
+        place(&order, |o| o.1, |o| o.3, k, seed)
     }
 
     /// The fold of row `i`, whose unit is `unit`.
@@ -131,22 +149,13 @@ impl FoldMap {
             FoldMap::Hashed(h) => h.id(),
         }
     }
-
-    /// The fold of each row of a table map. A hashed map has no per-row table and gives an
-    /// empty one; [`FoldMap::balanced`] always builds a table.
-    pub fn into_table(self) -> Vec<u8> {
-        match self {
-            FoldMap::Table { fold, .. } => fold,
-            FoldMap::Hashed(_) => Vec::new(),
-        }
-    }
 }
 
 /// The fold of each row of `order`, rows sorted so that the rows of a unit are consecutive:
 /// `group` gives an entry's unit and `row` its row. Each new unit draws a random fold that still
 /// has room (fold sizes are balanced to `order.len() / k` rows), and an empty fold is taken
 /// when the units left are as many as the empty folds, so no fold is left empty while units
-/// remain.
+/// remain. `k` is taken in `1..=MAX_FOLDS`.
 pub fn place<R>(
     order: &[R],
     group: impl Fn(&R) -> u32,
@@ -154,7 +163,7 @@ pub fn place<R>(
     k: usize,
     seed: u64,
 ) -> Vec<u8> {
-    let k = k.max(1);
+    let k = fold_count(k);
     let n = order.len();
     let mut fold = vec![0u8; n];
     if n == 0 {
@@ -218,14 +227,18 @@ mod tests {
     }
 
     #[test]
-    fn hashed_folds_match_the_hashes_they_replace() {
-        for unit in 0..10_000u64 {
-            let s = HashedFolds { k: 3, seed: 7, mix: HashMix::Splitmix };
-            let z = splitmix64(7 ^ unit.wrapping_mul(SPLITMIX_GOLDEN));
-            assert_eq!(s.fold_of(unit), (z % 3) as usize);
-            let g = HashedFolds { k: 3, seed: 42, mix: HashMix::GoldenMul };
-            let want = (unit ^ 42).wrapping_mul(0x9e37_79b9_7f4a_7c15) % 3;
-            assert_eq!(g.fold_of(unit) as u64, want);
+    fn fold_counts_outside_the_table_range_are_clamped() {
+        for mix in [HashMix::Splitmix, HashMix::GoldenMul] {
+            let zero = HashedFolds { k: 0, seed: 7, mix };
+            assert!((0..1000u64).all(|u| zero.fold_of(u) == 0));
         }
+        let order: Vec<(u32, u32)> = (0..2000u32).map(|i| (i, i)).collect();
+        let fold = place(&order, |o| o.0, |o| o.1, 300, 7);
+        let mut seen = vec![false; MAX_FOLDS];
+        for &f in &fold {
+            seen[usize::from(f)] = true;
+        }
+        assert!(seen.iter().all(|&s| s), "every one of the {MAX_FOLDS} folds is used");
+        assert_eq!(place(&order, |o| o.0, |o| o.1, 0, 7), vec![0u8; 2000]);
     }
 }

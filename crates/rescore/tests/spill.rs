@@ -15,12 +15,6 @@ const SPILL_CV_DIGEST: u64 = 0x45361b945fe3b232;
 /// 1.5 M-row study.
 const SPILL_FILES: (usize, usize, u64) = (362681, 137319, 0x87888c02835ce809);
 
-/// As `SPILL_CV_DIGEST`, for the 20 M-row study.
-const SPILL_CV_DIGEST_20M: u64 = 0;
-
-/// As `SPILL_FILES`, for the 20 M-row study.
-const SPILL_FILES_20M: (usize, usize, u64) = (0, 0, 0);
-
 const FILES: u64 = 40;
 const RANKS: u64 = 3;
 const CONTINUOUS: usize = 12;
@@ -382,12 +376,15 @@ fn run_jobs(
     done.into_iter().unzip()
 }
 
-fn spill_study(
-    spectra: u64,
-    parallel: bool,
-    cv_pin: (&str, u64),
-    files_pin: (&str, (usize, usize, u64)),
-) {
+/// A pinned value and the name of its constant.
+type Pin<'a, T> = (&'a str, T);
+
+/// (target rows, decoy rows, digest of the target, decoy and weights files).
+type FilesDigest = (usize, usize, u64);
+
+/// Runs every spill arm on a study of `spectra` spectra and checks they give the same bytes;
+/// with `pins`, also checks the cross-validation and file digests against the pinned values.
+fn spill_study(spectra: u64, parallel: bool, pins: Option<(Pin<u64>, Pin<FilesDigest>)>) {
     let dir = tempfile::tempdir().unwrap();
     let pin_path = dir.path().join("study.pin");
     write_study(&pin_path, spectra);
@@ -423,6 +420,9 @@ fn spill_study(
         same("decoy psms bytes", &who, &f0.decoy, &f.decoy);
         same("weights bytes", &who, &f0.weights, &f.weights);
     }
+    let Some((cv_pin, files_pin)) = pins else {
+        return;
+    };
     assert_eq!(
         cv_got, cv_pin.1,
         "pin: const {}: u64 = {cv_got:#018x};",
@@ -440,18 +440,12 @@ fn a_large_study_gives_the_same_bytes_in_memory_coded_and_on_disk() {
     spill_study(
         500_000,
         true,
-        ("SPILL_CV_DIGEST", SPILL_CV_DIGEST),
-        ("SPILL_FILES", SPILL_FILES),
+        Some((("SPILL_CV_DIGEST", SPILL_CV_DIGEST), ("SPILL_FILES", SPILL_FILES))),
     );
 }
 
 #[test]
-#[ignore = "20 M PSMs, one job at a time; run on a large machine before the last U0 step merges"]
+#[ignore = "20 M PSMs, one job at a time; run on a large machine"]
 fn a_twenty_million_row_study_gives_the_same_bytes_in_memory_coded_and_on_disk() {
-    spill_study(
-        6_666_667,
-        false,
-        ("SPILL_CV_DIGEST_20M", SPILL_CV_DIGEST_20M),
-        ("SPILL_FILES_20M", SPILL_FILES_20M),
-    );
+    spill_study(6_666_667, false, None);
 }

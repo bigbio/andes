@@ -83,5 +83,5 @@ pub fn folds_by_precursor(meta: &[RowMeta], k: usize, seed: u64) -> Vec<u8> {
     if largest_unit(&unit) * 2 * k > n {
         return folds_by_spectrum(meta, k, seed);
     }
-    FoldMap::balanced(unit, |i| meta[i].label, k, fold_seed(seed)).into_table()
+    FoldMap::balanced_table(unit, |i| meta[i].label, k, fold_seed(seed))
 }

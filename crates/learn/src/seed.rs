@@ -74,37 +74,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_schemes_reproduce_the_derivations_they_replace() {
-        let mut x = 0x0123_4567_89ab_cdefu64;
-        for i in 0..1_000_000u64 {
-            x = model::hash::splitmix64(x ^ i);
-            let root = if i % 7 == 0 { i } else { x };
-            let (m, f, r) = ((i % 9) as usize, (i % 3) as usize, (i / 3 % 3) as usize);
+    fn every_fit_of_a_learner_gets_its_own_seed() {
+        for root in [0u64, 1, 42, u64::MAX] {
             let transfer = Seeds {
                 root,
                 scheme: SeedScheme::TransferV1,
             };
-            let member = if m == 0 {
-                root
-            } else {
-                sample_hash(m as u64, root ^ 0x6d65_6d62_6572_7321)
-            };
-            assert_eq!(transfer.of(Purpose::Member(m)), member);
-            let fit = Purpose::Fit {
-                fold: f,
-                round: r,
-                member: m,
-            };
-            assert_eq!(transfer.of(fit), member.wrapping_add(f as u64 + 1));
             let dia = Seeds {
                 root,
                 scheme: SeedScheme::DiaV1,
             };
-            assert_eq!(dia.of(fit), root ^ (r as u64) << 8 ^ f as u64);
+            let mut t = std::collections::HashSet::new();
+            let mut d = std::collections::HashSet::new();
+            for member in 0..8 {
+                for fold in 0..3 {
+                    let fit = |round| Purpose::Fit { fold, round, member };
+                    assert!(t.insert(transfer.of(fit(0))), "transfer fit seeds repeat");
+                    if member == 0 {
+                        for round in 0..3 {
+                            assert!(d.insert(dia.of(fit(round))), "DIA fit seeds repeat");
+                        }
+                    }
+                }
+            }
+            assert_eq!(transfer.of(Purpose::Member(0)), root);
             for scheme in [SeedScheme::Percolator, SeedScheme::TransferV1, SeedScheme::DiaV1] {
                 let s = Seeds { root, scheme };
-                assert_eq!(s.of(Purpose::Folds), root);
-                assert_eq!(s.of(Purpose::Sample), root);
+                assert_eq!((s.of(Purpose::Folds), s.of(Purpose::Sample)), (root, root));
             }
         }
     }

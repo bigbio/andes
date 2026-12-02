@@ -1,12 +1,12 @@
 use learn::antitone::{logit, logit_shift, sigmoid, PepBuilder, PepSteps};
-use learn::cv::{cross_fit_with, score_held_with};
 use learn::folds::{FoldMapId, HashMix, HashedFolds};
 use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
 use learn::seed::{Purpose, SeedScheme, Seeds};
 use learn::strata::{eb_cut, stratum_kappa, StratumWalk};
+use learn::train::{train, Fitted, Member, OnFailure, Round, Schedule, Select};
 use learn::walk::{canonical, walk_scores, SortedMerge, Steps};
-use model_train::gbdt::train::{train_gbdt, Dataset, TrainParams};
-use rayon::prelude::*;
+use model_train::gbdt::learner::Gbdt;
+use model_train::gbdt::train::TrainParams;
 use scoring_crate::gbdt::GbdtPeakModel;
 
 pub use learn::sample::{sample_hash, TrainingSample};
@@ -115,49 +115,9 @@ pub fn transfer_qvalues(rows: &[FdrRow], seed: u64) -> FdrResult {
     transfer_fdr(rows, seed).result
 }
 
-fn train_fold(
-    rows: &[FdrRow],
-    folds: &[usize],
-    nf: usize,
-    fold: usize,
-    seed: u64,
-    params: &TrainParams,
-) -> Result<GbdtPeakModel, String> {
-    let mut x = Vec::new();
-    let mut y = Vec::new();
-    let mut groups = Vec::new();
-    for (r, &f) in rows.iter().zip(folds) {
-        if f == fold {
-            continue;
-        }
-        x.extend_from_slice(&r.x);
-        y.push(u8::from(!r.is_decoy));
-        groups.push(r.precursor);
-    }
-    let positives = y.iter().filter(|&&v| v == 1).count();
-    if positives == 0 || positives == y.len() {
-        return Err(format!(
-            "fold {fold}: training rows are single-class ({positives} targets of {})",
-            y.len()
-        ));
-    }
-    let ds = Dataset {
-        x,
-        y,
-        groups,
-        n_features: nf,
-        feature_names: scoring_crate::gbdt::indexed_feature_names(nf as u32),
-    };
-    let model = train_gbdt(&ds, params, seed).map_err(|e| format!("fold {fold}: {e:?}"))?;
-    if model.trees.is_empty() {
-        return Err(format!("fold {fold}: the classifier found no useful split"));
-    }
-    Ok(model)
-}
-
 pub struct FoldModels {
-    folds: HashedFolds,
-    models: Vec<Vec<GbdtPeakModel>>,
+    gbdt: Gbdt,
+    fitted: Fitted<GbdtPeakModel>,
     pub failed_folds: Vec<String>,
 }
 
@@ -167,7 +127,7 @@ pub fn train_folds(rows: &[FdrRow], seed: u64) -> FoldModels {
 
 /// The transfer classifier's training parameters. A fold whose held-out AUC is below the
 /// training gate keeps its model (`allow_degenerate`); a fold whose gate fails for any other
-/// reason gives no trees, and `train_fold` reports it as a failed fold.
+/// reason gives no trees, and the fit reports it as a failed fold.
 pub fn transfer_train_params() -> TrainParams {
     TrainParams {
         learning_rate: TRANSFER_LEARNING_RATE,
@@ -177,6 +137,11 @@ pub fn transfer_train_params() -> TrainParams {
 }
 
 pub const TRANSFER_LEARNING_RATE: f32 = 0.3;
+
+/// The q-values of a schedule that selects no positives from held-out scores: none.
+fn no_selection(_: &[f32], _: &[bool]) -> Vec<f64> {
+    Vec::new()
+}
 
 pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -> FoldModels {
     assert!(!sets.is_empty(), "a classifier needs at least one member");
@@ -190,103 +155,77 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
             .all(|r| r.x.len() == nf),
         "transfer FDR rows have different feature counts"
     );
-    let map = transfer_folds(seed);
-    let folds: Vec<Vec<usize>> = sets
+    let x: Vec<Vec<f32>> = sets
         .iter()
-        .map(|rows| rows.iter().map(|r| map.fold_of(r.precursor as u64)).collect())
+        .map(|rows| rows.iter().flat_map(|r| r.x.iter().copied()).collect())
         .collect();
-    let fitted = cross_fit_with(N_FOLDS, sets.len(), |f, m| {
-        let fit = Purpose::Fit {
-            fold: f,
-            round: 0,
-            member: m,
-        };
-        train_fold(sets[m], &folds[m], nf, f, transfer_seeds(seed).of(fit), params)
-    });
-    let mut models: Vec<Vec<GbdtPeakModel>> = (0..N_FOLDS).map(|_| Vec::new()).collect();
-    let mut errors: Vec<Vec<String>> = vec![Vec::new(); N_FOLDS];
-    for (f, fits) in fitted.into_iter().enumerate() {
-        for (m, fit) in fits.into_iter().enumerate() {
-            match fit {
-                Ok(model) => models[f].push(model),
-                Err(e) if sets.len() == 1 => errors[f].push(e),
-                Err(e) => errors[f].push(format!("member {m}: {e}")),
-            }
-        }
-    }
-    let mut failed_folds = Vec::new();
-    for (f, e) in errors.into_iter().enumerate() {
-        if e.is_empty() {
-            continue;
-        }
-        if models[f].is_empty() {
-            failed_folds.push(e.join("; "));
-        } else {
-            log::warn!(
-                target: "mbr",
-                "fold {f}: {} of {} classifier members failed, the fold averages the others ({})",
-                e.len(),
-                sets.len(),
-                e.join("; ")
-            );
-        }
-    }
+    let unit: Vec<Vec<u64>> = sets
+        .iter()
+        .map(|rows| rows.iter().map(|r| r.precursor as u64).collect())
+        .collect();
+    let target: Vec<Vec<bool>> = sets
+        .iter()
+        .map(|rows| rows.iter().map(|r| !r.is_decoy).collect())
+        .collect();
+    let group: Vec<Vec<u32>> = sets
+        .iter()
+        .map(|rows| rows.iter().map(|r| r.precursor).collect())
+        .collect();
+    let members: Vec<Member<'_>> = (0..sets.len())
+        .map(|m| Member {
+            x: &x[m],
+            nf,
+            unit: &unit[m],
+            target: &target[m],
+            group: &group[m],
+        })
+        .collect();
+    let gbdt = Gbdt {
+        params: params.clone(),
+    };
+    let names = scoring_crate::gbdt::indexed_feature_names(nf as u32);
+    let sched = Schedule {
+        task: "mbr",
+        rounds: vec![Round {
+            select: Select::AllTargets,
+            warm: false,
+        }],
+        on_failure: OnFailure::ReportFold,
+        q: &no_selection,
+        feature_names: &names,
+    };
+    let folds = transfer_folds(seed);
+    let mut fitted = match train(&gbdt, &members, folds, &sched, &transfer_seeds(seed)) {
+        Ok(fitted) => fitted,
+        Err(e) => Fitted {
+            folds,
+            models: (0..N_FOLDS).map(|_| Vec::new()).collect(),
+            failed: vec![format!("{e:?}")],
+            held: None,
+            rounds_done: 0,
+            records: Vec::new(),
+        },
+    };
+    let failed_folds = std::mem::take(&mut fitted.failed);
     FoldModels {
-        folds: map,
-        models,
+        gbdt,
+        fitted,
         failed_folds,
     }
 }
 
-const PREDICT_BATCH: usize = 4096;
-
 impl FoldModels {
     pub fn score(&self, precursors: &[u32], xs: &[&[f32]], out: &mut Vec<Option<f32>>) {
-        out.clear();
-        out.resize(xs.len(), None);
-        let unit = |i: usize| precursors[i] as u64;
-        let live = |f: usize| !self.models[f].is_empty();
-        score_held_with(&self.folds, xs.len(), unit, live, |fold, at| {
-            let members = &self.models[fold];
-            let batch: Vec<&[f32]> = at.iter().map(|&i| xs[i]).collect();
-            let mut s = vec![0.0f32; at.len()];
-            batch
-                .par_chunks(PREDICT_BATCH)
-                .zip(s.par_chunks_mut(PREDICT_BATCH))
-                .for_each(|(b, o)| predict_mean(members, b, o));
-            for (&i, v) in at.iter().zip(s) {
-                out[i] = Some(v);
-            }
-        });
+        let units: Vec<u64> = precursors.iter().map(|&p| p as u64).collect();
+        *out = self.fitted.score(&self.gbdt, &units, xs);
     }
 
     pub fn members(&self) -> usize {
-        self.models.iter().map(Vec::len).max().unwrap_or(0)
+        self.fitted.models.iter().map(Vec::len).max().unwrap_or(0)
     }
 
     pub fn fold_map(&self) -> FoldMapId {
-        self.folds.id()
-    }
-}
-
-fn predict_mean(members: &[GbdtPeakModel], rows: &[&[f32]], out: &mut [f32]) {
-    let Some((first, rest)) = members.split_first() else {
-        return;
-    };
-    first.predict_value_batch(rows, out);
-    if rest.is_empty() {
-        return;
-    }
-    let mut tmp = vec![0.0f32; out.len()];
-    for m in rest {
-        m.predict_value_batch(rows, &mut tmp);
-        for (o, v) in out.iter_mut().zip(&tmp) {
-            *o += v;
-        }
-    }
-    let n = members.len() as f32;
-    for o in out.iter_mut() {
-        *o /= n;
+        self.fitted.folds.id()
     }
 }
 

@@ -454,7 +454,7 @@ fn bagged_scores_are_the_mean_of_the_members() {
     let precursors: Vec<u32> = rows.iter().map(|r| r.precursor).collect();
     let mut got = Vec::new();
     bagged.score(&precursors, &xs, &mut got);
-    for (fold, members) in bagged.models.iter().enumerate() {
+    for (fold, members) in bagged.fitted.models.iter().enumerate() {
         assert_eq!(members.len(), 3);
         for (i, r) in rows.iter().enumerate() {
             if transfer_folds(4).fold_of(u64::from(r.precursor)) != fold {
@@ -469,7 +469,7 @@ fn bagged_scores_are_the_mean_of_the_members() {
             );
         }
     }
-    let m = &bagged.models[0];
+    let m = &bagged.fitted.models[0];
     assert_ne!(
         m[0].predict_value(&rows[0].x),
         m[1].predict_value(&rows[0].x)
@@ -682,4 +682,59 @@ fn held_out_scores_of_another_fold_map_are_not_merged() {
     let models = train_folds(&[], 1);
     assert_eq!(a.finish(&[]).fold_map(), models.fold_map());
     assert_ne!(FoldScores::new(2).finish(&[]).fold_map(), models.fold_map());
+}
+
+/// Rows of `n` precursors, each with a mass-shift and an RT-shift decoy, whose targets are
+/// kept only for the precursors in fold `fold` of `seed`'s fold map.
+fn targets_in_one_fold(n: u32, fold: usize, seed: u64) -> Vec<FdrRow> {
+    rows(n, 3.0, &[1, 2], 13)
+        .into_iter()
+        .filter(|r| r.is_decoy || transfer_folds(seed).fold_of(u64::from(r.precursor)) == fold)
+        .collect()
+}
+
+#[test]
+fn single_class_fold_message_is_unchanged() {
+    let seed = 2;
+    let rows = targets_in_one_fold(600, 0, seed);
+    let n = rows
+        .iter()
+        .filter(|r| transfer_folds(seed).fold_of(u64::from(r.precursor)) != 0)
+        .count();
+    assert!(n > 0);
+    let models = train_folds(&rows, seed);
+    assert_eq!(
+        models.failed_folds[0],
+        format!("fold 0: training rows are single-class (0 targets of {n})")
+    );
+}
+
+#[test]
+fn partial_member_failure_averages_the_rest() {
+    let seed = 6;
+    let whole = rows(600, 3.0, &[1, 2], 17);
+    let lopsided = targets_in_one_fold(600, 2, seed);
+    let bagged = train_bagged_folds(
+        &[whole.as_slice(), lopsided.as_slice()],
+        seed,
+        &transfer_train_params(),
+    );
+    assert!(bagged.failed_folds.is_empty(), "{:?}", bagged.failed_folds);
+    assert_eq!(bagged.fitted.models[2].len(), 1);
+    let alone = train_bagged_folds(&[whole.as_slice()], seed, &transfer_train_params());
+    let precursors: Vec<u32> = whole.iter().map(|r| r.precursor).collect();
+    let xs: Vec<&[f32]> = whole.iter().map(|r| r.x.as_slice()).collect();
+    let (mut got, mut want) = (Vec::new(), Vec::new());
+    bagged.score(&precursors, &xs, &mut got);
+    alone.score(&precursors, &xs, &mut want);
+    let mut in_fold = 0;
+    for (i, p) in precursors.iter().enumerate() {
+        if transfer_folds(seed).fold_of(u64::from(*p)) != 2 {
+            continue;
+        }
+        in_fold += 1;
+        assert!(got[i].is_some());
+        assert_eq!(got[i].map(f32::to_bits), want[i].map(f32::to_bits));
+    }
+    assert!(in_fold > 0);
 }

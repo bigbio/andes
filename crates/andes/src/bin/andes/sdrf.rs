@@ -902,6 +902,52 @@ pub struct IsobaricDesign {
     pub plexes: u32,
 }
 
+/// The sample (`source name`) of each run (data file name without extension) of an SDRF.
+/// A label-free run measures one sample; a data file that the SDRF gives two source names is
+/// an error, as is an SDRF without the two columns.
+pub fn sources_by_run(path: &Path) -> Result<BTreeMap<String, String>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("--sdrf: cannot read {}: {e}", path.display()))?;
+    parse_sources_by_run(&text).map_err(|e| format!("--sdrf {}: {e}", path.display()))
+}
+
+pub fn parse_sources_by_run(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header: Vec<String> = lines
+        .next()
+        .ok_or("empty file")?
+        .split('\t')
+        .map(norm_header)
+        .collect();
+    let first = |name: &str| header.iter().position(|h| h == name);
+    let data_col = first(DATA_FILE).ok_or_else(|| format!("no `{DATA_FILE}` column"))?;
+    let source_col = first(SOURCE_NAME).ok_or_else(|| format!("no `{SOURCE_NAME}` column"))?;
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for (n, line) in lines.enumerate() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let cell = |i: usize| cells.get(i).and_then(|c| value(c));
+        let (Some(file), Some(source)) = (cell(data_col), cell(source_col)) else {
+            return Err(format!(
+                "row {}: no `{DATA_FILE}` or `{SOURCE_NAME}`",
+                n + 2
+            ));
+        };
+        let run = run_name(&file);
+        match out.get(&run) {
+            Some(kept) if *kept != source => {
+                return Err(format!(
+                    "data file `{file}` has the source names `{kept}` and `{source}`; a \
+                     label-free run measures one sample"
+                ));
+            }
+            _ => {
+                out.insert(run, source);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Run name of an SDRF data file, as andes names a run after its spectrum file.
 fn run_name(file: &str) -> String {
     let name = file.rsplit(['/', '\\']).next().unwrap_or(file);

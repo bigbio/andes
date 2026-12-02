@@ -30,7 +30,7 @@ pub(crate) fn prepare_run(cli: &mut Cli) -> Result<RunPaths, Box<dyn std::error:
     let original_spectrum_paths = cli.spectrum.clone();
     let _d_archives = unpack_d_archives(&mut cli.spectrum, &scratch_dir)?;
     let mut _mbr_tmp: Option<tempfile::TempDir> = None;
-    if cli.mbr && !cli.glyco {
+    if cli.mbr && !cli.glyco && cli.xl.is_none() {
         check_mbr_args(cli)?;
         crate::quant::run::check_unique_stems(&cli.spectrum)?;
         if cli.quant_dir.is_none() && cli.label.is_none() {
@@ -41,6 +41,9 @@ pub(crate) fn prepare_run(cli: &mut Cli) -> Result<RunPaths, Box<dyn std::error:
     }
     if cli.quant_dir.is_some() {
         crate::quant::run::check_unique_stems(&cli.spectrum)?;
+    }
+    if cli.xl.is_some() && cli.lfq {
+        crate::quant::run::check_unique_xl_stems(&cli.spectrum)?;
     }
     QuantSettings::check_args(cli)?;
     if let Some(warning) = deuterated_tag_warning(cli.tmt, cli.precursor_tol) {

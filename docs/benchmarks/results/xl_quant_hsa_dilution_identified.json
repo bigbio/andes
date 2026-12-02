@@ -1,0 +1,38 @@
+{
+ "dataset": "hsa_dilution",
+ "xl_fdr": 0.05,
+ "andes_matches": {
+  "HSA_BS3_0.1x_DDA_001": 112,
+  "HSA_BS3_0.1x_DDA_002": 108,
+  "HSA_BS3_0.1x_DDA_003": 109,
+  "HSA_BS3_0.3x_DDA_001": 178,
+  "HSA_BS3_0.3x_DDA_002": 179,
+  "HSA_BS3_0.3x_DDA_003": 167,
+  "HSA_BS3_0.5x_DDA_001": 263,
+  "HSA_BS3_0.5x_DDA_002": 250,
+  "HSA_BS3_0.5x_DDA_003": 303,
+  "HSA_BS3_0.9x_DDA_001": 481,
+  "HSA_BS3_0.9x_DDA_002": 483,
+  "HSA_BS3_0.9x_DDA_003": 463,
+  "HSA_BS3_1x_DDA_001": 372,
+  "HSA_BS3_1x_DDA_002": 320,
+  "HSA_BS3_1x_DDA_003": 271
+ },
+ "skyline_identified_peaks": {
+  "HSA_BS3_0.1x_DDA_001": 14,
+  "HSA_BS3_0.1x_DDA_002": 3,
+  "HSA_BS3_0.1x_DDA_003": 10,
+  "HSA_BS3_0.3x_DDA_001": 26,
+  "HSA_BS3_0.3x_DDA_002": 20,
+  "HSA_BS3_0.3x_DDA_003": 25,
+  "HSA_BS3_0.5x_DDA_001": 44,
+  "HSA_BS3_0.5x_DDA_002": 33,
+  "HSA_BS3_0.5x_DDA_003": 44,
+  "HSA_BS3_0.9x_DDA_001": 142,
+  "HSA_BS3_0.9x_DDA_002": 169,
+  "HSA_BS3_0.9x_DDA_003": 150,
+  "HSA_BS3_1x_DDA_001": 84,
+  "HSA_BS3_1x_DDA_002": 85,
+  "HSA_BS3_1x_DDA_003": 51
+ }
+}

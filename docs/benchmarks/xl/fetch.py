@@ -2,7 +2,7 @@
 
 PRIDE serves one connection at about 1 MB/s; the raws are fetched in parallel 64 MB ranges.
 """
-import concurrent.futures as cf, json, os, subprocess, sys
+import concurrent.futures as cf, json, os, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRIDE = 'https://ftp.ebi.ac.uk/pride/data/archive'
@@ -24,16 +24,27 @@ CHUNK = 64 * 1024 * 1024
 
 
 def size(url):
-    out = subprocess.run(['curl', '-sSIL', url], capture_output=True, text=True).stdout
-    return int([l for l in out.lower().splitlines() if l.startswith('content-length')][-1].split(':')[1])
+    """The file size from a HEAD request. An error response (it has a Content-Length too) is
+    retried and then an error, never taken for the size of the file."""
+    for _ in range(8):
+        r = subprocess.run(['curl', '-sSIL', '-f', '--max-time', '120', url], capture_output=True, text=True)
+        lengths = [l for l in r.stdout.lower().splitlines() if l.startswith('content-length')]
+        if r.returncode == 0 and lengths:
+            return int(lengths[-1].split(':')[1])
+    raise RuntimeError(f'{url}: no file size (HEAD request failed)')
 
 
 def part(url, path, lo, hi):
+    """One byte range of `url` into `path`. A failed attempt is followed by a pause that doubles
+    up to a minute: the server resets connections in bursts, and eight attempts in a row can all
+    fall into one."""
     done = lambda: os.path.exists(path) and os.path.getsize(path) == hi - lo + 1
-    for _ in range(8):
+    for attempt in range(8):
         if done():
             return
         subprocess.run(['curl', '-sS', '-f', '--max-time', '600', '-r', f'{lo}-{hi}', '-o', path, url])
+        if not done():
+            time.sleep(min(60, 2 ** attempt))
     if not done():
         raise RuntimeError(f'{path}: download failed')
 

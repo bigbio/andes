@@ -203,6 +203,7 @@ fn trial(z: u8, pair: &str, score: f32, second: Option<(&str, f32)>) -> XlSpectr
         score,
         form_scores: Default::default(),
         n_sites: 1,
+        site_margin: None,
         gap_next: None,
         mass_err_ppm: 0.0,
         ms3: None,
@@ -418,4 +419,34 @@ fn two_peptides_linked_at_the_same_or_the_next_residue_of_one_protein_are_flagge
     assert!(link_sites_adjacent(&prepared, a.0, &a.1, b.0, &b.1));
     let (a, b) = find(&|d| d.abs() >= 2).expect("two peptides with distant sites");
     assert!(!link_sites_adjacent(&prepared, a.0, &a.1, b.0, &b.1));
+}
+
+#[test]
+fn the_site_margin_is_the_lead_of_the_chosen_site_over_the_best_other_one() {
+    let site = |pos: usize| xl::sites::LinkSite {
+        pos,
+        n_term: false,
+        c_term: false,
+    };
+    let sites = [site(1), site(4), site(7)];
+    assert_eq!(site_margin(&[30.0, 22.0, 25.0], &sites, &site(1)), Some(5.0));
+    assert_eq!(site_margin(&[30.0, 30.0, 25.0], &sites, &site(1)), Some(0.0), "a tie places nothing");
+    assert_eq!(site_margin(&[30.0], &sites[..1], &site(1)), None, "one link site");
+    assert_eq!(
+        site_margin(&[30.0, f32::NEG_INFINITY], &sites[..2], &site(1)),
+        None,
+        "the other site was never scored"
+    );
+    let terminus = xl::sites::LinkSite {
+        pos: 1,
+        n_term: true,
+        c_term: false,
+    };
+    let same_position = [site(1), terminus, site(7)];
+    assert_eq!(
+        site_margin(&[30.0, 30.0, 22.0], &same_position, &site(1)),
+        Some(8.0),
+        "a terminus on the linked residue is the same position"
+    );
+    assert_eq!(site_margin(&[30.0, 30.0], &same_position[..2], &terminus), None);
 }

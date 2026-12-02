@@ -117,6 +117,169 @@ python3 -m quant_eval.board --results results/ > scoreboard.md
 files come from `python3 -m quant_eval.proteobench` or `proteobench/andes_to_proteobench.py` and
 nothing is uploaded.
 
+## Cross-link quantification (commands; harness tested on synthetic data)
+
+The harness and its datasets are in [`xl/quant/`](xl/quant/README.md). The reference results
+there are computed from the published xiSEARCH + xiFDR + Skyline outputs alone, so only the
+references are downloaded. The three commands write the `xl_quant_*.json` files of
+[`results/`](results), and `render.py` writes their tables into the page:
+
+```bash
+cd xl/quant                                                    # docs/benchmarks/xl/quant
+python3 -m xlq.fetch "$XLBENCH_DATA" --references-only         # FASTA and published outputs, 560 MB
+S=ref/HSA_BS3_DDA_dilution.sky
+python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --arm skyline_any_site:skyline-any-site:$S \
+    --arm skyline:skyline:$S \
+    --arm skyline_idotp0.7:'skyline?min_isotope_dotp=0.7':$S \
+    --arm skyline_idotp0.9:'skyline?min_isotope_dotp=0.9':$S \
+    --arm skyline_idotp0.95:'skyline?min_isotope_dotp=0.95':$S \
+    --arm skyline_identified:'skyline?evidence=identified':$S \
+    --out ../../results/xl_quant_hsa_dilution.json
+python3 -m xlq.published --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --out ../../results/xl_quant_hsa_dilution_published.json   # xiFDR match, site isomers
+python3 -m xlq.published --dataset hsa_replicates --data "$XLBENCH_DATA" \
+    --out ../../results/xl_quant_hsa_replicates_published.json # the published CV reports
+python3 -I ../../render.py                                     # tables of xl/quant/README.md
+```
+
+The andes numbers of that page come from the 15 raw files of the HSA dilution (27 GB). The
+binary is built with Thermo support (`cargo build --release --locked --features thermo -p andes`)
+and needs the .NET 8 runtime (`DOTNET_ROOT`). `xlq.andes` runs the cross-link search, the cohort
+FDR and the search again with quantification and match between runs, and records wall time, CPU
+time, peak memory, host, commit and the hashes of the binary and of the feature table:
+
+```bash
+python3 -m xlq.fetch "$XLBENCH_DATA" --only hsa_dilution       # raw files, checked against PRIDE's SHA-1
+python3 -m xlq.andes --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --andes ../../../../target/release/andes --tag andes --threads 4
+F=results/andes/hsa_dilution/quant.xl.features.parquet
+python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --arm skyline:skyline:$S \
+    --arm skyline_idotp0.8:'skyline?min_isotope_dotp=0.8':$S \
+    --arm skyline_idotp0.9:'skyline?min_isotope_dotp=0.9':$S \
+    --arm skyline_identified:'skyline?evidence=identified':$S \
+    --arm andes:table:$F \
+    --arm andes_identified:'table?evidence=identified':$F \
+    --arm andes_any_site:table-any-site:$F \
+    --arm andes_detected:'table?transferred_min_apex_to_threshold=1':$F \
+    --arm andes_loq:'table?min_apex_to_limit=6.8':$F \
+    --same-peak andes,skyline --same-peak andes,skyline_idotp0.9 \
+    --contrast andes,skyline_idotp0.8 --contrast andes,skyline_idotp0.9 \
+    --out ../../results/xl_quant_hsa_dilution_andes.json
+cp "$XLBENCH_DATA/results/andes/hsa_dilution/run.json" ../../results/xl_quant_hsa_dilution_andes_run.json
+python3 -m xlq.identified --dataset hsa_dilution --data "$XLBENCH_DATA" \
+    --cohort results/andes/hsa_dilution/cohort.xl.tsv --skyline $S \
+    --out ../../results/xl_quant_hsa_dilution_identified.json  # identifications before measurement
+ARMS=""
+for d in 0.5 0.6 0.7 0.8 0.85 0.9 0.95; do ARMS="$ARMS --arm skyline_idotp$d:skyline?min_isotope_dotp=$d:$S"; done
+ARMS="$ARMS --arm andes:table:$F --arm andes_detected:table?transferred_min_apex_to_threshold=1:$F"
+for t in 0.004 0.007 0.012 0.017 0.022 0.036; do
+  ARMS="$ARMS --arm andes_transfers$t:table?transferred_min_feature_score=$t:$F"
+done
+for q in 0.1 0.2 0.5; do                                       # the transfer q-value sweep of the run
+  ARMS="$ARMS --arm andes_transfer_q$q:table:results/andes/hsa_dilution/quant_t$q.xl.features.parquet"
+done
+python3 -m xlq.evaluate --dataset hsa_dilution --data "$XLBENCH_DATA" $ARMS \
+    --out ../../results/xl_quant_hsa_dilution_curve.json        # both tools from complete to strict
+python3 -I ../../render.py
+```
+
+The replicates are 63 GB, so each group of ten runs is fetched and run on its own; the arms of
+a group read that group's feature table:
+
+```bash
+python3 -m xlq.fetch "$XLBENCH_DATA" --only hsa_replicates     # or the ten runs of one group at a time
+for G in injection reaction; do
+  python3 -m xlq.andes --dataset hsa_replicates --group $G --data "$XLBENCH_DATA" \
+      --andes ../../../../target/release/andes --tag andes --threads 4
+  cp "$XLBENCH_DATA/results/andes/hsa_replicates_$G/run.json" ../../results/xl_quant_hsa_replicates_${G}_andes_run.json
+done
+I=results/andes/hsa_replicates_injection/quant.xl.features.parquet
+R=results/andes/hsa_replicates_reaction/quant.xl.features.parquet
+python3 -m xlq.evaluate --dataset hsa_replicates --data "$XLBENCH_DATA" \
+    --arm andes_injection:table:$I \
+    --arm andes_injection_identified:'table?evidence=identified':$I \
+    --arm andes_injection_any_site:table-any-site:$I \
+    --arm andes_reaction:table:$R \
+    --arm andes_reaction_identified:'table?evidence=identified':$R \
+    --arm andes_reaction_any_site:table-any-site:$R \
+    --out ../../results/xl_quant_hsa_replicates_andes.json
+python3 -m xlq.identified --dataset hsa_replicates --data "$XLBENCH_DATA" \
+    --cohort results/andes/hsa_replicates_injection/cohort.xl.tsv \
+    --cohort results/andes/hsa_replicates_reaction/cohort.xl.tsv \
+    --out ../../results/xl_quant_hsa_replicates_identified.json
+python3 -I ../../render.py
+```
+
+The Matzinger loading series (8 runs, 6 GB) is a dilution with one injection per load. Its
+truth table (the library) comes with `../fetch.py`; the published MS Annika + apQuant results
+(eight `.pdResult` files, 540 MB) with `xlq.fetch`; the MS1 signal of its runs is read from the
+`.ms1.parquet` files that `andes --lfq --quant-dir` writes:
+
+```bash
+python3 -m xlq.fetch "$XLBENCH_DATA" --only loading_matzinger
+python3 ../fetch.py "$XLBENCH_DATA"                            # the library truth table
+python3 -m xlq.andes --dataset loading_matzinger --data "$XLBENCH_DATA" \
+    --andes ../../../../target/release/andes --tag andes --threads 4
+F=results/andes/loading_matzinger/quant.xl.features.parquet
+python3 -m xlq.evaluate --dataset loading_matzinger --data "$XLBENCH_DATA" \
+    --arm ms_annika_apquant:pdresult:ref/loading_matzinger_pd \
+    --arm andes:table:$F \
+    --arm andes_identified:'table?evidence=identified':$F \
+    --arm andes_any_site:table-any-site:$F \
+    --arm andes_detected:'table?transferred_min_apex_to_threshold=1':$F \
+    --same-peak andes,ms_annika_apquant \
+    --out ../../results/xl_quant_loading_matzinger_andes.json
+cp "$XLBENCH_DATA/results/andes/loading_matzinger/run.json" ../../results/xl_quant_loading_matzinger_andes_run.json
+M="$XLBENCH_DATA/ms1/loading_matzinger"; mkdir -p "$M"
+SPECTRA=""; for f in "$XLBENCH_DATA"/raw/20220204_E2_*noFAIMS_*ng.raw; do SPECTRA="$SPECTRA --spectrum $f"; done
+../../../../target/release/andes $SPECTRA \
+    --database "$XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta" \
+    --lfq --quant-dir "$M" --threads 4 --output-pin "$M/linear.pin"
+python3 -m xlq.signal --dataset loading_matzinger --ms1 "$M" \
+    --out ../../results/xl_quant_loading_matzinger_signal.json
+python3 -I ../../render.py
+```
+
+The two Clasen runs (2 GB), their FASTA and truth table come with `../fetch.py` (it fetches
+every dataset of the cross-link benchmark):
+
+```bash
+python3 ../fetch.py "$XLBENCH_DATA"
+python3 -m xlq.andes --dataset transfer_clasen --data "$XLBENCH_DATA" \
+    --andes ../../../../target/release/andes --tag andes --threads 4
+F=results/andes/transfer_clasen/quant.xl.features.parquet
+python3 -m xlq.evaluate --dataset transfer_clasen --data "$XLBENCH_DATA" \
+    --arm andes:table:$F --arm andes_any_site:table-any-site:$F \
+    --out ../../results/xl_quant_transfer_clasen_andes.json
+cp "$XLBENCH_DATA/results/andes/transfer_clasen/run.json" ../../results/xl_quant_transfer_clasen_andes_run.json
+python3 -I ../../render.py
+```
+
+The runs of another linker (`transfer_linkers_matzinger` with DSBU, `transfer_cdi_matzinger`
+with CDI, six runs and about 9 GB each): the search, the cohort FDR and five quantification
+runs, one per transfer threshold of the dataset's `search` (about 40 minutes with 4 threads).
+For the CDI design, set `N=transfer_cdi_matzinger`; for the design of two libraries,
+`N=transfer_libraries_matzinger` (its second library truth, `truth/enrichable_library.xlsx`,
+comes with `../fetch.py`):
+
+```bash
+N=transfer_linkers_matzinger
+python3 -m xlq.fetch "$XLBENCH_DATA" --only $N
+python3 -m xlq.andes --dataset $N --data "$XLBENCH_DATA" \
+    --andes ../../../../target/release/andes --tag andes --threads 4
+O=results/andes/$N
+python3 -m xlq.evaluate --dataset $N --data "$XLBENCH_DATA" \
+    --arm andes:table:$O/quant.xl.features.parquet --arm andes_attempts:table-attempts:$O/quant.xl.features.parquet \
+    --arm andes_any_site:table-any-site:$O/quant.xl.features.parquet \
+    --arm andes_t0.01:table:$O/quant_t0.01.xl.features.parquet --arm andes_t0.1:table:$O/quant_t0.1.xl.features.parquet \
+    --arm andes_t0.2:table:$O/quant_t0.2.xl.features.parquet --arm andes_t0.5:table:$O/quant_t0.5.xl.features.parquet \
+    --out ../../results/xl_quant_${N}_andes.json
+cp "$XLBENCH_DATA/$O/run.json" ../../results/xl_quant_${N}_andes_run.json
+python3 -I ../../render.py
+```
+
 ## TMT match between runs (commands, not a tested script)
 
 PXD014750 hrMS2 (six files, TMT11 impurity sheet, human + yeast + entrapment database); the two runs

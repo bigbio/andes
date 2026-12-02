@@ -1,0 +1,172 @@
+{
+ "dataset": "transfer_clasen",
+ "design": "absence",
+ "rollup": "median-polish",
+ "arms": {
+  "andes": {
+   "kind": "table",
+   "file": "quant.xl.features.parquet",
+   "sha256": "cc1c7df748c630b009492e274862fd47754261fcccc552b925029c2a4d5f1652",
+   "read": {
+    "rows_with_quantity": 2087,
+    "not_accepted": 0,
+    "site_unresolved": 306,
+    "residue_pairs_only_unresolved": 19
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 1781,
+     "residue_pairs": 1071,
+     "residue_pairs_identified": 1071,
+     "rows": 1781,
+     "rows_identified": 1781,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 2,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 1781,
+     "identified_absent": 0,
+     "by_run": {
+      "L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 612,
+       "identified_absent": 0
+      },
+      "L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1169,
+       "identified_absent": 0
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 1781,
+     "residue_pairs": 1071,
+     "residue_pairs_identified": 1071,
+     "rows": 1781,
+     "rows_identified": 1781,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 2,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 1781,
+     "identified_absent": 0,
+     "by_run": {
+      "L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 612,
+       "identified_absent": 0
+      },
+      "L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1169,
+       "identified_absent": 0
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  },
+  "andes_any_site": {
+   "kind": "table-any-site",
+   "file": "quant.xl.features.parquet",
+   "sha256": "cc1c7df748c630b009492e274862fd47754261fcccc552b925029c2a4d5f1652",
+   "read": {
+    "rows_with_quantity": 2087,
+    "not_accepted": 0,
+    "site_unresolved": 306,
+    "residue_pairs_only_unresolved": 19,
+    "site_unresolved_scored": true
+   },
+   "runs_dropped": [],
+   "runs_without_rows": [],
+   "own": {
+    "depth": {
+     "precursors": 2087,
+     "residue_pairs": 1090,
+     "residue_pairs_identified": 1090,
+     "rows": 2087,
+     "rows_identified": 2087,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 2,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2087,
+     "identified_absent": 0,
+     "by_run": {
+      "L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 768,
+       "identified_absent": 0
+      },
+      "L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1319,
+       "identified_absent": 0
+      }
+     },
+     "view": "reported values"
+    }
+   },
+   "common": {
+    "depth": {
+     "precursors": 2062,
+     "residue_pairs": 1071,
+     "residue_pairs_identified": 1071,
+     "rows": 2062,
+     "rows_identified": 2062,
+     "rows_transferred": 0
+    },
+    "transfers": {
+     "runs_with_truth": 2,
+     "transferred": 0,
+     "false_transfers": 0,
+     "false_transfer_rate": null,
+     "identified": 2062,
+     "identified_absent": 0,
+     "by_run": {
+      "L1_20210806_MxR_FDR_firstbatch_DSSOplate_D4": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 765,
+       "identified_absent": 0
+      },
+      "L1_20220110_MxR_FDR_fourthbatch_DSSOplate_D5_D6": {
+       "transferred": 0,
+       "false_transfers": 0,
+       "identified": 1297,
+       "identified_absent": 0
+      }
+     },
+     "view": "reported values"
+    }
+   }
+  }
+ },
+ "key_matching": {
+  "matched_sets": 0,
+  "ambiguous_sets": 0,
+  "examples": []
+ },
+ "common_residue_pairs": 1071
+}

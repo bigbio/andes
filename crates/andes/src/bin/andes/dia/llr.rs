@@ -386,7 +386,7 @@ pub(crate) fn add_to_pin(
         }
     }
     let mut anchor = vec![false; n];
-    for i in anchor_rows(&table.rows, n_runs, &|s| run_of(s as usize))
+    for i in anchor_rows(&table.rows, n_runs, &|s| run_of(s as usize), &|_| true)
         .into_iter()
         .flat_map(|(rows, _)| rows)
     {

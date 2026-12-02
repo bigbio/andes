@@ -366,7 +366,6 @@ impl Predictors {
                     .map_or(f64::NAN, |t| t / 60.0)
             })
             .collect();
-        let anchors = anchor_rows(&table.rows, n_runs, &run_of);
 
         let mut blocks: Vec<(Vec<Vec<f64>>, Vec<bool>)> = Vec::new();
         let mut report: Vec<String> = Vec::new();
@@ -384,6 +383,11 @@ impl Predictors {
             }
             if src.rt {
                 let raw = self.predict_rt(src, &table.forms)?;
+                let usable = |i: usize| {
+                    let f = table.rows[i].form;
+                    f != NONE && raw[f as usize].is_finite() && obs[i].is_finite()
+                };
+                let anchors = anchor_rows(&table.rows, n_runs, &run_of, &usable);
                 let mut diff = vec![f64::NAN; n];
                 let mut cal_rt = vec![f64::NAN; n];
                 let mut per_run = Vec::new();
@@ -858,11 +862,13 @@ pub(crate) fn check_new_columns(pin: &Path, new_cols: &[String]) -> Result<(), S
 /// The RT anchors of each run: the best row of each spectrum (by `score`) that is a target at
 /// q <= `ANCHOR_Q`, in spectrum order, and the score that ranked them. A run whose scores give
 /// fewer than [`search::dia::MIN_ANCHORS`] is ranked by the same rows' `RichIonLLR` when that
-/// gives more ([`search::tdc::calibration_targets`]).
+/// gives more ([`search::tdc::calibration_targets`]). Only spectra whose best row is `usable`
+/// (by row index) take part, so both rankings are counted on the rows the caller can use.
 pub(crate) fn anchor_rows(
     rows: &[PinRow],
     n_runs: usize,
     run_of: &dyn Fn(u32) -> usize,
+    usable: &dyn Fn(usize) -> bool,
 ) -> Vec<(Vec<usize>, CalibrationScore)> {
     let mut best: FxHashMap<u32, usize> = FxHashMap::default();
     for (i, r) in rows.iter().enumerate() {
@@ -881,7 +887,9 @@ pub(crate) fn anchor_rows(
     let mut best: Vec<(u32, usize)> = best.into_iter().collect();
     best.sort_unstable();
     for (spec, i) in best {
-        per_run[run_of(spec).min(n_runs - 1)].push(i);
+        if usable(i) {
+            per_run[run_of(spec).min(n_runs - 1)].push(i);
+        }
     }
     per_run
         .into_iter()
@@ -1219,7 +1227,7 @@ mod tests {
                 rich_ion_llr: f32::NAN,
             });
         }
-        let a = anchor_rows(&rows, 1, &|_| 0);
+        let a = anchor_rows(&rows, 1, &|_| 0, &|_| true);
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].0.len(), 39);
         assert_eq!(a[0].1, CalibrationScore::Search);
@@ -1238,11 +1246,34 @@ mod tests {
                 rich_ion_llr: if s % 4 == 0 { -1.0 } else { s as f32 },
             })
             .collect();
-        let a = anchor_rows(&rows, 1, &|_| 0);
+        let a = anchor_rows(&rows, 1, &|_| 0, &|_| true);
         assert_eq!(a[0].1, CalibrationScore::RichIonLlr);
         assert_eq!(a[0].0.len(), 150);
         assert!(a[0].0.windows(2).all(|w| w[0] < w[1]));
         assert!(a[0].0.iter().all(|&i| !rows[i].decoy));
+    }
+
+    #[test]
+    fn rows_without_a_usable_retention_time_do_not_decide_the_ranking() {
+        let rows: Vec<PinRow> = (0..200u32)
+            .map(|s| PinRow {
+                spec: s,
+                form: s,
+                charge: 2,
+                decoy: s >= 30 && s % 4 == 0,
+                score: if s < 30 { 10.0 } else { 1.0 },
+                rich_ion_llr: match s {
+                    0..30 => f32::NAN,
+                    _ if s % 4 == 0 => -1.0,
+                    _ => s as f32,
+                },
+            })
+            .collect();
+        let all = anchor_rows(&rows, 1, &|_| 0, &|_| true);
+        assert_eq!(all[0].1, CalibrationScore::RichIonLlr);
+        let a = anchor_rows(&rows, 1, &|_| 0, &|i| i < 30);
+        assert_eq!(a[0].1, CalibrationScore::Search);
+        assert_eq!(a[0].0, (0..30).collect::<Vec<_>>());
     }
 
     #[test]

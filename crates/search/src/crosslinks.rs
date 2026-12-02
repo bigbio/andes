@@ -18,9 +18,12 @@ use crate::candidates::Candidate;
 use crate::fragments::index::ChunkFragmentIndex;
 use crate::engine::PreparedSearch;
 
+mod evidence;
+mod fragments;
 mod order;
 mod orientation;
 mod stub_mods;
+pub use fragments::{CsmFragFeatures, PeptideFragFeatures};
 use order::{hit_order_key, pair_order, PairCand};
 use orientation::{site_margin, site_penalty};
 use stub_mods::StubMods;
@@ -467,6 +470,8 @@ pub struct Csm {
     pub alpha_doublet: Option<DoubletMass>,
     pub beta_doublet: Option<DoubletMass>,
     pub rescores: Rescores,
+    /// The fragment evidence of the two peptides, for rescoring; the CSM score does not use it.
+    pub frag: CsmFragFeatures,
     pub charge: u8,
 }
 
@@ -892,119 +897,6 @@ fn mass_pairs(
     out
 }
 
-fn hit_peptide(
-    table: &XlCandidates,
-    h: &PeptideHit,
-    partner_mass: f64,
-    linker: &Crosslinker,
-    mods: &StubMods,
-) -> Option<Peptide> {
-    let p = &table.peptides[h.pep as usize];
-    let delta = h.form.delta(linker, partner_mass)?;
-    Some(with_link_mass(&p.peptide, h.site.pos, h.form, delta, mods))
-}
-
-fn by_ions(p: &Peptide, max_z: u8) -> Vec<f64> {
-    let total: f64 = p
-        .residues
-        .iter()
-        .map(|aa| aa.mass + aa.mod_.map_or(0.0, |m| m.mass_delta))
-        .sum();
-    let mut out = Vec::new();
-    let mut prefix = 0.0;
-    for aa in &p.residues[..p.residues.len().saturating_sub(1)] {
-        prefix += aa.mass + aa.mod_.map_or(0.0, |m| m.mass_delta);
-        let b = prefix;
-        let y = total - prefix + model::mass::H2O;
-        for z in 1..=max_z.max(1) {
-            let zf = z as f64;
-            out.push(b / zf + PROTON);
-            out.push(y / zf + PROTON);
-        }
-    }
-    out
-}
-
-fn without_peaks(spec: &Spectrum, mzs: &[f64], tol: f64) -> Spectrum {
-    let mut sorted = mzs.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let mut out = spec.clone();
-    out.peaks.retain(|&(mz, _)| {
-        let i = sorted.partition_point(|&m| m < mz - tol);
-        !sorted.get(i).is_some_and(|&m| m <= mz + tol)
-    });
-    out
-}
-
-fn rescore(
-    spec: &Spectrum,
-    prepared: &PreparedSearch<'_>,
-    z: u8,
-    peptides: &[&Peptide],
-) -> Vec<f32> {
-    let ss = ScoredSpectrum::new(spec, prepared.scorer, z);
-    peptides
-        .iter()
-        .map(|p| {
-            score_psm(&ss, p, prepared.scorer, z, prepared.fragment_tolerance_da)
-                + psm_edge_score(&ss, p, prepared.scorer, z) as f32
-        })
-        .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rescores(
-    spec: &Spectrum,
-    prepared: &PreparedSearch<'_>,
-    z: u8,
-    table: &XlCandidates,
-    alpha: &PeptideHit,
-    beta: &PeptideHit,
-    linker: &Crosslinker,
-    mods: &StubMods,
-) -> Rescores {
-    let ma = table.index.mass(alpha.pep);
-    let mb = table.index.mass(beta.pep);
-    let (Some(pa), Some(pb)) = (
-        hit_peptide(table, alpha, mb, linker, mods),
-        hit_peptide(table, beta, ma, linker, mods),
-    ) else {
-        return Rescores::default();
-    };
-    let max_z = z.saturating_sub(1).max(1);
-    let tol = prepared.fragment_tolerance_da;
-    let mut stubs = Vec::new();
-    if let Some(c) = linker.cleavage.as_ref() {
-        for m in [ma, mb] {
-            for stub in c.stub_masses() {
-                for q in 1..=max_z {
-                    stubs.push((m + stub) / q as f64 + PROTON);
-                }
-            }
-        }
-    }
-    let ns = rescore(&without_peaks(spec, &stubs, tol), prepared, z, &[&pa, &pb]);
-    let frag_z = max_z.min(2);
-    let da = rescore(
-        &without_peaks(spec, &by_ions(&pb, frag_z), tol),
-        prepared,
-        z,
-        &[&pa],
-    );
-    let db = rescore(
-        &without_peaks(spec, &by_ions(&pa, frag_z), tol),
-        prepared,
-        z,
-        &[&pb],
-    );
-    Rescores {
-        alpha_no_stubs: ns[0],
-        beta_no_stubs: ns[1],
-        alpha_decoupled: da[0],
-        beta_decoupled: db[0],
-    }
-}
-
 fn doublet_at(masses: &[DoubletMass], mass: f64, cfg: &XlConfig) -> Option<DoubletMass> {
     let tol = mass * cfg.doublet_mass_tol_ppm * 1e-6;
     masses
@@ -1307,69 +1199,20 @@ fn search_spectrum_at(
             }
         }
     }
-    let seq_pair = |c: &PairCand| {
-        let mut v = [
-            table.peptides[c.a.pep as usize].bare(),
-            table.peptides[c.b.pep as usize].bare(),
-        ];
-        v.sort();
-        v
-    };
-    let best = combos
-        .iter()
-        .enumerate()
-        .max_by(|(_, x), (_, y)| pair_order(table, x, y));
-    if let Some((bi, c)) = best {
-        let best_seqs = seq_pair(c);
-        let second = combos
-            .iter()
-            .enumerate()
-            .filter(|(i, o)| *i != bi && seq_pair(o) != best_seqs)
-            .map(|(_, o)| o)
-            .max_by(|x, y| pair_order(table, x, y));
-        let second_pair = second.map(|o| {
-            let (pa, pb) = (&table.peptides[o.a.pep as usize], &table.peptides[o.b.pep as usize]);
-            (seq_pair(o), Some(PairClass::of(pa.is_decoy, pb.is_decoy)))
-        });
-        result.pairs.push((best_seqs.clone(), c.score));
-        if let Some(o) = second {
-            result.pairs.push((seq_pair(o), o.score));
-        }
-        let second = second.map(|o| o.score);
-        let (alpha, beta) = if c.a.score >= c.b.score {
-            (c.a, c.b)
-        } else {
-            (c.b, c.a)
-        };
-        let (alpha, beta) =
-            orientation::capped_by_alternatives(alpha, beta, combos.iter().map(|o| (&o.a, &o.b)));
-        let pa = &table.peptides[alpha.pep as usize];
-        let pb = &table.peptides[beta.pep as usize];
-        let theo = pa.peptide.mass()
-            + pb.peptide.mass()
-            + linker.intact
-            + c.pair.iso as f64 * ISOTOPE_SPACING;
-        result.csm = Some(Csm {
-            alpha,
-            beta,
-            pair_key: best_seqs,
-            pair_score: c.score,
-            second_pair_score: second,
-            second_pair,
-            kind: c.pair.kind,
-            iso: c.pair.iso,
-            class: PairClass::of(pa.is_decoy, pb.is_decoy),
-            intra: is_intra(prepared, pa, pb),
-            homotypic: pa.bare() == pb.bare()
-                || link_sites_adjacent(prepared, pa, &alpha.site, pb, &beta.site),
-            precursor_err_ppm: (precursor_mass - theo) / theo * 1e6,
-            b_stub_ions: c.pair.b_stub_ions,
-            n_mass_pairs: pairs.len() + open_rows.len(),
-            alpha_doublet: doublet_at(&result.doublets.masses, pa.peptide.mass(), cfg),
-            beta_doublet: doublet_at(&result.doublets.masses, pb.peptide.mass(), cfg),
-            rescores: rescores(spec, prepared, z, table, &alpha, &beta, linker, mods),
-            charge: z,
-        });
+    if let Some((csm, best_pairs)) = evidence::best_csm(
+        &ctx,
+        &combos,
+        spec,
+        prepared,
+        table,
+        cfg,
+        mods,
+        precursor_mass,
+        pairs.len() + open_rows.len(),
+        &result.doublets.masses,
+    ) {
+        result.csm = Some(csm);
+        result.pairs = best_pairs;
     }
 
     if run_oracle {

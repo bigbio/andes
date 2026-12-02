@@ -1,10 +1,74 @@
 //! Parallel mzML reading: the file is cut into byte pieces at `<spectrum` boundaries and
 //! each piece is parsed by its own reader; results come back in file order.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use model::scan::{Ms1Scan, ProductScan, ScanContext};
 use model::Spectrum;
 
-use super::reader::MzMLReader;
+use super::attr_str;
+use super::reader::{CvParamInfo, MzMLReader};
+
+/// The referenceable param groups defined in the header of the mzML file at `path`, by id.
+///
+/// Reading stops at the first spectrum or at the end of the group list. An unreadable file or
+/// malformed XML in the header is an error naming the file, not a partial group map.
+pub(super) fn header_param_groups(
+    path: &std::path::Path,
+) -> std::io::Result<HashMap<String, Vec<CvParamInfo>>> {
+    use quick_xml::{events::Event, Reader};
+    use std::io::BufReader;
+    let file = std::fs::File::open(path)?;
+    let mut xml = Reader::from_reader(BufReader::new(file));
+    xml.trim_text(true);
+    let mut buf = Vec::with_capacity(4096);
+    let mut groups: HashMap<String, Vec<CvParamInfo>> = HashMap::new();
+    let mut active: Option<(String, Vec<CvParamInfo>)> = None;
+    loop {
+        buf.clear();
+        match xml.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) => match e.local_name().as_ref() {
+                b"referenceableParamGroup" => {
+                    active = attr_str(e, b"id").map(|id| (id, Vec::new()));
+                }
+                b"spectrumList" | b"spectrum" => break,
+                _ => {}
+            },
+            Ok(Event::Empty(ref e)) => {
+                if e.local_name().as_ref() == b"cvParam" {
+                    if let (Some((_, list)), Some(cv)) =
+                        (active.as_mut(), CvParamInfo::from_bytes_start(e))
+                    {
+                        list.push(cv);
+                    }
+                }
+            }
+            Ok(Event::End(ref e)) => match e.local_name().as_ref() {
+                b"referenceableParamGroup" => {
+                    if let Some((id, list)) = active.take() {
+                        groups.insert(id, list);
+                    }
+                }
+                b"referenceableParamGroupList" | b"run" => break,
+                _ => {}
+            },
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "{}: malformed mzML header at byte {}: {e}",
+                        path.display(),
+                        xml.buffer_position()
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(groups)
+}
 
 const PARALLEL_PIECE_BYTES: u64 = 16 << 20;
 
@@ -132,11 +196,13 @@ pub(super) fn read_spectra_in_pieces(
     piece_bytes_target: u64,
 ) -> std::io::Result<(Vec<Spectrum>, Vec<String>)> {
     let pieces = spectrum_pieces(path, piece_bytes_target)?;
+    let groups = Arc::new(header_param_groups(path)?);
     type PieceResult = std::io::Result<(Vec<Spectrum>, Vec<String>)>;
     let parse_piece = |i: usize| -> PieceResult {
         let bytes = piece_bytes(path, &pieces, i)?;
-        let mut reader =
-            MzMLReader::new(bytes.as_slice()).with_ms_level_range(ms_level_min, ms_level_max);
+        let mut reader = MzMLReader::new(bytes.as_slice())
+            .with_param_groups(Arc::clone(&groups))
+            .with_ms_level_range(ms_level_min, ms_level_max);
         let mut spectra = Vec::new();
         let mut errors = Vec::new();
         for r in reader.by_ref() {
@@ -202,9 +268,11 @@ pub(super) fn read_ms1_linked_in_pieces(
     piece_bytes_target: u64,
 ) -> std::io::Result<Option<Ms1LinkedRead>> {
     let pieces = spectrum_pieces(path, piece_bytes_target)?;
+    let groups = Arc::new(header_param_groups(path)?);
     let parse_piece = |i: usize| -> std::io::Result<Option<(Ms1LinkedRead, Vec<Ms2Seen>)>> {
         let bytes = piece_bytes(path, &pieces, i)?;
         let mut reader = MzMLReader::new(bytes.as_slice())
+            .with_param_groups(Arc::clone(&groups))
             .with_ms_level_range(2, 2)
             .with_run_ms1_capture(true)
             .with_product_scan_capture(capture_product)

@@ -10,15 +10,18 @@ use search::decoy::DecoyStrategy;
 use search::PrecursorCalMode;
 
 use super::flags::{
-    parse_decoy_strategy, parse_enzyme_list, parse_fixed_mods, parse_plex, parse_precursor_cal,
-    parse_uniprot_evidence, parse_variable_mods, EnzymeSpecificity, EthcdActivationFlag,
+    parse_decoy_strategy, parse_enzyme_list, parse_fixed_mods, parse_open_fdr, parse_plex,
+    parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods, EnzymeSpecificity,
+    EthcdActivationFlag,
     FragmentIndexFlag, Fragmentation, GlycoCoreFlag, GlycoSpeciesFlag, Listed, ModList,
-    PrecursorMonoFlag, PredictFeature, PredictorBackend, Protocol, ScoreFlag, TmtUnmix, XlSet,
+    OpenFdrMode, PrecursorMonoFlag, PredictFeature, PredictorBackend, Protocol, ScoreFlag,
+    TmtUnmix, XlSet,
 };
 use super::{
     ADVANCED_FDR, COARSE_QUANT_FDR, DECOY_STRATEGIES, DEFAULT_DECOY_STRATEGY, DEFAULT_FDR, ENZYMES,
     EVIDENCE_LEVELS, H_DATABASE, H_FDR, H_GLYCO, H_IO, H_ISOBARIC, H_LABEL, H_LFQ, H_MODES,
-    H_PREDICTION, H_QUANT, H_RESCORING, H_RUNTIME, H_SEARCH, PLEXES, PRECURSOR_CAL_MODES,
+    H_PREDICTION, H_QUANT, H_RESCORING, H_RUNTIME, H_SEARCH, OPEN_FDR_MODES, PLEXES,
+    PRECURSOR_CAL_MODES,
     PROTEOFORM_FDR_FLOOR,
 };
 use crate::cli::parse::{
@@ -255,6 +258,12 @@ pub(crate) struct SearchArgs {
           help_heading = H_SEARCH)]
     pub(crate) open_search_top_k: u32,
 
+    /// FDR for --open-search: one q for the run, or conditioned on the offset group (needs
+    /// --rescore)
+    #[arg(long, value_name = "MODE", default_value = "global", hide_short_help = true,
+          help_heading = H_SEARCH, value_parser = Listed::new(OPEN_FDR_MODES, parse_open_fdr))]
+    pub(crate) open_search_fdr: OpenFdrMode,
+
     /// Parameter search: grid precursor tolerance, top-N and charge on a sample, then run
     #[arg(long, hide_short_help = true, help_heading = H_SEARCH)]
     pub(crate) optimize: bool,
@@ -348,11 +357,16 @@ pub(crate) struct SearchArgs {
     /// --percolator-docker runs an external Percolator instead. With --xl it rescores the
     /// cross-link matches instead of PSMs, on the same engine: one model for intra-protein
     /// links and one for inter-protein links without the features that compare with the
-    /// runner-up pair (inter-links with a near-identical copy in another protein of the
-    /// database apart), each trained on all matches of the search; homotypic links keep the
-    /// pair score, and so does every match when the search has fewer than 6 decoy matches.
-    /// The q-values still come from each link class's TT, TD and DD counts (no Percolator
-    /// q-value or PEP, so no --psm-fdr or --pep).
+    /// runner-up pair, every model with the fragment-evidence columns of the PIN (inter-links
+    /// with a near-identical copy in another protein of the database go to inter_ambiguous,
+    /// which gets no q-value and is never accepted), each the mean of 10 Percolator runs with
+    /// consecutive seeds from 42 (or from the --seed in --percolator-args, 1 to 20000; after
+    /// 20000 they continue at 1), all trained on all matches of the search; homotypic links
+    /// keep the pair score, and so does every match when the search has fewer than 6 decoy
+    /// matches. The q-values still come from each link class's TT, TD and DD counts (no
+    /// Percolator q-value or PEP, so no --psm-fdr or --pep). Cross-link rescoring stays
+    /// opt-in: its gain was measured only on high-resolution Orbitrap data without --predict
+    /// ms2, and the matches the fragment evidence adds are false more often than the rest.
     #[arg(long, help_heading = H_FDR)]
     pub(crate) rescore: bool,
 
@@ -479,7 +493,8 @@ pub(crate) struct SearchArgs {
     /// target-target, target-decoy and decoy-decoy counts split by intra-protein, homotypic
     /// (one peptide sequence on both sides, or two peptides linked at the same or the next
     /// residue of one protein) and inter-protein links (with --rescore, inter-links with a
-    /// peptide that has a near-identical copy in another protein apart, as inter_ambiguous)
+    /// peptide that has a near-identical copy in another protein go to inter_ambiguous, which
+    /// gets no q-value)
     /// and pooled over the runs, of the matches (<base>.xl.tsv), residue pairs
     /// (<base>.xl.residue_pairs.tsv) and protein pairs (<base>.xl.ppi.tsv; inter-links only),
     /// with the doublet summary of every spectrum (<base>.xl.doublets.tsv). A residue pair
@@ -637,7 +652,12 @@ pub(crate) struct SearchArgs {
     /// competes with the stronger of two decoy features (the envelope at a shifted mass, and
     /// its own isotope traces read with the envelope's shares reordered); its q-value is
     /// `quant_q` in <base>.xl.features.parquet and --quant-transfer-fdr the threshold of an
-    /// accepted quantity.
+    /// accepted quantity. The competition is held within each sample: without --sdrf each run
+    /// competes alone, and at 0.05 a run needs about 20 transfers, plus 20 per decoy win among
+    /// them, above some score; replicate injections of one sample should share an SDRF source
+    /// name. Transfers between fractions or samples are mostly ions that are absent and are
+    /// expected to fail; the log names up to 5 runs or samples where no transfer reaches the
+    /// threshold and counts the rest, and --verbose gives a line for each competition.
     #[arg(long, help_heading = H_QUANT)]
     pub(crate) mbr: bool,
 
@@ -651,7 +671,7 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_name = "DIR", help_heading = H_QUANT)]
     pub(crate) quant_dir: Option<PathBuf>,
 
-    /// Fixed storage budget of the native Percolator engine in GB, not a process-memory cap: PIN features, PSM texts, normalised training rows and score buffers spill to --temp-dir once they would take more than their share of it; per-PSM metadata (about 160 bytes a PSM) is charged to it but always stays in memory [default: what the PIN needs to stay in memory, at most 16 GB and at most the memory free to the job or machine less a margin]
+    /// Memory cap of the native Percolator engine in GB: PIN features, PSM texts, normalised training rows and score buffers spill to --temp-dir so the engine stays within it; each PSM's metadata and working memory (about 93 bytes a PSM) always stay in memory and are charged to it, and a cap too small for them stops with the smallest cap that fits [default: what the PIN needs to stay in memory, at most 16 GB and at most the memory free to the job or machine less a margin]
     #[arg(long, value_name = "GB",
           value_parser = clap::value_parser!(u64).range(1..), hide = true,
           help_heading = H_RESCORING)]
@@ -1143,8 +1163,10 @@ pub(crate) struct SearchArgs {
     /// Transfers at or below it are reported as transfer_ms1 in <base>.mbr.parquet; with
     /// --tmt, transferred reporter rows at or below it pass the quantification gate; with
     /// --label --mbr it is the label transfer threshold (the identity-decoy false-donor
-    /// rate added); with --glyco --lfq --mbr the glycopeptide transfer threshold. When
-    /// --quant-fdr is not given either, --label and --glyco use 0.05.
+    /// rate added); with --glyco --lfq --mbr the glycopeptide transfer threshold; with --xl
+    /// --lfq --mbr the cross-link transfer threshold, held within each transfer competition
+    /// (each run, or the runs of one --sdrf source name). When --quant-fdr is not given
+    /// either, --label, --glyco and --xl use 0.05.
     #[arg(long, value_name = "FDR", value_parser = parse_unit_fraction, hide_short_help = true,
           help_heading = ADVANCED_FDR)]
     pub(crate) quant_transfer_fdr: Option<f64>,

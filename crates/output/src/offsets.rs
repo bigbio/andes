@@ -15,7 +15,7 @@ use crate::versioned::{read_table, write_table, ReadTable, TableVersion, BATCH_R
 
 const ISOTOPE_DA: f64 = model::mass::ISOTOPE;
 const REFINED_DA: f64 = 0.0005;
-const MIN_PEAK_PSMS: usize = 2;
+pub(crate) const MIN_PEAK_PSMS: usize = 2;
 const DEFAULT_PRECISION_DA: f64 = 0.002;
 const MIN_PRECISION_DA: f64 = 0.0005;
 const ZERO_WINDOW_DA: f64 = 0.02;

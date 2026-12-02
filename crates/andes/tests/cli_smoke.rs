@@ -755,7 +755,14 @@ fn crosslink_rescoring_writes_the_search_score_and_no_class_pins() {
     let table = std::fs::read_to_string(dir.path().join("s.xl.tsv")).expect("CSM table");
     let header: Vec<&str> = table.lines().next().unwrap_or("").split('\t').collect();
     let at = |c: &str| header.iter().position(|h| *h == c);
-    assert_eq!(at("search_score"), at("score_source").map(|i| i + 1));
+    let (Some(source), Some(search)) = (at("score_source"), at("search_score")) else {
+        panic!("no score_source or search_score column: {header:?}");
+    };
+    assert_eq!(
+        search,
+        source + 1,
+        "search_score follows score_source: {header:?}"
+    );
     for gone in ["s.xl.intra.pin", "s.xl.inter.pin"] {
         assert!(!dir.path().join(gone).exists(), "{gone}");
     }

@@ -65,8 +65,18 @@ fn row_q_is_the_precursor_threshold_at_its_score() {
     assert_eq!(curve_at(&curve, 1.0), 0.3);
 }
 
-#[test]
-fn coeluting_fragments_and_precursor_score_high() {
+/// The scans of one isolation window around a co-eluting precursor and their MS1.
+struct Window {
+    mass: Mass,
+    n_ys: usize,
+    rts: Vec<f64>,
+    scans: Vec<Vec<(f64, f32)>>,
+    ms1: Ms1RunIndex,
+}
+
+/// A `PEPTIDEKLR` 2+ precursor eluting over 11 cycles: its `n_ys` y ions of length 3 or more in
+/// every scan, `shift_ppm` off their theoretical m/z, and its isotope envelope in the MS1 scans.
+fn coeluting_window(shift_ppm: f64) -> Window {
     let (_, mass) = parse_peptide("K.PEPTIDEKLR.A").unwrap();
     let z = 2u8;
     let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
@@ -85,7 +95,12 @@ fn coeluting_fragments_and_precursor_score_high() {
         let mut p: Vec<(f64, f32)> = ys
             .iter()
             .enumerate()
-            .map(|(j, &mz)| (mz, (1e5 * h * (1.0 + j as f64)) as f32 + 10.0))
+            .map(|(j, &mz)| {
+                (
+                    centre(mz, shift_ppm),
+                    (1e5 * h * (1.0 + j as f64)) as f32 + 10.0,
+                )
+            })
             .collect();
         p.sort_by(|a, b| a.0.total_cmp(&b.0));
         scans.push(p);
@@ -103,9 +118,27 @@ fn coeluting_fragments_and_precursor_score_high() {
             ..Default::default()
         });
     }
+    Window {
+        mass,
+        n_ys: ys.len(),
+        rts,
+        scans,
+        ms1: Ms1RunIndex::new(survey),
+    }
+}
+
+#[test]
+fn coeluting_fragments_and_precursor_score_high() {
+    let Window {
+        mass,
+        n_ys,
+        rts,
+        scans,
+        ms1,
+    } = coeluting_window(0.0);
+    let z = 2u8;
     let refs: Vec<&[(f64, f32)]> = scans.iter().map(Vec::as_slice).collect();
-    let ms1 = Ms1RunIndex::new(survey);
-    let f = row_features(&refs, 4, &rts, &mass, z, Some(&ms1));
+    let f = row_features(&refs, 4, &rts, &mass, z, Some(&ms1), 0.0);
     assert!(f[0] > 0.95, "frag corr {}", f[0]);
     assert_eq!(f[2], 0.0, "apex offset");
     assert!(f[4] > 0.95, "ms1 corr {}", f[4]);
@@ -113,15 +146,43 @@ fn coeluting_fragments_and_precursor_score_high() {
     assert!(f[8] > 0.99, "iso cos {}", f[8]);
 
     let (_, other) = parse_peptide("K.GGGGWWWWK.A").unwrap();
-    let g = row_features(&refs, 4, &rts, &other, z, Some(&ms1));
+    let g = row_features(&refs, 4, &rts, &other, z, Some(&ms1), 0.0);
     assert_eq!((g[0], g[5], g[10]), (0.0, 0.0, 0.0));
 
-    let n = ys.len() as f64;
-    let (n2, _, gain) = apex_sum(refs[4], Some(refs[3]), Some(refs[5]), &mass, z);
+    let n = n_ys as f64;
+    let (n2, _, gain) = apex_sum(refs[4], Some(refs[3]), Some(refs[5]), &mass, z, 0.0);
     assert_eq!((n2, gain), (n, 0.0));
-    assert_eq!(apex_sum(refs[4], None, None, &mass, z).0, 0.0);
-    assert_eq!(apex_sum(refs[4], Some(refs[3]), None, &mass, z).0, n);
-    assert_eq!(apex_sum(refs[4], None, None, &other, z).0, 0.0);
+    assert_eq!(apex_sum(refs[4], None, None, &mass, z, 0.0).0, 0.0);
+    assert_eq!(apex_sum(refs[4], Some(refs[3]), None, &mass, z, 0.0).0, n);
+    assert_eq!(apex_sum(refs[4], None, None, &other, z, 0.0).0, 0.0);
+}
+
+#[test]
+fn co_elution_of_a_run_shifted_by_its_offset_equals_the_unshifted_run() {
+    let shift_ppm = -32.5;
+    let z = 2u8;
+    let Window {
+        mass,
+        n_ys,
+        rts,
+        scans,
+        ms1,
+    } = coeluting_window(0.0);
+    let shifted = coeluting_window(shift_ppm).scans;
+    let refs: Vec<&[(f64, f32)]> = scans.iter().map(Vec::as_slice).collect();
+    let moved: Vec<&[(f64, f32)]> = shifted.iter().map(Vec::as_slice).collect();
+    let want = row_features(&refs, 4, &rts, &mass, z, Some(&ms1), 0.0);
+    let got = row_features(&moved, 4, &rts, &mass, z, Some(&ms1), shift_ppm);
+    assert_eq!(got.map(f64::to_bits), want.map(f64::to_bits));
+    assert_eq!(want[10], n_ys as f64);
+    let blind = row_features(&moved, 4, &rts, &mass, z, Some(&ms1), 0.0);
+    assert_eq!(blind[10], 0.0);
+    let sums = |s: &[&[(f64, f32)]], ppm: f64| {
+        apex_sum(s[4], Some(s[3]), Some(s[5]), &mass, z, ppm)
+    };
+    assert_eq!(sums(&moved, shift_ppm), sums(&refs, 0.0));
+    assert_eq!(sums(&refs, 0.0).0, n_ys as f64);
+    assert_eq!(sums(&moved, 0.0).0, 0.0);
 }
 
 #[test]
@@ -538,7 +599,7 @@ fn shared_traces_equal_the_traces_of_each_rows_own_neighbours() {
     ] {
         shared.reset(&pred, &ions, &mass, z);
         for &spec in &rows {
-            let (ns, center) = shared.row(&spectra, &slot, &windows, spec, tol);
+            let (ns, center) = shared.row(&spectra, &slot, &windows, spec, tol, 0.0);
             let got = shared.traces();
             let (ids, want_center) = neighbours(&slot, &windows, spec);
             let scans: Vec<&[(f64, f32)]> = ids
@@ -560,4 +621,58 @@ fn shared_traces_equal_the_traces_of_each_rows_own_neighbours() {
             );
         }
     }
+}
+
+#[test]
+fn predicted_fragment_traces_of_a_run_shifted_by_its_offset_equal_the_unshifted_run() {
+    let shift_ppm = -32.5;
+    let (_, mass) = parse_peptide("K.PEPTIDEKLRAGM.A").unwrap();
+    let ions = [(true, 1u8), (false, 1u8), (true, 2u8), (false, 2u8)];
+    let z = 3u8;
+    let n = mass.res.len() - 1;
+    let pred: Vec<f32> = (0..n * ions.len())
+        .map(|i| ((i * 37) % 11) as f32)
+        .collect();
+    let mut shared = SharedTraces::default();
+    shared.reset(&pred, &ions, &mass, z);
+    let frags: Vec<f64> = shared.frags().iter().map(|f| f.0).collect();
+    let run = |ppm: f64| -> Vec<Spectrum> {
+        (0..24)
+            .map(|i| {
+                let mut peaks: Vec<(f64, f32)> = frags
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| (k + i) % 3 != 0)
+                    .map(|(k, &mz)| (centre(mz, ppm), (100 + 7 * k + i) as f32))
+                    .collect();
+                peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+                Spectrum {
+                    rt_seconds: Some(i as f64),
+                    isolation_target_mz: Some(if i % 2 == 0 { 500.0 } else { 600.0 }),
+                    peaks,
+                    ..Default::default()
+                }
+            })
+            .collect()
+    };
+    let (plain, moved) = (run(0.0), run(shift_ppm));
+    let (slot, windows) = windows(&plain, &[plain.len()]);
+    let tol = FragmentTolerance::Ppm(20.0);
+    let mut other = SharedTraces::default();
+    other.reset(&pred, &ions, &mass, z);
+    for spec in [0usize, 5, 12, 23] {
+        let want_at = shared.row(&plain, &slot, &windows, spec, tol, 0.0);
+        let want: Vec<u64> = shared.traces().iter().map(|v| v.to_bits()).collect();
+        let got_at = other.row(&moved, &slot, &windows, spec, tol, shift_ppm);
+        let got: Vec<u64> = other.traces().iter().map(|v| v.to_bits()).collect();
+        assert_eq!(got_at, want_at);
+        assert_eq!(got, want, "spec {spec}");
+        assert!(shared.traces().iter().any(|&v| v > 0.0));
+    }
+    let found = |t: &SharedTraces| t.traces().iter().filter(|&&v| v > 0.0).count();
+    let mut blind = SharedTraces::default();
+    blind.reset(&pred, &ions, &mass, z);
+    blind.row(&moved, &slot, &windows, 12, tol, 0.0);
+    other.row(&moved, &slot, &windows, 12, tol, shift_ppm);
+    assert!(found(&blind) < found(&other));
 }

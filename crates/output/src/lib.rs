@@ -50,6 +50,7 @@ pub use protein::inference::{
 pub use protein::proteoforms::{proteoform_table, write_proteoform_tsv, QuantSummary};
 pub use protein::quantities::ProteinQuant;
 
+pub mod offset_fdr;
 pub mod offsets;
 pub mod percolator;
 pub use percolator::{
@@ -60,7 +61,8 @@ pub use percolator::{
     DEFAULT_PERCOLATOR_IMAGE,
 };
 pub use rescore::{
-    run as run_native_percolator, MemLimit, Sizing, FOLDS as RESCORE_FOLDS, MIN_FOLD_DECOYS,
+    run as run_native_percolator, MemLimit, Sizing, FOLDS as RESCORE_FOLDS,
+    MAX_SEED as PERCOLATOR_MAX_SEED, MIN_FOLD_DECOYS,
 };
 pub(crate) mod rows;
 pub use glycopeptides::pin::write_glyco_pin;

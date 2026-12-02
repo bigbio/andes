@@ -17,7 +17,7 @@ ROOT = HERE.parent.parent
 RESULTS = HERE / "results"
 SITE_JSON = ROOT / "website" / "benchmarks.json"
 PAGES = [ROOT / "README.md", ROOT / "website" / "pages" / "quantification.md", *sorted(HERE.glob("*.md")),
-         HERE / "xl" / "quant" / "README.md"]
+         HERE / "xl" / "README.md", HERE / "xl" / "quant" / "README.md"]
 BLOCK = re.compile(
     r"(<!-- BEGIN generated: (?P<id>[\w-]+) \(docs/benchmarks/render\.py\) -->\n)"
     r"(?P<body>.*?)"
@@ -849,6 +849,260 @@ def xlq_document(data):
     return table(["", "count"], ["left", "right"], rows)
 
 
+XLR_SINGLE = ("single_s42", "single_s1", "single_s2", "single_s3")
+XLR_FINAL = ("final_s1", "final_s11", "final_s21")
+
+
+def xlr_pct_range(vals):
+    lo, hi = min(vals), max(vals)
+    a, b = f"{100 * lo:.1f}", f"{100 * hi:.1f}"
+    return f"{a} %" if a == b else f"{a}–{b} %"
+
+
+def xlr_s_range(vals):
+    lo, hi = f"{min(vals):.1f}", f"{max(vals):.1f}"
+    return lo if lo == hi else f"{lo}–{hi}"
+
+
+def xlr_fdp(entry):
+    """The actual false share of a run or total entry, from its counts (its `fdp` field is rounded
+    to 4 decimals, and rounding that again to 0.1 % can be off by one in the last digit)."""
+    return entry["false"] / entry["csm"] if entry["csm"] else 0.0
+
+
+def xlr_worst(entry):
+    """The worst false share of a link class with at least 50 accepted CSMs, from the counts."""
+    return max([f / c for c, f in entry["classes"].values() if c >= 50] or [0.0])
+
+
+def xlr_runs(data, group):
+    """Cross-link rescoring, one row per run of `group` (main or heldout) of results/xl_rescore.json:
+    true CSMs at q <= 1 % for the pair score (A), one model per seed and the mean of 10 per draw,
+    and the actual false share and worst class of A and of the mean of 10."""
+    r = data["xl_rescore"]
+    arms = r["arms"]
+    a = arms["A"]
+    rows = []
+    for n in r["datasets"][group]:
+        f = [arms[k]["runs"][n] for k in XLR_FINAL]
+        rows.append([n, fmt(a["runs"][n]["true"]),
+                     " / ".join(fmt(arms[k]["runs"][n]["true"]) for k in XLR_SINGLE),
+                     " / ".join(fmt(x["true"]) for x in f),
+                     f"{percent(xlr_fdp(a['runs'][n]), 1)}; {xlr_pct_range([xlr_fdp(x) for x in f])}",
+                     f"{percent(xlr_worst(a['runs'][n]), 1)}; {xlr_pct_range([xlr_worst(x) for x in f])}"])
+    t = {k: arms[k]["totals"][group] for k in ("A",) + XLR_SINGLE + XLR_FINAL}
+    rows.append(["**true CSMs at q ≤ 1 %**", f"**{fmt(t['A']['true'])}**",
+                 " / ".join(fmt(t[k]["true"]) for k in XLR_SINGLE),
+                 "**" + " / ".join(fmt(t[k]["true"]) for k in XLR_FINAL) + "**",
+                 f"{percent(xlr_fdp(t['A']), 1)}; {xlr_pct_range([xlr_fdp(t[k]) for k in XLR_FINAL])}", ""])
+    rows.append(["**true CSMs at actual 1 %** (`@act`)", fmt(t["A"]["act"]),
+                 " / ".join(fmt(t[k]["act"]) for k in XLR_SINGLE),
+                 " / ".join(fmt(t[k]["act"]) for k in XLR_FINAL), "", ""])
+    header = ["Dataset", "A: pair score", "one model, seeds 42 / 1 / 2 / 3", "mean of 10, base seeds 1 / 11 / 21",
+              "false share: A; mean of 10", "worst class: A; mean of 10"]
+    return table(header, ["left", "right", "right", "right", "right", "right"], rows)
+
+
+def xlr_spread(data):
+    """Cross-link rescoring: the seed spread of one model and of the mean of 10 (results/xl_rescore.json)."""
+    sp = data["xl_rescore"]["seed_spread"]
+    one, ten = sp["single model, seeds 42/1/2/3"], sp["mean of 10, base seeds 1/11/21"]
+    rows = []
+    for group, label in (("main", "11 runs"), ("heldout", "4 held-out runs")):
+        o, m = one[group], ten[group]
+        rows += [
+            [f"{label}: true CSMs at q ≤ 1 %, lowest–highest draw", fmt([min(o["totals"]), max(o["totals"])]),
+             fmt([min(m["totals"]), max(m["totals"])])],
+            [f"{label}: sum over runs of each run's range", fmt(o["sum_of_run_ranges"]), fmt(m["sum_of_run_ranges"])],
+            [f"{label}: runs below A, per draw", ", ".join(map(str, o["runs_below_A_per_draw"])),
+             ", ".join(map(str, m["runs_below_A_per_draw"]))],
+        ]
+    return table(["", "one model, seeds 42 / 1 / 2 / 3", "mean of 10, base seeds 1 / 11 / 21"],
+                 ["left", "right", "right"], rows)
+
+
+def xlr_cost(data):
+    """Cross-link rescoring cost per run (results/xl_rescore.json): the search without and with
+    --rescore (one model, B) and the rescoring step of the mean of 10 in the cohort runs."""
+    r = data["xl_rescore"]
+    arms = r["arms"]
+    rows = []
+    for n in r["datasets"]["main"] + r["datasets"]["heldout"]:
+        a, b = arms["A2"]["runs"][n], arms["B"]["runs"][n]
+        steps = [arms[k]["runs"][n]["rescore_step_s"] for k in XLR_FINAL]
+        walls = [arms[k]["runs"][n]["wall_s"] for k in XLR_FINAL]
+        rows.append([n, f"{a['wall_s']:.1f} / {b['wall_s']:.1f}", f"{a['cpu_s']:.1f} / {b['cpu_s']:.1f}",
+                     f"{a['max_rss_mb']:,.0f} / {b['max_rss_mb']:,.0f}", f"{b['rescore_step_s']:.1f}",
+                     xlr_s_range(steps), xlr_s_range(walls)])
+    header = ["Dataset", "search wall s (no rescoring / one model)", "CPU s", "peak RSS MB",
+              "rescoring step s, one model", "rescoring step s, mean of 10", "cohort wall s, mean of 10"]
+    return table(header, ["left"] + ["right"] * 6, rows)
+
+
+XLR_IA_OPTIONS = {
+    "a": "own q-value class (31a3eba, 7c46da6)",
+    "b": "merged into inter for the q-values",
+    "c": "own class, on the pair score",
+    "d": "the q-value of an inter row of the same score",
+    "e1": "the larger of a and d",
+    "e2": "own class only with at least 1,000 TT rows, else b",
+    "e4": "no q-value, never accepted (6b98a22)",
+}
+
+
+def xlr_ia(data):
+    """The inter_ambiguous options of the offline study (results/xl_rescore.json): true CSMs at
+    q <= 1 % with the mean of 10 (three draws) and the failed safety checks, main and held-out."""
+    o = data["xl_rescore"]["offline_study"]["inter_ambiguous_options"]
+    rows = []
+    for opt, label in XLR_IA_OPTIONS.items():
+        m, h = o["main"][opt]["k10"], o["heldout"][opt]["k10"]
+        rows.append([f"({opt}) {label}", " / ".join(fmt(x) for x in m["true"]), fmt(m["s_failures"]),
+                     f"{m['largest_excess_pt']:.1f}" if m["s_failures"] else "—",
+                     " / ".join(fmt(x) for x in h["true"]), fmt(h["s_failures"])])
+    header = ["inter_ambiguous", "11 runs: true CSMs at q ≤ 1 %, draws 1 / 2 / 3", "failed checks",
+              "largest excess, points", "held-out: true CSMs, draws 1 / 2 / 3", "held-out: failed checks"]
+    return table(header, ["left", "right", "right", "right", "right", "right"], rows)
+
+
+XLR_VARIANTS = [
+    ("one model per class (31a3eba)", "single_model.seeds_1_10", "seeds 1–10"),
+    ("one model per class (31a3eba)", "single_model.seeds_1_30", "seeds 1–30"),
+    ("mean of 10 models (adopted)", "seed_ensemble.mean_k10", "3 draws of 10"),
+    ("mean of 5 models", "seed_ensemble.mean_k5", "3 draws of 5"),
+    ("mean of 10 within-class ranks", "seed_ensemble.rank_k10", "3 draws of 10"),
+    ("engine FDR 5 % for training and folds", "labels.fdr5.seeds_1_10", "seeds 1–10"),
+    ("trained on TT against DD only", "labels.tt_dd", "seeds 1–5"),
+    ("TT against DD and TD − DD random TD rows", "labels.td_match", "seeds 1–5"),
+    ("each model on its own classes' rows", "per_class_pool.pcp", "seeds 1–5"),
+    ("as above, intra model on intra + homotypic rows", "per_class_pool.pcp_ih", "seeds 1–5"),
+    ("rank average of model and pair score", "pair_score_anchor.anchor_rankavg", "seeds 1–10"),
+    ("model or pair score per class, by AUC", "pair_score_anchor.anchor_select_auc", "seeds 1–10"),
+]
+
+
+def xlr_variants(data):
+    """The rescoring variants of the offline study on the 11 main runs (results/xl_rescore.json):
+    true CSMs at q <= 1 % over seeds or draws, the summed per-run sd and the runs below A."""
+    o = data["xl_rescore"]["offline_study"]
+    rows = []
+    for label, path, seeds in XLR_VARIANTS:
+        v = o
+        for k in path.split("."):
+            v = v[k]
+        t = v.get("totals")
+        t = list(t.values()) if isinstance(t, dict) else t
+        lo, mean, hi = (min(t), sum(t) / len(t), max(t)) if t else (v["min"], v["mean"], v["max"])
+        sd = v.get("sum_sd", v.get("sum_of_run_sd"))
+        below = v.get("runs_any_below_A", v.get("runs_any_below"))
+        if below is None and isinstance(v.get("below_A"), list):
+            below = len(v["below_A"])
+        rows.append([label, seeds, f"{lo:,} / {round(mean):,} / {hi:,}", "—" if sd is None else f"{round(sd):,}",
+                     "—" if below is None else str(below)])
+    header = ["variant", "seeds", "true CSMs at q ≤ 1 %, lowest / mean / highest", "sum of per-run sd",
+              "runs below A on a seed or draw"]
+    return table(header, ["left", "left", "right", "right", "right"], rows)
+
+
+XLF_SEEDS = (1, 11, 21)
+XLF_VARIANTS = ("V0", "V1", "V2")
+
+
+def xlf_draws(data, v):
+    a = data["xl_fragment_features"]["arms"]
+    return [a[f"{v}_s{s}"] for s in XLF_SEEDS]
+
+
+def xlf_runs(data, group):
+    """Fragment evidence in the rescoring, one row per run of `group` (results/xl_fragment_features.json):
+    true CSMs at q <= 1 % for A and for the three pre-set variants over the three draws, and the actual
+    false share and worst class of each."""
+    r = data["xl_fragment_features"]
+    a = r["arms"]["A"]
+    draws = {v: xlf_draws(data, v) for v in XLF_VARIANTS}
+    rows = []
+    for n in r["datasets"][group]:
+        runs = {v: [x["runs"][n] for x in draws[v]] for v in XLF_VARIANTS}
+        rows.append([n, fmt(a["runs"][n]["true"]),
+                     *(" / ".join(fmt(x["true"]) for x in runs[v]) for v in XLF_VARIANTS),
+                     "; ".join([percent(xlr_fdp(a["runs"][n]), 1)]
+                               + [xlr_pct_range([xlr_fdp(x) for x in runs[v]]) for v in XLF_VARIANTS]),
+                     "; ".join([percent(xlr_worst(a["runs"][n]), 1)]
+                               + [xlr_pct_range([xlr_worst(x) for x in runs[v]]) for v in XLF_VARIANTS])])
+    t = {v: [x["totals"][group] for x in draws[v]] for v in XLF_VARIANTS}
+    ta = a["totals"][group]
+    rows.append(["**true CSMs at q ≤ 1 %**", f"**{fmt(ta['true'])}**",
+                 *("**" + " / ".join(fmt(x["true"]) for x in t[v]) + "**" for v in XLF_VARIANTS),
+                 "; ".join([percent(xlr_fdp(ta), 1)] + [xlr_pct_range([xlr_fdp(x) for x in t[v]]) for v in XLF_VARIANTS]),
+                 ""])
+    rows.append(["**true CSMs at actual 1 %** (`@act`)", fmt(ta["act"]),
+                 *(" / ".join(fmt(x["act"]) for x in t[v]) for v in XLF_VARIANTS), "", ""])
+    header = ["Dataset", "A: pair score", "V0: without the columns (6b98a22)", "V1: all 20 (adopted)",
+              "V2: 8 of the 20", "false share: A; V0; V1; V2", "worst class: A; V0; V1; V2"]
+    return table(header, ["left"] + ["right"] * 6, rows)
+
+
+def xlf_kinds(data):
+    """Fragment evidence in the rescoring: accepted CSMs and false shares per link class and per pair kind
+    (the PIN's full_pair), summed over the runs, as a range over the three draws; A's per class from
+    its runs (A has no pair kind)."""
+    r = data["xl_fragment_features"]
+    rows = []
+    for group, label in (("main", "11 runs"), ("heldout", "4 held-out runs")):
+        a = r["arms"]["A"]
+        ta = a["totals"][group]
+        a_cls = []
+        for c in ("intra", "inter"):
+            n = sum(a["runs"][x]["classes"][c][0] for x in r["datasets"][group])
+            f = sum(a["runs"][x]["classes"][c][1] for x in r["datasets"][group])
+            a_cls.append(f"{fmt(n)}; {100 * f / n:.2f} %")
+        rows.append([f"{label}: A", *a_cls, "", "", "", "", percent(xlr_fdp(ta), 2)])
+        for v in XLF_VARIANTS:
+            t = [x["totals"][group] for x in xlf_draws(data, v)]
+
+            def acc(get):
+                lo, hi = min(get(x)[0] for x in t), max(get(x)[0] for x in t)
+                return fmt(lo) if lo == hi else fmt([lo, hi])
+
+            def share(get):
+                vals = [get(x)[1] / get(x)[0] for x in t]
+                lo, hi = f"{100 * min(vals):.2f}", f"{100 * max(vals):.2f}"
+                return f"{lo} %" if lo == hi else f"{lo}–{hi} %"
+
+            cls = [lambda x, c=c: x["classes"][c] for c in ("intra", "inter")]
+            kind = [lambda x, k=k: x["pair_kind"][k] for k in ("full", "half")]
+            rows.append([f"{label}: {v}", *(f"{acc(g)}; {share(g)}" for g in cls),
+                         acc(kind[0]), share(kind[0]), acc(kind[1]), share(kind[1]),
+                         share(lambda x: (x["csm"], x["false"]))])
+    header = ["", "intra: accepted; false share", "inter: accepted; false share", "full pairs: accepted",
+              "full pairs: false share", "half pairs: accepted", "half pairs: false share", "all: false share"]
+    return table(header, ["left"] + ["right"] * 7, rows)
+
+
+def xlf_rule(data):
+    """The pre-set decision rule for V1 and V2 on the main and the held-out runs
+    (results/xl_fragment_features.json, decision)."""
+    d = data["xl_fragment_features"]["decision"]
+    cols = [(g, v) for g in ("main", "heldout") for v in ("V1", "V2")]
+
+    def ok(b):
+        return "yes" if b else "**no**"
+
+    rows = [
+        ["S1–S3 checks failed (of 3 × runs × draws)", *(fmt(len(d[g][v]["safety_failures"])) for g, v in cols)],
+        ["(2) lowest total over the draws; V0's highest",
+         *(f"{d[g][v]['min_total']:,}; {d[g][v]['V0_max_total']:,} ({ok(d[g][v]['c2_above_V0'])})" for g, v in cols)],
+        ["(3a) non-cleavable DSS run: highest intra false share; V0's",
+         *(f"{percent(max(d[g][v]['intra_fdp']), 2)}; {percent(max(d[g][v]['V0_intra_fdp']), 2)} ({ok(d[g][v]['c3a'])})"
+           for g, v in cols)],
+        ["(3b) non-cleavable DSS run: lowest true CSMs; bound",
+         *(f"{min(d[g][v]['true_non_cleavable']):,}; {d[g][v]['c3b_bound']:,} ({ok(d[g][v]['c3b'])})" for g, v in cols)],
+        ["qualifies", *(ok(d[g][v]["qualifies"]) for g, v in cols)],
+    ]
+    header = ["check", "11 runs: V1", "11 runs: V2", "held-out: V1", "held-out: V2"]
+    return table(header, ["left"] + ["right"] * 4, rows)
+
+
 TABLES = {
     "identification-summary": lambda d: summary(d, "identification"),
     "quantification-summary": lambda d: summary(d, "quantification"),
@@ -892,6 +1146,16 @@ TABLES = {
     "xl-quant-hsa-injections": xlq_injections,
     "xl-quant-hsa-replicates": xlq_replicates,
     "xl-quant-hsa-document": xlq_document,
+    "xl-rescore-main": lambda d: xlr_runs(d, "main"),
+    "xl-rescore-heldout": lambda d: xlr_runs(d, "heldout"),
+    "xl-rescore-spread": xlr_spread,
+    "xl-rescore-cost": xlr_cost,
+    "xl-rescore-inter-ambiguous": xlr_ia,
+    "xl-rescore-variants": xlr_variants,
+    "xl-frag-main": lambda d: xlf_runs(d, "main"),
+    "xl-frag-heldout": lambda d: xlf_runs(d, "heldout"),
+    "xl-frag-kinds": xlf_kinds,
+    "xl-frag-rule": xlf_rule,
 }
 
 

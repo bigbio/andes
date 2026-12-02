@@ -26,9 +26,8 @@ mod transfers;
 mod xl;
 
 use crate::cli::{
-    parse_charge_range, parse_isotope_error_range, parse_open_search_delta, parse_precursor_cal,
-    parse_precursor_tol,
-    parse_uniprot_evidence, Cli, ScoreFlag, SearchArgs,
+    parse_charge_range, parse_isotope_error_range, parse_open_fdr, parse_open_search_delta,
+    parse_precursor_cal, parse_precursor_tol, parse_uniprot_evidence, Cli, ScoreFlag, SearchArgs,
 };
 use crate::search::run;
 use crate::train::{run_train, run_train_from_search, TrainArgs, TrainFromSearchArgs};

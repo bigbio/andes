@@ -108,7 +108,7 @@ pub(crate) fn run(
 
     let fragment_tol_da = 0.5_f64;
 
-    let bench_cap = setup::bench_cap(&cli, inputs.is_raw || inputs.is_d);
+    let bench_cap = setup::bench_cap(&cli, inputs.is_raw || inputs.is_d || inputs.is_wiff);
     let ms_level_u32 = cli.ms_level as u32;
 
     let mut trace = run_trace(
@@ -159,6 +159,7 @@ pub(crate) fn run(
         enabled: inputs.acquisition.high_res && model.frag_tol_override.is_none() && !standalone,
         done: false,
         per_file: Vec::with_capacity(spectrum_paths.len()),
+        ms1_shift_ppm: Vec::with_capacity(spectrum_paths.len()),
     };
     let file_inputs = FileInputs {
         cli: &cli,

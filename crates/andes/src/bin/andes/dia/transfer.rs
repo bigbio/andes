@@ -17,6 +17,10 @@
 //! null. The resulting pass-2 table (`dia_pass2/xfer/<stem>.parquet`, column `xfer` 1 for a
 //! transferred row) replaces the run's own table in `andes quant finalize`.
 //!
+//! Every target nominee of r, own or transferred, also gets its anchor: its retention time in r
+//! expected from the study's other runs ([`anchors`]). Pass 2 moves the quantity window of a row
+//! whose window does not hold its anchor onto it.
+//!
 //! The transfer table records a fingerprint of every run's stored inputs (nominee table,
 //! pass-2 table, pass-1 PIN); `andes quant finalize` refuses a transfer table whose inputs
 //! were stored again after it was built.
@@ -39,6 +43,8 @@ use rayon::prelude::*;
 use crate::dia::pass2::{Nominee, TRANSFER_DIA_LLR};
 use crate::dia::study::{precursor_key, PASS2_DIR};
 
+mod anchors;
+
 /// Subdirectory of `dia_pass2/` with each run's nominee table.
 const NOMINEE_DIR: &str = "nominees";
 /// Subdirectory of `dia_pass2/` with each run's pass-2 table over own and transferred nominees.
@@ -47,6 +53,9 @@ const XFER_DIR: &str = "xfer";
 const SPECTRUM_KEY: &str = "andes.dia.spectrum";
 /// Nominee-table metadata: the run's learned fragment m/z shift (ppm).
 const SHIFT_KEY: &str = "andes.dia.fragment_shift_ppm";
+/// Nominee-table metadata: the run's MS1 m/z offset (ppm) by which the search recentred its
+/// survey peaks, applied again to the MS1 the transfer reads.
+const MS1_SHIFT_KEY: &str = "andes.dia.ms1_shift_ppm";
 /// Nominee-table metadata: the run's andes-rt calibration (raw prediction to minutes).
 const RT_CAL_KEY: &str = "andes.dia.rt_calibration";
 /// Nominee-table metadata: `--dia-mobility-slices` of the run's search.
@@ -66,6 +75,9 @@ pub(crate) struct NomineesOut<'a> {
     pub(crate) spectrum: &'a Path,
     /// `--dia-mobility-slices` of the search, applied again when the run is read for transfer.
     pub(crate) mobility_slices: usize,
+    /// The run's MS1 m/z offset (ppm) by which the search recentred its survey peaks (0: not
+    /// recentred), applied again when the run is read for transfer.
+    pub(crate) ms1_shift_ppm: f64,
 }
 
 /// Content hash of a run's nominees, with their count.
@@ -142,6 +154,7 @@ fn decode_rt_cal(s: &str) -> Result<Option<RtCalibration>, String> {
 struct RunRead {
     spectrum: PathBuf,
     shift_ppm: f64,
+    ms1_shift_ppm: f64,
     rt_cal: Option<RtCalibration>,
     mobility_slices: usize,
 }
@@ -159,6 +172,21 @@ fn run_read(path: &Path) -> Result<RunRead, String> {
         shift_ppm: get(SHIFT_KEY)?
             .parse()
             .map_err(|_| format!("{}: unreadable {SHIFT_KEY}", path.display()))?,
+        ms1_shift_ppm: meta
+            .iter()
+            .find(|(m, _)| m == MS1_SHIFT_KEY)
+            .ok_or_else(|| {
+                format!(
+                    "{}: no {MS1_SHIFT_KEY} metadata (stored by an older andes); search the run \
+                     again with --dia --quant-dir",
+                    path.display()
+                )
+            })?
+            .1
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{}: unreadable {MS1_SHIFT_KEY}", path.display()))?,
         rt_cal: decode_rt_cal(get(RT_CAL_KEY)?).map_err(|e| format!("{}: {e}", path.display()))?,
         mobility_slices: get(MOBILITY_SLICES_KEY)?
             .parse()
@@ -243,8 +271,8 @@ pub(crate) fn xfer_path(quant_dir: &Path, stem: &str) -> PathBuf {
         .join(format!("{stem}.parquet"))
 }
 
-/// Stores the nominees of a run with its spectrum file, its mobility slicing, its fragment m/z
-/// shift, its andes-rt calibration and a content stamp.
+/// Stores the nominees of a run with its spectrum file, its mobility slicing, its fragment and
+/// MS1 m/z shifts, its andes-rt calibration and a content stamp.
 pub(crate) fn write_nominees_table(
     out: &NomineesOut,
     noms: &[Nominee],
@@ -260,6 +288,7 @@ pub(crate) fn write_nominees_table(
     let meta = [
         (SPECTRUM_KEY, spectrum.display().to_string()),
         (SHIFT_KEY, format!("{shift_ppm}")),
+        (MS1_SHIFT_KEY, format!("{}", out.ms1_shift_ppm)),
         (RT_CAL_KEY, encode_rt_cal(rt_cal)),
         (MOBILITY_SLICES_KEY, out.mobility_slices.to_string()),
         (STAMP_KEY, nominee_stamp(noms)),
@@ -333,6 +362,7 @@ fn nominees_of(
                 None => t.spec_id[i].as_str().into(),
             },
             xfer: source.is_some(),
+            anchor_rt: f64::NAN,
         })
         .collect()
 }
@@ -442,9 +472,28 @@ fn read_run_spectra(
                 path.display()
             ));
         }
+    } else if crate::spectra::is_wiff_path(path) {
+        #[cfg(feature = "sciex")]
+        {
+            let mut reader = input::SciexReader::open(path)
+                .map_err(|e| format!("open SCIEX .wiff {}: {e}", path.display()))?
+                .with_ms_level(Some(2))
+                .with_run_ms1_capture(true);
+            for r in reader.by_ref() {
+                take(r.map_err(|e| e.to_string()));
+            }
+            reader.take_run_ms1()
+        }
+        #[cfg(not(feature = "sciex"))]
+        {
+            return Err(format!(
+                "{}: this andes build has no SCIEX .wiff support; rebuild with `--features sciex`",
+                path.display()
+            ));
+        }
     } else {
         return Err(format!(
-            "{}: a DIA run needs MS1 survey scans (mzML, Thermo .raw or Bruker .d)",
+            "{}: a DIA run needs MS1 survey scans (mzML, Thermo .raw, Bruker .d or SCIEX .wiff)",
             path.display()
         ));
     };
@@ -509,6 +558,27 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         per_source.push(format!("{} from {}", t.len(), stems[o]));
         noms.extend(nominees_of(&t, Some(&stems[o]), read.rt_cal.as_ref()));
     }
+    let apexes: Vec<anchors::RunApexes> = stems
+        .iter()
+        .map(|s| anchors::RunApexes::read(&quant_dir.join(PASS2_DIR).join(format!("{s}.parquet"))))
+        .collect::<Result<_, _>>()?;
+    let anchored = {
+        let keys: Vec<Option<u128>> = noms
+            .iter()
+            .map(|n| (!n.decoy).then(|| precursor_key(&n.peptide, n.charge, false)))
+            .collect();
+        let wanted: HashSet<u128> = keys.iter().flatten().copied().collect();
+        let anchor = anchors::study_anchors(&apexes, me, &wanted);
+        let mut n_set = 0usize;
+        for (n, k) in noms.iter_mut().zip(&keys) {
+            if let Some(&rt) = k.and_then(|k| anchor.get(&k)) {
+                n.anchor_rt = rt;
+                n_set += 1;
+            }
+        }
+        n_set
+    };
+    drop(apexes);
     let count = |r: std::ops::Range<usize>, decoy: bool| {
         noms[r].iter().filter(|n| n.decoy == decoy).count()
     };
@@ -523,7 +593,7 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     log::info!(
         target: "dia",
         "run {stem}: {n_own} own nominees ({} targets, {} decoys), {} transferred ({} targets, \
-         {} decoys; {}) [{:.2}s]",
+         {} decoys; {}), {anchored} targets anchored by the study's other runs [{:.2}s]",
         count(0..n_own, false),
         count(0..n_own, true),
         noms.len() - n_own,
@@ -534,7 +604,8 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     );
     let t_read = std::time::Instant::now();
     let spectrum = &read.spectrum;
-    let (spectra, ms1) = read_run_spectra(spectrum, read.mobility_slices)?;
+    let (spectra, mut ms1) = read_run_spectra(spectrum, read.mobility_slices)?;
+    model::scan::recentre_ms1_ppm(&mut ms1, read.ms1_shift_ppm);
     if ms1.is_empty() {
         return Err(format!("{}: no MS1 survey scans", spectrum.display()));
     }
@@ -750,6 +821,7 @@ mod tests {
             proteins: "P1".into(),
             spec_id: "s_9_1".into(),
             xfer: false,
+            anchor_rt: f64::NAN,
         }
     }
 
@@ -760,6 +832,7 @@ mod tests {
             path: &path,
             spectrum: &spectrum,
             mobility_slices: 3,
+            ms1_shift_ppm: -9.25,
         };
         write_nominees_table(&out, &[nominee(rt)], 1.5, None).unwrap();
         let pin = quant_dir.join(format!("{stem}.pin"));
@@ -786,8 +859,25 @@ mod tests {
         let r = run_read(&nominee_path(dir.path(), "run01")).unwrap();
         assert_eq!(r.mobility_slices, 3);
         assert_eq!(r.shift_ppm, 1.5);
+        assert_eq!(r.ms1_shift_ppm, -9.25);
         assert!(r.rt_cal.is_none());
         assert!(r.spectrum.ends_with("run01.mzML"));
+    }
+
+    #[test]
+    fn a_nominee_table_without_the_ms1_shift_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = nominee_path(dir.path(), "run01");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let meta = [
+            (SPECTRUM_KEY, "run01.mzML".to_string()),
+            (SHIFT_KEY, "1.5".to_string()),
+            (RT_CAL_KEY, encode_rt_cal(None)),
+            (MOBILITY_SLICES_KEY, "3".to_string()),
+        ];
+        write_nominees(&path, 0, |_| unreachable!(), &meta).unwrap();
+        let e = run_read(&path).err().unwrap();
+        assert!(e.contains(MS1_SHIFT_KEY) && e.contains("search the run again"), "{e}");
     }
 
     #[test]

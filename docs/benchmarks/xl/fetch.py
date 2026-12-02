@@ -1,10 +1,13 @@
-"""fetch.py DATA_DIR: download the raws, FASTAs and truth tables of datasets.json.
+"""fetch.py DATA_DIR: download the raws, FASTAs and truth tables of datasets.json
+(XLBENCH_DATASETS=heldout.json: of the held-out runs; ONLY=name1,name2 restricts them; manifest.py).
 
 PRIDE serves one connection at about 1 MB/s; the raws are fetched in parallel 64 MB ranges.
 """
-import concurrent.futures as cf, json, os, subprocess, sys, time
+import concurrent.futures as cf, os, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import manifest
 PRIDE = 'https://ftp.ebi.ac.uk/pride/data/archive'
 IMPX = 'https://raw.githubusercontent.com/vbc-proteomics-org/imp-x-fdr/master/IMP_X_FDR/Resources/libraries'
 SMALL = {
@@ -74,7 +77,7 @@ def main(data):
         if not os.path.exists(dest):
             subprocess.run(['curl', '-sS', '-fL', '-o', dest + '.tmp', url], check=True)
             os.rename(dest + '.tmp', dest)
-    for d in json.load(open(f'{HERE}/datasets.json')):
+    for d in manifest.load():
         fetch_large(d['url'], f'{data}/raw/{d["raw"]}')
 
 

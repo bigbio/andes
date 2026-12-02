@@ -177,6 +177,7 @@ pub const PARAMS: &[ParamSpec] = &[
     row("open_search", Section::Search, "open_search", Unit::None, None, Unset::Off, None),
     row("open_search_delta", Section::Search, "open_search_delta", Unit::Da, Some("MIN..MAX in Da, contains 0, width <= 2000"), Unset::ClapDefault, None),
     row("open_search_top_k", Section::Search, "open_search_top_k", Unit::Count, None, Unset::ClapDefault, None),
+    row("open_search_fdr", Section::Search, "open_search_fdr", Unit::None, None, Unset::ClapDefault, None),
     row("optimize", Section::Search, "optimize", Unit::None, None, Unset::Off, None),
     row("optimize_sample", Section::Search, "optimize_sample", Unit::Count, None, Unset::ClapDefault, None),
     row("max_missed_cleavages", Section::Search, "max_missed_cleavages", Unit::Count, None, Unset::ClapDefault, Some("Java -maxMissedCleavages 2")),

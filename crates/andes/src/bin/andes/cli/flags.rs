@@ -301,6 +301,23 @@ pub(crate) fn parse_plex(s: &str) -> Result<quant::Plex, String> {
     quant::Plex::parse(s)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum OpenFdrMode {
+    #[default]
+    Global,
+    Offset,
+}
+
+pub(crate) fn parse_open_fdr(s: &str) -> Result<OpenFdrMode, String> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "global" => Ok(OpenFdrMode::Global),
+        "offset" => Ok(OpenFdrMode::Offset),
+        _ => Err(format!(
+            "invalid --open-search-fdr `{s}`: expected global|offset"
+        )),
+    }
+}
+
 pub(crate) fn parse_precursor_cal(s: &str) -> Result<PrecursorCalMode, String> {
     match s.to_ascii_lowercase().as_str() {
         "auto" => Ok(PrecursorCalMode::Auto),

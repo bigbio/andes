@@ -4,7 +4,8 @@
 //! correct peptide with a wrong partner that is a near-copy of the true one (a homolog one
 //! or two residues away, or the same sequence up to I/L). A reversed decoy is never that
 //! close, so the decoys undercount these errors. An inter-link whose peptide has such a copy
-//! in a protein it does not list is estimated apart, as `LinkClass::InterAmbiguous`.
+//! in a protein it does not list is moved to `LinkClass::InterAmbiguous`, which gets no
+//! q-value (`crate::xl::fdr::levels_of`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -47,30 +48,33 @@ fn substitutions(a: &[u8], b: &[u8]) -> usize {
 }
 
 /// For each of `peptides` (folded), the accessions of the proteins of the FASTA file `db`
-/// holding a near-copy of it, as [`near_copies_in`].
+/// holding a near-copy of it, as [`near_copies_in`]. The records are read one at a time, in
+/// file order; a record without an accession, or one `is_decoy` marks by its accession (the
+/// search's `--decoy-prefix` and `--decoy-suffix`), holds no copy.
 pub(crate) fn near_copies(
     db: &Path,
     peptides: &[Vec<u8>],
     cap: usize,
+    is_decoy: impl Fn(&str) -> bool,
 ) -> Result<Vec<Vec<String>>, String> {
     let text =
         std::fs::read_to_string(db).map_err(|e| format!("cannot read {}: {e}", db.display()))?;
-    let mut proteins: Vec<(String, Vec<u8>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(h) = line.strip_prefix('>') {
-            proteins.push((
-                h.split_whitespace().next().unwrap_or("").to_string(),
-                Vec::new(),
-            ));
-        } else if let Some((_, seq)) = proteins.last_mut() {
-            seq.extend_from_slice(line.trim().as_bytes());
+    let mut lines = text.lines().peekable();
+    let records = std::iter::from_fn(move || {
+        while let Some(line) = lines.next() {
+            let Some(h) = line.strip_prefix('>') else {
+                continue;
+            };
+            let mut seq = Vec::new();
+            while let Some(l) = lines.next_if(|l| !l.starts_with('>')) {
+                seq.extend_from_slice(l.trim().as_bytes());
+            }
+            return Some((h.split_whitespace().next().unwrap_or(""), seq));
         }
-    }
+        None
+    });
     Ok(near_copies_in(
-        proteins
-            .iter()
-            .filter(|(a, _)| !a.is_empty())
-            .map(|(a, s)| (a.as_str(), s.as_slice())),
+        records.filter(|(a, _)| !a.is_empty() && !is_decoy(a)),
         peptides,
         cap,
     ))
@@ -81,8 +85,8 @@ pub(crate) fn near_copies(
 /// at most `cap` per peptide. A window starts at the protein N-terminus or after K/R and ends
 /// at the C-terminus or on K/R (tryptic and Lys-C peptides; the cross-link searches this
 /// check was measured on).
-pub(crate) fn near_copies_in<'p>(
-    proteins: impl Iterator<Item = (&'p str, &'p [u8])>,
+pub(crate) fn near_copies_in<A: AsRef<str>, S: AsRef<[u8]>>(
+    proteins: impl IntoIterator<Item = (A, S)>,
     peptides: &[Vec<u8>],
     cap: usize,
 ) -> Vec<Vec<String>> {
@@ -103,7 +107,9 @@ pub(crate) fn near_copies_in<'p>(
     let max_len = lengths.iter().copied().max().unwrap_or(0);
     let mut out: Vec<Vec<String>> = vec![Vec::new(); peptides.len()];
     for (accession, seq) in proteins {
+        let accession = accession.as_ref();
         let seq: Vec<u8> = seq
+            .as_ref()
             .iter()
             .filter(|b| b.is_ascii_alphabetic())
             .map(|b| match b.to_ascii_uppercase() {
@@ -166,14 +172,14 @@ mod tests {
             ">P1 one\nMKTLDEAGHSKR\n>P2 two\nAKTIDEAGNSKR\n>P3 three\nAKTWWWWWWSKR\n>P4 four\nATIDEAGHSKR\n",
         )
         .unwrap();
-        let hits = near_copies(&db, &[b"TLDEAGHSK".to_vec()], 8).unwrap();
+        let hits = near_copies(&db, &[b"TLDEAGHSK".to_vec()], 8, |_| false).unwrap();
         assert_eq!(
             hits[0],
             ["P1", "P2"],
             "P2 is one substitution away (I = L), P3 too far, P4 not cleavage-bounded"
         );
-        let capped = near_copies(&db, &[b"TLDEAGHSK".to_vec()], 1).unwrap();
-        assert_eq!(capped[0].len(), 1);
+        let capped = near_copies(&db, &[b"TLDEAGHSK".to_vec()], 1, |_| false).unwrap();
+        assert_eq!(capped[0], ["P1"]);
         let in_memory = [
             ("P1", b"MKTLDEAGHSKR".as_slice()),
             ("P2", b"AKTIDEAGNSKR".as_slice()),
@@ -184,6 +190,63 @@ mod tests {
             near_copies_in(in_memory.into_iter(), &[b"TLDEAGHSK".to_vec()], 8),
             hits,
             "the proteins held in memory give the copies the FASTA file gives"
+        );
+    }
+
+    #[test]
+    fn a_fasta_gives_the_copies_of_its_records_held_in_memory_in_file_order() {
+        let t = tempfile::tempdir().unwrap();
+        let db = t.path().join("db.fasta");
+        std::fs::write(
+            &db,
+            "AKTLDEAGHSKR\n>\nAKTLDEAGHSKR\n>P1 one\nMKTLDEA\nGHSKR\n>P2 two\nAKTIDEAGNSKR\n",
+        )
+        .unwrap();
+        let peptides = [b"TLDEAGHSK".to_vec()];
+        let hits = near_copies(&db, &peptides, 8, |_| false).unwrap();
+        assert_eq!(
+            hits[0],
+            ["P1", "P2"],
+            "a line before the first header and a record without an accession add nothing; a \
+             copy across a line break is found"
+        );
+        let in_memory = [
+            ("P1", b"MKTLDEAGHSKR".as_slice()),
+            ("P2", b"AKTIDEAGNSKR".as_slice()),
+        ];
+        assert_eq!(near_copies_in(in_memory.into_iter(), &peptides, 8), hits);
+        assert_eq!(
+            near_copies(&db, &peptides, 1, |_| false).unwrap()[0],
+            ["P1"]
+        );
+    }
+
+    #[test]
+    fn a_decoy_protein_holds_no_near_copy() {
+        let t = tempfile::tempdir().unwrap();
+        let db = t.path().join("db.fasta");
+        std::fs::write(
+            &db,
+            ">P1\nMKTLDEAGHSKR\n>XXX_P9\nAKTIDEAGNSKR\n>P2_rev\nAKTIDEAGNSKR\n",
+        )
+        .unwrap();
+        let peptide = [b"TLDEAGHSK".to_vec()];
+        let with = |suffix: Option<&'static str>| {
+            near_copies(&db, &peptide, 8, |a| {
+                search::decoy::is_decoy_accession_affix(a, "XXX_", suffix)
+            })
+            .unwrap()
+            .remove(0)
+        };
+        assert_eq!(
+            with(None),
+            ["P1", "P2_rev"],
+            "XXX_P9 is a decoy of --decoy-prefix"
+        );
+        assert_eq!(
+            with(Some("_rev")),
+            ["P1"],
+            "P2_rev is a decoy of --decoy-suffix _rev"
         );
     }
 }

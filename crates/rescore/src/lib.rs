@@ -22,6 +22,10 @@ mod svm;
 mod text;
 mod write;
 
+/// A PSM's row number in the PIN. A PIN holds fewer than 2^32 PSMs, so index lists that scale
+/// with the PSM count store 4 bytes a row.
+pub type RowId = u32;
+
 pub use budget::{Budget, Reservation};
 pub use cv::{train, CvConfig, CvResult};
 pub use direction::init_direction;
@@ -40,3 +44,6 @@ pub use write::{fmt_fixed, fmt_g, write_results, write_weights, Results};
 /// Cross-validation folds of a rescoring run, as in Percolator: each fold's rows are scored by
 /// a model trained on the other folds.
 pub const FOLDS: usize = 3;
+
+/// Largest seed `--seed` accepts, as in Percolator; seeds run from 1 to it.
+pub const MAX_SEED: u64 = 20000;

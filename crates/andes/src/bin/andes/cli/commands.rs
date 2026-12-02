@@ -18,7 +18,7 @@ use crate::cli::parse::{parse_precursor_tol, parse_unit_fraction};
 
 #[derive(Args, Debug)]
 pub(crate) struct RescoreArgs {
-    /// Fixed storage budget of the engine in GB, not a process-memory cap: PIN features, PSM texts, normalised training rows and score buffers spill to --temp-dir once they would take more than their share of it; per-PSM metadata (about 160 bytes a PSM) is charged to it but always stays in memory [default: what the PIN needs to stay in memory, at most 16 GB and at most the memory free to the job or machine less a margin]
+    /// Memory cap of the engine in GB: PIN features, PSM texts, normalised training rows and score buffers spill to --temp-dir so the engine stays within it; each PSM's metadata and working memory (about 93 bytes a PSM) always stay in memory and are charged to it, and a cap too small for them stops with the smallest cap that fits [default: what the PIN needs to stay in memory, at most 16 GB and at most the memory free to the job or machine less a margin]
     #[arg(long, value_name = "GB",
           value_parser = clap::value_parser!(u64).range(1..))]
     pub(crate) rescore_memory_gb: Option<u64>,
@@ -269,13 +269,25 @@ pub(crate) struct CohortXlFdrArgs {
     #[arg(long, value_name = "PLAN_JSON")]
     pub(crate) plan: Option<PathBuf>,
     /// The database the runs searched; with it, inter-links whose peptide has a near-copy in
-    /// another protein are estimated apart (inter_ambiguous) and inter-links are rescored
+    /// another protein are written as inter_ambiguous without a q-value (never accepted) and
+    /// inter-links are rescored. Without it inter-links are not checked, except that the rows
+    /// a --rescore search wrote as inter_ambiguous keep that class and get no q-value
     #[arg(long, value_name = "FASTA")]
     pub(crate) database: Option<PathBuf>,
-    /// Seed of the rescoring models' cross-validation folds, to measure how much the q-values
-    /// depend on the split
+    /// Accession prefix of the decoys in --database, as the search's --decoy-prefix: they
+    /// hold no near-copy. It is not read from the runs' searches: give a custom prefix here
+    /// again [default: the search option's built-in default]
+    #[arg(long, value_name = "PREFIX", hide_short_help = true)]
+    pub(crate) decoy_prefix: Option<String>,
+    /// Accession suffix that also marks a decoy in --database, as the search's --decoy-suffix.
+    /// It is not read from the runs' searches: give a custom suffix here again [default: none]
+    #[arg(long, value_name = "SUFFIX", hide_short_help = true)]
+    pub(crate) decoy_suffix: Option<String>,
+    /// Seed of the first of the Percolator runs averaged into each rescoring model (run i uses
+    /// this seed plus i, continuing at 1 after 20000), to measure how much the q-values depend
+    /// on the seeds
     #[arg(long, value_name = "N", default_value_t = 42, hide = true,
-          value_parser = clap::value_parser!(u64).range(1..=20000))]
+          value_parser = clap::value_parser!(u64).range(1..=output::PERCOLATOR_MAX_SEED))]
     pub(crate) rescore_seed: u64,
 }
 

@@ -1,7 +1,9 @@
 //! The streaming mzML reader: one spectrum at a time from any `BufRead`, with optional
 //! capture of MS1 scans, MS3 product scans, scan contexts and noise arrays.
 
+use std::collections::HashMap;
 use std::io::BufRead;
+use std::sync::Arc;
 
 use quick_xml::{events::Event, Reader};
 
@@ -79,7 +81,8 @@ impl SpectrumBuilder {
     }
 }
 
-struct CvParamInfo {
+#[derive(Clone)]
+pub(super) struct CvParamInfo {
     accession: String,
     value: String,
     unit_accession: String,
@@ -87,7 +90,7 @@ struct CvParamInfo {
 }
 
 impl CvParamInfo {
-    fn from_bytes_start(e: &quick_xml::events::BytesStart<'_>) -> Option<Self> {
+    pub(super) fn from_bytes_start(e: &quick_xml::events::BytesStart<'_>) -> Option<Self> {
         let accession = attr_str(e, b"accession")?;
         let value = attr_str(e, b"value").unwrap_or_default();
         let unit_accession = attr_str(e, b"unitAccession").unwrap_or_default();
@@ -130,6 +133,8 @@ pub struct MzMLReader<R: BufRead> {
     strict: bool,
     skipped: usize,
     skipped_errors: Vec<String>,
+    param_groups: Arc<HashMap<String, Vec<CvParamInfo>>>,
+    active_group: Option<(String, Vec<CvParamInfo>)>,
 }
 
 impl<R: BufRead> MzMLReader<R> {
@@ -159,7 +164,17 @@ impl<R: BufRead> MzMLReader<R> {
             strict: false,
             skipped: 0,
             skipped_errors: Vec::new(),
+            param_groups: Arc::default(),
+            active_group: None,
         }
+    }
+
+    pub(super) fn with_param_groups(
+        mut self,
+        groups: Arc<HashMap<String, Vec<CvParamInfo>>>,
+    ) -> Self {
+        self.param_groups = groups;
+        self
     }
 
     pub fn strict(mut self) -> Self {
@@ -298,7 +313,16 @@ impl<R: BufRead> MzMLReader<R> {
                 .is_some_and(|sb| sb.selected_ions == 1)
     }
 
-    fn apply_cv_param(&mut self, cv: CvParamInfo) {
+    /// Applies the cvParams of the referenceable param group `id`; an unknown id adds nothing.
+    /// The group map is shared with the other readers of the file, so only its `Arc` is cloned.
+    fn apply_param_group(&mut self, id: &str) {
+        let groups = Arc::clone(&self.param_groups);
+        for cv in groups.get(id).into_iter().flatten() {
+            self.apply_cv_param(cv);
+        }
+    }
+
+    fn apply_cv_param(&mut self, cv: &CvParamInfo) {
         let (state, first_ion) = (self.state, self.in_first_selected_ion());
         let (in_scan, activation) = (
             matches!(state, State::Scan | State::Spectrum),
@@ -551,6 +575,14 @@ impl<R: BufRead> MzMLReader<R> {
                 Event::Start(ref e) => {
                     let tag = e.local_name().as_ref().to_owned();
                     match tag.as_slice() {
+                        b"referenceableParamGroup" if self.state == State::Outside => {
+                            self.active_group = attr_str(e, b"id").map(|id| (id, Vec::new()));
+                        }
+                        b"referenceableParamGroupRef" if self.current.is_some() => {
+                            if let Some(id) = attr_str(e, b"ref") {
+                                self.apply_param_group(&id);
+                            }
+                        }
                         b"spectrum" => {
                             let id = attr_str(e, b"id").unwrap_or_default();
                             let index = attr_str(e, b"index").and_then(|v| v.parse().ok());
@@ -615,13 +647,21 @@ impl<R: BufRead> MzMLReader<R> {
                     let tag = e.local_name().as_ref().to_owned();
                     if tag == b"cvParam" {
                         if let Some(cv) = CvParamInfo::from_bytes_start(e) {
-                            self.apply_cv_param(cv);
+                            if let Some((_, list)) = self.active_group.as_mut() {
+                                list.push(cv);
+                            } else {
+                                self.apply_cv_param(&cv);
+                            }
+                        }
+                    } else if tag == b"referenceableParamGroupRef" && self.current.is_some() {
+                        if let Some(id) = attr_str(e, b"ref") {
+                            self.apply_param_group(&id);
                         }
                     } else if tag == b"userParam" && self.state == State::Activation {
                         if let Some(accession) =
                             attr_str(e, b"name").and_then(|n| activation_user_param_accession(&n))
                         {
-                            self.apply_cv_param(CvParamInfo {
+                            self.apply_cv_param(&CvParamInfo {
                                 accession: accession.to_string(),
                                 value: String::new(),
                                 unit_accession: String::new(),
@@ -660,6 +700,11 @@ impl<R: BufRead> MzMLReader<R> {
                 Event::End(ref e) => {
                     let tag = e.local_name().as_ref().to_owned();
                     match tag.as_slice() {
+                        b"referenceableParamGroup" if self.state == State::Outside => {
+                            if let Some((id, list)) = self.active_group.take() {
+                                Arc::make_mut(&mut self.param_groups).insert(id, list);
+                            }
+                        }
                         b"spectrum" => {
                             if let Some(s) = self.end_spectrum()? {
                                 return Ok(Some(s));

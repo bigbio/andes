@@ -1,7 +1,8 @@
 //! Percolator models of cross-link spectrum matches, one per group of link classes, shared by
 //! `andes --xl --rescore` (one search) and `andes cohort xl-fdr` (the runs of a project). Every
-//! model trains on all rows of the pooled PINs and replaces the score of its own classes only;
-//! the q-values stay the class-wise TT/TD/DD estimates of `xl::fdr`.
+//! model is the mean of `RESCORE_ENSEMBLE_SIZE` seeded Percolator runs, each trained on all
+//! rows of the pooled PINs, and replaces the score of its own classes only; the q-values stay
+//! the class-wise TT/TD/DD estimates of `xl::fdr`.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -24,7 +25,14 @@ use crate::xl::fdr::XlRun;
 /// pool at this count can still fail; the engine's error then keeps the pair score too.
 pub(crate) const MIN_POOL_DECOYS: usize = output::RESCORE_FOLDS * output::MIN_FOLD_DECOYS;
 
-/// Proteins a peptide's near-copies are collected for, at most; a CSM lists fewer.
+/// Seeded Percolator runs (ensemble members) whose scores are averaged into the score of one
+/// cross-link rescoring model: member `i` trains with the base seed plus `i`, on the same
+/// pooled PIN, and a row's score is the mean of the members' scores for it.
+pub(crate) const RESCORE_ENSEMBLE_SIZE: usize = 10;
+
+/// Proteins a peptide's near-copies are collected for, at most, unless a CSM lists as many
+/// for one of its peptides: `flag_ambiguous` then raises the cap above the most any CSM lists,
+/// so that the listed proteins alone cannot fill it and hide an unlisted copy.
 pub(crate) const NEAR_COPY_CAP: usize = 64;
 
 /// The `score_source` of a row scored by a rescoring model.
@@ -43,12 +51,13 @@ pub(crate) trait Rescorable {
     /// Its two peptides (bare, I read as L) and the accessions each lists, for the near-copy
     /// check; empty when unknown.
     fn sides(&self) -> [(&[u8], &[String]); 2];
-    /// Replace its score with a model's: `-inf` for a row the model left without a score.
+    /// Replace its score with a model's: `-inf` for a row the model left without a score,
+    /// which then gets no q-value and is not counted in its class (`crate::xl::fdr::levels_of`).
     fn set(&mut self, score: f64);
 }
 
-/// One Percolator model: the link classes it scores, the PIN features it leaves out and what
-/// the log calls its classes.
+/// One rescoring model (an ensemble of `RESCORE_ENSEMBLE_SIZE` Percolator runs): the link
+/// classes it scores, the PIN features it leaves out and what the log calls its classes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ClassModel {
     pub(crate) classes: Vec<LinkClass>,
@@ -57,11 +66,12 @@ pub(crate) struct ClassModel {
 }
 
 /// The models of `pins`: intra-protein links with every feature, then, with `inter`, the
-/// inter-links without the gap to the next candidate pair. When a PIN carries
-/// fragment-intensity features (`--predict ms2`), `InterAmbiguous` gets a model of its own
-/// without them too: a peptide's fragment intensities confirm the peptide but not which of
-/// its near-identical proteins it came from, which is what the class is uncertain about.
-/// Homotypic links are in no model and keep the pair score.
+/// inter-links without the gap to the next candidate pair. Every model trains on the
+/// fragment-evidence columns (`xl::fragments::FEATURES`). When a PIN carries fragment-intensity
+/// features (`--predict ms2`), `InterAmbiguous` gets a model of its own without them too: a
+/// peptide's fragment intensities confirm the peptide but not which of its near-identical
+/// proteins it came from, which is what the class is uncertain about. Homotypic links are in
+/// no model and keep the pair score.
 pub(crate) fn class_models(
     pins: &[PathBuf],
     inter: bool,
@@ -171,6 +181,46 @@ pub(crate) fn pin_columns(reference: &[String], header: &[String]) -> Option<Vec
     )
 }
 
+fn has_fragment_evidence(header: &[String]) -> bool {
+    header
+        .iter()
+        .any(|c| crate::xl::fragments::FEATURES.contains(&c.as_str()))
+}
+
+/// Why `pin`, with the columns `header`, cannot join a pool whose columns are those of
+/// `reference_pin`. A PIN without the fragment-evidence columns, when the other has them, was
+/// written by an andes version before them; its rows have no such evidence to fill in, so the
+/// remedy is to search that run again.
+fn column_mismatch(
+    pin: &Path,
+    header: &[String],
+    reference_pin: &Path,
+    reference: &[String],
+) -> String {
+    let older = match (
+        has_fragment_evidence(header),
+        has_fragment_evidence(reference),
+    ) {
+        (false, true) => Some(pin),
+        (true, false) => Some(reference_pin),
+        _ => None,
+    };
+    match older {
+        Some(older) => format!(
+            "{}: the cross-link PIN has no fragment-evidence columns ({} and the others), which \
+             the other runs' PINs have; it was written by an earlier andes version, so search \
+             that run again with this version to pool it",
+            older.display(),
+            crate::xl::fragments::FEATURES[0]
+        ),
+        None => format!(
+            "{}: its PIN columns differ from {}; search all runs with the same andes version",
+            pin.display(),
+            reference_pin.display()
+        ),
+    }
+}
+
 /// How the PINs of a pool line up: the pooled columns, where each PIN holds each of them, and
 /// how many PINs fill the fragment-intensity columns as missing.
 struct PoolLayout {
@@ -185,15 +235,16 @@ fn pool_layout(pins: &[PathBuf]) -> Result<PoolLayout, Box<dyn Error>> {
         .map(|p| pin_header(p))
         .collect::<Result<_, _>>()?;
     let reference = pin_reference(&headers);
+    let reference_pin = headers
+        .iter()
+        .position(|h| *h == reference)
+        .map_or(&pins[0], |i| &pins[i]);
     let mut maps = Vec::with_capacity(pins.len());
     for (pin, header) in pins.iter().zip(&headers) {
-        maps.push(pin_columns(&reference, header).ok_or_else(|| {
-            format!(
-                "{}: its PIN columns differ from {}; search all runs with the same andes version",
-                pin.display(),
-                pins[0].display()
-            )
-        })?);
+        maps.push(
+            pin_columns(&reference, header)
+                .ok_or_else(|| column_mismatch(pin, header, reference_pin, &reference))?,
+        );
     }
     let filled = maps
         .iter()
@@ -295,8 +346,11 @@ fn pool_pins(
 /// Where and how the models run.
 pub(crate) struct RescoreRun<'a> {
     pub(crate) backend: &'a output::PercolatorBackend,
-    /// Arguments passed to every model's Percolator run.
+    /// Arguments passed to every Percolator run, without a seed: each ensemble member gets
+    /// its own.
     pub(crate) extra: &'a [String],
+    /// Seed of the first ensemble member; member `i` uses this seed plus `i` ([`member_seeds`]).
+    pub(crate) seed: u64,
     /// A directory for the pooled PINs and Percolator's result files.
     pub(crate) dir: &'a Path,
     /// The log target of the lines written.
@@ -305,11 +359,55 @@ pub(crate) struct RescoreRun<'a> {
     pub(crate) remedy: &'static str,
 }
 
-/// The score of every row Percolator scored in the pooled PIN `pin`, targets and decoys, by
-/// pooled `SpecId`.
-fn run_model(run: &RescoreRun<'_>, pin: &Path) -> Result<HashMap<String, f64>, String> {
+/// The seeds of the ensemble members whose first seed is `base`, itself a seed the engine
+/// accepts (1 to `output::PERCOLATOR_MAX_SEED`; `--rescore-seed` and [`search_seed`] check
+/// it): `base`, `base + 1`, ..., continuing at 1 after `output::PERCOLATOR_MAX_SEED`.
+pub(crate) fn member_seeds(base: u64) -> impl Iterator<Item = u64> {
+    let max = output::PERCOLATOR_MAX_SEED;
+    debug_assert!(
+        (1..=max).contains(&base),
+        "base seed {base} outside 1..={max}"
+    );
+    (0..RESCORE_ENSEMBLE_SIZE as u64).map(move |i| (base - 1 + i) % max + 1)
+}
+
+/// The seeds `seeds` for the log, as runs of consecutive seeds: `42..51`, or
+/// `19995..20000, 1..4` where they continue at 1.
+fn seed_runs(seeds: &[u64]) -> String {
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for &s in seeds {
+        match runs.last_mut() {
+            Some((_, last)) if *last + 1 == s => *last = s,
+            _ => runs.push((s, s)),
+        }
+    }
+    runs.iter()
+        .map(|&(a, b)| {
+            if a == b {
+                a.to_string()
+            } else {
+                format!("{a}..{b}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The engine arguments of the ensemble member with `seed`: `extra` with any seed it holds
+/// replaced by `--seed <seed>`.
+fn member_args(extra: &[String], seed: u64) -> Vec<String> {
+    let mut args = extra.to_vec();
+    crate::dia::study::set_seed(&mut args, seed);
+    args
+}
+
+/// The score of every row that the Percolator run with `seed` scored in the pooled PIN `pin`,
+/// targets and decoys, by pooled `SpecId`. Both result files are read before it returns, so the
+/// next member's run can write over them.
+fn run_model(run: &RescoreRun<'_>, pin: &Path, seed: u64) -> Result<HashMap<String, f64>, String> {
+    let args = member_args(run.extra, seed);
     let mut scored =
-        output::run_percolator_pooled(run.backend, pin, run.extra).map_err(|e| format!("{e}"))?;
+        output::run_percolator_pooled(run.backend, pin, &args).map_err(|e| format!("{e}"))?;
     let decoys = output::decoy_results_path(pin);
     let text = std::fs::read_to_string(&decoys)
         .map_err(|e| format!("cannot read {}: {e}", decoys.display()))?;
@@ -317,6 +415,30 @@ fn run_model(run: &RescoreRun<'_>, pin: &Path) -> Result<HashMap<String, f64>, S
     Ok(scored
         .into_iter()
         .filter_map(|(id, psm)| psm.score.map(|s| (id, s)))
+        .collect())
+}
+
+/// The ensemble score of every row of the pooled PIN `pin`: `member(pin, seed)` runs once for
+/// each seed of [`member_seeds`]`(base)`, one after the other, and a row gets the mean of the
+/// members' scores when every member scored it, no score otherwise. The first member that fails
+/// fails the ensemble, with its seed in the error: a mean of fewer members is never used.
+fn ensemble_scores<F>(pin: &Path, base: u64, member: &mut F) -> Result<HashMap<String, f64>, String>
+where
+    F: FnMut(&Path, u64) -> Result<HashMap<String, f64>, String>,
+{
+    let mut sums: HashMap<String, (f64, usize)> = HashMap::new();
+    for seed in member_seeds(base) {
+        let scored = member(pin, seed).map_err(|e| format!("seed {seed}: {e}"))?;
+        for (id, s) in scored {
+            let e = sums.entry(id).or_insert((0.0, 0));
+            e.0 += s;
+            e.1 += 1;
+        }
+    }
+    Ok(sums
+        .into_iter()
+        .filter(|(_, (_, n))| *n == RESCORE_ENSEMBLE_SIZE)
+        .map(|(id, (sum, _))| (id, sum / RESCORE_ENSEMBLE_SIZE as f64))
         .collect())
 }
 
@@ -347,17 +469,37 @@ fn classes_with_targets<R: Rescorable>(
     with
 }
 
-/// Replace the pair score of the rows of each model's classes with the score of that model,
-/// trained on every row of `pins` (pooled, its `dropped` features left out), so that their
-/// q-values use the evidence of every CSM. Every row keeps the pair score, with one line in
-/// the log, when a PIN is missing or the pool has fewer than `MIN_POOL_DECOYS` decoys; a
-/// model's classes keep it, with a warning, when Percolator cannot train that model.
+/// Replace the pair score of the rows of each model's classes with the score of that model:
+/// the mean of `RESCORE_ENSEMBLE_SIZE` Percolator runs with the seeds of
+/// [`member_seeds`]`(run.seed)`, each trained on every row of `pins` (pooled, its `dropped`
+/// features left out), so that their q-values use the evidence of every CSM. A row that not
+/// every member scored gets `-inf`, no q-value, and is not counted in its class's FDR
+/// (`crate::xl::fdr::levels_of`). Every row keeps the pair score, with one
+/// line in the log, when a PIN is missing or the pool has fewer than `MIN_POOL_DECOYS` decoys;
+/// a model's classes keep it, with a warning, when Percolator cannot train one of its members.
 pub(crate) fn rescore_classes<R: Rescorable>(
     pins: &[PathBuf],
     rows: &mut [R],
     models: &[ClassModel],
     run: &RescoreRun<'_>,
 ) -> Result<(), Box<dyn Error>> {
+    rescore_classes_with(pins, rows, models, run, &mut |pin, seed| {
+        run_model(run, pin, seed)
+    })
+}
+
+/// [`rescore_classes`] with `member(pin, seed)` as the Percolator run of one ensemble member.
+fn rescore_classes_with<R, F>(
+    pins: &[PathBuf],
+    rows: &mut [R],
+    models: &[ClassModel],
+    run: &RescoreRun<'_>,
+    member: &mut F,
+) -> Result<(), Box<dyn Error>>
+where
+    R: Rescorable,
+    F: FnMut(&Path, u64) -> Result<HashMap<String, f64>, String>,
+{
     let target = run.target;
     let wanted: Vec<(&ClassModel, Vec<LinkClass>)> = models
         .iter()
@@ -392,6 +534,7 @@ pub(crate) fn rescore_classes<R: Rescorable>(
     } else {
         format!("{} runs", thousands(pins.len()))
     };
+    let seeds = seed_runs(&member_seeds(run.seed).collect::<Vec<_>>());
     for (model, classes) in wanted {
         let pooled = pool_pins(pins, &layout, &model.dropped, &pin)?;
         if pooled.decoys < MIN_POOL_DECOYS {
@@ -407,7 +550,7 @@ pub(crate) fn rescore_classes<R: Rescorable>(
             return Ok(());
         }
         let t = std::time::Instant::now();
-        let scored = match run_model(run, &pin) {
+        let scored = match ensemble_scores(&pin, run.seed, member) {
             Ok(s) => s,
             Err(e) => {
                 log::warn!(
@@ -441,8 +584,9 @@ pub(crate) fn rescore_classes<R: Rescorable>(
         }
         log::info!(
             target: target,
-            "{} rescored by one Percolator model trained on the {} CSMs of {trained_on}: {} \
-             CSMs ({} without a score, ranked last) [{:.1}s]",
+            "{} rescored by the mean of {RESCORE_ENSEMBLE_SIZE} Percolator models (seeds \
+             {seeds}) trained on the {} CSMs of {trained_on}: {} CSMs ({} without a \
+             score: no q-value, not counted) [{:.1}s]",
             model.what,
             thousands(pooled.rows),
             thousands(n),
@@ -455,19 +599,23 @@ pub(crate) fn rescore_classes<R: Rescorable>(
 
 /// Move to `LinkClass::InterAmbiguous` every inter-link row with a peptide that has a
 /// near-identical copy (`xl::ambiguity`) in a protein the row does not list for it.
-/// `copies_of` gives each peptide's near-copies; `source` names the proteins it searched in
-/// the log. Returns the number moved.
+/// `copies_of(peptides, cap)` gives each peptide's near-copies, at most `cap` of them: the
+/// larger of `NEAR_COPY_CAP` and one more than the most proteins a row lists for a peptide, so
+/// a full list holds a protein every row leaves out. `source` names the proteins it searched
+/// in the log. Returns the number moved.
 pub(crate) fn flag_ambiguous<R: Rescorable>(
     rows: &mut [R],
-    copies_of: impl FnOnce(&[Vec<u8>]) -> Result<Vec<Vec<String>>, String>,
+    copies_of: impl FnOnce(&[Vec<u8>], usize) -> Result<Vec<Vec<String>>, String>,
     source: &str,
     target: &'static str,
 ) -> Result<usize, String> {
     let t = std::time::Instant::now();
     let mut ids: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut peptides: Vec<Vec<u8>> = Vec::new();
+    let mut cap = NEAR_COPY_CAP;
     for r in rows.iter().filter(|r| r.link() == LinkClass::Inter) {
-        for (p, _) in r.sides() {
+        for (p, listed) in r.sides() {
+            cap = cap.max(listed.len() + 1);
             if !p.is_empty() && !ids.contains_key(p) {
                 ids.insert(p.to_vec(), peptides.len());
                 peptides.push(p.to_vec());
@@ -477,7 +625,7 @@ pub(crate) fn flag_ambiguous<R: Rescorable>(
     if peptides.is_empty() {
         return Ok(0);
     }
-    let copies = copies_of(&peptides)?;
+    let copies = copies_of(&peptides, cap)?;
     let mut n = 0;
     for r in rows.iter_mut().filter(|r| r.link() == LinkClass::Inter) {
         let ambiguous = r.sides().iter().any(|(p, listed)| {
@@ -495,7 +643,8 @@ pub(crate) fn flag_ambiguous<R: Rescorable>(
     log::info!(
         target: target,
         "{} of the inter-link CSMs have a peptide with a near-identical copy in another protein \
-         of {source}; their FDR is estimated apart (inter_ambiguous) [{:.1}s]",
+         of {source}; they are written as inter_ambiguous without a q-value and not accepted, as \
+         decoys cannot estimate their error [{:.1}s]",
         thousands(n),
         t.elapsed().as_secs_f64()
     );
@@ -615,11 +764,55 @@ fn side_of(p: &XlPeptide, prepared: &PreparedSearch) -> (Vec<u8>, Vec<String>) {
     (bare, proteins)
 }
 
+/// The seed of the first ensemble member of a search's cross-link rescoring: the seed in the
+/// user's Percolator arguments `percolator_args` (`--percolator-args`; `--seed N`, `--seed=N`
+/// or `-S N`; the first when there are several), else andes' default Percolator seed. Any seed
+/// that is not an integer from 1 to `output::PERCOLATOR_MAX_SEED` is an error, as the engine
+/// would reject it, and so is a seed flag followed by another option instead of its value.
+pub(crate) fn search_seed(percolator_args: &str) -> Result<u64, String> {
+    let user: Vec<String> = percolator_args
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    let max = output::PERCOLATOR_MAX_SEED;
+    let mut first = None;
+    for value in crate::dia::score::seed_values(&user) {
+        let seed = value
+            .parse::<u64>()
+            .ok()
+            .filter(|s| (1..=max).contains(s))
+            .ok_or_else(|| {
+                format!(
+                    "--percolator-args: --seed must be an integer from 1 to {max}, got \
+                     '{value}' (cross-link rescoring starts its {RESCORE_ENSEMBLE_SIZE} \
+                     Percolator runs at it)"
+                )
+            })?;
+        first.get_or_insert(seed);
+    }
+    Ok(first.unwrap_or_else(|| crate::dia::score::percolator_seed(&user)))
+}
+
+/// The engine arguments of a search's cross-link rescoring and the seed of its first ensemble
+/// member ([`search_seed`]), from the user's Percolator arguments `percolator_args`
+/// (`--percolator-args`): those arguments without a seed, with `--num-threads` set to
+/// `threads` unless they set it.
+fn search_engine_args(percolator_args: &str, threads: usize) -> Result<(Vec<String>, u64), String> {
+    let seed = search_seed(percolator_args)?;
+    let mut user: Vec<String> = percolator_args
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    crate::dia::study::remove_seed(&mut user);
+    Ok((output::percolator_args_with_threads(&user, threads), seed))
+}
+
 /// The scores of a search's CSMs: the pair score, or with `--rescore` the class models of
 /// [`class_models`] run on the search's PIN `pin`. Inter-links with a near-copy in another
 /// target protein of the search are moved to `InterAmbiguous` first. The engine is the one
-/// linear PSMs use (`percolator_backend`), with --threads threads and andes' default
-/// Percolator seed (42); as for PSMs, the scores can differ slightly between thread counts.
+/// linear PSMs use (`percolator_backend`), with --threads threads; the ensemble members' seeds
+/// start at andes' default Percolator seed (42), or at the `--seed` of `--percolator-args`. As
+/// for PSMs, the scores can differ slightly between thread counts.
 pub(crate) fn rescore_search(
     cli: &Cli,
     pin: &Path,
@@ -663,25 +856,14 @@ pub(crate) fn rescore_search(
         .map(|p| (p.accession.as_str(), p.sequence.as_slice()));
     flag_ambiguous(
         &mut rows,
-        |peptides| {
-            Ok(crate::xl::ambiguity::near_copies_in(
-                targets,
-                peptides,
-                NEAR_COPY_CAP,
-            ))
-        },
+        |peptides, cap| Ok(crate::xl::ambiguity::near_copies_in(targets, peptides, cap)),
         "the searched database",
         "xl",
     )?;
     let scratch = crate::cli::dir_or_output_dir(cli.temp_dir.as_deref(), pin);
     let backend = crate::search::percolator_backend(cli, &scratch)?;
     log::info!(target: "xl", "Percolator backend = {}", backend.describe());
-    let user_args: Vec<String> = cli
-        .percolator_args
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    let extra = output::percolator_args_with_threads(&user_args, cli.threads);
+    let (extra, seed) = search_engine_args(&cli.percolator_args, cli.threads)?;
     let dir = tempfile::Builder::new()
         .prefix("andes-xl-rescore-")
         .tempdir_in(&scratch)
@@ -694,6 +876,7 @@ pub(crate) fn rescore_search(
         &RescoreRun {
             backend: &backend,
             extra: &extra,
+            seed,
             dir: dir.path(),
             target: "xl",
             remedy: match backend {

@@ -69,6 +69,11 @@ jobs:
         # and always-on contracts (feature names, PeptDeep packing, manifests).
         run: cargo test -p onnx-infer --release --features tract
 
+      - name: SCIEX .wiff reader (sciex feature)
+        # The native .wiff reader is behind the opt-in `sciex` feature, so the default
+        # workspace build and test above do not compile it.
+        run: cargo test --release -p input -p andes --features andes/sciex
+
   lint:
     name: Lint (clippy + rustfmt)
     runs-on: ubuntu-latest
@@ -97,6 +102,9 @@ jobs:
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      - name: clippy (sciex feature)
+        run: cargo clippy --locked --workspace --all-targets --features andes/sciex -- -D warnings
+
   benchmarks:
     name: Benchmarks (Python)
     runs-on: ubuntu-latest
@@ -123,6 +131,9 @@ jobs:
       - name: Entrapment rules
         run: python3 -I docs/benchmarks/tests/test_entrap.py
 
+      - name: Sage analyzer
+        run: python3 -I docs/benchmarks/tests/test_analyze_sage.py
+
       - name: ProteoBench converter
         run: python3 -I docs/benchmarks/tests/test_proteobench_convert.py
 
@@ -143,5 +154,5 @@ jobs:
         working-directory: docs/benchmarks/xl/quant
 
       - name: Cross-link benchmark scorer
-        run: python3 tests/test_eval.py
+        run: python3 tests/test_eval.py && python3 tests/test_rescore_seeds.py && python3 tests/test_added.py
         working-directory: docs/benchmarks/xl

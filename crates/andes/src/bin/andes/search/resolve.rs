@@ -61,6 +61,7 @@ pub(super) struct RunInputs {
     pub(super) is_mzml: bool,
     pub(super) is_raw: bool,
     pub(super) is_d: bool,
+    pub(super) is_wiff: bool,
     pub(super) is_mgf: bool,
     pub(super) detected_activation: Option<ActivationMethod>,
     pub(super) detected_instrument: Option<InstrumentType>,
@@ -102,7 +103,8 @@ pub(super) fn resolve_search_params(
 ) -> Result<ResolvedSearch, Box<dyn std::error::Error>> {
     let spectrum_paths = &cli.spectrum;
     let spectrum_path: PathBuf = spectrum_paths[0].clone();
-    let (is_mzml, is_raw, is_d) = (inputs.is_mzml, inputs.is_raw, inputs.is_d);
+    let (is_mzml, is_raw, is_d, is_wiff) =
+        (inputs.is_mzml, inputs.is_raw, inputs.is_d, inputs.is_wiff);
     let acquisition = &inputs.acquisition;
     let param = &model.param;
     let scorer = &model.scorer;
@@ -135,11 +137,11 @@ pub(super) fn resolve_search_params(
     let iso_default = if cli.glyco { (0, 2) } else { (-1, 2) };
     let (iso_min, iso_max) = cli.isotope_error.unwrap_or(iso_default);
     params.isotope_error_range = iso_min..=iso_max;
-    let has_ms1 = is_mzml || is_raw || is_d;
+    let has_ms1 = is_mzml || is_raw || is_d || is_wiff;
     let chimeric_active = cli.chimeric && has_ms1;
     if cli.chimeric && !has_ms1 {
         log::warn!(target: "search",
-            "--chimeric requires MS1 data (mzML, Thermo .raw or Bruker .d); the input \
+            "--chimeric requires MS1 data (mzML, Thermo .raw, Bruker .d or SCIEX .wiff); the input \
              is MGF, so the co-isolation cascade is disabled and the search runs normally."
         );
     }
@@ -151,9 +153,9 @@ pub(super) fn resolve_search_params(
     }
     params.chimeric = chimeric_active;
     if cli.dia {
-        if !(is_mzml || is_raw || is_d) {
+        if !(is_mzml || is_raw || is_d || is_wiff) {
             return Err(
-                "--dia needs mzML, Thermo .raw or Bruker .d input (isolation windows and MS1)"
+                "--dia needs mzML, Thermo .raw, Bruker .d or SCIEX .wiff input (isolation windows and MS1)"
                     .into(),
             );
         }
@@ -304,8 +306,8 @@ fn resolve_mono(cli: &Cli, has_ms1: bool, spectrum_path: &std::path::Path) -> (b
         && !mono_active
     {
         log::warn!(target: "search",
-            "--precursor-mono auto needs an input with MS1 (mzML, Thermo .raw or \
-             Bruker .d); \
+            "--precursor-mono auto needs an input with MS1 (mzML, Thermo .raw, \
+             Bruker .d or SCIEX .wiff); \
              {} has none — precursors are left as recorded.",
             spectrum_path.display()
         );
@@ -414,6 +416,18 @@ fn apply_open_search(
     retrieval_excluded: Option<&str>,
     params: &mut SearchParams,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if cli.open_search_fdr == crate::cli::OpenFdrMode::Offset {
+        if !cli.open_search {
+            return Err("--open-search-fdr offset needs --open-search".into());
+        }
+        if !cli.rescore {
+            return Err(
+                "--open-search-fdr offset needs --rescore: the grouped q is computed in the \
+                 in-process rescorer, and an external Percolator cannot apply it"
+                    .into(),
+            );
+        }
+    }
     if cli.open_search {
         if !use_index {
             let why = retrieval_excluded.unwrap_or("it was disabled with --fragment-index off");

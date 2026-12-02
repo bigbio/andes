@@ -1,0 +1,360 @@
+use std::sync::Mutex;
+
+use super::*;
+use crate::folds::HashMix;
+use crate::seed::SeedScheme;
+
+const FOLDS: HashedFolds = HashedFolds {
+    k: 3,
+    seed: 5,
+    mix: HashMix::Splitmix,
+};
+
+/// With a zero root, the DIA scheme gives fold `f` of round `r` the seed `r << 8 ^ f`, so the
+/// stub learner can tell which fit it is.
+const SEEDS: Seeds = Seeds {
+    root: 0,
+    scheme: SeedScheme::DiaV1,
+};
+
+fn fold_round(seed: u64) -> (usize, usize) {
+    ((seed & 0xff) as usize, (seed >> 8) as usize)
+}
+
+struct Seen {
+    seed: u64,
+    groups: Vec<u32>,
+    labels: Vec<bool>,
+    warm: Option<f32>,
+}
+
+/// A learner whose model is the mean of feature 0 over its positive rows and whose score is
+/// feature 0 minus that mean; it fails the fits `fail(fold, round)` with a constant score.
+struct Stub {
+    fail: fn(usize, usize) -> bool,
+    seen: Mutex<Vec<Seen>>,
+}
+
+impl Stub {
+    fn new(fail: fn(usize, usize) -> bool) -> Stub {
+        Stub {
+            fail,
+            seen: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Learner for Stub {
+    type Model = f32;
+
+    fn name(&self) -> &'static str {
+        "stub"
+    }
+
+    fn fit(&self, view: &TrainView<'_>, warm: Option<&f32>, seed: u64) -> Result<f32, FitError> {
+        self.seen.lock().unwrap().push(Seen {
+            seed,
+            groups: view.group.to_vec(),
+            labels: view.label.to_vec(),
+            warm: warm.copied(),
+        });
+        let (fold, round) = fold_round(seed);
+        if (self.fail)(fold, round) {
+            return Err(FitError::ConstantScore);
+        }
+        let pos: Vec<f32> = (0..view.rows.len())
+            .filter(|&k| view.label[k])
+            .map(|k| view.rows.row(k)[0])
+            .collect();
+        Ok(pos.iter().sum::<f32>() / pos.len().max(1) as f32)
+    }
+
+    fn score(&self, model: &f32, rows: &RowsView<'_>, out: &mut [f32]) {
+        for (k, o) in out.iter_mut().enumerate() {
+            *o = rows.row(k)[0] - model;
+        }
+    }
+}
+
+fn never(_: usize, _: usize) -> bool {
+    false
+}
+
+fn no_q(_: &[f32], _: &[bool]) -> Vec<f64> {
+    Vec::new()
+}
+
+fn sign_q(s: &[f32], _: &[bool]) -> Vec<f64> {
+    s.iter().map(|&v| if v >= 0.0 { 0.0 } else { 1.0 }).collect()
+}
+
+struct Data {
+    x: Vec<f32>,
+    unit: Vec<u64>,
+    target: Vec<bool>,
+    group: Vec<u32>,
+}
+
+fn data(n: usize, offset: f32) -> Data {
+    Data {
+        x: (0..n)
+            .flat_map(|i| [((i * 37) % 101) as f32 * 0.01 + offset, 1.0])
+            .collect(),
+        unit: (0..n as u64).collect(),
+        target: (0..n).map(|i| i % 3 != 0).collect(),
+        group: (0..n as u32).collect(),
+    }
+}
+
+impl Data {
+    fn member(&self) -> Member<'_> {
+        Member {
+            x: &self.x,
+            nf: 2,
+            unit: &self.unit,
+            target: &self.target,
+            group: &self.group,
+        }
+    }
+
+    fn rows(&self) -> Vec<&[f32]> {
+        self.x.chunks(2).collect()
+    }
+}
+
+fn round(select: Select, warm: bool) -> Round {
+    Round { select, warm }
+}
+
+fn schedule<'a>(
+    rounds: Vec<Round>,
+    on_failure: OnFailure,
+    q: &'a (dyn Fn(&[f32], &[bool]) -> Vec<f64> + Sync),
+    names: &'a [String],
+) -> Schedule<'a> {
+    Schedule {
+        task: "test",
+        rounds,
+        on_failure,
+        q,
+        feature_names: names,
+    }
+}
+
+fn one_round(d: &Data) -> Fitted<f32> {
+    let names: Vec<String> = Vec::new();
+    let sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &sign_q,
+        &names,
+    );
+    train(&Stub::new(never), &[d.member()], FOLDS, &sched, &SEEDS).unwrap()
+}
+
+#[test]
+fn each_fit_sees_only_rows_outside_its_fold() {
+    let d = data(300, 0.0);
+    let stub = Stub::new(never);
+    let names: Vec<String> = Vec::new();
+    let sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &no_q,
+        &names,
+    );
+    let fitted = train(&stub, &[d.member()], FOLDS, &sched, &SEEDS).unwrap();
+    let seen = stub.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(fitted.records.len(), 3);
+    for s in seen.iter() {
+        let (fold, _) = fold_round(s.seed);
+        let want = (0..300u64).filter(|&i| FOLDS.fold_of(i) != fold).count();
+        assert!(want > 0);
+        assert_eq!(s.groups.len(), want);
+        assert!(s.groups.iter().all(|&g| FOLDS.fold_of(u64::from(g)) != fold));
+        assert!(s.labels.iter().zip(&s.groups).all(|(&l, &g)| l == d.target[g as usize]));
+    }
+}
+
+#[test]
+fn members_average_in_member_order() {
+    let ds = [data(300, 0.0), data(300, 0.37), data(300, 1.1)];
+    let members: Vec<Member<'_>> = ds.iter().map(Data::member).collect();
+    let stub = Stub::new(never);
+    let names: Vec<String> = Vec::new();
+    let sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &no_q,
+        &names,
+    );
+    let fitted = train(&stub, &members, FOLDS, &sched, &SEEDS).unwrap();
+    assert!(fitted.held.is_none());
+    let rows = ds[0].rows();
+    let got = fitted.score(&stub, &ds[0].unit, &rows);
+    for (i, g) in got.iter().enumerate() {
+        let m = &fitted.models[FOLDS.fold_of(i as u64)];
+        assert_eq!(m.len(), 3);
+        assert!(m[0] != m[1] && m[1] != m[2]);
+        let s: Vec<f32> = m.iter().map(|mean| rows[i][0] - mean).collect();
+        let want = ((s[0] + s[1]) + s[2]) / 3.0;
+        assert_eq!(g.map(f32::to_bits), Some(want.to_bits()));
+    }
+}
+
+#[test]
+fn fold_with_all_members_failed_scores_none() {
+    for n_members in [1usize, 2] {
+        let ds: Vec<Data> = (0..n_members).map(|m| data(300, m as f32)).collect();
+        let members: Vec<Member<'_>> = ds.iter().map(Data::member).collect();
+        let stub = Stub::new(|fold, _| fold == 1);
+        let names: Vec<String> = Vec::new();
+        let sched = schedule(
+            vec![round(Select::AllTargets, false)],
+            OnFailure::ReportFold,
+            &no_q,
+            &names,
+        );
+        let fitted = train(&stub, &members, FOLDS, &sched, &SEEDS).unwrap();
+        let want = if n_members == 1 {
+            "fold 1: constant score"
+        } else {
+            "member 0: fold 1: constant score; member 1: fold 1: constant score"
+        };
+        assert_eq!(fitted.failed, vec![want.to_string()]);
+        let rows = ds[0].rows();
+        let got = fitted.score(&stub, &ds[0].unit, &rows);
+        for (i, g) in got.iter().enumerate() {
+            assert_eq!(g.is_none(), FOLDS.fold_of(i as u64) == 1, "row {i}");
+        }
+        if n_members == 1 {
+            let held = fitted.held.unwrap();
+            for (i, h) in held.iter().enumerate() {
+                assert_eq!(h.is_nan(), FOLDS.fold_of(i as u64) == 1, "row {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn targets_at_q_selects_from_previous_round() {
+    let d = data(300, 0.0);
+    let held0 = one_round(&d).held.unwrap();
+    let stub = Stub::new(never);
+    let names: Vec<String> = Vec::new();
+    let rounds = vec![round(Select::AllTargets, false), round(Select::TargetsAtQ(0.5), false)];
+    let sched = schedule(rounds, OnFailure::ReportFold, &sign_q, &names);
+    let fitted = train(&stub, &[d.member()], FOLDS, &sched, &SEEDS).unwrap();
+    assert_eq!(fitted.rounds_done, 2);
+    let seen = stub.seen.lock().unwrap();
+    let second: Vec<&Seen> = seen.iter().filter(|s| fold_round(s.seed).1 == 1).collect();
+    assert_eq!(second.len(), 3);
+    for s in second {
+        let fold = fold_round(s.seed).0;
+        let outside: Vec<usize> = (0..300).filter(|&i| FOLDS.fold_of(i as u64) != fold).collect();
+        let want: Vec<u32> = outside
+            .iter()
+            .filter(|&&i| !d.target[i] || held0[i] >= 0.0)
+            .map(|&i| i as u32)
+            .collect();
+        assert!(want.len() < outside.len(), "some targets are left out");
+        assert_eq!(s.groups, want);
+        assert!(s.labels.iter().zip(&s.groups).all(|(&l, &g)| l == d.target[g as usize]));
+    }
+}
+
+#[test]
+fn warm_start_passes_previous_fold_model() {
+    let d = data(300, 0.0);
+    let models0 = one_round(&d).models;
+    let stub = Stub::new(never);
+    let names: Vec<String> = Vec::new();
+    let rounds = vec![round(Select::AllTargets, false), round(Select::AllTargets, true)];
+    let sched = schedule(rounds, OnFailure::ReportFold, &sign_q, &names);
+    train(&stub, &[d.member()], FOLDS, &sched, &SEEDS).unwrap();
+    let seen = stub.seen.lock().unwrap();
+    assert_eq!(seen.len(), 6);
+    for s in seen.iter() {
+        let (fold, r) = fold_round(s.seed);
+        let want = (r == 1).then(|| models0[fold][0]);
+        assert_eq!(s.warm.map(f32::to_bits), want.map(f32::to_bits));
+    }
+}
+
+#[test]
+fn stop_keep_previous_returns_last_good_round() {
+    let d = data(300, 0.0);
+    let first = one_round(&d);
+    let names: Vec<String> = Vec::new();
+    let rounds = || vec![round(Select::AllTargets, false), round(Select::AllTargets, true)];
+    let sched = schedule(rounds(), OnFailure::StopKeepPrevious, &sign_q, &names);
+    let fitted = train(&Stub::new(|_, r| r == 1), &[d.member()], FOLDS, &sched, &SEEDS).unwrap();
+    assert_eq!(fitted.rounds_done, 1);
+    assert_eq!(fitted.held, first.held);
+    assert_eq!(fitted.models, first.models);
+    assert_eq!(fitted.failed.len(), 3);
+    let sched = schedule(rounds(), OnFailure::StopKeepPrevious, &sign_q, &names);
+    let fitted = train(&Stub::new(|_, r| r == 0), &[d.member()], FOLDS, &sched, &SEEDS).unwrap();
+    assert_eq!(fitted.rounds_done, 0);
+    assert!(fitted.held.is_none());
+    assert!(fitted.models.iter().all(Vec::is_empty));
+    assert_eq!(fitted.failed.len(), 3);
+}
+
+#[test]
+fn error_rule_fails_on_a_fold_without_a_model() {
+    let d = data(300, 0.0);
+    let names: Vec<String> = Vec::new();
+    let sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::Error,
+        &no_q,
+        &names,
+    );
+    let got = train(&Stub::new(|f, _| f == 2), &[d.member()], FOLDS, &sched, &SEEDS);
+    assert!(matches!(got, Err(TrainError::FoldFailed(e)) if e == "fold 2: constant score"));
+}
+
+#[test]
+fn rounds_need_one_member() {
+    let ds = [data(30, 0.0), data(30, 1.0)];
+    let members: Vec<Member<'_>> = ds.iter().map(Data::member).collect();
+    let names: Vec<String> = Vec::new();
+    let rounds = vec![round(Select::AllTargets, false), round(Select::TargetsAtQ(0.5), true)];
+    let sched = schedule(rounds, OnFailure::ReportFold, &sign_q, &names);
+    let got = train(&Stub::new(never), &members, FOLDS, &sched, &SEEDS);
+    assert!(matches!(got, Err(TrainError::RoundsNeedOneMember)));
+}
+
+#[test]
+fn same_bytes_at_one_and_many_threads() {
+    let ds = [data(20_000, 0.0), data(20_000, 0.37), data(20_000, 1.1)];
+    let members: Vec<Member<'_>> = ds.iter().map(Data::member).collect();
+    let rows = ds[0].rows();
+    let names: Vec<String> = Vec::new();
+    let sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &no_q,
+        &names,
+    );
+    let run = |threads: usize| -> Vec<Option<u32>> {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            let stub = Stub::new(never);
+            let fitted = train(&stub, &members, FOLDS, &sched, &SEEDS).unwrap();
+            fitted
+                .score(&stub, &ds[0].unit, &rows)
+                .into_iter()
+                .map(|s| s.map(f32::to_bits))
+                .collect()
+        })
+    };
+    let one = run(1);
+    assert!(one.iter().all(Option::is_some));
+    assert_eq!(one, run(8));
+}

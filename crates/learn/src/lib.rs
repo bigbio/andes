@@ -21,6 +21,7 @@ pub mod seed;
 pub mod store;
 pub mod strata;
 pub mod tdc;
+pub mod train;
 pub mod walk;
 
 /// A PSM's row number in the PIN. A PIN holds fewer than 2^32 PSMs, so index lists that scale

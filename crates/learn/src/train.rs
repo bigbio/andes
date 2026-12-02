@@ -1,0 +1,374 @@
+//! The cross-fitted training loop of every target-decoy learner: rounds that select their
+//! positives from the previous round's held-out scores, an optional warm start from the same
+//! fold's previous model, bagged members averaged per fold, and the task's rule for a fold
+//! without a model.
+
+use std::time::Instant;
+
+use rayon::prelude::*;
+
+use crate::cv::{cross_fit_with, score_held_with};
+use crate::folds::HashedFolds;
+use crate::learner::{FitError, Learner, RowsView, TrainView};
+use crate::record::{log_summary, FitRecord};
+use crate::seed::{Purpose, Seeds};
+
+/// Rows per parallel scoring chunk.
+pub const SCORE_BATCH: usize = 4096;
+
+/// The training rows of one member: `x` row-major with `nf` features a row, and per row the
+/// unit that decides its fold, whether it is a target, and its sampling group.
+pub struct Member<'a> {
+    pub x: &'a [f32],
+    pub nf: usize,
+    pub unit: &'a [u64],
+    pub target: &'a [bool],
+    pub group: &'a [u32],
+}
+
+/// Which targets a round trains on as positives. Decoys are always negatives.
+pub enum Select {
+    /// Every target.
+    AllTargets,
+    /// Targets whose q-value from the previous round's held-out scores is at most the cut;
+    /// every target in the first round. Targets not selected are left out of training.
+    TargetsAtQ(f64),
+}
+
+/// One round of the schedule.
+pub struct Round {
+    pub select: Select,
+    /// Continue each fold's fit from the same fold's model of the previous round.
+    pub warm: bool,
+}
+
+/// What a fold without a model means for the task.
+pub enum OnFailure {
+    /// The fold is reported and the live folds go on.
+    ReportFold,
+    /// Training stops and keeps the previous round (nothing in the first round).
+    StopKeepPrevious,
+    /// Training fails.
+    Error,
+}
+
+/// The rounds of a task, its failure rule, its q-value function (of the held-out scores and
+/// the target flags) and the feature names given to the learner.
+pub struct Schedule<'a> {
+    pub task: &'static str,
+    pub rounds: Vec<Round>,
+    pub on_failure: OnFailure,
+    pub q: &'a (dyn Fn(&[f32], &[bool]) -> Vec<f64> + Sync),
+    pub feature_names: &'a [String],
+}
+
+/// The result of training: the fold map, the models of each fold (members that fitted, in
+/// member order), the failed folds' messages, the held-out scores of a single-member schedule
+/// (NaN for rows of a fold without a model), the rounds kept and the fit records.
+pub struct Fitted<M> {
+    pub folds: HashedFolds,
+    pub models: Vec<Vec<M>>,
+    pub failed: Vec<String>,
+    pub held: Option<Vec<f32>>,
+    pub rounds_done: usize,
+    pub records: Vec<FitRecord>,
+}
+
+/// Why training gave no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrainError {
+    /// A schedule of several rounds was given several members.
+    RoundsNeedOneMember,
+    /// A fold had no model and the schedule's rule is [`OnFailure::Error`].
+    FoldFailed(String),
+}
+
+/// The fits of one round by fold, members in order, each with its record.
+type Fits<M> = Vec<Vec<(Result<M, FitError>, FitRecord)>>;
+
+/// The models of each fold of a round and the round's held-out scores.
+type Kept<M> = (Vec<Vec<M>>, Option<Vec<f32>>);
+
+/// What every fit of a training run shares.
+struct Job<'s, 'a, L: Learner> {
+    learner: &'s L,
+    members: &'s [Member<'a>],
+    fold_of: &'s [Vec<usize>],
+    sched: &'s Schedule<'a>,
+    seeds: &'s Seeds,
+}
+
+impl<L: Learner> Job<'_, '_, L> {
+    /// The fit of fold `f`, member `m`, round `round`, on the member's rows outside the fold:
+    /// decoys, and targets that are `selected` (all of them without a selection).
+    fn fit(
+        &self,
+        f: usize,
+        m: usize,
+        round: usize,
+        selected: Option<&[bool]>,
+        warm: Option<&L::Model>,
+    ) -> (Result<L::Model, FitError>, FitRecord) {
+        let member = &self.members[m];
+        let fold_of = &self.fold_of[m];
+        let at: Vec<usize> = (0..fold_of.len())
+            .filter(|&i| {
+                fold_of[i] != f && (!member.target[i] || selected.is_none_or(|s| s[i]))
+            })
+            .collect();
+        let label: Vec<bool> = at.iter().map(|&i| member.target[i]).collect();
+        let group: Vec<u32> = at.iter().map(|&i| member.group[i]).collect();
+        let view = TrainView {
+            rows: RowsView::Dense {
+                x: member.x,
+                nf: member.nf,
+                at: &at,
+            },
+            label: &label,
+            group: &group,
+            feature_names: self.sched.feature_names,
+        };
+        let seed = self.seeds.of(Purpose::Fit {
+            fold: f,
+            round,
+            member: m,
+        });
+        let start = Instant::now();
+        let fit = self.learner.fit(&view, warm, seed);
+        let fit_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let record = FitRecord {
+            task: self.sched.task,
+            learner: self.learner.name(),
+            fold: f,
+            round,
+            member: m,
+            rows: at.len(),
+            positives: label.iter().filter(|&&p| p).count(),
+            features: member.nf,
+            fit_ms,
+            data_bytes: self.learner.data_bytes(&view),
+        };
+        (fit, record)
+    }
+}
+
+/// The targets of the single member selected by `select` from the previous round's held-out
+/// scores, or `None` when every target trains.
+fn selection(
+    select: &Select,
+    held: Option<&[f32]>,
+    members: &[Member<'_>],
+    q: &(dyn Fn(&[f32], &[bool]) -> Vec<f64> + Sync),
+) -> Option<Vec<bool>> {
+    let (Select::TargetsAtQ(cut), Some(held), Some(m)) = (select, held, members.first()) else {
+        return None;
+    };
+    let q = q(held, m.target);
+    Some(
+        m.target
+            .iter()
+            .zip(&q)
+            .map(|(&t, &q)| t && q <= *cut)
+            .collect(),
+    )
+}
+
+/// The fits of one round sorted into the models of each fold and the messages of the folds
+/// without a model; a fold that lost only some members is logged and averages the others.
+fn sort_fits<M>(
+    fits: Fits<M>,
+    members: usize,
+    records: &mut Vec<FitRecord>,
+) -> (Vec<Vec<M>>, Vec<String>) {
+    let k = fits.len();
+    let mut models: Vec<Vec<M>> = (0..k).map(|_| Vec::new()).collect();
+    let mut errors: Vec<Vec<String>> = vec![Vec::new(); k];
+    for (f, by_member) in fits.into_iter().enumerate() {
+        for (m, (fit, record)) in by_member.into_iter().enumerate() {
+            records.push(record);
+            match fit {
+                Ok(model) => models[f].push(model),
+                Err(e) if members == 1 => errors[f].push(format!("fold {f}: {e}")),
+                Err(e) => errors[f].push(format!("member {m}: fold {f}: {e}")),
+            }
+        }
+    }
+    let mut failed = Vec::new();
+    for (f, e) in errors.into_iter().enumerate() {
+        if e.is_empty() {
+            continue;
+        }
+        if models[f].is_empty() {
+            failed.push(e.join("; "));
+        } else {
+            log::warn!(
+                target: "mbr",
+                "fold {f}: {} of {members} classifier members failed, the fold averages the others ({})",
+                e.len(),
+                e.join("; ")
+            );
+        }
+    }
+    (models, failed)
+}
+
+/// Writes into `out` the mean of the scores of `models`: the first model's scores, plus each
+/// further model's in order, divided by the model count (no division for one model).
+fn mean_into<M>(models: &[M], out: &mut [f32], mut score: impl FnMut(&M, &mut [f32])) {
+    let Some((first, rest)) = models.split_first() else {
+        return;
+    };
+    score(first, out);
+    if rest.is_empty() {
+        return;
+    }
+    let mut tmp = vec![0.0f32; out.len()];
+    for m in rest {
+        score(m, &mut tmp);
+        for (o, v) in out.iter_mut().zip(&tmp) {
+            *o += v;
+        }
+    }
+    let n = models.len() as f32;
+    for o in out.iter_mut() {
+        *o /= n;
+    }
+}
+
+/// The held-out score of every row of `member`, by its own fold's models; NaN for the rows of
+/// a fold without a model.
+fn held_scores<L: Learner>(
+    learner: &L,
+    member: &Member<'_>,
+    folds: &HashedFolds,
+    models: &[Vec<L::Model>],
+) -> Vec<f32> {
+    let n = member.unit.len();
+    let mut out = vec![f32::NAN; n];
+    let live = |f: usize| models.get(f).is_some_and(|m| !m.is_empty());
+    score_held_with(folds, n, |i| member.unit[i], live, |f, at| {
+        let fold_models = &models[f];
+        let mut s = vec![0.0f32; at.len()];
+        at.par_chunks(SCORE_BATCH)
+            .zip(s.par_chunks_mut(SCORE_BATCH))
+            .for_each(|(a, o)| {
+                let rows = RowsView::Dense {
+                    x: member.x,
+                    nf: member.nf,
+                    at: a,
+                };
+                mean_into(fold_models, o, |m, dst| learner.score(m, &rows, dst));
+            });
+        for (&i, v) in at.iter().zip(s) {
+            out[i] = v;
+        }
+    });
+    out
+}
+
+/// Trains `learner` on `members` over the folds `folds` by the schedule `sched`, with the fit
+/// seeds `seeds.of(Purpose::Fit { fold, round, member })`.
+///
+/// The fit of fold `f` trains on the member's rows outside fold `f`. A failed fit is reported
+/// as `fold {f}: {error}`, or `member {m}: fold {f}: {error}` with several members; a fold
+/// without a model joins `failed`, and the schedule's [`OnFailure`] decides what follows.
+pub fn train<L: Learner>(
+    learner: &L,
+    members: &[Member<'_>],
+    folds: HashedFolds,
+    sched: &Schedule<'_>,
+    seeds: &Seeds,
+) -> Result<Fitted<L::Model>, TrainError> {
+    if sched.rounds.len() > 1 && members.len() > 1 {
+        return Err(TrainError::RoundsNeedOneMember);
+    }
+    let k = folds.k.max(1);
+    let fold_of: Vec<Vec<usize>> = members
+        .iter()
+        .map(|m| m.unit.iter().map(|&u| folds.fold_of(u)).collect())
+        .collect();
+    let job = Job {
+        learner,
+        members,
+        fold_of: &fold_of,
+        sched,
+        seeds,
+    };
+    let mut records = Vec::new();
+    let mut last: Option<Kept<L::Model>> = None;
+    let mut failed = Vec::new();
+    let mut rounds_done = 0;
+    for (r, round) in sched.rounds.iter().enumerate() {
+        let previous_held = last.as_ref().and_then(|(_, h)| h.as_deref());
+        let selected = selection(&round.select, previous_held, members, sched.q);
+        let warm = if round.warm {
+            last.as_ref().map(|(m, _)| m.as_slice())
+        } else {
+            None
+        };
+        let fits = cross_fit_with(k, members.len(), |f, m| {
+            let warm = warm.and_then(|w| w.get(f)).and_then(|fold| fold.get(m));
+            job.fit(f, m, r, selected.as_deref(), warm)
+        });
+        let (models, round_failed) = sort_fits(fits, members.len(), &mut records);
+        if !round_failed.is_empty() {
+            match sched.on_failure {
+                OnFailure::ReportFold => {}
+                OnFailure::Error => return Err(TrainError::FoldFailed(round_failed.join("; "))),
+                OnFailure::StopKeepPrevious => {
+                    failed = round_failed;
+                    break;
+                }
+            }
+        }
+        let held =
+            (members.len() == 1).then(|| held_scores(learner, &members[0], &folds, &models));
+        last = Some((models, held));
+        failed = round_failed;
+        rounds_done = r + 1;
+    }
+    log_summary(&records);
+    let (models, held) = last.unwrap_or_else(|| ((0..k).map(|_| Vec::new()).collect(), None));
+    Ok(Fitted {
+        folds,
+        models,
+        failed,
+        held,
+        rounds_done,
+        records,
+    })
+}
+
+impl<M: Send + Sync> Fitted<M> {
+    /// The score of each of `rows` (unit `unit[i]` for row `i`) by its own fold's models,
+    /// averaged over the members in member order; `None` for a row of a fold without a model.
+    pub fn score<L: Learner<Model = M>>(
+        &self,
+        learner: &L,
+        unit: &[u64],
+        rows: &[&[f32]],
+    ) -> Vec<Option<f32>> {
+        let mut out = vec![None; rows.len()];
+        let live = |f: usize| self.models.get(f).is_some_and(|m| !m.is_empty());
+        score_held_with(&self.folds, rows.len(), |i| unit[i], live, |f, at| {
+            let fold_models = &self.models[f];
+            let batch: Vec<&[f32]> = at.iter().map(|&i| rows[i]).collect();
+            let mut s = vec![0.0f32; at.len()];
+            batch
+                .par_chunks(SCORE_BATCH)
+                .zip(s.par_chunks_mut(SCORE_BATCH))
+                .for_each(|(b, o)| {
+                    let view = RowsView::Refs { rows: b };
+                    mean_into(fold_models, o, |m, dst| learner.score(m, &view, dst));
+                });
+            for (&i, v) in at.iter().zip(s) {
+                out[i] = Some(v);
+            }
+        });
+        out
+    }
+}
+
+#[cfg(test)]
+#[path = "train/tests/train.rs"]
+mod tests;

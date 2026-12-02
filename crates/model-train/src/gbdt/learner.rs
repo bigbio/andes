@@ -3,6 +3,7 @@
 //! trees, and scores rows with the batch predictor.
 
 use learn::learner::{FitError, Learner, RowsView, TrainView};
+use learn::train::Sample;
 use scoring_crate::gbdt::GbdtPeakModel;
 
 use super::train::{train_gbdt, train_gbdt_from, Dataset, TrainParams};
@@ -19,29 +20,34 @@ impl Learner for Gbdt {
         "gbdt"
     }
 
-    /// Fails without training when the rows are single-class, and after training when the
-    /// trainer fails or the model has no tree.
-    fn fit(
+    /// Builds the training [`Dataset`] in one pass over the view's rows; fails without
+    /// training when the rows are single-class, and after training when the trainer fails or
+    /// the model has no tree.
+    fn fit<S: Sample>(
         &self,
-        view: &TrainView<'_>,
+        view: &TrainView<'_, S>,
         warm: Option<&GbdtPeakModel>,
         seed: u64,
     ) -> Result<GbdtPeakModel, FitError> {
-        let n = view.label.len();
-        let pos = view.label.iter().filter(|&&p| p).count();
+        let mut x = Vec::new();
+        let mut y = Vec::new();
+        let mut groups = Vec::new();
+        let mut pos = 0usize;
+        view.for_each(|row, label, group| {
+            x.extend_from_slice(row);
+            y.push(u8::from(label));
+            groups.push(group);
+            pos += usize::from(label);
+        });
+        let n = y.len();
         if pos == 0 || pos == n {
             return Err(FitError::SingleClass { pos, n });
         }
-        let nf = view.rows.nf();
-        let mut x = Vec::with_capacity(view.rows.len() * nf);
-        for k in 0..view.rows.len() {
-            x.extend_from_slice(view.rows.row(k));
-        }
         let ds = Dataset {
             x,
-            y: view.label.iter().map(|&l| u8::from(l)).collect(),
-            groups: view.group.to_vec(),
-            n_features: nf,
+            y,
+            groups,
+            n_features: view.nf(),
             feature_names: view.feature_names.to_vec(),
         };
         let trained = match warm {
@@ -64,9 +70,8 @@ impl Learner for Gbdt {
     }
 
     /// The features, labels and groups of the training [`Dataset`].
-    fn data_bytes(&self, view: &TrainView<'_>) -> u64 {
-        let (n, nf) = (view.rows.len(), view.rows.nf());
-        (4 * n * nf + n + 4 * n) as u64
+    fn data_bytes(&self, rows: usize, nf: usize) -> u64 {
+        (4 * rows * nf + rows + 4 * rows) as u64
     }
 }
 
@@ -78,7 +83,34 @@ mod tests {
 
     const NF: usize = 6;
 
-    fn synthetic(n: usize) -> (Vec<f32>, Vec<bool>, Vec<u32>) {
+    struct Flat {
+        x: Vec<f32>,
+        label: Vec<bool>,
+        group: Vec<u32>,
+    }
+
+    impl Sample for Flat {
+        fn len(&self) -> usize {
+            self.label.len()
+        }
+        fn nf(&self) -> usize {
+            NF
+        }
+        fn row(&self, i: usize) -> &[f32] {
+            &self.x[i * NF..(i + 1) * NF]
+        }
+        fn unit(&self, i: usize) -> u64 {
+            i as u64
+        }
+        fn is_target(&self, i: usize) -> bool {
+            self.label[i]
+        }
+        fn group(&self, i: usize) -> u32 {
+            self.group[i]
+        }
+    }
+
+    fn synthetic(n: usize) -> Flat {
         let mut state = 7u64;
         let mut unit = || (splitmix64_next(&mut state) >> 11) as f32 / (1u64 << 53) as f32;
         let label: Vec<bool> = (0..n).map(|i| i % 2 == 0).collect();
@@ -90,7 +122,7 @@ mod tests {
             }
         }
         let group = (0..n as u32).map(|i| i / 2).collect();
-        (x, label, group)
+        Flat { x, label, group }
     }
 
     fn bits(v: &[f32]) -> Vec<u32> {
@@ -100,23 +132,20 @@ mod tests {
     #[test]
     fn adapter_equals_direct_training() {
         let n = 500;
-        let (x, label, group) = synthetic(n);
+        let sample = synthetic(n);
         let names = indexed_feature_names(NF as u32);
-        let rows: Vec<&[f32]> = x.chunks(NF).collect();
-        let view = TrainView {
-            rows: RowsView::Refs { rows: &rows },
-            label: &label,
-            group: &group,
-            feature_names: &names,
-        };
+        let fold_of = vec![1usize; n];
+        let view = TrainView::new(&sample, &fold_of, 0, None, &names);
+        let rows: Vec<&[f32]> = sample.x.chunks(NF).collect();
+        let refs = RowsView::Refs { rows: &rows };
         let params = || TrainParams {
             n_rounds: 40,
             ..TrainParams::default()
         };
         let ds = Dataset {
-            x: x.clone(),
-            y: label.iter().map(|&l| u8::from(l)).collect(),
-            groups: group.clone(),
+            x: sample.x.clone(),
+            y: sample.label.iter().map(|&l| u8::from(l)).collect(),
+            groups: sample.group.clone(),
             n_features: NF,
             feature_names: names.clone(),
         };
@@ -125,32 +154,27 @@ mod tests {
         let model = gbdt.fit(&view, None, 7).unwrap();
         let direct = train_gbdt(&ds, &params(), 7).unwrap();
         let (mut got, mut want) = (vec![0.0f32; n], vec![0.0f32; n]);
-        gbdt.score(&model, &view.rows, &mut got);
+        gbdt.score(&model, &refs, &mut got);
         direct.predict_value_batch(&rows, &mut want);
         assert!(!direct.trees.is_empty());
         assert_eq!(bits(&got), bits(&want));
 
         let warm = gbdt.fit(&view, Some(&model), 8).unwrap();
         let direct = train_gbdt_from(&ds, &params(), 8, model.trees.clone()).unwrap();
-        gbdt.score(&warm, &view.rows, &mut got);
+        gbdt.score(&warm, &refs, &mut got);
         direct.predict_value_batch(&rows, &mut want);
         assert!(direct.trees.len() >= model.trees.len());
         assert_eq!(bits(&got), bits(&want));
-        assert_eq!(gbdt.data_bytes(&view), (4 * n * NF + n + 4 * n) as u64);
+        assert_eq!(gbdt.data_bytes(n, NF), (4 * n * NF + n + 4 * n) as u64);
     }
 
     #[test]
     fn single_class_rows_fail_before_training() {
-        let (x, _, group) = synthetic(200);
-        let label = vec![true; 200];
+        let mut sample = synthetic(200);
+        sample.label = vec![true; 200];
         let names = indexed_feature_names(NF as u32);
-        let rows: Vec<&[f32]> = x.chunks(NF).collect();
-        let view = TrainView {
-            rows: RowsView::Refs { rows: &rows },
-            label: &label,
-            group: &group,
-            feature_names: &names,
-        };
+        let fold_of = vec![1usize; 200];
+        let view = TrainView::new(&sample, &fold_of, 0, None, &names);
         let gbdt = Gbdt {
             params: TrainParams::default(),
         };

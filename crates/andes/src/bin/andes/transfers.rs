@@ -3,7 +3,7 @@ use learn::folds::{FoldMapId, HashMix, HashedFolds};
 use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
 use learn::seed::{Purpose, SeedScheme, Seeds};
 use learn::strata::{eb_cut, stratum_kappa, StratumWalk};
-use learn::train::{train, Fitted, Member, OnFailure, Round, Schedule, Select};
+use learn::train::{train, Fitted, OnFailure, Round, Sample, Schedule, Select};
 use learn::walk::{canonical, walk_scores, SortedMerge, Steps};
 use model_train::gbdt::learner::Gbdt;
 use model_train::gbdt::train::TrainParams;
@@ -138,6 +138,39 @@ pub fn transfer_train_params() -> TrainParams {
 
 pub const TRANSFER_LEARNING_RATE: f32 = 0.3;
 
+/// The training rows of one transfer classifier member, read in place: a row's unit and
+/// group are its precursor, and a row is a target when it is not a decoy.
+struct TransferSample<'a> {
+    rows: &'a [FdrRow],
+    nf: usize,
+}
+
+impl Sample for TransferSample<'_> {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn nf(&self) -> usize {
+        self.nf
+    }
+
+    fn row(&self, i: usize) -> &[f32] {
+        &self.rows[i].x
+    }
+
+    fn unit(&self, i: usize) -> u64 {
+        self.rows[i].precursor as u64
+    }
+
+    fn is_target(&self, i: usize) -> bool {
+        !self.rows[i].is_decoy
+    }
+
+    fn group(&self, i: usize) -> u32 {
+        self.rows[i].precursor
+    }
+}
+
 /// The q-values of a schedule that selects no positives from held-out scores: none.
 fn no_selection(_: &[f32], _: &[bool]) -> Vec<f64> {
     Vec::new()
@@ -155,30 +188,9 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
             .all(|r| r.x.len() == nf),
         "transfer FDR rows have different feature counts"
     );
-    let xs: Vec<Vec<&[f32]>> = sets
+    let members: Vec<TransferSample<'_>> = sets
         .iter()
-        .map(|rows| rows.iter().map(|r| r.x.as_slice()).collect())
-        .collect();
-    let unit: Vec<Vec<u64>> = sets
-        .iter()
-        .map(|rows| rows.iter().map(|r| r.precursor as u64).collect())
-        .collect();
-    let target: Vec<Vec<bool>> = sets
-        .iter()
-        .map(|rows| rows.iter().map(|r| !r.is_decoy).collect())
-        .collect();
-    let group: Vec<Vec<u32>> = sets
-        .iter()
-        .map(|rows| rows.iter().map(|r| r.precursor).collect())
-        .collect();
-    let members: Vec<Member<'_>> = (0..sets.len())
-        .map(|m| Member {
-            rows: &xs[m],
-            nf,
-            unit: &unit[m],
-            target: &target[m],
-            group: &group[m],
-        })
+        .map(|&rows| TransferSample { rows, nf })
         .collect();
     let gbdt = Gbdt {
         params: params.clone(),

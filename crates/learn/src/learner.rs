@@ -4,23 +4,25 @@
 
 use std::fmt;
 
+use crate::train::Sample;
+
 /// A learner the training loop can fit per fold, member and round.
 pub trait Learner: Sync {
     type Model: Send + Sync + Clone;
     fn name(&self) -> &'static str;
     /// Fits on `view`; `warm` is the same fold's model from the previous round.
-    fn fit(
+    fn fit<S: Sample>(
         &self,
-        view: &TrainView<'_>,
+        view: &TrainView<'_, S>,
         warm: Option<&Self::Model>,
         seed: u64,
     ) -> Result<Self::Model, FitError>;
     /// Writes one score per row of `rows` into `out`, in the same order.
     fn score(&self, model: &Self::Model, rows: &RowsView<'_>, out: &mut [f32]);
-    /// Bytes of the training arrays `fit` builds for `view` (for the fit records); 0 if not
-    /// counted.
-    fn data_bytes(&self, view: &TrainView<'_>) -> u64 {
-        let _ = view;
+    /// Bytes of the training arrays `fit` builds for `rows` training rows of `nf` features
+    /// (for the fit records); 0 if not counted.
+    fn data_bytes(&self, rows: usize, nf: usize) -> u64 {
+        let _ = (rows, nf);
         0
     }
 }
@@ -59,14 +61,67 @@ impl RowsView<'_> {
     }
 }
 
-/// The training rows of one fit, with one label and one group per row.
-pub struct TrainView<'a> {
-    pub rows: RowsView<'a>,
-    /// True for a positive (a target selected this round), false for a negative.
-    pub label: &'a [bool],
-    /// The unit of group-aware sampling (precursor, protein).
-    pub group: &'a [u32],
+/// The training rows of one fit, borrowed from the member's sample: the rows outside fold
+/// `fold`, decoys and the targets that are `selected` (every target without a selection).
+pub struct TrainView<'a, S> {
+    sample: &'a S,
+    fold_of: &'a [usize],
+    fold: usize,
+    selected: Option<&'a [bool]>,
     pub feature_names: &'a [String],
+}
+
+impl<'a, S: Sample> TrainView<'a, S> {
+    /// The rows of `sample` whose fold (`fold_of[i]` for row `i`) is not `fold`, without the
+    /// targets that `selected` leaves out.
+    pub fn new(
+        sample: &'a S,
+        fold_of: &'a [usize],
+        fold: usize,
+        selected: Option<&'a [bool]>,
+        feature_names: &'a [String],
+    ) -> Self {
+        TrainView {
+            sample,
+            fold_of,
+            fold,
+            selected,
+            feature_names,
+        }
+    }
+
+    /// The number of features a row.
+    pub fn nf(&self) -> usize {
+        self.sample.nf()
+    }
+
+    /// Whether row `i` of the sample trains.
+    fn keeps(&self, i: usize) -> bool {
+        self.fold_of[i] != self.fold
+            && (!self.sample.is_target(i) || self.selected.is_none_or(|s| s[i]))
+    }
+
+    /// Calls `f(row, label, group)` for each training row in row order; the label is true for
+    /// a target.
+    pub fn for_each(&self, mut f: impl FnMut(&[f32], bool, u32)) {
+        for i in 0..self.sample.len() {
+            if self.keeps(i) {
+                f(self.sample.row(i), self.sample.is_target(i), self.sample.group(i));
+            }
+        }
+    }
+
+    /// The number of training rows and of positives among them.
+    pub fn counts(&self) -> (usize, usize) {
+        let (mut rows, mut positives) = (0, 0);
+        for i in 0..self.sample.len() {
+            if self.keeps(i) {
+                rows += 1;
+                positives += usize::from(self.sample.is_target(i));
+            }
+        }
+        (rows, positives)
+    }
 }
 
 /// Why a fit gave no model.

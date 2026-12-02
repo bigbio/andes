@@ -379,7 +379,7 @@ fn rounds_need_held() {
     let d = data(30, 0.0);
     let names: Vec<String> = Vec::new();
     let rounds = vec![round(Select::AllTargets, false), round(Select::TargetsAtQ(0.5), true)];
-    let mut sched = schedule(rounds, OnFailure::ReportFold, &sign_q, &names);
+    let mut sched = schedule(rounds, OnFailure::StopKeepPrevious, &sign_q, &names);
     sched.held = false;
     let got = train(&Stub::new(never), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS);
     assert!(matches!(got, Err(TrainError::RoundsNeedHeld)));

@@ -984,6 +984,7 @@ fn train_transfer_models(
     let w_seen = AtomicUsize::new(0);
     let no_features = AtomicUsize::new(0);
     let identified_no_features = AtomicUsize::new(0);
+    let below_train_prior = AtomicUsize::new(0);
     let rows_read = AtomicUsize::new(0);
     for_each_block(
         source,
@@ -1013,6 +1014,7 @@ fn train_transfer_models(
                     && idx.prior_is_local()
                     && idx.presence_prior(r) < TRANSFER_TRAIN_MIN_PRIOR
                 {
+                    below_train_prior.fetch_add(1, Ordering::Relaxed);
                     continue;
                 }
                 let item = (
@@ -1077,6 +1079,13 @@ fn train_transfer_models(
         .map(|s| s.into_inner().expect("training sample lock"))
         .collect();
     let i_sample = i_sample.into_inner().expect("training sample lock");
+    let below_train_prior = below_train_prior.into_inner();
+    if below_train_prior > 0 {
+        log::info!(
+            target: "mbr",
+            "transfer classifier: {below_train_prior} transfer rows of pairs with a presence prior below {TRANSFER_TRAIN_MIN_PRIOR} left out of training (every row is still scored)"
+        );
+    }
     for (name, s) in [
         ("transfer", &t_samples[0]),
         ("identified quality", &i_sample),

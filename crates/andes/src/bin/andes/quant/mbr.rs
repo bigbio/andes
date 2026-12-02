@@ -38,6 +38,8 @@ pub(crate) struct ExtractCounts {
     pub pseudo_other_component: usize,
     pub other_component: usize,
     pub not_selected: usize,
+    /// Transfer pairs skipped because none of the run's most similar runs identified the precursor.
+    pub no_neighbour_donor: usize,
     pub consensus_peak: usize,
     pub consensus_peak_decoys: usize,
     pub width_fits: usize,
@@ -95,6 +97,7 @@ impl ExtractCounts {
         self.pseudo_other_component += o.pseudo_other_component;
         self.other_component += o.other_component;
         self.not_selected += o.not_selected;
+        self.no_neighbour_donor += o.no_neighbour_donor;
         self.consensus_peak += o.consensus_peak;
         self.consensus_peak_decoys += o.consensus_peak_decoys;
     }
@@ -168,12 +171,22 @@ impl PairGate {
         }
     }
 
+    #[cfg(test)]
     fn keeps(&self, e: &LibraryEntry, other_donors: u16) -> bool {
+        self.selects(other_donors) && self.near(e)
+    }
+
+    /// Whether the transfer selection keeps an entry with `other_donors` donor runs.
+    fn selects(&self, other_donors: u16) -> bool {
         other_donors >= self.min_donors
-            && (self.neighbours.is_empty()
-                || e.donors
-                    .iter()
-                    .any(|d| self.neighbours.binary_search(d).is_ok()))
+    }
+
+    /// Whether one of the receiving run's most similar runs identified the entry.
+    fn near(&self, e: &LibraryEntry) -> bool {
+        self.neighbours.is_empty()
+            || e.donors
+                .iter()
+                .any(|d| self.neighbours.binary_search(d).is_ok())
     }
 }
 
@@ -660,7 +673,8 @@ fn entry_rows(
         }
         None if !run_aligned => {}
         None => match lib.alignment.predict(e.precursor, run) {
-            Some(_) if !gate.keeps(e, other_donors) => counts.not_selected += 1,
+            Some(_) if !gate.selects(other_donors) => counts.not_selected += 1,
+            Some(_) if !gate.near(e) => counts.no_neighbour_donor += 1,
             Some((t_hat, s)) => {
                 let w = wp.at(t_hat);
                 for probe in probes(e.precursor, run, meta.mz, charge, t_hat, s, w, run_rt())

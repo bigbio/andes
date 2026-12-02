@@ -2111,7 +2111,8 @@ Written next to the PIN (or next to `--output-tsv`/`--output-parquet` under `--r
 `--output-pin`), see §10 for the methods. The quantification tables are Parquet (ZSTD) with typed
 columns: missing values are null, `proteins` is `;`-joined, retention times are in seconds. Each
 file carries its schema version in the key-value metadata (`andes.tmt.schema`,
-`andes.lfq.schema`, `andes.mbr.schema`, `andes.mbr_validation.schema`, currently `1.0`); a new
+`andes.lfq.schema`, `andes.mbr.schema`, `andes.mbr_validation.schema`, currently `1.0`, except `andes.mbr.schema` `1.3`,
+`andes.mbr_validation.schema` `1.3`, and `andes.tmt.schema` `1.2` when the table holds MBR rows); a new
 major version marks an incompatible layout, a new minor version only adds columns. Read them with
 `pandas.read_parquet` or `pyarrow.parquet.read_table`.
 
@@ -2849,7 +2850,7 @@ million PSMs). Two settings shorten it; neither is applied by andes, which passe
   and skips a pair whole (target and decoys alike, identity decoys by the same rule from their
   own donors), so every kept pair keeps its full set of decoys and the transfer FDR stays a
   K-decoy estimate over the kept pairs. Skipped pairs get no rows and are counted in the extract
-  log; the table then carries an `andes.extract.transfer_selection` tag. On a 500-run study
+  log; the table then carries an `andes.extract.transfer_selection` tag. The pairs the candidate gate below skips are counted on their own in the same log line. On a 500-run study
   F = 0.004 (two donor runs) left out 13 % of the transfer fits (12 % of the extract CPU time);
   the accepted transfers changed less than between two finalize seeds, but 1.1 % of those
   accepted at q 0.05 without it fell in skipped pairs, hence off by default. `false` measures

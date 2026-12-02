@@ -227,7 +227,7 @@ impl DonorPsms {
 fn log_extract(stem: &str, rows: usize, c: &ExtractCounts) {
     log::info!(
         target: "extract",
-        "{stem}: {rows} rows{}; skipped: {} entries at a FAIMS voltage the run lacks, {} identified pairs with a non-finite best PSM RT, {} identified pairs without a prediction from other runs (no pseudo-transfer), {} transfers without a prediction, {} pseudo-transfers and {} transfers whose donor runs are all in other alignment components, {} transfers left out by the transfer selection; {} identified pairs and {} of their decoy rows measured on the larger peak at the position the other runs predict; MS1 scan spacing {}, width scale {:.3} s ({} fits, {} rounds{}); width prior from {} fits{}",
+        "{stem}: {rows} rows{}; skipped: {} entries at a FAIMS voltage the run lacks, {} identified pairs with a non-finite best PSM RT, {} identified pairs without a prediction from other runs (no pseudo-transfer), {} transfers without a prediction, {} pseudo-transfers and {} transfers whose donor runs are all in other alignment components, {} transfers left out by the transfer selection, {} transfers whose precursor none of the run's most similar runs identified; {} identified pairs and {} of their decoy rows measured on the larger peak at the position the other runs predict; MS1 scan spacing {}, width scale {:.3} s ({} fits, {} rounds{}); width prior from {} fits{}",
         if c.unaligned {
             " (unaligned run: identified rows only)"
         } else {
@@ -240,6 +240,7 @@ fn log_extract(stem: &str, rows: usize, c: &ExtractCounts) {
         c.pseudo_other_component,
         c.other_component,
         c.not_selected,
+        c.no_neighbour_donor,
         c.consensus_peak,
         c.consensus_peak_decoys,
         c.scales

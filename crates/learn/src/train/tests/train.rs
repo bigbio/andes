@@ -277,7 +277,7 @@ fn targets_at_q_selects_from_previous_round() {
     let stub = Stub::new(never);
     let names: Vec<String> = Vec::new();
     let rounds = vec![round(Select::AllTargets, false), round(Select::TargetsAtQ(0.5), false)];
-    let sched = schedule(rounds, OnFailure::ReportFold, &sign_q, &names);
+    let sched = schedule(rounds, OnFailure::StopKeepPrevious, &sign_q, &names);
     let fitted = train(&stub, std::slice::from_ref(&d), FOLDS, &sched, &SEEDS).unwrap();
     assert_eq!(fitted.rounds_done, 2);
     let seen = stub.seen.lock().unwrap();
@@ -304,7 +304,7 @@ fn warm_start_passes_previous_fold_model() {
     let stub = Stub::new(never);
     let names: Vec<String> = Vec::new();
     let rounds = vec![round(Select::AllTargets, false), round(Select::AllTargets, true)];
-    let sched = schedule(rounds, OnFailure::ReportFold, &sign_q, &names);
+    let sched = schedule(rounds, OnFailure::StopKeepPrevious, &sign_q, &names);
     train(&stub, std::slice::from_ref(&d), FOLDS, &sched, &SEEDS).unwrap();
     let seen = stub.seen.lock().unwrap();
     assert_eq!(seen.len(), 6);
@@ -426,4 +426,24 @@ fn same_bytes_at_one_and_many_threads() {
     let one = run(1);
     assert!(one.iter().all(Option::is_some));
     assert_eq!(one, run(8));
+}
+
+#[test]
+fn rounds_need_stop() {
+    let d = data(30, 0.0);
+    let names: Vec<String> = Vec::new();
+    let rounds = vec![round(Select::AllTargets, false), round(Select::TargetsAtQ(0.5), true)];
+    let sched = schedule(rounds, OnFailure::ReportFold, &sign_q, &names);
+    let got = train(&Stub::new(never), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS);
+    assert!(matches!(got, Err(TrainError::RoundsNeedStop)));
+}
+
+#[test]
+fn a_short_q_function_is_an_error() {
+    let d = data(30, 0.0);
+    let names: Vec<String> = Vec::new();
+    let rounds = vec![round(Select::AllTargets, false), round(Select::TargetsAtQ(0.5), true)];
+    let sched = schedule(rounds, OnFailure::StopKeepPrevious, &no_q, &names);
+    let got = train(&Stub::new(never), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS);
+    assert!(matches!(got, Err(TrainError::QLength { rows: 30, got: 0 })));
 }

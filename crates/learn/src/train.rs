@@ -86,6 +86,8 @@ pub struct Schedule<'a> {
 pub struct Fitted<M> {
     pub folds: HashedFolds,
     pub models: Vec<Vec<M>>,
+    /// The failures of the last round that ran; under [`OnFailure::StopKeepPrevious`] that is
+    /// the stopped round, while `models` and `held` are the previous round's.
     pub failed: Vec<String>,
     pub held: Option<Vec<f32>>,
     pub rounds_done: usize,
@@ -99,6 +101,11 @@ pub enum TrainError {
     RoundsNeedOneMember,
     /// A schedule of several rounds does not compute the held-out scores its selection needs.
     RoundsNeedHeld,
+    /// A schedule of several rounds goes on past a fold without a model
+    /// ([`OnFailure::ReportFold`]); the next selection would read that fold's missing scores.
+    RoundsNeedStop,
+    /// The schedule's q function returned `got` q-values for `rows` rows.
+    QLength { rows: usize, got: usize },
     /// A fold had no model and the schedule's rule is [`OnFailure::Error`].
     FoldFailed(String),
 }
@@ -169,19 +176,25 @@ fn selection<S: Sample>(
     held: Option<&[f32]>,
     members: &[S],
     q: &QFn,
-) -> Option<Vec<bool>> {
+) -> Result<Option<Vec<bool>>, TrainError> {
     let (Select::TargetsAtQ(cut), Some(held), Some(m)) = (select, held, members.first()) else {
-        return None;
+        return Ok(None);
     };
     let target: Vec<bool> = (0..m.len()).map(|i| m.is_target(i)).collect();
     let q = q(held, &target);
-    Some(
+    if q.len() != target.len() {
+        return Err(TrainError::QLength {
+            rows: target.len(),
+            got: q.len(),
+        });
+    }
+    Ok(Some(
         target
             .iter()
             .zip(&q)
             .map(|(&t, &q)| t && q <= *cut)
             .collect(),
-    )
+    ))
 }
 
 /// The fits of one round sorted into the models of each fold and the messages of the folds
@@ -309,6 +322,9 @@ pub fn train<L: Learner, S: Sample>(
     if sched.rounds.len() > 1 && members.len() > 1 {
         return Err(TrainError::RoundsNeedOneMember);
     }
+    if sched.rounds.len() > 1 && matches!(sched.on_failure, OnFailure::ReportFold) {
+        return Err(TrainError::RoundsNeedStop);
+    }
     if sched.rounds.len() > 1 && !sched.held {
         return Err(TrainError::RoundsNeedHeld);
     }
@@ -330,7 +346,7 @@ pub fn train<L: Learner, S: Sample>(
     let mut rounds_done = 0;
     for (r, round) in sched.rounds.iter().enumerate() {
         let previous_held = last.as_ref().and_then(|(_, h)| h.as_deref());
-        let selected = selection(&round.select, previous_held, members, sched.q);
+        let selected = selection(&round.select, previous_held, members, sched.q)?;
         let warm = if round.warm {
             last.as_ref().map(|(m, _)| m.as_slice())
         } else {

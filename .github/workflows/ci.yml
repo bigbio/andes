@@ -69,6 +69,11 @@ jobs:
         # and always-on contracts (feature names, PeptDeep packing, manifests).
         run: cargo test -p onnx-infer --release --features tract
 
+      - name: SCIEX .wiff reader (sciex feature)
+        # The native .wiff reader is behind the opt-in `sciex` feature, so the default
+        # workspace build and test above do not compile it.
+        run: cargo test --release -p input -p andes --features andes/sciex
+
   lint:
     name: Lint (clippy + rustfmt)
     runs-on: ubuntu-latest
@@ -96,6 +101,9 @@ jobs:
 
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: clippy (sciex feature)
+        run: cargo clippy --locked --workspace --all-targets --features andes/sciex -- -D warnings
 
   benchmarks:
     name: Benchmarks (Python)

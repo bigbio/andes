@@ -24,6 +24,13 @@ const DIA_MOBILITY_MIN_ANCHORS: usize = 100;
 /// its MS2 scan's mobility slice, 0 inside the slice) that becomes the DIA MS1 gate's mobility
 /// margin.
 const DIA_MOBILITY_MARGIN_QUANTILE: f64 = 0.9;
+/// MS1 m/z window of the diaPASEF survey-peak recentring, which runs before the fragment error
+/// is measured.
+pub(super) const DIA_PASEF_MS1_WINDOW_PPM: f64 = 25.0;
+/// Mid-mass spectra of the DIA MS1 recentring and of the fragment offset scan: on a run whose
+/// masses sit far off, the fragment measurement's own sample can hold fewer confident PSMs than
+/// the measurement needs even at the right offset.
+const DIA_OFFSET_SCAN_SPECTRA: usize = 20_000;
 
 /// Calibration sample sizes in search order: the first sample (`DIA_RT_CAL_FRACTION` of the
 /// run, at least `DIA_RT_CAL_MIN_SPECTRA`), then doubling up to every spectrum of the run.
@@ -177,22 +184,23 @@ fn splitmix64(x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// Measures a DIA run's MS1 m/z offset and recentres the survey peaks by it: a sample of
+/// mid-mass spectra is searched with the MS1 gate widened to `window_ppm`, and the median signed
+/// error of the confident PSMs' MS1 peaks within `window_ppm` becomes the shift. Returns the
+/// applied shift (ppm), 0 when it was not measured.
 pub(super) fn recalibrate_dia_ms1(
     prepared: &mut PreparedSearch,
     pending: &[Spectrum],
     span_da: f64,
-) {
-    const SAMPLE: usize = 20_000;
-    const WINDOW_PPM: f64 = 25.0;
+    window_ppm: f64,
+) -> f64 {
     let t = std::time::Instant::now();
     let mut refs: Vec<&Spectrum> = pending.iter().filter(|s| s.peaks.len() >= 10).collect();
     refs.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
-    let n = SAMPLE.min(refs.len());
-    let lo = (refs.len() / 2).saturating_sub(n / 2);
-    let sample: Vec<Spectrum> = refs[lo..lo + n].iter().map(|s| (*s).clone()).collect();
+    let sample = mid_mass_sample(&refs, DIA_OFFSET_SCAN_SPECTRA);
     drop(refs);
     let mut wide = prepared.params.clone();
-    wide.dia_ms1_tol_ppm = WINDOW_PPM;
+    wide.dia_ms1_tol_ppm = window_ppm;
     let mut queues: Vec<TopNQueue> = Vec::with_capacity(sample.len());
     let mut start = 0;
     while start < sample.len() {
@@ -200,7 +208,7 @@ pub(super) fn recalibrate_dia_ms1(
         queues.extend(prepared.run_chunk_for_top(&sample[start..start + take], start, &wide));
         start += take;
     }
-    match search::fragments::error::dia_ms1_offset_ppm(prepared, &sample, &queues, WINDOW_PPM) {
+    match search::fragments::error::dia_ms1_offset_ppm(prepared, &sample, &queues, window_ppm) {
         Some((ppm, n)) => {
             prepared.shift_dia_ms1_ppm(ppm);
             log::info!(
@@ -208,12 +216,16 @@ pub(super) fn recalibrate_dia_ms1(
                 "MS1 m/z offset {ppm:+.2} ppm from {n} confident PSMs; survey peaks recentred ({:.1}s)",
                 t.elapsed().as_secs_f64()
             );
+            ppm
         }
-        None => log::info!(
-            target: "dia",
-            "MS1 m/z offset not measured (too few confident PSMs) ({:.1}s)",
-            t.elapsed().as_secs_f64()
-        ),
+        None => {
+            log::info!(
+                target: "dia",
+                "MS1 m/z offset not measured (too few confident PSMs) ({:.1}s)",
+                t.elapsed().as_secs_f64()
+            );
+            0.0
+        }
     }
 }
 
@@ -221,12 +233,49 @@ pub(super) struct FragmentErrorMeasurer {
     pub(super) enabled: bool,
     pub(super) done: bool,
     pub(super) per_file: Vec<Option<scoring_crate::psm::FragmentErrorModel>>,
+    /// Each searched file's MS1 m/z offset (ppm) by which its DIA survey peaks were recentred
+    /// ([`recalibrate_dia_ms1`]), 0 when it was not measured or the search is not DIA.
+    pub(super) ms1_shift_ppm: Vec<f64>,
 }
 
 impl FragmentErrorMeasurer {
+    /// Each of `n_runs` runs' fragment m/z offset (ppm) by which the first pass recentred its
+    /// peaks, as `RankScorer::fragment_recentre_ppm` gave it while the run was searched: the
+    /// file's measured offset, or 0 when recentring is off (fixed fragment tolerance,
+    /// low-resolution acquisition, glyco or crosslink search) or the file's measurement did not
+    /// run or failed.
+    pub(super) fn recentre_ppm(&self, n_runs: usize) -> Vec<f64> {
+        (0..n_runs)
+            .map(|f| {
+                self.per_file
+                    .get(f)
+                    .copied()
+                    .flatten()
+                    .filter(|m| self.enabled && m.offset_ppm.is_finite())
+                    .map_or(0.0, |m| m.offset_ppm)
+            })
+            .collect()
+    }
+
+    /// Each of `n_runs` runs' MS1 m/z offset (ppm) by which its DIA survey peaks were
+    /// recentred, 0 for a run without a measurement.
+    pub(super) fn ms1_recentre_ppm(&self, n_runs: usize) -> Vec<f64> {
+        (0..n_runs)
+            .map(|f| self.ms1_shift_ppm.get(f).copied().unwrap_or(0.0))
+            .collect()
+    }
+
+    /// Records the MS1 m/z offset (ppm) applied to the current file's survey peaks.
+    pub(super) fn set_ms1_shift_ppm(&mut self, ppm: f64) {
+        if let Some(last) = self.ms1_shift_ppm.last_mut() {
+            *last = ppm;
+        }
+    }
+
     pub(super) fn start_file(&mut self, prepared: &PreparedSearch) {
         self.done = false;
         self.per_file.push(None);
+        self.ms1_shift_ppm.push(0.0);
         if self.enabled {
             prepared.set_fragment_error(None);
         }
@@ -245,24 +294,19 @@ impl FragmentErrorMeasurer {
         let t = std::time::Instant::now();
         let mut refs: Vec<&Spectrum> = spectra.filter(|s| s.peaks.len() >= 10).collect();
         refs.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
-        let n = search::fragments::error::SAMPLE_SPECTRA.min(refs.len());
-        let lo = (refs.len() / 2).saturating_sub(n / 2);
-        let sample: Vec<Spectrum> = refs[lo..lo + n].iter().map(|s| (*s).clone()).collect();
-        drop(refs);
-        let mut queues: Vec<TopNQueue> = Vec::with_capacity(sample.len());
-        match index_span_da {
-            Some(span_da) => {
-                let mut start = 0;
-                while start < sample.len() {
-                    let take = index_chunk_len(&sample[start..], index_order_mass, span_da);
-                    let part = &sample[start..start + take];
-                    queues.extend(prepared.run_chunk_for_top(part, start, prepared.params));
-                    start += take;
-                }
+        let sample = mid_mass_sample(&refs, search::fragments::error::SAMPLE_SPECTRA);
+        let queues = sample_queues(prepared, &sample, prepared.params, index_span_da);
+        let mut result = search::fragments::error::measure_on_queues(prepared, &sample, &queues);
+        if prepared.params.dia
+            && matches!(result, Err(search::fragments::error::NotMeasured::TooFewPsms { .. }))
+        {
+            let wide = mid_mass_sample(&refs, DIA_OFFSET_SCAN_SPECTRA);
+            if let Some(m) = measure_dia_offset_scan(prepared, &wide, index_span_da) {
+                result = Ok(m);
             }
-            None => queues.extend(prepared.run_chunk_for_top(&sample, 0, prepared.params)),
         }
-        match search::fragments::error::measure_on_queues(prepared, &sample, &queues) {
+        drop(refs);
+        match result {
             Ok(m) => {
                 prepared.set_fragment_error(Some(m));
                 if let Some(last) = self.per_file.last_mut() {
@@ -294,6 +338,91 @@ impl FragmentErrorMeasurer {
             ),
         }
     }
+}
+
+/// The `n` spectra in the middle of `refs` (sorted by index order mass), or all of them.
+fn mid_mass_sample(refs: &[&Spectrum], n: usize) -> Vec<Spectrum> {
+    let n = n.min(refs.len());
+    let lo = (refs.len() / 2).saturating_sub(n / 2);
+    refs[lo..lo + n].iter().map(|s| (*s).clone()).collect()
+}
+
+/// The top match of each `sample` spectrum under `params`, searched in index chunks of at most
+/// `index_span_da` (one chunk without an index span).
+fn sample_queues(
+    prepared: &PreparedSearch,
+    sample: &[Spectrum],
+    params: &SearchParams,
+    index_span_da: Option<f64>,
+) -> Vec<TopNQueue> {
+    let Some(span_da) = index_span_da else {
+        return prepared.run_chunk_for_top(sample, 0, params);
+    };
+    let mut queues: Vec<TopNQueue> = Vec::with_capacity(sample.len());
+    let mut start = 0;
+    while start < sample.len() {
+        let take = index_chunk_len(&sample[start..], index_order_mass, span_da);
+        queues.extend(prepared.run_chunk_for_top(&sample[start..start + take], start, params));
+        start += take;
+    }
+    queues
+}
+
+/// A fragment error model that only recentres the fragment peaks by `offset_ppm`, with the
+/// spread that gives the default ppm-Gaussian width.
+fn trial_fragment_model(offset_ppm: f64) -> scoring_crate::psm::FragmentErrorModel {
+    use scoring_crate::psm::error::{DEFAULT_GAUSSIAN_SIGMA_PPM, GAUSSIAN_SIGMA_SCALE};
+    scoring_crate::psm::FragmentErrorModel::new(
+        offset_ppm,
+        DEFAULT_GAUSSIAN_SIGMA_PPM / GAUSSIAN_SIGMA_SCALE,
+        0,
+        0,
+    )
+}
+
+/// The trial fragment offsets of [`measure_dia_offset_scan`] and their spacing: multiples of the
+/// trial model's feature tolerance, so neighbouring trials overlap, from 0 out to the last one
+/// whose tolerance still reaches `window_ppm`.
+pub(super) fn trial_fragment_offsets(window_ppm: f64) -> (f64, Vec<f64>) {
+    let step = trial_fragment_model(0.0).feature_tolerance_ppm();
+    let steps = (window_ppm / step).floor() as i32;
+    (step, (-steps..=steps).map(|k| f64::from(k) * step).collect())
+}
+
+/// The fragment error of a DIA run whose masses sit too far off for the plain measurement: the
+/// sample is searched with the MS1 gate widened to the measurement window and the fragment peaks
+/// recentred by trial offsets one trial feature tolerance apart across that window, and the
+/// trial with the most confident PSMs gives the measurement (taken on the raw peaks, so it is
+/// the run's offset, not the trial's residual). Leaves no fragment error installed.
+fn measure_dia_offset_scan(
+    prepared: &PreparedSearch,
+    sample: &[Spectrum],
+    index_span_da: Option<f64>,
+) -> Option<scoring_crate::psm::FragmentErrorModel> {
+    let window_ppm = search::fragments::error::MEASURE_WINDOW_PPM;
+    let mut wide = prepared.params.clone();
+    wide.dia_ms1_tol_ppm = window_ppm;
+    let (step, trials) = trial_fragment_offsets(window_ppm);
+    let mut best: Option<(f64, scoring_crate::psm::FragmentErrorModel)> = None;
+    for trial in trials {
+        prepared.set_fragment_error(Some(trial_fragment_model(trial)));
+        let queues = sample_queues(prepared, sample, &wide, index_span_da);
+        if let Ok(m) = search::fragments::error::measure_on_queues(prepared, sample, &queues) {
+            if best.as_ref().is_none_or(|(_, b)| m.psms > b.psms) {
+                best = Some((trial, m));
+            }
+        }
+    }
+    prepared.set_fragment_error(None);
+    let (trial, m) = best?;
+    log::info!(
+        target: "fragment-error",
+        "too few confident PSMs at the gate and fragment tolerances; with the MS1 gate at \
+         {window_ppm:.0} ppm and trial fragment offsets every {step:.1} ppm, the {trial:+.1} ppm \
+         trial gave {} confident PSMs",
+        m.psms
+    );
+    Some(m)
 }
 
 /// Ends the monoisotopic correction of the search: logs what it fitted (or turns it off when no MS2

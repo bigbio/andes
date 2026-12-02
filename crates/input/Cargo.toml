@@ -26,6 +26,7 @@ rayon = { version = "1.10", optional = true }
 # cover archives of multi-GB runs.
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2", "deflate64"], optional = true }
 tar = { version = "0.4", optional = true }
+cfb = { version = "0.14", optional = true }
 
 [dev-dependencies]
 tempfile = "3.10"
@@ -42,3 +43,6 @@ thermo = ["dep:thermorawfilereader"]
 # stay pure and read mzML/MGF only; the optional dep tree only compiles under
 # this feature.
 timstof = ["dep:timsrust", "dep:rusqlite", "dep:rayon", "dep:zip", "dep:tar"]
+# Native SCIEX TripleTOF `.wiff`/`.wiff.scan` reading via pure-Rust CFBF and
+# binary scan decoding. Optional + off-by-default at the crate level.
+sciex = ["dep:cfb"]

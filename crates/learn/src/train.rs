@@ -89,11 +89,13 @@ pub struct Schedule<'a> {
     pub on_round: Option<&'a (dyn Fn(&RoundReport<'_>) + Sync)>,
 }
 
-/// What a round left: its index, the held-out scores (when the schedule computes them), the
-/// failed folds' messages and the round's wall time.
+/// What a round left: its index, the held-out scores (when the schedule computes them), their
+/// q-values (when the round does not stop the training), the failed folds' messages and the
+/// round's wall time.
 pub struct RoundReport<'r> {
     pub round: usize,
     pub held: Option<&'r [f32]>,
+    pub q: Option<&'r [f64]>,
     pub failed: &'r [String],
     pub elapsed: Duration,
 }
@@ -129,6 +131,8 @@ pub enum TrainError {
     QLength { rows: usize, got: usize },
     /// A schedule computes held-out scores but was not given exactly one member.
     HeldNeedsOneMember,
+    /// A schedule rejects constant held-out scores but does not compute them.
+    ConstantNeedsHeld,
     /// A fold had no model and the schedule's rule is [`OnFailure::Error`].
     FoldFailed(String),
 }
@@ -146,6 +150,9 @@ impl std::fmt::Display for TrainError {
                 write!(f, "the q function gave {got} q-values for {rows} rows")
             }
             Self::HeldNeedsOneMember => write!(f, "held-out scores need exactly one member"),
+            Self::ConstantNeedsHeld => {
+                write!(f, "a schedule that rejects constant scores needs held-out scores")
+            }
             Self::FoldFailed(e) => write!(f, "{e}"),
         }
     }
@@ -218,18 +225,9 @@ impl<L: Learner, S: Sample> Job<'_, L, S> {
     }
 }
 
-/// The targets of the single member selected by `select` from the previous round's held-out
-/// scores, or `None` when every target trains.
-fn selection<S: Sample>(
-    select: &Select,
-    held: Option<&[f32]>,
-    members: &[S],
-    q: &QFn,
-) -> Result<Option<Vec<bool>>, TrainError> {
-    let (Select::TargetsAtQ(cut), Some(held), Some(m)) = (select, held, members.first()) else {
-        return Ok(None);
-    };
-    let target: Vec<bool> = (0..m.len()).map(|i| m.is_target(i)).collect();
+/// The q-values of `held`, the held-out scores of `member`, by the schedule's q function.
+fn round_q<S: Sample>(member: &S, held: &[f32], q: &QFn) -> Result<Vec<f64>, TrainError> {
+    let target: Vec<bool> = (0..member.len()).map(|i| member.is_target(i)).collect();
     let q = q(held, &target);
     if q.len() != target.len() {
         return Err(TrainError::QLength {
@@ -237,13 +235,24 @@ fn selection<S: Sample>(
             got: q.len(),
         });
     }
-    Ok(Some(
-        target
-            .iter()
-            .zip(&q)
-            .map(|(&t, &q)| t && q <= *cut)
+    Ok(q)
+}
+
+/// The targets of the single member selected by `select` from the previous round's q-values,
+/// or `None` when every target trains.
+fn selection<S: Sample>(
+    select: &Select,
+    q: Option<&[f64]>,
+    members: &[S],
+) -> Option<Vec<bool>> {
+    let (Select::TargetsAtQ(cut), Some(q), Some(m)) = (select, q, members.first()) else {
+        return None;
+    };
+    Some(
+        (0..m.len())
+            .map(|i| m.is_target(i) && q[i] <= *cut)
             .collect(),
-    ))
+    )
 }
 
 /// The fits of one round sorted into the models of each fold and the messages of the folds
@@ -350,6 +359,7 @@ fn reject_constant_folds<M>(
     models: &mut [Vec<M>],
     failed: &mut Vec<(usize, String)>,
 ) {
+    debug_assert_eq!(held.len(), fold_of.len());
     let k = models.len();
     let mut first: Vec<Option<f32>> = vec![None; k];
     let mut count = vec![0usize; k];
@@ -421,6 +431,9 @@ pub fn train<L: Learner, S: Sample>(
     if sched.held && members.len() != 1 {
         return Err(TrainError::HeldNeedsOneMember);
     }
+    if sched.reject_constant && !sched.held {
+        return Err(TrainError::ConstantNeedsHeld);
+    }
     let k = folds.k.max(1);
     let fold_of: Vec<Vec<usize>> = members
         .iter()
@@ -435,12 +448,12 @@ pub fn train<L: Learner, S: Sample>(
     };
     let mut records = Vec::new();
     let mut last: Option<Kept<L::Model>> = None;
+    let mut last_q: Option<Vec<f64>> = None;
     let mut failed = Vec::new();
     let mut rounds_done = 0;
     for (r, round) in sched.rounds.iter().enumerate() {
         let start = Instant::now();
-        let previous_held = last.as_ref().and_then(|(_, h)| h.as_deref());
-        let selected = selection(&round.select, previous_held, members, sched.q)?;
+        let selected = selection(&round.select, last_q.as_deref(), members);
         let warm = if round.warm {
             last.as_ref().map(|(m, _)| m.as_slice())
         } else {
@@ -458,10 +471,19 @@ pub fn train<L: Learner, S: Sample>(
             reject_constant_folds(h, &fold_of[0], &mut models, &mut by_fold);
         }
         let round_failed: Vec<String> = by_fold.into_iter().map(|(_, e)| e).collect();
+        let reports = matches!(sched.on_failure, OnFailure::ReportFold);
+        let stops = !round_failed.is_empty() && !reports;
+        let next = sched.rounds.get(r + 1).map(|n| &n.select);
+        let wanted = sched.on_round.is_some() || matches!(next, Some(Select::TargetsAtQ(_)));
+        let q = match &held {
+            Some(h) if wanted && !stops => Some(round_q(&members[0], h, sched.q)?),
+            _ => None,
+        };
         if let Some(report) = sched.on_round {
             report(&RoundReport {
                 round: r,
                 held: held.as_deref(),
+                q: q.as_deref(),
                 failed: &round_failed,
                 elapsed: start.elapsed(),
             });
@@ -477,6 +499,7 @@ pub fn train<L: Learner, S: Sample>(
             }
         }
         last = Some((models, held));
+        last_q = q;
         failed = round_failed;
         rounds_done = r + 1;
     }

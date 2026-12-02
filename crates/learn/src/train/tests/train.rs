@@ -547,7 +547,12 @@ fn on_round_sees_each_round() {
     let names: Vec<String> = Vec::new();
     let seen = Mutex::new(Vec::new());
     let report = |r: &RoundReport<'_>| {
-        let entry = (r.round, r.held.map(<[f32]>::len), r.failed.len());
+        let entry = (
+            r.round,
+            r.held.map(<[f32]>::len),
+            r.q.map(<[f64]>::len),
+            r.failed.len(),
+        );
         seen.lock().unwrap().push(entry);
     };
     let rounds = || vec![round(Select::AllTargets, false), round(Select::TargetsAtQ(0.5), true)];
@@ -555,10 +560,33 @@ fn on_round_sees_each_round() {
     sched.on_round = Some(&report);
     let fitted = train(&Stub::new(never), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS).unwrap();
     assert_eq!(fitted.rounds_done, 2);
-    assert_eq!(*seen.lock().unwrap(), [(0, Some(300), 0), (1, Some(300), 0)]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [(0, Some(300), Some(300), 0), (1, Some(300), Some(300), 0)]
+    );
     seen.lock().unwrap().clear();
     let stub = Stub::new(|_, r| r == 1);
     let fitted = train(&stub, std::slice::from_ref(&d), FOLDS, &sched, &SEEDS).unwrap();
     assert_eq!(fitted.rounds_done, 1);
-    assert_eq!(*seen.lock().unwrap(), [(0, Some(300), 0), (1, Some(300), 3)]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [(0, Some(300), Some(300), 0), (1, Some(300), None, 3)],
+        "a round that stops the training has no q-values"
+    );
+}
+
+#[test]
+fn constant_needs_held() {
+    let d = data(30, 0.0);
+    let names: Vec<String> = Vec::new();
+    let mut sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &no_q,
+        &names,
+    );
+    sched.held = false;
+    sched.reject_constant = true;
+    let got = train(&Stub::new(never), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS);
+    assert!(matches!(got, Err(TrainError::ConstantNeedsHeld)));
 }

@@ -224,8 +224,7 @@ fn log_round(r: &RoundReport<'_>, target: &[bool]) {
                 format!("keeping the round {} score", round - 1)
             }
         );
-    } else if let Some(held) = r.held {
-        let q = tdc_q(held, target);
+    } else if let Some(q) = r.q {
         log::info!(
             target: "dia",
             "learned score round {round}: {} targets at q <= 0.01 (out of fold) [{:.2}s]",

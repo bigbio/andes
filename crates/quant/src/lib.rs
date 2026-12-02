@@ -19,6 +19,7 @@ pub mod ms2;
 pub mod nnls;
 pub mod normalize;
 pub mod purity;
+pub mod rollup;
 pub mod shared;
 pub mod tdc;
 pub mod transfer;

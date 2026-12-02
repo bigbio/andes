@@ -34,3 +34,9 @@
   year: 2018
   journal: Nature Methods
   doi: 10.1038/nmeth.4643
+- key: cox2014_maxlfq
+  authors: Cox J, Hein MY, Luber CA, Paron I, Nagaraj N, Mann M
+  title: Accurate proteome-wide label-free quantification by delayed normalization and maximal peptide ratio extraction, termed MaxLFQ
+  year: 2014
+  journal: Molecular & Cellular Proteomics
+  doi: 10.1074/mcp.M113.031591

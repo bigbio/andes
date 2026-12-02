@@ -24,8 +24,13 @@
 //! - **Missing values.** A value that is not finite or not above zero is missing. Total
 //!   intensity is missing when every peptide is missing in that label; Top3 averages the ranked
 //!   peptides with a value and is missing when none of the three has one.
+//!
+//! The roll-up itself is `quant::rollup::roll_up`, shared with cross-link quantification.
 
 use std::collections::{BTreeMap, HashMap};
+
+use quant::rollup::present;
+pub use quant::rollup::{roll_up, LabelQuantity, TOP_N};
 
 /// `intensity_name` of the summed quantity in `additional_intensities`; also the row's
 /// primary `intensity`.
@@ -34,8 +39,6 @@ pub const TOTAL_INTENSITY: &str = "total_intensity";
 pub const TOP3: &str = "top3";
 /// Version of the default protein quantities, written in the pg view's footer.
 pub const PROTEIN_QUANT_VERSION: &str = "1.0";
-/// Number of peptides averaged by Top3.
-pub const TOP_N: usize = 3;
 
 /// One quantification unit: its name, its runs and its labels in channel order.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,23 +48,12 @@ pub struct QuantUnit {
     pub labels: Vec<String>,
 }
 
-/// The quantities of one group in one unit and label.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LabelQuantity {
-    pub total_intensity: Option<f64>,
-    pub top3: Option<f64>,
-}
-
 /// Accumulates unique-peptide intensities per (group, unit) and rolls them up.
 #[derive(Debug, Default)]
 pub struct ProteinQuant {
     units: Vec<QuantUnit>,
     unit_index: HashMap<String, usize>,
     cells: HashMap<(String, usize), BTreeMap<String, Vec<f64>>>,
-}
-
-fn present(v: f64) -> bool {
-    v.is_finite() && v > 0.0
 }
 
 impl ProteinQuant {
@@ -97,7 +89,8 @@ impl ProteinQuant {
                     runs: Vec::new(),
                     labels: Vec::new(),
                 });
-                self.unit_index.insert(unit.to_string(), self.units.len() - 1);
+                self.unit_index
+                    .insert(unit.to_string(), self.units.len() - 1);
                 self.units.len() - 1
             }
         };
@@ -164,36 +157,6 @@ impl ProteinQuant {
     }
 }
 
-/// Total intensity and Top3 per label from peptide intensities (module doc).
-pub fn roll_up(peptides: &BTreeMap<String, Vec<f64>>, n_labels: usize) -> Vec<LabelQuantity> {
-    let mut ranked: Vec<(&String, f64)> = peptides
-        .iter()
-        .map(|(p, v)| (p, v.iter().copied().filter(|&x| present(x)).sum::<f64>()))
-        .filter(|(_, s)| *s > 0.0)
-        .collect();
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    let top: Vec<&Vec<f64>> = ranked
-        .iter()
-        .take(TOP_N)
-        .map(|(p, _)| &peptides[*p])
-        .collect();
-    (0..n_labels)
-        .map(|l| {
-            let at = |v: &Vec<f64>| v.get(l).copied().unwrap_or(0.0);
-            let all: Vec<f64> = peptides
-                .values()
-                .map(at)
-                .filter(|&x| present(x))
-                .collect();
-            let best: Vec<f64> = top.iter().map(|v| at(v)).filter(|&x| present(x)).collect();
-            LabelQuantity {
-                total_intensity: (!all.is_empty()).then(|| all.iter().sum()),
-                top3: (!best.is_empty()).then(|| best.iter().sum::<f64>() / best.len() as f64),
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,7 +188,10 @@ mod tests {
         let g = q.group("P1");
         assert_eq!(g[0].1[0].total_intensity, Some(85.0));
         assert_eq!(g[0].1[0].top3, Some(42.5));
-        assert_eq!(q.units()[0].runs, vec!["fr1".to_string(), "fr2".to_string()]);
+        assert_eq!(
+            q.units()[0].runs,
+            vec!["fr1".to_string(), "fr2".to_string()]
+        );
     }
 
     #[test]
@@ -292,8 +258,15 @@ mod tests {
         let mut q = ProteinQuant::new();
         q.add("P1", "r", "r", "A", &labels(&["SILAC light"]), &[4.0])
             .unwrap();
-        q.add("P1", "r", "r", "B", &labels(&["SILAC heavy", "SILAC light"]), &[6.0, 2.0])
-            .unwrap();
+        q.add(
+            "P1",
+            "r",
+            "r",
+            "B",
+            &labels(&["SILAC heavy", "SILAC light"]),
+            &[6.0, 2.0],
+        )
+        .unwrap();
         assert_eq!(q.units()[0].labels, labels(&["SILAC light", "SILAC heavy"]));
         let g = &q.group("P1")[0].1;
         assert_eq!(g[0].total_intensity, Some(6.0));

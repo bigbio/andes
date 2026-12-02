@@ -140,6 +140,7 @@ runs through `xl_run.rs`, `xl_fdr.rs`; glyco through `glyco_run.rs`.
 | TMT study table | `crates/output/src/tmt.rs` | Study-level isobaric table. |
 | MBR output | `crates/output/src/mbr.rs` | Transfers and their validation table. |
 | Cross-link projects | `crates/output/src/crosslinks.rs` | Per-project cross-link results. |
+| Cross-link spectrum matches | `crates/output/src/crosslinks/csms.rs` | `<base>.xl.csms.parquet`: one row per spectrum with a cross-link spectrum match (`--xl`), keyed by run and spectrum; the binary's `xl/csms.rs` builds the rows. |
 | Cross-link features | `crates/output/src/crosslinks/features.rs` | `<base>.xl.features.parquet`: one row per charge of an elution group of a cross-linked peptide pair and run (`--xl --lfq`); the binary's `xl/quantities.rs` measures them. |
 | Cross-link residue-pair quantities | `crates/output/src/crosslinks/residue_pairs.rs` | `<base>.xl.residue_pairs.quant.parquet`: one row per residue pair and run. |
 

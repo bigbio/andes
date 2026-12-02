@@ -766,4 +766,16 @@ fn crosslink_rescoring_writes_the_search_score_and_no_class_pins() {
     for gone in ["s.xl.intra.pin", "s.xl.inter.pin"] {
         assert!(!dir.path().join(gone).exists(), "{gone}");
     }
+    let n_csms = table.lines().count() - 1;
+    let csms = output::crosslinks::csms::read_xl_csms(&dir.path().join("s.xl.csms.parquet"))
+        .expect("CSM parquet table");
+    let rows: usize = csms.batches.iter().map(|b| b.num_rows()).sum();
+    assert_eq!(rows, n_csms, "one parquet row per CSM of s.xl.tsv");
+    let partial: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("output dir")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".partial"))
+        .collect();
+    assert!(partial.is_empty(), "left behind: {partial:?}");
 }

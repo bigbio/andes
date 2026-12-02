@@ -1,9 +1,12 @@
 //! Tests of the cross-link precursor library: envelopes, formulas and keys.
 
 use model::amino_acid::AminoAcid;
+use model::peptide::Peptide;
+use quant::formula::Formula;
 use xl::crosslinker::Crosslinker;
 
 use super::*;
+use crate::xl::csms::peptidoform;
 
 fn peptide(sequence: &[u8]) -> Peptide {
     let residues = sequence

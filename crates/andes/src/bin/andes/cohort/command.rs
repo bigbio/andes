@@ -825,35 +825,35 @@ fn xl_fdr_tables(
         PathBuf::from(s)
     };
     let csm_path = with(".xl.tsv");
-    let mut w = std::io::BufWriter::new(
-        std::fs::File::create(&csm_path)
-            .map_err(|e| format!("cannot write {}: {e}", csm_path.display()))?,
-    );
-    use std::io::Write;
-    writeln!(
-        w,
-        "run\tspectrum\tclass\tlink\tscore\tscore_source\tq_value\tresidue_pair\tprotein_pair"
-    )?;
     let mut q = vec![None; csms.len()];
     for (&row, v) in levels.csm_rows.iter().zip(&levels.csm_q) {
         q[row] = *v;
     }
-    for (c, q) in csms.iter().zip(&q) {
+    output::write_atomic(&csm_path, |tmp| {
+        use std::io::Write;
+        let mut w = std::io::BufWriter::new(std::fs::File::create(tmp)?);
         writeln!(
             w,
-            "{}\t{}\t{}\t{}\t{:.4}\t{}\t{}\t{}\t{}",
-            c.run,
-            c.spectrum,
-            c.class.name(),
-            c.link.name(),
-            c.score,
-            c.score_source,
-            q.map_or("NA".to_string(), |v| format!("{v:.5}")),
-            c.residue_pair,
-            c.protein_pair
+            "run\tspectrum\tclass\tlink\tscore\tscore_source\tq_value\tresidue_pair\tprotein_pair"
         )?;
-    }
-    w.flush()?;
+        for (c, q) in csms.iter().zip(&q) {
+            writeln!(
+                w,
+                "{}\t{}\t{}\t{}\t{:.4}\t{}\t{}\t{}\t{}",
+                c.run,
+                c.spectrum,
+                c.class.name(),
+                c.link.name(),
+                c.score,
+                c.score_source,
+                q.map_or("NA".to_string(), |v| format!("{v:.5}")),
+                c.residue_pair,
+                c.protein_pair
+            )?;
+        }
+        w.flush()
+    })
+    .map_err(|e| format!("cannot write {}: {e}", csm_path.display()))?;
     crate::xl::fdr::write_levels(
         &with(".xl.residue_pairs.tsv"),
         &with(".xl.ppi.tsv"),

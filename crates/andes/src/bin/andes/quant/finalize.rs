@@ -1252,6 +1252,16 @@ fn log_summary(
             v.decoy_transfers[2],
             a.wrong_peak_only
         );
+        let share = |f: usize| {
+            v.family_error(a, f)
+                .map_or("NA".into(), |e| format!("{:.2} %", 100.0 * e))
+        };
+        log::info!(
+            target: "mbr",
+            "at q <= {t}: false transfers among the accepted, estimated by each decoy family: mass-shift {}, RT-shift {}",
+            share(0),
+            share(1)
+        );
         log::info!(
             target: "mbr",
             "at q <= {t}: {} transfers (mass-shift decoys only {}, RT decoys only {}); {} pseudo-transfers (acceptance rate {}, optimistic for transfers: the alignment kept their runs' anchors), {} of {} accepted at the wrong peak, {} with a wrong measurement",

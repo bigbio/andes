@@ -20,7 +20,7 @@ const MBR_TABLE: TableVersion = TableVersion {
 };
 const VALIDATION_TABLE: TableVersion = TableVersion {
     key: "andes.mbr_validation.schema",
-    version: "1.2",
+    version: "1.3",
     major: 1,
     what: "MBR validation table",
 };
@@ -243,6 +243,11 @@ const WRONG_MEASUREMENT_COLUMNS: [&str; 2] = [
     "accepted_wrong_measurement_rate",
 ];
 
+/// Per decoy family (mass-shift, random RT), the estimated share of false transfers among the
+/// accepted transfers: the family's accepted decoys over its decoys per transfer candidate,
+/// divided by the accepted transfers.
+const FAMILY_ERROR_COLUMNS: [&str; 2] = ["mass_shift_error", "rt_shift_error"];
+
 const ACCEPTED_COLUMNS: [&str; 8] = [
     "pseudo_accepted",
     "pseudo_acceptance",
@@ -319,6 +324,9 @@ pub fn validation_columns() -> Vec<String> {
                 .map(|n| format!("{n}{suffix}")),
         );
     }
+    for suffix in ["_q01", "_at_threshold"] {
+        c.extend(FAMILY_ERROR_COLUMNS.iter().map(|n| format!("{n}{suffix}")));
+    }
     c
 }
 
@@ -343,6 +351,15 @@ impl MbrValidation {
 
     pub fn wrong_measurement_rate(&self) -> Option<f64> {
         ratio(self.wrong_measurement, self.wrong_peak_pairs)
+    }
+
+    /// The share of false transfers among the transfers accepted in `a` that decoy family `f`
+    /// (0 mass-shift, 1 random RT) estimates: its accepted decoys divided by its decoys per
+    /// transfer candidate, over the accepted transfers.
+    pub fn family_error(&self, a: &Accepted, f: usize) -> Option<f64> {
+        let per_candidate = ratio(self.decoy_transfers[f], self.transfers)?;
+        let accepted = ratio(a.decoys[f], a.pooled)?;
+        (per_candidate > 0.0).then(|| accepted / per_candidate)
     }
 
     pub fn cells(&self) -> Vec<ValidationCell> {
@@ -405,6 +422,9 @@ impl MbrValidation {
         ]);
         for a in [&self.at_q01, &self.at_threshold] {
             c.extend([n(a.wrong_measurement), Value(a.wrong_measurement_rate())]);
+        }
+        for a in [&self.at_q01, &self.at_threshold] {
+            c.extend([Value(self.family_error(a, 0)), Value(self.family_error(a, 1))]);
         }
         c.iter()
             .map(|v| match *v {
@@ -1011,8 +1031,13 @@ mod tests {
             Value(Some(0.75))
         );
         assert_eq!(
-            names.last(),
-            Some(&"accepted_wrong_measurement_rate_at_threshold")
+            get("mass_shift_error_q01"),
+            Value(Some((1.0 / 40.0) / (95.0 / 100.0)))
         );
+        assert_eq!(
+            get("rt_shift_error_at_threshold"),
+            Value(Some((5.0 / 60.0) / (85.0 / 100.0)))
+        );
+        assert_eq!(names.last(), Some(&"rt_shift_error_at_threshold"));
     }
 }

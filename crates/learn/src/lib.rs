@@ -10,6 +10,7 @@ pub mod cv;
 pub mod folds;
 pub mod format;
 pub mod kdecoy;
+pub mod learner;
 pub mod matrix;
 pub mod norm;
 pub mod pep;

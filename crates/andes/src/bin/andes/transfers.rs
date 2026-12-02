@@ -155,9 +155,9 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
             .all(|r| r.x.len() == nf),
         "transfer FDR rows have different feature counts"
     );
-    let x: Vec<Vec<f32>> = sets
+    let xs: Vec<Vec<&[f32]>> = sets
         .iter()
-        .map(|rows| rows.iter().flat_map(|r| r.x.iter().copied()).collect())
+        .map(|rows| rows.iter().map(|r| r.x.as_slice()).collect())
         .collect();
     let unit: Vec<Vec<u64>> = sets
         .iter()
@@ -173,7 +173,7 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
         .collect();
     let members: Vec<Member<'_>> = (0..sets.len())
         .map(|m| Member {
-            x: &x[m],
+            rows: &xs[m],
             nf,
             unit: &unit[m],
             target: &target[m],
@@ -193,6 +193,7 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
         on_failure: OnFailure::ReportFold,
         q: &no_selection,
         feature_names: &names,
+        held: false,
     };
     let folds = transfer_folds(seed);
     let mut fitted = match train(&gbdt, &members, folds, &sched, &transfer_seeds(seed)) {

@@ -27,12 +27,6 @@ pub trait Learner: Sync {
 
 /// Borrowed rows of features.
 pub enum RowsView<'a> {
-    /// Rows `at` of the row-major matrix `x` of `nf` features a row.
-    Dense {
-        x: &'a [f32],
-        nf: usize,
-        at: &'a [usize],
-    },
     /// Rows held as slices of features.
     Refs { rows: &'a [&'a [f32]] },
 }
@@ -41,7 +35,6 @@ impl RowsView<'_> {
     /// The number of rows.
     pub fn len(&self) -> usize {
         match self {
-            RowsView::Dense { at, .. } => at.len(),
             RowsView::Refs { rows } => rows.len(),
         }
     }
@@ -51,10 +44,9 @@ impl RowsView<'_> {
         self.len() == 0
     }
 
-    /// The number of features a row: the first row's length for `Refs`, 0 without rows.
+    /// The number of features a row: the first row's length, 0 without rows.
     pub fn nf(&self) -> usize {
         match self {
-            RowsView::Dense { nf, .. } => *nf,
             RowsView::Refs { rows } => rows.first().map_or(0, |r| r.len()),
         }
     }
@@ -62,10 +54,6 @@ impl RowsView<'_> {
     /// The features of row `k` of the view.
     pub fn row(&self, k: usize) -> &[f32] {
         match self {
-            RowsView::Dense { x, nf, at } => {
-                let i = at[k];
-                &x[i * nf..(i + 1) * nf]
-            }
             RowsView::Refs { rows } => rows[k],
         }
     }
@@ -119,21 +107,6 @@ mod tests {
         );
         assert_eq!(FitError::ConstantScore.to_string(), "constant score");
         assert_eq!(FitError::Learner("x".into()).to_string(), "x");
-    }
-
-    #[test]
-    fn dense_view_returns_rows_by_index() {
-        let x = [0.0f32, 0.5, 1.0, 1.5, 2.0, 2.5];
-        let at = [2usize, 0];
-        let v = RowsView::Dense {
-            x: &x,
-            nf: 2,
-            at: &at,
-        };
-        assert_eq!(v.len(), 2);
-        assert_eq!(v.nf(), 2);
-        assert_eq!(v.row(0), &[2.0, 2.5]);
-        assert_eq!(v.row(1), &[0.0, 0.5]);
     }
 
     #[test]

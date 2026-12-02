@@ -60,10 +60,6 @@ impl Learner for Gbdt {
     fn score(&self, model: &GbdtPeakModel, rows: &RowsView<'_>, out: &mut [f32]) {
         match rows {
             RowsView::Refs { rows } => model.predict_value_batch(rows, out),
-            _ => {
-                let refs: Vec<&[f32]> = (0..rows.len()).map(|k| rows.row(k)).collect();
-                model.predict_value_batch(&refs, out);
-            }
         }
     }
 
@@ -106,13 +102,9 @@ mod tests {
         let n = 500;
         let (x, label, group) = synthetic(n);
         let names = indexed_feature_names(NF as u32);
-        let at: Vec<usize> = (0..n).collect();
+        let rows: Vec<&[f32]> = x.chunks(NF).collect();
         let view = TrainView {
-            rows: RowsView::Dense {
-                x: &x,
-                nf: NF,
-                at: &at,
-            },
+            rows: RowsView::Refs { rows: &rows },
             label: &label,
             group: &group,
             feature_names: &names,
@@ -128,8 +120,6 @@ mod tests {
             n_features: NF,
             feature_names: names.clone(),
         };
-        let rows: Vec<&[f32]> = x.chunks(NF).collect();
-        let refs = RowsView::Refs { rows: &rows };
         let gbdt = Gbdt { params: params() };
 
         let model = gbdt.fit(&view, None, 7).unwrap();
@@ -142,7 +132,7 @@ mod tests {
 
         let warm = gbdt.fit(&view, Some(&model), 8).unwrap();
         let direct = train_gbdt_from(&ds, &params(), 8, model.trees.clone()).unwrap();
-        gbdt.score(&warm, &refs, &mut got);
+        gbdt.score(&warm, &view.rows, &mut got);
         direct.predict_value_batch(&rows, &mut want);
         assert!(direct.trees.len() >= model.trees.len());
         assert_eq!(bits(&got), bits(&want));
@@ -154,13 +144,9 @@ mod tests {
         let (x, _, group) = synthetic(200);
         let label = vec![true; 200];
         let names = indexed_feature_names(NF as u32);
-        let at: Vec<usize> = (0..200).collect();
+        let rows: Vec<&[f32]> = x.chunks(NF).collect();
         let view = TrainView {
-            rows: RowsView::Dense {
-                x: &x,
-                nf: NF,
-                at: &at,
-            },
+            rows: RowsView::Refs { rows: &rows },
             label: &label,
             group: &group,
             feature_names: &names,

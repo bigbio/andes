@@ -11,6 +11,11 @@ use super::train::{train_gbdt, train_gbdt_from, Dataset, TrainParams};
 /// The GBDT classifier with its training parameters.
 pub struct Gbdt {
     pub params: TrainParams,
+    /// Boosting rounds added when continuing from a warm model; `None` keeps
+    /// `params.n_rounds`.
+    pub warm_rounds: Option<u32>,
+    /// A model without trees is a failed fit ("the classifier found no useful split").
+    pub require_trees: bool,
 }
 
 impl Learner for Gbdt {
@@ -21,8 +26,8 @@ impl Learner for Gbdt {
     }
 
     /// Builds the training [`Dataset`] in one pass over the view's rows; fails without
-    /// training when the rows are single-class, and after training when the trainer fails or
-    /// the model has no tree.
+    /// training when the rows are single-class, and after training when the trainer fails or,
+    /// with `require_trees`, the model has no tree.
     fn fit<S: Sample>(
         &self,
         view: &TrainView<'_, S>,
@@ -50,12 +55,19 @@ impl Learner for Gbdt {
             n_features: view.nf(),
             feature_names: view.feature_names.to_vec(),
         };
-        let trained = match warm {
-            None => train_gbdt(&ds, &self.params, seed),
-            Some(w) => train_gbdt_from(&ds, &self.params, seed, w.trees.clone()),
+        let trained = match (warm, self.warm_rounds) {
+            (None, _) => train_gbdt(&ds, &self.params, seed),
+            (Some(w), None) => train_gbdt_from(&ds, &self.params, seed, w.trees.clone()),
+            (Some(w), Some(n_rounds)) => {
+                let params = TrainParams {
+                    n_rounds,
+                    ..self.params.clone()
+                };
+                train_gbdt_from(&ds, &params, seed, w.trees.clone())
+            }
         };
         let model = trained.map_err(|e| FitError::Learner(format!("{e:?}")))?;
-        if model.trees.is_empty() {
+        if self.require_trees && model.trees.is_empty() {
             return Err(FitError::Learner(
                 "the classifier found no useful split".to_string(),
             ));
@@ -125,6 +137,10 @@ mod tests {
         Flat { x, label, group }
     }
 
+    fn gbdt_direct_cold(ds: &Dataset, p: &TrainParams, rows: &[&[f32]], out: &mut [f32]) {
+        train_gbdt(ds, p, 7).unwrap().predict_value_batch(rows, out);
+    }
+
     fn bits(v: &[f32]) -> Vec<u32> {
         v.iter().map(|s| s.to_bits()).collect()
     }
@@ -149,7 +165,11 @@ mod tests {
             n_features: NF,
             feature_names: names.clone(),
         };
-        let gbdt = Gbdt { params: params() };
+        let gbdt = Gbdt {
+            params: params(),
+            warm_rounds: None,
+            require_trees: true,
+        };
 
         let model = gbdt.fit(&view, None, 7).unwrap();
         let direct = train_gbdt(&ds, &params(), 7).unwrap();
@@ -166,6 +186,25 @@ mod tests {
         assert!(direct.trees.len() >= model.trees.len());
         assert_eq!(bits(&got), bits(&want));
         assert_eq!(gbdt.data_bytes(n, NF), (4 * n * NF + n + 4 * n) as u64);
+
+        let short = Gbdt {
+            warm_rounds: Some(10),
+            ..gbdt
+        };
+        let warm = short.fit(&view, Some(&model), 9).unwrap();
+        let ten = TrainParams {
+            n_rounds: 10,
+            ..params()
+        };
+        let direct = train_gbdt_from(&ds, &ten, 9, model.trees.clone()).unwrap();
+        short.score(&warm, &refs, &mut got);
+        direct.predict_value_batch(&rows, &mut want);
+        assert!(direct.trees.len() <= model.trees.len() + 10);
+        assert_eq!(bits(&got), bits(&want));
+        let cold = short.fit(&view, None, 7).unwrap();
+        short.score(&cold, &refs, &mut got);
+        gbdt_direct_cold(&ds, &params(), &rows, &mut want);
+        assert_eq!(bits(&got), bits(&want), "warm_rounds leaves a cold fit alone");
     }
 
     #[test]
@@ -177,6 +216,8 @@ mod tests {
         let view = TrainView::new(&sample, &fold_of, 0, None, &names);
         let gbdt = Gbdt {
             params: TrainParams::default(),
+            warm_rounds: None,
+            require_trees: true,
         };
         let got = gbdt.fit(&view, None, 1).map(|_| ());
         assert_eq!(got, Err(FitError::SingleClass { pos: 200, n: 200 }));

@@ -46,13 +46,6 @@ impl RowsView<'_> {
         self.len() == 0
     }
 
-    /// The number of features a row: the first row's length, 0 without rows.
-    pub fn nf(&self) -> usize {
-        match self {
-            RowsView::Refs { rows } => rows.first().map_or(0, |r| r.len()),
-        }
-    }
-
     /// The features of row `k` of the view.
     pub fn row(&self, k: usize) -> &[f32] {
         match self {
@@ -170,7 +163,6 @@ mod tests {
         let rows: Vec<&[f32]> = vec![&c[..], &a[..]];
         let v = RowsView::Refs { rows: &rows };
         assert_eq!(v.len(), 2);
-        assert_eq!(v.nf(), 2);
         assert_eq!(v.row(0), &[2.0, 2.5]);
         assert_eq!(v.row(1), &[0.0, 0.5]);
     }

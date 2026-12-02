@@ -3,7 +3,7 @@
 //! fold's previous model, bagged members averaged per fold, and the task's rule for a fold
 //! without a model.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
@@ -78,6 +78,24 @@ pub struct Schedule<'a> {
     pub feature_names: &'a [String],
     /// Compute held-out scores after each round; needs exactly one member.
     pub held: bool,
+    /// A fit whose training rows hold fewer positives fails before the learner runs
+    /// ([`FitError::TooFewPositives`]); 0 checks nothing.
+    pub min_positives: usize,
+    /// A fold whose held-out rows (more than one) all get the same score fails
+    /// ([`FitError::ConstantScore`]); needs held-out scores.
+    pub reject_constant: bool,
+    /// Called once per round, after the round's failures are known and before the failure
+    /// rule acts.
+    pub on_round: Option<&'a (dyn Fn(&RoundReport<'_>) + Sync)>,
+}
+
+/// What a round left: its index, the held-out scores (when the schedule computes them), the
+/// failed folds' messages and the round's wall time.
+pub struct RoundReport<'r> {
+    pub round: usize,
+    pub held: Option<&'r [f32]>,
+    pub failed: &'r [String],
+    pub elapsed: Duration,
 }
 
 /// The result of training: the fold map, the models of each fold (members that fitted, in
@@ -173,7 +191,15 @@ impl<L: Learner, S: Sample> Job<'_, L, S> {
             member: m,
         });
         let start = Instant::now();
-        let fit = self.learner.fit(&view, warm, seed);
+        let min = self.sched.min_positives;
+        let fit = if positives < min {
+            Err(FitError::TooFewPositives {
+                pos: positives,
+                min,
+            })
+        } else {
+            self.learner.fit(&view, warm, seed)
+        };
         let fit_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
         let features = view.nf();
         let record = FitRecord {
@@ -221,13 +247,14 @@ fn selection<S: Sample>(
 }
 
 /// The fits of one round sorted into the models of each fold and the messages of the folds
-/// without a model; a fold that lost only some members is logged and averages the others.
+/// without a model, by fold; a fold that lost only some members is logged and averages the
+/// others.
 fn sort_fits<M>(
     task: &'static str,
     fits: Fits<M>,
     members: usize,
     records: &mut Vec<FitRecord>,
-) -> (Vec<Vec<M>>, Vec<String>) {
+) -> (Vec<Vec<M>>, Vec<(usize, String)>) {
     let k = fits.len();
     let mut models: Vec<Vec<M>> = (0..k).map(|_| Vec::new()).collect();
     let mut errors: Vec<Vec<String>> = vec![Vec::new(); k];
@@ -247,7 +274,7 @@ fn sort_fits<M>(
             continue;
         }
         if models[f].is_empty() {
-            failed.push(e.join("; "));
+            failed.push((f, e.join("; ")));
         } else {
             log::warn!(
                 target: task,
@@ -314,6 +341,42 @@ fn score_by_fold<'r, L: Learner>(
     out
 }
 
+/// Fails each fold with a model whose held-out rows (`fold_of[i]` for row `i`), more than one,
+/// all have the same score in `held`: the fold loses its models, its rows' scores become NaN,
+/// and its message joins `failed`, which stays in fold order.
+fn reject_constant_folds<M>(
+    held: &mut [f32],
+    fold_of: &[usize],
+    models: &mut [Vec<M>],
+    failed: &mut Vec<(usize, String)>,
+) {
+    let k = models.len();
+    let mut first: Vec<Option<f32>> = vec![None; k];
+    let mut count = vec![0usize; k];
+    let mut constant = vec![true; k];
+    for (&s, &f) in held.iter().zip(fold_of) {
+        count[f] += 1;
+        match first[f] {
+            None => first[f] = Some(s),
+            Some(v) => constant[f] &= s == v,
+        }
+    }
+    let checks = count.iter().zip(&constant);
+    for (f, (fold_models, (&n, &same))) in models.iter_mut().zip(checks).enumerate() {
+        if fold_models.is_empty() || n < 2 || !same {
+            continue;
+        }
+        fold_models.clear();
+        for (s, &g) in held.iter_mut().zip(fold_of) {
+            if g == f {
+                *s = f32::NAN;
+            }
+        }
+        failed.push((f, format!("fold {f}: {}", FitError::ConstantScore)));
+    }
+    failed.sort_by_key(|&(f, _)| f);
+}
+
 /// The held-out score of every row of `member` by its own fold's models; NaN for the rows of
 /// a fold without a model.
 fn held_scores<L: Learner, S: Sample>(
@@ -375,6 +438,7 @@ pub fn train<L: Learner, S: Sample>(
     let mut failed = Vec::new();
     let mut rounds_done = 0;
     for (r, round) in sched.rounds.iter().enumerate() {
+        let start = Instant::now();
         let previous_held = last.as_ref().and_then(|(_, h)| h.as_deref());
         let selected = selection(&round.select, previous_held, members, sched.q)?;
         let warm = if round.warm {
@@ -386,7 +450,22 @@ pub fn train<L: Learner, S: Sample>(
             let warm = warm.and_then(|w| w.get(f)).and_then(|fold| fold.get(m));
             job.fit(f, m, r, selected.as_deref(), warm)
         });
-        let (models, round_failed) = sort_fits(sched.task, fits, members.len(), &mut records);
+        let (mut models, mut by_fold) = sort_fits(sched.task, fits, members.len(), &mut records);
+        let mut held = sched
+            .held
+            .then(|| held_scores(learner, &members[0], &folds, &models));
+        if let (true, Some(h)) = (sched.reject_constant, held.as_mut()) {
+            reject_constant_folds(h, &fold_of[0], &mut models, &mut by_fold);
+        }
+        let round_failed: Vec<String> = by_fold.into_iter().map(|(_, e)| e).collect();
+        if let Some(report) = sched.on_round {
+            report(&RoundReport {
+                round: r,
+                held: held.as_deref(),
+                failed: &round_failed,
+                elapsed: start.elapsed(),
+            });
+        }
         if !round_failed.is_empty() {
             match sched.on_failure {
                 OnFailure::ReportFold => {}
@@ -397,9 +476,6 @@ pub fn train<L: Learner, S: Sample>(
                 }
             }
         }
-        let held = sched
-            .held
-            .then(|| held_scores(learner, &members[0], &folds, &models));
         last = Some((models, held));
         failed = round_failed;
         rounds_done = r + 1;

@@ -194,6 +194,8 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
         .collect();
     let gbdt = Gbdt {
         params: params.clone(),
+        warm_rounds: None,
+        require_trees: true,
     };
     let names = scoring_crate::gbdt::indexed_feature_names(nf as u32);
     let sched = Schedule {
@@ -206,6 +208,9 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
         q: &no_selection,
         feature_names: &names,
         held: false,
+        min_positives: 0,
+        reject_constant: false,
+        on_round: None,
     };
     let folds = transfer_folds(seed);
     let mut fitted = match train(&gbdt, &members, folds, &sched, &transfer_seeds(seed)) {

@@ -171,6 +171,9 @@ fn schedule<'a>(
         q,
         feature_names: names,
         held: true,
+        min_positives: 0,
+        reject_constant: false,
+        on_round: None,
     }
 }
 
@@ -479,4 +482,83 @@ fn a_short_q_function_is_an_error() {
     let sched = schedule(rounds, OnFailure::StopKeepPrevious, &no_q, &names);
     let got = train(&Stub::new(never), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS);
     assert!(matches!(got, Err(TrainError::QLength { rows: 30, got: 0 })));
+}
+
+#[test]
+fn min_positives_fail_before_fit() {
+    let d = data(300, 0.0);
+    let names: Vec<String> = Vec::new();
+    let mut sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &no_q,
+        &names,
+    );
+    sched.min_positives = 1000;
+    let stub = Stub::new(never);
+    let fitted = train(&stub, std::slice::from_ref(&d), FOLDS, &sched, &SEEDS).unwrap();
+    assert!(stub.seen.lock().unwrap().is_empty(), "the learner never runs");
+    let want: Vec<String> = (0..3)
+        .map(|f| {
+            let pos = (0..300)
+                .filter(|&i| FOLDS.fold_of(i as u64) != f && d.target[i])
+                .count();
+            format!("fold {f}: {pos} positives < 1000")
+        })
+        .collect();
+    assert_eq!(fitted.failed, want);
+    assert_eq!(fitted.records.len(), 3);
+    assert!(fitted.records.iter().all(|r| r.positives < 1000));
+}
+
+#[test]
+fn constant_held_fold_fails() {
+    let mut d = data(300, 0.0);
+    for i in 0..300 {
+        if FOLDS.fold_of(i as u64) == 1 {
+            d.x[2 * i] = 0.5;
+        }
+    }
+    let names: Vec<String> = Vec::new();
+    let mut sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &no_q,
+        &names,
+    );
+    sched.reject_constant = true;
+    let fitted = train(&Stub::new(|f, _| f == 2), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS)
+        .unwrap();
+    assert_eq!(fitted.failed, ["fold 1: constant score", "fold 2: constant score"]);
+    assert!(fitted.models[1].is_empty() && fitted.models[2].is_empty());
+    assert_eq!(fitted.models[0].len(), 1);
+    let held = fitted.held.unwrap();
+    for (i, h) in held.iter().enumerate() {
+        assert_eq!(h.is_nan(), FOLDS.fold_of(i as u64) != 0, "row {i}");
+    }
+    sched.reject_constant = false;
+    let fitted = train(&Stub::new(never), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS).unwrap();
+    assert!(fitted.failed.is_empty(), "the check is off");
+}
+
+#[test]
+fn on_round_sees_each_round() {
+    let d = data(300, 0.0);
+    let names: Vec<String> = Vec::new();
+    let seen = Mutex::new(Vec::new());
+    let report = |r: &RoundReport<'_>| {
+        let entry = (r.round, r.held.map(<[f32]>::len), r.failed.len());
+        seen.lock().unwrap().push(entry);
+    };
+    let rounds = || vec![round(Select::AllTargets, false), round(Select::TargetsAtQ(0.5), true)];
+    let mut sched = schedule(rounds(), OnFailure::StopKeepPrevious, &sign_q, &names);
+    sched.on_round = Some(&report);
+    let fitted = train(&Stub::new(never), std::slice::from_ref(&d), FOLDS, &sched, &SEEDS).unwrap();
+    assert_eq!(fitted.rounds_done, 2);
+    assert_eq!(*seen.lock().unwrap(), [(0, Some(300), 0), (1, Some(300), 0)]);
+    seen.lock().unwrap().clear();
+    let stub = Stub::new(|_, r| r == 1);
+    let fitted = train(&stub, std::slice::from_ref(&d), FOLDS, &sched, &SEEDS).unwrap();
+    assert_eq!(fitted.rounds_done, 1);
+    assert_eq!(*seen.lock().unwrap(), [(0, Some(300), 0), (1, Some(300), 3)]);
 }

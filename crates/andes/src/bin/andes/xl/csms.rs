@@ -11,6 +11,7 @@ use quant::formula::Formula;
 use search::crosslinks::{PeptideHit, XlPeptide, XlSpectrumResult};
 use search::PreparedSearch;
 use xl::crosslinker::{Crosslinker, PROTON};
+use xl::rollup::{Group, LinkClass};
 
 use crate::xl::fdr::{Levels, XlRun};
 use crate::xl::rescoring::CsmScores;
@@ -117,22 +118,52 @@ fn side(h: &PeptideHit, run: &XlRun, prepared: &PreparedSearch) -> XlCsmSide {
     }
 }
 
+/// The q-values of the residue pairs and protein pairs of a search, by key.
+pub(super) struct PairQ<'a> {
+    residue_pair: HashMap<&'a str, Option<f64>>,
+    protein_pair: HashMap<&'a str, Option<f64>>,
+}
+
+impl<'a> PairQ<'a> {
+    pub(super) fn of(levels: &'a Levels) -> Self {
+        let by_key = |groups: &'a [Group], q: &'a [Option<f64>]| {
+            groups
+                .iter()
+                .zip(q)
+                .map(|(g, q)| (g.key.as_str(), *q))
+                .collect()
+        };
+        Self {
+            residue_pair: by_key(&levels.rp, &levels.rp_q),
+            protein_pair: by_key(&levels.ppi, &levels.ppi_q),
+        }
+    }
+
+    /// The residue-pair and protein-pair q-values of one match. A pair's q-value is that of
+    /// its eligible members, so a match without a q-value of its own (unscored, or an
+    /// `inter_ambiguous` near copy) gets neither, even when an eligible match shares its pair;
+    /// and only an inter-protein match gets the protein pair's.
+    pub(super) fn of_match(
+        &self,
+        residue_pair: &str,
+        protein_pair: &str,
+        q_value: Option<f64>,
+        link: LinkClass,
+    ) -> (Option<f64>, Option<f64>) {
+        if q_value.is_none() {
+            return (None, None);
+        }
+        let rp = self.residue_pair.get(residue_pair).copied().flatten();
+        let ppi = (link == LinkClass::Inter)
+            .then(|| self.protein_pair.get(protein_pair).copied().flatten())
+            .flatten();
+        (rp, ppi)
+    }
+}
+
 /// One row per result with a match, in the order of the results.
 pub(super) fn rows(m: &Matches<'_>) -> Vec<XlCsmRow> {
-    let rp_q: HashMap<&str, Option<f64>> = m
-        .levels
-        .rp
-        .iter()
-        .zip(&m.levels.rp_q)
-        .map(|(g, q)| (g.key.as_str(), *q))
-        .collect();
-    let ppi_q: HashMap<&str, Option<f64>> = m
-        .levels
-        .ppi
-        .iter()
-        .zip(&m.levels.ppi_q)
-        .map(|(g, q)| (g.key.as_str(), *q))
-        .collect();
+    let pair_q = PairQ::of(m.levels);
     let mut out = Vec::new();
     for (i, r) in m.results.iter().enumerate() {
         let (Some(c), Some(spec)) = (&r.csm, m.spectra.get(r.spec_idx)) else {
@@ -148,6 +179,9 @@ pub(super) fn rows(m: &Matches<'_>) -> Vec<XlCsmRow> {
         let neutral = pa.peptide.mass() + pb.peptide.mass() + run.linker.intact;
         let (residue_pair, protein_pair) = crate::xl::fdr::pair_keys(c, table, m.prepared);
         let formula = pair_formula(&pa.peptide, &pb.peptide, &run.linker);
+        let q_value = m.q.get(i).copied().flatten();
+        let (residue_pair_q, protein_pair_q) =
+            pair_q.of_match(&residue_pair, &protein_pair, q_value, m.scores.link[i]);
         out.push(XlCsmRow {
             run: (m.run_of)(r.spec_idx),
             spectrum: spec.title.clone(),
@@ -167,15 +201,19 @@ pub(super) fn rows(m: &Matches<'_>) -> Vec<XlCsmRow> {
             score: m.scores.score[i].filter(|s| s.is_finite()),
             score_source: m.scores.source[i].to_string(),
             search_score: m.scores.search_score[i],
-            q_value: m.q.get(i).copied().flatten(),
+            q_value,
             formula: [formula.c, formula.h, formula.n, formula.o, formula.s],
             alpha: side(&c.alpha, run, m.prepared),
             beta: side(&c.beta, run, m.prepared),
-            residue_pair_q: rp_q.get(residue_pair.as_str()).copied().flatten(),
-            protein_pair_q: ppi_q.get(protein_pair.as_str()).copied().flatten(),
+            residue_pair_q,
+            protein_pair_q,
             residue_pair,
             protein_pair,
         });
     }
     out
 }
+
+#[cfg(test)]
+#[path = "csms/tests/csms.rs"]
+mod tests;

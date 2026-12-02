@@ -90,9 +90,9 @@ pub struct XlCsmRow {
     pub protein_pair: String,
     /// The q-values of the residue pair and of the protein pair of the match, as
     /// `<base>.xl.residue_pairs.tsv` and `<base>.xl.ppi.tsv` give them: decoy pairs have
-    /// their own, so a reader that accepts cross-links also requires `class` `TT`. Null where
-    /// the level gives none: `inter_ambiguous` and unscored matches, and for the protein pair
-    /// links that are not inter-protein.
+    /// their own, so a reader that accepts cross-links also requires `class` `TT`. Null for a
+    /// match without a `q_value` (unscored or `inter_ambiguous`), even when an eligible match
+    /// shares its pair, and for the protein pair on links that are not inter-protein.
     pub residue_pair_q: Option<f64>,
     pub protein_pair_q: Option<f64>,
 }

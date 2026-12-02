@@ -2073,7 +2073,9 @@ title), with `spec_id` (the PIN's), `scan` and `rt_s`. Further columns:
 
 A null is an `NA` of the TSV, an unscored match's `-inf` score, or a link-site margin that
 is not finite. Decoy residue and protein pairs have q-values of their own, so a reader that
-accepts cross-links also requires `class` `TT`. `run` is the spectrum file's name without its
+accepts cross-links also requires `class` `TT`. A match without a `q_value` (unscored, or an
+`inter_ambiguous` near copy) has no `residue_pair_q` or `protein_pair_q` either, even when an
+eligible match shares its pair, and only an inter-protein match has a `protein_pair_q`. `run` is the spectrum file's name without its
 extensions (`a.mzML.gz` is `a`), as in the quantification tables, and `formula_c` to
 `formula_s` are the elemental formula of the cross-linked pair (a linker defined by a mass
 alone counts as averagine atoms of that mass).

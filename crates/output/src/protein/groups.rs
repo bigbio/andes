@@ -15,12 +15,10 @@ use parquet::file::properties::WriterProperties;
 use crate::features::{
     cv_fields, cv_list_builder, list_type, score_fields, score_list_builder, struct_list,
 };
-use crate::protein::inference::{Inference, ProteinGroup};
+use crate::protein::inference::{is_contaminant, Inference, ProteinGroup};
 use crate::protein::quantities::{
     LabelQuantity, ProteinQuant, QuantUnit, PROTEIN_QUANT_VERSION, TOP3, TOTAL_INTENSITY,
 };
-
-const CONTAMINANT_PREFIX: &str = "CONTAMINANT_";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FeatureCounts {
@@ -290,11 +288,7 @@ fn build_batch(
             pg_q.append_null();
         }
         is_decoy.append_value(g.is_decoy);
-        contaminant.append_value(
-            g.accessions
-                .iter()
-                .any(|a| a.starts_with(CONTAMINANT_PREFIX)),
-        );
+        contaminant.append_value(is_contaminant(&g.lead));
         match features {
             Some(f) => {
                 let c = f.get(&g.id).copied().unwrap_or_default();
@@ -574,8 +568,10 @@ mod tests {
     fn keeps_the_groups_at_the_cut_with_their_feature_counts() {
         let mut con = group(2, "CONTAMINANT_P7", 0.005, false);
         con.accessions = vec!["CONTAMINANT_P7".into()];
+        let mut shared = group(1, "P1", 0.0, false);
+        shared.accessions.insert(0, "CONTAMINANT_P1".into());
         let inf = Inference {
-            groups: vec![group(1, "P1", 0.0, false), con, group(3, "P3", 0.2, false)],
+            groups: vec![shared, con, group(3, "P3", 0.2, false)],
             peptide_group: Default::default(),
             shared_peptides: Default::default(),
             decoy_groups: vec![
@@ -608,7 +604,11 @@ mod tests {
         assert_eq!(ids.values(), &[1, 2, 4], "groups above q 0.01 are left out");
         let con = col("contaminant");
         let con = con.as_any().downcast_ref::<BooleanArray>().unwrap();
-        assert_eq!((con.value(0), con.value(1)), (false, true));
+        assert_eq!(
+            (con.value(0), con.value(1)),
+            (false, true),
+            "a group led by a target entry is no contaminant, even with a contaminant member"
+        );
         let fc = col("feature_counts");
         let fc = fc.as_any().downcast_ref::<StructArray>().unwrap();
         let total = fc.column(1).as_any().downcast_ref::<Int32Array>().unwrap();

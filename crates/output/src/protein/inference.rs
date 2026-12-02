@@ -420,16 +420,16 @@ pub fn infer_protein_groups(
 
     log::debug!(target: "inference", "PSMs counted per group");
     let lead_of = |g: usize| -> String {
-        let fams = &target.groups[g].families;
-        let reference = named[g].iter().find(|a| {
+        let candidates: Vec<&String> = if named[g].is_empty() {
+            target.groups[g].families.iter().collect()
+        } else {
+            named[g].iter().collect()
+        };
+        choose_lead(&candidates, &per_accession[g], |a| {
             proteins
-                .get(a.as_str())
+                .get(a)
                 .is_some_and(|p| p.entry_kind() == EntryKind::Reference)
-        });
-        reference
-            .or_else(|| named[g].iter().next())
-            .cloned()
-            .unwrap_or_else(|| fams[0].clone())
+        })
     };
     let mut order: Vec<usize> = (0..target.groups.len()).collect();
     order.sort_by(|&a, &b| {
@@ -490,6 +490,47 @@ pub fn infer_protein_groups(
         shared_peptides,
         decoy_groups,
     }
+}
+
+/// Accession prefixes that mark a contaminant entry, compared without case: `CONTAMINANT_`,
+/// `CONTAM_` (FragPipe and Philosopher), `CON__` (MaxQuant) and `Cont_` (ProteoBench).
+const CONTAMINANT_PREFIXES: [&str; 4] = ["CONTAMINANT_", "CONTAM_", "CON__", "CONT_"];
+
+/// Whether `accession` names a contaminant entry: the accession, or the accession field of a
+/// UniProt-style `db|ACCESSION|ENTRY_NAME` identifier, starts with one of
+/// [`CONTAMINANT_PREFIXES`].
+pub fn is_contaminant(accession: &str) -> bool {
+    let field = accession.split('|').nth(1).unwrap_or(accession);
+    [accession, field].iter().any(|a| {
+        CONTAMINANT_PREFIXES.iter().any(|p| {
+            a.get(..p.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(p))
+        })
+    })
+}
+
+/// The lead of a group among its `candidates` (the accessions its PSMs name, else its families):
+/// a non-contaminant entry before a contaminant one, then a reference entry (`reference`) before
+/// an isoform, variant or chain, then the accession with the most accepted peptides
+/// (`accepted_peptides`), then the first accession in sort order. Families in one group explain
+/// the same peptides, so between them only the first two rules and the final tie-break decide.
+fn choose_lead(
+    candidates: &[&String],
+    accepted_peptides: &BTreeMap<String, BTreeSet<usize>>,
+    reference: impl Fn(&str) -> bool,
+) -> String {
+    let rank = |a: &str| {
+        (
+            !is_contaminant(a),
+            reference(a),
+            accepted_peptides.get(a).map_or(0, BTreeSet::len),
+        )
+    };
+    candidates
+        .iter()
+        .max_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| b.cmp(a)))
+        .map(|a| a.to_string())
+        .unwrap_or_default()
 }
 
 /// Picked competition [cite:savitski2015_picked_fdr] between the target and decoy group of each
@@ -567,7 +608,11 @@ fn decoy_groups(
             let accessions: Vec<String> = s.families.iter().map(|f| decoy_accession(f)).collect();
             ProteinGroup {
                 id: 0,
-                lead: accessions[0].clone(),
+                lead: choose_lead(
+                    &accessions.iter().collect::<Vec<_>>(),
+                    &BTreeMap::new(),
+                    |_| true,
+                ),
                 families: s.families.clone(),
                 peptides_per_accession: accessions
                     .iter()
@@ -863,6 +908,96 @@ mod tests {
         let d = &inf.decoy_groups[0];
         assert_eq!((d.lead.as_str(), d.is_decoy, d.id), ("XXX_C", true, 5));
         assert!((d.q_value - 1.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_target_entry_leads_the_group_it_shares_with_its_contaminant_copy() {
+        let p = |acc: &str| model::Protein {
+            accession: acc.into(),
+            description: String::new(),
+            sequence: b"PEPTIDEK".to_vec(),
+            annotation: None,
+        };
+        let con = "sp|CONTAM_P08727|CONTAM_K1C19_HUMAN";
+        let human = "sp|P08727|K1C19_HUMAN";
+        let other = "sp|CONTAM_P00761|CONTAM_TRYP_PIG";
+        let idx = SearchIndex::from_target_db(
+            &ProteinDb {
+                proteins: vec![p(con), p(human), p(other)],
+            },
+            "XXX",
+        );
+        let both = format!("{con};{human}");
+        let targets: HashMap<String, PercolatorPsm> = [
+            psm("1", 5.0, "K.AAAK.R", &both),
+            psm("2", 4.0, "K.CCCK.R", &both),
+            psm("3", 3.0, "K.DDDK.R", other),
+        ]
+        .into_iter()
+        .collect();
+        let decoys: HashMap<String, PercolatorPsm> =
+            [psm("x", 9.0, "K.XAXK.R", &format!("XXX_{con};XXX_{human}"))]
+                .into_iter()
+                .collect();
+        let inf = infer_protein_groups(&targets, &decoys, &idx, |_| true);
+        let lead_of = |acc: &str| {
+            inf.groups
+                .iter()
+                .find(|g| g.accessions.iter().any(|a| a == acc))
+                .map(|g| g.lead.clone())
+        };
+        assert_eq!(lead_of(human).as_deref(), Some(human));
+        assert_eq!(
+            inf.groups[0].accessions,
+            vec![con.to_string(), human.to_string()],
+            "the accession list stays sorted"
+        );
+        assert_eq!(
+            lead_of(other).as_deref(),
+            Some(other),
+            "a contaminant-only group"
+        );
+        assert_eq!(inf.decoy_groups.len(), 1);
+        assert_eq!(inf.decoy_groups[0].lead, format!("XXX_{human}"));
+    }
+
+    #[test]
+    fn contaminants_are_recognised_by_the_common_prefixes() {
+        for acc in [
+            "CONTAMINANT_P02768",
+            "sp|CONTAM_P02768|CONTAM_ALBU_BOVIN",
+            "contam_sp|P02768|ALBU_BOVIN",
+            "CON__P02768",
+            "Cont_P02768",
+            "XXX_sp|CONTAM_P02768|CONTAM_ALBU_BOVIN",
+        ] {
+            assert!(is_contaminant(acc), "{acc}");
+        }
+        for acc in [
+            "sp|P02768|ALBU_HUMAN",
+            "P02768",
+            "CON",
+            "tr|A0A0|CONT_HUMAN",
+        ] {
+            assert!(!is_contaminant(acc), "{acc}");
+        }
+    }
+
+    #[test]
+    fn the_lead_is_the_entry_with_the_most_accepted_peptides_before_the_name() {
+        let (a1, a2, a3) = ("A-1".to_string(), "A-2".to_string(), "A-3".to_string());
+        let peptides: BTreeMap<String, BTreeSet<usize>> = [
+            (a1.clone(), BTreeSet::from([0])),
+            (a2.clone(), BTreeSet::from([0, 1])),
+            (a3.clone(), BTreeSet::from([0, 1])),
+        ]
+        .into();
+        assert_eq!(choose_lead(&[&a1, &a2, &a3], &peptides, |_| false), "A-2");
+        assert_eq!(
+            choose_lead(&[&a1, &a2, &a3], &peptides, |a| a == "A-1"),
+            "A-1"
+        );
+        assert_eq!(choose_lead(&[], &peptides, |_| true), "");
     }
 
     #[test]

@@ -1920,7 +1920,8 @@ peptide by its doublet, the other by mass) of a triply charged precursor; for an
 peptide's score is credited 3 per cleavage-stub ion of it found in the spectrum (its mass plus
 a stub, at a charge below the precursor's). Precursors are matched at isotope offsets 0 to 2.
 Peptides that differ only by I and L give the same fragments, so they are one candidate, listed
-in the proteins of all of them, and reported by the sequence that sorts first. Candidate pairs
+in the proteins of all of them, and reported by the sequence that sorts first; when a linker end
+reacts with one of I and L and not the other, their link sites differ and they stay apart. Candidate pairs
 of equal pair score are ordered by doublets on both peptides, then the stronger peptide, then
 the isotope offset nearest 0, then a hash of the sequences, so a tie is never settled by
 database order (decoys follow the targets there). The CSM table's `second_pair_score` and

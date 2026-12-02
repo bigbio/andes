@@ -47,8 +47,7 @@ fn a_peptide_of_two_proteins_lists_both_whatever_its_flanks() {
     };
     assert_eq!(shared(&table).len(), 2);
     let scorer = crate::engine::coisolation::tests::tiny_scorer();
-    let prepared =
-        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX_").unwrap();
+    let prepared = PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX_").unwrap();
     let table = XlCandidates::from_index(&prepared, &linker("DSSO"));
     assert_eq!(shared(&table).len(), 2, "{:?}", shared(&table));
 }
@@ -184,8 +183,7 @@ fn by_ions_and_peak_removal() {
 fn the_csm_score_adds_a_share_of_the_gap_to_the_next_pair() {
     assert_eq!(combined_pair_score(40.0, None), 40.0);
     assert!(
-        (combined_pair_score(40.0, Some(30.0)) - (40.0 + PAIR_DELTA_WEIGHT * 10.0)).abs()
-            < 1e-6
+        (combined_pair_score(40.0, Some(30.0)) - (40.0 + PAIR_DELTA_WEIGHT * 10.0)).abs() < 1e-6
     );
     assert_eq!(combined_pair_score(40.0, Some(45.0)), 40.0);
     assert!(combined_pair_score(40.0, Some(10.0)) > combined_pair_score(40.0, Some(39.0)));
@@ -209,8 +207,13 @@ fn trial(z: u8, pair: &str, score: f32, second: Option<(&str, f32)>) -> XlSpectr
         mass_err_ppm: 0.0,
         ms3: None,
     };
-    let mut pairs = vec![(key(pair), score)];
-    pairs.extend(second.map(|(p, s)| (key(p), s)));
+    let scored = |p: &str, score: f32| ScoredPair {
+        key: key(p),
+        score,
+        class: PairClass::TT,
+    };
+    let mut pairs = vec![scored(pair, score)];
+    pairs.extend(second.map(|(p, s)| scored(p, s)));
     XlSpectrumResult {
         spec_idx: 0,
         charge: z,
@@ -395,8 +398,7 @@ fn two_peptides_linked_at_the_same_or_the_next_residue_of_one_protein_are_flagge
     let aa = AminoAcidSetBuilder::new_standard().build().unwrap();
     let params = crate::params::SearchParams::default_tryptic(aa);
     let scorer = crate::engine::coisolation::tests::tiny_scorer();
-    let prepared =
-        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX_").unwrap();
+    let prepared = PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX_").unwrap();
     let table = XlCandidates::from_index(&prepared, &linker("DSS"));
     let sited: Vec<(&XlPeptide, LinkSite, i64)> = table
         .peptides()
@@ -432,9 +434,20 @@ fn the_site_margin_is_the_lead_of_the_chosen_site_over_the_best_other_one() {
         c_term: false,
     };
     let sites = [site(1), site(4), site(7)];
-    assert_eq!(site_margin(&[30.0, 22.0, 25.0], &sites, &site(1)), Some(5.0));
-    assert_eq!(site_margin(&[30.0, 30.0, 25.0], &sites, &site(1)), Some(0.0), "a tie places nothing");
-    assert_eq!(site_margin(&[30.0], &sites[..1], &site(1)), None, "one link site");
+    assert_eq!(
+        site_margin(&[30.0, 22.0, 25.0], &sites, &site(1)),
+        Some(5.0)
+    );
+    assert_eq!(
+        site_margin(&[30.0, 30.0, 25.0], &sites, &site(1)),
+        Some(0.0),
+        "a tie places nothing"
+    );
+    assert_eq!(
+        site_margin(&[30.0], &sites[..1], &site(1)),
+        None,
+        "one link site"
+    );
     assert_eq!(
         site_margin(&[30.0, f32::NEG_INFINITY], &sites[..2], &site(1)),
         None,
@@ -451,7 +464,10 @@ fn the_site_margin_is_the_lead_of_the_chosen_site_over_the_best_other_one() {
         Some(8.0),
         "a terminus on the linked residue is the same position"
     );
-    assert_eq!(site_margin(&[30.0, 30.0], &same_position[..2], &terminus), None);
+    assert_eq!(
+        site_margin(&[30.0, 30.0], &same_position[..2], &terminus),
+        None
+    );
 }
 
 fn tie_table(n: usize) -> (XlCandidates, Vec<(u32, u32)>) {
@@ -483,13 +499,7 @@ fn tie_table(n: usize) -> (XlCandidates, Vec<(u32, u32)>) {
         cand(&d, n + i, true)
     }));
     let table = XlCandidates::from_candidates(cands, &linker("DSSO"));
-    let index_of = |s: &[u8]| {
-        table
-            .peptides()
-            .iter()
-            .position(|p| p.bare() == s)
-            .unwrap() as u32
-    };
+    let index_of = |s: &[u8]| table.peptides().iter().position(|p| p.bare() == s).unwrap() as u32;
     let pairs = (0..n)
         .map(|i| {
             let mut d = seq(i);
@@ -555,7 +565,10 @@ fn a_tie_between_a_target_and_a_decoy_pair_is_not_settled_by_database_order() {
         })
         .count();
     let share = decoy_wins as f64 / (pairs.len() - 1) as f64;
-    assert!((0.3..=0.7).contains(&share), "decoys win {share} of tied pairs");
+    assert!(
+        (0.3..=0.7).contains(&share),
+        "decoys win {share} of tied pairs"
+    );
 }
 
 #[test]
@@ -583,7 +596,10 @@ fn the_stronger_peptide_settles_a_tie_of_pair_scores() {
         score: 20.0,
         pair: mass_pair,
     };
-    assert_eq!(pair_order(&table, &strong, &plain), std::cmp::Ordering::Greater);
+    assert_eq!(
+        pair_order(&table, &strong, &plain),
+        std::cmp::Ordering::Greater
+    );
 }
 
 #[test]
@@ -597,7 +613,10 @@ fn ties_at_the_per_mass_cut_keep_decoys_as_often_as_targets() {
         })
         .count();
     let share = decoys_kept as f64 / pairs.len() as f64;
-    assert!((0.3..=0.7).contains(&share), "decoys kept {share} of tied cuts");
+    assert!(
+        (0.3..=0.7).contains(&share),
+        "decoys kept {share} of tied cuts"
+    );
 }
 
 fn il_cand(seq: &[u8], protein: usize, decoy: bool) -> Candidate {
@@ -631,6 +650,40 @@ fn peptides_that_differ_only_by_i_and_l_are_one_candidate_of_both_proteins() {
         assert_eq!(bare(p), b"IAKR".to_vec());
         assert!(!p.is_decoy);
     }
+}
+
+#[test]
+fn i_and_l_stay_apart_when_a_linker_end_reacts_with_only_one_of_them() {
+    let kl = linker("DSS (K, L)");
+    assert!(!folds_il(&kl));
+    assert!(folds_il(&Crosslinker::dsso()));
+    for (target, decoy) in [(b"AIKR", b"ALKR"), (b"ALKR", b"AIKR")] {
+        let t = XlCandidates::from_candidates(
+            vec![il_cand(target, 0, false), il_cand(decoy, 1, true)],
+            &kl,
+        );
+        assert_eq!(t.peptides().len(), 2, "{target:?} and {decoy:?}");
+        for p in t.peptides() {
+            let seq = bare(p);
+            assert_eq!(p.is_decoy, seq == decoy.to_vec(), "{seq:?}");
+            assert_eq!(p.proteins, vec![u32::from(p.is_decoy)]);
+            let mut pos: Vec<usize> = p
+                .sites
+                .iter()
+                .filter(|s| !s.n_term)
+                .map(|s| s.pos)
+                .collect();
+            pos.sort_unstable();
+            let want: Vec<usize> = if seq == b"ALKR".to_vec() {
+                vec![1, 2]
+            } else {
+                vec![2]
+            };
+            assert_eq!(pos, want, "{seq:?}");
+        }
+    }
+    let pick = candidate_key(&pep(b"AIKR"), folds_il(&kl));
+    assert_ne!(pick, candidate_key(&pep(b"ALKR"), folds_il(&kl)));
 }
 
 #[test]
@@ -674,8 +727,7 @@ fn the_open_index_finds_both_i_l_twins_under_their_merged_row() {
     let aa = AminoAcidSetBuilder::new_standard().build().unwrap();
     let params = crate::params::SearchParams::default_tryptic(aa);
     let scorer = crate::engine::coisolation::tests::tiny_scorer();
-    let prepared =
-        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX_").unwrap();
+    let prepared = PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX_").unwrap();
     let table = XlCandidates::from_index(&prepared, &linker("DSS"));
     let twins: Vec<&XlPeptide> = table
         .peptides()
@@ -685,9 +737,66 @@ fn the_open_index_finds_both_i_l_twins_under_their_merged_row() {
     assert_eq!(twins.len(), 1, "one candidate for the I/L twins");
     assert_eq!(twins[0].proteins.len(), 2);
     let open = table.open.as_ref().unwrap();
-    let row = open.row_of.get(&il_key(&twins[0].peptide)).copied();
+    let row = open
+        .row_of
+        .get(&candidate_key(&twins[0].peptide, true))
+        .copied();
     assert!(row.is_some());
     for seq in [b"AFKLFDDDETGK".as_slice(), b"AFKIFDDDETGK"] {
-        assert_eq!(open.row_of.get(&il_key(&pep(seq))).copied(), row);
+        assert_eq!(
+            open.row_of.get(&candidate_key(&pep(seq), true)).copied(),
+            row
+        );
     }
+
+    let table = XlCandidates::from_index(&prepared, &linker("DSS (K, L)"));
+    let open = table.open.as_ref().unwrap();
+    assert!(!open.fold_il);
+    let mut rows = Vec::new();
+    for seq in [b"AFKLFDDDETGK".as_slice(), b"AFKIFDDDETGK"] {
+        let r = open
+            .row_of
+            .get(&candidate_key(&pep(seq), false))
+            .copied()
+            .unwrap();
+        let p = &table.peptides()[r as usize];
+        assert_eq!(bare(p), seq.to_vec());
+        assert_eq!(p.proteins.len(), 1);
+        rows.push(r);
+    }
+    assert_ne!(rows[0], rows[1], "a K,L end keeps the I/L twins apart");
+}
+
+#[test]
+fn the_order_key_tells_apart_a_modification_at_another_residue() {
+    use model::modification::{ModLocation, Modification, ResidueSpec};
+    let ox: &'static Modification = Box::leak(Box::new(Modification {
+        name: "Oxidation".into(),
+        mass_delta: 15.994915,
+        residue: ResidueSpec::Specific(b'M'),
+        location: ModLocation::Anywhere,
+        fixed: false,
+        accession: None,
+        neutral_losses: Vec::new(),
+        loss_class: 0,
+        annotated_site_mass: None,
+        blocks_cleavage: false,
+        diagnostic_ions: Vec::new(),
+        parts: Vec::new(),
+    }));
+    let oxidised_at = |i: usize| {
+        let mut p = pep(b"MAMKR");
+        p.residues[i] = p.residues[i].clone().with_mod(ox);
+        Candidate {
+            peptide: p,
+            ..il_cand(b"MAMKR", i, false)
+        }
+    };
+    let table =
+        XlCandidates::from_candidates(vec![oxidised_at(0), oxidised_at(2)], &Crosslinker::dsso());
+    assert_eq!(table.peptides().len(), 2);
+    let keys: Vec<u64> = (0..2)
+        .map(|i| hit_order_key(&table, &tied_hit(i, 20.0)))
+        .collect();
+    assert_ne!(keys[0], keys[1]);
 }

@@ -14,7 +14,7 @@ use super::fragments::{csm_frag_features, CsmFragFeatures};
 use super::stub_mods::StubMods;
 use super::{
     doublet_at, is_intra, link_sites_adjacent, orientation, pair_order, with_link_mass, Csm,
-    PairCand, PairKey, PeptideHit, Rescores, SpecCtx, XlCandidates, XlConfig,
+    PairCand, PairKey, PeptideHit, Rescores, ScoredPair, SpecCtx, XlCandidates, XlConfig,
 };
 use crate::engine::PreparedSearch;
 
@@ -43,7 +43,7 @@ pub(super) fn best_csm(
     precursor_mass: f64,
     n_mass_pairs: usize,
     doublets: &[DoubletMass],
-) -> Option<(Csm, Vec<(PairKey, f32)>)> {
+) -> Option<(Csm, Vec<ScoredPair>)> {
     let linker = &cfg.linker;
     let z = ctx.z;
     let (bi, c) = combos
@@ -57,20 +57,20 @@ pub(super) fn best_csm(
         .filter(|(i, o)| *i != bi && seq_pair(table, o) != best_seqs)
         .map(|(_, o)| o)
         .max_by(|x, y| pair_order(table, x, y));
+    let scored = |o: &PairCand| ScoredPair {
+        key: seq_pair(table, o),
+        score: o.score,
+        class: PairClass::of(
+            table.peptides[o.a.pep as usize].is_decoy,
+            table.peptides[o.b.pep as usize].is_decoy,
+        ),
+    };
     let second_pair = second.map(|o| {
-        let (pa, pb) = (
-            &table.peptides[o.a.pep as usize],
-            &table.peptides[o.b.pep as usize],
-        );
-        (
-            seq_pair(table, o),
-            Some(PairClass::of(pa.is_decoy, pb.is_decoy)),
-        )
+        let p = scored(o);
+        (p.key, p.class)
     });
-    let mut pairs = vec![(best_seqs.clone(), c.score)];
-    if let Some(o) = second {
-        pairs.push((seq_pair(table, o), o.score));
-    }
+    let mut pairs = vec![scored(c)];
+    pairs.extend(second.map(scored));
     let second = second.map(|o| o.score);
     let (alpha, beta) = if c.a.score >= c.b.score {
         (c.a, c.b)

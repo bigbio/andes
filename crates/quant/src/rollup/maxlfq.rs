@@ -16,7 +16,10 @@ use super::present;
 /// The MaxLFQ quantity of a parent in each of `n_units` units, from `children[c][u]`, the
 /// intensity of child `c` in unit `u` (a value that is not finite or not above zero, or a
 /// unit past the end of the row, is missing). `min_ratios` is the number of children a ratio
-/// between two units needs (at least one).
+/// between two units needs (at least one). Children are meant to be independent measurements,
+/// as the peptide species of the paper: rows that move together (charge states of one elution
+/// peak) are best summed into one child, or they count as several ratios for one measurement.
+/// A parent with a value in one unit only has none: a ratio needs two units.
 pub fn maxlfq(children: &[Vec<f64>], n_units: usize, min_ratios: usize) -> Vec<Option<f64>> {
     let logs: Vec<Vec<Option<f64>>> = children
         .iter()

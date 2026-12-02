@@ -1,6 +1,6 @@
 //! Roll-ups of child quantities (peptides, precursors) into the quantity of their parent (a
 //! protein group, a cross-linked residue pair) per quantification unit: the total intensity,
-//! the mean of the most intense children (Top3) and MaxLFQ ([`maxlfq`]).
+//! the mean of the most intense children (Top3) and MaxLFQ ([`maxlfq()`]).
 //!
 //! [`roll_up`] gives the total intensity and Top3 of one parent in one unit, per label:
 //! - **Total intensity** is the sum over the children of their intensity in the label.

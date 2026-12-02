@@ -53,7 +53,8 @@ pub enum Select {
 /// One round of the schedule.
 pub struct Round {
     pub select: Select,
-    /// Continue each fold's fit from the same fold's model of the previous round.
+    /// Continue each fold's fit from the same fold's model of the previous round; the first
+    /// round has no previous model and always starts cold.
     pub warm: bool,
 }
 
@@ -108,6 +109,22 @@ pub enum TrainError {
     QLength { rows: usize, got: usize },
     /// A fold had no model and the schedule's rule is [`OnFailure::Error`].
     FoldFailed(String),
+}
+
+impl std::fmt::Display for TrainError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::RoundsNeedOneMember => write!(f, "a schedule of several rounds takes one member"),
+            Self::RoundsNeedHeld => write!(f, "a schedule of several rounds needs held-out scores"),
+            Self::RoundsNeedStop => {
+                write!(f, "a schedule of several rounds must stop at a fold without a model")
+            }
+            Self::QLength { rows, got } => {
+                write!(f, "the q function gave {got} q-values for {rows} rows")
+            }
+            Self::FoldFailed(e) => write!(f, "{e}"),
+        }
+    }
 }
 
 /// The fits of one round by fold, members in order, each with its record.
@@ -200,6 +217,7 @@ fn selection<S: Sample>(
 /// The fits of one round sorted into the models of each fold and the messages of the folds
 /// without a model; a fold that lost only some members is logged and averages the others.
 fn sort_fits<M>(
+    task: &'static str,
     fits: Fits<M>,
     members: usize,
     records: &mut Vec<FitRecord>,
@@ -226,7 +244,7 @@ fn sort_fits<M>(
             failed.push(e.join("; "));
         } else {
             log::warn!(
-                target: "mbr",
+                target: task,
                 "fold {f}: {} of {members} classifier members failed, the fold averages the others ({})",
                 e.len(),
                 e.join("; ")
@@ -356,7 +374,7 @@ pub fn train<L: Learner, S: Sample>(
             let warm = warm.and_then(|w| w.get(f)).and_then(|fold| fold.get(m));
             job.fit(f, m, r, selected.as_deref(), warm)
         });
-        let (models, round_failed) = sort_fits(fits, members.len(), &mut records);
+        let (models, round_failed) = sort_fits(sched.task, fits, members.len(), &mut records);
         if !round_failed.is_empty() {
             match sched.on_failure {
                 OnFailure::ReportFold => {}

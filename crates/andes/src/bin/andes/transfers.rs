@@ -213,7 +213,7 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
         Err(e) => Fitted {
             folds,
             models: (0..N_FOLDS).map(|_| Vec::new()).collect(),
-            failed: vec![format!("{e:?}")],
+            failed: vec![format!("transfer classifier: {e}")],
             held: None,
             rounds_done: 0,
             records: Vec::new(),

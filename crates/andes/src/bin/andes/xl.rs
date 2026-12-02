@@ -219,6 +219,7 @@ fn write_csms(
         "q_value",
         "pair_score",
         "second_pair_score",
+        "second_pair",
         "pair_kind",
         "isotope",
         "precursor_err_ppm",
@@ -261,6 +262,16 @@ fn write_csms(
             format!("{:.3}", c.pair_score),
             c.second_pair_score
                 .map_or("NA".to_string(), |v| format!("{v:.3}")),
+            c.second_pair
+                .as_ref()
+                .map_or("NA".to_string(), |(k, class)| {
+                    format!(
+                        "{}:{}--{}",
+                        class.name(),
+                        String::from_utf8_lossy(&k[0]),
+                        String::from_utf8_lossy(&k[1])
+                    )
+                }),
             c.kind.name().to_string(),
             c.iso.to_string(),
             format!("{:.2}", c.precursor_err_ppm),
@@ -798,7 +809,9 @@ fn merge_one(r: XlSpectrumResult, o: XlSpectrumResult) -> XlSpectrumResult {
 fn settle_runner_ups(results: &mut [XlSpectrumResult]) {
     for r in results.iter_mut() {
         if let Some(c) = r.csm.as_mut() {
-            c.second_pair_score = search::crosslinks::runner_up(&r.pairs, &c.pair_key);
+            let up = search::crosslinks::runner_up_pair(&r.pairs, &c.pair_key);
+            c.second_pair_score = up.map(|p| p.score);
+            c.second_pair = up.map(|p| (p.key.clone(), p.class));
         }
     }
 }
@@ -827,7 +840,7 @@ mod tests {
     }
 
     fn result(linker: usize, csm: Option<(&str, f32)>, pairs: &[(&str, f32)]) -> XlSpectrumResult {
-        use search::crosslinks::{Csm, PeptideHit};
+        use search::crosslinks::{Csm, PeptideHit, ScoredPair};
         use xl::crosslinker::LinkForm;
         use xl::sites::LinkSite;
         let key = |p: &str| [p.as_bytes().to_vec(), b"PEPTIDEK".to_vec()];
@@ -847,7 +860,18 @@ mod tests {
             mass_err_ppm: 0.0,
             ms3: None,
         };
-        let pairs: Vec<_> = pairs.iter().map(|(p, s)| (key(p), *s)).collect();
+        let pairs: Vec<_> = pairs
+            .iter()
+            .map(|(p, s)| ScoredPair {
+                key: key(p),
+                score: *s,
+                class: if p.starts_with('D') {
+                    xl::decoy::PairClass::TD
+                } else {
+                    xl::decoy::PairClass::TT
+                },
+            })
+            .collect();
         XlSpectrumResult {
             spec_idx: 7,
             charge: 3,
@@ -859,6 +883,7 @@ mod tests {
                 pair_key: key(p),
                 pair_score: score,
                 second_pair_score: search::crosslinks::runner_up(&pairs, &key(p)),
+                second_pair: None,
                 kind: search::crosslinks::PairKind::Full,
                 iso: 0,
                 class: xl::decoy::PairClass::TT,
@@ -905,6 +930,16 @@ mod tests {
         let b = result(1, Some(("BK", 100.0)), &[("BK", 100.0), ("EK", 110.0)]);
         let c = result(2, Some(("CK", 120.0)), &[("CK", 120.0), ("DK", 80.0)]);
         assert_eq!(merged(vec![a, b, c]), (2, 120.0, Some(110.0)));
+        // The runner-up keeps its target/decoy class when it comes from another linker.
+        let a = result(0, Some(("AK", 100.0)), &[("AK", 100.0), ("BK", 50.0)]);
+        let b = result(1, Some(("CK", 90.0)), &[("CK", 90.0), ("DK", 95.0)]);
+        let mut acc = merge_linkers(vec![a], vec![b]);
+        settle_runner_ups(&mut acc);
+        let (key, class) = acc[0].csm.as_ref().unwrap().second_pair.clone().unwrap();
+        assert_eq!(
+            (key[0].as_slice(), class),
+            (b"DK".as_slice(), xl::decoy::PairClass::TD)
+        );
         // The winner's own pairs at other charges count; an alternative that is the
         // winner's own pair does not.
         let a = result(0, Some(("PK", 120.0)), &[("PK", 120.0), ("QK", 110.0)]);

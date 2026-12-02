@@ -13,13 +13,13 @@ use xl::doublet::DoubletMass;
 use super::fragments::{csm_frag_features, CsmFragFeatures};
 use super::stub_mods::StubMods;
 use super::{
-    doublet_at, is_intra, link_sites_adjacent, orientation, with_link_mass, Cand, Csm, PairKey,
-    PairKind, PeptideHit, Rescores, SpecCtx, XlCandidates, XlConfig,
+    doublet_at, is_intra, link_sites_adjacent, orientation, pair_order, with_link_mass, Csm,
+    PairCand, PairKey, PeptideHit, Rescores, ScoredPair, SpecCtx, XlCandidates, XlConfig,
 };
 use crate::engine::PreparedSearch;
 
 /// The peptide pair of a candidate as its two bare sequences, sorted.
-fn seq_pair(table: &XlCandidates, c: &Cand) -> PairKey {
+fn seq_pair(table: &XlCandidates, c: &PairCand) -> PairKey {
     let mut v = [
         table.peptides[c.a.pep as usize].bare(),
         table.peptides[c.b.pep as usize].bare(),
@@ -28,13 +28,13 @@ fn seq_pair(table: &XlCandidates, c: &Cand) -> PairKey {
     v
 }
 
-/// The CSM of the best of a spectrum's candidate pairs `combos`, with the peptide pairs of the
-/// best and the next-best candidate of other peptides and their pair scores; `None` without
-/// candidates.
+/// The CSM of the best of a spectrum's candidate pairs `combos` in `pair_order`, with the
+/// peptide pairs of the best and the next-best candidate of other peptides and their pair
+/// scores; `None` without candidates.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn best_csm(
     ctx: &SpecCtx<'_>,
-    combos: &[Cand],
+    combos: &[PairCand],
     spec: &Spectrum,
     prepared: &PreparedSearch<'_>,
     table: &XlCandidates,
@@ -43,27 +43,34 @@ pub(super) fn best_csm(
     precursor_mass: f64,
     n_mass_pairs: usize,
     doublets: &[DoubletMass],
-) -> Option<(Csm, Vec<(PairKey, f32)>)> {
+) -> Option<(Csm, Vec<ScoredPair>)> {
     let linker = &cfg.linker;
     let z = ctx.z;
-    let (bi, c) = combos.iter().enumerate().max_by(|(_, x), (_, y)| {
-        x.score
-            .total_cmp(&y.score)
-            .then((x.pair.kind == PairKind::Full).cmp(&(y.pair.kind == PairKind::Full)))
-            .then(y.a.pep.min(y.b.pep).cmp(&x.a.pep.min(x.b.pep)))
-            .then(y.a.pep.max(y.b.pep).cmp(&x.a.pep.max(x.b.pep)))
-    })?;
+    let (bi, c) = combos
+        .iter()
+        .enumerate()
+        .max_by(|(_, x), (_, y)| pair_order(table, x, y))?;
     let best_seqs = seq_pair(table, c);
     let second = combos
         .iter()
         .enumerate()
         .filter(|(i, o)| *i != bi && seq_pair(table, o) != best_seqs)
         .map(|(_, o)| o)
-        .max_by(|x, y| x.score.total_cmp(&y.score));
-    let mut pairs = vec![(best_seqs.clone(), c.score)];
-    if let Some(o) = second {
-        pairs.push((seq_pair(table, o), o.score));
-    }
+        .max_by(|x, y| pair_order(table, x, y));
+    let scored = |o: &PairCand| ScoredPair {
+        key: seq_pair(table, o),
+        score: o.score,
+        class: PairClass::of(
+            table.peptides[o.a.pep as usize].is_decoy,
+            table.peptides[o.b.pep as usize].is_decoy,
+        ),
+    };
+    let second_pair = second.map(|o| {
+        let p = scored(o);
+        (p.key, p.class)
+    });
+    let mut pairs = vec![scored(c)];
+    pairs.extend(second.map(scored));
     let second = second.map(|o| o.score);
     let (alpha, beta) = if c.a.score >= c.b.score {
         (c.a, c.b)
@@ -83,6 +90,7 @@ pub(super) fn best_csm(
         pair_key: best_seqs,
         pair_score: c.score,
         second_pair_score: second,
+        second_pair,
         kind: c.pair.kind,
         iso: c.pair.iso,
         class: PairClass::of(pa.is_decoy, pb.is_decoy),

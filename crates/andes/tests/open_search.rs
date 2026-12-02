@@ -219,3 +219,79 @@ fn open_search_rejects_incompatible_flags() {
         "the message explains why: {err}"
     );
 }
+
+#[test]
+fn open_search_fdr_offset_needs_open_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_andes"))
+        .args([
+            "--spectrum",
+            fixture("test-fixtures/orbitrap_lumos_120.mzML.gz")
+                .to_str()
+                .unwrap(),
+            "--database",
+            fixture("test-fixtures/glyco_fixture.fasta")
+                .to_str()
+                .unwrap(),
+            "--open-search-fdr",
+            "offset",
+            "--output-pin",
+            tmp.path().join("x.pin").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run andes");
+    assert!(!out.status.success(), "the flag needs --open-search");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("--open-search-fdr offset needs --open-search"),
+        "the message names both flags: {err}"
+    );
+}
+
+#[test]
+fn open_search_fdr_offset_needs_rescore() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_andes"))
+        .args([
+            "--spectrum",
+            fixture("test-fixtures/orbitrap_lumos_120.mzML.gz")
+                .to_str()
+                .unwrap(),
+            "--database",
+            fixture("test-fixtures/glyco_fixture.fasta")
+                .to_str()
+                .unwrap(),
+            "--open-search",
+            "--open-search-fdr",
+            "offset",
+            "--output-pin",
+            tmp.path().join("x.pin").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run andes");
+    assert!(!out.status.success(), "the flag needs --rescore");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("--open-search-fdr offset needs --rescore"),
+        "the message names both flags: {err}"
+    );
+}
+
+#[test]
+fn open_search_fdr_offset_runs_and_reports_its_groups() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (log, _tsv, _pin) = run(
+        tmp.path(),
+        &[
+            "--open-search",
+            "--open-search-delta=-1..1",
+            "--rescore",
+            "--open-search-fdr",
+            "offset",
+        ],
+    );
+    assert!(
+        log.contains("FDR within each offset group"),
+        "the run reports the grouped FDR: {log}"
+    );
+}

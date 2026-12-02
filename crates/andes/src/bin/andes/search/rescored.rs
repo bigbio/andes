@@ -25,6 +25,7 @@ pub(super) struct RescoredInputs<'a, 'b> {
     pub(super) restricted_site_masses: &'a [f64],
     pub(super) fixed_terminal_mods: &'a [(model::ModLocation, f64)],
     pub(super) report_base: &'a Path,
+    pub(super) output_pin_path: &'a Path,
     pub(super) ipf_scoring: &'a Option<search::engine::IpfScoring<'b>>,
     pub(super) run_ends: &'a [usize],
     pub(super) measurer: &'a FragmentErrorMeasurer,
@@ -41,6 +42,7 @@ pub(super) fn refine_rescored(
 ) -> Result<RescoredOutputs, Box<dyn std::error::Error>> {
     let RescoredInputs {
         cli,
+        output_pin_path,
         pin_index,
         pin_candidates,
         rescore_decoy_psms,
@@ -88,6 +90,9 @@ pub(super) fn refine_rescored(
             "FDR within each class (targets/decoys, method, pi0): {}",
             line.join(", ")
         );
+    }
+    if cli.open_search && cli.open_search_fdr == crate::cli::OpenFdrMode::Offset {
+        apply_offset_group_fdr(cli, output_pin_path, map, rescore_decoy_psms, fdr_threshold);
     }
     let outcome = output::apply_knockoff_fdr(map, pin_index, proteoform_fdr, cli.db.knockoffs > 0);
     let mut knockoff_rows = outcome.knockoff_rows;
@@ -270,4 +275,46 @@ pub(super) fn refine_rescored(
         }
     }
     Ok((knockoff_rows, ipf_qpx))
+}
+
+/// Offset groups named in the run log; the rest are summarized by their count.
+const LOGGED_OFFSET_GROUPS: usize = 8;
+
+/// `--open-search-fdr offset`: recompute q within each mass-offset group. A failure to read the
+/// PIN leaves the global q-values in place.
+fn apply_offset_group_fdr(
+    _cli: &Cli,
+    output_pin_path: &Path,
+    map: &mut std::collections::HashMap<String, output::PercolatorPsm>,
+    decoys: &std::collections::HashMap<String, output::PercolatorPsm>,
+    fdr: f64,
+) {
+    match output::offset_fdr::groups_from_pin(output_pin_path, map, decoys, fdr) {
+        Ok(groups) => {
+            let counts = output::offset_fdr::apply_offset_fdr(map, decoys, &groups);
+            let mut line: Vec<String> = counts
+                .iter()
+                .take(LOGGED_OFFSET_GROUPS)
+                .map(|c| format!("{} {}/{} {}", c.class, c.targets, c.decoys, c.method.name()))
+                .collect();
+            if counts.len() > LOGGED_OFFSET_GROUPS {
+                line.push(format!(
+                    "and {} more",
+                    counts.len() - LOGGED_OFFSET_GROUPS
+                ));
+            }
+            log::info!(
+                target: "rescore",
+                "FDR within each offset group: {} peaks, precision {:.4} Da; {}",
+                groups.peaks,
+                groups.precision,
+                line.join(", ")
+            );
+        }
+        Err(e) => log::warn!(
+            target: "rescore",
+            "could not read the offsets for --open-search-fdr offset ({e}); \
+             the run keeps the global q-values"
+        ),
+    }
 }

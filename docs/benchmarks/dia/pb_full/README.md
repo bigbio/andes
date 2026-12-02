@@ -125,10 +125,14 @@ raw01 / raw02 / raw03.
 | FDP_c at q ≤ 0.01, transferred (N about 3,000) | 1.28 ± 0.14 % | 0.90 ± 0.13 % | 0.94 ± 0.06 % |
 | FDP_c at q ≤ 0.005 / 0.02, all rows | 0.55 / 2.03 % | 0.52 / 2.08 % | 0.52 / 2.05 % |
 | DIA-NN 2.3.2, own q ≤ 0.01 (FDP_c 0.53 %) | 85,127 | 85,238 | 85,158 |
-| DIA-NN 2.3.2, N@FDP_c 1 % | at least 88.8k | | |
+| DIA-NN 2.3.2 first pass, N@FDP_c 1 % / 2 % (uncapped report) | 83,756 / 91,050 | 85,323 / 92,080 | 84,077 / 91,441 |
+| DIA-NN 2.3.2 second pass, N@FDP_c 1 % | ≥ 87,611 | ≥ 88,047 | ≥ 87,052 |
 
-Protein groups at q 0.01 over the three runs: 82,121 ± 148. DIA-NN's N@FDP_c 1 % is a lower bound:
-its report is capped at q 0.05.
+Protein groups at q 0.01 over the three runs: 82,121 ± 148. DIA-NN's first pass was re-run on
+2026-11-30 with `--qvalue 0.5` (same q ≤ 0.01 counts as the capped run, 82,068 / 83,424 / 81,598,
+so the uncapped tail extends the same result). Its second pass cannot be read that way: an
+uncapped report feeds its empirical library and lowers the second pass to 76-78k. The second-pass
+row is the capped run's count at q 0.01 (FDP_c about 0.5 %), a lower bound for 1 %.
 
 Verdicts:
 
@@ -137,8 +141,8 @@ Verdicts:
   The layers add up as follows, each measured on its own and not additive in general: pool scores
   and recentring, learned score (+7 % / +8 %), joint columns (+1.6 % / +1.8 %), RT-aware cut
   (+3.1 % to +3.6 %), cross-run columns (about +5.0k / +4.2k), transfer (+5.5k to +6.3k).
-- **Against DIA-NN at matched true FDP of 1 %:** behind, by at least 4 to 5 % (andes is at most
-  94.9-96.0 % of DIA-NN's lower bound).
+- **Against DIA-NN at matched true FDP of 1 %:** on par with its first pass (+515 / −55 / +532);
+  behind its second pass (match-between-runs library) by at least 2.4-3.3k, 3-4 %.
 - **Against DIA-NN's own q count:** on par, about 99-100 %.
 - **Found of the DIA-NN precursors that andes never nominated before this work** (8,934 on
   raw01): 4,865.
@@ -168,7 +172,7 @@ Limits:
 - The RT-aware cut falls back to votes when the RT prediction gives fewer than 50 anchors.
 - The layers other than the full stack were each measured with one seed or one raw in places
   (joint columns, RT-aware cut); the full-stack numbers above use 5 finalize seeds.
-- Behind DIA-NN at matched true FDP, as stated.
+- Behind DIA-NN's second pass at matched true FDP, as stated.
 
 User description: [DOCS.md](../../../../DOCS.md), "DIA pass 2, learned score and study mode".
 

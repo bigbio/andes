@@ -177,6 +177,13 @@ fn apply_search(search: SearchCfg, c: &mut ConfigApply<'_>) -> Result<(), String
         open_search_top_k,
         search.open_search_top_k
     );
+    set_parsed!(
+        c,
+        "open_search_fdr",
+        open_search_fdr,
+        search.open_search_fdr,
+        crate::parse_open_fdr
+    );
     set!(c, "optimize", optimize, search.optimize);
     set!(
         c,

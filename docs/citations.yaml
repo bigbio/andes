@@ -28,3 +28,9 @@
   year: 2025
   journal: Nature Methods
   doi: 10.1038/s41592-025-02719-x
+- key: peckner2018_specter
+  authors: Peckner R, Myers SA, Jacome ASV, Egertson JD, Abelin JG, MacCoss MJ, Carr SA, Jaffe JD
+  title: 'Specter: linear deconvolution for targeted analysis of data-independent acquisition mass spectrometry proteomics'
+  year: 2018
+  journal: Nature Methods
+  doi: 10.1038/nmeth.4643

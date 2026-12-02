@@ -20,6 +20,7 @@ pub struct ClassCount {
 pub enum ClassMethod {
     PooledNull,
     ClassTdc,
+    Global,
 }
 
 impl ClassMethod {
@@ -27,6 +28,7 @@ impl ClassMethod {
         match self {
             ClassMethod::PooledNull => "pooled-null",
             ClassMethod::ClassTdc => "class-TDC",
+            ClassMethod::Global => "global q",
         }
     }
 }
@@ -186,6 +188,7 @@ pub fn apply_class_fdr(
                     q
                 }
                 ClassMethod::ClassTdc => class_tdc_q(ts, ds),
+                ClassMethod::Global => vec![f64::NEG_INFINITY; ts.len()],
             };
             for (t, qv) in ts.iter().zip(q) {
                 raised[t.1] = qv;
@@ -232,7 +235,7 @@ fn storey_q(p: &[f64]) -> (Vec<f64>, f64) {
     (q, pi0)
 }
 
-fn class_tdc_q<T>(ts: &[(f64, T)], ds: &[f64]) -> Vec<f64> {
+pub(crate) fn class_tdc_q<T>(ts: &[(f64, T)], ds: &[f64]) -> Vec<f64> {
     let mut rows: Vec<(f64, bool, usize)> = ts
         .iter()
         .enumerate()

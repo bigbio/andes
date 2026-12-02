@@ -138,3 +138,49 @@ fn a_pair_that_also_holds_an_inter_link_is_led_by_it_and_keeps_its_q_value() {
     assert!(matches!(ppi_q("P1 -- P2"), (Inter, Some(_))));
     assert!(matches!(ppi_q("P3 -- P4"), (Inter, Some(_))));
 }
+
+#[test]
+fn a_csm_without_a_model_score_gets_no_q_value_and_moves_no_other() {
+    let mut scored: Vec<Row> = (0..100)
+        .map(|k| {
+            row(
+                &format!("T{k}:1 -- U{k}:2"),
+                "T -- U",
+                100.0 + k as f64,
+                TT,
+                Intra,
+            )
+        })
+        .collect();
+    scored.extend((0..10).map(|k| {
+        row(
+            &format!("D{k}:1 -- E{k}:2"),
+            "D -- E",
+            100.5 + 10.0 * k as f64,
+            TD,
+            Intra,
+        )
+    }));
+    let mut all = scored.clone();
+    all.extend((0..5).map(|k| {
+        row(
+            &format!("N{k}:1 -- O{k}:2"),
+            "N -- O",
+            f64::NEG_INFINITY,
+            DD,
+            Intra,
+        )
+    }));
+    all.push(row("V:1 -- W:2", "V -- W", f64::NEG_INFINITY, TT, Intra));
+    let (alone, with) = (levels(&scored), levels(&all));
+    assert_eq!(
+        with.csm_q[..scored.len()],
+        alone.csm_q[..],
+        "rows without a score do not count in the class FDR"
+    );
+    assert!(
+        with.csm_q[scored.len()..].iter().all(Option::is_none),
+        "{:?}",
+        &with.csm_q[scored.len()..]
+    );
+}

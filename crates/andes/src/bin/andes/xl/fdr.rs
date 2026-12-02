@@ -349,7 +349,9 @@ pub(crate) fn roll_up(
 /// pair it leads, gets no q-value and so is never accepted: its errors are near-copies of the
 /// true partner, which no decoy resembles (`xl::ambiguity`), so no decoy count estimates them.
 /// It ranks last when a residue pair takes its best member, so a pair that also holds an
-/// inter-link is led by that one.
+/// inter-link is led by that one. A CSM without a score (`-inf`, a row a rescoring model left
+/// unscored) is treated the same way: it gets no q-value and is not counted in its class, so
+/// it cannot move the q-values of the scored CSMs.
 pub(crate) fn levels_of(
     csm_items: Vec<Item>,
     ppi_of_csm: Vec<String>,
@@ -368,14 +370,14 @@ pub(crate) fn levels_of(
             best: i,
         })
         .collect();
-    let has_q = |g: &Group| g.link != LinkClass::InterAmbiguous;
+    let has_q = |g: &Group| g.link != LinkClass::InterAmbiguous && g.score.is_finite();
     let csm_q = split_q_values(&csm_groups, has_q);
     let rp = group_by_q(&csm_items, &csm_q);
     let rp_q = split_q_values(&rp, has_q);
     let rp_q2 = split_q_values(&rp, |g| has_q(g) && g.n_csms >= 2);
     let rp_items = as_items(&rp, |g| ppi_of_csm[g.best].clone());
     let ppi = group_by_q(&rp_items, &rp_q);
-    let ppi_q = split_q_values(&ppi, |g| g.link == LinkClass::Inter);
+    let ppi_q = split_q_values(&ppi, |g| g.link == LinkClass::Inter && g.score.is_finite());
     Levels {
         csm_items,
         csm_rows,

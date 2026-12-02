@@ -1616,7 +1616,9 @@ were searched with `--rescore`. A
 `--rescore` search also writes `inter_ambiguous` for its near-copy inter-links, split against
 that search's own proteins; the stage reads these rows as `inter` and makes its own split from
 `--database` (or none without it), so a CSM lands in the same class however its run was
-searched. As in a search, the stage's `inter_ambiguous` rows get no q-value and are never
+searched. As in a search, the decoy proteins of `--database` hold no near-copy: those its
+`--decoy-prefix` (default `XXX_`) or `--decoy-suffix` marks, as the search's flags of the same
+names; `andes cohort run` takes them from each run's search settings. As in a search, the stage's `inter_ambiguous` rows get no q-value and are never
 accepted. A table
 without `search_score` (an older andes version) must hold `pair` rows only; a `percolator`
 row in it is an error.
@@ -1965,7 +1967,9 @@ rescales each of its 3 cross-validation folds by that fold's decoys and needs at
 2 in each. A model the engine cannot train (too few confident targets, or targets and decoys
 separated perfectly, in any of its 10 runs) leaves its classes on the pair score with a warning
 that suggests pooling more runs with `andes cohort xl-fdr` (or an external Percolator); a mean
-of fewer runs is never used. A match that not every run scored gets `-inf` and ranks last.
+of fewer runs is never used. A match that not every run scored gets the score `-inf` and no
+q-value, and is not counted in its class's TT/TD/DD estimate, so it cannot change the q-values
+of the scored matches.
 The q-values stay this section's TT/TD/DD estimates per link class, now ranked by the
 Percolator score; there is no Percolator q-value
 or PEP, so `--psm-fdr` and `--pep` stay errors with `--xl`. In `<base>.xl.tsv`, `score` is the

@@ -144,7 +144,7 @@ fn an_inter_link_with_a_near_copy_in_an_unlisted_protein_is_ambiguous() {
     ];
     let n = flag_ambiguous(
         &mut rows,
-        |p| crate::xl::ambiguity::near_copies(&db, p, NEAR_COPY_CAP),
+        |p, cap| crate::xl::ambiguity::near_copies(&db, p, cap, |_| false),
         "db.fasta",
         "cohort",
     )
@@ -156,6 +156,82 @@ fn an_inter_link_with_a_near_copy_in_an_unlisted_protein_is_ambiguous() {
         "P2 holds a one-substitution copy"
     );
     assert_eq!(rows[1].link, xl::rollup::LinkClass::Inter);
+}
+
+#[test]
+fn a_near_copy_in_a_decoy_protein_leaves_an_inter_link_unambiguous() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("db.fasta");
+    std::fs::write(
+        &db,
+        ">P1\nMKTLDEAGHSKR\n>XXX_P2\nAKTIDEAGNSKR\n>P3\nMKAAAAWWWKR\n>P4\nMKGGGGYYYKR\n\
+         >P5\nAKGGGGYYWKR\n",
+    )
+    .unwrap();
+    let row = |a: &str, pa: &str| CsmRow {
+        run: "A.r1".into(),
+        table: 0,
+        spec_id: "xl1".into(),
+        spectrum: "s".into(),
+        class: xl::decoy::PairClass::TT,
+        link: xl::rollup::LinkClass::Inter,
+        score: 1.0,
+        score_source: "pair",
+        residue_pair: String::new(),
+        protein_pair: String::new(),
+        peptides: [
+            crate::xl::ambiguity::folded(a),
+            crate::xl::ambiguity::folded("K.AAAAWWWK.R"),
+        ],
+        proteins: [vec![pa.to_string()], vec!["P3".to_string()]],
+    };
+    let mut rows = vec![row("K.TLDEAGHSK.R", "P1"), row("K.GGGGYYYK.R", "P4")];
+    let n = flag_ambiguous(
+        &mut rows,
+        |p, cap| {
+            crate::xl::ambiguity::near_copies(&db, p, cap, |a| {
+                DecoyRule::new(None, None).is_decoy(a)
+            })
+        },
+        "db.fasta",
+        "cohort",
+    )
+    .unwrap();
+    assert_eq!(
+        (n, rows[0].link, rows[1].link),
+        (
+            1,
+            xl::rollup::LinkClass::Inter,
+            xl::rollup::LinkClass::InterAmbiguous
+        ),
+        "the copy in the decoy XXX_P2 is not counted; the one in the target P5 is"
+    );
+}
+
+#[test]
+fn a_run_takes_its_decoys_from_its_flags_else_the_config_else_the_search_default() {
+    let run = |args: &[&str]| cohort::PlannedRun {
+        run: "A.r1".into(),
+        project: "A".into(),
+        sdrf: PathBuf::from("a.sdrf.tsv"),
+        file: PathBuf::from("r1.raw"),
+        dir: PathBuf::from("runs/A.r1"),
+        stage_as: "A.r1.raw".into(),
+        kind: cohort::Kind::Xl,
+        group: "xl".into(),
+        args: args.iter().map(|s| s.to_string()).collect(),
+    };
+    let mut cfg = RunConfig::default();
+    let default = decoys_of(&run(&[]), &cfg);
+    assert!(default.is_decoy("XXX_P1") && !default.is_decoy("P1_rev"));
+    cfg.decoys.suffix = Some("_rev".into());
+    assert!(decoys_of(&run(&[]), &cfg).is_decoy("P1_rev"));
+    let flagged = decoys_of(
+        &run(&["--decoy-prefix", "DECOY_", "--decoy-suffix", "_r"]),
+        &cfg,
+    );
+    assert!(flagged.is_decoy("DECOY_P1") && flagged.is_decoy("P1_r"));
+    assert!(!flagged.is_decoy("XXX_P1") && !flagged.is_decoy("P1_rev"));
 }
 
 #[test]

@@ -273,6 +273,13 @@ pub(crate) struct CohortXlFdrArgs {
     /// inter-links are rescored
     #[arg(long, value_name = "FASTA")]
     pub(crate) database: Option<PathBuf>,
+    /// Accession prefix of the decoys in --database, as the search's --decoy-prefix: they
+    /// hold no near-copy [default: the search's]
+    #[arg(long, value_name = "PREFIX", hide_short_help = true)]
+    pub(crate) decoy_prefix: Option<String>,
+    /// Accession suffix that also marks a decoy in --database, as the search's --decoy-suffix
+    #[arg(long, value_name = "SUFFIX", hide_short_help = true)]
+    pub(crate) decoy_suffix: Option<String>,
     /// Seed of the first of the Percolator runs averaged into each rescoring model (run i uses
     /// this seed plus i, continuing at 1 after 20000), to measure how much the q-values depend
     /// on the seeds

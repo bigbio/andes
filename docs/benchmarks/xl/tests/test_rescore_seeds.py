@@ -1,4 +1,5 @@
-"""Unit tests of the join in rescore_seeds.py on small synthetic tables (no andes binary).
+"""Unit tests of the join and the resume rule of rescore_seeds.py on small synthetic tables (no
+andes binary), and of the completeness check of compare.py.
 
     python3 docs/benchmarks/xl/tests/test_rescore_seeds.py
 """
@@ -10,6 +11,7 @@ import unittest
 import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import compare  # noqa: E402
 import rescore_seeds as rs  # noqa: E402
 
 
@@ -66,6 +68,25 @@ class Join(unittest.TestCase):
         co = pd.concat([cohort_table(), cohort_table().iloc[:1]], ignore_index=True)
         with self.assertRaises(AssertionError):
             rs.join(search_table(), co)
+
+
+class Resume(unittest.TestCase):
+    def test_a_failed_run_is_run_again_and_a_scored_one_is_not(self):
+        summary = {"a": {"all": {"csm": 3}}, "b": {"error": 1}}
+        self.assertTrue(rs.done(summary, "a"))
+        self.assertFalse(rs.done(summary, "b"), "an error entry is run again")
+        self.assertFalse(rs.done(summary, "c"))
+
+
+class Complete(unittest.TestCase):
+    def test_every_dataset_a_tag_has_no_scored_result_for_is_named_with_those_tags(self):
+        summaries = {
+            "A": {"a": {"all": {}}, "b": {"all": {}}},
+            "B": {"a": {"all": {}}, "b": {"error": 1}},
+            "C": {"b": {"all": {}}},
+        }
+        self.assertEqual(compare.incomplete(summaries, ["a", "b"]), {"a": ["C"], "b": ["B"]})
+        self.assertEqual(compare.incomplete(summaries, []), {})
 
 
 if __name__ == "__main__":

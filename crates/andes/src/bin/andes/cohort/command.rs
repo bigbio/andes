@@ -7,8 +7,8 @@ use crate::cli::{CohortCommand, CohortPlanArgs, CohortRunArgs, CohortXlFdrArgs};
 use crate::cohort::{self, Plan};
 use crate::config::RunConfig;
 use crate::xl::rescoring::{
-    class_models, flag_ambiguous, rescore_classes, Rescorable, RescoreRun, NEAR_COPY_CAP,
-    PAIR_SOURCE, PERCOLATOR_SOURCE,
+    class_models, flag_ambiguous, rescore_classes, Rescorable, RescoreRun, PAIR_SOURCE,
+    PERCOLATOR_SOURCE,
 };
 use output::statistics::thousands;
 
@@ -204,14 +204,53 @@ fn inputs_by_project(plan: &Plan, inputs: &[PathBuf]) -> Vec<(String, Vec<PathBu
     out
 }
 
+/// The decoy accessions of a database the runs searched: the search's `--decoy-prefix` and
+/// `--decoy-suffix`.
+struct DecoyRule {
+    prefix: String,
+    suffix: Option<String>,
+}
+
+impl DecoyRule {
+    /// `prefix` and `suffix`, each the search's default when not given.
+    fn new(prefix: Option<String>, suffix: Option<String>) -> Self {
+        Self {
+            prefix: prefix.unwrap_or_else(|| {
+                crate::cli::default_value::<crate::cli::DatabaseArgs>("decoy_prefix")
+            }),
+            suffix,
+        }
+    }
+
+    fn is_decoy(&self, accession: &str) -> bool {
+        search::decoy::is_decoy_accession_affix(accession, &self.prefix, self.suffix.as_deref())
+    }
+}
+
+/// The value of the flag `flag` in a run's arguments.
+fn flag_of<'a>(r: &'a cohort::PlannedRun, flag: &str) -> Option<&'a String> {
+    r.args
+        .iter()
+        .position(|a| a == flag)
+        .and_then(|i| r.args.get(i + 1))
+}
+
+/// The decoys of the database a run searches: its `--decoy-prefix` and `--decoy-suffix`
+/// flags, else the config's.
+fn decoys_of(r: &cohort::PlannedRun, cfg: &RunConfig) -> DecoyRule {
+    DecoyRule::new(
+        flag_of(r, "--decoy-prefix")
+            .or(cfg.decoys.prefix.as_ref())
+            .cloned(),
+        flag_of(r, "--decoy-suffix")
+            .or(cfg.decoys.suffix.as_ref())
+            .cloned(),
+    )
+}
+
 /// The database a run searches: its `--database` flag, else the config's.
 fn database_of(r: &cohort::PlannedRun, cfg: &RunConfig, config: &Path) -> Option<PathBuf> {
-    let flag = r
-        .args
-        .iter()
-        .position(|a| a == "--database")
-        .and_then(|i| r.args.get(i + 1))
-        .map(PathBuf::from);
+    let flag = flag_of(r, "--database").map(PathBuf::from);
     let p = flag.or_else(|| cfg.io.database.clone())?;
     Some(if p.is_absolute() {
         p
@@ -343,16 +382,17 @@ fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
                             g.name,
                             inputs.len()
                         );
-                        let db = plan
-                            .runs
-                            .iter()
-                            .find(|r| r.project == project)
-                            .and_then(|r| database_of(r, &cfg, &config));
+                        let run = plan.runs.iter().find(|r| r.project == project);
+                        let db = run.and_then(|r| database_of(r, &cfg, &config));
+                        let decoys = match run {
+                            Some(r) => decoys_of(r, &cfg),
+                            None => DecoyRule::new(None, None),
+                        };
                         xl_fdr_tables(
                             &inputs,
                             &g.dir.join(format!("{}.{project}", g.name)),
                             &projects,
-                            db.as_deref(),
+                            db.as_deref().map(|d| (d, &decoys)),
                             crate::cli::default_value::<CohortXlFdrArgs>("rescore_seed").parse()?,
                         )?;
                     }
@@ -542,11 +582,12 @@ fn xl_fdr(args: CohortXlFdrArgs) -> Result<(), Box<dyn Error>> {
         Some(p) => projects_of_plan(p)?,
         None => Projects::new(),
     };
+    let decoys = DecoyRule::new(args.decoy_prefix, args.decoy_suffix);
     xl_fdr_tables(
         &args.tables,
         &args.output,
         &projects,
-        args.database.as_deref(),
+        args.database.as_deref().map(|d| (d, &decoys)),
         args.rescore_seed,
     )
 }
@@ -692,14 +733,14 @@ fn cohort_rescore_run<'a>(
 }
 
 /// Crosslink q-values over every CSM of `tables`, written to `<output>.xl.*`. With the
-/// database the runs searched, inter-links whose peptide has a near-copy in another protein
-/// are estimated apart and every inter-link is rescored; without it inter-links keep the
-/// pair score.
+/// database the runs searched and its decoys, inter-links whose peptide has a near-copy in
+/// another target protein get no q-value and every inter-link is rescored; without it
+/// inter-links keep the pair score.
 fn xl_fdr_tables(
     tables: &[PathBuf],
     output: &Path,
     projects: &Projects,
-    database: Option<&Path>,
+    database: Option<(&Path, &DecoyRule)>,
     seed: u64,
 ) -> Result<(), Box<dyn Error>> {
     let mut csms = Vec::new();
@@ -714,10 +755,12 @@ fn xl_fdr_tables(
         );
     }
     let pins: Vec<PathBuf> = tables.iter().map(|t| pin_of(t)).collect();
-    if let Some(db) = database {
+    if let Some((db, decoys)) = database {
         flag_ambiguous(
             &mut csms,
-            |peptides| crate::xl::ambiguity::near_copies(db, peptides, NEAR_COPY_CAP),
+            |peptides, cap| {
+                crate::xl::ambiguity::near_copies(db, peptides, cap, |a| decoys.is_decoy(a))
+            },
             &db.display().to_string(),
             "cohort",
         )?;

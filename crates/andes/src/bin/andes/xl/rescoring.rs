@@ -30,7 +30,9 @@ pub(crate) const MIN_POOL_DECOYS: usize = output::RESCORE_FOLDS * output::MIN_FO
 /// pooled PIN, and a row's score is the mean of the members' scores for it.
 pub(crate) const RESCORE_ENSEMBLE_SIZE: usize = 10;
 
-/// Proteins a peptide's near-copies are collected for, at most; a CSM lists fewer.
+/// Proteins a peptide's near-copies are collected for, at most, unless a CSM lists as many
+/// for one of its peptides: `flag_ambiguous` then raises the cap above the most any CSM lists,
+/// so that the listed proteins alone cannot fill it and hide an unlisted copy.
 pub(crate) const NEAR_COPY_CAP: usize = 64;
 
 /// The `score_source` of a row scored by a rescoring model.
@@ -49,7 +51,8 @@ pub(crate) trait Rescorable {
     /// Its two peptides (bare, I read as L) and the accessions each lists, for the near-copy
     /// check; empty when unknown.
     fn sides(&self) -> [(&[u8], &[String]); 2];
-    /// Replace its score with a model's: `-inf` for a row the model left without a score.
+    /// Replace its score with a model's: `-inf` for a row the model left without a score,
+    /// which then gets no q-value and is not counted in its class (`crate::xl::fdr::levels_of`).
     fn set(&mut self, score: f64);
 }
 
@@ -428,7 +431,8 @@ fn classes_with_targets<R: Rescorable>(
 /// the mean of `RESCORE_ENSEMBLE_SIZE` Percolator runs with the seeds of
 /// [`member_seeds`]`(run.seed)`, each trained on every row of `pins` (pooled, its `dropped`
 /// features left out), so that their q-values use the evidence of every CSM. A row that not
-/// every member scored gets `-inf` and ranks last. Every row keeps the pair score, with one
+/// every member scored gets `-inf`, no q-value, and is not counted in its class's FDR
+/// (`crate::xl::fdr::levels_of`). Every row keeps the pair score, with one
 /// line in the log, when a PIN is missing or the pool has fewer than `MIN_POOL_DECOYS` decoys;
 /// a model's classes keep it, with a warning, when Percolator cannot train one of its members.
 pub(crate) fn rescore_classes<R: Rescorable>(
@@ -540,7 +544,7 @@ where
             target: target,
             "{} rescored by the mean of {RESCORE_ENSEMBLE_SIZE} Percolator models (seeds \
              {seeds}) trained on the {} CSMs of {trained_on}: {} CSMs ({} without a \
-             score, ranked last) [{:.1}s]",
+             score: no q-value, not counted) [{:.1}s]",
             model.what,
             thousands(pooled.rows),
             thousands(n),
@@ -553,19 +557,23 @@ where
 
 /// Move to `LinkClass::InterAmbiguous` every inter-link row with a peptide that has a
 /// near-identical copy (`xl::ambiguity`) in a protein the row does not list for it.
-/// `copies_of` gives each peptide's near-copies; `source` names the proteins it searched in
-/// the log. Returns the number moved.
+/// `copies_of(peptides, cap)` gives each peptide's near-copies, at most `cap` of them: the
+/// larger of `NEAR_COPY_CAP` and one more than the most proteins a row lists for a peptide, so
+/// a full list holds a protein every row leaves out. `source` names the proteins it searched
+/// in the log. Returns the number moved.
 pub(crate) fn flag_ambiguous<R: Rescorable>(
     rows: &mut [R],
-    copies_of: impl FnOnce(&[Vec<u8>]) -> Result<Vec<Vec<String>>, String>,
+    copies_of: impl FnOnce(&[Vec<u8>], usize) -> Result<Vec<Vec<String>>, String>,
     source: &str,
     target: &'static str,
 ) -> Result<usize, String> {
     let t = std::time::Instant::now();
     let mut ids: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut peptides: Vec<Vec<u8>> = Vec::new();
+    let mut cap = NEAR_COPY_CAP;
     for r in rows.iter().filter(|r| r.link() == LinkClass::Inter) {
-        for (p, _) in r.sides() {
+        for (p, listed) in r.sides() {
+            cap = cap.max(listed.len() + 1);
             if !p.is_empty() && !ids.contains_key(p) {
                 ids.insert(p.to_vec(), peptides.len());
                 peptides.push(p.to_vec());
@@ -575,7 +583,7 @@ pub(crate) fn flag_ambiguous<R: Rescorable>(
     if peptides.is_empty() {
         return Ok(0);
     }
-    let copies = copies_of(&peptides)?;
+    let copies = copies_of(&peptides, cap)?;
     let mut n = 0;
     for r in rows.iter_mut().filter(|r| r.link() == LinkClass::Inter) {
         let ambiguous = r.sides().iter().any(|(p, listed)| {
@@ -716,27 +724,31 @@ fn side_of(p: &XlPeptide, prepared: &PreparedSearch) -> (Vec<u8>, Vec<String>) {
 
 /// The seed of the first ensemble member of a search's cross-link rescoring: the seed in the
 /// user's Percolator arguments `percolator_args` (`--percolator-args`; `--seed N`, `--seed=N`
-/// or `-S N`), else andes' default Percolator seed. A seed that is not an integer from 1 to
-/// `output::PERCOLATOR_MAX_SEED` is an error, as the engine would reject it.
+/// or `-S N`; the first when there are several), else andes' default Percolator seed. Any seed
+/// that is not an integer from 1 to `output::PERCOLATOR_MAX_SEED` is an error, as the engine
+/// would reject it, and so is a seed flag followed by another option instead of its value.
 pub(crate) fn search_seed(percolator_args: &str) -> Result<u64, String> {
     let user: Vec<String> = percolator_args
         .split_whitespace()
         .map(str::to_string)
         .collect();
-    let Some(value) = crate::dia::score::seed_value(&user) else {
-        return Ok(crate::dia::score::percolator_seed(&user));
-    };
     let max = output::PERCOLATOR_MAX_SEED;
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|s| (1..=max).contains(s))
-        .ok_or_else(|| {
-            format!(
-                "--percolator-args: --seed must be an integer from 1 to {max}, got '{value}' \
-                 (cross-link rescoring starts its {RESCORE_ENSEMBLE_SIZE} Percolator runs at it)"
-            )
-        })
+    let mut first = None;
+    for value in crate::dia::score::seed_values(&user) {
+        let seed = value
+            .parse::<u64>()
+            .ok()
+            .filter(|s| (1..=max).contains(s))
+            .ok_or_else(|| {
+                format!(
+                    "--percolator-args: --seed must be an integer from 1 to {max}, got \
+                     '{value}' (cross-link rescoring starts its {RESCORE_ENSEMBLE_SIZE} \
+                     Percolator runs at it)"
+                )
+            })?;
+        first.get_or_insert(seed);
+    }
+    Ok(first.unwrap_or_else(|| crate::dia::score::percolator_seed(&user)))
 }
 
 /// The engine arguments of a search's cross-link rescoring and the seed of its first ensemble
@@ -802,13 +814,7 @@ pub(crate) fn rescore_search(
         .map(|p| (p.accession.as_str(), p.sequence.as_slice()));
     flag_ambiguous(
         &mut rows,
-        |peptides| {
-            Ok(crate::xl::ambiguity::near_copies_in(
-                targets,
-                peptides,
-                NEAR_COPY_CAP,
-            ))
-        },
+        |peptides, cap| Ok(crate::xl::ambiguity::near_copies_in(targets, peptides, cap)),
         "the searched database",
         "xl",
     )?;

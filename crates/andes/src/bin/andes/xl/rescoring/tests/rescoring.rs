@@ -291,14 +291,25 @@ fn a_pool_with_too_few_decoys_keeps_the_pair_score_without_running_the_engine() 
         decoys < MIN_POOL_DECOYS
     });
     let (pins, mut rows) = pins_of(t.path(), &csms, 1);
-    run_models(
+    let mut calls = 0usize;
+    run_stub(
         &pins,
         &mut rows,
         &class_models(&pins, true).unwrap(),
         t.path(),
+        7,
+        &mut |_, _| {
+            calls += 1;
+            Err("the engine ran".to_string())
+        },
     );
-    assert!(rows.iter().all(|r| r.source == PAIR_SOURCE));
-    assert!(!t.path().join("rescore.percolator.target.psms.txt").exists());
+    assert_eq!(
+        calls, 0,
+        "a pool with too few decoys never reaches the engine"
+    );
+    assert!(rows
+        .iter()
+        .all(|r| (r.source, r.score) == (PAIR_SOURCE, r.pair)));
 }
 
 #[test]
@@ -514,13 +525,7 @@ fn inter_links_with_a_near_copy_are_moved_to_ambiguous() {
     ];
     let n = flag_ambiguous(
         &mut rows,
-        |p| {
-            Ok(crate::xl::ambiguity::near_copies_in(
-                proteins.into_iter(),
-                p,
-                NEAR_COPY_CAP,
-            ))
-        },
+        |p, cap| Ok(crate::xl::ambiguity::near_copies_in(proteins, p, cap)),
         "the test proteins",
         "xl",
     )
@@ -528,6 +533,46 @@ fn inter_links_with_a_near_copy_are_moved_to_ambiguous() {
     assert_eq!(n, 1);
     let links: Vec<LinkClass> = rows.iter().map(|r| r.link).collect();
     assert_eq!(links, [InterAmbiguous, Inter, Intra]);
+}
+
+#[test]
+fn an_unlisted_near_copy_is_found_when_a_side_lists_more_proteins_than_the_cap() {
+    let listed: Vec<String> = (0..NEAR_COPY_CAP).map(|i| format!("L{i}")).collect();
+    let mut proteins: Vec<(&str, &[u8])> = listed
+        .iter()
+        .map(|a| (a.as_str(), b"MKTLDEAGHSKR".as_slice()))
+        .collect();
+    proteins.push(("P2", b"AKTIDEAGNSKR".as_slice()));
+    proteins.push(("P3", b"MKAAAAWWWKR".as_slice()));
+    let mut rows = vec![Row {
+        table: 0,
+        spec_id: String::new(),
+        class: TT,
+        link: Inter,
+        pair: 0.0,
+        score: 0.0,
+        source: PAIR_SOURCE,
+        peptides: [b"TLDEAGHSK".to_vec(), b"AAAAWWWK".to_vec()],
+        proteins: [listed.clone(), vec!["P3".to_string()]],
+    }];
+    let n = flag_ambiguous(
+        &mut rows,
+        |p, cap| {
+            Ok(crate::xl::ambiguity::near_copies_in(
+                proteins.iter().copied(),
+                p,
+                cap,
+            ))
+        },
+        "the test proteins",
+        "xl",
+    )
+    .unwrap();
+    assert_eq!(
+        (n, rows[0].link),
+        (1, InterAmbiguous),
+        "P2 holds a one-substitution copy after the {NEAR_COPY_CAP} listed proteins"
+    );
 }
 
 fn result_with(spec_idx: usize, pair_score: Option<f32>) -> XlSpectrumResult {
@@ -805,6 +850,10 @@ fn a_search_seed_the_engine_would_reject_is_an_error_naming_percolator_args() {
         "--seed=0",
         "-S -1",
         "--seed",
+        "--seed 7 -S --trainFDR=0.05",
+        "--seed 7 -S --trainFDR 0.05",
+        "--seed=7 -S foo",
+        "-S 9 --seed",
     ] {
         let e = search_engine_args(bad, 4).unwrap_err();
         assert!(

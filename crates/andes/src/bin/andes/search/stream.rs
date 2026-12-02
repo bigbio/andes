@@ -16,7 +16,7 @@ use super::files::THERMO_READERS_MAX;
 use super::CHUNK_SIZE;
 use crate::cli::Cli;
 use crate::quant::run::{QuantCollector, RunScans};
-use crate::spectra::{add_mzml_skipped, input_format_flags, send_chunks, ParseStats};
+use crate::spectra::{add_mzml_skipped, input_format_flags, is_wiff_path, send_chunks, ParseStats};
 
 /// What a streamed parser thread returns: its parse statistics and the run scans it captured.
 pub(super) type StreamResult =
@@ -47,6 +47,7 @@ pub(super) struct StreamSettings {
     file_is_mzml: bool,
     file_is_raw: bool,
     file_is_d: bool,
+    file_is_wiff: bool,
     #[cfg(feature = "thermo")]
     threads: usize,
     #[cfg(feature = "timstof")]
@@ -63,6 +64,7 @@ impl StreamSettings {
         (path, ms_level_u32, remaining_cap): (&Path, u32, usize),
     ) -> Self {
         let (file_is_mzml, file_is_raw, file_is_d, _) = input_format_flags(path);
+        let file_is_wiff = is_wiff_path(path);
         StreamSettings {
             spectrum_path: path.to_path_buf(),
             ms_level_u32,
@@ -74,6 +76,7 @@ impl StreamSettings {
             file_is_mzml,
             file_is_raw,
             file_is_d,
+            file_is_wiff,
             #[cfg(feature = "thermo")]
             threads: cli.threads,
             #[cfg(feature = "timstof")]
@@ -101,8 +104,9 @@ pub(super) fn prefetch_first_file(
 ) -> Option<StreamedRead> {
     let path = cli.spectrum.first()?;
     let (_, is_raw, is_d, _) = input_format_flags(path);
+    let is_wiff = is_wiff_path(path);
     let mass_ordered = params.fragment_index_top_k > 0 && !standalone && !cli.dia;
-    if !(is_raw || is_d) || !mass_ordered || file_reads_linked(cli, ms1_input, path) {
+    if !(is_raw || is_d || is_wiff) || !mass_ordered || file_reads_linked(cli, ms1_input, path) {
         return None;
     }
     let remaining_cap = if bench_mode { bench_cap } else { usize::MAX };
@@ -127,6 +131,7 @@ fn parse_streamed(settings: StreamSettings, tx: SyncSender<Vec<Spectrum>>) -> St
         file_is_mzml,
         file_is_raw,
         file_is_d,
+        file_is_wiff,
         #[cfg(feature = "thermo")]
         threads,
         #[cfg(feature = "timstof")]
@@ -202,6 +207,29 @@ fn parse_streamed(settings: StreamSettings, tx: SyncSender<Vec<Spectrum>>) -> St
             Err("this andes build has no Bruker .d (timsTOF) support; \
                  rebuild with `--features timstof`. mzML/MGF inputs work \
                  without it."
+                .into())
+        }
+    } else if file_is_wiff {
+        #[cfg(feature = "sciex")]
+        {
+            let mut reader = input::SciexReader::open(&spectrum_path)
+                .map_err(|e| format!("open SCIEX .wiff: {e}"))?
+                .with_ms_level(u8::try_from(ms_level_u32).ok())
+                .with_run_ms1_capture(capture_ms1)
+                .with_scan_context_capture(capture_context);
+            let stats = send_chunks(reader.by_ref(), CHUNK_SIZE, remaining_cap, tx);
+            let scans = RunScans {
+                ms1: reader.take_run_ms1(),
+                ms3: Vec::new(),
+                contexts: reader.take_scan_contexts(),
+                scan_mobility: Default::default(),
+            };
+            Ok((stats, scans))
+        }
+        #[cfg(not(feature = "sciex"))]
+        {
+            Err("this andes build has no SCIEX .wiff support; rebuild with \
+                 `--features sciex`. mzML/MGF inputs work without it."
                 .into())
         }
     } else {

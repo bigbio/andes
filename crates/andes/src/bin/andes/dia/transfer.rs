@@ -53,6 +53,9 @@ const XFER_DIR: &str = "xfer";
 const SPECTRUM_KEY: &str = "andes.dia.spectrum";
 /// Nominee-table metadata: the run's learned fragment m/z shift (ppm).
 const SHIFT_KEY: &str = "andes.dia.fragment_shift_ppm";
+/// Nominee-table metadata: the run's MS1 m/z offset (ppm) by which the search recentred its
+/// survey peaks, applied again to the MS1 the transfer reads.
+const MS1_SHIFT_KEY: &str = "andes.dia.ms1_shift_ppm";
 /// Nominee-table metadata: the run's andes-rt calibration (raw prediction to minutes).
 const RT_CAL_KEY: &str = "andes.dia.rt_calibration";
 /// Nominee-table metadata: `--dia-mobility-slices` of the run's search.
@@ -72,6 +75,9 @@ pub(crate) struct NomineesOut<'a> {
     pub(crate) spectrum: &'a Path,
     /// `--dia-mobility-slices` of the search, applied again when the run is read for transfer.
     pub(crate) mobility_slices: usize,
+    /// The run's MS1 m/z offset (ppm) by which the search recentred its survey peaks (0: not
+    /// recentred), applied again when the run is read for transfer.
+    pub(crate) ms1_shift_ppm: f64,
 }
 
 /// Content hash of a run's nominees, with their count.
@@ -148,6 +154,7 @@ fn decode_rt_cal(s: &str) -> Result<Option<RtCalibration>, String> {
 struct RunRead {
     spectrum: PathBuf,
     shift_ppm: f64,
+    ms1_shift_ppm: f64,
     rt_cal: Option<RtCalibration>,
     mobility_slices: usize,
 }
@@ -165,6 +172,21 @@ fn run_read(path: &Path) -> Result<RunRead, String> {
         shift_ppm: get(SHIFT_KEY)?
             .parse()
             .map_err(|_| format!("{}: unreadable {SHIFT_KEY}", path.display()))?,
+        ms1_shift_ppm: meta
+            .iter()
+            .find(|(m, _)| m == MS1_SHIFT_KEY)
+            .ok_or_else(|| {
+                format!(
+                    "{}: no {MS1_SHIFT_KEY} metadata (stored by an older andes); search the run \
+                     again with --dia --quant-dir",
+                    path.display()
+                )
+            })?
+            .1
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{}: unreadable {MS1_SHIFT_KEY}", path.display()))?,
         rt_cal: decode_rt_cal(get(RT_CAL_KEY)?).map_err(|e| format!("{}: {e}", path.display()))?,
         mobility_slices: get(MOBILITY_SLICES_KEY)?
             .parse()
@@ -249,8 +271,8 @@ pub(crate) fn xfer_path(quant_dir: &Path, stem: &str) -> PathBuf {
         .join(format!("{stem}.parquet"))
 }
 
-/// Stores the nominees of a run with its spectrum file, its mobility slicing, its fragment m/z
-/// shift, its andes-rt calibration and a content stamp.
+/// Stores the nominees of a run with its spectrum file, its mobility slicing, its fragment and
+/// MS1 m/z shifts, its andes-rt calibration and a content stamp.
 pub(crate) fn write_nominees_table(
     out: &NomineesOut,
     noms: &[Nominee],
@@ -266,6 +288,7 @@ pub(crate) fn write_nominees_table(
     let meta = [
         (SPECTRUM_KEY, spectrum.display().to_string()),
         (SHIFT_KEY, format!("{shift_ppm}")),
+        (MS1_SHIFT_KEY, format!("{}", out.ms1_shift_ppm)),
         (RT_CAL_KEY, encode_rt_cal(rt_cal)),
         (MOBILITY_SLICES_KEY, out.mobility_slices.to_string()),
         (STAMP_KEY, nominee_stamp(noms)),
@@ -449,9 +472,28 @@ fn read_run_spectra(
                 path.display()
             ));
         }
+    } else if crate::spectra::is_wiff_path(path) {
+        #[cfg(feature = "sciex")]
+        {
+            let mut reader = input::SciexReader::open(path)
+                .map_err(|e| format!("open SCIEX .wiff {}: {e}", path.display()))?
+                .with_ms_level(Some(2))
+                .with_run_ms1_capture(true);
+            for r in reader.by_ref() {
+                take(r.map_err(|e| e.to_string()));
+            }
+            reader.take_run_ms1()
+        }
+        #[cfg(not(feature = "sciex"))]
+        {
+            return Err(format!(
+                "{}: this andes build has no SCIEX .wiff support; rebuild with `--features sciex`",
+                path.display()
+            ));
+        }
     } else {
         return Err(format!(
-            "{}: a DIA run needs MS1 survey scans (mzML, Thermo .raw or Bruker .d)",
+            "{}: a DIA run needs MS1 survey scans (mzML, Thermo .raw, Bruker .d or SCIEX .wiff)",
             path.display()
         ));
     };
@@ -562,7 +604,8 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     );
     let t_read = std::time::Instant::now();
     let spectrum = &read.spectrum;
-    let (spectra, ms1) = read_run_spectra(spectrum, read.mobility_slices)?;
+    let (spectra, mut ms1) = read_run_spectra(spectrum, read.mobility_slices)?;
+    model::scan::recentre_ms1_ppm(&mut ms1, read.ms1_shift_ppm);
     if ms1.is_empty() {
         return Err(format!("{}: no MS1 survey scans", spectrum.display()));
     }
@@ -789,6 +832,7 @@ mod tests {
             path: &path,
             spectrum: &spectrum,
             mobility_slices: 3,
+            ms1_shift_ppm: -9.25,
         };
         write_nominees_table(&out, &[nominee(rt)], 1.5, None).unwrap();
         let pin = quant_dir.join(format!("{stem}.pin"));
@@ -815,8 +859,25 @@ mod tests {
         let r = run_read(&nominee_path(dir.path(), "run01")).unwrap();
         assert_eq!(r.mobility_slices, 3);
         assert_eq!(r.shift_ppm, 1.5);
+        assert_eq!(r.ms1_shift_ppm, -9.25);
         assert!(r.rt_cal.is_none());
         assert!(r.spectrum.ends_with("run01.mzML"));
+    }
+
+    #[test]
+    fn a_nominee_table_without_the_ms1_shift_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = nominee_path(dir.path(), "run01");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let meta = [
+            (SPECTRUM_KEY, "run01.mzML".to_string()),
+            (SHIFT_KEY, "1.5".to_string()),
+            (RT_CAL_KEY, encode_rt_cal(None)),
+            (MOBILITY_SLICES_KEY, "3".to_string()),
+        ];
+        write_nominees(&path, 0, |_| unreachable!(), &meta).unwrap();
+        let e = run_read(&path).err().unwrap();
+        assert!(e.contains(MS1_SHIFT_KEY) && e.contains("search the run again"), "{e}");
     }
 
     #[test]

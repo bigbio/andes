@@ -112,6 +112,27 @@ pub(crate) fn load_spectra_for_train(
                 .into());
             }
         }
+        Some("wiff") => {
+            #[cfg(feature = "sciex")]
+            {
+                let reader = input::SciexReader::open(path)
+                    .map_err(|e| format!("open SCIEX .wiff {}: {e}", path.display()))?;
+                for item in reader {
+                    match item {
+                        Ok(s) => spectra.push(s),
+                        Err(e) => failed.add(e),
+                    }
+                }
+            }
+            #[cfg(not(feature = "sciex"))]
+            {
+                return Err(format!(
+                    "native SCIEX `.wiff` training input requires building with `--features sciex`: {}",
+                    path.display()
+                )
+                .into());
+            }
+        }
         _ => {
             let reader = MgfReader::new(input::open_buf_maybe_gz(path)?);
             for item in reader {

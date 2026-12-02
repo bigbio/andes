@@ -828,12 +828,22 @@ when `--dia` runs on `.d` input.
 | `--dia-mobility-slices` | integer | `1` | diaPASEF (`.d`) only. Splits each isolation window's TIMS scan range into N slices. Each slice spans 2/(N+1) of the range, and neighbouring slices overlap by half. Each slice is a separate spectrum, and the co-elution columns trace it on its own across cycles. A slice spectrum mixes fewer co-isolated peptides than the whole window. 1 keeps one spectrum per window. No effect on mzML, `.raw` or ddaPASEF. Config key `search.dia_mobility_slices`. |
 | `--dia-ms1-tol-ppm` | float | `5` | Tolerance of the `--dia` MS1 gate. timsTOF MS1 is less accurate than Orbitrap MS1, and the ProteoBench low-input diaPASEF runs use 8 after calibration. Config key `search.dia_ms1_tol_ppm`. |
 
-On diaPASEF (`.d`) input, two more steps run under `--dia`:
+Two calibration steps run under `--dia` before the search:
 
-- MS1 m/z offset. A `.d` run without a `Precursors` table has no MS1 m/z calibration. Before the
-  search, andes searches 20,000 mid-mass spectra with a 25 ppm MS1 gate, takes the median
-  signed ppm error of the confident PSMs' monoisotopic MS1 peaks, and shifts every survey peak by
-  that offset. The log reports the offset.
+- MS1 m/z offset. andes searches 20,000 mid-mass spectra with a widened MS1 gate, takes the
+  median signed ppm error of the confident PSMs' monoisotopic MS1 peaks, and shifts every survey
+  peak by that offset. The log reports the offset. On `.d` input (no MS1 m/z calibration without
+  a `Precursors` table) the gate is 25 ppm and the step runs before the fragment error is
+  measured. On other inputs (mzML, Thermo `.raw`, SCIEX `.wiff`) it runs after the fragment error
+  is measured and the fragment peaks are recentred, with a 50 ppm gate: a TripleTOF run in
+  PXD030304 sits about 29 ppm off on MS1 and MS2, outside a 25 ppm gate.
+- Fragment m/z offset, when `--fragment-tol-*` is unset. When the sample has too few confident
+  PSMs (fewer than 100) at the MS1 gate and fragment tolerances, andes searches 20,000 mid-mass
+  spectra (the MS1 step's sample) with the MS1 gate at 50 ppm and the fragment peaks recentred by trial offsets one fragment tolerance
+  apart across ±50 ppm, and measures the offset from the trial with the most confident PSMs.
+
+On diaPASEF (`.d`) input, one more step runs under `--dia`:
+
 - Filtered fragment-index vote. When `--peak-filter WINDOW:K` is set, the fragment index votes
   with that windowed top-K subset of each spectrum's peaks. A diaPASEF window spectrum has about
   10,000 peaks, and voting with all of them is slow and adds random votes. Scoring and the DIA

@@ -532,6 +532,23 @@ mod tests {
         assert_eq!(unchecked, vec![30]);
     }
 
+    /// The hand-written compositions above are what Unimod's `delta_composition` says: the table could
+    /// be generated from the bundled Unimod instead of kept by hand.
+    #[test]
+    fn hand_written_compositions_equal_the_bundled_unimod() {
+        let db = model::unimod::bundled();
+        for &(id, n) in UNIMOD_COMPOSITIONS {
+            let c = db
+                .composition(&format!("UNIMOD:{id}"))
+                .unwrap_or_else(|| panic!("UNIMOD:{id} has no composition in the bundled Unimod"));
+            let atoms = ["C", "H", "N", "O", "S", "P", "13C", "15N", "2H"];
+            let got = atoms.map(|a| c.count(a));
+            assert_eq!(got, n, "UNIMOD:{id}");
+        }
+        let na = db.composition("UNIMOD:30").unwrap();
+        assert_eq!((na.count("H"), na.count("Na")), (-1, 1));
+    }
+
     #[test]
     fn added_sdrf_mods_resolve_at_their_sites() {
         assert_eq!(match_mass(43.005814, None, true, 2e-3), Some(5));

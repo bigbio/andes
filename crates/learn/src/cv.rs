@@ -35,7 +35,7 @@ pub fn score_held_with(
     live: impl Fn(usize) -> bool,
     mut score: impl FnMut(usize, &[usize]),
 ) {
-    for fold in 0..folds.k {
+    for fold in 0..folds.k.max(1) {
         if !live(fold) {
             continue;
         }

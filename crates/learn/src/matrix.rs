@@ -79,7 +79,7 @@ pub(crate) fn fill(
     assert_eq!(
         next,
         order.len(),
-        "Rows::gather: row {} not in a store of {} rows",
+        "learn::matrix::fill: row {} not in a store of {} rows",
         idx[order[next.min(order.len() - 1)] as usize],
         store.len()
     );
@@ -313,7 +313,7 @@ pub fn read_rows(file: &File, codec: &RowCodec, ids: &[usize], mut f: impl FnMut
         let lo = ids[a];
         let mut b = a + 1;
         while b < ids.len() {
-            assert!(ids[b] >= ids[b - 1], "Rows::pass: ids must not decrease");
+            assert!(ids[b] >= ids[b - 1], "learn::matrix::read_rows: ids must not decrease");
             if ids[b] - ids[b - 1] > gap_rows || ids[b] - lo >= span_rows {
                 break;
             }

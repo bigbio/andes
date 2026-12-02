@@ -382,7 +382,10 @@ impl FoldScores {
             let (a, b) = (self.folds, other.folds);
             return Err(format!("held-out scores of different fold maps: {a:?} and {b:?}"));
         }
-        assert_eq!(self.strata, other.strata, "fold scores of different strata");
+        if self.strata != other.strata {
+            let (a, b) = (self.strata, other.strata);
+            return Err(format!("held-out scores of different strata counts: {a} and {b}"));
+        }
         for (fold, by_family) in other.scores.into_iter().enumerate() {
             for (f, v) in by_family.into_iter().enumerate() {
                 let mine = &mut self.scores[fold][f];

@@ -91,7 +91,7 @@ impl HashedFolds {
             HashMix::GoldenMul => 1u8,
         };
         let h = fnv1a64_extend(FNV1A64_OFFSET, [1u8, mix]);
-        let h = fnv1a64_extend(h, (self.k as u64).to_le_bytes());
+        let h = fnv1a64_extend(h, (self.k.max(1) as u64).to_le_bytes());
         FoldMapId(fnv1a64_extend(h, self.seed.to_le_bytes()))
     }
 }

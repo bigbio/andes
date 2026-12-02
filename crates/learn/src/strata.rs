@@ -93,9 +93,13 @@ impl<'g, const F: usize> StratumWalk<'g, F> {
             return;
         }
         let kappa = self.kappa;
-        let local =
-            ((self.d + 1) as f64 / self.k + self.d_id as f64 + kappa * self.global.at_or_below(c))
-                / (self.t as f64 + kappa).max(1.0);
+        let global = self.global.at_or_below(c);
+        let local = if kappa.is_finite() {
+            ((self.d + 1) as f64 / self.k + self.d_id as f64 + kappa * global)
+                / (self.t as f64 + kappa).max(1.0)
+        } else {
+            global
+        };
         let v = local.min(1.0);
         if v < self.running || self.steps.at.is_empty() {
             self.running = self.running.min(v);

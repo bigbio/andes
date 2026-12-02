@@ -392,10 +392,9 @@ fn spill_study(spectra: u64, parallel: bool, pins: Option<(Pin<u64>, Pin<FilesDi
     let (trained, files) = run_jobs(&pin_path, dir.path(), &arms, parallel);
     let cv_got = cv_digest(&trained[0]);
     let files_got = files_golden(&files[0]);
-    eprintln!("pin: const {}: u64 = {cv_got:#018x};", cv_pin.0);
     eprintln!(
-        "pin: const {}: (usize, usize, u64) = ({}, {}, {:#018x});",
-        files_pin.0, files_got.0, files_got.1, files_got.2
+        "digests: cv {cv_got:#018x}, files ({}, {}, {:#018x})",
+        files_got.0, files_got.1, files_got.2
     );
     for t in &trained {
         check_path(t);

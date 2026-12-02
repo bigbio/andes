@@ -92,23 +92,79 @@ fn a_rescored_run_pools_by_its_search_score() {
     assert_eq!(rows[1].score, 3.25);
 }
 
-#[test]
-fn a_rescored_runs_near_copy_split_is_read_back_as_inter() {
+/// A `--rescore` search's table in which it wrote `xl0` as `inter_ambiguous` (P4 -- P3) and
+/// `xl1` as `inter` (P1 -- P3), and the cohort's output: (spectrum, link, q_value) per row.
+fn pooled_near_copy_rows(database: Option<&str>) -> Vec<(String, String, String)> {
     let t = tempfile::tempdir().unwrap();
     let p = t.path().join("A.r1.xl.tsv");
     std::fs::write(
         &p,
-        "spectrum\tscan\tspec_id\tscore_source\tsearch_score\tclass\tlink\tscore\tresidue_pair\tprotein_pair\n\
-         A.r1/s1\t1\txl0\tpercolator\t12.5\tTT\tinter_ambiguous\t2.1\tP1:5 -- P2:9\tP1 -- P2\n\
-         A.r1/s2\t2\txl1\tpercolator\t8.0\tTD\tinter\t1.4\tP1:7 -- P4:3\tP1 -- P4\n",
+        "spectrum\tscan\tspec_id\tscore_source\tsearch_score\tclass\tlink\tscore\t\
+         residue_pair\tprotein_pair\talpha_peptide\talpha_proteins\tbeta_peptide\tbeta_proteins\n\
+         A.r1/s1\t1\txl0\tpercolator\t12.5\tTT\tinter_ambiguous\t2.1\tP4:3 -- P3:3\tP4 -- P3\t\
+         K.GGGGYYYK.R\tP4\tK.AAAAWWWK.R\tP3\n\
+         A.r1/s2\t2\txl1\tpercolator\t11.0\tTT\tinter\t1.9\tP1:3 -- P3:3\tP1 -- P3\t\
+         K.TLDEAGHSK.R\tP1\tK.AAAAWWWK.R\tP3\n",
     )
     .unwrap();
-    let mut rows = Vec::new();
-    assert_eq!(read_csms(&p, 0, &mut rows).unwrap(), (2, 0));
+    let db = database.map(|fasta| {
+        let db = t.path().join("db.fasta");
+        std::fs::write(&db, fasta).unwrap();
+        db
+    });
+    let decoys = DecoyRule::new(None, None);
+    let out = t.path().join("pooled");
+    xl_fdr_tables(
+        &[p],
+        &out,
+        &Projects::new(),
+        db.as_deref().map(|d| (d, &decoys)),
+        42,
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(t.path().join("pooled.xl.tsv")).unwrap();
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let col = |c: &str| header.iter().position(|h| *h == c).unwrap();
+    let (sp, li, q) = (col("spectrum"), col("link"), col("q_value"));
+    lines
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f[sp].to_string(), f[li].to_string(), f[q].to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn without_a_database_a_searchs_inter_ambiguous_row_keeps_its_class_and_no_q_value() {
+    let rows = pooled_near_copy_rows(None);
+    let row = |s: &str| rows.iter().find(|r| r.0 == s).unwrap();
     assert_eq!(
-        rows.iter().map(|r| r.link).collect::<Vec<_>>(),
-        [xl::rollup::LinkClass::Inter; 2],
-        "the cohort makes its own near-copy split, not the search's"
+        (row("A.r1/s1").1.as_str(), row("A.r1/s1").2.as_str()),
+        ("inter_ambiguous", "NA"),
+        "the search found a near-copy and no decoy estimate controls the row's error, so the \
+         cohort must not accept it either"
+    );
+    assert_eq!(row("A.r1/s2").1, "inter");
+    assert_ne!(row("A.r1/s2").2, "NA");
+}
+
+#[test]
+fn with_a_database_a_searchs_near_copy_split_is_read_back_as_inter_and_redone() {
+    let rows = pooled_near_copy_rows(Some(
+        ">P1\nMKTLDEAGHSKR\n>P2\nAKTIDEAGNSKR\n>P3\nMKAAAAWWWKR\n>P4\nMKGGGGYYYKR\n",
+    ));
+    let row = |s: &str| rows.iter().find(|r| r.0 == s).unwrap();
+    assert_eq!(
+        row("A.r1/s1").1,
+        "inter",
+        "the database holds no near-copy of its peptides; the cohort's split, not the search's"
+    );
+    assert_ne!(row("A.r1/s1").2, "NA");
+    assert_eq!(
+        (row("A.r1/s2").1.as_str(), row("A.r1/s2").2.as_str()),
+        ("inter_ambiguous", "NA"),
+        "P2 holds a one-substitution copy of TLDEAGHSK"
     );
 }
 

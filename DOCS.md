@@ -1614,12 +1614,16 @@ score the search ranked by, and pools rescored and unrescored runs alike on it. 
 models are trained on the pooled PINs, so its result is the same whether or not the runs
 were searched with `--rescore`. A
 `--rescore` search also writes `inter_ambiguous` for its near-copy inter-links, split against
-that search's own proteins; the stage reads these rows as `inter` and makes its own split from
-`--database` (or none without it), so a CSM lands in the same class however its run was
-searched. As in a search, the decoy proteins of `--database` hold no near-copy: those its
+that search's own proteins. With `--database` the stage reads these rows as `inter` and makes
+its own split from the database, so a CSM lands in the same class however its run was
+searched. Without `--database` it cannot check near-copies: the rows a `--rescore` search wrote
+as `inter_ambiguous` keep that class, as in that search's own output, and the inter-links of
+runs searched without `--rescore` stay `inter`, unchecked; the log says how many rows kept the
+search's flag. As in a search, the decoy proteins of `--database` hold no near-copy: those its
 `--decoy-prefix` (default `XXX_`) or `--decoy-suffix` marks, as the search's flags of the same
-names; `andes cohort run` takes them from each run's search settings. As in a search, the stage's `inter_ambiguous` rows get no q-value and are never
-accepted. A table
+names. `andes cohort xl-fdr` does not read them from the runs' searches, so a custom affix is
+given to it again; `andes cohort run` takes them from each run's search settings. As in a
+search, the stage's `inter_ambiguous` rows get no q-value and are never accepted. A table
 without `search_score` (an older andes version) must hold `pair` rows only; a `percolator`
 row in it is an error.
 Each CSM table also has a `spec_id` column, the `SpecId` of the spectrum's row in the run's

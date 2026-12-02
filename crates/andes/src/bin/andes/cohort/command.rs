@@ -469,20 +469,37 @@ fn pair_class(s: &str) -> Option<xl::decoy::PairClass> {
     [TT, TD, DD].into_iter().find(|c| c.name() == s)
 }
 
-/// The link class of a CSM table's `link` column. A search run with `--rescore` writes
-/// `inter_ambiguous` for the inter-links it found to have a near-copy in a protein it does not
-/// list; that split was made against the search's own proteins, so it is read back as `inter`
-/// and the cohort makes its own split from `--database` (or none without it), the same for
-/// every run however it was searched.
+/// The link class of a CSM table's `link` column, as the table writes it: `inter_ambiguous`
+/// included, which a search run with `--rescore` writes for the inter-links it found to have a
+/// near-copy in a protein they do not list ([`take_search_split`] decides what the cohort
+/// does with it).
 fn link_class(s: &str) -> Option<xl::rollup::LinkClass> {
-    use xl::rollup::LinkClass;
-    LinkClass::ALL
+    xl::rollup::LinkClass::ALL
         .into_iter()
         .find(|c| c.name() == s)
-        .map(|c| match c {
-            LinkClass::InterAmbiguous => LinkClass::Inter,
-            c => c,
-        })
+}
+
+/// What the cohort does with the near-copy split of the searches run with `--rescore`, before
+/// its own. With `--database` (`resplit`) the split was made against each search's own proteins,
+/// so its `inter_ambiguous` rows go back to `inter` and the cohort splits every run's
+/// inter-links from the database, the same however the run was searched. Without it the
+/// cohort cannot check near-copies, so those rows keep the search's flag: no q-value, never
+/// accepted, as in the search's own output, since no decoy estimate controls their errors.
+/// Inter-links of runs searched without `--rescore` stay `inter`, unchecked. Returns the
+/// number of `inter_ambiguous` rows read.
+fn take_search_split(csms: &mut [CsmRow], resplit: bool) -> usize {
+    use xl::rollup::LinkClass;
+    let mut n = 0;
+    for c in csms
+        .iter_mut()
+        .filter(|c| c.link == LinkClass::InterAmbiguous)
+    {
+        if resplit {
+            c.link = LinkClass::Inter;
+        }
+        n += 1;
+    }
+    n
 }
 
 /// Read one run's CSM table into `out`. Rows with the score `NA` (spectra without a CSM)
@@ -735,7 +752,8 @@ fn cohort_rescore_run<'a>(
 /// Crosslink q-values over every CSM of `tables`, written to `<output>.xl.*`. With the
 /// database the runs searched and its decoys, inter-links whose peptide has a near-copy in
 /// another target protein get no q-value and every inter-link is rescored; without it
-/// inter-links keep the pair score.
+/// inter-links keep the pair score and the rows a `--rescore` search wrote as
+/// `inter_ambiguous` keep that class and get no q-value ([`take_search_split`]).
 fn xl_fdr_tables(
     tables: &[PathBuf],
     output: &Path,
@@ -755,6 +773,7 @@ fn xl_fdr_tables(
         );
     }
     let pins: Vec<PathBuf> = tables.iter().map(|t| pin_of(t)).collect();
+    let searched_ambiguous = take_search_split(&mut csms, database.is_some());
     if let Some((db, decoys)) = database {
         flag_ambiguous(
             &mut csms,
@@ -767,8 +786,11 @@ fn xl_fdr_tables(
     } else {
         log::warn!(
             target: "cohort",
-            "no database given; inter-links keep the pair score and are not checked for \
-             near-copies"
+            "no database given; inter-links keep the pair score, {} CSMs keep the \
+             inter_ambiguous flag of their --rescore search (no q-value) and the inter-links of \
+             runs searched without --rescore are not checked for near-copies; give --database \
+             to check every run",
+            thousands(searched_ambiguous)
         );
     }
     let dir = tempfile::Builder::new()

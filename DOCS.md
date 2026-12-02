@@ -1611,10 +1611,10 @@ search's pair score, which is on one scale across runs, or `percolator` when the
 run with `--rescore` and a model of its own rescored the row's link class. Such scores are
 not comparable between runs, so the stage reads every row's `search_score` column, the pair
 score the search ranked by, and pools rescored and unrescored runs alike on it. Its own
-models are trained on the pooled PINs, so its result is the same whether or not the runs
-were searched with `--rescore`. A
-`--rescore` search also writes `inter_ambiguous` for its near-copy inter-links, split against
-that search's own proteins. With `--database` the stage reads these rows as `inter` and makes
+models are trained on the pooled PINs, so its scores are the same whether or not the runs
+were searched with `--rescore`; its link classes, and so its q-values, are only with
+`--database`. A `--rescore` search also writes `inter_ambiguous` for its near-copy
+inter-links, split against that search's own proteins. With `--database` the stage reads these rows as `inter` and makes
 its own split from the database, so a CSM lands in the same class however its run was
 searched. Without `--database` it cannot check near-copies: the rows a `--rescore` search wrote
 as `inter_ambiguous` keep that class, as in that search's own output, and the inter-links of

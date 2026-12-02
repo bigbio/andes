@@ -15,6 +15,7 @@ pub mod matrix;
 pub mod norm;
 pub mod pep;
 pub mod pread;
+pub mod record;
 pub mod sample;
 pub mod seed;
 pub mod store;

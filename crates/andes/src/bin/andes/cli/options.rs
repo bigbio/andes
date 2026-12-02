@@ -354,9 +354,18 @@ pub(crate) struct SearchArgs {
     /// repair and the scores of every PIN row) runs in process with the native engine, which
     /// implements the Percolator algorithm (Käll et al., Nat. Methods 2007), tracks upstream
     /// Percolator master (commit a9783ee8) and writes Percolator's output files; no Percolator binary or Docker is needed. --percolator-bin or
-    /// --percolator-docker runs an external Percolator instead. --xl does not use the native
-    /// engine: its Percolator passes always run an external Percolator, --percolator-bin,
-    /// else `percolator` on PATH, else the Docker image.
+    /// --percolator-docker runs an external Percolator instead. With --xl it rescores the
+    /// cross-link matches instead of PSMs, on the same engine: one model for intra-protein
+    /// links and one for inter-protein links without the features that compare with the
+    /// runner-up pair (inter-links with a near-identical copy in another protein of the
+    /// database go to inter_ambiguous, which gets no q-value and is never accepted), each the
+    /// mean of 10 Percolator runs with consecutive seeds from 42 (or from the --seed in
+    /// --percolator-args, 1 to 20000; after 20000 they continue at 1), all trained on all
+    /// matches of the search; homotypic links keep the pair score, and so does every match
+    /// when the search has fewer than 6 decoy matches. The q-values still come from each link
+    /// class's TT, TD and DD counts (no Percolator q-value or PEP, so no --psm-fdr or --pep).
+    /// Cross-link rescoring stays opt-in: it can lose identifications (fewer true CSMs than the
+    /// pair score on one of two non-cleavable DSS runs, and mixed on one DSSO run).
     #[arg(long, help_heading = H_FDR)]
     pub(crate) rescore: bool,
 
@@ -478,14 +487,18 @@ pub(crate) struct SearchArgs {
     /// peptide is scored with the standard scorer carrying the cleaved stub or its partner on
     /// the link residue.
     /// Writes the best crosslink-spectrum match per spectrum into a pair-aware PIN
-    /// (<base>.xl.pin; both link classes are scored by the pair score, and --rescore does
-    /// not change them) and the q-values, from the
+    /// (<base>.xl.pin; the matches are scored by the pair score, or with --rescore by
+    /// Percolator, as the score_source column says) and the q-values, from the
     /// target-target, target-decoy and decoy-decoy counts split by intra-protein, homotypic
     /// (one peptide sequence on both sides, or two peptides linked at the same or the next
-    /// residue of one protein) and inter-protein links and pooled over the runs,
-    /// of the matches (<base>.xl.tsv), residue pairs
-    /// (<base>.xl.residue_pairs.tsv) and protein pairs (<base>.xl.ppi.tsv), with the
-    /// doublet summary of every spectrum (<base>.xl.doublets.tsv).
+    /// residue of one protein) and inter-protein links (with --rescore, inter-links with a
+    /// peptide that has a near-identical copy in another protein go to inter_ambiguous, which
+    /// gets no q-value)
+    /// and pooled over the runs, of the matches (<base>.xl.tsv), residue pairs
+    /// (<base>.xl.residue_pairs.tsv) and protein pairs (<base>.xl.ppi.tsv; inter-links only),
+    /// with the doublet summary of every spectrum (<base>.xl.doublets.tsv). A residue pair
+    /// takes the link class of its match with the lowest q-value, a protein pair that of its
+    /// residue pair with the lowest.
     #[arg(long, value_name = "LINKER", value_parser = parse_xl, hide_short_help = true,
           help_heading = H_MODES, conflicts_with = "glyco")]
     pub(crate) xl: Option<XlSet>,
@@ -519,8 +532,8 @@ pub(crate) struct SearchArgs {
     /// it has a q-value at or below this, and the residue pair of that match too. The q-values
     /// are those of this search (<base>.xl.tsv and <base>.xl.residue_pairs.tsv), or those of
     /// --xl-cohort-fdr. With few cross-links, as from one purified protein or complex, the
-    /// pair score alone accepts little at 1 %: run `andes cohort xl-fdr` on the search's
-    /// table first and pass its output as --xl-cohort-fdr.
+    /// pair score alone accepts little at 1 %: add --rescore, or run `andes cohort xl-fdr` on
+    /// the search's table first and pass its output as --xl-cohort-fdr.
     #[arg(
         long = "xl-fdr",
         value_name = "FDR",
@@ -544,20 +557,6 @@ pub(crate) struct SearchArgs {
         help_heading = H_MODES
     )]
     pub(crate) xl_cohort_fdr: Option<PathBuf>,
-
-    /// With --xl: rescore the intra-link CSMs with Percolator (comparison only)
-    ///
-    /// Trains a Percolator model on the intra-link rows alone (<base>.xl.intra.pin) and
-    /// scores them with it; without it the intra-links keep the pair score.
-    #[arg(long = "xl-rescore-intra", hide = true, requires = "xl")]
-    pub(crate) xl_rescore_intra: bool,
-
-    /// With --xl: also rescore the inter-link CSMs with Percolator (comparison only)
-    ///
-    /// Trains a Percolator model on the inter-link rows alone (<base>.xl.inter.pin) and
-    /// scores them with it; without it the inter-links keep the pair score.
-    #[arg(long = "xl-rescore-inter", hide = true, requires = "xl")]
-    pub(crate) xl_rescore_inter: bool,
 
     /// Bundled N-glycan database of --glyco
     ///
@@ -683,8 +682,6 @@ pub(crate) struct SearchArgs {
     pub(crate) pep: Option<f64>,
 
     /// Run --rescore with this external Percolator binary instead of the native engine
-    ///
-    /// With --xl the default is `percolator` on PATH, else the Docker image.
     #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = H_RESCORING)]
     pub(crate) percolator_bin: Option<PathBuf>,
 
@@ -694,14 +691,14 @@ pub(crate) struct SearchArgs {
     #[arg(long, hide_short_help = true, help_heading = H_RESCORING)]
     pub(crate) percolator_docker: bool,
 
-    /// Docker image of Percolator, with --percolator-docker or --xl
+    /// Docker image of Percolator, with --percolator-docker
     #[arg(long, value_name = "IMAGE", default_value = output::DEFAULT_PERCOLATOR_IMAGE,
           hide_short_help = true, help_heading = H_RESCORING)]
     pub(crate) percolator_image: String,
 
     /// Extra arguments for an external Percolator, e.g. "--testFDR 0.05"
     ///
-    /// Only with --percolator-bin, --percolator-docker or --xl; the native engine takes none.
+    /// Only with --percolator-bin or --percolator-docker; the native engine takes none.
     #[arg(long, value_name = "ARGS", default_value = "", hide_default_value = true,
           hide_short_help = true, help_heading = H_RESCORING)]
     pub(crate) percolator_args: String,

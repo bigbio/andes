@@ -317,7 +317,11 @@ fn identified_rows(
 pub(crate) struct Search<'a> {
     pub(crate) spectra: &'a [Spectrum],
     pub(crate) results: &'a [XlSpectrumResult],
-    pub(crate) score: &'a [Option<f64>],
+    /// The search's own score of each result row, the pair score, never a rescoring model's:
+    /// it picks the best match of a peptide pair and breaks ties between site groups, which
+    /// must not depend on the scale a model puts a link class on (`--rescore` scores classes
+    /// with separate models and leaves homotypic links on the pair score).
+    pub(crate) search_score: &'a [Option<f64>],
     pub(crate) levels: &'a Levels,
     pub(crate) linkers: &'a [XlRun],
     pub(crate) prepared: &'a PreparedSearch<'a>,

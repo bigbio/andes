@@ -4,8 +4,8 @@
 
 mod calibrate;
 mod collect;
-mod files;
 mod entrapment;
+mod files;
 mod finish;
 mod outputs;
 mod rescored;
@@ -35,6 +35,7 @@ use outputs::{
     infer_and_write_groups, write_filtered_tsv, write_open_offsets, write_qpx_bundle, ClaimDatabase,
 };
 use rescored::{refine_rescored, RescoredInputs};
+pub(crate) use rescoring::percolator_backend;
 use resolve::{
     check_flag_combinations, detect_inputs, load_search_database, log_resolved_parameters,
     prepare_run, resolve_scoring_model, resolve_search_params, ResolvedSearch, RunInputs, RunPaths,
@@ -204,7 +205,9 @@ pub(crate) fn run(
     prepared.params = &params;
     let file_calibrations = setup::file_calibrations(&file_params, &run_ends);
 
-    trace.clock.stage(if cli.refine { "refine" } else { "post-search" });
+    trace
+        .clock
+        .stage(if cli.refine { "refine" } else { "post-search" });
     let Some((spectra, mut queues, refine_output)) = post_search(
         &PostSearch {
             t_phase,

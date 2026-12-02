@@ -321,6 +321,15 @@ fn the_study_seed_replaces_the_searched_one() {
     let mut args = vec!["--seed".to_string(), "7".into(), "--trainFDR".into(), "0.05".into()];
     set_seed(&mut args, 3);
     assert_eq!(args, ["--trainFDR", "0.05", "--seed", "3"]);
+    let mut args = vec![
+        "--seed=7".to_string(),
+        "-F".into(),
+        "0.05".into(),
+        "-S".into(),
+        "9".into(),
+    ];
+    set_seed(&mut args, 3);
+    assert_eq!(args, ["-F", "0.05", "--seed", "3"]);
     let mut args = Vec::new();
     set_seed(&mut args, 42);
     assert_eq!(args, ["--seed", "42"]);

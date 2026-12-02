@@ -2,6 +2,7 @@ pub(crate) mod ambiguity;
 pub(crate) mod fdr;
 pub(crate) mod ms2;
 pub(crate) mod quantities;
+pub(crate) mod rescoring;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -82,7 +83,8 @@ fn peptide_cols(
     }
     cols.extend([
         h.n_sites.to_string(),
-        h.site_margin.map_or("NA".to_string(), |m| format!("{m:.3}")),
+        h.site_margin
+            .map_or("NA".to_string(), |m| format!("{m:.3}")),
         h.gap_next.map_or("NA".to_string(), |g| format!("{g:.3}")),
         format!("{:.2}", h.mass_err_ppm),
         p.peptide.length().to_string(),
@@ -116,9 +118,16 @@ fn pep_cols(linker: &Crosslinker, stub_cols: Option<usize>) -> Vec<String> {
         }
     }
     v.extend(
-        ["n_sites", "site_margin", "gap_next", "mass_err_ppm", "length", "ms3"]
-            .iter()
-            .map(|s| s.to_string()),
+        [
+            "n_sites",
+            "site_margin",
+            "gap_next",
+            "mass_err_ppm",
+            "length",
+            "ms3",
+        ]
+        .iter()
+        .map(|s| s.to_string()),
     );
     v
 }
@@ -178,34 +187,11 @@ fn scan_of(spec: &Spectrum) -> String {
         .map_or_else(|| spec.title.clone(), |s| s.to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
-/// Which link classes had their CSM scores replaced by this run's own Percolator scores
-/// (`--xl-rescore-intra`, `--xl-rescore-inter`).
-#[derive(Clone, Copy)]
-struct Rescored {
-    intra: bool,
-    inter: bool,
-}
-
-impl Rescored {
-    /// The `score_source` column: `pair` for the search's pair score, which is on one scale
-    /// across runs, or `percolator` for a score learned on this run alone.
-    fn source(self, intra: bool) -> &'static str {
-        if (intra && self.intra) || (!intra && self.inter) {
-            "percolator"
-        } else {
-            "pair"
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn write_csms(
     path: &Path,
     spectra: &[Spectrum],
     results: &[XlSpectrumResult],
-    score: &[Option<f64>],
-    rescored: Rescored,
+    scores: &crate::xl::rescoring::CsmScores,
     q: &[Option<f64>],
     runs: &[XlRun],
     prepared: &PreparedSearch,
@@ -228,6 +214,7 @@ fn write_csms(
         "link",
         "score",
         "score_source",
+        "search_score",
         "q_value",
         "pair_score",
         "second_pair_score",
@@ -255,7 +242,7 @@ fn write_csms(
     head.extend(["residue_pair".to_string(), "protein_pair".to_string()]);
     writeln!(w, "{}", head.join("\t"))?;
     let mut n = 0;
-    for ((r, s), q) in results.iter().zip(score).zip(q) {
+    for (i, (r, q)) in results.iter().zip(q).enumerate() {
         let Some(c) = &r.csm else { continue };
         let spec = &spectra[r.spec_idx];
         let mut row = vec![
@@ -265,11 +252,10 @@ fn write_csms(
             r.charge.to_string(),
             format!("{:.5}", r.precursor_mass),
             c.class.name().to_string(),
-            xl::rollup::LinkClass::of(c.intra, c.homotypic)
-                .name()
-                .to_string(),
-            s.map_or("NA".to_string(), |v| v.to_string()),
-            rescored.source(c.intra).to_string(),
+            scores.link[i].name().to_string(),
+        ];
+        row.extend(scores.columns(i));
+        row.extend([
             q.map_or("NA".to_string(), |v| format!("{v:.5}")),
             format!("{:.3}", c.pair_score),
             c.second_pair_score
@@ -281,7 +267,7 @@ fn write_csms(
             c.n_mass_pairs.to_string(),
             r.doublets.masses.len().to_string(),
             format!("{:.4}", r.doublets.top_rel_intensity),
-        ];
+        ]);
         let run = &runs[r.linker];
         row.extend(peptide_cols(
             &c.alpha,
@@ -706,42 +692,11 @@ pub(crate) fn run_xl(
         &runs,
         prepared,
         &run_of,
-        None,
         ms2_rows.as_deref(),
     )?;
     log::info!(target: "xl", "wrote {} ({n_pin} CSM rows)", pin_path.display());
-    let mut score: Vec<Option<f64>> = results
-        .iter()
-        .map(|r| r.csm.as_ref().map(|c| c.score() as f64))
-        .collect();
-    let mut rescore_class = |intra: bool, suffix: &str| -> Result<(), Box<dyn std::error::Error>> {
-        let path = sibling(report_base, suffix);
-        let n = crate::xl::fdr::write_xl_pin(
-            &path,
-            spectra_for_xl,
-            &results,
-            &runs,
-            prepared,
-            &run_of,
-            Some(intra),
-            ms2_rows.as_deref(),
-        )?;
-        log::info!(target: "xl", "wrote {} ({n} CSM rows)", path.display());
-        let s = crate::xl::fdr::percolator_scores(cli, &path, &results)?;
-        for ((dst, src), r) in score.iter_mut().zip(s).zip(&results) {
-            if r.csm.as_ref().is_some_and(|c| c.intra == intra) {
-                *dst = src;
-            }
-        }
-        Ok(())
-    };
-    if cli.xl_rescore_intra {
-        rescore_class(true, ".xl.intra.pin")?;
-    }
-    if cli.xl_rescore_inter {
-        rescore_class(false, ".xl.inter.pin")?;
-    }
-    let levels = crate::xl::fdr::roll_up(&results, &score, &runs, prepared);
+    let scores = crate::xl::rescoring::rescore_search(cli, &pin_path, &results, &runs, prepared)?;
+    let levels = crate::xl::fdr::roll_up(&results, &scores.score, &scores.link, &runs, prepared);
     crate::xl::fdr::report_levels(&levels);
     let mut q = vec![None; results.len()];
     for (&row, v) in levels.csm_rows.iter().zip(&levels.csm_q) {
@@ -752,11 +707,7 @@ pub(crate) fn run_xl(
         &csm_path,
         spectra_for_xl,
         &results,
-        &score,
-        Rescored {
-            intra: cli.xl_rescore_intra,
-            inter: cli.xl_rescore_inter,
-        },
+        &scores,
         &q,
         &runs,
         prepared,
@@ -791,7 +742,7 @@ pub(crate) fn run_xl(
             &crate::xl::quantities::Search {
                 spectra: spectra_for_xl,
                 results: &results,
-                score: &score,
+                search_score: &scores.search_score,
                 levels: &levels,
                 linkers: &runs,
                 prepared,

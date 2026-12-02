@@ -3,6 +3,11 @@ use crate::pep::too_good_separation;
 use crate::scores::{descending_order, tdc_q};
 use rayon::prelude::*;
 
+/// Decoys a cross-validation test fold needs at least for its scores to be rescaled onto the
+/// other folds' scale: `normalize_fold_scores` takes the decoy at rank `decoys / 2` (from 1) as
+/// the median decoy, so with fewer than two the scale is not positive and the run fails.
+pub const MIN_FOLD_DECOYS: usize = 2;
+
 pub fn normalize_fold_scores(scores: &[f64], is_decoy: &[bool], fdr: f64) -> (f64, f64) {
     if scores.is_empty() {
         return (0.0, 0.0);

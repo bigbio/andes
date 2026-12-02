@@ -18,7 +18,7 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
     if cli.localize.is_some() && !cli.rescore {
         return Err("--localize ipf needs --rescore".into());
     }
-    if cli.xl.is_none() && !cli.external_percolator() {
+    if !cli.external_percolator() {
         if !cli.percolator_args.trim().is_empty() {
             return Err(
                 "native rescoring takes no percolator_args; add --percolator-bin or --percolator-docker to run an external Percolator"
@@ -31,6 +31,9 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
                     .into(),
             );
         }
+    }
+    if cli.xl.is_some() && cli.rescore {
+        crate::xl::rescoring::search_seed(&cli.percolator_args)?;
     }
     if cli.dia {
         if cli.chimeric {
@@ -128,8 +131,9 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         if !unsupported.is_empty() {
             return Err(format!(
                 "--xl does not support: {} (crosslink mode writes its own .xl.pin and \
-                 tables, scored by the pair score; its quantification is --xl --lfq, with \
-                 --mbr for match between runs)",
+                 tables, scored by the pair score or, with --rescore, by Percolator, with \
+                 q-values from each link class's target and decoy counts; its quantification \
+                 is --xl --lfq, with --mbr for match between runs)",
                 unsupported.join(", ")
             ));
         }

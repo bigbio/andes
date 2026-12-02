@@ -152,3 +152,7 @@ jobs:
       - name: Cross-link quantification harness
         run: python3 tests/test_xlq.py
         working-directory: docs/benchmarks/xl/quant
+
+      - name: Cross-link benchmark scorer
+        run: python3 tests/test_eval.py && python3 tests/test_rescore_seeds.py
+        working-directory: docs/benchmarks/xl

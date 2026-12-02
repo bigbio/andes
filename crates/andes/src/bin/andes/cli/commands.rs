@@ -228,10 +228,11 @@ pub(crate) enum CohortCommand {
     Plan(CohortPlanArgs),
     /// Crosslink FDR over the CSM tables of several runs, as one search would compute it
     ///
-    /// Reads each run's <base>.xl.tsv, rescores the intra-protein links with one Percolator
-    /// model over all runs' <base>.xl.pin (the native engine; homotypic and inter-links keep
-    /// the pair score), groups all CSMs into residue pairs and protein pairs, and gives every level
-    /// its q-values once over all runs. Writes <output>.xl.tsv,
+    /// Reads each run's <base>.xl.tsv (its search_score, the pair score, also for a run
+    /// searched with --rescore), rescores the intra-protein links, and with --database the
+    /// inter-links, with Percolator models trained on all runs' <base>.xl.pin (the native
+    /// engine; homotypic links keep the pair score), groups all CSMs into residue pairs and
+    /// protein pairs, and gives every level its q-values once over all runs. Writes <output>.xl.tsv,
     /// <output>.xl.residue_pairs.tsv, <output>.xl.ppi.tsv and each project's share of the
     /// pooled list, <output>.xl.projects.parquet.
     #[command(name = "xl-fdr", hide = true)]
@@ -268,13 +269,25 @@ pub(crate) struct CohortXlFdrArgs {
     #[arg(long, value_name = "PLAN_JSON")]
     pub(crate) plan: Option<PathBuf>,
     /// The database the runs searched; with it, inter-links whose peptide has a near-copy in
-    /// another protein are estimated apart (inter_ambiguous) and inter-links are rescored
+    /// another protein are written as inter_ambiguous without a q-value (never accepted) and
+    /// inter-links are rescored. Without it inter-links are not checked, except that the rows
+    /// a --rescore search wrote as inter_ambiguous keep that class and get no q-value
     #[arg(long, value_name = "FASTA")]
     pub(crate) database: Option<PathBuf>,
-    /// Seed of the rescoring models' cross-validation folds, to measure how much the q-values
-    /// depend on the split
+    /// Accession prefix of the decoys in --database, as the search's --decoy-prefix: they
+    /// hold no near-copy. It is not read from the runs' searches: give a custom prefix here
+    /// again [default: the search option's built-in default]
+    #[arg(long, value_name = "PREFIX", hide_short_help = true)]
+    pub(crate) decoy_prefix: Option<String>,
+    /// Accession suffix that also marks a decoy in --database, as the search's --decoy-suffix.
+    /// It is not read from the runs' searches: give a custom suffix here again [default: none]
+    #[arg(long, value_name = "SUFFIX", hide_short_help = true)]
+    pub(crate) decoy_suffix: Option<String>,
+    /// Seed of the first of the Percolator runs averaged into each rescoring model (run i uses
+    /// this seed plus i, continuing at 1 after 20000), to measure how much the q-values depend
+    /// on the seeds
     #[arg(long, value_name = "N", default_value_t = 42, hide = true,
-          value_parser = clap::value_parser!(u64).range(1..=20000))]
+          value_parser = clap::value_parser!(u64).range(1..=output::PERCOLATOR_MAX_SEED))]
     pub(crate) rescore_seed: u64,
 }
 

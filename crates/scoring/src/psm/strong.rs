@@ -293,22 +293,23 @@ pub type MatchedIon = (f32, f64, f64, bool, FragmentIon);
 
 pub type TheoreticalIons = Vec<(f64, FragmentIon)>;
 
-/// Charge-1 theoretical ions of a peptide with the water and ammonia loss of each,
-/// every entry keeping the identity of the ion it comes from.
-pub fn theoretical_fragment_ions(charge1_predicted: &[PredictedIon]) -> TheoreticalIons {
-    let mut out = TheoreticalIons::with_capacity(3 * charge1_predicted.len());
-    for p in charge1_predicted {
+/// Theoretical ions of a peptide with the water and ammonia loss of each, at the loss mass
+/// over the ion's charge, every entry keeping the identity of the ion it comes from.
+pub fn theoretical_fragment_ions(predicted: &[PredictedIon]) -> TheoreticalIons {
+    let mut out = TheoreticalIons::with_capacity(3 * predicted.len());
+    for p in predicted {
         let ion = FragmentIon::of_predicted(p);
+        let z = f64::from(p.charge);
         out.push((p.mz, ion));
         out.push((
-            p.mz - model::mass::H2O,
+            p.mz - model::mass::H2O / z,
             FragmentIon {
                 loss: FragmentLoss::Water,
                 ..ion
             },
         ));
         out.push((
-            p.mz - model::mass::NH3,
+            p.mz - model::mass::NH3 / z,
             FragmentIon {
                 loss: FragmentLoss::Ammonia,
                 ..ion
@@ -571,6 +572,32 @@ mod tests {
         let ss = ScoredSpectrum::new_without_filtering(&spec);
         let signal = intensity_signal(None, &ss, &pep(b"AR"), 2, 20.0, true, None);
         assert_eq!(signal, 0.0);
+    }
+
+    #[test]
+    fn the_losses_of_an_ion_sit_at_the_loss_mass_over_its_charge() {
+        let peptide = pep(b"GAKAG");
+        let predicted = predict_by_ions(&peptide, 1..=2);
+        let theoretical = theoretical_fragment_ions(&predicted);
+        assert_eq!(theoretical.len(), 3 * predicted.len());
+        let g = AminoAcid::standard(b'G').unwrap().mass;
+        let a = AminoAcid::standard(b'A').unwrap().mass;
+        for (k, p) in predicted.iter().enumerate() {
+            let (water, ammonia) = (theoretical[3 * k + 1].0, theoretical[3 * k + 2].0);
+            if p.charge == 1 {
+                assert_eq!(water.to_bits(), (p.mz - model::mass::H2O).to_bits());
+                assert_eq!(ammonia.to_bits(), (p.mz - model::mass::NH3).to_bits());
+            } else {
+                assert_eq!(water.to_bits(), (p.mz - model::mass::H2O / 2.0).to_bits());
+                assert_eq!(ammonia.to_bits(), (p.mz - model::mass::NH3 / 2.0).to_bits());
+            }
+        }
+        let b2_2 = predicted
+            .iter()
+            .position(|p| p.kind == IonKind::B && p.position == 2 && p.charge == 2)
+            .unwrap();
+        let expected = (g + a - model::mass::H2O + 2.0 * model::mass::PROTON) / 2.0;
+        assert!((theoretical[3 * b2_2 + 1].0 - expected).abs() < 1e-9);
     }
 
     #[test]

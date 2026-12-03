@@ -26,20 +26,45 @@ pub(crate) fn run_stem(path: &Path) -> String {
     }
 }
 
-pub(crate) fn check_unique_stems(paths: &[PathBuf]) -> Result<(), String> {
+/// The first two of `paths` that share a run name, with the name.
+fn shared_stem(paths: &[PathBuf]) -> Option<(&Path, &Path, String)> {
     let mut seen: HashMap<String, &Path> = HashMap::new();
     for p in paths {
         if let Some(first) = seen.insert(run_stem(p), p) {
-            return Err(format!(
-                "--quant-dir: inputs {} and {} share the run name {:?}; the per-run artifacts \
-                 are named by it, so rename one of the files",
-                first.display(),
-                p.display(),
-                run_stem(p)
-            ));
+            return Some((first, p, run_stem(p)));
         }
     }
-    Ok(())
+    None
+}
+
+pub(crate) fn check_unique_stems(paths: &[PathBuf]) -> Result<(), String> {
+    match shared_stem(paths) {
+        None => Ok(()),
+        Some((first, second, stem)) => Err(format!(
+            "--quant-dir: inputs {} and {} share the run name {:?}; the per-run artifacts \
+             are named by it, so rename one of the files",
+            first.display(),
+            second.display(),
+            stem
+        )),
+    }
+}
+
+/// `--xl --lfq` names the runs of its tables by the stem of the input file, and
+/// `--xl-cohort-fdr` joins the q-values of the cohort on spectrum titles that start with it,
+/// so two inputs with one stem cannot be told apart.
+pub(crate) fn check_unique_xl_stems(paths: &[PathBuf]) -> Result<(), String> {
+    match shared_stem(paths) {
+        None => Ok(()),
+        Some((first, second, stem)) => Err(format!(
+            "--xl --lfq: inputs {} and {} share the run name {:?}; the runs of the cross-link \
+             tables and the spectra that --xl-cohort-fdr looks up are named by it, so rename \
+             one of the files",
+            first.display(),
+            second.display(),
+            stem
+        )),
+    }
 }
 
 pub(super) fn native_id<'a>(run: &RunCapture, title: &'a str) -> &'a str {

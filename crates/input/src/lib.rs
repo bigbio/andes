@@ -15,6 +15,8 @@ pub mod resolution;
 pub mod thermo;
 #[cfg(feature = "timstof")]
 pub mod timstof;
+#[cfg(feature = "sciex")]
+pub mod sciex;
 pub mod uniprot;
 
 pub use resolution::{
@@ -39,6 +41,8 @@ pub use thermo::{ThermoParseError, ThermoRawReader};
 pub use timstof::{TimsTofParseError, TimsTofReader};
 #[cfg(feature = "timstof")]
 pub use timstof::archive::{d_archive_kind, unpack_d_archive, DArchiveError, DArchiveKind};
+#[cfg(feature = "sciex")]
+pub use sciex::{SciexParseError, SciexReader};
 pub use uniprot::{
     load_uniprot_xml, EvidenceLevel, UniProtLoadStats, UniProtOptions, UniProtParseError,
     UniProtXmlReader,

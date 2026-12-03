@@ -15,10 +15,17 @@ use xl::pair::{pairs_by_sum, MassIndex};
 use xl::sites::{link_sites, LinkSite};
 
 use crate::candidates::Candidate;
-use crate::fragments::index::ChunkFragmentIndex;
 use crate::engine::PreparedSearch;
+use crate::fragments::index::ChunkFragmentIndex;
 
+mod evidence;
+mod fragments;
+mod order;
+mod orientation;
 mod stub_mods;
+pub use fragments::{CsmFragFeatures, PeptideFragFeatures};
+use order::{hit_order_key, pair_order, row_pair_order_key, PairCand};
+use orientation::{site_margin, site_penalty};
 use stub_mods::StubMods;
 
 #[derive(Debug, Clone)]
@@ -123,6 +130,7 @@ fn end_assignments(linker: &Crosslinker) -> &'static [(usize, usize)] {
 pub struct OpenIndex {
     index: ChunkFragmentIndex,
     row_of: HashMap<String, u32>,
+    fold_il: bool,
 }
 
 pub struct XlCandidates {
@@ -141,6 +149,31 @@ fn peptidoform_key(p: &Peptide) -> String {
         }
     }
     s
+}
+
+/// Whether I and L are one residue for `linker`: no end reacts with one and not the other.
+fn folds_il(linker: &Crosslinker) -> bool {
+    linker
+        .ends
+        .iter()
+        .all(|e| e.reacts_with(b'I') == e.reacts_with(b'L'))
+}
+
+/// The key of a crosslink candidate: the peptidoform, with I folded to L when `fold_il`. I and L
+/// are isobaric and give the same fragment ladder, so peptides that differ only there are one
+/// candidate, listed in the proteins of all of them, unless a linker end reacts with only one
+/// of the two and their link sites differ.
+fn candidate_key(p: &Peptide, fold_il: bool) -> String {
+    let key = peptidoform_key(p);
+    if fold_il {
+        key.replace('I', "L")
+    } else {
+        key
+    }
+}
+
+fn bare_residues(p: &Peptide) -> Vec<u8> {
+    p.residues.iter().map(|aa| aa.residue).collect()
 }
 
 fn n_term_blocked(p: &Peptide) -> bool {
@@ -206,13 +239,18 @@ impl XlCandidates {
                 lo - 1.0,
                 hi + 1.0,
             );
+            let fold_il = folds_il(linker);
             let row_of = table
                 .peptides
                 .iter()
                 .enumerate()
-                .map(|(i, p)| (peptidoform_key(&p.peptide), i as u32))
+                .map(|(i, p)| (candidate_key(&p.peptide, fold_il), i as u32))
                 .collect();
-            table.open = Some(OpenIndex { index, row_of });
+            table.open = Some(OpenIndex {
+                index,
+                row_of,
+                fold_il,
+            });
         }
         table
     }
@@ -229,6 +267,7 @@ impl XlCandidates {
             }
         };
         let any_n_term = linker.ends.iter().any(|e| e.peptide_n_term);
+        let fold_il = folds_il(linker);
         for c in candidates {
             let occ = (c.protein_index as u32, c.start_offset_in_protein as u32);
             let n_occ = (any_n_term || c.is_protein_n_term).then_some(occ);
@@ -238,10 +277,13 @@ impl XlCandidates {
             if sites.is_empty() && sites_end2.as_ref().is_none_or(|v| v.is_empty()) {
                 continue;
             }
-            let key = peptidoform_key(&c.peptide);
+            let key = candidate_key(&c.peptide, fold_il);
             match by_key.get(&key) {
                 Some(&i) => {
                     let p = &mut peptides[i];
+                    if bare_residues(&c.peptide) < bare_residues(&p.peptide) {
+                        p.peptide = c.peptide;
+                    }
                     p.proteins.push(c.protein_index as u32);
                     p.occurrences.push(occ);
                     p.n_term_occurrences.extend(n_occ);
@@ -334,7 +376,7 @@ impl XlCandidates {
         );
         let mut rows: Vec<u32> = Vec::new();
         for c in &cands {
-            if let Some(&r) = open.row_of.get(&peptidoform_key(&c.peptide)) {
+            if let Some(&r) = open.row_of.get(&candidate_key(&c.peptide, open.fold_il)) {
                 if !rows.contains(&r) {
                     rows.push(r);
                 }
@@ -380,6 +422,11 @@ pub struct PeptideHit {
     pub score: f32,
     pub form_scores: [f32; N_FORMS],
     pub n_sites: u8,
+    /// The score of `site` minus the best score of another link site of the same peptide,
+    /// over every link form, in the score that chooses the site: the spectrum's evidence
+    /// less the secondary-site penalty, so a lysine that ties a serine, threonine or tyrosine
+    /// on the spectrum leads it by the penalty. `None` when the peptide has one link site.
+    pub site_margin: Option<f32>,
     pub gap_next: Option<f32>,
     pub mass_err_ppm: f64,
     /// The best score of an MS3 scan of the spectrum on this peptide with its cleaved stub,
@@ -430,6 +477,8 @@ pub struct Csm {
     pub pair_key: PairKey,
     pub pair_score: f32,
     pub second_pair_score: Option<f32>,
+    /// The best pair of other sequences and its target/decoy class, when the spectrum had one.
+    pub second_pair: Option<(PairKey, PairClass)>,
     pub kind: PairKind,
     pub iso: i8,
     pub class: PairClass,
@@ -441,6 +490,8 @@ pub struct Csm {
     pub alpha_doublet: Option<DoubletMass>,
     pub beta_doublet: Option<DoubletMass>,
     pub rescores: Rescores,
+    /// The fragment evidence of the two peptides, for rescoring; the CSM score does not use it.
+    pub frag: CsmFragFeatures,
     pub charge: u8,
 }
 
@@ -448,13 +499,29 @@ pub struct Csm {
 /// modifications or link sites are the same pair.
 pub type PairKey = [Vec<u8>; 2];
 
+/// A peptide pair a spectrum's search scored: its two bare sequences, its pair score and its
+/// target/decoy class.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoredPair {
+    pub key: PairKey,
+    pub score: f32,
+    pub class: PairClass,
+}
+
 /// The best pair score among `pairs` of a peptide pair other than `winner`.
-pub fn runner_up(pairs: &[(PairKey, f32)], winner: &PairKey) -> Option<f32> {
-    pairs
-        .iter()
-        .filter(|(k, _)| k != winner)
-        .map(|(_, s)| *s)
-        .max_by(f32::total_cmp)
+pub fn runner_up(pairs: &[ScoredPair], winner: &PairKey) -> Option<f32> {
+    runner_up_pair(pairs, winner).map(|p| p.score)
+}
+
+/// The best pair of `pairs` other than `winner`; of equal scores, the first.
+pub fn runner_up_pair<'a>(pairs: &'a [ScoredPair], winner: &PairKey) -> Option<&'a ScoredPair> {
+    pairs.iter().filter(|p| p.key != *winner).fold(
+        None,
+        |best: Option<&ScoredPair>, p| match best {
+            Some(b) if b.score >= p.score => best,
+            _ => Some(p),
+        },
+    )
 }
 
 pub fn combined_pair_score(pair: f32, second: Option<f32>) -> f32 {
@@ -505,7 +572,7 @@ pub struct XlSpectrumResult {
     pub linker: usize,
     /// The best and the next-best peptide pair at every charge searched, with their pair
     /// scores: the candidates of the CSM's runner-up across charges and linkers.
-    pub pairs: Vec<(PairKey, f32)>,
+    pub pairs: Vec<ScoredPair>,
 }
 
 fn with_link_mass(
@@ -596,24 +663,6 @@ fn ms3_score(ctx: &SpecCtx<'_>, stub_peptide: &Peptide) -> Option<f32> {
     best
 }
 
-fn site_penalty(
-    penalty: f32,
-    p: &Peptide,
-    site: &LinkSite,
-    linker: &Crosslinker,
-    end: usize,
-) -> f32 {
-    let e = &linker.ends[end];
-    let selective_amine = e.reacts_with(b'K') && !e.reacts_with(b'G');
-    if penalty == 0.0 || site.n_term || site.c_term || !selective_amine {
-        return 0.0;
-    }
-    match p.residues.get(site.pos).map(|aa| aa.residue) {
-        Some(b'S' | b'T' | b'Y') => penalty,
-        _ => 0.0,
-    }
-}
-
 fn stub_bonus(ctx: &SpecCtx<'_>, mass: f64, linker: &Crosslinker) -> f32 {
     if ctx.stub_weight == 0.0 {
         return 0.0;
@@ -648,7 +697,9 @@ fn score_peptide(
     let sites = p.sites_of_end(end);
     let mut best: Option<(f32, LinkSite, LinkForm, Option<f32>)> = None;
     let mut form_scores = [f32::NEG_INFINITY; N_FORMS];
+    let mut by_site: Vec<f32> = Vec::with_capacity(sites.len());
     for &site in sites {
+        let mut site_best = f32::NEG_INFINITY;
         for form in linker.forms() {
             let Some(delta) = form.delta(linker, partner_mass) else {
                 continue;
@@ -666,12 +717,15 @@ fn score_peptide(
             if s > form_scores[fi] {
                 form_scores[fi] = s;
             }
+            site_best = site_best.max(s);
             if best.is_none_or(|(b, _, _, _)| s > b) {
                 best = Some((s, site, form, ms3));
             }
         }
+        by_site.push(site_best);
     }
     let (score, site, form, ms3) = best?;
+    let site_margin = site_margin(&by_site, sites, &site);
     let score = score + stub_bonus(ctx, p.peptide.mass(), linker);
     Some(PeptideHit {
         pep: pep_idx,
@@ -680,6 +734,7 @@ fn score_peptide(
         score,
         form_scores,
         n_sites: sites.len().min(255) as u8,
+        site_margin,
         gap_next: None,
         mass_err_ppm: 0.0,
         ms3,
@@ -711,8 +766,13 @@ fn query(
     rank_hits(hits, table, keep)
 }
 
-fn rank_hits(mut hits: Vec<PeptideHit>, table: &XlCandidates, keep: usize) -> Vec<PeptideHit> {
-    hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.pep.cmp(&b.pep)));
+fn rank_hits(hits: Vec<PeptideHit>, table: &XlCandidates, keep: usize) -> Vec<PeptideHit> {
+    let mut keyed: Vec<(PeptideHit, u64)> = hits
+        .into_iter()
+        .map(|h| (h, hit_order_key(table, &h)))
+        .collect();
+    keyed.sort_by(|a, b| b.0.score.total_cmp(&a.0.score).then(a.1.cmp(&b.1)));
+    let mut hits: Vec<PeptideHit> = keyed.into_iter().map(|(h, _)| h).collect();
     let bare: Vec<Vec<u8>> = hits
         .iter()
         .map(|h| table.peptides[h.pep as usize].bare())
@@ -866,119 +926,6 @@ fn mass_pairs(
     out
 }
 
-fn hit_peptide(
-    table: &XlCandidates,
-    h: &PeptideHit,
-    partner_mass: f64,
-    linker: &Crosslinker,
-    mods: &StubMods,
-) -> Option<Peptide> {
-    let p = &table.peptides[h.pep as usize];
-    let delta = h.form.delta(linker, partner_mass)?;
-    Some(with_link_mass(&p.peptide, h.site.pos, h.form, delta, mods))
-}
-
-fn by_ions(p: &Peptide, max_z: u8) -> Vec<f64> {
-    let total: f64 = p
-        .residues
-        .iter()
-        .map(|aa| aa.mass + aa.mod_.map_or(0.0, |m| m.mass_delta))
-        .sum();
-    let mut out = Vec::new();
-    let mut prefix = 0.0;
-    for aa in &p.residues[..p.residues.len().saturating_sub(1)] {
-        prefix += aa.mass + aa.mod_.map_or(0.0, |m| m.mass_delta);
-        let b = prefix;
-        let y = total - prefix + model::mass::H2O;
-        for z in 1..=max_z.max(1) {
-            let zf = z as f64;
-            out.push(b / zf + PROTON);
-            out.push(y / zf + PROTON);
-        }
-    }
-    out
-}
-
-fn without_peaks(spec: &Spectrum, mzs: &[f64], tol: f64) -> Spectrum {
-    let mut sorted = mzs.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let mut out = spec.clone();
-    out.peaks.retain(|&(mz, _)| {
-        let i = sorted.partition_point(|&m| m < mz - tol);
-        !sorted.get(i).is_some_and(|&m| m <= mz + tol)
-    });
-    out
-}
-
-fn rescore(
-    spec: &Spectrum,
-    prepared: &PreparedSearch<'_>,
-    z: u8,
-    peptides: &[&Peptide],
-) -> Vec<f32> {
-    let ss = ScoredSpectrum::new(spec, prepared.scorer, z);
-    peptides
-        .iter()
-        .map(|p| {
-            score_psm(&ss, p, prepared.scorer, z, prepared.fragment_tolerance_da)
-                + psm_edge_score(&ss, p, prepared.scorer, z) as f32
-        })
-        .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rescores(
-    spec: &Spectrum,
-    prepared: &PreparedSearch<'_>,
-    z: u8,
-    table: &XlCandidates,
-    alpha: &PeptideHit,
-    beta: &PeptideHit,
-    linker: &Crosslinker,
-    mods: &StubMods,
-) -> Rescores {
-    let ma = table.index.mass(alpha.pep);
-    let mb = table.index.mass(beta.pep);
-    let (Some(pa), Some(pb)) = (
-        hit_peptide(table, alpha, mb, linker, mods),
-        hit_peptide(table, beta, ma, linker, mods),
-    ) else {
-        return Rescores::default();
-    };
-    let max_z = z.saturating_sub(1).max(1);
-    let tol = prepared.fragment_tolerance_da;
-    let mut stubs = Vec::new();
-    if let Some(c) = linker.cleavage.as_ref() {
-        for m in [ma, mb] {
-            for stub in c.stub_masses() {
-                for q in 1..=max_z {
-                    stubs.push((m + stub) / q as f64 + PROTON);
-                }
-            }
-        }
-    }
-    let ns = rescore(&without_peaks(spec, &stubs, tol), prepared, z, &[&pa, &pb]);
-    let frag_z = max_z.min(2);
-    let da = rescore(
-        &without_peaks(spec, &by_ions(&pb, frag_z), tol),
-        prepared,
-        z,
-        &[&pa],
-    );
-    let db = rescore(
-        &without_peaks(spec, &by_ions(&pa, frag_z), tol),
-        prepared,
-        z,
-        &[&pb],
-    );
-    Rescores {
-        alpha_no_stubs: ns[0],
-        beta_no_stubs: ns[1],
-        alpha_decoupled: da[0],
-        beta_decoupled: db[0],
-    }
-}
-
 fn doublet_at(masses: &[DoubletMass], mass: f64, cfg: &XlConfig) -> Option<DoubletMass> {
     let tol = mass * cfg.doublet_mass_tol_ppm * 1e-6;
     masses
@@ -1091,7 +1038,7 @@ fn choose_charge(
         })
     };
     let mut best: Option<XlSpectrumResult> = None;
-    let mut pairs: Vec<(PairKey, f32)> = Vec::new();
+    let mut pairs: Vec<ScoredPair> = Vec::new();
     for r in trials {
         let better = match &best {
             None => true,
@@ -1178,13 +1125,7 @@ fn search_spectrum_at(
         ms3: &ms3_ctx,
     };
 
-    struct Cand {
-        a: PeptideHit,
-        b: PeptideHit,
-        score: f32,
-        pair: MassPair,
-    }
-    let mut combos: Vec<Cand> = Vec::new();
+    let mut combos: Vec<PairCand> = Vec::new();
     for (mp, &(ea, eb)) in pairs
         .iter()
         .flat_map(|mp| end_assignments(linker).iter().map(move |e| (mp, e)))
@@ -1222,7 +1163,7 @@ fn search_spectrum_at(
                 if (precursor_mass - theo).abs() > prec_tol {
                     continue;
                 }
-                combos.push(Cand {
+                combos.push(PairCand {
                     a: *a,
                     b: *b,
                     score: a.score.min(b.score),
@@ -1269,7 +1210,7 @@ fn search_spectrum_at(
                     if (precursor_mass - theo).abs() > prec_tol {
                         continue;
                     }
-                    combos.push(Cand {
+                    combos.push(PairCand {
                         a,
                         b,
                         score: a.score.min(b.score),
@@ -1287,65 +1228,20 @@ fn search_spectrum_at(
             }
         }
     }
-    let seq_pair = |c: &Cand| {
-        let mut v = [
-            table.peptides[c.a.pep as usize].bare(),
-            table.peptides[c.b.pep as usize].bare(),
-        ];
-        v.sort();
-        v
-    };
-    let best = combos.iter().enumerate().max_by(|(_, x), (_, y)| {
-        x.score
-            .total_cmp(&y.score)
-            .then((x.pair.kind == PairKind::Full).cmp(&(y.pair.kind == PairKind::Full)))
-            .then(y.a.pep.min(y.b.pep).cmp(&x.a.pep.min(x.b.pep)))
-            .then(y.a.pep.max(y.b.pep).cmp(&x.a.pep.max(x.b.pep)))
-    });
-    if let Some((bi, c)) = best {
-        let best_seqs = seq_pair(c);
-        let second = combos
-            .iter()
-            .enumerate()
-            .filter(|(i, o)| *i != bi && seq_pair(o) != best_seqs)
-            .map(|(_, o)| o)
-            .max_by(|x, y| x.score.total_cmp(&y.score));
-        result.pairs.push((best_seqs.clone(), c.score));
-        if let Some(o) = second {
-            result.pairs.push((seq_pair(o), o.score));
-        }
-        let second = second.map(|o| o.score);
-        let (alpha, beta) = if c.a.score >= c.b.score {
-            (c.a, c.b)
-        } else {
-            (c.b, c.a)
-        };
-        let pa = &table.peptides[alpha.pep as usize];
-        let pb = &table.peptides[beta.pep as usize];
-        let theo = pa.peptide.mass()
-            + pb.peptide.mass()
-            + linker.intact
-            + c.pair.iso as f64 * ISOTOPE_SPACING;
-        result.csm = Some(Csm {
-            alpha,
-            beta,
-            pair_key: best_seqs,
-            pair_score: c.score,
-            second_pair_score: second,
-            kind: c.pair.kind,
-            iso: c.pair.iso,
-            class: PairClass::of(pa.is_decoy, pb.is_decoy),
-            intra: is_intra(prepared, pa, pb),
-            homotypic: pa.bare() == pb.bare()
-                || link_sites_adjacent(prepared, pa, &alpha.site, pb, &beta.site),
-            precursor_err_ppm: (precursor_mass - theo) / theo * 1e6,
-            b_stub_ions: c.pair.b_stub_ions,
-            n_mass_pairs: pairs.len() + open_rows.len(),
-            alpha_doublet: doublet_at(&result.doublets.masses, pa.peptide.mass(), cfg),
-            beta_doublet: doublet_at(&result.doublets.masses, pb.peptide.mass(), cfg),
-            rescores: rescores(spec, prepared, z, table, &alpha, &beta, linker, mods),
-            charge: z,
-        });
+    if let Some((csm, best_pairs)) = evidence::best_csm(
+        &ctx,
+        &combos,
+        spec,
+        prepared,
+        table,
+        cfg,
+        mods,
+        precursor_mass,
+        pairs.len() + open_rows.len(),
+        &result.doublets.masses,
+    ) {
+        result.csm = Some(csm);
+        result.pairs = best_pairs;
     }
 
     if run_oracle {
@@ -1399,7 +1295,11 @@ fn oracle(
             if csm_key == Some(((i, j), iso)) {
                 csm_pair = Some((true, pair));
             }
-            if best.is_none_or(|(bi, bj, bs, _)| pair > bs || (pair == bs && (i, j) < (bi, bj))) {
+            if best.is_none_or(|(bi, bj, bs, _)| {
+                pair > bs
+                    || (pair == bs
+                        && row_pair_order_key(table, i, j) > row_pair_order_key(table, bi, bj))
+            }) {
                 best = Some((i, j, pair, iso));
             }
         }

@@ -111,7 +111,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--psm-fdr` | fraction | *(0.01)* | `0..1` | PSM-level FDR: the q-value threshold of the reported PSMs [default: 0.01] It sets the filtered <stem>.q<fdr>.tsv output (target PSMs at q <= this), the PSMs that quantification measures, the match-between-runs donors and the confident anchors of --refine. andes computes q-values only with --rescore; without it, setting it warns and writes no filtered output. | — |
 | `--protein-fdr` | fraction | *(off)* | `0..1` | Protein-group q-value threshold of the filtered output [default: none] With --rescore, protein groups and their q-values (<stem>.protein_groups.tsv, picked target-decoy competition per protein family) are written either way; with this threshold the filtered TSV keeps only PSMs whose peptide counts for a group at or below it, and the proteoform table only the families of such groups. With --mbr and --output-parquet, the QPX pg and feature views keep the groups at or below it, 0.01 when it is not given. | — |
 | `--quant-fdr` | fraction | *(0.01)* | `0..1` | Quantification FDR: q-value threshold of values measured without an identification [default: 0.01] It covers the match-between-runs transfers of --lfq, --tmt, --label and --glyco --lfq, the --label channels matched without an identification and, with --lfq, the feature q-value of `accepted` in lfq.parquet. A quantification-quality q-value, not an identification FDR. When neither this nor the value's advanced flag is given, the --label channels and transfers, the lfq.parquet `accepted` flag and the --glyco --lfq --mbr transfers use 0.05: their q-values come from one target/decoy competition per run with few decoys. | — |
-| `--rescore` | — | *(off)* | — | Rescore the PIN with Percolator and write q-values, PEPs and the PSMs at --psm-fdr Percolator's PEP and q-value are joined into the outputs (QPX posterior_error_probability and a q-value score) and the filtered <stem>.q<fdr>.tsv is written. Every Percolator pass (the main run, the per-run q-values, the PEP repair and the scores of every PIN row) runs in process with the native engine, which implements the Percolator algorithm (Käll et al., Nat. Methods 2007), tracks upstream Percolator master (commit a9783ee8) and writes Percolator's output files; no Percolator binary or Docker is needed. --percolator-bin or --percolator-docker runs an external Percolator instead. --xl does not use the native engine: its Percolator passes always run an external Percolator, --percolator-bin, else `percolator` on PATH, else the Docker image. | — |
+| `--rescore` | — | *(off)* | — | Rescore the PIN with Percolator and write q-values, PEPs and the PSMs at --psm-fdr Percolator's PEP and q-value are joined into the outputs (QPX posterior_error_probability and a q-value score) and the filtered <stem>.q<fdr>.tsv is written. Every Percolator pass (the main run, the per-run q-values, the PEP repair and the scores of every PIN row) runs in process with the native engine, which implements the Percolator algorithm (Käll et al., Nat. Methods 2007), tracks upstream Percolator master (commit a9783ee8) and writes Percolator's output files; no Percolator binary or Docker is needed. --percolator-bin or --percolator-docker runs an external Percolator instead. With --xl it rescores the cross-link matches instead of PSMs, on the same engine: one model for intra-protein links and one for inter-protein links without the features that compare with the runner-up pair, every model with the fragment-evidence columns of the PIN (inter-links with a near-identical copy in another protein of the database go to inter_ambiguous, which gets no q-value and is never accepted), each the mean of 10 Percolator runs with consecutive seeds from 42 (or from the --seed in --percolator-args, 1 to 20000; after 20000 they continue at 1), all trained on all matches of the search; homotypic links keep the pair score, and so does every match when the search has fewer than 6 decoy matches. The q-values still come from each link class's TT, TD and DD counts (no Percolator q-value or PEP, so no --psm-fdr or --pep). Cross-link rescoring stays opt-in: its gain was measured only on high-resolution Orbitrap data without --predict ms2, and the matches the fragment evidence adds are false more often than the rest. | — |
 
 ### Modes
 
@@ -124,8 +124,10 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--refine` | — | *(off)* | — | Second pass for further modifications (oxidation, deamidation, ...) over the confident proteins The modifications are a built-in tier, or the tier of --refine-config. | — |
 | `--localize` (advanced) | — | *(off)* | `ipf` | Site localization of variable modifications (`ipf`); needs --rescore `ipf`: inference of peptidoforms (the OpenSWATH/PyProphet hierarchical Bayesian model) over every placement of each identified PSM's variable mods, after rescoring. Writes <base>.ipf.tsv, and the site probabilities into the QPX psms.parquet with --output-parquet. Experimental. | — |
 | `--glyco` | — | *(off)* | — | Intact glycopeptide search into a .glyco.pin (needs a glycan database, e.g. --glyco-species) Glycans come from the glycan database (--glyco-species, --glyco-glycan-gdb or --glyco-glycan-wurcs); the backbone is solved as precursor minus glycan and filtered by the N-X-S/T sequon (any S/T with --glyco-core o). With --lfq the glycopeptides are quantified from MS1 as intact glycopeptides (peptide, glycan composition and charge) into <base>.glyco.lfq.tsv (per feature), .glyco.quant.tsv (per glycopeptide), .glyco.site.tsv (glycoform shares per site), .glyco.protein.tsv and the cross-run .glyco.matrix.tsv and .glyco.protein_matrix.tsv; --lfq-tol, --lfq-rt-window, --lfq-min-cosine and --quant-transfer-fdr apply, and --mbr is the glycopeptide match between runs. The isobaric options do not apply. | — |
-| `--xl` (advanced) | — | *(off)* | — | Crosslink search into <base>.xl.tsv, linker as Name (sites), e.g. "DSSO"; several as "DSSO; DSBU" (experimental) The linker is written like a modification: a reagent name (DSSO, DSBU or BuUrBu, DSBSO, CDI; non-cleavable DSS or BS3, BS2G or DSG, EGS, DST, DSP or DTSSP, PhoX or DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM), its XLMOD accession (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link (Xlink:DSS[138], UNIMOD:1898), then optionally its sites in parentheses: "DSSO (K, S, T, Y, Protein N-term)". Without sites the reagent's usual ones apply (Lys and the protein N-terminus for NHS esters); N-term adds every peptide N-terminus (synthetic peptide libraries), and a heterobifunctional reagent separates its two ends with /. The reagents and their masses (UNIMOD records, or cited compositions for reagents UNIMOD lacks) are the entries of resources/crosslinkers.yaml; a reagent the table lacks is an entry of the same schema in the config file (search.xl). An --sdrf comment[cross-linker] column sets the linker when neither the command line nor the config does. Monolinks are variable modifications, by UNIMOD record or as reagent:quencher (--variable-mods "Xlink:DSSO[176] (K), DSBSO:water (K)"). For an MS-cleavable linker each MS2 is searched for the reporter doublets; the doublet peptide masses and the precursor give the candidate peptide pairs. For a non-cleavable linker the fragment-ion index retrieves one peptide by its fragments that do not carry the link, and its partner is looked up by the remaining precursor mass. Each peptide is scored with the standard scorer carrying the cleaved stub or its partner on the link residue. Writes the best crosslink-spectrum match per spectrum into a pair-aware PIN (<base>.xl.pin; both link classes are scored by the pair score, and --rescore does not change them) and the q-values, from the target-target, target-decoy and decoy-decoy counts split by intra-protein, homotypic (one peptide sequence on both sides, or two peptides linked at the same or the next residue of one protein) and inter-protein links and pooled over the runs, of the matches (<base>.xl.tsv), residue pairs (<base>.xl.residue_pairs.tsv) and protein pairs (<base>.xl.ppi.tsv), with the doublet summary of every spectrum (<base>.xl.doublets.tsv). | — |
+| `--xl` (advanced) | — | *(off)* | — | Crosslink search into <base>.xl.tsv, linker as Name (sites), e.g. "DSSO"; several as "DSSO; DSBU" (experimental) The linker is written like a modification: a reagent name (DSSO, DSBU or BuUrBu, DSBSO, CDI; non-cleavable DSS or BS3, BS2G or DSG, EGS, DST, DSP or DTSSP, PhoX or DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM), its XLMOD accession (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link (Xlink:DSS[138], UNIMOD:1898), then optionally its sites in parentheses: "DSSO (K, S, T, Y, Protein N-term)". Without sites the reagent's usual ones apply (Lys and the protein N-terminus for NHS esters); N-term adds every peptide N-terminus (synthetic peptide libraries), and a heterobifunctional reagent separates its two ends with /. The reagents and their masses (UNIMOD records, or cited compositions for reagents UNIMOD lacks) are the entries of resources/crosslinkers.yaml; a reagent the table lacks is an entry of the same schema in the config file (search.xl). An --sdrf comment[cross-linker] column sets the linker when neither the command line nor the config does. Monolinks are variable modifications, by UNIMOD record or as reagent:quencher (--variable-mods "Xlink:DSSO[176] (K), DSBSO:water (K)"). For an MS-cleavable linker each MS2 is searched for the reporter doublets; the doublet peptide masses and the precursor give the candidate peptide pairs. For a non-cleavable linker the fragment-ion index retrieves one peptide by its fragments that do not carry the link, and its partner is looked up by the remaining precursor mass. Each peptide is scored with the standard scorer carrying the cleaved stub or its partner on the link residue. Writes the best crosslink-spectrum match per spectrum into a pair-aware PIN (<base>.xl.pin; the matches are scored by the pair score, or with --rescore by Percolator, as the score_source column says) and the q-values, from the target-target, target-decoy and decoy-decoy counts split by intra-protein, homotypic (one peptide sequence on both sides, or two peptides linked at the same or the next residue of one protein) and inter-protein links (with --rescore, inter-links with a peptide that has a near-identical copy in another protein go to inter_ambiguous, which gets no q-value) and pooled over the runs, of the matches (<base>.xl.tsv), residue pairs (<base>.xl.residue_pairs.tsv) and protein pairs (<base>.xl.ppi.tsv; inter-links only), with the doublet summary of every spectrum (<base>.xl.doublets.tsv). A residue pair takes the link class of its match with the lowest q-value, a protein pair that of its residue pair with the lowest. | — |
 | `--xl-linear-only` (advanced) | — | *(off)* | — | With --xl: search only linear and monolinked peptides and write their protein groups The search runs with the variable modifications --xl implies (the default ones plus the linker's water-quenched monolink) and no cross-link search; with --rescore it writes <stem>.protein_groups.tsv. | — |
+| `--xl-fdr` (advanced) | fraction | `0.01` | `0..1` | With --xl --lfq: q-value threshold of the quantified cross-links A cross-linked peptide pair is quantified when a target cross-link spectrum match of it has a q-value at or below this, and the residue pair of that match too. The q-values are those of this search (<base>.xl.tsv and <base>.xl.residue_pairs.tsv), or those of --xl-cohort-fdr. With few cross-links, as from one purified protein or complex, the pair score alone accepts little at 1 %: add --rescore, or run `andes cohort xl-fdr` on the search's table first and pass its output as --xl-cohort-fdr. | — |
+| `--xl-cohort-fdr` (advanced) | path | *(off)* | — | With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>` Reads <BASE>.xl.tsv and <BASE>.xl.residue_pairs.tsv, which hold the q-values of the matches and residue pairs of all runs together after rescoring, and applies --xl-fdr to them instead of to this search's own q-values. The runs of that stage must be the --spectrum inputs of this search, searched with the same database and settings. | — |
 | `--glyco-species` | — | *(off)* | `human \| mouse \| mouse-large \| high-mannose` | Bundled N-glycan database of --glyco The databases and their attribution: crates/glyco/glycan-db/. | — |
 | `--chimeric-max-coisolated` (advanced) | count | `4` | — | Most co-isolated peptides searched per scan with --chimeric | — |
 | `--chimeric-max-kl` (advanced) | number | `0.3` | `>= 0` | Largest averagine-envelope KL divergence of an accepted co-isolated precursor (--chimeric) Lower is stricter: fewer spurious second peptides. | — |
@@ -136,9 +138,9 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | Flag | Unit | Default | Range | Description | Legacy form |
 |---|---|---|---|---|---|
 | `--tmt` | — | *(off)* | `tmt6 \| tmt10 \| tmt11 \| tmt16 \| tmt18 \| tmt32 \| tmt35 \| itraq4 \| itraq8` | Isobaric reporter-ion quantification with this labelling kit Writes <stem>.tmt.parquet and, with --output-parquet, the QPX quantms.feature.parquet. With --rescore only the PSMs at q <= --psm-fdr are quantified. Also accepted: the plex spellings (tmt10plex) and tmtpro, tmtpro16, tmtpro18, tmtpro32, tmtpro35, in any case. | — |
-| `--lfq` | — | *(off)* | — | Label-free MS1 quantification of the identified precursors Isotope chromatograms are extracted around each identified peptidoform's retention time and integrated. Writes <stem>.lfq.parquet and, with --output-parquet, the QPX quantms.feature.parquet. mzML, Thermo .raw and Bruker .d input (a .d's MS1 frames are summed over ion mobility). With --glyco it quantifies intact glycopeptides instead (see --glyco). | — |
+| `--lfq` | — | *(off)* | — | Label-free MS1 quantification of the identified precursors Isotope chromatograms are extracted around each identified peptidoform's retention time and integrated. Writes <stem>.lfq.parquet and, with --output-parquet, the QPX quantms.feature.parquet. mzML, Thermo .raw and Bruker .d input (a .d's MS1 frames are summed over ion mobility). With --glyco it quantifies intact glycopeptides instead (see --glyco). With --xl it quantifies the cross-linked peptide pairs instead: the elution peaks of the peptide pairs of the cross-link spectrum matches at --xl-fdr, on their whole isotope envelope, into <base>.xl.features.parquet and <base>.xl.residue_pairs.quant.parquet, with the residue-pair quantities also as a matrix in <base>.xl.residue_pairs.quant.tsv (DOCS.md, cross-link quantification). | — |
 | `--label` | — | *(off)* | `preset or one bracket per channel` | MS1 labelled-pair quantification (SILAC, dimethyl): a preset or one bracket per channel Presets: silac2, silac3, dimethyl2, dimethyl3. Channels are brackets in increasing mass order, as OpenMS FeatureFinderMultiplex writes them ([][Lys8,Arg10], [Dimethyl0][Dimethyl4][Dimethyl8]); a label is one of Lys4 Lys6 Lys8 Arg6 Arg10 Leu3 Dimethyl0 Dimethyl4 Dimethyl6 Dimethyl8, or <site>+<mass>[:[chem]<n>C<n>N<n>D] with the label's 13C, 15N and 2H atoms (chem: a chemical label that adds atoms; without atoms: a chemical shift of natural atoms). The labels are searched as variable modifications that every labelable site of a peptide carries alike, and each identified peptide is measured in every channel by one joint fit of their MS1 isotope traces; channels without an identification are matched at their exact position (match between channels), and with --mbr peptides are transferred between runs. Writes <stem>.label.parquet. mzML or .raw with high-resolution MS1; not with --lfq or --tmt. | — |
-| `--mbr` | — | *(off)* | — | Match between runs across two or more inputs (needs --rescore, and --lfq, --tmt or --label) Label-free: after the per-run quantification, builds the precursor library, aligns retention times across runs, measures every library precursor in every run and writes <base>.mbr.parquet and <base>.mbr_validation.parquet (with --output-parquet, quantms.feature.parquet holds these rows instead of the per-run features, without the transfers above the threshold). Uses --quant-dir for the per-run tables, or a temporary directory. With --rescore (Percolator) it gives the same result as `andes quant library`, `extract` and `finalize` on the same files and Percolator results. With --tmt: the reporter ions of unidentified MS2 scans at an identified peptide's m/z and aligned retention time are transferred into the runs that lack it, each with an evidence type and a quantification-quality q-value (`quant_q`) in tmt.parquet and the QPX feature view; high-resolution MS2 reporters only (not SPS-MS3 or ion-trap MS2); identified rows are unchanged. With --glyco --lfq: every accepted glycopeptide is measured in each run that did not identify it, around its predicted apex on a retention-time map fitted to the first input on the glycopeptides both runs identified, and the transfers are scored in their own target/decoy competition. Transferred rows say so in the Evidence column of .glyco.lfq.tsv. Details: DOCS.md §9. | — |
+| `--mbr` | — | *(off)* | — | Match between runs across two or more inputs (needs --rescore, and --lfq, --tmt or --label) Label-free: after the per-run quantification, builds the precursor library, aligns retention times across runs, measures every library precursor in every run and writes <base>.mbr.parquet and <base>.mbr_validation.parquet (with --output-parquet, quantms.feature.parquet holds these rows instead of the per-run features, without the transfers above the threshold). Uses --quant-dir for the per-run tables, or a temporary directory. With --rescore (Percolator) it gives the same result as `andes quant library`, `extract` and `finalize` on the same files and Percolator results. With --tmt: the reporter ions of unidentified MS2 scans at an identified peptide's m/z and aligned retention time are transferred into the runs that lack it, each with an evidence type and a quantification-quality q-value (`quant_q`) in tmt.parquet and the QPX feature view; high-resolution MS2 reporters only (not SPS-MS3 or ion-trap MS2); identified rows are unchanged. With --glyco --lfq: every accepted glycopeptide is measured in each run that did not identify it, around its predicted apex on a retention-time map fitted to the first input on the glycopeptides both runs identified, and the transfers are scored in their own target/decoy competition. Transferred rows say so in the Evidence column of .glyco.lfq.tsv. Details: DOCS.md §9. With --xl --lfq (no --rescore needed): every charge of an elution group of a cross-linked peptide pair is measured in each run where it has no feature, around the retention time that a joint alignment of the runs predicts. The alignment is fitted on the MS1 features of the linear peptides without a variable modification that were identified in the same spectra, and of the cross-links. Each transfer competes with the stronger of two decoy features (the envelope at a shifted mass, and its own isotope traces read with the envelope's shares reordered); its q-value is `quant_q` in <base>.xl.features.parquet and --quant-transfer-fdr the threshold of an accepted quantity. The competition is held within each sample: without --sdrf each run competes alone, and at 0.05 a run needs about 20 transfers, plus 20 per decoy win among them, above some score; replicate injections of one sample should share an SDRF source name. Transfers between fractions or samples are mostly ions that are absent and are expected to fail; the log names up to 5 runs or samples where no transfer reaches the threshold and counts the rest, and --verbose gives a line for each competition. | — |
 | `--quant-dir` | path | *(off)* | — | Directory of the per-run tables of multi-run quantification For each input: <stem>.ms1.parquet (its MS1 scans, every FAIMS voltage), <stem>.ms2.parquet (its MS2 scans, reduced) and <stem>.quant.parquet (every rank-1 PSM, targets and decoys, unfiltered; with --chimeric also the best PSM of each co-isolated precursor). Input as for --lfq (mzML, .raw or .d); not with MGF or --glyco. | — |
 
 ### Rescoring
@@ -146,10 +148,10 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | Flag | Unit | Default | Range | Description | Legacy form |
 |---|---|---|---|---|---|
 | `--pep` (advanced) | fraction | *(off)* | `0..1` | PEP threshold applied with --psm-fdr: a PSM must pass both [default: none] | — |
-| `--percolator-bin` (advanced) | path | *(off)* | — | Run --rescore with this external Percolator binary instead of the native engine With --xl the default is `percolator` on PATH, else the Docker image. | — |
+| `--percolator-bin` (advanced) | path | *(off)* | — | Run --rescore with this external Percolator binary instead of the native engine | — |
 | `--percolator-docker` (advanced) | — | *(off)* | — | Run --rescore with Percolator from its Docker image instead of the native engine Needs the docker command. | — |
-| `--percolator-image` (advanced) | — | `quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2` | — | Docker image of Percolator, with --percolator-docker or --xl | — |
-| `--percolator-args` (advanced) | — | *(no extra arguments)* | — | Extra arguments for an external Percolator, e.g. "--testFDR 0.05" Only with --percolator-bin, --percolator-docker or --xl; the native engine takes none. | — |
+| `--percolator-image` (advanced) | — | `quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2` | — | Docker image of Percolator, with --percolator-docker | — |
+| `--percolator-args` (advanced) | — | *(no extra arguments)* | — | Extra arguments for an external Percolator, e.g. "--testFDR 0.05" Only with --percolator-bin or --percolator-docker; the native engine takes none. | — |
 | `--keep-pin` (advanced) | — | `true` | `true \| false` | Keep the PIN after rescoring Without --output-pin, true writes the PIN (and Percolator's result files) as <base>.pin, <base> being --output-tsv, else --output-parquet, else ./andes; false uses a temporary PIN deleted at exit. An explicit --output-pin is always kept. | — |
 
 ### Prediction
@@ -241,7 +243,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--add-entrapment` (advanced) | — | *(off)* | — | Add experimental shuffled entrapment proteins for diagnostic FDP estimates [default: off] Each reference target protein gets an ENTRAP_<accession> protein whose every peptide is a shuffle of the target peptide at the same place (cleavage residues and C-terminus fixed, I and L folded collisions redrawn). The entrapment proteins are searched as targets and get decoys of their own. With --rescore, the run summary and <stem>.entrapment.parquet report diagnostic lower-bound, combined and paired FDP estimates of PSMs, precursors, peptides and protein groups at --psm-fdr. Peptide and precursor counts inherit best-PSM q-values, not independent level FDR. The digest-independent target-substring rescue is applied with I and L folded. The searched digest ratio is a background proxy for combined FDP. Paired FDP is unavailable (NaN) without an unambiguous one-to-one peptide pairing, including PSM, precursor and protein-group levels. Use a target-only database and generated decoys: prebuilt databases, existing decoys and --decoy-strategy none are rejected. These estimates have not been validated as a calibration of FDR control. The target database can be twice as large and identifications can change: use this for diagnostics, not as evidence that the reported q-values are calibrated. | — |
 | `--entrapment-seed` (advanced) | count | `1` | — | Unitless seed of the experimental --add-entrapment shuffle; use several seeds for a range | — |
 | `--mbr-donor-fdr` (advanced) | fraction | *(inherits --psm-fdr)* | `0..1` | Precursor q-value threshold of a match-between-runs library donor [default: inherits --psm-fdr] The best-PSM target/decoy q-value of the precursor. | — |
-| `--quant-transfer-fdr` (advanced) | fraction | *(inherits --quant-fdr)* | `0..1` | q-value threshold of a reported transfer [default: inherits --quant-fdr] Transfers at or below it are reported as transfer_ms1 in <base>.mbr.parquet; with --tmt, transferred reporter rows at or below it pass the quantification gate; with --label --mbr it is the label transfer threshold (the identity-decoy false-donor rate added); with --glyco --lfq --mbr the glycopeptide transfer threshold. When --quant-fdr is not given either, --label and --glyco use 0.05. | — |
+| `--quant-transfer-fdr` (advanced) | fraction | *(inherits --quant-fdr)* | `0..1` | q-value threshold of a reported transfer [default: inherits --quant-fdr] Transfers at or below it are reported as transfer_ms1 in <base>.mbr.parquet; with --tmt, transferred reporter rows at or below it pass the quantification gate; with --label --mbr it is the label transfer threshold (the identity-decoy false-donor rate added); with --glyco --lfq --mbr the glycopeptide transfer threshold; with --xl --lfq --mbr the cross-link transfer threshold, held within each transfer competition (each run, or the runs of one --sdrf source name). When --quant-fdr is not given either, --label, --glyco and --xl use 0.05. | — |
 | `--quant-channel-fdr` (advanced) | fraction | *(inherits --quant-fdr)* | `0..1` | --label: q-value threshold of a channel matched without an identification [default: inherits --quant-fdr] From the target/decoy competition, within its run, of the channel's fit against the same fit at non-label mass shifts. When --quant-fdr is not given either, 0.05. | — |
 
 ### Options
@@ -826,12 +828,22 @@ when `--dia` runs on `.d` input.
 | `--dia-mobility-slices` | integer | `1` | diaPASEF (`.d`) only. Splits each isolation window's TIMS scan range into N slices. Each slice spans 2/(N+1) of the range, and neighbouring slices overlap by half. Each slice is a separate spectrum, and the co-elution columns trace it on its own across cycles. A slice spectrum mixes fewer co-isolated peptides than the whole window. 1 keeps one spectrum per window. No effect on mzML, `.raw` or ddaPASEF. Config key `search.dia_mobility_slices`. |
 | `--dia-ms1-tol-ppm` | float | `5` | Tolerance of the `--dia` MS1 gate. timsTOF MS1 is less accurate than Orbitrap MS1, and the ProteoBench low-input diaPASEF runs use 8 after calibration. Config key `search.dia_ms1_tol_ppm`. |
 
-On diaPASEF (`.d`) input, two more steps run under `--dia`:
+Two calibration steps run under `--dia` before the search:
 
-- MS1 m/z offset. A `.d` run without a `Precursors` table has no MS1 m/z calibration. Before the
-  search, andes searches 20,000 mid-mass spectra with a 25 ppm MS1 gate, takes the median
-  signed ppm error of the confident PSMs' monoisotopic MS1 peaks, and shifts every survey peak by
-  that offset. The log reports the offset.
+- MS1 m/z offset. andes searches 20,000 mid-mass spectra with a widened MS1 gate, takes the
+  median signed ppm error of the confident PSMs' monoisotopic MS1 peaks, and shifts every survey
+  peak by that offset. The log reports the offset. On `.d` input (no MS1 m/z calibration without
+  a `Precursors` table) the gate is 25 ppm and the step runs before the fragment error is
+  measured. On other inputs (mzML, Thermo `.raw`, SCIEX `.wiff`) it runs after the fragment error
+  is measured and the fragment peaks are recentred, with a 50 ppm gate: a TripleTOF run in
+  PXD030304 sits about 29 ppm off on MS1 and MS2, outside a 25 ppm gate.
+- Fragment m/z offset, when `--fragment-tol-*` is unset. When the sample has too few confident
+  PSMs (fewer than 100) at the MS1 gate and fragment tolerances, andes searches 20,000 mid-mass
+  spectra (the MS1 step's sample) with the MS1 gate at 50 ppm and the fragment peaks recentred by trial offsets one fragment tolerance
+  apart across ±50 ppm, and measures the offset from the trial with the most confident PSMs.
+
+On diaPASEF (`.d`) input, one more step runs under `--dia`:
+
 - Filtered fragment-index vote. When `--peak-filter WINDOW:K` is set, the fragment index votes
   with that windowed top-K subset of each spectrum's peaks. A diaPASEF window spectrum has about
   10,000 peaks, and voting with all of them is slow and adds random votes. Scoring and the DIA
@@ -971,23 +983,68 @@ metadata.
 
 | File | Schema | Content |
 |---|---|---|
-| `<pin>.dia_pass2.parquet` (single run) | `andes.dia_pass2.schema` 1.1 | One row per nominated precursor, targets and decoys, with the `p2_*` and `dia_jf_*` columns and the row's quantities in its run: `quant_frag` (summed intensity, over the apex ± the run's learned peak width, of up to 6 fragments whose traces correlate best and positively with the summed trace), `quant_ms1` (monoisotopic and M+1 MS1 traces over the same span) and `quant_n_frag` (fragments summed); a quantity is null when the elution window is not contained in the traced cycles or has no signal, never 0. The quantities are not PIN features |
-| `<quant-dir>/dia_pass2/<stem>.pin`, `<stem>.parquet` | pass-1 PIN, `andes.dia_pass2.schema` 1.1 | A study run's pass-1 PIN and pass-2 table, with the run's rescoring settings in the metadata |
+| `<pin>.dia_pass2.parquet` (single run) | `andes.dia_pass2.schema` 1.6 | One row per nominated precursor, targets and decoys, with the `p2_*` and `dia_jf_*` columns and the row's quantities in its run: `quant_frag` (summed intensity, over the quantity window (Quantities below), of the 6 most intense predicted fragments, each above its background), `quant_ms1` (monoisotopic and M+1 MS1 traces over the same span) and `quant_n_frag` (fragments summed); a quantity is null when the elution window is not contained in the traced cycles or has no signal, never 0. Target rows with a quantity window also carry one list entry per top predicted ion (12, most intense first): `quant_ion_area` (area above background over the window), `quant_ion_background` (background per cycle) and `quant_ion_corr` (correlation of the ion's trace with the other ions' summed trace over the apex ± 2 widths), `quant_ion_mz` (m/z, Th), `quant_ion_pred` (predicted intensity) and `quant_ion_own` (share of the ion's area explained by the row in its window's mixture, at most 1; NaN without a fit); other rows have empty lists. Rows with a quantity window also carry its place: `quant_window` (the run's isolation window index), `quant_rt_lo` and `quant_rt_hi` (first and last retention time of the window, minutes; null without one). The quantities are not PIN features |
+| `<quant-dir>/dia_pass2/<stem>.pin`, `<stem>.parquet` | pass-1 PIN, `andes.dia_pass2.schema` 1.6 | A study run's pass-1 PIN and pass-2 table, with the run's rescoring settings in the metadata |
 | `<quant-dir>/dia_pass2/nominees/<stem>.parquet` | `andes.dia_nominees.schema` 1.2 | The run's nominees (precursor, predicted RT, raw andes-rt prediction and missing flag, nominating scan RT, `dia_llr`, top predicted fragments, mobility centre of the window), with the run's andes-rt calibration and `--dia-mobility-slices` in the metadata |
-| `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 1.1 | The pass-2 table over own and transferred nominees; column `xfer` is 1 for a transferred row |
+| `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 1.6 | The pass-2 table over own and transferred nominees, target quantity windows moved to their anchor (Quantities below); column `xfer` is 1 for a transferred row |
 | `<base>.<stem>.pin` and the Percolator results beside it | PIN, Percolator output | Per run: the precursor PIN and its results with the precursor-level q |
 | `<base>.pg.parquet` | protein groups | Protein groups over all runs (with `--database`) |
-| `<base>.dia_quant.parquet` | `andes.dia_quant.schema` 1.0 | One row per run and target precursor at reported q ≤ `--quant-fdr` (default 0.01), own and transferred: `filename peptide charge proteins evidence_type q_value quantity quantity_frag quantity_ms1 quantity_normalized`. `evidence_type` is `identified` (the run's own nominee) or `transfer`; `peptide` is as in the precursor PIN; `quantity` is the fragment quantity (`quantity_frag`; the metadata key `andes.dia_quant.default` names the arm), `quantity_ms1` the MS1 quantity, both from the pass-2 table; `quantity_normalized` divides `quantity` by the run's median-level factor over the precursors quantified in every normalised run (a run sharing fewer than 20 with the others is left unscaled and logged). Missing quantities are null, never 0; precursors above the q threshold have no row and are not filled from other runs |
+| `<base>.dia_quant.parquet` | `andes.dia_quant.schema` 1.0 | One row per run and target precursor at reported q ≤ `--quant-fdr` (default 0.01), own and transferred: `filename peptide charge proteins evidence_type q_value quantity quantity_frag quantity_ms1 quantity_normalized`. `evidence_type` is `identified` (the run's own nominee) or `transfer`; `peptide` is as in the precursor PIN; `quantity` is the fragment quantity (`quantity_frag`; the metadata key `andes.dia_quant.default` names the arm), `quantity_ms1` the MS1 quantity; `quantity_frag` sums, in every run, the 8 of the precursor's 12 top predicted ions with the highest median `quant_ion_corr` over its reported runs, ions that are mostly another reported precursor's signal last, each area scaled by its median mixture share (below); `quantity_normalized` divides `quantity` by the run's factor at the row's apex retention time (below), over the precursors quantified in every normalised run (a run sharing fewer than 20 with the others is left unscaled and logged). Missing quantities are null, never 0; precursors above the q threshold have no row and are not filled from other runs |
 
 **Quantities.** Pass 2 measures every precursor's quantity in its run, and finalize writes the
 rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above).
 - The window is the apex ± the run's learned peak width: the median half-maximum width of its
-  confident targets' summed fragment traces, at least 2 cycles.
-- The fragment quantity sums up to 6 fragments that co-elute with the summed trace. It is the
-  default because it had the lower fold-change error and more precursors than the MS1 quantity on
-  the ProteoBench DIA Astral module.
-- On that module the quantities compress large fold changes: E. coli log2(A/B) measured −1.27
-  against −2. See [the benchmark](docs/benchmarks/dia/proteobench_astral/README.md).
+  confident targets' summed fragment traces, at least 2 cycles. The apex is the local maximum
+  of the row's summed fragment trace, then moved, within that width, to the largest summed
+  trace above background of the 8 fragments that co-elute best with the others, so that an
+  interfered fragment does not pull the window off the peptide's elution.
+- In `quant extract`, every target row also has an anchor: its retention time in the run
+  expected from the study's other runs. Each run's pass-2 targets give their best-cycle RT
+  (`p2_rtstar`); the runs are aligned on the confident ones (the alignment of match between
+  runs), and the anchor is the median over the precursor's other runs of their RTs mapped onto
+  the run. When the row's window does not hold its anchor, the window reached from the anchor's
+  cycle replaces it if the mean co-elution correlation of its 8 best co-eluting ions is higher
+  there. A run whose window sits on another peak than the study's other runs can so take the
+  peak they measure.
+- Each fragment's area is its intensity over the window less its background: its median over
+  the cycles beyond one more learned width on each side, out to six widths from the apex.
+- In a study, finalize chooses the fragments across the runs: of the precursor's 12 top
+  predicted ions, the 8 whose traces co-elute best with the others (median correlation over the
+  runs that report the precursor), the same 8 in every run. An ion that is mostly another
+  reported precursor's signal is ranked after the others. In a run, an ion is shared when
+  another reported precursor of the same isolation window, whose quantity window overlaps in
+  retention time, has an ion within twice the fragment trace tolerance (the two extraction
+  windows overlap). Its own share is the precursor's expected part of the area: each
+  precursor's scale (area over predicted intensity of its unshared ions) times the ion's
+  predicted intensity, the partner's weighted by the overlapping fraction of its window. The
+  ion is ranked last when its median own share over the runs is below one half. Each chosen
+  ion's area is then scaled by its median share over the runs in a mixture fitted in pass 2:
+  per isolation window, the confident and transferred targets with a quantity window are
+  fitted jointly to the raw peaks their ions meet (a Gaussian elution profile of the learned
+  width at the window centre, times the predicted intensities, non-negative least squares),
+  each other target alone; an ion's share is the part of its area the row's fit explains,
+  at most 1 (1 without a fit). Finalize
+  refuses a study whose runs' pass-2 tables have different schema versions (1.6 moves windows
+  to their anchor, 1.5 adds the ions'
+  mixture shares, 1.4 the ions'
+  m/z and the window place, 1.3 measures over the moved window, 1.2 over the first one, 1.1 has
+  no per-ion areas) and names the runs to rebuild; a study whose tables all predate 1.2 keeps
+  each run's 6-fragment quantity, in a 1.3 study no ion counts as shared, and below 1.5 no
+  area is scaled. The fragment
+  quantity is the default because it had the lower fold-change error and more precursors than
+  the MS1 quantity on the ProteoBench DIA Astral module.
+- Normalisation follows retention time: over the precursors quantified in every run, a run's
+  log2 factor is the median deviation from the precursors' means in each of B equal-count
+  retention-time bins, interpolated between bins. B is chosen from the data by two-fold
+  cross-validation (candidates 1, 2, 3, 5, 8, 13, ..., while every bin holds at least 20
+  precursors). The factors are then fitted again over the more stable half of those
+  precursors: within each retention-time stratum, those whose deviation left by the first fit
+  varies least over the runs. Precursors that change between conditions then no longer pull
+  the factors away from the unchanged majority. The log names B, the precursors used and the
+  range of each run's factor.
+- On that module the study measures a median |ε| of 0.199 at 116k precursors (DIA-NN 2.5.0:
+  0.207 at 104k); E. coli log2(A/B) measures −1.75 against −2. See
+  [the benchmark](docs/benchmarks/dia/proteobench_astral/README.md).
 
 **Resources.** Per Astral run (15 min gradient, 3.5 million nominees): the search with `--dia
 --predict rt,ms2 --rescore --quant-dir` takes about 20 minutes and a peak of about 36 GB; the
@@ -1235,22 +1292,23 @@ flag when unset:
 |---|---|---|
 | `--proteoform-fdr` | `--psm-fdr`, at least 0.05 | proteoform (variant-class) claims |
 | `--mbr-donor-fdr` | `--psm-fdr` | precursor-level entry gate of the match-between-runs library |
-| `--quant-transfer-fdr` | `--quant-fdr` | match-between-runs transfers (`--lfq`, `--tmt`, `--label`, `--glyco --lfq`) |
+| `--quant-transfer-fdr` | `--quant-fdr` | match-between-runs transfers (`--lfq`, `--tmt`, `--label`, `--glyco --lfq`, `--xl --lfq`) |
 | `--quant-channel-fdr` | `--quant-fdr` | `--label` channels matched without an identification |
 
 When neither `--quant-fdr` nor the advanced flag is given, the `--label` channels and transfers, the
-`lfq.parquet` `accepted` flag and the `--glyco --lfq --mbr` transfers use 0.05, not 0.01: their
-q-values come from one target/decoy competition per run with few decoys, too coarse for 0.01. They
-inherit `--quant-fdr` once they are finer.
+`lfq.parquet` `accepted` flag and the `--glyco --lfq --mbr` and `--xl --lfq --mbr` transfers use
+0.05, not 0.01: their q-values come from one target/decoy competition per run (or, for `--xl`,
+per SDRF sample) with few decoys, too coarse for 0.01. They inherit `--quant-fdr` once they are
+finer.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--rescore` | flag | *(off)* | Rescore with Percolator and write rescored, filtered output. Every Percolator pass (the main run, the per-run q-values, the PEP repair and the scores of every PIN row) runs in process with the native rescoring engine (crate `rescore`), which implements the Percolator algorithm (Käll et al., Nat. Methods 2007, [doi:10.1038/nmeth1113](https://doi.org/10.1038/nmeth1113)) and tracks upstream Percolator master (commit a9783ee8, github.com/percolator/percolator, Apache-2.0), and writes result files in Percolator's format; no Percolator binary or Docker is needed. `--percolator-bin` or `--percolator-docker` runs an external Percolator instead (the pinned Docker image is 3.7.1, which gives different results from master by design). With `--xl` the Percolator passes always run an external Percolator: `--percolator-bin`, else `percolator` on `$PATH`, else the Docker image. `--rescore-memory-gb` (config `rescoring.memory_gb`) fixes the engine's storage budget in GB. Without it each pass sizes the budget to its PIN: what the PSMs need to stay in memory (feature and text stores, the normalised training rows and a few SVM fits at once), but at most 16 GB and at most the memory free to the process when rescoring starts (the cgroup limit less what andes holds, when the job has one, or `MemAvailable`, whichever is lower, less a margin of 10 % and at least 1 GB); a PIN spills only when it needs more than that, and the log says which budget was chosen and why. A larger budget makes large PINs faster (the cap keeps the footprint low); set it with `--rescore-memory-gb`. With `--rescore-memory-gb` the budget caps the engine's memory: PIN features, PSM texts, the normalised training rows and the score buffers of the grid, the direction check and PIN reading are sized from it, and each spills to `--temp-dir` when the budget left would not cover it (the PIN feature and text stores already once they would take more than half of it), so spilling can start before the budget is used up. Each PSM's metadata (label, file, scan, mass and text offset) and working memory (fold, example and score lists), about 93 bytes a PSM, never spill and are charged to the budget as the PIN is read; a budget too small for them stops with the smallest budget that fits (for example about 20 GB for 206 M PSMs). The read and spill buffers (a few MiB) stay outside it. Outputs are byte-identical whatever the budget. `andes rescore --temp-dir DIR <Percolator arguments> <PIN>` runs the same engine on a PIN with Percolator's command line (`--rescore-memory-gb` and the automatic budget as above). |
+| `--rescore` | flag | *(off)* | Rescore with Percolator and write rescored, filtered output. Every Percolator pass (the main run, the per-run q-values, the PEP repair and the scores of every PIN row) runs in process with the native rescoring engine (crate `rescore`), which implements the Percolator algorithm (Käll et al., Nat. Methods 2007, [doi:10.1038/nmeth1113](https://doi.org/10.1038/nmeth1113)) and tracks upstream Percolator master (commit a9783ee8, github.com/percolator/percolator, Apache-2.0), and writes result files in Percolator's format; no Percolator binary or Docker is needed. `--percolator-bin` or `--percolator-docker` runs an external Percolator instead (the pinned Docker image is 3.7.1, which gives different results from master by design). With `--xl` the same engine rescores the cross-link matches by link class (§Crosslinkers, rescoring), native unless `--percolator-bin` or `--percolator-docker` is given. `--rescore-memory-gb` (config `rescoring.memory_gb`) fixes the engine's storage budget in GB. Without it each pass sizes the budget to its PIN: what the PSMs need to stay in memory (feature and text stores, the normalised training rows and a few SVM fits at once), but at most 16 GB and at most the memory free to the process when rescoring starts (the cgroup limit less what andes holds, when the job has one, or `MemAvailable`, whichever is lower, less a margin of 10 % and at least 1 GB); a PIN spills only when it needs more than that, and the log says which budget was chosen and why. A larger budget makes large PINs faster (the cap keeps the footprint low); set it with `--rescore-memory-gb`. The budget is a storage budget, not a cap on process memory: PIN features, PSM texts, the normalised training rows and the score buffers of the grid, the direction check and PIN reading are sized from it, and each spills to `--temp-dir` when the budget left would not cover it (the PIN feature and text stores already once they would take more than half of it), so spilling can start before the budget is used up. Per-PSM metadata (label, file, scan, mass and text offset, about 160 bytes a PSM) is charged to the budget while it lasts but never spills, and the read and spill buffers (a few MiB) stay outside it. Outputs are byte-identical whatever the budget. `andes rescore --temp-dir DIR <Percolator arguments> <PIN>` runs the same engine on a PIN with Percolator's command line (`--rescore-memory-gb` and the automatic budget as above). |
 | `--psm-fdr` | fraction | `0.01` | Identification FDR at PSM level: q-value threshold applied by a rescoring run (filtered TSV, quantification targets, `--mbr` donors), and the confident anchors of `--refine`. With UniProt isoform, variant or chain entries, a PSM must also pass it within its class (§1a, provenance). |
 | `--proteoform-fdr` | fraction | max(`--psm-fdr`, 0.05) | *(advanced)* q-value threshold for proteoform claims: variant-class PSMs (every protein a UniProt variant entry) in the filtered TSV, the proteoform table and quantification; every other PSM keeps `--psm-fdr`. |
 | `--protein-fdr` | fraction | *(off)* | Protein-group q-value cutoff: the filtered TSV keeps only PSMs whose peptide counts for a group at or below it, and the proteoform table only families of such groups. `<stem>.protein_groups.tsv` is written either way ([protein groups](#protein-groups-and-protein-fdr)). With `--mbr --output-parquet`, the QPX pg and feature views keep the groups at or below it, 0.01 unless given. |
 | `--pep` | fraction | *(off)* | *(advanced)* PEP threshold, ANDed with `--psm-fdr` (also for quantification targets and `--mbr` donors). |
-| `--percolator-bin` / `--percolator-docker` / `--percolator-image` / `--percolator-args` | — | native engine | *(advanced)* External Percolator instead of the native engine: `--percolator-bin`, or the Docker image (`--percolator-image`, only with `--percolator-docker`); with `--xl`, `--percolator-bin`, else `$PATH`, else Docker. `--percolator-args` passes flags through and is an error without an external Percolator. Percolator runs with target-decoy competition (`-Y`: the best PSM of each spectrum competes, and q-values come from the winners), as every andes benchmark was measured, and with `--num-threads` set to `--threads` unless `--percolator-args` sets it: about twice as fast as its default of three threads on a 16-core node, with the same result (the PSM count can differ by about 0.2% between thread counts). `--subset-max-train <N>` trains on N PSMs and is 5–10 times faster, but on an entrapment benchmark it raised the true FDP at q ≤ 0.01 from 1.00% to 1.09–1.16%, so it is not the default. |
+| `--percolator-bin` / `--percolator-docker` / `--percolator-image` / `--percolator-args` | — | native engine | *(advanced)* External Percolator instead of the native engine: `--percolator-bin`, or the Docker image (`--percolator-image`, only with `--percolator-docker`), for PSMs and `--xl` cross-link matches alike. `--percolator-args` passes flags through and is an error without an external Percolator. Percolator runs with target-decoy competition (`-Y`: the best PSM of each spectrum competes, and q-values come from the winners), as every andes benchmark was measured, and with `--num-threads` set to `--threads` unless `--percolator-args` sets it: about twice as fast as its default of three threads on a 16-core node, with the same result (the PSM count can differ by about 0.2% between thread counts). `--subset-max-train <N>` trains on N PSMs and is 5–10 times faster, but on an entrapment benchmark it raised the true FDP at q ≤ 0.01 from 1.00% to 1.09–1.16%, so it is not the default. |
 | `--keep-pin` | bool | `true` | *(advanced)* With `--rescore` and no `--output-pin`: `true` writes the PIN (and Percolator's result files) as `<base>.pin`, where `<base>` is `--output-tsv`, else `--output-parquet`, else `./andes`; `false` uses a temporary PIN in `--temp-dir`, deleted at exit. An explicit `--output-pin` is always kept. |
 | `--predict` | list | `rt` | Predicted-spectrum and retention-time features added to the PIN (§3a, predicted features): `rt` (bundled andes-rt model), `ms2` (bundled andes-ms2 fragment-intensity model), `peptdeep-ms2` (AlphaPeptDeep fragment intensities), `peptdeep-rt`, `deeplc-rt`, comma-separated, or `none`. They are Percolator features; andes computes no FDR from them. With `--xl` and an MS-cleavable linker, `ms2` adds four columns to `<base>.xl.pin`: the spectral angle of each peptide's fragments that do not carry the link against the andes-ms2 prediction of the linear peptide (at charge 2, or 3 from a precursor charge of 5), its minimum over the two peptides, and `ms2_missing` for a CSM without a prediction (a peptide the model cannot encode, or a non-cleavable linker's CSM in a search that also has a cleavable one). A search with only non-cleavable linkers gets no columns: a partner that is in the spectrum but not linked has a genuine intensity pattern, and the decoys cannot model it. `andes cohort xl-fdr` gives the runs without the columns the missing encoding when other runs of the cohort have them. |
 | `--predictor-models` | dir | *(none)* | Directory with the exported AlphaPeptDeep (`peptdeep_mods.json`, `peptdeep_{ms2,rt}_dynamic.{json,onnx}`) and DeepLC (`deeplc_rt.{json,onnx}`) models that `peptdeep-ms2`, `peptdeep-rt` and `deeplc-rt` load. A requested model that is missing stops the run before the search. |
@@ -1396,7 +1454,7 @@ See [§7](#7-isobaric-labeling) for the search (label as a fixed mod, TMT model)
 | `--mbr` | flag | off | Match-between-runs across two or more inputs (§10): label-free quantification with `--lfq`, or with `--tmt` the transfer of reporter ions (high-resolution MS2 reporters only; refused for SPS-MS3 and ion-trap MS2; see *Match between runs for reporter ions*). Needs `--rescore`; `--lfq` and `--tmt` are not combined. The label-free form: Writes `<stem>.mbr.parquet` and `<stem>.mbr_validation.parquet`; with `--output-parquet`, `quantms.feature.parquet` holds these rows (without the below-threshold transfers) instead of the per-run features. Uses `--quant-dir`, or a temporary directory removed at exit. With `--rescore` (Percolator), same result as `andes quant library`, `extract` and `finalize` on the same Percolator results. |
 | `--quant-fdr` | 0..1 | `0.01` | Quantification FDR: the q-value cut of the values measured without their own identification (match-between-runs transfers, `--label` channels matched without an identification) and, with `--lfq`, of `accepted` in `lfq.parquet` (target/decoy competition of each feature against its +11 Th twin). Quant-quality q-values, not an identification FDR. Unset, the `--label` channels and transfers, `lfq.parquet` `accepted` and the `--glyco --lfq --mbr` transfers use 0.05 (coarse q-values; see *Rescoring & FDR filtering*). The PSMs quantified, and the PSM q-value at which a run identifies a precursor with `--mbr`, follow `--psm-fdr`. |
 | `--mbr-donor-fdr` | 0..1 | `--psm-fdr` | *(advanced)* Library entry gate (precursor-level): best-PSM-per-precursor target/decoy q-value over the rescored PSM scores of all runs. |
-| `--quant-transfer-fdr` | 0..1 | `--quant-fdr` | *(advanced)* Transfer quality q-value: transfers at or below it are `transfer_ms2` (an MS2 scan of the run supports them) or `transfer_ms1`. An internal quant-quality q-value, not an identification FDR. It counts both wrong peaks and the transfers of false donor identifications (identity decoys, §10). On the ProteoBench QExactive module (2026-11-05, defaults), `0.05` adds about 7k precursors quantified in at least 3 runs to 0.01 (63.8k to 71.3k) at an accuracy cost (median \|eps\| 0.161 to 0.175, E. coli 0.26 to 0.44, CV 0.117 to 0.132); in an earlier measurement the wrong-peak rate rose from 1.7% to 2.7%. Use `0.05` for a deeper, less accurate set. Also the cut of the `--tmt --mbr` reporter transfers, of the `--label --mbr` transfers (the identity-decoy false-donor rate included; 0.05 when `--quant-fdr` is unset too) and of the `--glyco --lfq --mbr` transfers (likewise 0.05). |
+| `--quant-transfer-fdr` | 0..1 | `--quant-fdr` | *(advanced)* Transfer quality q-value: transfers at or below it are `transfer_ms2` (an MS2 scan of the run supports them) or `transfer_ms1`. An internal quant-quality q-value, not an identification FDR. It counts both wrong peaks and the transfers of false donor identifications (identity decoys, §10). On the ProteoBench QExactive module (2026-11-05, defaults), `0.05` adds about 7k precursors quantified in at least 3 runs to 0.01 (63.8k to 71.3k) at an accuracy cost (median \|eps\| 0.161 to 0.175, E. coli 0.26 to 0.44, CV 0.117 to 0.132); in an earlier measurement the wrong-peak rate rose from 1.7% to 2.7%. Use `0.05` for a deeper, less accurate set. Also the cut of the `--tmt --mbr` reporter transfers, of the `--label --mbr` transfers (the identity-decoy false-donor rate included; 0.05 when `--quant-fdr` is unset too), of the `--glyco --lfq --mbr` transfers (likewise 0.05) and of the `--xl --lfq --mbr` transfers (likewise 0.05, held within each run or SDRF sample; see *Cross-link quantification*). |
 | `--quant-channel-fdr` | 0..1 | `--quant-fdr` (0.05 when unset) | *(advanced)* `--label`: quality q-value cut of a channel measured without an identification (match between channels): target/decoy competition, within its run, of its fit against the same fit, at the elution profile fitted from the group's identified channels, at up to four non-label mass shifts. An internal quant-quality q-value. On known-ratio SILAC data (PXD022659, TripleTOF and Orbitrap) the channels matched at q ≤ 0.01 are about as accurate as pairs whose channels are both identified; between 0.01 and 0.05 their spread is wider but their ratios stay centred, and beyond 0.1 accuracy falls off (§10). In a run whose unidentified channels are weak (10/90), most matches lie between 0.01 and 0.05. |
 
 With `--output-parquet`, every module adds `quantms.feature.parquet` (the QPX feature view) to the bundle; `--label` writes one feature per (group, run) with an intensity per quantified channel under its SDRF label (`SILAC light`/`medium`/`heavy`, `DIMETHYL0`/`4`/`6`/`8`; channels outside that vocabulary are left out with a warning); with `--mbr`, transferred groups are features too, carrying the identification of the group's best PSM in another run, `evidence_type` `transfer_ms1` and their `transfer_q`.
@@ -1558,14 +1616,32 @@ CSMs than the cut. The per-run q-values each search writes are superseded by the
 `<BASE>.xl.residue_pairs.tsv` and `<BASE>.xl.ppi.tsv`. Rows with the score `NA` (spectra
 without a CSM) are counted and skipped; any other unreadable score, or a scored row without
 its residue pair or protein pair, is an error naming the table and row.
-Each CSM table's `score_source` column says where a row's score comes from: `pair` for the
-search's pair score, which is on one scale across runs, or `percolator` when the run was
-rescored on its own (`--xl-rescore-intra`, `--xl-rescore-inter`). Rescored runs' scores are
-not comparable, so pooling a `percolator` row is an error; search those runs without the
-flags, or search them together and rescore once.
+Each CSM table's `score_source` column says where a row's `score` comes from: `pair` for the
+search's pair score, which is on one scale across runs, or `percolator` when the search was
+run with `--rescore` and a model of its own rescored the row's link class. Such scores are
+not comparable between runs, so the stage reads every row's `search_score` column, the pair
+score the search ranked by, and pools rescored and unrescored runs alike on it. Its own
+models are trained on the pooled PINs, so its scores are the same whether or not the runs
+were searched with `--rescore`; its link classes, and so its q-values, are only with
+`--database`. A `--rescore` search also writes `inter_ambiguous` for its near-copy
+inter-links, split against that search's own proteins. With `--database` the stage reads these rows as `inter` and makes
+its own split from the database, so a CSM lands in the same class however its run was
+searched. Without `--database` it cannot check near-copies: the rows a `--rescore` search wrote
+as `inter_ambiguous` keep that class, as in that search's own output, and the inter-links of
+runs searched without `--rescore` stay `inter`, unchecked; the log says how many rows kept the
+search's flag. As in a search, the decoy proteins of `--database` hold no near-copy: those its
+`--decoy-prefix` (default `XXX_`) or `--decoy-suffix` marks, as the search's flags of the same
+names. `andes cohort xl-fdr` does not read them from the runs' searches, so a custom affix is
+given to it again; `andes cohort run` takes them from each run's search settings. As in a
+search, the stage's `inter_ambiguous` rows get no q-value and are never accepted. A table
+without `search_score` (an older andes version) must hold `pair` rows only; a `percolator`
+row in it is an error.
 Each CSM table also has a `spec_id` column, the `SpecId` of the spectrum's row in the run's
 `<base>.xl.pin`. Pooled rescoring joins its scores back to the table by that column, not by
 scan number: one search can read several spectrum files, and MGF spectra may carry no scan.
+In the pooled PIN each row keeps its `ExpMass`, its `FileName` prefixed with its table's index
+and gets a running `ScanNr`, so that the engine's target-decoy competition and fold
+assignment, which group rows by file, scan and mass, keep every spectrum apart.
 The pooled q-values control the error of the whole list, not of each project's part of it:
 a project whose decoys score higher than the others' can hold more false CSMs than the cut.
 The stage therefore logs, and writes to `<BASE>.xl.projects.parquet`, each project's share
@@ -1843,6 +1919,14 @@ a different peptide pair for the spectrum (the `score` column), less 15 for a ha
 peptide by its doublet, the other by mass) of a triply charged precursor; for an MS-cleavable linker each
 peptide's score is credited 3 per cleavage-stub ion of it found in the spectrum (its mass plus
 a stub, at a charge below the precursor's). Precursors are matched at isotope offsets 0 to 2.
+Peptides that differ only by I and L give the same fragments, so they are one candidate, listed
+in the proteins of all of them, and reported by the sequence that sorts first; when a linker end
+reacts with one of I and L and not the other, their link sites differ and they stay apart. Candidate pairs
+of equal pair score are ordered by doublets on both peptides, then the stronger peptide, then
+the isotope offset nearest 0, then a hash of the sequences, so a tie is never settled by
+database order (decoys follow the targets there). The CSM table's `second_pair_score` and
+`second_pair` columns describe that runner-up: its pair score, and its TT/TD/DD class with its
+two sequences (`TD:PEPTIDEK--SEQK`).
 In an MS2 search of files with MS1 scans (mzML, Thermo `.raw`), a precursor m/z moves to the most intense MS1 peak within
 25 ppm when that peak is at least 3 times the reported one: an Orbitrap at times reports a weak
 side peak about 20 ppm off an intense ion as the precursor. With several FAIMS compensation
@@ -1861,8 +1945,301 @@ peptides, as `P1:152 -- P1:152` or `P1:92 -- P1:93`) are homotypic too: one chai
 them unless its sequence repeats, and as intra links they carried every entrapment hit among
 the intra residue pairs at q ≤ 5 % of a proteome-wide DSS search. The ground-truth
 benchmark for these choices (eleven runs, four datasets) is in `docs/benchmarks/xl/`.
+A residue pair takes the score and link class of its CSM with the lowest q-value (the higher
+score breaking a tie), and a protein pair those of its residue pair with the lowest q-value,
+not those of the highest score: one residue pair can hold CSMs of two classes (an intra-link
+and the homotypic link of the same two sites, a missed-cleavage variant; an inter-link and a
+near-copy one), and with `--rescore` the classes are on different scales. Protein-pair
+q-values are computed for `inter` protein pairs only; the `.xl.ppi.tsv` row of any other
+class has the q-value `NA`.
+
+**Rescoring (`--rescore`).** With `--xl --rescore` the matches of the search are rescored with
+Percolator, on the engine of PSMs: the native engine unless `--percolator-bin` or
+`--percolator-docker` is given (`--percolator-args` only with those) and `--threads` threads,
+so the scores can differ slightly between thread counts (about 0.2 % for PSMs). It is
+the model set of `andes cohort xl-fdr`, applied to one search's `<base>.xl.pin`. Each model is
+an ensemble: the engine runs 10 times on the same PIN with consecutive seeds, from 42 (or from
+the `--seed` in `--percolator-args`; `andes cohort xl-fdr` starts at its `--rescore-seed`, 42
+by default), and a match's score is the mean of the 10 runs' scores. The first seed must be one
+the engine accepts, 1 to 20000 (any other `--seed` in `--percolator-args` is an error before
+the search starts), and the seeds after 20000 continue at 1: from 19995 the runs use 19995 to
+20000 and 1 to 4, as the log line names them. One run's scores depend
+on its seed through the cross-validation folds (each fold's scores are rescaled by that fold's
+own decoys, few in a small pool), and the mean of 10 runs has about a tenth of one run's seed
+variance. One model scores the intra-protein links with every PIN feature; one scores the
+inter-protein links
+without the features that compare the match with the runner-up pair of its spectrum (with
+them a model separates target-decoy from false target-target inter-links). Every model trains
+on the fragment-evidence columns (below), with `--predict ms2` the separate `inter_ambiguous`
+model too. Inter-links with
+a peptide that has a near-identical copy (two substitutions, I = L) in another target protein
+of the searched database are first moved to `inter_ambiguous`, which gets no q-value: its
+rows are written with their score and the q-value `NA`, and none of them is accepted, at the
+CSM, residue-pair or protein-pair level (nor by `--xl --lfq`). Their errors are mostly
+near-copies of the true partner, which no decoy resembles, so no TT/TD/DD count estimates
+them (below). With `--predict ms2` they still get a model of their own without the
+fragment-intensity features, for the score they are written with. This split runs before any
+model is trained, so it applies even when no model is (too few decoys, below). A residue pair
+or protein pair that also holds an `inter` CSM is led by it and keeps its q-value; one led by
+an `inter_ambiguous` CSM has none. Every model
+trains on all matches of the search, whatever their class, and replaces the score of its own
+classes only; homotypic links keep the pair score, and so does a class without a
+target-target match, with one log line (and every class, with one line, when the search has
+no target-target match at all). When the search has fewer than 6 decoy matches (TD and DD) no
+model is trained and every match keeps the pair score, with one log line: the engine
+rescales each of its 3 cross-validation folds by that fold's decoys and needs at least
+2 in each. A model the engine cannot train (too few confident targets, or targets and decoys
+separated perfectly, in any of its 10 runs) leaves its classes on the pair score with a warning
+that suggests pooling more runs with `andes cohort xl-fdr` (or an external Percolator); a mean
+of fewer runs is never used. A match that not every run scored gets the score `-inf` and no
+q-value, and is not counted in its class's TT/TD/DD estimate, so it cannot change the q-values
+of the scored matches.
+The q-values stay this section's TT/TD/DD estimates per link class, now ranked by the
+Percolator score; there is no Percolator q-value
+or PEP, so `--psm-fdr` and `--pep` stay errors with `--xl`. In `<base>.xl.tsv`, `score` is the
+score the q-values rank by, `score_source` says `pair` or `percolator`, and `search_score` is
+always the pair score: `andes cohort xl-fdr` pools on it, and `--xl --lfq` picks the best
+match of a peptide pair and breaks ties by it, so quantification does not depend on the scale
+a model gives a class. The hidden `--xl-rescore-intra` and `--xl-rescore-inter` of earlier
+versions, which trained one class at a time on an external Percolator, are gone.
+`--rescore` stays opt-in for cross-links: its gain was measured only on high-resolution
+Orbitrap data, and the matches the fragment evidence adds are false more often than the rest.
+On the eleven benchmark runs, over three sets of seeds, the models accepted 20,670-20,781 true
+CSMs at 1 % with the fragment evidence against 18,620-18,686 without it and 17,132 for the pair
+score (more than the pair score on every run and set of seeds, and on four held-out runs), at a
+pooled false share of 1.03-1.07 % against 0.82-0.84 % without it and the pair score's 1.06 %.
+The inter-links accepted at 1 % were 1.70-1.75 % false with the fragment evidence: the pair
+score's level (1.74 %) and above the nominal 1 %, against 1.28-1.34 % without it. All of this
+was measured without `--predict ms2`; the fragment-evidence columns together with its
+fragment-intensity features (a search with an MS-cleavable linker) are untested.
+`inter_ambiguous` gets no q-value because no decoy-based estimate held its false share near
+the cut. On the eleven benchmark runs, with the ensemble's scores over three sets of seeds
+(before the models used the fragment evidence),
+the near-copy CSMs accepted at 1 % were false in up to 6.6 % on their own class's decoys, in
+3.7-7.8 % when pooled with `inter`, and more when ranked on `inter`'s curve. Without a
+q-value, every class, `inter` and `inter_ambiguous` together, and the whole list stayed within
+0.3 points of the pair score's own false shares (with no near-copy split) on every run and set
+of seeds, and so they did on four held-out runs checked once afterwards; the cost is about
+550 true CSMs over the eleven runs, all from near-copy CSMs that their own class accepted
+above 1 %. Without `--rescore` there is no split: the near-copy CSMs stay in `inter`, where the
+pair score accepts them at a false share of 1.8-7.6 % within its 1 % cut, a known issue.
+
+**Fragment evidence in the cross-link PIN.** Besides the pair-score features, every row of
+`<base>.xl.pin` has 20 fragment-evidence columns. With `--rescore` (and in `andes cohort
+xl-fdr`) every rescoring model trains on them, the inter-link models included; without it the
+matches are ranked by the pair score and the columns are only in the PIN, for an external
+Percolator. They are computed on the chosen
+pair, each peptide with the link on it (`alpha` the higher-scoring peptide, `beta` the other),
+matching b/y ions within the tolerance of the linear PIN features. A fragment without the link
+is predicted at 1+; a fragment that carries the intact link (and so the partner peptide) at 1+
+up to one below the precursor charge; a fragment with a cleaved stub at 1+. On a spectrum the
+scoring model deconvolutes, a multiply charged fragment whose isotope peaks were resolved has
+already been moved to its 1+ m/z and matches there; the higher charges match only the peaks
+left in place.
+
+| Columns | Value |
+|---|---|
+| `alpha_frag_matched`, `beta_frag_matched`, `min_frag_matched` | backbone positions matched by a b or y ion, per residue |
+| `alpha_frag_linked`, `beta_frag_linked`, `min_frag_linked` | share of the positions whose fragment carries the link that are matched |
+| `alpha_frag_ion_current`, `beta_frag_ion_current`, `min_frag_ion_current` | intensity of the peaks the peptide's fragments match, each peak once, over the spectrum's |
+| `alpha_frag_ladder`, `beta_frag_ladder` | longest run of matched b or y positions, per residue |
+| `alpha_frag_unique`, `beta_frag_unique` | mean over matched ions of 1 / (1 + the other theoretical fragments of the peptide and all of its partner's within tolerance of the peak) |
+| `alpha_frag_rank`, `beta_frag_rank` | mean intensity rank of the matched peaks (the number of ranked peaks of the spectrum, those kept after filtering, + 1 without a match) |
+| `alpha_frag_ppm`, `beta_frag_ppm` | mean absolute ppm error of the 7 most intense matched ions (without a match, the largest error a match could have: the tolerance in ppm, or a Da tolerance in ppm at the peptide's lowest fragment m/z) |
+| `frag_ppm_diff` | absolute difference of the two peptides' mean signed ppm errors over their 7 most intense matches (when a peptide matches nothing, the largest the difference can be: the sum of the two peptides' largest errors) |
+| `pair_frag_ion_current` | intensity of the peaks either peptide matches, each once, over the spectrum's |
+| `shared_frag_ion_current` | intensity of the peaks both peptides match over that of the peaks either matches |
+
+`andes cohort xl-fdr` refuses to pool a cross-link PIN written before these columns existed
+with one that has them, naming the older PIN: its rows carry no fragment evidence to fill in,
+so search that run again.
 
 ---
+
+### Cross-link quantification (`--xl --lfq`, experimental)
+
+`--xl --lfq` quantifies the cross-linked peptide pairs of a search from their MS1 signal, and
+`--mbr` adds the runs that did not identify them. It is label-free and works with any linker
+`--xl` searches. `--rescore` is not needed.
+
+**What is quantified.** The target cross-link spectrum matches whose own q-value and whose
+residue pair's q-value are both at or below `--xl-fdr` (default 0.01). The q-values are those
+of the search itself, rescored with `--rescore`. A search of one purified protein or complex
+holds too few cross-links for the pair score alone to accept many of them, and often too few
+decoys for a model of its own (fewer than 6 keep the pair score), so there the q-values of
+`andes cohort xl-fdr`, which rescores the matches of all runs together, are the better
+source: run it on the search's `<base>.xl.tsv` and pass its output base as `--xl-cohort-fdr`.
+
+```bash
+andes --spectrum a.raw --spectrum b.raw --database db.fasta --xl "BS3" --output-pin out/s.pin
+andes cohort xl-fdr out/s.xl.tsv --output out/cohort
+andes --spectrum a.raw --spectrum b.raw --database db.fasta --xl "BS3" \
+  --lfq --mbr --xl-fdr 0.05 --xl-cohort-fdr out/cohort --output-pin out/q.pin
+```
+
+**Measurement.** A cross-linked pair of 3-8 kDa has a wide isotope envelope whose
+monoisotopic peak is weak, so the isotopes that hold 95 % of the envelope (4 to 14) are traced,
+with the envelope computed from the elemental formula of both peptides, their modifications
+and the linker. The elution peak is found on a pattern signal: per MS1 scan, the least-squares
+amplitude of the envelope in the isotope intensities times their squared cosine, so that a
+scan where one isotope alone has signal counts for little. The peak is integrated one full
+width at half maximum of the run's peaks to either side of the apex, or to a valley before
+that; the reach is the same for every feature of a run, because bounds read from a feature's
+own profile are narrower for a weak feature, whose flanks are lost in noise first. The area
+of each isotope is a censored (Tobit) fit: the amplitude of a Gaussian of the run's peak width
+at the apex, times its area within the bounds, where a scan of the peak without a centroid
+at that isotope counts as a value the run's detection curve would not have recorded, not as
+zero; a recorded scan counts by its deviation from the Gaussian, with the noise of an
+intensity at the detection threshold. Near the detection limit the flanks of a peak go
+unrecorded; read as zeros they made weak features read low, by up to half, and left out they
+made noise read high, because the centroids that remain are the upward fluctuations. The
+quantity is the amplitude of the envelope in these
+isotope areas: the median of the area-to-envelope ratios of the isotopes, each weighted by
+its share of the envelope, which neither an isotope that another ion adds signal to nor one
+below the detection limit moves. It is divided by the share of the envelope that was traced.
+The isotope pattern itself is checked on the recorded areas (the traces integrated over the
+bounds), not on the censored ones: `cosine` and `--lfq-min-cosine` judge what the scans hold,
+so a pattern that only the model would complete is not taken for the ion's.
+
+Nothing about the chromatography or the detector is a parameter. The width of the elution
+peaks of each run is estimated from the autocorrelation of the pattern traces around its
+identifications, which noise between scans does not change. It sets the smoothing (half a
+peak standard deviation), the search for the apex (the MS2 spectrum of a match was taken
+while its precursor eluted, so the apex is looked for within a peak width of it), the
+integration bounds and the extracted window. The detection curve of each run, the chance that a
+centroid of a given mean intensity is recorded, is read from the same features: where the
+strongest isotope is at least 10 detection limits high (the detection limit of a scan is the
+lowest intensity it records, its 5th percentile), it predicts every weaker isotope of the scan
+through the envelope, which needs no model of the elution peak. The share of those predictions
+that the scan records is fitted with a log-normal threshold, in detection limits, a floor, the
+share recorded whatever the ion gives because another ion falls within the tolerance, and a
+dropout rate, the share missed however strong the ion is. Without the dropout rate, every
+missed scan of a strong peak counted as an intensity below the threshold and pulled the area
+down, which made transfers read low by up to a third of a log2 unit. On the Orbitrap Fusion
+Lumos runs of the HSA dilution the threshold is 2.7 to 3.3 detection limits with a log standard
+deviation of 0.65 to 0.78, the floor 0.13 to 0.28 and the dropout rate 0 to 2.6 %: an isotope
+predicted at the 5th percentile is mostly missed, and one at ten times that is nearly always
+recorded. The censored fit takes a missing centroid as an intensity below that threshold, with
+that noise, or as a dropout. On the Q Exactive HF-X runs of the Clasen benchmark the threshold
+is 1.3 detection limits.
+A run whose identifications are too few to give its own width or curve, such as the lowest
+load of a dilution, takes what it lacks from all runs of the experiment together (the median
+width, and the curve fitted on the counts of every run, which are in units of each scan's own
+detection limit), and says so in the log. When no run gives them, nothing is quantified, with a
+warning.
+`--lfq-rt-window` and `--lfq-gaussian-width` replace the window and the smoothing; `--lfq-tol`
+and `--lfq-min-cosine` apply as for linear peptides.
+
+**Elution groups and link sites.** Two matches of one peptide pair that differ in the linked
+residues have one mass. They are one elution peak when the spectra could not tell the sites
+apart, and two peaks when the pair exists as two site isomers. With two or more runs, the runs
+are therefore put on a common time scale first, and the features of all matches of a peptide
+pair, whatever their sites and charge, are grouped on it: features closer than the width of a
+peak plus the alignment error are one elution group, and a group is measured once per charge
+and run. A group is *site-resolved* when the matches that place their link decisively agree on
+the link sites, at least one does, and no other group of the peptide pair on the same time
+scale has more support for those sites (more runs with a decisive match, then more runs with any
+match, then the better score of a decisive match; with equal support neither group is
+site-resolved). Runs that the alignment cannot join, and their groups, do not compete. The lead counts the search's penalty on S, T and Y, so a lysine
+that the spectrum cannot tell from a neighbouring S, T or Y is still decisive. A match places its link decisively when its best link site scores at least 4 points
+better than any other site of the same peptides; the cross-link search writes this lead as
+`alpha_site_margin` and `beta_site_margin` to `<base>.xl.tsv` (`NA` for a peptide with one
+link site). The 4 points come from a synthetic peptide library with designated link residues,
+where matches below them named the right residue in 71 % of cases and matches above it in
+99 %; a match below them neither confirms nor contradicts the sites of its group. Every other group keeps the sites its matches name, with all of them in
+`site_candidates`, but is not part of a residue pair's quantity: it is a site isomer that
+the spectra do not place.
+
+**Alignment.** The common time scale is fitted jointly over the runs (`quant::align`) on the
+linear peptides identified in the same spectra, since cross-links alone are too few to align a
+run. A linear peptide is an anchor only when it has no variable modification, because a
+modified peptide, such as one that carries the linker's mono-link, has positional isomers of
+one mass like a cross-link has, and it enters with the apex of the largest feature among those
+around its matches, because an abundant peptide is fragmented again and again along a tail of
+minutes. Where these peptides are too few to align every run, as for a small protein, the
+cross-link features join them as anchors, by the sites and charge their matches name. A second
+fit adds the elution groups as anchors and predicts where each is found in the runs that lack
+it. A run with fewer than 50 anchors, such as the lowest load of a dilution, is left out of the
+joint fit and placed afterwards by a straight line through its anchors whose time the other
+runs give (the median of the pairwise slopes, which a few wrong anchors do not move), when it
+has at least 10 of them; its residual width is that of the line. Runs that share too little to
+be placed, such as two samples of different proteins, get no transfers.
+
+**Match between runs.** With `--mbr`, every charge of an elution group is looked for in each
+run where it has no feature: at the apex of another charge of the group in that run when there
+is one, else around the predicted retention time, with a prior whose width combines the
+uncertainty of the prediction and the peak width. Each transfer competes with the stronger of
+two decoy features, measured the same way, each the null of one way a transfer goes wrong. The
+envelope at a shifted mass, the decoy of an identified feature, meets the ions that sit at a
+random m/z, as an unrelated ion can sit at the transfer's own. The transfer's own isotope
+traces read with the shares of its envelope reordered (first, last, second, second to last, …)
+meet noise that the envelope fits by chance. Neither alone is exchangeable with an absent ion:
+an unrelated ion at the transfer's m/z has an isotope pattern of its own that fits the true
+envelope better than the reordered one, and the shifted mass rarely holds the noise at the
+transfer's m/z. The stronger of the two keeps the competition conservative against both. The
+score is the cube of the cosine between the isotope areas and the envelope, times the prior at
+the apex, times the square root of the relative apex height. The competition is held within each
+sample: with `--sdrf`, the runs of one `source name` compete together, so that a weak replicate
+is judged with the others of its sample; without an SDRF, or for a run the SDRF does not list,
+each run competes alone. The q-value of a value says what share of its sample's values at or
+below it may be false, so a run of another sample, which lacks the cross-links of the others,
+does not raise the q-values of the rest. The q-value of that competition is `quant_q`, and a
+transfer is an accepted quantity at `--quant-transfer-fdr` (default: `--quant-fdr`, 0.05). The
+same mass at a shifted retention time is not used as a decoy: site isomers have that mass and
+elute elsewhere in the gradient.
+
+The q-value of a competition is (decoy wins + 1) / transfer wins at its best rank, so a
+competition reaches 0.05 only where about 20 transfers per decoy win, plus 20, rank above a
+score. A decoy win at the top does not stop a run: with one decoy above 40 transfers, all 40
+have q = 2 / 40 = 0.05, although no transfer ranks above the first decoy win. Without an
+SDRF each run competes alone; replicate injections of one sample should share their SDRF
+`source name`, so that they compete together. Transfers into a run of another sample or of
+another fraction are mostly ions that are absent there; their decoys win near the top and no
+transfer of that run reaches the threshold, which is the expected result, not a reason to
+loosen it. The `xl-mbr` log warns once for the competitions where no transfer reaches
+`--quant-transfer-fdr` and names up to five of them (it counts the rest), each with its
+transfers attempted and measured, its transfer and decoy wins, its smallest q-value and the
+counts at that rank, and how many transfers rank above its first decoy win (or that a decoy has
+the highest score); `--verbose` logs these counts for every competition, with the number of its
+transfers at the threshold.
+
+One peak belongs to one elution group. The largest feature near a predicted retention time
+can be the peak of another group of the same peptide pair, so among the rows of one charge and
+run whose features are one peak (the apex of one lies within the bounds of the other), the
+row with the best claim keeps it: an identification before a transfer, then the higher score,
+then the apex closer to where it was looked for. The other rows are not accepted and name the
+group that has the peak in `claimed_by`.
+
+**Tables.** `<base>.xl.features.parquet` has one row per charge of an elution group and run
+with `run`, `precursor` (linker, peptides with link sites, charge, and `#n` for the n-th
+elution group of a peptide pair that has several), `residue_pair`, `protein_pair`, `link`,
+`crosslinker`, `elution_group`, `site_resolved`, `site_candidates`, both peptides with their
+sites, `charge`, `mono_mz`, `evidence` (`identified` or `transferred`), `accepted`,
+`claimed_by`, `apex_to_limit`, `apex_to_threshold`, `quantity`,
+`quant_q`, `feature_score`, the anchor and apex retention times, the peak bounds, `cosine`,
+the isotopes traced and found, and the scan, score and count of the identifying matches. Rows
+that are not accepted stay in the table with their value. `apex_to_limit` is the height of the
+strongest isotope at the apex over the detection limit of the apex scan (the lowest intensity
+that scan records). Below about 7, more than 5 % of a Gaussian peak's area within one full
+width at half maximum falls below the detection limit, and such values tend to read low; at
+the lowest levels of a dilution series they are noise-dominated and read high. A filter on it
+is a limit of quantification: it makes values more accurate and fewer. `apex_to_threshold` is
+the fitted height of that isotope at the apex (from the censored quantity) over the run's
+detection threshold there, the intensity the run records half of the time: below 1 the
+feature is below the run's detection. Unlike `apex_to_limit` it needs no chosen cut, since the
+threshold is measured per run; a filter on the transfers at 1 keeps the transfers the run
+would detect.
+`<base>.xl.residue_pairs.quant.parquet` has one row per residue pair and run: `residue_pair`,
+`protein_pair`, `link`, `run`, `quantity` (the sum of the accepted quantities of the charges
+of the residue pair's site-resolved elution group; null where the run has none), `n_values`,
+`n_identified`, `n_transferred` (the accepted values behind it) and `residue_pair_q`.
+`<base>.xl.residue_pairs.quant.tsv` holds the same quantities as a matrix with one column per
+run.
+
+**Limits.** The decisive site margin is calibrated on one cleavable linker (DSSO) and a library
+whose alternative sites are mostly S, T and Y against K. Runs with several FAIMS
+compensation voltages are traced over all voltages together. The benchmark against published
+Skyline quantities is `docs/benchmarks/xl/quant/README.md`.
 
 ## 3. Output formats
 
@@ -3670,6 +4047,7 @@ here only where the value is a fixed choice rather than a documented option.
 | Site identity weights | score 2.0, isotope -1.0 and -5.7, hit fraction 25, unique hit 0.08, miss -0.02, decoy -11, confident 0.9 | `output/src/fdr/identity.rs:25-33` | posterior of the modification identity | no | No recorded evidence in code comments |
 | Transfer classifier | 3 folds, learning rate 0.3, at most 16 strata, EB level 0.01 | `andes/src/bin/andes/transfers.rs:86,130,134,348` | transfer q-values | no | Learning rate 0.3: held-out scores separate targets from decoys better than 0.05 (code comment) |
 | Transfer training prior | pairs with presence prior below 0.25 are left out of training above 21 runs | `andes/src/bin/andes/quant/finalize.rs` (`TRANSFER_TRAIN_MIN_PRIOR`) | which (precursor, run) pairs train the transfer classifier | no | With the candidate gate on similar runs, seeds 42, 1 and 2, against the base: PXD001819 transfers at q 0.01 66,533-68,728 to 62,468-63,743, accepted at the wrong peak 1.15-1.19 % to 0.94-0.99 %, pseudo-transfer acceptance 84.4-84.9 % to 84.1-84.9 %; PXD014415 797,575-798,603 to 730,680-734,736, 2.01-2.03 % to 1.75-1.76 %, 91.8 % to 91.8-91.9 %; PXD009815 444,565-448,414 to 403,590-406,228, 1.62-1.63 % to 0.93-0.94 %, 89.7 % to 89.5-89.6 % (the wrong-peak label also changed in the series: on all pseudo-transfers 3.8 to 3.2 % and 3.5 to 2.4 % on the last two); PXD010154 (1,800 runs, five seeds, with identity decoys under the same filter): 152,925 to 161,427 transfers; studies of 21 runs or fewer are not filtered |
+| Cross-link rescoring ensemble | 10 Percolator runs per model, seeds base to base + 9 (after 20000 they continue at 1) | `andes/src/bin/andes/xl/rescoring.rs` (`RESCORE_ENSEMBLE_SIZE`) | the score of a cross-link class model (mean of the runs) | no (base seed: `--seed` in `--percolator-args`, `cohort xl-fdr --rescore-seed`) | Averaging k runs cuts the seed variance about 1/k; size fixed before the evaluation, within a 10x engine-time budget |
 | Join mismatch limit | 1% | `andes/src/bin/andes/quant/scores.rs:189` | largest PSM disagreement between a run's PSMs and its rescoring result | no | No recorded evidence |
 
 ### Quantification

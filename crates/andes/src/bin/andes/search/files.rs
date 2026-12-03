@@ -11,7 +11,9 @@ use search::fragments::index::{index_chunk_len, index_order_mass, INDEX_CHUNK_SI
 use search::precursor::monoisotopic::{MonoCorrection, MonoParams};
 use search::{PreparedSearch, SearchParams, TopNQueue};
 
-use super::calibrate::{calibrate_dia_rt, recalibrate_dia_ms1, FragmentErrorMeasurer};
+use super::calibrate::{
+    calibrate_dia_rt, recalibrate_dia_ms1, FragmentErrorMeasurer, DIA_PASEF_MS1_WINDOW_PPM,
+};
 use super::outputs::xl_precursor_snap;
 use super::stream::{spawn_streamed, StreamSettings, StreamedRead, STREAM_CHANNEL_CHUNKS};
 use super::{Ms1Peaks, CHUNK_SIZE};
@@ -21,7 +23,7 @@ use crate::monoisotopic::{correct_chunk, MonoDump, MonoStats};
 use crate::quant::run::{QuantCollector, RunScans};
 use crate::report_search_progress;
 use crate::spectra::{
-    input_format_flags, merge_parse_stats, prefix_spectrum_titles, require_spectra,
+    input_format_flags, is_wiff_path, merge_parse_stats, prefix_spectrum_titles, require_spectra,
     send_linked_chunks, title_prefix_for, ParseStats,
 };
 
@@ -209,13 +211,14 @@ pub(super) fn search_file<'a>(
         );
     }
 
-    let file_ms1 = file_is_mzml || file_is_raw || file_is_d;
+    let file_is_wiff = is_wiff_path(input_path);
+    let file_ms1 = file_is_mzml || file_is_raw || file_is_d || file_is_wiff;
     let file_snap = xl_precursor_snap(cli.xl.is_some(), cli.ms_level, file_is_mzml, file_is_raw);
     outputs.xl_snap_files += usize::from(file_snap);
     let file_linked = file_reads_linked(cli, ms1_input, input_path);
     if (chimeric_active || mono_active) && !file_ms1 {
         return Err(format!(
-            "{} only supports mzML/.raw/.d inputs, got {}",
+            "{} only supports mzML/.raw/.d/.wiff inputs, got {}",
             if chimeric_active {
                 "--chimeric"
             } else {
@@ -233,6 +236,7 @@ pub(super) fn search_file<'a>(
         remaining_cap,
         file_is_mzml,
         file_is_d,
+        file_is_wiff,
         title_prefix: &title_prefix,
         file_snap,
     };
@@ -342,7 +346,7 @@ pub(super) fn search_file<'a>(
 /// correction) of an mzML/.raw/.d file, or the cross-link precursor snap.
 pub(super) fn file_reads_linked(cli: &Cli, ms1_input: bool, path: &Path) -> bool {
     let (is_mzml, is_raw, is_d, _) = input_format_flags(path);
-    (ms1_input && (is_mzml || is_raw || is_d))
+    (ms1_input && (is_mzml || is_raw || is_d || is_wiff_path(path)))
         || xl_precursor_snap(cli.xl.is_some(), cli.ms_level, is_mzml, is_raw)
 }
 
@@ -353,6 +357,7 @@ struct FileLocals<'l> {
     remaining_cap: usize,
     file_is_mzml: bool,
     file_is_d: bool,
+    file_is_wiff: bool,
     title_prefix: &'l Option<String>,
     file_snap: bool,
 }
@@ -374,6 +379,7 @@ struct LinkedRead {
     capture_product: bool,
     file_is_mzml: bool,
     file_is_d: bool,
+    file_is_wiff: bool,
     #[cfg(feature = "timstof")]
     dia_mobility_slices: usize,
 }
@@ -396,6 +402,7 @@ fn parse_linked(
         capture_product,
         file_is_mzml,
         file_is_d,
+        file_is_wiff,
         #[cfg(feature = "timstof")]
         dia_mobility_slices,
     } = read;
@@ -473,6 +480,31 @@ fn parse_linked(
                  rebuild with `--features timstof`."
                 .to_string())
         }
+    } else if file_is_wiff {
+        #[cfg(feature = "sciex")]
+        {
+            let mut reader = input::SciexReader::open(&spectrum_path)
+                .map_err(|e| format!("open SCIEX .wiff: {e}"))?
+                .with_ms_level(u8::try_from(mslevel).ok())
+                .with_run_ms1_capture(capture_ms1)
+                .with_scan_context_capture(capture_context);
+            let (errc, errs) = reader.read_with_ms1_chunked(CHUNK_SIZE, cap, |chunk, link| {
+                let _ = tx.send((chunk, link));
+            });
+            let scans = RunScans {
+                ms1: reader.take_run_ms1(),
+                ms3: Vec::new(),
+                contexts: reader.take_scan_contexts(),
+                scan_mobility: Default::default(),
+            };
+            Ok((errc, errs, scans))
+        }
+        #[cfg(not(feature = "sciex"))]
+        {
+            Err("this andes build has no SCIEX .wiff support; rebuild with \
+                 `--features sciex`."
+                .to_string())
+        }
     } else {
         #[cfg(feature = "thermo")]
         {
@@ -540,6 +572,7 @@ fn search_linked<'a>(
         remaining_cap,
         file_is_mzml,
         file_is_d,
+        file_is_wiff,
         title_prefix,
         file_snap,
         ..
@@ -573,6 +606,7 @@ fn search_linked<'a>(
         capture_product,
         file_is_mzml,
         file_is_d,
+        file_is_wiff,
         #[cfg(feature = "timstof")]
         dia_mobility_slices,
     };
@@ -1014,13 +1048,23 @@ fn search_enumerated<'a>(
         } else {
             std::mem::take(&mut run_scans.ms1)
         });
-        if file_is_d {
-            recalibrate_dia_ms1(
+        let span_da = index_chunk_span_da(cli.fragment_index_slice_da);
+        let ms1_ppm = if file_is_d {
+            recalibrate_dia_ms1(prepared, &pending, span_da, DIA_PASEF_MS1_WINDOW_PPM)
+        } else {
+            prepared.set_dia_rt_prior(None);
+            let materialized = prepared.materialized_len();
+            measurer.measure(prepared, pending.iter(), Some(span_da));
+            let ppm = recalibrate_dia_ms1(
                 prepared,
                 &pending,
-                index_chunk_span_da(cli.fragment_index_slice_da),
+                span_da,
+                search::fragments::error::MEASURE_WINDOW_PPM,
             );
-        }
+            prepared.truncate_materialized(materialized);
+            ppm
+        };
+        measurer.set_ms1_shift_ppm(ms1_ppm);
     }
     if mass_ordered {
         score_mass_ordered(

@@ -110,7 +110,7 @@ rescoring:
   # pep: 0.05                         # --pep (advanced): PEP threshold applied with --psm-fdr: a PSM must pass both [default: none] (example)
   # percolator_bin: percolator        # --percolator-bin (advanced): Run --rescore with this external Percolator binary instead of the native engine (example)
   # percolator_docker: false          # --percolator-docker (advanced): Run --rescore with Percolator from its Docker image instead of the native engine
-  # percolator_image: "quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2" # --percolator-image (advanced): Docker image of Percolator, with --percolator-docker or --xl
+  # percolator_image: "quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2" # --percolator-image (advanced): Docker image of Percolator, with --percolator-docker
   # percolator_args: "--testFDR 0.05" # --percolator-args (advanced): Extra arguments for an external Percolator, e.g. "--testFDR 0.05" (example)
   # keep_pin: true                    # --keep-pin (advanced): Keep the PIN after rescoring; true | false
   # predict: [rt]                     # --predict (advanced): Predicted features added to the PIN, comma-separated; rt | ms2 | peptdeep-ms2 | peptdeep-rt | deeplc-rt | none
@@ -159,6 +159,8 @@ quant:
   # lfq_rt_window: 60                  # --lfq-rt-window (advanced): Retention-time half-window around the identifying PSM, in seconds [default: 60; 120 with --glyco] (example)
   # lfq_gaussian_width: 12             # --lfq-gaussian-width (advanced): Experimental: Gaussian peak width for peak detection, in seconds (eight sigma) [default: Savitzky-Golay smoothing] (example)
   # lfq_min_cosine: 0.7                # --lfq-min-cosine (advanced): Least isotope-envelope cosine of a feature marked accepted in lfq.parquet
+  # xl_fdr: 0.01                       # --xl-fdr (advanced): With --xl --lfq: q-value threshold of the quantified cross-links
+  # xl_cohort_fdr: cohort/hsa          # --xl-cohort-fdr (advanced): With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>` (example)
   # label_reference: 1                 # --label-reference (advanced): Reference channel of the --label ratios, 1-based
   # label_arg_pro: false               # --label-arg-pro (advanced): SILAC: fit the heavy proline made from heavy arginine and add it back to its channel
   # label_2h_enrichment_silac: 0.96    # --label-2h-enrichment-silac (advanced): 2H enrichment of metabolic deuterium labels (Lys4, Leu3)

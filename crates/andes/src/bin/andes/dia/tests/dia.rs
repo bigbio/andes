@@ -230,6 +230,22 @@ fn windows_keep_mobility_windows_with_one_centre_apart() {
 }
 
 #[test]
+fn windows_keep_isolation_widths_with_one_centre_apart() {
+    let spec = |rt: f64, half: f64| Spectrum {
+        rt_seconds: Some(rt),
+        isolation_target_mz: Some(600.0),
+        isolation_lower_offset: Some(half),
+        isolation_upper_offset: Some(half),
+        ..Default::default()
+    };
+    let spectra = [spec(1.0, 12.5), spec(2.0, 4.0), spec(3.0, 12.5), spec(4.0, 4.0)];
+    let (slot, windows) = windows(&spectra, &[spectra.len()]);
+    assert_eq!(windows.len(), 2);
+    assert_eq!(&windows[slot[0].0 as usize], &vec![0, 2]);
+    assert_eq!(&windows[slot[1].0 as usize], &vec![1, 3]);
+}
+
+#[test]
 fn refine_rt_learns_a_run_offset() {
     let dir = tempfile::tempdir().unwrap();
     let pin = dir.path().join("x.pin");

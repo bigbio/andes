@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 
-use search::ipf::{localize, model_fdr, IonPepModel, IpfEvidence};
+use search::ipf::{localize, model_fdr, GroupMember, IonPepModel, IpfEvidence};
 
 use crate::percolator::PercolatorPsm;
 
@@ -70,17 +70,22 @@ pub fn localize_psms(
     let mut calls: Vec<Call> = ids
         .iter()
         .map(|&id| {
-            let loc = localize(map[id].pep, &evidence[id], &model);
+            let e = &evidence[id];
+            let loc = localize(map[id].pep, e, &model);
             let total: f64 = loc.forms.iter().sum();
-            let weights = loc
+            let weights: Vec<f64> = loc
                 .forms
                 .iter()
                 .map(|p| if total > 0.0 { p / total } else { 0.0 })
                 .collect();
             Call {
-                best: loc.best,
+                best_sites: placement(e, loc.best as usize),
                 best_prob: loc.best_prob,
                 pep: loc.pep,
+                site_probs: site_probs(
+                    (0..e.forms.len()).map(|k| placement(e, k)).zip(weights.iter().copied()),
+                ),
+                reported: true,
                 weights,
             }
         })
@@ -90,41 +95,25 @@ pub fn localize_psms(
     }
     let mut rows: Vec<IpfRow> = ids
         .into_iter()
-        .zip(calls)
+        .zip(&calls)
         .map(|(id, call)| {
             let psm = &map[id];
             let e = &evidence[id];
-            let mut site_prob: std::collections::BTreeMap<(u16, &str), f64> = Default::default();
-            for (k, sites) in e.forms.iter().enumerate() {
-                for (&s, m) in sites.iter().zip(&e.mods[k]) {
-                    *site_prob.entry((s + 1, m.name.as_str())).or_default() += call.weights[k];
-                }
-            }
-            let one_based = |k: usize| {
-                e.forms[k]
-                    .iter()
-                    .zip(&e.mods[k])
-                    .map(|(s, m)| (s + 1, m.name.clone()))
-                    .collect::<Vec<_>>()
-            };
             IpfRow {
                 psm_id: id.clone(),
                 peptide: psm.peptide.clone(),
                 psm_q: psm.q_value,
                 psm_pep: psm.pep,
-                reported_sites: one_based(e.observed as usize),
-                best_sites: one_based(call.best as usize),
+                reported_sites: placement(e, e.observed as usize),
+                best_sites: call.best_sites.clone(),
                 best_prob: call.best_prob,
                 pep: call.pep,
-                q: 0.0,
+                q: 1.0,
                 n_forms: e.forms.len(),
                 site_ions: e.ions.len(),
                 matched_ions: e.ions.iter().filter(|i| i.matched()).count(),
                 truncated: e.truncated,
-                site_probs: site_prob
-                    .into_iter()
-                    .map(|((s, m), p)| (s, m.to_string(), p))
-                    .collect(),
+                site_probs: call.site_probs.clone(),
                 forms_debug: if debug {
                     let ll = search::ipf::evidence_posterior(e, &model);
                     e.forms
@@ -150,26 +139,52 @@ pub fn localize_psms(
             }
         })
         .collect();
-    let q = model_fdr(&rows.iter().map(|r| r.pep).collect::<Vec<_>>());
-    for (r, q) in rows.iter_mut().zip(q) {
-        r.q = q;
+    let eligible: Vec<usize> = (0..rows.len()).filter(|&r| calls[r].reported).collect();
+    let q = model_fdr(&eligible.iter().map(|&r| rows[r].pep).collect::<Vec<_>>());
+    for (&r, q) in eligible.iter().zip(q) {
+        rows[r].q = q;
     }
     (rows, model)
 }
 
-/// One PSM's placement call: the chosen placement, its probability given the PSM is right, the
-/// PEP of the call and the probability of every placement given the PSM is right.
+/// One PSM's placement call: the chosen placement (one-based sites), its probability given the
+/// PSM is right, the PEP of the call, the probability of each site, whether the call is
+/// reported (a PSM of a precursor's non-top peak group is not, and gets q 1), and the PSM's own
+/// probability of each of its evidence's placements.
 struct Call {
-    best: u32,
+    best_sites: Vec<(u16, String)>,
     best_prob: f64,
     pep: f64,
+    site_probs: Vec<(u16, String, f64)>,
+    reported: bool,
     weights: Vec<f64>,
 }
 
-/// The floor of a placement probability in a peak group's geometric mean, so one scan that
-/// rules a placement out does not veto the others.
-const POOL_FLOOR: f64 = 1e-12;
+/// Placement `k` of `e` as one-based sites with their modification names.
+fn placement(e: &IpfEvidence, k: usize) -> Vec<(u16, String)> {
+    e.forms[k]
+        .iter()
+        .zip(&e.mods[k])
+        .map(|(s, m)| (s + 1, m.name.clone()))
+        .collect()
+}
 
+/// The probability of each (site, modification): the summed probability of the placements
+/// that hold it.
+fn site_probs(
+    placements: impl IntoIterator<Item = (Vec<(u16, String)>, f64)>,
+) -> Vec<(u16, String, f64)> {
+    let mut by_site: std::collections::BTreeMap<(u16, String), f64> = Default::default();
+    for (sites, p) in placements {
+        for site in sites {
+            *by_site.entry(site).or_default() += p;
+        }
+    }
+    by_site.into_iter().map(|((s, m), p)| (s, m, p)).collect()
+}
+
+/// Replaces the calls of the PSMs in `groups` by their peak group's call
+/// ([`search::ipf::pool_peak_groups`]).
 fn pool_peak_groups(
     ids: &[&String],
     map: &HashMap<String, PercolatorPsm>,
@@ -177,100 +192,38 @@ fn pool_peak_groups(
     groups: &PeakGroups,
     calls: &mut [Call],
 ) {
-    let mut by_precursor: HashMap<(u32, u32, u8, String), Vec<usize>> = HashMap::new();
+    let mut precursors: HashMap<(u32, u32, u8, String), usize> = HashMap::new();
+    let mut rows: Vec<usize> = Vec::new();
+    let mut members: Vec<GroupMember<Vec<(u16, String)>>> = Vec::new();
     for (r, &id) in ids.iter().enumerate() {
-        if let Some(at) = groups.of.get(id) {
-            by_precursor
-                .entry((at.run, at.window, at.charge, composition(&map[id].peptide)))
-                .or_default()
-                .push(r);
-        }
+        let Some(at) = groups.of.get(id) else { continue };
+        let psm = &map[id];
+        let key = (at.run, at.window, at.charge, composition(&psm.peptide));
+        let n = precursors.len();
+        let precursor = *precursors.entry(key).or_insert(n);
+        let e = &evidence[id];
+        members.push(GroupMember {
+            precursor,
+            cycle: at.cycle,
+            score: psm.score.unwrap_or(-psm.pep),
+            placements: (0..e.forms.len())
+                .map(|k| (placement(e, k), calls[r].weights[k]))
+                .collect(),
+        });
+        rows.push(r);
     }
-    let cycle = |r: usize| groups.of[ids[r]].cycle;
-    let score = |r: usize| {
-        let p = &map[ids[r]];
-        p.score.unwrap_or(-p.pep)
-    };
-    let form_key = |r: usize, k: usize| {
-        let e = &evidence[ids[r]];
-        e.forms[k]
-            .iter()
-            .zip(&e.mods[k])
-            .map(|(&s, m)| (s, m.name.as_str()))
-            .collect::<Vec<_>>()
-    };
-    for mut m in by_precursor.into_values() {
-        m.sort_by_key(|&r| (cycle(r), ids[r]));
-        let mut clusters: Vec<Vec<usize>> = Vec::new();
-        let mut last: Option<u32> = None;
-        for r in m {
-            match clusters.last_mut() {
-                Some(c) if last.is_some_and(|l| cycle(r) - l <= groups.gap_cycles) => c.push(r),
-                _ => clusters.push(vec![r]),
-            }
-            last = Some(cycle(r));
-        }
-        let better = |a: usize, b: usize| {
-            score(a).total_cmp(&score(b)).then(ids[b].cmp(ids[a])).is_gt()
+    let (group_calls, call_of) = search::ipf::pool_peak_groups(&members, groups.gap_cycles);
+    for (m, &r) in rows.iter().enumerate() {
+        let g = &group_calls[call_of[m]];
+        let psm_pep = map[ids[r]].pep;
+        calls[r] = Call {
+            best_sites: g.placements.get(g.best).map(|p| p.0.clone()).unwrap_or_default(),
+            best_prob: g.best_prob(),
+            pep: if g.reported { g.pep(psm_pep) } else { 1.0 },
+            site_probs: site_probs(g.placements.iter().cloned()),
+            reported: g.reported,
+            weights: Vec::new(),
         };
-        let best_of = |rs: &mut dyn Iterator<Item = usize>| {
-            rs.reduce(|a, b| if better(b, a) { b } else { a })
-        };
-        let apex = |c: &[usize]| best_of(&mut c.iter().copied());
-        let Some(top) = best_of(&mut clusters.iter().filter_map(|c| apex(c))) else {
-            continue;
-        };
-        for c in &clusters {
-            let Some(a) = apex(c) else { continue };
-            let core: Vec<usize> = c
-                .iter()
-                .copied()
-                .filter(|&r| cycle(r).abs_diff(cycle(a)) <= 1)
-                .collect();
-            let mut mean: std::collections::BTreeMap<Vec<(u16, &str)>, f64> = Default::default();
-            for &r in &core {
-                for k in 0..calls[r].weights.len() {
-                    mean.entry(form_key(r, k)).or_insert(0.0);
-                }
-            }
-            for (key, v) in mean.iter_mut() {
-                for &r in &core {
-                    let w = (0..calls[r].weights.len())
-                        .find(|&k| &form_key(r, k) == key)
-                        .map_or(0.0, |k| calls[r].weights[k]);
-                    *v += w.max(POOL_FLOOR).ln() / core.len() as f64;
-                }
-            }
-            let mx = mean.values().copied().fold(f64::NEG_INFINITY, f64::max);
-            let z: f64 = mean.values().map(|v| (v - mx).exp()).sum();
-            let pooled: std::collections::BTreeMap<&Vec<(u16, &str)>, f64> =
-                mean.iter().map(|(k, v)| (k, (v - mx).exp() / z)).collect();
-            let reported = c.contains(&top);
-            for &r in c.iter() {
-                let n = calls[r].weights.len();
-                let weights: Vec<f64> = (0..n)
-                    .map(|k| pooled.get(&form_key(r, k)).copied().unwrap_or(0.0))
-                    .collect();
-                let best = (0..n)
-                    .max_by(|&x, &y| {
-                        weights[x]
-                            .total_cmp(&weights[y])
-                            .then_with(|| form_key(r, y).cmp(&form_key(r, x)))
-                    })
-                    .unwrap_or(0);
-                let psm_pep = map[ids[r]].pep.clamp(0.0, 1.0);
-                calls[r] = Call {
-                    best: best as u32,
-                    best_prob: weights[best],
-                    pep: if reported {
-                        1.0 - (1.0 - psm_pep) * weights[best]
-                    } else {
-                        1.0
-                    },
-                    weights,
-                };
-            }
-        }
     }
 }
 
@@ -555,7 +508,7 @@ mod tests {
             evidence.insert(id.to_string(), e);
             let at = ScanCycle {
                 run: 0,
-                window: u32::from(charge),
+                window: 0,
                 charge,
                 cycle,
             };
@@ -576,5 +529,59 @@ mod tests {
         assert_eq!(row("b_apex").pep, 1.0);
         assert_eq!(row("c_charge3").best_sites, vec![(1, "Phospho".into())]);
         assert!(row("c_charge3").pep < 0.5, "{:?}", row("c_charge3"));
+        assert_eq!(row("b_apex").q, 1.0);
+    }
+
+    #[test]
+    fn a_non_top_peak_group_never_passes_the_q_cutoff() {
+        let ph = mod_("Phospho", 79.96633);
+        let e = IpfEvidence {
+            forms: vec![vec![0], vec![2]],
+            mods: vec![vec![ph], vec![ph]],
+            observed: 0,
+            truncated: false,
+            ions: (0..4)
+                .map(|_| IonMatch {
+                    forms: FormSet::from_indices(2, &[0]),
+                    tier: None,
+                    coelution: Some(0.95),
+                    height: None,
+                })
+                .collect(),
+            form_scores: vec![],
+        };
+        let mut map = HashMap::new();
+        let mut evidence = HashMap::new();
+        let mut groups = PeakGroups {
+            gap_cycles: 5,
+            ..Default::default()
+        };
+        let runs = (0..200u32).map(|run| (format!("top_{run:03}"), run, 10, 9.0));
+        for (id, run, cycle, score) in runs.chain([("off_peak".to_string(), 0, 60, 1.0)]) {
+            map.insert(
+                id.clone(),
+                PercolatorPsm {
+                    psm_id: id.clone(),
+                    q_value: 0.001,
+                    pooled_q_value: None,
+                    pep: 0.001,
+                    score: Some(score),
+                    peptide: "_.S+79.96633KS.-".into(),
+                    proteins: "P".into(),
+                },
+            );
+            evidence.insert(id.clone(), e.clone());
+            let at = ScanCycle {
+                run,
+                window: 0,
+                charge: 2,
+                cycle,
+            };
+            groups.of.insert(id, at);
+        }
+        let (rows, _) = localize_psms(&map, &evidence, Some(&groups), false);
+        let off = rows.iter().find(|r| r.psm_id == "off_peak").unwrap();
+        assert_eq!((off.pep, off.q), (1.0, 1.0));
+        assert!(rows.iter().filter(|r| r.psm_id != "off_peak").all(|r| r.q < 0.01));
     }
 }

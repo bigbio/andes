@@ -234,9 +234,13 @@ pub(super) fn refine_rescored(
                         _ if peptides.is_empty() => Vec::new(),
                         Some((slot, windows)) => {
                             let (group, centre) = crate::dia::neighbours(slot, windows, i);
-                            let scans: Vec<&model::Spectrum> =
-                                group.iter().map(|&j| &spectra[j as usize]).collect();
-                            scoring.peak_group_evidence(&scans, centre, &peptides)
+                            if group.len() < search::ipf::MIN_PEAK_GROUP_SCANS {
+                                scoring.evidence(&spectra[i], &peptides)
+                            } else {
+                                let scans: Vec<&model::Spectrum> =
+                                    group.iter().map(|&j| &spectra[j as usize]).collect();
+                                scoring.peak_group_evidence(&scans, centre, &peptides)
+                            }
                         }
                         None => scoring.evidence(&spectra[i], &peptides),
                     };

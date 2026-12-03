@@ -406,6 +406,10 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
     }
 }
 
+/// The fewest scans [`peak_group_evidence`] correlates traces over: a Pearson correlation of
+/// fewer points does not measure co-elution.
+pub const MIN_PEAK_GROUP_SCANS: usize = 3;
+
 /// [`psm_evidence`] over a DIA peak group instead of one spectrum.
 ///
 /// `scans` are the peaks of the MS2 scans of the PSM's isolation window around its own scan,
@@ -425,7 +429,7 @@ pub fn peak_group_evidence(
     declared: &[&'static Modification],
     score: Option<&dyn Fn(&Peptide) -> f32>,
 ) -> Option<IpfEvidence> {
-    if scans.len() < 3 || centre >= scans.len() {
+    if scans.len() < MIN_PEAK_GROUP_SCANS || centre >= scans.len() {
         return None;
     }
     let (forms, truncated) = placements_with(peptide, declared);
@@ -436,7 +440,7 @@ pub fn peak_group_evidence(
     let site = site_ions(&forms, precursor_charge, tol_da);
     let mut shared: Vec<f64> = Vec::new();
     by_ions(peptide, precursor_charge, |mz, _, _| {
-        if !site.iter().any(|s| (s.mz - mz).abs() <= tol_da(mz)) {
+        if !site.iter().any(|s| (s.mz - mz).abs() <= tol_da(s.mz) + tol_da(mz)) {
             shared.push(mz);
         }
     });
@@ -732,6 +736,123 @@ fn log_posterior<T>(
         *x /= z;
     }
     Posterior { forms: l, h0 }
+}
+
+/// One PSM of a DIA peak group: its precursor (an index the caller assigns to one run, isolation
+/// window, charge, sequence and modification composition), its scan's cycle within the window,
+/// its search score and its placement probabilities given the PSM is right.
+#[derive(Debug, Clone)]
+pub struct GroupMember<K> {
+    pub precursor: usize,
+    pub cycle: u32,
+    pub score: f64,
+    pub placements: Vec<(K, f64)>,
+}
+
+/// The placement call of one peak group: every placement seen in the group's apex scans with its
+/// probability, the best one, and whether the group is its precursor's reported (top) group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupCall<K> {
+    pub placements: Vec<(K, f64)>,
+    pub best: usize,
+    pub reported: bool,
+}
+
+impl<K> GroupCall<K> {
+    /// The best placement's probability given the PSM is right.
+    pub fn best_prob(&self) -> f64 {
+        self.placements.get(self.best).map_or(0.0, |p| p.1)
+    }
+
+    /// The PEP of the group's call for a member PSM with PEP `psm_pep`.
+    pub fn pep(&self, psm_pep: f64) -> f64 {
+        1.0 - (1.0 - psm_pep.clamp(0.0, 1.0)) * self.best_prob()
+    }
+}
+
+/// The floor of a placement probability in a peak group's geometric mean, so one scan that
+/// rules a placement out does not veto the others.
+const POOL_FLOOR: f64 = 1e-12;
+
+/// Splits each precursor's `members` into peak groups where consecutive cycles are more than
+/// `gap_cycles` apart and calls one placement per group: the normalized geometric mean of the
+/// placement probabilities of the members within one cycle of the group's best-scoring member.
+/// The group with the best-scoring member of a precursor is its reported group, as PyProphet
+/// IPF assesses only the top peak group of a precursor. Returns the calls and the call of each
+/// member. Ties in score go to the earlier member.
+pub fn pool_peak_groups<K: Ord + Clone>(
+    members: &[GroupMember<K>],
+    gap_cycles: u32,
+) -> (Vec<GroupCall<K>>, Vec<usize>) {
+    let mut by_precursor: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for (m, member) in members.iter().enumerate() {
+        by_precursor.entry(member.precursor).or_default().push(m);
+    }
+    let better = |a: usize, b: usize| {
+        members[a]
+            .score
+            .total_cmp(&members[b].score)
+            .then(b.cmp(&a))
+            .is_gt()
+    };
+    let apex_of = |c: &[usize]| c.iter().copied().reduce(|a, b| if better(b, a) { b } else { a });
+    let mut calls: Vec<GroupCall<K>> = Vec::new();
+    let mut call_of = vec![0usize; members.len()];
+    for mut m in by_precursor.into_values() {
+        m.sort_by_key(|&i| (members[i].cycle, i));
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut last: Option<u32> = None;
+        for i in m {
+            let cycle = members[i].cycle;
+            match groups.last_mut() {
+                Some(g) if last.is_some_and(|l| cycle - l <= gap_cycles) => g.push(i),
+                _ => groups.push(vec![i]),
+            }
+            last = Some(cycle);
+        }
+        let apexes: Vec<Option<usize>> = groups.iter().map(|g| apex_of(g)).collect();
+        let top = apex_of(&apexes.iter().flatten().copied().collect::<Vec<_>>());
+        for (g, apex) in groups.iter().zip(apexes) {
+            let Some(apex) = apex else { continue };
+            let core: Vec<&GroupMember<K>> = g
+                .iter()
+                .map(|&i| &members[i])
+                .filter(|x| x.cycle.abs_diff(members[apex].cycle) <= 1)
+                .collect();
+            let index: Vec<std::collections::BTreeMap<&K, f64>> = core
+                .iter()
+                .map(|x| x.placements.iter().map(|(k, w)| (k, *w)).collect())
+                .collect();
+            let mut mean: std::collections::BTreeMap<&K, f64> = Default::default();
+            for k in index.iter().flat_map(|ix| ix.keys()) {
+                mean.entry(*k).or_insert(0.0);
+            }
+            for (k, v) in mean.iter_mut() {
+                for ix in &index {
+                    let w = ix.get(k).copied().unwrap_or(0.0);
+                    *v += w.max(POOL_FLOOR).ln() / core.len() as f64;
+                }
+            }
+            let mx = mean.values().copied().fold(f64::NEG_INFINITY, f64::max);
+            let z: f64 = mean.values().map(|v| (v - mx).exp()).sum();
+            let placements: Vec<(K, f64)> = mean
+                .into_iter()
+                .map(|(k, v)| (k.clone(), (v - mx).exp() / z))
+                .collect();
+            let best = (0..placements.len())
+                .reduce(|a, b| if placements[b].1 > placements[a].1 { b } else { a })
+                .unwrap_or(0);
+            for &i in g {
+                call_of[i] = calls.len();
+            }
+            calls.push(GroupCall {
+                placements,
+                best,
+                reported: top == Some(apex),
+            });
+        }
+    }
+    (calls, call_of)
 }
 
 pub fn model_fdr(peps: &[f64]) -> Vec<f64> {
@@ -1041,6 +1162,30 @@ mod tests {
         let tied = isotonic_steps(&[(0.2, true), (0.9, false), (0.9, true)]);
         assert_eq!(tied, isotonic_steps(&[(0.2, true), (0.9, true), (0.9, false)]));
         assert_eq!(tied, vec![(0.9, 2.0 / 3.0)]);
+    }
+
+    #[test]
+    fn every_member_of_a_peak_group_takes_its_call_even_without_that_placement() {
+        let member = |cycle: u32, score: f64, placements: Vec<(u8, f64)>| GroupMember {
+            precursor: 0,
+            cycle,
+            score,
+            placements,
+        };
+        let members = [
+            member(10, 5.0, vec![(1, 0.9), (2, 0.1)]),
+            member(11, 4.0, vec![(1, 0.8), (2, 0.2)]),
+            member(13, 1.0, vec![(3, 0.6), (4, 0.4)]),
+            member(40, 2.0, vec![(2, 0.9), (1, 0.1)]),
+        ];
+        let (calls, call_of) = pool_peak_groups(&members, 5);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(call_of[0], call_of[2]);
+        let top = &calls[call_of[2]];
+        assert!(top.reported);
+        assert_eq!(top.placements[top.best].0, 1);
+        assert!(!calls[call_of[3]].reported);
+        assert!((top.pep(0.0) - (1.0 - top.best_prob())).abs() < 1e-12);
     }
 
     #[test]

@@ -331,7 +331,7 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
                 rows: t.ex.rows.len(),
                 positives: t.ex.rows.len() - t.negatives,
                 features: nfeat,
-                fit_ms: clock.elapsed().as_millis() as u64,
+                fit_ms: u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX),
                 data_bytes: task_bytes[k],
             };
             Some((w, record))

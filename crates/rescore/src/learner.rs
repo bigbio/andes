@@ -140,11 +140,16 @@ impl Learner for Svm {
         }
     }
 
-    /// The normalised training matrix this fit builds, the solver's per-example arrays and its
-    /// Gram scratch; the rescorer's own fit records count the last two only, since its matrix
-    /// is shared by every fit of an iteration.
+    /// The fit's peak: the raw f32 copy of its rows and the f64 normalised copy that build the
+    /// training matrix, the matrix itself, the solver's per-example arrays and its Gram scratch.
+    /// The rescorer's own fit records count the last two only, since its matrix is shared by
+    /// every fit of an iteration.
     fn data_bytes(&self, rows: usize, nf: usize) -> u64 {
-        Rows::bytes_for(rows, nf) + rows as u64 * TASK_BYTES_PER_EXAMPLE + GRAM_BYTES as u64
+        let copies = rows as u64 * (nf * 4 + (nf + 1) * 8) as u64;
+        copies
+            + Rows::bytes_for(rows, nf)
+            + rows as u64 * TASK_BYTES_PER_EXAMPLE
+            + GRAM_BYTES as u64
     }
 }
 
@@ -331,7 +336,10 @@ mod tests {
     fn data_bytes_counts_matrix_and_solver_arrays() {
         assert_eq!(
             svm().data_bytes(100, NF),
-            Rows::bytes_for(100, NF) + 100 * TASK_BYTES_PER_EXAMPLE + GRAM_BYTES as u64
+            100 * (NF * 4 + (NF + 1) * 8) as u64
+                + Rows::bytes_for(100, NF)
+                + 100 * TASK_BYTES_PER_EXAMPLE
+                + GRAM_BYTES as u64
         );
     }
 }

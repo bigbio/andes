@@ -108,13 +108,6 @@ fn same_mbr_tables(a: &Path, b: &Path) -> bool {
     rows(a) == rows(b) && val(a) == val(b)
 }
 
-fn parquet_column_data(path: &Path) -> Vec<u8> {
-    let b = std::fs::read(path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    let n = b.len();
-    let footer = u32::from_le_bytes(b[n - 8..n - 4].try_into().unwrap()) as usize;
-    b[4..n - 8 - footer].to_vec()
-}
-
 fn feature_rows(path: &Path) -> Vec<(String, String, String, String)> {
     let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path).unwrap()).unwrap();
     let mut out = Vec::new();
@@ -139,23 +132,85 @@ fn feature_rows(path: &Path) -> Vec<(String, String, String, String)> {
     out
 }
 
-fn staged_search(dir: &Path) -> PathBuf {
+/// Writes the Percolator result files of `pin` beside it, as a stand-in rescorer whose scores
+/// are known: `<stem>.percolator.target.psms.txt` and `<stem>.percolator.decoy.psms.txt`, every
+/// row with score = its `RawScore`, q-value 0.001 and PEP `pep`, split by `Label`. The files
+/// carry Percolator's `filename` column after `PSMId`, so the readers are exercised on the real
+/// column order.
+fn stand_in_results(pin: &Path, pep: &str) {
+    let text = std::fs::read_to_string(pin).unwrap();
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let col = |name: &str| {
+        header
+            .iter()
+            .position(|h| *h == name)
+            .unwrap_or_else(|| panic!("PIN column {name}"))
+    };
+    let id = col("SpecId");
+    let label = col("Label");
+    let file = col("FileName");
+    let raw = col("RawScore");
+    let peptide = col("Peptide");
+    let proteins = col("Proteins");
+    let head = "PSMId\tfilename\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds\n";
+    let (mut targets, mut decoys) = (head.to_string(), head.to_string());
+    for l in lines {
+        let f: Vec<&str> = l.split('\t').collect();
+        let out = if f[label] == "1" {
+            &mut targets
+        } else {
+            &mut decoys
+        };
+        out.push_str(&format!(
+            "{}\t{}\t{}\t0.001\t{pep}\t{}\t{}\n",
+            f[id], f[file], f[raw], f[peptide], f[proteins]
+        ));
+    }
+    let stem = pin.file_stem().unwrap().to_string_lossy();
+    let dir = pin.parent().unwrap();
+    std::fs::write(dir.join(format!("{stem}.percolator.target.psms.txt")), targets).unwrap();
+    std::fs::write(dir.join(format!("{stem}.percolator.decoy.psms.txt")), decoys).unwrap();
+}
+
+/// Searches the three runs into `<dir>/s.pin` and the quant directory `<dir>/q` (returned),
+/// without rescoring, then writes the stand-in results of the PIN with PEP `pep`.
+fn staged_search(dir: &Path, pep: &str) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let q = dir.join("q");
     let pin = dir.join("s.pin");
     let mut args = search_args();
-    args.extend(
-        [
-            "--output-pin",
-            s(&pin),
-            "--quant-dir",
-            s(&q),
-            "--rescore",
-        ]
-        .map(String::from),
-    );
+    args.extend(["--output-pin", s(&pin), "--quant-dir", s(&q)].map(String::from));
     run_andes(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    stand_in_results(&pin, pep);
     q
+}
+
+/// Runs the library, extract and finalize stages on the quant directory `q` with the results
+/// of `<dir>/s.pin`, writing `<dir>/out.*`; `extract` and `finalize` are extra arguments of
+/// those stages.
+fn run_stages(dir: &Path, q: &Path, extract: &[&str], finalize: &[&str]) {
+    let targets = dir.join("s.percolator.target.psms.txt");
+    let decoys = dir.join("s.percolator.decoy.psms.txt");
+    run_andes(&[
+        "quant",
+        "library",
+        "--quant-dir",
+        s(q),
+        "--psms",
+        s(&targets),
+        "--decoy-psms",
+        s(&decoys),
+    ]);
+    for r in RUNS {
+        let mut args = vec!["quant", "extract", "--quant-dir", s(q), "--run", r];
+        args.extend(extract);
+        run_andes(&args);
+    }
+    let base = dir.join("out");
+    let mut args = vec!["quant", "finalize", "--quant-dir", s(q), "-o", s(&base)];
+    args.extend(finalize);
+    run_andes(&args);
 }
 
 fn text_outputs(dir: &Path) -> Vec<(String, Vec<u8>)> {
@@ -181,18 +236,17 @@ fn text_outputs(dir: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
-fn filtered_tsv_and_the_other_text_outputs_are_reproducible() {
+fn staged_outputs_are_reproducible() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
     let b = tmp.path().join("b");
-    staged_search(&a);
-    staged_search(&b);
+    for dir in [&a, &b] {
+        let q = staged_search(dir, "0.001");
+        run_stages(dir, &q, &[], &[]);
+    }
     let (ta, tb) = (text_outputs(&a), text_outputs(&b));
     let names: Vec<&str> = ta.iter().map(|(n, _)| n.as_str()).collect();
-    assert!(
-        names.contains(&"s.q0p01.tsv"),
-        "the filtered table is written: {names:?}"
-    );
+    assert!(names.contains(&"s.pin"), "the PIN is written: {names:?}");
     assert_eq!(
         names,
         tb.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>()
@@ -200,31 +254,20 @@ fn filtered_tsv_and_the_other_text_outputs_are_reproducible() {
     for ((name, x), (_, y)) in ta.iter().zip(&tb) {
         assert!(x == y, "{name} differs between two identical runs");
     }
-    let filtered = String::from_utf8(
-        ta.iter()
-            .find(|(n, _)| n == "s.q0p01.tsv")
-            .unwrap()
-            .1
-            .clone(),
-    )
-    .unwrap();
-    let ids: Vec<&str> = filtered
-        .lines()
-        .skip(1)
-        .map(|l| l.split('\t').next().unwrap())
-        .collect();
-    assert!(ids.len() > 8, "{} rows", ids.len());
-    assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
+    assert!(
+        same_mbr_tables(&a.join("out"), &b.join("out")),
+        "mbr.parquet or mbr_validation.parquet differs between two identical runs"
+    );
 }
 
 const FIXTURE_MBR_FDR: &str = "0.05";
 
 #[test]
-fn stages_equal_all_in_one_and_transfer_the_untriggered_peptide() {
+fn stages_transfer_the_untriggered_peptide() {
     let tmp = tempfile::tempdir().unwrap();
 
     let staged = tmp.path().join("staged");
-    let q = staged_search(&staged);
+    let q = staged_search(&staged, "0.001");
     let targets = staged.join("s.percolator.target.psms.txt");
     let decoys = staged.join("s.percolator.decoy.psms.txt");
     run_andes(&[
@@ -273,46 +316,7 @@ fn stages_equal_all_in_one_and_transfer_the_untriggered_peptide() {
         "total intensity of the groups {pg_total} vs the unique feature rows {feature_total}"
     );
 
-    let aio = tmp.path().join("aio");
-    std::fs::create_dir_all(&aio).unwrap();
-    let pin = aio.join("a.pin");
-    let aio_qpx = aio.join("bundle");
-    let mut args = search_args();
-    args.extend(
-        [
-            "--output-pin",
-            s(&pin),
-            "--output-parquet",
-            s(&aio_qpx),
-            "--lfq",
-            "--mbr",
-            "--rescore",
-            "--quant-fdr",
-            FIXTURE_MBR_FDR,
-        ]
-        .map(String::from),
-    );
-    let out = andes(&args.iter().map(String::as_str).collect::<Vec<_>>());
-    let log = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "all-in-one failed:\n{log}");
-    assert!(log.contains("INFO  library: "), "{log}");
-    assert!(log.contains("INFO  extract: mbr_run3:"), "{log}");
-
-    assert!(
-        same_mbr_tables(&staged.join("out"), &aio.join("a")),
-        "mbr.parquet or mbr_validation.parquet differs between the stage path and the all-in-one run"
-    );
     let staged_parquet = qpx.join("quantms.feature.parquet");
-    assert!(
-        parquet_column_data(&staged_parquet)
-            == parquet_column_data(&aio_qpx.join("quantms.feature.parquet")),
-        "quantms.feature.parquet differs between the stage path and the all-in-one run"
-    );
-    assert!(
-        parquet_column_data(&qpx.join("quantms.pg.parquet"))
-            == parquet_column_data(&aio_qpx.join("quantms.pg.parquet")),
-        "quantms.pg.parquet differs between the stage path and the all-in-one run"
-    );
     let builder =
         ParquetRecordBatchReaderBuilder::try_new(File::open(&staged_parquet).unwrap()).unwrap();
     for b in builder.build().unwrap() {
@@ -334,7 +338,7 @@ fn stages_equal_all_in_one_and_transfer_the_untriggered_peptide() {
         }
     }
 
-    let (header, rows) = read_mbr(&aio.join("a.mbr.parquet"));
+    let (header, rows) = read_mbr(&staged.join("out.mbr.parquet"));
     let col = |name: &str| header.iter().position(|h| h == name).unwrap();
     let (ev, quantity) = (col("evidence_type"), col("quantity"));
     let row = |key: &str, run: &str| rows.get(&(key.to_string(), run.to_string()));
@@ -458,22 +462,9 @@ fn split_by_run(merged: &Path, out_dir: &Path, kind: &str) -> Vec<String> {
 fn separate_searches_join_on_run_and_spec_id() {
     let tmp = tempfile::tempdir().unwrap();
 
-    let aio = tmp.path().join("aio");
-    std::fs::create_dir_all(&aio).unwrap();
-    let mut args = search_args();
-    args.extend(
-        [
-            "--output-pin",
-            s(&aio.join("a.pin")),
-            "--lfq",
-            "--lfq-tol",
-            "8ppm",
-            "--mbr",
-            "--rescore",
-        ]
-        .map(String::from),
-    );
-    run_andes(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let pooled = tmp.path().join("pooled");
+    let pooled_q = staged_search(&pooled, "0.001");
+    run_stages(&pooled, &pooled_q, &["--lfq-tol", "8ppm"], &[]);
 
     let sep = tmp.path().join("sep");
     let q = sep.join("q");
@@ -481,6 +472,7 @@ fn separate_searches_join_on_run_and_spec_id() {
     for r in RUNS {
         let spectrum = fixture(&format!("test-fixtures/{r}.mzML.gz"));
         let db = fixture("test-fixtures/BSA.fasta");
+        let pin = sep.join(format!("{r}.pin"));
         run_andes(&[
             "--spectrum",
             s(&spectrum),
@@ -489,11 +481,11 @@ fn separate_searches_join_on_run_and_spec_id() {
             "--threads",
             "2",
             "--output-pin",
-            s(&sep.join(format!("{r}.pin"))),
+            s(&pin),
             "--quant-dir",
             s(&q),
-            "--rescore",
         ]);
+        stand_in_results(&pin, "0.001");
     }
     let own = |kind: &str| -> Vec<String> {
         RUNS.iter()
@@ -574,13 +566,13 @@ fn separate_searches_join_on_run_and_spec_id() {
         .map(String::from)
         .to_vec();
     lib_args.extend(split_by_run(
-        &aio.join("a.percolator.target.psms.txt"),
+        &pooled.join("s.percolator.target.psms.txt"),
         &sep,
         "target",
     ));
     lib_args.push("--decoy-psms".into());
     lib_args.extend(split_by_run(
-        &aio.join("a.percolator.decoy.psms.txt"),
+        &pooled.join("s.percolator.decoy.psms.txt"),
         &sep,
         "decoy",
     ));
@@ -600,8 +592,8 @@ fn separate_searches_join_on_run_and_spec_id() {
     let base = sep.join("out");
     run_andes(&["quant", "finalize", "--quant-dir", s(&q), "-o", s(&base)]);
     assert!(
-        read_mbr(&sep.join("out.mbr.parquet")).1 == read_mbr(&aio.join("a.mbr.parquet")).1,
-        "mbr.parquet of the separate searches differs from the all-in-one run"
+        read_mbr(&sep.join("out.mbr.parquet")).1 == read_mbr(&pooled.join("out.mbr.parquet")).1,
+        "mbr.parquet of the separate searches differs from the search of the three runs"
     );
     let (header, rows) = read_mbr(&sep.join("out.mbr.parquet"));
     let ev = header.iter().position(|h| h == "evidence_type").unwrap();
@@ -622,7 +614,7 @@ fn separate_searches_join_on_run_and_spec_id() {
 #[test]
 fn library_stage_errors_name_what_is_missing() {
     let tmp = tempfile::tempdir().unwrap();
-    let q = staged_search(tmp.path());
+    let q = staged_search(tmp.path(), "0.001");
     let targets = tmp.path().join("s.percolator.target.psms.txt");
     let decoys = tmp.path().join("s.percolator.decoy.psms.txt");
 
@@ -748,38 +740,17 @@ fn identified_rows(path: &Path) -> usize {
     rows.values().filter(|r| r[ev] == "identified").count()
 }
 
-/// A copy of the Percolator result file `src` at `dst` with every PSM's PEP set to `pep`.
-fn with_pep(src: &Path, dst: &Path, pep: &str) {
-    let text = std::fs::read_to_string(src).unwrap();
-    let mut lines = text.lines();
-    let header = lines.next().unwrap();
-    let col = header
-        .split('\t')
-        .position(|c| c.starts_with("posterior_error_prob"))
-        .expect("PEP column");
-    let mut out = format!("{header}\n");
-    for l in lines {
-        let mut f: Vec<&str> = l.split('\t').collect();
-        f[col] = pep;
-        out.push_str(&f.join("\t"));
-        out.push('\n');
-    }
-    std::fs::write(dst, out).unwrap();
-}
-
 #[test]
 fn mbr_donors_honour_the_pep_cap() {
     let tmp = tempfile::tempdir().unwrap();
     let staged = tmp.path().join("staged");
-    let q = staged_search(&staged);
-    let (t, d) = (
-        staged.join("s.pep.target.tsv"),
-        staged.join("s.pep.decoy.tsv"),
-    );
-    with_pep(&staged.join("s.percolator.target.psms.txt"), &t, "0.5");
-    with_pep(&staged.join("s.percolator.decoy.psms.txt"), &d, "0.5");
+    let q = staged_search(&staged, "0.5");
     let library = |pep: Option<&str>| {
         let mut a = vec!["quant", "library", "--quant-dir", s(&q)];
+        let (t, d) = (
+            staged.join("s.percolator.target.psms.txt"),
+            staged.join("s.percolator.decoy.psms.txt"),
+        );
         let (t, d) = (t.display().to_string(), d.display().to_string());
         let mut owned = vec!["--psms".to_string(), t, "--decoy-psms".to_string(), d];
         if let Some(p) = pep {

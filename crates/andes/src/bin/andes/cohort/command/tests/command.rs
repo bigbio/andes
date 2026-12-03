@@ -32,7 +32,8 @@ fn csm_rows_are_read_by_header_and_unscored_rows_skipped() {
 #[test]
 fn a_malformed_score_or_missing_pair_is_an_error() {
     let t = tempfile::tempdir().unwrap();
-    let head = "spectrum\tscan\tspec_id\tscore_source\tclass\tlink\tscore\tresidue_pair\tprotein_pair\n";
+    let head =
+        "spectrum\tscan\tspec_id\tscore_source\tclass\tlink\tscore\tresidue_pair\tprotein_pair\n";
     for (name, row, what) in [
         (
             "a.xl.tsv",
@@ -68,71 +69,103 @@ fn a_malformed_score_or_missing_pair_is_an_error() {
 }
 
 #[test]
-fn a_table_pin_is_its_sibling_and_without_one_intra_links_keep_the_pair_score() {
+fn a_table_pin_is_its_sibling() {
     let t = tempfile::tempdir().unwrap();
     let table = t.path().join("A.r1.xl.tsv");
     assert_eq!(pin_of(&table), t.path().join("A.r1.xl.pin"));
-    let mut rows = vec![CsmRow {
-        run: "A.r1".into(),
-        table: 0,
-        spec_id: "xl7".into(),
-        spectrum: "A.r1/s7".into(),
-        class: xl::decoy::PairClass::TT,
-        link: xl::rollup::LinkClass::Intra,
-        score: 12.5,
-        score_source: "pair",
-        residue_pair: "P1:5 -- P2:9".into(),
-        protein_pair: "P1 -- P2".into(),
-        peptides: [Vec::new(), Vec::new()],
-        proteins: [Vec::new(), Vec::new()],
-    }];
-    rescore(
-        &[table],
-        &mut rows,
-        &[xl::rollup::LinkClass::Intra],
-        &[],
-        "intra-protein links",
-        42,
-    )
-    .unwrap();
-    assert_eq!((rows[0].score, rows[0].score_source), (12.5, "pair"));
 }
 
 #[test]
-fn intra_links_keep_the_pair_score_when_percolator_cannot_train() {
+fn a_rescored_run_pools_by_its_search_score() {
     let t = tempfile::tempdir().unwrap();
-    let table = t.path().join("A.r1.xl.tsv");
+    let p = t.path().join("A.r1.xl.tsv");
     std::fs::write(
-        pin_of(&table),
-        "SpecId\tLabel\tScanNr\tExpMass\tCalcMass\tpair_score\tPeptide\tProteins\n\
-         s7\t1\t7\t1000.0\t1000.0\t12.5\tK.PEPK.R\tP1\n\
-         s8\t-1\t8\t1000.0\t1000.0\t3.0\tK.KPEP.R\tdecoy_P1\n",
+        &p,
+        "spectrum\tscan\tspec_id\tscore_source\tsearch_score\tclass\tlink\tscore\tresidue_pair\tprotein_pair\n\
+         A.r1/s1\t1\txl0\tpercolator\t12.5\tTT\tinter\t2.1\tP1:5 -- P2:9\tP1 -- P2\n\
+         A.r1/s2\t2\txl1\tpair\t3.25\tTT\thomotypic\t3.25\tP3:7 -- P3:7\tP3 -- P3\n",
     )
     .unwrap();
-    let mut rows = vec![CsmRow {
-        run: "A.r1".into(),
-        table: 0,
-        spec_id: "s7".into(),
-        spectrum: "A.r1/s7".into(),
-        class: xl::decoy::PairClass::TT,
-        link: xl::rollup::LinkClass::Intra,
-        score: 12.5,
-        score_source: "pair",
-        residue_pair: "P1:5 -- P1:9".into(),
-        protein_pair: "P1 -- P1".into(),
-        peptides: [Vec::new(), Vec::new()],
-        proteins: [Vec::new(), Vec::new()],
-    }];
-    rescore(
-        &[table],
-        &mut rows,
-        &[xl::rollup::LinkClass::Intra],
-        &[],
-        "intra-protein links",
+    let mut rows = Vec::new();
+    assert_eq!(read_csms(&p, 0, &mut rows).unwrap(), (2, 0));
+    assert_eq!((rows[0].score, rows[0].score_source), (12.5, "pair"));
+    assert_eq!(rows[1].score, 3.25);
+}
+
+/// A `--rescore` search's table in which it wrote `xl0` as `inter_ambiguous` (P4 -- P3) and
+/// `xl1` as `inter` (P1 -- P3), and the cohort's output: (spectrum, link, q_value) per row.
+fn pooled_near_copy_rows(database: Option<&str>) -> Vec<(String, String, String)> {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("A.r1.xl.tsv");
+    std::fs::write(
+        &p,
+        "spectrum\tscan\tspec_id\tscore_source\tsearch_score\tclass\tlink\tscore\t\
+         residue_pair\tprotein_pair\talpha_peptide\talpha_proteins\tbeta_peptide\tbeta_proteins\n\
+         A.r1/s1\t1\txl0\tpercolator\t12.5\tTT\tinter_ambiguous\t2.1\tP4:3 -- P3:3\tP4 -- P3\t\
+         K.GGGGYYYK.R\tP4\tK.AAAAWWWK.R\tP3\n\
+         A.r1/s2\t2\txl1\tpercolator\t11.0\tTT\tinter\t1.9\tP1:3 -- P3:3\tP1 -- P3\t\
+         K.TLDEAGHSK.R\tP1\tK.AAAAWWWK.R\tP3\n",
+    )
+    .unwrap();
+    let db = database.map(|fasta| {
+        let db = t.path().join("db.fasta");
+        std::fs::write(&db, fasta).unwrap();
+        db
+    });
+    let decoys = DecoyRule::new(None, None);
+    let out = t.path().join("pooled");
+    xl_fdr_tables(
+        &[p],
+        &out,
+        &Projects::new(),
+        db.as_deref().map(|d| (d, &decoys)),
         42,
     )
     .unwrap();
-    assert_eq!((rows[0].score, rows[0].score_source), (12.5, "pair"));
+    let text = std::fs::read_to_string(t.path().join("pooled.xl.tsv")).unwrap();
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let col = |c: &str| header.iter().position(|h| *h == c).unwrap();
+    let (sp, li, q) = (col("spectrum"), col("link"), col("q_value"));
+    lines
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f[sp].to_string(), f[li].to_string(), f[q].to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn without_a_database_a_searchs_inter_ambiguous_row_keeps_its_class_and_no_q_value() {
+    let rows = pooled_near_copy_rows(None);
+    let row = |s: &str| rows.iter().find(|r| r.0 == s).unwrap();
+    assert_eq!(
+        (row("A.r1/s1").1.as_str(), row("A.r1/s1").2.as_str()),
+        ("inter_ambiguous", "NA"),
+        "the search found a near-copy and no decoy estimate controls the row's error, so the \
+         cohort must not accept it either"
+    );
+    assert_eq!(row("A.r1/s2").1, "inter");
+    assert_ne!(row("A.r1/s2").2, "NA");
+}
+
+#[test]
+fn with_a_database_a_searchs_near_copy_split_is_read_back_as_inter_and_redone() {
+    let rows = pooled_near_copy_rows(Some(
+        ">P1\nMKTLDEAGHSKR\n>P2\nAKTIDEAGNSKR\n>P3\nMKAAAAWWWKR\n>P4\nMKGGGGYYYKR\n",
+    ));
+    let row = |s: &str| rows.iter().find(|r| r.0 == s).unwrap();
+    assert_eq!(
+        row("A.r1/s1").1,
+        "inter",
+        "the database holds no near-copy of its peptides; the cohort's split, not the search's"
+    );
+    assert_ne!(row("A.r1/s1").2, "NA");
+    assert_eq!(
+        (row("A.r1/s2").1.as_str(), row("A.r1/s2").2.as_str()),
+        ("inter_ambiguous", "NA"),
+        "P2 holds a one-substitution copy of TLDEAGHSK"
+    );
 }
 
 #[test]
@@ -165,13 +198,96 @@ fn an_inter_link_with_a_near_copy_in_an_unlisted_protein_is_ambiguous() {
         row("K.TLDEAGHSK.R", "P1", "K.AAAAWWWK.R", "P3"),
         row("K.GGGGYYYK.R", "P4", "K.AAAAWWWK.R", "P3"),
     ];
-    assert_eq!(flag_ambiguous(&mut rows, &db).unwrap(), 1);
+    let n = flag_ambiguous(
+        &mut rows,
+        |p, cap| crate::xl::ambiguity::near_copies(&db, p, cap, |_| false),
+        "db.fasta",
+        "cohort",
+    )
+    .unwrap();
+    assert_eq!(n, 1);
     assert_eq!(
         rows[0].link,
         xl::rollup::LinkClass::InterAmbiguous,
         "P2 holds a one-substitution copy"
     );
     assert_eq!(rows[1].link, xl::rollup::LinkClass::Inter);
+}
+
+#[test]
+fn a_near_copy_in_a_decoy_protein_leaves_an_inter_link_unambiguous() {
+    let t = tempfile::tempdir().unwrap();
+    let db = t.path().join("db.fasta");
+    std::fs::write(
+        &db,
+        ">P1\nMKTLDEAGHSKR\n>XXX_P2\nAKTIDEAGNSKR\n>P3\nMKAAAAWWWKR\n>P4\nMKGGGGYYYKR\n\
+         >P5\nAKGGGGYYWKR\n",
+    )
+    .unwrap();
+    let row = |a: &str, pa: &str| CsmRow {
+        run: "A.r1".into(),
+        table: 0,
+        spec_id: "xl1".into(),
+        spectrum: "s".into(),
+        class: xl::decoy::PairClass::TT,
+        link: xl::rollup::LinkClass::Inter,
+        score: 1.0,
+        score_source: "pair",
+        residue_pair: String::new(),
+        protein_pair: String::new(),
+        peptides: [
+            crate::xl::ambiguity::folded(a),
+            crate::xl::ambiguity::folded("K.AAAAWWWK.R"),
+        ],
+        proteins: [vec![pa.to_string()], vec!["P3".to_string()]],
+    };
+    let mut rows = vec![row("K.TLDEAGHSK.R", "P1"), row("K.GGGGYYYK.R", "P4")];
+    let n = flag_ambiguous(
+        &mut rows,
+        |p, cap| {
+            crate::xl::ambiguity::near_copies(&db, p, cap, |a| {
+                DecoyRule::new(None, None).is_decoy(a)
+            })
+        },
+        "db.fasta",
+        "cohort",
+    )
+    .unwrap();
+    assert_eq!(
+        (n, rows[0].link, rows[1].link),
+        (
+            1,
+            xl::rollup::LinkClass::Inter,
+            xl::rollup::LinkClass::InterAmbiguous
+        ),
+        "the copy in the decoy XXX_P2 is not counted; the one in the target P5 is"
+    );
+}
+
+#[test]
+fn a_run_takes_its_decoys_from_its_flags_else_the_config_else_the_search_default() {
+    let run = |args: &[&str]| cohort::PlannedRun {
+        run: "A.r1".into(),
+        project: "A".into(),
+        sdrf: PathBuf::from("a.sdrf.tsv"),
+        file: PathBuf::from("r1.raw"),
+        dir: PathBuf::from("runs/A.r1"),
+        stage_as: "A.r1.raw".into(),
+        kind: cohort::Kind::Xl,
+        group: "xl".into(),
+        args: args.iter().map(|s| s.to_string()).collect(),
+    };
+    let mut cfg = RunConfig::default();
+    let default = decoys_of(&run(&[]), &cfg);
+    assert!(default.is_decoy("XXX_P1") && !default.is_decoy("P1_rev"));
+    cfg.decoys.suffix = Some("_rev".into());
+    assert!(decoys_of(&run(&[]), &cfg).is_decoy("P1_rev"));
+    let flagged = decoys_of(
+        &run(&["--decoy-prefix", "DECOY_", "--decoy-suffix", "_r"]),
+        &cfg,
+    );
+    assert!(flagged.is_decoy("DECOY_P1") && flagged.is_decoy("P1_r"));
+    assert!(!flagged.is_decoy("XXX_P1") && !flagged.is_decoy("P1_rev"));
 }
 
 #[test]
@@ -348,92 +464,12 @@ fn each_project_share_is_counted_at_the_pooled_cuts() {
 }
 
 #[test]
-fn ambiguous_inter_links_are_rescored_without_the_fragment_intensity_features() {
+fn the_cohort_passes_no_seed_to_the_engine_and_starts_the_members_at_rescore_seed() {
     let t = tempfile::tempdir().unwrap();
-    let table = t.path().join("A.r1.xl.tsv");
-    let pin = pin_of(&table);
-    let mut head = vec!["SpecId", "Label", "ScanNr", "pair_score"];
-    head.extend(crate::xl::fdr::GAP_FEATURES);
-    std::fs::write(&pin, format!("{}\tPeptide\tProteins\n", head.join("\t"))).unwrap();
-    assert_eq!(
-        inter_models(&[table.clone()]).unwrap(),
-        vec![(
-            vec![
-                xl::rollup::LinkClass::Inter,
-                xl::rollup::LinkClass::InterAmbiguous
-            ],
-            crate::xl::fdr::GAP_FEATURES.to_vec()
-        )]
-    );
-    head.extend(crate::xl::ms2::FEATURES);
-    std::fs::write(&pin, format!("{}\tPeptide\tProteins\n", head.join("\t"))).unwrap();
-    let mut without = crate::xl::fdr::GAP_FEATURES.to_vec();
-    without.extend(crate::xl::ms2::FEATURES);
-    assert_eq!(
-        inter_models(&[table]).unwrap(),
-        vec![
-            (
-                vec![xl::rollup::LinkClass::Inter],
-                crate::xl::fdr::GAP_FEATURES.to_vec()
-            ),
-            (vec![xl::rollup::LinkClass::InterAmbiguous], without),
-        ]
-    );
-}
-
-#[test]
-fn a_pin_without_the_fragment_intensity_columns_joins_a_cohort_that_has_them_as_missing() {
-    let s = |v: &[&str]| v.iter().map(|c| c.to_string()).collect::<Vec<String>>();
-    let mut with = vec!["SpecId", "Label", "ScanNr", "pair_score"];
-    with.extend(crate::xl::ms2::FEATURES);
-    with.extend(["Peptide", "Proteins"]);
-    let without = s(&[
-        "SpecId",
-        "Label",
-        "ScanNr",
-        "pair_score",
-        "Peptide",
-        "Proteins",
-    ]);
-    let reference = pin_reference(&[without.clone(), s(&with)]);
-    assert_eq!(reference, s(&with));
-    let same = pin_columns(&reference, &s(&with)).unwrap();
-    assert!(same.iter().enumerate().all(|(i, c)| *c == PinColumn::At(i)));
-    let filled = pin_columns(&reference, &without).unwrap();
-    assert_eq!(filled[3], PinColumn::At(3));
-    for (k, f) in crate::xl::ms2::FEATURES.iter().enumerate() {
-        let i = reference.iter().position(|c| c == f).unwrap();
-        assert_eq!(filled[i], PinColumn::Fill(crate::xl::ms2::MISSING[k]));
-    }
-    assert_eq!(filled[reference.len() - 1], PinColumn::At(5));
-    let other = s(&[
-        "SpecId",
-        "Label",
-        "ScanNr",
-        "other_score",
-        "Peptide",
-        "Proteins",
-    ]);
-    assert!(pin_columns(&reference, &other).is_none());
-    assert_eq!(pin_reference(&[without.clone(), without.clone()]), without);
-}
-
-#[test]
-fn the_inter_models_split_when_any_pin_of_the_cohort_has_the_fragment_intensity_columns() {
-    let t = tempfile::tempdir().unwrap();
-    let (a, b) = (t.path().join("A.r1.xl.tsv"), t.path().join("B.r1.xl.tsv"));
-    let mut head = vec!["SpecId", "Label", "ScanNr", "pair_score"];
-    head.extend(crate::xl::fdr::GAP_FEATURES);
-    std::fs::write(
-        pin_of(&a),
-        format!("{}\tPeptide\tProteins\n", head.join("\t")),
-    )
-    .unwrap();
-    head.extend(crate::xl::ms2::FEATURES);
-    std::fs::write(
-        pin_of(&b),
-        format!("{}\tPeptide\tProteins\n", head.join("\t")),
-    )
-    .unwrap();
-    assert_eq!(inter_models(&[a, b]).unwrap().len(), 2);
+    let backend = output::PercolatorBackend::Native {
+        memory: crate::memory::rescore_memory(Some(1), t.path().to_path_buf()),
+    };
+    let run = cohort_rescore_run(&backend, t.path(), 5);
+    assert!(run.extra.iter().all(|a| a != "--seed" && a != "-S"));
+    assert_eq!(run.seed, 5);
 }

@@ -47,6 +47,10 @@ pub(crate) fn is_d_archive(path: &Path) -> bool {
         .any(|s| lower.len() > s.len() && lower.ends_with(s))
 }
 
+pub(crate) fn is_wiff_path(path: &Path) -> bool {
+    matches!(spectrum_ext_lower(path).as_deref(), Some("wiff"))
+}
+
 pub(crate) fn input_format_flags(path: &Path) -> (bool, bool, bool, bool) {
     let is_gz = path
         .extension()
@@ -67,7 +71,8 @@ pub(crate) fn input_format_flags(path: &Path) -> (bool, bool, bool, bool) {
     let is_mzml = matches!(ext.as_deref(), Some("mzml"));
     let is_raw = matches!(ext.as_deref(), Some("raw"));
     let is_d = matches!(ext.as_deref(), Some("d")) || is_d_archive(path);
-    let is_mgf = !is_mzml && !is_raw && !is_d;
+    let is_wiff = matches!(ext.as_deref(), Some("wiff"));
+    let is_mgf = !is_mzml && !is_raw && !is_d && !is_wiff;
     (is_mzml, is_raw, is_d, is_mgf)
 }
 
@@ -130,6 +135,8 @@ pub(crate) fn require_spectra(path: &Path, ms_level: u8, found: usize) -> Result
         "Thermo .raw"
     } else if is_d {
         "Bruker .d"
+    } else if is_wiff_path(path) {
+        "SCIEX .wiff"
     } else {
         "MGF"
     };
@@ -223,6 +230,8 @@ pub(crate) fn scan_spectrum_metadata(
     let mut out = Vec::new();
     if input_format_flags(path).2 {
         return Ok(d_metadata(open_d_ms2(path)?, bench_cap));
+    } else if is_wiff_path(path) {
+        return Ok(d_metadata(open_wiff_ms2(path)?, bench_cap));
     } else if is_mzml {
         let reader = MzMLReader::new(input::open_buf_maybe_gz(path)?)
             .with_ms_level_range(ms_level, ms_level);
@@ -307,6 +316,22 @@ fn open_d_ms2(path: &Path) -> Result<SpectrumIter, Box<dyn std::error::Error>> {
     }
 }
 
+fn open_wiff_ms2(path: &Path) -> Result<SpectrumIter, Box<dyn std::error::Error>> {
+    #[cfg(feature = "sciex")]
+    {
+        let reader = input::SciexReader::open(path)?;
+        Ok(Box::new(reader.map(|r| r.map_err(|e| e.into()))))
+    }
+    #[cfg(not(feature = "sciex"))]
+    {
+        Err(format!(
+            "this andes build has no SCIEX .wiff support; rebuild with `--features sciex`: {}",
+            path.display()
+        )
+        .into())
+    }
+}
+
 pub(crate) fn build_spec_keys_from_metadata(
     meta: &[SpectrumMeta],
     charge_range: std::ops::RangeInclusive<u8>,
@@ -332,6 +357,8 @@ pub(crate) fn load_spectra_by_index(
     }
     if input_format_flags(path).2 {
         return Ok(d_load_by_index(open_d_ms2(path)?, indices, bench_cap));
+    } else if is_wiff_path(path) {
+        return Ok(d_load_by_index(open_wiff_ms2(path)?, indices, bench_cap));
     } else if is_mzml {
         let reader = MzMLReader::new(input::open_buf_maybe_gz(path)?)
             .with_ms_level_range(ms_level, ms_level);
@@ -427,6 +454,10 @@ pub(crate) fn sample_ms2_meta(
             .map(|r| r.sample_ms2_meta(SAMPLE_N))
             .unwrap_or_default();
     }
+    #[cfg(feature = "sciex")]
+    if is_wiff_path(path) {
+        return input::sciex::reader::sample_ms2_meta(path, SAMPLE_N).unwrap_or_default();
+    }
     let _ = (is_raw, is_d);
     input::Ms2MetaSample::default()
 }
@@ -463,6 +494,16 @@ pub(crate) fn sample_spectra(
             return Some(reader.filter_map(Result::ok).take(SAMPLE_N).collect());
         }
         #[cfg(not(feature = "timstof"))]
+        return None;
+    }
+    if is_wiff_path(path) {
+        #[cfg(feature = "sciex")]
+        {
+            let level = u8::try_from(ms_level).ok();
+            let reader = input::SciexReader::open(path).ok()?.with_ms_level(level);
+            return Some(reader.filter_map(Result::ok).take(SAMPLE_N).collect());
+        }
+        #[cfg(not(feature = "sciex"))]
         return None;
     }
     if !(is_mzml || is_mgf) {
@@ -750,6 +791,15 @@ pub(crate) fn detect_acquisition_metadata(
         }
     } else if is_d {
         (Some(ActivationMethod::CID), Some(InstrumentType::TimsTOF))
+    } else if is_wiff_path(spectrum_path) {
+        #[cfg(feature = "sciex")]
+        {
+            input::sciex::reader::detect_activation_instrument(spectrum_path)
+        }
+        #[cfg(not(feature = "sciex"))]
+        {
+            (None, None)
+        }
     } else {
         (None, None)
     }
@@ -899,6 +949,7 @@ mod require_spectra_tests {
             ("dir/run.mzML.gz", "mzML"),
             ("dir/run.mgf", "MGF"),
             ("dir/run.d", "Bruker .d"),
+            ("dir/run.wiff", "SCIEX .wiff"),
         ] {
             let err = require_spectra(Path::new(file), 2, 0).unwrap_err();
             assert!(err.contains(file) && err.contains(format), "{err}");
@@ -982,6 +1033,11 @@ mod format_routing_tests {
             input_format_flags(Path::new("foo.mgf")),
             (false, false, false, true)
         );
+        assert_eq!(
+            input_format_flags(Path::new("foo.wiff")),
+            (false, false, false, false)
+        );
+        assert!(super::is_wiff_path(Path::new("foo.WIFF")));
     }
 }
 

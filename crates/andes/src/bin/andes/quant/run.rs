@@ -37,7 +37,7 @@ use hits::{
 pub(crate) use labels::LabelSettings;
 use lfq::{competition_pairs, faims_groups, group_of, lfq_target, max_apex_of, quantify_targets};
 use ms1::Ms1Cache;
-pub(crate) use scans::{check_unique_stems, run_stem};
+pub(crate) use scans::{check_unique_stems, check_unique_xl_stems, run_stem};
 use scans::{covers_reporters, isolation_window_record, median_f32, native_id, survey_scan};
 pub(crate) use settings::{label_spec, QuantSettings};
 

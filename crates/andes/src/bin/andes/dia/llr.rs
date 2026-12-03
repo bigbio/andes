@@ -38,6 +38,7 @@ use quant::Ms1RunIndex;
 use rayon::prelude::*;
 
 use crate::dia::rt::{anchor_rows, check_new_columns, write_pin, PinTable, PredictedMs2, NONE};
+use crate::dia::Runs;
 
 /// PIN columns this module writes, in order.
 pub(crate) const COLUMNS: [&str; 7] = [
@@ -66,8 +67,28 @@ struct Calib {
 
 impl Calib {
     fn centre(&self, mz: f64) -> f64 {
-        mz * (1.0 + self.shift_ppm * 1e-6)
+        crate::dia::centre(mz, self.shift_ppm)
     }
+}
+
+/// Each run's calibration before the anchors refine it: the first-pass fragment offset of the
+/// run in `runs` (the anchor ions are matched around it, so a run whose fragments sit further off
+/// than the tolerance still finds them) and the search tolerance.
+fn first_calibrations(runs: Runs, n_runs: usize, tol: FragmentTolerance) -> Vec<Calib> {
+    (0..n_runs)
+        .map(|run| Calib {
+            shift_ppm: runs.run_shift_ppm(run),
+            tol,
+        })
+        .collect()
+}
+
+/// The ppm errors (observed − theoretical) of a row's present top-ranked ions, which calibrate
+/// the run's fragment m/z shift.
+fn calib_errors(ions: &[IonObs]) -> impl Iterator<Item = f32> + '_ {
+    ions.iter()
+        .filter(|o| o.present() && o.rank <= CALIB_RANK && o.pred > 0.0)
+        .map(|o| o.ppm)
 }
 
 /// m/z tolerance (ppm) of the precursor's monoisotopic peak in the MS1 scan nearest the pool row,
@@ -331,8 +352,6 @@ struct RowOut {
     vals: [f64; COLUMNS.len()],
 }
 
-/// Adds the `COLUMNS` to every row of the PIN (the full pool, before re-ranking).
-#[allow(clippy::too_many_arguments)]
 /// The pool table with its `dia_llr` per row and each run's learned fragment m/z shift.
 pub(crate) struct PoolScores {
     pub(crate) table: crate::dia::rt::PinTable,
@@ -340,15 +359,18 @@ pub(crate) struct PoolScores {
     pub(crate) shift_ppm: Vec<f64>,
 }
 
+/// Adds the `COLUMNS` to every row of the PIN (the full pool, before re-ranking). Each run's
+/// fragment shift starts from its first-pass offset in `runs` and is refined on the anchor rows.
 pub(crate) fn add_to_pin(
     pin: &Path,
     spectra: &[Spectrum],
-    run_ends: &[usize],
+    runs: Runs,
     ms1: &[Option<Ms1RunIndex>],
     table: PinTable,
     predicted: &PredictedMs2,
     tol0: FragmentTolerance,
 ) -> Result<PoolScores, String> {
+    let run_ends = runs.ends;
     let t0 = Instant::now();
     let cols: Vec<String> = COLUMNS.iter().map(|c| c.to_string()).collect();
     check_new_columns(pin, &cols)?;
@@ -364,9 +386,9 @@ pub(crate) fn add_to_pin(
         }
     }
     let mut anchor = vec![false; n];
-    for i in anchor_rows(&table.rows, n_runs, &|s| run_of(s as usize))
+    for i in anchor_rows(&table.rows, n_runs, &|s| run_of(s as usize), &|_| true)
         .into_iter()
-        .flatten()
+        .flat_map(|(rows, _)| rows)
     {
         anchor[i] = true;
     }
@@ -408,13 +430,7 @@ pub(crate) fn add_to_pin(
             .collect()
     };
 
-    let first = vec![
-        Calib {
-            shift_ppm: 0.0,
-            tol: tol0
-        };
-        n_runs
-    ];
+    let first = first_calibrations(runs, n_runs, tol0);
     let errs: Vec<Vec<f32>> = (0..spectra.len())
         .into_par_iter()
         .filter(|&s| !by_spec[s].is_empty())
@@ -424,11 +440,7 @@ pub(crate) fn add_to_pin(
                 let run = run_of(s).min(n_runs - 1);
                 for (i, ions) in spec_rows(s, &first, &|i| anchor[i]) {
                     if anchor[i as usize] {
-                        acc[run].extend(
-                            ions.iter()
-                                .filter(|o| o.present() && o.rank <= CALIB_RANK && o.pred > 0.0)
-                                .map(|o| o.ppm),
-                        );
+                        acc[run].extend(calib_errors(&ions));
                     }
                 }
                 acc
@@ -866,6 +878,53 @@ mod tests {
         assert!(ys.iter().all(|o| o.present() && o.apex_here()));
         let top = ions.iter().find(|o| o.rank == 1).unwrap();
         assert!(top.pred >= 1.0 && top.len == 1);
+    }
+
+    /// The calibration of one run whose anchor rows are 100 copies of a `PEPTIDEK` row with every
+    /// b/y ion +30 ppm off, under a 20 ppm tolerance and a first-pass offset `seed_ppm`; with the
+    /// number of top-ion errors it was measured from.
+    fn calibrated_from_ions_30_ppm_off(seed_ppm: f64) -> (f64, usize) {
+        let (_, mass) = parse_peptide("K.PEPTIDEK.R").unwrap();
+        let layout = [(true, 1u8), (false, 1u8)];
+        let n = mass.res.len();
+        let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
+        let mut prefix = mass.nterm;
+        let mut here = Vec::new();
+        let mut pred = Vec::new();
+        for i in 0..n - 1 {
+            prefix += mass.res[i];
+            for neutral in [prefix, total - prefix + H2O] {
+                here.push(((neutral + PROTON) * (1.0 + 30e-6), 100.0 + i as f32));
+            }
+            pred.extend([1.0 + i as f32, 2.0 + i as f32]);
+        }
+        here.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let tol = FragmentTolerance::Ppm(20.0);
+        let ends = [1usize];
+        let seeds = [seed_ppm];
+        let first = first_calibrations(
+            Runs::new(&ends, &seeds),
+            1,
+            tol,
+        );
+        let ions = row_ions(&mass, 2, &pred, &layout, &here, None, None, first[0]);
+        let mut errs = Vec::new();
+        for _ in 0..100 {
+            errs.extend(calib_errors(&ions));
+        }
+        let count = errs.len();
+        let cals = fragment_calibrations(vec![errs], &first, tol);
+        (cals[0].shift_ppm, count)
+    }
+
+    #[test]
+    fn the_first_pass_offset_lets_the_anchors_find_ions_outside_the_tolerance() {
+        let (shift, count) = calibrated_from_ions_30_ppm_off(30.0);
+        assert_eq!(count, 100 * CALIB_RANK as usize);
+        assert!((shift - 30.0).abs() < 0.01, "shift {shift}");
+        let (unseeded, none) = calibrated_from_ions_30_ppm_off(0.0);
+        assert_eq!(none, 0);
+        assert_eq!(unseeded, 0.0);
     }
 
     fn obs(peak: u32, pred: f32) -> IonObs {

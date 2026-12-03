@@ -1,6 +1,23 @@
-//! Tests of the DIA retention-time calibration sizes.
+//! Tests of the DIA calibrations: the retention-time calibration sizes and the trial fragment
+//! offsets of the fragment error measurement.
 
-use super::calibrate::dia_rt_cal_sizes;
+use super::calibrate::{dia_rt_cal_sizes, trial_fragment_offsets};
+
+#[test]
+fn trial_fragment_offsets_cover_the_measurement_window_without_gaps() {
+    let window = search::fragments::error::MEASURE_WINDOW_PPM;
+    let (step, trials) = trial_fragment_offsets(window);
+    assert!(step > 0.0);
+    assert!(trials.contains(&0.0));
+    assert_eq!(trials.len() % 2, 1);
+    for pair in trials.windows(2) {
+        assert!((pair[1] - pair[0] - step).abs() < 1e-9);
+    }
+    let last = trials.last().copied().unwrap_or(0.0);
+    assert!(last <= window);
+    assert!(last + step >= window);
+    assert_eq!(trials.first().copied().unwrap_or(0.0), -last);
+}
 
 #[test]
 fn the_rt_calibration_sample_doubles_up_to_the_whole_run() {

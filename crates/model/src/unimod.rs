@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -59,11 +59,125 @@ pub enum UnimodResolveError {
     },
 }
 
+/// Composition units that Unimod's `delta_composition` uses besides chemical elements (monosaccharides,
+/// a methyl, an acetyl, a sulfate), with the elements each stands for. They are Unimod's own definitions;
+/// the test `every_bundled_composition_reproduces_its_mass` fails for a wrong one, because the units
+/// appear in hundreds of terms.
+const COMPOSITION_UNITS: [(&str, &[(&str, i32)]); 13] = [
+    ("Hex", &[("C", 6), ("H", 10), ("O", 5)]),
+    ("HexNAc", &[("C", 8), ("H", 13), ("N", 1), ("O", 5)]),
+    ("dHex", &[("C", 6), ("H", 10), ("O", 4)]),
+    ("NeuAc", &[("C", 11), ("H", 17), ("N", 1), ("O", 8)]),
+    ("NeuGc", &[("C", 11), ("H", 17), ("N", 1), ("O", 9)]),
+    ("Pent", &[("C", 5), ("H", 8), ("O", 4)]),
+    ("HexA", &[("C", 6), ("H", 8), ("O", 6)]),
+    ("HexN", &[("C", 6), ("H", 11), ("N", 1), ("O", 4)]),
+    ("Hep", &[("C", 7), ("H", 12), ("O", 6)]),
+    ("Kdn", &[("C", 9), ("H", 14), ("O", 8)]),
+    ("Me", &[("C", 1), ("H", 2)]),
+    ("Ac", &[("C", 2), ("H", 2), ("O", 1)]),
+    ("Sulf", &[("S", 1), ("O", 3)]),
+];
+
+/// Atom symbols of `delta_composition`: the elements and the labelled isotopes (`13C`, `15N`, `2H`,
+/// `18O`) that Unimod writes as separate symbols.
+const COMPOSITION_ATOMS: [&str; 34] = [
+    "H", "C", "N", "O", "S", "P", "13C", "15N", "2H", "18O", "Na", "K", "Se", "Br", "Cl", "I", "F",
+    "Fe", "Mo", "Cu", "B", "Hg", "As", "Li", "Ca", "Ni", "Zn", "Ag", "Mg", "Al", "Au", "Pt", "Co",
+    "Mn",
+];
+
+#[derive(thiserror::Error, Debug, PartialEq, Eq)]
+pub enum CompositionError {
+    #[error("unknown atom or composition unit {symbol:?} in {text:?}")]
+    UnknownSymbol { symbol: String, text: String },
+    #[error("bad count in composition token {token:?}")]
+    BadCount { token: String },
+}
+
+/// The atoms a modification adds (positive counts) or removes (negative), as Unimod's
+/// `delta_composition` gives them with the composition units expanded. Symbols are sorted and zero
+/// counts are absent.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Composition {
+    counts: BTreeMap<String, i32>,
+}
+
+impl Composition {
+    /// Parse a `delta_composition` value such as `H(-1) 2H(3) C(2) O` or `Hex HexNAc(2)`.
+    pub fn parse(text: &str) -> Result<Self, CompositionError> {
+        let mut counts: BTreeMap<String, i32> = BTreeMap::new();
+        for token in text.split_whitespace() {
+            let (symbol, count) = match token.split_once('(') {
+                Some((symbol, rest)) => {
+                    let count = rest
+                        .strip_suffix(')')
+                        .and_then(|n| n.parse::<i32>().ok())
+                        .ok_or_else(|| CompositionError::BadCount {
+                            token: token.to_string(),
+                        })?;
+                    (symbol, count)
+                }
+                None => (token, 1),
+            };
+            if let Some((_, atoms)) = COMPOSITION_UNITS.iter().find(|(unit, _)| *unit == symbol) {
+                for (atom, n) in *atoms {
+                    *counts.entry((*atom).to_string()).or_insert(0) += n * count;
+                }
+            } else if COMPOSITION_ATOMS.contains(&symbol) {
+                *counts.entry(symbol.to_string()).or_insert(0) += count;
+            } else {
+                return Err(CompositionError::UnknownSymbol {
+                    symbol: symbol.to_string(),
+                    text: text.to_string(),
+                });
+            }
+        }
+        counts.retain(|_, n| *n != 0);
+        Ok(Composition { counts })
+    }
+
+    /// The count of one atom symbol (`C`, `13C`, `2H`, ...); 0 when the modification has none.
+    pub fn count(&self, symbol: &str) -> i32 {
+        self.counts.get(symbol).copied().unwrap_or(0)
+    }
+
+    /// The atoms with their counts, sorted by symbol.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, i32)> {
+        self.counts.iter().map(|(s, n)| (s.as_str(), *n))
+    }
+
+    /// Monoisotopic mass of the composition, or `None` when it has an atom without a constant in
+    /// [`crate::mass`] (the metals and halogens of a few dozen terms).
+    pub fn mono_mass(&self) -> Option<f64> {
+        use crate::mass;
+        let mut total = 0.0;
+        for (symbol, n) in self.iter() {
+            let atom = match symbol {
+                "H" => mass::H,
+                "2H" => mass::H2,
+                "C" => mass::C,
+                "13C" => mass::C13,
+                "N" => mass::N,
+                "15N" => mass::N15,
+                "O" => mass::O,
+                "18O" => mass::O18,
+                "S" => mass::S,
+                "P" => mass::P,
+                _ => return None,
+            };
+            total += atom * f64::from(n);
+        }
+        Some(total)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct UnimodDb {
     by_accession: HashMap<String, UnimodMod>,
     by_name: HashMap<String, Vec<String>>,
     aliases: Vec<(String, String)>,
+    compositions: HashMap<String, Composition>,
 }
 
 impl UnimodDb {
@@ -76,13 +190,15 @@ impl UnimodDb {
         let mut cur_mass: Option<f64> = None;
         let mut cur_sites: Vec<String> = Vec::new();
         let mut cur_specs: HashMap<String, SpecFields> = HashMap::new();
+        let mut cur_comp: Option<Composition> = None;
 
         let commit = |db: &mut UnimodDb,
                       id: &mut Option<String>,
                       name: &mut Option<String>,
                       mass: &mut Option<f64>,
                       sites: &mut Vec<String>,
-                      specs: &mut HashMap<String, SpecFields>| {
+                      specs: &mut HashMap<String, SpecFields>,
+                      comp: &mut Option<Composition>| {
             let isotopic_label = !specs.is_empty()
                 && specs
                     .values()
@@ -116,9 +232,13 @@ impl UnimodDb {
                     .entry(name_v.to_ascii_lowercase())
                     .or_default()
                     .push(id_v.clone());
+                if let Some(c) = comp.take() {
+                    db.compositions.insert(id_v.clone(), c);
+                }
                 db.by_accession.insert(id_v, entry);
             } else {
                 sites.clear();
+                *comp = None;
             }
         };
 
@@ -132,6 +252,7 @@ impl UnimodDb {
                     &mut cur_mass,
                     &mut cur_sites,
                     &mut cur_specs,
+                    &mut cur_comp,
                 );
                 in_term = true;
                 continue;
@@ -144,6 +265,7 @@ impl UnimodDb {
                     &mut cur_mass,
                     &mut cur_sites,
                     &mut cur_specs,
+                    &mut cur_comp,
                 );
                 in_term = false;
                 continue;
@@ -165,6 +287,8 @@ impl UnimodDb {
                     if let Some(v) = parse_quoted_f64(val) {
                         cur_mass = Some(v);
                     }
+                } else if let Some(val) = rest.strip_prefix("delta_composition") {
+                    cur_comp = parse_quoted_str(val).and_then(|t| Composition::parse(t).ok());
                 } else if let Some(site) = parse_spec_site(rest) {
                     if let Some(idx) = spec_index(rest) {
                         cur_specs.entry(idx).or_default().site = Some(site.clone());
@@ -188,6 +312,7 @@ impl UnimodDb {
             &mut cur_mass,
             &mut cur_sites,
             &mut cur_specs,
+            &mut cur_comp,
         );
 
         db
@@ -256,6 +381,12 @@ impl UnimodDb {
         self.by_accession.get(accession.trim())
     }
 
+    /// The composition of a term, from Unimod's `delta_composition`; `None` for a term without one or
+    /// with a symbol this parser does not know.
+    pub fn composition(&self, accession: &str) -> Option<&Composition> {
+        self.compositions.get(accession)
+    }
+
     pub fn len(&self) -> usize {
         self.by_accession.len()
     }
@@ -265,10 +396,14 @@ impl UnimodDb {
     }
 }
 
-fn parse_quoted_f64(s: &str) -> Option<f64> {
+fn parse_quoted_str(s: &str) -> Option<&str> {
     let start = s.find('"')? + 1;
     let end = s[start..].find('"')? + start;
-    s[start..end].trim().parse().ok()
+    Some(s[start..end].trim())
+}
+
+fn parse_quoted_f64(s: &str) -> Option<f64> {
+    parse_quoted_str(s)?.parse().ok()
 }
 
 #[derive(Default)]
@@ -476,5 +611,85 @@ xref: delta_mono_mass "2.0"
             let by_name = db.resolve(name).unwrap().unwrap();
             assert_eq!(by_name.accession, *acc, "name {name} resolved elsewhere");
         }
+    }
+    #[test]
+    fn composition_expands_units_and_keeps_isotopes() {
+        let c = Composition::parse("H(-1) 2H(3) C(2) O").unwrap();
+        assert_eq!(c.count("H"), -1);
+        assert_eq!(c.count("2H"), 3);
+        assert_eq!(c.count("C"), 2);
+        assert_eq!(c.count("O"), 1);
+        assert_eq!(c.count("N"), 0);
+        // Hex = C6 H10 O5 and HexNAc = C8 H13 N O5, so Hex HexNAc(2) = C22 H36 N2 O15
+        let g = Composition::parse("Hex HexNAc(2)").unwrap();
+        let atoms: Vec<_> = g.iter().collect();
+        assert_eq!(atoms, vec![("C", 22), ("H", 36), ("N", 2), ("O", 15)]);
+        // a count that cancels leaves no entry
+        assert_eq!(Composition::parse("H(2) H(-2) O").unwrap().iter().count(), 1);
+        assert_eq!(Composition::parse("").unwrap(), Composition::default());
+    }
+
+    #[test]
+    fn composition_mass_uses_the_central_constants() {
+        let oxidation = Composition::parse("O").unwrap();
+        assert_eq!(oxidation.mono_mass(), Some(crate::mass::O));
+        let gg = Composition::parse("H(6) C(4) N(2) O(2)").unwrap();
+        assert!((gg.mono_mass().unwrap() - 114.042927).abs() < 1e-5);
+        // an atom without a constant in `mass` gives no mass
+        assert_eq!(Composition::parse("H(-1) Na").unwrap().mono_mass(), None);
+    }
+
+    #[test]
+    fn composition_errors_name_the_token() {
+        assert!(matches!(
+            Composition::parse("C(2) Xx"),
+            Err(CompositionError::UnknownSymbol { symbol, .. }) if symbol == "Xx"
+        ));
+        assert!(matches!(
+            Composition::parse("C(two)"),
+            Err(CompositionError::BadCount { .. })
+        ));
+        assert!(matches!(
+            Composition::parse("C(2"),
+            Err(CompositionError::BadCount { .. })
+        ));
+    }
+
+    #[test]
+    fn composition_is_read_from_the_obo() {
+        let db = UnimodDb::parse_obo(SAMPLE);
+        let ox = db.composition("UNIMOD:35").unwrap();
+        assert_eq!(ox.iter().collect::<Vec<_>>(), vec![("O", 1)]);
+        assert!(db.composition("UNIMOD:9999999").is_none());
+    }
+
+    /// Every term of the bundled Unimod has a composition that this parser reads, and wherever the
+    /// atoms have a constant in `mass` the composition reproduces `delta_mono_mass`. The composition units
+    /// appear in hundreds of terms, so a wrong unit definition fails here on many terms at once.
+    #[test]
+    fn every_bundled_composition_reproduces_its_mass() {
+        let db = bundled();
+        assert!(!db.is_empty(), "bundled OBO did not parse");
+        let (mut checked, mut no_constant) = (0usize, 0usize);
+        for m in db.mods() {
+            let c = db
+                .composition(&m.accession)
+                .unwrap_or_else(|| panic!("{} {} has no composition", m.accession, m.name));
+            match c.mono_mass() {
+                Some(mass) => {
+                    checked += 1;
+                    assert!(
+                        (mass - m.mono_mass).abs() < 1e-5,
+                        "{} {}: composition {mass} vs delta_mono_mass {}",
+                        m.accession,
+                        m.name,
+                        m.mono_mass
+                    );
+                }
+                None => no_constant += 1,
+            }
+        }
+        assert!(checked > 1400, "only {checked} terms checked");
+        assert!(no_constant < 100, "{no_constant} terms have an atom without a constant");
     }
 }

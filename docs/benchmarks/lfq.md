@@ -15,6 +15,9 @@ leaderboard are in [ADDITIONAL_BENCHMARKS.md](ADDITIONAL_BENCHMARKS.md#proteoben
 Figures: drawn by the site from `website/benchmarks.json`, which `render.py` writes from
 [`results/`](results/).
 
+- These values used Percolator 3.7.1. Native rescoring, the only rescorer since 2026-12-03, reports
+  0.5-0.7 % fewer precursors in ≥ 3 runs at equal or lower error
+  ([comparison](ADDITIONAL_BENCHMARKS.md#native-rescoring-against-percolator-371-2026-12-03)).
 - andes' raw `quantity` (what quantms receives) is less accurate than most submissions (QExactive
   median |ε| 0.222, CV 0.245); the default `quantity_normalized` reads 0.161 and 0.117.
 - QExactive: at least six submissions report more precursors than andes (up to Sage, 81,933), all

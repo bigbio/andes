@@ -736,6 +736,8 @@ mod tests {
     }
 
     #[test]
+    /// With one 31 added to the 100 scores of 30, the null has mean 3031/101 and population
+    /// standard deviation 10/101, so the z-score is (38.8896 * 101 - 3031) / 10 = 89.68496.
     fn a_null_of_one_repeated_score_leaves_the_strong_score_uncalibrated() {
         let mut null = OnlineStats::default();
         for _ in 0..STRONG_CAL_MIN_CANDIDATES {
@@ -745,7 +747,7 @@ mod tests {
         assert_eq!(strong_score_calibrated(38.8896, &[38.8896], &null), 38.8896);
         null.push(31.0);
         let z = strong_score_zscore(38.8896, &null);
-        assert!(z.is_finite() && z > 0.0 && z < 1000.0, "z {z}");
+        assert!((z - 89.68496).abs() < 1e-3, "z {z}");
     }
 
     #[test]

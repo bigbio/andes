@@ -71,12 +71,10 @@ fn percolator_threads_clamped_to_percolator_range() {
         ["--num-threads", "128"]
     );
     let dir = tempfile::tempdir().unwrap();
-    let native = PercolatorBackend::Native {
-        memory: rescore::MemLimit {
-            bytes: 1 << 30,
-            spill_dir: dir.path().to_path_buf(),
-            sizing: rescore::Sizing::Fixed,
-        },
+    let native = rescore::MemLimit {
+        bytes: 1 << 30,
+        spill_dir: dir.path().to_path_buf(),
+        sizing: rescore::Sizing::Fixed,
     };
     let pin = native_fixture_pin(dir.path());
     let targets =
@@ -304,24 +302,6 @@ fn parse_missing_qvalue_column_errors() {
 }
 
 #[test]
-fn resolve_explicit_missing_binary_errors() {
-    let err = resolve_backend(
-        Some(Path::new("/no/such/percolator")),
-        false,
-        DEFAULT_PERCOLATOR_IMAGE,
-    )
-    .unwrap_err();
-    assert!(matches!(err, PercolatorError::BinaryNotFound(_)));
-}
-
-#[test]
-fn resolve_explicit_existing_binary() {
-    let me = std::env::current_exe().unwrap();
-    let b = resolve_backend(Some(&me), false, DEFAULT_PERCOLATOR_IMAGE).unwrap();
-    assert_eq!(b, PercolatorBackend::Binary(me));
-}
-
-#[test]
 fn native_args_shape() {
     let out = ResultPaths::new(Path::new("/tmp/d"), "x");
     let args = native_args(
@@ -354,56 +334,6 @@ fn native_args_shape() {
     );
     assert_eq!(seeded.iter().filter(|a| *a == "--seed").count(), 1);
     assert!(seeded.windows(2).any(|w| w == ["--seed", "7"]));
-}
-
-#[test]
-fn docker_args_mounts_and_image() {
-    let out = ResultPaths::new(Path::new("/data"), "run");
-    let args = docker_args(
-        DEFAULT_PERCOLATOR_IMAGE,
-        Path::new("/data/run.pin"),
-        Path::new("/data"),
-        &out,
-        &[],
-    )
-    .unwrap();
-    assert_eq!(args[0], "run");
-    assert!(args.contains(&"--platform".to_string()));
-    let pin_mount = format!(
-        "{}:/pin:ro",
-        std::path::absolute("/data").unwrap().display()
-    );
-    assert!(args.contains(&pin_mount));
-    assert!(args.contains(&DEFAULT_PERCOLATOR_IMAGE.to_string()));
-    assert_eq!(args.last().unwrap(), "/pin/run.pin");
-    assert!(args.contains(&"-Y".to_string()));
-    assert!(args
-        .iter()
-        .any(|a| a == "/out/run.percolator.target.psms.txt"));
-}
-
-#[test]
-fn docker_args_relative_pin_mounts_absolute_dirs() {
-    let cwd = std::env::current_dir().unwrap();
-    for (pin, dir) in [("out.pin", cwd.clone()), ("res/out.pin", cwd.join("res"))] {
-        let pin = Path::new(pin);
-        let out_dir = pin.parent().unwrap();
-        let out = result_paths(pin);
-        let args = docker_args(DEFAULT_PERCOLATOR_IMAGE, pin, out_dir, &out, &[]).unwrap();
-        let mounts: Vec<&String> = args
-            .iter()
-            .zip(args.iter().skip(1))
-            .filter(|(flag, _)| *flag == "-v")
-            .map(|(_, m)| m)
-            .collect();
-        assert_eq!(
-            mounts,
-            [
-                &format!("{}:/pin:ro", dir.display()),
-                &format!("{}:/out", dir.display())
-            ]
-        );
-    }
 }
 
 #[test]
@@ -470,14 +400,12 @@ fn native_fixture_pin(dir: &Path) -> PathBuf {
 fn native_backend_runs_main_and_static_passes() {
     let dir = tempfile::tempdir().unwrap();
     let pin = native_fixture_pin(dir.path());
-    let backend = PercolatorBackend::Native {
-        memory: rescore::MemLimit {
-            bytes: 1 << 30,
-            spill_dir: dir.path().to_path_buf(),
-            sizing: rescore::Sizing::Fixed,
-        },
+    let backend = rescore::MemLimit {
+        bytes: 1 << 30,
+        spill_dir: dir.path().to_path_buf(),
+        sizing: rescore::Sizing::Fixed,
     };
-    assert!(backend.describe().contains("native"));
+    assert!(describe_engine(&backend).contains("native"));
     let extra = percolator_args_with_threads(&[], 2);
     let mut targets = run_percolator_pooled(&backend, &pin, &extra).unwrap();
     assert!(targets.values().any(|p| p.q_value < 0.01));
@@ -494,4 +422,18 @@ fn native_backend_runs_main_and_static_passes() {
     assert_eq!(t.len() + d.len(), 402);
     let (map, decoys) = run_percolator_with_decoys(&backend, &pin, &extra).unwrap();
     assert!(!map.is_empty() && !decoys.is_empty());
+}
+
+#[test]
+fn an_unreadable_pin_leaves_the_q_values_pooled() {
+    let dir = tempfile::tempdir().unwrap();
+    let memory = rescore::MemLimit {
+        bytes: 1 << 30,
+        spill_dir: dir.path().to_path_buf(),
+        sizing: rescore::Sizing::Fixed,
+    };
+    let mut targets = HashMap::new();
+    let r = apply_per_run_q(&memory, dir.path(), &[], &mut targets).unwrap();
+    assert!(r.is_none());
+    assert!(targets.is_empty());
 }

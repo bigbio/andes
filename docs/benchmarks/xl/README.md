@@ -220,8 +220,7 @@ algorithm (Käll et al., Nat. Methods 2007,
 native engine and per link class. One model scores the intra-protein links with every PIN
 feature, one scores the inter-protein links without the features that compare a match with the
 runner-up pair of its spectrum, and homotypic links keep the pair score. Each model is the mean
-of 10 engine runs on the search's PIN, with the seeds 42 to 51 (or from the `--seed` of
-`--percolator-args`). Since ef9b24f both models also train on the 20 fragment-evidence
+of 10 engine runs on the search's PIN, with the seeds 42 to 51. Since ef9b24f both models also train on the 20 fragment-evidence
 columns of the PIN ([Fragment evidence in the PIN](#fragment-evidence-in-the-pin)); the tables
 before that subsection are of 6b98a22, without them. Inter-links with a peptide that has a
 near-identical copy in another target protein are written as `inter_ambiguous`, with their

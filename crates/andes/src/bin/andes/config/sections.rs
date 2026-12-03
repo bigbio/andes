@@ -305,30 +305,6 @@ fn apply_rescoring(rescoring: RescoringCfg, c: &mut ConfigApply<'_>) -> Result<(
     set!(c, "add_entrapment", add_entrapment, rescoring.add_entrapment);
     set!(c, "entrapment_seed", entrapment_seed, rescoring.entrapment_seed);
     set_opt!(c, "pep", pep, rescoring.pep);
-    set_opt!(
-        c,
-        "percolator_bin",
-        percolator_bin,
-        rescoring.percolator_bin
-    );
-    set!(
-        c,
-        "percolator_docker",
-        percolator_docker,
-        rescoring.percolator_docker
-    );
-    set!(
-        c,
-        "percolator_image",
-        percolator_image,
-        rescoring.percolator_image
-    );
-    set!(
-        c,
-        "percolator_args",
-        percolator_args,
-        rescoring.percolator_args
-    );
     set!(c, "keep_pin", keep_pin, rescoring.keep_pin);
     set_opt!(
         c,

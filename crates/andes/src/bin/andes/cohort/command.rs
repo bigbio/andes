@@ -732,15 +732,15 @@ fn pin_of(table: &Path) -> PathBuf {
     ))
 }
 
-/// How the cohort's rescoring models run: on `backend`, in `dir`, with no engine argument but
-/// the seeds, which start at `seed` (--rescore-seed).
+/// How the cohort's rescoring models run: with storage budget `memory`, in `dir`, with no
+/// engine argument but the seeds, which start at `seed` (--rescore-seed).
 fn cohort_rescore_run<'a>(
-    backend: &'a output::PercolatorBackend,
+    memory: &'a output::MemLimit,
     dir: &'a Path,
     seed: u64,
 ) -> RescoreRun<'a> {
     RescoreRun {
-        backend,
+        memory,
         extra: &[],
         seed,
         dir,
@@ -796,14 +796,12 @@ fn xl_fdr_tables(
     let dir = tempfile::Builder::new()
         .prefix("andes-xl-rescore")
         .tempdir()?;
-    let backend = output::PercolatorBackend::Native {
-        memory: crate::memory::rescore_memory(None, dir.path().to_path_buf()),
-    };
+    let memory = crate::memory::rescore_memory(None, dir.path().to_path_buf());
     rescore_classes(
         &pins,
         &mut csms,
         &class_models(&pins, database.is_some())?,
-        &cohort_rescore_run(&backend, dir.path(), seed),
+        &cohort_rescore_run(&memory, dir.path(), seed),
     )?;
     let items: Vec<xl::rollup::Item> = csms
         .iter()

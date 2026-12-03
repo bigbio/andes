@@ -18,23 +18,6 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
     if cli.localize.is_some() && !cli.rescore {
         return Err("--localize ipf needs --rescore".into());
     }
-    if !cli.external_percolator() {
-        if !cli.percolator_args.trim().is_empty() {
-            return Err(
-                "native rescoring takes no percolator_args; add --percolator-bin or --percolator-docker to run an external Percolator"
-                    .into(),
-            );
-        }
-        if cli.percolator_image != output::DEFAULT_PERCOLATOR_IMAGE {
-            return Err(
-                "--percolator-image has no effect without --percolator-docker; add --percolator-docker to run Percolator from that image"
-                    .into(),
-            );
-        }
-    }
-    if cli.xl.is_some() && cli.rescore {
-        crate::xl::rescoring::search_seed(&cli.percolator_args)?;
-    }
     if cli.dia {
         if cli.chimeric {
             return Err("--dia and --chimeric cannot be combined: --dia searches every scan across its whole window".into());

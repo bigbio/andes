@@ -1,6 +1,5 @@
-//! Rescoring a search's PIN with Percolator: the native engine or an external binary, the DIA
-//! RT refit and precursor-level q, the DIA precursor PIN, and the per-row scores for site
-//! posteriors.
+//! Rescoring a search's PIN with the native Percolator engine, the DIA RT refit and
+//! precursor-level q, the DIA precursor PIN, and the per-row scores for site posteriors.
 
 use std::path::{Path, PathBuf};
 
@@ -40,34 +39,19 @@ pub(super) struct Rescoring {
 pub(super) type EarlyLearned =
     std::thread::JoinHandle<(output::dia::pass2::Pass2Table, crate::dia::score::Learned)>;
 
-/// The Percolator engine of `--rescore`, for PSMs and cross-links alike: the native engine,
-/// spilling to `scratch_dir`, unless --percolator-bin or --percolator-docker asks for an
-/// external Percolator.
-pub(crate) fn percolator_backend(
+/// The storage budget of the native Percolator engine of `--rescore`, for PSMs and
+/// cross-links alike, spilling to `scratch_dir`.
+pub(crate) fn engine_memory(
     cli: &Cli,
     scratch_dir: &Path,
-) -> Result<output::PercolatorBackend, Box<dyn std::error::Error>> {
-    if cli.external_percolator() {
-        return Ok(output::resolve_backend(
-            cli.percolator_bin.as_deref(),
-            cli.percolator_docker,
-            &cli.percolator_image,
-        )
-        .map_err(|e| format!("{e}"))?);
-    }
+) -> Result<output::MemLimit, Box<dyn std::error::Error>> {
     crate::cli::ensure_scratch_dir(scratch_dir)?;
-    Ok(output::PercolatorBackend::Native {
-        memory: crate::memory::rescore_memory(cli.rescore_memory_gb, scratch_dir.to_path_buf()),
-    })
+    Ok(crate::memory::rescore_memory(cli.rescore_memory_gb, scratch_dir.to_path_buf()))
 }
 
-/// The Percolator arguments of the run: `--percolator-args`, on DIA with the default train FDR.
+/// The Percolator arguments of the run: none, on DIA the default train FDR.
 fn user_args(cli: &Cli) -> Vec<String> {
-    let mut args: Vec<String> = cli
-        .percolator_args
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
+    let mut args = Vec::new();
     if cli.dia {
         crate::dia::default_train_fdr(&mut args);
     }
@@ -120,8 +104,12 @@ pub(super) fn rescore_pin(
     let mut dia_precursor_charges: std::collections::HashMap<String, u8> =
         std::collections::HashMap::new();
     let rescore_map = if use_percolator {
-        let backend = percolator_backend(cli, scratch_dir)?;
-        log::info!(target: "rescore", "Percolator backend = {}", backend.describe());
+        let memory = engine_memory(cli, scratch_dir)?;
+        log::info!(
+            target: "rescore",
+            "Percolator backend = {}",
+            output::describe_engine(&memory)
+        );
         let user_args = user_args(cli);
         let extra = output::percolator_args_with_threads(&user_args, cli.threads);
         let t_resc = std::time::Instant::now();
@@ -132,7 +120,7 @@ pub(super) fn rescore_pin(
             crate::memory::release_free_memory();
         }
         let seed = crate::dia::score::percolator_seed(&user_args);
-        let pass1 = rescore_pass1(cli, output_pin_path, spectra, &backend, &extra);
+        let pass1 = rescore_pass1(cli, output_pin_path, spectra, &memory, &extra);
         let learned = match early {
             Some(h) => {
                 let (t, learned) = h
@@ -160,7 +148,7 @@ pub(super) fn rescore_pin(
                 spectrum_path,
                 output_pin_path,
                 t,
-                Some((&backend, &user_args)),
+                Some((&memory, &user_args)),
                 &pass1_removed,
             )?;
             crate::memory::mark_stage("study tables stored");
@@ -169,7 +157,7 @@ pub(super) fn rescore_pin(
         if let Some(t) = dia_pass2.take() {
             let rescore = |pin: &Path| -> Result<crate::dia::score::Rescored, String> {
                 let (targets, decoy_ids) =
-                    output::run_percolator_with_decoys(&backend, pin, &extra)
+                    output::run_percolator_with_decoys(&memory, pin, &extra)
                         .map_err(|e| format!("{e}"))?;
                 let path = output::decoy_results_path(pin);
                 let text = std::fs::read_to_string(&path)
@@ -230,7 +218,7 @@ pub(super) fn rescore_pin(
         );
         if has_site_claims {
             row_scores = Some(
-                output::score_all_rows(&backend, &results_pin, &extra)
+                output::score_all_rows(&memory, &results_pin, &extra)
                     .map_err(|e| format!("scoring every PIN row for the site posteriors: {e}"))?,
             );
         }
@@ -270,11 +258,11 @@ fn rescore_pass1(
     cli: &Cli,
     pin: &Path,
     spectra: &[Spectrum],
-    backend: &output::PercolatorBackend,
+    memory: &output::MemLimit,
     extra: &[String],
 ) -> Result<Pass1, String> {
     let (mut map, mut decoys) =
-        output::run_percolator_with_decoys(backend, pin, extra).map_err(|e| format!("{e}"))?;
+        output::run_percolator_with_decoys(memory, pin, extra).map_err(|e| format!("{e}"))?;
     crate::memory::mark_stage("rescoring");
     if cli.dia
         && crate::dia::refine_rt(pin, spectra, &|id: &str| {
@@ -282,7 +270,7 @@ fn rescore_pass1(
         })?
     {
         (map, decoys) =
-            output::run_percolator_with_decoys(backend, pin, extra).map_err(|e| format!("{e}"))?;
+            output::run_percolator_with_decoys(memory, pin, extra).map_err(|e| format!("{e}"))?;
         crate::memory::mark_stage("rescoring after the RT refit");
     }
     let path = output::decoy_results_path(pin);

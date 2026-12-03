@@ -51,7 +51,7 @@ pub(crate) const COLUMNS: [&str; 16] = [
     "dia_sum_gain",
 ];
 
-const HALF_CYCLES: usize = 5;
+pub(crate) const HALF_CYCLES: usize = 5;
 const TOP_FRAGMENTS: usize = 6;
 const MIN_ION_LEN: usize = 3;
 const COELUTE_MIN_CORR: f64 = 0.6;
@@ -392,7 +392,7 @@ fn median_mut(v: &mut [f64]) -> f64 {
     }
 }
 
-type WindowKey = (usize, i64, Option<(u32, u32)>);
+type WindowKey = (usize, i64, i64, Option<(u32, u32)>);
 
 /// The m/z at which a fragment of theoretical m/z `mz` is looked up in a run whose fragment peaks
 /// sit `shift_ppm` off (observed − theoretical, relative to the theoretical m/z).
@@ -458,8 +458,11 @@ pub(crate) fn windows(
         std::collections::BTreeMap::new();
     for (i, s) in spectra.iter().enumerate() {
         let t = s.isolation_target_mz.unwrap_or(s.precursor_mz);
+        let width =
+            s.isolation_lower_offset.unwrap_or(0.0) + s.isolation_upper_offset.unwrap_or(0.0);
+        let centi = |x: f64| (x * 100.0).round() as i64;
         by_window
-            .entry((run_of(i), (t * 100.0).round() as i64, s.mobility_window))
+            .entry((run_of(i), centi(t), centi(width), s.mobility_window))
             .or_default()
             .push(i as u32);
     }
@@ -478,7 +481,11 @@ pub(crate) fn windows(
 
 /// The scans of `spec`'s isolation window within [`HALF_CYCLES`] of it, as spectrum indices in
 /// retention-time order, and the position of `spec` among them.
-fn neighbours<'a>(slot: &[(u32, u32)], windows: &'a [Vec<u32>], spec: usize) -> (&'a [u32], usize) {
+pub(crate) fn neighbours<'a>(
+    slot: &[(u32, u32)],
+    windows: &'a [Vec<u32>],
+    spec: usize,
+) -> (&'a [u32], usize) {
     let (w, p) = slot[spec];
     let win = &windows[w as usize];
     let (p, lo) = (p as usize, (p as usize).saturating_sub(HALF_CYCLES));

@@ -1360,7 +1360,13 @@ counts; q = decoys / targets at or above a group's score, with a running minimum
 loses to its own decoy gets q = 1.
 
 Columns: `protein_group lead accessions families peptides unique_peptides razor_peptides psms
-best_score protein_q subsumed`. `lead` is the group's reference entry; `peptides`,
+best_score protein_q subsumed`. `lead` is the group's lead accession, chosen among the accessions its PSMs name: an entry
+that is not a contaminant comes first, then a reference entry (not an isoform, variant or chain), then the entry with the
+most accepted peptides, then the first in sort order. A group whose peptides are explained equally by a target entry and
+by a contaminant copy of it (contaminant lists repeat human keratins, peroxiredoxins and other common proteins) is
+reported under the target entry; `accessions` keeps both, sorted. A contaminant entry is one whose accession, or the
+accession field of a `db|ACCESSION|NAME` identifier, starts with `CONTAMINANT_`, `CONTAM_`, `CON__` or `Cont_` (any
+case). `peptides`,
 `unique_peptides` and `razor_peptides` count the peptides with a PSM at its cutoff (`--psm-fdr`, or
 `--proteoform-fdr` for variant-class PSMs), and `psms` those PSMs. The filtered TSV gains
 `protein_group` and `protein_q`. With `--protein-fdr`, the filtered TSV and the proteoform table
@@ -3084,7 +3090,8 @@ protein groups once over every run's PSMs, then:
 
 - `quantms.pg.parquet` holds the groups at or below `--protein-fdr` (default 0.01), with the
   decoy groups at the cut, and `feature_counts` (features of the group's unique peptides, and
-  all). `contaminant` is true for groups with a `CONTAMINANT_` accession.
+  all). `contaminant` is true for groups whose lead is a contaminant entry, so only groups that no target entry
+  explains ([protein groups](#protein-groups-and-protein-fdr)); decoy groups follow the same rule.
 - **Default protein quantities** (QPX 1.1 flattened rows, footer `andes_protein_quant_version`
   1.0). A group with quantified features has one row per quantification unit and label: the unit
   is a run with label `LFQ` (label-free), a run with one row per label (`--label` pairs), or a plex
@@ -4105,7 +4112,7 @@ here only where the value is a fixed choice rather than a documented option.
 | MS2 table peaks | 100 most intense per scan | `quant_run.rs:54` | `<stem>.ms2.parquet` content | no | No recorded evidence |
 | MBR validation q | 0.01 | `output/src/mbr.rs:126` | threshold at which the validation is always reported | no | Convention |
 | Reference-sharing cap | 8 | `output/src/isobaric.rs:19` | references named on a variant-class row | no | Output size bound |
-| Contaminant prefix | `CONTAMINANT_` | `output/src/protein/groups.rs:28` | proteins flagged as contaminants | no | Naming convention |
+| Contaminant prefixes | `CONTAMINANT_`, `CONTAM_`, `CON__`, `Cont_` | `output/src/protein/inference.rs:497` | proteins flagged as contaminants, lead choice | no | Naming conventions |
 | Random seeds | 42 (decoys, MBR, Percolator) | `search/src/decoy.rs:52`, `quant_cmd.rs:58`, `percolator.rs:295` | reproducibility | `--decoy-seed`, `--seed` | Fixed for reproducibility |
 
 ---

@@ -51,7 +51,7 @@ pub(crate) const COLUMNS: [&str; 16] = [
     "dia_sum_gain",
 ];
 
-const HALF_CYCLES: usize = 5;
+pub(crate) const HALF_CYCLES: usize = 5;
 const TOP_FRAGMENTS: usize = 6;
 const MIN_ION_LEN: usize = 3;
 const COELUTE_MIN_CORR: f64 = 0.6;
@@ -478,7 +478,11 @@ pub(crate) fn windows(
 
 /// The scans of `spec`'s isolation window within [`HALF_CYCLES`] of it, as spectrum indices in
 /// retention-time order, and the position of `spec` among them.
-fn neighbours<'a>(slot: &[(u32, u32)], windows: &'a [Vec<u32>], spec: usize) -> (&'a [u32], usize) {
+pub(crate) fn neighbours<'a>(
+    slot: &[(u32, u32)],
+    windows: &'a [Vec<u32>],
+    spec: usize,
+) -> (&'a [u32], usize) {
     let (w, p) = slot[spec];
     let win = &windows[w as usize];
     let (p, lo) = (p as usize, (p as usize).saturating_sub(HALF_CYCLES));

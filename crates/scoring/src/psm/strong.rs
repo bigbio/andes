@@ -436,10 +436,28 @@ impl OnlineStats {
         }
         (self.m2 / self.n as f64).sqrt().max(1e-6)
     }
+
+    /// Whether the scores spread around their mean: a population standard deviation above
+    /// [`STRONG_CAL_MIN_RELATIVE_SPREAD`] times the larger of the mean's magnitude and 1. A
+    /// spectrum whose candidates are all copies of one peptidoform (one peptide in many
+    /// proteins) pushes one score many times and has no spread.
+    pub fn has_spread(&self) -> bool {
+        self.n >= 2
+            && (self.m2 / self.n as f64).sqrt()
+                > STRONG_CAL_MIN_RELATIVE_SPREAD * self.mean.abs().max(1.0)
+    }
 }
 
+/// Smallest standard deviation, relative to the larger of the mean's magnitude and 1, that a
+/// set of strong scores must have to calibrate against: below it the scores are one repeated
+/// value up to float rounding, and a z-score would divide by rounding noise.
+pub const STRONG_CAL_MIN_RELATIVE_SPREAD: f64 = 1e-9;
+
+/// The strong score as a z-score against the spectrum's null of candidate scores; the score
+/// itself when the null holds fewer than [`STRONG_CAL_MIN_CANDIDATES`] scores or has no spread
+/// ([`OnlineStats::has_spread`]), as neither gives a usable scale.
 pub fn strong_score_zscore(score: f32, null: &OnlineStats) -> f32 {
-    if null.n < STRONG_CAL_MIN_CANDIDATES as u64 {
+    if null.n < STRONG_CAL_MIN_CANDIDATES as u64 || !null.has_spread() {
         return score;
     }
     ((f64::from(score) - null.mean()) / null.population_stdev()) as f32
@@ -475,7 +493,7 @@ pub fn strong_score_calibrated_loo(retained_strong: &[f32], this: f32) -> f32 {
     let var_others = (ss / n_others).max(0.0);
     let scale = mean_others.abs().max(1.0);
     let sigma = var_others.sqrt();
-    if sigma <= 1e-9 * scale {
+    if sigma <= STRONG_CAL_MIN_RELATIVE_SPREAD * scale {
         return 0.0;
     }
     ((this_d - mean_others) / sigma) as f32

@@ -90,8 +90,12 @@ Native views at the same build: raw `quantity` 63,229 / 0.224 / 0.298 / 0.242 (Q
 - Native rescoring reports 0.5-0.7 % fewer precursors in ≥ 3 runs and 1.2 % fewer in all six runs,
   at equal or lower error on both modules. One seed per arm.
 - Precursors in all six runs are lower than the 2026-11-05 table (41,370 / 24,393) with either
-  rescorer, so that drop comes from changes on main since `09e1c00d`, not from the rescoring. The
-  table above keeps the `09e1c00d` values until it is re-run in full.
+  rescorer. The drop comes from per-acceptor-run transfer strata (#370): with 2 to 16 runs, each
+  run's own decoys set its transfer q-value. On QExactive this costs about 4,300 precursors in all
+  six runs, while precursors in ≥ 3 runs and the ratio error stay level and the entrapment FDP
+  of precursors in ≥ 3 runs stays below 0.4 %;
+  without it, false transfers into the blank run of PXD016921 are about 5× higher. The table
+  above keeps the `09e1c00d` values until it is re-run in full.
 
 ### Against the ProteoBench leaderboard
 

@@ -218,10 +218,19 @@ fn repeated_peptide_inputs(copies: u32) -> (Spectrum, SearchIndex) {
     (spectrum, idx)
 }
 
+/// The fixture's precursor is checked against a hand-computed value: `LLHTGEK` from the
+/// monoisotopic residue masses of Unimod (L 113.084064, H 137.058912, T 101.047679,
+/// G 57.021464, E 129.042593, K 128.094963) plus water 18.010565 is 796.444304 Da, and
+/// `[M+2H]2+` with the CODATA 2022 proton mass 1.0072764665789 Da is at m/z 399.229428.
 #[test]
 fn a_peptide_repeated_in_many_proteins_keeps_its_strong_score_uncalibrated() {
     let copies = STRONG_CAL_MIN_CANDIDATES + 20;
     let (spectrum, idx) = repeated_peptide_inputs(copies);
+    assert!(
+        (spectrum.precursor_mz - 399.229428).abs() < 1e-5,
+        "precursor m/z {} of LLHTGEK 2+",
+        spectrum.precursor_mz
+    );
     let scorer = scorer();
     let mut params = SearchParams::default_tryptic(aa_set());
     params.precursor_tolerance =

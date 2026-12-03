@@ -2067,6 +2067,35 @@ left in place.
 with one that has them, naming the older PIN: its rows carry no fragment evidence to fill in,
 so search that run again.
 
+**The match table as Parquet.** Every `--xl` search also writes `<base>.xl.csms.parquet`
+(schema key `andes.xl_csms.schema`). It has one row per spectrum with a match, decoys
+included, and so the same rows as `<base>.xl.tsv`, but keyed by `run` and `spectrum` (its
+title), with `spec_id` (the PIN's), `scan` and `rt_s`. Further columns:
+
+- `charge`, `precursor_mass`, `mono_mz` (the monoisotopic ion of the matched pair),
+  `isotope` and `precursor_err_ppm`;
+- `crosslinker`, `class`, `link` and `pair_kind`;
+- the scores `pair_score`, `score`, `score_source` and `search_score`, and the match's
+  `q_value`;
+- `formula_c`, `formula_h`, `formula_n`, `formula_o` and `formula_s`;
+- per peptide (`alpha_` and `beta_`): `peptide` (bare), `peptidoform` (with its
+  modifications), the 1-based `site`, `site_kind`, `site_margin`, `proteins` (joined by `;`),
+  `decoy` and `score`;
+- `residue_pair` and `protein_pair` with their q-values (`residue_pair_q`, and
+  `protein_pair_q` for inter-protein links).
+
+A null is an `NA` of the TSV, an unscored match's `-inf` score, or a link-site margin that
+is not finite. Decoy residue and protein pairs have q-values of their own, so a reader that
+accepts cross-links also requires `class` `TT`. A match without a `q_value` (unscored, or an
+`inter_ambiguous` near copy) has no `residue_pair_q` or `protein_pair_q` either, even when an
+eligible match shares its pair, and only an inter-protein match has a `protein_pair_q`. `run` is the spectrum file's name without its
+extensions (`a.mzML.gz` is `a`), as in the quantification tables, and `formula_c` to
+`formula_s` are the elemental formula of the cross-linked pair (a linker defined by a mass
+alone counts as averagine atoms of that mass).
+This table, the cross-link TSVs, the cross-link PIN and the CSM table of
+`andes cohort xl-fdr` are written beside their path and renamed into place, so a run that
+stops leaves none of them half-written for a later step to read.
+
 ---
 
 ### Cross-link quantification (`--xl --lfq`, experimental)

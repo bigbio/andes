@@ -9,28 +9,14 @@
 use std::collections::BTreeMap;
 
 use model::mass::PROTON;
-use model::peptide::Peptide;
-use quant::formula::Formula;
-use search::crosslinks::{Csm, PeptideHit, XlPeptide};
-use xl::crosslinker::Crosslinker;
+use search::crosslinks::Csm;
 use xl::decoy::PairClass;
 
 use super::accept::{self, CohortFdr};
 use super::{Search, Settings, ENVELOPE_ISOTOPES, ISOTOPE_COVERAGE, MAX_ISOTOPES, MIN_ISOTOPES};
 use crate::quant::run::RunMs1;
+pub(crate) use crate::xl::csms::{pair_formula, peptide_formula, side_of, Side};
 use crate::xl::fdr::XlRun;
-
-/// One peptide of a cross-linked pair with its link site.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Side {
-    /// The peptide with its modifications, without the link.
-    pub(crate) peptide: String,
-    pub(crate) bare: String,
-    /// The linked residue, 1-based within the peptide.
-    pub(crate) site: usize,
-    /// `nterm` or `cterm` for a link on a terminus, else the linked residue.
-    pub(crate) site_kind: String,
-}
 
 /// A cross-linked peptide pair: the linker and both peptides with their modifications.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,33 +77,6 @@ pub(crate) struct Library {
     pub(crate) matches: Vec<Match>,
 }
 
-/// The peptide with its modifications as `to_proforma` writes it, without the flanking residues.
-fn peptidoform(p: &Peptide) -> String {
-    let s = p.to_proforma();
-    s.get(2..s.len().saturating_sub(2))
-        .unwrap_or(&s)
-        .to_string()
-}
-
-fn side_of(hit: &PeptideHit, p: &XlPeptide) -> Side {
-    let site_kind = if hit.site.n_term {
-        "nterm".to_string()
-    } else if hit.site.c_term {
-        "cterm".to_string()
-    } else {
-        p.peptide
-            .residues
-            .get(hit.site.pos)
-            .map_or("NA".to_string(), |aa| (aa.residue as char).to_string())
-    };
-    Side {
-        peptide: peptidoform(&p.peptide),
-        bare: String::from_utf8_lossy(&p.bare()).into_owned(),
-        site: hit.site.pos + 1,
-        site_kind,
-    }
-}
-
 fn side_key(s: &Side) -> String {
     let terminus = match s.site_kind.as_str() {
         "nterm" => "n",
@@ -125,27 +84,6 @@ fn side_key(s: &Side) -> String {
         _ => "",
     };
     format!("{}@{}{terminus}", s.peptide, s.site)
-}
-
-pub(super) fn peptide_formula(p: &Peptide) -> Formula {
-    Formula::peptide(
-        p.residues
-            .iter()
-            .map(|aa| (aa.residue, aa.mod_.map_or(0.0, |m| m.mass_delta))),
-    )
-}
-
-/// The elemental formula of a cross-linked pair: both peptides and the intact link. A linker
-/// that is defined by a mass alone adds averagine atoms of that mass.
-fn pair_formula(a: &Peptide, b: &Peptide, linker: &Crosslinker) -> Formula {
-    let mut f = peptide_formula(a);
-    f.add(peptide_formula(b));
-    match &linker.composition {
-        Some(e) => f.add_elements(e),
-        None if linker.intact >= 0.0 => f.add(Formula::averagine(linker.intact)),
-        None => f.sub_saturating(Formula::averagine(-linker.intact)),
-    }
-    f
 }
 
 /// The leading isotopes of `full` that hold `ISOTOPE_COVERAGE` of it (between `MIN_ISOTOPES`

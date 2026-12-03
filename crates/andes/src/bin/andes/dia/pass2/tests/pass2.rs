@@ -18,6 +18,7 @@ fn nominee(decoy: bool, llr: f64, ions: Vec<(f64, f32)>) -> Nominee {
         proteins: "P1".into(),
         spec_id: "s_1_1".into(),
         xfer: false,
+        anchor_rt: f64::NAN,
     }
 }
 
@@ -277,11 +278,25 @@ fn xfer_column_marks_transferred_rows() {
             .collect(),
         joint: vec![vec![0.0; 3]; crate::dia::joint::COLUMNS.len()],
         quant: vec![
-            RowQuant::default(),
+            RowQuant {
+                ions: Some(IonQuant {
+                    n: 2,
+                    area: [3.0; TOP_IONS],
+                    background: [1.0; TOP_IONS],
+                    corr: [0.5; TOP_IONS],
+                }),
+                ..RowQuant::default()
+            },
             RowQuant {
                 frag: Some(5.0),
                 n_frag: 2,
                 ms1: Some(7.0),
+                ions: Some(IonQuant {
+                    n: 1,
+                    ..IonQuant::default()
+                }),
+                place: Some(output::dia::pass2::QuantPlace { window: 4, rt_min: [1.0, 1.5] }),
+                ion_own: Some([0.25; TOP_IONS]),
             },
             RowQuant::default(),
         ],
@@ -294,7 +309,66 @@ fn xfer_column_marks_transferred_rows() {
     assert_eq!(t.quant_frag, vec![None, Some(5.0), None]);
     assert_eq!(t.quant_ms1, vec![None, Some(7.0), None]);
     assert_eq!(t.quant_n_frag, vec![0, 2, 0]);
+    assert_eq!(t.quant_ions.rows(), 3);
+    assert_eq!(t.quant_ions.row(0).len(), 2);
+    assert_eq!(t.quant_ions.area, vec![3.0, 3.0]);
+    assert!(t.quant_ions.own.iter().all(|o| o.is_nan()), "a row without a mixture fit has no own share");
+    assert_eq!(t.quant_ions.mz[0], 300.0, "ions carry the nominee's m/z");
+    assert!(t.quant_ions.mz[1].is_nan(), "an ion beyond the nominee's list has none");
+    assert_eq!(t.quant_place[1].map(|p| p.window), Some(4));
+    assert_eq!(t.quant_place[0], None);
+    assert!(t.quant_ions.row(1).is_empty(), "a decoy row has no per-ion quantities");
+    assert!(t.quant_ions.row(2).is_empty());
     assert!(t.features.iter().all(|(n, _)| !n.starts_with("quant")));
+}
+
+#[test]
+fn ion_correlations_follow_the_shared_elution_profile() {
+    let g = gauss(41, 20.0, 2.0);
+    let valid = [true; 41];
+    let mut traces: Vec<Vec<f32>> = (0..4)
+        .map(|j| g.iter().map(|v| v * 100.0 * (j + 1) as f32).collect())
+        .collect();
+    traces.push(gauss(41, 26.0, 2.0).iter().map(|v| v * 100.0).collect());
+    let c = ion_correlations(&traces, &valid, 20, 6);
+    assert!(c[..4].iter().all(|&r| r > 0.95), "{c:?}");
+    assert!(c[4] < c[0], "an ion eluting elsewhere correlates less: {c:?}");
+    assert_eq!(ion_correlations(&traces, &[false; 41], 20, 6), vec![0.0; 5]);
+    let a = ion_areas(&traces, &valid, 17..24, 3);
+    let (frag, n) = fragment_sum(&a);
+    assert_eq!(n, 5);
+    let want: f64 = a.iter().flatten().map(|x| x.0).sum();
+    assert!((frag.unwrap() - want).abs() < 1e-9 * want);
+}
+
+#[test]
+fn quantity_window_moves_onto_the_co_eluting_ions() {
+    let valid = [true; CYCLES];
+    let mut traces: Vec<Vec<f32>> = (0..CO_ELUTING_IONS)
+        .map(|_| gauss(CYCLES, 31.0, 1.5).iter().map(|v| v * 100.0).collect())
+        .collect();
+    traces.extend((0..4).map(|_| gauss(CYCLES, 29.0, 1.0).iter().map(|v| v * 2000.0).collect::<Vec<f32>>()));
+    let mut corr = vec![0.9; CO_ELUTING_IONS];
+    corr.extend([0.1; 4]);
+    let first = 27..32;
+    let areas = ion_areas(&traces, &valid, first.clone(), 2);
+    assert_eq!(recentred(&traces, &valid, &areas, &corr, first.clone(), 2), 29..34);
+    let low: Vec<f64> = corr.iter().map(|c| 1.0 - c).collect();
+    assert_eq!(
+        recentred(&traces, &valid, &areas, &low, first.clone(), 2),
+        first,
+        "on the interfering ions the apex stays"
+    );
+    let mut cut = valid;
+    cut[33] = false;
+    assert_eq!(
+        recentred(&traces, &cut, &areas, &corr, first.clone(), 2),
+        first,
+        "a moved window must stay inside the traced cycles"
+    );
+    let flat = vec![vec![0f32; CYCLES]; 12];
+    let none = ion_areas(&flat, &valid, first.clone(), 2);
+    assert_eq!(recentred(&flat, &valid, &none, &corr, first.clone(), 2), first, "no signal: no move");
 }
 
 /// Gaussian elution profile over `cycles` cycles, apex at `apex`, sd `sd` cycles.
@@ -417,6 +491,12 @@ fn transferred_row_at_window_edge_is_missing() {
     assert_eq!(t.rt(&w, win.start + 3), rt[33], "the window is centred on the trace maximum");
     assert_eq!(q.n_frag, 6);
     assert!(q.frag.is_some_and(|v| v > 0.0));
+    let ions = q.ions.unwrap();
+    assert_eq!(usize::from(ions.n), n.ions.len().min(TOP_IONS));
+    let top: f64 = (0..usize::from(ions.n).min(QUANT_TOP_FRAGMENTS))
+        .map(|j| f64::from(ions.area[j]))
+        .sum();
+    assert!((top - q.frag.unwrap()).abs() <= 1e-5 * top, "per-ion areas sum to the quantity");
 }
 
 #[test]
@@ -460,4 +540,51 @@ fn ridge_recovers_a_linear_rt_map() {
     for (n, c) in noms.iter().zip(&cal) {
         assert!((n.apex_rt - c).abs() < 0.05, "{} vs {}", n.apex_rt, c);
     }
+}
+
+/// A trace of 4 ions with a strong peak near cycle 20, each ion's apex `shift` cycles after the
+/// previous one's, and a weaker co-eluting one at cycle 50.
+fn two_peak_trace(shift: f32) -> (Trace, [f64; CYCLES]) {
+    let mut x = vec![[0f32; TOP_IONS]; CYCLES];
+    for (k, row) in x.iter_mut().enumerate() {
+        let b = 30.0 * (-((k as f32 - 50.0) / 1.5).powi(2)).exp();
+        for (j, v) in row.iter_mut().take(4).enumerate() {
+            let a = 100.0 * (-((k as f32 - 18.0 - shift * j as f32) / 1.5).powi(2)).exp();
+            *v = a + b;
+        }
+    }
+    let mut tt = [0f64; CYCLES];
+    for (k, t) in tt.iter_mut().enumerate() {
+        *t = 10.0 + 0.01 * k as f64;
+    }
+    let t = Trace {
+        c0: 0,
+        valid: [true; CYCLES],
+        x,
+        peak: vec![[u32::MAX; TOP_IONS]; CYCLES],
+    };
+    (t, tt)
+}
+
+#[test]
+fn quantity_window_moves_to_an_anchor_where_the_ions_co_elute_better() {
+    let (t, tt) = two_peak_trace(1.5);
+    let (own, win) = row_quantity(&t, 4, 20, 2);
+    let win = win.unwrap();
+    assert!(!win.contains(&49));
+    let (moved, at) = anchor::moved_to_anchor(&t, 4, &tt, tt[49], 2, &own, Some(&win)).unwrap();
+    assert!(at.contains(&50), "{at:?}");
+    assert!(moved.frag.unwrap() < own.frag.unwrap());
+    let inside = (win.start + win.end) / 2;
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, tt[inside], 2, &own, Some(&win)).is_none());
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, tt[49], 2, &own, None).is_none());
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, f64::NAN, 2, &own, Some(&win)).is_none());
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, 99.0, 2, &own, Some(&win)).is_none());
+}
+
+#[test]
+fn quantity_window_stays_where_the_ions_co_elute_as_well() {
+    let (t, tt) = two_peak_trace(0.0);
+    let (own, win) = row_quantity(&t, 4, 20, 2);
+    assert!(anchor::moved_to_anchor(&t, 4, &tt, tt[49], 2, &own, win.as_ref()).is_none());
 }

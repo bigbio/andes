@@ -1,0 +1,74 @@
+{
+ "dataset": "transfer_cdi_matzinger",
+ "group": null,
+ "andes": "andes 0.4.0",
+ "commit": "02a50ae",
+ "binary_sha256": "c36cdaa8956d9eff3cdceed229237701d588013ffa3233a54febf132782af3ab",
+ "date": "2026-11-30",
+ "threads": 4,
+ "host": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "logical_cores": 4,
+  "memory_gb": 15.7,
+  "os": "Linux 6.18.44-fc-v880"
+ },
+ "runs": 6,
+ "steps": {
+  "search": {
+   "exit": 0,
+   "wall_s": 99.9,
+   "cpu_s": 301.4,
+   "max_rss_mb": 2836.0,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --output-pin $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/search.pin"
+  },
+  "fdr": {
+   "exit": 0,
+   "wall_s": 1.7,
+   "cpu_s": 2.7,
+   "max_rss_mb": 185.2,
+   "command": "andes cohort xl-fdr $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/search.xl.tsv --output $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/cohort"
+  },
+  "quant": {
+   "exit": 0,
+   "wall_s": 334.4,
+   "cpu_s": 1189.2,
+   "max_rss_mb": 3792.7,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/cohort --sdrf $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/samples.sdrf.tsv --quant-transfer-fdr 0.05 --output-pin $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/quant.pin"
+  },
+  "quant_t0.01": {
+   "exit": 0,
+   "wall_s": 332.9,
+   "cpu_s": 1181.1,
+   "max_rss_mb": 4134.0,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/cohort --sdrf $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/samples.sdrf.tsv --quant-transfer-fdr 0.01 --output-pin $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/quant_t0.01.pin"
+  },
+  "quant_t0.1": {
+   "exit": 0,
+   "wall_s": 341.9,
+   "cpu_s": 1212.0,
+   "max_rss_mb": 3894.6,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/cohort --sdrf $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/samples.sdrf.tsv --quant-transfer-fdr 0.1 --output-pin $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/quant_t0.1.pin"
+  },
+  "quant_t0.2": {
+   "exit": 0,
+   "wall_s": 349.3,
+   "cpu_s": 1235.5,
+   "max_rss_mb": 4092.1,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/cohort --sdrf $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/samples.sdrf.tsv --quant-transfer-fdr 0.2 --output-pin $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/quant_t0.2.pin"
+  },
+  "quant_t0.5": {
+   "exit": 0,
+   "wall_s": 332.5,
+   "cpu_s": 1166.8,
+   "max_rss_mb": 4064.9,
+   "command": "andes --spectrum $XLBENCH_DATA/raw/20210203_QExHFX3_RSLC10_DSSO_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_DSSO_mainlib_rep3.raw --spectrum $XLBENCH_DATA/raw/20210122_QExHFX2_RSLC3_CDI_mainlib_rep1.raw --spectrum $XLBENCH_DATA/raw/20210315_QExHFX2_RSLC3_CDI_mainlib_rep2.raw --spectrum $XLBENCH_DATA/raw/20210319_QExHFX2_RSLC3_CDI_mainlib_rep3.raw --database $XLBENCH_DATA/db/Ribosome_EColi_SG_AND_human_abundant500excl-ribosomal_671sequences.fasta --xl DSSO --threads 4 --lfq --mbr --xl-fdr 0.01 --xl-cohort-fdr $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/cohort --sdrf $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/samples.sdrf.tsv --quant-transfer-fdr 0.5 --output-pin $XLBENCH_DATA/results/sample/transfer_cdi_matzinger/quant_t0.5.pin"
+  }
+ },
+ "features_sha256": "6e44e48d23684ac3befc813142dada8c3199f644c62a6355979fb4aaaebaec7c",
+ "sweep_features_sha256": {
+  "0.01": "e6864bb2ea23617107df32c82c69503d439f272a4f5bb750c748a44597c3c830",
+  "0.1": "06b37ab764aa1b5d405779f8a16845fbb2326e892f5c9bf809a47cb0d543abb0",
+  "0.2": "8ff77a4445173a76257107c6ce1aac9163ac92cf22e491739879a57c14d96a1d",
+  "0.5": "8ff77a4445173a76257107c6ce1aac9163ac92cf22e491739879a57c14d96a1d"
+ }
+}

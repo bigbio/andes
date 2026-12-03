@@ -8,6 +8,27 @@ pub(super) const CV_ANALYZER_LINEAR_ION_TRAP: &str = "MS:1000291";
 pub(super) const CV_ANALYZER_ORBITRAP: &str = "MS:1000484";
 pub(super) const CV_ANALYZER_FTICR: &str = "MS:1000079";
 pub(super) const CV_ANALYZER_TOF: &str = "MS:1000084";
+/// Axial ejection linear ion trap (a child of linear ion trap), the trap of SCIEX QTRAP models.
+pub(super) const CV_ANALYZER_AXIAL_LIT: &str = "MS:1000078";
+/// Every specific mass analyzer type: the descendants of the generic "mass analyzer type"
+/// (MS:1000443) in the PSI-MS CV. A configuration that declares one of these names its analyzer;
+/// one that declares only MS:1000443, or nothing, leaves it to the model term.
+pub(super) const CV_ANALYZER_TYPES: [&str; 14] = [
+    "MS:1000078",
+    "MS:1000079",
+    "MS:1000080",
+    "MS:1000081",
+    "MS:1000082",
+    "MS:1000083",
+    "MS:1000084",
+    "MS:1000254",
+    "MS:1000264",
+    "MS:1000284",
+    "MS:1000288",
+    "MS:1000291",
+    "MS:1000484",
+    "MS:1003379",
+];
 
 pub(super) const CV_MODEL_Q_EXACTIVE: &str = "MS:1001911";
 pub(super) const CV_MODEL_Q_EXACTIVE_HF: &str = "MS:1002523";
@@ -15,6 +36,23 @@ pub(super) const CV_MODEL_Q_EXACTIVE_HF_X: &str = "MS:1002634";
 pub(super) const CV_MODEL_Q_EXACTIVE_PLUS: &str = "MS:1002877";
 pub(super) const CV_MODEL_ORBITRAP_FUSION: &str = "MS:1002416";
 pub(super) const CV_MODEL_ORBITRAP_ASTRAL: &str = "MS:1003378";
+/// The brand-level SCIEX model term, which SCIEX's own mzML converter writes in place of the
+/// model. It is the parent of every SCIEX model, QTRAP and triple quadrupoles included, so it
+/// implies time-of-flight only when the configuration declares no specific analyzer.
+pub(super) const CV_MODEL_SCIEX: &str = "MS:1000121";
+/// SCIEX quadrupole time-of-flight models: TripleTOF 4600, 5600, 5600+, 6600, 6600+, X500R
+/// QTOF, ZenoTOF 7600, 7600+ and 8600.
+pub(super) const CV_MODELS_SCIEX_QTOF: [&str; 9] = [
+    "MS:1002583",
+    "MS:1000932",
+    "MS:1002584",
+    "MS:1002533",
+    "MS:1003456",
+    "MS:1002674",
+    "MS:1003293",
+    "MS:1003444",
+    "MS:1003443",
+];
 
 pub(super) const CV_MS_LEVEL: &str = "MS:1000511";
 pub(super) const CV_SCAN_TIME: &str = "MS:1000016";

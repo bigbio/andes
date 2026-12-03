@@ -104,11 +104,20 @@ fn dia_ms1_gate_reads_neighbouring_survey_scans() {
         .unwrap();
     assert!((e - 7.0).abs() < 1e-3, "{e}");
     assert_eq!(prepared.dia_ms1_error_ppm(Some(20.0), 650.0, 25.0), None);
+    let unshifted = prepared.take_dia_ms1();
+    prepared.set_dia_ms1(unshifted.clone());
     prepared.shift_dia_ms1_ppm(7.0);
     let e = prepared
         .dia_ms1_error_ppm(Some(20.0), 600.0 * (1.0 - 7e-6), 25.0)
         .unwrap();
     assert!(e.abs() < 1e-3, "{e}");
+    let mut transfer = unshifted;
+    model::scan::recentre_ms1_ppm(&mut transfer, 7.0);
+    assert_eq!(
+        prepared.take_dia_ms1(),
+        transfer,
+        "the study transfer's re-read MS1 is recentred exactly as the search's own MS1"
+    );
 }
 
 #[test]

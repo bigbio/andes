@@ -31,11 +31,20 @@
 //! Finalize also writes `<base>.dia_quant.parquet` (`output::dia::quantities`): every target
 //! precursor of a run at reported q <= `--quant-fdr` with its pass-2 quantities, own and
 //! transferred rows alike (one row per peptide and charge, the lowest q), nothing below it.
-//! `quantity` is the [`DEFAULT_QUANTITY`] arm; `quantity_normalized` divides it by the run's
-//! median-level factor, `2^d` with `d` the median over the precursors quantified in every
-//! normalised run of the run's log2 quantity minus the precursor's mean over those runs. A run
-//! that shares too few quantified precursors with the others (fewer than
-//! [`MIN_SHARED_PRECURSORS`] in every remaining run) is dropped from the shared set one at a
+//! The fragment quantity is chosen across the study ([`study_fragment_quantities`]): of a
+//! precursor's top predicted ions, the [`STUDY_QUANT_IONS`] with the highest median co-elution
+//! correlation over its reported runs are summed (areas above background), the same ions in
+//! every run; ions that are mostly another reported precursor's signal ([`shared_ions`]) are
+//! ranked after the others. `quantity` is the [`DEFAULT_QUANTITY`] arm; `quantity_normalized` divides it by
+//! the run's factor at the row's apex retention time. Over the precursors quantified in every
+//! normalised run, a run's deviation is its log2 quantity minus the precursor's mean over those
+//! runs; the run's log2 factor is the median deviation in each of B equal-count retention-time
+//! bins, linearly interpolated between bin centres (B = 1: one median-level factor). B is
+//! chosen from the data by two-fold cross-validation. The factors are then refitted over the
+//! more stable half of those precursors, so precursors that change between conditions do not
+//! pull them ([`normalisation`]). A
+//! run that shares too few quantified precursors with the others (fewer than
+//! [`normalisation::MIN_SHARED_PRECURSORS`] in every remaining run) is dropped from the shared set one at a
 //! time, fewest shared first, and left unscaled.
 
 use std::collections::{BTreeSet, HashSet};
@@ -48,6 +57,10 @@ use output::dia::pass2::{
 use output::dia::quantities::{write_dia_quant, DiaQuantRow};
 use output::PercolatorBackend;
 use rayon::prelude::*;
+
+mod normalisation;
+mod shared_ions;
+pub(crate) use normalisation::normalise;
 
 /// Subdirectory of the quant directory with every DIA run's pass-1 PIN and pass-2 table.
 pub(crate) const PASS2_DIR: &str = "dia_pass2";
@@ -87,8 +100,12 @@ impl QuantArm {
 const QUANT_ARMS: [QuantArm; 2] = [QuantArm::Fragment, QuantArm::Ms1];
 /// The arm reported as `quantity` (and normalised).
 pub(crate) const DEFAULT_QUANTITY: QuantArm = QuantArm::Fragment;
-/// Precursors quantified in every normalised run that median-level normalisation needs.
-const MIN_SHARED_PRECURSORS: usize = 20;
+/// Ions summed into a precursor's study fragment quantity: those with the highest median
+/// co-elution correlation over its reported runs.
+const STUDY_QUANT_IONS: usize = crate::dia::pass2::CO_ELUTING_IONS;
+/// An ion whose median own share is below this is mostly another precursor's signal: the
+/// majority of its expected area is not the precursor's.
+const OWN_MAJORITY: f64 = 0.5;
 /// Metadata key of the DIA quantity table naming the default arm.
 const DEFAULT_ARM_KEY: &str = "andes.dia_quant.default";
 
@@ -101,11 +118,36 @@ pub(crate) struct QuantCandidate {
     transfer: bool,
     frag: Option<f64>,
     ms1: Option<f64>,
+    /// Per-ion (area above background, co-elution correlation), predicted intensity order.
+    ions: Vec<(f32, f32)>,
+    /// Per-ion m/z and predicted intensity (NaN below pass-2 schema 1.4).
+    ion_mz: Vec<f64>,
+    ion_pred: Vec<f32>,
+    /// Per-ion own share in the run's window mixture (NaN without one, and below schema 1.5).
+    ion_own: Vec<f32>,
+    place: Option<output::dia::pass2::QuantPlace>,
+    /// Apex retention time in the run (`p2_rtstar`, minutes; NaN without one).
+    rt_min: f32,
+}
+
+/// A reported row of the quantity table with its candidate's per-ion quantities.
+pub(crate) struct Reported {
+    pub(crate) row: DiaQuantRow,
+    pub(crate) ions: Vec<(f32, f32)>,
+    /// Own share of each ion in the run ([`shared_ions`]); empty means every ion is unshared.
+    pub(crate) own: Vec<f32>,
+    /// Own share of each ion in the run's window mixture; NaN or missing counts as 1.
+    pub(crate) mix: Vec<f32>,
+    /// m/z of each ion (NaN below pass-2 schema 1.4), the identity [`check_ion_identity`] checks.
+    pub(crate) mz: Vec<f64>,
+    pub(crate) rt_min: f32,
 }
 
 /// The target rows of a pass-2 table with their quantities.
 pub(crate) fn quant_candidates(t: &Pass2Table) -> Vec<QuantCandidate> {
     let xfer = t.feature(crate::dia::pass2::XFER_COLUMN);
+    let rt = t.feature(RTSTAR);
+    let q = &t.quant_ions;
     (0..t.len())
         .filter(|&i| !t.decoy[i])
         .map(|i| QuantCandidate {
@@ -116,6 +158,12 @@ pub(crate) fn quant_candidates(t: &Pass2Table) -> Vec<QuantCandidate> {
             transfer: xfer.is_some_and(|x| x[i] > 0.5),
             frag: t.quant_frag.get(i).copied().flatten(),
             ms1: t.quant_ms1.get(i).copied().flatten(),
+            ions: q.row(i).map(|k| (q.area[k], q.corr[k])).collect(),
+            ion_mz: q.row(i).map(|k| q.mz[k]).collect(),
+            ion_pred: q.row(i).map(|k| q.pred[k]).collect(),
+            ion_own: q.row(i).map(|k| q.own[k]).collect(),
+            place: t.quant_place.get(i).copied().flatten(),
+            rt_min: rt.map_or(f32::NAN, |v| v[i]),
         })
         .collect()
 }
@@ -127,7 +175,7 @@ pub(crate) fn reported_rows(
     cands: &[QuantCandidate],
     q: &std::collections::HashMap<String, output::PercolatorPsm>,
     max_q: f64,
-) -> Vec<DiaQuantRow> {
+) -> Vec<Reported> {
     let mut best: std::collections::BTreeMap<(&str, u8), (f64, &QuantCandidate)> =
         std::collections::BTreeMap::new();
     for c in cands {
@@ -148,103 +196,189 @@ pub(crate) fn reported_rows(
             *e = (p.q_value, c);
         }
     }
-    best.into_values()
-        .map(|(q_value, c)| DiaQuantRow {
-            filename: stem.to_string(),
-            peptide: c.peptide.clone(),
-            charge: c.charge,
-            proteins: c.proteins.clone(),
-            transfer: c.transfer,
-            q_value,
-            quantity: match DEFAULT_QUANTITY {
-                QuantArm::Fragment => c.frag,
-                QuantArm::Ms1 => c.ms1,
+    let chosen: Vec<(f64, &QuantCandidate)> = best.into_values().collect();
+    let areas: Vec<Vec<f32>> = chosen.iter().map(|(_, c)| c.ions.iter().map(|&(a, _)| a).collect()).collect();
+    let rows: Vec<shared_ions::RowIons> = chosen
+        .iter()
+        .zip(&areas)
+        .map(|((_, c), area)| shared_ions::RowIons {
+            place: c.place,
+            area,
+            mz: &c.ion_mz,
+            pred: &c.ion_pred,
+        })
+        .collect();
+    let own = shared_ions::own_shares(&rows);
+    drop(rows);
+    drop(areas);
+    chosen
+        .into_iter()
+        .zip(own)
+        .map(|((q_value, c), own)| Reported {
+            row: DiaQuantRow {
+                filename: stem.to_string(),
+                peptide: c.peptide.clone(),
+                charge: c.charge,
+                proteins: c.proteins.clone(),
+                transfer: c.transfer,
+                q_value,
+                quantity: match DEFAULT_QUANTITY {
+                    QuantArm::Fragment => c.frag,
+                    QuantArm::Ms1 => c.ms1,
+                },
+                quantity_frag: c.frag,
+                quantity_ms1: c.ms1,
+                quantity_normalized: None,
             },
-            quantity_frag: c.frag,
-            quantity_ms1: c.ms1,
-            quantity_normalized: None,
+            ions: c.ions.clone(),
+            own,
+            mix: c.ion_own.clone(),
+            mz: c.ion_mz.clone(),
+            rt_min: c.rt_min,
         })
         .collect()
 }
 
-/// Sets `quantity_normalized` of every row (module doc); returns each run's factor (`None`
-/// for a run left unscaled), runs by `stems` order.
-pub(crate) fn normalise(rows: &mut [DiaQuantRow], stems: &[String]) -> Vec<Option<f64>> {
-    use std::collections::BTreeMap;
-    let run_of: BTreeMap<&str, usize> = stems.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
-    let mut by_key: BTreeMap<(String, u8), Vec<(usize, f64)>> = BTreeMap::new();
-    for r in rows.iter() {
-        if let (Some(&run), Some(v)) = (run_of.get(r.filename.as_str()), r.quantity) {
-            if v > 0.0 && v.is_finite() {
-                by_key
-                    .entry((r.peptide.clone(), r.charge))
-                    .or_default()
-                    .push((run, v.log2()));
-            }
+/// Checks that every row of a precursor (peptide, charge) lists the same ions in the same
+/// order, by m/z, so that [`study_fragment_quantities`] can combine the runs by ion position.
+/// The ions are a run's top predicted fragments; runs searched with different fragment
+/// predictors (`--model`) can rank them differently. Rows without finite m/z (pass-2
+/// schema below 1.4) are not checked.
+pub(crate) fn check_ion_identity(rows: &[Reported]) -> Result<(), String> {
+    let mut first: std::collections::HashMap<(&str, u8), &Reported> = std::collections::HashMap::new();
+    for r in rows {
+        if r.mz.is_empty() || r.mz.iter().any(|m| !m.is_finite()) {
+            continue;
+        }
+        let e = first.entry((r.row.peptide.as_str(), r.row.charge)).or_insert(r);
+        if e.mz != r.mz {
+            return Err(format!(
+                "precursor {}/{}: runs {} and {} quantify different predicted fragments (m/z {:?} \
+                 and {:?}); finalize only runs searched with the same fragment predictor \
+                 (--model) and andes version",
+                r.row.peptide, r.row.charge, e.row.filename, r.row.filename, e.mz, r.mz
+            ));
         }
     }
-    let n_runs = stems.len();
-    let mut active: BTreeSet<usize> = by_key.values().flatten().map(|c| c.0).collect();
-    let shared = loop {
-        if active.len() < 2 {
-            break Vec::new();
+    Ok(())
+}
+
+/// Sets every row's fragment quantity (and `quantity` when it is the fragment arm) from its
+/// per-ion areas (module doc): per precursor (peptide, charge), its ions ranked by the median
+/// of their co-elution correlations over the rows that have them (predicted intensity order on
+/// ties), ions that are mostly another precursor's signal last, and the first
+/// [`STUDY_QUANT_IONS`] summed where their area is above 0 in the row. An ion is mostly another
+/// precursor's when the median of its own share over the rows that have it is below
+/// [`OWN_MAJORITY`] ([`shared_ions`]; a share without an estimate counts as 0). Each summed
+/// area is scaled by the median over the same rows of the ion's own share in its run's window
+/// mixture (pass 2; a share without a fit counts as 1). In a
+/// study with per-ion quantities, a row without them has no fragment quantity, so every
+/// quantity is a sum over the study's ions; in a study without any (pass-2 schema below 1.2)
+/// every row keeps its pass-2 quantity. A row whose selected ions have no area has none.
+/// Returns the rows whose quantity came from the selection and the precursors whose selected
+/// ions differ from the [`STUDY_QUANT_IONS`] best by correlation alone.
+pub(crate) fn study_fragment_quantities(rows: &mut [Reported]) -> (usize, usize) {
+    let with_ions = rows.iter().any(|r| !r.ions.is_empty());
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&rows[a].row, &rows[b].row);
+        (x.peptide.as_str(), x.charge).cmp(&(y.peptide.as_str(), y.charge))
+    });
+    let mut changed = 0;
+    let mut moved = 0;
+    let mut start = 0;
+    while start < order.len() {
+        let key = |i: usize| (rows[i].row.peptide.as_str(), rows[i].row.charge);
+        let end = start + order[start..].partition_point(|&i| key(i) == key(order[start]));
+        let group = &order[start..end];
+        start = end;
+        let n_ions = group.iter().map(|&i| rows[i].ions.len()).max().unwrap_or(0);
+        if n_ions == 0 && !with_ions {
+            continue;
         }
-        let shared: Vec<&Vec<(usize, f64)>> = by_key
-            .values()
-            .filter(|v| active.iter().all(|r| v.iter().any(|c| c.0 == *r)))
+        let rank: Vec<f64> = (0..n_ions)
+            .map(|j| {
+                let mut c: Vec<f64> = group
+                    .iter()
+                    .filter_map(|&i| rows[i].ions.get(j).map(|&(_, c)| f64::from(c)))
+                    .filter(|c| c.is_finite())
+                    .collect();
+                model::stats::median_mut(&mut c, model::stats::Even::Mean).unwrap_or(f64::NEG_INFINITY)
+            })
             .collect();
-        if shared.len() >= MIN_SHARED_PRECURSORS {
-            break shared;
+        let mut ions: Vec<usize> = (0..n_ions).collect();
+        let foreign: Vec<bool> = (0..n_ions)
+            .map(|j| {
+                let mut s: Vec<f64> = group
+                    .iter()
+                    .filter(|&&i| j < rows[i].ions.len())
+                    .map(|&i| {
+                        let own = rows[i].own.get(j).map_or(1.0, |&s| f64::from(s));
+                        if own.is_nan() {
+                            0.0
+                        } else {
+                            own
+                        }
+                    })
+                    .collect();
+                model::stats::median_mut(&mut s, model::stats::Even::Mean).is_some_and(|m| m < OWN_MAJORITY)
+            })
+            .collect();
+        let scale: Vec<f64> = (0..n_ions)
+            .map(|j| {
+                let mut s: Vec<f64> = group
+                    .iter()
+                    .filter(|&&i| j < rows[i].ions.len())
+                    .map(|&i| rows[i].mix.get(j).map_or(1.0, |&s| f64::from(s)))
+                    .map(|s| if s.is_nan() { 1.0 } else { s })
+                    .collect();
+                model::stats::median_mut(&mut s, model::stats::Even::Mean).map_or(1.0, |m| m.clamp(0.0, 1.0))
+            })
+            .collect();
+        let by_corr = |a: usize, b: usize| rank[b].total_cmp(&rank[a]).then(a.cmp(&b));
+        let mut plain = Vec::new();
+        if foreign.iter().any(|&f| f) {
+            plain = ions.clone();
+            plain.sort_by(|&a, &b| by_corr(a, b));
+            plain.truncate(STUDY_QUANT_IONS);
+            plain.sort_unstable();
         }
-        let score = |r: usize| {
-            let mut overlap = 0usize;
-            let mut total = 0usize;
-            for v in by_key.values() {
-                if v.iter().any(|c| c.0 == r) {
-                    total += 1;
-                    overlap += usize::from(v.iter().any(|c| c.0 != r && active.contains(&c.0)));
+        ions.sort_by(|&a, &b| {
+            let unranked = |j: usize| rank[j] == f64::NEG_INFINITY;
+            unranked(a)
+                .cmp(&unranked(b))
+                .then(foreign[a].cmp(&foreign[b]))
+                .then(by_corr(a, b))
+        });
+        ions.truncate(STUDY_QUANT_IONS);
+        if !plain.is_empty() {
+            let mut chosen = ions.clone();
+            chosen.sort_unstable();
+            moved += usize::from(chosen != plain);
+        }
+        for &i in group {
+            let r = &mut rows[i];
+            if r.ions.is_empty() {
+                r.row.quantity_frag = None;
+                if DEFAULT_QUANTITY == QuantArm::Fragment {
+                    r.row.quantity = None;
                 }
+                continue;
             }
-            (overlap, total, std::cmp::Reverse(r))
-        };
-        if let Some(drop) = active.iter().copied().min_by_key(|&r| score(r)) {
-            active.remove(&drop);
-        }
-    };
-    let mut factor: Vec<Option<f64>> = vec![None; n_runs];
-    if !shared.is_empty() {
-        let mut dev: Vec<Vec<f64>> = vec![Vec::new(); n_runs];
-        for v in &shared {
-            let cells: Vec<&(usize, f64)> = v.iter().filter(|c| active.contains(&c.0)).collect();
-            let mean = cells.iter().map(|c| c.1).sum::<f64>() / cells.len() as f64;
-            for c in cells {
-                dev[c.0].push(c.1 - mean);
+            let total: f64 = ions
+                .iter()
+                .filter_map(|&j| r.ions.get(j).map(|&(a, _)| f64::from(a) * scale[j]))
+                .filter(|a| *a > 0.0 && a.is_finite())
+                .sum();
+            let frag = (total > 0.0).then_some(total);
+            r.row.quantity_frag = frag;
+            if DEFAULT_QUANTITY == QuantArm::Fragment {
+                r.row.quantity = frag;
             }
-        }
-        for &r in &active {
-            factor[r] = model::stats::median_mut(&mut dev[r], model::stats::Even::Mean).map(f64::exp2);
+            changed += 1;
         }
     }
-    for (r, s) in stems.iter().enumerate() {
-        match factor[r] {
-            Some(f) => log::info!(
-                target: "dia",
-                "quantities, run {s}: median-level factor {f:.4} over {} precursors quantified \
-                 in every normalised run",
-                shared.len()
-            ),
-            None => log::info!(
-                target: "dia",
-                "quantities, run {s}: left unscaled (fewer than {MIN_SHARED_PRECURSORS} \
-                 quantified precursors shared with the other runs)"
-            ),
-        }
-    }
-    for r in rows.iter_mut() {
-        let f = run_of.get(r.filename.as_str()).and_then(|&i| factor[i]).unwrap_or(1.0);
-        r.quantity_normalized = r.quantity.filter(|v| *v > 0.0 && v.is_finite()).map(|v| v / f);
-    }
-    factor
+    (changed, moved)
 }
 
 /// Join key of a precursor across runs: a 128-bit hash of (peptide string, charge, decoy), the
@@ -567,16 +701,23 @@ pub(crate) fn study_runs(quant_dir: &Path) -> Result<Vec<String>, String> {
     Ok(stems)
 }
 
-/// Replaces any seed in the rescoring arguments by `--seed <seed>`.
-fn set_seed(args: &mut Vec<String>, seed: u64) {
+/// Removes any seed (`--seed N`, `--seed=N`, `-S N`) from the rescoring arguments.
+pub(crate) fn remove_seed(args: &mut Vec<String>) {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--seed" || args[i] == "-S" {
             args.drain(i..(i + 2).min(args.len()));
+        } else if args[i].starts_with("--seed=") {
+            args.remove(i);
         } else {
             i += 1;
         }
     }
+}
+
+/// Replaces any seed in the rescoring arguments by `--seed <seed>`.
+pub(crate) fn set_seed(args: &mut Vec<String>, seed: u64) {
+    remove_seed(args);
     args.extend(["--seed".to_string(), seed.to_string()]);
 }
 
@@ -643,6 +784,7 @@ pub(crate) fn finalize(
     if transfer {
         check_transfer_tables(a, stems, &table_path)?;
     }
+    check_schema_versions(stems, &table_path, &a.quant_dir, transfer)?;
     let stored = rescore_settings(stems, &table_path)?;
     if stored.is_empty() {
         return Err(format!("{}: no DIA runs", dir.display()));
@@ -691,7 +833,7 @@ pub(crate) fn finalize(
 
     let mut all_targets = std::collections::HashMap::new();
     let mut all_decoys = std::collections::HashMap::new();
-    let mut quant_rows: Vec<DiaQuantRow> = Vec::new();
+    let mut reported: Vec<Reported> = Vec::new();
     for (r, s) in stems.iter().enumerate() {
         let t_run = std::time::Instant::now();
         let t = read_pass2(&table_path(s), None)?;
@@ -745,17 +887,29 @@ pub(crate) fn finalize(
              quantity",
             rows.len(),
             a.quant_fdr,
-            rows.iter().filter(|r| r.quantity_frag.is_some()).count(),
-            rows.iter().filter(|r| r.quantity_ms1.is_some()).count()
+            rows.iter().filter(|r| r.row.quantity_frag.is_some()).count(),
+            rows.iter().filter(|r| r.row.quantity_ms1.is_some()).count()
         );
-        quant_rows.extend(rows);
+        reported.extend(rows);
         if a.database.is_some() {
             all_targets.extend(map.into_iter().map(|(id, p)| (format!("{s}\t{id}"), p)));
             all_decoys.extend(decoys.into_iter().map(|(id, p)| (format!("{s}\t{id}"), p)));
         }
     }
     drop(keys);
-    normalise(&mut quant_rows, stems);
+    check_ion_identity(&reported)?;
+    let (selected, moved) = study_fragment_quantities(&mut reported);
+    log::info!(
+        target: "dia",
+        "quantities: {selected} of {} run-precursor rows summed from the {STUDY_QUANT_IONS} ions \
+         with the highest median co-elution correlation over the study; for {moved} precursors \
+         ions mostly another reported precursor's signal were ranked last",
+        reported.len()
+    );
+    let rt_min: Vec<f32> = reported.iter().map(|r| r.rt_min).collect();
+    let mut quant_rows: Vec<DiaQuantRow> = reported.into_iter().map(|r| r.row).collect();
+    normalise(&mut quant_rows, &rt_min, stems);
+    drop(rt_min);
     let quant_path = with_suffix(&a.output, ".dia_quant.parquet");
     write_dia_quant(
         &quant_path,
@@ -783,6 +937,67 @@ pub(crate) fn finalize(
 }
 
 type PsmMap = std::collections::HashMap<String, output::PercolatorPsm>;
+
+/// Every run's pass-2 table must have one schema version: the versions measure the quantities
+/// differently (`output::dia::pass2`), so a study mixing them would compare unlike quantities
+/// across runs. The error names the runs below the newest version and how to rebuild them.
+fn check_schema_versions(
+    stems: &[String],
+    table_path: &dyn Fn(&str) -> PathBuf,
+    quant_dir: &Path,
+    transfer: bool,
+) -> Result<(), String> {
+    let mut versions: Vec<(&str, String)> = Vec::with_capacity(stems.len());
+    for s in stems {
+        let p = table_path(s);
+        let v = read_pass2_meta(&p)?
+            .into_iter()
+            .find(|(k, _)| k == output::dia::pass2::DIA_PASS2_SCHEMA_KEY)
+            .map(|(_, v)| v)
+            .unwrap_or_default();
+        versions.push((s.as_str(), v));
+    }
+    mixed_schema_error(&versions, quant_dir, transfer).map_or(Ok(()), Err)
+}
+
+/// The error for runs (`(stem, schema version)`) that do not share one version, `None` when
+/// they do.
+fn mixed_schema_error(
+    versions: &[(&str, String)],
+    quant_dir: &Path,
+    transfer: bool,
+) -> Option<String> {
+    let parse = |v: &str| -> (u32, u32) {
+        let mut it = v.split('.').map(|x| x.parse().unwrap_or(0));
+        (it.next().unwrap_or(0), it.next().unwrap_or(0))
+    };
+    let newest = versions.iter().map(|(_, v)| v.as_str()).max_by_key(|v| parse(v))?;
+    let old: Vec<(&str, &str)> = versions
+        .iter()
+        .filter(|(_, v)| v != newest)
+        .map(|(s, v)| (*s, v.as_str()))
+        .collect();
+    if old.is_empty() {
+        return None;
+    }
+    let how = if transfer {
+        format!(
+            "run `andes quant extract --quant-dir {} --run <stem>` again with this andes for",
+            quant_dir.display()
+        )
+    } else {
+        "search again with this andes and --quant-dir".to_string()
+    };
+    Some(format!(
+        "{}: the runs' pass-2 tables have different schema versions, which measure the \
+         quantities differently ({} of {} runs below {newest}: {}); {how} {}",
+        quant_dir.join(PASS2_DIR).display(),
+        old.len(),
+        versions.len(),
+        old.iter().map(|(s, v)| format!("{s} {v}")).collect::<Vec<_>>().join(", "),
+        old.iter().map(|(s, _)| *s).collect::<Vec<_>>().join(", ")
+    ))
+}
 
 /// With cross-run transfer: every run's pass-2 table must be built from the study's runs and
 /// from its current inputs.
@@ -930,341 +1145,5 @@ fn write_protein_groups(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn table(rows: &[(&str, u8, bool, f32, f32)]) -> Pass2Table {
-        Pass2Table {
-            spec_id: rows.iter().enumerate().map(|(i, _)| format!("s{i}")).collect(),
-            run: vec![0; rows.len()],
-            decoy: rows.iter().map(|r| r.2).collect(),
-            charge: rows.iter().map(|r| r.1).collect(),
-            peptide: rows.iter().map(|r| r.0.to_string()).collect(),
-            proteins: vec!["P".to_string(); rows.len()],
-            seq: rows.iter().map(|r| r.0.to_string()).collect(),
-            prec_mz: vec![500.0; rows.len()],
-            features: vec![
-                (LLR.to_string(), rows.iter().map(|r| r.3).collect()),
-                (RTSTAR.to_string(), rows.iter().map(|r| r.4).collect()),
-            ],
-            ..Default::default()
-        }
-    }
-
-    fn psm(id: &str, q: f64) -> (String, output::PercolatorPsm) {
-        (
-            id.to_string(),
-            output::PercolatorPsm {
-                psm_id: id.to_string(),
-                q_value: q,
-                pooled_q_value: None,
-                pep: 0.0,
-                score: Some(1.0),
-                peptide: String::new(),
-                proteins: String::new(),
-            },
-        )
-    }
-
-    fn cand(id: &str, pep: &str, transfer: bool, frag: Option<f64>) -> QuantCandidate {
-        QuantCandidate {
-            spec_id: id.into(),
-            peptide: pep.into(),
-            charge: 2,
-            proteins: "P1".into(),
-            transfer,
-            frag,
-            ms1: frag.map(|v| 10.0 * v),
-        }
-    }
-
-    #[test]
-    fn only_rows_at_reported_q_are_quantified() {
-        let mut t = table(&[
-            ("AAK", 2, false, 1.0, 1.0),
-            ("CCK", 2, true, 1.0, 1.0),
-            ("DDK", 2, false, 1.0, 1.0),
-        ]);
-        t.quant_frag = vec![Some(5.0), Some(6.0), None];
-        t.quant_ms1 = vec![Some(50.0), Some(60.0), Some(70.0)];
-        t.quant_n_frag = vec![6, 6, 0];
-        let c = quant_candidates(&t);
-        assert_eq!(c.len(), 2, "decoys are never quantified");
-        let cands = vec![
-            cand("a", "AAK", false, Some(5.0)),
-            cand("b", "BBK", false, Some(6.0)),
-            cand("c", "CCK", true, Some(7.0)),
-            cand("d", "DDK", false, None),
-            cand("e", "EEK", false, Some(9.0)),
-            cand("f", "AAK", true, Some(1.0)),
-        ];
-        let q: std::collections::HashMap<_, _> = [
-            psm("a", 0.002),
-            psm("b", 0.02),
-            psm("c", 0.01),
-            psm("d", 0.004),
-            psm("f", 0.002),
-        ]
-        .into_iter()
-        .collect();
-        let rows = reported_rows("run1", &cands, &q, 0.01);
-        let got: Vec<(&str, bool, Option<f64>)> = rows
-            .iter()
-            .map(|r| (r.peptide.as_str(), r.transfer, r.quantity))
-            .collect();
-        assert_eq!(
-            got,
-            [("AAK", false, Some(5.0)), ("CCK", true, Some(7.0)), ("DDK", false, None)],
-            "above q (b) and without a q (e) are out; at equal q the own row wins"
-        );
-        assert!(rows.iter().all(|r| r.filename == "run1" && r.q_value <= 0.01));
-        assert_eq!(rows[1].quantity_ms1, Some(70.0));
-    }
-
-    fn qrow(run: &str, pep: &str, v: f64) -> DiaQuantRow {
-        DiaQuantRow {
-            filename: run.into(),
-            peptide: pep.into(),
-            charge: 2,
-            proteins: "P".into(),
-            transfer: false,
-            q_value: 0.001,
-            quantity: Some(v),
-            quantity_frag: Some(v),
-            quantity_ms1: None,
-            quantity_normalized: None,
-        }
-    }
-
-    #[test]
-    fn median_normalisation_over_shared_precursors() {
-        let stems: Vec<String> = ["A", "B", "C"].iter().map(|s| s.to_string()).collect();
-        let mut rows = Vec::new();
-        for p in 0..25 {
-            let base = 1000.0 * (1 + p) as f64;
-            rows.push(qrow("A", &format!("P{p}"), base));
-            rows.push(qrow("B", &format!("P{p}"), 2.0 * base));
-            rows.push(qrow("C", &format!("P{p}"), 0.5 * base));
-        }
-        for p in 0..10 {
-            rows.push(qrow("B", &format!("X{p}"), 1e9));
-        }
-        let mut missing = qrow("C", "M0", 1.0);
-        missing.quantity = None;
-        rows.push(missing);
-        let f = normalise(&mut rows, &stems);
-        for (got, want) in f.iter().zip([1.0, 2.0, 0.5]) {
-            assert!((got.unwrap() - want).abs() < 1e-9, "{got:?} vs {want}");
-        }
-        for p in 0..25 {
-            let n: Vec<f64> = rows
-                .iter()
-                .filter(|r| r.peptide == format!("P{p}"))
-                .map(|r| r.quantity_normalized.unwrap())
-                .collect();
-            assert!(n.iter().all(|v| (v - n[0]).abs() < 1e-6 * n[0]), "{n:?}");
-        }
-        assert!(rows
-            .iter()
-            .filter(|r| r.peptide.starts_with('X'))
-            .all(|r| r.quantity_normalized == Some(5e8)));
-        assert_eq!(rows.last().unwrap().quantity_normalized, None, "missing stays missing");
-        assert!(rows.iter().flat_map(|r| r.quantity_normalized).all(|v| v > 0.0 && v.is_finite()));
-    }
-
-    #[test]
-    fn run_without_shared_precursors_is_left_unscaled() {
-        let stems: Vec<String> = ["A", "B", "C"].iter().map(|s| s.to_string()).collect();
-        let mut rows = Vec::new();
-        for p in 0..30 {
-            let base = 100.0 * (1 + p) as f64;
-            rows.push(qrow("A", &format!("P{p}"), base));
-            rows.push(qrow("B", &format!("P{p}"), 4.0 * base));
-            rows.push(qrow("C", &format!("Q{p}"), 3.0 * base));
-        }
-        let f = normalise(&mut rows, &stems);
-        assert!((f[0].unwrap() - 0.5).abs() < 1e-9);
-        assert!((f[1].unwrap() - 2.0).abs() < 1e-9);
-        assert_eq!(f[2], None);
-        for r in &rows {
-            if r.filename == "C" {
-                assert_eq!(r.quantity_normalized, r.quantity);
-            }
-        }
-        let mut alone = vec![qrow("A", "P0", 7.0)];
-        assert_eq!(normalise(&mut alone, &stems), vec![None; 3]);
-        assert_eq!(alone[0].quantity_normalized, Some(7.0));
-    }
-
-    fn keys(rows: &[(&str, u8, bool, f32, f32)]) -> RunKeys {
-        let t = table(rows);
-        RunKeys::new(&Pass2Keys {
-            decoy: t.decoy.clone(),
-            charge: t.charge.clone(),
-            peptide: t.peptide.clone(),
-            features: [
-                t.feature(LLR).unwrap().to_vec(),
-                t.feature(RTSTAR).unwrap().to_vec(),
-            ],
-        })
-    }
-
-    fn col<'a>(xr: &'a [(String, Vec<f32>)], name: &str) -> &'a [f32] {
-        &xr.iter().find(|c| c.0 == name).unwrap().1
-    }
-
-    #[test]
-    fn cross_run_columns_symmetric_for_decoys() {
-        let this = table(&[("PEPTIDEK", 2, false, 10.0, 20.0), ("EPTIPEDK", 2, true, 10.0, 20.0)]);
-        let o1 = keys(&[
-            ("PEPTIDEK", 2, false, 12.0, 20.5),
-            ("EPTIPEDK", 2, true, 3.0, 24.0),
-        ]);
-        let o2 = keys(&[("PEPTIDEK", 2, true, 50.0, 20.0), ("EPTIPEDK", 2, false, 50.0, 20.0)]);
-        let xr = cross_run_columns(&this, &[&o1, &o2]).unwrap();
-        assert_eq!(col(&xr, "xr_max"), &[12.0, 3.0]);
-        assert_eq!(col(&xr, "xr_n"), &[1.0, 0.0]);
-        assert_eq!(col(&xr, "xr_rtd"), &[0.5, 4.0]);
-    }
-
-    #[test]
-    fn cross_run_fills_absent_runs() {
-        let this = table(&[("PEPTIDEK", 2, false, 10.0, 20.0), ("PEPTIDEK", 3, false, 10.0, 20.0)]);
-        let o = keys(&[("PEPTIDEK", 3, false, 9.0, 40.0), ("PEPTIDER", 2, false, 9.0, 20.0)]);
-        let xr = cross_run_columns(&this, &[&o]).unwrap();
-        assert_eq!(col(&xr, "xr_max"), &[ABSENT_LLR, 9.0]);
-        assert_eq!(col(&xr, "xr_n"), &[0.0, 1.0]);
-        assert_eq!(col(&xr, "xr_rtd"), &[MAX_RTD_MIN, MAX_RTD_MIN]);
-        let none = cross_run_columns(&this, &[]).unwrap();
-        assert_eq!(col(&none, "xr_max"), &[ABSENT_LLR, ABSENT_LLR]);
-        assert_eq!(col(&none, "xr_n"), &[0.0, 0.0]);
-        assert_eq!(col(&none, "xr_rtd"), &[MAX_RTD_MIN, MAX_RTD_MIN]);
-    }
-
-    #[test]
-    fn cross_run_uses_the_first_row_of_a_key_in_another_run() {
-        let this = table(&[("PEPTIDEK", 2, false, 10.0, 20.0)]);
-        let o = keys(&[
-            ("PEPTIDEK", 2, false, 2.0, 21.0),
-            ("PEPTIDEK", 2, false, 30.0, 20.0),
-        ]);
-        let xr = cross_run_columns(&this, &[&o]).unwrap();
-        assert_eq!(col(&xr, "xr_max"), &[2.0]);
-        assert_eq!(col(&xr, "xr_n"), &[0.0]);
-        assert_eq!(col(&xr, "xr_rtd"), &[1.0]);
-    }
-
-    #[test]
-    fn cross_run_takes_the_best_and_nearest_over_runs() {
-        let this = table(&[("PEPTIDEK", 2, false, 10.0, 20.0)]);
-        let a = keys(&[("PEPTIDEK", 2, false, 9.0, 23.0)]);
-        let b = keys(&[("PEPTIDEK", 2, false, 20.0, 20.25)]);
-        let c = keys(&[("PEPTIDEK", 2, false, f32::NAN, 20.0)]);
-        let xr = cross_run_columns(&this, &[&a, &b, &c]).unwrap();
-        assert_eq!(col(&xr, "xr_max"), &[20.0]);
-        assert_eq!(col(&xr, "xr_n"), &[2.0]);
-        assert_eq!(col(&xr, "xr_rtd"), &[0.25]);
-    }
-
-    #[test]
-    fn the_study_seed_replaces_the_searched_one() {
-        let mut args = vec!["--seed".to_string(), "7".into(), "--trainFDR".into(), "0.05".into()];
-        set_seed(&mut args, 3);
-        assert_eq!(args, ["--trainFDR", "0.05", "--seed", "3"]);
-        let mut args = Vec::new();
-        set_seed(&mut args, 42);
-        assert_eq!(args, ["--seed", "42"]);
-    }
-
-    #[test]
-    fn runs_differing_only_in_the_spill_dir_and_budget_share_their_settings() {
-        let native = |gb: u64, dir: &str, args: &[&str]| {
-            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-            encode_rescore(
-                &PercolatorBackend::Native {
-                    memory: output::MemLimit {
-                        bytes: gb << 30,
-                        spill_dir: PathBuf::from(dir),
-                        sizing: output::Sizing::Cap,
-                    },
-                },
-                &args,
-            )
-        };
-        let stored = vec![
-            ("run01", native(8, "/scratch/job1/run01", &["--trainFDR", "0.05"])),
-            ("run02", native(16, "/scratch/job2/run02", &["--trainFDR", "0.05"])),
-        ];
-        let (b, args) = study_rescore(&stored, Path::new("/finalize/tmp")).unwrap();
-        assert_eq!(args, ["--trainFDR", "0.05"]);
-        match b {
-            PercolatorBackend::Native { memory } => {
-                assert_eq!(memory.spill_dir, PathBuf::from("/finalize/tmp"));
-                assert_eq!(memory.bytes, 8 << 30);
-            }
-            other => panic!("expected the native engine, got {}", other.describe()),
-        }
-        let differ = vec![
-            ("run01", native(8, "/a", &["--trainFDR", "0.05"])),
-            ("run02", native(8, "/a", &["--trainFDR", "0.01"])),
-        ];
-        let e = study_rescore(&differ, Path::new(".")).unwrap_err();
-        assert!(e.contains("run01") && e.contains("run02"), "{e}");
-    }
-
-    #[test]
-    fn rescore_settings_round_trip() {
-        let args = vec!["--seed".to_string(), "7".into(), "--trainFDR".into(), "0.05".into()];
-        let b = PercolatorBackend::Binary(PathBuf::from("/opt/perc/percolator"));
-        let (b2, a2) = decode_rescore(&encode_rescore(&b, &args)).unwrap();
-        assert_eq!(a2, args);
-        assert_eq!(b2.describe(), b.describe());
-        let n = PercolatorBackend::Native {
-            memory: output::MemLimit {
-                bytes: 1 << 33,
-                spill_dir: PathBuf::from("/tmp/x"),
-                sizing: output::Sizing::Cap,
-            },
-        };
-        let (n2, _) = decode_rescore(&encode_rescore(&n, &[])).unwrap();
-        assert_eq!(n2.describe(), n.describe());
-        let auto = PercolatorBackend::Native {
-            memory: crate::memory::rescore_memory(None, PathBuf::from("/tmp/x")),
-        };
-        let stored = encode_rescore(&auto, &args);
-        assert!(stored.starts_with("native\nauto\n/tmp/x\n"), "{stored:?}");
-        match decode_rescore(&stored).unwrap() {
-            (PercolatorBackend::Native { memory }, a) => {
-                assert!(matches!(memory.sizing, output::Sizing::FitInput { .. }));
-                assert_eq!(memory.spill_dir, PathBuf::from("/tmp/x"));
-                assert_eq!(a, args);
-            }
-            (other, _) => panic!("expected the native engine, got {}", other.describe()),
-        }
-        let (study, _) = study_rescore(&[("run01", stored)], Path::new("/fin")).unwrap();
-        match study {
-            PercolatorBackend::Native { memory } => {
-                assert!(matches!(memory.sizing, output::Sizing::FitInput { .. }));
-                assert_eq!(memory.spill_dir, PathBuf::from("/fin"));
-            }
-            other => panic!("expected the native engine, got {}", other.describe()),
-        }
-        assert!(decode_rescore("binary").is_err());
-    }
-
-    #[test]
-    fn interference_removed_precursors_reach_finalize() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = removed_path(dir.path(), "run01");
-        let removed = HashSet::from([
-            ("run01.mzML".to_string(), "K.PEPT[+80]K.A".to_string(), 2u8),
-            ("run01.mzML".to_string(), "K.PEPTK.A".to_string(), 3u8),
-            ("run01.mzML".to_string(), "K.TPEPK.A".to_string(), 3u8),
-        ]);
-        write_removed(&path, &removed).unwrap();
-        assert_eq!(read_removed(&path).unwrap(), removed);
-        write_removed(&path, &HashSet::new()).unwrap();
-        assert!(!path.exists(), "a run without removals keeps no file");
-        assert!(read_removed(&path).unwrap().is_empty());
-    }
-}
+#[path = "study/tests/study.rs"]
+mod tests;

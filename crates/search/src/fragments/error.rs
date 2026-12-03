@@ -6,7 +6,7 @@ use scoring_crate::psm::ions::{predict_by_ions, IonKind, PredictedIon};
 use scoring_crate::psm::FragmentErrorModel;
 
 use crate::engine::PreparedSearch;
-use crate::tdc::{confident_target_indices, ScoredLabel};
+use crate::tdc::{calibration_targets, CalibrationScore, ScoredLabel};
 
 pub const MEASURE_WINDOW_PPM: f64 = 50.0;
 pub const TOP_IONS_PER_PSM: usize = 7;
@@ -96,24 +96,49 @@ impl std::fmt::Display for NotMeasured {
     }
 }
 
+/// The rich-ion LLR of each `(sample index, candidate, charge)` of `tops`; NaN (ranked last) for
+/// an index outside `sample`.
+fn top_rich_ion_llrs(
+    prepared: &PreparedSearch<'_>,
+    sample: &[Spectrum],
+    tops: &[(usize, u32, u8)],
+) -> Vec<f32> {
+    let found: Vec<(&Spectrum, u32, u8)> = tops
+        .iter()
+        .filter_map(|&(si, idx, z)| Some((sample.get(si)?, idx, z)))
+        .collect();
+    let mut llr = prepared.rich_ion_llrs(&found).into_iter();
+    tops.iter()
+        .map(|&(si, _, _)| match sample.get(si) {
+            Some(_) => llr.next().unwrap_or(f32::NAN),
+            None => f32::NAN,
+        })
+        .collect()
+}
+
 pub fn measure_on_queues(
     prepared: &PreparedSearch<'_>,
     sample: &[Spectrum],
     queues: &[crate::TopNQueue],
-) -> Result<FragmentErrorModel, NotMeasured> {
-    let mut tops: Vec<(usize, u32)> = Vec::new();
+) -> Result<(FragmentErrorModel, CalibrationScore), NotMeasured> {
+    let mut tops: Vec<(usize, u32, u8)> = Vec::new();
     let mut labels: Vec<ScoredLabel> = Vec::new();
     for (i, q) in queues.iter().enumerate() {
         if let Some(p) = q.peek_top() {
             let idx = p.primary_candidate_idx();
-            tops.push((i, idx));
+            tops.push((i, idx, p.charge_used));
             labels.push(ScoredLabel {
                 score: p.rank_score,
                 is_decoy: prepared.candidate_is_decoy(idx),
             });
         }
     }
-    let confident = confident_target_indices(&labels, MEASURE_Q);
+    let (confident, ranked_by) = calibration_targets(
+        &labels,
+        || top_rich_ion_llrs(prepared, sample, &tops),
+        MEASURE_Q,
+        MIN_CONFIDENT_PSMS,
+    );
     if confident.len() < MIN_CONFIDENT_PSMS {
         return Err(NotMeasured::TooFewPsms {
             confident: confident.len(),
@@ -122,16 +147,18 @@ pub fn measure_on_queues(
     }
     let mut errors: Vec<(f64, f64)> = Vec::new();
     for &k in &confident {
-        let (si, idx) = tops[k];
+        let (si, idx, _) = tops[k];
         let Some(spec) = sample.get(si) else {
             continue;
         };
         let peptide = prepared.candidate_peptide(idx);
         errors.extend(top_ion_errors(spec, &peptide, TOP_IONS_PER_PSM));
     }
-    estimate(&errors, confident.len()).ok_or(NotMeasured::TooFewIons {
-        confident: confident.len(),
-    })
+    estimate(&errors, confident.len())
+        .map(|m| (m, ranked_by))
+        .ok_or(NotMeasured::TooFewIons {
+            confident: confident.len(),
+        })
 }
 
 pub fn dia_ms1_offset_ppm(
@@ -139,7 +166,7 @@ pub fn dia_ms1_offset_ppm(
     sample: &[Spectrum],
     queues: &[crate::TopNQueue],
     window_ppm: f64,
-) -> Option<(f64, usize)> {
+) -> Option<(f64, usize, CalibrationScore)> {
     let mut tops: Vec<(usize, u32, u8)> = Vec::new();
     let mut labels: Vec<ScoredLabel> = Vec::new();
     for (i, q) in queues.iter().enumerate() {
@@ -153,7 +180,13 @@ pub fn dia_ms1_offset_ppm(
         }
     }
     let mut ppm: Vec<f64> = Vec::new();
-    for k in confident_target_indices(&labels, MEASURE_Q) {
+    let (confident, ranked_by) = calibration_targets(
+        &labels,
+        || top_rich_ion_llrs(prepared, sample, &tops),
+        MEASURE_Q,
+        MIN_CONFIDENT_PSMS,
+    );
+    for k in confident {
         let (si, idx, z) = tops[k];
         let Some(spec) = sample.get(si) else {
             continue;
@@ -166,7 +199,7 @@ pub fn dia_ms1_offset_ppm(
     if ppm.len() < MIN_CONFIDENT_PSMS {
         return None;
     }
-    median_mad(&ppm, Even::Mean).map(|(c, _)| (c, ppm.len()))
+    median_mad(&ppm, Even::Mean).map(|(c, _)| (c, ppm.len(), ranked_by))
 }
 
 #[cfg(test)]

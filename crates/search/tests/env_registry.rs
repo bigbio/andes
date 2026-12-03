@@ -28,6 +28,8 @@ const TEST_HARNESS_VARS: &[(&str, &str)] = &[
         "crates/output/tests/percolator_integration.rs",
     ),
     ("ANDES_TEST_RAW", "crates/input/tests/thermo_raw.rs"),
+    ("ANDES_TEST_WIFF", "crates/input/tests/sciex_wiff.rs"),
+    ("ANDES_TEST_WIFF_MZML", "crates/input/tests/sciex_wiff.rs"),
     (
         "ANDES_TRAIN_BENCH",
         "crates/model-train/tests/yield_nonregression.rs",

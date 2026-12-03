@@ -4,8 +4,8 @@
 
 mod calibrate;
 mod collect;
-mod files;
 mod entrapment;
+mod files;
 mod finish;
 mod outputs;
 mod rescored;
@@ -35,6 +35,7 @@ use outputs::{
     infer_and_write_groups, write_filtered_tsv, write_open_offsets, write_qpx_bundle, ClaimDatabase,
 };
 use rescored::{refine_rescored, RescoredInputs};
+pub(crate) use rescoring::percolator_backend;
 use resolve::{
     check_flag_combinations, detect_inputs, load_search_database, log_resolved_parameters,
     prepare_run, resolve_scoring_model, resolve_search_params, ResolvedSearch, RunInputs, RunPaths,
@@ -107,7 +108,7 @@ pub(crate) fn run(
 
     let fragment_tol_da = 0.5_f64;
 
-    let bench_cap = setup::bench_cap(&cli, inputs.is_raw || inputs.is_d);
+    let bench_cap = setup::bench_cap(&cli, inputs.is_raw || inputs.is_d || inputs.is_wiff);
     let ms_level_u32 = cli.ms_level as u32;
 
     let mut trace = run_trace(
@@ -158,6 +159,7 @@ pub(crate) fn run(
         enabled: inputs.acquisition.high_res && model.frag_tol_override.is_none() && !standalone,
         done: false,
         per_file: Vec::with_capacity(spectrum_paths.len()),
+        ms1_shift_ppm: Vec::with_capacity(spectrum_paths.len()),
     };
     let file_inputs = FileInputs {
         cli: &cli,
@@ -203,7 +205,9 @@ pub(crate) fn run(
     prepared.params = &params;
     let file_calibrations = setup::file_calibrations(&file_params, &run_ends);
 
-    trace.clock.stage(if cli.refine { "refine" } else { "post-search" });
+    trace
+        .clock
+        .stage(if cli.refine { "refine" } else { "post-search" });
     let Some((spectra, mut queues, refine_output)) = post_search(
         &PostSearch {
             t_phase,

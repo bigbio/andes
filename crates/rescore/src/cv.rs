@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use std::sync::Arc;
 use std::time::Instant;
 
-const FOLDS: usize = 3;
+use crate::FOLDS;
 
 const GRID_ITERATIONS: usize = 3;
 

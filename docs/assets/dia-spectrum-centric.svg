@@ -1,0 +1,368 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 600" width="1280" height="600" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Spectrum-centric DIA analysis (andes --dia)</title>
+<desc>Each DIA MS2 scan is searched against every database peptide whose precursor m/z lies in its isolation window and that has an MS1 survey peak. Candidates are scored against the mixed spectrum, the best rows per scan are kept, co-elution over neighbouring cycles of the same window is added as features, and Percolator rescoring gives precursor-level q-values.</desc>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9ca3af"/></marker></defs>
+<rect width="1280" height="600" fill="#ffffff"/>
+<text x="40" y="46" font-size="24" font-weight="700" fill="#1f2937">Spectrum-centric DIA <tspan font-size="16" font-weight="500" fill="#6b7280">(andes --dia)</tspan></text>
+<text x="40" y="72" font-size="15" fill="#6b7280">Start from each spectrum and ask: <tspan font-style="italic" fill="#1f2937">which peptides are in this spectrum?</tspan>  (peptide-centric analysis asks the reverse: <tspan font-style="italic">where in the data does it elute?</tspan>)</text>
+<rect x="40" y="100" width="270" height="440" rx="12" fill="#f9fafb" stroke="#e5e7eb"/>
+<circle cx="62" cy="126" r="12" fill="#1E3A8A"/><text x="62" y="131" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+<text x="82" y="131" font-size="15" font-weight="600" fill="#1f2937">Take one MS2 scan</text>
+<rect x="340" y="100" width="280" height="440" rx="12" fill="#f9fafb" stroke="#e5e7eb"/>
+<circle cx="362" cy="126" r="12" fill="#1E3A8A"/><text x="362" y="131" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+<text x="382" y="131" font-size="15" font-weight="600" fill="#1f2937">Candidates in its window</text>
+<rect x="650" y="100" width="310" height="440" rx="12" fill="#f9fafb" stroke="#e5e7eb"/>
+<circle cx="672" cy="126" r="12" fill="#1E3A8A"/><text x="672" y="131" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+<text x="692" y="131" font-size="15" font-weight="600" fill="#1f2937">Score against the spectrum</text>
+<rect x="990" y="100" width="250" height="440" rx="12" fill="#f9fafb" stroke="#e5e7eb"/>
+<circle cx="1012" cy="126" r="12" fill="#1E3A8A"/><text x="1012" y="131" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+<text x="1032" y="131" font-size="15" font-weight="600" fill="#1f2937">Add co-elution, rescore</text>
+<line x1="314" y1="320.0" x2="336" y2="320.0" stroke="#9ca3af" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="624" y1="320.0" x2="646" y2="320.0" stroke="#9ca3af" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="964" y1="320.0" x2="986" y2="320.0" stroke="#9ca3af" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="86" y="170" width="204" height="300" fill="#fff" stroke="#e5e7eb"/>
+<line x1="86" y1="170.0" x2="290" y2="170.0" stroke="#e5e7eb"/>
+<line x1="86" y1="200.0" x2="290" y2="200.0" stroke="#e5e7eb"/>
+<line x1="86" y1="230.0" x2="290" y2="230.0" stroke="#e5e7eb"/>
+<line x1="86" y1="260.0" x2="290" y2="260.0" stroke="#e5e7eb"/>
+<line x1="86" y1="290.0" x2="290" y2="290.0" stroke="#e5e7eb"/>
+<line x1="86" y1="320.0" x2="290" y2="320.0" stroke="#e5e7eb"/>
+<line x1="86" y1="350.0" x2="290" y2="350.0" stroke="#e5e7eb"/>
+<line x1="86" y1="380.0" x2="290" y2="380.0" stroke="#e5e7eb"/>
+<line x1="86" y1="410.0" x2="290" y2="410.0" stroke="#e5e7eb"/>
+<line x1="86" y1="440.0" x2="290" y2="440.0" stroke="#e5e7eb"/>
+<line x1="86" y1="170" x2="86" y2="470" stroke="#f3f4f6"/>
+<line x1="92" y1="170" x2="92" y2="470" stroke="#f3f4f6"/>
+<line x1="98" y1="170" x2="98" y2="470" stroke="#f3f4f6"/>
+<line x1="104" y1="170" x2="104" y2="470" stroke="#f3f4f6"/>
+<line x1="110" y1="170" x2="110" y2="470" stroke="#f3f4f6"/>
+<line x1="116" y1="170" x2="116" y2="470" stroke="#f3f4f6"/>
+<line x1="122" y1="170" x2="122" y2="470" stroke="#f3f4f6"/>
+<line x1="128" y1="170" x2="128" y2="470" stroke="#f3f4f6"/>
+<line x1="134" y1="170" x2="134" y2="470" stroke="#f3f4f6"/>
+<line x1="140" y1="170" x2="140" y2="470" stroke="#f3f4f6"/>
+<line x1="146" y1="170" x2="146" y2="470" stroke="#f3f4f6"/>
+<line x1="152" y1="170" x2="152" y2="470" stroke="#f3f4f6"/>
+<line x1="158" y1="170" x2="158" y2="470" stroke="#f3f4f6"/>
+<line x1="164" y1="170" x2="164" y2="470" stroke="#f3f4f6"/>
+<line x1="170" y1="170" x2="170" y2="470" stroke="#f3f4f6"/>
+<line x1="176" y1="170" x2="176" y2="470" stroke="#f3f4f6"/>
+<line x1="182" y1="170" x2="182" y2="470" stroke="#f3f4f6"/>
+<line x1="188" y1="170" x2="188" y2="470" stroke="#f3f4f6"/>
+<line x1="194" y1="170" x2="194" y2="470" stroke="#f3f4f6"/>
+<line x1="200" y1="170" x2="200" y2="470" stroke="#f3f4f6"/>
+<line x1="206" y1="170" x2="206" y2="470" stroke="#f3f4f6"/>
+<line x1="212" y1="170" x2="212" y2="470" stroke="#f3f4f6"/>
+<line x1="218" y1="170" x2="218" y2="470" stroke="#f3f4f6"/>
+<line x1="224" y1="170" x2="224" y2="470" stroke="#f3f4f6"/>
+<line x1="230" y1="170" x2="230" y2="470" stroke="#f3f4f6"/>
+<line x1="236" y1="170" x2="236" y2="470" stroke="#f3f4f6"/>
+<line x1="242" y1="170" x2="242" y2="470" stroke="#f3f4f6"/>
+<line x1="248" y1="170" x2="248" y2="470" stroke="#f3f4f6"/>
+<line x1="254" y1="170" x2="254" y2="470" stroke="#f3f4f6"/>
+<line x1="260" y1="170" x2="260" y2="470" stroke="#f3f4f6"/>
+<line x1="266" y1="170" x2="266" y2="470" stroke="#f3f4f6"/>
+<line x1="272" y1="170" x2="272" y2="470" stroke="#f3f4f6"/>
+<line x1="278" y1="170" x2="278" y2="470" stroke="#f3f4f6"/>
+<line x1="284" y1="170" x2="284" y2="470" stroke="#f3f4f6"/>
+<ellipse cx="152.1" cy="215.3" rx="5.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="100.8" cy="330.8" rx="3.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="97.8" cy="322.2" rx="2.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="174.5" cy="191.0" rx="2.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="172.6" cy="418.1" rx="2.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="131.5" cy="358.2" rx="6.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="203.7" cy="289.0" rx="6.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="95.5" cy="427.5" rx="3.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="115.4" cy="205.3" rx="3.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="252.5" cy="224.2" rx="4.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="216.3" cy="281.7" rx="4.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="98.8" cy="187.9" rx="3.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="224.8" cy="298.3" rx="3.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="205.5" cy="306.0" rx="3.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="248.1" cy="379.7" rx="3.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="203.2" cy="327.6" rx="6.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="234.8" cy="256.4" rx="6.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="110.1" cy="295.4" rx="5.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="117.0" cy="316.7" rx="2.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="222.3" cy="399.4" rx="4.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="264.6" cy="264.1" rx="5.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="207.3" cy="344.0" rx="4.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="257.4" cy="453.4" rx="4.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="221.5" cy="188.2" rx="5.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="218.0" cy="467.9" rx="6.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="144.1" cy="285.7" rx="5.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="90.6" cy="308.5" rx="2.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="109.9" cy="187.7" rx="5.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="112.4" cy="244.3" rx="4.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="263.8" cy="194.2" rx="4.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="198.1" cy="435.0" rx="6.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="262.3" cy="253.5" rx="4.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="159.2" cy="435.3" rx="6.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="116.8" cy="222.9" rx="3.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="133.6" cy="315.5" rx="4.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="139.6" cy="171.2" rx="4.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="161.3" cy="339.9" rx="6.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="226.9" cy="324.6" rx="5.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="223.9" cy="186.2" rx="6.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="245.1" cy="432.4" rx="6.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="166.0" cy="289.7" rx="2.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="215.4" cy="188.7" rx="2.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="128.6" cy="218.7" rx="3.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="96.7" cy="170.1" rx="2.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="106.7" cy="279.1" rx="2.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="264.4" cy="354.2" rx="2.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="137.5" cy="274.2" rx="3.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="111.1" cy="424.7" rx="7.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="181.1" cy="315.2" rx="2.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="106.8" cy="272.8" rx="3.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="255.1" cy="218.4" rx="2.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="280.0" cy="328.5" rx="2.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="196.8" cy="178.1" rx="4.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="285.6" cy="429.0" rx="5.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="139.3" cy="280.0" rx="2.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="243.5" cy="329.8" rx="5.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="153.3" cy="236.9" rx="6.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="286.9" cy="425.8" rx="6.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="252.9" cy="392.0" rx="3.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="191.6" cy="276.7" rx="2.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="91.7" cy="253.8" rx="3.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="227.3" cy="457.0" rx="4.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="277.2" cy="466.4" rx="6.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="160.4" cy="236.1" rx="3.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="126.1" cy="231.3" rx="5.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="269.7" cy="422.1" rx="4.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="219.2" cy="409.9" rx="2.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="220.8" cy="442.9" rx="5.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="239.0" cy="313.4" rx="2.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="247.0" cy="269.8" rx="6.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="284.2" cy="288.8" rx="4.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="279.1" cy="387.4" rx="2.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="111.9" cy="215.3" rx="6.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="250.5" cy="213.9" rx="6.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="286.0" cy="367.2" rx="3.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="197.9" cy="209.3" rx="2.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="284.1" cy="364.9" rx="4.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="276.5" cy="300.1" rx="6.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="254.5" cy="233.3" rx="3.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="145.8" cy="242.2" rx="4.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="138.9" cy="295.7" rx="2.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="271.6" cy="276.1" rx="4.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="205.0" cy="441.3" rx="4.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="273.2" cy="320.5" rx="4.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="192.8" cy="175.6" rx="4.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="123.4" cy="171.2" rx="6.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="121.2" cy="312.0" rx="5.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="199.5" cy="267.8" rx="4.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="199.3" cy="405.3" rx="2.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="200.3" cy="244.5" rx="3.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="243.5" cy="322.3" rx="4.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="241.0" cy="443.7" rx="4.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="211.0" cy="321.7" rx="4.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="227.3" cy="305.7" rx="4.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="183.5" cy="452.5" rx="5.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="264.8" cy="452.7" rx="3.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="200.1" cy="453.0" rx="6.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="114.0" cy="206.5" rx="4.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="100.8" cy="242.2" rx="2.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="222.6" cy="405.2" rx="6.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="117.5" cy="384.8" rx="5.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="115.2" cy="434.8" rx="6.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="130.8" cy="455.8" rx="4.0" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="185.4" cy="467.0" rx="6.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="118.9" cy="299.5" rx="4.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="155.2" cy="228.7" rx="3.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="233.3" cy="175.8" rx="4.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="175.9" cy="175.4" rx="3.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="213.3" cy="323.7" rx="2.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="287.0" cy="406.5" rx="6.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="107.4" cy="249.7" rx="2.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="244.9" cy="251.1" rx="2.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="172.1" cy="443.4" rx="6.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="138.8" cy="214.8" rx="6.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="202.4" cy="380.1" rx="2.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="97.7" cy="376.5" rx="4.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="100.8" cy="451.5" rx="5.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="249.5" cy="195.1" rx="6.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="99.6" cy="428.8" rx="4.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="155.2" cy="335.9" rx="6.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="140.6" cy="208.8" rx="4.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="134.6" cy="202.8" rx="2.8" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="96.3" cy="230.5" rx="3.6" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="148.2" cy="397.8" rx="3.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="188.0" cy="223.4" rx="3.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="89.7" cy="245.1" rx="2.1" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="235.5" cy="335.3" rx="2.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="182.9" cy="450.4" rx="2.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="253.1" cy="299.7" rx="4.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="256.3" cy="287.9" rx="4.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="226.3" cy="464.7" rx="3.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="255.8" cy="382.0" rx="5.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="168.6" cy="274.3" rx="2.3" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="112.5" cy="191.2" rx="5.7" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="138.1" cy="219.0" rx="2.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="257.6" cy="431.2" rx="5.4" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="143.5" cy="242.7" rx="3.5" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="179.7" cy="217.3" rx="4.2" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="139.7" cy="458.5" rx="6.9" ry="1.6" fill="#cbd5e1"/>
+<ellipse cx="197.6" cy="243.3" rx="6.8" ry="1.6" fill="#cbd5e1"/>
+<rect x="86" y="350.0" width="204" height="30.0" fill="#3B82F6" fill-opacity="0.12" stroke="#3B82F6"/>
+<ellipse cx="208" cy="360.5" rx="13" ry="4" fill="#257de0" fill-opacity="0.85"/>
+<ellipse cx="200" cy="370.4" rx="10" ry="3.5" fill="#f47230" fill-opacity="0.85"/>
+<line x1="206" y1="340.0" x2="206" y2="390.0" stroke="#1E3A8A" stroke-width="3"/>
+<text x="206" y="334.0" font-size="11" fill="#1E3A8A" text-anchor="middle" font-weight="600">this scan</text>
+<text x="92" y="369.0" font-size="11" fill="#3B82F6" font-weight="600">window</text>
+<text x="188.0" y="490" font-size="12" fill="#6b7280" text-anchor="middle">retention time →</text>
+<text transform="translate(60,320.0) rotate(-90)" font-size="12" fill="#6b7280" text-anchor="middle">precursor m/z (isolation windows) →</text>
+<text x="60" y="512" font-size="12" fill="#1f2937">Everything in the 2 Th window is</text>
+<text x="60" y="528" font-size="12" fill="#1f2937">fragmented together: a mixed spectrum.</text>
+<text x="360" y="162" font-size="12" fill="#6b7280">window 581.5–583.5 m/z: every database</text>
+<text x="360" y="178" font-size="12" fill="#6b7280">peptide, at every charge, whose m/z is in it</text>
+<text x="360" y="206" font-size="11" fill="#6b7280" font-weight="600">peptide</text><text x="490" y="206" font-size="11" fill="#6b7280" font-weight="600" text-anchor="end">z</text><text x="542" y="206" font-size="11" fill="#6b7280" font-weight="600" text-anchor="end">m/z</text><text x="584" y="206" font-size="11" fill="#6b7280" font-weight="600" text-anchor="middle">MS1</text>
+<rect x="354" y="218" width="252" height="28" rx="6" fill="#fff" stroke="#e5e7eb" opacity="0.45"/>
+<text x="366" y="236" font-size="11" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace" opacity="0.45">MPDWVQTGFTEYLR</text>
+<text x="490" y="236" font-size="11" fill="#6b7280" text-anchor="end" opacity="0.45">3+</text>
+<text x="542" y="236" font-size="12" fill="#1f2937" text-anchor="end" opacity="0.45">581.61</text>
+<text x="584" y="236" font-size="11" font-weight="600" text-anchor="middle"><tspan fill="#6b7280">✗ none</tspan></text>
+<rect x="354" y="252" width="252" height="28" rx="6" fill="#fff" stroke="#e5e7eb" opacity="0.45"/>
+<text x="366" y="270" font-size="11" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace" opacity="0.45">GFIASVVIDNK</text>
+<text x="490" y="270" font-size="11" fill="#6b7280" text-anchor="end" opacity="0.45">2+</text>
+<text x="542" y="270" font-size="12" fill="#1f2937" text-anchor="end" opacity="0.45">581.83</text>
+<text x="584" y="270" font-size="11" font-weight="600" text-anchor="middle"><tspan fill="#6b7280">✗ none</tspan></text>
+<rect x="354" y="286" width="252" height="28" rx="6" fill="#fff" stroke="#e5e7eb" opacity="0.45"/>
+<text x="366" y="304" font-size="11" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace" opacity="0.45">WWNDTASQR</text>
+<text x="490" y="304" font-size="11" fill="#6b7280" text-anchor="end" opacity="0.45">2+</text>
+<text x="542" y="304" font-size="12" fill="#1f2937" text-anchor="end" opacity="0.45">582.27</text>
+<text x="584" y="304" font-size="11" font-weight="600" text-anchor="middle"><tspan fill="#6b7280">✗ none</tspan></text>
+<rect x="354" y="320" width="252" height="28" rx="6" fill="#fff" stroke="#e5e7eb" opacity="1"/>
+<rect x="354" y="320" width="5" height="28" rx="2" fill="#f47230"/>
+<text x="366" y="338" font-size="11" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace" opacity="1">ADDLFLWQR</text>
+<text x="490" y="338" font-size="11" fill="#6b7280" text-anchor="end" opacity="1">2+</text>
+<text x="542" y="338" font-size="12" fill="#1f2937" text-anchor="end" opacity="1">582.30</text>
+<text x="584" y="338" font-size="11" font-weight="600" text-anchor="middle"><tspan fill="#008a17">✓ peak</tspan></text>
+<rect x="354" y="354" width="252" height="28" rx="6" fill="#fff" stroke="#e5e7eb" opacity="1"/>
+<rect x="354" y="354" width="5" height="28" rx="2" fill="#257de0"/>
+<text x="366" y="372" font-size="11" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace" opacity="1">LVNELTEFAK</text>
+<text x="490" y="372" font-size="11" fill="#6b7280" text-anchor="end" opacity="1">2+</text>
+<text x="542" y="372" font-size="12" fill="#1f2937" text-anchor="end" opacity="1">582.32</text>
+<text x="584" y="372" font-size="11" font-weight="600" text-anchor="middle"><tspan fill="#008a17">✓ peak</tspan></text>
+<rect x="354" y="388" width="252" height="28" rx="6" fill="#fff" stroke="#e5e7eb" opacity="1"/>
+<text x="366" y="406" font-size="11" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace" opacity="1">AFETLENVLK</text>
+<text x="490" y="406" font-size="11" fill="#6b7280" text-anchor="end" opacity="1">2+</text>
+<text x="542" y="406" font-size="12" fill="#1f2937" text-anchor="end" opacity="1">582.32</text>
+<text x="584" y="406" font-size="11" font-weight="600" text-anchor="middle"><tspan fill="#008a17">✓ peak</tspan></text>
+<text x="439.0" y="406" font-size="10" fill="#6b7280" font-style="italic">decoy</text>
+<text x="480" y="434" font-size="14" fill="#6b7280" text-anchor="middle">⋮  and many more</text>
+<text x="360" y="496" font-size="12" fill="#1f2937">MS1 gate: score a candidate only if the</text>
+<text x="360" y="512" font-size="12" fill="#1f2937">survey scan (nearest ±1) has a peak at</text>
+<text x="360" y="528" font-size="12" fill="#1f2937">its monoisotopic m/z within 5 ppm.</text>
+<line x1="684" y1="336" x2="944" y2="336" stroke="#6b7280"/>
+<line x1="684" y1="336" x2="684" y2="176" stroke="#6b7280"/>
+<line x1="697.7" y1="336" x2="697.7" y2="340" stroke="#6b7280"/><text x="697.7" y="352" font-size="10" fill="#6b7280" text-anchor="middle">200</text>
+<line x1="752.4" y1="336" x2="752.4" y2="340" stroke="#6b7280"/><text x="752.4" y="352" font-size="10" fill="#6b7280" text-anchor="middle">400</text>
+<line x1="807.2" y1="336" x2="807.2" y2="340" stroke="#6b7280"/><text x="807.2" y="352" font-size="10" fill="#6b7280" text-anchor="middle">600</text>
+<line x1="861.9" y1="336" x2="861.9" y2="340" stroke="#6b7280"/><text x="861.9" y="352" font-size="10" fill="#6b7280" text-anchor="middle">800</text>
+<line x1="916.6" y1="336" x2="916.6" y2="340" stroke="#6b7280"/><text x="916.6" y="352" font-size="10" fill="#6b7280" text-anchor="middle">1000</text>
+<text x="814.0" y="368" font-size="12" fill="#6b7280" text-anchor="middle">fragment m/z →</text>
+<text transform="translate(672,256.0) rotate(-90)" font-size="12" fill="#6b7280" text-anchor="middle">intensity</text>
+<line x1="802.1" y1="336" x2="802.1" y2="313.0" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="919.7" y1="336" x2="919.7" y2="317.6" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="816.0" y1="336" x2="816.0" y2="311.4" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="735.5" y1="336" x2="735.5" y2="315.4" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="846.3" y1="336" x2="846.3" y2="297.8" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="712.9" y1="336" x2="712.9" y2="323.6" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="712.1" y1="336" x2="712.1" y2="296.5" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="862.2" y1="336" x2="862.2" y2="327.9" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="934.1" y1="336" x2="934.1" y2="283.3" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="852.3" y1="336" x2="852.3" y2="309.8" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="728.7" y1="336" x2="728.7" y2="328.0" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="821.1" y1="336" x2="821.1" y2="327.8" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="736.8" y1="336" x2="736.8" y2="325.2" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="697.0" y1="336" x2="697.0" y2="317.7" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="799.2" y1="336" x2="799.2" y2="293.9" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="818.8" y1="336" x2="818.8" y2="308.3" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="813.9" y1="336" x2="813.9" y2="306.9" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="803.4" y1="336" x2="803.4" y2="324.3" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="937.9" y1="336" x2="937.9" y2="280.4" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="898.7" y1="336" x2="898.7" y2="304.0" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="768.0" y1="336" x2="768.0" y2="325.5" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="761.5" y1="336" x2="761.5" y2="327.8" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="880.3" y1="336" x2="880.3" y2="320.3" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="900.3" y1="336" x2="900.3" y2="320.8" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="928.1" y1="336" x2="928.1" y2="293.5" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="689.6" y1="336" x2="689.6" y2="325.9" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="916.2" y1="336" x2="916.2" y2="317.4" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="933.6" y1="336" x2="933.6" y2="320.4" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="707.7" y1="336" x2="707.7" y2="309.0" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="883.4" y1="336" x2="883.4" y2="324.5" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="711.2" y1="336" x2="711.2" y2="322.7" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="929.6" y1="336" x2="929.6" y2="300.4" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="718.9" y1="336" x2="718.9" y2="325.1" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="714.6" y1="336" x2="714.6" y2="327.8" stroke="#cbd5e1" stroke-width="2"/>
+<line x1="725.9" y1="336" x2="725.9" y2="284.5" stroke="#f47230" stroke-width="2.5"/>
+<line x1="776.9" y1="336" x2="776.9" y2="274.2" stroke="#f47230" stroke-width="2.5"/>
+<line x1="848.0" y1="336" x2="848.0" y2="291.8" stroke="#f47230" stroke-width="2.5"/>
+<line x1="879.0" y1="336" x2="879.0" y2="265.3" stroke="#f47230" stroke-width="2.5"/>
+<line x1="690.9" y1="336" x2="690.9" y2="294.8" stroke="#f47230" stroke-width="2.5"/>
+<line x1="701.3" y1="336" x2="701.3" y2="291.8" stroke="#257de0" stroke-width="2.5"/>
+<line x1="742.9" y1="336" x2="742.9" y2="269.8" stroke="#257de0" stroke-width="2.5"/>
+<line x1="778.2" y1="336" x2="778.2" y2="244.7" stroke="#257de0" stroke-width="2.5"/>
+<text x="778.2" y="239.7" font-size="10" fill="#1f2937" text-anchor="middle">y4</text>
+<line x1="805.9" y1="336" x2="805.9" y2="218.2" stroke="#257de0" stroke-width="2.5"/>
+<line x1="836.8" y1="336" x2="836.8" y2="188.8" stroke="#257de0" stroke-width="2.5"/>
+<text x="836.8" y="183.8" font-size="10" fill="#1f2937" text-anchor="middle">y6</text>
+<line x1="872.1" y1="336" x2="872.1" y2="227.1" stroke="#257de0" stroke-width="2.5"/>
+<text x="872.1" y="222.1" font-size="10" fill="#1f2937" text-anchor="middle">y7</text>
+<line x1="903.4" y1="336" x2="903.4" y2="277.1" stroke="#257de0" stroke-width="2.5"/>
+<rect x="670" y="158" width="10" height="10" rx="2" fill="#257de0"/><text x="685" y="167" font-size="11" fill="#1f2937">LVNELTEFAK</text>
+<rect x="768" y="158" width="10" height="10" rx="2" fill="#f47230"/><text x="783" y="167" font-size="11" fill="#1f2937">ADDLFLWQR</text>
+<rect x="866" y="158" width="10" height="10" rx="2" fill="#cbd5e1"/><text x="881" y="167" font-size="11" fill="#1f2937">unexplained</text>
+<text x="670" y="400" font-size="12" fill="#6b7280">rows kept for this scan, by score</text>
+<text x="670" y="427" font-size="12" fill="#6b7280">1</text>
+<text x="684" y="427" font-size="12" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace">LVNELTEFAK</text>
+<rect x="800" y="417" width="140" height="12" rx="3" fill="#257de0"/>
+<text x="670" y="453" font-size="12" fill="#6b7280">2</text>
+<text x="684" y="453" font-size="12" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace">ADDLFLWQR</text>
+<rect x="800" y="443" width="92" height="12" rx="3" fill="#f47230"/>
+<text x="670" y="479" font-size="12" fill="#6b7280">3</text>
+<text x="684" y="479" font-size="12" fill="#1f2937" font-family="ui-monospace, Menlo, Consolas, monospace">AFETLENVLK</text>
+<rect x="800" y="469" width="42" height="12" rx="3" fill="#9ca3af"/>
+<text x="848" y="479" font-size="10" fill="#6b7280" font-style="italic">decoy</text>
+<text x="670" y="512" font-size="12" fill="#1f2937">Fragment-index retrieval and andes scoring;</text>
+<text x="670" y="528" font-size="12" fill="#1f2937">each scan keeps its top rows (--top-n 10).</text>
+<text x="1010" y="160" font-size="12" fill="#6b7280">matched fragments and MS1, traced over</text>
+<text x="1010" y="176" font-size="12" fill="#6b7280">±5 cycles of the same window</text>
+<line x1="1016" y1="296" x2="1222" y2="296" stroke="#6b7280"/>
+<polyline points="1016.0,293.5 1021.1,293.5 1026.3,293.4 1031.5,293.3 1036.6,293.1 1041.8,292.7 1046.9,292.1 1052.0,291.1 1057.2,289.6 1062.3,287.3 1067.5,284.1 1072.7,279.7 1077.8,274.0 1083.0,267.0 1088.1,258.8 1093.2,249.7 1098.4,240.2 1103.5,231.0 1108.7,222.9 1113.8,216.6 1119.0,212.8 1124.2,211.9 1129.3,214.0 1134.5,218.8 1139.6,225.9 1144.8,234.6 1149.9,244.0 1155.0,253.4 1160.2,262.2 1165.3,270.0 1170.5,276.5 1175.7,281.6 1180.8,285.5 1186.0,288.3 1191.1,290.3 1196.2,291.6 1201.4,292.4 1206.5,292.9 1211.7,293.2 1216.8,293.4 1222.0,293.5" fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="1.0"/>
+<polyline points="1016.0,293.5 1021.1,293.5 1026.3,293.5 1031.5,293.4 1036.6,293.2 1041.8,292.9 1046.9,292.4 1052.0,291.6 1057.2,290.4 1062.3,288.6 1067.5,286.0 1072.7,282.5 1077.8,277.9 1083.0,272.3 1088.1,265.8 1093.2,258.5 1098.4,250.9 1103.5,243.5 1108.7,237.0 1113.8,232.0 1119.0,229.0 1124.2,228.2 1129.3,229.9 1134.5,233.8 1139.6,239.5 1144.8,246.4 1149.9,253.9 1155.0,261.4 1160.2,268.5 1165.3,274.7 1170.5,279.9 1175.7,284.0 1180.8,287.1 1186.0,289.4 1191.1,290.9 1196.2,292.0 1201.4,292.6 1206.5,293.0 1211.7,293.3 1216.8,293.4 1222.0,293.5" fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="0.8"/>
+<polyline points="1016.0,293.5 1021.1,293.5 1026.3,293.5 1031.5,293.4 1036.6,293.3 1041.8,293.0 1046.9,292.7 1052.0,292.1 1057.2,291.1 1062.3,289.7 1067.5,287.7 1072.7,285.0 1077.8,281.5 1083.0,277.1 1088.1,272.0 1093.2,266.4 1098.4,260.5 1103.5,254.8 1108.7,249.7 1113.8,245.8 1119.0,243.5 1124.2,242.9 1129.3,244.2 1134.5,247.2 1139.6,251.6 1144.8,257.0 1149.9,262.8 1155.0,268.7 1160.2,274.1 1165.3,278.9 1170.5,283.0 1175.7,286.2 1180.8,288.6 1186.0,290.3 1191.1,291.5 1196.2,292.3 1201.4,292.8 1206.5,293.2 1211.7,293.3 1216.8,293.4 1222.0,293.5" fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="0.6"/>
+<polyline points="1016.0,293.5 1021.1,293.5 1026.3,293.5 1031.5,293.4 1036.6,293.3 1041.8,293.2 1046.9,292.9 1052.0,292.5 1057.2,291.8 1062.3,290.7 1067.5,289.3 1072.7,287.3 1077.8,284.8 1083.0,281.6 1088.1,277.9 1093.2,273.8 1098.4,269.5 1103.5,265.4 1108.7,261.7 1113.8,258.9 1119.0,257.2 1124.2,256.8 1129.3,257.8 1134.5,259.9 1139.6,263.1 1144.8,267.0 1149.9,271.2 1155.0,275.5 1160.2,279.5 1165.3,282.9 1170.5,285.9 1175.7,288.2 1180.8,289.9 1186.0,291.2 1191.1,292.1 1196.2,292.7 1201.4,293.0 1206.5,293.3 1211.7,293.4 1216.8,293.5 1222.0,293.5" fill="none" stroke="#257de0" stroke-width="2" stroke-opacity="0.4"/>
+<polyline points="1016.0,291.9 1021.1,291.9 1026.3,291.8 1031.5,291.8 1036.6,291.7 1041.8,291.5 1046.9,291.1 1052.0,290.6 1057.2,289.7 1062.3,288.5 1067.5,286.7 1072.7,284.3 1077.8,281.2 1083.0,277.3 1088.1,272.8 1093.2,267.8 1098.4,262.6 1103.5,257.5 1108.7,253.0 1113.8,249.6 1119.0,247.5 1124.2,247.0 1129.3,248.2 1134.5,250.8 1139.6,254.7 1144.8,259.5 1149.9,264.7 1155.0,269.8 1160.2,274.7 1165.3,279.0 1170.5,282.5 1175.7,285.4 1180.8,287.5 1186.0,289.0 1191.1,290.1 1196.2,290.8 1201.4,291.3 1206.5,291.6 1211.7,291.7 1216.8,291.8 1222.0,291.9" fill="none" stroke="#1f2937" stroke-width="1.5" stroke-dasharray="5 3"/>
+<line x1="1016.0" y1="296" x2="1016.0" y2="300" stroke="#6b7280"/>
+<line x1="1036.6" y1="296" x2="1036.6" y2="300" stroke="#6b7280"/>
+<line x1="1057.2" y1="296" x2="1057.2" y2="300" stroke="#6b7280"/>
+<line x1="1077.8" y1="296" x2="1077.8" y2="300" stroke="#6b7280"/>
+<line x1="1098.4" y1="296" x2="1098.4" y2="300" stroke="#6b7280"/>
+<line x1="1119.0" y1="296" x2="1119.0" y2="300" stroke="#6b7280"/>
+<line x1="1139.6" y1="296" x2="1139.6" y2="300" stroke="#6b7280"/>
+<line x1="1160.2" y1="296" x2="1160.2" y2="300" stroke="#6b7280"/>
+<line x1="1180.8" y1="296" x2="1180.8" y2="300" stroke="#6b7280"/>
+<line x1="1201.4" y1="296" x2="1201.4" y2="300" stroke="#6b7280"/>
+<line x1="1222.0" y1="296" x2="1222.0" y2="300" stroke="#6b7280"/>
+<line x1="1119.0" y1="206" x2="1119.0" y2="300" stroke="#1E3A8A" stroke-width="1.5" stroke-dasharray="2 2"/>
+<text x="1119.0" y="202" font-size="10" fill="#1E3A8A" text-anchor="middle" font-weight="600">this scan</text>
+<text x="1016" y="312" font-size="10" fill="#6b7280">−5</text><text x="1222" y="312" font-size="10" fill="#6b7280" text-anchor="end">+5 cycles</text>
+<line x1="1056" y1="328" x2="1074" y2="328" stroke="#257de0" stroke-width="2.5"/><text x="1079" y="332" font-size="11" fill="#1f2937">fragments</text>
+<line x1="1144" y1="328" x2="1162" y2="328" stroke="#1f2937" stroke-width="1.5" stroke-dasharray="5 3"/><text x="1167" y="332" font-size="11" fill="#1f2937">MS1</text>
+<rect x="1006" y="364" width="218" height="42" rx="8" fill="#fff" stroke="#e5e7eb"/>
+<text x="1115" y="382" font-size="13" fill="#1f2937" text-anchor="middle" font-weight="600">16 co-elution columns</text>
+<text x="1115" y="397" font-size="11" fill="#6b7280" text-anchor="middle">added to each row's features</text>
+<line x1="1115" y1="408" x2="1115" y2="420" stroke="#9ca3af" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="1006" y="422" width="218" height="42" rx="8" fill="#DBEAFE" stroke="#3B82F6"/>
+<text x="1115" y="440" font-size="13" fill="#1f2937" text-anchor="middle" font-weight="600">Percolator, RT refit, Percolator</text>
+<text x="1115" y="455" font-size="11" fill="#1f2937" text-anchor="middle">RT refined on confident targets</text>
+<line x1="1115" y1="466" x2="1115" y2="478" stroke="#9ca3af" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="1006" y="480" width="218" height="42" rx="8" fill="#1E3A8A" stroke="#1E3A8A"/>
+<text x="1115" y="498" font-size="13" fill="#fff" text-anchor="middle" font-weight="600">Precursor-level q-value</text>
+<text x="1115" y="513" font-size="11" fill="#DBEAFE" text-anchor="middle">best row per precursor, (D+1)/T</text>
+<text x="40" y="574" font-size="12" fill="#6b7280">Spectrum-centric DIA, as in MSFragger-DIA and andes --dia: needs a FASTA, no spectral library. Chromatography enters as rescoring evidence, not as the search unit.</text>
+</svg>

@@ -58,6 +58,9 @@ thermo = ["input/thermo"]
 # feature). Not enabled by default: turn on with `--features timstof`. Reading a
 # `.d` needs no vendor runtime (pure Rust). Default builds read mzML/MGF only.
 timstof = ["input/timstof"]
+# Native SCIEX TripleTOF `.wiff`/`.wiff.scan` input (delegates to input's
+# `sciex` feature, pure Rust).
+sciex = ["input/sciex"]
 
 [dev-dependencies]
 tempfile = "3.10"

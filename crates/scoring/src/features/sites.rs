@@ -18,8 +18,10 @@ fn tol_da(mz: f64, feature_tol: f64, feature_tol_is_ppm: bool) -> f64 {
     }
 }
 
+/// Whether a fragment of kind `kind` at `position` (residues counted from its own terminus)
+/// of a peptide of `n` residues holds residue `mod_pos` (1-based).
 #[inline]
-fn ion_is_shifted(kind: IonKind, position: u32, mod_pos: u32, n: u32) -> bool {
+pub fn ion_is_shifted(kind: IonKind, position: u32, mod_pos: u32, n: u32) -> bool {
     match kind {
         IonKind::B | IonKind::C => mod_pos <= position,
         IonKind::Y | IonKind::Z => mod_pos > n - position,

@@ -781,6 +781,7 @@ mod tests {
             proteins: "P1".into(),
             spec_id: "s".into(),
             xfer: false,
+            anchor_rt: f64::NAN,
         }
     }
 

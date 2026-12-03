@@ -7,9 +7,11 @@ Truth kinds
   clasen:<batchN> recombinant protein standard (Clasen et al. 2024): a TT CSM is true when
                   both proteins are in one interaction group of that batch (intra: the
                   protein is in that batch).
-Reports per link class (intra, inter, all) at andes q <= 1 %: accepted TT, false TT, false
-share, true unique residue pairs, and the true CSM count at an actual false share of 1 %
-ranked by andes score (discrimination independent of the FDR estimate).
+Reports per link class (intra, homotypic, inter, inter_ambiguous, all) at andes q <= 1 %:
+accepted TT, false TT, false share, true unique residue pairs, and the true CSM count at an
+actual false share of 1 % ranked by andes score (discrimination independent of the FDR
+estimate). That count is taken within each link class, because with --rescore the classes are
+scored by different models whose scores are not on one scale; 'all' is the sum over classes.
 """
 import collections, json, re, sys
 import pandas as pd
@@ -119,17 +121,30 @@ def evaluate(tsv, truth_spec, q=0.01):
     tt['true'] = pd.Series([tr.is_true(r) for r in tt.itertuples(index=False)], index=tt.index, dtype=bool)
     tt['rp'] = [tuple(sorted([(bare(r.alpha_peptide), int(r.alpha_site)), (bare(r.beta_peptide), int(r.beta_site))]))
                 for r in tt.itertuples(index=False)]
+    out = summarize(tt, q)
+    out['all']['csm_rows'] = len(df)
+    return out
+
+
+CLASSES = ('intra', 'homotypic', 'inter', 'inter_ambiguous')
+
+
+def summarize(tt, q=0.01):
+    """Per link class and over all: the accepted TT rows of `tt` (columns link, q_value, score,
+    true, rp) at q-value <= q, and the true CSMs at an actual false share of 1 % ranked within
+    each class ('all': their sum)."""
     out = {}
-    for cls in ('intra', 'homotypic', 'inter', 'all'):
+    for cls in CLASSES + ('all',):
         sub = tt if cls == 'all' else tt[tt['link'] == cls]
         acc = sub[sub['q_value'].astype(float) <= q]
         n, nf = len(acc), int((~acc['true']).sum())
+        act = (sum(out[c]['true_at_1pct_actual'] for c in CLASSES) if cls == 'all'
+               else at_actual(sub) if len(sub) else 0)
         out[cls] = dict(
             csm=n, false=nf, fdp=round(nf / n, 4) if n else 0.0,
             true_rp=int(acc[acc['true']]['rp'].nunique()),
             false_rp=int(acc[~acc['true']]['rp'].nunique()),
-            true_at_1pct_actual=at_actual(sub) if len(sub) else 0)
-    out['all']['csm_rows'] = len(df)
+            true_at_1pct_actual=act)
     return out
 
 

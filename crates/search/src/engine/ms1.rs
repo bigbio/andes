@@ -1,5 +1,9 @@
 //! The DIA MS1 scans a `PreparedSearch` keeps for its MS1 gate, and the precursor checks on them.
 
+use std::cell::Cell;
+
+use model::mass::PROTON;
+
 use super::{DIA_MS1_GATE_SCANS, PreparedSearch};
 
 /// Mean number of peaks per bin of [`Ms1MzBins`]: a lookup then searches about two cache
@@ -8,36 +12,49 @@ const PEAKS_PER_BIN: usize = 16;
 
 /// Equal-width m/z bins over one MS1 scan's sorted peaks with the first peak index at or above
 /// each bin's lower edge, so a lookup searches only the peaks of one bin. The width follows
-/// the scan's own peak density. `starts` is empty when the peaks are not finite and sorted.
+/// the scan's own peak density. `starts` is empty when the peaks are not finite and sorted, or
+/// too few to bin. `sorted` records whether the peaks are sorted by finite m/z, which the
+/// per-spectrum gate needs (it holds for scans too small to bin).
 #[derive(Debug, Default)]
 pub(super) struct Ms1MzBins {
     first: f64,
     width: f64,
     starts: Vec<u32>,
+    sorted: bool,
 }
 
 impl Ms1MzBins {
     pub(super) fn new(peaks: &[(f64, f32)]) -> Self {
-        let (Some(a), Some(b)) = (peaks.first(), peaks.last()) else {
-            return Self::default();
+        let sorted =
+            peaks.iter().all(|p| p.0.is_finite()) && peaks.windows(2).all(|w| w[0].0 <= w[1].0);
+        let mut bins = Self {
+            sorted,
+            ..Self::default()
         };
-        let sorted = peaks.iter().all(|p| p.0.is_finite())
-            && peaks.windows(2).all(|w| w[0].0 <= w[1].0)
-            && u32::try_from(peaks.len()).is_ok();
+        let (Some(a), Some(b)) = (peaks.first(), peaks.last()) else {
+            return bins;
+        };
         let n = peaks.len() / PEAKS_PER_BIN;
         let width = (b.0 - a.0) / n as f64;
-        if !sorted || n < 2 || !width.is_finite() || width <= 0.0 {
-            return Self::default();
+        if !sorted
+            || u32::try_from(peaks.len()).is_err()
+            || n < 2
+            || !width.is_finite()
+            || width <= 0.0
+        {
+            return bins;
         }
-        let mut bins = Self {
-            first: a.0,
-            width,
-            starts: Vec::new(),
-        };
+        bins.first = a.0;
+        bins.width = width;
         bins.starts = (0..=n + 1)
             .map(|k| peaks.partition_point(|p| p.0 < bins.edge(k)) as u32)
             .collect();
         bins
+    }
+
+    /// Whether the scan's peaks are sorted by finite m/z.
+    pub(super) fn sorted(&self) -> bool {
+        self.sorted
     }
 
     #[inline]
@@ -70,6 +87,30 @@ impl Ms1MzBins {
     }
 }
 
+thread_local! {
+    static GATE_MZ: Cell<Vec<f64>> = const { Cell::new(Vec::new()) };
+}
+
+/// The DIA MS1 gate of one spectrum. `Peaks` holds, sorted, the m/z of the gate-scan peaks that
+/// a candidate of the spectrum can match: the peaks inside the m/z range of its isolation
+/// windows widened by twice the gate tolerance, and, when the spectrum has a mobility slice, on
+/// scans with per-peak mobility only the peaks inside the slice. A query is then one binary
+/// search over these few peaks instead of one search per gate scan over the whole scan.
+/// `Scans` keeps the per-scan search for gate scans whose peaks are not sorted by finite m/z.
+pub(super) enum DiaMs1Gate {
+    Peaks(Vec<f64>),
+    Scans(std::ops::Range<usize>, Option<(f32, f32)>),
+}
+
+impl Drop for DiaMs1Gate {
+    fn drop(&mut self) {
+        if let Self::Peaks(mz) = self {
+            let mz = std::mem::take(mz);
+            let _ = GATE_MZ.try_with(|buffer| buffer.set(mz));
+        }
+    }
+}
+
 impl<'a> PreparedSearch<'a> {
     pub fn set_dia_ms1(&mut self, mut scans: Vec<model::scan::Ms1Scan>) {
         scans.retain(|s| s.rt.is_finite());
@@ -93,6 +134,68 @@ impl<'a> PreparedSearch<'a> {
         match self.dia_ms1_bins.get(k) {
             Some(bins) => bins.lower_bound(peaks, x),
             None => peaks.partition_point(|p| p.0 < x),
+        }
+    }
+
+    /// The MS1 gate of `spec`, whose candidates are matched at charge `z` within neutral masses
+    /// `lo..=hi` for each `(z, lo, hi)` of `windows`, at `tol_ppm` and in mobility slice `k0`;
+    /// `None` when the spectrum has no gate scans.
+    pub(super) fn dia_ms1_gate(
+        &self,
+        rt: Option<f64>,
+        windows: &[(u8, f64, f64)],
+        tol_ppm: f64,
+        k0: Option<(f32, f32)>,
+    ) -> Option<DiaMs1Gate> {
+        let scans = self.dia_ms1_scans(rt)?;
+        if !self
+            .dia_ms1_bins
+            .get(scans.clone())
+            .is_some_and(|bins| bins.iter().all(Ms1MzBins::sorted))
+        {
+            return Some(DiaMs1Gate::Scans(scans, k0));
+        }
+        let (lo, hi) = windows.iter().fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(a, b), &(z, lo, hi)| {
+                let z = f64::from(z);
+                (a.min(lo / z + PROTON), b.max(hi / z + PROTON))
+            },
+        );
+        let widen = 2.0 * tol_ppm * 1e-6;
+        let (lo, hi) = (lo * (1.0 - widen), hi * (1.0 + widen));
+        let mut mz = GATE_MZ.take();
+        mz.clear();
+        for k in scans {
+            let s = &self.dia_ms1[k];
+            let a = self.ms1_lower_bound(k, lo);
+            let b = a + s.peaks[a..].partition_point(|p| p.0 <= hi);
+            match k0 {
+                Some((klo, khi)) if s.mobility.len() == s.peaks.len() => mz.extend(
+                    s.peaks[a..b]
+                        .iter()
+                        .zip(&s.mobility[a..b])
+                        .filter(|(_, &m)| m >= klo && m <= khi)
+                        .map(|(p, _)| p.0),
+                ),
+                _ => mz.extend(s.peaks[a..b].iter().map(|p| p.0)),
+            }
+        }
+        mz.sort_unstable_by(f64::total_cmp);
+        Some(DiaMs1Gate::Peaks(mz))
+    }
+
+    /// Whether `gate` has a peak within `tol_ppm` of m/z `mz`: [`Self::dia_ms1_has_at`] on the
+    /// gate's scans and mobility slice, for an `mz` whose isolation window built the gate.
+    #[inline]
+    pub(super) fn dia_ms1_gate_has(&self, gate: &DiaMs1Gate, mz: f64, tol_ppm: f64) -> bool {
+        match gate {
+            DiaMs1Gate::Peaks(peaks) => {
+                let tol = mz * tol_ppm * 1e-6;
+                let i = peaks.partition_point(|&p| p < mz - tol);
+                peaks.get(i).is_some_and(|&p| p <= mz + tol)
+            }
+            DiaMs1Gate::Scans(scans, k0) => self.dia_ms1_has_at(scans.clone(), mz, tol_ppm, *k0),
         }
     }
 

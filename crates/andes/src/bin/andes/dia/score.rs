@@ -1253,6 +1253,10 @@ mod tests {
     /// FNV-1a digest of every byte of the precursor PIN of the learned-score golden.
     const DIA_PRECURSOR_PIN_DIGEST: u64 = 0xd906b6b14465327f;
 
+    /// The digests are pinned on Linux x86_64. Training calls `exp` and `ln`, whose last bit
+    /// depends on the platform's maths library, so other platforms check everything but the bits.
+    const DIGESTS_PINNED_HERE: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
     fn unit(i: u64) -> f32 {
         ((mix(i) >> 11) as f64 / (1u64 << 53) as f64) as f32
     }
@@ -1360,6 +1364,9 @@ mod tests {
         assert!(ids.learned && ids.degenerate_folds == 0);
         let bytes = std::fs::read(&out).unwrap();
         let pin_digest = model::hash::fnv1a64_extend(model::hash::FNV1A64_OFFSET, &bytes);
+        if !DIGESTS_PINNED_HERE {
+            return;
+        }
         assert_eq!(
             (score_digest, pin_digest),
             (DIA_GB_SCORE_DIGEST, DIA_PRECURSOR_PIN_DIGEST),

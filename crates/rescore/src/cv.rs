@@ -340,7 +340,15 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
             Some(sel) => (0..FOLDS).map(|f| f * per_fold + sel[f]).collect(),
             None => (0..pairs.len()).collect(),
         };
-        let (got, wide) = run_batches(pin, x, &sets, &pairs, &ks, &warm, &task_bytes, fit_one);
+        let batches = Batches {
+            pin,
+            x,
+            sets: &sets,
+            pairs: &pairs,
+            warm: &warm,
+            task_bytes: &task_bytes,
+        };
+        let (got, wide) = batches.run(&ks, fit_one);
         widest = widest.max(wide);
         for (&k, g) in ks.iter().zip(got) {
             if let Some((w, record)) = g {
@@ -445,50 +453,58 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
     })
 }
 
-/// Runs the fits `ks` in batches of as many fits as the budget holds (at least one), each
-/// started from its `warm` weights through `fit_one`; returns the fits' results in `ks` order
-/// and the widest batch.
-#[allow(clippy::too_many_arguments)]
-fn run_batches<R: Send>(
-    pin: &Pin,
-    x: &Rows,
-    sets: &[TrainSet],
-    pairs: &[(usize, f64, f64)],
-    ks: &[usize],
-    warm: &[Option<Vec<f64>>],
-    task_bytes: &[u64],
-    fit_one: impl Fn(usize, Option<&[f64]>, Option<(Vec<f64>, &[f32])>) -> Option<R> + Sync,
-) -> (Vec<Option<R>>, usize) {
-    let mut out: Vec<Option<R>> = Vec::with_capacity(ks.len());
-    let mut widest = 0usize;
-    let mut done = 0usize;
-    while done < ks.len() {
-        let mut held = Vec::new();
-        while done + held.len() < ks.len() {
-            match Reservation::take(&pin.budget, task_bytes[ks[done + held.len()]]) {
-                Some(r) => held.push(r),
-                None => break,
+/// What one iteration's fits read: the budget's PIN, the training rows, each fold's training
+/// set, the (fold, Cpos, Cneg) of each fit, each fit's warm weights and its reserved bytes.
+struct Batches<'a> {
+    pin: &'a Pin,
+    x: &'a Rows,
+    sets: &'a [TrainSet],
+    pairs: &'a [(usize, f64, f64)],
+    warm: &'a [Option<Vec<f64>>],
+    task_bytes: &'a [u64],
+}
+
+impl Batches<'_> {
+    /// Runs the fits `ks` in batches of as many fits as the budget holds (at least one), each
+    /// started from its warm weights through `fit_one`; returns the fits' results in `ks` order
+    /// and the widest batch.
+    fn run<R: Send>(
+        &self,
+        ks: &[usize],
+        fit_one: impl Fn(usize, Option<&[f64]>, Option<(Vec<f64>, &[f32])>) -> Option<R> + Sync,
+    ) -> (Vec<Option<R>>, usize) {
+        let mut out: Vec<Option<R>> = Vec::with_capacity(ks.len());
+        let mut widest = 0usize;
+        let mut done = 0usize;
+        while done < ks.len() {
+            let mut held = Vec::new();
+            while done + held.len() < ks.len() {
+                match Reservation::take(&self.pin.budget, self.task_bytes[ks[done + held.len()]]) {
+                    Some(r) => held.push(r),
+                    None => break,
+                }
             }
+            let end = (done + held.len()).max(done + 1);
+            widest = widest.max(end - done);
+            let batch = &ks[done..end];
+            let starts: Vec<Option<&[f64]>> =
+                batch.iter().map(|&k| self.warm[k].as_deref()).collect();
+            let (pre, norms) = warm_starts(self.x, self.sets, self.pairs, batch, &starts);
+            let norms = &norms;
+            let got: Vec<Option<R>> = batch
+                .par_iter()
+                .zip(starts.par_iter())
+                .zip(pre.into_par_iter())
+                .map(|((&k, &start), o)| {
+                    let nrm = norms[self.pairs[k].0].as_slice();
+                    fit_one(k, start, o.map(|o| (o, nrm)))
+                })
+                .collect();
+            out.extend(got);
+            done = end;
         }
-        let end = (done + held.len()).max(done + 1);
-        widest = widest.max(end - done);
-        let batch = &ks[done..end];
-        let starts: Vec<Option<&[f64]>> = batch.iter().map(|&k| warm[k].as_deref()).collect();
-        let (pre, norms) = warm_starts(x, sets, pairs, batch, &starts);
-        let norms = &norms;
-        let got: Vec<Option<R>> = batch
-            .par_iter()
-            .zip(starts.par_iter())
-            .zip(pre.into_par_iter())
-            .map(|((&k, &start), o)| {
-                let nrm = norms[pairs[k].0].as_slice();
-                fit_one(k, start, o.map(|o| (o, nrm)))
-            })
-            .collect();
-        out.extend(got);
-        done = end;
+        (out, widest)
     }
-    (out, widest)
 }
 
 /// The normalised rows of this iteration's training examples when the budget does not hold

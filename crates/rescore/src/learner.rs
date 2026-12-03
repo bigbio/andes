@@ -1,13 +1,14 @@
-//! The rescorer's L2-SVM behind the `learn` interface: a fit normalises its training rows with
-//! the rescorer's standard-deviation rule, trains the SVM on them, and keeps the weights in raw
-//! feature space, so a model scores unnormalised rows and warm-starts any later fit.
+//! The rescorer's L2-SVM behind the `learn` interface: a fit normalises its own training rows
+//! with the rescorer's standard-deviation rule (the rescorer itself normalises over the whole
+//! PIN), trains the SVM on them, and keeps the weights in raw feature space, so a model scores
+//! unnormalised rows and warm-starts any later fit.
 
 use learn::learner::{FitError, Learner, RowsView, TrainView};
 use learn::train::Sample;
 
 use crate::cv::TASK_BYTES_PER_EXAMPLE;
-use crate::normalize::{raw_weights, Norm};
-use crate::svm::{mfn_from, Examples, MfnOpts, Rows};
+use crate::normalize::{norm_of, raw_weights, Norm};
+use crate::svm::{mfn_from, Examples, MfnOpts, Rows, GRAM_BYTES};
 
 /// The linear L2-SVM with its solver options and the costs of positives and negatives.
 pub struct Svm {
@@ -20,53 +21,6 @@ pub struct Svm {
 #[derive(Clone, Debug)]
 pub struct SvmModel {
     pub w: Vec<f64>,
-}
-
-/// The mean and inverse standard deviation of each feature over the `n` rows of `x` (`nf`
-/// features a row), by the rule of `normalize::stdv`: a constant feature takes its value as the
-/// mean, and a feature without spread, or no row, gives an inverse deviation of 1.
-fn fit_norm(x: &[f32], n: usize, nf: usize) -> Norm {
-    let nn = n as f64;
-    let mut mean = vec![0.0f64; nf];
-    let mut lo = vec![f32::INFINITY; nf];
-    let mut hi = vec![f32::NEG_INFINITY; nf];
-    for i in 0..n {
-        let row = &x[i * nf..(i + 1) * nf];
-        for (((m, l), h), &v) in mean.iter_mut().zip(&mut lo).zip(&mut hi).zip(row) {
-            *m += f64::from(v);
-            *l = l.min(v);
-            *h = h.max(v);
-        }
-    }
-    if nn > 0.0 {
-        for m in mean.iter_mut() {
-            *m /= nn;
-        }
-    }
-    for ((m, &l), &h) in mean.iter_mut().zip(&lo).zip(&hi) {
-        if l == h {
-            *m = f64::from(l);
-        }
-    }
-    let mut ss = vec![0.0f64; nf];
-    for i in 0..n {
-        let row = &x[i * nf..(i + 1) * nf];
-        for ((s, &m), &v) in ss.iter_mut().zip(&mean).zip(row) {
-            let d = f64::from(v) - m;
-            *s += d * d;
-        }
-    }
-    let inv_sd = ss
-        .iter()
-        .map(|&s| {
-            if s <= 0.0 || nn == 0.0 {
-                1.0
-            } else {
-                1.0 / (s / nn).sqrt()
-            }
-        })
-        .collect();
-    Norm { mean, inv_sd }
 }
 
 /// The normalised training matrix of the `n` rows of `x`: each row's normalised features, then
@@ -150,7 +104,7 @@ impl Learner for Svm {
                 )));
             }
         }
-        let norm = fit_norm(&x, n, nf);
+        let norm = norm_of(n, nf, |f| f(&x));
         let rows = dense_rows(&x, n, nf, &norm);
         drop(x);
         let ex = Examples::from_lists(&pos_idx, &neg_idx);
@@ -171,13 +125,21 @@ impl Learner for Svm {
 
     fn score(&self, model: &SvmModel, rows: &RowsView<'_>, out: &mut [f32]) {
         for (k, o) in out.iter_mut().enumerate().take(rows.len()) {
-            *o = raw_dot(&model.w, rows.row(k)) as f32;
+            let row = rows.row(k);
+            debug_assert_eq!(
+                row.len() + 1,
+                model.w.len(),
+                "SVM model and row widths differ"
+            );
+            *o = raw_dot(&model.w, row) as f32;
         }
     }
 
-    /// The normalised training matrix and the solver's per-example arrays.
+    /// The normalised training matrix this fit builds, the solver's per-example arrays and its
+    /// Gram scratch; the rescorer's own fit records count the last two only, since its matrix
+    /// is shared by every fit of an iteration.
     fn data_bytes(&self, rows: usize, nf: usize) -> u64 {
-        Rows::bytes_for(rows, nf) + rows as u64 * TASK_BYTES_PER_EXAMPLE
+        Rows::bytes_for(rows, nf) + rows as u64 * TASK_BYTES_PER_EXAMPLE + GRAM_BYTES as u64
     }
 }
 
@@ -364,7 +326,7 @@ mod tests {
     fn data_bytes_counts_matrix_and_solver_arrays() {
         assert_eq!(
             svm().data_bytes(100, NF),
-            Rows::bytes_for(100, NF) + 100 * TASK_BYTES_PER_EXAMPLE
+            Rows::bytes_for(100, NF) + 100 * TASK_BYTES_PER_EXAMPLE + GRAM_BYTES as u64
         );
     }
 }

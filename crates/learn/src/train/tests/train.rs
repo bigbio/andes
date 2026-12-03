@@ -216,12 +216,13 @@ fn members_average_in_member_order() {
     let members: &[Data] = &ds;
     let stub = Stub::new(never);
     let names: Vec<String> = Vec::new();
-    let sched = schedule(
+    let mut sched = schedule(
         vec![round(Select::AllTargets, false)],
         OnFailure::ReportFold,
         &no_q,
         &names,
     );
+    sched.held = false;
     let fitted = train(&stub, members, FOLDS, &sched, &SEEDS).unwrap();
     assert!(fitted.held.is_none());
     let rows = ds[0].refs();
@@ -243,12 +244,13 @@ fn fold_with_all_members_failed_scores_none() {
         let members: &[Data] = &ds;
         let stub = Stub::new(|fold, _| fold == 1);
         let names: Vec<String> = Vec::new();
-        let sched = schedule(
+        let mut sched = schedule(
             vec![round(Select::AllTargets, false)],
             OnFailure::ReportFold,
             &no_q,
             &names,
         );
+        sched.held = n_members == 1;
         let fitted = train(&stub, members, FOLDS, &sched, &SEEDS).unwrap();
         let want = if n_members == 1 {
             "fold 1: constant score"
@@ -386,6 +388,36 @@ fn rounds_need_held() {
 }
 
 #[test]
+fn held_needs_one_member() {
+    let names: Vec<String> = Vec::new();
+    let mut sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &no_q,
+        &names,
+    );
+    sched.held = true;
+    let two = [data(30, 0.0), data(30, 1.0)];
+    let got = train(&Stub::new(never), &two, FOLDS, &sched, &SEEDS);
+    assert!(matches!(got, Err(TrainError::HeldNeedsOneMember)));
+}
+
+#[test]
+fn no_members_is_an_error() {
+    let names: Vec<String> = Vec::new();
+    let mut sched = schedule(
+        vec![round(Select::AllTargets, false)],
+        OnFailure::ReportFold,
+        &no_q,
+        &names,
+    );
+    sched.held = false;
+    let none: [Data; 0] = [];
+    let got = train(&Stub::new(never), &none, FOLDS, &sched, &SEEDS);
+    assert!(matches!(got, Err(TrainError::NoMembers)));
+}
+
+#[test]
 fn rounds_need_one_member() {
     let ds = [data(30, 0.0), data(30, 1.0)];
     let members: &[Data] = &ds;
@@ -402,12 +434,13 @@ fn same_bytes_at_one_and_many_threads() {
     let members: &[Data] = &ds;
     let rows = ds[0].refs();
     let names: Vec<String> = Vec::new();
-    let sched = schedule(
+    let mut sched = schedule(
         vec![round(Select::AllTargets, false)],
         OnFailure::ReportFold,
         &no_q,
         &names,
     );
+    sched.held = false;
     let run = |threads: usize| -> Vec<Option<u32>> {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)

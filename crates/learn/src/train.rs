@@ -14,7 +14,7 @@ use crate::record::{log_summary, FitRecord};
 use crate::seed::{Purpose, Seeds};
 
 /// Rows per parallel scoring chunk.
-pub const SCORE_BATCH: usize = 4096;
+const SCORE_BATCH: usize = 4096;
 
 /// The q-values a schedule selects positives with: held-out scores and target flags in, one
 /// q-value per row out.
@@ -76,7 +76,7 @@ pub struct Schedule<'a> {
     pub on_failure: OnFailure,
     pub q: &'a QFn,
     pub feature_names: &'a [String],
-    /// Compute held-out scores of member 0 after each round.
+    /// Compute held-out scores after each round; needs exactly one member.
     pub held: bool,
 }
 
@@ -98,6 +98,8 @@ pub struct Fitted<M> {
 /// Why training gave no result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrainError {
+    /// No member was given.
+    NoMembers,
     /// A schedule of several rounds was given several members.
     RoundsNeedOneMember,
     /// A schedule of several rounds does not compute the held-out scores its selection needs.
@@ -107,6 +109,8 @@ pub enum TrainError {
     RoundsNeedStop,
     /// The schedule's q function returned `got` q-values for `rows` rows.
     QLength { rows: usize, got: usize },
+    /// A schedule computes held-out scores but was not given exactly one member.
+    HeldNeedsOneMember,
     /// A fold had no model and the schedule's rule is [`OnFailure::Error`].
     FoldFailed(String),
 }
@@ -114,6 +118,7 @@ pub enum TrainError {
 impl std::fmt::Display for TrainError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::NoMembers => write!(f, "training needs at least one member"),
             Self::RoundsNeedOneMember => write!(f, "a schedule of several rounds takes one member"),
             Self::RoundsNeedHeld => write!(f, "a schedule of several rounds needs held-out scores"),
             Self::RoundsNeedStop => {
@@ -122,6 +127,7 @@ impl std::fmt::Display for TrainError {
             Self::QLength { rows, got } => {
                 write!(f, "the q function gave {got} q-values for {rows} rows")
             }
+            Self::HeldNeedsOneMember => write!(f, "held-out scores need exactly one member"),
             Self::FoldFailed(e) => write!(f, "{e}"),
         }
     }
@@ -337,6 +343,9 @@ pub fn train<L: Learner, S: Sample>(
     sched: &Schedule<'_>,
     seeds: &Seeds,
 ) -> Result<Fitted<L::Model>, TrainError> {
+    if members.is_empty() {
+        return Err(TrainError::NoMembers);
+    }
     if sched.rounds.len() > 1 && members.len() > 1 {
         return Err(TrainError::RoundsNeedOneMember);
     }
@@ -345,6 +354,9 @@ pub fn train<L: Learner, S: Sample>(
     }
     if sched.rounds.len() > 1 && !sched.held {
         return Err(TrainError::RoundsNeedHeld);
+    }
+    if sched.held && members.len() != 1 {
+        return Err(TrainError::HeldNeedsOneMember);
     }
     let k = folds.k.max(1);
     let fold_of: Vec<Vec<usize>> = members
@@ -385,7 +397,8 @@ pub fn train<L: Learner, S: Sample>(
                 }
             }
         }
-        let held = (sched.held && members.len() == 1)
+        let held = sched
+            .held
             .then(|| held_scores(learner, &members[0], &folds, &models));
         last = Some((models, held));
         failed = round_failed;

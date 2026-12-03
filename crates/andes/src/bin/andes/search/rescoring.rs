@@ -15,7 +15,6 @@ pub(super) struct RescoreInputs<'a> {
     pub(super) output_pin_path: &'a PathBuf,
     pub(super) spectrum_path: &'a PathBuf,
     pub(super) scratch_dir: &'a PathBuf,
-    pub(super) use_native: bool,
     pub(super) use_percolator: bool,
     /// The search no longer needs the spectra's peaks after precursor-level q (DIA fact rows).
     pub(super) free_peaks: bool,
@@ -40,6 +39,27 @@ pub(super) struct Rescoring {
 /// table it was trained on.
 pub(super) type EarlyLearned =
     std::thread::JoinHandle<(output::dia::pass2::Pass2Table, crate::dia::score::Learned)>;
+
+/// The Percolator engine of `--rescore`, for PSMs and cross-links alike: the native engine,
+/// spilling to `scratch_dir`, unless --percolator-bin or --percolator-docker asks for an
+/// external Percolator.
+pub(crate) fn percolator_backend(
+    cli: &Cli,
+    scratch_dir: &Path,
+) -> Result<output::PercolatorBackend, Box<dyn std::error::Error>> {
+    if cli.external_percolator() {
+        return Ok(output::resolve_backend(
+            cli.percolator_bin.as_deref(),
+            cli.percolator_docker,
+            &cli.percolator_image,
+        )
+        .map_err(|e| format!("{e}"))?);
+    }
+    crate::cli::ensure_scratch_dir(scratch_dir)?;
+    Ok(output::PercolatorBackend::Native {
+        memory: crate::memory::rescore_memory(cli.rescore_memory_gb, scratch_dir.to_path_buf()),
+    })
+}
 
 /// The Percolator arguments of the run: `--percolator-args`, on DIA with the default train FDR.
 fn user_args(cli: &Cli) -> Vec<String> {
@@ -86,7 +106,6 @@ pub(super) fn rescore_pin(
         output_pin_path,
         spectrum_path,
         scratch_dir,
-        use_native,
         use_percolator,
         free_peaks,
         has_site_claims,
@@ -101,19 +120,7 @@ pub(super) fn rescore_pin(
     let mut dia_precursor_charges: std::collections::HashMap<String, u8> =
         std::collections::HashMap::new();
     let rescore_map = if use_percolator {
-        let backend = if use_native {
-            crate::cli::ensure_scratch_dir(scratch_dir)?;
-            output::PercolatorBackend::Native {
-                memory: crate::memory::rescore_memory(cli.rescore_memory_gb, scratch_dir.clone()),
-            }
-        } else {
-            output::resolve_backend(
-                cli.percolator_bin.as_deref(),
-                cli.percolator_docker,
-                &cli.percolator_image,
-            )
-            .map_err(|e| format!("{e}"))?
-        };
+        let backend = percolator_backend(cli, scratch_dir)?;
         log::info!(target: "rescore", "Percolator backend = {}", backend.describe());
         let user_args = user_args(cli);
         let extra = output::percolator_args_with_threads(&user_args, cli.threads);

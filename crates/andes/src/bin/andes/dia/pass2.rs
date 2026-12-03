@@ -8,15 +8,20 @@
 //! Each row also gets its quantities in the run, over the elution window: the apex ± the run's
 //! learned peak width, the median half-maximum width (cycles) of the summed fragment traces of
 //! the run's confident targets. The apex is the local maximum of the row's summed fragment
-//! trace reached from its best cycle. The fragment quantity is the summed intensity over that
-//! window of the [`QUANT_TOP_FRAGMENTS`] most intense predicted fragments, each above its
+//! trace reached from its best cycle, then moved within one learned width to the largest summed
+//! trace above background of the [`CO_ELUTING_IONS`] fragments that co-elute best there, so
+//! that interference on the other fragments does not pull the window. The fragment quantity is
+//! the summed intensity over that window of the [`QUANT_TOP_FRAGMENTS`] most intense predicted
+//! fragments, each above its
 //! background: the median of its trace over the cycles beyond one more learned width on each
 //! side of the window, out to [`QUANT_BACKGROUND_REACH_HALF_WIDTHS`] learned widths from the
 //! apex. The same fragments are summed in every run, whatever their per-run interference, so a
 //! ratio between runs compares like with like; the MS1 quantity is the summed intensity of the
 //! monoisotopic and M+1 MS1 traces over the same retention-time span. A row whose window does
 //! not lie inside its traced cycles (the peak is cut by the run's first or last spectrum or by
-//! the trace) or that has no signal has no quantity; a quantity is never 0.
+//! the trace) or that has no signal has no quantity; a quantity is never 0. Each ion of a target
+//! row with a quantity window also gets its own share in a joint mixture of the window's rows
+//! ([`mixture`]).
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -31,9 +36,18 @@ use rayon::prelude::*;
 
 use crate::dia::rt::{PinTable, PredictedMs2, NONE};
 
+mod anchor;
+mod mixture;
+mod quantity;
+use quantity::row_quantity;
+#[cfg(test)]
+use quantity::{fragment_quantity, fragment_sum, ion_areas, ion_correlations, recentred};
+pub(crate) use quantity::ms1_quantity;
+
 pub(crate) const TOP_IONS: usize = 12;
 const NOMINATE_MIN_LLR: f64 = -15.0;
-const CONFIDENT_LLR: f64 = 15.0;
+/// Pool `dia_llr` above which a target nominee is confident ([`confident`]).
+pub(crate) const CONFIDENT_LLR: f64 = 15.0;
 /// `dia_llr` of a nominee transferred from another run of a study (no pool row in this run).
 pub(crate) const TRANSFER_DIA_LLR: f64 = -50.0;
 /// Name of the pass-2 column that marks transferred nominees (1) against the run's own (0).
@@ -43,7 +57,7 @@ pub(crate) const CYCLES: usize = 2 * HALF_CYCLES + 1;
 /// m/z tolerance (ppm) of a predicted fragment's peak in a cycle of its trace, around the run's
 /// shifted fragment position; tighter than the pool search's tolerance because the shift is
 /// learned first.
-const FRAG_TRACE_PPM: f64 = 7.0;
+pub(crate) const FRAG_TRACE_PPM: f64 = 7.0;
 /// m/z tolerance (ppm) of the precursor's isotope peaks in the MS1 scans around the fragment apex.
 const MS1_TRACE_PPM: f64 = 7.0;
 const MS1_HALF: usize = 5;
@@ -77,6 +91,14 @@ const RT_SIGMA_FALLBACK_MIN: f64 = 0.5;
 const RT_TERMS: usize = 4 + 20;
 /// Fragments summed into the fragment quantity: the most intense predicted.
 const QUANT_TOP_FRAGMENTS: usize = 6;
+/// Fragments whose summed trace above background centres the quantity window: those with the
+/// highest co-elution correlation, as many as a study sums per precursor.
+pub(crate) const CO_ELUTING_IONS: usize = 8;
+/// Reach (learned half-widths from the apex) of the cycles over which an ion's trace is
+/// correlated with the other ions' summed trace.
+const ION_CORR_HALF_WIDTHS: usize = 2;
+/// Valid cycles an ion correlation needs.
+const ION_CORR_MIN_CYCLES: usize = 4;
 /// Reach (learned half-widths from the apex) of the cycles that give a fragment's background.
 const QUANT_BACKGROUND_REACH_HALF_WIDTHS: usize = 6;
 /// Background cycles a fragment's background needs; with fewer it is 0.
@@ -148,6 +170,9 @@ pub(crate) struct Nominee {
     pub(crate) spec_id: Box<str>,
     /// Nominated in another run of the study and scored here: never in a fit set.
     pub(crate) xfer: bool,
+    /// Expected RT (min) of the precursor in this run from the study's other runs
+    /// ([`anchor`]); NaN without one.
+    pub(crate) anchor_rt: f64,
 }
 
 /// A confident target of the run: the RT ridge, the presence rates at the apex and the joint
@@ -176,6 +201,26 @@ pub(crate) struct RowQuant {
     pub(crate) frag: Option<f64>,
     pub(crate) n_frag: u8,
     pub(crate) ms1: Option<f64>,
+    /// Per-ion quantities of a target row with a contained peak; `None` otherwise.
+    pub(crate) ions: Option<IonQuant>,
+    /// The run's isolation window and the retention-time range of the quantity window; `None`
+    /// without a contained peak.
+    pub(crate) place: Option<output::dia::pass2::QuantPlace>,
+    /// Own share of each ion in its window's mixture ([`mixture`]); `None` without a fit.
+    pub(crate) ion_own: Option<[f32; TOP_IONS]>,
+}
+
+/// Per-ion quantities of a row over its quantity window, for the row's `n` ions in predicted
+/// intensity order (the nominee's ions): the summed intensity above background
+/// ([`ion_areas`]), the background per cycle, and the Pearson correlation of the ion's trace
+/// with the summed trace of the other ions over the apex ± [`ION_CORR_HALF_WIDTHS`] × the
+/// window's half-width (0 with fewer than [`ION_CORR_MIN_CYCLES`] valid cycles there).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct IonQuant {
+    pub(crate) n: u8,
+    pub(crate) area: [f32; TOP_IONS],
+    pub(crate) background: [f32; TOP_IONS],
+    pub(crate) corr: [f32; TOP_IONS],
 }
 
 impl Pass2 {
@@ -310,6 +355,7 @@ pub(crate) fn nominate(
                 proteins: proteins.into(),
                 spec_id: spec_id.into(),
                 xfer: false,
+                anchor_rt: f64::NAN,
             }
         })
         .filter(|n| !n.ions.is_empty())
@@ -630,6 +676,9 @@ fn collect_rates(w: &Window, n: &Nominee, t: &Trace) -> Rates {
 
 /// A peak claimed by a nominee at its best cycle: (cycle spectrum, peak id) -> claimants.
 type PeakKey = (u32, u32);
+/// One window's rows with their features, the rows in its mixture, the mixture's sweeps and the
+/// rows moved to their anchor.
+type WindowRows = (Vec<(usize, RowFeatures)>, usize, usize, usize);
 
 struct RowFeatures {
     vals: [f32; COLUMNS.len()],
@@ -825,117 +874,6 @@ fn quant_half_cycles(widths: &mut [usize]) -> usize {
     let m = widths.len() / 2;
     let (_, med, _) = widths.select_nth_unstable(m);
     (*med).clamp(QUANT_MIN_HALF_CYCLES, HALF_CYCLES - 1)
-}
-
-/// The traced cycles of the quantity window of a row whose best cycle is `best`: from `best`,
-/// step to the largest `consensus` within ± `half` valid cycles until it stays (the apex), then
-/// the apex ± `half`. `None` when `best` is not a valid cycle or the window leaves the valid
-/// cycles (the peak is not contained).
-fn quant_window(
-    valid: &[bool; CYCLES],
-    consensus: &[f32],
-    best: usize,
-    half: usize,
-) -> Option<Range<usize>> {
-    let ok = |k: usize| k < CYCLES && valid[k];
-    if !ok(best) {
-        return None;
-    }
-    let value = |k: usize| consensus.get(k).copied().unwrap_or(0.0);
-    let mut apex = best;
-    for _ in 0..CYCLES {
-        let next = (apex.saturating_sub(half)..=(apex + half).min(CYCLES - 1))
-            .filter(|&k| ok(k))
-            .max_by(|&a, &b| value(a).total_cmp(&value(b)).then(b.cmp(&a)))
-            .unwrap_or(apex);
-        if value(next) <= value(apex) {
-            break;
-        }
-        apex = next;
-    }
-    let lo = apex.checked_sub(half)?;
-    let hi = apex + half;
-    (ok(lo) && ok(hi)).then_some(lo..hi + 1)
-}
-
-/// Fragment quantity over `window` (the apex ± `half`): the summed intensity there of the first
-/// [`QUANT_TOP_FRAGMENTS`] of `traces` (most intense predicted first), each less its background
-/// and floored at 0 per cycle, and how many of them have signal above background. The background
-/// of a trace is its median over the `valid` cycles at most
-/// [`QUANT_BACKGROUND_REACH_HALF_WIDTHS`] × `half` from the apex and more than `half` outside the
-/// window; 0 with fewer than [`QUANT_BACKGROUND_MIN_CYCLES`] such cycles. `None` (and 0) without signal above background.
-pub(crate) fn fragment_quantity(
-    traces: &[Vec<f32>],
-    valid: &[bool],
-    window: Range<usize>,
-    half: usize,
-) -> (Option<f64>, u8) {
-    if window.is_empty() {
-        return (None, 0);
-    }
-    let apex = (window.start + window.end - 1) / 2;
-    let reach = QUANT_BACKGROUND_REACH_HALF_WIDTHS * half;
-    let background_cycles: Vec<usize> = (apex.saturating_sub(reach)..=apex + reach)
-        .filter(|&k| valid.get(k).copied().unwrap_or(false))
-        .filter(|&k| k + half < window.start || k >= window.end + half)
-        .collect();
-    let mut total = 0f64;
-    let mut n_frag = 0u8;
-    for tr in traces.iter().take(QUANT_TOP_FRAGMENTS) {
-        let Some(x) = tr.get(window.clone()) else {
-            continue;
-        };
-        let background = if background_cycles.len() < QUANT_BACKGROUND_MIN_CYCLES {
-            0.0
-        } else {
-            let mut b: Vec<f64> = background_cycles
-                .iter()
-                .filter_map(|&k| tr.get(k).map(|&v| f64::from(v)))
-                .collect();
-            model::stats::median_mut(&mut b, model::stats::Even::Mean).unwrap_or(0.0)
-        };
-        let above: f64 = x.iter().map(|&v| (f64::from(v) - background).max(0.0)).sum();
-        if above > 0.0 && above.is_finite() {
-            total += above;
-            n_frag += 1;
-        }
-    }
-    if n_frag == 0 || !total.is_finite() || total <= 0.0 {
-        return (None, 0);
-    }
-    (Some(total), n_frag)
-}
-
-/// MS1 quantity over `window`: the summed intensity of the monoisotopic and M+1 traces;
-/// `None` without monoisotopic signal there.
-pub(crate) fn ms1_quantity(mono: &[f32], m1: &[f32], window: Range<usize>) -> Option<f64> {
-    let end = window.end.min(mono.len()).min(m1.len());
-    let w = window.start.min(end)..end;
-    let sum = |v: &[f32]| -> f64 { v[w.clone()].iter().map(|&x| f64::from(x)).sum() };
-    let (s_mono, s_m1) = (sum(mono), sum(m1));
-    (s_mono > 0.0 && (s_mono + s_m1).is_finite()).then_some(s_mono + s_m1)
-}
-
-/// Fragment quantity of a traced row with its window (module doc).
-fn row_quantity(t: &Trace, nj: usize, best: usize, half: usize) -> (RowQuant, Option<Range<usize>>) {
-    let consensus: Vec<f32> = (0..CYCLES)
-        .map(|k| (0..nj).map(|j| t.x[k][j]).sum())
-        .collect();
-    let Some(win) = quant_window(&t.valid, &consensus, best, half) else {
-        return (RowQuant::default(), None);
-    };
-    let traces: Vec<Vec<f32>> = (0..nj)
-        .map(|j| (0..CYCLES).map(|k| t.x[k][j]).collect())
-        .collect();
-    let (frag, n_frag) = fragment_quantity(&traces, &t.valid, win.clone(), half);
-    (
-        RowQuant {
-            frag,
-            n_frag,
-            ms1: None,
-        },
-        Some(win),
-    )
 }
 
 /// MS1 quantity of a row over the retention times `rt_lo_min..=rt_hi_min` (minutes).
@@ -1201,20 +1139,46 @@ pub(crate) fn extract(
                  confident targets with a peak, {QUANT_WIDTH_MIN_TARGETS} needed)"
             );
         }
-        let per_win: Vec<Vec<(usize, RowFeatures)>> = by_win
+        let per_win: Vec<WindowRows> = by_win
             .par_iter()
             .enumerate()
             .map(|(w, ks)| {
                 let (scans, win) = &wins[w];
+                let (mut mix_at, mut mix_rows) = (Vec::new(), Vec::new());
+                let mut moved = 0usize;
                 let mut out: Vec<(usize, RowFeatures)> = ks
                     .iter()
-                    .map(|&k| {
+                    .enumerate()
+                    .map(|(pos, &k)| {
                         let t = trace(win, refs[k], rt_cal[k], shift);
                         let mut f = row_features(win, scans, refs[k], &t, &terms, rt_cal[k]);
                         (f.quant, f.quant_window) = row_quantity(&t, refs[k].ions.len(), f.apex, half);
+                        if !refs[k].decoy {
+                            let (own, own_window) = (&f.quant, f.quant_window.as_ref());
+                            let nj = refs[k].ions.len();
+                            if let Some(m) = anchor::moved_to_anchor(&t, nj, &f.tt, refs[k].anchor_rt, half, own, own_window) {
+                                (f.quant, f.quant_window) = (m.0, Some(m.1));
+                                moved += 1;
+                            }
+                        }
+                        f.quant.place = f.quant_window.as_ref().map(|q| output::dia::pass2::QuantPlace {
+                            window: w as u32,
+                            rt_min: [f.tt[q.start] as f32, f.tt[q.end - 1] as f32],
+                        });
+                        if let (Some(q), Some(ions), false) = (&f.quant_window, &f.quant.ions, refs[k].decoy) {
+                            mix_at.push(pos);
+                            mix_rows.push(mixture::mix_row(refs[k], &t, q, &ions.background));
+                        }
                         (k, f)
                     })
                     .collect();
+                let (fits, sweeps) = mixture::fit_window(&mix_rows, half);
+                for (&pos, mixed) in mix_at.iter().zip(&fits) {
+                    let k = out[pos].0;
+                    let pred: Vec<f32> = refs[k].ions.iter().map(|&(_, p)| p).collect();
+                    let q = &mut out[pos].1.quant;
+                    q.ion_own = q.ions.map(|ions| mixture::own_shares(&ions.area, mixed, &pred));
+                }
                 share_peaks(&mut out);
                 if let Some(Some(m1)) = ms1.get(run) {
                     for (k, f) in out.iter_mut() {
@@ -1232,16 +1196,30 @@ pub(crate) fn extract(
                         }
                     }
                 }
-                out
+                (out, mix_rows.len(), sweeps, moved)
             })
             .collect();
-        for (k, f) in per_win.into_iter().flatten() {
-            let row = idx[k];
-            for (c, v) in cols.iter_mut().zip(f.vals) {
-                c[row] = v;
+        let (mut mixed_rows, mut sweeps, mut moved) = (0usize, 0usize, 0usize);
+        for (out, m, s, a) in &per_win {
+            mixed_rows += m;
+            sweeps += s;
+            moved += a;
+            for (k, f) in out {
+                let row = idx[*k];
+                for (c, v) in cols.iter_mut().zip(&f.vals) {
+                    c[row] = *v;
+                }
+                quant[row] = f.quant;
             }
-            quant[row] = f.quant;
         }
+        drop(per_win);
+        log::info!(
+            target: "dia",
+            "pass 2 mixture, run {run}: {mixed_rows} target rows with a quantity window in {} \
+             windows ({moved} moved to their anchor), {:.1} sweeps per window",
+            by_win.len(),
+            sweeps as f64 / by_win.len().max(1) as f64
+        );
         let win_refs: Vec<&Window> = wins.iter().map(|(_, w)| w).collect();
         let jf = crate::dia::joint::run(&crate::dia::joint::RunInput {
             wins: &win_refs,
@@ -1355,6 +1333,21 @@ pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass
         quant_frag: keep.iter().map(|&i| p2.quant[i].frag).collect(),
         quant_ms1: keep.iter().map(|&i| p2.quant[i].ms1).collect(),
         quant_n_frag: keep.iter().map(|&i| p2.quant[i].n_frag).collect(),
+        quant_ions: {
+            let mut q = output::dia::pass2::IonQuantities::default();
+            for &i in &keep {
+                match p2.quant[i].ions.filter(|_| !noms[i].decoy) {
+                    Some(ions) => q.push_row((0..usize::from(ions.n)).map(|j| {
+                        let (mz, pred) = noms[i].ions.get(j).copied().unwrap_or((f64::NAN, f32::NAN));
+                        let own = p2.quant[i].ion_own.map_or(f32::NAN, |o| o[j]);
+                        (ions.area[j], ions.background[j], ions.corr[j], mz, pred, own)
+                    })),
+                    None => q.push_row(std::iter::empty()),
+                }
+            }
+            q
+        },
+        quant_place: keep.iter().map(|&i| p2.quant[i].place).collect(),
     }
 }
 

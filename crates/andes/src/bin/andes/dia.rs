@@ -394,6 +394,61 @@ fn median_mut(v: &mut [f64]) -> f64 {
 
 type WindowKey = (usize, i64, Option<(u32, u32)>);
 
+/// The m/z at which a fragment of theoretical m/z `mz` is looked up in a run whose fragment peaks
+/// sit `shift_ppm` off (observed − theoretical, relative to the theoretical m/z).
+pub(crate) fn centre(mz: f64, shift_ppm: f64) -> f64 {
+    mz * (1.0 + shift_ppm * 1e-6)
+}
+
+/// The runs of a search: `ends` is each run's end index in the spectra, `shift_ppm` each run's
+/// fragment m/z offset (ppm) by which the first pass recentred its peaks. A run without an
+/// entry, or with 0, was not recentred (fixed fragment tolerance, low-resolution acquisition, or
+/// a measurement that did not run); its fragments are looked up at their theoretical m/z.
+/// `ms1_shift_ppm` is each run's MS1 m/z offset (ppm) by which its survey peaks were recentred
+/// (0 or no entry: not recentred); it is stored with a study run's nominees so the transfer
+/// re-read recentres the same way.
+#[derive(Clone, Copy)]
+pub(crate) struct Runs<'a> {
+    pub(crate) ends: &'a [usize],
+    pub(crate) shift_ppm: &'a [f64],
+    pub(crate) ms1_shift_ppm: &'a [f64],
+}
+
+impl<'a> Runs<'a> {
+    /// The runs ending at `ends` with first-pass offsets `shift_ppm` (one per run, or empty)
+    /// and no MS1 recentring.
+    pub(crate) fn new(ends: &'a [usize], shift_ppm: &'a [f64]) -> Self {
+        Self {
+            ends,
+            shift_ppm,
+            ms1_shift_ppm: &[],
+        }
+    }
+
+    /// The same runs with MS1 offsets `ms1_shift_ppm` (one per run, or empty).
+    pub(crate) fn with_ms1_shift_ppm(self, ms1_shift_ppm: &'a [f64]) -> Self {
+        Self {
+            ms1_shift_ppm,
+            ..self
+        }
+    }
+
+    /// The MS1 m/z offset (ppm) by which run `run`'s survey peaks were recentred.
+    pub(crate) fn run_ms1_shift_ppm(&self, run: usize) -> f64 {
+        self.ms1_shift_ppm.get(run).copied().unwrap_or(0.0)
+    }
+
+    /// The first-pass fragment m/z offset (ppm) of run `run`.
+    pub(crate) fn run_shift_ppm(&self, run: usize) -> f64 {
+        self.shift_ppm.get(run).copied().unwrap_or(0.0)
+    }
+
+    /// The first-pass fragment m/z offset (ppm) of the run holding spectrum `spec`.
+    pub(crate) fn spectrum_shift_ppm(&self, spec: usize) -> f64 {
+        self.run_shift_ppm(self.ends.partition_point(|&e| e <= spec))
+    }
+}
+
 pub(crate) fn windows(
     spectra: &[Spectrum],
     run_ends: &[usize],
@@ -432,14 +487,16 @@ fn neighbours<'a>(slot: &[(u32, u32)], windows: &'a [Vec<u32>], spec: usize) -> 
 }
 
 /// Adds the co-elution `COLUMNS` to every row of the PIN; `ms1` is [`ms1_indexes`] of the run's
-/// MS1 scans, `n_ms1` their number before indexing (for the log).
+/// MS1 scans, `n_ms1` their number before indexing (for the log). Fragments are looked up at
+/// their [`centre`] under each run's first-pass offset in `runs`.
 pub(crate) fn add_to_pin(
     pin: &Path,
     spectra: &[Spectrum],
-    run_ends: &[usize],
+    runs: Runs,
     ms1: &[Option<Ms1RunIndex>],
     n_ms1: usize,
 ) -> Result<(), String> {
+    let run_ends = runs.ends;
     let t0 = Instant::now();
     let cols: Vec<String> = COLUMNS.iter().map(|c| c.to_string()).collect();
     let table = read_pin(pin, spectra, &cols)?;
@@ -501,6 +558,7 @@ pub(crate) fn add_to_pin(
                 .collect();
             let rts: Vec<f64> = win[lo..hi].iter().map(|&i| rt(i)).collect();
             let run = run_of(r.spec as usize);
+            let shift_ppm = runs.run_shift_ppm(run);
             let mut f = row_features(
                 &scans,
                 p - lo,
@@ -508,6 +566,7 @@ pub(crate) fn add_to_pin(
                 &table.forms[r.form as usize].1,
                 r.charge,
                 ms1.get(run).and_then(Option::as_ref),
+                shift_ppm,
             );
             let (s_any, s_top) = support(r.form, r.charge, w, p as u32);
             f[11] = s_any;
@@ -519,6 +578,7 @@ pub(crate) fn add_to_pin(
                 nb((p + 1 < win.len()).then_some(p + 1)),
                 &table.forms[r.form as usize].1,
                 r.charge,
+                shift_ppm,
             );
             f[13] = n2;
             f[14] = frac2;
@@ -660,7 +720,8 @@ impl SharedTraces {
 
     /// Makes the row on spectrum `spec` the current row: [`Self::traces`] become its
     /// `fragment_traces` over its [`neighbours`]. Returns their number and the row's own position
-    /// among them.
+    /// among them. Fragments are looked up at their [`centre`] under `shift_ppm`, the first-pass
+    /// offset of the run holding `spec` (all its neighbours are in the same run).
     pub(crate) fn row(
         &mut self,
         spectra: &[Spectrum],
@@ -668,6 +729,7 @@ impl SharedTraces {
         windows: &[Vec<u32>],
         spec: usize,
         tol: FragmentTolerance,
+        shift_ppm: f64,
     ) -> (usize, usize) {
         let (ids, center) = neighbours(slot, windows, spec);
         let (nf, ns) = (self.frags.len(), ids.len());
@@ -684,6 +746,7 @@ impl SharedTraces {
                     &self.order,
                     spectra[id as usize].peaks.as_slice(),
                     tol,
+                    shift_ppm,
                     &mut self.values[at * nf..],
                     1,
                 );
@@ -839,7 +902,7 @@ fn fragment_traces(
     mz_order(frags, &mut order);
     let mut out = vec![0.0f64; frags.len() * ns];
     for (s, peaks) in scans.iter().enumerate() {
-        scan_trace(frags, &order, peaks, tol, &mut out[s..], ns);
+        scan_trace(frags, &order, peaks, tol, 0.0, &mut out[s..], ns);
     }
     out
 }
@@ -852,19 +915,21 @@ fn mz_order(frags: &[(f64, f64)], order: &mut Vec<usize>) {
 }
 
 /// The `fragment_traces` values of one scan: fragment `k`'s highest peak within `tol` goes
-/// to `out[k * stride]`. `order` is [`mz_order`] of `frags`.
+/// to `out[k * stride]`. `order` is [`mz_order`] of `frags`; each fragment is looked up at its
+/// [`centre`] under `shift_ppm`, which keeps that order.
 fn scan_trace(
     frags: &[(f64, f64)],
     order: &[usize],
     peaks: &[(f64, f32)],
     tol: FragmentTolerance,
+    shift_ppm: f64,
     out: &mut [f64],
     stride: usize,
 ) {
     let mut lo = 0usize;
     let mut prev = f64::NEG_INFINITY;
     for &k in order {
-        let mz = frags[k].0;
+        let mz = centre(frags[k].0, shift_ppm);
         let w = tol.window(mz);
         let edge = mz - w;
         if edge >= prev {
@@ -911,6 +976,8 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
     }
 }
 
+/// The co-elution columns of a row from its window's `scans` (its own at `center`); fragments are
+/// looked up at their [`centre`] under the run's first-pass offset `shift_ppm`.
 fn row_features(
     scans: &[&[(f64, f32)]],
     center: usize,
@@ -918,6 +985,7 @@ fn row_features(
     mass: &Mass,
     charge: u8,
     ms1: Option<&Ms1RunIndex>,
+    shift_ppm: f64,
 ) -> [f64; COLUMNS.len()] {
     let n = mass.res.len();
     let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
@@ -929,10 +997,10 @@ fn row_features(
         for z in 1..=(if charge >= 3 { 2 } else { 1 }) {
             let zf = z as f64;
             if b_len >= MIN_ION_LEN {
-                ions.push((prefix + zf * PROTON) / zf);
+                ions.push(centre((prefix + zf * PROTON) / zf, shift_ppm));
             }
             if y_len >= MIN_ION_LEN {
-                ions.push((total - prefix + H2O + zf * PROTON) / zf);
+                ions.push(centre((total - prefix + H2O + zf * PROTON) / zf, shift_ppm));
             }
         }
     }
@@ -1047,12 +1115,16 @@ fn row_features(
     ]
 }
 
+/// The ions of a row present in at least two of its scan and the previous and next cycle, their
+/// share, and the ions absent here but present next to it; fragments are looked up at their
+/// [`centre`] under the run's first-pass offset `shift_ppm`.
 fn apex_sum(
     here: &[(f64, f32)],
     prev: Option<&[(f64, f32)]>,
     next: Option<&[(f64, f32)]>,
     mass: &Mass,
     charge: u8,
+    shift_ppm: f64,
 ) -> (f64, f64, f64) {
     let n = mass.res.len();
     let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
@@ -1067,7 +1139,7 @@ fn apex_sum(
             let zf = z as f64;
             let b = (b_len >= MIN_ION_LEN).then(|| (prefix + zf * PROTON) / zf);
             let y = (y_len >= MIN_ION_LEN).then(|| (total - prefix + H2O + zf * PROTON) / zf);
-            for mz in [b, y].into_iter().flatten() {
+            for mz in [b, y].into_iter().flatten().map(|mz| centre(mz, shift_ppm)) {
                 ions += 1;
                 let (a, b, c) = (has(Some(here), mz), has(prev, mz), has(next, mz));
                 if a as u8 + b as u8 + c as u8 >= 2 {

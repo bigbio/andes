@@ -137,6 +137,7 @@ struct PinLayout {
     c_pep: usize,
     c_score: usize,
     c_exp_mass: Option<usize>,
+    c_rich_ion_llr: Option<usize>,
     charge_cols: Vec<(usize, u8)>,
     charge_edges: (u8, u8),
     need: usize,
@@ -178,11 +179,13 @@ impl PinLayout {
             charge_cols.iter().map(|c| c.1).max().unwrap_or(0),
         );
         let c_exp_mass = h.iter().position(|c| *c == "ExpMass");
+        let c_rich_ion_llr = h.iter().position(|c| *c == "RichIonLLR");
         let need = charge_cols
             .iter()
             .map(|(i, _)| *i)
             .chain([c_id, c_label, c_scan, c_pep, c_score])
             .chain(c_exp_mass)
+            .chain(c_rich_ion_llr)
             .max()
             .unwrap_or(0);
         Ok(Self {
@@ -192,6 +195,7 @@ impl PinLayout {
             c_pep,
             c_score,
             c_exp_mass,
+            c_rich_ion_llr,
             charge_cols,
             charge_edges,
             need,
@@ -244,6 +248,10 @@ impl PinLayout {
                 charge,
                 decoy: x[self.c_label].trim() == "-1",
                 score: x[self.c_score].trim().parse().unwrap_or(f64::NEG_INFINITY),
+                rich_ion_llr: self
+                    .c_rich_ion_llr
+                    .and_then(|i| x[i].trim().parse().ok())
+                    .unwrap_or(f32::NAN),
             },
             peptide: x[self.c_pep],
         })

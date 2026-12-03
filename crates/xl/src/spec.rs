@@ -271,6 +271,17 @@ pub fn from_reagent(
         name: r.name.clone(),
         accession,
         intact,
+        composition: r
+            .intact
+            .composition
+            .as_deref()
+            .map(|c| {
+                model::crosslinkers::composition_elements(c).ok_or_else(|| XlSpecError::BadMass {
+                    spec: spec.to_string(),
+                    why: format!("{}: bad composition `{c}`", r.name),
+                })
+            })
+            .transpose()?,
         cleavage,
         ends: parse_ends(spec, sites.unwrap_or(&r.sites))?,
         monolinks,
@@ -694,6 +705,20 @@ mod tests {
         let zl = entry("name: ZL\nsites: K / D, E\nintact: {composition: H(-2) O(-1)}\n");
         let x = custom(&zl, db()).unwrap();
         assert!(x.cleavage.is_none() && !x.is_homobifunctional());
+    }
+
+    /// A UNIMOD record sets the mass of a reagent, but its composition still sets the isotope
+    /// envelope of quantification, so a formula that does not parse is an error, as it is for
+    /// a reagent with no UNIMOD record.
+    #[test]
+    fn a_composition_that_does_not_parse_is_an_error_beside_a_unimod_record() {
+        let good = entry("name: MyDSSO\nsites: K\nintact: {unimod: \"Xlink:DSSO[158]\", composition: H(6) C(6) O(3) S}\n");
+        assert!(custom(&good, db()).unwrap().composition.is_some());
+        let typo = entry("name: MyDSSO\nsites: K\nintact: {unimod: \"Xlink:DSSO[158]\", composition: H(6) C(6) Q(3) S}\n");
+        let e = custom(&typo, db()).unwrap_err().to_string();
+        assert!(e.contains("bad composition"), "{e}");
+        let none = entry("name: MyDSSO\nsites: K\nintact: {unimod: \"Xlink:DSSO[158]\"}\n");
+        assert_eq!(custom(&none, db()).unwrap().composition, None);
     }
 
     #[test]

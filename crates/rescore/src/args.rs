@@ -94,7 +94,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
                 }
             };
             match flag {
-                "--seed" => seed = bounded(flag, &value, 1, 20000)?,
+                "--seed" => seed = bounded(flag, &value, 1, crate::MAX_SEED)?,
                 "--num-threads" => threads = bounded(flag, &value, 1, 128)? as usize,
                 "--results-psms" => target = Some(PathBuf::from(value)),
                 "--decoy-results-psms" => decoy = Some(PathBuf::from(value)),

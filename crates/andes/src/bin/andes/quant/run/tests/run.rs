@@ -4,7 +4,7 @@ use super::artifacts::quant_weight;
 use super::collect::{GateCounts, QuantCollector, RunCapture, RunScans};
 use super::hits::{select_hits, select_rank1_all, Hit};
 use super::scans::{
-    check_unique_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
+    check_unique_stems, check_unique_xl_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
 };
 use super::settings::QuantSettings;
 use crate::cli::Cli;
@@ -286,6 +286,33 @@ fn quant_dir_needs_ms1_scans_from_every_input() {
     let mut c = QuantCollector::new(settings(true, None));
     c.finish_file(Path::new("/in/run_a.mzML"), None, RunScans::default(), 0)
         .unwrap();
+}
+
+#[test]
+fn two_directories_with_one_file_name_are_one_run_name_for_cross_link_quantification() {
+    let apart = [
+        PathBuf::from("/condition_A/sample_1.mzML"),
+        PathBuf::from("/condition_B/sample_2.mzML"),
+    ];
+    check_unique_xl_stems(&apart).unwrap();
+    check_unique_xl_stems(&apart[..1]).unwrap();
+    let same = [
+        PathBuf::from("/condition_A/sample.mzML"),
+        PathBuf::from("/condition_B/sample.mzML"),
+    ];
+    let e = check_unique_xl_stems(&same).unwrap_err();
+    assert!(e.starts_with("--xl --lfq: "), "{e}");
+    assert!(
+        e.contains("/condition_A/sample.mzML")
+            && e.contains("/condition_B/sample.mzML")
+            && e.contains("\"sample\""),
+        "{e}"
+    );
+    let other_format = [
+        PathBuf::from("a/sample.raw"),
+        PathBuf::from("b/sample.mzML.gz"),
+    ];
+    assert!(check_unique_xl_stems(&other_format).is_err());
 }
 
 #[test]

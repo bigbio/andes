@@ -7,6 +7,20 @@ pub struct Ms1Scan {
     pub mobility: Vec<f32>,
 }
 
+/// Recentres the survey peaks of `scans` by a measured MS1 m/z offset of `ppm` (observed minus
+/// theoretical, in ppm): every peak m/z is multiplied by `1 - ppm * 1e-6`. The search's own DIA
+/// MS1 and the study transfer's re-read MS1 both go through this one formula, so a run's MS1
+/// evidence sits at the same m/z in both. Peak order is kept (the factor is positive for any
+/// offset below 1e6 ppm).
+pub fn recentre_ms1_ppm(scans: &mut [Ms1Scan], ppm: f64) {
+    let f = 1.0 - ppm * 1e-6;
+    for s in scans {
+        for p in &mut s.peaks {
+            p.0 *= f;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProductScan {
     pub id: String,
@@ -78,6 +92,32 @@ impl NoiseProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recentring_moves_every_survey_peak_by_the_measured_offset() {
+        let mz = 600.0 * (1.0 + 8e-6);
+        let mut scans = vec![
+            Ms1Scan {
+                peaks: vec![(mz, 1.0), (2.0 * mz, 2.0)],
+                ..Default::default()
+            },
+            Ms1Scan {
+                peaks: vec![(mz, 3.0)],
+                ..Default::default()
+            },
+        ];
+        recentre_ms1_ppm(&mut scans, 8.0);
+        for s in &scans {
+            let err = (s.peaks[0].0 - 600.0) / 600.0 * 1e6;
+            assert!(err.abs() < 1e-3, "{err}");
+        }
+        let err = (scans[0].peaks[1].0 - 1200.0) / 1200.0 * 1e6;
+        assert!(err.abs() < 1e-3, "{err}");
+        assert_eq!(scans[1].peaks[0].1, 3.0);
+        let before = scans.clone();
+        recentre_ms1_ppm(&mut scans, 0.0);
+        assert_eq!(scans, before);
+    }
 
     #[test]
     fn noise_profile_keeps_the_reporter_region_and_interpolates() {

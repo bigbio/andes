@@ -402,11 +402,24 @@ fn read_pass1(pin: &Path, own: &rustc_hash::FxHashMap<&str, u32>) -> Result<Pass
 
 /// Seed of the learned score: Percolator's `--seed` when given, else 42.
 pub(crate) fn percolator_seed(args: &[String]) -> u64 {
-    args.iter()
-        .position(|a| a == "--seed" || a == "-S")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(42)
+    seed_value(args).and_then(|v| v.parse().ok()).unwrap_or(42)
+}
+
+/// The value of the first seed in Percolator arguments as written, from `--seed N`,
+/// `--seed=N` or `-S N`: `Some("")` for a seed flag without a value, `None` without a seed.
+pub(crate) fn seed_value(args: &[String]) -> Option<&str> {
+    seed_values(args).next()
+}
+
+/// The value of every seed in Percolator arguments as written, in order, as [`seed_value`].
+pub(crate) fn seed_values(args: &[String]) -> impl Iterator<Item = &str> {
+    args.iter().enumerate().filter_map(|(i, a)| {
+        if a == "--seed" || a == "-S" {
+            Some(args.get(i + 1).map_or("", String::as_str))
+        } else {
+            a.strip_prefix("--seed=")
+        }
+    })
 }
 
 /// SpecIds of every row of a PIN.
@@ -773,6 +786,30 @@ pub(crate) fn rescore_precursors(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_percolator_seed_is_read_in_each_form_percolator_accepts() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(seed_value(&args(&["-F", "0.05", "--seed", "7"])), Some("7"));
+        assert_eq!(seed_value(&args(&["--seed=7", "-S", "9"])), Some("7"));
+        assert_eq!(seed_value(&args(&["-S", "9"])), Some("9"));
+        assert_eq!(seed_value(&args(&["--seed"])), Some(""));
+        assert_eq!(seed_value(&args(&["--seeds", "7"])), None);
+        assert_eq!(
+            seed_values(&args(&[
+                "--seed=7",
+                "-F",
+                "0.05",
+                "-S",
+                "--trainFDR=0.05",
+                "--seed"
+            ]))
+            .collect::<Vec<_>>(),
+            ["7", "--trainFDR=0.05", ""]
+        );
+        assert_eq!(percolator_seed(&args(&["--seed=7"])), 7);
+        assert_eq!(percolator_seed(&args(&[])), 42);
+    }
 
     #[test]
     fn two_runs_with_the_same_peptide_get_their_own_pass1_rows() {

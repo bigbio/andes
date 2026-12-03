@@ -1,0 +1,324 @@
+//! Tests of the cross-link quantification tables.
+
+use quant::lfq::{FeatureQuant, LfqParams};
+
+use super::super::groups::Support;
+use super::super::library::{Ion, Pair, Side, Sites};
+use super::super::{Evidence, Spot};
+use super::*;
+
+fn settings() -> Settings {
+    Settings {
+        params: LfqParams::default(),
+        rt_window_s: None,
+        xl_fdr: 0.01,
+        transfer_fdr: 0.05,
+        mbr: true,
+        sample_of: Vec::new(),
+    }
+}
+
+fn side(peptide: &str, site: usize) -> Side {
+    Side {
+        peptide: peptide.into(),
+        bare: peptide.into(),
+        site,
+        site_kind: "K".into(),
+    }
+}
+
+fn sites(a: usize) -> Sites {
+    Sites {
+        pair: 0,
+        key: format!("DSS|AKAK@{a}|GKG@2"),
+        sides: [side("AKAK", a), side("GKG", 2)],
+        residue_pair: format!("P:{a} -- P:9"),
+        protein_pair: "P -- P".into(),
+        link: "intra",
+        q: 0.004,
+    }
+}
+
+/// One peptide pair at the charges 3 and 4 (ions 0 and 1) with the site assignments 0
+/// (K2) and 1 (K4).
+fn library() -> Library {
+    let ion = |charge: u8| Ion {
+        pair: 0,
+        charge,
+        mono_mz: 500.0,
+        envelope: vec![0.4, 0.3, 0.2, 0.1],
+        isotope_share: 0.95,
+    };
+    Library {
+        pairs: vec![Pair {
+            key: "DSS|AKAK|GKG".into(),
+            linker: "DSS".into(),
+        }],
+        sites: vec![sites(2), sites(4)],
+        ions: vec![ion(3), ion(4)],
+        matches: Vec::new(),
+    }
+}
+
+fn group(index: u32, support: &[usize], resolved: bool) -> Group {
+    Group {
+        pair: 0,
+        index,
+        time: Some(100.0),
+        members: Vec::new(),
+        peaks: Vec::new(),
+        support: support
+            .iter()
+            .map(|&sites| Support {
+                sites,
+                runs: 1,
+                decisive_runs: 1,
+                score: 1.0,
+                any_score: 1.0,
+            })
+            .collect(),
+        resolved,
+        scale: (None, Some(0)),
+    }
+}
+
+fn row(group: usize, ion: usize, run: usize, evidence: Evidence, area: f64, q: Option<f64>) -> Row {
+    Row {
+        group,
+        spot: Spot {
+            ion,
+            run,
+            evidence,
+            rt: 100.0,
+            sd_s: 5.0,
+            window_s: 40.0,
+        },
+        scan: 17,
+        csm_score: 12.5,
+        n_csms: 2,
+        feature: Some(FeatureQuant {
+            apex_rt: 101.0,
+            rt_start: 95.0,
+            rt_stop: 108.0,
+            area,
+            apex_intensity: 1e5,
+            isotope_areas: vec![4.0, 3.0, 2.0, 1.0],
+            cosine: 0.99,
+            n_isotopes_found: 4,
+            rt_delta_s: 1.0,
+            n_scans: 30,
+        }),
+        decoy: None,
+        score: Some(0.9),
+        q,
+        lost_to: None,
+        apex_to_limit: None,
+        apex_to_threshold: None,
+    }
+}
+
+#[test]
+fn a_residue_pair_is_the_sum_of_the_accepted_ions_of_its_resolved_group_per_run() {
+    let lib = library();
+    let groups = vec![
+        group(1, &[0], true),
+        group(2, &[0], false),
+        group(3, &[1, 0], false),
+    ];
+    let rows = vec![
+        row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0)),
+        row(0, 1, 0, Evidence::Identified, 50.0, Some(0.0)),
+        row(0, 0, 1, Evidence::Transferred, 30.0, Some(0.01)),
+        row(0, 1, 1, Evidence::Transferred, 999.0, Some(0.5)),
+        row(1, 0, 0, Evidence::Identified, 7000.0, Some(0.0)),
+        row(2, 0, 1, Evidence::Identified, 9000.0, Some(0.0)),
+    ];
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("out.xl.residue_pairs.quant.tsv");
+    let pairs = residue_pairs(&lib, &groups, &rows, 2, &settings());
+    assert_eq!(
+        pairs.len(),
+        1,
+        "the sites of the third group are resolved nowhere"
+    );
+    let long = residue_pair_rows(&pairs, &["a", "b"]);
+    assert_eq!(long.len(), 2, "one row per residue pair and run");
+    assert_eq!((long[0].run.as_str(), long[0].quantity), ("a", Some(150.0)));
+    assert_eq!(
+        (
+            long[0].n_values,
+            long[0].n_identified,
+            long[0].n_transferred
+        ),
+        (2, 2, 0)
+    );
+    assert_eq!((long[1].run.as_str(), long[1].quantity), ("b", Some(30.0)));
+    assert_eq!(
+        (
+            long[1].n_values,
+            long[1].n_identified,
+            long[1].n_transferred
+        ),
+        (1, 0, 1)
+    );
+    assert_eq!(long[1].residue_pair_q, 0.004);
+    write_matrix(&path, &pairs, &["a", "b"]).expect("written");
+    let text = std::fs::read_to_string(&path).expect("read");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "residue_pair\tprotein_pair\tlink\tq_value\tn_precursors\ta\tb"
+    );
+    assert_eq!(
+        lines[1],
+        "P:2 -- P:9\tP -- P\tintra\t0.004000\t2\t150.0\t30.0"
+    );
+    assert_eq!(lines.len(), 2);
+}
+
+#[test]
+fn a_feature_row_carries_the_group_its_sites_and_the_measurement() {
+    let lib = library();
+    let groups = vec![group(1, &[0], true), group(2, &[1, 0], false)];
+    let s = settings();
+    let resolved = feature_row(
+        &row(0, 1, 0, Evidence::Transferred, 30.0, Some(0.01)),
+        &lib,
+        &groups,
+        true,
+        "a",
+        &s,
+    );
+    assert_eq!(resolved.run, "a");
+    assert_eq!(resolved.precursor, "DSS|AKAK@2|GKG@2/4#1");
+    assert_eq!(resolved.residue_pair, "P:2 -- P:9");
+    assert_eq!(resolved.evidence, "transferred");
+    assert!(resolved.accepted && resolved.site_resolved);
+    assert_eq!(resolved.quantity, Some(30.0));
+    assert_eq!(
+        (resolved.alpha_peptide.as_str(), resolved.alpha_site),
+        ("AKAK", 2)
+    );
+    assert_eq!((resolved.charge, resolved.n_isotopes), (4, 4));
+    assert_eq!((resolved.elution_group, resolved.anchor_sd_s), (1, 5.0));
+    assert_eq!(resolved.site_candidates, "P:2 -- P:9");
+    let ambiguous = feature_row(
+        &row(1, 0, 0, Evidence::Transferred, 30.0, Some(0.5)),
+        &lib,
+        &groups,
+        true,
+        "a",
+        &s,
+    );
+    assert_eq!(ambiguous.precursor, "DSS|AKAK@4|GKG@2/3#2");
+    assert!(!ambiguous.accepted && !ambiguous.site_resolved);
+    assert_eq!(
+        ambiguous.quantity,
+        Some(30.0),
+        "the value stays in the table"
+    );
+    assert_eq!(ambiguous.site_candidates, "P:4 -- P:9 | P:2 -- P:9");
+}
+
+#[test]
+fn a_value_that_is_the_peak_of_another_group_is_not_a_quantity_of_its_residue_pair() {
+    let lib = library();
+    let groups = vec![group(1, &[0], true), group(2, &[1], true)];
+    let mut lost = row(0, 0, 0, Evidence::Transferred, 500.0, Some(0.01));
+    lost.lost_to = Some(1);
+    let rows = vec![lost, row(1, 0, 0, Evidence::Identified, 70.0, Some(0.0))];
+    let s = settings();
+    let written = feature_row(&rows[0], &lib, &groups, true, "a", &s);
+    assert!(!written.accepted);
+    assert_eq!(
+        written.claimed_by,
+        Some(2),
+        "the position of the group that has the peak"
+    );
+    assert_eq!(written.quantity, Some(500.0));
+    assert_eq!(
+        feature_row(&rows[1], &lib, &groups, true, "a", &s).claimed_by,
+        None
+    );
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("out.xl.residue_pairs.quant.tsv");
+    let pairs = residue_pairs(&lib, &groups, &rows, 1, &s);
+    let long = residue_pair_rows(&pairs, &["a"]);
+    assert_eq!(
+        (long[0].quantity, long[0].n_values),
+        (None, 0),
+        "a run without a value"
+    );
+    assert_eq!((long[1].quantity, long[1].n_identified), (Some(70.0), 1));
+    write_matrix(&path, &pairs, &["a"]).expect("written");
+    let text = std::fs::read_to_string(&path).expect("read");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[1], "P:2 -- P:9\tP -- P\tintra\t0.004000\t0\t");
+    assert_eq!(lines[2], "P:4 -- P:9\tP -- P\tintra\t0.004000\t1\t70.0");
+}
+
+#[test]
+fn the_precursor_key_names_the_group_only_when_the_pair_has_several() {
+    let lib = library();
+    let g = group(1, &[0], true);
+    assert_eq!(precursor_key(&lib, &g, 3, false), "DSS|AKAK@2|GKG@2/3");
+    assert_eq!(precursor_key(&lib, &g, 3, true), "DSS|AKAK@2|GKG@2/3#1");
+    let groups = vec![group(1, &[0], true), group(2, &[1], true)];
+    assert_eq!(groups_per_pair(&groups).get(&0), Some(&2));
+}
+
+#[test]
+fn the_tables_are_named_after_the_report_without_a_pin_extension() {
+    assert_eq!(
+        sibling(Path::new("out/run.pin"), ".xl.features.parquet"),
+        PathBuf::from("out/run.xl.features.parquet")
+    );
+    assert_eq!(
+        sibling(Path::new("out/run.v2"), ".xl.features.parquet"),
+        PathBuf::from("out/run.v2.xl.features.parquet")
+    );
+}
+
+/// A run with nothing to quantify writes its tables with no rows over those of an earlier run
+/// under the same name, and leaves no partial file.
+#[test]
+fn a_run_with_nothing_to_quantify_replaces_the_tables_of_an_earlier_one() {
+    let lib = library();
+    let groups = vec![group(1, &[0], true)];
+    let rows = vec![row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0))];
+    let s = settings();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = dir.path().join("out.pin");
+    let earlier = write(&base, &lib, &groups, &rows, &["a"], &s).expect("written");
+    assert_eq!(earlier.residue_pairs, 1);
+    let empty = write(&base, &lib, &[], &[], &["a"], &s).expect("written");
+    assert_eq!(empty.residue_pairs, 0);
+    let rows_in = |name: &str| -> usize {
+        let path = sibling(&base, name);
+        let table = if name.ends_with("features.parquet") {
+            output::crosslinks::features::read_xl_features(&path)
+        } else {
+            output::crosslinks::residue_pairs::read_xl_residue_pair_quant(&path)
+        };
+        table
+            .expect("read")
+            .batches
+            .iter()
+            .map(|b| b.num_rows())
+            .sum()
+    };
+    assert_eq!(rows_in(".xl.features.parquet"), 0);
+    assert_eq!(rows_in(".xl.residue_pairs.quant.parquet"), 0);
+    let matrix =
+        std::fs::read_to_string(sibling(&base, ".xl.residue_pairs.quant.tsv")).expect("read");
+    assert_eq!(
+        matrix,
+        "residue_pair\tprotein_pair\tlink\tq_value\tn_precursors\ta\n"
+    );
+    let partial = std::fs::read_dir(dir.path())
+        .expect("list")
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".partial"))
+        .count();
+    assert_eq!(partial, 0);
+}

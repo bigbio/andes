@@ -187,13 +187,11 @@ impl<'a> PreparedSearch<'a> {
         std::mem::take(&mut self.dia_ms1)
     }
 
+    /// Recentres the DIA survey peaks by a measured MS1 m/z offset of `ppm`, through
+    /// [`model::scan::recentre_ms1_ppm`] (the formula the study transfer applies to its re-read
+    /// MS1), and rebuilds the MS1 lookup.
     pub fn shift_dia_ms1_ppm(&mut self, ppm: f64) {
-        let f = 1.0 - ppm * 1e-6;
-        for s in &mut self.dia_ms1 {
-            for p in &mut s.peaks {
-                p.0 *= f;
-            }
-        }
+        model::scan::recentre_ms1_ppm(&mut self.dia_ms1, ppm);
         self.index_dia_ms1();
     }
 

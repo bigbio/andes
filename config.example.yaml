@@ -104,20 +104,20 @@ refine:
 
 # ── Rescoring and FDR ───────────────────────────────────────────────────────
 rescoring:
-  # psm_fdr: 0.01                     # --psm-fdr: PSM-level FDR: the q-value threshold of the reported PSMs [default: 0.01]
-  # protein_fdr: 0.01                 # --protein-fdr: Protein-group q-value threshold of the filtered output [default: none] (example)
-  # enabled: false                    # --rescore: Rescore the PIN with Percolator and write q-values, PEPs and the PSMs at --psm-fdr
-  # pep: 0.05                         # --pep (advanced): PEP threshold applied with --psm-fdr: a PSM must pass both [default: none] (example)
-  # keep_pin: true                    # --keep-pin (advanced): Keep the PIN after rescoring; true | false
-  # predict: [rt]                     # --predict (advanced): Predicted features added to the PIN, comma-separated; rt | ms2 | peptdeep-ms2 | peptdeep-rt | deeplc-rt | none
-  # predictor_models: models/         # --predictor-models (advanced): Directory of the exported AlphaPeptDeep and DeepLC models (example)
-  # predictor_backend: tract          # --predictor-backend (advanced): ONNX engine of the AlphaPeptDeep and DeepLC models; tract | ort
-  # predictor_nce: 28                 # --predictor-nce (advanced): Collision energy given to the MS2 model [default: 28 on Q Exactive, else 30] (example)
-  # predictor_instrument: QE          # --predictor-instrument (advanced): Instrument given to the MS2 model, e.g. QE, Lumos, timsTOF [default: from the instrument] (example)
-  # predictor_batch: 256              # --predictor-batch (advanced): Peptides per predictor batch
-  # proteoform_fdr: 0.05              # --proteoform-fdr (advanced): q-value threshold of proteoform claims [default: the larger of --psm-fdr and 0.05] (example)
-  # add_entrapment: false             # --add-entrapment (advanced): Add experimental shuffled entrapment proteins for diagnostic FDP estimates [default: off]
-  # entrapment_seed: 1                # --entrapment-seed (advanced): Unitless seed of the experimental --add-entrapment shuffle; use several seeds for a range
+  # psm_fdr: 0.01             # --psm-fdr: PSM-level FDR: the q-value threshold of the reported PSMs [default: 0.01]
+  # protein_fdr: 0.01         # --protein-fdr: Protein-group q-value threshold of the filtered output [default: none] (example)
+  # enabled: false            # --rescore: Rescore the PIN with Percolator and write q-values, PEPs and the PSMs at --psm-fdr
+  # pep: 0.05                 # --pep (advanced): PEP threshold applied with --psm-fdr: a PSM must pass both [default: none] (example)
+  # keep_pin: true            # --keep-pin (advanced): Keep the PIN after rescoring; true | false
+  # predict: [rt]             # --predict (advanced): Predicted features added to the PIN, comma-separated; rt | ms2 | peptdeep-ms2 | peptdeep-rt | deeplc-rt | none
+  # predictor_models: models/ # --predictor-models (advanced): Directory of the exported AlphaPeptDeep and DeepLC models (example)
+  # predictor_backend: tract  # --predictor-backend (advanced): ONNX engine of the AlphaPeptDeep and DeepLC models; tract | ort
+  # predictor_nce: 28         # --predictor-nce (advanced): Collision energy given to the MS2 model [default: 28 on Q Exactive, else 30] (example)
+  # predictor_instrument: QE  # --predictor-instrument (advanced): Instrument given to the MS2 model, e.g. QE, Lumos, timsTOF [default: from the instrument] (example)
+  # predictor_batch: 256      # --predictor-batch (advanced): Peptides per predictor batch
+  # proteoform_fdr: 0.05      # --proteoform-fdr (advanced): q-value threshold of proteoform claims [default: the larger of --psm-fdr and 0.05] (example)
+  # add_entrapment: false     # --add-entrapment (advanced): Add experimental shuffled entrapment proteins for diagnostic FDP estimates [default: off]
+  # entrapment_seed: 1        # --entrapment-seed (advanced): Unitless seed of the experimental --add-entrapment shuffle; use several seeds for a range
 
 # ── Glycopeptides ───────────────────────────────────────────────────────────
 glyco:

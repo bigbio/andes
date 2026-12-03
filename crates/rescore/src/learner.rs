@@ -78,6 +78,11 @@ impl Learner for Svm {
         _seed: u64,
     ) -> Result<SvmModel, FitError> {
         let nf = view.nf();
+        if nf == 0 {
+            return Err(FitError::Learner(
+                "the SVM needs at least one feature".to_string(),
+            ));
+        }
         let mut x = Vec::new();
         let mut pos_idx = Vec::new();
         let mut neg_idx = Vec::new();

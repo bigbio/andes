@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use crate::cli::{CohortCommand, CohortPlanArgs, CohortRunArgs, CohortXlFdrArgs};
 use crate::cohort::{self, Plan};
 use crate::config::RunConfig;
+use crate::xl::rescoring::{
+    class_models, flag_ambiguous, rescore_classes, Rescorable, RescoreRun, PAIR_SOURCE,
+    PERCOLATOR_SOURCE,
+};
 use output::statistics::thousands;
 
 pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
@@ -200,14 +204,53 @@ fn inputs_by_project(plan: &Plan, inputs: &[PathBuf]) -> Vec<(String, Vec<PathBu
     out
 }
 
+/// The decoy accessions of a database the runs searched: the search's `--decoy-prefix` and
+/// `--decoy-suffix`.
+struct DecoyRule {
+    prefix: String,
+    suffix: Option<String>,
+}
+
+impl DecoyRule {
+    /// `prefix` and `suffix`, each the search's default when not given.
+    fn new(prefix: Option<String>, suffix: Option<String>) -> Self {
+        Self {
+            prefix: prefix.unwrap_or_else(|| {
+                crate::cli::default_value::<crate::cli::DatabaseArgs>("decoy_prefix")
+            }),
+            suffix,
+        }
+    }
+
+    fn is_decoy(&self, accession: &str) -> bool {
+        search::decoy::is_decoy_accession_affix(accession, &self.prefix, self.suffix.as_deref())
+    }
+}
+
+/// The value of the flag `flag` in a run's arguments.
+fn flag_of<'a>(r: &'a cohort::PlannedRun, flag: &str) -> Option<&'a String> {
+    r.args
+        .iter()
+        .position(|a| a == flag)
+        .and_then(|i| r.args.get(i + 1))
+}
+
+/// The decoys of the database a run searches: its `--decoy-prefix` and `--decoy-suffix`
+/// flags, else the config's.
+fn decoys_of(r: &cohort::PlannedRun, cfg: &RunConfig) -> DecoyRule {
+    DecoyRule::new(
+        flag_of(r, "--decoy-prefix")
+            .or(cfg.decoys.prefix.as_ref())
+            .cloned(),
+        flag_of(r, "--decoy-suffix")
+            .or(cfg.decoys.suffix.as_ref())
+            .cloned(),
+    )
+}
+
 /// The database a run searches: its `--database` flag, else the config's.
 fn database_of(r: &cohort::PlannedRun, cfg: &RunConfig, config: &Path) -> Option<PathBuf> {
-    let flag = r
-        .args
-        .iter()
-        .position(|a| a == "--database")
-        .and_then(|i| r.args.get(i + 1))
-        .map(PathBuf::from);
+    let flag = flag_of(r, "--database").map(PathBuf::from);
     let p = flag.or_else(|| cfg.io.database.clone())?;
     Some(if p.is_absolute() {
         p
@@ -339,16 +382,17 @@ fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
                             g.name,
                             inputs.len()
                         );
-                        let db = plan
-                            .runs
-                            .iter()
-                            .find(|r| r.project == project)
-                            .and_then(|r| database_of(r, &cfg, &config));
+                        let run = plan.runs.iter().find(|r| r.project == project);
+                        let db = run.and_then(|r| database_of(r, &cfg, &config));
+                        let decoys = match run {
+                            Some(r) => decoys_of(r, &cfg),
+                            None => DecoyRule::new(None, None),
+                        };
                         xl_fdr_tables(
                             &inputs,
                             &g.dir.join(format!("{}.{project}", g.name)),
                             &projects,
-                            db.as_deref(),
+                            db.as_deref().map(|d| (d, &decoys)),
                             crate::cli::default_value::<CohortXlFdrArgs>("rescore_seed").parse()?,
                         )?;
                     }
@@ -395,20 +439,74 @@ struct CsmRow {
     proteins: [Vec<String>; 2],
 }
 
+impl Rescorable for CsmRow {
+    fn key(&self) -> (usize, &str) {
+        (self.table, &self.spec_id)
+    }
+    fn link(&self) -> xl::rollup::LinkClass {
+        self.link
+    }
+    fn set_link(&mut self, link: xl::rollup::LinkClass) {
+        self.link = link;
+    }
+    fn class(&self) -> xl::decoy::PairClass {
+        self.class
+    }
+    fn sides(&self) -> [(&[u8], &[String]); 2] {
+        [
+            (&self.peptides[0], &self.proteins[0]),
+            (&self.peptides[1], &self.proteins[1]),
+        ]
+    }
+    fn set(&mut self, score: f64) {
+        self.score = score;
+        self.score_source = PERCOLATOR_SOURCE;
+    }
+}
+
 fn pair_class(s: &str) -> Option<xl::decoy::PairClass> {
     use xl::decoy::PairClass::*;
     [TT, TD, DD].into_iter().find(|c| c.name() == s)
 }
 
+/// The link class of a CSM table's `link` column, as the table writes it: `inter_ambiguous`
+/// included, which a search run with `--rescore` writes for the inter-links it found to have a
+/// near-copy in a protein they do not list ([`take_search_split`] decides what the cohort
+/// does with it).
 fn link_class(s: &str) -> Option<xl::rollup::LinkClass> {
     xl::rollup::LinkClass::ALL
         .into_iter()
         .find(|c| c.name() == s)
 }
 
+/// What the cohort does with the near-copy split of the searches run with `--rescore`, before
+/// its own. With `--database` (`resplit`) the split was made against each search's own proteins,
+/// so its `inter_ambiguous` rows go back to `inter` and the cohort splits every run's
+/// inter-links from the database, the same however the run was searched. Without it the
+/// cohort cannot check near-copies, so those rows keep the search's flag: no q-value, never
+/// accepted, as in the search's own output, since no decoy estimate controls their errors.
+/// Inter-links of runs searched without `--rescore` stay `inter`, unchecked. Returns the
+/// number of `inter_ambiguous` rows read.
+fn take_search_split(csms: &mut [CsmRow], resplit: bool) -> usize {
+    use xl::rollup::LinkClass;
+    let mut n = 0;
+    for c in csms
+        .iter_mut()
+        .filter(|c| c.link == LinkClass::InterAmbiguous)
+    {
+        if resplit {
+            c.link = LinkClass::Inter;
+        }
+        n += 1;
+    }
+    n
+}
+
 /// Read one run's CSM table into `out`. Rows with the score `NA` (spectra without a CSM)
 /// are counted, not read; any other score that is not a number, or a scored row without
-/// its residue pair or protein pair, is an error. Returns (scored, unscored).
+/// its residue pair or protein pair, is an error. The score is the search's own
+/// (`search_score`), which is on one scale across runs even when the run was rescored on its
+/// own; a table without that column must hold pair scores only. Returns (scored, unscored).
 fn read_csms(path: &Path, table: usize, out: &mut Vec<CsmRow>) -> Result<(usize, usize), String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -433,6 +531,7 @@ fn read_csms(path: &Path, table: usize, out: &mut Vec<CsmRow>) -> Result<(usize,
     let src = col("score_source")?;
     let spec_id = col("spec_id")?;
     let opt = |c: &str| header.iter().position(|h| *h == c);
+    let search_score = opt("search_score");
     let sides = [
         (opt("alpha_peptide"), opt("alpha_proteins")),
         (opt("beta_peptide"), opt("beta_proteins")),
@@ -446,17 +545,17 @@ fn read_csms(path: &Path, table: usize, out: &mut Vec<CsmRow>) -> Result<(usize,
             unscored += 1;
             continue;
         }
-        if get(src) != "pair" {
+        if search_score.is_none() && get(src) != PAIR_SOURCE {
             return Err(format!(
-                "{}: row {}: score_source `{}`; the run was rescored on its own \
-                 (--xl-rescore-intra/--xl-rescore-inter), so its scores are not on the scale of \
-                 the other runs. Search the runs without those flags to pool them",
+                "{}: row {}: score_source `{}`; the run was rescored on its own (--rescore) by an \
+                 andes version that does not write search_score, so its scores are not on the \
+                 scale of the other runs. Search it again to pool it",
                 path.display(),
                 k + 2,
                 get(src)
             ));
         }
-        let score = get(sc)
+        let score = get(search_score.unwrap_or(sc))
             .parse::<f64>()
             .ok()
             .filter(|s| s.is_finite())
@@ -475,7 +574,7 @@ fn read_csms(path: &Path, table: usize, out: &mut Vec<CsmRow>) -> Result<(usize,
             class: pair_class(get(cl)).ok_or_else(|| bad("class"))?,
             link: link_class(get(li)).ok_or_else(|| bad("link"))?,
             score,
-            score_source: "pair",
+            score_source: PAIR_SOURCE,
             residue_pair: pair(rp, "residue_pair")?,
             protein_pair: pair(pp, "protein_pair")?,
             peptides: sides
@@ -500,11 +599,12 @@ fn xl_fdr(args: CohortXlFdrArgs) -> Result<(), Box<dyn Error>> {
         Some(p) => projects_of_plan(p)?,
         None => Projects::new(),
     };
+    let decoys = DecoyRule::new(args.decoy_prefix, args.decoy_suffix);
     xl_fdr_tables(
         &args.tables,
         &args.output,
         &projects,
-        args.database.as_deref(),
+        args.database.as_deref().map(|d| (d, &decoys)),
         args.rescore_seed,
     )
 }
@@ -632,318 +732,33 @@ fn pin_of(table: &Path) -> PathBuf {
     ))
 }
 
-/// The link classes one Percolator model scores and the PIN features it leaves out.
-type InterModel = (Vec<xl::rollup::LinkClass>, Vec<&'static str>);
-
-/// The Percolator models of the inter-links: the link classes each one scores and the PIN
-/// features it leaves out. The gap to the next candidate pair is always left out. When the
-/// PINs carry fragment-intensity features (`--predict ms2`), `InterAmbiguous` gets a model of
-/// its own without them: a peptide's fragment intensities confirm the peptide but not which of
-/// its near-identical proteins it came from, which is what the class is uncertain about.
-fn inter_models(tables: &[PathBuf]) -> Result<Vec<InterModel>, Box<dyn Error>> {
-    use xl::rollup::LinkClass::{Inter, InterAmbiguous};
-    let gap = crate::xl::fdr::GAP_FEATURES.to_vec();
-    let mut any_ms2 = false;
-    for pin in tables.iter().map(|t| pin_of(t)).filter(|p| p.exists()) {
-        any_ms2 |= has_ms2(&pin_header(&pin)?);
-    }
-    if !any_ms2 {
-        return Ok(vec![(vec![Inter, InterAmbiguous], gap)]);
-    }
-    let mut without = gap.clone();
-    without.extend(crate::xl::ms2::FEATURES);
-    Ok(vec![(vec![Inter], gap), (vec![InterAmbiguous], without)])
-}
-
-/// Where a column of the pooled PIN comes from in one run's PIN: one of its own columns, or a
-/// fill value for a column that run's PIN does not have.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum PinColumn {
-    At(usize),
-    Fill(f64),
-}
-
-fn pin_header(pin: &Path) -> Result<Vec<String>, Box<dyn Error>> {
-    use std::io::BufRead;
-    let mut line = String::new();
-    std::io::BufReader::new(
-        std::fs::File::open(pin).map_err(|e| format!("cannot read {}: {e}", pin.display()))?,
-    )
-    .read_line(&mut line)?;
-    Ok(line
-        .trim_end_matches(['\n', '\r'])
-        .split('\t')
-        .map(str::to_string)
-        .collect())
-}
-
-fn has_ms2(header: &[String]) -> bool {
-    header
-        .iter()
-        .any(|c| crate::xl::ms2::FEATURES.contains(&c.as_str()))
-}
-
-/// The columns of the pooled PIN: those of a run whose PIN has the fragment-intensity features
-/// (the runs of an MS-cleavable linker searched with `--predict ms2`), else those of the first.
-fn pin_reference(headers: &[Vec<String>]) -> Vec<String> {
-    headers
-        .iter()
-        .find(|h| has_ms2(h))
-        .or(headers.first())
-        .cloned()
-        .unwrap_or_default()
-}
-
-/// For each column of `reference`, where the PIN with `header` holds it. A PIN that lacks
-/// exactly the fragment-intensity columns (a non-cleavable linker's run, which never has them)
-/// gets them as missing; any other difference is `None`.
-fn pin_columns(reference: &[String], header: &[String]) -> Option<Vec<PinColumn>> {
-    if header == reference {
-        return Some((0..header.len()).map(PinColumn::At).collect());
-    }
-    let feature = |c: &str| crate::xl::ms2::FEATURES.iter().position(|f| *f == c);
-    let rest: Vec<&String> = reference.iter().filter(|c| feature(c).is_none()).collect();
-    if has_ms2(header)
-        || rest.len() != header.len()
-        || rest.iter().zip(header).any(|(a, b)| *a != b)
-    {
-        return None;
-    }
-    let mut j = 0;
-    Some(
-        reference
-            .iter()
-            .map(|c| match feature(c) {
-                Some(k) => PinColumn::Fill(crate::xl::ms2::MISSING[k]),
-                None => {
-                    j += 1;
-                    PinColumn::At(j - 1)
-                }
-            })
-            .collect(),
-    )
-}
-
-/// Replace the pair score of the CSMs of `classes` with the score of one Percolator model
-/// trained on all CSMs of `tables` (their sibling PINs pooled, the `dropped` features left
-/// out), so that their q-values use the evidence of the whole group. Does nothing, with a
-/// warning, when a table has no PIN beside it or Percolator cannot train a model on the
-/// pooled PIN (too few confident targets, as in a small purified-complex project).
-fn rescore(
-    tables: &[PathBuf],
-    csms: &mut [CsmRow],
-    classes: &[xl::rollup::LinkClass],
-    dropped: &[&str],
-    what: &str,
+/// How the cohort's rescoring models run: on `backend`, in `dir`, with no engine argument but
+/// the seeds, which start at `seed` (--rescore-seed).
+fn cohort_rescore_run<'a>(
+    backend: &'a output::PercolatorBackend,
+    dir: &'a Path,
     seed: u64,
-) -> Result<(), Box<dyn Error>> {
-    use std::collections::HashMap;
-    use std::io::{BufRead, BufReader, Write};
-    if !csms.iter().any(|c| classes.contains(&c.link)) {
-        return Ok(());
-    }
-    let pins: Vec<PathBuf> = tables.iter().map(|t| pin_of(t)).collect();
-    if let Some(missing) = pins.iter().find(|p| !p.exists()) {
-        log::warn!(
-            target: "cohort",
-            "{} not found; {what} keep the pair score (rescoring pools every run's PIN)",
-            missing.display()
-        );
-        return Ok(());
-    }
-    let dir = tempfile::Builder::new()
-        .prefix("andes-xl-rescore")
-        .tempdir()?;
-    let pooled = dir.path().join("rescore.pin");
-    let mut out = std::io::BufWriter::new(std::fs::File::create(&pooled)?);
-    let mut key_of: HashMap<String, (usize, String)> = HashMap::new();
-    let headers: Vec<Vec<String>> = pins
-        .iter()
-        .map(|p| pin_header(p))
-        .collect::<Result<_, _>>()?;
-    let reference = pin_reference(&headers);
-    let pos = |c: &str| {
-        reference
-            .iter()
-            .position(|x| x == c)
-            .ok_or_else(|| format!("{}: no `{c}` column", pins[0].display()))
-    };
-    let (si, sc) = (pos("SpecId")?, pos("ScanNr")?);
-    let keep: Vec<usize> = (0..reference.len())
-        .filter(|&i| {
-            let c = reference[i].as_str();
-            !["FileName", "ExpMass", "CalcMass"].contains(&c) && !dropped.contains(&c)
-        })
-        .collect();
-    let cols: Vec<&str> = keep.iter().map(|&i| reference[i].as_str()).collect();
-    writeln!(out, "{}", cols.join("\t"))?;
-    let mut filled = 0usize;
-    for (k, pin) in pins.iter().enumerate() {
-        let map = pin_columns(&reference, &headers[k]).ok_or_else(|| {
-            format!(
-                "{}: its PIN columns differ from {}; search all runs with the same andes version",
-                pin.display(),
-                pins[0].display()
-            )
-        })?;
-        if map.iter().any(|m| matches!(m, PinColumn::Fill(_))) {
-            filled += 1;
-        }
-        let src = |i: usize| match map[i] {
-            PinColumn::At(j) => Some(j),
-            PinColumn::Fill(_) => None,
-        };
-        let (psi, psc) = (
-            src(si).ok_or("SpecId is not a filled column")?,
-            src(sc).ok_or("ScanNr is not a filled column")?,
-        );
-        let mut lines = BufReader::new(
-            std::fs::File::open(pin).map_err(|e| format!("cannot read {}: {e}", pin.display()))?,
-        )
-        .lines();
-        lines.next().transpose()?;
-        for line in lines {
-            let line = line?;
-            let mut f: Vec<String> = line.split('\t').map(str::to_string).collect();
-            let scan = f.get(psc).cloned().unwrap_or_default();
-            let n: u64 = scan
-                .parse()
-                .map_err(|_| format!("{}: ScanNr `{scan}` is not a number", pin.display()))?;
-            let id = format!("{k}|{}", f.get(psi).cloned().unwrap_or_default());
-            let spec_id = std::mem::replace(&mut f[psi], id.clone());
-            f[psc] = (k as u64 * 1_000_000_000 + n).to_string();
-            key_of.insert(id, (k, spec_id));
-            let cols: Vec<String> = keep
-                .iter()
-                .filter_map(|&i| match map[i] {
-                    PinColumn::At(j) => f.get(j).cloned(),
-                    PinColumn::Fill(v) => Some(format!("{v:.5}")),
-                })
-                .collect();
-            writeln!(out, "{}", cols.join("\t"))?;
-        }
-    }
-    if filled > 0 {
-        log::info!(
-            target: "cohort",
-            "{what}: {filled} of {} runs have no fragment-intensity features (a non-cleavable \
-             linker); their CSMs enter the pooled model with the features marked missing",
-            pins.len()
-        );
-    }
-    out.flush()?;
-    drop(out);
-    let backend = output::PercolatorBackend::Native {
-        memory: crate::memory::rescore_memory(None, dir.path().to_path_buf()),
-    };
-    let t = std::time::Instant::now();
-    let mut scored = match output::run_percolator_pooled(
-        &backend,
-        &pooled,
-        &["--seed".into(), seed.to_string()],
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            log::warn!(
-                target: "cohort",
-                "{what} keep the pair score: Percolator could not rescore them ({e})"
-            );
-            return Ok(());
-        }
-    };
-    let decoy_text = std::fs::read_to_string(output::decoy_results_path(&pooled))?;
-    scored.extend(output::parse_psm_results(&decoy_text).map_err(|e| format!("{e}"))?);
-    let mut score: HashMap<(usize, &str), f64> = HashMap::new();
-    for (id, psm) in &scored {
-        if let (Some((k, spec_id)), Some(s)) = (key_of.get(id), psm.score) {
-            score.insert((*k, spec_id.as_str()), s);
-        }
-    }
-    let mut unscored = 0usize;
-    let mut n = 0usize;
-    for c in csms.iter_mut().filter(|c| classes.contains(&c.link)) {
-        match score.get(&(c.table, c.spec_id.as_str())) {
-            Some(&s) => {
-                c.score = s;
-                c.score_source = "percolator";
-                n += 1;
-            }
-            None => {
-                c.score = f64::NEG_INFINITY;
-                c.score_source = "percolator";
-                unscored += 1;
-            }
-        }
-    }
-    log::info!(
+) -> RescoreRun<'a> {
+    RescoreRun {
+        backend,
+        extra: &[],
+        seed,
+        dir,
         target: "cohort",
-        "{what} rescored by one Percolator model over {} runs: {} CSMs ({} without a \
-         score, ranked last) [{:.1}s]",
-        thousands(tables.len()),
-        thousands(n),
-        thousands(unscored),
-        t.elapsed().as_secs_f64()
-    );
-    Ok(())
-}
-
-/// Proteins a peptide's near-copies are collected for, at most; a CSM lists fewer.
-const NEAR_COPY_CAP: usize = 64;
-
-/// Move to `LinkClass::InterAmbiguous` every inter-link CSM with a peptide that has a
-/// near-identical copy (`xl_ambiguity`) in a protein of `db` the CSM does not list for it.
-/// Returns the number moved.
-fn flag_ambiguous(csms: &mut [CsmRow], db: &Path) -> Result<usize, Box<dyn Error>> {
-    use std::collections::HashMap;
-    let t = std::time::Instant::now();
-    let mut ids: HashMap<Vec<u8>, usize> = HashMap::new();
-    let mut peptides: Vec<Vec<u8>> = Vec::new();
-    for c in csms
-        .iter()
-        .filter(|c| c.link == xl::rollup::LinkClass::Inter)
-    {
-        for p in &c.peptides {
-            if !p.is_empty() && !ids.contains_key(p) {
-                ids.insert(p.clone(), peptides.len());
-                peptides.push(p.clone());
-            }
-        }
+        remedy: "add more runs to the cohort",
     }
-    let copies = crate::xl::ambiguity::near_copies(db, &peptides, NEAR_COPY_CAP)?;
-    let mut n = 0;
-    for c in csms
-        .iter_mut()
-        .filter(|c| c.link == xl::rollup::LinkClass::Inter)
-    {
-        let ambiguous = (0..2).any(|side| {
-            ids.get(&c.peptides[side])
-                .is_some_and(|&i| copies[i].iter().any(|a| !c.proteins[side].contains(a)))
-        });
-        if ambiguous {
-            c.link = xl::rollup::LinkClass::InterAmbiguous;
-            n += 1;
-        }
-    }
-    log::info!(
-        target: "cohort",
-        "{} of the inter-link CSMs have a peptide with a near-identical copy in another protein \
-         of {}; their FDR is estimated apart (inter_ambiguous) [{:.1}s]",
-        thousands(n),
-        db.display(),
-        t.elapsed().as_secs_f64()
-    );
-    Ok(n)
 }
 
 /// Crosslink q-values over every CSM of `tables`, written to `<output>.xl.*`. With the
-/// database the runs searched, inter-links whose peptide has a near-copy in another protein
-/// are estimated apart and every inter-link is rescored; without it inter-links keep the
-/// pair score.
+/// database the runs searched and its decoys, inter-links whose peptide has a near-copy in
+/// another target protein get no q-value and every inter-link is rescored; without it
+/// inter-links keep the pair score and the rows a `--rescore` search wrote as
+/// `inter_ambiguous` keep that class and get no q-value ([`take_search_split`]).
 fn xl_fdr_tables(
     tables: &[PathBuf],
     output: &Path,
     projects: &Projects,
-    database: Option<&Path>,
+    database: Option<(&Path, &DecoyRule)>,
     seed: u64,
 ) -> Result<(), Box<dyn Error>> {
     let mut csms = Vec::new();
@@ -957,27 +772,39 @@ fn xl_fdr_tables(
             thousands(unscored)
         );
     }
-    rescore(
-        tables,
-        &mut csms,
-        &[xl::rollup::LinkClass::Intra],
-        &[],
-        "intra-protein links",
-        seed,
-    )?;
-    match database {
-        Some(db) => {
-            flag_ambiguous(&mut csms, db)?;
-            for (classes, dropped) in inter_models(tables)? {
-                rescore(tables, &mut csms, &classes, &dropped, "inter-links", seed)?;
-            }
-        }
-        None => log::warn!(
+    let pins: Vec<PathBuf> = tables.iter().map(|t| pin_of(t)).collect();
+    let searched_ambiguous = take_search_split(&mut csms, database.is_some());
+    if let Some((db, decoys)) = database {
+        flag_ambiguous(
+            &mut csms,
+            |peptides, cap| {
+                crate::xl::ambiguity::near_copies(db, peptides, cap, |a| decoys.is_decoy(a))
+            },
+            &db.display().to_string(),
+            "cohort",
+        )?;
+    } else {
+        log::warn!(
             target: "cohort",
-            "no database given; inter-links keep the pair score and are not checked for \
-             near-copies"
-        ),
+            "no database given; inter-links keep the pair score, {} CSMs keep the \
+             inter_ambiguous flag of their --rescore search (no q-value) and the inter-links of \
+             runs searched without --rescore are not checked for near-copies; give --database \
+             to check every run",
+            thousands(searched_ambiguous)
+        );
     }
+    let dir = tempfile::Builder::new()
+        .prefix("andes-xl-rescore")
+        .tempdir()?;
+    let backend = output::PercolatorBackend::Native {
+        memory: crate::memory::rescore_memory(None, dir.path().to_path_buf()),
+    };
+    rescore_classes(
+        &pins,
+        &mut csms,
+        &class_models(&pins, database.is_some())?,
+        &cohort_rescore_run(&backend, dir.path(), seed),
+    )?;
     let items: Vec<xl::rollup::Item> = csms
         .iter()
         .map(|c| xl::rollup::Item {

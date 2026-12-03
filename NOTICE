@@ -29,6 +29,11 @@ satisfy Apache-2.0 §4's notice requirement:
 
   - pGlyco  (Liu et al., Nat. Commun. 2017;8:15473)
 
+The optional native SCIEX `.wiff`/`.wiff.scan` reader in `crates/input/src/sciex/`
+uses binary container, index, and self-synchronizing block framing documented
+by Sigilweaver's OpenSXRaw project (https://github.com/Sigilweaver/OpenSXRaw),
+licensed under the Apache License, Version 2.0.
+
 The crate `crates/rescore/` is a port of Percolator
 (https://github.com/percolator/percolator; Käll et al., Nat. Methods 2007;4:923-925),
 following upstream master at commit

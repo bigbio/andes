@@ -1,6 +1,9 @@
 pub(crate) mod ambiguity;
 pub(crate) mod fdr;
+pub(crate) mod fragments;
 pub(crate) mod ms2;
+pub(crate) mod quantities;
+pub(crate) mod rescoring;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -81,6 +84,8 @@ fn peptide_cols(
     }
     cols.extend([
         h.n_sites.to_string(),
+        h.site_margin
+            .map_or("NA".to_string(), |m| format!("{m:.3}")),
         h.gap_next.map_or("NA".to_string(), |g| format!("{g:.3}")),
         format!("{:.2}", h.mass_err_ppm),
         p.peptide.length().to_string(),
@@ -114,9 +119,16 @@ fn pep_cols(linker: &Crosslinker, stub_cols: Option<usize>) -> Vec<String> {
         }
     }
     v.extend(
-        ["n_sites", "gap_next", "mass_err_ppm", "length", "ms3"]
-            .iter()
-            .map(|s| s.to_string()),
+        [
+            "n_sites",
+            "site_margin",
+            "gap_next",
+            "mass_err_ppm",
+            "length",
+            "ms3",
+        ]
+        .iter()
+        .map(|s| s.to_string()),
     );
     v
 }
@@ -176,34 +188,11 @@ fn scan_of(spec: &Spectrum) -> String {
         .map_or_else(|| spec.title.clone(), |s| s.to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
-/// Which link classes had their CSM scores replaced by this run's own Percolator scores
-/// (`--xl-rescore-intra`, `--xl-rescore-inter`).
-#[derive(Clone, Copy)]
-struct Rescored {
-    intra: bool,
-    inter: bool,
-}
-
-impl Rescored {
-    /// The `score_source` column: `pair` for the search's pair score, which is on one scale
-    /// across runs, or `percolator` for a score learned on this run alone.
-    fn source(self, intra: bool) -> &'static str {
-        if (intra && self.intra) || (!intra && self.inter) {
-            "percolator"
-        } else {
-            "pair"
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn write_csms(
     path: &Path,
     spectra: &[Spectrum],
     results: &[XlSpectrumResult],
-    score: &[Option<f64>],
-    rescored: Rescored,
+    scores: &crate::xl::rescoring::CsmScores,
     q: &[Option<f64>],
     runs: &[XlRun],
     prepared: &PreparedSearch,
@@ -226,9 +215,11 @@ fn write_csms(
         "link",
         "score",
         "score_source",
+        "search_score",
         "q_value",
         "pair_score",
         "second_pair_score",
+        "second_pair",
         "pair_kind",
         "isotope",
         "precursor_err_ppm",
@@ -253,7 +244,7 @@ fn write_csms(
     head.extend(["residue_pair".to_string(), "protein_pair".to_string()]);
     writeln!(w, "{}", head.join("\t"))?;
     let mut n = 0;
-    for ((r, s), q) in results.iter().zip(score).zip(q) {
+    for (i, (r, q)) in results.iter().zip(q).enumerate() {
         let Some(c) = &r.csm else { continue };
         let spec = &spectra[r.spec_idx];
         let mut row = vec![
@@ -263,15 +254,24 @@ fn write_csms(
             r.charge.to_string(),
             format!("{:.5}", r.precursor_mass),
             c.class.name().to_string(),
-            xl::rollup::LinkClass::of(c.intra, c.homotypic)
-                .name()
-                .to_string(),
-            s.map_or("NA".to_string(), |v| v.to_string()),
-            rescored.source(c.intra).to_string(),
+            scores.link[i].name().to_string(),
+        ];
+        row.extend(scores.columns(i));
+        row.extend([
             q.map_or("NA".to_string(), |v| format!("{v:.5}")),
             format!("{:.3}", c.pair_score),
             c.second_pair_score
                 .map_or("NA".to_string(), |v| format!("{v:.3}")),
+            c.second_pair
+                .as_ref()
+                .map_or("NA".to_string(), |(k, class)| {
+                    format!(
+                        "{}:{}--{}",
+                        class.name(),
+                        String::from_utf8_lossy(&k[0]),
+                        String::from_utf8_lossy(&k[1])
+                    )
+                }),
             c.kind.name().to_string(),
             c.iso.to_string(),
             format!("{:.2}", c.precursor_err_ppm),
@@ -279,7 +279,7 @@ fn write_csms(
             c.n_mass_pairs.to_string(),
             r.doublets.masses.len().to_string(),
             format!("{:.4}", r.doublets.top_rel_intensity),
-        ];
+        ]);
         let run = &runs[r.linker];
         row.extend(peptide_cols(
             &c.alpha,
@@ -596,6 +596,7 @@ pub(crate) fn run_xl(
     spectrum_paths: &[PathBuf],
     run_ends: &[usize],
     acquisition: &crate::acquisition::Acquisition,
+    quant: Option<&crate::quant::run::QuantCollector>,
     t_total: std::time::Instant,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let linkers = cli.xl.clone().ok_or("--xl: no crosslinker")?.0;
@@ -681,7 +682,11 @@ pub(crate) fn run_xl(
     let ms2_rows = ms2_model.as_ref().map(|m| {
         let t = std::time::Instant::now();
         let rows = m.rows(spectra_for_xl, &results, &runs);
-        let missing = rows.iter().flatten().filter(|r| r[r.len() - 1] > 0.0).count();
+        let missing = rows
+            .iter()
+            .flatten()
+            .filter(|r| r[r.len() - 1] > 0.0)
+            .count();
         log::info!(
             target: "xl",
             "fragment-intensity features for {} CSMs ({missing} with a peptide the model \
@@ -699,42 +704,11 @@ pub(crate) fn run_xl(
         &runs,
         prepared,
         &run_of,
-        None,
         ms2_rows.as_deref(),
     )?;
     log::info!(target: "xl", "wrote {} ({n_pin} CSM rows)", pin_path.display());
-    let mut score: Vec<Option<f64>> = results
-        .iter()
-        .map(|r| r.csm.as_ref().map(|c| c.score() as f64))
-        .collect();
-    let mut rescore_class = |intra: bool, suffix: &str| -> Result<(), Box<dyn std::error::Error>> {
-        let path = sibling(report_base, suffix);
-        let n = crate::xl::fdr::write_xl_pin(
-            &path,
-            spectra_for_xl,
-            &results,
-            &runs,
-            prepared,
-            &run_of,
-            Some(intra),
-            ms2_rows.as_deref(),
-        )?;
-        log::info!(target: "xl", "wrote {} ({n} CSM rows)", path.display());
-        let s = crate::xl::fdr::percolator_scores(cli, &path, &results)?;
-        for ((dst, src), r) in score.iter_mut().zip(s).zip(&results) {
-            if r.csm.as_ref().is_some_and(|c| c.intra == intra) {
-                *dst = src;
-            }
-        }
-        Ok(())
-    };
-    if cli.xl_rescore_intra {
-        rescore_class(true, ".xl.intra.pin")?;
-    }
-    if cli.xl_rescore_inter {
-        rescore_class(false, ".xl.inter.pin")?;
-    }
-    let levels = crate::xl::fdr::roll_up(&results, &score, &runs, prepared);
+    let scores = crate::xl::rescoring::rescore_search(cli, &pin_path, &results, &runs, prepared)?;
+    let levels = crate::xl::fdr::roll_up(&results, &scores.score, &scores.link, &runs, prepared);
     crate::xl::fdr::report_levels(&levels);
     let mut q = vec![None; results.len()];
     for (&row, v) in levels.csm_rows.iter().zip(&levels.csm_q) {
@@ -745,11 +719,7 @@ pub(crate) fn run_xl(
         &csm_path,
         spectra_for_xl,
         &results,
-        &score,
-        Rescored {
-            intra: cli.xl_rescore_intra,
-            inter: cli.xl_rescore_inter,
-        },
+        &scores,
         &q,
         &runs,
         prepared,
@@ -769,6 +739,30 @@ pub(crate) fn run_xl(
         csm_path.display(),
         t_total.elapsed().as_secs_f64()
     );
+    if let Some(collector) = quant {
+        let ms1_runs = collector.run_ms1();
+        if ms1_runs.is_empty() {
+            return Err(
+                "--xl --lfq: no run's MS1 scans were captured, so no cross-link can be \
+                 quantified. Label-free quantification needs input that carries MS1 scans \
+                 (mzML, Thermo .raw or Bruker .d; not MGF)"
+                    .into(),
+            );
+        }
+        crate::xl::quantities::run(
+            report_base,
+            &crate::xl::quantities::Search {
+                spectra: spectra_for_xl,
+                results: &results,
+                search_score: &scores.search_score,
+                levels: &levels,
+                linkers: &runs,
+                prepared,
+            },
+            &ms1_runs,
+            cli,
+        )?;
+    }
     Ok(())
 }
 
@@ -815,7 +809,9 @@ fn merge_one(r: XlSpectrumResult, o: XlSpectrumResult) -> XlSpectrumResult {
 fn settle_runner_ups(results: &mut [XlSpectrumResult]) {
     for r in results.iter_mut() {
         if let Some(c) = r.csm.as_mut() {
-            c.second_pair_score = search::crosslinks::runner_up(&r.pairs, &c.pair_key);
+            let up = search::crosslinks::runner_up_pair(&r.pairs, &c.pair_key);
+            c.second_pair_score = up.map(|p| p.score);
+            c.second_pair = up.map(|p| (p.key.clone(), p.class));
         }
     }
 }
@@ -844,7 +840,7 @@ mod tests {
     }
 
     fn result(linker: usize, csm: Option<(&str, f32)>, pairs: &[(&str, f32)]) -> XlSpectrumResult {
-        use search::crosslinks::{Csm, PeptideHit};
+        use search::crosslinks::{Csm, PeptideHit, ScoredPair};
         use xl::crosslinker::LinkForm;
         use xl::sites::LinkSite;
         let key = |p: &str| [p.as_bytes().to_vec(), b"PEPTIDEK".to_vec()];
@@ -859,11 +855,23 @@ mod tests {
             score: 0.0,
             form_scores: Default::default(),
             n_sites: 1,
+            site_margin: None,
             gap_next: None,
             mass_err_ppm: 0.0,
             ms3: None,
         };
-        let pairs: Vec<_> = pairs.iter().map(|(p, s)| (key(p), *s)).collect();
+        let pairs: Vec<_> = pairs
+            .iter()
+            .map(|(p, s)| ScoredPair {
+                key: key(p),
+                score: *s,
+                class: if p.starts_with('D') {
+                    xl::decoy::PairClass::TD
+                } else {
+                    xl::decoy::PairClass::TT
+                },
+            })
+            .collect();
         XlSpectrumResult {
             spec_idx: 7,
             charge: 3,
@@ -875,6 +883,7 @@ mod tests {
                 pair_key: key(p),
                 pair_score: score,
                 second_pair_score: search::crosslinks::runner_up(&pairs, &key(p)),
+                second_pair: None,
                 kind: search::crosslinks::PairKind::Full,
                 iso: 0,
                 class: xl::decoy::PairClass::TT,
@@ -886,6 +895,7 @@ mod tests {
                 alpha_doublet: None,
                 beta_doublet: None,
                 rescores: Default::default(),
+                frag: Default::default(),
                 charge: 3,
             }),
             oracle: None,
@@ -920,6 +930,16 @@ mod tests {
         let b = result(1, Some(("BK", 100.0)), &[("BK", 100.0), ("EK", 110.0)]);
         let c = result(2, Some(("CK", 120.0)), &[("CK", 120.0), ("DK", 80.0)]);
         assert_eq!(merged(vec![a, b, c]), (2, 120.0, Some(110.0)));
+        // The runner-up keeps its target/decoy class when it comes from another linker.
+        let a = result(0, Some(("AK", 100.0)), &[("AK", 100.0), ("BK", 50.0)]);
+        let b = result(1, Some(("CK", 90.0)), &[("CK", 90.0), ("DK", 95.0)]);
+        let mut acc = merge_linkers(vec![a], vec![b]);
+        settle_runner_ups(&mut acc);
+        let (key, class) = acc[0].csm.as_ref().unwrap().second_pair.clone().unwrap();
+        assert_eq!(
+            (key[0].as_slice(), class),
+            (b"DK".as_slice(), xl::decoy::PairClass::TD)
+        );
         // The winner's own pairs at other charges count; an alternative that is the
         // winner's own pair does not.
         let a = result(0, Some(("PK", 120.0)), &[("PK", 120.0), ("QK", 110.0)]);
@@ -1036,10 +1056,7 @@ mod tests {
         let d = xl_default_variable_mods(None, std::slice::from_ref(&x))
             .unwrap()
             .0;
-        assert_eq!(
-            d.len(),
-            crate::models::default_variable_mods().len() + 2
-        );
+        assert_eq!(d.len(), crate::models::default_variable_mods().len() + 2);
         assert!(d.iter().any(|m| m.name == "Xlink:DSS[156]"));
         let explicit = crate::cli::parse_variable_mods("Oxidation (M)").unwrap();
         assert!(xl_default_variable_mods(Some(&explicit), std::slice::from_ref(&x)).is_none());

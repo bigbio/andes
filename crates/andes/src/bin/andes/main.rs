@@ -227,7 +227,9 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            if let Err(e) = config::check_resolved(&top.search) {
+            if let Err(e) = config::check_resolved(&top.search)
+                .and_then(|()| config::check_xl_settings(&top.search, &sources))
+            {
                 log::error!("{e}");
                 return ExitCode::from(2);
             }

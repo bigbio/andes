@@ -164,7 +164,9 @@ flowchart TD
 4. **Optional passes** `--chimeric`, `--dia`, `--refine`, and the separate `--glyco` and `--xl`
    pipelines (below).
 5. **Rescore** with Percolator, run by you or by `--rescore` (the in-process native engine, or an
-   external Percolator with `--percolator-bin`). andes computes no production FDR of its own.
+   external Percolator with `--percolator-bin`). andes computes no production FDR of its own,
+   except for cross-links: `--xl` estimates it per link class from TT/TD/DD matches, ranked by
+   the Percolator score with `--rescore`.
 6. **Quantify** the confident PSMs on request: reporter ions (`--tmt`), MS1 features (`--lfq`)
    or labelled pairs (`--label`).
 
@@ -302,9 +304,10 @@ andes --spectrum spectra.mzML --database db.fasta \
 engine in process (the algorithm of upstream Percolator master, commit a9783ee8, and
 Percolator's result files); no Percolator binary or Docker is needed. `--percolator-bin FILE`
 or `--percolator-docker` runs an external Percolator instead (the pinned image is Percolator
-3.7.1, which differs from master), and only then does `--percolator-args` apply. `--xl` always
-rescores with an external Percolator (`--percolator-bin`, else `percolator` on `$PATH`, else
-the Docker image). Rescoring adds a q-value and PEP to the outputs and writes `<stem>.q<fdr>.tsv`
+3.7.1, which differs from master), and only then does `--percolator-args` apply. With `--xl`,
+`--rescore` rescores the cross-link matches on the same engine (native unless
+`--percolator-bin` or `--percolator-docker` is given), and their q-values stay andes'
+class-wise TT/TD/DD estimates. Rescoring adds a q-value and PEP to the outputs and writes `<stem>.q<fdr>.tsv`
 (targets at q ≤ `--psm-fdr`, default 0.01, e.g. `--rescore --psm-fdr 0.01`). `--psm-fdr` and
 `--pep` do nothing without `--rescore`.
 

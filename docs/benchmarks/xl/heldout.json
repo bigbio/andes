@@ -1,0 +1,34 @@
+[
+ {
+  "name": "mat_dsbu_rep2",
+  "raw": "20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2.raw",
+  "fasta": "db/peplib.fasta",
+  "xl": "DSBU",
+  "truth": "lib:main_library",
+  "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20210315_QExHFX2_RSLC3__DSBU_mainlib_rep2.raw"
+ },
+ {
+  "name": "mat_dsso_rep2",
+  "raw": "20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw",
+  "fasta": "db/peplib.fasta",
+  "xl": "DSSO",
+  "truth": "lib:main_library",
+  "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20210409_QExHFX2_RSLC3_DSSO_mainlib_rep2.raw"
+ },
+ {
+  "name": "mat_dsso_eclipse_rep2",
+  "raw": "20220215_Eclipse_LC6_PepMap50cm-cartridge_mainlib_DSSO_3CV_stepHCD_OT_002.raw",
+  "fasta": "db/peplib.fasta",
+  "xl": "DSSO",
+  "truth": "lib:main_library",
+  "url": "https://ftp.ebi.ac.uk/pride/data/archive/2022/05/PXD029252/20220215_Eclipse_LC6_PepMap50cm-cartridge_mainlib_DSSO_3CV_stepHCD_OT_002.raw"
+ },
+ {
+  "name": "bev_dss_qe_r2",
+  "raw": "XLpeplib_Beveridge_QEx-HFX_DSS_R2.raw",
+  "fasta": "db/re-analysis_PXD014337.fasta",
+  "xl": "DSS",
+  "truth": "lib:peplib_Cas9_Beveridge",
+  "url": "https://ftp.ebi.ac.uk/pride/data/archive/2020/07/PXD014337/XLpeplib_Beveridge_QEx-HFX_DSS_R2.raw"
+ }
+]

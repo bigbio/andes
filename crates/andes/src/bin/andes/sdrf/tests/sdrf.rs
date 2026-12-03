@@ -543,3 +543,26 @@ fn a_technical_replicate_per_channel_keeps_the_fractions_of_a_plex_together() {
         "a repeat injection of the plex is its own plex"
     );
 }
+
+#[test]
+fn the_sample_of_a_label_free_run_is_its_source_name() {
+    let h = ["source name", "comment[label]", "comment[data file]"];
+    let rows: [&[&str]; 4] = [
+        &["HSA 0.1x", "label free sample", "dir/HSA_0.1x_001.raw"],
+        &["HSA 0.1x", "label free sample", "HSA_0.1x_002.mzML.gz"],
+        &["HSA 1x", "label free sample", "HSA_1x_001.raw"],
+        &["HSA 1x", "label free sample", "HSA_1x_001.raw"],
+    ];
+    let samples = parse_sources_by_run(&sdrf(&h, &rows)).unwrap();
+    assert_eq!(samples.len(), 3);
+    assert_eq!(samples["HSA_0.1x_001"], "HSA 0.1x");
+    assert_eq!(samples["HSA_0.1x_002"], "HSA 0.1x");
+    assert_eq!(samples["HSA_1x_001"], "HSA 1x");
+    let two: [&[&str]; 2] = [
+        &["A", "label free sample", "r.raw"],
+        &["B", "label free sample", "r.raw"],
+    ];
+    let e = parse_sources_by_run(&sdrf(&h, &two)).unwrap_err();
+    assert!(e.contains("one sample"), "{e}");
+    assert!(parse_sources_by_run("comment[data file]\nr.raw\n").is_err());
+}

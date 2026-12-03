@@ -9,7 +9,7 @@ use model::Spectrum;
 use rayon::prelude::*;
 use search::TopNQueue;
 
-use super::outputs::{PsmTables, release_at_exit, write_proteoform_table, write_search_tsv};
+use super::outputs::{release_at_exit, write_proteoform_table, write_search_tsv, PsmTables};
 use super::*;
 use crate::cli::Cli;
 use crate::quant::run::QuantCollector;
@@ -774,49 +774,22 @@ pub(super) fn write_pin_and_rescore(
     } else {
         Vec::new()
     };
-    let mut dia_pass2: Option<output::dia::pass2::Pass2Table> = None;
-    if let Some(p) = &predictors {
-        let kept = p.add_to_pin(&output_pin_path, &spectra, &run_ends, pooled)?;
-        crate::memory::mark_stage("predictions");
-        if let Some((predicted, table)) = kept.filter(|_| pooled) {
-            let pool = crate::dia::llr::add_to_pin(
-                &output_pin_path,
-                &spectra,
-                &run_ends,
-                &dia_ms1,
-                table,
-                &predicted,
-                p.tolerance(),
-            )?;
-            crate::memory::mark_stage("pool scores");
-            let nominees_out = cli
-                .quant_dir
-                .as_deref()
-                .filter(|_| run_ends.len() == 1)
-                .map(|d| {
-                    crate::dia::transfer::nominee_path(
-                        d,
-                        &crate::quant::run::run_stem(&spectrum_path),
-                    )
-                });
-            dia_pass2 = Some(crate::dia::pass2::run(
-                &output_pin_path,
-                &spectra,
-                &run_ends,
-                &dia_ms1,
-                pool,
-                predicted,
-                nominees_out
-                    .as_deref()
-                    .map(|path| crate::dia::transfer::NomineesOut {
-                        path,
-                        spectrum: spectrum_path.as_path(),
-                        mobility_slices: cli.dia_mobility_slices,
-                    }),
-            )?);
-            crate::memory::mark_stage("pass 2");
-        }
-    }
+    let fragment_shift_ppm = measurer.recentre_ppm(run_ends.len());
+    let ms1_shift_ppm = measurer.ms1_recentre_ppm(run_ends.len());
+    let runs = crate::dia::Runs::new(&run_ends, &fragment_shift_ppm)
+        .with_ms1_shift_ppm(&ms1_shift_ppm);
+    let mut dia_pass2 = match &predictors {
+        Some(p) => predictor_passes(
+            &cli,
+            p,
+            (output_pin_path.as_path(), spectrum_path.as_path()),
+            &spectra,
+            runs,
+            &dia_ms1,
+            pooled,
+        )?,
+        None => None,
+    };
     let early_learned = rescoring::start_learned(&cli, &mut dia_pass2);
     if cli.dia {
         crate::memory::release_free_memory();
@@ -833,7 +806,7 @@ pub(super) fn write_pin_and_rescore(
         crate::memory::mark_stage("per-scan cut");
     }
     if cli.dia {
-        crate::dia::add_to_pin(&output_pin_path, &spectra, &run_ends, &dia_ms1, n_dia_ms1)?;
+        crate::dia::add_to_pin(&output_pin_path, &spectra, runs, &dia_ms1, n_dia_ms1)?;
         crate::memory::mark_stage("co-elution");
     }
     drop(dia_ms1);
@@ -873,7 +846,6 @@ pub(super) fn write_pin_and_rescore(
             output_pin_path: &output_pin_path,
             spectrum_path: &spectrum_path,
             scratch_dir: &scratch_dir,
-            use_native,
             use_percolator,
             free_peaks: fact_rows.is_some(),
             has_site_claims,
@@ -933,6 +905,54 @@ pub(super) fn write_pin_and_rescore(
         true_charges,
         trace,
     })
+}
+
+/// The steps on the PIN at `pin` that read the predictions: the predicted-feature columns, then on
+/// a pooled DIA search (`pooled`) the pool scores and pass 2, which also stores the nominees of a
+/// single-run search under `--quant-dir`. `runs` carries each run's first-pass fragment offset,
+/// which the DIA fragment lookups start from; the DDA features ignore it.
+fn predictor_passes(
+    cli: &Cli,
+    p: &crate::dia::rt::Predictors,
+    (pin, spectrum_path): (&Path, &Path),
+    spectra: &[Spectrum],
+    runs: crate::dia::Runs,
+    dia_ms1: &[Option<::quant::Ms1RunIndex>],
+    pooled: bool,
+) -> Result<Option<output::dia::pass2::Pass2Table>, String> {
+    let kept = p.add_to_pin(pin, spectra, runs, pooled)?;
+    crate::memory::mark_stage("predictions");
+    let Some((predicted, table)) = kept.filter(|_| pooled) else {
+        return Ok(None);
+    };
+    let pool =
+        crate::dia::llr::add_to_pin(pin, spectra, runs, dia_ms1, table, &predicted, p.tolerance())?;
+    crate::memory::mark_stage("pool scores");
+    let nominees_out = cli
+        .quant_dir
+        .as_deref()
+        .filter(|_| runs.ends.len() == 1)
+        .map(|d| {
+            crate::dia::transfer::nominee_path(d, &crate::quant::run::run_stem(spectrum_path))
+        });
+    let pass2 = crate::dia::pass2::run(
+        pin,
+        spectra,
+        runs.ends,
+        dia_ms1,
+        pool,
+        predicted,
+        nominees_out
+            .as_deref()
+            .map(|path| crate::dia::transfer::NomineesOut {
+                path,
+                spectrum: spectrum_path,
+                mobility_slices: cli.dia_mobility_slices,
+                ms1_shift_ppm: runs.run_ms1_shift_ppm(0),
+            }),
+    )?;
+    crate::memory::mark_stage("pass 2");
+    Ok(Some(pass2))
 }
 
 fn collect_true_charges(
@@ -1140,6 +1160,7 @@ pub(super) fn post_search(
             spectrum_paths,
             run_ends,
             acquisition,
+            quant.as_ref(),
             t_total,
         )?;
         return Ok(None);

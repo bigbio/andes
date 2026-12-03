@@ -84,10 +84,6 @@ impl TimsImModels {
         self.main.and_then(|id| self.rows.get(&id).copied())
     }
 
-    pub(crate) fn main_id(&self) -> Option<i64> {
-        self.main
-    }
-
     pub(crate) fn for_frame(&self, frame: usize) -> TimsImModel {
         self.frame_row
             .get(&frame)
@@ -399,7 +395,7 @@ mod tests {
     #[test]
     fn frames_use_usable_rows_and_linear_fallback() {
         let models = read_tims_im_models(&db(), linear());
-        assert_eq!(models.main_id(), Some(1));
+        assert_eq!(models.main, Some(1));
         assert!(matches!(models.for_frame(10), TimsImModel::Rational { .. }));
         assert_eq!(models.for_frame(11), linear());
         assert_eq!(models.for_frame(12), linear());

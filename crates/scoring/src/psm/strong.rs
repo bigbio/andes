@@ -718,6 +718,19 @@ mod tests {
     }
 
     #[test]
+    fn a_null_of_one_repeated_score_leaves_the_strong_score_uncalibrated() {
+        let mut null = OnlineStats::default();
+        for _ in 0..STRONG_CAL_MIN_CANDIDATES {
+            null.push(30.0);
+        }
+        assert_eq!(strong_score_zscore(38.8896, &null), 38.8896);
+        assert_eq!(strong_score_calibrated(38.8896, &[38.8896], &null), 38.8896);
+        null.push(31.0);
+        let z = strong_score_zscore(38.8896, &null);
+        assert!(z.is_finite() && z > 0.0 && z < 1000.0, "z {z}");
+    }
+
+    #[test]
     fn a_leave_one_out_z_score_needs_four_other_scores() {
         let pool = [22.766172_f32, 32.432117, 22.761606];
         assert_eq!(strong_score_calibrated_loo(&pool, 32.432117), 0.0);

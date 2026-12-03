@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use xl::decoy::PairClass;
 
 use super::Search;
+use crate::xl::fdr::Levels;
 
 /// The q-values `andes cohort xl-fdr` wrote: of each residue pair, of each protein pair, and
 /// of each match by the title of its spectrum.
@@ -123,10 +124,14 @@ pub(super) fn protein_pair_qvalues(
     search: &Search<'_>,
     cohort: Option<&CohortFdr>,
 ) -> HashMap<String, f64> {
-    if let Some(c) = cohort {
-        return c.protein_pairs.clone();
+    match cohort {
+        Some(c) => c.protein_pairs.clone(),
+        None => own_protein_pair_qvalues(search.levels),
     }
-    let levels = search.levels;
+}
+
+/// The q-value of each target protein pair of a search's own levels that has one.
+fn own_protein_pair_qvalues(levels: &Levels) -> HashMap<String, f64> {
     levels
         .ppi
         .iter()

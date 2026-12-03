@@ -86,3 +86,75 @@ fn a_spectrum_that_the_cohort_lists_twice_is_an_error_and_not_the_last_q_value()
         "a decoy row with the title of a target row is the same collision"
     );
 }
+
+#[test]
+fn a_search_gives_its_target_inter_protein_pairs_their_q_value() {
+    use xl::rollup::{Item, LinkClass};
+    let mut rows = vec![
+        (
+            "P1:5 -- P2:9",
+            "P1 -- P2",
+            30.0,
+            PairClass::TT,
+            LinkClass::Inter,
+        ),
+        (
+            "P1:3 -- P1:8",
+            "P1 -- P1",
+            30.0,
+            PairClass::TT,
+            LinkClass::Intra,
+        ),
+        (
+            "P1:7 -- rev_P3:2",
+            "P1 -- rev_P3",
+            25.0,
+            PairClass::TD,
+            LinkClass::Inter,
+        ),
+    ];
+    let leaders: Vec<(String, String)> = (1..=9)
+        .map(|k| (format!("L{k}:1 -- M{k}:2"), format!("L{k} -- M{k}")))
+        .collect();
+    for (k, (rp, ppi)) in leaders.iter().enumerate() {
+        rows.push((
+            rp.as_str(),
+            ppi.as_str(),
+            40.0 + k as f64,
+            PairClass::TT,
+            LinkClass::Inter,
+        ));
+    }
+    let items = rows
+        .iter()
+        .map(|&(key, _, score, class, link)| Item {
+            key: key.to_string(),
+            score,
+            class,
+            link,
+            n_csms: 1,
+        })
+        .collect();
+    let ppi = rows.iter().map(|r| r.1.to_string()).collect();
+    let levels = crate::xl::fdr::levels_of(items, ppi, (0..rows.len()).collect());
+    let decoy_has_q = levels
+        .ppi
+        .iter()
+        .zip(&levels.ppi_q)
+        .any(|(g, q)| g.class == PairClass::TD && q.is_some());
+    assert!(
+        decoy_has_q,
+        "the decoy protein pair has a q-value to leave out"
+    );
+    let q = own_protein_pair_qvalues(&levels);
+    assert!(q.contains_key("P1 -- P2"));
+    assert!(
+        !q.contains_key("P1 -- rev_P3"),
+        "a decoy protein pair is not a target"
+    );
+    assert!(
+        !q.contains_key("P1 -- P1"),
+        "an intra-link has no protein-pair q-value"
+    );
+    assert_eq!(q.len(), 10);
+}

@@ -321,6 +321,10 @@ fn a_group_counts_toward_a_protein_pair_only_when_all_the_sites_it_stands_for_li
     );
     assert!(!counts(&[3], true), "an intra-link has no protein pair");
     assert!(!counts(&[4], true), "the protein pair is above --xl-fdr");
+    assert!(
+        counts_toward_protein_pair(&lib, &group(1, &[0], true), 0.003),
+        "a protein pair at --xl-fdr counts"
+    );
 }
 
 #[test]

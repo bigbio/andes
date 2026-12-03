@@ -12,36 +12,49 @@ const PEAKS_PER_BIN: usize = 16;
 
 /// Equal-width m/z bins over one MS1 scan's sorted peaks with the first peak index at or above
 /// each bin's lower edge, so a lookup searches only the peaks of one bin. The width follows
-/// the scan's own peak density. `starts` is empty when the peaks are not finite and sorted.
+/// the scan's own peak density. `starts` is empty when the peaks are not finite and sorted, or
+/// too few to bin. `sorted` records whether the peaks are sorted by finite m/z, which the
+/// per-spectrum gate needs (it holds for scans too small to bin).
 #[derive(Debug, Default)]
 pub(super) struct Ms1MzBins {
     first: f64,
     width: f64,
     starts: Vec<u32>,
+    sorted: bool,
 }
 
 impl Ms1MzBins {
     pub(super) fn new(peaks: &[(f64, f32)]) -> Self {
-        let (Some(a), Some(b)) = (peaks.first(), peaks.last()) else {
-            return Self::default();
-        };
         let sorted = peaks.iter().all(|p| p.0.is_finite())
-            && peaks.windows(2).all(|w| w[0].0 <= w[1].0)
-            && u32::try_from(peaks.len()).is_ok();
+            && peaks.windows(2).all(|w| w[0].0 <= w[1].0);
+        let mut bins = Self {
+            sorted,
+            ..Self::default()
+        };
+        let (Some(a), Some(b)) = (peaks.first(), peaks.last()) else {
+            return bins;
+        };
         let n = peaks.len() / PEAKS_PER_BIN;
         let width = (b.0 - a.0) / n as f64;
-        if !sorted || n < 2 || !width.is_finite() || width <= 0.0 {
-            return Self::default();
+        if !sorted
+            || u32::try_from(peaks.len()).is_err()
+            || n < 2
+            || !width.is_finite()
+            || width <= 0.0
+        {
+            return bins;
         }
-        let mut bins = Self {
-            first: a.0,
-            width,
-            starts: Vec::new(),
-        };
+        bins.first = a.0;
+        bins.width = width;
         bins.starts = (0..=n + 1)
             .map(|k| peaks.partition_point(|p| p.0 < bins.edge(k)) as u32)
             .collect();
         bins
+    }
+
+    /// Whether the scan's peaks are sorted by finite m/z.
+    pub(super) fn sorted(&self) -> bool {
+        self.sorted
     }
 
     #[inline]
@@ -97,10 +110,6 @@ impl Drop for DiaMs1Gate {
     }
 }
 
-fn sorted_by_finite_mz(peaks: &[(f64, f32)]) -> bool {
-    peaks.iter().all(|p| p.0.is_finite()) && peaks.windows(2).all(|w| w[0].0 <= w[1].0)
-}
-
 impl<'a> PreparedSearch<'a> {
     pub fn set_dia_ms1(&mut self, mut scans: Vec<model::scan::Ms1Scan>) {
         scans.retain(|s| s.rt.is_finite());
@@ -114,11 +123,6 @@ impl<'a> PreparedSearch<'a> {
             .dia_ms1
             .iter()
             .map(|s| Ms1MzBins::new(&s.peaks))
-            .collect();
-        self.dia_ms1_sorted = self
-            .dia_ms1
-            .iter()
-            .map(|s| sorted_by_finite_mz(&s.peaks))
             .collect();
     }
 
@@ -144,9 +148,9 @@ impl<'a> PreparedSearch<'a> {
     ) -> Option<DiaMs1Gate> {
         let scans = self.dia_ms1_scans(rt)?;
         if !self
-            .dia_ms1_sorted
+            .dia_ms1_bins
             .get(scans.clone())
-            .is_some_and(|sorted| sorted.iter().all(|&s| s))
+            .is_some_and(|bins| bins.iter().all(Ms1MzBins::sorted))
         {
             return Some(DiaMs1Gate::Scans(scans, k0));
         }
@@ -161,8 +165,9 @@ impl<'a> PreparedSearch<'a> {
         let (lo, hi) = (lo * (1.0 - widen), hi * (1.0 + widen));
         let mut mz = GATE_MZ.take();
         mz.clear();
-        for s in &self.dia_ms1[scans] {
-            let a = s.peaks.partition_point(|p| p.0 < lo);
+        for k in scans {
+            let s = &self.dia_ms1[k];
+            let a = self.ms1_lower_bound(k, lo);
             let b = a + s.peaks[a..].partition_point(|p| p.0 <= hi);
             match k0 {
                 Some((klo, khi)) if s.mobility.len() == s.peaks.len() => mz.extend(
@@ -281,7 +286,6 @@ impl<'a> PreparedSearch<'a> {
 
     pub fn take_dia_ms1(&mut self) -> Vec<model::scan::Ms1Scan> {
         self.dia_ms1_bins = Vec::new();
-        self.dia_ms1_sorted = Vec::new();
         std::mem::take(&mut self.dia_ms1)
     }
 

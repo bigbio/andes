@@ -340,12 +340,10 @@ fn runs_differing_only_in_the_spill_dir_and_budget_share_their_settings() {
     let native = |gb: u64, dir: &str, args: &[&str]| {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         encode_rescore(
-            &PercolatorBackend::Native {
-                memory: output::MemLimit {
-                    bytes: gb << 30,
-                    spill_dir: PathBuf::from(dir),
-                    sizing: output::Sizing::Cap,
-                },
+            &output::MemLimit {
+                bytes: gb << 30,
+                spill_dir: PathBuf::from(dir),
+                sizing: output::Sizing::Cap,
             },
             &args,
         )
@@ -354,15 +352,10 @@ fn runs_differing_only_in_the_spill_dir_and_budget_share_their_settings() {
         ("run01", native(8, "/scratch/job1/run01", &["--trainFDR", "0.05"])),
         ("run02", native(16, "/scratch/job2/run02", &["--trainFDR", "0.05"])),
     ];
-    let (b, args) = study_rescore(&stored, Path::new("/finalize/tmp")).unwrap();
+    let (memory, args) = study_rescore(&stored, Path::new("/finalize/tmp")).unwrap();
     assert_eq!(args, ["--trainFDR", "0.05"]);
-    match b {
-        PercolatorBackend::Native { memory } => {
-            assert_eq!(memory.spill_dir, PathBuf::from("/finalize/tmp"));
-            assert_eq!(memory.bytes, 8 << 30);
-        }
-        other => panic!("expected the native engine, got {}", other.describe()),
-    }
+    assert_eq!(memory.spill_dir, PathBuf::from("/finalize/tmp"));
+    assert_eq!(memory.bytes, 8 << 30);
     let differ = vec![
         ("run01", native(8, "/a", &["--trainFDR", "0.05"])),
         ("run02", native(8, "/a", &["--trainFDR", "0.01"])),
@@ -374,41 +367,26 @@ fn runs_differing_only_in_the_spill_dir_and_budget_share_their_settings() {
 #[test]
 fn rescore_settings_round_trip() {
     let args = vec!["--seed".to_string(), "7".into(), "--trainFDR".into(), "0.05".into()];
-    let b = PercolatorBackend::Binary(PathBuf::from("/opt/perc/percolator"));
-    let (b2, a2) = decode_rescore(&encode_rescore(&b, &args)).unwrap();
+    let n = output::MemLimit {
+        bytes: 1 << 33,
+        spill_dir: PathBuf::from("/tmp/x"),
+        sizing: output::Sizing::Cap,
+    };
+    let (n2, a2) = decode_rescore(&encode_rescore(&n, &args)).unwrap();
     assert_eq!(a2, args);
-    assert_eq!(b2.describe(), b.describe());
-    let n = PercolatorBackend::Native {
-        memory: output::MemLimit {
-            bytes: 1 << 33,
-            spill_dir: PathBuf::from("/tmp/x"),
-            sizing: output::Sizing::Cap,
-        },
-    };
-    let (n2, _) = decode_rescore(&encode_rescore(&n, &[])).unwrap();
-    assert_eq!(n2.describe(), n.describe());
-    let auto = PercolatorBackend::Native {
-        memory: crate::memory::rescore_memory(None, PathBuf::from("/tmp/x")),
-    };
+    assert_eq!(output::describe_engine(&n2), output::describe_engine(&n));
+    let auto = crate::memory::rescore_memory(None, PathBuf::from("/tmp/x"));
     let stored = encode_rescore(&auto, &args);
     assert!(stored.starts_with("native\nauto\n/tmp/x\n"), "{stored:?}");
-    match decode_rescore(&stored).unwrap() {
-        (PercolatorBackend::Native { memory }, a) => {
-            assert!(matches!(memory.sizing, output::Sizing::FitInput { .. }));
-            assert_eq!(memory.spill_dir, PathBuf::from("/tmp/x"));
-            assert_eq!(a, args);
-        }
-        (other, _) => panic!("expected the native engine, got {}", other.describe()),
-    }
+    let (memory, a) = decode_rescore(&stored).unwrap();
+    assert!(matches!(memory.sizing, output::Sizing::FitInput { .. }));
+    assert_eq!(memory.spill_dir, PathBuf::from("/tmp/x"));
+    assert_eq!(a, args);
     let (study, _) = study_rescore(&[("run01", stored)], Path::new("/fin")).unwrap();
-    match study {
-        PercolatorBackend::Native { memory } => {
-            assert!(matches!(memory.sizing, output::Sizing::FitInput { .. }));
-            assert_eq!(memory.spill_dir, PathBuf::from("/fin"));
-        }
-        other => panic!("expected the native engine, got {}", other.describe()),
-    }
+    assert!(matches!(study.sizing, output::Sizing::FitInput { .. }));
+    assert_eq!(study.spill_dir, PathBuf::from("/fin"));
     assert!(decode_rescore("binary").is_err());
+    assert!(decode_rescore("binary\n/opt/perc/percolator\n").is_err());
 }
 
 #[test]

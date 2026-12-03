@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -12,35 +11,6 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 const PEPTIDE4_QUANTITY: f64 = 16_584_995.85 / 0.9887;
 
 const RUNS: [&str; 3] = ["mbr_run1", "mbr_run2", "mbr_run3"];
-
-const FAKE_PERCOLATOR: &str = r#"#!/bin/sh
-# Stand-in for percolator: score = the PIN's RawScore; targets and decoys go
-# to the files named by --results-psms and --decoy-results-psms. The result
-# files carry Percolator's `filename` column after PSMId, so the readers are
-# exercised on the real column order.
-while [ $# -gt 1 ]; do
-  case "$1" in
-    --results-psms) T="$2"; shift 2 ;;
-    --decoy-results-psms) D="$2"; shift 2 ;;
-    --weights) W="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-PIN="$1"
-awk -F'\t' -v T="$T" -v D="$D" '
-NR == 1 {
-  for (i = 1; i <= NF; i++) h[$i] = i
-  hdr = "PSMId\tfilename\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds"
-  print hdr > T
-  print hdr > D
-  next
-}
-{
-  out = ($h["Label"] == 1) ? T : D
-  print $h["SpecId"] "\t" $h["FileName"] "\t" $h["RawScore"] "\t0.001\t0.001\t" $h["Peptide"] "\t" $h["Proteins"] > out
-}' "$PIN"
-: > "$W"
-"#;
 
 #[path = "support/pg_quant.rs"]
 mod pg_quant;
@@ -68,19 +38,6 @@ fn run_andes(args: &[&str]) {
         out.status,
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-fn fake_percolator(dir: &Path) -> PathBuf {
-    fake_percolator_with_pep(dir, "0.001")
-}
-
-fn fake_percolator_with_pep(dir: &Path, pep: &str) -> PathBuf {
-    let path = dir.join(format!("percolator_pep{pep}"));
-    let script = FAKE_PERCOLATOR.replace("\\t0.001\\t0.001\\t", &format!("\\t0.001\\t{pep}\\t"));
-    assert!(script.contains(&format!("\\t0.001\\t{pep}\\t")));
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
 }
 
 fn search_args() -> Vec<String> {
@@ -182,7 +139,7 @@ fn feature_rows(path: &Path) -> Vec<(String, String, String, String)> {
     out
 }
 
-fn staged_search(dir: &Path, perc: &Path) -> PathBuf {
+fn staged_search(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let q = dir.join("q");
     let pin = dir.join("s.pin");
@@ -194,8 +151,6 @@ fn staged_search(dir: &Path, perc: &Path) -> PathBuf {
             "--quant-dir",
             s(&q),
             "--rescore",
-            "--percolator-bin",
-            s(perc),
         ]
         .map(String::from),
     );
@@ -228,11 +183,10 @@ fn text_outputs(dir: &Path) -> Vec<(String, Vec<u8>)> {
 #[test]
 fn filtered_tsv_and_the_other_text_outputs_are_reproducible() {
     let tmp = tempfile::tempdir().unwrap();
-    let perc = fake_percolator(tmp.path());
     let a = tmp.path().join("a");
     let b = tmp.path().join("b");
-    staged_search(&a, &perc);
-    staged_search(&b, &perc);
+    staged_search(&a);
+    staged_search(&b);
     let (ta, tb) = (text_outputs(&a), text_outputs(&b));
     let names: Vec<&str> = ta.iter().map(|(n, _)| n.as_str()).collect();
     assert!(
@@ -268,10 +222,9 @@ const FIXTURE_MBR_FDR: &str = "0.05";
 #[test]
 fn stages_equal_all_in_one_and_transfer_the_untriggered_peptide() {
     let tmp = tempfile::tempdir().unwrap();
-    let perc = fake_percolator(tmp.path());
 
     let staged = tmp.path().join("staged");
-    let q = staged_search(&staged, &perc);
+    let q = staged_search(&staged);
     let targets = staged.join("s.percolator.target.psms.txt");
     let decoys = staged.join("s.percolator.decoy.psms.txt");
     run_andes(&[
@@ -334,8 +287,6 @@ fn stages_equal_all_in_one_and_transfer_the_untriggered_peptide() {
             "--lfq",
             "--mbr",
             "--rescore",
-            "--percolator-bin",
-            s(&perc),
             "--quant-fdr",
             FIXTURE_MBR_FDR,
         ]
@@ -506,7 +457,6 @@ fn split_by_run(merged: &Path, out_dir: &Path, kind: &str) -> Vec<String> {
 #[test]
 fn separate_searches_join_on_run_and_spec_id() {
     let tmp = tempfile::tempdir().unwrap();
-    let perc = fake_percolator(tmp.path());
 
     let aio = tmp.path().join("aio");
     std::fs::create_dir_all(&aio).unwrap();
@@ -520,8 +470,6 @@ fn separate_searches_join_on_run_and_spec_id() {
             "8ppm",
             "--mbr",
             "--rescore",
-            "--percolator-bin",
-            s(&perc),
         ]
         .map(String::from),
     );
@@ -545,8 +493,6 @@ fn separate_searches_join_on_run_and_spec_id() {
             "--quant-dir",
             s(&q),
             "--rescore",
-            "--percolator-bin",
-            s(&perc),
         ]);
     }
     let own = |kind: &str| -> Vec<String> {
@@ -676,8 +622,7 @@ fn separate_searches_join_on_run_and_spec_id() {
 #[test]
 fn library_stage_errors_name_what_is_missing() {
     let tmp = tempfile::tempdir().unwrap();
-    let perc = fake_percolator(tmp.path());
-    let q = staged_search(tmp.path(), &perc);
+    let q = staged_search(tmp.path());
     let targets = tmp.path().join("s.percolator.target.psms.txt");
     let decoys = tmp.path().join("s.percolator.decoy.psms.txt");
 
@@ -803,43 +748,38 @@ fn identified_rows(path: &Path) -> usize {
     rows.values().filter(|r| r[ev] == "identified").count()
 }
 
+/// A copy of the Percolator result file `src` at `dst` with every PSM's PEP set to `pep`.
+fn with_pep(src: &Path, dst: &Path, pep: &str) {
+    let text = std::fs::read_to_string(src).unwrap();
+    let mut lines = text.lines();
+    let header = lines.next().unwrap();
+    let col = header
+        .split('\t')
+        .position(|c| c.starts_with("posterior_error_prob"))
+        .expect("PEP column");
+    let mut out = format!("{header}\n");
+    for l in lines {
+        let mut f: Vec<&str> = l.split('\t').collect();
+        f[col] = pep;
+        out.push_str(&f.join("\t"));
+        out.push('\n');
+    }
+    std::fs::write(dst, out).unwrap();
+}
+
 #[test]
 fn mbr_donors_honour_the_pep_cap() {
     let tmp = tempfile::tempdir().unwrap();
-    let perc = fake_percolator_with_pep(tmp.path(), "0.5");
-
-    let aio = tmp.path().join("aio");
-    std::fs::create_dir_all(&aio).unwrap();
-    let mut args = search_args();
-    args.extend(
-        [
-            "--output-pin",
-            s(&aio.join("a.pin")),
-            "--lfq",
-            "--mbr",
-            "--rescore",
-            "--percolator-bin",
-            s(&perc),
-            "--pep",
-            "0.01",
-        ]
-        .map(String::from),
-    );
-    let out = andes(&args.iter().map(String::as_str).collect::<Vec<_>>());
-    let log = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "all-in-one failed:\n{log}");
-    let n = identified_rows(&aio.join("a.mbr.parquet"));
-    eprintln!("all-in-one --pep 0.01: {n} identified rows");
-    assert_eq!(n, 0, "identified rows from PSMs above the PEP cap");
-
     let staged = tmp.path().join("staged");
-    let q = staged_search(&staged, &perc);
+    let q = staged_search(&staged);
+    let (t, d) = (
+        staged.join("s.pep.target.tsv"),
+        staged.join("s.pep.decoy.tsv"),
+    );
+    with_pep(&staged.join("s.percolator.target.psms.txt"), &t, "0.5");
+    with_pep(&staged.join("s.percolator.decoy.psms.txt"), &d, "0.5");
     let library = |pep: Option<&str>| {
         let mut a = vec!["quant", "library", "--quant-dir", s(&q)];
-        let (t, d) = (
-            staged.join("s.percolator.target.psms.txt"),
-            staged.join("s.percolator.decoy.psms.txt"),
-        );
         let (t, d) = (t.display().to_string(), d.display().to_string());
         let mut owned = vec!["--psms".to_string(), t, "--decoy-psms".to_string(), d];
         if let Some(p) = pep {

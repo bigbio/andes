@@ -108,10 +108,6 @@ rescoring:
   # protein_fdr: 0.01                 # --protein-fdr: Protein-group q-value threshold of the filtered output [default: none] (example)
   # enabled: false                    # --rescore: Rescore the PIN with Percolator and write q-values, PEPs and the PSMs at --psm-fdr
   # pep: 0.05                         # --pep (advanced): PEP threshold applied with --psm-fdr: a PSM must pass both [default: none] (example)
-  # percolator_bin: percolator        # --percolator-bin (advanced): Run --rescore with this external Percolator binary instead of the native engine (example)
-  # percolator_docker: false          # --percolator-docker (advanced): Run --rescore with Percolator from its Docker image instead of the native engine
-  # percolator_image: "quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2" # --percolator-image (advanced): Docker image of Percolator, with --percolator-docker
-  # percolator_args: "--testFDR 0.05" # --percolator-args (advanced): Extra arguments for an external Percolator, e.g. "--testFDR 0.05" (example)
   # keep_pin: true                    # --keep-pin (advanced): Keep the PIN after rescoring; true | false
   # predict: [rt]                     # --predict (advanced): Predicted features added to the PIN, comma-separated; rt | ms2 | peptdeep-ms2 | peptdeep-rt | deeplc-rt | none
   # predictor_models: models/         # --predictor-models (advanced): Directory of the exported AlphaPeptDeep and DeepLC models (example)

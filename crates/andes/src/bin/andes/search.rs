@@ -35,7 +35,7 @@ use outputs::{
     infer_and_write_groups, write_filtered_tsv, write_open_offsets, write_qpx_bundle, ClaimDatabase,
 };
 use rescored::{refine_rescored, RescoredInputs};
-pub(crate) use rescoring::percolator_backend;
+pub(crate) use rescoring::engine_memory;
 use resolve::{
     check_flag_combinations, detect_inputs, load_search_database, log_resolved_parameters,
     prepare_run, resolve_scoring_model, resolve_search_params, ResolvedSearch, RunInputs, RunPaths,

@@ -345,7 +345,7 @@ fn pool_pins(
 
 /// Where and how the models run.
 pub(crate) struct RescoreRun<'a> {
-    pub(crate) backend: &'a output::PercolatorBackend,
+    pub(crate) memory: &'a output::MemLimit,
     /// Arguments passed to every Percolator run, without a seed: each ensemble member gets
     /// its own.
     pub(crate) extra: &'a [String],
@@ -360,8 +360,8 @@ pub(crate) struct RescoreRun<'a> {
 }
 
 /// The seeds of the ensemble members whose first seed is `base`, itself a seed the engine
-/// accepts (1 to `output::PERCOLATOR_MAX_SEED`; `--rescore-seed` and [`search_seed`] check
-/// it): `base`, `base + 1`, ..., continuing at 1 after `output::PERCOLATOR_MAX_SEED`.
+/// accepts (1 to `output::PERCOLATOR_MAX_SEED`; `--rescore-seed` checks it): `base`,
+/// `base + 1`, ..., continuing at 1 after `output::PERCOLATOR_MAX_SEED`.
 pub(crate) fn member_seeds(base: u64) -> impl Iterator<Item = u64> {
     let max = output::PERCOLATOR_MAX_SEED;
     debug_assert!(
@@ -407,7 +407,7 @@ fn member_args(extra: &[String], seed: u64) -> Vec<String> {
 fn run_model(run: &RescoreRun<'_>, pin: &Path, seed: u64) -> Result<HashMap<String, f64>, String> {
     let args = member_args(run.extra, seed);
     let mut scored =
-        output::run_percolator_pooled(run.backend, pin, &args).map_err(|e| format!("{e}"))?;
+        output::run_percolator_pooled(run.memory, pin, &args).map_err(|e| format!("{e}"))?;
     let decoys = output::decoy_results_path(pin);
     let text = std::fs::read_to_string(&decoys)
         .map_err(|e| format!("cannot read {}: {e}", decoys.display()))?;
@@ -764,55 +764,12 @@ fn side_of(p: &XlPeptide, prepared: &PreparedSearch) -> (Vec<u8>, Vec<String>) {
     (bare, proteins)
 }
 
-/// The seed of the first ensemble member of a search's cross-link rescoring: the seed in the
-/// user's Percolator arguments `percolator_args` (`--percolator-args`; `--seed N`, `--seed=N`
-/// or `-S N`; the first when there are several), else andes' default Percolator seed. Any seed
-/// that is not an integer from 1 to `output::PERCOLATOR_MAX_SEED` is an error, as the engine
-/// would reject it, and so is a seed flag followed by another option instead of its value.
-pub(crate) fn search_seed(percolator_args: &str) -> Result<u64, String> {
-    let user: Vec<String> = percolator_args
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    let max = output::PERCOLATOR_MAX_SEED;
-    let mut first = None;
-    for value in crate::dia::score::seed_values(&user) {
-        let seed = value
-            .parse::<u64>()
-            .ok()
-            .filter(|s| (1..=max).contains(s))
-            .ok_or_else(|| {
-                format!(
-                    "--percolator-args: --seed must be an integer from 1 to {max}, got \
-                     '{value}' (cross-link rescoring starts its {RESCORE_ENSEMBLE_SIZE} \
-                     Percolator runs at it)"
-                )
-            })?;
-        first.get_or_insert(seed);
-    }
-    Ok(first.unwrap_or_else(|| crate::dia::score::percolator_seed(&user)))
-}
-
-/// The engine arguments of a search's cross-link rescoring and the seed of its first ensemble
-/// member ([`search_seed`]), from the user's Percolator arguments `percolator_args`
-/// (`--percolator-args`): those arguments without a seed, with `--num-threads` set to
-/// `threads` unless they set it.
-fn search_engine_args(percolator_args: &str, threads: usize) -> Result<(Vec<String>, u64), String> {
-    let seed = search_seed(percolator_args)?;
-    let mut user: Vec<String> = percolator_args
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    crate::dia::study::remove_seed(&mut user);
-    Ok((output::percolator_args_with_threads(&user, threads), seed))
-}
-
 /// The scores of a search's CSMs: the pair score, or with `--rescore` the class models of
 /// [`class_models`] run on the search's PIN `pin`. Inter-links with a near-copy in another
 /// target protein of the search are moved to `InterAmbiguous` first. The engine is the one
-/// linear PSMs use (`percolator_backend`), with --threads threads; the ensemble members' seeds
-/// start at andes' default Percolator seed (42), or at the `--seed` of `--percolator-args`. As
-/// for PSMs, the scores can differ slightly between thread counts.
+/// linear PSMs use (`engine_memory`), with --threads threads; the ensemble members' seeds
+/// start at andes' default Percolator seed (42). As for PSMs, the scores can differ slightly
+/// between thread counts.
 pub(crate) fn rescore_search(
     cli: &Cli,
     pin: &Path,
@@ -861,9 +818,10 @@ pub(crate) fn rescore_search(
         "xl",
     )?;
     let scratch = crate::cli::dir_or_output_dir(cli.temp_dir.as_deref(), pin);
-    let backend = crate::search::percolator_backend(cli, &scratch)?;
-    log::info!(target: "xl", "Percolator backend = {}", backend.describe());
-    let (extra, seed) = search_engine_args(&cli.percolator_args, cli.threads)?;
+    let memory = crate::search::engine_memory(cli, &scratch)?;
+    log::info!(target: "xl", "Percolator backend = {}", output::describe_engine(&memory));
+    let extra = output::percolator_args_with_threads(&[], cli.threads);
+    let seed = crate::dia::score::percolator_seed(&[]);
     let dir = tempfile::Builder::new()
         .prefix("andes-xl-rescore-")
         .tempdir_in(&scratch)
@@ -874,18 +832,12 @@ pub(crate) fn rescore_search(
         &mut rows,
         &class_models(&pins, true)?,
         &RescoreRun {
-            backend: &backend,
+            memory: &memory,
             extra: &extra,
             seed,
             dir: dir.path(),
             target: "xl",
-            remedy: match backend {
-                output::PercolatorBackend::Native { .. } => {
-                    "pool more runs with `andes cohort xl-fdr`, or rescore with an external \
-                     Percolator (--percolator-bin)"
-                }
-                _ => "pool more runs with `andes cohort xl-fdr`",
-            },
+            remedy: "pool more runs with `andes cohort xl-fdr`",
         },
     )?;
     out.merge(rows);

@@ -137,21 +137,19 @@ fn separable(tables: usize) -> Vec<Csm> {
     v
 }
 
-fn native(dir: &Path) -> output::PercolatorBackend {
-    output::PercolatorBackend::Native {
-        memory: crate::memory::rescore_memory(Some(1), dir.to_path_buf()),
-    }
+fn native(dir: &Path) -> output::MemLimit {
+    crate::memory::rescore_memory(Some(1), dir.to_path_buf())
 }
 
 fn run_models(pins: &[PathBuf], rows: &mut [Row], models: &[ClassModel], dir: &Path) {
-    let backend = native(dir);
+    let memory = native(dir);
     let extra = ["--num-threads".to_string(), "2".to_string()];
     rescore_classes(
         pins,
         rows,
         models,
         &RescoreRun {
-            backend: &backend,
+            memory: &memory,
             extra: &extra,
             seed: crate::dia::score::percolator_seed(&[]),
             dir,
@@ -189,13 +187,13 @@ fn run_stub<F>(
 ) where
     F: FnMut(&Path, u64) -> Result<HashMap<String, f64>, String>,
 {
-    let backend = native(dir);
+    let memory = native(dir);
     rescore_classes_with(
         pins,
         rows,
         models,
         &RescoreRun {
-            backend: &backend,
+            memory: &memory,
             extra: &[],
             seed,
             dir,
@@ -872,49 +870,6 @@ fn a_row_one_member_left_unscored_is_ranked_last() {
         .enumerate()
         .filter(|(i, r)| *i != 5 && r.link == Intra)
         .all(|(_, r)| r.score == 2.0));
-}
-
-#[test]
-fn a_search_passes_no_seed_to_the_engine_and_starts_the_members_at_its_seed() {
-    let none: Vec<String> = Vec::new();
-    assert_eq!(
-        search_engine_args("", 4).unwrap(),
-        (
-            vec!["--num-threads".to_string(), "4".to_string()],
-            crate::dia::score::percolator_seed(&none)
-        )
-    );
-    let (extra, seed) = search_engine_args("--seed 7 --trainFDR 0.05 -S 9", 4).unwrap();
-    assert_eq!(extra, ["--num-threads", "4", "--trainFDR", "0.05"]);
-    assert_eq!(seed, 7);
-    let (extra, seed) = search_engine_args("--seed=7 --trainFDR 0.05", 4).unwrap();
-    assert_eq!(extra, ["--num-threads", "4", "--trainFDR", "0.05"]);
-    assert_eq!(seed, 7);
-    let (extra, seed) = search_engine_args("-S 20000", 4).unwrap();
-    assert_eq!(extra, ["--num-threads", "4"]);
-    assert_eq!(seed, output::PERCOLATOR_MAX_SEED);
-}
-
-#[test]
-fn a_search_seed_the_engine_would_reject_is_an_error_naming_percolator_args() {
-    for bad in [
-        "--seed foo",
-        "--seed 0",
-        "--seed 30000",
-        "--seed=0",
-        "-S -1",
-        "--seed",
-        "--seed 7 -S --trainFDR=0.05",
-        "--seed 7 -S --trainFDR 0.05",
-        "--seed=7 -S foo",
-        "-S 9 --seed",
-    ] {
-        let e = search_engine_args(bad, 4).unwrap_err();
-        assert!(
-            e.starts_with("--percolator-args: --seed must be an integer from 1 to 20000"),
-            "{bad}: {e}"
-        );
-    }
 }
 
 #[test]

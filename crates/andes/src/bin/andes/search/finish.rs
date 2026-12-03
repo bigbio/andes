@@ -208,7 +208,6 @@ pub(super) struct AfterRescoring<'a> {
     pub(super) rerank_dropped: HashSet<String>,
     pub(super) fdr_threshold: f64,
     pub(super) proteoform_fdr: f64,
-    pub(super) use_native: bool,
     pub(super) mbr_decoys: HashMap<String, output::PercolatorPsm>,
     pub(super) original_spectrum_paths: Vec<PathBuf>,
     pub(super) output_pin_path: PathBuf,
@@ -253,7 +252,6 @@ pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn s
         rerank_dropped,
         fdr_threshold,
         proteoform_fdr,
-        use_native,
         mut mbr_decoys,
         original_spectrum_paths,
         output_pin_path,
@@ -382,11 +380,7 @@ pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn s
             &linked,
             accepted.len() - linked.len(),
             &output::SummaryContext {
-                rescorer: if use_native {
-                    "Percolator (native engine)"
-                } else {
-                    "Percolator"
-                },
+                rescorer: "Percolator (native engine)",
                 cut: &format!("q ≤ {fdr_threshold}{cut_note}"),
                 decoys_at_cut,
                 protein_groups: protein_groups.as_ref().map(|inf| {
@@ -823,7 +817,6 @@ pub(super) fn write_pin_and_rescore(
 
     let fdr_threshold = cli.psm_fdr();
     let proteoform_fdr = cli.proteoform_fdr();
-    let use_native = !cli.external_percolator();
     let use_percolator = cli.rescore;
     if !use_percolator && (cli.psm_fdr.is_some() || cli.pep.is_some()) {
         let which = match (cli.psm_fdr.is_some(), cli.pep.is_some()) {
@@ -883,7 +876,6 @@ pub(super) fn write_pin_and_rescore(
         rerank_dropped,
         fdr_threshold,
         proteoform_fdr,
-        use_native,
         mbr_decoys,
         original_spectrum_paths,
         output_pin_path,

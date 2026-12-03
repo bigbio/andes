@@ -134,10 +134,6 @@ pub struct RescoringCfg {
     pub add_entrapment: Option<bool>,
     pub entrapment_seed: Option<u64>,
     pub pep: Option<f64>,
-    pub percolator_bin: Option<PathBuf>,
-    pub percolator_docker: Option<bool>,
-    pub percolator_image: Option<String>,
-    pub percolator_args: Option<String>,
     pub keep_pin: Option<bool>,
     pub memory_gb: Option<u64>,
     pub predict: Option<Vec<String>>,
@@ -1013,21 +1009,20 @@ glyco:
     }
 
     #[test]
-    fn rescoring_backend_comes_from_the_binary_keys() {
+    fn rescoring_has_no_external_engine_keys() {
         let a = applied("rescoring:\n  enabled: true\n", &[]).unwrap();
-        assert!(a.rescore && !a.external_percolator());
-        let a = applied(
-            "rescoring:\n  enabled: true\n  percolator_bin: /opt/percolator\n",
-            &[],
-        )
-        .unwrap();
-        assert!(a.rescore && a.external_percolator());
-        let a = applied(
-            "rescoring:\n  enabled: true\n  percolator_docker: true\n",
-            &[],
-        )
-        .unwrap();
-        assert!(a.rescore && a.external_percolator());
+        assert!(a.rescore);
+        for key in [
+            "percolator_bin: /opt/percolator",
+            "percolator_docker: true",
+            "percolator_image: example/percolator:1",
+            "percolator_args: --testFDR 0.05",
+        ] {
+            assert!(
+                applied(&format!("rescoring:\n  enabled: true\n  {key}\n"), &[]).is_err(),
+                "rescoring.{key} is no longer a key"
+            );
+        }
         let a = applied("rescoring:\n  enabled: false\n", &["--rescore"]).unwrap();
         assert!(a.rescore, "CLI --rescore must win");
         assert!(

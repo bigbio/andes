@@ -589,12 +589,10 @@ pub(super) fn optimize_on_sample(
         Some(sample) => {
             let optimize_dir = super::scratch_tempdir("andes-optimize-", scratch_dir)?;
             let rescorer = crate::optimize::SampleRescorer {
-                backend: output::PercolatorBackend::Native {
-                    memory: crate::memory::rescore_memory(
-                        cli.rescore_memory_gb,
-                        optimize_dir.path().to_path_buf(),
-                    ),
-                },
+                memory: crate::memory::rescore_memory(
+                    cli.rescore_memory_gb,
+                    optimize_dir.path().to_path_buf(),
+                ),
                 args: output::percolator_args_with_threads(&[], cli.threads),
                 dir: optimize_dir.path().to_path_buf(),
             };

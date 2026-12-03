@@ -14,6 +14,7 @@ use quant::formula::Formula;
 use search::crosslinks::{Csm, PeptideHit, XlPeptide};
 use xl::crosslinker::Crosslinker;
 use xl::decoy::PairClass;
+use xl::rollup::LinkClass;
 
 use super::accept::{self, CohortFdr};
 use super::{Search, Settings, ENVELOPE_ISOTOPES, ISOTOPE_COVERAGE, MAX_ISOTOPES, MIN_ISOTOPES};
@@ -52,6 +53,9 @@ pub(crate) struct Sites {
     pub(crate) link: &'static str,
     /// The q-value of the residue pair.
     pub(crate) q: f64,
+    /// The q-value of the protein pair: of an inter-protein link whose protein pair has one,
+    /// `None` for any other.
+    pub(crate) protein_pair_q: Option<f64>,
 }
 
 /// A peptide pair at one charge.
@@ -241,6 +245,7 @@ impl Builder {
                 protein_pair,
                 link,
                 q,
+                protein_pair_q: None,
             });
         }
         let charge = csm.charge.max(1);
@@ -330,6 +335,12 @@ pub(super) fn build(
         );
     }
     let mut lib = builder.lib;
+    let protein_pairs = accept::protein_pair_qvalues(search, cohort);
+    for sites in &mut lib.sites {
+        sites.protein_pair_q = (sites.link == LinkClass::Inter.name())
+            .then(|| protein_pairs.get(&sites.protein_pair).copied())
+            .flatten();
+    }
     lib.matches.sort_by(|a, b| {
         (a.ion, a.run)
             .cmp(&(b.ion, b.run))

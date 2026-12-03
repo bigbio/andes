@@ -178,6 +178,7 @@ fn one_ion() -> (Library, Matched) {
             protein_pair: "P -- P".into(),
             link: "intra",
             q: 0.0,
+            protein_pair_q: None,
         }],
         ions: vec![Ion {
             pair: 0,

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use output::crosslinks::features::{write_xl_features, XlFeatureRow};
 use output::crosslinks::residue_pairs::{write_xl_residue_pair_quant, XlResiduePairQuantRow};
 
+use xl::rollup::LinkClass;
+
 use super::groups::Group;
 use super::library::Library;
 use super::{accepted, Evidence, Row, Settings};
@@ -52,6 +54,35 @@ fn precursor_key(lib: &Library, group: &Group, charge: u8, several: bool) -> Str
     } else {
         format!("{sites}/{charge}")
     }
+}
+
+/// The key of an elution group, unique in the feature table: the sites the group is reported
+/// with, and the position of the group when its peptide pair has several. The precursor keys
+/// of its ions are this key with their charge.
+fn elution_group_key(lib: &Library, group: &Group, several: bool) -> String {
+    let sites = &lib.sites[group.sites()].key;
+    if several {
+        format!("{sites}#{}", group.index)
+    } else {
+        sites.clone()
+    }
+}
+
+/// Whether the quantities of an elution group count toward its protein pair: the sites the
+/// group stands for (its first, when it is site-resolved; else every site its matches name)
+/// all link the same two proteins, and that protein pair's q-value is at or below `xl_fdr`.
+/// A group whose candidate sites name different protein pairs counts toward none of them.
+fn counts_toward_protein_pair(lib: &Library, group: &Group, xl_fdr: f64) -> bool {
+    let reported = &lib.sites[group.sites()];
+    let named = if group.resolved {
+        &group.support[..1]
+    } else {
+        &group.support[..]
+    };
+    named.iter().all(|s| {
+        let sites = &lib.sites[s.sites];
+        sites.link == LinkClass::Inter.name() && sites.protein_pair == reported.protein_pair
+    }) && reported.protein_pair_q.is_some_and(|q| q <= xl_fdr)
 }
 
 fn feature_row(
@@ -113,6 +144,9 @@ fn feature_row(
         csm_score: row.csm_score.is_finite().then_some(row.csm_score),
         n_csms: row.n_csms,
         residue_pair_q: sites.q,
+        elution_group_key: elution_group_key(lib, group, several),
+        protein_pair_q: sites.protein_pair_q,
+        protein_pair_member: counts_toward_protein_pair(lib, group, settings.xl_fdr),
     }
 }
 

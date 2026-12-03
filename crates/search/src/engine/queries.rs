@@ -85,3 +85,32 @@ impl<'a> PreparedSearch<'a> {
         }
     }
 }
+
+impl PreparedSearch<'_> {
+    /// The rich-ion LLR (the PIN's `RichIonLLR`) of candidate `candidate_idx` at `charge` on each
+    /// `(spectrum, candidate_idx, charge)` of `tops`, scored as the search scores it: on the
+    /// fragment peaks recentred by the installed fragment offset, with the scorer of the
+    /// spectrum's activation and the PIN feature tolerance. 0 without a rich-ion model.
+    pub fn rich_ion_llrs(&self, tops: &[(&model::Spectrum, u32, u8)]) -> Vec<f32> {
+        let scorers = self.scorer_set(&[]);
+        let offset_ppm = self.scorer.fragment_recentre_ppm();
+        tops.par_iter()
+            .map(|&(spec, idx, z)| {
+                let recentred = super::recentred_spectra(std::slice::from_ref(spec), offset_ppm);
+                let spec = recentred.as_ref().map_or(spec, |v| &v[0]);
+                let scorer = scorers.for_spec(spec);
+                let tol = scorer.feature_match_tolerance();
+                let is_ppm = matches!(tol, model::tolerance::Tolerance::Ppm(_));
+                let ss = scoring_crate::psm::ScoredSpectrum::new(spec, scorer, z);
+                scoring_crate::psm::rich_ion_llr(
+                    scorer.param().rich_ion_model.as_deref(),
+                    &ss,
+                    &self.candidate_peptide(idx),
+                    z,
+                    tol.raw_value(),
+                    is_ppm,
+                )
+            })
+            .collect()
+    }
+}

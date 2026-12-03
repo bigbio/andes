@@ -239,7 +239,7 @@ mod tests {
         for m in mean.iter_mut() {
             *m /= n as f64;
         }
-        let mut ss = vec![0.0f64; NF];
+        let mut ss = [0.0f64; NF];
         for row in s.x.chunks(NF) {
             for ((q, &m), &v) in ss.iter_mut().zip(&mean).zip(row) {
                 let d = f64::from(v) - m;

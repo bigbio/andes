@@ -83,7 +83,7 @@ true (entrapment) FDP of 1 %, a ranking measure that does not depend on how q-va
   1, 2, 3 (10 threads, paired): `--trainFDR` 0.01 / 0.02 / 0.05 / 0.10 give 1449 / 1552 / 1615 / 1633
   on raw01 and 1568 / 1579 / 1609 / 1596 on raw02. Over all 5 seeds 0.05 is higher than the baseline on
   raw01 for 5 of 5 seeds and on raw02 for 3 of 5. Error control is unchanged (q ≤ 0.01 at 0.3–1.3 %
-  true FDP). `--dia --rescore` now passes `--trainFDR 0.05` unless `--percolator-args` sets it.
+  true FDP). `--dia --rescore` now passes `--trainFDR 0.05`.
   `--train-best-positive` is worse (3 seeds: 1403 / 1512).
 - **MS1 gate** (a candidate is scored only when its monoisotopic m/z has a survey peak within 5 ppm in the
   nearest survey scan or one either side): +70 / +82 at N@FDP_c 1 % and 25–42 % less search time. On the
@@ -528,7 +528,7 @@ the sweep cannot tell its neighbours apart. The sweep chose F and DRT on the sam
 reports, so the in-tool numbers below are on these runs too. They are not a held-out test.
 
 **In andes.** `--dia-interference 0.4:4` against the same binary without it, built from this
-branch, Percolator seeds through `--percolator-args "--seed S"`. The table counts andes's own
+branch, Percolator seeds through the then external-Percolator option `--percolator-args "--seed S"`. The table counts andes's own
 `<base>.q0p01.tsv` (precursors at q ≤ 1%, PIN charge, entrapment precursors map only to
 `_ARATH`).
 

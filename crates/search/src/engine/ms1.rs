@@ -25,8 +25,8 @@ pub(super) struct Ms1MzBins {
 
 impl Ms1MzBins {
     pub(super) fn new(peaks: &[(f64, f32)]) -> Self {
-        let sorted = peaks.iter().all(|p| p.0.is_finite())
-            && peaks.windows(2).all(|w| w[0].0 <= w[1].0);
+        let sorted =
+            peaks.iter().all(|p| p.0.is_finite()) && peaks.windows(2).all(|w| w[0].0 <= w[1].0);
         let mut bins = Self {
             sorted,
             ..Self::default()
@@ -105,7 +105,8 @@ pub(super) enum DiaMs1Gate {
 impl Drop for DiaMs1Gate {
     fn drop(&mut self) {
         if let Self::Peaks(mz) = self {
-            GATE_MZ.set(std::mem::take(mz));
+            let mz = std::mem::take(mz);
+            let _ = GATE_MZ.try_with(|buffer| buffer.set(mz));
         }
     }
 }

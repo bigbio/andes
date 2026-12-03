@@ -314,6 +314,29 @@ fn ms1_bins_return_the_binary_search_index() {
 }
 
 #[test]
+fn ms1_bins_record_whether_peaks_are_sorted() {
+    let sorted =
+        |n: usize| -> Vec<(f64, f32)> { (0..n).map(|i| (300.0 + i as f64, 1.0)).collect() };
+    for n in [0usize, 1, 2, 31, 32, 500] {
+        assert!(super::ms1::Ms1MzBins::new(&sorted(n)).sorted(), "n={n}");
+    }
+    for n in [2usize, 31, 500] {
+        let mut swapped = sorted(n);
+        swapped.swap(0, n - 1);
+        assert!(
+            !super::ms1::Ms1MzBins::new(&swapped).sorted(),
+            "unsorted n={n}"
+        );
+        let mut nan = sorted(n);
+        nan[n / 2].0 = f64::NAN;
+        assert!(!super::ms1::Ms1MzBins::new(&nan).sorted(), "NaN n={n}");
+    }
+    let mut inf = sorted(40);
+    inf[39].0 = f64::INFINITY;
+    assert!(!super::ms1::Ms1MzBins::new(&inf).sorted());
+}
+
+#[test]
 fn the_per_spectrum_ms1_gate_answers_as_the_per_scan_search() {
     let db = ProteinDb {
         proteins: vec![Protein {
@@ -374,6 +397,11 @@ fn the_per_spectrum_ms1_gate_answers_as_the_per_scan_search() {
                     })
                     .collect();
                 let gate = prepared.dia_ms1_gate(rt, &windows, tol_ppm, k0).unwrap();
+                assert_eq!(
+                    matches!(gate, super::ms1::DiaMs1Gate::Peaks(_)),
+                    !scans.contains(&9),
+                    "rt={rt:?}: only the gates without the unsorted scan 9 hold peaks"
+                );
                 for &(z, lo, hi) in &windows {
                     let zf = f64::from(z);
                     let mut masses: Vec<f64> = (0..400).map(|_| lo + unif() * (hi - lo)).collect();

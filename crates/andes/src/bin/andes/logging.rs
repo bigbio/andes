@@ -25,6 +25,7 @@ const OWN_CRATES: &[&str] = &[
     "xl",
     "glyco",
     "input",
+    "learn",
     "model",
     "model_train",
     "onnx_infer",

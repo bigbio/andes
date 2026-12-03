@@ -140,6 +140,74 @@ fn the_donor_pep_feature_reads_the_best_donor_psm() {
 }
 
 #[test]
+fn the_candidate_neighbours_are_the_most_similar_runs_in_the_same_order_as_the_index() {
+    use super::index::{neighbours_of, run_neighbours};
+    use quant::align::AlignParams;
+    use quant::library::{build_library, PrecursorMeta, PsmIn};
+    let (runs, precursors) = (25usize, 120u32);
+    let meta: Vec<PrecursorMeta> = (0..precursors)
+        .map(|i| PrecursorMeta {
+            key: format!("P{i}/2"),
+            mz: 500.0 + i as f64,
+            charge: 2,
+            envelope: [0.5, 0.3, 0.15, 0.05],
+            isotope_share: 1.0,
+        })
+        .collect();
+    let psms: Vec<PsmIn> = (0..precursors)
+        .flat_map(|p| (0..runs as u16).map(move |r| (p, r)))
+        .filter(|&(p, r)| (p * 31 + u32::from(r) * 17 + (p * u32::from(r)) % 7) % 5 < 2)
+        .map(|(p, r)| PsmIn {
+            run: r,
+            precursor: p,
+            rt: 10.0 + p as f64,
+            score: 100.0,
+            q: 0.001,
+            q_gate: f64::NAN,
+            pep: 0.001,
+            is_decoy: false,
+            faims_cv: None,
+            ion_mobility: None,
+        })
+        .collect();
+    let lib = build_library(&psms, meta, runs, 1.0, 0.01, None, &AlignParams::default());
+    let all = run_neighbours(&lib, runs, 20);
+    for run in 0..runs as u16 {
+        let got = neighbours_of(&lib, runs, run, 20);
+        let mut want = all[run as usize].clone();
+        want.sort_unstable();
+        assert_eq!(got.len(), 20);
+        assert!(!got.contains(&run));
+        assert_eq!(got, want, "run {run}");
+    }
+}
+
+#[test]
+fn the_presence_prior_is_local_only_above_the_prior_neighbours_plus_one_runs() {
+    use super::index::PRIOR_NEIGHBOURS;
+    use quant::align::AlignParams;
+    use quant::library::{build_library, PrecursorMeta};
+    let meta = |n: u32| -> Vec<PrecursorMeta> {
+        (0..n)
+            .map(|i| PrecursorMeta {
+                key: format!("P{i}/2"),
+                mz: 500.0 + i as f64,
+                charge: 2,
+                envelope: [0.5, 0.3, 0.15, 0.05],
+                isotope_share: 1.0,
+            })
+            .collect()
+    };
+    let local = |runs: usize| {
+        let lib = build_library(&[], meta(4), runs, 1.0, 0.01, None, &AlignParams::default());
+        EntryIndex::new(&lib, runs).prior_is_local()
+    };
+    assert!(!local(2));
+    assert!(!local(PRIOR_NEIGHBOURS + 1));
+    assert!(local(PRIOR_NEIGHBOURS + 2));
+}
+
+#[test]
 fn an_even_prior_histogram_gives_max_strata() {
     let edges = edges_of_hist(&[1; 32]);
     assert_eq!(edges.len() + 1, MAX_STRATA, "{edges:?}");
@@ -397,4 +465,178 @@ fn tied_wrong_peak_probabilities_share_one_quant_q() {
             assert_eq!(qp[j].to_bits(), q[i].to_bits());
         }
     }
+}
+
+/// FNV-1a digest of every per-row readout of the transfer q fixture.
+const TRANSFER_FIXTURE_DIGEST: u64 = 0xd25b74ce82b7b7a1;
+
+/// Relative difference allowed between the PEP of spilled and of held scores. Merging sorted
+/// spill files presents tied scores in another order than one held run, so the PEP fit sums in
+/// another order; on this fixture the two differ by about 1e-15 relative while every q-value and
+/// acceptance is bit-identical.
+const PEP_ORDER_TOLERANCE: f64 = 1e-12;
+
+/// Rows of the transfer q fixture: 1,500 precursors in 4 prior strata, each with a target,
+/// two mass-shift and two RT-shift decoys, and an identity decoy for about 30 % of them. The
+/// share of true targets grows with the stratum, so the strata differ and the shrinkage is
+/// finite. Returns the rows and each row's stratum.
+fn transfer_fixture_rows() -> (Vec<crate::transfers::FdrRow>, Vec<u8>) {
+    use crate::transfers::{FdrRow, IDENTITY, MASS_SHIFT, RT_SHIFT, TRANSFER_FEATURES};
+    let mut g = Lcg(0x7a5f_e125);
+    let mut noise = move || {
+        (0..3)
+            .map(|_| g.below(1 << 20) as f32 / (1u32 << 20) as f32)
+            .sum::<f32>()
+            - 1.5
+    };
+    let mut pick = Lcg(0x51de_c0de);
+    let nf = TRANSFER_FEATURES.len();
+    let (mut rows, mut strata) = (Vec::new(), Vec::new());
+    for p in 0..1500u32 {
+        let stratum = ((p / 7) % 4) as u8;
+        let truth = pick.below(10) < 2 + 2 * u64::from(stratum);
+        let mut families = vec![TARGET, MASS_SHIFT, MASS_SHIFT, RT_SHIFT, RT_SHIFT];
+        if pick.below(10) < 3 {
+            families.push(IDENTITY);
+        }
+        for f in families {
+            let shift = if f == TARGET && truth { 1.0 } else { 0.0 };
+            let x: Vec<f32> = (0..nf)
+                .map(|j| noise() + if j < 6 { shift } else { 0.0 })
+                .collect();
+            rows.push(FdrRow {
+                precursor: p,
+                is_decoy: f != TARGET,
+                family: f,
+                x,
+            });
+            strata.push(stratum);
+        }
+    }
+    (rows, strata)
+}
+
+/// The fixture's scores added to a `ScoreStore` holding at most `cap` scores, 500 rows at a
+/// time, finished at thresholds 0.01 and 0.05.
+fn transfer_fixture_q(
+    rows: &[crate::transfers::FdrRow],
+    strata: &[u8],
+    scores: &[Option<f32>],
+    failed: &[String],
+    cap: usize,
+) -> (crate::transfers::QValues, usize) {
+    use crate::transfers::FoldScores;
+    let dir = tempfile::tempdir().unwrap();
+    let store = ScoreStore::new("transfer", dir.path(), cap, 11, 4);
+    let ids: Vec<usize> = (0..rows.len()).collect();
+    for piece in ids.chunks(500) {
+        let mut s = FoldScores::with_strata(11, 4);
+        for &i in piece {
+            let score = scores[i].filter(|_| i % 97 != 0);
+            s.add(rows[i].precursor, pack_family(rows[i].family, strata[i]), score);
+        }
+        store.add(s).unwrap();
+    }
+    store.finish(failed, &[0.01, 0.05]).unwrap()
+}
+
+/// Every readout of the fixture, row by row, as bytes: the score, the pooled q, acceptance by
+/// each estimate at each threshold, the pseudo q and the PEP; then the counts.
+fn transfer_fixture_bytes(
+    rows: &[crate::transfers::FdrRow],
+    strata: &[u8],
+    scores: &[Option<f32>],
+    q: &crate::transfers::QValues,
+) -> Vec<u8> {
+    use crate::transfers::Estimate;
+    let mut out = Vec::new();
+    let opt = |out: &mut Vec<u8>, v: Option<u64>| {
+        out.push(u8::from(v.is_some()));
+        out.extend_from_slice(&v.unwrap_or(0).to_le_bytes());
+    };
+    for (i, r) in rows.iter().enumerate() {
+        let fam = pack_family(r.family, strata[i]);
+        let s = scores[i].filter(|_| i % 97 != 0);
+        opt(&mut out, s.map(|v| u64::from(v.to_bits())));
+        opt(&mut out, q.q(Estimate::Pooled, r.precursor, fam, s).map(f64::to_bits));
+        for e in [
+            Estimate::Pooled,
+            Estimate::WrongPeak,
+            Estimate::MassOnly,
+            Estimate::RtOnly,
+        ] {
+            for t in [0.01, 0.05] {
+                out.push(u8::from(q.accepts(e, r.precursor, fam, s, t)));
+            }
+        }
+        opt(&mut out, q.pseudo_q(r.precursor, fam, s).map(f64::to_bits));
+        opt(&mut out, q.pep(r.precursor, fam, s).map(f64::to_bits));
+    }
+    let c = &q.counts;
+    for v in [c.failed_folds.len(), c.unscored, c.no_q, q.steps(), q.pooled_steps()] {
+        out.extend_from_slice(&(v as u64).to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn the_transfer_q_fixture_matches_its_golden_with_strata_spills_and_thresholds() {
+    use crate::transfers::{train_bagged_folds, transfer_train_params, FdrRow};
+    let (rows, strata) = transfer_fixture_rows();
+    let sets: Vec<&[FdrRow]> = vec![rows.as_slice(), rows.as_slice()];
+    let models = train_bagged_folds(&sets, 11, &transfer_train_params());
+    assert!(models.failed_folds.is_empty(), "{:?}", models.failed_folds);
+    assert_eq!(models.members(), 2);
+    let precursors: Vec<u32> = rows.iter().map(|r| r.precursor).collect();
+    let xs: Vec<&[f32]> = rows.iter().map(|r| r.x.as_slice()).collect();
+    let mut scores = Vec::new();
+    models.score(&precursors, &xs, &mut scores);
+    let (spilled, spills) =
+        transfer_fixture_q(&rows, &strata, &scores, &models.failed_folds, 1000);
+    assert!(spills >= 3, "{spills} spills");
+    let (held, none) =
+        transfer_fixture_q(&rows, &strata, &scores, &models.failed_folds, usize::MAX);
+    assert_eq!(none, 0);
+    let bytes = transfer_fixture_bytes(&rows, &strata, &scores, &spilled);
+    {
+        use crate::transfers::Estimate;
+        for (i, r) in rows.iter().enumerate() {
+            let fam = pack_family(r.family, strata[i]);
+            let s = scores[i].filter(|_| i % 97 != 0);
+            let bits = |q: Option<f64>| q.map(f64::to_bits);
+            assert_eq!(
+                bits(spilled.q(Estimate::Pooled, r.precursor, fam, s)),
+                bits(held.q(Estimate::Pooled, r.precursor, fam, s)),
+                "row {i}: pooled q"
+            );
+            assert_eq!(
+                bits(spilled.pseudo_q(r.precursor, fam, s)),
+                bits(held.pseudo_q(r.precursor, fam, s)),
+                "row {i}: pseudo q"
+            );
+            for e in [Estimate::Pooled, Estimate::WrongPeak, Estimate::MassOnly, Estimate::RtOnly] {
+                for t in [0.01, 0.05] {
+                    assert_eq!(
+                        spilled.accepts(e, r.precursor, fam, s, t),
+                        held.accepts(e, r.precursor, fam, s, t),
+                        "row {i}: {e:?} at {t}"
+                    );
+                }
+            }
+            match (spilled.pep(r.precursor, fam, s), held.pep(r.precursor, fam, s)) {
+                (Some(a), Some(b)) => assert!(
+                    (a - b).abs() <= PEP_ORDER_TOLERANCE * a.abs().max(b.abs()),
+                    "row {i}: PEP {a} spilled vs {b} held"
+                ),
+                (a, b) => assert_eq!(a.is_some(), b.is_some(), "row {i}: PEP presence"),
+            }
+        }
+        assert_eq!(spilled.steps(), held.steps());
+        assert_eq!(spilled.pooled_steps(), held.pooled_steps());
+    }
+    let digest = model::hash::fnv1a64(&bytes);
+    assert_eq!(
+        digest, TRANSFER_FIXTURE_DIGEST,
+        "pin: const TRANSFER_FIXTURE_DIGEST: u64 = {digest:#018x};"
+    );
 }

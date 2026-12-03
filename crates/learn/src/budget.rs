@@ -1,3 +1,6 @@
+//! A memory budget shared by the threads of one run: reservations take bytes from it and give
+//! them back when dropped, and the spill directory where data that does not fit is written.
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

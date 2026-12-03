@@ -2,7 +2,7 @@
 //! and write the MBR table. The stream and its summary live here; each step has its own module.
 
 mod extract;
-mod index;
+pub(crate) mod index;
 mod out;
 mod scores;
 mod shapes;
@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use learn::seed::Purpose;
 use output::mbr::{write_mbr_validation, Accepted, EvidenceType, MbrValidation, VALIDATION_Q};
 use quant::align::RunMap;
 use quant::claims::Claim;
@@ -26,9 +27,9 @@ use crate::quant::mbr::{
     row_width_weight, weigh_widths, whole_pattern, width_deviation, ExtractRow, Role,
 };
 use crate::transfers::{
-    member_seed, row_unit, sample_hash, train_bagged_folds, train_folds, transfer_train_params,
+    row_unit, sample_hash, train_bagged_folds, train_folds, transfer_seeds, transfer_train_params,
     Estimate, FdrCounts, FdrRow, FoldModels, FoldScores, QValues, TrainingSample,
-    TRANSFER_FEATURES,
+    IDENTITY, TRANSFER_FEATURES,
 };
 #[cfg(test)]
 pub(crate) use extract::ExtractRuns;
@@ -88,6 +89,16 @@ pub(crate) struct FinalizeLimits {
 }
 
 pub(crate) const DEFAULT_MAX_TRAIN_ROWS: usize = 3_000_000;
+
+/// Smallest presence prior (share of the run's nearest runs that identified the precursor) of a
+/// (precursor, run) pair whose target and decoy rows train the transfer classifier. Every row is
+/// still scored. Applies only when the prior is local (`EntryIndex::prior_is_local`); smaller
+/// studies train on every pair.
+const TRANSFER_TRAIN_MIN_PRIOR: f64 = 0.25;
+/// An accepted transfer is reported as `shared_feature` when an identified ion of the run puts an
+/// isotope peak at least this many times the transfer's own height on one of the transfer's used
+/// traces, co-eluting (`quant::overlap`): the trace is then more the other ion's than its own.
+const IDENTIFIED_OVERLAP_SHARE: f32 = 1.0;
 pub(crate) const DEFAULT_TRACE_FRACTION: f64 = 0.1;
 pub(crate) const DEFAULT_TRANSFER_MODELS: usize = 8;
 pub(crate) const DEFAULT_MAX_NORM_CELLS: usize = 20_000_000;
@@ -270,8 +281,9 @@ fn normalisation_cells(
     limits: &FinalizeLimits,
     seed: u64,
 ) -> Result<TrainingSample<Key, (NormCell, Option<f64>)>, String> {
-    let cells: Mutex<TrainingSample<Key, (NormCell, Option<f64>)>> =
-        Mutex::new(TrainingSample::new(limits.max_norm_cells, seed));
+    let cells: Mutex<TrainingSample<Key, (NormCell, Option<f64>)>> = Mutex::new(
+        TrainingSample::new(limits.max_norm_cells, transfer_seeds(seed).of(Purpose::Sample)),
+    );
     for_each_block(
         source,
         false,
@@ -391,6 +403,7 @@ pub(crate) fn finalize_stream(
 
     let t0 = Instant::now();
     let w_stride = (w_seen / WRONG_CALIBRATION_ROWS + 1) as u64;
+    let w_seed = transfer_seeds(seed).of(Purpose::Sample);
     let w_held: Mutex<Vec<(f32, bool)>> = Mutex::new(Vec::new());
     let strata = idx.strata();
     let t_store = ScoreStore::new("transfer", dir, limits.max_held_scores, seed, strata);
@@ -446,7 +459,7 @@ pub(crate) fn finalize_stream(
             let mut xs = Vec::new();
             let mut precursors = Vec::new();
             for r in rows {
-                if sample_hash(row_unit(r.precursor, r.run), seed) % w_stride != 0 {
+                if sample_hash(row_unit(r.precursor, r.run), w_seed) % w_stride != 0 {
                     continue;
                 }
                 if let Some((y, x)) = pseudo_example(r, &ctx, &idx) {
@@ -493,6 +506,11 @@ pub(crate) fn finalize_stream(
         || i_store.finish(&i_models.failed_folds, &[]),
     );
     let ((fdr, t_spills), (id_fdr, i_spills)) = (t_done?, i_done?);
+    for (q, m, name) in [(&fdr, &t_models, "transfer"), (&id_fdr, &i_models, "identified")] {
+        if q.fold_map() != m.fold_map() {
+            return Err(format!("{name} q-values: fitted on another fold map than their models"));
+        }
+    }
     log::debug!(
         target: "finalize",
         "held-out scores {:.1} s, step functions {:.1} s ({} and {} steps, {} and {} pooled; {t_spills} and {i_spills} score spills)",
@@ -833,17 +851,19 @@ fn output_block(
                     v.ms2_supported[0] += usize::from(m.supports());
                 }
                 let acc = transfer_accepted(q, mbr_fdr, quantity.is_some());
+                let overlapped = r.claim.overlap_share >= IDENTIFIED_OVERLAP_SHARE;
                 let downgrade = acc
-                    && q.is_some_and(|q| {
-                        shared_feature.is_shared(&shared::Row {
-                            claim: &r.claim,
-                            shared: r.shared.as_deref(),
-                            ms2_supported: supported,
-                            transfer_q: q,
-                            llr: e.map_or(0.0, |e| e.llr),
-                            width: e.map_or(0.0, |e| e.w),
-                        })
-                    });
+                    && (overlapped
+                        || q.is_some_and(|q| {
+                            shared_feature.is_shared(&shared::Row {
+                                claim: &r.claim,
+                                shared: r.shared.as_deref(),
+                                ms2_supported: supported,
+                                transfer_q: q,
+                                llr: e.map_or(0.0, |e| e.llr),
+                                width: e.map_or(0.0, |e| e.w),
+                            })
+                        }));
                 let t = match (acc, supported, downgrade) {
                     (true, _, true) => {
                         v.shared_feature += 1;
@@ -935,14 +955,37 @@ struct StreamInputs<'a> {
     seed: u64,
 }
 
-/// The first pass of `finalize_stream`: samples the training rows of every block (transfers,
-/// identified quality, wrong peaks) and trains the fold models on them. Records the rows without
-/// features in `summary`; returns the transfer, identified and wrong-peak models and the number of
-/// wrong-peak rows seen.
+/// The first pass of `finalize_stream`: trains the fold models with the likely-present training
+/// rule, and trains them again on every transfer row when a transfer fold fails with that rule
+/// (a study where few transfer pairs reach the training prior). Returns the transfer, identified
+/// and wrong-peak models and the number of wrong-peak rows seen.
 fn train_transfer_models(
     inputs: &StreamInputs<'_>,
     summary: &mut FinalizeSummary,
 ) -> Result<(FoldModels, FoldModels, FoldModels, usize), String> {
+    let (t, i, w, w_seen, below) = train_pass(inputs, summary, true)?;
+    if t.failed_folds.is_empty() || below == 0 {
+        return Ok((t, i, w, w_seen));
+    }
+    log::warn!(
+        target: "mbr",
+        "{} of the transfer classifier's folds failed when trained on the pairs with a presence prior of at least {TRANSFER_TRAIN_MIN_PRIOR}; training again on every transfer row",
+        t.failed_folds.len()
+    );
+    let (t, i, w, w_seen, _) = train_pass(inputs, summary, false)?;
+    Ok((t, i, w, w_seen))
+}
+
+/// One training pass: samples the training rows of every block (transfers, identified quality,
+/// wrong peaks) and trains the fold models on them. With `prior_rule`, transfer rows of pairs
+/// whose presence prior is below `TRANSFER_TRAIN_MIN_PRIOR` are left out of training. Records the
+/// rows without features in `summary`; returns the three models, the number of wrong-peak rows
+/// seen and the number of transfer rows the prior rule left out.
+fn train_pass(
+    inputs: &StreamInputs<'_>,
+    summary: &mut FinalizeSummary,
+    prior_rule: bool,
+) -> Result<(FoldModels, FoldModels, FoldModels, usize, usize), String> {
     let StreamInputs {
         source,
         bounds,
@@ -954,21 +997,23 @@ fn train_transfer_models(
     } = *inputs;
     let t0 = Instant::now();
     let members = limits.transfer_models.max(1);
-    let t_samples: Vec<Mutex<TrainingSample<Key>>> = (0..members)
+    let t_samples: Vec<Mutex<TrainingSample<Key, FdrRow>>> = (0..members)
         .map(|m| {
             Mutex::new(TrainingSample::new(
                 limits.max_train_rows,
-                member_seed(seed, m),
+                transfer_seeds(seed).of(Purpose::Member(m)),
             ))
         })
         .collect();
-    let i_sample: Mutex<TrainingSample<Key>> =
-        Mutex::new(TrainingSample::new(limits.max_train_rows, seed));
-    let w_sample: Mutex<TrainingSample<Key>> =
-        Mutex::new(TrainingSample::new(limits.max_train_rows, seed));
+    let sample_seed = transfer_seeds(seed).of(Purpose::Sample);
+    let i_sample: Mutex<TrainingSample<Key, FdrRow>> =
+        Mutex::new(TrainingSample::new(limits.max_train_rows, sample_seed));
+    let w_sample: Mutex<TrainingSample<Key, FdrRow>> =
+        Mutex::new(TrainingSample::new(limits.max_train_rows, sample_seed));
     let w_seen = AtomicUsize::new(0);
     let no_features = AtomicUsize::new(0);
     let identified_no_features = AtomicUsize::new(0);
+    let below_train_prior = AtomicUsize::new(0);
     let rows_read = AtomicUsize::new(0);
     for_each_block(
         source,
@@ -994,6 +1039,15 @@ fn train_transfer_models(
                     continue;
                 };
                 let r = &rows[i];
+                if prior_rule
+                    && t != Table::Identified
+                    && fam != IDENTITY
+                    && idx.prior_is_local()
+                    && idx.presence_prior(r) < TRANSFER_TRAIN_MIN_PRIOR
+                {
+                    below_train_prior.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
                 let item = (
                     (chunk as u32, first + i as u64),
                     row_unit(r.precursor, r.run),
@@ -1051,11 +1105,19 @@ fn train_transfer_models(
     )?;
     summary.no_features = no_features.into_inner();
     summary.identified_no_features = identified_no_features.into_inner();
-    let t_samples: Vec<TrainingSample<Key>> = t_samples
+    let t_samples: Vec<TrainingSample<Key, FdrRow>> = t_samples
         .into_iter()
         .map(|s| s.into_inner().expect("training sample lock"))
         .collect();
     let i_sample = i_sample.into_inner().expect("training sample lock");
+    let below_train_prior = below_train_prior.into_inner();
+    if below_train_prior > 0 {
+        log::info!(
+            target: "mbr",
+            "transfer classifier: {} transfer rows of pairs with a presence prior below {TRANSFER_TRAIN_MIN_PRIOR} left out of training (every row is still scored)",
+            output::statistics::thousands(below_train_prior)
+        );
+    }
     for (name, s) in [
         ("transfer", &t_samples[0]),
         ("identified quality", &i_sample),
@@ -1105,7 +1167,13 @@ fn train_transfer_models(
         secs(t1),
         t_models.members()
     );
-    Ok((t_models, i_models, w_models, w_seen.into_inner()))
+    Ok((
+        t_models,
+        i_models,
+        w_models,
+        w_seen.into_inner(),
+        below_train_prior,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1226,6 +1294,16 @@ fn log_summary(
             a.decoys[2],
             v.decoy_transfers[2],
             a.wrong_peak_only
+        );
+        let share = |f: usize| {
+            v.family_error(a, f)
+                .map_or("NA".into(), |e| format!("{:.2} %", 100.0 * e))
+        };
+        log::info!(
+            target: "mbr",
+            "at q <= {t}: false transfers among the accepted, estimated by each decoy family: mass-shift {}, RT-shift {}",
+            share(0),
+            share(1)
         );
         log::info!(
             target: "mbr",

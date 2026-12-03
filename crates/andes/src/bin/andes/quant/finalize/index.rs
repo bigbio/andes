@@ -59,6 +59,12 @@ impl<'a> EntryIndex<'a> {
         (2..=MAX_STRATA).contains(&self.neighbours.len())
     }
 
+    /// Whether the presence prior looks at a subset of the study: with no more runs than
+    /// `PRIOR_NEIGHBOURS` plus the run itself, every other run is a neighbour.
+    pub(crate) fn prior_is_local(&self) -> bool {
+        self.neighbours.len() > PRIOR_NEIGHBOURS + 1
+    }
+
     pub(crate) fn presence_prior(&self, r: &ExtractRow) -> f64 {
         let (Some(Some(e)), Some(nn)) = (
             self.entry_of.get(r.precursor as usize),
@@ -152,6 +158,7 @@ pub(crate) fn strata_edges(
         return Vec::new();
     }
     let stride = entries.len().div_ceil(PRIOR_SAMPLE).max(1);
+    let gated = runs > PRIOR_NEIGHBOURS + 1;
     let hist = entries
         .iter()
         .step_by(stride)
@@ -168,6 +175,9 @@ pub(crate) fn strata_edges(
                         .iter()
                         .filter(|n| e.donors.binary_search(n).is_ok())
                         .count();
+                    if hits == 0 && gated {
+                        continue;
+                    }
                     h[hits] += 1;
                 }
                 h
@@ -185,25 +195,79 @@ pub(crate) fn strata_edges(
     edges
 }
 
+/// Equal-mass strata edges over a histogram of neighbour-donor hits (bin i = i of m neighbours).
 pub(super) fn edges_of_hist(hist: &[u64]) -> Vec<f64> {
     let m = hist.len().saturating_sub(1);
     let total: u64 = hist.iter().sum();
+    if total == 0 || m == 0 {
+        return Vec::new();
+    }
+    equal_mass_edges(hist, 0, m, MAX_STRATA)
+}
+
+fn equal_mass_edges(hist: &[u64], first: usize, m: usize, strata: usize) -> Vec<f64> {
+    let last = hist.len().saturating_sub(1);
+    let total: u64 = hist.iter().sum();
     let mut edges = Vec::new();
-    if total > 0 && m > 0 {
-        let share = total as f64 / MAX_STRATA as f64;
-        let mut open = 0.0;
-        for (i, &c) in hist.iter().enumerate().take(m) {
-            open += c as f64;
-            if open >= share && edges.len() + 1 < MAX_STRATA {
-                edges.push(i as f64 / m as f64);
-                open = 0.0;
-            }
-        }
-        if open + (hist[m] as f64) < share && !edges.is_empty() {
-            edges.pop();
+    if total == 0 || last == 0 || strata < 2 {
+        return edges;
+    }
+    let share = total as f64 / strata as f64;
+    let mut open = 0.0;
+    for (i, &c) in hist.iter().enumerate().take(last) {
+        open += c as f64;
+        if open >= share && edges.len() + 1 < strata {
+            edges.push((first + i) as f64 / m as f64);
+            open = 0.0;
         }
     }
+    if open + (hist[last] as f64) < share && !edges.is_empty() {
+        edges.pop();
+    }
     edges
+}
+
+/// The `k` runs most similar to `run` by the Jaccard overlap of their identified library entries,
+/// in the same order as `run_neighbours` gives them. Counts shared entries per run instead of
+/// building every run's bit set, so it costs one pass over the donor lists.
+pub(crate) fn neighbours_of(lib: &Library, runs: usize, run: u16, k: usize) -> Vec<u16> {
+    let mut count = vec![0u64; runs];
+    let mut inter = vec![0u64; runs];
+    for e in lib.entries.iter().filter(|e| !e.identity_decoy) {
+        for &r in &e.donors {
+            if let Some(c) = count.get_mut(r as usize) {
+                *c += 1;
+            }
+        }
+        if e.donors.binary_search(&run).is_ok() {
+            for &r in &e.donors {
+                if let Some(c) = inter.get_mut(r as usize) {
+                    *c += 1;
+                }
+            }
+        }
+    }
+    let a = run as usize;
+    let Some(&ca) = count.get(a) else {
+        return Vec::new();
+    };
+    let mut sim: Vec<(f64, u16)> = (0..runs)
+        .filter(|&b| b != a)
+        .map(|b| {
+            let union = ca + count[b] - inter[b];
+            let j = if union == 0 {
+                0.0
+            } else {
+                inter[b] as f64 / union as f64
+            };
+            (j, b as u16)
+        })
+        .collect();
+    sim.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
+    sim.truncate(k);
+    let mut out: Vec<u16> = sim.into_iter().map(|(_, b)| b).collect();
+    out.sort_unstable();
+    out
 }
 
 pub(crate) fn run_neighbours(lib: &Library, runs: usize, k: usize) -> Vec<Vec<u16>> {

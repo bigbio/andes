@@ -21,6 +21,7 @@ pub struct Dataset {
     pub feature_names: Vec<String>,
 }
 
+#[derive(Clone)]
 pub struct TrainParams {
     pub n_rounds: u32,
     pub learning_rate: f32,

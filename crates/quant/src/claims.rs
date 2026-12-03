@@ -37,6 +37,10 @@ pub struct Claim {
     pub n: u16,
     pub n_co_apex: u16,
     pub n_identified_co_apex: u16,
+    /// Other known ions with an isotope peak on the probe's used traces (`crate::overlap`).
+    pub overlap_n: u16,
+    /// The largest height ratio of such a peak to the probe's own height on that trace.
+    pub overlap_share: f32,
 }
 
 impl Claim {

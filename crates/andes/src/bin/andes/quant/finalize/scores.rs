@@ -217,7 +217,7 @@ impl<'d> ScoreStore<'d> {
     pub(super) fn add(&self, s: FoldScores) -> Result<(), String> {
         let held = {
             let mut all = self.scores.lock().expect("score store lock");
-            all.merge(s);
+            all.merge(s)?;
             (all.held() > self.cap).then(|| all.take_held())
         };
         let Some(held) = held else { return Ok(()) };

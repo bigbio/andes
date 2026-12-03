@@ -1,7 +1,15 @@
-use model::hash::{splitmix64, SPLITMIX_GOLDEN};
-use model_train::gbdt::train::{train_gbdt, Dataset, TrainParams};
-use rayon::prelude::*;
+use learn::antitone::{logit, logit_shift, sigmoid, PepBuilder, PepSteps};
+use learn::folds::{FoldMapId, HashMix, HashedFolds};
+use learn::kdecoy::{KdecoySpec, Role, StepsBuilder};
+use learn::seed::{Purpose, SeedScheme, Seeds};
+use learn::strata::{eb_cut, stratum_kappa, StratumWalk};
+use learn::train::{train, Fitted, OnFailure, Round, Sample, Schedule, Select};
+use learn::walk::{canonical, walk_scores, SortedMerge, Steps};
+use model_train::gbdt::learner::Gbdt;
+use model_train::gbdt::train::TrainParams;
 use scoring_crate::gbdt::GbdtPeakModel;
+
+pub use learn::sample::{sample_hash, TrainingSample};
 
 pub const N_FOLDS: usize = 3;
 
@@ -49,34 +57,6 @@ pub fn stratum_of(prior: f64, edges: &[f64]) -> u8 {
     edges.iter().filter(|&&e| prior > e).count() as u8
 }
 
-pub fn stratum_kappa(strata: &[(f64, f64)], k: f64) -> f64 {
-    let live: Vec<&(f64, f64)> = strata.iter().filter(|(n, _)| *n > 0.0).collect();
-    let s = live.len() as f64;
-    let n_tot: f64 = live.iter().map(|(n, _)| n).sum();
-    let x_tot: f64 = live.iter().map(|(_, x)| x).sum();
-    if live.len() < 2 || x_tot <= 0.0 || k <= 0.0 {
-        return f64::INFINITY;
-    }
-    let p = x_tot / n_tot;
-    let v0 = p / k;
-    let z: f64 = live
-        .iter()
-        .map(|(n, x)| n * (x / n - p).powi(2))
-        .sum::<f64>()
-        / v0;
-    let sq: f64 = live.iter().map(|(n, _)| n * n).sum::<f64>() / n_tot;
-    let denom = n_tot - sq - (s - 1.0);
-    if denom <= 0.0 {
-        return f64::INFINITY;
-    }
-    let rho = (z - (s - 1.0)) / denom;
-    if rho <= 0.0 {
-        f64::INFINITY
-    } else {
-        ((1.0 - rho) / rho).max(0.0)
-    }
-}
-
 pub fn pack_family(family: u8, stratum: impl Into<u32>) -> u32 {
     u32::from(family & 0x0F) | (stratum.into() << 4)
 }
@@ -115,9 +95,19 @@ pub struct FdrCounts {
     pub no_q: usize,
 }
 
-pub fn fold_of(precursor: u32, seed: u64) -> usize {
-    let z = splitmix64(seed ^ (precursor as u64).wrapping_mul(SPLITMIX_GOLDEN));
-    (z % N_FOLDS as u64) as usize
+pub fn transfer_seeds(seed: u64) -> Seeds {
+    Seeds {
+        root: seed,
+        scheme: SeedScheme::TransferV1,
+    }
+}
+
+pub fn transfer_folds(seed: u64) -> HashedFolds {
+    HashedFolds {
+        k: N_FOLDS,
+        seed: transfer_seeds(seed).of(Purpose::Folds),
+        mix: HashMix::Splitmix,
+    }
 }
 
 #[cfg(test)]
@@ -125,69 +115,66 @@ pub fn transfer_qvalues(rows: &[FdrRow], seed: u64) -> FdrResult {
     transfer_fdr(rows, seed).result
 }
 
-fn train_fold(
-    rows: &[FdrRow],
-    folds: &[usize],
-    nf: usize,
-    fold: usize,
-    seed: u64,
-    params: &TrainParams,
-) -> Result<GbdtPeakModel, String> {
-    let mut x = Vec::new();
-    let mut y = Vec::new();
-    let mut groups = Vec::new();
-    for (r, &f) in rows.iter().zip(folds) {
-        if f == fold {
-            continue;
-        }
-        x.extend_from_slice(&r.x);
-        y.push(u8::from(!r.is_decoy));
-        groups.push(r.precursor);
-    }
-    let positives = y.iter().filter(|&&v| v == 1).count();
-    if positives == 0 || positives == y.len() {
-        return Err(format!(
-            "fold {fold}: training rows are single-class ({positives} targets of {})",
-            y.len()
-        ));
-    }
-    let ds = Dataset {
-        x,
-        y,
-        groups,
-        n_features: nf,
-        feature_names: scoring_crate::gbdt::indexed_feature_names(nf as u32),
-    };
-    train_gbdt(&ds, params, seed.wrapping_add(fold as u64 + 1))
-        .map_err(|e| format!("fold {fold}: {e:?}"))
-}
-
 pub struct FoldModels {
-    seed: u64,
-    models: Vec<Vec<GbdtPeakModel>>,
+    gbdt: Gbdt,
+    fitted: Fitted<GbdtPeakModel>,
     pub failed_folds: Vec<String>,
-}
-
-pub fn member_seed(seed: u64, m: usize) -> u64 {
-    if m == 0 {
-        seed
-    } else {
-        sample_hash(m as u64, seed ^ 0x6d65_6d62_6572_7321)
-    }
 }
 
 pub fn train_folds(rows: &[FdrRow], seed: u64) -> FoldModels {
     train_bagged_folds(&[rows], seed, &TrainParams::default())
 }
 
+/// The transfer classifier's training parameters. A fold whose held-out AUC is below the
+/// training gate keeps its model (`allow_degenerate`); a fold whose gate fails for any other
+/// reason gives no trees, and the fit reports it as a failed fold.
 pub fn transfer_train_params() -> TrainParams {
     TrainParams {
         learning_rate: TRANSFER_LEARNING_RATE,
+        allow_degenerate: true,
         ..TrainParams::default()
     }
 }
 
 pub const TRANSFER_LEARNING_RATE: f32 = 0.3;
+
+/// The training rows of one transfer classifier member, read in place: a row's unit and
+/// group are its precursor, and a row is a target when it is not a decoy.
+struct TransferSample<'a> {
+    rows: &'a [FdrRow],
+    nf: usize,
+}
+
+impl Sample for TransferSample<'_> {
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn nf(&self) -> usize {
+        self.nf
+    }
+
+    fn row(&self, i: usize) -> &[f32] {
+        &self.rows[i].x
+    }
+
+    fn unit(&self, i: usize) -> u64 {
+        self.rows[i].precursor as u64
+    }
+
+    fn is_target(&self, i: usize) -> bool {
+        !self.rows[i].is_decoy
+    }
+
+    fn group(&self, i: usize) -> u32 {
+        self.rows[i].precursor
+    }
+}
+
+/// The q-values of a schedule that selects no positives from held-out scores: none.
+fn no_selection(_: &[f32], _: &[bool]) -> Vec<f64> {
+    Vec::new()
+}
 
 pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -> FoldModels {
     assert!(!sets.is_empty(), "a classifier needs at least one member");
@@ -201,165 +188,67 @@ pub fn train_bagged_folds(sets: &[&[FdrRow]], seed: u64, params: &TrainParams) -
             .all(|r| r.x.len() == nf),
         "transfer FDR rows have different feature counts"
     );
-    let folds: Vec<Vec<usize>> = sets
+    let members: Vec<TransferSample<'_>> = sets
         .iter()
-        .map(|rows| rows.iter().map(|r| fold_of(r.precursor, seed)).collect())
+        .map(|&rows| TransferSample { rows, nf })
         .collect();
-    let jobs: Vec<(usize, usize)> = (0..N_FOLDS)
-        .flat_map(|f| (0..sets.len()).map(move |m| (f, m)))
-        .collect();
-    let fitted: Vec<Result<GbdtPeakModel, String>> = jobs
-        .par_iter()
-        .map(|&(f, m)| train_fold(sets[m], &folds[m], nf, f, member_seed(seed, m), params))
-        .collect();
-    let mut models: Vec<Vec<GbdtPeakModel>> = (0..N_FOLDS).map(|_| Vec::new()).collect();
-    let mut errors: Vec<Vec<String>> = vec![Vec::new(); N_FOLDS];
-    for (&(f, m), fit) in jobs.iter().zip(fitted) {
-        match fit {
-            Ok(model) => models[f].push(model),
-            Err(e) if sets.len() == 1 => errors[f].push(e),
-            Err(e) => errors[f].push(format!("member {m}: {e}")),
-        }
-    }
-    let mut failed_folds = Vec::new();
-    for (f, e) in errors.into_iter().enumerate() {
-        if e.is_empty() {
-            continue;
-        }
-        if models[f].is_empty() {
-            failed_folds.push(e.join("; "));
-        } else {
-            log::warn!(
-                target: "mbr",
-                "fold {f}: {} of {} classifier members failed, the fold averages the others ({})",
-                e.len(),
-                sets.len(),
-                e.join("; ")
-            );
-        }
-    }
+    let gbdt = Gbdt {
+        params: params.clone(),
+        warm_rounds: None,
+        require_trees: true,
+    };
+    let names = scoring_crate::gbdt::indexed_feature_names(nf as u32);
+    let sched = Schedule {
+        task: "mbr",
+        rounds: vec![Round {
+            select: Select::AllTargets,
+            warm: false,
+        }],
+        on_failure: OnFailure::ReportFold,
+        q: &no_selection,
+        feature_names: &names,
+        held: false,
+        min_positives: 0,
+        reject_constant: false,
+        on_round: None,
+    };
+    let folds = transfer_folds(seed);
+    let mut fitted = match train(&gbdt, &members, folds, &sched, &transfer_seeds(seed)) {
+        Ok(fitted) => fitted,
+        Err(e) => Fitted {
+            folds,
+            models: (0..N_FOLDS).map(|_| Vec::new()).collect(),
+            failed: vec![format!("transfer classifier: {e}")],
+            held: None,
+            rounds_done: 0,
+            records: Vec::new(),
+        },
+    };
+    let failed_folds = std::mem::take(&mut fitted.failed);
     FoldModels {
-        seed,
-        models,
+        gbdt,
+        fitted,
         failed_folds,
     }
 }
 
-const PREDICT_BATCH: usize = 4096;
-
 impl FoldModels {
     pub fn score(&self, precursors: &[u32], xs: &[&[f32]], out: &mut Vec<Option<f32>>) {
-        out.clear();
-        out.resize(xs.len(), None);
-        for (fold, members) in self.models.iter().enumerate() {
-            if members.is_empty() {
-                continue;
-            }
-            let at: Vec<usize> = (0..xs.len())
-                .filter(|&i| fold_of(precursors[i], self.seed) == fold)
-                .collect();
-            if at.is_empty() {
-                continue;
-            }
-            let batch: Vec<&[f32]> = at.iter().map(|&i| xs[i]).collect();
-            let mut s = vec![0.0f32; at.len()];
-            batch
-                .par_chunks(PREDICT_BATCH)
-                .zip(s.par_chunks_mut(PREDICT_BATCH))
-                .for_each(|(b, o)| predict_mean(members, b, o));
-            for (&i, v) in at.iter().zip(s) {
-                out[i] = Some(v);
-            }
-        }
+        let units: Vec<u64> = precursors.iter().map(|&p| p as u64).collect();
+        *out = self.fitted.score(&self.gbdt, &units, xs);
     }
 
     pub fn members(&self) -> usize {
-        self.models.iter().map(Vec::len).max().unwrap_or(0)
-    }
-}
-
-fn predict_mean(members: &[GbdtPeakModel], rows: &[&[f32]], out: &mut [f32]) {
-    let Some((first, rest)) = members.split_first() else {
-        return;
-    };
-    first.predict_value_batch(rows, out);
-    if rest.is_empty() {
-        return;
-    }
-    let mut tmp = vec![0.0f32; out.len()];
-    for m in rest {
-        m.predict_value_batch(rows, &mut tmp);
-        for (o, v) in out.iter_mut().zip(&tmp) {
-            *o += v;
-        }
-    }
-    let n = members.len() as f32;
-    for o in out.iter_mut() {
-        *o /= n;
-    }
-}
-
-pub struct TrainingSample<K, T = FdrRow> {
-    cap: usize,
-    seed: u64,
-    level: u32,
-    seen: usize,
-    items: Vec<(K, u64, T)>,
-}
-
-impl<K: Ord, T> TrainingSample<K, T> {
-    pub fn new(cap: usize, seed: u64) -> Self {
-        Self {
-            cap: cap.max(1),
-            seed,
-            level: 0,
-            seen: 0,
-            items: Vec::new(),
-        }
+        self.fitted.models.iter().map(Vec::len).max().unwrap_or(0)
     }
 
-    fn kept(seed: u64, unit: u64, level: u32) -> bool {
-        level == 0 || sample_hash(unit, seed) >> (64 - level) == 0
-    }
-
-    pub fn wants(&self, unit: u64) -> bool {
-        Self::kept(self.seed, unit, self.level)
-    }
-
-    pub fn skip(&mut self) {
-        self.seen += 1;
-    }
-
-    pub fn push(&mut self, key: K, unit: u64, item: T) {
-        self.seen += 1;
-        if !Self::kept(self.seed, unit, self.level) {
-            return;
-        }
-        self.items.push((key, unit, item));
-        while self.items.len() > self.cap && self.level < 63 {
-            self.level += 1;
-            let (seed, level) = (self.seed, self.level);
-            self.items.retain(|(_, u, _)| Self::kept(seed, *u, level));
-        }
-    }
-
-    pub fn stats(&self) -> (usize, usize, f64) {
-        (self.seen, self.items.len(), 0.5f64.powi(self.level as i32))
-    }
-
-    pub fn into_items(self) -> Vec<T> {
-        let mut items = self.items;
-        items.sort_by(|a, b| a.0.cmp(&b.0));
-        items.into_iter().map(|(_, _, t)| t).collect()
+    pub fn fold_map(&self) -> FoldMapId {
+        self.fitted.folds.id()
     }
 }
 
 pub fn row_unit(precursor: u32, run: u16) -> u64 {
     ((precursor as u64) << 16) | run as u64
-}
-
-pub fn sample_hash(unit: u64, seed: u64) -> u64 {
-    splitmix64(seed ^ 0x5bd1_e995_7a4f_3c21 ^ unit.wrapping_mul(SPLITMIX_GOLDEN))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -386,37 +275,31 @@ impl Estimate {
             Estimate::RtOnly => family == TARGET || family == RT_SHIFT,
         }
     }
-}
 
-fn canonical(s: f32) -> f32 {
-    if s == 0.0 {
-        0.0
-    } else {
-        s
+    fn spec(self) -> KdecoySpec<4> {
+        KdecoySpec {
+            roles: std::array::from_fn(|f| {
+                if self.keeps(f as u8) {
+                    ROLES[f]
+                } else {
+                    Role::Ignored
+                }
+            }),
+            whole: self == Estimate::Pooled,
+        }
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Steps {
-    at: Vec<f32>,
-    q: Vec<f64>,
-}
+/// The role of each family in the k-decoy walks: targets, the mass-shift and RT-shift decoys
+/// scaled by k, identity decoys counted one to one.
+const ROLES: [Role; 4] = [Role::Target, Role::Scaled, Role::Scaled, Role::Counted];
 
-impl Steps {
-    fn of_member(&self, s: f32) -> f64 {
-        let s = canonical(s);
-        let k = self.at.partition_point(|&a| a.total_cmp(&s).is_le());
-        self.q[k.max(1) - 1]
-    }
-
-    fn at_or_below(&self, s: f32) -> f64 {
-        let k = self.at.partition_point(|&a| a <= s);
-        self.q[k.max(1) - 1]
-    }
+fn steps_builder(totals: [usize; 4], thresholds: Option<&[f64]>) -> StepsBuilder<4, 4> {
+    StepsBuilder::new(totals, ESTIMATES.map(Estimate::spec), thresholds)
 }
 
 pub struct FoldScores {
-    seed: u64,
+    folds: HashedFolds,
     strata: usize,
     scores: Vec<[Vec<f32>; 4]>,
     counts: Vec<[usize; 4]>,
@@ -432,7 +315,7 @@ impl FoldScores {
     pub fn with_strata(seed: u64, strata: usize) -> Self {
         let groups = N_FOLDS * strata.max(1);
         Self {
-            seed,
+            folds: transfer_folds(seed),
             strata: strata.max(1),
             scores: (0..groups).map(|_| Default::default()).collect(),
             counts: vec![[0; 4]; groups],
@@ -443,7 +326,8 @@ impl FoldScores {
 
     pub fn add(&mut self, precursor: u32, family: u32, score: Option<f32>) {
         let (family, stratum) = unpack_family(family);
-        let group = fold_of(precursor, self.seed) * self.strata + stratum.min(self.strata - 1);
+        let group =
+            self.folds.fold_of(precursor as u64) * self.strata + stratum.min(self.strata - 1);
         match score {
             None => self.unscored += 1,
             Some(s) => {
@@ -457,9 +341,15 @@ impl FoldScores {
         }
     }
 
-    pub fn merge(&mut self, other: FoldScores) {
-        assert_eq!(self.seed, other.seed, "fold scores of different seeds");
-        assert_eq!(self.strata, other.strata, "fold scores of different strata");
+    pub fn merge(&mut self, other: FoldScores) -> Result<(), String> {
+        if self.folds.id() != other.folds.id() {
+            let (a, b) = (self.folds, other.folds);
+            return Err(format!("held-out scores of different fold maps: {a:?} and {b:?}"));
+        }
+        if self.strata != other.strata {
+            let (a, b) = (self.strata, other.strata);
+            return Err(format!("held-out scores of different strata counts: {a} and {b}"));
+        }
         for (fold, by_family) in other.scores.into_iter().enumerate() {
             for (f, v) in by_family.into_iter().enumerate() {
                 let mine = &mut self.scores[fold][f];
@@ -473,6 +363,7 @@ impl FoldScores {
             self.members[fold] += other.members[fold];
         }
         self.unscored += other.unscored;
+        Ok(())
     }
 
     pub fn held(&self) -> usize {
@@ -522,8 +413,8 @@ impl FoldScores {
                 }
                 SortedMerge::new(runs)
             });
-            let mut builder = StepsBuilder::new(totals, thresholds);
-            let mut pep = PepBuilder::new(totals);
+            let mut builder = steps_builder(totals, thresholds);
+            let mut pep = PepBuilder::new(totals, ROLES);
             walk_scores(streams, |c, at| {
                 builder.visit(c, at);
                 pep.visit(c, at);
@@ -543,13 +434,7 @@ impl FoldScores {
                     / totals[TARGET as usize].max(1) as f64;
                 let global = fold_steps[Estimate::Pooled as usize].as_ref();
                 let mut kappa = f64::INFINITY;
-                if let Some(c_op) = global.and_then(|g| {
-                    g.at.iter()
-                        .zip(&g.q)
-                        .find(|(_, &q)| q <= EB_LEVEL)
-                        .or_else(|| g.at.iter().zip(&g.q).next_back())
-                        .map(|(a, _)| *a)
-                }) {
+                if let Some(c_op) = global.and_then(|g| eb_cut(g, EB_LEVEL)) {
                     let mut counts = Vec::with_capacity(strata);
                     for g in groups.clone() {
                         let local = self.counts[g];
@@ -605,7 +490,7 @@ impl FoldScores {
                         per_stratum.push(None);
                         continue;
                     };
-                    let mut w = StratumWalk::new(k, local, global, kappa);
+                    let mut w = StratumWalk::new(k, ROLES, local, global, kappa);
                     let streams: [SortedMerge<'_>; 4] = std::array::from_fn(|f| {
                         let mut runs: Vec<Box<dyn Iterator<Item = f32> + '_>> = taken(g, f);
                         runs.push(Box::new(self.scores[g][f].iter().copied()));
@@ -622,7 +507,7 @@ impl FoldScores {
             steps.push(fold_steps);
         }
         QValues {
-            seed: self.seed,
+            folds: self.folds,
             strata,
             steps,
             stratum_steps,
@@ -639,324 +524,9 @@ impl FoldScores {
     }
 }
 
-fn logit(p: f64) -> f64 {
-    let p = p.clamp(1e-9, 1.0 - 1e-9);
-    (p / (1.0 - p)).ln()
-}
-
-fn sigmoid(z: f64) -> f64 {
-    1.0 / (1.0 + (-z).exp())
-}
-
-fn logit_shift(targets: &[f64], decoys: &[f64], k: f64) -> f64 {
-    if targets.is_empty() || decoys.is_empty() {
-        return 0.0;
-    }
-    let score = |b: f64| {
-        let term = |z: f64| {
-            let pep = sigmoid(z + b);
-            let p = k * pep / (k * pep + 1.0);
-            (p, 1.0 - pep)
-        };
-        let up: f64 = decoys.iter().map(|&z| { let (p, w) = term(z); (1.0 - p) * w }).sum();
-        let down: f64 = targets.iter().map(|&z| { let (p, w) = term(z); p * w }).sum();
-        up - down
-    };
-    let (mut lo, mut hi) = (-30.0, 30.0);
-    for _ in 0..60 {
-        let mid = 0.5 * (lo + hi);
-        if score(mid) > 0.0 {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    0.5 * (lo + hi)
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PepSteps {
-    wrong_peak: Antitone,
-    identity: Antitone,
-}
-
-impl PepSteps {
-    pub(crate) fn of(&self, s: f32) -> (f64, f64) {
-        (self.wrong_peak.of(s), self.identity.of(s))
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Antitone {
-    lo: Vec<f32>,
-    rate: Vec<f64>,
-}
-
-impl Antitone {
-    fn of(&self, s: f32) -> f64 {
-        if self.rate.is_empty() {
-            return 0.0;
-        }
-        let k = self.lo.partition_point(|&a| a <= s);
-        self.rate[k.saturating_sub(1)]
-    }
-}
-
-#[derive(Default)]
-struct AntitoneFit {
-    blocks: Vec<(f32, f64, f64)>,
-}
-
-impl AntitoneFit {
-    fn push(&mut self, c: f32, t: f64, f: f64) {
-        if t == 0.0 && f == 0.0 {
-            return;
-        }
-        self.blocks.push((c, t, f));
-        let rate = |t: f64, f: f64| if t > 0.0 { f / t } else { f64::INFINITY };
-        while self.blocks.len() >= 2 {
-            let n = self.blocks.len();
-            let (_, ta, fa) = self.blocks[n - 2];
-            let (_, tb, fb) = self.blocks[n - 1];
-            if rate(tb, fb) <= rate(ta, fa) {
-                break;
-            }
-            self.blocks.pop();
-            let a = self.blocks.last_mut().expect("two blocks");
-            a.1 += tb;
-            a.2 += fb;
-        }
-    }
-
-    fn finish(self) -> Antitone {
-        let (lo, rate) = self
-            .blocks
-            .iter()
-            .map(|&(c, t, f)| (c, if t > 0.0 { (f / t).min(1.0) } else { 1.0 }))
-            .unzip();
-        Antitone { lo, rate }
-    }
-}
-
-pub(crate) struct PepBuilder {
-    k: f64,
-    wrong_peak: AntitoneFit,
-    identity: AntitoneFit,
-}
-
-impl PepBuilder {
-    pub(crate) fn new(totals: [usize; 4]) -> Self {
-        let decoys = totals[MASS_SHIFT as usize] + totals[RT_SHIFT as usize];
-        let targets = totals[TARGET as usize];
-        Self {
-            k: if targets > 0 && decoys > 0 {
-                decoys as f64 / targets as f64
-            } else {
-                0.0
-            },
-            wrong_peak: AntitoneFit::default(),
-            identity: AntitoneFit::default(),
-        }
-    }
-
-    pub(crate) fn visit(&mut self, c: f32, at: [usize; 4]) {
-        if self.k <= 0.0 {
-            return;
-        }
-        let t = at[TARGET as usize] as f64;
-        let d = (at[MASS_SHIFT as usize] + at[RT_SHIFT as usize]) as f64 / self.k;
-        self.wrong_peak.push(c, t, d);
-        self.identity.push(c, t, at[IDENTITY as usize] as f64);
-    }
-
-    pub(crate) fn finish(self) -> Option<PepSteps> {
-        if self.wrong_peak.blocks.is_empty() {
-            return None;
-        }
-        Some(PepSteps {
-            wrong_peak: self.wrong_peak.finish(),
-            identity: self.identity.finish(),
-        })
-    }
-}
-
-struct StratumWalk<'g> {
-    k: f64,
-    t: usize,
-    d: usize,
-    d_id: usize,
-    global: &'g Steps,
-    kappa: f64,
-    running: f64,
-    steps: Steps,
-}
-
-impl<'g> StratumWalk<'g> {
-    fn new(k: f64, local: [usize; 4], global: &'g Steps, kappa: f64) -> Self {
-        Self {
-            k,
-            t: local[TARGET as usize],
-            d: local[MASS_SHIFT as usize] + local[RT_SHIFT as usize],
-            d_id: local[IDENTITY as usize],
-            global,
-            kappa,
-            running: 1.0,
-            steps: Steps::default(),
-        }
-    }
-
-    fn visit(&mut self, c: f32, at: [usize; 4]) {
-        if at.iter().all(|&n| n == 0) {
-            return;
-        }
-        let kappa = self.kappa;
-        let local =
-            ((self.d + 1) as f64 / self.k + self.d_id as f64 + kappa * self.global.at_or_below(c))
-                / (self.t as f64 + kappa).max(1.0);
-        let v = local.min(1.0);
-        if v < self.running || self.steps.at.is_empty() {
-            self.running = self.running.min(v);
-            self.steps.at.push(c);
-            self.steps.q.push(self.running);
-        }
-        self.t -= at[TARGET as usize];
-        self.d -= at[MASS_SHIFT as usize] + at[RT_SHIFT as usize];
-        self.d_id -= at[IDENTITY as usize];
-    }
-
-    fn finish(self) -> Option<Steps> {
-        (!self.steps.at.is_empty()).then_some(self.steps)
-    }
-}
-
-struct SortedMerge<'a> {
-    runs: Vec<Box<dyn Iterator<Item = f32> + 'a>>,
-    heads: Vec<Option<f32>>,
-}
-
-impl<'a> SortedMerge<'a> {
-    fn new(mut runs: Vec<Box<dyn Iterator<Item = f32> + 'a>>) -> Self {
-        let heads = runs.iter_mut().map(|r| r.next()).collect();
-        Self { runs, heads }
-    }
-
-    fn peek(&self) -> Option<f32> {
-        self.heads.iter().flatten().copied().min_by(f32::total_cmp)
-    }
-
-    fn take_equal(&mut self, c: f32) -> usize {
-        let mut n = 0;
-        for (head, run) in self.heads.iter_mut().zip(&mut self.runs) {
-            while *head == Some(c) {
-                n += 1;
-                *head = run.next();
-            }
-        }
-        n
-    }
-}
-
-fn walk_scores(
-    mut by_family: [SortedMerge<'_>; 4],
-    mut visit: impl FnMut(f32, [usize; 4]) -> bool,
-) {
-    loop {
-        let low = by_family
-            .iter()
-            .filter_map(SortedMerge::peek)
-            .min_by(f32::total_cmp);
-        let Some(c) = low else { break };
-        let mut at = [0usize; 4];
-        for (n, s) in at.iter_mut().zip(&mut by_family) {
-            *n = s.take_equal(c);
-        }
-        if !visit(c, at) {
-            break;
-        }
-    }
-}
-
-pub(crate) struct StepsBuilder {
-    walks: [Option<KdecoyWalk>; 4],
-}
-
-struct KdecoyWalk {
-    e: Estimate,
-    k: f64,
-    t: usize,
-    d: usize,
-    d_id: usize,
-    running: f64,
-    steps: Steps,
-    only_at: Option<Vec<f64>>,
-}
-
-impl StepsBuilder {
-    pub fn new(totals: [usize; 4], thresholds: Option<&[f64]>) -> Self {
-        Self {
-            walks: ESTIMATES.map(|e| {
-                let total = |f: u8| if e.keeps(f) { totals[f as usize] } else { 0 };
-                let targets = total(TARGET);
-                let decoys = total(MASS_SHIFT) + total(RT_SHIFT);
-                (targets > 0 && decoys > 0).then(|| KdecoyWalk {
-                    e,
-                    k: decoys as f64 / targets as f64,
-                    t: targets,
-                    d: decoys,
-                    d_id: total(IDENTITY),
-                    running: 1.0,
-                    steps: Steps::default(),
-                    only_at: thresholds
-                        .filter(|_| e != Estimate::Pooled)
-                        .map(<[f64]>::to_vec),
-                })
-            }),
-        }
-    }
-
-    pub(crate) fn visit(&mut self, c: f32, at: [usize; 4]) {
-        for w in self.walks.iter_mut().flatten() {
-            let kept = |f: usize| w.e.keeps(f as u8);
-            if !(0..4).any(|f| kept(f) && at[f] > 0) {
-                continue;
-            }
-            let tf = w.t.max(1) as f64;
-            let v = ((w.d + 1) as f64 / (w.k * tf) + w.d_id as f64 / tf).min(1.0);
-            if v < w.running || w.steps.at.is_empty() {
-                let before = w.running;
-                w.running = w.running.min(v);
-                let kept = match &w.only_at {
-                    None => true,
-                    Some(ts) => {
-                        w.steps.at.is_empty() || ts.iter().any(|&t| w.running <= t && before > t)
-                    }
-                };
-                if kept {
-                    w.steps.at.push(c);
-                    w.steps.q.push(w.running);
-                }
-            }
-            for (f, &n) in at.iter().enumerate() {
-                if !kept(f) {
-                    continue;
-                }
-                match f as u8 {
-                    TARGET => w.t -= n,
-                    IDENTITY => w.d_id -= n,
-                    _ => w.d -= n,
-                }
-            }
-        }
-    }
-
-    pub fn finish(self) -> [Option<Steps>; 4] {
-        self.walks.map(|w| w.map(|w| w.steps))
-    }
-}
-
 #[cfg(test)]
 fn kdecoy_steps(by_family: &[Vec<f32>; 4], e: Estimate) -> Option<Steps> {
-    let mut builder = StepsBuilder::new([0, 1, 2, 3].map(|f| by_family[f].len()), None);
+    let mut builder = steps_builder([0, 1, 2, 3].map(|f| by_family[f].len()), None);
     let streams = [0, 1, 2, 3].map(|f| {
         SortedMerge::new(vec![
             Box::new(by_family[f].iter().copied()) as Box<dyn Iterator<Item = f32>>
@@ -971,7 +541,7 @@ fn kdecoy_steps(by_family: &[Vec<f32>; 4], e: Estimate) -> Option<Steps> {
 }
 
 pub struct QValues {
-    seed: u64,
+    folds: HashedFolds,
     strata: usize,
     steps: Vec<[Option<Steps>; 4]>,
     stratum_steps: Vec<Vec<Option<Steps>>>,
@@ -985,7 +555,7 @@ pub struct QValues {
 impl QValues {
     pub fn pep(&self, precursor: u32, family: u32, score: Option<f32>) -> Option<f64> {
         let s = score.filter(|s| s.is_finite())?;
-        let fold = fold_of(precursor, self.seed);
+        let fold = self.folds.fold_of(precursor as u64);
         let (wrong_peak, identity) = self.peps.get(fold)?.as_ref()?.of(s);
         let stratum = unpack_family(family).1.min(self.strata - 1);
         let beta = self
@@ -995,6 +565,10 @@ impl QValues {
             .copied()
             .unwrap_or(0.0);
         Some((sigmoid(logit(wrong_peak) + beta) + identity).min(1.0))
+    }
+
+    pub fn fold_map(&self) -> FoldMapId {
+        self.folds.id()
     }
 
     pub fn steps(&self) -> usize {
@@ -1044,7 +618,7 @@ impl QValues {
         if !e.keeps(family) {
             return None;
         }
-        let fold = fold_of(precursor, self.seed);
+        let fold = self.folds.fold_of(precursor as u64);
         if e == Estimate::Pooled {
             if let Some(Some(steps)) = self.stratum_steps_of(fold, stratum) {
                 return Some(steps.of_member(s));
@@ -1062,7 +636,7 @@ impl QValues {
 
     pub fn pseudo_q(&self, precursor: u32, family: u32, score: Option<f32>) -> Option<f64> {
         let s = score?;
-        let fold = fold_of(precursor, self.seed);
+        let fold = self.folds.fold_of(precursor as u64);
         if let Some(Some(steps)) = self.stratum_steps_of(fold, unpack_family(family).1) {
             return Some(steps.at_or_below(s));
         }

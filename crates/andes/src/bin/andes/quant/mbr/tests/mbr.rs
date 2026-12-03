@@ -264,7 +264,7 @@ fn identified_decoys_are_the_transfer_probes_at_the_identified_prior() {
     };
     let wp = WidthPrior::from_fits(Vec::new(), &scales);
     let entry = fx.lib.entries.iter().find(|e| e.precursor == 4).unwrap();
-    let off = PairGate::new(&TransferSelection::OFF, &fx.lib);
+    let off = PairGate::new(&TransferSelection::OFF, &fx.lib, 1);
     let (rows, _, _) = entry_rows(
         entry,
         1,
@@ -415,6 +415,36 @@ fn with_entry(lib: &Library, p: u32, f: impl Fn(&mut LibraryEntry)) -> Library {
     let mut lib = lib.clone();
     f(lib.entries.iter_mut().find(|e| e.precursor == p).unwrap());
     lib
+}
+
+#[test]
+fn the_candidate_gate_keeps_a_pair_only_when_a_neighbour_run_identified_the_precursor() {
+    let fx = fixture(false);
+    let entry = fx.lib.entries[0].clone();
+    let with_donors = |donors: Vec<u16>| LibraryEntry {
+        donors,
+        ..entry.clone()
+    };
+    let gate = PairGate {
+        min_donors: 1,
+        neighbours: vec![2, 5, 9],
+    };
+    assert!(gate.keeps(&with_donors(vec![0, 5]), 1));
+    assert!(!gate.keeps(&with_donors(vec![0, 1, 3]), 1));
+    assert!(!gate.keeps(&with_donors(vec![2]), 0));
+    let all = PairGate {
+        min_donors: 1,
+        neighbours: Vec::new(),
+    };
+    assert!(all.keeps(&with_donors(vec![0, 1, 3]), 1));
+}
+
+#[test]
+fn a_study_of_at_most_21_runs_keeps_every_pair() {
+    let fx = fixture(false);
+    assert!(fx.lib.alignment.maps.len() <= CANDIDATE_NEIGHBOURS + 1);
+    let gate = PairGate::new(&TransferSelection::OFF, &fx.lib, 1);
+    assert!(gate.neighbours.is_empty());
 }
 
 fn without(all: &[ExtractRow], skipped: &[(u32, u16)]) -> Vec<ExtractRow> {

@@ -4,7 +4,7 @@
 //! Decoding gives back, bit for bit, the normalised row that the rows in memory hold, with
 //! fewer bytes to read in each pass over spilled rows.
 
-use crate::normalize::Norm;
+use crate::norm::Norm;
 use crate::store::Store;
 use std::sync::Mutex;
 
@@ -63,7 +63,7 @@ impl Span {
     }
 }
 
-pub(crate) struct RowCodec {
+pub struct RowCodec {
     nfeat: usize,
     stride: usize,
     coded: Vec<usize>,
@@ -74,7 +74,7 @@ pub(crate) struct RowCodec {
 
 impl RowCodec {
     /// The layout of `store`'s rows normalised with `norm`, from one pass over the store.
-    pub(crate) fn scan(store: &Store, norm: &Norm, stride: usize) -> RowCodec {
+    pub fn scan(store: &Store, norm: &Norm, stride: usize) -> RowCodec {
         let nf = store.nfeat();
         let all = Mutex::new(vec![Span::new(); nf]);
         store.par_for_each_block(|_, block| {
@@ -116,12 +116,12 @@ impl RowCodec {
     }
 
     /// Bytes of one written row.
-    pub(crate) fn width(&self) -> usize {
+    pub fn width(&self) -> usize {
         self.coded.len() + 4 * self.plain.len()
     }
 
     /// Features written as one byte.
-    pub(crate) fn coded(&self) -> usize {
+    pub fn coded(&self) -> usize {
         self.coded.len()
     }
 
@@ -186,7 +186,7 @@ mod tests {
             mean: vec![1.3, 140.0, 0.9, -0.1, 3.0, 0.7],
             inv_sd: vec![0.37, 0.011, 1.7, 0.66, 1.0, 2.3],
         };
-        let stride = crate::svm::stride_for(nf + 1);
+        let stride = crate::matrix::stride_for(nf + 1);
         let c = RowCodec::scan(&store, &norm, stride);
         assert_eq!(c.coded, vec![0, 4]);
         assert_eq!(c.width(), 2 + 4 * 4);

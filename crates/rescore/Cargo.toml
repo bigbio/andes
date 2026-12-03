@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+learn = { path = "../learn" }
 log = { workspace = true }
 rayon = "1.10"
 

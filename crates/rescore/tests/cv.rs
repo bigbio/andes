@@ -128,6 +128,15 @@ fn cv_deterministic_across_threads() {
     }
     assert_eq!(bits(&a.test_scores), bits(&b.test_scores));
     assert!(a.test_scores.iter().all(|s| s.is_finite()));
+    for res in [&a, &b] {
+        assert!(!res.fits.is_empty());
+        assert!(res.fits.iter().all(|r| r.task == "rescore" && r.rows > 0));
+        assert!(res.fits.windows(2).all(|p| p[0].round <= p[1].round));
+    }
+    let order = |res: &CvResult| -> Vec<(usize, usize, usize)> {
+        res.fits.iter().map(|r| (r.round, r.fold, r.member)).collect()
+    };
+    assert_eq!(order(&a), order(&b));
 }
 
 #[test]

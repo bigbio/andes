@@ -140,7 +140,7 @@ fn folds_group_by_precursor() {
     let mut fold_of_precursor = std::collections::HashMap::new();
     let mut sizes = [0usize; N_FOLDS];
     for r in &rows {
-        let f = fold_of(r.precursor, 7);
+        let f = transfer_folds(7).fold_of(u64::from(r.precursor));
         assert!(f < N_FOLDS);
         let first = *fold_of_precursor.entry(r.precursor).or_insert(f);
         assert_eq!(first, f, "precursor {} spans folds", r.precursor);
@@ -150,7 +150,9 @@ fn folds_group_by_precursor() {
     }
     assert!(sizes.iter().all(|&s| s > 150), "fold sizes {sizes:?}");
     let moved = (0..600u32)
-        .filter(|&p| fold_of(p, 7) != fold_of(p, 8))
+        .filter(|&p| {
+            transfer_folds(7).fold_of(u64::from(p)) != transfer_folds(8).fold_of(u64::from(p))
+        })
         .count();
     assert!(moved > 200, "the seed changes {moved} of 600 folds");
 }
@@ -176,11 +178,11 @@ fn fdr_degenerate_inputs_yield_none() {
     let seed = 5;
     let mixed: Vec<FdrRow> = rows(600, 3.0, &[1, 2], 4)
         .into_iter()
-        .filter(|r| !(r.is_decoy && fold_of(r.precursor, seed) == 0))
+        .filter(|r| !(r.is_decoy && transfer_folds(seed).fold_of(u64::from(r.precursor)) == 0))
         .collect();
     let r = transfer_fdr(&mixed, seed);
     for (row, q) in mixed.iter().zip(&r.result.q) {
-        if fold_of(row.precursor, seed) == 0 {
+        if transfer_folds(seed).fold_of(u64::from(row.precursor)) == 0 {
             assert!(q.is_none(), "one-class fold row got q {q:?}");
         }
     }
@@ -204,7 +206,7 @@ fn q_values_are_monotone_in_score_within_a_fold() {
     let mut by_fold: Vec<Vec<(f32, f64)>> = vec![Vec::new(); N_FOLDS];
     for (i, row) in rows.iter().enumerate() {
         if let Some(q) = r.q[i] {
-            by_fold[fold_of(row.precursor, 3)].push((r.score[i], q));
+            by_fold[transfer_folds(3).fold_of(u64::from(row.precursor))].push((r.score[i], q));
         }
     }
     for f in by_fold.iter_mut() {
@@ -452,10 +454,10 @@ fn bagged_scores_are_the_mean_of_the_members() {
     let precursors: Vec<u32> = rows.iter().map(|r| r.precursor).collect();
     let mut got = Vec::new();
     bagged.score(&precursors, &xs, &mut got);
-    for (fold, members) in bagged.models.iter().enumerate() {
+    for (fold, members) in bagged.fitted.models.iter().enumerate() {
         assert_eq!(members.len(), 3);
         for (i, r) in rows.iter().enumerate() {
-            if fold_of(r.precursor, 4) != fold {
+            if transfer_folds(4).fold_of(u64::from(r.precursor)) != fold {
                 continue;
             }
             let sum: f32 = members.iter().map(|m| m.predict_value(&r.x)).sum();
@@ -467,7 +469,7 @@ fn bagged_scores_are_the_mean_of_the_members() {
             );
         }
     }
-    let m = &bagged.models[0];
+    let m = &bagged.fitted.models[0];
     assert_ne!(
         m[0].predict_value(&rows[0].x),
         m[1].predict_value(&rows[0].x)
@@ -551,11 +553,11 @@ fn training_sample_wants_what_push_keeps() {
 #[test]
 fn training_sample_keeps_whole_precursors_whatever_the_order() {
     let rows = rows(3000, 1.0, &[1, 2], 5);
-    let mut a: TrainingSample<usize> = TrainingSample::new(2500, 42);
+    let mut a: TrainingSample<usize, FdrRow> = TrainingSample::new(2500, 42);
     for (i, r) in rows.iter().enumerate() {
         a.push(i, r.precursor as u64, r.clone());
     }
-    let mut b: TrainingSample<usize> = TrainingSample::new(2500, 42);
+    let mut b: TrainingSample<usize, FdrRow> = TrainingSample::new(2500, 42);
     for (i, r) in rows.iter().enumerate().rev() {
         b.push(i, r.precursor as u64, r.clone());
     }
@@ -573,7 +575,7 @@ fn training_sample_keeps_whole_precursors_whatever_the_order() {
         *per.entry(r.precursor).or_default() += 1;
     }
     assert!(per.values().all(|&c| c == 3));
-    let mut all: TrainingSample<usize> = TrainingSample::new(10_000, 42);
+    let mut all: TrainingSample<usize, FdrRow> = TrainingSample::new(10_000, 42);
     for (i, r) in rows.iter().enumerate() {
         all.push(i, r.precursor as u64, r.clone());
     }
@@ -585,6 +587,7 @@ fn the_transfer_classifier_differs_from_the_default_trainer_in_its_learning_rate
     let (t, d) = (transfer_train_params(), TrainParams::default());
     assert_eq!(t.learning_rate, TRANSFER_LEARNING_RATE);
     assert!(t.learning_rate > d.learning_rate);
+    assert!(t.allow_degenerate && !d.allow_degenerate);
     assert_eq!(
         (t.n_rounds, t.max_depth, t.n_bins, t.early_stop_rounds),
         (d.n_rounds, d.max_depth, d.n_bins, d.early_stop_rounds)
@@ -668,4 +671,70 @@ fn shrinkage_follows_the_between_stratum_spread() {
     let alike = [(5000.0, 52.0), (5000.0, 48.0), (5000.0, 50.0)];
     assert!(stratum_kappa(&alike, 1.0).is_infinite());
     assert!(stratum_kappa(&[(100.0, 1.0)], 1.0).is_infinite());
+}
+
+#[test]
+fn held_out_scores_of_another_fold_map_are_not_merged() {
+    let mut a = FoldScores::new(1);
+    a.add(0, 0, Some(1.0));
+    assert!(a.merge(FoldScores::new(2)).is_err());
+    assert!(a.merge(FoldScores::new(1)).is_ok());
+    let models = train_folds(&[], 1);
+    assert_eq!(a.finish(&[]).fold_map(), models.fold_map());
+    assert_ne!(FoldScores::new(2).finish(&[]).fold_map(), models.fold_map());
+}
+
+/// Rows of `n` precursors, each with a mass-shift and an RT-shift decoy, whose targets are
+/// kept only for the precursors in fold `fold` of `seed`'s fold map.
+fn targets_in_one_fold(n: u32, fold: usize, seed: u64) -> Vec<FdrRow> {
+    rows(n, 3.0, &[1, 2], 13)
+        .into_iter()
+        .filter(|r| r.is_decoy || transfer_folds(seed).fold_of(u64::from(r.precursor)) == fold)
+        .collect()
+}
+
+#[test]
+fn single_class_fold_message_is_unchanged() {
+    let seed = 2;
+    let rows = targets_in_one_fold(600, 0, seed);
+    let n = rows
+        .iter()
+        .filter(|r| transfer_folds(seed).fold_of(u64::from(r.precursor)) != 0)
+        .count();
+    assert!(n > 0);
+    let models = train_folds(&rows, seed);
+    assert_eq!(
+        models.failed_folds[0],
+        format!("fold 0: training rows are single-class (0 targets of {n})")
+    );
+}
+
+#[test]
+fn partial_member_failure_averages_the_rest() {
+    let seed = 6;
+    let whole = rows(600, 3.0, &[1, 2], 17);
+    let lopsided = targets_in_one_fold(600, 2, seed);
+    let bagged = train_bagged_folds(
+        &[whole.as_slice(), lopsided.as_slice()],
+        seed,
+        &transfer_train_params(),
+    );
+    assert!(bagged.failed_folds.is_empty(), "{:?}", bagged.failed_folds);
+    assert_eq!(bagged.fitted.models[2].len(), 1);
+    let alone = train_bagged_folds(&[whole.as_slice()], seed, &transfer_train_params());
+    let precursors: Vec<u32> = whole.iter().map(|r| r.precursor).collect();
+    let xs: Vec<&[f32]> = whole.iter().map(|r| r.x.as_slice()).collect();
+    let (mut got, mut want) = (Vec::new(), Vec::new());
+    bagged.score(&precursors, &xs, &mut got);
+    alone.score(&precursors, &xs, &mut want);
+    let mut in_fold = 0;
+    for (i, p) in precursors.iter().enumerate() {
+        if transfer_folds(seed).fold_of(u64::from(*p)) != 2 {
+            continue;
+        }
+        in_fold += 1;
+        assert!(got[i].is_some());
+        assert_eq!(got[i].map(f32::to_bits), want[i].map(f32::to_bits));
+    }
+    assert!(in_fold > 0);
 }

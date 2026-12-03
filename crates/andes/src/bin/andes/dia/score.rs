@@ -9,7 +9,11 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use model_train::gbdt::train::{train_gbdt_from, Dataset, TrainParams, MIN_VAL_AUC};
+use learn::folds::{HashMix, HashedFolds};
+use learn::seed::{Purpose, SeedScheme, Seeds};
+use learn::train::{train, OnFailure, Round, RoundReport, Sample, Schedule, Select};
+use model_train::gbdt::learner::Gbdt;
+use model_train::gbdt::train::{TrainParams, MIN_VAL_AUC};
 use output::dia::pass2::Pass2Table;
 use output::PercolatorPsm;
 use rayon::prelude::*;
@@ -153,6 +157,83 @@ pub(crate) struct LearnedScore {
     pub(crate) degenerate_folds: usize,
 }
 
+/// The rows of the learned score, read in place: row-major `x` with `nf` columns, a row's key
+/// decides its fold, and its sampling group is the key's protein half (`key >> 32`).
+struct ScoreRows<'a> {
+    x: &'a [f32],
+    nf: usize,
+    target: &'a [bool],
+    key: &'a [u64],
+}
+
+impl Sample for ScoreRows<'_> {
+    fn len(&self) -> usize {
+        self.target.len()
+    }
+
+    fn nf(&self) -> usize {
+        self.nf
+    }
+
+    fn row(&self, i: usize) -> &[f32] {
+        &self.x[i * self.nf..(i + 1) * self.nf]
+    }
+
+    fn unit(&self, i: usize) -> u64 {
+        self.key[i]
+    }
+
+    fn is_target(&self, i: usize) -> bool {
+        self.target[i]
+    }
+
+    fn group(&self, i: usize) -> u32 {
+        (self.key[i] >> 32) as u32
+    }
+}
+
+/// The rounds of the learned score: round 0 trains cold on every target, each later round
+/// continues its fold's previous model on the targets at its `ROUND_Q` cut.
+fn score_rounds() -> Vec<Round> {
+    ROUND_Q
+        .iter()
+        .enumerate()
+        .map(|(round, &q)| Round {
+            select: if round == 0 {
+                Select::AllTargets
+            } else {
+                Select::TargetsAtQ(q)
+            },
+            warm: round > 0,
+        })
+        .collect()
+}
+
+/// Logs how a round of the learned score went: its degenerate folds, or its targets at
+/// q <= 0.01 out of fold.
+fn log_round(r: &RoundReport<'_>, target: &[bool]) {
+    let round = r.round;
+    if let Some(first) = r.failed.first() {
+        log::info!(
+            target: "dia",
+            "learned score round {round}: {} of {FOLDS} folds degenerate ({first}); {}",
+            r.failed.len(),
+            if round == 0 {
+                format!("{GB_COLUMN} left out of the precursor PIN")
+            } else {
+                format!("keeping the round {} score", round - 1)
+            }
+        );
+    } else if let Some(q) = r.q {
+        log::info!(
+            target: "dia",
+            "learned score round {round}: {} targets at q <= 0.01 (out of fold) [{:.2}s]",
+            (0..target.len()).filter(|&i| target[i] && q[i] <= 0.01).count(),
+            r.elapsed.as_secs_f64()
+        );
+    }
+}
+
 /// Out-of-fold learned score of every row: the raw boosted margin (log-odds), the same scale in
 /// every fold. `x` is row-major with `names.len()` columns. A round with a degenerate fold ends
 /// the training: the previous round's score is kept, or none after the first round.
@@ -163,98 +244,55 @@ pub(crate) fn learned_score(
     key: &[u64],
     seed: u64,
 ) -> LearnedScore {
-    let n = target.len();
-    let nf = names.len();
     let p = params();
-    let min_pos = min_fold_positives(&p);
-    let fold: Vec<u64> = key
-        .iter()
-        .map(|k| (k ^ seed).wrapping_mul(0x9e37_79b9_7f4a_7c15) % FOLDS)
-        .collect();
-    let mut positive: Vec<bool> = target.to_vec();
-    let mut kept: Option<Vec<f32>> = None;
-    let mut degenerate_folds = 0usize;
-    let mut prev: Vec<Vec<scoring_crate::gbdt::Tree>> = vec![Vec::new(); FOLDS as usize];
-    for (round, &round_q) in ROUND_Q.iter().enumerate() {
-        let t_round = std::time::Instant::now();
-        type Fit = (Vec<(usize, f32)>, Vec<scoring_crate::gbdt::Tree>);
-        let fits: Vec<Result<Fit, String>> = (0..FOLDS)
-            .into_par_iter()
-            .map(|f| {
-                let train: Vec<usize> = (0..n)
-                    .filter(|&i| fold[i] != f && (!target[i] || positive[i]))
-                    .collect();
-                let n_pos = train.iter().filter(|&&i| target[i]).count();
-                if n_pos < min_pos {
-                    return Err(format!("fold {f}: {n_pos} positives < {min_pos}"));
-                }
-                let ds = Dataset {
-                    x: train
-                        .iter()
-                        .flat_map(|&i| x[i * nf..(i + 1) * nf].iter().copied())
-                        .collect(),
-                    y: train.iter().map(|&i| u8::from(target[i])).collect(),
-                    groups: train.iter().map(|&i| (key[i] >> 32) as u32).collect(),
-                    n_features: nf,
-                    feature_names: names.to_vec(),
-                };
-                let mut pr = params();
-                if round > 0 {
-                    pr.n_rounds = WARM_ROUNDS;
-                }
-                let init = prev[f as usize].clone();
-                let m = train_gbdt_from(&ds, &pr, seed ^ (round as u64) << 8 ^ f, init)
-                    .map_err(|e| format!("fold {f}: {e:?}"))?;
-                let held: Vec<usize> = (0..n).filter(|&i| fold[i] == f).collect();
-                let out: Vec<(usize, f32)> = held
-                    .into_par_iter()
-                    .map(|i| (i, m.predict_value(&x[i * nf..(i + 1) * nf])))
-                    .collect();
-                if out.len() > 1 && out.iter().all(|&(_, s)| s == out[0].1) {
-                    return Err(format!("fold {f}: constant score"));
-                }
-                Ok((out, m.trees.clone()))
-            })
-            .collect();
-        let bad: Vec<&String> = fits.iter().filter_map(|r| r.as_ref().err()).collect();
-        if !bad.is_empty() {
-            degenerate_folds += bad.len();
-            log::info!(
+    let min_positives = min_fold_positives(&p);
+    let seeds = Seeds {
+        root: seed,
+        scheme: SeedScheme::DiaV1,
+    };
+    let folds = HashedFolds {
+        k: FOLDS as usize,
+        seed: seeds.of(Purpose::Folds),
+        mix: HashMix::GoldenMul,
+    };
+    let report = |r: &RoundReport<'_>| log_round(r, target);
+    let sched = Schedule {
+        task: "dia",
+        rounds: score_rounds(),
+        on_failure: OnFailure::StopKeepPrevious,
+        q: &tdc_q,
+        feature_names: names,
+        held: true,
+        min_positives,
+        reject_constant: true,
+        on_round: Some(&report),
+    };
+    let gbdt = Gbdt {
+        params: p,
+        warm_rounds: Some(WARM_ROUNDS),
+        require_trees: false,
+    };
+    let rows = ScoreRows {
+        x,
+        nf: names.len(),
+        target,
+        key,
+    };
+    match train(&gbdt, std::slice::from_ref(&rows), folds, &sched, &seeds) {
+        Ok(fitted) => LearnedScore {
+            degenerate_folds: fitted.failed.len(),
+            score: fitted.held,
+        },
+        Err(e) => {
+            log::warn!(
                 target: "dia",
-                "learned score round {round}: {} of {FOLDS} folds degenerate ({}); {}",
-                bad.len(),
-                bad[0],
-                if round == 0 {
-                    format!("{GB_COLUMN} left out of the precursor PIN")
-                } else {
-                    format!("keeping the round {} score", round - 1)
-                }
+                "learned score not trained ({e}); {GB_COLUMN} left out of the precursor PIN"
             );
-            break;
-        }
-        let mut score = vec![0f32; n];
-        for (f, (rows, trees)) in fits.into_iter().flatten().enumerate() {
-            for (i, s) in rows {
-                score[i] = s;
+            LearnedScore {
+                score: None,
+                degenerate_folds: 0,
             }
-            prev[f] = trees;
         }
-        let q = tdc_q(&score, target);
-        let cut = ROUND_Q.get(round + 1).copied().unwrap_or(round_q);
-        for i in 0..n {
-            positive[i] = target[i] && q[i] <= cut;
-        }
-        log::info!(
-            target: "dia",
-            "learned score round {round}: {} targets at q <= 0.01 (out of fold) [{:.2}s]",
-            (0..n).filter(|&i| target[i] && q[i] <= 0.01).count(),
-            t_round.elapsed().as_secs_f64()
-        );
-        kept = Some(score);
-    }
-    LearnedScore {
-        score: kept,
-        degenerate_folds,
     }
 }
 
@@ -964,6 +1002,61 @@ mod tests {
         assert_no_constant_fold(&s, &key, 7);
     }
 
+    #[test]
+    fn degenerate_second_round_keeps_first_round_score() {
+        let n = 6000u64;
+        let target: Vec<bool> = (0..n).map(|i| mix(i) % 2 == 0).collect();
+        let key: Vec<u64> = (0..n).map(|i| mix(i + 77_777)).collect();
+        let x: Vec<f32> = (0..n as usize)
+            .map(|i| {
+                let strong = target[i] && mix(i as u64 + 9) % 5 < 2;
+                (mix(i as u64 + 5_000_000) % 100) as f32 + if strong { 1000.0 } else { 0.0 }
+            })
+            .collect();
+        let names = ["signal".to_string()];
+        let r = learned_score(&x, &names, &target, &key, 7);
+        let s = r.score.expect("round 0 trains on every target");
+        assert!(r.degenerate_folds > 0, "round 1 has too few positives in a fold");
+        let p = params();
+        let seeds = Seeds {
+            root: 7,
+            scheme: SeedScheme::DiaV1,
+        };
+        let folds = HashedFolds {
+            k: FOLDS as usize,
+            seed: seeds.of(Purpose::Folds),
+            mix: HashMix::GoldenMul,
+        };
+        let sched = Schedule {
+            task: "dia",
+            rounds: score_rounds().into_iter().take(1).collect(),
+            on_failure: OnFailure::StopKeepPrevious,
+            q: &tdc_q,
+            feature_names: &names,
+            held: true,
+            min_positives: min_fold_positives(&p),
+            reject_constant: true,
+            on_round: None,
+        };
+        let gbdt = Gbdt {
+            params: p,
+            warm_rounds: Some(WARM_ROUNDS),
+            require_trees: false,
+        };
+        let rows = ScoreRows {
+            x: &x,
+            nf: 1,
+            target: &target,
+            key: &key,
+        };
+        let first = train(&gbdt, std::slice::from_ref(&rows), folds, &sched, &seeds)
+            .unwrap()
+            .held
+            .unwrap();
+        let bits = |v: &[f32]| v.iter().map(|s| s.to_bits()).collect::<Vec<u32>>();
+        assert_eq!(bits(&s), bits(&first), "the round 0 score is kept");
+    }
+
     fn pass1_pin(dir: &Path) -> PathBuf {
         let pin = dir.join("run.pin");
         std::fs::write(
@@ -1152,5 +1245,126 @@ mod tests {
     #[test]
     fn min_fold_positives_follows_the_auc_gate() {
         assert_eq!(min_fold_positives(&params()), 910);
+    }
+
+    /// FNV-1a digest of the bits of every `dia_gb_score` of the learned-score golden.
+    const DIA_GB_SCORE_DIGEST: u64 = 0x4c35dc1aacda00ab;
+
+    /// FNV-1a digest of every byte of the precursor PIN of the learned-score golden.
+    const DIA_PRECURSOR_PIN_DIGEST: u64 = 0xd906b6b14465327f;
+
+    fn unit(i: u64) -> f32 {
+        ((mix(i) >> 11) as f64 / (1u64 << 53) as f64) as f32
+    }
+
+    /// 15,000 precursors in target-decoy pairs, one protein a pair; 60 % of the targets carry
+    /// signal on two of four features, so every fold keeps about 3,000 target positives in
+    /// its training rows in every round.
+    fn golden_pass2() -> Pass2Table {
+        const ALPHABET: &[u8] = b"ACDEFGHKLMNPQRSTVWY";
+        let n = 15_000u64;
+        let decoy: Vec<bool> = (0..n).map(|i| i % 2 == 1).collect();
+        let strong: Vec<bool> = (0..n).map(|i| i % 2 == 0 && mix(i + 11) % 5 < 3).collect();
+        let noise = |i: u64, k: u64| {
+            unit(i * 8 + k) + unit(i * 8 + k + 1) + unit(i * 8 + k + 2) - 1.5
+        };
+        let shift = |i: u64, by: f32| if strong[i as usize] { by } else { 0.0 };
+        let seq: Vec<String> = (0..n)
+            .map(|i| {
+                let len = 7 + mix(i + 21) % 14;
+                (0..len)
+                    .map(|j| ALPHABET[(mix(i * 31 + j) % 19) as usize] as char)
+                    .collect()
+            })
+            .collect();
+        Pass2Table {
+            spec_id: (0..n).map(|i| format!("s{i}")).collect(),
+            run: vec![0; n as usize],
+            charge: (0..n).map(|i| 2 + (mix(i + 3) % 3) as u8).collect(),
+            peptide: seq.iter().map(|s| format!("K.{s}.R")).collect(),
+            proteins: (0..n)
+                .map(|i| {
+                    let p = if decoy[i as usize] { "XXX_P" } else { "P" };
+                    format!("{p}{}", i / 2)
+                })
+                .collect(),
+            prec_mz: (0..n).map(|i| 400.0 + 800.0 * f64::from(unit(i + 99))).collect(),
+            features: vec![
+                (
+                    "p2_llr".to_string(),
+                    (0..n).map(|i| 2.0 * noise(i, 0) + shift(i, 4.0)).collect(),
+                ),
+                (
+                    "p2_corr".to_string(),
+                    (0..n).map(|i| noise(i, 3) + shift(i, 1.5)).collect(),
+                ),
+                ("p2_rt".to_string(), (0..n).map(|i| noise(i, 5)).collect()),
+                ("p2_frac".to_string(), (0..n).map(|i| unit(i + 7_000_000)).collect()),
+            ],
+            seq,
+            decoy,
+            ..Default::default()
+        }
+    }
+
+    /// A pass-1 PIN with a row for every fourth precursor of `t`.
+    fn golden_pass1(dir: &Path, t: &Pass2Table) -> PathBuf {
+        let pin = dir.join("run.pin");
+        let mut text = String::from(
+            "SpecId\tLabel\tScanNr\tFileName\tdia_llr\tx\tcharge2\tcharge3\tcharge4\tPeptide\tProteins\n",
+        );
+        for i in (0..t.len()).step_by(4) {
+            let z = |c: u8| u8::from(t.charge[i] == c);
+            text.push_str(&format!(
+                "{}\t{}\t{}\trun\t{:.3}\t{:.3}\t{}\t{}\t{}\t{}\t{}\n",
+                t.spec_id[i],
+                if t.decoy[i] { -1 } else { 1 },
+                i + 1,
+                t.features[0].1[i] + 0.5,
+                unit(i as u64 + 123_456),
+                z(2),
+                z(3),
+                z(4),
+                t.peptide[i],
+                t.proteins[i]
+            ));
+        }
+        std::fs::write(&pin, text).unwrap();
+        pin
+    }
+
+    fn score_bits(l: &Learned) -> Vec<u32> {
+        let s = l.learned.score.as_ref().expect("every round trains");
+        s.iter().map(|v| v.to_bits()).collect()
+    }
+
+    #[test]
+    fn the_learned_score_and_precursor_pin_match_their_golden() {
+        let t = golden_pass2();
+        let seed = 42;
+        let pool = |n: usize| rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap();
+        let wide = pool(8).install(|| learn(&t, &[], seed));
+        let one = pool(1).install(|| learn(&t, &[], seed));
+        assert_eq!(wide.learned.degenerate_folds, 0, "all three rounds train");
+        assert_eq!(score_bits(&wide), score_bits(&one), "learned score at 8 vs 1 thread");
+        let bits = score_bits(&wide);
+        let score_digest = model::hash::fnv1a64_extend(
+            model::hash::FNV1A64_OFFSET,
+            bits.iter().flat_map(|b| b.to_le_bytes()),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let pin = golden_pass1(dir.path(), &t);
+        let out = dir.path().join("run.precursor.pin");
+        let ids = write_precursor_pin_with(&pin, &out, &t, &[], seed, &HashSet::new(), Some(wide))
+            .unwrap();
+        assert!(ids.learned && ids.degenerate_folds == 0);
+        let bytes = std::fs::read(&out).unwrap();
+        let pin_digest = model::hash::fnv1a64_extend(model::hash::FNV1A64_OFFSET, &bytes);
+        assert_eq!(
+            (score_digest, pin_digest),
+            (DIA_GB_SCORE_DIGEST, DIA_PRECURSOR_PIN_DIGEST),
+            "pin:\nconst DIA_GB_SCORE_DIGEST: u64 = {score_digest:#018x};\n\
+             const DIA_PRECURSOR_PIN_DIGEST: u64 = {pin_digest:#018x};"
+        );
     }
 }

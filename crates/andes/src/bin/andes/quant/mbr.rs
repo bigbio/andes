@@ -38,6 +38,8 @@ pub(crate) struct ExtractCounts {
     pub pseudo_other_component: usize,
     pub other_component: usize,
     pub not_selected: usize,
+    /// Transfer pairs skipped because none of the run's most similar runs identified the precursor.
+    pub no_neighbour_donor: usize,
     pub consensus_peak: usize,
     pub consensus_peak_decoys: usize,
     pub width_fits: usize,
@@ -95,6 +97,7 @@ impl ExtractCounts {
         self.pseudo_other_component += o.pseudo_other_component;
         self.other_component += o.other_component;
         self.not_selected += o.not_selected;
+        self.no_neighbour_donor += o.no_neighbour_donor;
         self.consensus_peak += o.consensus_peak;
         self.consensus_peak_decoys += o.consensus_peak_decoys;
     }
@@ -141,21 +144,49 @@ impl Default for TransferSelection {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+/// Runs most similar to the receiving run whose identifications make a transfer candidate: a
+/// precursor is extracted in a run only when at least one of these runs identified it. A study
+/// with no more runs than this plus the receiving run keeps every pair.
+pub(crate) const CANDIDATE_NEIGHBOURS: usize = crate::quant::finalize::index::PRIOR_NEIGHBOURS;
+
+#[derive(Debug, Clone)]
 struct PairGate {
     min_donors: u16,
+    /// The receiving run's `CANDIDATE_NEIGHBOURS` most similar runs, sorted; empty keeps every pair.
+    neighbours: Vec<u16>,
 }
 
 impl PairGate {
-    fn new(sel: &TransferSelection, lib: &Library) -> Self {
+    fn new(sel: &TransferSelection, lib: &Library, run: u16) -> Self {
         let aligned = lib.alignment.maps.iter().filter(|m| m.is_some()).count();
+        let runs = lib.alignment.maps.len();
+        let neighbours = if runs > CANDIDATE_NEIGHBOURS + 1 {
+            crate::quant::finalize::index::neighbours_of(lib, runs, run, CANDIDATE_NEIGHBOURS)
+        } else {
+            Vec::new()
+        };
         PairGate {
             min_donors: sel.min_donors(aligned),
+            neighbours,
         }
     }
 
-    fn keeps(&self, _e: &LibraryEntry, other_donors: u16) -> bool {
+    #[cfg(test)]
+    fn keeps(&self, e: &LibraryEntry, other_donors: u16) -> bool {
+        self.selects(other_donors) && self.near(e)
+    }
+
+    /// Whether the transfer selection keeps an entry with `other_donors` donor runs.
+    fn selects(&self, other_donors: u16) -> bool {
         other_donors >= self.min_donors
+    }
+
+    /// Whether one of the receiving run's most similar runs identified the entry.
+    fn near(&self, e: &LibraryEntry) -> bool {
+        self.neighbours.is_empty()
+            || e.donors
+                .iter()
+                .any(|d| self.neighbours.binary_search(d).is_ok())
     }
 }
 
@@ -185,6 +216,9 @@ impl Drop for Held {
 #[cfg(test)]
 #[path = "mbr/tests/tracking.rs"]
 mod tracking;
+
+#[path = "mbr/overlap.rs"]
+mod overlap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Group {
@@ -642,7 +676,8 @@ fn entry_rows(
         }
         None if !run_aligned => {}
         None => match lib.alignment.predict(e.precursor, run) {
-            Some(_) if !gate.keeps(e, other_donors) => counts.not_selected += 1,
+            Some(_) if !gate.selects(other_donors) => counts.not_selected += 1,
+            Some(_) if !gate.near(e) => counts.no_neighbour_donor += 1,
             Some((t_hat, s)) => {
                 let w = wp.at(t_hat);
                 for probe in probes(e.precursor, run, meta.mz, charge, t_hat, s, w, run_rt())
@@ -749,7 +784,7 @@ pub(crate) fn extract_run(
         ));
     }
     let aligned = map.is_some();
-    let gate = PairGate::new(selection, lib);
+    let gate = PairGate::new(selection, lib, run);
     let pool = rt_pool(lib, run);
     let load = || {
         #[cfg(test)]
@@ -772,10 +807,21 @@ pub(crate) fn extract_run(
         .filter(|&i| matches!(groups[i], Group::Series(_)))
         .collect();
     let foreign = groups.iter().filter(|&&g| g == Group::Foreign).count();
+    let mut series = vec![0u32; lib.meta.len()];
+    for (e, g) in lib.entries.iter().zip(&groups) {
+        if let Some(s) = series.get_mut(e.precursor as usize) {
+            *s = match g {
+                Group::Whole => 0,
+                Group::Series(k) => *k as u32 + 1,
+                Group::Foreign => u32::MAX,
+            };
+        }
+    }
     let mut slots: Vec<Option<EntryRows>> = (0..n).map(|_| None).collect();
     let finish = |slots, width_fits: usize, wp: &WidthPrior, scales: RunScales| {
         let mut out = assemble(slots, width_fits, wp.is_default());
         let windows = assign_claims(&mut out.rows, lib);
+        overlap::assign_overlaps(&mut out.rows, lib, &series, ep.tol_ppm);
         out.counts.unaligned = !aligned;
         out.counts.foreign_cv = foreign;
         out.counts.scales = scales;

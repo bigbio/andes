@@ -1,3 +1,7 @@
+//! The feature store: rows of f32 features in blocks, held in memory while the budget allows
+//! and spilled to one file in the spill directory once it does not, with block passes that read
+//! a spilled store back in file order.
+
 use crate::budget::{Budget, Reservation};
 use rayon::prelude::*;
 use std::fs::File;
@@ -131,14 +135,14 @@ impl Store {
 
 /// A spilled store's columns, one file per feature, written in one pass over the store so
 /// that a column can be read without reading every feature.
-pub(crate) struct Columns {
+pub struct Columns {
     paths: Vec<PathBuf>,
     nrows: usize,
 }
 
 impl Columns {
     /// Calls `f` with every value of column `j`, in row order.
-    pub(crate) fn for_each_value(&self, j: usize, mut f: impl FnMut(f32)) -> Result<(), String> {
+    pub fn for_each_value(&self, j: usize, mut f: impl FnMut(f32)) -> Result<(), String> {
         let path = &self.paths[j];
         let err = |e: std::io::Error| format!("read column file {}: {e}", path.display());
         let mut file = File::open(path).map_err(err)?;
@@ -174,7 +178,7 @@ impl Store {
     /// Writes every feature column to its own file in the spill directory, in one pass. Each
     /// column's write buffer and staging bytes are charged to the budget; when the budget is
     /// short the write buffers shrink, down to `COLUMN_WRITE_MIN`.
-    pub(crate) fn columns(&self) -> Result<Columns, String> {
+    pub fn columns(&self) -> Result<Columns, String> {
         let nf = self.nfeat;
         let k = SPILL_COUNTER.fetch_add(1, Ordering::Relaxed);
         let mut cols = Columns {
@@ -249,7 +253,7 @@ enum Sink {
     Spill(PathBuf, BufWriter<File>),
 }
 
-pub(crate) struct StoreBuilder {
+pub struct StoreBuilder {
     nfeat: usize,
     block_rows: usize,
     nrows: usize,
@@ -259,7 +263,7 @@ pub(crate) struct StoreBuilder {
 }
 
 impl StoreBuilder {
-    pub(crate) fn new(nfeat: usize, budget: &Arc<Budget>) -> Self {
+    pub fn new(nfeat: usize, budget: &Arc<Budget>) -> Self {
         StoreBuilder {
             nfeat,
             block_rows: (BLOCK_BYTES / (4 * nfeat.max(1))).max(1),
@@ -276,7 +280,7 @@ impl StoreBuilder {
         self
     }
 
-    pub(crate) fn push_rows(&mut self, n: usize, data: &[f32]) -> Result<(), String> {
+    pub fn push_rows(&mut self, n: usize, data: &[f32]) -> Result<(), String> {
         let nf = self.nfeat;
         for i in 0..n {
             self.push_row(&data[i * nf..(i + 1) * nf])?;
@@ -284,7 +288,7 @@ impl StoreBuilder {
         Ok(())
     }
 
-    pub(crate) fn push_row(&mut self, row: &[f32]) -> Result<(), String> {
+    pub fn push_row(&mut self, row: &[f32]) -> Result<(), String> {
         self.nrows += 1;
         match &mut self.sink {
             Sink::Ram(v) => {
@@ -315,7 +319,7 @@ impl StoreBuilder {
         Ok(())
     }
 
-    pub(crate) fn finish(mut self) -> Result<Store, String> {
+    pub fn finish(mut self) -> Result<Store, String> {
         let sink = std::mem::replace(&mut self.sink, Sink::Ram(Vec::new()));
         let data = match sink {
             Sink::Ram(v) => Data::Ram(v),

@@ -161,17 +161,14 @@ crates/quant/src/transfer.rs	1
 crates/quant/src/unmix.rs	1
 crates/quant/src/xic.rs	1
 crates/rescore/src/args.rs	1
-crates/rescore/src/budget.rs	1
 crates/rescore/src/cv.rs	1
 crates/rescore/src/direction.rs	1
 crates/rescore/src/folds.rs	1
 crates/rescore/src/merge.rs	1
 crates/rescore/src/normalize.rs	1
-crates/rescore/src/pep.rs	1
 crates/rescore/src/pin.rs	1
 crates/rescore/src/run.rs	1
 crates/rescore/src/scores.rs	1
-crates/rescore/src/store.rs	1
 crates/rescore/src/svm.rs	1
 crates/rescore/src/text.rs	1
 crates/rescore/src/write.rs	1

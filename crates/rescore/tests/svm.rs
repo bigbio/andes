@@ -201,7 +201,7 @@ fn mfn_matches_reference_weights() {
 }
 
 #[test]
-#[should_panic(expected = "Rows::gather")]
+#[should_panic(expected = "not in a store")]
 fn rows_gather_panics_on_unreached_index() {
     let dir = tempfile::tempdir().unwrap();
     let pin = read_pin(

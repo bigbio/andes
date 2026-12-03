@@ -5,31 +5,28 @@
 //! a9783ee8) and writes Percolator's result files.
 
 mod args;
-mod budget;
-mod codec;
 mod cv;
 mod direction;
 mod folds;
+mod learner;
 mod merge;
 mod normalize;
-mod pep;
 mod pin;
-mod pread;
 mod run;
 mod scores;
-mod store;
 mod svm;
 mod text;
 mod write;
 
-/// A PSM's row number in the PIN. A PIN holds fewer than 2^32 PSMs, so index lists that scale
-/// with the PSM count store 4 bytes a row.
-pub type RowId = u32;
+use learn::{budget, codec, pep, pread, store};
+
+pub use learn::RowId;
 
 pub use budget::{Budget, Reservation};
 pub use cv::{train, CvConfig, CvResult};
 pub use direction::init_direction;
 pub use folds::{fold_groups, folds_by_precursor, folds_by_spectrum};
+pub use learner::{Svm, SvmModel};
 pub use merge::{merge_folds, normalize_fold_scores, MIN_FOLD_DECOYS};
 pub use normalize::{raw_weights, score, stdv, Norm};
 pub use pep::{estimate_pi0, pep_from_q, too_good_separation};

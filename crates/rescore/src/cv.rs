@@ -7,8 +7,10 @@ use crate::pin::Pin;
 use crate::scores::tdc_cut;
 use crate::svm::{mfn_from, warm_scores, Examples, MfnOpts, Rows, GRAM_BYTES};
 use crate::RowId;
+use learn::record::{log_summary, FitRecord};
 use rayon::prelude::*;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::FOLDS;
 
@@ -49,6 +51,14 @@ pub struct CvResult {
     pub w_raw: [Vec<f64>; 3],
     pub test_scores: Vec<f64>,
     pub fold: Vec<u8>,
+    /// Whether the training rows of some iteration were spilled to disk. Read only; tests use
+    /// it to check that a small budget really takes the on-disk path.
+    pub rows_on_disk: bool,
+    /// Whether the training rows of some iteration were held in memory in the compact coded
+    /// layout. Read only, like `rows_on_disk`.
+    pub rows_coded: bool,
+    /// One record per SVM fit, in (iteration, fit) order, for the run report. Read only.
+    pub fits: Vec<FitRecord>,
 }
 
 struct Fold {
@@ -256,6 +266,8 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
     let mut fixed: Option<[usize; FOLDS]> = None;
     let (mut found_old_old, mut found_old) = (0i64, 0i64);
     let mut widest = 0usize;
+    let (mut rows_on_disk, mut rows_coded) = (false, false);
+    let mut records: Vec<FitRecord> = Vec::new();
     for it in 0..cfg.iterations {
         let fdr = if it == 0 {
             cfg.initial_selection_fdr
@@ -271,26 +283,9 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
         let x: &Rows = match &full {
             Some(x) => x,
             None => {
-                let union = example_union(&sets);
-                let codec = codec.get_or_insert_with(|| {
-                    let stride = crate::svm::stride_for(pin.rows.nfeat() + 1);
-                    Arc::new(RowCodec::scan(&pin.rows, norm, stride))
-                });
-                compact = Rows::gather_within(&pin.rows, norm, &union, &pin.budget, codec)?;
-                if compact.is_spilled() {
-                    log::debug!(
-                        target: "rescore",
-                        "iteration {}: training rows {}, {} bytes a row ({} of {} features as one byte)",
-                        it + 1,
-                        if compact.on_disk() { "spilled" } else { "compact in memory" },
-                        codec.width(),
-                        codec.coded(),
-                        pin.rows.nfeat()
-                    );
-                }
-                for t in sets.iter_mut() {
-                    to_positions(&mut t.ex.rows, &union);
-                }
+                compact = gather_examples(pin, norm, &mut sets, &mut codec, it)?;
+                rows_on_disk |= compact.on_disk();
+                rows_coded |= compact.is_spilled() && !compact.on_disk();
                 &compact
             }
         };
@@ -315,51 +310,50 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
             })
             .collect();
         let mut fits: Vec<Option<Vec<f64>>> = vec![None; pairs.len()];
+        let nfeat = pin.rows.nfeat();
         let fit_one = |k: usize,
                        start: Option<&[f64]>,
                        pre: Option<(Vec<f64>, &[f32])>|
-         -> Option<Vec<f64>> {
+         -> Option<(Vec<f64>, FitRecord)> {
             let (f, cpos, cfrac) = pairs[k];
             let t = &sets[f];
             if t.ex.rows.is_empty() {
                 return None;
             }
-            Some(mfn_from(x, &t.ex, cpos, cfrac * cpos, &opts, start, pre))
+            let clock = Instant::now();
+            let w = mfn_from(x, &t.ex, cpos, cfrac * cpos, &opts, start, pre);
+            let record = FitRecord {
+                task: "rescore",
+                learner: "svm",
+                fold: f,
+                round: it,
+                member: k % per_fold,
+                rows: t.ex.rows.len(),
+                positives: t.ex.rows.len() - t.negatives,
+                features: nfeat,
+                fit_ms: u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX),
+                data_bytes: task_bytes[k],
+            };
+            Some((w, record))
         };
         let ks: Vec<usize> = match fixed {
             Some(sel) => (0..FOLDS).map(|f| f * per_fold + sel[f]).collect(),
             None => (0..pairs.len()).collect(),
         };
-        {
-            let mut done = 0usize;
-            while done < ks.len() {
-                let mut held = Vec::new();
-                while done + held.len() < ks.len() {
-                    match Reservation::take(&pin.budget, task_bytes[ks[done + held.len()]]) {
-                        Some(r) => held.push(r),
-                        None => break,
-                    }
-                }
-                let end = (done + held.len()).max(done + 1);
-                widest = widest.max(end - done);
-                let batch = &ks[done..end];
-                let starts: Vec<Option<&[f64]>> =
-                    batch.iter().map(|&k| warm[k].as_deref()).collect();
-                let (pre, norms) = warm_starts(x, &sets, &pairs, batch, &starts);
-                let norms = &norms;
-                let got: Vec<Option<Vec<f64>>> = batch
-                    .par_iter()
-                    .zip(starts.par_iter())
-                    .zip(pre.into_par_iter())
-                    .map(|((&k, &start), o)| {
-                        let nrm = norms[pairs[k].0].as_slice();
-                        fit_one(k, start, o.map(|o| (o, nrm)))
-                    })
-                    .collect();
-                for (&k, g) in ks[done..end].iter().zip(got) {
-                    fits[k] = g;
-                }
-                done = end;
+        let batches = Batches {
+            pin,
+            x,
+            sets: &sets,
+            pairs: &pairs,
+            warm: &warm,
+            task_bytes: &task_bytes,
+        };
+        let (got, wide) = batches.run(&ks, fit_one);
+        widest = widest.max(wide);
+        for (&k, g) in ks.iter().zip(got) {
+            if let Some((w, record)) = g {
+                fits[k] = Some(w);
+                records.push(record);
             }
         }
         for (wk, fit) in warm.iter_mut().zip(&fits) {
@@ -432,6 +426,7 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
     }
 
     log::debug!(target: "rescore", "at most {widest} SVM fits ran at once");
+    log_summary(&records);
     let mut test = fold_test_scores(pin, norm, &folds, &w);
     let found: usize = folds
         .iter()
@@ -452,7 +447,97 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
         w_norm: std::array::from_fn(|f| w[f].clone()),
         test_scores,
         fold,
+        rows_on_disk,
+        rows_coded,
+        fits: records,
     })
+}
+
+/// What one iteration's fits read: the budget's PIN, the training rows, each fold's training
+/// set, the (fold, Cpos, Cneg) of each fit, each fit's warm weights and its reserved bytes.
+struct Batches<'a> {
+    pin: &'a Pin,
+    x: &'a Rows,
+    sets: &'a [TrainSet],
+    pairs: &'a [(usize, f64, f64)],
+    warm: &'a [Option<Vec<f64>>],
+    task_bytes: &'a [u64],
+}
+
+impl Batches<'_> {
+    /// Runs the fits `ks` in batches of as many fits as the budget holds (at least one), each
+    /// started from its warm weights through `fit_one`; returns the fits' results in `ks` order
+    /// and the widest batch.
+    fn run<R: Send>(
+        &self,
+        ks: &[usize],
+        fit_one: impl Fn(usize, Option<&[f64]>, Option<(Vec<f64>, &[f32])>) -> Option<R> + Sync,
+    ) -> (Vec<Option<R>>, usize) {
+        let mut out: Vec<Option<R>> = Vec::with_capacity(ks.len());
+        let mut widest = 0usize;
+        let mut done = 0usize;
+        while done < ks.len() {
+            let mut held = Vec::new();
+            while done + held.len() < ks.len() {
+                match Reservation::take(&self.pin.budget, self.task_bytes[ks[done + held.len()]]) {
+                    Some(r) => held.push(r),
+                    None => break,
+                }
+            }
+            let end = (done + held.len()).max(done + 1);
+            widest = widest.max(end - done);
+            let batch = &ks[done..end];
+            let starts: Vec<Option<&[f64]>> =
+                batch.iter().map(|&k| self.warm[k].as_deref()).collect();
+            let (pre, norms) = warm_starts(self.x, self.sets, self.pairs, batch, &starts);
+            let norms = &norms;
+            let got: Vec<Option<R>> = batch
+                .par_iter()
+                .zip(starts.par_iter())
+                .zip(pre.into_par_iter())
+                .map(|((&k, &start), o)| {
+                    let nrm = norms[self.pairs[k].0].as_slice();
+                    fit_one(k, start, o.map(|o| (o, nrm)))
+                })
+                .collect();
+            out.extend(got);
+            done = end;
+        }
+        (out, widest)
+    }
+}
+
+/// The normalised rows of this iteration's training examples when the budget does not hold
+/// every row: gathered within the budget (in memory, compact, or on disk), with each set's
+/// example rows turned into positions in the gathered rows. The codec is made on first use.
+fn gather_examples(
+    pin: &Pin,
+    norm: &Norm,
+    sets: &mut [TrainSet],
+    codec: &mut Option<Arc<RowCodec>>,
+    it: usize,
+) -> Result<Rows, String> {
+    let union = example_union(sets);
+    let codec = codec.get_or_insert_with(|| {
+        let stride = crate::svm::stride_for(pin.rows.nfeat() + 1);
+        Arc::new(RowCodec::scan(&pin.rows, norm, stride))
+    });
+    let compact = Rows::gather_within(&pin.rows, norm, &union, &pin.budget, codec)?;
+    if compact.is_spilled() {
+        log::debug!(
+            target: "rescore",
+            "iteration {}: training rows {}, {} bytes a row ({} of {} features as one byte)",
+            it + 1,
+            if compact.on_disk() { "spilled" } else { "compact in memory" },
+            codec.width(),
+            codec.coded(),
+            pin.rows.nfeat()
+        );
+    }
+    for t in sets.iter_mut() {
+        to_positions(&mut t.ex.rows, &union);
+    }
+    Ok(compact)
 }
 
 /// The cross-validation folds of `fold` and the number of target PSMs.

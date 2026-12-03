@@ -67,6 +67,9 @@ fn cv_of(copies: usize) -> (CvResult, Vec<bool>) {
             ],
             test_scores,
             fold,
+            rows_on_disk: false,
+            rows_coded: false,
+            fits: Vec::new(),
         },
         decoy,
     )
@@ -111,6 +114,9 @@ fn merge_aborts_when_median_decoy_is_accepted() {
         w_raw: [vec![1.0, 0.0], vec![1.0, 0.0], vec![1.0, 0.0]],
         test_scores,
         fold: vec![0; n],
+        rows_on_disk: false,
+        rows_coded: false,
+        fits: Vec::new(),
     };
     let (sub, scale) = normalize_fold_scores(&cv.test_scores, &decoy, 0.01);
     assert_eq!((sub, scale), (1000.5, 0.0));

@@ -588,3 +588,111 @@ fn quantity_window_stays_where_the_ions_co_elute_as_well() {
     let (own, win) = row_quantity(&t, 4, 20, 2);
     assert!(anchor::moved_to_anchor(&t, 4, &tt, tt[49], 2, &own, win.as_ref()).is_none());
 }
+
+/// Two peptidoforms of precursor mass 1000 (neutral plus water) and five pool rows over three
+/// runs (one spectrum each): rows 0 and 1 nominate form 0 at charges 2 and 3 in run 0, rows 2
+/// and 4 form 0 at charge 2 in runs 1 and 2, and row 3 (form 1, charge 4, not nominated) widens
+/// the table's charge range to 2..=4.
+fn sibling_table() -> (PinTable, Vec<usize>, Vec<usize>) {
+    use onnx_infer::predictors::form::{Form, Mass};
+    let form = || {
+        (
+            Form { seq: "AA".into(), mods: Vec::new() },
+            Mass { res: vec![(1000.0 - H2O) / 2.0; 2], nterm: 0.0 },
+        )
+    };
+    let row = |spec: u32, form: u32, charge: u8| crate::dia::rt::PinRow {
+        spec,
+        form,
+        charge,
+        decoy: false,
+        score: 0.0,
+        rich_ion_llr: f32::NAN,
+    };
+    let table = PinTable {
+        rows: vec![row(0, 0, 2), row(0, 0, 3), row(1, 0, 2), row(0, 1, 4), row(2, 0, 2)],
+        forms: vec![form(), form()],
+        peptide_col: 0,
+    };
+    (table, vec![0, 1, 2, 4], vec![1, 2, 3])
+}
+
+#[test]
+fn charge_siblings_are_the_other_in_window_charges_of_each_nominated_peptidoform_and_run() {
+    let (table, want, run_ends) = sibling_table();
+    let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
+    let mz = |z: u8| 1000.0 / f64::from(z) + PROTON;
+    assert!((mz(4) - 251.007).abs() < 0.01 && (mz(3) - 334.34).abs() < 0.01);
+    let iso = vec![
+        vec![(330.0, 340.0), (495.0, 505.0)],
+        vec![(245.0, 255.0), (330.0, 340.0)],
+        vec![(245.0, 255.0), (330.0, 340.0)],
+    ];
+    let siblings = charge_siblings(&table, &want, &run_of, &iso);
+    assert_eq!(siblings, vec![(2, 3), (2, 4), (3, 3), (3, 4)]);
+    let edge = vec![vec![(mz(4) + mz(4) * 5e-6, 300.0)], Vec::new(), Vec::new()];
+    assert_eq!(charge_siblings(&table, &want, &run_of, &edge), vec![(0, 4)]);
+    assert!(charge_siblings(&table, &want, &run_of, &[]).is_empty());
+}
+
+#[test]
+fn sibling_pairs_are_predicted_once_across_runs_and_never_when_already_held() {
+    let (table, want, _) = sibling_table();
+    let siblings = vec![(2, 3), (2, 4), (3, 3), (3, 4)];
+    let held = |f: u32, z: u8| {
+        want.iter()
+            .any(|&i| (table.rows[i].form, table.rows[i].charge) == (f, z))
+    };
+    assert_eq!(sibling_pairs(&table, &want, &siblings, held), vec![(0, 4)]);
+    assert_eq!(sibling_pairs(&table, &want, &siblings, |_, _| false), vec![(0, 3), (0, 4)]);
+}
+
+#[test]
+fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
+    let mut rows = Vec::new();
+    let mut llr = Vec::new();
+    let mut push = |spec: u32, charge: u8, decoy: bool, n: usize, l: f64| {
+        for _ in 0..n {
+            rows.push(crate::dia::rt::PinRow {
+                spec,
+                form: 0,
+                charge,
+                decoy,
+                score: 0.0,
+                rich_ion_llr: f32::NAN,
+            });
+            llr.push(l);
+        }
+    };
+    push(0, 2, false, 199, 20.0);
+    push(0, 3, false, 1, 20.0);
+    push(0, 3, true, 50, 20.0);
+    push(0, 3, false, 50, 0.0);
+    push(1, 2, false, 90, 20.0);
+    push(1, 3, false, 10, 20.0);
+    push(1, 4, true, 1, 20.0);
+    let table = PinTable { rows, forms: Vec::new(), peptide_col: 0 };
+    let want: Vec<usize> = (0..table.rows.len()).collect();
+    let run_ends = [1usize, 2];
+    let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
+    let support = supported_charges(&table, &want, &llr, &run_of);
+    let expected: std::collections::HashSet<(usize, u8)> =
+        [(0, 2), (1, 2), (1, 3)].into_iter().collect();
+    assert_eq!(support, expected);
+    assert_eq!(charge_support_summary(&support), "z2 in 1 run, z2/3 in 1 run");
+    let first = |spec: u32, decoy: bool| {
+        table
+            .rows
+            .iter()
+            .position(|r| r.spec == spec && r.decoy == decoy)
+            .unwrap()
+    };
+    let (t0, d0, t1, d1) = (first(0, false), first(0, true), first(1, false), first(1, true));
+    let siblings = vec![(t0, 3), (d0, 3), (t0, 2), (d0, 2), (t1, 3), (d1, 3), (t1, 4), (d1, 4)];
+    assert_eq!(
+        at_supported_charges(&table, &want, &run_of, &support, siblings),
+        vec![(t0, 2), (d0, 2), (t1, 3), (d1, 3)]
+    );
+    assert!(supported_charges(&table, &[], &llr, &run_of).is_empty());
+    assert_eq!(charge_support_summary(&std::collections::HashSet::new()), "none");
+}

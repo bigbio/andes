@@ -289,6 +289,19 @@ impl FormSet {
 pub struct IonMatch {
     pub forms: FormSet,
     pub tier: Option<u8>,
+    /// Co-elution of the ion's trace with its peak group (Pearson correlation), `None` for
+    /// single-scan evidence or an ion without a peak at the peak group's centre.
+    pub coelution: Option<f32>,
+    /// The ion's highest trace value next to the peak group's centre over the profile's,
+    /// `None` for single-scan evidence.
+    pub height: Option<f32>,
+}
+
+impl IonMatch {
+    /// Whether the ion has a peak: an intensity tier, or a peak at the peak group's centre.
+    pub fn matched(&self) -> bool {
+        self.tier.is_some() || self.coelution.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -343,6 +356,123 @@ pub fn psm_evidence(
         .map(|ion| IonMatch {
             forms: FormSet::from_indices(forms.len(), &ion.forms),
             tier: match_tier(peaks, tiers, ion.mz, tol_da(ion.mz)),
+            coelution: None,
+            height: None,
+        })
+        .collect();
+    Some(IpfEvidence {
+        form_scores: score.map_or_else(Vec::new, |s| forms.iter().map(s).collect()),
+        forms: forms
+            .iter()
+            .map(|p| modified_sites(p).into_iter().map(|i| i as u16).collect())
+            .collect(),
+        mods: forms
+            .iter()
+            .map(|p| {
+                modified_sites(p)
+                    .into_iter()
+                    .filter_map(|i| p.residues[i].mod_)
+                    .collect()
+            })
+            .collect(),
+        observed,
+        truncated,
+        ions,
+    })
+}
+
+/// The highest peak of `peaks` within `tol` of `mz`, 0 without one.
+fn peak_height(peaks: &[(f64, f32)], mz: f64, tol: f64) -> f64 {
+    let i = peaks.partition_point(|p| p.0 < mz - tol);
+    peaks[i..]
+        .iter()
+        .take_while(|p| p.0 <= mz + tol)
+        .fold(0.0, |m, p| f64::max(m, p.1 as f64))
+}
+
+fn pearson(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len() as f64;
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        sab += (x - ma) * (y - mb);
+        saa += (x - ma) * (x - ma);
+        sbb += (y - mb) * (y - mb);
+    }
+    if saa <= 0.0 || sbb <= 0.0 {
+        0.0
+    } else {
+        sab / (saa * sbb).sqrt()
+    }
+}
+
+/// The fewest scans [`peak_group_evidence`] correlates traces over: a Pearson correlation of
+/// fewer points does not measure co-elution.
+pub const MIN_PEAK_GROUP_SCANS: usize = 3;
+
+/// [`psm_evidence`] over a DIA peak group instead of one spectrum.
+///
+/// `scans` are the peaks of the MS2 scans of the PSM's isolation window around its own scan,
+/// in retention-time order, with the PSM's scan at `centre`. The peak group's profile is the
+/// summed trace of the observed peptidoform's fragment ions that every placement shares (a
+/// trace holds an ion's highest peak within tolerance in each scan). A site ion without a peak
+/// in the PSM's scan or its two neighbours is unmatched; a matched ion's `coelution` is the
+/// Pearson correlation of its trace with the profile, which the ion PEP model maps to a PEP
+/// ([`IonPepModel::fit_labelled`]). `None` as for [`psm_evidence`], or with fewer than three
+/// scans.
+pub fn peak_group_evidence(
+    scans: &[&[(f64, f32)]],
+    centre: usize,
+    peptide: &Peptide,
+    precursor_charge: u8,
+    tol_da: impl Fn(f64) -> f64 + Copy,
+    declared: &[&'static Modification],
+    score: Option<&dyn Fn(&Peptide) -> f32>,
+) -> Option<IpfEvidence> {
+    if scans.len() < MIN_PEAK_GROUP_SCANS || centre >= scans.len() {
+        return None;
+    }
+    let (forms, truncated) = placements_with(peptide, declared);
+    if forms.len() < 2 {
+        return None;
+    }
+    let observed = forms.iter().position(|p| same_form(p, peptide))? as u32;
+    let site = site_ions(&forms, precursor_charge, tol_da);
+    let mut shared: Vec<f64> = Vec::new();
+    by_ions(peptide, precursor_charge, |mz, _, _| {
+        if !site.iter().any(|s| (s.mz - mz).abs() <= tol_da(s.mz) + tol_da(mz)) {
+            shared.push(mz);
+        }
+    });
+    let trace = |mz: f64| -> Vec<f64> {
+        scans
+            .iter()
+            .map(|peaks| peak_height(peaks, mz, tol_da(mz)))
+            .collect()
+    };
+    let mut profile = vec![0.0f64; scans.len()];
+    for &mz in &shared {
+        for (p, h) in profile.iter_mut().zip(trace(mz)) {
+            *p += h;
+        }
+    }
+    let near = centre.saturating_sub(1)..(centre + 2).min(scans.len());
+    let top = |t: &[f64]| t[near.clone()].iter().copied().fold(0.0, f64::max);
+    let profile_top = top(&profile);
+    let ions = site
+        .iter()
+        .map(|ion| {
+            let t = trace(ion.mz);
+            let coelution = t[near.clone()]
+                .iter()
+                .any(|&h| h > 0.0)
+                .then(|| pearson(&t, &profile) as f32);
+            IonMatch {
+                forms: FormSet::from_indices(forms.len(), &ion.forms),
+                tier: None,
+                coelution,
+                height: (profile_top > 0.0).then(|| (top(&t) / profile_top) as f32),
+            }
         })
         .collect();
     Some(IpfEvidence {
@@ -370,6 +500,9 @@ pub fn psm_evidence(
 pub struct IonPepModel {
     pub matched: [f64; TIERS as usize],
     pub unmatched: f64,
+    /// The PEP of a matched peak-group ion by its co-elution: `(upper co-elution, PEP)` steps
+    /// in increasing co-elution order, empty without peak-group evidence.
+    pub coelution: Vec<(f32, f64)>,
 }
 
 impl IonPepModel {
@@ -377,24 +510,33 @@ impl IonPepModel {
         Self::fit_labelled(evidence.into_iter().map(|e| (e, e.observed)))
     }
 
+    /// Fits the ion PEP of single-spectrum ions by intensity tier and of peak-group ions by
+    /// co-elution, from site ions labelled by whether they belong to the placement `label`.
+    /// The co-elution PEP is an isotonic (pool adjacent violators) fit of how often an ion is
+    /// the label's at each co-elution, so it needs no bins and falls as co-elution rises.
     pub fn fit_labelled<'a>(evidence: impl IntoIterator<Item = (&'a IpfEvidence, u32)>) -> Self {
         let bins = TIERS as usize + 1;
         let bin = |t: Option<u8>| t.map_or(bins - 1, |x| x as usize);
         let (mut own, mut other) = (vec![1.0f64; bins], vec![1.0f64; bins]);
+        let mut by_coelution: Vec<(f32, bool)> = Vec::new();
         for (e, label) in evidence {
             for ion in &e.ions {
-                if ion.forms.contains(label) {
-                    own[bin(ion.tier)] += 1.0;
-                } else {
-                    other[bin(ion.tier)] += 1.0;
+                let is_own = ion.forms.contains(label);
+                match ion.coelution {
+                    Some(c) => by_coelution.push((c, is_own)),
+                    None if is_own => own[bin(ion.tier)] += 1.0,
+                    None => other[bin(ion.tier)] += 1.0,
                 }
             }
         }
-        let (so, sx): (f64, f64) = (own.iter().sum(), other.iter().sum());
-        let pep = |k: usize| {
-            let lr = (own[k] / so) / (other[k] / sx);
-            (1.0 / (1.0 + lr)).clamp(1e-6, 1.0 - 1e-6)
-        };
+        let n_coel_own = by_coelution.iter().filter(|c| c.1).count() as f64;
+        let n_coel_other = by_coelution.len() as f64 - n_coel_own;
+        let (so, sx): (f64, f64) = (
+            own.iter().sum::<f64>() + n_coel_own,
+            other.iter().sum::<f64>() + n_coel_other,
+        );
+        let pep_of_lr = |lr: f64| (1.0 / (1.0 + lr)).clamp(1e-6, 1.0 - 1e-6);
+        let pep = |k: usize| pep_of_lr((own[k] / so) / (other[k] / sx));
         let mut matched = [0.0; TIERS as usize];
         for (k, m) in matched.iter_mut().enumerate() {
             *m = pep(k);
@@ -402,16 +544,62 @@ impl IonPepModel {
         for k in 1..matched.len() {
             matched[k] = matched[k].max(matched[k - 1]);
         }
+        by_coelution.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let coelution = isotonic_steps(&by_coelution)
+            .into_iter()
+            .map(|(c, f)| {
+                let f = f.clamp(1e-4, 1.0 - 1e-4);
+                (c, pep_of_lr(f / (1.0 - f) * sx / so))
+            })
+            .collect();
         IonPepModel {
             matched,
             unmatched: pep(bins - 1),
+            coelution,
         }
     }
 
     pub fn ion_pep(&self, ion: &IonMatch) -> f64 {
-        ion.tier
-            .map_or(self.unmatched, |t| self.matched[t as usize])
+        match (ion.coelution, self.coelution.last()) {
+            (Some(c), Some(&(_, top))) => {
+                let k = self.coelution.partition_point(|s| s.0 < c);
+                self.coelution.get(k).map_or(top, |s| s.1)
+            }
+            _ => ion
+                .tier
+                .map_or(self.unmatched, |t| self.matched[t as usize]),
+        }
     }
+}
+
+/// The non-decreasing least-squares fit of the labels of `points` (sorted by value) as steps
+/// `(largest value of the step, fitted share of true labels)`. Points with equal values are
+/// pooled first, so the fit does not depend on their order.
+fn isotonic_steps(points: &[(f32, bool)]) -> Vec<(f32, f64)> {
+    let mut pooled: Vec<(f32, f64, f64)> = Vec::new();
+    for &(c, y) in points {
+        let y = if y { 1.0 } else { 0.0 };
+        match pooled.last_mut() {
+            Some(last) if last.0 == c => {
+                last.1 += y;
+                last.2 += 1.0;
+            }
+            _ => pooled.push((c, y, 1.0)),
+        }
+    }
+    let mut steps: Vec<(f32, f64, f64)> = Vec::new();
+    for (c, sum, n) in pooled {
+        steps.push((c, sum / n, n));
+        while let [.., (_, m0, n0), (c1, m1, n1)] = steps[..] {
+            if m0 < m1 {
+                break;
+            }
+            steps.pop();
+            let k = steps.len() - 1;
+            steps[k] = (c1, (m0 * n0 + m1 * n1) / (n0 + n1), n0 + n1);
+        }
+    }
+    steps.into_iter().map(|(c, m, _)| (c, m)).collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -548,6 +736,123 @@ fn log_posterior<T>(
         *x /= z;
     }
     Posterior { forms: l, h0 }
+}
+
+/// One PSM of a DIA peak group: its precursor (an index the caller assigns to one run, isolation
+/// window, charge, sequence and modification composition), its scan's cycle within the window,
+/// its search score and its placement probabilities given the PSM is right.
+#[derive(Debug, Clone)]
+pub struct GroupMember<K> {
+    pub precursor: usize,
+    pub cycle: u32,
+    pub score: f64,
+    pub placements: Vec<(K, f64)>,
+}
+
+/// The placement call of one peak group: every placement seen in the group's apex scans with its
+/// probability, the best one, and whether the group is its precursor's reported (top) group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupCall<K> {
+    pub placements: Vec<(K, f64)>,
+    pub best: usize,
+    pub reported: bool,
+}
+
+impl<K> GroupCall<K> {
+    /// The best placement's probability given the PSM is right.
+    pub fn best_prob(&self) -> f64 {
+        self.placements.get(self.best).map_or(0.0, |p| p.1)
+    }
+
+    /// The PEP of the group's call for a member PSM with PEP `psm_pep`.
+    pub fn pep(&self, psm_pep: f64) -> f64 {
+        1.0 - (1.0 - psm_pep.clamp(0.0, 1.0)) * self.best_prob()
+    }
+}
+
+/// The floor of a placement probability in a peak group's geometric mean, so one scan that
+/// rules a placement out does not veto the others.
+const POOL_FLOOR: f64 = 1e-12;
+
+/// Splits each precursor's `members` into peak groups where consecutive cycles are more than
+/// `gap_cycles` apart and calls one placement per group: the normalized geometric mean of the
+/// placement probabilities of the members within one cycle of the group's best-scoring member.
+/// The group with the best-scoring member of a precursor is its reported group, as PyProphet
+/// IPF assesses only the top peak group of a precursor. Returns the calls and the call of each
+/// member. Ties in score go to the earlier member.
+pub fn pool_peak_groups<K: Ord + Clone>(
+    members: &[GroupMember<K>],
+    gap_cycles: u32,
+) -> (Vec<GroupCall<K>>, Vec<usize>) {
+    let mut by_precursor: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for (m, member) in members.iter().enumerate() {
+        by_precursor.entry(member.precursor).or_default().push(m);
+    }
+    let better = |a: usize, b: usize| {
+        members[a]
+            .score
+            .total_cmp(&members[b].score)
+            .then(b.cmp(&a))
+            .is_gt()
+    };
+    let apex_of = |c: &[usize]| c.iter().copied().reduce(|a, b| if better(b, a) { b } else { a });
+    let mut calls: Vec<GroupCall<K>> = Vec::new();
+    let mut call_of = vec![0usize; members.len()];
+    for mut m in by_precursor.into_values() {
+        m.sort_by_key(|&i| (members[i].cycle, i));
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut last: Option<u32> = None;
+        for i in m {
+            let cycle = members[i].cycle;
+            match groups.last_mut() {
+                Some(g) if last.is_some_and(|l| cycle - l <= gap_cycles) => g.push(i),
+                _ => groups.push(vec![i]),
+            }
+            last = Some(cycle);
+        }
+        let apexes: Vec<Option<usize>> = groups.iter().map(|g| apex_of(g)).collect();
+        let top = apex_of(&apexes.iter().flatten().copied().collect::<Vec<_>>());
+        for (g, apex) in groups.iter().zip(apexes) {
+            let Some(apex) = apex else { continue };
+            let core: Vec<&GroupMember<K>> = g
+                .iter()
+                .map(|&i| &members[i])
+                .filter(|x| x.cycle.abs_diff(members[apex].cycle) <= 1)
+                .collect();
+            let index: Vec<std::collections::BTreeMap<&K, f64>> = core
+                .iter()
+                .map(|x| x.placements.iter().map(|(k, w)| (k, *w)).collect())
+                .collect();
+            let mut mean: std::collections::BTreeMap<&K, f64> = Default::default();
+            for k in index.iter().flat_map(|ix| ix.keys()) {
+                mean.entry(*k).or_insert(0.0);
+            }
+            for (k, v) in mean.iter_mut() {
+                for ix in &index {
+                    let w = ix.get(k).copied().unwrap_or(0.0);
+                    *v += w.max(POOL_FLOOR).ln() / core.len() as f64;
+                }
+            }
+            let mx = mean.values().copied().fold(f64::NEG_INFINITY, f64::max);
+            let z: f64 = mean.values().map(|v| (v - mx).exp()).sum();
+            let placements: Vec<(K, f64)> = mean
+                .into_iter()
+                .map(|(k, v)| (k.clone(), (v - mx).exp() / z))
+                .collect();
+            let best = (0..placements.len())
+                .reduce(|a, b| if placements[b].1 > placements[a].1 { b } else { a })
+                .unwrap_or(0);
+            for &i in g {
+                call_of[i] = calls.len();
+            }
+            calls.push(GroupCall {
+                placements,
+                best,
+                reported: top == Some(apex),
+            });
+        }
+    }
+    (calls, call_of)
 }
 
 pub fn model_fdr(peps: &[f64]) -> Vec<f64> {
@@ -769,6 +1074,118 @@ mod tests {
         let loc = localize(0.01, &e, &model);
         assert_eq!(e.forms[loc.best as usize], vec![4], "{loc:?}");
         assert!(loc.best_prob > 0.9, "{loc:?}");
+    }
+
+    #[test]
+    fn peak_group_evidence_prefers_the_site_ions_that_co_elute() {
+        let truth = pep("ASATSKSAPEK", &[4]);
+        let reported = pep("ASATSKSAPEK", &[1]);
+        let profile = [1.0f32, 4.0, 9.0, 16.0, 9.0, 4.0, 1.0];
+        let mut truth_ions: Vec<f64> = Vec::new();
+        by_ions(&truth, 2, |mz, _, _| truth_ions.push(mz));
+        let mut reported_ions: Vec<f64> = Vec::new();
+        by_ions(&reported, 2, |mz, _, _| reported_ions.push(mz));
+        let scans: Vec<Vec<(f64, f32)>> = profile
+            .iter()
+            .enumerate()
+            .map(|(s, &h)| {
+                let mut peaks: Vec<(f64, f32)> =
+                    truth_ions.iter().map(|&mz| (mz, 100.0 * h)).collect();
+                for &mz in &reported_ions {
+                    if !truth_ions.iter().any(|t| (t - mz).abs() < 0.02) {
+                        peaks.push((mz, if s % 2 == 0 { 300.0 } else { 0.0 }));
+                    }
+                }
+                peaks.retain(|p| p.1 > 0.0);
+                peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+                peaks
+            })
+            .collect();
+        let refs: Vec<&[(f64, f32)]> = scans.iter().map(|v| &v[..]).collect();
+        let tol = |mz: f64| mz * 10e-6;
+        let e = peak_group_evidence(&refs, 3, &reported, 2, tol, &[], None).unwrap();
+        let own = e.forms.iter().position(|f| f == &vec![4]).unwrap() as u32;
+        let reported_form = e.observed;
+        let only = |yes: u32, no: u32| -> Vec<f32> {
+            e.ions
+                .iter()
+                .filter(|i| i.forms.contains(yes) && !i.forms.contains(no))
+                .filter_map(|i| i.coelution)
+                .collect()
+        };
+        let (true_ions, wrong_ions) = (only(own, reported_form), only(reported_form, own));
+        assert!(!true_ions.is_empty() && true_ions.iter().all(|&c| c > 0.99), "{true_ions:?}");
+        assert!(wrong_ions.iter().all(|&c| c < 0.5), "{wrong_ions:?}");
+        let train: Vec<IpfEvidence> = vec![e.clone(); 20];
+        let labelled: Vec<(&IpfEvidence, u32)> = train.iter().map(|t| (t, own)).collect();
+        let model = IonPepModel::fit_labelled(labelled);
+        let loc = localize(0.01, &e, &model);
+        assert_eq!(e.forms[loc.best as usize], vec![4], "{loc:?}");
+    }
+
+    #[test]
+    fn coelution_pep_falls_as_coelution_rises() {
+        let ion = |c: Option<f32>, own: bool| IonMatch {
+            forms: FormSet::from_indices(2, &[if own { 0 } else { 1 }]),
+            tier: None,
+            coelution: c,
+            height: None,
+        };
+        let e = IpfEvidence {
+            ions: [
+                (0.95, true),
+                (0.9, true),
+                (0.85, false),
+                (0.8, true),
+                (0.4, true),
+                (0.3, false),
+                (0.2, false),
+                (0.1, false),
+            ]
+            .iter()
+            .map(|&(c, own)| ion(Some(c), own))
+            .chain([ion(None, true), ion(None, false), ion(None, false)])
+            .collect(),
+            forms: vec![vec![0], vec![1]],
+            ..Default::default()
+        };
+        let model = IonPepModel::fit_labelled([(&e, 0)]);
+        let at = |c: Option<f32>| model.ion_pep(&ion(c, true));
+        let peps: Vec<f64> = [0.0, 0.2, 0.35, 0.5, 0.82, 0.92, 1.0]
+            .iter()
+            .map(|&c| at(Some(c)))
+            .collect();
+        assert!(peps.windows(2).all(|w| w[0] >= w[1]), "{peps:?}");
+        assert!(peps[0] > 0.9 && peps[6] < 0.1, "{peps:?}");
+        assert!((at(None) - model.unmatched).abs() < 1e-12);
+        assert_eq!(isotonic_steps(&[(0.1, true), (0.2, false), (0.3, true)]).len(), 2);
+        let tied = isotonic_steps(&[(0.2, true), (0.9, false), (0.9, true)]);
+        assert_eq!(tied, isotonic_steps(&[(0.2, true), (0.9, true), (0.9, false)]));
+        assert_eq!(tied, vec![(0.9, 2.0 / 3.0)]);
+    }
+
+    #[test]
+    fn every_member_of_a_peak_group_takes_its_call_even_without_that_placement() {
+        let member = |cycle: u32, score: f64, placements: Vec<(u8, f64)>| GroupMember {
+            precursor: 0,
+            cycle,
+            score,
+            placements,
+        };
+        let members = [
+            member(10, 5.0, vec![(1, 0.9), (2, 0.1)]),
+            member(11, 4.0, vec![(1, 0.8), (2, 0.2)]),
+            member(13, 1.0, vec![(3, 0.6), (4, 0.4)]),
+            member(40, 2.0, vec![(2, 0.9), (1, 0.1)]),
+        ];
+        let (calls, call_of) = pool_peak_groups(&members, 5);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(call_of[0], call_of[2]);
+        let top = &calls[call_of[2]];
+        assert!(top.reported);
+        assert_eq!(top.placements[top.best].0, 1);
+        assert!(!calls[call_of[3]].reported);
+        assert!((top.pep(0.0) - (1.0 - top.best_prob())).abs() < 1e-12);
     }
 
     #[test]

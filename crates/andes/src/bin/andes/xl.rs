@@ -819,6 +819,30 @@ pub(crate) fn run_xl(
     let scores = crate::xl::rescoring::rescore_search(cli, &pin_path, &results, &runs, prepared)?;
     let levels = crate::xl::fdr::roll_up(&results, &scores.score, &scores.link, &runs, prepared);
     crate::xl::fdr::report_levels(&levels);
+    let linker_lines = if runs.len() > 1 {
+        crate::xl::fdr::linker_lines(
+            levels
+                .csm_items
+                .iter()
+                .zip(&levels.csm_rows)
+                .zip(&levels.csm_q)
+                .map(|((it, &row), q)| {
+                    (
+                        runs[results[row].linker].linker.name.as_str(),
+                        it.class,
+                        it.link,
+                        *q,
+                    )
+                }),
+        )
+    } else {
+        Vec::new()
+    };
+    for line in &linker_lines {
+        log::info!(target: "xl", "{line}");
+    }
+    let (stats_path, _, _) = crate::search::report_files(report_base);
+    crate::xl::fdr::write_fdr_statistics(&stats_path, &levels, &linker_lines);
     let mut q = vec![None; results.len()];
     for (&row, v) in levels.csm_rows.iter().zip(&levels.csm_q) {
         q[row] = *v;

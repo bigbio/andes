@@ -271,3 +271,82 @@ fn a_near_copy_csm_does_not_make_a_residue_pair_one_of_two_csms() {
         row("X:1 -- Y:2", "X -- Y", 60.0, TT, InterAmbiguous),
     );
 }
+
+#[test]
+fn each_linker_gets_its_share_of_the_pooled_list_with_its_own_estimate() {
+    let mut rows: Vec<(&str, PairClass, LinkClass, Option<f64>)> = Vec::new();
+    rows.extend((0..1_200).map(|_| ("DSS", TT, Inter, Some(0.004))));
+    rows.extend((0..30).map(|_| ("DSS", TD, Inter, Some(0.04))));
+    rows.extend((0..7).map(|_| ("DSS", DD, Inter, Some(0.04))));
+    rows.push(("DSS", TT, InterAmbiguous, None));
+    rows.extend((0..50).map(|_| ("DSS-d4", TT, Homotypic, Some(0.03))));
+    rows.push(("DSS-d4", TD, Homotypic, Some(0.03)));
+    rows.push(("DSS-d4", TT, Intra, None));
+    let lines = linker_lines(rows.into_iter());
+    assert_eq!(
+        lines,
+        vec![
+            "CSM DSS: inter q<=5%: TT 1,200 TD 30 DD 7 (est. FDR 2.0%, 24 of 1,200); \
+             inter q<=1%: TT 1,200 TD 0 DD 0 (est. FDR 0.2%, 2 of 1,200)"
+                .to_string(),
+            "CSM DSS-d4: intra q<=5%: TT 0 TD 0 DD 0; intra q<=1%: TT 0 TD 0 DD 0; \
+             homotypic q<=5%: TT 50 TD 1 DD 0 (est. FDR 4.0%, 2 of 50); \
+             homotypic q<=1%: TT 0 TD 0 DD 0"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn a_linker_with_only_near_copy_csms_gets_no_line() {
+    let rows = [("DSS", TT, InterAmbiguous, None::<f64>)];
+    assert!(linker_lines(rows.into_iter()).is_empty());
+}
+
+fn two_linker_levels() -> Levels {
+    let mut rows = leaders(Inter, 10.0);
+    rows.push(row("A:1 -- B:2", "A -- B", 9.5, TT, Inter));
+    rows.push(row("C:1 -- D:2", "C -- D", 1.0, TD, Inter));
+    levels(&rows)
+}
+
+#[test]
+fn the_level_lines_are_the_logged_text() {
+    let l = two_linker_levels();
+    let lines = levels_lines(&l);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(
+        lines[0],
+        "CSM: inter all: TT 10 TD 1 DD 0; inter q<=5%: TT 0 TD 0 DD 0; \
+         inter q<=1%: TT 0 TD 0 DD 0"
+    );
+    assert!(lines[1].starts_with("residue pair: inter all: TT 10 TD 1 DD 0"));
+    assert!(lines[2].starts_with("residue pair (>=2 CSMs with a q-value): "));
+    assert!(lines[3].starts_with("protein pair (inter only): inter all: TT 10 TD 1 DD 0"));
+}
+
+#[test]
+fn the_statistics_section_holds_the_levels_then_the_linkers() {
+    let l = two_linker_levels();
+    let single = fdr_section(&l, &[]);
+    let expected: String = levels_lines(&l)
+        .iter()
+        .map(|line| format!("  {line}\n"))
+        .collect();
+    assert_eq!(
+        single,
+        format!("──────── Cross-link FDR ────────\n{expected}"),
+        "a one-linker search has no per-linker lines"
+    );
+    let linkers = vec!["CSM DSS: x".to_string(), "CSM DSS-d4: y".to_string()];
+    let both = fdr_section(&l, &linkers);
+    assert!(both.starts_with(&single));
+    let rest: Vec<&str> = both[single.len()..].lines().collect();
+    assert_eq!(&rest[..2], &["  CSM DSS: x", "  CSM DSS-d4: y"]);
+    assert!(rest[2].starts_with("  per-linker estimate: (max(TD - DD, DD) + 1) / TT"));
+    assert_eq!(rest.len(), 3);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("run.statistics.log");
+    write_fdr_statistics(&path, &l, &linkers);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), both);
+}

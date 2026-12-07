@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::decoy::PairClass;
-use crate::fdr::{q_values, q_values_homotypic};
+use crate::fdr::{q_values, q_values_homotypic, ClassCounts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LinkClass {
@@ -109,6 +109,17 @@ pub fn split_q_values<F: Fn(&Group) -> bool>(groups: &[Group], eligible: F) -> V
     q
 }
 
+/// The decoy estimate of the false target-target fraction among the counts `c` of one link
+/// class: [`ClassCounts::fdr_homotypic`] for homotypic links, whose decoys are only TD and DD,
+/// else [`ClassCounts::fdr`]. It is the estimator [`split_q_values`] uses for that class.
+pub fn class_fdr(link: LinkClass, c: &ClassCounts) -> f64 {
+    if link == LinkClass::Homotypic {
+        c.fdr_homotypic()
+    } else {
+        c.fdr()
+    }
+}
+
 pub fn as_items(groups: &[Group], key_of: impl Fn(&Group) -> String) -> Vec<Item> {
     groups
         .iter()
@@ -196,5 +207,20 @@ mod tests {
         let q = split_q_values(&g, |g| g.class == TT);
         assert_eq!(q[1], None);
         assert_eq!(q[0], Some(1.0));
+    }
+
+    #[test]
+    fn class_fdr_takes_the_estimator_of_the_link_class() {
+        let c = ClassCounts {
+            tt: 293,
+            td: 30,
+            dd: 7,
+        };
+        assert_eq!(class_fdr(LinkClass::Inter, &c), c.fdr());
+        assert_eq!(class_fdr(LinkClass::Intra, &c), c.fdr());
+        assert_eq!(class_fdr(LinkClass::InterAmbiguous, &c), c.fdr());
+        assert_eq!(class_fdr(LinkClass::Homotypic, &c), c.fdr_homotypic());
+        assert!((class_fdr(LinkClass::Inter, &c) - 24.0 / 293.0).abs() < 1e-12);
+        assert!((class_fdr(LinkClass::Homotypic, &c) - 38.0 / 293.0).abs() < 1e-12);
     }
 }

@@ -3,6 +3,7 @@
 
 mod classify;
 mod fit;
+mod modes;
 mod spec;
 
 pub use classify::{
@@ -13,6 +14,10 @@ pub use classify::{
 pub use fit::{
     fit_group, ChannelEnvelope, ChannelFit, FitParams, GroupFit, GroupProbe, DEFAULT_WIDTHS,
     FREE_WIDTHS,
+};
+pub use modes::{
+    alone, fit_at_profile, fit_channels, log2_ratio_cov, profile_shift, MIN_SHIFT_PAIRS,
+    MIN_WIDTH_LLR, SHIFT_SEARCH_PEAK_SDS,
 };
 pub use spec::{Channel, LabelAtoms, LabelSite, LabelSpec, Site, PRESETS};
 

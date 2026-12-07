@@ -161,6 +161,11 @@ pub struct GroupFit {
     pub rt_z: f64,
     pub n_points: u32,
     pub channels: Vec<ChannelFit>,
+    /// The covariance of the fitted amplitudes over the probe's components, row-major and
+    /// conditional on the fitted `t0` and `w`: the inverse of the normal matrix over the
+    /// components the fit kept (passive), 0 for every pair outside that block and 0 everywhere
+    /// when that block is singular.
+    pub amplitude_cov: Vec<f64>,
 }
 
 pub(super) struct Traces {
@@ -597,7 +602,7 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
     }
     let area = w * (2.0 * std::f64::consts::PI).sqrt();
 
-    let se = amplitude_se(&h, &passive, n_ch);
+    let (se, amplitude_cov) = amplitude_errors(&h, &passive, n_ch);
 
     let n_points = rt.iter().filter(|&&t| (t - t0).abs() <= 2.0 * w).count() as u32;
     let inputs = ChannelInputs {
@@ -631,6 +636,7 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
         rt_z: (t0 - probe.t_hat) / s,
         n_points,
         channels,
+        amplitude_cov,
     })
 }
 
@@ -722,9 +728,11 @@ fn normal_equations(
     (h, b, proj, sgg)
 }
 
-/// The standard error of each channel's amplitude: from the inverse of the normal matrix over the
-/// channels the fit kept free (passive), else from the channel's own diagonal.
-fn amplitude_se(h: &[f64], passive: &[bool], n_ch: usize) -> Vec<f64> {
+/// The standard error of each channel's amplitude and the row-major covariance of the amplitudes:
+/// from the inverse of the normal matrix over the channels the fit kept free (passive), else the
+/// error from the channel's own diagonal and a covariance of 0. A singular block gives a covariance
+/// of 0 everywhere.
+fn amplitude_errors(h: &[f64], passive: &[bool], n_ch: usize) -> (Vec<f64>, Vec<f64>) {
     let pidx: Vec<usize> = (0..n_ch).filter(|&c| passive[c]).collect();
     let mut se = vec![0.0; n_ch];
     let k = pidx.len();
@@ -741,7 +749,15 @@ fn amplitude_se(h: &[f64], passive: &[bool], n_ch: usize) -> Vec<f64> {
             _ => 1.0 / h[c * n_ch + c].max(1e-300).sqrt(),
         };
     }
-    se
+    let mut cov = vec![0.0; n_ch * n_ch];
+    if let Some(inv) = inv.as_ref() {
+        for (i, &ci) in pidx.iter().enumerate() {
+            for (j, &cj) in pidx.iter().enumerate() {
+                cov[ci * n_ch + cj] = inv[i * k + j];
+            }
+        }
+    }
+    (se, cov)
 }
 
 /// What fitting one channel of a group reads: the MS1 window and its traces, the group's joint

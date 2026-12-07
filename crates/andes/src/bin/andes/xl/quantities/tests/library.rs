@@ -133,3 +133,30 @@ fn a_pair_of_one_peptide_orders_its_sides_by_site() {
     assert_eq!(pair, "BS3|AKAK|AKAK");
     assert_eq!(sites, "BS3|AKAK@2|AKAK@4");
 }
+
+#[test]
+fn only_the_sites_of_an_inter_protein_link_get_their_protein_pair_q_value() {
+    let at = |protein_pair: &str, link: &'static str| Sites {
+        pair: 0,
+        key: format!("DSS|AKAK@2|GKG@2|{protein_pair}|{link}"),
+        sides: [side("AKAK", 2, "K"), side("GKG", 2, "K")],
+        residue_pair: String::new(),
+        protein_pair: protein_pair.into(),
+        link,
+        q: 0.0,
+        protein_pair_q: Some(1.0),
+    };
+    let mut sites = vec![
+        at("P -- Q", "inter"),
+        at("P -- P", "intra"),
+        at("P -- R", "inter"),
+        at("P -- Q", "inter_ambiguous"),
+    ];
+    let protein_pairs: HashMap<String, f64> = [("P -- Q", 0.004), ("P -- P", 0.001)]
+        .into_iter()
+        .map(|(k, q)| (k.to_string(), q))
+        .collect();
+    set_protein_pair_q(&mut sites, &protein_pairs);
+    let q: Vec<Option<f64>> = sites.iter().map(|s| s.protein_pair_q).collect();
+    assert_eq!(q, vec![Some(0.004), None, None, None]);
+}

@@ -36,6 +36,7 @@ fn sites(a: usize) -> Sites {
         protein_pair: "P -- P".into(),
         link: "intra",
         q: 0.004,
+        protein_pair_q: None,
     }
 }
 
@@ -263,8 +264,95 @@ fn the_precursor_key_names_the_group_only_when_the_pair_has_several() {
     let g = group(1, &[0], true);
     assert_eq!(precursor_key(&lib, &g, 3, false), "DSS|AKAK@2|GKG@2/3");
     assert_eq!(precursor_key(&lib, &g, 3, true), "DSS|AKAK@2|GKG@2/3#1");
+    assert_eq!(elution_group_key(&lib, &g, false), "DSS|AKAK@2|GKG@2");
+    assert_eq!(elution_group_key(&lib, &g, true), "DSS|AKAK@2|GKG@2#1");
     let groups = vec![group(1, &[0], true), group(2, &[1], true)];
     assert_eq!(groups_per_pair(&groups).get(&0), Some(&2));
+}
+
+fn inter_sites(a: usize, protein_pair: &str, q: Option<f64>) -> Sites {
+    Sites {
+        residue_pair: format!("P:{a} -- Q:9"),
+        protein_pair: protein_pair.into(),
+        link: "inter",
+        protein_pair_q: q,
+        ..sites(a)
+    }
+}
+
+/// Sites 0 and 1 link P and Q (q 0.003), 2 links P and R, 3 is an intra-link of P, and 4
+/// links P and S, whose protein pair is above `--xl-fdr`.
+fn inter_library() -> Library {
+    Library {
+        sites: vec![
+            inter_sites(2, "P -- Q", Some(0.003)),
+            inter_sites(4, "P -- Q", Some(0.003)),
+            inter_sites(2, "P -- R", Some(0.001)),
+            sites(4),
+            inter_sites(2, "P -- S", Some(0.02)),
+        ],
+        ..library()
+    }
+}
+
+#[test]
+fn a_group_counts_toward_a_protein_pair_only_when_all_the_sites_it_stands_for_link_it() {
+    let lib = inter_library();
+    let xl_fdr = settings().xl_fdr;
+    let counts = |support: &[usize], resolved: bool| {
+        counts_toward_protein_pair(&lib, &group(1, support, resolved), xl_fdr)
+    };
+    assert!(counts(&[0], true));
+    assert!(
+        counts(&[0, 3], true),
+        "a resolved group stands for its first sites alone"
+    );
+    assert!(
+        counts(&[0, 1], false),
+        "site isomers of one protein pair count toward it"
+    );
+    assert!(
+        !counts(&[0, 2], false),
+        "candidates in two protein pairs count toward neither"
+    );
+    assert!(
+        !counts(&[0, 3], false),
+        "an intra-link candidate keeps the group out"
+    );
+    assert!(!counts(&[3], true), "an intra-link has no protein pair");
+    assert!(!counts(&[4], true), "the protein pair is above --xl-fdr");
+    assert!(
+        counts_toward_protein_pair(&lib, &group(1, &[0], true), 0.003),
+        "a protein pair at --xl-fdr counts"
+    );
+}
+
+#[test]
+fn a_feature_row_carries_its_elution_group_key_and_protein_pair_q_value() {
+    let lib = inter_library();
+    let groups = vec![group(1, &[0, 1], false), group(2, &[3], true)];
+    let s = settings();
+    let inter = feature_row(
+        &row(0, 0, 0, Evidence::Identified, 30.0, Some(0.0)),
+        &lib,
+        &groups,
+        true,
+        "a",
+        &s,
+    );
+    assert_eq!(inter.elution_group_key, "DSS|AKAK@2|GKG@2#1");
+    assert_eq!(inter.protein_pair_q, Some(0.003));
+    assert!(inter.protein_pair_member && !inter.site_resolved);
+    let intra = feature_row(
+        &row(1, 0, 0, Evidence::Identified, 30.0, Some(0.0)),
+        &lib,
+        &groups,
+        true,
+        "a",
+        &s,
+    );
+    assert_eq!(intra.protein_pair_q, None);
+    assert!(!intra.protein_pair_member);
 }
 
 #[test]

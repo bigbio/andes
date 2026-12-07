@@ -4,7 +4,9 @@ use super::classify::{
     channel_qvalues, classify_channel, decoy_min_sep, decoy_shifts, learn_rt_shifts, log2_ratio,
     mass_factor, weighted_qvalues, ChannelStatus, ClassifyParams,
 };
-use super::fit::{fit_group, nn_active_set, nn_enumerate, ChannelEnvelope, FitParams, GroupProbe};
+use super::fit::{
+    fit_group, nn_active_set, nn_enumerate, trace_layout, ChannelEnvelope, FitParams, GroupProbe,
+};
 use super::spec::{LabelSpec, Site};
 use crate::ms1::Ms1RunIndex;
 use model::mass::ISOTOPE;
@@ -498,4 +500,350 @@ fn decoy_shifts_avoid_every_isotope() {
         .any(|s| (s + 7.0 * crate::decoys::PEPTIDE_MASS_SLOPE).abs() < 1e-9));
     let heavy_only = decoy_shifts(&[1], &deltas, min_sep, 3, 4);
     assert_eq!(heavy_only.len(), 4);
+}
+
+/// The base `LOWEST_OFFSET`, frozen so that the reference does not follow a later change.
+const FROZEN_LOWEST: i32 = -2;
+
+/// The base `HIGHEST_OFFSET`, frozen so that the reference does not follow a later change.
+const FROZEN_HIGHEST: i32 = 5;
+
+/// The base `READ_OFFSETS`, frozen so that the reference does not follow a later change.
+const FROZEN_READ: [i32; 5] = [-1, 0, 1, 2, 3];
+
+/// Envelope slots of the base `ChannelEnvelope`, from `FROZEN_LOWEST` to `FROZEN_HIGHEST`.
+const BASE_SLOTS: usize = (FROZEN_HIGHEST - FROZEN_LOWEST + 1) as usize;
+
+/// A verbatim copy of `ChannelEnvelope::new` at the commit that introduced the frozen tests, on
+/// its 8-slot array, so that a later envelope type is held to the same bits.
+fn frozen_envelope(
+    light: &[f64],
+    deuterium: u32,
+    p_2h: f64,
+    heavy: u32,
+    p_heavy: f64,
+) -> [f64; BASE_SLOTS] {
+    let lower = |n: u32, p: f64| -> [f64; 3] {
+        if n == 0 || p >= 1.0 {
+            return [1.0, 0.0, 0.0];
+        }
+        let q = (1.0 - p).clamp(0.0, 1.0);
+        let nf = n as f64;
+        let p0 = p.powf(nf);
+        let p1 = nf * q * p.powf(nf - 1.0);
+        let p2 = if n >= 2 {
+            nf * (nf - 1.0) / 2.0 * q * q * p.powf(nf - 2.0)
+        } else {
+            0.0
+        };
+        [p0, p1, p2]
+    };
+    let a = lower(deuterium, p_2h);
+    let b = lower(heavy, p_heavy);
+    let mut shift = [0.0; 3];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            if i + j < 3 {
+                shift[i + j] += x * y;
+            }
+        }
+    }
+    let mut out = [0.0; BASE_SLOTS];
+    for (k, &v) in light.iter().take((FROZEN_HIGHEST + 1) as usize).enumerate() {
+        for (j, &s) in shift.iter().enumerate() {
+            let idx = k as i32 - j as i32 - FROZEN_LOWEST;
+            out[idx as usize] += v * s;
+        }
+    }
+    let total: f64 = out.iter().sum();
+    if total > 0.0 {
+        for v in &mut out {
+            *v /= total;
+        }
+    }
+    out
+}
+
+/// A verbatim copy of the base `ChannelEnvelope::at` on the frozen 8-slot array.
+fn frozen_at(envelope: &[f64; BASE_SLOTS], offset: i32) -> f64 {
+    if (FROZEN_LOWEST..=FROZEN_HIGHEST).contains(&offset) {
+        envelope[(offset - FROZEN_LOWEST) as usize]
+    } else {
+        0.0
+    }
+}
+
+/// The frozen trace layout: trace m/z values, each channel's trace per read offset, and the
+/// channel mix of every trace.
+type FrozenTraces = (Vec<f64>, Vec<[usize; FROZEN_READ.len()]>, Vec<f64>);
+
+/// A verbatim copy of the base `build_traces` on frozen envelopes: the trace m/z values, each
+/// channel's trace per read offset and the channel mix of every trace.
+fn frozen_build_traces(
+    charge: u8,
+    channel_mz: &[f64],
+    envelopes: &[[f64; BASE_SLOTS]],
+    tol_ppm: f64,
+) -> FrozenTraces {
+    let z = charge.max(1) as f64;
+    let n_ch = channel_mz.len();
+    let mut mz: Vec<f64> = Vec::new();
+    let tol = |m: f64| m * tol_ppm * 1e-6;
+    let mut own = vec![[0usize; FROZEN_READ.len()]; n_ch];
+    for (c, &mc) in channel_mz.iter().enumerate() {
+        for (k, &off) in FROZEN_READ.iter().enumerate() {
+            let m = mc + off as f64 * ISOTOPE / z;
+            let t = match mz.iter().position(|&x| (x - m).abs() <= tol(m)) {
+                Some(t) => t,
+                None => {
+                    mz.push(m);
+                    mz.len() - 1
+                }
+            };
+            own[c][k] = t;
+        }
+    }
+    let n_t = mz.len();
+    let mut mix = vec![0.0; n_t * n_ch];
+    for (t, &mt) in mz.iter().enumerate() {
+        for (c, &mc) in channel_mz.iter().enumerate() {
+            for off in FROZEN_LOWEST..=FROZEN_HIGHEST {
+                let m = mc + off as f64 * ISOTOPE / z;
+                if (m - mt).abs() <= tol(mt) {
+                    mix[t * n_ch + c] += frozen_at(&envelopes[c], off);
+                }
+            }
+        }
+    }
+    (mz, own, mix)
+}
+
+/// Light envelopes for the frozen comparisons: empty, a single peak, shorter and longer than
+/// the 8 slots, and the envelopes the fit tests use.
+fn frozen_lights() -> Vec<Vec<f64>> {
+    vec![
+        vec![],
+        vec![1.0],
+        vec![0.6, 0.3, 0.08, 0.02],
+        vec![0.55, 0.3, 0.11, 0.04],
+        vec![0.25, 0.30, 0.22, 0.12, 0.07, 0.04],
+        vec![0.12, 0.2, 0.21, 0.17, 0.12, 0.08, 0.05, 0.03, 0.015, 0.01],
+    ]
+}
+
+/// A channel's label: deuterium count, 2H enrichment, heavy-atom count, heavy enrichment.
+type FrozenLabel = (u32, f64, u32, f64);
+
+/// Labels for the frozen comparisons: unlabelled, partial and complete enrichment, single atoms
+/// and zero enrichment.
+const FROZEN_LABELS: [FrozenLabel; 10] = [
+    (0, 1.0, 0, 1.0),
+    (8, 0.96, 0, 1.0),
+    (0, 1.0, 6, 0.99),
+    (0, 1.0, 8, 0.99),
+    (4, 0.96, 0, 1.0),
+    (6, 0.99, 2, 0.99),
+    (1, 0.5, 1, 0.5),
+    (2, 0.9, 10, 0.97),
+    (3, 0.0, 0, 1.0),
+    (12, 1.0, 6, 1.0),
+];
+
+#[test]
+fn new_envelope_matches_base_bit_for_bit() {
+    for light in frozen_lights() {
+        for &(d, p_2h, h, p_heavy) in &FROZEN_LABELS {
+            let e = ChannelEnvelope::new(&light, d, p_2h, h, p_heavy);
+            let f = frozen_envelope(&light, d, p_2h, h, p_heavy);
+            for k in FROZEN_LOWEST..=FROZEN_HIGHEST {
+                assert_eq!(
+                    e.at(k).to_bits(),
+                    f[(k - FROZEN_LOWEST) as usize].to_bits(),
+                    "{light:?} {d} {p_2h} {h} {p_heavy} offset {k}"
+                );
+            }
+            for k in [FROZEN_LOWEST - 1, FROZEN_HIGHEST + 1] {
+                assert_eq!(e.at(k).to_bits(), frozen_at(&f, k).to_bits());
+            }
+        }
+    }
+}
+
+/// A probe for the frozen trace comparison: channel m/z values, light envelope, channel labels.
+type FrozenProbe = (Vec<f64>, Vec<f64>, Vec<FrozenLabel>);
+
+/// The channels of the duplex, Lys4 and dimethyl fit tests, and a dimethyl triplex.
+fn frozen_probes() -> Vec<FrozenProbe> {
+    let light = vec![0.55, 0.3, 0.11, 0.04];
+    let lys = vec![0.25, 0.30, 0.22, 0.12, 0.07, 0.04];
+    vec![
+        (
+            vec![600.3, 600.3 + 8.014199 / 2.0],
+            light.clone(),
+            vec![(0, 1.0, 0, 1.0), (0, 1.0, 8, 0.99)],
+        ),
+        (
+            vec![1200.4, 1200.4 + 4.025107 / 2.0],
+            lys,
+            vec![(0, 1.0, 0, 1.0), (4, 0.96, 0, 1.0)],
+        ),
+        (
+            vec![700.0, 700.0 + (36.07567 - 28.0313) / 2.0],
+            light.clone(),
+            vec![(0, 1.0, 0, 1.0), (6, 0.99, 2, 0.99)],
+        ),
+        (
+            vec![
+                700.0,
+                700.0 + (32.056407 - 28.0313) / 2.0,
+                700.0 + (36.07567 - 28.0313) / 2.0,
+            ],
+            light,
+            vec![(0, 1.0, 0, 1.0), (4, 0.99, 0, 1.0), (6, 0.99, 2, 0.99)],
+        ),
+    ]
+}
+
+/// Trace tolerances, in ppm, for the frozen trace comparison: below every near-coincidence of
+/// the probes' isotopes, just above each one (Lys4 at 4.9 ppm, dimethyl intermediate at 8.3 ppm,
+/// duplex at 10.5 ppm and dimethyl heavy at 12.5 ppm, at charge 1 or 2), the default and wide.
+const FROZEN_TOLERANCES_PPM: [f64; 7] = [2.0, 6.0, 9.0, 10.0, 11.0, 13.0, 50.0];
+
+#[test]
+fn build_traces_matches_base_bit_for_bit() {
+    for (mzs, light, labels) in frozen_probes() {
+        let envs: Vec<ChannelEnvelope> = labels
+            .iter()
+            .map(|&(d, p, h, q)| ChannelEnvelope::new(&light, d, p, h, q))
+            .collect();
+        let frozen: Vec<[f64; BASE_SLOTS]> = labels
+            .iter()
+            .map(|&(d, p, h, q)| frozen_envelope(&light, d, p, h, q))
+            .collect();
+        for tol_ppm in FROZEN_TOLERANCES_PPM {
+            for charge in [1u8, 2, 3] {
+                let mut p = probe(&mzs, &envs, 100.0);
+                p.charge = charge;
+                let (mz, own, mix) = trace_layout(&p, tol_ppm);
+                let (f_mz, f_own, f_mix) = frozen_build_traces(charge, &mzs, &frozen, tol_ppm);
+                let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+                assert_eq!(bits(&mz), bits(&f_mz), "{mzs:?} z {charge} {tol_ppm} ppm");
+                assert_eq!(own, f_own, "{mzs:?} z {charge} {tol_ppm} ppm");
+                assert_eq!(bits(&mix), bits(&f_mix), "{mzs:?} z {charge} {tol_ppm} ppm");
+            }
+        }
+    }
+}
+
+/// Feeds a group fit's base fields, named one by one, into an FNV-1a digest.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn digest_fit(h: u64, fit: Option<&GroupFit>) -> u64 {
+    use model::hash::fnv1a64_extend;
+    let f64_bytes = |v: f64| v.to_bits().to_le_bytes();
+    let Some(fit) = fit else {
+        return fnv1a64_extend(h, [0u8]);
+    };
+    let mut h = fnv1a64_extend(h, [1u8]);
+    for v in [fit.t0, fit.w, fit.llr, fit.rt_z] {
+        h = fnv1a64_extend(h, f64_bytes(v));
+    }
+    h = fnv1a64_extend(h, fit.n_points.to_le_bytes());
+    for c in &fit.channels {
+        let ChannelFit {
+            amplitude,
+            amplitude_se,
+            quantity,
+            quantity_se,
+            llr,
+            envelope_cos,
+            coherence,
+            m1_ratio,
+            mass_err_ppm,
+            apex_offset,
+            trace_quantity,
+            ..
+        } = c;
+        for v in [
+            amplitude,
+            amplitude_se,
+            quantity,
+            quantity_se,
+            llr,
+            envelope_cos,
+            coherence,
+            m1_ratio,
+        ] {
+            h = fnv1a64_extend(h, f64_bytes(*v));
+        }
+        h = match mass_err_ppm {
+            Some(v) => fnv1a64_extend(fnv1a64_extend(h, [1u8]), f64_bytes(*v)),
+            None => fnv1a64_extend(h, [0u8]),
+        };
+        for v in [apex_offset, trace_quantity] {
+            h = fnv1a64_extend(h, f64_bytes(*v));
+        }
+    }
+    h
+}
+
+/// The fit outputs of the duplex, Lys4 and dimethyl scenarios, digested at the commit that
+/// introduced the frozen tests. A change to this value is a change to `--label` results.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const FIT_GROUP_DIGEST: u64 = 0x14d4_6cd3_2fec_c24a;
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn fit_group_digest_is_pinned() {
+    let params = FitParams::default();
+    let mut h = model::hash::FNV1A64_OFFSET;
+    let light = [0.55, 0.3, 0.11, 0.04];
+    let el = ChannelEnvelope::new(&light, 0, 1.0, 0, 1.0);
+
+    let eh = ChannelEnvelope::new(&light, 0, 1.0, 8, 0.99);
+    let ml = 600.3;
+    let mh = ml + 8.014199 / 2.0;
+    for ratio in [1.0, 0.25, 0.05] {
+        let run = synthetic_run(
+            &[(ml, el, 1e6, 120.0), (mh, eh, 1e6 * ratio, 120.0)],
+            4.0,
+            50.0,
+        );
+        let fit = fit_group(&run, &probe(&[ml, mh], &[el, eh], 121.0), &params);
+        h = digest_fit(h, fit.as_ref());
+    }
+
+    let lys = [0.25, 0.30, 0.22, 0.12, 0.07, 0.04];
+    let ll = ChannelEnvelope::new(&lys, 0, 1.0, 0, 1.0);
+    let em = ChannelEnvelope::new(&lys, 4, 0.96, 0, 1.0);
+    let ml = 1200.4;
+    let mm = ml + 4.025107 / 2.0;
+    for ratio in [1.0, 0.2, 0.05] {
+        let run = synthetic_run(
+            &[(ml, ll, 1e6, 100.0), (mm, em, 1e6 * ratio, 100.0)],
+            4.0,
+            50.0,
+        );
+        let fit = fit_group(&run, &probe(&[ml, mm], &[ll, em], 100.0), &params);
+        h = digest_fit(h, fit.as_ref());
+    }
+
+    let ed = ChannelEnvelope::new(&light, 6, 0.99, 2, 0.99);
+    let ml = 700.0;
+    let mh = ml + (36.07567 - 28.0313) / 2.0;
+    let run = synthetic_run(&[(ml, el, 1e6, 120.0), (mh, ed, 5e5, 117.0)], 4.0, 50.0);
+    let mut alone = probe(&[ml, mh], &[el, ed], 120.0);
+    alone.free = vec![true, false];
+    let a0 = fit_group(&run, &alone, &params);
+    h = digest_fit(h, a0.as_ref());
+    alone.free = vec![false, true];
+    let a1 = fit_group(&run, &alone, &params);
+    h = digest_fit(h, a1.as_ref());
+    let (Some(a0), Some(a1)) = (a0, a1) else {
+        panic!("the single-channel dimethyl fits failed");
+    };
+    let mut p = probe(&[ml, mh], &[el, ed], 120.0);
+    p.rt_shift = learn_rt_shifts(&[(1, a1.t0 - a0.t0)], 2, 1);
+    h = digest_fit(h, fit_group(&run, &p, &params).as_ref());
+
+    assert_eq!(h, FIT_GROUP_DIGEST, "fit_group digest {h:#018x}");
 }

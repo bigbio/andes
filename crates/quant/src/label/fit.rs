@@ -159,6 +159,18 @@ fn build_traces(probe: &GroupProbe, tol_ppm: f64) -> Traces {
     Traces { mz, mix, own }
 }
 
+/// The traces `build_traces` lays out for a probe: their m/z values, each channel's trace per
+/// read offset, and the channel mix of every trace (row-major, one row per trace).
+#[cfg(test)]
+pub(super) type TraceLayout = (Vec<f64>, Vec<[usize; READ_OFFSETS.len()]>, Vec<f64>);
+
+/// `build_traces` for the tests that pin its layout.
+#[cfg(test)]
+pub(super) fn trace_layout(probe: &GroupProbe, tol_ppm: f64) -> TraceLayout {
+    let t = build_traces(probe, tol_ppm);
+    (t.mz, t.own, t.mix)
+}
+
 fn nn_quadratic(h: &[f64], b: &[f64], n: usize, free: &[bool]) -> (Vec<f64>, f64, Vec<bool>) {
     if n > MAX_CHANNELS {
         if let Some(r) = nn_active_set(h, b, n, free) {

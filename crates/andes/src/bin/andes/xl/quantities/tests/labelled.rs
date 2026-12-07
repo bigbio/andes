@@ -74,45 +74,50 @@ pub(in crate::xl::quantities) fn settings(family: Option<Family>) -> Settings {
     }
 }
 
+/// Ion `k` of neutral mass `mass` in the first channel at `charge`, in every channel of
+/// `family`.
+fn ion(k: usize, mass: f64, charge: u8, family: &Family) -> Ion {
+    let z = f64::from(charge);
+    let light = Formula::averagine(mass).envelope(SPAN_ISOTOPES);
+    let channels: Vec<ChannelIon> = family
+        .members
+        .iter()
+        .map(|m| {
+            let (deuterium, heavy) = label_atoms(m);
+            let neutral = mass + m.intact - family.members[0].intact;
+            ChannelIon {
+                mono_mz: neutral / z + PROTON,
+                envelope: light[..4]
+                    .iter()
+                    .map(|x| x / light[..4].iter().sum::<f64>())
+                    .collect(),
+                isotope_share: 1.0,
+                model: ChannelEnvelope::spanning(
+                    &light,
+                    deuterium,
+                    family.p_2h,
+                    heavy,
+                    family.p_heavy,
+                ),
+            }
+        })
+        .collect();
+    Ion {
+        pair: k,
+        charge,
+        mono_mz: channels[0].mono_mz,
+        envelope: channels[0].envelope.clone(),
+        isotope_share: 1.0,
+        channels,
+    }
+}
+
 /// `n` ions of 3 to 4 kDa at charges 3 to 5, each in both channels of `family`.
 fn ions(n: usize, family: &Family) -> Vec<Ion> {
     (0..n)
         .map(|k| {
             let mass = 3000.0 + 1000.0 * k as f64 / n.max(2).saturating_sub(1) as f64;
-            let charge = 3 + (k % 3) as u8;
-            let z = f64::from(charge);
-            let light = Formula::averagine(mass).envelope(SPAN_ISOTOPES);
-            let channels: Vec<ChannelIon> = family
-                .members
-                .iter()
-                .map(|m| {
-                    let (deuterium, heavy) = label_atoms(m);
-                    let neutral = mass + m.intact - family.members[0].intact;
-                    ChannelIon {
-                        mono_mz: neutral / z + PROTON,
-                        envelope: light[..4]
-                            .iter()
-                            .map(|x| x / light[..4].iter().sum::<f64>())
-                            .collect(),
-                        isotope_share: 1.0,
-                        model: ChannelEnvelope::spanning(
-                            &light,
-                            deuterium,
-                            family.p_2h,
-                            heavy,
-                            family.p_heavy,
-                        ),
-                    }
-                })
-                .collect();
-            Ion {
-                pair: k,
-                charge,
-                mono_mz: channels[0].mono_mz,
-                envelope: channels[0].envelope.clone(),
-                isotope_share: 1.0,
-                channels,
-            }
+            ion(k, mass, 3 + (k % 3) as u8, family)
         })
         .collect()
 }
@@ -124,6 +129,25 @@ fn light_apex(k: usize) -> f64 {
 /// A run in which each ion elutes in the light channel at `light_apex` and in every other channel
 /// `shift_s` later, at `h_over_l` heavy to light.
 fn run(lib: &Library, h_over_l: f64, shift_s: f64) -> Ms1RunIndex {
+    noisy_run(lib, (h_over_l, shift_s), 0.0, 0.0, 0)
+}
+
+/// `run` with a relative noise of `cv` (normal) on every isotope peak and an additive noise of
+/// up to `floor` counts (uniform), drawn from a fixed `seed`.
+fn noisy_run(
+    lib: &Library,
+    (h_over_l, shift_s): (f64, f64),
+    cv: f64,
+    floor: f64,
+    seed: u64,
+) -> Ms1RunIndex {
+    let mut state = seed;
+    let mut uniform = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
     let end = light_apex(lib.ions.len()) + SPACING_S;
     let amplitude = |c: usize| {
         if c == 0 {
@@ -142,7 +166,10 @@ fn run(lib: &Library, h_over_l: f64, shift_s: f64) -> Ms1RunIndex {
                     let apex = light_apex(k) + if c == 0 { 0.0 } else { shift_s };
                     let g = (-0.5 * ((rt - apex) / PEAK_SD_S).powi(2)).exp();
                     for off in LOWEST_OFFSET..=ch.model.highest() {
-                        let v = amplitude(c) * ch.model.at(off) * g;
+                        let (u1, u2) = (uniform().max(1e-12), uniform());
+                        let normal = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+                        let v = amplitude(c) * ch.model.at(off) * g * (1.0 + cv * normal)
+                            + floor * uniform();
                         if v > f64::from(NOISE) {
                             peaks.push((ch.mono_mz + f64::from(off) * ISOTOPE / z, v as f32));
                         }
@@ -171,6 +198,12 @@ fn run(lib: &Library, h_over_l: f64, shift_s: f64) -> Ms1RunIndex {
 /// A library of `n` ions of `family`, each identified in run 0 in both channels: the light
 /// match near the light apex, the heavy one near the heavy apex `shift_s` from it.
 pub(in crate::xl::quantities) fn library(n: usize, family: &Family, shift_s: f64) -> Library {
+    library_of(ions(n, family), shift_s)
+}
+
+/// A library of `ions`, each identified in run 0 in both channels as in `library`.
+fn library_of(ions: Vec<Ion>, shift_s: f64) -> Library {
+    let n = ions.len();
     let mut matches: Vec<Match> = (0..n)
         .flat_map(|k| {
             let at = |channel: usize, rt: f64| Match {
@@ -191,7 +224,7 @@ pub(in crate::xl::quantities) fn library(n: usize, family: &Family, shift_s: f64
         .collect();
     matches.sort_by(|a, b| a.ion.cmp(&b.ion).then(a.rt.total_cmp(&b.rt)));
     Library {
-        ions: ions(n, family),
+        ions,
         matches,
         ..Library::default()
     }
@@ -396,4 +429,384 @@ fn peaks_are_put_on_the_time_of_the_first_channel() {
         let expected = if m.channel == 0 { m.rt } else { m.rt + 3.0 };
         assert_eq!(p.rt, expected, "channel {}", m.channel);
     }
+}
+
+/// The half-window around a row's apex in which a match identifies a channel, in seconds.
+const ROW_WINDOW_S: f64 = 20.0;
+
+/// A feature with its apex at `apex_rt` whose isotope pattern fits.
+pub(in crate::xl::quantities) fn feature_at(apex_rt: f64) -> quant::lfq::FeatureQuant {
+    quant::lfq::FeatureQuant {
+        apex_rt,
+        rt_start: apex_rt - 10.0,
+        rt_stop: apex_rt + 10.0,
+        area: 1e6,
+        apex_intensity: 1e5,
+        isotope_areas: vec![1.0; 4],
+        cosine: 1.0,
+        n_isotopes_found: 4,
+        rt_delta_s: 0.0,
+        n_scans: 20,
+    }
+}
+
+/// What the rows of `lib` in run 0 are fitted from, with the channels `shift_s` apart: a
+/// feature at every match, each match one peak on the first channel's time, one elution group
+/// per ion whose member is its first match, and one accepted identified row per group.
+struct Fixture {
+    matched: Matched,
+    peaks: Vec<Peak>,
+    groups: Vec<Group>,
+    rows: Vec<Row>,
+}
+
+fn fixture(lib: &Library, shift_s: f64) -> Fixture {
+    let n = lib.matches.len();
+    let matched = Matched {
+        spots: Vec::new(),
+        features: lib
+            .matches
+            .iter()
+            .map(|m| (Some(feature_at(m.rt)), None))
+            .collect(),
+        apex_to_limit: vec![Some(3.0); n],
+        apex_to_threshold: vec![Some(2.0); n],
+        linear: Vec::new(),
+        scales: vec![Some(SCALE)],
+        shifts: vec![Some(Shifts {
+            shift_s: vec![0.0, shift_s],
+            pairs: vec![0, lib.ions.len()],
+        })],
+    };
+    let peaks: Vec<Peak> = lib
+        .matches
+        .iter()
+        .enumerate()
+        .map(|(i, m)| Peak {
+            matched: i,
+            ion: m.ion,
+            run: m.run,
+            rt: light_apex(m.ion),
+            time: None,
+            component: None,
+            area: 1.0,
+        })
+        .collect();
+    let mut groups: Vec<Group> = Vec::new();
+    let mut rows: Vec<Row> = Vec::new();
+    for ion in 0..lib.ions.len() {
+        let of_ion: Vec<usize> = (0..n).filter(|&i| peaks[i].ion == ion).collect();
+        let Some(&first) = of_ion.first() else {
+            continue;
+        };
+        rows.push(Row {
+            group: groups.len(),
+            spot: super::super::Spot {
+                ion,
+                run: 0,
+                evidence: Evidence::Identified,
+                rt: lib.matches[first].rt,
+                sd_s: PEAK_SD_S,
+                window_s: ROW_WINDOW_S,
+            },
+            scan: lib.matches[first].scan,
+            csm_score: 1.0,
+            n_csms: 1,
+            feature: Some(feature_at(light_apex(ion))),
+            decoy: None,
+            score: Some(0.5),
+            q: Some(0.0),
+            lost_to: None,
+            apex_to_limit: None,
+            apex_to_threshold: None,
+        });
+        groups.push(Group {
+            pair: ion,
+            index: 1,
+            time: None,
+            members: vec![first],
+            peaks: of_ion,
+            support: vec![super::super::groups::Support {
+                sites: 0,
+                runs: 1,
+                decisive_runs: 1,
+                score: 1.0,
+                any_score: 1.0,
+            }],
+            resolved: true,
+            scale: (Some(0), None),
+        });
+    }
+    Fixture {
+        matched,
+        peaks,
+        groups,
+        rows,
+    }
+}
+
+/// The joint fit of every row of `fixture` on `ms1` and the values of its channels, by row.
+fn fit_fixture(
+    lib: &Library,
+    ms1: &Ms1RunIndex,
+    fixture: &Fixture,
+    settings: &Settings,
+) -> Vec<(RowFit, Vec<ChannelValue>)> {
+    let input = RowInputs {
+        lib,
+        matched: &fixture.matched,
+        peaks: &fixture.peaks,
+        groups: &fixture.groups,
+        rows: &fixture.rows,
+    };
+    let mut fits = fit_rows_in_run(ms1, 0, &input, settings);
+    fits.sort_by_key(|(k, _)| *k);
+    assert_eq!(fits.len(), fixture.rows.len());
+    fits.into_iter()
+        .map(|(k, fit)| {
+            let values = channel_values(&fixture.rows[k], &fit, settings);
+            (fit, values)
+        })
+        .collect()
+}
+
+fn median_of(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[v.len() / 2]
+}
+
+#[test]
+fn the_joint_fit_recovers_a_heavy_to_light_ratio_of_one_to_two() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let (lib, ms1) = labelled_run(25, &f, 0.5, -3.0);
+    let fitted = fit_fixture(&lib, &ms1, &fixture(&lib, -3.0), &settings);
+    let mut ratios = Vec::new();
+    for (k, (fit, values)) in fitted.iter().enumerate() {
+        assert!(fit.fit.is_some(), "ion {k}: no fit");
+        assert_eq!(
+            fit.ids,
+            vec![
+                Some(ChannelId {
+                    best: 2 * k + 1,
+                    n_csms: 1
+                }),
+                Some(ChannelId {
+                    best: 2 * k,
+                    n_csms: 1
+                })
+            ]
+        );
+        for v in values {
+            assert_eq!(v.status, Some(ChannelStatus::Identified), "ion {k}: {v:?}");
+            assert!(v.accepted, "ion {k}: {v:?}");
+        }
+        assert_eq!(values[0].log2_ratio, None);
+        let Some((r, se)) = values[1].log2_ratio else {
+            panic!("ion {k}: no ratio");
+        };
+        assert!(se > 0.0 && se.is_finite(), "ion {k}: se {se}");
+        ratios.push(r);
+    }
+    let median = median_of(ratios);
+    assert!((median + 1.0).abs() < 0.05, "median log2 {median:+.4}");
+}
+
+#[test]
+fn a_channel_without_an_identification_is_fitted_but_has_no_value() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let h_over_l = 0.5;
+    let (mut lib, ms1) = labelled_run(25, &f, h_over_l, -3.0);
+    lib.matches.retain(|m| !(m.channel == 1 && m.ion % 2 == 1));
+    let fitted = fit_fixture(&lib, &ms1, &fixture(&lib, -3.0), &settings);
+    let truth = TOTAL / (1.0 + h_over_l) * PEAK_SD_S * (2.0 * std::f64::consts::PI).sqrt();
+    for (k, (fit, values)) in fitted.iter().enumerate() {
+        if k % 2 == 0 {
+            assert!(values[1].log2_ratio.is_some(), "ion {k}");
+            continue;
+        }
+        assert!(fit.fit.is_some(), "ion {k}: no fit");
+        assert_eq!(fit.ids[1], None);
+        let heavy = values[1];
+        assert_eq!(
+            (
+                heavy.status,
+                heavy.quantity,
+                heavy.quantity_se,
+                heavy.log2_ratio
+            ),
+            (None, None, None, None),
+            "ion {k}"
+        );
+        assert!(!heavy.accepted);
+        let Some(light) = values[0].quantity else {
+            panic!("ion {k}: no light quantity");
+        };
+        assert!(
+            (light / truth - 1.0).abs() < 0.05,
+            "ion {k}: light {light:.4e} vs {truth:.4e}"
+        );
+        assert!(values[0].accepted);
+    }
+}
+
+#[test]
+fn a_four_kilodalton_d4_pair_at_one_to_four_recovers_its_ratio() {
+    let f = family("BS3", "BS3-d4");
+    let lib = library_of(vec![ion(0, 4000.0, 4, &f)], -3.0);
+    let ms1 = run(&lib, 0.25, -3.0);
+    let fitted = fit_fixture(&lib, &ms1, &fixture(&lib, -3.0), &settings(Some(f)));
+    let Some((r, _)) = fitted[0].1[1].log2_ratio else {
+        panic!("no ratio: {:?}", fitted[0].1);
+    };
+    assert!((r + 2.0).abs() < 0.05, "log2 {r:+.4}");
+}
+
+#[test]
+fn a_match_identifies_the_channel_of_the_nearest_row_within_its_window() {
+    let f = family("BS3", "BS3-d4");
+    let mut lib = library(1, &f, -3.0);
+    let extra = |channel: usize, rt: f64, score: f64| Match {
+        rt,
+        score,
+        scan: 99,
+        channel,
+        ..lib.matches[0].clone()
+    };
+    let far = light_apex(0) + 100.0;
+    lib.matches.extend([
+        extra(0, light_apex(0) - 2.0, 3.0),
+        extra(1, far - 3.0 + 1.0, 2.0),
+        extra(0, light_apex(0) + 60.0, 9.0),
+        extra(0, light_apex(0) + ROW_WINDOW_S + 1.0, 9.0),
+    ]);
+    let mut fx = fixture(&lib, -3.0);
+    let mut second = fx.rows[0].clone();
+    second.group = 1;
+    fx.peaks.push(Peak {
+        rt: far,
+        ..fx.peaks[0].clone()
+    });
+    fx.groups.push(Group {
+        members: vec![fx.peaks.len() - 1],
+        ..fx.groups[0].clone()
+    });
+    fx.rows.push(second);
+    let input = RowInputs {
+        lib: &lib,
+        matched: &fx.matched,
+        peaks: &fx.peaks,
+        groups: &fx.groups,
+        rows: &fx.rows,
+    };
+    let found = identifications(&input, 0, &[0.0, -3.0], 2);
+    assert_eq!(found.len(), 2);
+    assert_eq!((found[0].row, found[0].t_ref), (0, light_apex(0)));
+    assert_eq!(
+        found[0].ids,
+        vec![
+            Some(ChannelId { best: 2, n_csms: 2 }),
+            Some(ChannelId { best: 0, n_csms: 1 })
+        ],
+        "the best of the light matches near the first row, the heavy one on its own time"
+    );
+    assert_eq!((found[1].row, found[1].t_ref), (1, far));
+    assert_eq!(
+        found[1].ids,
+        vec![None, Some(ChannelId { best: 3, n_csms: 1 })],
+        "the match 60 s on is nearer the second row but outside its window"
+    );
+    assert!(identifications(&input, 1, &[0.0, -3.0], 2).is_empty());
+}
+
+/// Replicates of a noisy d4 pair at H:L 1:2 for the error of its ratio.
+const REPLICATES: u64 = 200;
+
+/// The z-score coverage of the log2 ratio of a 4 kDa d4 pair at H:L 1:2 over `REPLICATES`
+/// draws of a relative noise `cv` and an additive noise of up to `floor` counts: the share of
+/// replicates whose |log2 ratio − truth| / `log2_ratio_se` is at most 1.96, and the scatter of
+/// the ratios over their mean standard error.
+fn ratio_coverage(cv: f64, floor: f64) -> (f64, f64) {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let lib = library_of(vec![ion(0, 4000.0, 4, &f)], -3.0);
+    let fx = fixture(&lib, -3.0);
+    let truth = 0.5f64.log2();
+    let draws: Vec<(f64, f64)> = (1..=REPLICATES)
+        .map(|seed| {
+            let ms1 = noisy_run(&lib, (0.5, -3.0), cv, floor, seed);
+            let fitted = fit_fixture(&lib, &ms1, &fx, &settings);
+            fitted[0].1[1]
+                .log2_ratio
+                .unwrap_or_else(|| panic!("seed {seed}: no ratio"))
+        })
+        .collect();
+    let n = draws.len() as f64;
+    let covered = draws
+        .iter()
+        .filter(|(r, se)| ((r - truth) / se).abs() <= 1.96)
+        .count() as f64;
+    let mean = draws.iter().map(|d| d.0).sum::<f64>() / n;
+    let sd = (draws.iter().map(|d| (d.0 - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+    let mean_se = draws.iter().map(|d| d.1).sum::<f64>() / n;
+    (covered / n, sd / mean_se)
+}
+
+#[test]
+fn the_ratio_error_covers_additive_noise() {
+    let (coverage, understated) = ratio_coverage(0.0, 1e4);
+    assert!(
+        (0.9..=0.98).contains(&coverage),
+        "coverage {coverage:.3}, scatter / error {understated:.2}"
+    );
+}
+
+/// Under a relative noise on every peak the ratio's standard error is about four times too
+/// small, so 95 % intervals hold about 40 % of the replicates: the fit takes the noise of each
+/// trace from its scans away from the peak, where a relative noise is absent. This test pins
+/// that measured behaviour; it fails once the error
+/// accounts for relative noise, and is then replaced by the coverage bounds of
+/// `the_ratio_error_covers_additive_noise`.
+#[test]
+fn the_ratio_error_understates_relative_noise() {
+    let (coverage, understated) = ratio_coverage(0.05, 0.0);
+    assert!(
+        (0.3..=0.5).contains(&coverage),
+        "coverage {coverage:.3}, scatter / error {understated:.2}"
+    );
+    assert!(
+        (3.0..=5.0).contains(&understated),
+        "scatter / error {understated:.2}"
+    );
+}
+
+#[test]
+fn a_row_whose_peak_is_another_groups_identifies_nothing() {
+    let f = family("BS3", "BS3-d4");
+    let lib = library(1, &f, -3.0);
+    let mut fx = fixture(&lib, -3.0);
+    let mut owner = fx.rows[0].clone();
+    owner.group = 1;
+    fx.rows[0].lost_to = Some(1);
+    fx.groups.push(fx.groups[0].clone());
+    fx.rows.push(owner);
+    let input = RowInputs {
+        lib: &lib,
+        matched: &fx.matched,
+        peaks: &fx.peaks,
+        groups: &fx.groups,
+        rows: &fx.rows,
+    };
+    let found = identifications(&input, 0, &[0.0, -3.0], 2);
+    assert_eq!(found.len(), 1, "only the row that keeps the peak");
+    assert_eq!(found[0].row, 1);
+    assert_eq!(
+        found[0].ids,
+        vec![
+            Some(ChannelId { best: 1, n_csms: 1 }),
+            Some(ChannelId { best: 0, n_csms: 1 })
+        ],
+        "both channels identify the row that keeps the peak"
+    );
 }

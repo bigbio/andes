@@ -19,6 +19,26 @@ fn settings() -> Settings {
     }
 }
 
+/// The label-free tables of `rows`.
+fn tables<'a>(
+    report_base: &'a Path,
+    lib: &'a Library,
+    groups: &'a [Group],
+    rows: &'a [Row],
+    runs: &'a [&'a str],
+    settings: &'a Settings,
+) -> Tables<'a> {
+    Tables {
+        report_base,
+        lib,
+        groups,
+        rows,
+        runs,
+        settings,
+        labelled: None,
+    }
+}
+
 fn side(peptide: &str, site: usize) -> Side {
     Side {
         peptide: peptide.into(),
@@ -138,13 +158,13 @@ fn a_residue_pair_is_the_sum_of_the_accepted_ions_of_its_resolved_group_per_run(
     ];
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("out.xl.residue_pairs.quant.tsv");
-    let pairs = residue_pairs(&lib, &groups, &rows, 2, &settings());
+    let pairs = residue_pairs(&lib, &groups, &values_of(&rows, None, &settings()), 2, 1);
     assert_eq!(
         pairs.len(),
         1,
         "the sites of the third group are resolved nowhere"
     );
-    let long = residue_pair_rows(&pairs, &["a", "b"]);
+    let long = residue_pair_rows(&pairs, &columns(&["a", "b"], &[]));
     assert_eq!(long.len(), 2, "one row per residue pair and run");
     assert_eq!((long[0].run.as_str(), long[0].quantity), ("a", Some(150.0)));
     assert_eq!(
@@ -165,7 +185,7 @@ fn a_residue_pair_is_the_sum_of_the_accepted_ions_of_its_resolved_group_per_run(
         (1, 0, 1)
     );
     assert_eq!(long[1].residue_pair_q, 0.004);
-    write_matrix(&path, &pairs, &["a", "b"]).expect("written");
+    write_matrix(&path, &pairs, &columns(&["a", "b"], &[])).expect("written");
     let text = std::fs::read_to_string(&path).expect("read");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
@@ -245,15 +265,15 @@ fn a_value_that_is_the_peak_of_another_group_is_not_a_quantity_of_its_residue_pa
     );
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("out.xl.residue_pairs.quant.tsv");
-    let pairs = residue_pairs(&lib, &groups, &rows, 1, &s);
-    let long = residue_pair_rows(&pairs, &["a"]);
+    let pairs = residue_pairs(&lib, &groups, &values_of(&rows, None, &s), 1, 1);
+    let long = residue_pair_rows(&pairs, &columns(&["a"], &[]));
     assert_eq!(
         (long[0].quantity, long[0].n_values),
         (None, 0),
         "a run without a value"
     );
     assert_eq!((long[1].quantity, long[1].n_identified), (Some(70.0), 1));
-    write_matrix(&path, &pairs, &["a"]).expect("written");
+    write_matrix(&path, &pairs, &columns(&["a"], &[])).expect("written");
     let text = std::fs::read_to_string(&path).expect("read");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[1], "P:2 -- P:9\tP -- P\tintra\t0.004000\t0\t");
@@ -379,9 +399,9 @@ fn a_run_with_nothing_to_quantify_replaces_the_tables_of_an_earlier_one() {
     let s = settings();
     let dir = tempfile::tempdir().expect("tempdir");
     let base = dir.path().join("out.pin");
-    let earlier = write(&base, &lib, &groups, &rows, &["a"], &s).expect("written");
+    let earlier = write(&tables(&base, &lib, &groups, &rows, &["a"], &s)).expect("written");
     assert_eq!(earlier.residue_pairs, 1);
-    let empty = write(&base, &lib, &[], &[], &["a"], &s).expect("written");
+    let empty = write(&tables(&base, &lib, &[], &[], &["a"], &s)).expect("written");
     assert_eq!(empty.residue_pairs, 0);
     let rows_in = |name: &str| -> usize {
         let path = sibling(&base, name);
@@ -436,7 +456,8 @@ fn a_label_free_run_writes_the_channel_columns_null_and_the_values_unchanged() {
     ];
     let dir = tempfile::tempdir().expect("tempdir");
     let base = dir.path().join("out.pin");
-    let written = write(&base, &lib, &groups, &rows, &["a", "b"], &settings()).expect("written");
+    let s = settings();
+    let written = write(&tables(&base, &lib, &groups, &rows, &["a", "b"], &s)).expect("written");
     assert_eq!(written.residue_pairs, 1);
 
     let features =
@@ -502,5 +523,233 @@ fn a_label_free_run_writes_the_channel_columns_null_and_the_values_unchanged() {
         matrix,
         "residue_pair\tprotein_pair\tlink\tq_value\tn_precursors\ta\tb\n\
          P:2 -- P:9\tP -- P\tintra\t0.004000\t2\t150.0\t30.0\n"
+    );
+}
+
+/// The joint fit of a row whose channels hold `amplitudes`, at a quantity of ten times the
+/// amplitude.
+fn group_fit(amplitudes: &[f64]) -> quant::label::GroupFit {
+    let n = amplitudes.len();
+    quant::label::GroupFit {
+        t0: 100.0,
+        w: 4.0,
+        llr: 100.0,
+        rt_z: 0.0,
+        n_points: 20,
+        channels: amplitudes
+            .iter()
+            .map(|&a| quant::label::ChannelFit {
+                amplitude: a,
+                amplitude_se: 0.1 * a,
+                quantity: 10.0 * a,
+                quantity_se: a,
+                llr: 50.0,
+                envelope_cos: 0.99,
+                coherence: 0.9,
+                m1_ratio: 0.0,
+                mass_err_ppm: Some(1.0),
+                apex_offset: 0.0,
+                trace_quantity: 10.0 * a,
+            })
+            .collect(),
+        amplitude_cov: vec![0.0; n * n],
+    }
+}
+
+/// A labelled run: ion 0 of `library` in the channels of `family`, identified in run `a` in
+/// both channels (matches 0 and 1) and in run `b` in the first (match 2).
+#[test]
+fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair() {
+    use super::super::labelled::tests::{family, feature_at};
+    use super::super::labelled::{ChannelId, Shifts};
+    use super::super::library::{ChannelIon, Match};
+    use arrow::array::{Array, BooleanArray, Float64Array, Int32Array, StringArray, UInt32Array};
+    use arrow::record_batch::RecordBatch;
+    use quant::label::ChannelEnvelope;
+
+    fn col<'a, T: 'static>(b: &'a RecordBatch, name: &str) -> &'a T {
+        b.column_by_name(name)
+            .and_then(|c| c.as_any().downcast_ref::<T>())
+            .unwrap_or_else(|| panic!("column {name}"))
+    }
+
+    let f = family("BS3", "BS3-d4");
+    let mut lib = library();
+    lib.pairs[0].linker = f.name.clone();
+    let model = ChannelEnvelope::spanning(&[0.5, 0.3, 0.2], 0, 1.0, 0, 1.0);
+    lib.ions[0].channels = vec![
+        ChannelIon {
+            mono_mz: 500.0,
+            envelope: vec![0.4, 0.3, 0.2, 0.1],
+            isotope_share: 0.95,
+            model,
+        },
+        ChannelIon {
+            mono_mz: 501.0,
+            envelope: vec![0.3, 0.3, 0.2, 0.1, 0.1],
+            isotope_share: 0.9,
+            model,
+        },
+    ];
+    let at = |run: usize, channel: usize, scan: i32, rt: f64| Match {
+        ion: 0,
+        sites: 0,
+        run,
+        rt,
+        scan,
+        score: 3.0 + scan as f64,
+        site_margin: f64::INFINITY,
+        channel,
+    };
+    lib.matches = vec![at(0, 0, 11, 100.0), at(0, 1, 12, 97.0), at(1, 0, 21, 100.0)];
+    let groups = vec![group(1, &[0], true)];
+    let rows = vec![
+        row(0, 0, 1, Evidence::Identified, 100.0, Some(0.0)),
+        row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0)),
+    ];
+    let id = |best: usize| Some(ChannelId { best, n_csms: 1 });
+    let fits = vec![
+        RowFit {
+            fit: Some(group_fit(&[40.0, 30.0])),
+            ids: vec![id(2), None],
+        },
+        RowFit {
+            fit: Some(group_fit(&[40.0, 20.0])),
+            ids: vec![id(0), id(1)],
+        },
+    ];
+    let matched = Matched {
+        spots: Vec::new(),
+        features: lib
+            .matches
+            .iter()
+            .map(|m| (Some(feature_at(m.rt + 1.0)), None))
+            .collect(),
+        apex_to_limit: vec![Some(5.0), Some(6.0), Some(7.0)],
+        apex_to_threshold: vec![Some(2.5), Some(3.5), None],
+        linear: Vec::new(),
+        scales: Vec::new(),
+        shifts: vec![
+            Some(Shifts {
+                shift_s: vec![0.0, -2.854],
+                pairs: vec![0, 25],
+            }),
+            Some(Shifts {
+                shift_s: vec![0.0, 0.0],
+                pairs: vec![0, 4],
+            }),
+        ],
+    };
+    let mut s = settings();
+    s.mbr = false;
+    s.family = Some(f.clone());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = dir.path().join("out.pin");
+    let written = write(&Tables {
+        labelled: Some((&fits, &matched)),
+        ..tables(&base, &lib, &groups, &rows, &["a", "b"], &s)
+    })
+    .expect("written");
+    assert_eq!(written.residue_pairs, 1);
+
+    let features =
+        output::crosslinks::features::read_xl_features(&written.features).expect("read features");
+    let meta = |key: &str| features.meta.get(key).cloned().unwrap_or_default();
+    assert_eq!(meta("andes.xl_features.channels"), "1: DSS\n2: DSS-d4");
+    assert_eq!(
+        meta("andes.xl_features.channel_shifts"),
+        "a\tDSS-d4\t-2.854\t25\trun\nb\tDSS-d4\t0.000\t4\tnone"
+    );
+    assert_eq!(
+        meta("andes.xl_features.enrichment"),
+        "2H: 0.99\n13C/15N: 0.99"
+    );
+    let b = &features.batches[0];
+    assert_eq!(b.num_rows(), 4, "two channel rows per precursor and run");
+    let run = col::<StringArray>(b, "run");
+    let channel = col::<UInt32Array>(b, "channel");
+    let label = col::<StringArray>(b, "label");
+    let order: Vec<(&str, u32, &str)> = (0..4)
+        .map(|i| (run.value(i), channel.value(i), label.value(i)))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            ("a", 1, "DSS"),
+            ("a", 2, "DSS-d4"),
+            ("b", 1, "DSS"),
+            ("b", 2, "DSS-d4")
+        ]
+    );
+    for i in 0..4 {
+        assert_eq!(col::<StringArray>(b, "crosslinker").value(i), f.name);
+        assert_eq!(col::<StringArray>(b, "evidence").value(i), "identified");
+        assert_eq!(col::<Float64Array>(b, "quant_q").value(i), 0.0);
+        assert!(col::<Float64Array>(b, "channel_q").is_null(i));
+    }
+    let status = col::<StringArray>(b, "channel_status");
+    let quantity = col::<Float64Array>(b, "quantity");
+    let accepted = col::<BooleanArray>(b, "accepted");
+    let ratio = col::<Float64Array>(b, "log2_ratio");
+    assert_eq!(
+        (status.value(0), status.value(1)),
+        ("identified", "identified")
+    );
+    assert_eq!((quantity.value(0), quantity.value(1)), (400.0, 200.0));
+    assert_eq!(col::<Float64Array>(b, "quantity_se").value(1), 20.0);
+    assert!(ratio.is_null(0));
+    assert_eq!(ratio.value(1), -1.0);
+    assert!(col::<Float64Array>(b, "log2_ratio_se").value(1) > 0.0);
+    assert!(accepted.value(0) && accepted.value(1));
+    assert_eq!(col::<Float64Array>(b, "mono_mz").value(1), 501.0);
+    assert_eq!(col::<UInt32Array>(b, "n_isotopes").value(1), 5);
+    assert_eq!(col::<Int32Array>(b, "scan").value(1), 12);
+    assert_eq!(col::<Float64Array>(b, "csm_score").value(1), 15.0);
+    assert_eq!(col::<Float64Array>(b, "apex_rt_s").value(1), 98.0);
+    assert_eq!(col::<Float64Array>(b, "apex_to_limit").value(1), 6.0);
+    assert_eq!(col::<Float64Array>(b, "apex_to_threshold").value(1), 3.5);
+    assert_eq!(col::<Int32Array>(b, "scan").value(2), 21);
+    assert!(status.is_null(3) && quantity.is_null(3) && ratio.is_null(3));
+    assert!(!accepted.value(3));
+    assert_eq!(col::<Int32Array>(b, "scan").value(3), 0);
+    assert_eq!(col::<UInt32Array>(b, "n_csms").value(3), 0);
+    for name in ["csm_score", "apex_rt_s", "cosine", "apex_to_limit"] {
+        assert!(col::<Float64Array>(b, name).is_null(3), "{name}");
+    }
+
+    let pairs = output::crosslinks::residue_pairs::read_xl_residue_pair_quant(&sibling(
+        &base,
+        ".xl.residue_pairs.quant.parquet",
+    ))
+    .expect("read residue pairs");
+    let b = &pairs.batches[0];
+    assert_eq!(b.num_rows(), 4, "one row per residue pair, run and label");
+    let run = col::<StringArray>(b, "run");
+    let label = col::<StringArray>(b, "label");
+    let quantity = col::<Float64Array>(b, "quantity");
+    let long: Vec<(&str, &str, Option<f64>)> = (0..4)
+        .map(|i| {
+            (
+                run.value(i),
+                label.value(i),
+                (!quantity.is_null(i)).then(|| quantity.value(i)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        long,
+        vec![
+            ("a", "DSS", Some(400.0)),
+            ("a", "DSS-d4", Some(200.0)),
+            ("b", "DSS", Some(400.0)),
+            ("b", "DSS-d4", None)
+        ]
+    );
+    let matrix =
+        std::fs::read_to_string(sibling(&base, ".xl.residue_pairs.quant.tsv")).expect("read");
+    assert_eq!(
+        matrix,
+        "residue_pair\tprotein_pair\tlink\tq_value\tn_precursors\ta:DSS\ta:DSS-d4\tb:DSS\t\
+         b:DSS-d4\nP:2 -- P:9\tP -- P\tintra\t0.004000\t1\t400.0\t200.0\t400.0\t\n"
     );
 }

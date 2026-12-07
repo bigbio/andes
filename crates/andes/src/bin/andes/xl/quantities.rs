@@ -28,6 +28,7 @@ use model::spectrum::Spectrum;
 use model::stats::{median_mut, Even};
 use model::Tolerance;
 use output::statistics::thousands;
+use quant::label::ChannelStatus;
 use quant::lfq::{FeatureQuant, LfqParams};
 use quant::tdc::{picked_competitions_by, Competition, Pair};
 use search::crosslinks::XlSpectrumResult;
@@ -369,6 +370,27 @@ fn log_settings(settings: &Settings, cohort: bool) {
     );
 }
 
+/// Logs what the joint fits of the rows (`fits`) give as the `values` of their channels (by
+/// row).
+fn log_channel_values(fits: &[labelled::RowFit], values: &[Vec<labelled::ChannelValue>]) {
+    let count = |keep: &dyn Fn(&labelled::ChannelValue) -> bool| {
+        thousands(values.iter().flatten().filter(|v| keep(v)).count())
+    };
+    log::info!(
+        target: "xl-quant",
+        "{} labelled precursor values fitted jointly; channel values: {} identified, {} \
+         quantified ({} not quantifiable), {} ratios to channel 1; {} channels without an \
+         identification written without a value",
+        thousands(fits.iter().filter(|f| f.fit.is_some()).count()),
+        count(&|v| v.status.is_some()),
+        count(&|v| v.status == Some(ChannelStatus::Identified)
+            && v.quantity.is_some_and(|q| q > 0.0)),
+        count(&|v| v.status == Some(ChannelStatus::NotQuantifiable)),
+        count(&|v| v.log2_ratio.is_some()),
+        count(&|v| v.status.is_none())
+    );
+}
+
 pub(crate) fn run(
     report_base: &Path,
     search: &Search<'_>,
@@ -394,7 +416,15 @@ pub(crate) fn run(
              hold no rows. --xl-fdr sets the threshold",
             settings.xl_fdr
         );
-        tables::write(report_base, &lib, &[], &[], &run_names, &settings)?;
+        tables::write(&tables::Tables {
+            report_base,
+            lib: &lib,
+            groups: &[],
+            rows: &[],
+            runs: &run_names,
+            settings: &settings,
+            labelled: None,
+        })?;
         return Ok(());
     }
     let several = runs.len() > 1;
@@ -513,11 +543,49 @@ pub(crate) fn run(
             );
         }
     }
-    let written = tables::write(report_base, &lib, &groups, &rows, &run_names, &settings)?;
-    let n = |evidence: Evidence| {
+    let fits = settings
+        .family
+        .as_ref()
+        .map(|_| {
+            let input = labelled::RowInputs {
+                lib: &lib,
+                matched: &matched,
+                peaks: &peaks,
+                groups: &groups,
+                rows: &rows,
+            };
+            labelled::fit_rows(&input, runs, &settings)
+        })
+        .transpose()?;
+    let written = tables::write(&tables::Tables {
+        report_base,
+        lib: &lib,
+        groups: &groups,
+        rows: &rows,
+        runs: &run_names,
+        settings: &settings,
+        labelled: fits.as_deref().map(|f| (f, &matched)),
+    })?;
+    let values: Option<Vec<Vec<labelled::ChannelValue>>> = fits.as_ref().map(|fits| {
         rows.iter()
+            .zip(fits)
+            .map(|(row, fit)| labelled::channel_values(row, fit, &settings))
+            .collect()
+    });
+    if let (Some(fits), Some(values)) = (&fits, &values) {
+        log_channel_values(fits, values);
+    }
+    let n = |evidence: Evidence| match &values {
+        Some(values) => rows
+            .iter()
+            .zip(values)
+            .filter(|(r, _)| r.spot.evidence == evidence)
+            .map(|(_, v)| v.iter().filter(|v| v.accepted).count())
+            .sum(),
+        None => rows
+            .iter()
             .filter(|r| r.spot.evidence == evidence && accepted(r, &settings))
-            .count()
+            .count(),
     };
     log::info!(
         target: "xl-quant",

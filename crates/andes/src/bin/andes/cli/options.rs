@@ -464,9 +464,9 @@ pub(crate) struct SearchArgs {
     ///
     /// The linker is written like a modification: a reagent name (DSSO, DSBU or BuUrBu,
     /// DSBSO, CDI; non-cleavable DSS or BS3, BS2G or DSG, EGS, DST, DSP or DTSSP, PhoX or
-    /// DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM; the deuterated DSS-d4,
-    /// DSS-d12, BS2G-d4 and BS2G-d6, also as BS3-d4 and so on), its XLMOD accession
-    /// (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link
+    /// DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM, DSA; the isotope-labelled
+    /// DSS-d4, DSS-d12, BS2G-d4, BS2G-d6 (also as BS3-d4 and so on) and DSA-13C6), its XLMOD
+    /// accession (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link
     /// (Xlink:DSS[138], UNIMOD:1898), then optionally
     /// its sites in parentheses: "DSSO (K, S, T, Y, Protein N-term)". Without sites the
     /// reagent's usual ones apply (Lys and the protein N-terminus for NHS esters); N-term

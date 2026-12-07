@@ -384,12 +384,13 @@ mod tests {
             }
             n += 1;
         }
-        assert_eq!(n, 4, "labelled reagents");
+        assert_eq!(n, 5, "labelled reagents");
     }
 
     /// The masses come from the compositions, with the isotope masses: XLMOD 1.5.4 gives the
-    /// d4 forms the same masses, but writes DSS-d12 as C8 D10 O2 and gives BS2G-d6 the formula
-    /// and mass of BS2G-d4. The XLMOD and light-form names resolve too.
+    /// d4 forms the same masses, but writes DSS-d12 as C8 D10 O2, gives BS2G-d6 the formula
+    /// and mass of BS2G-d4, and gives DSA and DSA-13C6 masses one electron mass low. The XLMOD
+    /// and light-form names resolve too.
     #[test]
     fn labelled_reagents_have_the_masses_of_their_compositions() {
         let t = table();
@@ -401,6 +402,11 @@ mod tests {
         assert!((m("DSG-d6") - 102.058_790).abs() < 1e-6);
         assert!((m("DSS-d4") - m("DSS") - 4.025_107).abs() < 1e-6);
         assert!((m("DSS-d12") - m("DSS") - 12.075_321).abs() < 1e-6);
+        assert!((m("DSA") - 110.036_779_432).abs() < 1e-6);
+        assert!((m("DSA-13C6") - 116.056_908_458).abs() < 1e-6);
+        assert!((m("DSA-13C6") - m("DSA") - 6.020_129).abs() < 1e-6);
+        assert_eq!(t.find_xlmod("XLMOD:02053").unwrap().name, "DSA-13C6");
+        assert_eq!(t.find("DSA-12C6").unwrap().name, "DSA");
         assert_eq!(t.find_xlmod("XLMOD:02004").unwrap().name, "DSS-d4");
         assert_eq!(t.find_xlmod("XLMOD:02065").unwrap().name, "BS2G-d6");
         for light in ["BS3-d0", "DSS-H12", "bs3-h12"] {

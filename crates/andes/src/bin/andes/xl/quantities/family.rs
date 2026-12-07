@@ -121,6 +121,12 @@ impl Family {
         }))
     }
 
+    /// Whether a form of the family carries deuterium, whose channel then elutes at a
+    /// retention time of its own.
+    pub(crate) fn has_deuterium(&self) -> bool {
+        self.members.iter().any(|m| label_atoms(m).0 > 0)
+    }
+
     /// The channels whose monolink `m` is: by its name, or by its accession where both have
     /// one.
     fn monolink_channels<'a>(&'a self, m: &'a Modification) -> impl Iterator<Item = usize> + 'a {

@@ -19,7 +19,7 @@ struct Wrap {
     args: Cli,
 }
 
-fn cli(extra: &[&str]) -> Cli {
+pub(in crate::xl::quantities) fn cli(extra: &[&str]) -> Cli {
     let argv = std::iter::once("andes").chain(extra.iter().copied());
     Wrap::try_parse_from(argv).expect("flags parse").args
 }

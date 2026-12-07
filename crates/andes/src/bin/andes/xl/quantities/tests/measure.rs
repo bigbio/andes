@@ -349,6 +349,55 @@ fn a_spot_is_measured_with_the_values_of_its_own_channel() {
 }
 
 #[test]
+fn a_run_measured_with_a_deuterated_family_learns_its_channel_shifts() {
+    use super::super::labelled::tests::{family, labelled_run, settings, SCALE};
+    use quant::label::MIN_SHIFT_PAIRS;
+    let f = family("BS3", "BS3-d4");
+    let (lib, ms1) = labelled_run(25, &f, 1.0, -3.0);
+    let ids: Vec<usize> = (0..lib.matches.len()).collect();
+    let n = ids.len();
+    let empty = || Matched {
+        spots: lib
+            .matches
+            .iter()
+            .map(|m| spot(Evidence::Identified, m.ion, m.run, m.rt))
+            .collect(),
+        features: vec![(None, None); n],
+        apex_to_limit: vec![None; n],
+        apex_to_threshold: vec![None; n],
+        linear: vec![BTreeMap::new()],
+        scales: vec![None],
+        shifts: vec![None],
+    };
+    let mut labelled = empty();
+    let with_family = settings(Some(f));
+    measure_run(
+        &mut labelled,
+        &lib,
+        (0, &ids, &[]),
+        &ms1,
+        &with_family,
+        SCALE,
+    );
+    let Some(shifts) = labelled.shifts[0].as_ref() else {
+        panic!("no channel RT shifts with a family");
+    };
+    assert!(shifts.pairs[1] >= MIN_SHIFT_PAIRS, "{shifts:?}");
+    assert!((shifts.shift_s[1] + 3.0).abs() < 0.3, "{shifts:?}");
+    let mut label_free = empty();
+    measure_run(
+        &mut label_free,
+        &lib,
+        (0, &ids, &[]),
+        &ms1,
+        &settings(None),
+        SCALE,
+    );
+    assert_eq!(label_free.shifts[0], None);
+    assert_eq!(label_free.features, labelled.features);
+}
+
+#[test]
 fn two_matches_along_one_peak_give_the_same_feature() {
     let ms1 = run(&[100.0]);
     let lib = library();

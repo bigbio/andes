@@ -5,8 +5,9 @@
 //!
 //! When the declared linkers are the forms of one isotope-labelled reagent (`BS3; BS3-d4`),
 //! they are the channels of one cross-link (`family`): the library keys each pair by the
-//! reagent, each ion holds its values in every channel, and each match is measured with the
-//! values of its own channel.
+//! reagent, each ion holds its values in every channel, each match is measured with the
+//! values of its own channel, and each run learns the retention-time shift of every channel
+//! from the first (`labelled`).
 
 mod accept;
 mod align;
@@ -14,6 +15,7 @@ mod claims;
 mod competition;
 mod family;
 mod groups;
+mod labelled;
 mod library;
 mod measure;
 mod samples;
@@ -249,8 +251,9 @@ fn common_time_scale(
     on_linear
 }
 
-/// The features of the matches whose isotope pattern fits; their place on the common time
-/// scale is set once the runs are aligned.
+/// The features of the matches whose isotope pattern fits, each apex on the time of the first
+/// channel of its run (`measure::Matched::shifts`); their place on the common time scale is set
+/// once the runs are aligned.
 fn peaks_of(
     lib: &library::Library,
     matched: &measure::Matched,
@@ -262,11 +265,18 @@ fn peaks_of(
         .enumerate()
         .filter_map(|(i, (m, (feature, _)))| {
             let f = feature.as_ref().filter(|f| settings.fits(f))?;
+            let shift = matched
+                .shifts
+                .get(m.run)
+                .and_then(Option::as_ref)
+                .and_then(|s| s.shift_s.get(m.channel))
+                .copied()
+                .unwrap_or(0.0);
             Some(groups::Peak {
                 matched: i,
                 ion: m.ion,
                 run: m.run,
-                rt: f.apex_rt,
+                rt: f.apex_rt - shift,
                 time: None,
                 component: None,
                 area: f.area,

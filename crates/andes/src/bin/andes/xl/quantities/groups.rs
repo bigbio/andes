@@ -46,7 +46,8 @@ pub(super) struct Peak {
     pub(super) matched: usize,
     pub(super) ion: usize,
     pub(super) run: usize,
-    /// The apex in the run, in seconds.
+    /// The apex in the run, in seconds, on the time of the first channel of a labelled
+    /// reagent family: the apex less the channel's RT shift in the run.
     pub(super) rt: f64,
     /// The apex on the common time scale, in seconds; `None` in a run that is not aligned.
     pub(super) time: Option<f64>,

@@ -214,6 +214,7 @@ fn one_ion() -> (Library, Matched) {
         apex_to_threshold: vec![Some(8.0), Some(1.2), None],
         linear: Vec::new(),
         scales: Vec::new(),
+        shifts: Vec::new(),
     };
     (lib, found)
 }

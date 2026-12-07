@@ -17,6 +17,7 @@ use rayon::prelude::*;
 
 use super::align::{LinearAnchor, LinearKey};
 use super::groups::FWHM_PER_SD;
+use super::labelled::{self, Shifts};
 use super::library::{Library, Traced};
 use super::{Evidence, Row, Settings, Spot};
 use crate::quant::run::RunMs1;
@@ -72,6 +73,9 @@ pub(super) struct Matched {
     pub(super) linear: Vec<BTreeMap<LinearKey, f64>>,
     /// Per run, the width of its elution peaks; `None` where none could be estimated.
     pub(super) scales: Vec<Option<PeakScale>>,
+    /// Per run, the retention-time shift of each channel of the labelled reagent family;
+    /// `None` without a family or in a run that was not measured.
+    pub(super) shifts: Vec<Option<Shifts>>,
 }
 
 fn target_of(mono_mz: f64, charge: u8, envelope: &[f64], share: f64, rt: f64) -> LfqTarget {
@@ -443,7 +447,8 @@ fn run_targets(
 }
 
 /// Measures the matches `ids`, each with the values of its own channel, and the linear anchors
-/// of run `r` at its peak scale, into `out`.
+/// of run `r` at its peak scale, into `out`; with a labelled reagent family, learns the run's
+/// channel RT shifts from the features of the matches.
 fn measure_run(
     out: &mut Matched,
     lib: &Library,
@@ -479,10 +484,35 @@ fn measure_run(
                 .and_then(|f| apex_to_threshold(ms1, &ion, f, scale));
         out.features[i] = m;
     }
+    if settings.family.is_some() {
+        out.shifts[r] = Some(labelled::learn_shifts(
+            ms1,
+            lib,
+            ids,
+            &out.features,
+            scale,
+            settings,
+        ));
+    }
     out.linear[r] = anchors
         .par_iter()
         .filter_map(|a| Some((a.key, linear_apex(ms1, a, settings, scale)?)))
         .collect();
+}
+
+/// Logs the channel RT shifts of run `stem` when its labelled reagent family carries deuterium;
+/// a family without deuterium has its one line from `matched`.
+fn log_shifts(stem: &str, settings: &Settings, shifts: Option<&Shifts>) {
+    let (Some(family), Some(shifts)) = (settings.family.as_ref(), shifts) else {
+        return;
+    };
+    if family.has_deuterium() {
+        log::info!(
+            target: "xl-quant",
+            "{stem}: {}",
+            labelled::shifts_message(family, shifts)
+        );
+    }
 }
 
 /// Looks for a feature around every match of the library in its run, and in the same pass
@@ -515,7 +545,16 @@ pub(super) fn matched(
         spots,
         linear: vec![BTreeMap::new(); runs.len()],
         scales: vec![None; runs.len()],
+        shifts: vec![None; runs.len()],
     };
+    if let Some(family) = settings.family.as_ref().filter(|f| !f.has_deuterium()) {
+        log::info!(
+            target: "xl-quant",
+            "channel RT shifts: none, as no form of {} carries deuterium; its channels are \
+             taken to co-elute in every run",
+            family.name
+        );
+    }
     let mut shapes: Vec<Option<RunShape>> = (0..runs.len()).map(|_| None).collect();
     let mut deferred = Vec::new();
     for (r, run) in runs.iter().enumerate() {
@@ -533,6 +572,7 @@ pub(super) fn matched(
             continue;
         };
         measure_run(&mut out, lib, (r, ids, run_anchors), &ms1, settings, scale);
+        log_shifts(run.stem, settings, out.shifts[r].as_ref());
         log::debug!(
             target: "xl-quant",
             "{}: elution peak sd {:.1} s at {:.2} s between MS1 scans; detection threshold {:.2} \
@@ -582,6 +622,7 @@ pub(super) fn matched(
         );
         let ms1 = runs[r].load().map_err(|e| format!("--xl --lfq: {e}"))?;
         measure_run(&mut out, lib, (r, ids, run_anchors), &ms1, settings, scale);
+        log_shifts(runs[r].stem, settings, out.shifts[r].as_ref());
     }
     Ok(out)
 }

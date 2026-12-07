@@ -4,14 +4,43 @@
 use model::mass::ISOTOPE;
 use model::stats::{median_mut, Even, MAD_TO_SD};
 
-use super::{HIGHEST_OFFSET, LOWEST_OFFSET, MAX_CHANNELS, MAX_COMPONENTS, N_OFFSETS, READ_OFFSETS};
+use super::{
+    HIGHEST_OFFSET, LOWEST_OFFSET, MAX_CHANNELS, MAX_COMPONENTS, READ_OFFSETS, SPAN_HIGHEST,
+    SPAN_SLOTS,
+};
 use crate::ms1::{MobilityGate, Ms1RunIndex};
 
+/// A channel's isotope envelope, normalised to sum to one, on the slots from `LOWEST_OFFSET` to
+/// its highest offset: `HIGHEST_OFFSET` for a peptide (`new`), `SPAN_HIGHEST` for an envelope
+/// that spans the channel spacing of a cross-linked pair (`spanning`).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ChannelEnvelope(pub [f64; N_OFFSETS]);
+pub struct ChannelEnvelope {
+    values: [f64; SPAN_SLOTS],
+    highest: i32,
+}
 
 impl ChannelEnvelope {
+    /// The envelope from `LOWEST_OFFSET` to `HIGHEST_OFFSET` of a channel whose light envelope is
+    /// `light` (from the monoisotope) and that carries `deuterium` 2H atoms enriched to `p_2h`
+    /// and `heavy` other heavy atoms enriched to `p_heavy`.
     pub fn new(light: &[f64], deuterium: u32, p_2h: f64, heavy: u32, p_heavy: f64) -> Self {
+        Self::enriched(light, HIGHEST_OFFSET, deuterium, p_2h, heavy, p_heavy)
+    }
+
+    /// As `new`, from `LOWEST_OFFSET` to `SPAN_HIGHEST`, for a light envelope of up to
+    /// `SPAN_ISOTOPES` isotopes.
+    pub fn spanning(light: &[f64], deuterium: u32, p_2h: f64, heavy: u32, p_heavy: f64) -> Self {
+        Self::enriched(light, SPAN_HIGHEST, deuterium, p_2h, heavy, p_heavy)
+    }
+
+    fn enriched(
+        light: &[f64],
+        highest: i32,
+        deuterium: u32,
+        p_2h: f64,
+        heavy: u32,
+        p_heavy: f64,
+    ) -> Self {
         let lower = |n: u32, p: f64| -> [f64; 3] {
             if n == 0 || p >= 1.0 {
                 return [1.0, 0.0, 0.0];
@@ -37,28 +66,43 @@ impl ChannelEnvelope {
                 }
             }
         }
-        let mut out = [0.0; N_OFFSETS];
-        for (k, &v) in light.iter().take((HIGHEST_OFFSET + 1) as usize).enumerate() {
+        let mut out = [0.0; SPAN_SLOTS];
+        for (k, &v) in light.iter().take((highest + 1) as usize).enumerate() {
             for (j, &s) in shift.iter().enumerate() {
                 let idx = k as i32 - j as i32 - LOWEST_OFFSET;
                 out[idx as usize] += v * s;
             }
         }
-        let total: f64 = out.iter().sum();
+        let used = &mut out[..(highest - LOWEST_OFFSET + 1) as usize];
+        let total: f64 = used.iter().sum();
         if total > 0.0 {
-            for v in &mut out {
+            for v in used.iter_mut() {
                 *v /= total;
             }
         }
-        ChannelEnvelope(out)
+        ChannelEnvelope {
+            values: out,
+            highest,
+        }
     }
 
+    /// The envelope's share at isotope `offset`; 0 outside `LOWEST_OFFSET..=highest()`.
     pub fn at(&self, offset: i32) -> f64 {
-        if (LOWEST_OFFSET..=HIGHEST_OFFSET).contains(&offset) {
-            self.0[(offset - LOWEST_OFFSET) as usize]
+        if (LOWEST_OFFSET..=self.highest).contains(&offset) {
+            self.values[(offset - LOWEST_OFFSET) as usize]
         } else {
             0.0
         }
+    }
+
+    /// The highest isotope offset the envelope models.
+    pub fn highest(&self) -> i32 {
+        self.highest
+    }
+
+    /// The envelope's shares from `LOWEST_OFFSET` to `highest()`.
+    pub fn values(&self) -> &[f64] {
+        &self.values[..(self.highest - LOWEST_OFFSET + 1) as usize]
     }
 }
 
@@ -148,7 +192,7 @@ fn build_traces(probe: &GroupProbe, tol_ppm: f64) -> Traces {
     let mut mix = vec![0.0; n_t * n_ch];
     for (t, &mt) in mz.iter().enumerate() {
         for (c, &mc) in probe.channel_mz.iter().enumerate() {
-            for off in LOWEST_OFFSET..=HIGHEST_OFFSET {
+            for off in LOWEST_OFFSET..=probe.envelopes[c].highest() {
                 let m = mc + off as f64 * ISOTOPE / z;
                 if (m - mt).abs() <= tol(mt) {
                     mix[t * n_ch + c] += probe.envelopes[c].at(off);

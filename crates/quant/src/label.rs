@@ -19,8 +19,18 @@ pub use spec::{Channel, LabelAtoms, LabelSite, LabelSpec, Site, PRESETS};
 pub const D_H: f64 = model::mass::D_H;
 pub const LOWEST_OFFSET: i32 = -2;
 pub const HIGHEST_OFFSET: i32 = 5;
-const N_OFFSETS: usize = (HIGHEST_OFFSET - LOWEST_OFFSET + 1) as usize;
 const READ_OFFSETS: [i32; 5] = [-1, 0, 1, 2, 3];
+/// Slots of a channel envelope from LOWEST_OFFSET upward: the isotope envelope of a
+/// cross-linked pair of up to about 6 kDa plus a channel spacing of up to MAX_DELTA_ISOTOPES.
+pub const SPAN_SLOTS: usize = 32;
+/// The highest isotope offset a spanning envelope models.
+pub const SPAN_HIGHEST: i32 = LOWEST_OFFSET + SPAN_SLOTS as i32 - 1;
+/// Natural isotopes, from the monoisotope, that a spanning envelope is built from.
+pub const SPAN_ISOTOPES: usize = (SPAN_HIGHEST + 1) as usize;
+/// The highest offset read as a trace.
+const READ_HIGHEST: i32 = READ_OFFSETS[READ_OFFSETS.len() - 1];
+/// The largest channel spacing, in isotopes, whose reads the light envelope still models.
+pub const MAX_DELTA_ISOTOPES: i32 = SPAN_HIGHEST - READ_HIGHEST;
 pub const MAX_CHANNELS: usize = 5;
 pub const MAX_COMPONENTS: usize = 2 * MAX_CHANNELS;
 

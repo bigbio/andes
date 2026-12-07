@@ -12,6 +12,7 @@ use crate::ms1::Ms1RunIndex;
 use model::mass::ISOTOPE;
 
 use super::*;
+use crate::formula::Formula;
 use crate::ms1::Ms1Scan;
 
 #[test]
@@ -111,7 +112,7 @@ fn deuterium_enrichment_gives_an_m_minus_1() {
     let e = ChannelEnvelope::new(&light, 8, 0.96, 0, 1.0);
     let r = e.at(-1) / e.at(0);
     assert!(r > 0.2 && r < 0.6, "{r}");
-    let total: f64 = e.0.iter().sum();
+    let total: f64 = e.values().iter().sum();
     assert!((total - 1.0).abs() < 1e-12);
     let plain = ChannelEnvelope::new(&light, 0, 1.0, 0, 1.0);
     assert_eq!(plain.at(-1), 0.0);
@@ -123,16 +124,29 @@ pub(crate) fn synthetic_run(
     w: f64,
     noise: f32,
 ) -> Ms1RunIndex {
+    synthetic_run_at(species, 2, w, noise)
+}
+
+/// A run of 240 one-second MS1 scans holding each species (m/z, envelope, amplitude, apex) as
+/// Gaussian peaks of width `w` on the offsets `LOWEST_OFFSET..=highest()` of its envelope, spaced
+/// by `ISOTOPE / charge`, over a floor of `noise` peaks.
+pub(crate) fn synthetic_run_at(
+    species: &[(f64, ChannelEnvelope, f64, f64)],
+    charge: u8,
+    w: f64,
+    noise: f32,
+) -> Ms1RunIndex {
+    let z = f64::from(charge);
     let scans = (0..240)
         .map(|i| {
             let rt = i as f64;
             let mut peaks: Vec<(f64, f32)> = Vec::new();
             for &(mz, env, amp, apex) in species {
                 let g = (-(rt - apex).powi(2) / (2.0 * w * w)).exp();
-                for off in LOWEST_OFFSET..=HIGHEST_OFFSET {
+                for off in LOWEST_OFFSET..=env.highest() {
                     let v = amp * env.at(off) * g;
                     if v > noise as f64 {
-                        peaks.push((mz + off as f64 * ISOTOPE / 2.0, v as f32));
+                        peaks.push((mz + off as f64 * ISOTOPE / z, v as f32));
                     }
                 }
             }
@@ -418,6 +432,110 @@ fn single_trace_interferer_does_not_move_the_apex() {
     assert!((fit.t0 - 100.0).abs() < 1.0, "apex {}", fit.t0);
     let (r, _) = log2_ratio(&fit.channels[1], &fit.channels[0]).unwrap();
     assert!(r.abs() < 0.15, "{r}");
+}
+
+#[test]
+fn spanning_sums_to_one() {
+    let labels = [
+        (0, 1.0, 0, 1.0),
+        (4, 0.99, 0, 1.0),
+        (0, 1.0, 6, 0.99),
+        (12, 0.99, 0, 1.0),
+        (8, 0.96, 2, 0.99),
+    ];
+    for mass in [1000.0, 3000.0, 4000.0, 5000.0, 6000.0] {
+        let light = Formula::averagine(mass).envelope(SPAN_ISOTOPES);
+        for &(d, p_2h, h, p_heavy) in &labels {
+            let e = ChannelEnvelope::spanning(&light, d, p_2h, h, p_heavy);
+            assert_eq!(e.highest(), SPAN_HIGHEST);
+            assert_eq!(e.values().len(), SPAN_SLOTS);
+            let total: f64 = e.values().iter().sum();
+            assert!((total - 1.0).abs() < 1e-12, "{mass} {d} {h}: {total}");
+            assert_eq!(e.at(LOWEST_OFFSET - 1), 0.0);
+            assert_eq!(e.at(SPAN_HIGHEST + 1), 0.0);
+            let peptide = ChannelEnvelope::new(&light, d, p_2h, h, p_heavy);
+            assert_eq!(peptide.highest(), HIGHEST_OFFSET);
+            assert_eq!(
+                peptide.values().len(),
+                (HIGHEST_OFFSET - LOWEST_OFFSET + 1) as usize
+            );
+            assert_eq!(peptide.at(HIGHEST_OFFSET + 1), 0.0);
+        }
+    }
+}
+
+/// The fitted log2(heavy / light) of a noise-free cross-link pair of neutral mass `mass` at
+/// charge `z`, whose heavy channel sits `delta` Da above the light one and carries `label`
+/// (2H atoms, their enrichment, other heavy atoms, their enrichment), at `h_over_l` heavy to
+/// light. The run always holds the spanning envelopes; `span` chooses the fitted ones.
+fn cross_link_log2_ratio(
+    mass: f64,
+    z: u8,
+    delta: f64,
+    label: (u32, f64, u32, f64),
+    h_over_l: f64,
+    span: bool,
+) -> f64 {
+    let (d, p_2h, h, p_heavy) = label;
+    let light = Formula::averagine(mass).envelope(SPAN_ISOTOPES);
+    let truth_l = ChannelEnvelope::spanning(&light, 0, 1.0, 0, 1.0);
+    let truth_h = ChannelEnvelope::spanning(&light, d, p_2h, h, p_heavy);
+    let zf = f64::from(z);
+    let ml = (mass + zf * model::mass::PROTON) / zf;
+    let mh = ml + delta / zf;
+    let total = 2e6;
+    let (al, ah) = (
+        total / (1.0 + h_over_l),
+        total * h_over_l / (1.0 + h_over_l),
+    );
+    let run = synthetic_run_at(
+        &[(ml, truth_l, al, 120.0), (mh, truth_h, ah, 120.0)],
+        z,
+        4.0,
+        0.0,
+    );
+    let (el, eh) = if span {
+        (truth_l, truth_h)
+    } else {
+        (
+            ChannelEnvelope::new(&light, 0, 1.0, 0, 1.0),
+            ChannelEnvelope::new(&light, d, p_2h, h, p_heavy),
+        )
+    };
+    let mut p = probe(&[ml, mh], &[el, eh], 121.0);
+    p.charge = z;
+    let Some(fit) = fit_group(&run, &p, &FitParams::default()) else {
+        panic!("no fit at {mass} Da, z {z}, delta {delta}, H:L {h_over_l}");
+    };
+    let Some((r, _)) = log2_ratio(&fit.channels[1], &fit.channels[0]) else {
+        panic!("no ratio at {mass} Da, z {z}, delta {delta}, H:L {h_over_l}");
+    };
+    r
+}
+
+#[test]
+fn a_cross_link_pair_recovers_its_ratio() {
+    let d_h = model::mass::D_H;
+    let d4 = (4.0 * d_h, (4, 0.99, 0, 1.0));
+    let c13_6 = (6.0 * ISOTOPE, (0, 1.0, 6, 0.99));
+    let d12 = (12.0 * d_h, (12, 0.99, 0, 1.0));
+    for (delta, label) in [d4, c13_6, d12] {
+        for mass in [3000.0, 4000.0, 5000.0] {
+            for z in [3u8, 4, 5] {
+                for h_over_l in [4.0f64, 1.0, 0.25] {
+                    let r = cross_link_log2_ratio(mass, z, delta, label, h_over_l, true);
+                    let err = r - h_over_l.log2();
+                    assert!(
+                        err.abs() < 0.02,
+                        "{mass} Da, z {z}, delta {delta}, H:L {h_over_l}: {r} ({err:+})"
+                    );
+                }
+            }
+        }
+    }
+    let r = cross_link_log2_ratio(4000.0, 4, d4.0, d4.1, 0.25, false);
+    let bias = r - 0.25f64.log2();
+    assert!(bias > 0.2, "peptide envelopes on a 4 kDa d4 pair: {bias:+}");
 }
 
 #[test]

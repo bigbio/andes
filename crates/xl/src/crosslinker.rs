@@ -92,6 +92,9 @@ pub struct Crosslinker {
     pub cleavage: Option<Cleavage>,
     pub ends: [LinkEnd; 2],
     pub monolinks: Vec<Monolink>,
+    /// The reagent this one is an isotope-labelled form of, as the reagent table names it
+    /// (`DSS` for `DSS-d12`); `None` for a reagent that is not a labelled form.
+    pub label_of: Option<String>,
 }
 
 impl Crosslinker {
@@ -172,6 +175,18 @@ pub fn crosslink_mass(linker: &Crosslinker, a: f64, b: f64) -> f64 {
     a + b + linker.intact
 }
 
+/// The first linker of `linkers` that is the isotope-labelled form of another one of them, and
+/// that light form: `(heavy, light)`.
+pub fn labelled_pair(linkers: &[Crosslinker]) -> Option<(&Crosslinker, &Crosslinker)> {
+    linkers.iter().find_map(|heavy| {
+        let light = heavy.label_of.as_deref()?;
+        linkers
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case(light))
+            .map(|l| (heavy, l))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +203,35 @@ mod tests {
         assert_eq!(c.doublets, vec![(0, 1)]);
         assert!((c.doublet_delta(0) - 31.972_07).abs() < 1e-4);
         assert!((c.doublet_light(0) - 54.010_565).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_labelled_pair_is_a_heavy_reagent_declared_with_its_light_form() {
+        let resolve = |spec: &str| -> Vec<Crosslinker> {
+            spec.split(';')
+                .map(|s| {
+                    crate::spec::XlDecl::parse(s)
+                        .and_then(|d| d.resolve(model::unimod::bundled()))
+                        .unwrap()
+                })
+                .collect()
+        };
+        let set = resolve("DSSO; BS3-d12; BS3");
+        let (heavy, light) = labelled_pair(&set).unwrap();
+        assert_eq!(
+            (heavy.name.as_str(), light.name.as_str()),
+            ("DSS-d12", "DSS")
+        );
+        assert!(labelled_pair(&resolve("DSS-d12")).is_none());
+        assert!(labelled_pair(&resolve("DSS-d4; BS2G")).is_none());
+        assert!(labelled_pair(&resolve("DSSO; DSBU")).is_none());
+        let heavy = resolve("DSS-d4").remove(0);
+        let light = resolve("DSS").remove(0);
+        assert!((heavy.intact - light.intact - 4.025_107).abs() < 1e-5);
+        assert_eq!(
+            heavy.composition.map(|e| e.natural()),
+            light.composition.map(|e| e.natural())
+        );
     }
 
     #[test]

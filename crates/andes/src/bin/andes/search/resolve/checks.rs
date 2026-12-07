@@ -127,6 +127,17 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
                     .into(),
             );
         }
+        if let (true, Some(x)) = (cli.lfq, &cli.xl) {
+            if let Some((heavy, light)) = xl::crosslinker::labelled_pair(&x.0) {
+                return Err(format!(
+                    "--xl --lfq: {} is the isotope-labelled form of {}, and their quantification \
+                     as a light/heavy pair is not supported yet. Label-free quantification \
+                     would add the two forms of one cross-link up; search them without --lfq, \
+                     or quantify one linker",
+                    heavy.name, light.name
+                ));
+            }
+        }
     }
     if cli.glyco {
         let unsupported = set_flags(&[

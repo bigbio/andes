@@ -81,7 +81,8 @@ pub(crate) fn peptide_formula(p: &Peptide) -> Formula {
 }
 
 /// The elemental formula of a cross-linked pair: both peptides and the intact link. A linker
-/// that is defined by a mass alone adds averagine atoms of that mass.
+/// that is defined by a mass alone adds averagine atoms of that mass; the heavy isotopes of an
+/// isotope-labelled linker count as their element (`Formula::add_elements`).
 pub(crate) fn pair_formula(a: &Peptide, b: &Peptide, linker: &Crosslinker) -> Formula {
     let mut f = peptide_formula(a);
     f.add(peptide_formula(b));

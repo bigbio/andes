@@ -78,8 +78,11 @@ impl Formula {
 
     /// Adds the signed element counts of `e`; an element that would fall below zero stops at
     /// zero. Phosphorus is left out: it has one stable isotope, so it moves the mass and not
-    /// the shape of the isotope envelope.
+    /// the shape of the isotope envelope. A heavy isotope counts as its element
+    /// (`Elements::natural`): an isotope-labelled reagent moves the mass, which the caller
+    /// takes from the reagent, and its envelope here is that of its light form.
     pub fn add_elements(&mut self, e: &model::crosslinkers::Elements) {
+        let e = e.natural();
         let apply = |slot: &mut u32, n: i32| {
             *slot = if n >= 0 {
                 slot.saturating_add(n.unsigned_abs())

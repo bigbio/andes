@@ -2083,7 +2083,8 @@ accepts cross-links also requires `class` `TT`. A match without a `q_value` (uns
 eligible match shares its pair, and only an inter-protein match has a `protein_pair_q`. `run` is the spectrum file's name without its
 extensions (`a.mzML.gz` is `a`), as in the quantification tables, and `formula_c` to
 `formula_s` are the elemental formula of the cross-linked pair (a linker defined by a mass
-alone counts as averagine atoms of that mass).
+alone counts as averagine atoms of that mass, and the heavy isotopes of an isotope-labelled
+linker count as their element).
 This table, the cross-link TSVs, the cross-link PIN and the CSM table of
 `andes cohort xl-fdr` are written beside their path and renamed into place, so a run that
 stops leaves none of them half-written for a later step to read.

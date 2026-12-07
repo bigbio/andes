@@ -76,6 +76,54 @@
     - {name: tris, unimod: "Xlink:BS2G[217]", composition: H(15) C(9) N O(5)}
   source: UNIMOD
 
+- name: DSS-d4
+  aliases: [BS3-d4]
+  xlmod: [XLMOD:02002, XLMOD:02004]
+  label_of: DSS
+  sites: K, Protein N-term
+  intact: {composition: H(6) 2H(4) C(8) O(2)}
+  monolinks:
+    - {name: water, composition: H(8) 2H(4) C(8) O(3)}
+    - {name: ammonia, composition: H(9) 2H(4) C(8) N O(2)}
+    - {name: tris, composition: H(17) 2H(4) C(12) N O(5)}
+  source: "Fischer et al. 2013, J Proteomics 88:120; XLMOD (DSS with four of the twelve suberyl hydrogens deuterated: BS3-d4 is its sulfo form, with the same bridge)"
+
+- name: DSS-d12
+  aliases: [BS3-d12]
+  xlmod: [XLMOD:02003, XLMOD:02063]
+  label_of: DSS
+  sites: K, Protein N-term
+  intact: {composition: H(-2) 2H(12) C(8) O(2)}
+  monolinks:
+    - {name: water, composition: 2H(12) C(8) O(3)}
+    - {name: ammonia, composition: H 2H(12) C(8) N O(2)}
+    - {name: tris, composition: H(9) 2H(12) C(12) N O(5)}
+  source: "Walzthoeni et al. 2015, Nat Methods 12:1185; XLMOD (all twelve suberyl hydrogens deuterated; the bridge loses the two amine hydrogens it links)"
+
+- name: BS2G-d4
+  aliases: [DSG-d4]
+  xlmod: [XLMOD:02008, XLMOD:02007]
+  label_of: BS2G
+  sites: K, Protein N-term
+  intact: {composition: 2H(4) C(5) O(2)}
+  monolinks:
+    - {name: water, composition: H(2) 2H(4) C(5) O(3)}
+    - {name: ammonia, composition: H(3) 2H(4) C(5) N O(2)}
+    - {name: tris, composition: H(11) 2H(4) C(9) N O(5)}
+  source: "Fiala et al. 2020, J Proteomics 218:103716; XLMOD (four of the six glutaryl hydrogens deuterated)"
+
+- name: BS2G-d6
+  aliases: [DSG-d6]
+  xlmod: [XLMOD:02065, XLMOD:02064]
+  label_of: BS2G
+  sites: K, Protein N-term
+  intact: {composition: H(-2) 2H(6) C(5) O(2)}
+  monolinks:
+    - {name: water, composition: 2H(6) C(5) O(3)}
+    - {name: ammonia, composition: H 2H(6) C(5) N O(2)}
+    - {name: tris, composition: H(9) 2H(6) C(9) N O(5)}
+  source: "Fiala et al. 2020, J Proteomics 218:103716; XLMOD (all six glutaryl hydrogens deuterated; XLMOD gives BS2G-d6 the d4 formula and mass, so the composition here is the chemistry's)"
+
 - name: EGS
   aliases: [sulfo-EGS]
   xlmod: [XLMOD:02034, XLMOD:02035]

@@ -157,6 +157,12 @@ fn xl_quantification_is_lfq_with_optional_match_between_runs() {
         "out/cohort",
     ]);
     rejected(&["--xl", "DSSO", "--mbr"], "--xl --mbr needs --lfq");
+    accepted(&["--xl", "BS3; BS3-d4"]);
+    accepted(&["--xl", "DSS-d12", "--lfq"]);
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq"],
+        "DSS-d4 is the isotope-labelled form of DSS",
+    );
     let cli = args(&["--xl", "DSSO", "--lfq"]);
     assert_eq!(cli.xl_fdr, 0.01);
     assert_eq!(cli.xl_cohort_fdr, None);

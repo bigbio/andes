@@ -12,17 +12,15 @@ use search::PrecursorCalMode;
 use super::flags::{
     parse_decoy_strategy, parse_enzyme_list, parse_fixed_mods, parse_open_fdr, parse_plex,
     parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods, EnzymeSpecificity,
-    EthcdActivationFlag,
-    FragmentIndexFlag, Fragmentation, GlycoCoreFlag, GlycoSpeciesFlag, Listed, ModList,
-    OpenFdrMode, PrecursorMonoFlag, PredictFeature, PredictorBackend, Protocol, ScoreFlag,
+    EthcdActivationFlag, FragmentIndexFlag, Fragmentation, GlycoCoreFlag, GlycoSpeciesFlag, Listed,
+    ModList, OpenFdrMode, PrecursorMonoFlag, PredictFeature, PredictorBackend, Protocol, ScoreFlag,
     TmtUnmix, XlSet,
 };
 use super::{
     ADVANCED_FDR, COARSE_QUANT_FDR, DECOY_STRATEGIES, DEFAULT_DECOY_STRATEGY, DEFAULT_FDR, ENZYMES,
     EVIDENCE_LEVELS, H_DATABASE, H_FDR, H_GLYCO, H_IO, H_ISOBARIC, H_LABEL, H_LFQ, H_MODES,
     H_PREDICTION, H_QUANT, H_RESCORING, H_RUNTIME, H_SEARCH, OPEN_FDR_MODES, PLEXES,
-    PRECURSOR_CAL_MODES,
-    PROTEOFORM_FDR_FLOOR,
+    PRECURSOR_CAL_MODES, PROTEOFORM_FDR_FLOOR,
 };
 use crate::cli::parse::{
     parse_charge_range, parse_dia_interference, parse_isotope_error_range, parse_non_negative,
@@ -466,7 +464,8 @@ pub(crate) struct SearchArgs {
     ///
     /// The linker is written like a modification: a reagent name (DSSO, DSBU or BuUrBu,
     /// DSBSO, CDI; non-cleavable DSS or BS3, BS2G or DSG, EGS, DST, DSP or DTSSP, PhoX or
-    /// DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM), its XLMOD accession
+    /// DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM; the deuterated DSS-d4,
+    /// DSS-d12, BS2G-d4 and BS2G-d6, also as BS3-d4 and so on), its XLMOD accession
     /// (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link
     /// (Xlink:DSS[138], UNIMOD:1898), then optionally
     /// its sites in parentheses: "DSSO (K, S, T, Y, Protein N-term)". Without sites the

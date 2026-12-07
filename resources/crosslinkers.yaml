@@ -55,7 +55,7 @@
   source: "Hage et al. 2017, Angew Chem Int Ed 56:14551; XLMOD (zero-length urea: cleavage leaves an isocyanate on one peptide and the free amine on the other)"
 
 - name: DSS
-  aliases: [BS3]
+  aliases: [BS3, DSS-d0, BS3-d0, DSS-H12, BS3-H12]
   xlmod: [XLMOD:02001, XLMOD:02000]
   sites: K, Protein N-term
   intact: {unimod: "Xlink:DSS[138]", composition: H(10) C(8) O(2)}
@@ -66,7 +66,7 @@
   source: UNIMOD
 
 - name: BS2G
-  aliases: [DSG]
+  aliases: [DSG, BS2G-d0, DSG-d0]
   xlmod: [XLMOD:02005, XLMOD:02006]
   sites: K, Protein N-term
   intact: {unimod: "Xlink:BS2G[96]", composition: H(4) C(5) O(2)}

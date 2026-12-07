@@ -175,15 +175,21 @@ pub fn crosslink_mass(linker: &Crosslinker, a: f64, b: f64) -> f64 {
     a + b + linker.intact
 }
 
-/// The first linker of `linkers` that is the isotope-labelled form of another one of them, and
-/// that light form: `(heavy, light)`.
-pub fn labelled_pair(linkers: &[Crosslinker]) -> Option<(&Crosslinker, &Crosslinker)> {
-    linkers.iter().find_map(|heavy| {
-        let light = heavy.label_of.as_deref()?;
-        linkers
+/// The reagent family of a linker: the light reagent it is an isotope-labelled form of, else its
+/// own name.
+pub fn family(linker: &Crosslinker) -> &str {
+    linker.label_of.as_deref().unwrap_or(&linker.name)
+}
+
+/// The first two linkers of `linkers` that are forms of one reagent, a light reagent and its
+/// isotope-labelled form or two labelled forms of one light reagent, with the name of that
+/// reagent: `(first, second, family)`.
+pub fn labelled_family(linkers: &[Crosslinker]) -> Option<(&Crosslinker, &Crosslinker, &str)> {
+    linkers.iter().enumerate().find_map(|(i, a)| {
+        linkers[i + 1..]
             .iter()
-            .find(|l| l.name.eq_ignore_ascii_case(light))
-            .map(|l| (heavy, l))
+            .find(|b| family(a).eq_ignore_ascii_case(family(b)))
+            .map(|b| (a, b, family(a)))
     })
 }
 
@@ -206,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn a_labelled_pair_is_a_heavy_reagent_declared_with_its_light_form() {
+    fn linkers_of_one_reagent_family_are_found_with_or_without_the_light_form() {
         let resolve = |spec: &str| -> Vec<Crosslinker> {
             spec.split(';')
                 .map(|s| {
@@ -217,14 +223,21 @@ mod tests {
                 .collect()
         };
         let set = resolve("DSSO; BS3-d12; BS3");
-        let (heavy, light) = labelled_pair(&set).unwrap();
+        let (a, b, f) = labelled_family(&set).unwrap();
         assert_eq!(
-            (heavy.name.as_str(), light.name.as_str()),
-            ("DSS-d12", "DSS")
+            (a.name.as_str(), b.name.as_str(), f),
+            ("DSS-d12", "DSS", "DSS")
         );
-        assert!(labelled_pair(&resolve("DSS-d12")).is_none());
-        assert!(labelled_pair(&resolve("DSS-d4; BS2G")).is_none());
-        assert!(labelled_pair(&resolve("DSSO; DSBU")).is_none());
+        let two_heavy = resolve("BS3-d4; DSS-d12");
+        let (a, b, f) = labelled_family(&two_heavy).unwrap();
+        assert_eq!(
+            (a.name.as_str(), b.name.as_str(), f),
+            ("DSS-d4", "DSS-d12", "DSS")
+        );
+        assert!(labelled_family(&resolve("DSS-d12")).is_none());
+        assert!(labelled_family(&resolve("DSS-d4; BS2G")).is_none());
+        assert!(labelled_family(&resolve("BS2G-d4; DSS")).is_none());
+        assert!(labelled_family(&resolve("DSSO; DSBU")).is_none());
         let heavy = resolve("DSS-d4").remove(0);
         let light = resolve("DSS").remove(0);
         assert!((heavy.intact - light.intact - 4.025_107).abs() < 1e-5);

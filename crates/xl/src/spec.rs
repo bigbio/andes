@@ -285,8 +285,19 @@ pub fn from_reagent(
         cleavage,
         ends: parse_ends(spec, sites.unwrap_or(&r.sites))?,
         monolinks,
-        label_of: r.label_of.clone(),
+        label_of: r.label_of.as_deref().map(light_name),
     })
+}
+
+/// The name of the light reagent that `label_of` names, as the reagent table names it, so that a
+/// custom entry may name it by an alias or XLMOD accession; a name the table does not hold, such
+/// as another custom entry, is kept as written.
+fn light_name(label_of: &str) -> String {
+    let table = model::crosslinkers::bundled();
+    table
+        .find(label_of)
+        .or_else(|| table.find_xlmod(label_of))
+        .map_or_else(|| label_of.trim().to_string(), |r| r.name.clone())
 }
 
 fn order_doublets(mut c: Cleavage) -> Cleavage {
@@ -707,6 +718,21 @@ mod tests {
         let zl = entry("name: ZL\nsites: K / D, E\nintact: {composition: H(-2) O(-1)}\n");
         let x = custom(&zl, db()).unwrap();
         assert!(x.cleavage.is_none() && !x.is_homobifunctional());
+    }
+
+    #[test]
+    fn a_custom_labelled_entry_names_its_light_reagent_as_the_table_does() {
+        let by = |light: &str| {
+            let r = entry(&format!(
+                "name: MyBS3-d8\nlabel_of: {light}\nsites: K, Protein N-term\n\
+                 intact: {{composition: H(2) 2H(8) C(8) O(2)}}\n"
+            ));
+            custom(&r, db()).unwrap().label_of
+        };
+        for light in ["DSS", "bs3", "XLMOD:02000"] {
+            assert_eq!(by(light).as_deref(), Some("DSS"), "{light}");
+        }
+        assert_eq!(by("MyLinker").as_deref(), Some("MyLinker"));
     }
 
     /// A UNIMOD record sets the mass of a reagent, but its composition still sets the isotope

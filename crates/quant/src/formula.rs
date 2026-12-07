@@ -145,6 +145,25 @@ mod tests {
     }
 
     #[test]
+    fn a_heavy_isotope_adds_an_atom_of_its_element() {
+        let light = model::crosslinkers::composition_elements("H(10) C(8) O(2)").unwrap();
+        for heavy in [
+            "H(6) 2H(4) C(8) O(2)",
+            "H(-2) 2H(12) C(8) O(2)",
+            "H(10) C(2) 13C(6) O 18O",
+        ] {
+            let mut a = Formula::peptide([(b'G', 0.0)]);
+            let mut b = a;
+            a.add_elements(&light);
+            b.add_elements(&model::crosslinkers::composition_elements(heavy).unwrap());
+            assert_eq!(a, b, "{heavy}");
+        }
+        let mut f = Formula::default();
+        f.add_elements(&model::crosslinkers::composition_elements("N 15N(2)").unwrap());
+        assert_eq!(f.n, 3);
+    }
+
+    #[test]
     fn signed_element_counts_add_and_remove_atoms() {
         let mut f = Formula::peptide([(b'G', 0.0), (b'A', 0.0)]);
         f.add_elements(&model::crosslinkers::composition_elements("H(10) C(8) O(2)").unwrap());

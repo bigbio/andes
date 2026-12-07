@@ -128,13 +128,13 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
             );
         }
         if let (true, Some(x)) = (cli.lfq, &cli.xl) {
-            if let Some((heavy, light)) = xl::crosslinker::labelled_pair(&x.0) {
+            if let Some((a, b, family)) = xl::crosslinker::labelled_family(&x.0) {
                 return Err(format!(
-                    "--xl --lfq: {} is the isotope-labelled form of {}, and their quantification \
-                     as a light/heavy pair is not supported yet. Label-free quantification \
-                     would add the two forms of one cross-link up; search them without --lfq, \
-                     or quantify one linker",
-                    heavy.name, light.name
+                    "--xl --lfq: {} and {} are forms of one reagent, {family}, that differ in \
+                     their isotope labels, and their quantification as light/heavy channels is not supported yet. Label-free \
+                     quantification would add the forms of one cross-link up; search them \
+                     without --lfq, or quantify one linker",
+                    a.name, b.name
                 ));
             }
         }

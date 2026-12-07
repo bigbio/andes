@@ -161,7 +161,11 @@ fn xl_quantification_is_lfq_with_optional_match_between_runs() {
     accepted(&["--xl", "DSS-d12", "--lfq"]);
     rejected(
         &["--xl", "BS3; BS3-d4", "--lfq"],
-        "DSS-d4 is the isotope-labelled form of DSS",
+        "DSS and DSS-d4 are forms of one reagent, DSS",
+    );
+    rejected(
+        &["--xl", "BS3-d4; BS3-d12", "--lfq"],
+        "DSS-d4 and DSS-d12 are forms of one reagent, DSS",
     );
     let cli = args(&["--xl", "DSSO", "--lfq"]);
     assert_eq!(cli.xl_fdr, 0.01);

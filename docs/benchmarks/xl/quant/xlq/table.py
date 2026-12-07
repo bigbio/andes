@@ -1,6 +1,7 @@
 """The long table every tool's cross-link quantities are brought to before scoring.
 
-One row per (precursor, run), TSV or Parquet:
+One row per (precursor, run), TSV or Parquet; a table with a `channel` column has one row per
+(precursor, run, channel) instead:
 
 | column | meaning |
 |---|---|
@@ -14,6 +15,7 @@ One row per (precursor, run), TSV or Parquet:
 | `site_resolved` | optional: whether the value belongs to `residue_pair` alone (true/false) |
 | `alpha_peptide`, `alpha_site`, `beta_peptide`, `beta_site` | optional: bare peptides and 1-based link sites, needed by the peptide-library truth of the false-transfer designs |
 | `charge`, `apex_rt_s`, `rt_start_s`, `rt_stop_s` | optional: the precursor's charge, and the apex and bounds of its peak in seconds, which the comparison of two tools on the same peaks needs |
+| `channel` | optional: the channel of a labelled reagent family (1 the lightest form, as andes writes it with `--xl "BS3; BS3-d4" --lfq`); null for a label-free row |
 
 A table with an `accepted` column lists every attempt of the tool, also the features it
 measured and then rejected (andes keeps their value in `<base>.xl.features.parquet`). Only the
@@ -36,6 +38,7 @@ from .keys import normalise_key
 REQUIRED = ("run", "precursor", "residue_pair", "quantity", "evidence")
 ACCEPTED = "accepted"
 SITE_RESOLVED = "site_resolved"
+CHANNEL = "channel"
 EVIDENCE = ("identified", "transferred")
 
 
@@ -50,10 +53,11 @@ def validate(df, source="table"):
     bad = sorted(set(df["evidence"]) - set(EVIDENCE))
     if bad:
         raise ValueError(f"{source}: unknown evidence values {bad}")
-    dup = df.duplicated(["precursor", "run"])
+    key = ["precursor", "run"] + ([CHANNEL] if CHANNEL in df.columns else [])
+    dup = df.duplicated(key)
     if dup.any():
-        first = df.loc[dup, ["precursor", "run"]].iloc[0].tolist()
-        raise ValueError(f"{source}: {int(dup.sum())} duplicate (precursor, run) rows, e.g. {first}")
+        first = df.loc[dup, key].iloc[0].tolist()
+        raise ValueError(f"{source}: {int(dup.sum())} duplicate ({', '.join(key)}) rows, e.g. {first}")
     df["residue_pair"] = [normalise_key(k) for k in df["residue_pair"]]
     return df.reset_index(drop=True)
 

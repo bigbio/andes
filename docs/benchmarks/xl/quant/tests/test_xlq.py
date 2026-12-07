@@ -124,6 +124,17 @@ class Table(unittest.TestCase):
             table.validate(df.assign(evidence="mbr"))
         self.assertEqual(len(table.validate(df.assign(quantity=[0.0, 3.0]))), 1)
 
+    def test_the_channels_of_a_labelled_precursor_are_rows_of_their_own(self):
+        df = long_table([1.0, 2.0], ["a", "b"])
+        two = pd.concat([df.assign(channel=1), df.assign(channel=2)])
+        self.assertEqual(len(table.validate(two)), 4)
+        with self.assertRaisesRegex(ValueError, "precursor, run, channel"):
+            table.validate(pd.concat([two, two.iloc[:1]]))
+        label_free = df.assign(channel=[None, None])
+        self.assertEqual(len(table.validate(label_free)), 2)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            table.validate(pd.concat([label_free, label_free]))
+
     def test_only_accepted_rows_are_the_quantities_of_a_tool(self):
         df = long_table([1.0, 2.0, 3.0], ["a", "b", "c"]).assign(
             evidence=["transferred", "transferred", "identified"],

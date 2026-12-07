@@ -14,6 +14,7 @@ fn settings() -> Settings {
         transfer_fdr: 0.05,
         mbr: true,
         sample_of: Vec::new(),
+        family: None,
     }
 }
 
@@ -164,6 +165,7 @@ fn one_ion() -> (Library, Matched) {
         scan,
         score,
         site_margin: f64::INFINITY,
+        channel: 0,
     };
     let lib = Library {
         pairs: vec![Pair {
@@ -186,6 +188,7 @@ fn one_ion() -> (Library, Matched) {
             mono_mz: 500.0,
             envelope: vec![0.4, 0.3, 0.2, 0.1],
             isotope_share: 1.0,
+            channels: Vec::new(),
         }],
         matches: vec![
             matched(0, 95.0, 11, 3.0),
@@ -260,6 +263,7 @@ fn three_runs(
                 mono_mz: 500.0,
                 envelope: vec![1.0],
                 isotope_share: 1.0,
+                channels: Vec::new(),
             })
             .collect(),
         matches: (0..n)
@@ -272,6 +276,7 @@ fn three_runs(
                     scan: 1,
                     score: 1.0,
                     site_margin: f64::INFINITY,
+                    channel: 0,
                 })
             })
             .collect(),

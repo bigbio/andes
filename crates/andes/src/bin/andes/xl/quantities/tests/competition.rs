@@ -21,6 +21,7 @@ fn settings(sample_of: Vec<usize>) -> Settings {
         xl_fdr: 0.01,
         transfer_fdr: 0.05,
         mbr: true,
+        family: None,
         sample_of,
     }
 }

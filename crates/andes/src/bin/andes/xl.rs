@@ -538,7 +538,7 @@ fn report_linker(linker: &Crosslinker) {
 const MAX_UNMODELLED_LABEL_SHARE: f64 = 0.01;
 
 /// The heavy-isotope atoms of a reagent: its 2H atoms, and its 13C and 15N atoms together.
-fn label_atoms(linker: &Crosslinker) -> (u32, u32) {
+pub(crate) fn label_atoms(linker: &Crosslinker) -> (u32, u32) {
     linker.composition.map_or((0, 0), |c| {
         (
             c.h2.max(0).unsigned_abs(),

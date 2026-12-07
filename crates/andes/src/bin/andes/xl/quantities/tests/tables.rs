@@ -15,6 +15,7 @@ fn settings() -> Settings {
         transfer_fdr: 0.05,
         mbr: true,
         sample_of: Vec::new(),
+        family: None,
     }
 }
 
@@ -49,6 +50,7 @@ fn library() -> Library {
         mono_mz: 500.0,
         envelope: vec![0.4, 0.3, 0.2, 0.1],
         isotope_share: 0.95,
+        channels: Vec::new(),
     };
     Library {
         pairs: vec![Pair {

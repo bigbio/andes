@@ -17,7 +17,7 @@ use rayon::prelude::*;
 
 use super::align::{LinearAnchor, LinearKey};
 use super::groups::FWHM_PER_SD;
-use super::library::Library;
+use super::library::{Library, Traced};
 use super::{Evidence, Row, Settings, Spot};
 use crate::quant::run::RunMs1;
 
@@ -82,6 +82,17 @@ fn target_of(mono_mz: f64, charge: u8, envelope: &[f64], share: f64, rt: f64) ->
         envelope: envelope.to_vec(),
         isotope_share: share,
     }
+}
+
+/// The target of an ion as `traced` in one channel, around `rt`.
+fn traced_target(traced: &Traced<'_>, rt: f64) -> LfqTarget {
+    target_of(
+        traced.mono_mz,
+        traced.charge,
+        traced.envelope,
+        traced.isotope_share,
+        rt,
+    )
 }
 
 /// The extraction settings of a probe in a run of elution width `scale`.
@@ -249,7 +260,7 @@ fn gaussian_area(sd_s: f64, left_s: f64, right_s: f64) -> f64 {
 /// below it is below the run's detection.
 fn apex_to_threshold(
     ms1: &Ms1RunIndex,
-    ion: &super::library::Ion,
+    ion: &Traced<'_>,
     f: &FeatureQuant,
     scale: PeakScale,
 ) -> Option<f64> {
@@ -271,7 +282,8 @@ fn decoy_of(all: &[Probe]) -> Option<&Probe> {
         .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
 }
 
-/// The target feature at `spot` and the feature of its decoy.
+/// The target feature at `spot`, measured with the ion's values in `channel`, and the
+/// feature of its decoy.
 ///
 /// An identified spot, and a transfer whose envelope has too few isotopes to reorder, compete
 /// with the envelope at a shifted mass. A transfer competes with the stronger of two decoys,
@@ -287,17 +299,12 @@ fn measure_spot(
     ms1: &Ms1RunIndex,
     lib: &Library,
     spot: &Spot,
+    channel: usize,
     settings: &Settings,
     scale: PeakScale,
 ) -> Measured {
-    let ion = &lib.ions[spot.ion];
-    let target = target_of(
-        ion.mono_mz,
-        ion.charge,
-        &ion.envelope,
-        ion.isotope_share,
-        spot.rt,
-    );
+    let ion = lib.traced(spot.ion, channel);
+    let target = traced_target(&ion, spot.rt);
     let Some(run_rt) = ms1.rt_range() else {
         return (None, None);
     };
@@ -411,7 +418,8 @@ fn by_run<T>(items: &[T], n_runs: usize, run_of: impl Fn(&T) -> usize) -> Vec<Ve
     out
 }
 
-/// The targets of the matches `ids` and of the linear anchors of one run.
+/// The targets of the matches `ids`, each in its own channel, and of the linear anchors of
+/// one run.
 fn run_targets(
     lib: &Library,
     spots: &[Spot],
@@ -421,12 +429,8 @@ fn run_targets(
     let mut targets: Vec<LfqTarget> = ids
         .iter()
         .map(|&i| {
-            let ion = &lib.ions[spots[i].ion];
-            target_of(
-                ion.mono_mz,
-                ion.charge,
-                &ion.envelope,
-                ion.isotope_share,
+            traced_target(
+                &lib.traced(spots[i].ion, lib.matches[i].channel),
                 spots[i].rt,
             )
         })
@@ -438,7 +442,8 @@ fn run_targets(
     targets
 }
 
-/// Measures the matches `ids` and the linear anchors of run `r` at its peak scale, into `out`.
+/// Measures the matches `ids`, each with the values of its own channel, and the linear anchors
+/// of run `r` at its peak scale, into `out`.
 fn measure_run(
     out: &mut Matched,
     lib: &Library,
@@ -456,16 +461,22 @@ fn measure_run(
     let spots = &out.spots;
     let measured: Vec<(usize, Measured)> = ids
         .par_iter()
-        .map(|&i| (i, measure_spot(ms1, lib, &spots[i], settings, scale)))
+        .map(|&i| {
+            let channel = lib.matches[i].channel;
+            (
+                i,
+                measure_spot(ms1, lib, &spots[i], channel, settings, scale),
+            )
+        })
         .collect();
     for (i, m) in measured {
-        let ion = &lib.ions[out.spots[i].ion];
+        let ion = lib.traced(out.spots[i].ion, lib.matches[i].channel);
         out.apex_to_limit[i] =
             m.0.as_ref()
-                .and_then(|f| apex_to_limit(ms1, &ion.envelope, f));
+                .and_then(|f| apex_to_limit(ms1, ion.envelope, f));
         out.apex_to_threshold[i] =
             m.0.as_ref()
-                .and_then(|f| apex_to_threshold(ms1, ion, f, scale));
+                .and_then(|f| apex_to_threshold(ms1, &ion, f, scale));
         out.features[i] = m;
     }
     out.linear[r] = anchors
@@ -590,7 +601,8 @@ fn transfer_spot(t: &Transfer, scale: PeakScale) -> Spot {
 }
 
 /// Measures every transfer around its predicted retention time, in the runs whose elution
-/// width is known.
+/// width is known, with the values of the first channel (`--mbr` takes no labelled reagent
+/// family).
 pub(super) fn transferred(
     lib: &Library,
     transfers: &[Transfer],
@@ -629,15 +641,21 @@ pub(super) fn transferred(
         let ms1 = run.load().map_err(|e| format!("--xl --lfq --mbr: {e}"))?;
         let measured: Vec<(usize, Measured)> = ids
             .par_iter()
-            .map(|&i| (i, measure_spot(&ms1, lib, &rows[i].spot, settings, scale)))
+            .map(|&i| {
+                (
+                    i,
+                    measure_spot(&ms1, lib, &rows[i].spot, 0, settings, scale),
+                )
+            })
             .collect();
         for (i, (feature, decoy)) in measured {
+            let ion = lib.traced(rows[i].spot.ion, 0);
             rows[i].apex_to_limit = feature
                 .as_ref()
-                .and_then(|f| apex_to_limit(&ms1, &lib.ions[rows[i].spot.ion].envelope, f));
+                .and_then(|f| apex_to_limit(&ms1, ion.envelope, f));
             rows[i].apex_to_threshold = feature
                 .as_ref()
-                .and_then(|f| apex_to_threshold(&ms1, &lib.ions[rows[i].spot.ion], f, scale));
+                .and_then(|f| apex_to_threshold(&ms1, &ion, f, scale));
             rows[i].feature = feature;
             rows[i].decoy = decoy;
         }

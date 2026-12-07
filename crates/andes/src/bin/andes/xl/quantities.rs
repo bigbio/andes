@@ -2,11 +2,17 @@
 //! the accepted cross-link spectrum matches, their features in the runs that identified
 //! them, the elution groups those features form across the runs, the transfer of each group
 //! into the runs that lack it (`--mbr`) and the tables.
+//!
+//! When the declared linkers are the forms of one isotope-labelled reagent (`BS3; BS3-d4`),
+//! they are the channels of one cross-link (`family`): the library keys each pair by the
+//! reagent, each ion holds its values in every channel, and each match is measured with the
+//! values of its own channel.
 
 mod accept;
 mod align;
 mod claims;
 mod competition;
+mod family;
 mod groups;
 mod library;
 mod measure;
@@ -36,6 +42,8 @@ const MIN_ISOTOPES: usize = 4;
 const MAX_ISOTOPES: usize = 14;
 /// Isotopes computed before the envelope is cut to its coverage.
 const ENVELOPE_ISOTOPES: usize = 28;
+/// The m/z tolerance of the extraction without `--lfq-tol`, in ppm.
+const DEFAULT_TOL_PPM: f64 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Evidence {
@@ -103,13 +111,16 @@ pub(crate) struct Settings {
     /// (`samples::of_runs`): the runs of one sample share their transfer competition
     /// (`score_rows`). Empty without an SDRF, and then each run competes alone.
     pub(crate) sample_of: Vec<usize>,
+    /// The labelled reagent family whose forms are the channels of each cross-link; `None`
+    /// for label-free quantification.
+    pub(crate) family: Option<family::Family>,
 }
 
 impl Settings {
     fn from_cli(cli: &Cli) -> Self {
         Self {
             params: LfqParams {
-                tol: cli.lfq_tol.unwrap_or(Tolerance::Ppm(10.0)),
+                tol: cli.lfq_tol.unwrap_or(Tolerance::Ppm(DEFAULT_TOL_PPM)),
                 gaussian_width_s: cli.lfq_gaussian_width,
                 min_cosine: cli.lfq_min_cosine as f32,
                 ..LfqParams::default()
@@ -119,6 +130,7 @@ impl Settings {
             transfer_fdr: cli.coarse_transfer_fdr(),
             mbr: cli.mbr,
             sample_of: Vec::new(),
+            family: None,
         }
     }
 
@@ -355,6 +367,7 @@ pub(crate) fn run(
 ) -> Result<(), String> {
     let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
     let mut settings = Settings::from_cli(cli);
+    settings.family = family::Family::of(search.linkers, cli)?;
     let samples = samples::of_runs(cli.sdrf.as_deref(), &run_names)?;
     settings.sample_of = samples.of_run;
     let cohort = match &cli.xl_cohort_fdr {

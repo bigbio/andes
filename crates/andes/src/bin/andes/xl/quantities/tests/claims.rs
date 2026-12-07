@@ -13,6 +13,7 @@ fn settings() -> Settings {
         transfer_fdr: 0.05,
         mbr: true,
         sample_of: Vec::new(),
+        family: None,
     }
 }
 

@@ -35,6 +35,7 @@ fn library(matches: Vec<Match>) -> Library {
         mono_mz: 500.0,
         envelope: vec![0.4, 0.3, 0.2, 0.1],
         isotope_share: 1.0,
+        channels: Vec::new(),
     };
     let pair = |key: &str| Pair {
         key: key.into(),
@@ -61,6 +62,7 @@ fn placed(ion: usize, sites: usize, run: usize, score: f64, site_margin: f64) ->
         scan: 1,
         score,
         site_margin,
+        channel: 0,
     }
 }
 

@@ -190,6 +190,7 @@ fn cross_link_features_align_the_runs_when_the_linear_peptides_are_too_few() {
                 mono_mz: 500.0,
                 envelope: vec![1.0],
                 isotope_share: 1.0,
+                channels: Vec::new(),
             })
             .collect(),
         matches: (0..n)
@@ -202,6 +203,7 @@ fn cross_link_features_align_the_runs_when_the_linear_peptides_are_too_few() {
                     scan: 1,
                     score: 1.0,
                     site_margin: f64::INFINITY,
+                    channel: 0,
                 })
             })
             .collect(),

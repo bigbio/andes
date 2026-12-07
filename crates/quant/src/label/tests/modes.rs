@@ -106,11 +106,13 @@ fn one_identified_channel_sets_the_profile_and_keeps_its_free_fit() {
     }
 }
 
+/// Within 0.05 s whichever channel dominates: the apex of the light channel is refitted with the
+/// heavy one in the model, where its lone fit reads the heavy envelope (0.3 s off at H:L 10:1).
 #[test]
 fn profile_shift_recovers_a_deuterium_shift_that_a_lone_fit_misses() {
     let params = FitParams::default();
     let grid: Vec<f64> = (-24..=24).map(|k| f64::from(k) * 0.25).collect();
-    for h_over_l in [1.0, 0.25] {
+    for h_over_l in [1.0, 0.25, 4.0, 10.0] {
         let (run, p) = d4_pair(h_over_l, -3.0);
         let Some(shift) = profile_shift(&run, &p, 0, 1, &grid, &params) else {
             panic!("no shift at H:L {h_over_l}");
@@ -120,9 +122,10 @@ fn profile_shift_recovers_a_deuterium_shift_that_a_lone_fit_misses() {
             panic!("no lone fit at H:L {h_over_l}");
         };
         let lone_shift = t_heavy - t_light;
-        assert!((shift + 3.0).abs() < 0.2, "H:L {h_over_l}: {shift:+.3} s");
+        assert!((shift + 3.0).abs() < 0.05, "H:L {h_over_l}: {shift:+.3} s");
+        let lone_miss = if h_over_l <= 1.0 { 0.5 } else { 0.2 };
         assert!(
-            (lone_shift + 3.0).abs() > 0.5,
+            (lone_shift + 3.0).abs() > lone_miss,
             "H:L {h_over_l}: lone {lone_shift:+.3} s"
         );
     }

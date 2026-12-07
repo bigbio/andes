@@ -3,7 +3,7 @@
 //! fits, a channel's RT shift profiled against the reference channel, and the log2 ratio of two
 //! channels with the covariance of their amplitudes.
 
-use super::fit::{fit_group, FitParams, GroupFit, GroupProbe};
+use super::fit::{fit_group, FitParams, GroupFit, GroupProbe, ShiftTraces};
 use crate::ms1::Ms1RunIndex;
 
 /// LLR a channel fitted alone must reach for its apex to enter a shift or width estimate.
@@ -83,13 +83,74 @@ pub fn fit_channels(
     Some(group)
 }
 
-/// The RT shift of component `c` against component `reference`, in seconds: the apex and width
-/// of `reference` fitted alone (kept when its LLR reaches `MIN_WIDTH_LLR`) are pinned, both
-/// components are fitted at each shift of `grid_s` (ascending), and the best shift is refined
-/// with a parabola through its neighbours. Both `reference` and `c` stay free at every shift, so
-/// the envelope of one is not read as the other's signal; every other component is held at
-/// amplitude 0. `None` when the reference fit fails, the best shift lies at an edge of the grid,
-/// or `c` then falls below `MIN_WIDTH_LLR`.
+/// Parabolas fitted after the one through a grid's best point and its neighbours, each through
+/// points a quarter as far apart as the last, so the maximum is placed to a 16th of the grid step.
+const REFINE_ROUNDS: usize = 2;
+
+/// The vertex of the parabola through `(x[i], y[i])`, kept within `x[0]..=x[2]`; `None` when the
+/// three points are not concave or the vertex is not finite.
+fn parabola_vertex(x: [f64; 3], y: [f64; 3]) -> Option<f64> {
+    if !y.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let den = (x[0] - x[1]) * (x[0] - x[2]) * (x[1] - x[2]);
+    if den == 0.0 {
+        return None;
+    }
+    let a = (x[2] * (y[1] - y[0]) + x[1] * (y[0] - y[2]) + x[0] * (y[2] - y[1])) / den;
+    let b =
+        (x[2] * x[2] * (y[0] - y[1]) + x[1] * x[1] * (y[2] - y[0]) + x[0] * x[0] * (y[1] - y[2]))
+            / den;
+    let vertex = -b / (2.0 * a);
+    (a < 0.0 && vertex.is_finite()).then(|| vertex.clamp(x[0].min(x[2]), x[0].max(x[2])))
+}
+
+/// Apexes of the reference tried on either side of the apex of its lone fit, a quarter of a peak
+/// width apart: one width on either side, while the signal of the other component pulls the lone
+/// fit off by a fraction of a width.
+const APEX_STEPS_PER_SIDE: i32 = 4;
+/// Rounds that refit the reference's apex at the other component's apex and then that
+/// component's shift at the new apex, after the first shift profile.
+const APEX_ROUNDS: usize = 2;
+
+/// The maximum of `f` over the ascending `grid`: its best point refined by a parabola through
+/// its neighbours and `REFINE_ROUNDS` more around the vertex. `None` when the best point
+/// is at an edge of the grid or not finite.
+fn grid_maximum(grid: &[f64], f: impl Fn(f64) -> f64) -> Option<f64> {
+    let y: Vec<f64> = grid.iter().map(|&x| f(x)).collect();
+    let k = (0..y.len()).max_by(|&a, &b| y[a].total_cmp(&y[b]))?;
+    if k == 0 || k + 1 == y.len() || !y[k].is_finite() {
+        return None;
+    }
+    let (x0, x1, x2) = (grid[k - 1], grid[k], grid[k + 1]);
+    let mut best = (x1, y[k]);
+    let mut x = parabola_vertex([x0, x1, x2], [y[k - 1], y[k], y[k + 1]]).unwrap_or(x1);
+    let mut h = (x1 - x0).min(x2 - x1) / 4.0;
+    for _ in 0..REFINE_ROUNDS {
+        let xs = [x - h, x, x + h];
+        let ys = xs.map(&f);
+        for (&xi, &yi) in xs.iter().zip(&ys) {
+            if yi > best.1 {
+                best = (xi, yi);
+            }
+        }
+        x = parabola_vertex(xs, ys).unwrap_or(best.0);
+        h /= 4.0;
+    }
+    Some(if f(x) >= best.1 { x } else { best.0 })
+}
+
+/// The RT shift of component `c` against component `reference`, in seconds: both components
+/// are fitted at the width of `reference` fitted alone (kept when its LLR reaches
+/// `MIN_WIDTH_LLR`), to the same scans under the same trace weights at every apex and shift, so
+/// the likelihood is smooth in both. The shift is profiled over `grid_s` (ascending) at the
+/// lone fit's apex, then the apex of `reference` is refitted at the apex of `c` and the shift
+/// at the new apex, `APEX_ROUNDS` times; this is done under the noise weights, then again
+/// under the robust weights of that solution. Each maximum is refined with parabolas. Both
+/// `reference` and `c` stay free throughout, so the envelope of one is not read as the
+/// other's signal; every other component is held at amplitude 0. `None` when the reference fit
+/// fails, a best shift or apex lies at an edge of its grid, or `c` then falls below
+/// `MIN_WIDTH_LLR` in `fit_group`.
 pub fn profile_shift(
     ms1: &Ms1RunIndex,
     probe: &GroupProbe,
@@ -109,37 +170,34 @@ pub fn profile_shift(
     p.pinned = true;
     p.free = (0..n).map(|k| k == reference || k == c).collect();
     p.rt_shift.resize(n, 0.0);
-    let mut llr = Vec::with_capacity(grid_s.len());
-    let mut llr_c = Vec::with_capacity(grid_s.len());
-    for &delta in grid_s {
-        p.rt_shift[c] = delta;
-        let fit = fit_group(ms1, &p, params);
-        llr.push(fit.as_ref().map_or(f64::NEG_INFINITY, |f| f.llr));
-        llr_c.push(
-            fit.as_ref()
-                .map_or(f64::NEG_INFINITY, |f| f.channels[c].llr),
-        );
-    }
-    let k = (0..llr.len()).max_by(|&a, &b| llr[a].total_cmp(&llr[b]))?;
-    if k == 0 || k + 1 == llr.len() || !llr[k].is_finite() || llr_c[k] < MIN_WIDTH_LLR {
-        return None;
-    }
-    let (x0, x1, x2) = (grid_s[k - 1], grid_s[k], grid_s[k + 1]);
-    let (y0, y1, y2) = (llr[k - 1], llr[k], llr[k + 1]);
-    if !(y0.is_finite() && y2.is_finite()) {
-        return Some(x1);
-    }
-    let den = (x0 - x1) * (x0 - x2) * (x1 - x2);
-    if den == 0.0 {
-        return Some(x1);
-    }
-    let a = (x2 * (y1 - y0) + x1 * (y0 - y2) + x0 * (y2 - y1)) / den;
-    let b = (x2 * x2 * (y0 - y1) + x1 * x1 * (y2 - y0) + x0 * x0 * (y1 - y2)) / den;
-    let vertex = -b / (2.0 * a);
-    if a >= 0.0 || !vertex.is_finite() {
-        return Some(x1);
-    }
-    Some(vertex.clamp(x0.min(x2), x0.max(x2)))
+    let max_shift = grid_s.iter().fold(0.0f64, |m, &d| m.max(d.abs()));
+    let traces = ShiftTraces::read(ms1, &p, params, max_shift)?;
+    let shifted = |delta: f64| {
+        let mut s = p.rt_shift.clone();
+        s[c] = delta;
+        s
+    };
+    let step = fr.w / f64::from(APEX_STEPS_PER_SIDE);
+    let solve = |weights: &[f64], mut t_ref: f64| -> Option<(f64, f64)> {
+        let shift_at = |t: f64| grid_maximum(grid_s, |d| traces.llr(t, &shifted(d), weights));
+        let mut delta = shift_at(t_ref)?;
+        for _ in 0..APEX_ROUNDS {
+            let t_c = t_ref + delta;
+            let apexes: Vec<f64> = (-APEX_STEPS_PER_SIDE..=APEX_STEPS_PER_SIDE)
+                .map(|k| t_ref + f64::from(k) * step)
+                .collect();
+            t_ref = grid_maximum(&apexes, |t| traces.llr(t, &shifted(t_c - t), weights))?;
+            delta = shift_at(t_ref)?;
+        }
+        Some((t_ref, delta))
+    };
+    let (t_noise, d_noise) = solve(traces.noise_weights(), fr.t0)?;
+    let robust = traces.robust_weights(t_noise, &shifted(d_noise));
+    let (t_ref, shift) = solve(&robust, t_noise)?;
+    p.t_hat = t_ref;
+    p.rt_shift[c] = shift;
+    let fit = fit_group(ms1, &p, params)?;
+    (fit.channels[c].llr >= MIN_WIDTH_LLR).then_some(shift)
 }
 
 /// log2(amplitude of `c` / amplitude of `reference`) and its standard error, including the

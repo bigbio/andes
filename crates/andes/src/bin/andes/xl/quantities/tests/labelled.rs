@@ -141,6 +141,17 @@ fn noisy_run(
     floor: f64,
     seed: u64,
 ) -> Ms1RunIndex {
+    scanned_run(lib, (h_over_l, shift_s), (cv, floor), seed, STEP_S)
+}
+
+/// `noisy_run` with the noise `(cv, floor)` and an MS1 scan every `scan_s` seconds.
+fn scanned_run(
+    lib: &Library,
+    (h_over_l, shift_s): (f64, f64),
+    (cv, floor): (f64, f64),
+    seed: u64,
+    scan_s: f64,
+) -> Ms1RunIndex {
     let mut state = seed;
     let mut uniform = || {
         state = state
@@ -156,9 +167,9 @@ fn noisy_run(
             TOTAL * h_over_l / (1.0 + h_over_l)
         }
     };
-    let scans = (0..(end / STEP_S) as usize)
+    let scans = (0..(end / scan_s) as usize)
         .map(|i| {
-            let rt = i as f64 * STEP_S;
+            let rt = i as f64 * scan_s;
             let mut peaks: Vec<(f64, f32)> = Vec::new();
             for (k, ion) in lib.ions.iter().enumerate() {
                 let z = f64::from(ion.charge);
@@ -274,7 +285,7 @@ fn a_deuterated_channel_shift_is_learnt_from_the_ions_identified_in_both() {
 }
 
 #[test]
-fn the_shift_grid_is_no_coarser_than_a_scan_nor_a_quarter_of_a_peak_width() {
+fn the_shift_grid_has_a_quarter_peak_width_step_whatever_the_scan_step() {
     let grid = |sd_s: f64, step_s: f64| {
         shift_grid(PeakScale {
             sd_s,
@@ -282,21 +293,98 @@ fn the_shift_grid_is_no_coarser_than_a_scan_nor_a_quarter_of_a_peak_width() {
             ..SCALE
         })
     };
-    let wide_scans = grid(4.0, 3.0);
-    assert_eq!(wide_scans.len(), 25);
-    assert_eq!((wide_scans[0], wide_scans[24]), (-12.0, 12.0));
-    assert_eq!(wide_scans[13] - wide_scans[12], 1.0);
-    let close_scans = grid(4.0, 0.5);
-    assert_eq!(close_scans.len(), 49);
-    assert_eq!(close_scans[24], 0.0);
-    assert!(grid(4.0, 0.0).is_empty());
+    for step_s in [3.0, 1.0, 0.5, 0.1] {
+        let g = grid(4.0, step_s);
+        assert_eq!(g.len(), 25, "scan step {step_s} s");
+        assert_eq!((g[0], g[12], g[24]), (-12.0, 0.0, 12.0));
+        assert_eq!(g[13] - g[12], 1.0);
+    }
+    let narrow = grid(0.5, 3.0);
+    assert_eq!(narrow.len(), 25);
+    assert_eq!((narrow[0], narrow[24]), (-1.5, 1.5));
+    assert!(grid(0.0, 1.0).is_empty());
     assert!(grid(f64::NAN, 1.0).is_empty());
+}
+
+/// The neutral mass of each ion of `lib` with the shift `profile_shift` gives its heavy channel
+/// on `ms1` at the light match, for the peak scale `scale`.
+fn shift_per_ion(
+    lib: &Library,
+    ms1: &Ms1RunIndex,
+    scale: PeakScale,
+    f: &Family,
+) -> Vec<(f64, Option<f64>)> {
+    let params = FitParams {
+        tol_ppm: f.tol_ppm,
+        widths: DEFAULT_WIDTHS,
+    };
+    let grid = shift_grid(scale);
+    (0..lib.ions.len())
+        .map(|k| {
+            let ion = &lib.ions[k];
+            let mass = (ion.mono_mz - PROTON) * f64::from(ion.charge);
+            let probe = probe_of(lib, k, light_apex(k) + LIGHT_MATCH_S, scale, &[0.0, 0.0]);
+            (mass, profile_shift(ms1, &probe, 0, 1, &grid, &params))
+        })
+        .collect()
+}
+
+/// The least-squares slope of `y` on `x`.
+fn slope(points: &[(f64, f64)]) -> f64 {
+    let n = points.len() as f64;
+    let mx = points.iter().map(|p| p.0).sum::<f64>() / n;
+    let my = points.iter().map(|p| p.1).sum::<f64>() / n;
+    let sxy: f64 = points.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
+    let sxx: f64 = points.iter().map(|p| (p.0 - mx).powi(2)).sum();
+    sxy / sxx
+}
+
+/// Every ion of 3 to 4 kDa, whichever channel dominates, gives its own shift within 0.3 s, and
+/// the shifts do not drift with mass by more than 0.05 s over that kilodalton: the profile is
+/// fitted to the same scans under fixed weights, and the reference apex is refitted with the
+/// heavy channel in the model rather than taken from a lone fit that reads the heavy envelope.
+#[test]
+fn every_ion_gives_its_own_shift_without_a_mass_trend() {
+    let f = family("BS3", "BS3-d4");
+    let lib = library(25, &f, -3.0);
+    for h_over_l in [1.0, 0.25, 4.0, 10.0] {
+        for scan_s in [STEP_S, 3.0] {
+            let ms1 = scanned_run(&lib, (h_over_l, -3.0), (0.0, 0.0), 0, scan_s);
+            let scale = PeakScale {
+                step_s: scan_s,
+                ..SCALE
+            };
+            let per_ion = shift_per_ion(&lib, &ms1, scale, &f);
+            let mut found: Vec<(f64, f64)> = Vec::new();
+            for (k, &(mass, shift)) in per_ion.iter().enumerate() {
+                let Some(shift) = shift else {
+                    panic!(
+                        "H:L {h_over_l}, scan step {}: ion {k} has no shift",
+                        scale.step_s
+                    );
+                };
+                assert!(
+                    (shift + 3.0).abs() < 0.3,
+                    "H:L {h_over_l}, scan step {}: ion {k} of {mass:.0} Da at {shift:+.3} s",
+                    scale.step_s
+                );
+                found.push((mass, shift));
+            }
+            let trend = slope(&found) * 1000.0;
+            assert!(
+                trend.abs() < 0.05,
+                "H:L {h_over_l}, scan step {}: {trend:+.3} s per kDa",
+                scale.step_s
+            );
+        }
+    }
 }
 
 #[test]
 fn a_shift_is_learnt_on_a_run_whose_scans_are_far_apart() {
     let f = family("BS3", "BS3-d4");
-    let (lib, ms1) = labelled_run(25, &f, 1.0, -3.0);
+    let lib = library(25, &f, -3.0);
+    let ms1 = scanned_run(&lib, (1.0, -3.0), (0.0, 0.0), 0, 3.0);
     let ids: Vec<usize> = (0..lib.matches.len()).collect();
     let features: Vec<Measured> = vec![(None, None); ids.len()];
     let sparse = PeakScale {

@@ -421,16 +421,30 @@ fn robust_sigma(y: &[f64], floor: f64) -> f64 {
         .max(1e-9)
 }
 
-pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> Option<GroupFit> {
-    let n_ch = probe.channel_mz.len();
-    if n_ch == 0 || n_ch > MAX_COMPONENTS {
-        return None;
-    }
-    let s = probe.s.max(1e-3);
-    let w_prior = probe.w_prior.max(1e-3);
-    let widths: &[f64] = if probe.pinned { &[1.0] } else { params.widths };
-    let max_shift = probe.rt_shift.iter().fold(0.0f64, |a, &d| a.max(d.abs()));
-    let w_max = w_prior * widths.iter().fold(1.0f64, |a, &b| a.max(b));
+/// The MS1 a group is fitted to: the scans within reach of its apex, the group's traces read
+/// over them and centred on their mean, and each trace's inverse noise variance.
+struct Window {
+    range: std::ops::Range<usize>,
+    rt: Vec<f64>,
+    traces: Traces,
+    y: Vec<Vec<f64>>,
+    ybar: Vec<f64>,
+    yc: Vec<Vec<f64>>,
+    w_inv: Vec<f64>,
+}
+
+/// The window of `probe` for an apex prior of width `s`, elution widths up to `w_max` and
+/// component shifts up to `max_shift`: the noise weights are taken from the scans of a wide
+/// window away from the apex, and the fit keeps the scans within reach of it. `None` with fewer
+/// than 3 scans.
+fn read_window(
+    ms1: &Ms1RunIndex,
+    probe: &GroupProbe,
+    params: &FitParams,
+    s: f64,
+    w_max: f64,
+    max_shift: f64,
+) -> Option<Window> {
     let half = (4.0 * s + 4.0 * w_max).max(8.0 * w_max) + max_shift;
     let window = ms1.scan_window(probe.t_hat - half, probe.t_hat + half);
     if window.len() < 3 {
@@ -438,7 +452,6 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
     }
     let rt: Vec<f64> = window.clone().map(|i| ms1.rt(i)).collect();
     let traces = build_traces(probe, params.tol_ppm);
-    let n_t = traces.mz.len();
     let read = |m: f64| -> Vec<f64> {
         let tol = m * params.tol_ppm * 1e-6;
         window
@@ -457,7 +470,7 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
     let reach = 3.0 * s + 3.0 * w_max + max_shift;
     let j0 = rt.partition_point(|&t| t < probe.t_hat - reach);
     let j1 = rt.partition_point(|&t| t <= probe.t_hat + reach);
-    let (rt, y, window) = if j1 >= j0 + 5 {
+    let (rt, y, range) = if j1 >= j0 + 5 {
         (
             rt[j0..j1].to_vec(),
             y.iter().map(|t| t[j0..j1].to_vec()).collect::<Vec<_>>(),
@@ -476,6 +489,37 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
         .zip(&ybar)
         .map(|(t, m)| t.iter().map(|v| v - m).collect())
         .collect();
+    Some(Window {
+        range,
+        rt,
+        traces,
+        y,
+        ybar,
+        yc,
+        w_inv,
+    })
+}
+
+pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> Option<GroupFit> {
+    let n_ch = probe.channel_mz.len();
+    if n_ch == 0 || n_ch > MAX_COMPONENTS {
+        return None;
+    }
+    let s = probe.s.max(1e-3);
+    let w_prior = probe.w_prior.max(1e-3);
+    let widths: &[f64] = if probe.pinned { &[1.0] } else { params.widths };
+    let max_shift = probe.rt_shift.iter().fold(0.0f64, |a, &d| a.max(d.abs()));
+    let w_max = w_prior * widths.iter().fold(1.0f64, |a, &b| a.max(b));
+    let Window {
+        range: window,
+        rt,
+        traces,
+        y,
+        ybar,
+        yc,
+        w_inv,
+    } = read_window(ms1, probe, params, s, w_max, max_shift)?;
+    let n_t = traces.mz.len();
 
     let profiles = |t0: f64, w: f64| centred_profiles(&rt, &probe.rt_shift, n_ch, t0, w);
     let normal =
@@ -558,29 +602,10 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
             let mut changed = false;
             for t in 0..n_t {
                 let mt = &traces.mix[t * n_ch..(t + 1) * n_ch];
-                if mt.iter().all(|&m| m == 0.0) {
+                let Some(ms) = apex_mean_square(&yc[t], mt, &a, &gc, &rt, (t0, w)) else {
                     continue;
-                }
-                let mut ss = 0.0;
-                let mut n = 0usize;
-                for (j, &tj) in rt.iter().enumerate() {
-                    if (tj - t0).abs() > 2.0 * w {
-                        continue;
-                    }
-                    let model: f64 = (0..n_ch).map(|c| mt[c] * a[c] * gc[c][j]).sum();
-                    let r = yc[t][j] - model;
-                    ss += r * r;
-                    n += 1;
-                }
-                if n < 3 {
-                    continue;
-                }
-                let chi = ss / n as f64 * w_inv[t];
-                let target = if chi > 9.0 {
-                    w_inv[t] * 9.0 / chi
-                } else {
-                    w_inv[t]
                 };
+                let target = capped_weight(ms, w_inv[t]);
                 if (target - w_fit[t]).abs() > 1e-12 * w_inv[t] {
                     w_fit[t] = target;
                     changed = true;
@@ -646,6 +671,137 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
         channels,
         amplitude_cov,
     })
+}
+
+/// The mean squared residual of a centred trace `yc_t` of channel mix `mt` against the model of
+/// amplitudes `a` and centred profiles `gc`, over the scans `rt` within two widths of the apex
+/// (the last argument is the apex and the width). `None` for a trace no channel contributes to
+/// or with fewer than 3 such scans.
+fn apex_mean_square(
+    yc_t: &[f64],
+    mt: &[f64],
+    a: &[f64],
+    gc: &[Vec<f64>],
+    rt: &[f64],
+    (t0, w): (f64, f64),
+) -> Option<f64> {
+    if mt.iter().all(|&m| m == 0.0) {
+        return None;
+    }
+    let mut ss = 0.0;
+    let mut n = 0usize;
+    for (j, &tj) in rt.iter().enumerate() {
+        if (tj - t0).abs() > 2.0 * w {
+            continue;
+        }
+        let model: f64 = (0..mt.len()).map(|c| mt[c] * a[c] * gc[c][j]).sum();
+        let r = yc_t[j] - model;
+        ss += r * r;
+        n += 1;
+    }
+    (n >= 3).then(|| ss / n as f64)
+}
+
+/// A trace's weight in a robust fit: its noise weight `w_inv`, lowered so that its mean squared
+/// residual near the apex `ms` is at most 9 noise variances.
+fn capped_weight(ms: f64, w_inv: f64) -> f64 {
+    let chi = ms * w_inv;
+    if chi > 9.0 {
+        w_inv * 9.0 / chi
+    } else {
+        w_inv
+    }
+}
+
+/// A probe's MS1 read once to profile the retention-time shift of its components: the window and
+/// the noise weights cover shifts up to the largest tried, so every shift is fitted to the same
+/// scans, and under weights the caller holds fixed the likelihood is a smooth function of the
+/// apex and the shifts. The width is the probe's `w_prior`, and the window is centred on its
+/// `t_hat`.
+pub(super) struct ShiftTraces {
+    window: Window,
+    free: Vec<bool>,
+    w: f64,
+}
+
+impl ShiftTraces {
+    /// The traces of `probe` for component shifts up to `max_shift` seconds. `None` for a probe
+    /// without components or a window of fewer than 3 scans.
+    pub(super) fn read(
+        ms1: &Ms1RunIndex,
+        probe: &GroupProbe,
+        params: &FitParams,
+        max_shift: f64,
+    ) -> Option<Self> {
+        let n_ch = probe.channel_mz.len();
+        if n_ch == 0 || n_ch > MAX_COMPONENTS {
+            return None;
+        }
+        let w = probe.w_prior.max(1e-3);
+        let max_shift = probe
+            .rt_shift
+            .iter()
+            .fold(max_shift.abs(), |a, &d| a.max(d.abs()));
+        let window = read_window(ms1, probe, params, probe.s.max(1e-3), w, max_shift)?;
+        Some(Self {
+            window,
+            free: (0..n_ch)
+                .map(|c| probe.free.get(c).copied().unwrap_or(false))
+                .collect(),
+            w,
+        })
+    }
+
+    /// Each trace's inverse noise variance.
+    pub(super) fn noise_weights(&self) -> &[f64] {
+        &self.window.w_inv
+    }
+
+    /// The amplitudes, log-likelihood ratio and centred profiles of the free components at apex
+    /// `t0`, component `c` at `rt_shift[c]` seconds from it, under the trace `weights`.
+    fn solve(&self, t0: f64, rt_shift: &[f64], weights: &[f64]) -> (Vec<f64>, f64, Vec<Vec<f64>>) {
+        let n_ch = self.free.len();
+        let gc = centred_profiles(&self.window.rt, rt_shift, n_ch, t0, self.w);
+        let (h, b, _, _) =
+            normal_equations(&gc, weights, &self.window.yc, &self.window.traces.mix, n_ch);
+        let (a, llr, _) = nn_quadratic(&h, &b, n_ch, &self.free);
+        (a, llr, gc)
+    }
+
+    /// The log-likelihood ratio of the free components at apex `t0` and shifts `rt_shift`
+    /// (seconds, by component) under the trace `weights`.
+    pub(super) fn llr(&self, t0: f64, rt_shift: &[f64], weights: &[f64]) -> f64 {
+        self.solve(t0, rt_shift, weights).1
+    }
+
+    /// The trace weights of a robust fit at apex `t0` and shifts `rt_shift`: each trace's noise
+    /// weight, lowered where the fit under the noise weights leaves a mean squared residual near
+    /// the apex above 9 noise variances, and refitted once more as `fit_group` does.
+    pub(super) fn robust_weights(&self, t0: f64, rt_shift: &[f64]) -> Vec<f64> {
+        let n_ch = self.free.len();
+        let w_inv = &self.window.w_inv;
+        let mut weights = w_inv.clone();
+        for _ in 0..2 {
+            let (a, _, gc) = self.solve(t0, rt_shift, &weights);
+            let mut changed = false;
+            for (t, yc_t) in self.window.yc.iter().enumerate() {
+                let mt = &self.window.traces.mix[t * n_ch..(t + 1) * n_ch];
+                let Some(ms) = apex_mean_square(yc_t, mt, &a, &gc, &self.window.rt, (t0, self.w))
+                else {
+                    continue;
+                };
+                let target = capped_weight(ms, w_inv[t]);
+                if (target - weights[t]).abs() > 1e-12 * w_inv[t] {
+                    weights[t] = target;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        weights
+    }
 }
 
 /// The weighted normal equations of the channel amplitudes for the centred profiles `gc`.

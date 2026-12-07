@@ -76,22 +76,21 @@ pub(super) fn probe_of(
     }
 }
 
-/// Shifts tried per elution-peak standard deviation when the MS1 scans are farther apart than
-/// that: on clean signal the likelihood of a channel's shift peaks within a fraction of a peak
-/// standard deviation of the true shift, and a coarser grid steps over that peak.
+/// Shifts tried per elution-peak standard deviation: the likelihood of a channel's shift is a
+/// smooth function of it, as wide as the peak, so a quarter of a standard deviation places its
+/// maximum between grid neighbours for the parabolas of `profile_shift` to refine.
 const SHIFT_STEPS_PER_PEAK_SD: f64 = 4.0;
 
-/// The shifts a channel's apex is tried at, in seconds: one MS1 scan apart, or
-/// `SHIFT_STEPS_PER_PEAK_SD` per elution-peak standard deviation where the scans are farther
-/// apart, out to `SHIFT_SEARCH_PEAK_SDS` peak standard deviations on either side. Empty for a
-/// scale without a positive scan step or peak width.
+/// The shifts a channel's apex is tried at, in seconds: `SHIFT_STEPS_PER_PEAK_SD` per
+/// elution-peak standard deviation, out to `SHIFT_SEARCH_PEAK_SDS` peak standard deviations on
+/// either side, whatever the scan step. Empty for a scale without a positive peak width.
 fn shift_grid(scale: PeakScale) -> Vec<f64> {
     let sd = scale.sd_s;
-    let step = scale.step_s.min(sd / SHIFT_STEPS_PER_PEAK_SD);
-    if !(step > 0.0 && sd > 0.0 && step.is_finite() && sd.is_finite()) {
+    if !(sd > 0.0 && sd.is_finite()) {
         return Vec::new();
     }
-    let half = (SHIFT_SEARCH_PEAK_SDS * sd / step).ceil() as i64;
+    let step = sd / SHIFT_STEPS_PER_PEAK_SD;
+    let half = (SHIFT_SEARCH_PEAK_SDS * SHIFT_STEPS_PER_PEAK_SD).ceil() as i64;
     (-half..=half).map(|k| k as f64 * step).collect()
 }
 

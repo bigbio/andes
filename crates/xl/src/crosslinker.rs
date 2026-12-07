@@ -181,16 +181,45 @@ pub fn family(linker: &Crosslinker) -> &str {
     linker.label_of.as_deref().unwrap_or(&linker.name)
 }
 
-/// The first two linkers of `linkers` that are forms of one reagent, a light reagent and its
-/// isotope-labelled form or two labelled forms of one light reagent, with the name of that
-/// reagent: `(first, second, family)`.
-pub fn labelled_family(linkers: &[Crosslinker]) -> Option<(&Crosslinker, &Crosslinker, &str)> {
-    linkers.iter().enumerate().find_map(|(i, a)| {
-        linkers[i + 1..]
-            .iter()
-            .find(|b| family(a).eq_ignore_ascii_case(family(b)))
-            .map(|b| (a, b, family(a)))
-    })
+/// The linkers of one reagent family: indices into the declared list, lightest intact first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelFamily {
+    /// The light reagent the members are forms of, as [`family`] names it for the first member.
+    pub name: String,
+    /// Indices into the declared linkers, sorted by intact mass ascending, ties by name.
+    pub members: Vec<usize>,
+}
+
+/// Every family with two or more forms among `linkers`, matched by [`family`] ignoring case:
+/// a light reagent and its isotope-labelled forms, or two labelled forms of one light reagent.
+/// Families are listed in the order their first declared member appears.
+pub fn label_families(linkers: &[Crosslinker]) -> Vec<LabelFamily> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, linker) in linkers.iter().enumerate() {
+        match groups
+            .iter_mut()
+            .find(|g| family(&linkers[g[0]]).eq_ignore_ascii_case(family(linker)))
+        {
+            Some(g) => g.push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    groups
+        .into_iter()
+        .filter(|g| g.len() >= 2)
+        .map(|mut members| {
+            members.sort_by(|&a, &b| {
+                linkers[a]
+                    .intact
+                    .total_cmp(&linkers[b].intact)
+                    .then_with(|| linkers[a].name.cmp(&linkers[b].name))
+            });
+            LabelFamily {
+                name: family(&linkers[members[0]]).to_string(),
+                members,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -222,28 +251,85 @@ mod tests {
                 })
                 .collect()
         };
-        let set = resolve("DSSO; BS3-d12; BS3");
-        let (a, b, f) = labelled_family(&set).unwrap();
+        let named = |spec: &str| -> Vec<(String, Vec<String>)> {
+            let set = resolve(spec);
+            label_families(&set)
+                .into_iter()
+                .map(|f| {
+                    let names = f.members.iter().map(|&i| set[i].name.clone()).collect();
+                    (f.name, names)
+                })
+                .collect()
+        };
+        let one = |name: &str, members: &[&str]| -> Vec<(String, Vec<String>)> {
+            vec![(
+                name.to_string(),
+                members.iter().map(|m| m.to_string()).collect(),
+            )]
+        };
+        assert_eq!(named("BS3; BS3-d4"), one("DSS", &["DSS", "DSS-d4"]));
+        assert_eq!(named("BS3-d12; BS3"), one("DSS", &["DSS", "DSS-d12"]));
+        assert_eq!(named("BS3-d4; BS3-d12"), one("DSS", &["DSS-d4", "DSS-d12"]));
+        assert_eq!(named("DSSO; BS3-d12; BS3"), one("DSS", &["DSS", "DSS-d12"]));
+        assert_eq!(named("DSS; DSS-d4; DSSO"), one("DSS", &["DSS", "DSS-d4"]));
         assert_eq!(
-            (a.name.as_str(), b.name.as_str(), f),
-            ("DSS-d12", "DSS", "DSS")
+            named("BS2G-d4; DSS; BS2G; DSS-d4"),
+            [
+                one("BS2G", &["BS2G", "BS2G-d4"]),
+                one("DSS", &["DSS", "DSS-d4"])
+            ]
+            .concat()
         );
-        let two_heavy = resolve("BS3-d4; DSS-d12");
-        let (a, b, f) = labelled_family(&two_heavy).unwrap();
         assert_eq!(
-            (a.name.as_str(), b.name.as_str(), f),
-            ("DSS-d4", "DSS-d12", "DSS")
+            label_families(&resolve("DSS; DSS-d4; BS2G; BS2G-d4"))
+                .iter()
+                .map(|f| (f.name.as_str(), f.members.clone()))
+                .collect::<Vec<_>>(),
+            [("DSS", vec![0, 1]), ("BS2G", vec![2, 3])]
         );
-        assert!(labelled_family(&resolve("DSS-d12")).is_none());
-        assert!(labelled_family(&resolve("DSS-d4; BS2G")).is_none());
-        assert!(labelled_family(&resolve("BS2G-d4; DSS")).is_none());
-        assert!(labelled_family(&resolve("DSSO; DSBU")).is_none());
+        assert_eq!(
+            label_families(&resolve("DSS; DSS-d4; DSSO"))[0].members,
+            vec![0, 1]
+        );
+        assert_eq!(
+            label_families(&resolve("BS3-d12; BS3"))[0].members,
+            vec![1, 0]
+        );
+        assert!(named("DSSO; DSBU").is_empty());
+        assert!(named("DSS-d4; BS2G").is_empty());
+        assert!(named("BS2G-d4; DSS").is_empty());
+        assert!(named("DSS-d12").is_empty());
+        assert_eq!(named("DSA-13C6; DSA"), one("DSA", &["DSA", "DSA-13C6"]));
+        assert_eq!(named("DSA; DSA-13C6"), one("DSA", &["DSA", "DSA-13C6"]));
         let heavy = resolve("DSS-d4").remove(0);
         let light = resolve("DSS").remove(0);
         assert!((heavy.intact - light.intact - 4.025_107).abs() < 1e-5);
         assert_eq!(
             heavy.composition.map(|e| e.natural()),
             light.composition.map(|e| e.natural())
+        );
+    }
+
+    #[test]
+    fn family_members_of_equal_mass_sort_by_name_and_family_names_ignore_case() {
+        let light = crate::spec::XlDecl::parse("DSS")
+            .and_then(|d| d.resolve(model::unimod::bundled()))
+            .unwrap();
+        let heavy = crate::spec::XlDecl::parse("DSS-d4")
+            .and_then(|d| d.resolve(model::unimod::bundled()))
+            .unwrap();
+        let twin = Crosslinker {
+            name: "DSS-a".to_string(),
+            label_of: Some("dss".to_string()),
+            ..heavy.clone()
+        };
+        let set = vec![heavy, twin, light];
+        assert_eq!(
+            label_families(&set),
+            vec![LabelFamily {
+                name: "DSS".to_string(),
+                members: vec![2, 1, 0],
+            }]
         );
     }
 

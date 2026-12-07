@@ -128,7 +128,11 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
             );
         }
         if let (true, Some(x)) = (cli.lfq, &cli.xl) {
-            if let Some((a, b, family)) = xl::crosslinker::labelled_family(&x.0) {
+            let families = xl::crosslinker::label_families(&x.0);
+            if let Some((family, &[a, b, ..])) =
+                families.first().map(|f| (&f.name, f.members.as_slice()))
+            {
+                let (a, b) = (&x.0[a], &x.0[b]);
                 return Err(format!(
                     "--xl --lfq: {} and {} are forms of one reagent, {family}, that differ in \
                      their isotope labels, and their quantification as light/heavy channels is not supported yet. Label-free \

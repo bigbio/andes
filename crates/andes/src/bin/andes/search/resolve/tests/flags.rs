@@ -29,6 +29,13 @@ fn rejected(extra: &[&str], fragment: &str) {
     }
 }
 
+fn rejected_cli(cli: &Cli, fragment: &str) {
+    match check_flag_combinations(cli) {
+        Ok(()) => panic!("{:?} was accepted", cli.xl),
+        Err(e) => assert!(e.contains(fragment), "{e}"),
+    }
+}
+
 #[test]
 fn typical_runs_are_accepted() {
     accepted(&[]);
@@ -170,6 +177,150 @@ fn xl_quantification_is_lfq_with_optional_match_between_runs() {
     let cli = args(&["--xl", "DSSO", "--lfq"]);
     assert_eq!(cli.xl_fdr, 0.01);
     assert_eq!(cli.xl_cohort_fdr, None);
+}
+
+#[test]
+fn a_labelled_reagent_family_is_refused_naming_the_flag_to_change() {
+    rejected(
+        &["--xl", "DSS; DSS-d4; DSSO", "--lfq"],
+        "--xl --lfq: DSSO is not a form of DSS",
+    );
+    rejected(
+        &["--xl", "DSS; DSS-d4; BS2G; BS2G-d4", "--lfq"],
+        "--xl --lfq: the declared linkers hold 2 labelled reagent families",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--mbr"],
+        "--xl --lfq --mbr: match between runs is not supported",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--lfq-tol", "0.01da"],
+        "needs --lfq-tol in ppm",
+    );
+    rejected(
+        &["--xl", "DSA; DSA-13C6", "--lfq", "--isotope-error", "0..6"],
+        "--isotope-error 0..6: DSA-13C6 lies 6 isotope spacings above DSA",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error=-6..0"],
+        "--isotope-error -6..0: DSS-d4 lies 4 isotope spacings above DSS",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--label", "silac2"],
+        "--xl does not support: --label",
+    );
+    accepted(&["--xl", "BS3; BS3-d4", "--isotope-error", "0..6"]);
+    let mut cli = args(&["--xl", "BS3; BS3-d4", "--lfq"]);
+    cli.sdrf_xl_split = Some("`comment[cross-linker]` declares DSS, DSS-d4".into());
+    rejected_cli(&cli, "--sdrf with --lfq: `comment[cross-linker]`");
+}
+
+#[test]
+fn a_labelled_reagent_family_is_refused_for_what_its_envelope_cannot_model() {
+    let dss = args(&["--xl", "DSS"]).xl.unwrap().0[0].clone();
+    let family = |forms: &[(
+        &str,
+        f64,
+        Option<model::crosslinkers::Elements>,
+        Option<&str>,
+    )]| {
+        let mut cli = args(&["--xl", "DSS", "--lfq"]);
+        cli.xl = Some(crate::cli::XlSet(
+            forms
+                .iter()
+                .map(
+                    |&(name, intact, composition, label_of)| xl::crosslinker::Crosslinker {
+                        name: name.into(),
+                        intact,
+                        composition,
+                        label_of: label_of.map(str::to_string),
+                        ..dss.clone()
+                    },
+                )
+                .collect(),
+        ));
+        cli
+    };
+    let light = dss.composition.unwrap();
+    let with = |f: fn(&mut model::crosslinkers::Elements)| {
+        let mut c = light;
+        f(&mut c);
+        Some(c)
+    };
+    let d4 = with(|c| {
+        c.h -= 4;
+        c.h2 += 4;
+    });
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, None, None),
+            ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+        ]),
+        "--xl --lfq: DSS is defined by a mass alone",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            (
+                "DSS-18O",
+                dss.intact + 4.0,
+                with(|c| c.o18 = 2),
+                Some("DSS"),
+            ),
+        ]),
+        "--xl --lfq: DSS-18O carries 18O",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-x", dss.intact + 4.0, with(|c| c.c13 = -1), Some("DSS")),
+        ]),
+        "--xl --lfq: the composition of DSS-x removes heavy isotopes",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+            ("DSS-d8", dss.intact + 8.0, d4, Some("DSS-d4")),
+        ]),
+        "--xl --lfq: DSS-d8 is a labelled form of DSS-d4, itself a labelled form of DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), Some("DSS")),
+            ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+        ]),
+        "DSS and DSS-d4 are forms of one reagent, DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-d4", dss.intact + 0.3, d4, Some("DSS")),
+        ]),
+        "less than half an isotope spacing",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-d40", dss.intact + 40.0, d4, Some("DSS")),
+        ]),
+        "--xl --lfq: DSS-d40 lies 40 isotope spacings above DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-d2", dss.intact + 2.0, d4, Some("DSS")),
+        ]),
+        "the --xl default --isotope-error 0..2: DSS-d2 lies 2 isotope spacings above DSS",
+    );
+    let six: Vec<(String, f64)> = (0..=quant::label::MAX_CHANNELS)
+        .map(|k| (format!("DSS-x{k}"), dss.intact + 4.0 * k as f64))
+        .collect();
+    let six: Vec<_> = six
+        .iter()
+        .map(|(n, m)| (n.as_str(), *m, Some(light), Some("DSS")))
+        .collect();
+    rejected_cli(&family(&six), "--xl --lfq: DSS has 6 forms");
 }
 
 #[test]

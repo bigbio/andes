@@ -3,6 +3,7 @@
 
 use super::set_flags;
 use crate::cli::Cli;
+use xl::crosslinker::Crosslinker;
 
 /// Rejects flag combinations that cannot work, using the flags alone.
 pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
@@ -127,21 +128,7 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
                     .into(),
             );
         }
-        if let (true, Some(x)) = (cli.lfq, &cli.xl) {
-            let families = xl::crosslinker::label_families(&x.0);
-            if let Some((family, &[a, b, ..])) =
-                families.first().map(|f| (&f.name, f.members.as_slice()))
-            {
-                let (a, b) = (&x.0[a], &x.0[b]);
-                return Err(format!(
-                    "--xl --lfq: {} and {} are forms of one reagent, {family}, that differ in \
-                     their isotope labels, and their quantification as light/heavy channels is not supported yet. Label-free \
-                     quantification would add the forms of one cross-link up; search them \
-                     without --lfq, or quantify one linker",
-                    a.name, b.name
-                ));
-            }
-        }
+        check_xl_family(cli)?;
     }
     if cli.glyco {
         let unsupported = set_flags(&[
@@ -169,6 +156,208 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         }
         if cli.optimize {
             return Err("--optimize is not supported with --glyco".into());
+        }
+    }
+    Ok(())
+}
+
+/// The closest two forms of one reagent family may lie, in isotope spacings, for the isotope
+/// envelopes of their channels to be told apart.
+const MIN_CHANNEL_SPACING_ISOTOPES: f64 = 0.5;
+
+/// Refuses an `--xl --lfq` run whose declared linkers include a labelled reagent family that
+/// cannot be quantified as the channels of one cross-link. Each refusal names its flag.
+pub(super) fn check_xl_family(cli: &Cli) -> Result<(), String> {
+    let (true, Some(x)) = (cli.lfq, &cli.xl) else {
+        return Ok(());
+    };
+    let linkers = &x.0;
+    let families = xl::crosslinker::label_families(linkers);
+    let Some(family) = families.first() else {
+        return Ok(());
+    };
+    let members: Vec<&Crosslinker> = family.members.iter().map(|&i| &linkers[i]).collect();
+    check_label_chains(linkers)?;
+    if families.len() > 1 {
+        let all: Vec<String> = families
+            .iter()
+            .map(|f| {
+                let ms: Vec<_> = f.members.iter().map(|&i| &linkers[i]).collect();
+                format!("{} ({})", f.name, names(&ms))
+            })
+            .collect();
+        return Err(format!(
+            "--xl --lfq: the declared linkers hold {} labelled reagent families, {}; labelled \
+             quantification takes the forms of one reagent alone: declare one family in --xl, \
+             or search without --lfq",
+            families.len(),
+            all.join(" and ")
+        ));
+    }
+    if members.len() != linkers.len() {
+        let others: Vec<&str> = (0..linkers.len())
+            .filter(|i| !family.members.contains(i))
+            .map(|i| linkers[i].name.as_str())
+            .collect();
+        return Err(format!(
+            "--xl --lfq: {} {} not a form of {}, whose forms {} are quantified as labelled \
+             channels; declare the forms of one reagent alone in --xl, or search without --lfq",
+            others.join(", "),
+            if others.len() == 1 { "is" } else { "are" },
+            family.name,
+            names(&members)
+        ));
+    }
+    if cli.mbr {
+        return Err(format!(
+            "--xl --lfq --mbr: match between runs is not supported for the labelled reagent \
+             family {} ({}); search without --mbr",
+            family.name,
+            names(&members)
+        ));
+    }
+    if members.len() > quant::label::MAX_CHANNELS {
+        return Err(format!(
+            "--xl --lfq: {} has {} forms ({}), more than the {} channels labelled \
+             quantification fits; declare at most {} of them in --xl",
+            family.name,
+            members.len(),
+            names(&members),
+            quant::label::MAX_CHANNELS,
+            quant::label::MAX_CHANNELS
+        ));
+    }
+    check_family_compositions(&members)?;
+    check_family_spacing(cli, &members)?;
+    if let Some(model::Tolerance::Da(_)) = cli.lfq_tol {
+        return Err("--xl --lfq: labelled cross-link quantification needs --lfq-tol in ppm".into());
+    }
+    if let Some(split) = &cli.sdrf_xl_split {
+        return Err(format!("--sdrf with --lfq: {split}"));
+    }
+    let (a, b) = (members[0], members[1]);
+    Err(format!(
+        "--xl --lfq: {} and {} are forms of one reagent, {}, that differ in their isotope \
+         labels, and their quantification as light/heavy channels is not supported yet. \
+         Label-free quantification would add the forms of one cross-link up; search them \
+         without --lfq, or quantify one linker",
+        a.name, b.name, family.name
+    ))
+}
+
+/// The names of `linkers`, comma-separated.
+fn names(linkers: &[&Crosslinker]) -> String {
+    linkers
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Refuses a declared linker that is a labelled form of another declared linker which is
+/// itself a labelled form: the forms of one reagent must all name the light reagent.
+fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
+    for m in linkers {
+        let parent = m
+            .label_of
+            .as_deref()
+            .filter(|l| !l.eq_ignore_ascii_case(&m.name))
+            .and_then(|l| linkers.iter().find(|y| y.name.eq_ignore_ascii_case(l)));
+        if let Some(p) = parent {
+            if let Some(grand) = p
+                .label_of
+                .as_deref()
+                .filter(|g| !g.eq_ignore_ascii_case(&p.name))
+            {
+                return Err(format!(
+                    "--xl --lfq: {} is a labelled form of {}, itself a labelled form of {grand}; \
+                     declare the forms of one light reagent in --xl (--config)",
+                    m.name, p.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a family member whose channel envelope cannot be built from its composition: none
+/// given, an 18O label, or a heavy isotope removed.
+fn check_family_compositions(members: &[&Crosslinker]) -> Result<(), String> {
+    for m in members {
+        let Some(c) = m.composition else {
+            return Err(format!(
+                "--xl --lfq: {} is defined by a mass alone; labelled quantification builds each \
+                 channel's isotope envelope from the reagent's element composition: give it \
+                 one (--config), or search without --lfq",
+                m.name
+            ));
+        };
+        if c.o18 != 0 {
+            return Err(format!(
+                "--xl --lfq: {} carries 18O, whose enrichment labelled quantification does not \
+                 model; search it without --lfq",
+                m.name
+            ));
+        }
+        if c.h2 < 0 || c.c13 < 0 || c.n15 < 0 {
+            return Err(format!(
+                "--xl --lfq: the composition of {} removes heavy isotopes; labelled \
+                 quantification needs each form to add them (--config)",
+                m.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a family whose channels lie too far apart for one envelope, too close to be told
+/// apart, or at an isotope offset the search tries, where a precursor of one channel would
+/// also match the other channel's linker.
+fn check_family_spacing(cli: &Cli, members: &[&Crosslinker]) -> Result<(), String> {
+    use model::mass::ISOTOPE;
+    let first = members[0];
+    for m in &members[1..] {
+        let spacings = ((m.intact - first.intact) / ISOTOPE).ceil();
+        if spacings > f64::from(quant::label::MAX_DELTA_ISOTOPES) {
+            return Err(format!(
+                "--xl --lfq: {} lies {spacings} isotope spacings above {}, more than the {} \
+                 one cross-link envelope spans; declare forms closer in mass in --xl",
+                m.name,
+                first.name,
+                quant::label::MAX_DELTA_ISOTOPES
+            ));
+        }
+    }
+    let offsets = match cli.isotope_error {
+        Some((lo, hi)) => lo..=hi,
+        None => search::crosslinks::DEFAULT_ISOTOPE_OFFSETS,
+    };
+    for (i, a) in members.iter().enumerate() {
+        for b in &members[i + 1..] {
+            let delta = b.intact - a.intact;
+            if delta < MIN_CHANNEL_SPACING_ISOTOPES * ISOTOPE {
+                return Err(format!(
+                    "--xl --lfq: {} and {} differ by {delta:.3} Da, less than half an isotope \
+                     spacing, so their channels cannot be told apart; declare one of them in --xl",
+                    a.name, b.name
+                ));
+            }
+            let k = (delta / ISOTOPE).round();
+            if let Some(o) = offsets.clone().map(f64::from).find(|&o| o.abs() == k) {
+                let range = format!("--isotope-error {}..{}", offsets.start(), offsets.end());
+                return Err(format!(
+                    "{}{range}: {} lies {k} isotope spacings above {}, so a precursor of one \
+                     channel would also match the other channel's linker at isotope offset \
+                     {o:+}; give --isotope-error a range without {k} and -{k}",
+                    if cli.isotope_error.is_some() {
+                        ""
+                    } else {
+                        "the --xl default "
+                    },
+                    b.name,
+                    a.name
+                ));
+            }
         }
     }
     Ok(())

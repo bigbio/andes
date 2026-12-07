@@ -12,14 +12,17 @@ pub use classify::{
     median, weighted_qvalues, ChannelStatus, ClassifyParams,
 };
 pub use fit::{
-    fit_group, ChannelEnvelope, ChannelFit, FitParams, GroupFit, GroupProbe, DEFAULT_WIDTHS,
-    FREE_WIDTHS,
+    fit_group, missing_atom_shares, ChannelEnvelope, ChannelFit, FitParams, GroupFit, GroupProbe,
+    DEFAULT_WIDTHS, FREE_WIDTHS,
 };
 pub use modes::{
     alone, fit_at_profile, fit_channels, log2_ratio_cov, profile_shift, MIN_SHIFT_PAIRS,
     MIN_WIDTH_LLR, SHIFT_SEARCH_PEAK_SDS,
 };
-pub use spec::{Channel, LabelAtoms, LabelSite, LabelSpec, Site, PRESETS};
+pub use spec::{
+    Channel, LabelAtoms, LabelSite, LabelSpec, Site, DEFAULT_2H_ENRICHMENT_CHEMICAL,
+    DEFAULT_2H_ENRICHMENT_METABOLIC, DEFAULT_HEAVY_ENRICHMENT, PRESETS,
+};
 
 pub const D_H: f64 = model::mass::D_H;
 pub const LOWEST_OFFSET: i32 = -2;

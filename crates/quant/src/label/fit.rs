@@ -10,6 +10,38 @@ use super::{
 };
 use crate::ms1::{MobilityGate, Ms1RunIndex};
 
+/// The shares of a channel's signal with none, one and two of its label atoms unlabelled, for
+/// `deuterium` 2H atoms enriched to `p_2h` and `heavy` other heavy atoms enriched to `p_heavy`.
+/// A channel envelope models these three; one minus their sum is the signal it leaves out.
+pub fn missing_atom_shares(deuterium: u32, p_2h: f64, heavy: u32, p_heavy: f64) -> [f64; 3] {
+    let lower = |n: u32, p: f64| -> [f64; 3] {
+        if n == 0 || p >= 1.0 {
+            return [1.0, 0.0, 0.0];
+        }
+        let q = (1.0 - p).clamp(0.0, 1.0);
+        let nf = n as f64;
+        let p0 = p.powf(nf);
+        let p1 = nf * q * p.powf(nf - 1.0);
+        let p2 = if n >= 2 {
+            nf * (nf - 1.0) / 2.0 * q * q * p.powf(nf - 2.0)
+        } else {
+            0.0
+        };
+        [p0, p1, p2]
+    };
+    let a = lower(deuterium, p_2h);
+    let b = lower(heavy, p_heavy);
+    let mut shift = [0.0; 3];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            if i + j < 3 {
+                shift[i + j] += x * y;
+            }
+        }
+    }
+    shift
+}
+
 /// A channel's isotope envelope, normalised to sum to one, on the slots from `LOWEST_OFFSET` to
 /// its highest offset: `HIGHEST_OFFSET` for a peptide (`new`), `SPAN_HIGHEST` for an envelope
 /// that spans the channel spacing of a cross-linked pair (`spanning`).
@@ -41,31 +73,7 @@ impl ChannelEnvelope {
         heavy: u32,
         p_heavy: f64,
     ) -> Self {
-        let lower = |n: u32, p: f64| -> [f64; 3] {
-            if n == 0 || p >= 1.0 {
-                return [1.0, 0.0, 0.0];
-            }
-            let q = (1.0 - p).clamp(0.0, 1.0);
-            let nf = n as f64;
-            let p0 = p.powf(nf);
-            let p1 = nf * q * p.powf(nf - 1.0);
-            let p2 = if n >= 2 {
-                nf * (nf - 1.0) / 2.0 * q * q * p.powf(nf - 2.0)
-            } else {
-                0.0
-            };
-            [p0, p1, p2]
-        };
-        let a = lower(deuterium, p_2h);
-        let b = lower(heavy, p_heavy);
-        let mut shift = [0.0; 3];
-        for (i, x) in a.iter().enumerate() {
-            for (j, y) in b.iter().enumerate() {
-                if i + j < 3 {
-                    shift[i + j] += x * y;
-                }
-            }
-        }
+        let shift = missing_atom_shares(deuterium, p_2h, heavy, p_heavy);
         let mut out = [0.0; SPAN_SLOTS];
         for (k, &v) in light.iter().take((highest + 1) as usize).enumerate() {
             for (j, &s) in shift.iter().enumerate() {

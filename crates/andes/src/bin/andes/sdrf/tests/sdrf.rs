@@ -566,3 +566,80 @@ fn the_sample_of_a_label_free_run_is_its_source_name() {
     assert!(e.contains("one sample"), "{e}");
     assert!(parse_sources_by_run("comment[data file]\nr.raw\n").is_err());
 }
+
+#[test]
+fn files_that_split_a_labelled_reagent_family_are_recorded_for_lfq() {
+    let h = [
+        "source name",
+        "comment[data file]",
+        "comment[label]",
+        "comment[cross-linker]",
+        "comment[cross-linker]",
+    ];
+    let dss = "NT=DSS;AC=XLMOD:02001";
+    let d4 = "NT=DSS-d4;AC=XLMOD:02002";
+    let t = sdrf(
+        &h,
+        &[
+            &["s", "a.raw", "label free sample", dss, "not applicable"],
+            &["s", "b.raw", "label free sample", d4, "not applicable"],
+        ],
+    );
+    let s = parse(&t, Path::new(".")).unwrap();
+    assert_eq!(s.xl, vec![dss.to_string(), d4.to_string()]);
+    let split = s.xl_split.expect("a.raw lacks DSS-d4");
+    assert!(
+        split.contains("`comment[cross-linker]` declares DSS, DSS-d4")
+            && split.contains("a.raw holds only DSS (1 more files lack a form)"),
+        "{split}"
+    );
+    let t = sdrf(
+        &h,
+        &[
+            &["s", "a.raw", "label free sample", dss, d4],
+            &["s", "b.raw", "label free sample", d4, dss],
+        ],
+    );
+    assert_eq!(parse(&t, Path::new(".")).unwrap().xl_split, None);
+    let dsso = "NT=DSSO;AC=XLMOD:02126";
+    let t = sdrf(
+        &h,
+        &[
+            &["s", "a.raw", "label free sample", dss, "not applicable"],
+            &["s", "b.raw", "label free sample", dsso, "not applicable"],
+        ],
+    );
+    assert_eq!(parse(&t, Path::new(".")).unwrap().xl_split, None);
+}
+
+#[test]
+fn a_split_family_reaches_the_search_only_with_the_sdrf_crosslinkers() {
+    use clap::{CommandFactory, FromArgMatches};
+    let s = SdrfSettings {
+        xl: vec![
+            "NT=DSS;AC=XLMOD:02001".into(),
+            "NT=DSS-d4;AC=XLMOD:02002".into(),
+        ],
+        xl_split: Some("split".into()),
+        ..Default::default()
+    };
+    let run = |extra: &[&str]| -> crate::SearchArgs {
+        let base = [
+            "andes",
+            "--spectrum",
+            "x",
+            "--database",
+            "y",
+            "--output-pin",
+            "o",
+        ];
+        let m = crate::TopCli::command()
+            .try_get_matches_from(base.iter().chain(extra))
+            .unwrap();
+        let mut a = crate::SearchArgs::from_arg_matches(&m).unwrap();
+        apply(&s, &mut a, &m, &mut ParamSources::default()).unwrap();
+        a
+    };
+    assert_eq!(run(&[]).sdrf_xl_split.as_deref(), Some("split"));
+    assert_eq!(run(&["--xl", "DSS; DSS-d4"]).sdrf_xl_split, None);
+}

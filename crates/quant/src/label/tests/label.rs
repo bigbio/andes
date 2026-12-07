@@ -965,3 +965,19 @@ fn fit_group_digest_is_pinned() {
 
     assert_eq!(h, FIT_GROUP_DIGEST, "fit_group digest {h:#018x}");
 }
+
+#[test]
+fn missing_atom_shares_are_the_binomial_lower_isotopologues() {
+    let [p0, p1, p2] = missing_atom_shares(4, 0.99, 0, 0.99);
+    assert!((p0 - 0.99f64.powi(4)).abs() < 1e-12);
+    assert!((p1 - 4.0 * 0.01 * 0.99f64.powi(3)).abs() < 1e-12);
+    assert!((p2 - 6.0 * 1e-4 * 0.99f64.powi(2)).abs() < 1e-12);
+    assert_eq!(missing_atom_shares(0, 0.5, 0, 0.5), [1.0, 0.0, 0.0]);
+    let left_out = |s: [f64; 3]| 1.0 - s.iter().sum::<f64>();
+    assert!(left_out(missing_atom_shares(12, 0.99, 0, 0.99)) < 1e-3);
+    assert!(left_out(missing_atom_shares(12, 0.90, 0, 0.99)) > 0.1);
+    let mixed = missing_atom_shares(4, 0.98, 6, 0.99);
+    let d = missing_atom_shares(4, 0.98, 0, 0.99);
+    let c = missing_atom_shares(0, 0.98, 6, 0.99);
+    assert!((mixed[1] - (d[0] * c[1] + d[1] * c[0])).abs() < 1e-12);
+}

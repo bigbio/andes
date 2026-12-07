@@ -29,6 +29,12 @@ fn rejected(extra: &[&str], fragment: &str) {
     }
 }
 
+fn accepted_cli(cli: &Cli) {
+    if let Err(e) = check_flag_combinations(cli) {
+        panic!("{:?} was rejected: {e}", cli.xl);
+    }
+}
+
 fn rejected_cli(cli: &Cli, fragment: &str) {
     match check_flag_combinations(cli) {
         Ok(()) => panic!("{:?} was accepted", cli.xl),
@@ -166,14 +172,8 @@ fn xl_quantification_is_lfq_with_optional_match_between_runs() {
     rejected(&["--xl", "DSSO", "--mbr"], "--xl --mbr needs --lfq");
     accepted(&["--xl", "BS3; BS3-d4"]);
     accepted(&["--xl", "DSS-d12", "--lfq"]);
-    rejected(
-        &["--xl", "BS3; BS3-d4", "--lfq"],
-        "DSS and DSS-d4 are forms of one reagent, DSS",
-    );
-    rejected(
-        &["--xl", "BS3-d4; BS3-d12", "--lfq"],
-        "DSS-d4 and DSS-d12 are forms of one reagent, DSS",
-    );
+    accepted(&["--xl", "BS3; BS3-d4", "--lfq"]);
+    accepted(&["--xl", "BS3-d4; BS3-d12", "--lfq"]);
     let cli = args(&["--xl", "DSSO", "--lfq"]);
     assert_eq!(cli.xl_fdr, 0.01);
     assert_eq!(cli.xl_cohort_fdr, None);
@@ -285,13 +285,10 @@ fn a_labelled_reagent_family_is_refused_for_what_its_envelope_cannot_model() {
         ]),
         "--xl --lfq: DSS-d8 is a labelled form of DSS-d4, itself a labelled form of DSS",
     );
-    rejected_cli(
-        &family(&[
-            ("DSS", dss.intact, Some(light), Some("DSS")),
-            ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
-        ]),
-        "DSS and DSS-d4 are forms of one reagent, DSS",
-    );
+    accepted_cli(&family(&[
+        ("DSS", dss.intact, Some(light), Some("DSS")),
+        ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+    ]));
     rejected_cli(
         &family(&[
             ("DSS", dss.intact, Some(light), None),

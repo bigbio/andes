@@ -235,14 +235,7 @@ pub(super) fn check_xl_family(cli: &Cli) -> Result<(), String> {
     if let Some(split) = &cli.sdrf_xl_split {
         return Err(format!("--sdrf with --lfq: {split}"));
     }
-    let (a, b) = (members[0], members[1]);
-    Err(format!(
-        "--xl --lfq: {} and {} are forms of one reagent, {}, that differ in their isotope \
-         labels, and their quantification as light/heavy channels is not supported yet. \
-         Label-free quantification would add the forms of one cross-link up; search them \
-         without --lfq, or quantify one linker",
-        a.name, b.name, family.name
-    ))
+    Ok(())
 }
 
 /// The names of `linkers`, comma-separated.

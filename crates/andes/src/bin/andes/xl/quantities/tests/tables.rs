@@ -410,3 +410,95 @@ fn a_run_with_nothing_to_quantify_replaces_the_tables_of_an_earlier_one() {
         .count();
     assert_eq!(partial, 0);
 }
+
+/// A label-free run writes the feature table 1.3 and the residue-pair table 1.1 with the
+/// values of the earlier versions, every channel column and `label` null, no channel
+/// metadata, and the same residue-pair matrix.
+#[test]
+fn a_label_free_run_writes_the_channel_columns_null_and_the_values_unchanged() {
+    use arrow::array::{Array, Float64Array, StringArray, UInt32Array};
+    use arrow::record_batch::RecordBatch;
+
+    fn col<'a, T: 'static>(b: &'a RecordBatch, name: &str) -> &'a T {
+        b.column_by_name(name)
+            .and_then(|c| c.as_any().downcast_ref::<T>())
+            .unwrap_or_else(|| panic!("column {name}"))
+    }
+
+    let lib = library();
+    let groups = vec![group(1, &[0], true)];
+    let rows = vec![
+        row(0, 1, 1, Evidence::Transferred, 30.0, Some(0.01)),
+        row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0)),
+        row(0, 1, 0, Evidence::Identified, 50.0, Some(0.0)),
+    ];
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = dir.path().join("out.pin");
+    let written = write(&base, &lib, &groups, &rows, &["a", "b"], &settings()).expect("written");
+    assert_eq!(written.residue_pairs, 1);
+
+    let features =
+        output::crosslinks::features::read_xl_features(&written.features).expect("read features");
+    assert_eq!(
+        features
+            .meta
+            .get("andes.xl_features.schema")
+            .map(String::as_str),
+        Some("1.3")
+    );
+    assert!(!features
+        .meta
+        .keys()
+        .any(|k| k.starts_with("andes.xl_features.") && k != "andes.xl_features.schema"));
+    let b = &features.batches[0];
+    assert_eq!(b.num_rows(), 3);
+    let precursor = col::<StringArray>(b, "precursor");
+    let run = col::<StringArray>(b, "run");
+    let quantity = col::<Float64Array>(b, "quantity");
+    let order: Vec<(&str, &str, f64)> = (0..3)
+        .map(|i| (precursor.value(i), run.value(i), quantity.value(i)))
+        .collect();
+    assert_eq!(
+        order,
+        vec![
+            ("DSS|AKAK@2|GKG@2/3", "a", 100.0),
+            ("DSS|AKAK@2|GKG@2/4", "a", 50.0),
+            ("DSS|AKAK@2|GKG@2/4", "b", 30.0),
+        ]
+    );
+    assert_eq!(col::<Float64Array>(b, "quant_q").value(2), 0.01);
+    assert_eq!(col::<UInt32Array>(b, "n_csms").value(0), 2);
+    assert_eq!(col::<UInt32Array>(b, "channel").null_count(), 3);
+    for name in ["label", "channel_status"] {
+        assert_eq!(col::<StringArray>(b, name).null_count(), 3, "{name}");
+    }
+    for name in ["channel_q", "quantity_se", "log2_ratio", "log2_ratio_se"] {
+        assert_eq!(col::<Float64Array>(b, name).null_count(), 3, "{name}");
+    }
+
+    let pairs = output::crosslinks::residue_pairs::read_xl_residue_pair_quant(&sibling(
+        &base,
+        ".xl.residue_pairs.quant.parquet",
+    ))
+    .expect("read residue pairs");
+    assert_eq!(
+        pairs
+            .meta
+            .get("andes.xl_residue_pair_quant.schema")
+            .map(String::as_str),
+        Some("1.1")
+    );
+    let b = &pairs.batches[0];
+    assert_eq!(b.num_rows(), 2, "one row per residue pair and run");
+    assert_eq!(col::<StringArray>(b, "label").null_count(), 2);
+    let quantity = col::<Float64Array>(b, "quantity");
+    assert_eq!((quantity.value(0), quantity.value(1)), (150.0, 30.0));
+
+    let matrix =
+        std::fs::read_to_string(sibling(&base, ".xl.residue_pairs.quant.tsv")).expect("read");
+    assert_eq!(
+        matrix,
+        "residue_pair\tprotein_pair\tlink\tq_value\tn_precursors\ta\tb\n\
+         P:2 -- P:9\tP -- P\tintra\t0.004000\t2\t150.0\t30.0\n"
+    );
+}

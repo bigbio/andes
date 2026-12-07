@@ -147,6 +147,13 @@ fn feature_row(
         elution_group_key: elution_group_key(lib, group, several),
         protein_pair_q: sites.protein_pair_q,
         protein_pair_member: counts_toward_protein_pair(lib, group, settings.xl_fdr),
+        channel: None,
+        label: None,
+        channel_status: None,
+        channel_q: None,
+        quantity_se: None,
+        log2_ratio: None,
+        log2_ratio_se: None,
     }
 }
 
@@ -222,6 +229,7 @@ fn residue_pair_rows(
                     protein_pair: pair.protein_pair.to_string(),
                     link: pair.link.to_string(),
                     run: (*run).to_string(),
+                    label: None,
                     quantity: (cell.quantity > 0.0).then_some(cell.quantity),
                     n_values: cell.identified + cell.transferred,
                     n_identified: cell.identified,
@@ -291,9 +299,14 @@ pub(super) fn write(
         })
         .collect();
     table.sort_by(|a, b| {
-        (&a.precursor, &a.run, &a.evidence).cmp(&(&b.precursor, &b.run, &b.evidence))
+        (&a.precursor, &a.run, a.channel, &a.evidence).cmp(&(
+            &b.precursor,
+            &b.run,
+            b.channel,
+            &b.evidence,
+        ))
     });
-    write_xl_features(&features, &table)?;
+    write_xl_features(&features, &table, &[])?;
     let pairs = residue_pairs(lib, groups, rows, runs.len(), settings);
     write_xl_residue_pair_quant(
         &sibling(report_base, ".xl.residue_pairs.quant.parquet"),

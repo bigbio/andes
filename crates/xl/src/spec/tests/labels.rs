@@ -104,3 +104,33 @@ fn declared_linkers_without_a_shared_reagent_keep_their_families() {
     ]);
     assert_eq!(both[2].label_of.as_deref(), Some("DSS"));
 }
+
+/// A labelled linker is never taken for the light form of another: two labelled forms of an
+/// undeclared light reagent keep that reagent as their family when one of them lists its name
+/// as an alias, and a labelled form whose `label_of` the table turns into `DSS` finds the
+/// declared custom `BS3`, not an unrelated labelled linker with alias `DSS`.
+#[test]
+fn a_labelled_form_is_not_the_light_form_of_another() {
+    let set = declared(vec![
+        entry(&format!(
+            "name: MyLinker-d4\nlabel_of: MyLinker\naliases: [MyLinker]\n{HEAVY}"
+        )),
+        entry(&format!("name: MyLinker-d12\nlabel_of: MyLinker\n{HEAVY}")),
+    ]);
+    assert_eq!(set[0].label_of.as_deref(), Some("MyLinker"));
+    assert_eq!(set[1].label_of.as_deref(), Some("MyLinker"));
+    assert_eq!(
+        family_of(&set),
+        named("MyLinker-d4", "MyLinker-d12", "MyLinker")
+    );
+    let set = declared(vec![
+        entry(&format!("name: BS3\n{LIGHT}")),
+        entry(&format!("name: MyBS3-d4\nlabel_of: BS3\n{HEAVY}")),
+        entry(
+            "name: Other-d4\nlabel_of: Other\naliases: [DSS]\nsites: K\nintact: {composition: 2H(4) C(5) O(2)}\n",
+        ),
+    ]);
+    assert_eq!(set[1].label_of.as_deref(), Some("BS3"));
+    assert_eq!(set[2].label_of.as_deref(), Some("Other"));
+    assert_eq!(family_of(&set), named("BS3", "MyBS3-d4", "BS3"));
+}

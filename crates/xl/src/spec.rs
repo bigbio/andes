@@ -315,11 +315,13 @@ pub fn resolve_label_of(linkers: &mut [Crosslinker]) {
     }
 }
 
-/// The name of the declared linker that the labelled linker `linkers[i]` is a form of: first
-/// one whose name, alias or XLMOD accession is its `label_of` (a custom light entry with alias
-/// `ML` and a heavy entry with `label_of: ML`); else a declared linker without a label that
-/// is, by its name, an alias or an XLMOD accession, the reagent of the table its `label_of`
-/// names (a custom entry named `BS3` and the table's `DSS-d4`, whose light reagent is `DSS`).
+/// The name of the declared linker without a label that the labelled linker `linkers[i]` is a
+/// form of: first one whose name, alias or XLMOD accession is its `label_of` (a custom light
+/// entry with alias `ML` and a heavy entry with `label_of: ML`); else one that is, by its name,
+/// an alias or an XLMOD accession, the reagent of the table its `label_of` names (a custom
+/// entry named `BS3` and the table's `DSS-d4`, whose light reagent is `DSS`). Labelled linkers
+/// are never the answer, so two labelled forms of an undeclared light reagent keep one family
+/// even when one of them lists that reagent's name as an alias.
 fn declared_light(linkers: &[Crosslinker], i: usize) -> Option<String> {
     let light = linkers.get(i)?.label_of.as_deref()?;
     let others = move || {
@@ -329,7 +331,7 @@ fn declared_light(linkers: &[Crosslinker], i: usize) -> Option<String> {
             .filter(move |&(j, _)| j != i)
             .map(|(_, x)| x)
     };
-    if let Some(x) = others().find(|x| x.answers_to(light)) {
+    if let Some(x) = others().find(|x| x.label_of.is_none() && x.answers_to(light)) {
         return Some(x.name.clone());
     }
     let table = model::crosslinkers::bundled();

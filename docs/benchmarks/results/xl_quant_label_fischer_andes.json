@@ -559,7 +559,8 @@
      "1": 92,
      "2": 134
     },
-    "rows_both_channels_identified": 106,
+    "rows_both_channels_with_value": 106,
+    "rows_both_channels_identified": 102,
     "channel_status": {
      "DSS": {
       "identified": 156,
@@ -820,8 +821,8 @@
      }
     },
     "rt_shift_level": {
-     "ion": 90,
-     "pooled": 163
+     "ion": 87,
+     "pooled": 136
     },
     "rt_shift_ion_s": {
      "n": 90,
@@ -1165,7 +1166,7 @@
     "entrapment_features": {
      "accepted": 378,
      "accepted_entrapment": 0,
-     "residue_pairs": 30,
+     "residue_pairs": 29,
      "residue_pairs_entrapment": 0
     },
     "at_compare_xl_fdr": {
@@ -2113,7 +2114,8 @@
      "1": 96,
      "2": 132
     },
-    "rows_both_channels_identified": 102,
+    "rows_both_channels_with_value": 102,
+    "rows_both_channels_identified": 92,
     "channel_status": {
      "DSS": {
       "identified": 145,
@@ -2374,8 +2376,8 @@
      }
     },
     "rt_shift_level": {
-     "ion": 83,
-     "pooled": 175
+     "ion": 77,
+     "pooled": 131
     },
     "rt_shift_ion_s": {
      "n": 83,
@@ -2719,7 +2721,7 @@
     "entrapment_features": {
      "accepted": 352,
      "accepted_entrapment": 0,
-     "residue_pairs": 30,
+     "residue_pairs": 29,
      "residue_pairs_entrapment": 0
     },
     "at_compare_xl_fdr": {

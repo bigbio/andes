@@ -1356,6 +1356,15 @@ class Labelled(unittest.TestCase):
         self.assertEqual(r["precursor_levels"], 1)
         self.assertAlmostEqual(r["sd_over_se"]["median"], 4.0, places=4)
 
+    def test_a_ratio_needs_both_channels_identified_not_only_a_value(self):
+        w = pd.DataFrame({"channel_status_1": ["identified", "identified", "not_quantifiable", None],
+                          "channel_status_2": ["identified", "not_quantifiable", "identified", "identified"],
+                          "rt_shift_level": ["ion", "pooled", "pooled", "pooled"]})
+        c = labelled.channel_counts(w)
+        self.assertEqual(c["rows_both_channels_with_value"], 3)
+        self.assertEqual(c["rows_both_channels_identified"], 1)
+        self.assertEqual(c["rt_shift_level"], {"ion": 1, "pooled": 2})
+
     def test_isotope_envelope_and_peak_clusters(self):
         small, large = labelled.isotope_shares(1000.0), labelled.isotope_shares(4000.0)
         self.assertLess(small[3], 0.05)

@@ -1270,7 +1270,7 @@ def xlq_label_checks(data):
              f"residual robust SD {', '.join(f'{x:.0f}' for x in sds)} s (8 runs)"],
             [f"`{name}`", "entrapment among quantified values",
              f"{ent['accepted_entrapment']} of {ent['accepted']} accepted values, {ent['residue_pairs_entrapment']} of "
-             f"{ent['residue_pairs']} residue pairs"],
+             f"{ent['residue_pairs']} residue pairs with an accepted value"],
             [f"`{name}`", f"at a residue-pair q ≤ {cmp_['xl_fdr']:g} instead of 0.1",
              f"{cmp_['residue_pairs_accepted']} of {q['residue_pairs_accepted']} residue pairs with an accepted value, "
              f"{cmp_['accepted_values']} values, {cmp_['ratios_accepted']} of {q['ratios']['accepted']} ratios"],

@@ -1258,8 +1258,8 @@ above the floor pass, and the quantification changes little (last row of the che
 - **Entrapment.** No intra match at q ≤ 1 % of the rescored arms involves an *E. coli*
   protein; at 5 %, one of 814 (`L`) and five of 960 (`Liso`). No quantified value does.
 - **Null control.** One DSS-d12 match passes q ≤ 1 %; its residue pair is HSA 93–106, the
-  strongest cross-link of `L`, at −18.6 ppm: most likely a spectrum of the d0 or d4 form
-  matched to the d12 form. No d12 channel is identified in the quantification, so no d12 value and no ratio is
+  second most abundant cross-link of `L` (summed quantity), at −18.6 ppm: most likely a
+  spectrum of the d0 or d4 form matched to the d12 form. No d12 channel is identified in the quantification, so no d12 value and no ratio is
   written.
 
 ### Ratios
@@ -1324,8 +1324,8 @@ Status of each channel, the ratios written, and the retention-time shift of the 
 <!-- BEGIN generated: xl-quant-label-channels (docs/benchmarks/render.py) -->
 | arm | precursor values (precursor, run) | light: identified / not quantifiable / none | heavy: identified / not quantifiable / none | ratios | heavy shift per run (level) | shift level of identified heavy channels | shift learnt per ion: median [IQR] |
 |---|---:|---|---|---:|---|---|---|
-| `L` | 307 | DSS: 156 / 4 / 147 | DSS-d4: 223 / 30 / 54 | 102 (83 site-resolved) | -13.76 s from 93 links (pooled) | ion 90, pooled 163 | -13.8 s [-16.1, -11.0] |
-| `Liso` | 313 | DSS: 145 / 12 / 156 | DSS-d4: 208 / 50 / 55 | 92 (78 site-resolved) | -13.96 s from 86 links (pooled) | ion 83, pooled 175 | -14.1 s [-17.2, -10.8] |
+| `L` | 307 | DSS: 156 / 4 / 147 | DSS-d4: 223 / 30 / 54 | 102 (83 site-resolved) | -13.76 s from 93 links (pooled) | ion 87, pooled 136 | -13.8 s [-16.1, -11.0] |
+| `Liso` | 313 | DSS: 145 / 12 / 156 | DSS-d4: 208 / 50 / 55 | 92 (78 site-resolved) | -13.96 s from 86 links (pooled) | ion 77, pooled 131 | -14.1 s [-17.2, -10.8] |
 | `N12` | 127 | DSS: 119 / 8 / 0 | DSS-d12: 0 / 0 / 127 | 0 | +0.00 s from 0 links (none) | — | — |
 <!-- END generated: xl-quant-label-channels -->
 
@@ -1335,7 +1335,8 @@ Status of each channel, the ratios written, and the retention-time shift of the 
   same median.
 - **Identification follows abundance.** The light channel is identified in 73 of 81 rows of
   `L` at 1:1 and 47 of 134 at 1:4, the heavy one in 34 of 81 and 117 of 134; a channel without an
-  identification has no value, so ratios need both (106 of 307 rows in `L`).
+  identification has no value, and a ratio needs both channels identified: 102 of 307 rows in
+  `L`, each with a ratio (106 rows have a value in both channels, 4 of them a not-quantifiable one).
 - **Null control.** No DSS-d12 channel is identified and no ratio is written; the shift of
   the d12 form is learnt nowhere (level `none`).
 
@@ -1351,7 +1352,7 @@ Status of each channel, the ratios written, and the retention-time shift of the 
 | `L` | elution groups: gap that joins features | 493 s = peak width from SD 9.2 s + 3·√2 × alignment SD 111 s; 58–73 linear anchors per run |
 | `L` | elution groups holding separate peaks of one run | 7 of 48 groups (29 group-runs; matches more than 92 s apart), 1 of them of different sites; 1 group with several site candidates |
 | `L` | cross-link apexes against the reference run, robust line per run | residual robust SD 12, 16, 25, 43, 60, 68, 503, 1089 s (8 runs) |
-| `L` | entrapment among quantified values | 0 of 378 accepted values, 0 of 30 residue pairs |
+| `L` | entrapment among quantified values | 0 of 378 accepted values, 0 of 29 residue pairs with an accepted value |
 | `L` | at a residue-pair q ≤ 0.065 instead of 0.1 | 27 of 29 residue pairs with an accepted value, 374 values, 102 of 102 ratios |
 | `Liso` | ratio SE: replicate SD over median reported SE (precursors with a ratio in all 3 runs of a level) | median 7.0 [IQR 5.0–10.2], pooled 7.8; 9 precursor-levels, replicate SD median 0.204, SE median 0.030 |
 | `Liso` | heavy channels not quantifiable | 50 of 258 (light 12 of 157); by level 0: 9 of 45, 1: 21 of 84, 2: 20 of 129; heavy M+0 4.0 ppm from the light M+4 (range 2.2–6.9) |
@@ -1360,7 +1361,7 @@ Status of each channel, the ratios written, and the retention-time shift of the 
 | `Liso` | elution groups: gap that joins features | 482 s = peak width from SD 9.2 s + 3·√2 × alignment SD 108.6 s; 58–73 linear anchors per run |
 | `Liso` | elution groups holding separate peaks of one run | 7 of 50 groups (34 group-runs; matches more than 92 s apart), 1 of them of different sites; 1 group with several site candidates |
 | `Liso` | cross-link apexes against the reference run, robust line per run | residual robust SD 11, 19, 30, 46, 89, 106, 506, 1018 s (8 runs) |
-| `Liso` | entrapment among quantified values | 0 of 352 accepted values, 0 of 30 residue pairs |
+| `Liso` | entrapment among quantified values | 0 of 352 accepted values, 0 of 29 residue pairs with an accepted value |
 | `Liso` | at a residue-pair q ≤ 0.065 instead of 0.1 | 28 of 29 residue pairs with an accepted value, 350 values, 92 of 92 ratios |
 <!-- END generated: xl-quant-label-checks -->
 

@@ -186,6 +186,17 @@ def wide(df, ref, other):
     return w.reset_index()
 
 
+def channel_counts(w):
+    """Rows of the wide table with a value in both channels (identified or not quantifiable),
+    rows with both channels identified (what a ratio needs), and the shift level of the
+    identified heavy channels."""
+    st1, st2 = w["channel_status_1"].fillna("none"), w["channel_status_2"].fillna("none")
+    return {"rows_both_channels_with_value": int(((st1 != "none") & (st2 != "none")).sum()),
+            "rows_both_channels_identified": int(((st1 == "identified") & (st2 == "identified")).sum()),
+            "rt_shift_level": {k: int(v) for k, v in w.loc[st2 == "identified", "rt_shift_level"].fillna("null")
+                               .value_counts().sort_index().items()}}
+
+
 def ratio_table(w, rows):
     return w.loc[rows, ["run", "log2_ratio"]]
 
@@ -435,14 +446,15 @@ def quantification(base, log, dataset, ref, other, compare_q):
     labels = {int(k): v for k, v in labels.items()}
     shifts = channel_shifts(md.get("andes.xl_features.channel_shifts", ""))
     w = wide(df, ref, other)
-    st1, st2 = w["channel_status_1"].fillna("none"), w["channel_status_2"].fillna("none")
+    counts = channel_counts(w)
     acc = w["accepted_1"].fillna(False).astype(bool) & w["accepted_2"].fillna(False).astype(bool)
     has = w["log2_ratio"].notna()
     out = {
         "labels": {str(k): v for k, v in labels.items()},
         "rows": int(len(w)),
         "rows_by_level": {f"{k:g}": int(v) for k, v in w.groupby("level").size().items()},
-        "rows_both_channels_identified": int(((st1 != "none") & (st2 != "none")).sum()),
+        "rows_both_channels_with_value": counts["rows_both_channels_with_value"],
+        "rows_both_channels_identified": counts["rows_both_channels_identified"],
         "channel_status": {labels.get(c, str(c)): {s: int(n) for s, n in df[df["channel"] == c]["channel_status"]
                                                    .fillna("none").value_counts().sort_index().items()}
                            for c in (ref, other)},
@@ -454,8 +466,7 @@ def quantification(base, log, dataset, ref, other, compare_q):
                    "accepted_site_resolved": int((has & acc & w["site_resolved"]).sum())},
         "ratio_levels_accepted": metrics.ratio_levels(ratio_table(w, has & acc), level_of, rep_of),
         "ratio_levels_all": metrics.ratio_levels(ratio_table(w, has), level_of, rep_of),
-        "rt_shift_level": {k: int(v) for k, v in w.loc[st2 != "none", "rt_shift_level"].fillna("null")
-                           .value_counts().sort_index().items()},
+        "rt_shift_level": counts["rt_shift_level"],
         "rt_shift_ion_s": spread(w.loc[w["rt_shift_level"] == "ion", "rt_shift_s"]),
         "rt_shift_ion_with_ratio_s": spread(w.loc[(w["rt_shift_level"] == "ion") & has, "rt_shift_s"]),
         "rt_shift_level_of_ratios": {k: int(v) for k, v in w.loc[has, "rt_shift_level"].value_counts().sort_index().items()},
@@ -474,8 +485,8 @@ def quantification(base, log, dataset, ref, other, compare_q):
         ent = df["protein_pair"].str.contains(marker, regex=False)
         out["entrapment_features"] = {"accepted": int(df["accepted"].sum()),
                                       "accepted_entrapment": int((df["accepted"] & ent).sum()),
-                                      "residue_pairs": int(df["residue_pair"].nunique()),
-                                      "residue_pairs_entrapment": int(df.loc[ent, "residue_pair"].nunique())}
+                                      "residue_pairs": int(df.loc[df["accepted"], "residue_pair"].nunique()),
+                                      "residue_pairs_entrapment": int(df.loc[df["accepted"] & ent, "residue_pair"].nunique())}
     if compare_q is not None:
         lim = w["residue_pair_q"] <= compare_q
         out["at_compare_xl_fdr"] = {

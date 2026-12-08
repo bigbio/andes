@@ -52,6 +52,8 @@ fn row(evidence: Evidence, target: Option<FeatureQuant>, decoy: Option<FeatureQu
         csm_score: 1.0,
         n_csms: 1,
         feature: target,
+        shift_s: 0.0,
+        channel: 0,
         decoy,
         score: None,
         q: None,

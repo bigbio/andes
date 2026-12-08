@@ -686,6 +686,8 @@ pub(super) fn transferred(
                 csm_score: f64::NAN,
                 n_csms: 0,
                 feature: None,
+                shift_s: 0.0,
+                channel: 0,
                 decoy: None,
                 score: None,
                 q: None,

@@ -642,6 +642,8 @@ fn fixture(lib: &Library, shift_s: f64) -> Fixture {
             csm_score: 1.0,
             n_csms: 1,
             feature: Some(feature_at(light_apex(ion))),
+            shift_s: 0.0,
+            channel: 0,
             decoy: None,
             score: Some(0.5),
             q: Some(0.0),

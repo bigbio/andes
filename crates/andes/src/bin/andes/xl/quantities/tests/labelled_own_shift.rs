@@ -56,11 +56,13 @@ fn measured_run(
 }
 
 /// What `quantities::run` makes of one run that is not aligned: its peaks, their elution
-/// groups at the gap of its peak width, the identified rows after scoring and claims, and the
-/// joint fit of each row (by row index) with the values of its channels.
+/// groups at the gap of its peak width (`Matched::scales`), the identified rows after scoring
+/// and claims, and the joint fit of each fitted row (by row index) with the values of its
+/// channels.
 struct Quantified {
     peaks: Vec<Peak>,
     groups: Vec<Group>,
+    rows: Vec<Row>,
     fits: Vec<(RowFit, Vec<ChannelValue>)>,
 }
 
@@ -71,7 +73,13 @@ fn quantify(
     settings: &Settings,
 ) -> Quantified {
     let peaks = peaks_of(lib, matched, settings);
-    let groups = cluster(&peaks, lib, gap_s(PEAK_SD_S, 0.0));
+    let sd_s = matched
+        .scales
+        .first()
+        .copied()
+        .flatten()
+        .map_or(PEAK_SD_S, |s| s.sd_s);
+    let groups = cluster(&peaks, lib, gap_s(sd_s, 0.0));
     let mut rows = identified_rows(lib, matched, &peaks, &groups);
     score_rows(&mut rows, settings);
     claims::resolve(&mut rows, settings);
@@ -94,6 +102,7 @@ fn quantify(
     Quantified {
         peaks,
         groups,
+        rows,
         fits,
     }
 }
@@ -389,3 +398,6 @@ fn an_own_shift_keeps_site_isomers_apart() {
     assert!((r + 1.0).abs() < 0.1, "log2 {r:+.4}");
     assert_eq!(q.fits[1].1[1].log2_ratio, None, "{:?}", q.fits[1].1);
 }
+
+#[path = "labelled_claims.rs"]
+mod peak_claims;

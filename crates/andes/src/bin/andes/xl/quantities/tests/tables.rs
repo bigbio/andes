@@ -131,6 +131,8 @@ fn row(group: usize, ion: usize, run: usize, evidence: Evidence, area: f64, q: O
             rt_delta_s: 1.0,
             n_scans: 30,
         }),
+        shift_s: 0.0,
+        channel: 0,
         decoy: None,
         score: Some(0.9),
         q,

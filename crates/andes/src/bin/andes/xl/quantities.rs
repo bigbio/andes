@@ -88,6 +88,15 @@ pub(crate) struct Row {
     pub(crate) csm_score: f64,
     pub(crate) n_csms: u32,
     pub(crate) feature: Option<FeatureQuant>,
+    /// The retention-time shift of the channel `feature` was measured in, at its apex
+    /// (`labelled::RunTime::shift`), in seconds: `feature` less this lies on the time of the
+    /// first channel of a labelled reagent family, where its elution group was formed. 0
+    /// without a family, in the first channel, and for a transfer, which is measured in the
+    /// first channel.
+    pub(crate) shift_s: f64,
+    /// The channel of the labelled reagent family `feature` was measured in, at its m/z: 0
+    /// without a family and for a transfer.
+    pub(crate) channel: usize,
     pub(crate) decoy: Option<FeatureQuant>,
     pub(crate) score: Option<f32>,
     pub(crate) q: Option<f64>,
@@ -252,6 +261,14 @@ fn common_time_scale(
     on_linear
 }
 
+/// The shift of match `m` with its feature's apex at `apex_rt` (`labelled::RunTime::shift`),
+/// in seconds: 0 without a labelled reagent family and in the first channel.
+fn shift_at(matched: &measure::Matched, m: &library::Match, apex_rt: f64) -> f64 {
+    labelled::RunTime::of(matched, m.run)
+        .shift(m.ion, m.channel, apex_rt)
+        .shift_s
+}
+
 /// The features of the matches whose isotope pattern fits, each apex on the time of the first
 /// channel of its run less the shift of the match at that apex (`labelled::RunTime::shift`: the
 /// ion's own where the apex lies on the elution peak it was profiled at, else the run's or the
@@ -267,9 +284,7 @@ fn peaks_of(
         .enumerate()
         .filter_map(|(i, (m, (feature, _)))| {
             let f = feature.as_ref().filter(|f| settings.fits(f))?;
-            let shift = labelled::RunTime::of(matched, m.run)
-                .shift(m.ion, m.channel, f.apex_rt)
-                .shift_s;
+            let shift = shift_at(matched, m, f.apex_rt);
             Some(groups::Peak {
                 matched: i,
                 ion: m.ion,
@@ -310,6 +325,9 @@ fn identified_rows(
         for &i in &group.members {
             let p = &peaks[i];
             let (feature, decoy) = matched.features[p.matched].clone();
+            let shift_s = feature.as_ref().map_or(0.0, |f| {
+                shift_at(matched, &lib.matches[p.matched], f.apex_rt)
+            });
             let (best, n_csms) = behind
                 .get(&(p.ion, p.run))
                 .copied()
@@ -321,6 +339,8 @@ fn identified_rows(
                 csm_score: lib.matches[best].score,
                 n_csms,
                 feature,
+                shift_s,
+                channel: lib.matches[p.matched].channel,
                 decoy,
                 score: None,
                 q: None,

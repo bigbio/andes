@@ -44,6 +44,8 @@ fn row(group: usize, evidence: Evidence, apex_s: f64, score: f32, off_s: f64) ->
             rt_delta_s: off_s,
             n_scans: 20,
         }),
+        shift_s: 0.0,
+        channel: 0,
         decoy: None,
         score: Some(score),
         q: Some(0.001),
@@ -60,12 +62,76 @@ fn features_are_one_peak_when_an_apex_lies_within_the_other() {
             .feature
             .expect("feature")
     };
-    assert!(same_peak(&at(100.0), &at(100.0)));
-    assert!(same_peak(&at(100.0), &at(109.0)));
+    let one = |a: f64, b: f64| same_peak((&at(a), 0, 0.0), (&at(b), 0, 0.0));
+    assert!(one(100.0, 100.0));
+    assert!(one(100.0, 109.0));
+    assert!(!one(100.0, 111.0), "bounds that only touch are two peaks");
+}
+
+/// The features of a labelled reagent family's channels are compared on the time of the first
+/// channel: a channel's feature, bounds and apex, less its shift.
+#[test]
+fn features_of_two_channels_are_compared_on_the_first_channels_time() {
+    let at = |apex: f64| {
+        row(0, Evidence::Identified, apex, 0.5, 0.0)
+            .feature
+            .expect("feature")
+    };
+    let (light, heavy) = (at(100.0), at(100.0));
     assert!(
-        !same_peak(&at(100.0), &at(111.0)),
-        "bounds that only touch are two peaks"
+        !same_peak((&light, 0, 0.0), (&heavy, 1, -14.0)),
+        "one raw apex is two peaks 14 s apart"
     );
+    assert!(
+        same_peak((&light, 1, -14.0), (&heavy, 1, -14.0)),
+        "one channel"
+    );
+    let earlier = at(88.0);
+    assert!(
+        same_peak((&light, 0, 0.0), (&earlier, 1, -14.0)),
+        "a heavy apex at 88 s lies at 102 s, within the light bounds"
+    );
+    assert!(!same_peak((&light, 0, 0.0), (&earlier, 1, 0.0)));
+}
+
+/// Two features of one channel are one signal at one m/z: where they overlap as measured they
+/// are one peak, even when two shifts, the ion's own for one and the run's for the other, put
+/// them apart on the first channel's time.
+#[test]
+fn features_of_one_channel_are_one_peak_where_they_overlap_as_measured() {
+    let at = |apex: f64| {
+        row(0, Evidence::Identified, apex, 0.5, 0.0)
+            .feature
+            .expect("feature")
+    };
+    let (own, run) = ((&at(92.5), 1, -14.0), (&at(93.5), 1, 0.0));
+    assert!(same_peak(own, run));
+    assert!(same_peak(run, own));
+    assert!(
+        !same_peak((&at(92.5), 0, -14.0), (&at(93.5), 1, 0.0)),
+        "of two channels, they lie 13 s apart"
+    );
+}
+
+/// Of two groups whose rows have features of one channel at one peak, one keeps it, whatever
+/// the shifts that put the two on the first channel's time.
+#[test]
+fn rows_of_one_channel_at_one_peak_resolve_it_whatever_their_shifts() {
+    let s = Settings {
+        mbr: false,
+        ..settings()
+    };
+    let at = |group: usize, apex: f64, score: f32, shift_s: f64| Row {
+        channel: 1,
+        shift_s,
+        ..row(group, Evidence::Identified, apex, score, 0.0)
+    };
+    let mut rows = vec![at(0, 92.5, 0.6, -14.0), at(1, 93.5, 0.3, 0.0)];
+    assert_eq!(resolve(&mut rows, &s), 1);
+    assert_eq!(rows[1].lost_to, Some(0));
+    let mut apart = vec![at(0, 92.5, 0.6, -14.0), at(1, 93.5, 0.3, 0.0)];
+    apart[1].channel = 0;
+    assert_eq!(resolve(&mut apart, &s), 0, "two channels 13 s apart");
 }
 
 #[test]

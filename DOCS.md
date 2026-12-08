@@ -2294,7 +2294,12 @@ share in the weaker channel. Then:
   shifted, it lies within one elution peak (the full width at half maximum, the grouping gap of
   one run) of where that shift was profiled, and at the run's shift otherwise. So an ion whose
   shift was profiled forms one group of its channels even in a run without a run or pooled
-  shift, and another site isomer of the ion keeps its own group.
+  shift, and another site isomer of the ion keeps its own group. Two groups' claims on one peak
+  are compared there too: the feature of a row, that of its largest channel, counts with its
+  bounds and apex less that channel's shift, so rows whose features are of two channels at one
+  retention time are two peaks when their shifts put them apart. Rows whose features are of
+  one channel are one signal at one m/z, and are one peak where their features overlap either
+  there or as measured.
 - **Joint fit.** Each row, one charge of an elution group in one run, is fitted once over the
   whole envelope of the cross-link with all channels in the model, each at its shifted apex.
   A channel is fitted at the ion's own profiled shift (level `ion`) when the ion has one and

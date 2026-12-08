@@ -398,6 +398,33 @@ fn log_channel_values(fits: &[labelled::RowFit], values: &[Vec<labelled::Channel
     );
 }
 
+/// The linear peptide anchors of every run (see `align::linear_peptides`), with one line on
+/// what their search found and took.
+fn linear_anchors(search: &Search<'_>, runs: &[RunMs1<'_>]) -> Vec<Vec<align::LinearAnchor>> {
+    let t = std::time::Instant::now();
+    let mut searched = 0;
+    let anchors: Vec<Vec<align::LinearAnchor>> = runs
+        .iter()
+        .map(|run| {
+            let (found, n) = align::linear_peptides(search, run);
+            searched += n;
+            found
+        })
+        .collect();
+    let per_run: Vec<usize> = anchors.iter().map(Vec::len).collect();
+    log::info!(
+        target: "xl-quant",
+        "linear peptide anchors for the alignment: {} spectra of {} runs searched, {} to {} \
+         anchors per run [{:.2} s]",
+        thousands(searched),
+        runs.len(),
+        thousands(per_run.iter().copied().min().unwrap_or(0)),
+        thousands(per_run.iter().copied().max().unwrap_or(0)),
+        t.elapsed().as_secs_f64()
+    );
+    anchors
+}
+
 pub(crate) fn run(
     report_base: &Path,
     search: &Search<'_>,
@@ -435,10 +462,8 @@ pub(crate) fn run(
         return Ok(());
     }
     let several = runs.len() > 1;
-    let anchors: Vec<Vec<align::LinearAnchor>> = if several {
-        runs.iter()
-            .map(|run| align::linear_peptides(search, run))
-            .collect()
+    let anchors = if several {
+        linear_anchors(search, runs)
     } else {
         Vec::new()
     };

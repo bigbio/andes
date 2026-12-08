@@ -22,6 +22,7 @@ mod evidence;
 mod fragments;
 mod order;
 mod orientation;
+mod retain;
 mod stub_mods;
 pub use fragments::{CsmFragFeatures, PeptideFragFeatures};
 use order::{hit_order_key, pair_order, row_pair_order_key, PairCand};

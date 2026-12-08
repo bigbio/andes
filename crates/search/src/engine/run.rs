@@ -1,6 +1,7 @@
 //! Searching a chunk of spectra: candidate windows, scoring, the kept features, and the inner loop
 //! (`run_chunk_inner`) that fills each spectrum's top-N queue.
 
+use std::borrow::Cow;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use model::mass::PROTON;
@@ -19,8 +20,9 @@ use super::features::*;
 use super::{
     charges_to_try, enumeration_pass, mmap_window_key, prefetch_window_candidates,
     recalibrate_strong_over_spectrum, recentred_spectra, windowed_top_k, MmapRecordCache,
-    PreparedSearch, RankScorer, RefTracker, ScorerSet, KEPT_FEATURE_BATCH_SPECTRA,
+    PreparedSearch, RankScorer, RecordForms, RefTracker, ScorerSet, KEPT_FEATURE_BATCH_SPECTRA,
 };
+use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
 use crate::candidates::{
     base_record_key, base_records_for_nominal_window, distinct_base_records_for_nominal_window,
     expand_base_record, retain_records_with_forms_in, BaseRecordKey, Candidate, FormWalkTables,
@@ -30,6 +32,59 @@ use crate::params::{ScoreMode, SearchParams};
 use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use crate::precursor::matching::{matches_precursor, MassError};
 use crate::psm::{PsmFeatures, PsmMatch, TopNQueue};
+
+/// The base records of a precursor window with their multiplicities, in the order of their keys
+/// (`base_records_for_nominal_window`).
+type WindowRecords = [(IndexRecord, u32)];
+
+/// The distinct base records of a chunk's precursor windows, and the records of the windows
+/// kept for its spectra (see `chunk_window_records`).
+type ChunkWindowRecords = (
+    FxHashMap<BaseRecordKey, IndexRecord>,
+    FxHashMap<(i32, i32), Vec<(IndexRecord, u32)>>,
+);
+
+/// Collects the distinct base records of a chunk's precursor windows, and keeps the records
+/// (`base_records_for_nominal_window`) of as many of the windows as fit in `max_records`
+/// entries; a spectrum looks the others up again. Windows of the spectra of a chunk in
+/// acquisition order overlap many times over, so keeping all of them would hold every record
+/// of the database several times.
+pub(super) fn chunk_window_records(
+    mi: &MmapCandidateIndex,
+    params: &SearchParams,
+    windows: &[(i32, i32)],
+    max_records: usize,
+) -> ChunkWindowRecords {
+    let kept_total = AtomicUsize::new(0);
+    windows
+        .par_iter()
+        .fold(
+            ChunkWindowRecords::default,
+            |(mut records, mut kept), &(lo, hi)| {
+                let found = base_records_for_nominal_window(mi, params, lo, hi);
+                for (rec, _) in &found {
+                    records
+                        .entry(base_record_key(rec))
+                        .or_insert_with(|| rec.clone());
+                }
+                let before = kept_total.fetch_add(found.len(), Ordering::Relaxed);
+                if before + found.len() <= max_records {
+                    kept.insert((lo, hi), found);
+                }
+                (records, kept)
+            },
+        )
+        .reduce(
+            ChunkWindowRecords::default,
+            |(mut records, mut kept), (r, k)| {
+                for (key, rec) in r {
+                    records.entry(key).or_insert(rec);
+                }
+                kept.extend(k);
+                (records, kept)
+            },
+        )
+}
 
 /// What every spectrum of a chunk shares while it is scored: the scorers, the RT source, the
 /// chunk's candidate records or fragment index, and the search parameters.
@@ -339,17 +394,29 @@ impl<'a> PreparedSearch<'a> {
     ) -> Vec<Candidate> {
         let mi = &self.mmap_index;
 
-        let mut records: FxHashMap<BaseRecordKey, (crate::candidates::records::IndexRecord, u32)> =
-            FxHashMap::default();
-        for &(min_nominal, max_nominal) in windows {
-            for (rec, mult) in base_records_for_nominal_window(mi, params, min_nominal, max_nominal)
-            {
-                records.entry(base_record_key(&rec)).or_insert((rec, mult));
+        let lookups: SmallVec<[Cow<'_, WindowRecords>; 4]> = windows
+            .iter()
+            .map(
+                |&(lo, hi)| match cache.and_then(|c| c.windows.get(&(lo, hi))) {
+                    Some(found) => Cow::Borrowed(found.as_slice()),
+                    None => Cow::Owned(base_records_for_nominal_window(mi, params, lo, hi)),
+                },
+            )
+            .collect();
+        let records: Cow<'_, WindowRecords> = match lookups.as_slice() {
+            [one] => Cow::Borrowed(one.as_ref()),
+            several => {
+                let mut by_key: FxHashMap<BaseRecordKey, (IndexRecord, u32)> = FxHashMap::default();
+                for (rec, mult) in several.iter().flat_map(|v| v.iter()) {
+                    by_key
+                        .entry(base_record_key(rec))
+                        .or_insert((rec.clone(), *mult));
+                }
+                let mut merged: Vec<(IndexRecord, u32)> = by_key.into_values().collect();
+                merged.sort_unstable_by_key(|(r, _)| base_record_key(r));
+                Cow::Owned(merged)
             }
-        }
-        let mut records: Vec<(crate::candidates::records::IndexRecord, u32)> =
-            records.into_values().collect();
-        records.sort_unstable_by_key(|(r, _)| base_record_key(r));
+        };
 
         let in_any_window = |c: &Candidate| {
             let key = c.peptide.nominal_residue_mass();
@@ -358,15 +425,23 @@ impl<'a> PreparedSearch<'a> {
 
         let mut tagged: Vec<(u32, u32, u32, u16, Candidate)> = Vec::new();
         let mut owned: Vec<Candidate>;
-        for (rec, mult) in &records {
-            let forms: &[Candidate] = match cache.and_then(|c| c.get(&base_record_key(rec))) {
-                Some(cached) => cached.as_slice(),
+        let mut picked: Vec<u32> = Vec::new();
+        for (rec, mult) in records.iter() {
+            let forms: &[Candidate] = match cache.and_then(|c| c.forms.get(&base_record_key(rec))) {
+                Some(cached) => {
+                    cached.in_windows(windows, &mut picked);
+                    cached.forms.as_slice()
+                }
                 None => {
                     owned = expand_base_record(self.idx, params, rec);
+                    picked.clear();
+                    picked.extend(
+                        (0..owned.len() as u32).filter(|&i| in_any_window(&owned[i as usize])),
+                    );
                     owned.as_slice()
                 }
             };
-            for cand in forms.iter().filter(|c| in_any_window(c)) {
+            for cand in picked.iter().map(|&i| &forms[i as usize]) {
                 for k in 0..*mult {
                     let pass = enumeration_pass(cand, k);
                     tagged.push((
@@ -494,29 +569,26 @@ impl<'a> PreparedSearch<'a> {
                 });
                 (Some(MmapRecordCache::default()), owned_index.as_ref())
             } else {
-                let records: FxHashMap<BaseRecordKey, crate::candidates::records::IndexRecord> =
-                    windows
-                        .par_iter()
-                        .fold(FxHashMap::default, |mut m, &(lo, hi)| {
-                            for (rec, _) in base_records_for_nominal_window(mi, params, lo, hi) {
-                                m.entry(base_record_key(&rec)).or_insert(rec);
-                            }
-                            m
-                        })
-                        .reduce(FxHashMap::default, |mut a, b| {
-                            a.extend(b);
-                            a
-                        });
+                let (records, by_window) = chunk_window_records(
+                    mi,
+                    params,
+                    &windows,
+                    crate::params::MMAP_WINDOW_CACHE_MAX_RECORDS,
+                );
                 let budget = crate::params::MMAP_WINDOW_CACHE_MAX_CANDIDATES;
                 let cached_total = AtomicUsize::new(0);
-                let cache: MmapRecordCache = records
+                let forms: FxHashMap<BaseRecordKey, RecordForms> = records
                     .into_par_iter()
                     .filter_map(|(key, rec)| {
                         let v = expand_base_record(self.idx, params, &rec);
                         let before = cached_total.fetch_add(v.len(), Ordering::Relaxed);
-                        (before + v.len() <= budget).then_some((key, v))
+                        (before + v.len() <= budget).then(|| (key, RecordForms::new(v)))
                     })
                     .collect();
+                let cache = MmapRecordCache {
+                    windows: by_window,
+                    forms,
+                };
                 (Some(cache), None)
             }
         };
@@ -887,7 +959,7 @@ impl<'a> PreparedSearch<'a> {
             );
             let relabel =
                 |v: &mut [Candidate]| relabel_collision_decoys_with(v, &self.target_bare_seqs);
-            fi.materialise(&sel, self.idx, params, record_cache.as_ref(), &relabel)
+            fi.materialise(&sel, self.idx, params, None, &relabel)
         } else {
             let key = mmap_window_key(spec, params);
             self.expand_mmap_window_candidates(params, &key, record_cache.as_ref())

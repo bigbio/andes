@@ -492,10 +492,16 @@ fn a_label_free_run_writes_the_channel_columns_null_and_the_values_unchanged() {
     assert_eq!(col::<Float64Array>(b, "quant_q").value(2), 0.01);
     assert_eq!(col::<UInt32Array>(b, "n_csms").value(0), 2);
     assert_eq!(col::<UInt32Array>(b, "channel").null_count(), 3);
-    for name in ["label", "channel_status"] {
+    for name in ["label", "channel_status", "rt_shift_level"] {
         assert_eq!(col::<StringArray>(b, name).null_count(), 3, "{name}");
     }
-    for name in ["channel_q", "quantity_se", "log2_ratio", "log2_ratio_se"] {
+    for name in [
+        "channel_q",
+        "quantity_se",
+        "log2_ratio",
+        "log2_ratio_se",
+        "rt_shift_s",
+    ] {
         assert_eq!(col::<Float64Array>(b, name).null_count(), 3, "{name}");
     }
 
@@ -561,7 +567,7 @@ fn group_fit(amplitudes: &[f64]) -> quant::label::GroupFit {
 #[test]
 fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair() {
     use super::super::labelled::tests::{family, feature_at};
-    use super::super::labelled::{ChannelId, Shifts};
+    use super::super::labelled::{ChannelId, ChannelShift, ShiftLevel, Shifts};
     use super::super::library::{ChannelIon, Match};
     use arrow::array::{Array, BooleanArray, Float64Array, Int32Array, StringArray, UInt32Array};
     use arrow::record_batch::RecordBatch;
@@ -608,14 +614,17 @@ fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair
         row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0)),
     ];
     let id = |best: usize| Some(ChannelId { best, n_csms: 1 });
+    let shift = |shift_s: f64, level: ShiftLevel| vec![None, Some(ChannelShift { shift_s, level })];
     let fits = vec![
         RowFit {
             fit: Some(group_fit(&[40.0, 30.0])),
             ids: vec![id(2), None],
+            shifts: shift(-14.5, ShiftLevel::Pooled),
         },
         RowFit {
             fit: Some(group_fit(&[40.0, 20.0])),
             ids: vec![id(0), id(1)],
+            shifts: shift(-2.5, ShiftLevel::Ion),
         },
     ];
     let matched = Matched {
@@ -632,11 +641,17 @@ fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair
         shifts: vec![
             Some(Shifts {
                 shift_s: vec![0.0, -2.854],
+                level: vec![ShiftLevel::None, ShiftLevel::Run],
                 pairs: vec![0, 25],
+                pooled: vec![0, 30],
+                ..Shifts::none(2)
             }),
             Some(Shifts {
-                shift_s: vec![0.0, 0.0],
+                shift_s: vec![0.0, -14.5],
+                level: vec![ShiftLevel::None, ShiftLevel::Pooled],
                 pairs: vec![0, 4],
+                pooled: vec![0, 30],
+                ..Shifts::none(2)
             }),
         ],
     };
@@ -658,7 +673,8 @@ fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair
     assert_eq!(meta("andes.xl_features.channels"), "1: DSS\n2: DSS-d4");
     assert_eq!(
         meta("andes.xl_features.channel_shifts"),
-        "a\tDSS-d4\t-2.854\t25\trun\nb\tDSS-d4\t0.000\t4\tnone"
+        "a\tDSS-d4\t-2.854\t25\trun\nb\tDSS-d4\t-14.500\t30\tpooled",
+        "a pooled shift counts the links of every run"
     );
     assert_eq!(
         meta("andes.xl_features.enrichment"),
@@ -715,6 +731,13 @@ fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair
     assert_eq!(col::<UInt32Array>(b, "n_csms").value(3), 0);
     for name in ["csm_score", "apex_rt_s", "cosine", "apex_to_limit"] {
         assert!(col::<Float64Array>(b, name).is_null(3), "{name}");
+    }
+    let shift_s = col::<Float64Array>(b, "rt_shift_s");
+    let shift_level = col::<StringArray>(b, "rt_shift_level");
+    assert_eq!((shift_s.value(1), shift_level.value(1)), (-2.5, "ion"));
+    assert_eq!((shift_s.value(3), shift_level.value(3)), (-14.5, "pooled"));
+    for i in [0, 2] {
+        assert!(shift_s.is_null(i) && shift_level.is_null(i), "channel 1");
     }
 
     let pairs = output::crosslinks::residue_pairs::read_xl_residue_pair_quant(&sibling(

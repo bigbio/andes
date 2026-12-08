@@ -131,6 +131,13 @@ pub struct XlFeatureRow {
     /// The standard error of `log2_ratio`, with the covariance between the two channels of
     /// the joint fit; null where `log2_ratio` is.
     pub log2_ratio_se: Option<f64>,
+    /// The seconds from channel 1's apex to this channel's that the joint fit assumed; null on
+    /// channel 1, label-free, and on a row that was not fitted.
+    pub rt_shift_s: Option<f64>,
+    /// Where `rt_shift_s` was learnt: `ion` (from this precursor's own channels), `run` (the
+    /// median of the run's links), `pooled` (the median of the links of every run) or `none`
+    /// (0, learnt nowhere); null where `rt_shift_s` is.
+    pub rt_shift_level: Option<String>,
 }
 
 fn schema() -> Schema {
@@ -189,6 +196,8 @@ fn schema() -> Schema {
         maybe("quantity_se"),
         maybe("log2_ratio"),
         maybe("log2_ratio_se"),
+        maybe("rt_shift_s"),
+        Field::new("rt_shift_level", DataType::Utf8, true),
     ])
 }
 
@@ -265,6 +274,8 @@ fn batch(schema: &Arc<Schema>, rows: &[XlFeatureRow]) -> Result<RecordBatch, Str
         maybe(&|r| r.quantity_se),
         maybe(&|r| r.log2_ratio),
         maybe(&|r| r.log2_ratio_se),
+        maybe(&|r| r.rt_shift_s),
+        maybe_text(&|r| r.rt_shift_level.as_deref()),
     ];
     RecordBatch::try_new(schema.clone(), cols).map_err(|e| e.to_string())
 }
@@ -307,6 +318,8 @@ mod tests {
             quantity_se: Some(4.0e5),
             log2_ratio: Some(-1.25),
             log2_ratio_se: Some(0.04),
+            rt_shift_s: Some(-14.5),
+            rt_shift_level: Some("pooled".into()),
             ..XlFeatureRow::default()
         };
         let label_free = XlFeatureRow {
@@ -334,11 +347,15 @@ mod tests {
         assert_eq!(label.value(0), "BS3-d4");
         assert_eq!(status.value(0), "identified");
         assert!(channel.is_null(1) && label.is_null(1) && status.is_null(1));
+        let level = column::<StringArray>(b, "rt_shift_level", &p).unwrap();
+        assert_eq!(level.value(0), "pooled");
+        assert!(level.is_null(1));
         for (name, value) in [
             ("channel_q", 0.002),
             ("quantity_se", 4.0e5),
             ("log2_ratio", -1.25),
             ("log2_ratio_se", 0.04),
+            ("rt_shift_s", -14.5),
         ] {
             let c = column::<Float64Array>(b, name, &p).unwrap();
             assert_eq!(c.value(0), value, "{name}");

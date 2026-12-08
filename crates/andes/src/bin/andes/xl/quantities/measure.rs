@@ -500,8 +500,9 @@ fn measure_run(
         .collect();
 }
 
-/// Logs the channel RT shifts of run `stem` when its labelled reagent family carries deuterium;
-/// a family without deuterium has its one line from `matched`.
+/// Logs the channel RT shifts of run `stem`, once every run's are pooled, when its labelled
+/// reagent family carries deuterium; a family without deuterium has its one line from
+/// `matched`.
 fn log_shifts(stem: &str, settings: &Settings, shifts: Option<&Shifts>) {
     let (Some(family), Some(shifts)) = (settings.family.as_ref(), shifts) else {
         return;
@@ -572,7 +573,6 @@ pub(super) fn matched(
             continue;
         };
         measure_run(&mut out, lib, (r, ids, run_anchors), &ms1, settings, scale);
-        log_shifts(run.stem, settings, out.shifts[r].as_ref());
         log::debug!(
             target: "xl-quant",
             "{}: elution peak sd {:.1} s at {:.2} s between MS1 scans; detection threshold {:.2} \
@@ -592,8 +592,33 @@ pub(super) fn matched(
             t0.elapsed().as_secs_f64()
         );
     }
+    measure_deferred(
+        &mut out,
+        lib,
+        (anchors, &in_run),
+        runs,
+        settings,
+        (&shapes, deferred),
+    )?;
+    labelled::pool_shifts(&mut out.shifts);
+    for (run, shifts) in runs.iter().zip(&out.shifts) {
+        log_shifts(run.stem, settings, shifts.as_ref());
+    }
+    Ok(out)
+}
+
+/// Measures the `deferred` runs, whose own matches were too few for their peak scale, with
+/// what they lack from the `shapes` of all runs together.
+fn measure_deferred(
+    out: &mut Matched,
+    lib: &Library,
+    (anchors, in_run): (&[Vec<LinearAnchor>], &[Vec<usize>]),
+    runs: &[RunMs1<'_>],
+    settings: &Settings,
+    (shapes, deferred): (&[Option<RunShape>], Vec<usize>),
+) -> Result<(), String> {
     if deferred.is_empty() {
-        return Ok(out);
+        return Ok(());
     }
     let pooled = pooled(shapes.iter().flatten());
     for r in deferred {
@@ -621,10 +646,9 @@ pub(super) fn matched(
             n
         );
         let ms1 = runs[r].load().map_err(|e| format!("--xl --lfq: {e}"))?;
-        measure_run(&mut out, lib, (r, ids, run_anchors), &ms1, settings, scale);
-        log_shifts(runs[r].stem, settings, out.shifts[r].as_ref());
+        measure_run(out, lib, (r, ids, run_anchors), &ms1, settings, scale);
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Where a transfer is looked for in a run of elution width `scale`: the prior on the apex

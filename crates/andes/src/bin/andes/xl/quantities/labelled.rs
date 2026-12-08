@@ -3,13 +3,18 @@
 //!
 //! A deuterated form elutes slightly before the light one, so each run learns the retention-time
 //! shift of every channel from the ions identified in that channel and in the first: the shift
-//! of one ion is profiled with both channels in the model (`quant::label::profile_shift`), and
-//! the run's shift is the median of those of its ions once there are enough of them.
+//! of one ion is profiled with both channels in the model (`quant::label::profile_shift`)
+//! around the apex difference of the ion's own features in the two channels, and the run's
+//! shift is the median of those of its ions once there are enough of them. A run with too few
+//! takes the median over all runs of the search when those are enough (`pool_shifts`).
 //!
 //! Each row of an identified elution group (one ion in one run) is then fitted once over every
 //! channel (`fit_rows`): the matches of the ion in the run that lie in the row's window
-//! identify its channels, and `quant::label::fit_channels` fits the channels with the shifts of
-//! the run, keeping the channels without an identification in the model without reporting them.
+//! identify its channels, and `quant::label::fit_channels` fits the channels, each at the ion's
+//! own shift when every channel is identified and that shift agrees with the identifications,
+//! else at the run's or the pooled shift, keeping the channels without an identification in the
+//! model without reporting them. A deuterated channel with no shift learnt at any level has no
+//! ratio.
 
 use std::collections::BTreeMap;
 
@@ -29,21 +34,79 @@ use super::measure::{Matched, Measured, PeakScale};
 use super::{accepted, Evidence, Row, Settings};
 use crate::quant::run::RunMs1;
 
+/// Where the retention-time shift of a channel was learnt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShiftLevel {
+    /// From the ion itself, identified in every channel of the row.
+    Ion,
+    /// The median over the links of the run.
+    Run,
+    /// The median over the links of every run of the search.
+    Pooled,
+    /// Nowhere: the shift is 0.
+    None,
+}
+
+impl ShiftLevel {
+    /// The level as the feature table and its metadata write it.
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ion => "ion",
+            Self::Run => "run",
+            Self::Pooled => "pooled",
+            Self::None => "none",
+        }
+    }
+}
+
+/// The shifts of one ion identified in the first channel and in another one of a run.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct IonShift {
+    pub(super) ion: usize,
+    /// Where its first channel elutes, in seconds.
+    pub(super) t: f64,
+    /// Per channel, the ion's own profiled shift in seconds; `None` for the first channel, a
+    /// channel the ion is not identified in, and where the profile fails.
+    pub(super) shift_s: Vec<Option<f64>>,
+}
+
 /// The retention-time shift of each channel of the labelled reagent family in one run.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Shifts {
-    /// Seconds from channel 1's apex to each channel's (0 for channel 1).
+    /// Seconds from channel 1's apex to each channel's (0 for channel 1): the run's median, the
+    /// pooled one or 0, as `level` says.
     pub(super) shift_s: Vec<f64>,
-    /// Links behind each channel's shift.
+    /// Where each channel's shift was learnt: `Run`, `Pooled` or `None` (always `None` for
+    /// channel 1).
+    pub(super) level: Vec<ShiftLevel>,
+    /// The links of the run with a shift of their own, per channel.
     pub(super) pairs: Vec<usize>,
+    /// The links of every run of the search with a shift of their own, per channel; 0 until
+    /// `pool_shifts`.
+    pub(super) pooled: Vec<usize>,
+    /// The links of the run, each with its own shifts, by ion.
+    pub(super) ions: Vec<IonShift>,
 }
 
 impl Shifts {
     /// No shift in any of `n` channels, learnt from no link.
-    fn none(n: usize) -> Self {
+    pub(super) fn none(n: usize) -> Self {
         Self {
             shift_s: vec![0.0; n],
+            level: vec![ShiftLevel::None; n],
             pairs: vec![0; n],
+            pooled: vec![0; n],
+            ions: Vec::new(),
+        }
+    }
+
+    /// The links behind channel `c`'s shift: those of every run for a pooled shift, else the
+    /// run's.
+    pub(super) fn links(&self, c: usize) -> usize {
+        let of = |v: &[usize]| v.get(c).copied().unwrap_or(0);
+        match self.level.get(c) {
+            Some(ShiftLevel::Pooled) => of(&self.pooled),
+            _ => of(&self.pairs),
         }
     }
 }
@@ -99,54 +162,60 @@ struct Anchor {
     ion: usize,
     /// Where the first channel elutes, in seconds.
     t: f64,
-    /// The other channels the ion is identified in.
-    channels: Vec<usize>,
+    /// The other channels the ion is identified in, each with where its shift is looked for:
+    /// the place of its own best match (as for `t`) less `t`, in seconds.
+    channels: Vec<(usize, f64)>,
 }
 
 /// The ions of the matches `ids` of one run identified in the first channel and in at least one
-/// other, each placed at the apex of the feature of its best first-channel match when its
-/// isotope pattern fits, else at the retention time of that match.
+/// other. Each channel is placed at the apex of the feature of its best match when its isotope
+/// pattern fits, else at the retention time of that match: the ion at its first channel's
+/// place, and each other channel's shift around the difference of the two places.
 fn anchors(
     lib: &Library,
     ids: &[usize],
     features: &[Measured],
     settings: &Settings,
 ) -> Vec<Anchor> {
-    let mut by_ion: BTreeMap<usize, (Option<usize>, Vec<usize>)> = BTreeMap::new();
+    let mut by_ion: BTreeMap<usize, BTreeMap<usize, usize>> = BTreeMap::new();
     for &i in ids {
         let m = &lib.matches[i];
-        let (best, channels) = by_ion.entry(m.ion).or_default();
-        if m.channel == 0 {
-            if best.is_none_or(|b| m.score > lib.matches[b].score) {
-                *best = Some(i);
-            }
-        } else if !channels.contains(&m.channel) {
-            channels.push(m.channel);
+        let best = by_ion
+            .entry(m.ion)
+            .or_default()
+            .entry(m.channel)
+            .or_insert(i);
+        if m.score > lib.matches[*best].score {
+            *best = i;
         }
     }
+    let place = |i: usize| {
+        features
+            .get(i)
+            .and_then(|(f, _)| f.as_ref())
+            .filter(|f| settings.fits(f))
+            .map_or(lib.matches[i].rt, |f| f.apex_rt)
+    };
     by_ion
         .into_iter()
-        .filter_map(|(ion, (best, mut channels))| {
-            let best = best?;
-            if channels.is_empty() {
-                return None;
-            }
-            channels.sort_unstable();
-            let t = features
-                .get(best)
-                .and_then(|(f, _)| f.as_ref())
-                .filter(|f| settings.fits(f))
-                .map_or(lib.matches[best].rt, |f| f.apex_rt);
-            Some(Anchor { ion, t, channels })
+        .filter_map(|(ion, best)| {
+            let t = place(*best.get(&0)?);
+            let channels: Vec<(usize, f64)> = best
+                .iter()
+                .filter(|(&c, _)| c != 0)
+                .map(|(&c, &i)| (c, place(i) - t))
+                .collect();
+            (!channels.is_empty()).then_some(Anchor { ion, t, channels })
         })
         .collect()
 }
 
 /// The retention-time shift of each channel of the family in one run, from the matches `ids`
 /// of the run and their `features` (by match): every ion identified in the first channel and in
-/// another gives that channel one shift, profiled on the run's MS1, and a channel with
-/// `MIN_SHIFT_PAIRS` shifts or more takes their median. A family without deuterium is not
-/// fitted: its channels co-elute.
+/// another gives that channel one shift, profiled on the run's MS1 over `shift_grid` around the
+/// difference of the two channels' places (`anchors`), and a channel with `MIN_SHIFT_PAIRS`
+/// shifts or more takes their median at level `Run`; one with fewer keeps 0 at level `None`
+/// until `pool_shifts`. A family without deuterium is not fitted: its channels co-elute.
 pub(super) fn learn_shifts(
     ms1: &Ms1RunIndex,
     lib: &Library,
@@ -168,32 +237,98 @@ pub(super) fn learn_shifts(
         widths: DEFAULT_WIDTHS,
     };
     let zeros = vec![0.0; n];
-    let estimates: Vec<(usize, f64)> = anchors(lib, ids, features, settings)
+    let ions: Vec<IonShift> = anchors(lib, ids, features, settings)
         .par_iter()
         .filter(|a| lib.ions[a.ion].channels.len() == n)
-        .flat_map_iter(|a| {
+        .map(|a| {
             let probe = probe_of(lib, a.ion, a.t, scale, &zeros);
-            a.channels
-                .iter()
-                .filter_map(|&c| {
-                    profile_shift(ms1, &probe, 0, c, &grid, &params)
-                        .filter(|s| s.is_finite())
-                        .map(|s| (c, s))
-                })
-                .collect::<Vec<_>>()
+            let mut shift_s = vec![None; n];
+            for &(c, centre) in &a.channels {
+                let around: Vec<f64> = grid.iter().map(|d| centre + d).collect();
+                if let Some(slot) = shift_s.get_mut(c) {
+                    *slot = profile_shift(ms1, &probe, 0, c, &around, &params)
+                        .filter(|s| s.is_finite());
+                }
+            }
+            IonShift {
+                ion: a.ion,
+                t: a.t,
+                shift_s,
+            }
         })
         .collect();
-    let pairs = (0..n)
+    let estimates = estimates_of(&ions);
+    let pairs: Vec<usize> = (0..n)
         .map(|c| estimates.iter().filter(|e| e.0 == c).count())
+        .collect();
+    let level = pairs
+        .iter()
+        .enumerate()
+        .map(|(c, &p)| {
+            if c > 0 && p >= MIN_SHIFT_PAIRS {
+                ShiftLevel::Run
+            } else {
+                ShiftLevel::None
+            }
+        })
         .collect();
     Shifts {
         shift_s: learn_rt_shifts(&estimates, n, MIN_SHIFT_PAIRS),
+        level,
         pairs,
+        pooled: vec![0; n],
+        ions,
+    }
+}
+
+/// Every shift of `ions` as (channel, seconds).
+fn estimates_of(ions: &[IonShift]) -> Vec<(usize, f64)> {
+    ions.iter()
+        .flat_map(|i| {
+            i.shift_s
+                .iter()
+                .enumerate()
+                .filter_map(|(c, s)| Some((c, (*s)?)))
+        })
+        .collect()
+}
+
+/// Gives each run of the search whose own links are too few for a channel's shift the median
+/// over the links of every run (`Pooled`), once those reach `MIN_SHIFT_PAIRS`, and records the
+/// number of those links in every run.
+pub(super) fn pool_shifts(shifts: &mut [Option<Shifts>]) {
+    let n = shifts
+        .iter()
+        .flatten()
+        .map(|s| s.shift_s.len())
+        .max()
+        .unwrap_or(0);
+    let estimates: Vec<(usize, f64)> = shifts
+        .iter()
+        .flatten()
+        .flat_map(|s| estimates_of(&s.ions))
+        .collect();
+    let pooled = learn_rt_shifts(&estimates, n, MIN_SHIFT_PAIRS);
+    let links: Vec<usize> = (0..n)
+        .map(|c| estimates.iter().filter(|e| e.0 == c).count())
+        .collect();
+    for s in shifts.iter_mut().flatten() {
+        for c in 0..s.shift_s.len() {
+            let pool = links.get(c).copied().unwrap_or(0);
+            if let Some(p) = s.pooled.get_mut(c) {
+                *p = pool;
+            }
+            if c > 0 && pool >= MIN_SHIFT_PAIRS && s.level.get(c) == Some(&ShiftLevel::None) {
+                s.shift_s[c] = pooled.get(c).copied().unwrap_or(0.0);
+                s.level[c] = ShiftLevel::Pooled;
+            }
+        }
     }
 }
 
 /// What a run's `shifts` are, for its log line: each channel after the first, with the links
-/// its shift was learnt from, or the count that fell short of `MIN_SHIFT_PAIRS`.
+/// its shift was learnt from, the pooled shift and its links where the run's own fell short of
+/// `MIN_SHIFT_PAIRS`, or that no shift was learnt.
 pub(super) fn shifts_message(family: &Family, shifts: &Shifts) -> String {
     let channels: Vec<String> = family
         .labels
@@ -202,18 +337,21 @@ pub(super) fn shifts_message(family: &Family, shifts: &Shifts) -> String {
         .skip(1)
         .map(|(c, label)| {
             let shift = shifts.shift_s.get(c).copied().unwrap_or(0.0);
-            let pairs = shifts.pairs.get(c).copied().unwrap_or(0);
-            if pairs >= MIN_SHIFT_PAIRS {
-                format!(
-                    "{label} {shift:+.2} s from {} links identified in both channels",
-                    thousands(pairs)
-                )
-            } else {
-                format!(
-                    "{label} {shift:+.2} s ({} links identified in both channels, fewer than \
-                     {MIN_SHIFT_PAIRS})",
-                    thousands(pairs)
-                )
+            let pairs = thousands(shifts.pairs.get(c).copied().unwrap_or(0));
+            let pooled = thousands(shifts.pooled.get(c).copied().unwrap_or(0));
+            match shifts.level.get(c).copied().unwrap_or(ShiftLevel::None) {
+                ShiftLevel::Run | ShiftLevel::Ion => {
+                    format!("{label} {shift:+.2} s from {pairs} links identified in both channels")
+                }
+                ShiftLevel::Pooled => format!(
+                    "{label} {shift:+.2} s pooled over all runs from {pooled} links identified in \
+                     both channels ({pairs} in this run, fewer than {MIN_SHIFT_PAIRS})"
+                ),
+                ShiftLevel::None => format!(
+                    "{label} {shift:+.2} s ({pairs} links identified in both channels, {pooled} \
+                     in all runs, fewer than {MIN_SHIFT_PAIRS}); its ratios are written only \
+                     where the ion gives its own shift"
+                ),
             }
         })
         .collect();
@@ -229,6 +367,14 @@ pub(super) struct ChannelId {
     pub(super) n_csms: u32,
 }
 
+/// The retention-time shift a channel of a row is fitted at, and where it was learnt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct ChannelShift {
+    /// Seconds from channel 1's apex.
+    pub(super) shift_s: f64,
+    pub(super) level: ShiftLevel,
+}
+
 /// The joint fit of the channels of one row and the matches that identify each channel.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct RowFit {
@@ -236,6 +382,9 @@ pub(super) struct RowFit {
     pub(super) fit: Option<GroupFit>,
     /// Per channel, the matches that identify it; `None` for a channel without one.
     pub(super) ids: Vec<Option<ChannelId>>,
+    /// Per channel, the shift it is fitted at; `None` for channel 1, and for every channel of a
+    /// row that was not fitted.
+    pub(super) shifts: Vec<Option<ChannelShift>>,
 }
 
 impl RowFit {
@@ -244,6 +393,7 @@ impl RowFit {
         Self {
             fit: None,
             ids: vec![None; n],
+            shifts: vec![None; n],
         }
     }
 }
@@ -333,10 +483,61 @@ fn identifications(input: &RowInputs<'_>, r: usize, shifts: &[f64], n: usize) ->
     out
 }
 
+/// The shift of each of the `n` channels of a row of a run whose shifts are `run`, for every
+/// channel after the first. When every channel of the row is identified, a channel takes the
+/// ion's own shift (`Ion`) when the ion's first channel was placed within the row's half-window
+/// of the row's apex and the channel's best identifying match lies within that half-window of
+/// the apex plus the shift; any other channel takes the run's shift and level, or 0 at level
+/// `None` without them.
+fn row_shifts(
+    input: &RowInputs<'_>,
+    found: &RowIds,
+    run: Option<&Shifts>,
+    n: usize,
+) -> Vec<Option<ChannelShift>> {
+    let row = &input.rows[found.row];
+    let window = row.spot.window_s;
+    let own = run
+        .filter(|_| found.ids.iter().all(Option::is_some))
+        .and_then(|s| {
+            let k = s.ions.binary_search_by_key(&row.spot.ion, |i| i.ion).ok()?;
+            Some(&s.ions[k])
+        })
+        .filter(|i| (i.t - found.t_ref).abs() <= window);
+    (0..n)
+        .map(|c| {
+            if c == 0 {
+                return None;
+            }
+            let agrees = |d: f64| {
+                found.ids.get(c).copied().flatten().is_some_and(|id| {
+                    (input.lib.matches[id.best].rt - d - found.t_ref).abs() <= window
+                })
+            };
+            let ion = own
+                .and_then(|i| i.shift_s.get(c).copied().flatten())
+                .filter(|&d| agrees(d));
+            Some(match ion {
+                Some(shift_s) => ChannelShift {
+                    shift_s,
+                    level: ShiftLevel::Ion,
+                },
+                None => ChannelShift {
+                    shift_s: run.and_then(|s| s.shift_s.get(c).copied()).unwrap_or(0.0),
+                    level: run
+                        .and_then(|s| s.level.get(c).copied())
+                        .unwrap_or(ShiftLevel::None),
+                },
+            })
+        })
+        .collect()
+}
+
 /// The joint fit of every identified row of run `r` over the channels of the family, on the
-/// run's MS1 `ms1`, by row index: each at its member peak's apex, with the run's channel shifts,
-/// its identified channels fitted freely and the others held in the model. Empty without a
-/// family or a peak scale of the run.
+/// run's MS1 `ms1`, by row index: each at its member peak's apex, with the shifts of
+/// `row_shifts`, its identified channels fitted freely and the others held in the model. The
+/// matches identify the channels of a row after the run's shifts. Empty without a family or a
+/// peak scale of the run.
 pub(super) fn fit_rows_in_run(
     ms1: &Ms1RunIndex,
     r: usize,
@@ -350,12 +551,8 @@ pub(super) fn fit_rows_in_run(
         return Vec::new();
     };
     let n = family.labels.len();
-    let shifts: Vec<f64> = input
-        .matched
-        .shifts
-        .get(r)
-        .and_then(Option::as_ref)
-        .map_or_else(|| vec![0.0; n], |s| s.shift_s.clone());
+    let run = input.matched.shifts.get(r).and_then(Option::as_ref);
+    let shifts: Vec<f64> = run.map_or_else(|| vec![0.0; n], |s| s.shift_s.clone());
     let params = FitParams {
         tol_ppm: family.tol_ppm,
         widths: DEFAULT_WIDTHS,
@@ -365,12 +562,22 @@ pub(super) fn fit_rows_in_run(
         .map(|found| {
             let ion = input.rows[found.row].spot.ion;
             let identified: Vec<bool> = found.ids.iter().map(Option::is_some).collect();
+            let row_shifts = row_shifts(input, &found, run, n);
+            let probe_shifts: Vec<f64> = row_shifts
+                .iter()
+                .map(|s| s.map_or(0.0, |s| s.shift_s))
+                .collect();
             let fit = (input.lib.ions[ion].channels.len() == n)
-                .then(|| probe_of(input.lib, ion, found.t_ref, scale, &shifts))
+                .then(|| probe_of(input.lib, ion, found.t_ref, scale, &probe_shifts))
                 .and_then(|probe| fit_channels(ms1, &probe, &identified, &params));
             (
                 found.row,
                 RowFit {
+                    shifts: if fit.is_some() {
+                        row_shifts
+                    } else {
+                        vec![None; n]
+                    },
                     fit,
                     ids: found.ids,
                 },
@@ -421,8 +628,12 @@ pub(super) struct ChannelValue {
     pub(super) quantity: Option<f64>,
     pub(super) quantity_se: Option<f64>,
     /// log2 of the channel over the first and its standard error, for a channel after the
-    /// first when both are `Identified`.
+    /// first when both are `Identified`, unless the channel is deuterated and no shift was
+    /// learnt for it (`ratio_withheld`).
     pub(super) log2_ratio: Option<(f64, f64)>,
+    /// Whether the channel would have a ratio but is fitted at a shift of 0 that was learnt
+    /// nowhere (`ShiftLevel::None`) in a family with deuterium, whose channels do not co-elute.
+    pub(super) ratio_withheld: bool,
     /// Whether the value is reported as a quantity: the row is accepted, the channel is
     /// `Identified` and its quantity is positive.
     pub(super) accepted: bool,
@@ -430,9 +641,20 @@ pub(super) struct ChannelValue {
 
 /// The value of each channel of `row` from its joint `fit`: an identified channel is
 /// classified on its fit (`classify_identified`), or not quantifiable without one; a channel
-/// without an identification has no value.
+/// without an identification has no value. In a family with deuterium, a channel fitted at a
+/// shift learnt nowhere has no ratio, since its apex was taken to be channel 1's.
 pub(super) fn channel_values(row: &Row, fit: &RowFit, settings: &Settings) -> Vec<ChannelValue> {
     let params = ClassifyParams::default();
+    let deuterated = settings.family.as_ref().is_some_and(Family::has_deuterium);
+    let unshifted = |c: usize| {
+        deuterated
+            && fit
+                .shifts
+                .get(c)
+                .copied()
+                .flatten()
+                .is_some_and(|s| s.level == ShiftLevel::None)
+    };
     let fitted = |c: usize| fit.fit.as_ref().and_then(|f| f.channels.get(c));
     let status: Vec<Option<ChannelStatus>> = fit
         .ids
@@ -453,16 +675,18 @@ pub(super) fn channel_values(row: &Row, fit: &RowFit, settings: &Settings) -> Ve
         .map(|(c, &s)| {
             let ch = s.and_then(|_| fitted(c));
             let quantity = ch.map(|ch| ch.quantity);
-            let log2_ratio = if c >= 1 && identified(s) && identified(status[0]) {
+            let ratio = if c >= 1 && identified(s) && identified(status[0]) {
                 fit.fit.as_ref().and_then(|f| log2_ratio_cov(f, c, 0))
             } else {
                 None
             };
+            let ratio_withheld = ratio.is_some() && unshifted(c);
             ChannelValue {
                 status: s,
                 quantity,
                 quantity_se: ch.map(|ch| ch.quantity_se),
-                log2_ratio,
+                log2_ratio: ratio.filter(|_| !ratio_withheld),
+                ratio_withheld,
                 accepted: row_accepted && identified(s) && quantity.is_some_and(|q| q > 0.0),
             }
         })

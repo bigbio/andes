@@ -373,14 +373,24 @@ fn log_settings(settings: &Settings, cohort: bool) {
 /// Logs what the joint fits of the rows (`fits`) give as the `values` of their channels (by
 /// row).
 fn log_channel_values(fits: &[labelled::RowFit], values: &[Vec<labelled::ChannelValue>]) {
-    let count = |keep: &dyn Fn(&labelled::ChannelValue) -> bool| {
-        thousands(values.iter().flatten().filter(|v| keep(v)).count())
+    let n = |keep: &dyn Fn(&labelled::ChannelValue) -> bool| {
+        values.iter().flatten().filter(|v| keep(v)).count()
+    };
+    let count = |keep: &dyn Fn(&labelled::ChannelValue) -> bool| thousands(n(keep));
+    let withheld = n(&|v| v.ratio_withheld);
+    let withheld = if withheld > 0 {
+        format!(
+            " ({} more written without a ratio, as no RT shift of their channel was learnt)",
+            thousands(withheld)
+        )
+    } else {
+        String::new()
     };
     log::info!(
         target: "xl-quant",
         "{} labelled precursor values fitted jointly; channel values: {} identified, {} \
-         quantified ({} not quantifiable), {} ratios to channel 1; {} channels without an \
-         identification written without a value",
+         quantified ({} not quantifiable), {} ratios to channel 1{withheld}; {} channels \
+         without an identification written without a value",
         thousands(fits.iter().filter(|f| f.fit.is_some()).count()),
         count(&|v| v.status.is_some()),
         count(&|v| v.status == Some(ChannelStatus::Identified)

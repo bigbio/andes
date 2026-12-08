@@ -14,11 +14,10 @@ use std::path::{Path, PathBuf};
 use output::crosslinks::features::{write_xl_features, XlFeatureRow};
 use output::crosslinks::residue_pairs::{write_xl_residue_pair_quant, XlResiduePairQuantRow};
 
-use quant::label::MIN_SHIFT_PAIRS;
 use xl::rollup::LinkClass;
 
 use super::groups::Group;
-use super::labelled::{channel_values, ChannelValue, RowFit};
+use super::labelled::{channel_values, ChannelValue, RowFit, ShiftLevel};
 use super::library::Library;
 use super::measure::Matched;
 use super::{accepted, Evidence, Row, Settings};
@@ -168,6 +167,8 @@ fn feature_row(
         quantity_se: None,
         log2_ratio: None,
         log2_ratio_se: None,
+        rt_shift_s: None,
+        rt_shift_level: None,
     }
 }
 
@@ -373,7 +374,8 @@ pub(super) struct Tables<'a> {
 /// The rows of the feature table of one row of the quantification with a labelled reagent
 /// family: one per channel, from the label-free row `base`. An identified channel reports the
 /// scan, score and count of its matches and the feature of its best match; a channel without an
-/// identification reports none. The status, quantity and ratio are the channel's `values`.
+/// identification reports none. The status, quantity and ratio are the channel's `values`, and
+/// the RT shift each channel after the first was fitted at is the fit's.
 fn channel_rows(
     base: &XlFeatureRow,
     row: &Row,
@@ -391,6 +393,7 @@ fn channel_rows(
             let best = id.and_then(|id| Some((id.best, matched?)));
             let f = best.and_then(|(b, m)| m.features.get(b)?.0.as_ref());
             let best_match = id.and_then(|id| lib.matches.get(id.best));
+            let shift = fit.shifts.get(c).copied().flatten();
             XlFeatureRow {
                 channel: u32::try_from(c + 1).ok(),
                 label: labels.get(c).cloned(),
@@ -400,6 +403,8 @@ fn channel_rows(
                 quantity_se: v.quantity_se,
                 log2_ratio: v.log2_ratio.map(|r| r.0),
                 log2_ratio_se: v.log2_ratio.map(|r| r.1),
+                rt_shift_s: shift.map(|s| s.shift_s),
+                rt_shift_level: shift.map(|s| s.level.as_str().to_string()),
                 accepted: v.accepted,
                 mono_mz: traced.mono_mz,
                 n_isotopes: u32::try_from(traced.envelope.len()).unwrap_or(u32::MAX),
@@ -421,9 +426,9 @@ fn channel_rows(
 }
 
 /// The metadata of the feature table with a labelled reagent family: its channels
-/// (`1: DSS`), the channel shifts of each measured run (`run`, label, shift in seconds, links
-/// behind it, and `run` where those reach `MIN_SHIFT_PAIRS` or else `none`, one line per run
-/// and channel after the first) and the enrichment of its labelled forms.
+/// (`1: DSS`), the channel shifts of each measured run (`run`, label, shift in seconds, the
+/// links behind it and where it was learnt, `run`, `pooled` or `none`, one line per run and
+/// channel after the first) and the enrichment of its labelled forms.
 fn channel_metadata(
     settings: &Settings,
     matched: Option<&Matched>,
@@ -449,13 +454,9 @@ fn channel_metadata(
         };
         for (c, label) in family.labels.iter().enumerate().skip(1) {
             let shift = s.shift_s.get(c).copied().unwrap_or(0.0);
-            let pairs = s.pairs.get(c).copied().unwrap_or(0);
-            let level = if pairs >= MIN_SHIFT_PAIRS {
-                "run"
-            } else {
-                "none"
-            };
-            shifts.push(format!("{name}\t{label}\t{shift:.3}\t{pairs}\t{level}"));
+            let links = s.links(c);
+            let level = s.level.get(c).copied().unwrap_or(ShiftLevel::None).as_str();
+            shifts.push(format!("{name}\t{label}\t{shift:.3}\t{links}\t{level}"));
         }
     }
     vec![

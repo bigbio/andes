@@ -2278,13 +2278,22 @@ share in the weaker channel. Then:
 
 - **Channel RT shift.** Deuterated forms elute a little earlier. In each run, every ion
   identified in channel 1 and in another channel gives that channel one shift, profiled on the
-  run's MS1 with both channels in the envelope model; a channel with 20 or more such links
-  takes their median, and one with fewer keeps 0 and says so. The log has one line per run
-  (`run: channel RT shifts: DSS-d4 -2.85 s from 57 links identified in both channels`). A family
-  without deuterium co-elutes and is not fitted, with one line for the search. The elution
-  groups of a family are formed on channel 1's time.
+  run's MS1 with both channels in the envelope model, within 3 elution-peak standard deviations
+  of the difference between the apexes of the ion's own features in the two channels (or of
+  its matches' retention times where a feature's isotope pattern does not fit). A channel with
+  20 or more such links in the run takes their median (level `run`). A run with fewer takes the
+  median over the links of all runs of the search when those are 20 or more (level `pooled`),
+  and otherwise keeps 0 (level `none`). The log has one line per run
+  (`run: channel RT shifts: DSS-d4 -2.85 s from 57 links identified in both channels`, or the
+  pooled shift with the links of all runs and of this run). A family without deuterium
+  co-elutes and is not fitted, with one line for the search. The elution groups of a family are
+  formed on channel 1's time, at the run's shift.
 - **Joint fit.** Each row, one charge of an elution group in one run, is fitted once over the
   whole envelope of the cross-link with all channels in the model, each at its shifted apex.
+  When every channel of the row is identified, a channel is fitted at the ion's own profiled
+  shift (level `ion`) where it has one, its first channel was placed within the row's
+  extraction window and the channel's best match lies within that window of the shifted apex;
+  otherwise at the run's shift and level.
   A channel's envelope comes from the elemental formula of the cross-link with its form's heavy
   atoms, and its lower isotopologues (one or two label atoms short) from
   `--label-2h-enrichment-chemical` for 2H and `--label-heavy-enrichment` for 13C and 15N. The
@@ -2362,9 +2371,9 @@ run.
 **Tables with a labelled reagent family.** `<base>.xl.features.parquet` (schema 1.3) has one
 row per channel of each charge of an elution group and run, in channel order, with `channel`
 (1-based), `label` (the channel's form), `channel_status`, `channel_q`, `quantity_se`,
-`log2_ratio` and `log2_ratio_se`; without a family these columns are null and the rows and
-their values are those of a label-free run. `crosslinker` names the family. `mono_mz` and
-`n_isotopes` are the channel's own. An identified channel takes `scan`, `csm_score`, `n_csms`,
+`log2_ratio`, `log2_ratio_se`, `rt_shift_s` and `rt_shift_level`; without a family these
+columns are null and the rows and their values are those of a label-free run. `crosslinker`
+names the family. `mono_mz` and `n_isotopes` are the channel's own. An identified channel takes `scan`, `csm_score`, `n_csms`,
 the feature columns (apex and bounds, `apex_intensity`, `cosine`, `n_isotopes_found`),
 `apex_to_limit` and `apex_to_threshold` from the label-free feature of its best match; a
 channel without an identification has scan 0, `n_csms` 0 and nulls there. `evidence`,
@@ -2381,7 +2390,15 @@ comparable between the channels of one row, not with a label-free quantity, whic
 scale of the traced isotopes. `accepted` holds when the row is accepted, the channel is
 `identified` and its quantity is above 0. `log2_ratio` is the log2 of the channel's quantity
 over channel 1's in the same row, for channel 2 and up when both are `identified` with a
-quantity above 0. `quantity_se` and `log2_ratio_se` come from the joint fit, the ratio's with
+quantity above 0, and when the family has no deuterium or the channel's `rt_shift_level` is
+not `none`. `rt_shift_s` is the shift, in seconds from channel 1's apex, at which the joint
+fit placed the channel, and `rt_shift_level` where it was learnt: `ion` (from the precursor's
+own channels in this run), `run`, `pooled` or `none` (0, learnt nowhere); both are null on
+channel 1 and on a row that was not fitted. A deuterated channel at level `none` is fitted as if
+it co-eluted with channel 1; it keeps its status and quantity, but its ratio would be biased,
+so `log2_ratio` and `log2_ratio_se` are null and the log counts these channels. A family
+without deuterium co-elutes by design: its channels have `rt_shift_s` 0 at level `none` and
+keep their ratios. `quantity_se` and `log2_ratio_se` come from the joint fit, the ratio's with
 the covariance of the two amplitudes. Both are conditional on the fitted apex and width, whose
 own uncertainty they leave out, and they cover additive noise only: on synthetic replicates of
 a d4 pair with additive noise, 95 % intervals held 93.5 % of the ratios, but with a 5 % relative
@@ -2392,9 +2409,10 @@ bound, not as a calibrated error.
 
 The feature table carries three metadata keys: `andes.xl_features.channels` (`1: DSS` and
 `2: DSS-d4`, one line each), `andes.xl_features.channel_shifts` (one line per run and channel
-after the first: run, label, shift in seconds, the links it was learnt from, and `run` when
-those are 20 or more, else `none` with a shift of 0) and `andes.xl_features.enrichment` (the 2H
-and 13C/15N enrichments the envelopes assume). `<base>.xl.residue_pairs.quant.parquet`
+after the first: run, label, shift in seconds, the links it was learnt from, and its level:
+`run` from 20 or more links of the run, `pooled` from 20 or more links of all runs (the links
+are then those of all runs), else `none` with a shift of 0 and the run's links) and
+`andes.xl_features.enrichment` (the 2H and 13C/15N enrichments the envelopes assume). `<base>.xl.residue_pairs.quant.parquet`
 (schema 1.1) has a `label` column and one row per residue pair, run and label, from the
 accepted values of that channel; label-free, `label` is null and there is one row per residue
 pair and run. The matrix `<base>.xl.residue_pairs.quant.tsv` has one column per run and label,

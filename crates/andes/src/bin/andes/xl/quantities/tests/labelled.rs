@@ -399,13 +399,20 @@ fn a_shift_is_learnt_on_a_run_whose_scans_are_far_apart() {
 fn too_few_links_leave_the_shift_at_zero_and_count_them() {
     let f = family("BS3", "BS3-d4");
     let (lib, ms1) = labelled_run(15, &f, 1.0, -3.0);
-    let s = shifts_of(&lib, &ms1, &settings(Some(f.clone())));
+    let mut shifts = [Some(shifts_of(&lib, &ms1, &settings(Some(f.clone()))))];
+    pool_shifts(&mut shifts);
+    let Some(s) = &shifts[0] else {
+        panic!("no shifts");
+    };
     assert_eq!(s.shift_s, vec![0.0, 0.0]);
+    assert_eq!(s.level, vec![ShiftLevel::None, ShiftLevel::None]);
     assert_eq!(s.pairs, vec![0, 15]);
+    assert_eq!(s.pooled, vec![0, 15]);
+    assert_eq!(s.ions.len(), 15);
     assert_eq!(
-        shifts_message(&f, &s),
-        "channel RT shifts: DSS-d4 +0.00 s (15 links identified in both channels, fewer \
-         than 20)"
+        shifts_message(&f, s),
+        "channel RT shifts: DSS-d4 +0.00 s (15 links identified in both channels, 15 in all \
+         runs, fewer than 20); its ratios are written only where the ion gives its own shift"
     );
 }
 
@@ -433,8 +440,36 @@ fn an_ion_identified_in_one_channel_is_no_anchor() {
     let found = anchors(&lib, &ids, &[], &settings(Some(f)));
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].ion, 0);
-    assert_eq!(found[0].channels, vec![1]);
     assert_eq!(found[0].t, light_apex(0) + LIGHT_MATCH_S);
+    assert_eq!(found[0].channels.len(), 1);
+    assert_eq!(found[0].channels[0].0, 1);
+    assert!(
+        (found[0].channels[0].1 - (-3.0 + HEAVY_MATCH_S - LIGHT_MATCH_S)).abs() < 1e-9,
+        "without features, the heavy shift is looked for around the matches' difference: {:?}",
+        found[0].channels
+    );
+}
+
+#[test]
+fn a_shift_is_looked_for_around_the_apexes_of_the_two_channels_features() {
+    let f = family("BS3", "BS3-d4");
+    let (lib, _) = labelled_run(1, &f, 1.0, -15.0);
+    let ids: Vec<usize> = (0..lib.matches.len()).collect();
+    let apex = |m: &Match| {
+        if m.channel == 0 {
+            light_apex(0)
+        } else {
+            light_apex(0) - 14.0
+        }
+    };
+    let features: Vec<Measured> = lib
+        .matches
+        .iter()
+        .map(|m| (Some(feature_at(apex(m))), None))
+        .collect();
+    let found = anchors(&lib, &ids, &features, &settings(Some(f)));
+    assert_eq!(found[0].t, light_apex(0));
+    assert_eq!(found[0].channels, vec![(1, -14.0)]);
 }
 
 #[test]
@@ -442,7 +477,9 @@ fn the_message_gives_a_learnt_shift_and_its_links() {
     let f = family("BS3", "BS3-d4");
     let s = Shifts {
         shift_s: vec![0.0, -2.854],
+        level: vec![ShiftLevel::None, ShiftLevel::Run],
         pairs: vec![0, 1234],
+        ..Shifts::none(2)
     };
     assert_eq!(
         shifts_message(&f, &s),
@@ -510,7 +547,9 @@ fn peaks_are_put_on_the_time_of_the_first_channel() {
     );
     matched.shifts[0] = Some(Shifts {
         shift_s: vec![0.0, -3.0],
+        level: vec![ShiftLevel::None, ShiftLevel::Run],
         pairs: vec![0, 25],
+        ..Shifts::none(2)
     });
     for p in peaks_of(&lib, &matched, &settings) {
         let m = &lib.matches[p.matched];
@@ -563,7 +602,9 @@ fn fixture(lib: &Library, shift_s: f64) -> Fixture {
         scales: vec![Some(SCALE)],
         shifts: vec![Some(Shifts {
             shift_s: vec![0.0, shift_s],
+            level: vec![ShiftLevel::None, ShiftLevel::Run],
             pairs: vec![0, lib.ions.len()],
+            ..Shifts::none(2)
         })],
     };
     let peaks: Vec<Peak> = lib
@@ -897,4 +938,226 @@ fn a_row_whose_peak_is_another_groups_identifies_nothing() {
         ],
         "both channels identify the row that keeps the peak"
     );
+}
+
+/// A heavy channel 15 s before the light one: further than `SHIFT_SEARCH_PEAK_SDS` peak
+/// widths from 0, as the d4 channels of real runs can be.
+const FAR_SHIFT_S: f64 = -15.0;
+/// Runs of the search in `pooled_runs`.
+const POOLED_RUNS: usize = 3;
+/// Links identified in both channels in each of them: fewer than `MIN_SHIFT_PAIRS`, but not
+/// over all runs.
+const LINKS_PER_RUN: usize = 12;
+
+/// `LINKS_PER_RUN` ions identified in both channels of each of `POOLED_RUNS` runs at H:L 1:2,
+/// the heavy channel `FAR_SHIFT_S` from the light one, and each run's shifts after pooling.
+fn pooled_runs(f: &Family) -> (Library, Vec<Ms1RunIndex>, Vec<Option<Shifts>>) {
+    let mut lib = library(LINKS_PER_RUN, f, FAR_SHIFT_S);
+    let first: Vec<Match> = lib.matches.clone();
+    for r in 1..POOLED_RUNS {
+        lib.matches.extend(first.iter().map(|m| Match {
+            run: r,
+            ..m.clone()
+        }));
+    }
+    let settings = settings(Some(f.clone()));
+    let runs: Vec<Ms1RunIndex> = (0..POOLED_RUNS)
+        .map(|r| noisy_run(&lib, (0.5, FAR_SHIFT_S), 0.0, 1e3, r as u64 + 1))
+        .collect();
+    let mut shifts: Vec<Option<Shifts>> = runs
+        .iter()
+        .enumerate()
+        .map(|(r, ms1)| {
+            let ids: Vec<usize> = (0..lib.matches.len())
+                .filter(|&i| lib.matches[i].run == r)
+                .collect();
+            let features: Vec<Measured> = vec![(None, None); lib.matches.len()];
+            Some(learn_shifts(ms1, &lib, &ids, &features, SCALE, &settings))
+        })
+        .collect();
+    for s in shifts.iter().flatten() {
+        assert_eq!(
+            s.pairs,
+            vec![0, LINKS_PER_RUN],
+            "every link has its own shift"
+        );
+        assert_eq!(s.level[1], ShiftLevel::None, "too few links in one run");
+    }
+    pool_shifts(&mut shifts);
+    (lib, runs, shifts)
+}
+
+/// The library of run 0 of `pooled_runs`.
+fn run0(f: &Family) -> Library {
+    library(LINKS_PER_RUN, f, FAR_SHIFT_S)
+}
+
+/// The values of the rows of run 0 of `pooled_runs`, on its MS1 `ms1`, fitted with the run's
+/// `shifts`.
+fn pooled_values(
+    ms1: &Ms1RunIndex,
+    shifts: Shifts,
+    f: &Family,
+) -> Vec<(RowFit, Vec<ChannelValue>)> {
+    let run0 = run0(f);
+    let mut fx = fixture(&run0, FAR_SHIFT_S);
+    fx.matched.shifts[0] = Some(shifts);
+    fit_fixture(&run0, ms1, &fx, &settings(Some(f.clone())))
+}
+
+#[test]
+fn a_run_with_too_few_links_takes_the_shift_pooled_over_every_run() {
+    let f = family("BS3", "BS3-d4");
+    let (_, _, shifts) = pooled_runs(&f);
+    for (r, s) in shifts.iter().enumerate() {
+        let Some(s) = s else {
+            panic!("run {r}: no shifts");
+        };
+        assert_eq!(s.level[1], ShiftLevel::Pooled, "run {r}");
+        assert_eq!(s.pooled[1], POOLED_RUNS * LINKS_PER_RUN, "run {r}");
+        assert_eq!(s.links(1), POOLED_RUNS * LINKS_PER_RUN, "run {r}");
+        assert!(
+            (s.shift_s[1] - FAR_SHIFT_S).abs() < 0.3,
+            "run {r}: {:+.3} s",
+            s.shift_s[1]
+        );
+        assert_eq!(
+            shifts_message(&f, s),
+            format!(
+                "channel RT shifts: DSS-d4 {:+.2} s pooled over all runs from 36 links identified \
+                 in both channels (12 in this run, fewer than 20)",
+                s.shift_s[1]
+            )
+        );
+    }
+}
+
+#[test]
+fn a_row_with_every_channel_identified_is_fitted_at_its_own_shift() {
+    let f = family("BS3", "BS3-d4");
+    let (_, runs, shifts) = pooled_runs(&f);
+    let Some(s) = shifts[0].clone() else {
+        panic!("no shifts");
+    };
+    let fitted = pooled_values(&runs[0], s.clone(), &f);
+    let mut ratios = Vec::new();
+    for (k, (fit, values)) in fitted.iter().enumerate() {
+        assert_eq!(fit.shifts[0], None, "ion {k}: channel 1 has no shift");
+        let Some(shift) = fit.shifts[1] else {
+            panic!("ion {k}: no shift");
+        };
+        assert_eq!(shift.level, ShiftLevel::Ion, "ion {k}");
+        assert_eq!(Some(shift.shift_s), s.ions[k].shift_s[1], "ion {k}");
+        let Some((r, _)) = values[1].log2_ratio else {
+            panic!("ion {k}: no ratio: {values:?}");
+        };
+        ratios.push(r);
+    }
+    let median = median_of(ratios);
+    assert!((median + 1.0).abs() < 0.05, "median log2 {median:+.4}");
+}
+
+#[test]
+fn a_pooled_shift_gives_an_unbiased_ratio_where_the_ion_gives_none() {
+    let f = family("BS3", "BS3-d4");
+    let (_, runs, shifts) = pooled_runs(&f);
+    let Some(mut s) = shifts[0].clone() else {
+        panic!("no shifts");
+    };
+    s.ions.clear();
+    let fitted = pooled_values(&runs[0], s.clone(), &f);
+    let mut ratios = Vec::new();
+    for (k, (fit, values)) in fitted.iter().enumerate() {
+        assert_eq!(
+            fit.shifts[1],
+            Some(ChannelShift {
+                shift_s: s.shift_s[1],
+                level: ShiftLevel::Pooled
+            }),
+            "ion {k}"
+        );
+        let Some((r, _)) = values[1].log2_ratio else {
+            panic!("ion {k}: no ratio: {values:?}");
+        };
+        assert!(!values[1].ratio_withheld);
+        ratios.push(r);
+    }
+    let median = median_of(ratios);
+    assert!((median + 1.0).abs() < 0.05, "median log2 {median:+.4}");
+}
+
+/// A heavy channel this far from the light one, in seconds, overlaps it enough for a fit at a
+/// shift of 0 to give both channels an amplitude.
+const NEAR_SHIFT_S: f64 = -6.0;
+
+/// Fitted at a shift of 0, a d4 channel 6 s from the light one reads a ratio far from the
+/// truth, so a channel whose shift was learnt nowhere is written without one.
+#[test]
+fn a_deuterated_channel_without_a_learnt_shift_has_no_ratio() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let (lib, ms1) = labelled_run(LINKS_PER_RUN, &f, 0.5, NEAR_SHIFT_S);
+    let mut fx = fixture(&lib, NEAR_SHIFT_S);
+    fx.matched.shifts[0] = Some(Shifts {
+        pairs: vec![0, LINKS_PER_RUN],
+        pooled: vec![0, LINKS_PER_RUN],
+        ..Shifts::none(2)
+    });
+    let mut unshifted = Vec::new();
+    for (k, (fit, values)) in fit_fixture(&lib, &ms1, &fx, &settings).iter().enumerate() {
+        assert_eq!(
+            fit.shifts[1],
+            Some(ChannelShift {
+                shift_s: 0.0,
+                level: ShiftLevel::None
+            }),
+            "ion {k}"
+        );
+        assert_eq!(values[1].log2_ratio, None, "ion {k}: {values:?}");
+        assert_eq!(values[1].status, Some(ChannelStatus::Identified), "ion {k}");
+        if !values[1].ratio_withheld {
+            continue;
+        }
+        let mut learnt = fit.clone();
+        learnt.shifts[1] = Some(ChannelShift {
+            shift_s: 0.0,
+            level: ShiftLevel::Run,
+        });
+        if let Some((r, _)) = channel_values(&fx.rows[k], &learnt, &settings)[1].log2_ratio {
+            unshifted.push(r);
+        }
+    }
+    assert!(
+        unshifted.len() >= LINKS_PER_RUN / 2,
+        "{} ratios",
+        unshifted.len()
+    );
+    let median = median_of(unshifted);
+    assert!(
+        (median + 1.0).abs() > 0.5,
+        "at a shift of 0 the ratio is biased: median log2 {median:+.4}"
+    );
+}
+
+#[test]
+fn a_row_without_a_fit_has_no_shift() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let lib = library(3, &f, -3.0);
+    let fx = fixture(&lib, -3.0);
+    let empty = Ms1RunIndex::new(Vec::new());
+    for (k, (fit, values)) in fit_fixture(&lib, &empty, &fx, &settings).iter().enumerate() {
+        assert!(fit.fit.is_none(), "ion {k}: no signal, no fit");
+        assert!(
+            fit.ids.iter().all(Option::is_some),
+            "ion {k}: {:?}",
+            fit.ids
+        );
+        assert_eq!(fit.shifts, vec![None, None], "ion {k}");
+        assert_eq!(
+            values[1].status,
+            Some(ChannelStatus::NotQuantifiable),
+            "ion {k}"
+        );
+    }
 }

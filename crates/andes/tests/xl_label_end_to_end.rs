@@ -27,6 +27,7 @@ struct Row {
     status: Option<String>,
     quantity: Option<f64>,
     log2_ratio: Option<f64>,
+    shift_level: Option<String>,
 }
 
 /// The rows of the feature table and its key-value metadata.
@@ -61,11 +62,12 @@ fn read_features(path: &Path) -> (Vec<Row>, BTreeMap<String, String>) {
                 .unwrap()
                 .clone()
         };
-        let (precursor, run, label, status) = (
+        let (precursor, run, label, status, shift_level) = (
             text("precursor"),
             text("run"),
             text("label"),
             text("channel_status"),
+            text("rt_shift_level"),
         );
         let (quantity, ratio) = (float("quantity"), float("log2_ratio"));
         let channel = col("channel");
@@ -81,6 +83,7 @@ fn read_features(path: &Path) -> (Vec<Row>, BTreeMap<String, String>) {
                 status: opt_text(&status, i),
                 quantity: opt_float(&quantity, i),
                 log2_ratio: opt_float(&ratio, i),
+                shift_level: opt_text(&shift_level, i),
             });
         }
     }
@@ -172,6 +175,13 @@ fn a_labelled_reagent_pair_is_quantified_as_two_channels() {
         assert_eq!(r.label.as_deref(), Some(expected));
         if r.channel == Some(1) {
             assert!(r.log2_ratio.is_none(), "channel 1 is the ratio reference");
+            assert!(r.shift_level.is_none(), "channel 1 has no shift");
+        } else if r.log2_ratio.is_some() {
+            assert!(
+                matches!(r.shift_level.as_deref(), Some("ion" | "run")),
+                "a ratio is fitted at the ion's own shift or the run's: {:?}",
+                r.shift_level
+            );
         }
         if r.status.is_none() {
             assert!(r.quantity.is_none() && r.log2_ratio.is_none());

@@ -25,6 +25,10 @@ There, keys that differ only in the protein positions listed for a peptide are m
 positions and proteins that arm reported. The result says how many sets of keys were matched and
 how many were ambiguous.
 
+A `labelled` design (a reagent family such as BS3-d0/d4 mixed at known ratios in each run) scores
+the ratio of two channels within each run against the run's expected log2 ratio (`level`), at
+precursor and residue-pair level; its table has one row per precursor, run and channel.
+
 An arm that keeps no row (its run names do not match the design, or a filter removes everything)
 is an error. Runs of the table that the design does not have, and runs of the design without a row
 in an arm, are named on stderr and in the result.
@@ -175,6 +179,12 @@ def score(df, dataset, data_dir, rollup, keep=None, candidates=False):
         out["precision_precursor_centred"] = metrics.precision(centred, groups)
         out["identified_per_run"] = metrics.identified_per_run(df, runs)
         out["null_calls"] = metrics.null_calls(M, groups)
+    elif dataset["design"] == "labelled":
+        level_of = {r["run"]: r["level"] for r in dataset["runs"]}
+        replicate_of = {r["run"]: r.get("replicate", r["run"]) for r in dataset["runs"]}
+        out["labelled"] = metrics.labelled(df, runs, level_of, replicate_of,
+                                           dataset["reference_channel"], dataset["ratio_channel"])
+        out["identified_per_run"] = metrics.identified_per_run(df, runs)
     elif dataset["design"] == "absence":
         levels = metrics.ABSENCE_Q_LEVELS if candidates else ()
         view = "candidates before acceptance and peak claims" if candidates else "reported values"

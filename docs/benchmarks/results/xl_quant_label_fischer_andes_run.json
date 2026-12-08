@@ -1,0 +1,257 @@
+{
+ "dataset": "label_fischer",
+ "andes": "andes 0.4.0",
+ "commit": "5e711d66",
+ "binary_sha256": "26a452ebf5bb54e53c999eb2b42dbc34dff455622dd1dcbfae655563a4cb4cb6",
+ "build": "cargo build --release --locked -p andes --features thermo (rustc 1.88.0)",
+ "date": "2026-12-08",
+ "host": {
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "logical_cores": 4,
+  "memory_gb": 15.7,
+  "memory_limit_gb": 13.35,
+  "os": "Ubuntu 24.04.5 LTS, Linux 6.18.44-fc-v1362",
+  "shared_reference_vm": false
+ },
+ "measurement": "wall time, user+system CPU and peak RSS from getrusage of the child (ru_maxrss), with VmRSS sampled every 5 s; not /usr/bin/time -v",
+ "workarounds_and_deviations": [
+  "--model hcd_qexactive_tryp in every arm is a workaround: on these CID spectra with FTMS MS2 andes selects the ion-trap CID model and identifies almost nothing (a model-routing bug, to be fixed separately).",
+  "--xl-fdr 0.1 in rounds 3 and 4 deviates from the default 0.01: with 43 target intra residue pairs the residue-pair q-value cannot fall below 2/31 = 0.0645 (at least 2 false pairs, MIN_FALSE, with a suffix minimum), so at 0.01 or 0.05 nothing is quantified (round 2). 0.1 was set from that, not from the quantification results.",
+  "Liso adds --isotope-error=-1..2 (the cross-link default is 0..2): a tuned arm, chosen after round 1 showed precursor monoisotope errors. Offsets reaching -4 are never used with this family (d0 and d4 would alias).",
+  "N12 (BS3; BS3-d12) is a null control: no d12 reagent was used, so every d12 identification and value is false.",
+  "--threads 2 (the host has 4) because of the host's memory limit; see the OOM-killed arms.",
+  "Nothing was tuned on the quantification results."
+ ],
+ "rounds": [
+  {
+   "round": "1",
+   "commit": "743d8125",
+   "note": null,
+   "arms": [
+    {
+     "arm": "L_t4_oom",
+     "rescore": false,
+     "xl_fdr": 0.01,
+     "threads": 4,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": -9,
+     "wall_s": 261.0,
+     "cpu_s": 911.2,
+     "max_rss_gb": 13.3,
+     "outcome": "OOM-killed (SIGKILL) in the DSS-d4 search at --threads 4; session memory limit about 13.35 GiB",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --threads 4 --output-pin $XLBENCH_DATA/results/label_fischer/L_t4_oom/L_t4_oom.pin"
+    },
+    {
+     "arm": "L_norescore",
+     "rescore": false,
+     "xl_fdr": 0.01,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 477.2,
+     "cpu_s": 905.6,
+     "max_rss_gb": 12.39,
+     "outcome": "completed; xl-quant warned nothing to quantify (no residue pair at q <= 0.01)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L_norescore/L_norescore.pin"
+    },
+    {
+     "arm": "Liso_norescore",
+     "rescore": false,
+     "xl_fdr": 0.01,
+     "threads": 2,
+     "tuned": true,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 510.3,
+     "cpu_s": 970.6,
+     "max_rss_gb": 12.47,
+     "outcome": "completed (tuned arm); nothing to quantify",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --isotope-error=-1..2 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/Liso_norescore/Liso_norescore.pin"
+    },
+    {
+     "arm": "N12_r1_stopped",
+     "rescore": null,
+     "xl_fdr": null,
+     "threads": null,
+     "tuned": false,
+     "null_control": true,
+     "model_workaround": true,
+     "exit": null,
+     "wall_s": null,
+     "cpu_s": null,
+     "max_rss_gb": null,
+     "outcome": "stopped by hand before it produced output (no directory kept)",
+     "command": null
+    }
+   ]
+  },
+  {
+   "round": "2",
+   "commit": "743d8125",
+   "note": null,
+   "arms": [
+    {
+     "arm": "L_rescore_q01",
+     "rescore": true,
+     "xl_fdr": 0.01,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 494.4,
+     "cpu_s": 885.7,
+     "max_rss_gb": 12.5,
+     "outcome": "completed; CSM level fine but every intra residue pair has q = 2/31 = 0.0645, so xl-quant warned nothing to quantify; led to --xl-fdr 0.1 in rounds 3 and 4",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L_rescore_q01/L_rescore_q01.pin"
+    }
+   ]
+  },
+  {
+   "round": "3",
+   "commit": "6ac0b497",
+   "note": null,
+   "arms": [
+    {
+     "arm": "L_r3_t2_oom",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": -9,
+     "wall_s": 844.3,
+     "cpu_s": 1250.6,
+     "max_rss_gb": 13.28,
+     "outcome": "OOM-killed (SIGKILL) in xl-quant at --threads 2: both linkers' candidate tables stayed allocated through quantification (fixed by 8c37ba0e)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L_r3_t2_oom/L_r3_t2_oom.pin"
+    },
+    {
+     "arm": "L_r3_t1_killed",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 1,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": -9,
+     "wall_s": 2453.5,
+     "cpu_s": 2404.3,
+     "max_rss_gb": 13.26,
+     "outcome": "OOM-killed (SIGKILL) in xl-quant at --threads 1 after 2453 s",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 1 --output-pin $XLBENCH_DATA/results/label_fischer/L_r3_t1_killed/L_r3_t1_killed.pin"
+    },
+    {
+     "arm": "L_r3_t1b_stopped",
+     "rescore": null,
+     "xl_fdr": null,
+     "threads": null,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": null,
+     "wall_s": null,
+     "cpu_s": null,
+     "max_rss_gb": null,
+     "outcome": "stopped by hand",
+     "command": null
+    },
+    {
+     "arm": "Liso_r3_stopped",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": true,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 143,
+     "wall_s": 9.7,
+     "cpu_s": 16.5,
+     "max_rss_gb": 0.32,
+     "outcome": "stopped by hand after 10 s",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --isotope-error=-1..2 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/Liso_r3_stopped/Liso_r3_stopped.pin"
+    }
+   ]
+  },
+  {
+   "round": "3b",
+   "commit": null,
+   "note": "built from an uncommitted work tree between 0faa9c50 and 8c37ba0e; not reproducible from a commit",
+   "arms": [
+    {
+     "arm": "L_r3b",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1024.0,
+     "cpu_s": 1872.1,
+     "max_rss_gb": 7.57,
+     "outcome": "completed; first nine-raw L run after the memory fix; superseded by round 4",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L_r3b/L_r3b.pin"
+    }
+   ]
+  },
+  {
+   "round": "4",
+   "commit": "5e711d66",
+   "note": null,
+   "arms": [
+    {
+     "arm": "L",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1139.3,
+     "cpu_s": 2090.0,
+     "max_rss_gb": 7.6,
+     "outcome": "completed (exit 0); 307 labelled precursor values, 378 quantified channel values, 102 ratios; DSS-d4 shift -13.76 s pooled (93 links)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L/L.pin"
+    },
+    {
+     "arm": "Liso",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": true,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1159.8,
+     "cpu_s": 2140.6,
+     "max_rss_gb": 7.65,
+     "outcome": "completed (exit 0); 313 labelled precursor values, 352 quantified channel values, 92 ratios; DSS-d4 shift -13.96 s pooled (86 links)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --isotope-error=-1..2 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/Liso/Liso.pin"
+    },
+    {
+     "arm": "N12",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": true,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1050.5,
+     "cpu_s": 1920.4,
+     "max_rss_gb": 7.45,
+     "outcome": "completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d12' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/N12/N12.pin"
+    }
+   ]
+  }
+ ]
+}

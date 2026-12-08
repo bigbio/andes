@@ -1103,6 +1103,202 @@ def xlf_rule(data):
     return table(header, ["left"] + ["right"] * 4, rows)
 
 
+XLQ_LABEL_LEVELS = (("0", "1:1"), ("1", "1:2"), ("2", "1:4"))
+
+
+def xlq_label_runs(data):
+    """Every andes search of the labelled BS3-d0/d4 design (results/xl_quant_label_fischer_andes_run.json),
+    failed and superseded ones included, with the settings that differ between them."""
+    run = data["xl_quant_label_fischer_andes_run"]
+    rows = []
+    for r in run["rounds"]:
+        for a in r["arms"]:
+            kind = "null control" if a["null_control"] else ("tuned" if a["tuned"] else "default")
+            rescore = "—" if a["rescore"] is None else ("yes" if a["rescore"] else "no")
+            wall = None if a["wall_s"] is None else a["wall_s"] / 60
+            cpu = None if a["cpu_s"] is None else a["cpu_s"] / 60
+            rows.append([r["round"], r["commit"] or "uncommitted", f"`{a['arm']}`", kind, rescore, fmt(a["xl_fdr"]),
+                         fmt(a["threads"]), fmt(a["exit"]), fmt(wall, ".1f"), fmt(cpu, ".1f"),
+                         fmt(a["max_rss_gb"], ".1f"), a["outcome"] or "—"])
+    header = ["round", "commit", "arm", "arm kind", "`--rescore`", "`--xl-fdr`", "threads", "exit", "wall (min)",
+              "CPU (min)", "peak memory (GB)", "outcome"]
+    return table(header, ["left"] * 4 + ["left", "right", "right", "right", "right", "right", "right", "left"], rows)
+
+
+def xlq_label_identification(data):
+    """Cross-link matches and residue pairs of each labelled search, per linker form, with the
+    entrapment matches (E. coli proteins, all false)."""
+    d = data["xl_quant_label_fischer_andes"]
+    rows = []
+    groups = [("arms", d["arms"]), ("null", d["null"]), ("search_only", d["search_only"])]
+    for _, arms in groups:
+        for name, a in arms.items():
+            i = a["identification"]
+            per = i["csm_intra_by_linker"]
+
+            def ttd(c):
+                return f"{c['TT']} / {c['TD']} / {c['DD']}"
+            forms = "; ".join(f"{lk}: {ttd(v['q0.01'])}" for lk, v in per.items())
+            rp = i["residue_pair_intra"]
+            ent = i["entrapment_csm"]
+            rows.append([f"`{name}`", ttd(i["csm_intra"]["q0.01"]), forms, ttd(i["csm_intra"]["q0.05"]),
+                         fmt(rp["all"]["TT"]), fmt(rp["lowest_q"], ".4f"), fmt(rp["q0.01"]["TT"]),
+                         fmt(rp.get("q0.065", {}).get("TT")), fmt(rp["q0.1"]["TT"]),
+                         f"{ent['q0.01']['entrapment']} of {ent['q0.01']['tt']:,}",
+                         f"{ent['q0.05']['entrapment']} of {ent['q0.05']['tt']:,}"])
+    header = ["arm", "intra CSMs at q ≤ 1 % (TT / TD / DD)", "per form at q ≤ 1 %", "intra CSMs at q ≤ 5 %",
+              "target intra residue pairs", "their lowest q", "at q ≤ 0.01", "at q ≤ 0.065", "at q ≤ 0.1",
+              "E. coli CSMs at q ≤ 1 %", "at q ≤ 5 %"]
+    return table(header, ["left"] + ["right"] * 10, rows)
+
+
+def xlq_label_ratio_cells(levels):
+    cells = []
+    for key, _ in XLQ_LABEL_LEVELS:
+        v = levels.get(key)
+        if not v or not v["n"]:
+            cells.append("—")
+            continue
+        rng = v["replicate_median_range"]
+        cells.append(f"{v['median']:+.2f} [{v['iqr'][0]:+.2f}, {v['iqr'][1]:+.2f}] (n {v['n']}; "
+                     f"replicates {rng[0]:+.2f} to {rng[1]:+.2f})")
+    return cells
+
+
+def xlq_label_ratios(data):
+    """Median log2(d4/d0) per mixing level, with the interquartile range, the count and the range
+    of the replicate medians, next to the paper's medians. Expected: 0, 1, 2."""
+    d = data["xl_quant_label_fischer_andes"]
+    rows = []
+    for name, a in d["arms"].items():
+        q = a["quantification"]
+        h = a["harness"]["own"]["labelled"]
+        tag = f"`{name}`" + (" (tuned)" if name.startswith("Liso") else "")
+        views = [("every accepted ratio", q["ratio_levels_accepted"]),
+                 ("harness: site-resolved precursors", h["precursor"]),
+                 ("harness: residue pairs", h["residue_pair"]),
+                 ("residue-pair table, labels on the same number of values", q["residue_pair_table"]["same_values"]),
+                 ("residue-pair table, every quotient", q["residue_pair_table"]["all"])]
+        for view, r in views:
+            fit = r["fit_level_medians"] or {}
+            rows.append([tag, view, *xlq_label_ratio_cells(r["levels"]), fmt(fit.get("slope"), ".2f"),
+                         fmt(fit.get("intercept"), "+.2f")])
+    for tool, m in d["published"]["median_log2_ratio"].items():
+        x = [m[k] for k, _ in XLQ_LABEL_LEVELS]
+        slope = (x[2] - x[0]) / 2
+        icpt = sum(x) / 3 - slope
+        rows.append([f"paper: {tool}", "published medians", *(f"{v:+.2f}" for v in x), f"{slope:.2f}", f"{icpt:+.2f}"])
+    header = ["arm", "values", *(f"d0:d4 {lab} (expected {k})" for k, lab in XLQ_LABEL_LEVELS),
+              "slope on expected", "intercept"]
+    return table(header, ["left", "left", "right", "right", "right", "right", "right"], rows)
+
+
+def xlq_label_channels(data):
+    """Channel values of each labelled search: status per channel, the ratios, and where the
+    retention-time shift of the heavy channel was learnt."""
+    d = data["xl_quant_label_fischer_andes"]
+    rows = []
+    for name, a in list(d["arms"].items()) + list(d["null"].items()):
+        q = a["quantification"]
+        st = q["channel_status"]
+        cells = []
+        for lab, c in st.items():
+            cells.append(f"{lab}: {c.get('identified', 0)} / {c.get('not_quantifiable', 0)} / {c.get('none', 0)}")
+        if "ratios" in q and isinstance(q["ratios"], dict) and "all" in q["ratios"]:
+            ratios = f"{q['ratios']['all']} ({q['ratios']['accepted_site_resolved']} site-resolved)"
+            levels = ", ".join(f"{k} {v}" for k, v in q["rt_shift_level"].items())
+            shift = q["rt_shift_ion_s"]
+            ion = f"{shift['median']:+.1f} s [{shift['iqr'][0]:+.1f}, {shift['iqr'][1]:+.1f}]" if shift["n"] else "—"
+            pooled = sorted({(s["shift_s"], s["links"], s["level"]) for s in q["channel_shifts"]})
+            run_level = "; ".join(f"{sh:+.2f} s from {n} links ({lvl})" for sh, n, lvl in pooled)
+        else:
+            ratios = fmt(q["ratios"]["n"])
+            levels, ion = "—", "—"
+            run_level = "; ".join(sorted({f"{s['shift_s']:+.2f} s from {s['links']} links ({s['level']})"
+                                          for s in q["channel_shifts"]}))
+        rows.append([f"`{name}`", fmt(q["rows"]), *cells, ratios, run_level, levels, ion])
+    header = ["arm", "precursor values (precursor, run)", "light: identified / not quantifiable / none",
+              "heavy: identified / not quantifiable / none", "ratios", "heavy shift per run (level)",
+              "shift level of identified heavy channels", "shift learnt per ion: median [IQR]"]
+    return table(header, ["left", "right", "left", "left", "right", "left", "left", "left"], rows)
+
+
+def xlq_label_checks(data):
+    """The checks of the labelled searches: ratio SE against the replicate scatter, heavy
+    channels that are not quantifiable, elution groups, entrapment, and the values left at the
+    residue-pair q-value floor."""
+    d = data["xl_quant_label_fischer_andes"]
+    rows = []
+    for name, a in d["arms"].items():
+        q = a["quantification"]
+        se = q["se_calibration_accepted"]
+        ov = q["overlap"]
+        load = ov["light_m3_load_on_heavy_m1"]
+        nom = ov["light_m3_load_on_heavy_m1_at_design_ratio"]
+        g = q["elution_groups"]
+        m = g.get("matches_per_group", {})
+        al = g["alignment_from_cross_links"]
+        sds = sorted(v["residual_robust_sd_s"] for v in al["runs"].values() if "residual_robust_sd_s" in v)
+        ent = q["entrapment_features"]
+        cmp_ = q["at_compare_xl_fdr"]
+        rows += [
+            [f"`{name}`", "ratio SE: replicate SD over median reported SE (precursors with a ratio in all 3 runs of a level)",
+             f"median {se['sd_over_se']['median']:.1f} [IQR {se['sd_over_se']['iqr'][0]:.1f}–{se['sd_over_se']['iqr'][1]:.1f}], "
+             f"pooled {se['pooled_sd_over_median_se']:.1f}; {se['precursor_levels']} precursor-levels, replicate SD median "
+             f"{se['replicate_sd']['median']:.3f}, SE median {se['reported_se']['median']:.3f}"],
+            [f"`{name}`", "heavy channels not quantifiable",
+             f"{ov['heavy_not_quantifiable']} of {ov['heavy_identified']} (light {ov['light_not_quantifiable']} of "
+             f"{ov['light_identified']}); by level " + ", ".join(
+                 f"{k}: {v['not_quantifiable']} of {v['heavy']}" for k, v in ov["heavy_not_quantifiable_by_level"].items())
+             + f"; heavy M+0 {ov['heavy_m0_ppm_from_light_m4']['median']:.1f} ppm from the light M+4 (range "
+             f"{ov['heavy_m0_ppm_from_light_m4']['range'][0]:.1f}–{ov['heavy_m0_ppm_from_light_m4']['range'][1]:.1f})"],
+            [f"`{name}`", "light M+3 on the heavy M−1, were it not modelled (heavy channels with both quantities)",
+             f"{load['with_both_quantities']} channels; above {load['limit']}: {load['above_limit']['heavy']}, of them "
+             f"{load['above_limit']['not_quantifiable']} not quantifiable; at or below: {load['at_or_below_limit']['heavy']}, "
+             f"of them {load['at_or_below_limit']['not_quantifiable']}"],
+            [f"`{name}`", "the same at the design's ratio, every heavy channel",
+             f"above {load['limit']}: {nom['above_limit']['not_quantifiable']} of {nom['above_limit']['heavy']} not "
+             f"quantifiable; at or below: {nom['at_or_below_limit']['not_quantifiable']} of {nom['at_or_below_limit']['heavy']}"],
+            [f"`{name}`", "elution groups: gap that joins features",
+             f"{fmt(g.get('gap_s'))} s = peak width from SD {fmt(g.get('peak_sd_s'))} s + 3·√2 × alignment SD "
+             f"{fmt(g.get('alignment_sd_s'))} s; {fmt(g.get('linear_anchors_per_run'))} linear anchors per run"],
+            [f"`{name}`", "elution groups holding separate peaks of one run",
+             f"{m.get('groups_holding_separate_peaks')} of {g['groups']} groups ({m.get('group_runs_holding_separate_peaks')} "
+             f"group-runs; matches more than {fmt(m.get('split_s'))} s apart), {m.get('groups_holding_separate_peaks_of_different_sites')} "
+             f"of them of different sites; {g['groups_with_several_site_candidates']} group with several site candidates"],
+            [f"`{name}`", "cross-link apexes against the reference run, robust line per run",
+             f"residual robust SD {', '.join(f'{x:.0f}' for x in sds)} s (8 runs)"],
+            [f"`{name}`", "entrapment among quantified values",
+             f"{ent['accepted_entrapment']} of {ent['accepted']} accepted values, {ent['residue_pairs_entrapment']} of "
+             f"{ent['residue_pairs']} residue pairs"],
+            [f"`{name}`", f"at a residue-pair q ≤ {cmp_['xl_fdr']:g} instead of 0.1",
+             f"{cmp_['residue_pairs_accepted']} of {q['residue_pairs_accepted']} residue pairs with an accepted value, "
+             f"{cmp_['accepted_values']} values, {cmp_['ratios_accepted']} of {q['ratios']['accepted']} ratios"],
+        ]
+    return table(["arm", "check", "result"], ["left", "left", "left"], rows)
+
+
+def xlq_label_per_run(data):
+    """Residue pairs per run of the labelled design, by mixing level, next to the paper's unique
+    cross-links per run (whose FDR the paper does not report)."""
+    d = data["xl_quant_label_fischer_andes"]
+    rows = []
+    for name, a in d["arms"].items():
+        q = a["quantification"]
+        tag = f"`{name}`" + (" (tuned)" if name.startswith("Liso") else "")
+        for what, key in (("with an accepted value", "residue_pairs_accepted_per_run"),
+                          ("with an accepted ratio", "residue_pairs_with_accepted_ratio_per_run")):
+            rows.append([tag, what, *(", ".join(str(v) for v in q[key][k].values()) for k, _ in XLQ_LABEL_LEVELS),
+                         fmt(q["residue_pairs_accepted"] if key == "residue_pairs_accepted_per_run"
+                             else q["residue_pairs_with_accepted_ratio"])])
+    pub = d["published"]
+    rows.append(["paper (Xi, FDR not reported)", "unique cross-links",
+                 *(", ".join(str(v) for v in pub["unique_cross_links_per_level"][k]) for k, _ in XLQ_LABEL_LEVELS),
+                 fmt(pub["unique_cross_links"])])
+    header = ["arm", "residue pairs", *(f"d0:d4 {lab}, runs I, II, III" for _, lab in XLQ_LABEL_LEVELS), "all runs"]
+    return table(header, ["left", "left", "right", "right", "right", "right"], rows)
+
+
 TABLES = {
     "identification-summary": lambda d: summary(d, "identification"),
     "quantification-summary": lambda d: summary(d, "quantification"),
@@ -1156,6 +1352,12 @@ TABLES = {
     "xl-frag-heldout": lambda d: xlf_runs(d, "heldout"),
     "xl-frag-kinds": xlf_kinds,
     "xl-frag-rule": xlf_rule,
+    "xl-quant-label-runs": xlq_label_runs,
+    "xl-quant-label-identification": xlq_label_identification,
+    "xl-quant-label-ratios": xlq_label_ratios,
+    "xl-quant-label-per-run": xlq_label_per_run,
+    "xl-quant-label-channels": xlq_label_channels,
+    "xl-quant-label-checks": xlq_label_checks,
 }
 
 

@@ -642,12 +642,20 @@ fn sanitize_thermo_peaks(pairs: Vec<(f64, f32)>) -> Vec<(f64, f32)> {
 
 fn scan_activation(raw: &RawSpectrum) -> Option<ActivationMethod> {
     let d = raw.precursor()?.activation().dissociation_method();
+    activation_of(d, raw.filter_string())
+}
+
+/// The activation of an MSn scan whose bridge dissociation is `d` and whose scan filter is
+/// `filter`. The RawFileReader bridge has no PQD and reports it as an unknown dissociation,
+/// so an unknown one is read as PQD when the last reaction of the filter is `@pqd`.
+fn activation_of(d: DissociationMethod, filter: Option<&str>) -> Option<ActivationMethod> {
+    if d == DissociationMethod::Unknown {
+        return filter
+            .is_some_and(crate::mzml::filter_last_reaction_is_pqd)
+            .then_some(ActivationMethod::PQD);
+    }
     let electron = matches!(d.0, 4 | 8 | 16);
-    if electron
-        && raw
-            .filter_string()
-            .is_some_and(crate::mzml::filter_has_supplemental_collision)
-    {
+    if electron && filter.is_some_and(crate::mzml::filter_has_supplemental_collision) {
         return map_dissociation(DissociationMethod::ETHCD);
     }
     map_dissociation(d)
@@ -879,6 +887,27 @@ mod tests {
             );
         }
         assert_eq!(map_dissociation(DissociationMethod(0)), None);
+    }
+
+    #[test]
+    fn an_unknown_dissociation_with_a_pqd_filter_is_pqd() {
+        let pqd = "ITMS + c NSI d w Full ms2 445.12@pqd35.00 [110.00-1790.00]";
+        let cid = "ITMS + c NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]";
+        assert_eq!(
+            activation_of(DissociationMethod::Unknown, Some(pqd)),
+            Some(ActivationMethod::PQD)
+        );
+        assert_eq!(activation_of(DissociationMethod::Unknown, Some(cid)), None);
+        assert_eq!(activation_of(DissociationMethod::Unknown, None), None);
+        assert_eq!(
+            activation_of(DissociationMethod::CID, Some(pqd)),
+            Some(ActivationMethod::CID)
+        );
+        assert_eq!(
+            activation_of(DissociationMethod::HCD, None),
+            Some(ActivationMethod::HCD)
+        );
+        assert_eq!(activation_of(DissociationMethod::MPD, Some(pqd)), None);
     }
 
     #[test]

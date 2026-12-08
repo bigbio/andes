@@ -6,7 +6,7 @@ use std::io::Cursor;
 use model::{ActivationMethod, Spectrum};
 
 use super::*;
-use crate::mzml::{filter_has_supplemental_collision, MzMLReader};
+use crate::mzml::{filter_has_supplemental_collision, filter_last_reaction_is_pqd, MzMLReader};
 
 fn spectrum_xml_with_activation(activation_cv: Option<&str>) -> String {
     let mz_b64 = encode_f64_b64(&[100.0]);
@@ -173,6 +173,29 @@ fn supplemental_collision_read_from_the_filter_chain() {
         "",
     ] {
         assert!(!filter_has_supplemental_collision(f), "{f}");
+    }
+}
+
+#[test]
+fn pqd_is_read_from_the_last_reaction_of_the_filter() {
+    for f in [
+        "ITMS + c NSI d w Full ms2 445.12@pqd35.00 [110.00-1790.00]",
+        "ITMS + c NSI d Full ms2 445.12@PQD35.00 [110.00-1790.00]",
+        "FTMS + p NSI Full ms3 800.40@cid35.00 445.12@pqd35.00 [100.00-1000.00]",
+    ] {
+        assert!(filter_last_reaction_is_pqd(f), "{f}");
+    }
+    for f in [
+        "FTMS + p NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]",
+        "ITMS + c NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]",
+        "FTMS + p NSI d Full ms2 445.12@hcd30.00 [100.00-2000.00]",
+        "FTMS + p NSI Full ms3 800.40@pqd35.00 445.12@cid35.00 [100.00-1000.00]",
+        "ITMS + c NSI d Full ms2 445.12@etd100.00@cid35.00 [50.00-1315.00]",
+        "FTMS + p NSI Full ms [350.00-1800.00]",
+        "pqd 445.12@pqd35.00",
+        "",
+    ] {
+        assert!(!filter_last_reaction_is_pqd(f), "{f}");
     }
 }
 

@@ -146,32 +146,27 @@ pub(crate) fn detect_inputs(
     }
 
     let metadataless = !instrument_was_detected && maybe_peak_evidence;
-    let cid_cross_check = peak_cross_check_applies(
-        requested.or(detected_activation),
-        detected_instrument,
-        cli.fragment_tol_ppm,
+    let routed = requested.or(detected_activation);
+    let cid_cross_check =
+        peak_cross_check_applies(routed, detected_instrument, cli.fragment_tol_ppm);
+    let peak_evidence = sample_evidence(
+        probes.sample.as_deref(),
+        routed,
+        metadataless,
+        cid_cross_check,
     );
-    let peak_evidence = if metadataless || cid_cross_check {
-        let ev = probes
-            .sample
-            .as_deref()
-            .map(input::infer_fragment_resolution);
-        if let Some(e) = ev.as_ref().filter(|_| metadataless) {
-            log::info!(
-                target: "acquisition",
-                "no analyzer metadata; fragment resolution from the peaks: {} -> {}",
-                e.describe(),
-                match e.high_res {
-                    Some(true) => "high resolution (HCD high-res model)",
-                    Some(false) => "low resolution",
-                    None => "undecided",
-                }
-            );
-        }
-        ev
-    } else {
-        None
-    };
+    if let Some(e) = peak_evidence.as_ref().filter(|_| metadataless) {
+        log::info!(
+            target: "acquisition",
+            "no analyzer metadata; fragment resolution from the peaks: {} -> {}",
+            e.describe(),
+            match e.high_res {
+                Some(true) => "high resolution (HCD high-res model)",
+                Some(false) => "low resolution",
+                None => "undecided",
+            }
+        );
+    }
     let acquisition = Acquisition::resolve(
         detected_activation,
         detected_instrument,
@@ -281,6 +276,27 @@ pub(super) fn detected_acquisition(
         );
     }
     (activation, analyser)
+}
+
+/// The fragment resolution read from the spectrum `sample`, when the run has no analyser
+/// metadata (`metadataless`) or the analyser cross-check of the `routed` activation applies
+/// (`cid_cross_check`), else `None`. For the cross-check only the sampled spectra of the routed
+/// activation count (PQD counted as CID; all of them when none records an activation);
+/// otherwise the whole sample does.
+pub(super) fn sample_evidence(
+    sample: Option<&[model::Spectrum]>,
+    routed: Option<ActivationMethod>,
+    metadataless: bool,
+    cid_cross_check: bool,
+) -> Option<input::ResolutionEvidence> {
+    if !(metadataless || cid_cross_check) {
+        return None;
+    }
+    let sample = sample?;
+    Some(match routed.filter(|_| cid_cross_check) {
+        Some(a) => input::infer_fragment_resolution_of(sample, a),
+        None => input::infer_fragment_resolution(sample),
+    })
 }
 
 /// What input detection reads from the spectrum files.

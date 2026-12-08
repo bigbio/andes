@@ -158,3 +158,19 @@ fn a_file_without_a_tally_keeps_its_recorded_analyser() {
     let empty = AcquisitionMetadata::from_tally(Ms2Tally::default());
     assert_eq!(empty.for_activation(HCD), (None, None));
 }
+
+#[test]
+fn pqd_read_from_the_thermo_filter_keeps_an_ion_trap_run_on_the_ion_trap() {
+    let pqd_it = "ITMS + c NSI d w Full ms2 445.12@pqd35.00 [110.00-1790.00]";
+    let recovered =
+        crate::mzml::filter_last_reaction_is_pqd(pqd_it).then_some(ActivationMethod::PQD);
+    assert_eq!(recovered, Some(ActivationMethod::PQD));
+    let t = tally(&[(recovered, ION_TRAP, 60), (CID, ORBITRAP, 4)]);
+    assert_eq!(t.dominant(), (recovered, ION_TRAP));
+    assert_eq!(t.cid_analyser_split(), Some((60, 4)));
+    let meta = AcquisitionMetadata::from_tally(t);
+    assert_eq!(meta.for_activation(CID), (recovered, ION_TRAP));
+    assert_eq!(meta.for_activation(None), (recovered, ION_TRAP));
+    let unrecovered = tally(&[(None, ION_TRAP, 60), (CID, ORBITRAP, 4)]);
+    assert_eq!(unrecovered.analyser_of(CID), ORBITRAP);
+}

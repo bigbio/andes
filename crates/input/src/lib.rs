@@ -21,7 +21,8 @@ pub mod sciex;
 pub mod uniprot;
 
 pub use resolution::{
-    infer_fragment_resolution, sample_mzml_ms2_meta, Ms2MetaSample, ResolutionEvidence,
+    infer_fragment_resolution, infer_fragment_resolution_of, sample_mzml_ms2_meta, Ms2MetaSample,
+    ResolutionEvidence,
 };
 pub use annotations::entries::{
     add_site_knockoffs, build_entry, knockoff_annotations, KnockoffOptions, SiteKnockoffStats,

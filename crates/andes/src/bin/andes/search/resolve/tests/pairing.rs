@@ -1,7 +1,8 @@
 //! Regression tests of the analyser an explicit `--fragmentation` is paired with on a Thermo
 //! .raw tally whose dominant activation was read in another analyser than the scans of the
 //! explicit one: the acquisition and the routed model follow the scans of the explicit
-//! activation, as input detection and model resolution compute them.
+//! activation, as input detection and model resolution compute them. Also the peak cross-check
+//! of CID read in the Orbitrap, which reads only the sampled spectra of the routed activation.
 
 use std::path::Path;
 
@@ -9,11 +10,13 @@ use input::acquisition::{AcquisitionMetadata, Ms2Tally};
 use model::enzyme::Enzyme;
 use model::{ActivationMethod, InstrumentType};
 
-use super::inputs::detected_acquisition;
+use super::inputs::{detected_acquisition, sample_evidence};
 use super::scorer::routed_selection;
 use crate::acquisition::Acquisition;
 use crate::cli::{Fragmentation, Protocol};
-use crate::models::load_param_from_store;
+use crate::models::{
+    cli_fragmentation_to_activation_opt, load_param_from_store, peak_cross_check_applies,
+};
 
 const CID: ActivationMethod = ActivationMethod::CID;
 const HCD: ActivationMethod = ActivationMethod::HCD;
@@ -33,17 +36,30 @@ fn raw(scans: &[(ActivationMethod, InstrumentType, usize)]) -> AcquisitionMetada
 /// The model id and the resolution class of a tryptic run of `meta` with `fragmentation`,
 /// resolved as `detect_inputs` and `resolve_scoring_model` do.
 fn resolve(meta: &AcquisitionMetadata, fragmentation: Fragmentation) -> (String, bool) {
+    resolve_with_sample(meta, fragmentation, None)
+}
+
+/// [`resolve`] with a spectrum sample of the first input for the peak cross-check, its
+/// evidence read as `detect_inputs` reads it.
+fn resolve_with_sample(
+    meta: &AcquisitionMetadata,
+    fragmentation: Fragmentation,
+    sample: Option<&[model::Spectrum]>,
+) -> (String, bool) {
     let file = Path::new("run.raw");
     let detected = detected_acquisition(meta, fragmentation, file);
+    let routed = cli_fragmentation_to_activation_opt(fragmentation).or(detected.0);
+    let cross_check = peak_cross_check_applies(routed, detected.1, None);
+    let evidence = sample_evidence(sample, routed, false, cross_check);
     let acquisition = Acquisition::resolve(
         detected.0,
         detected.1,
         None,
         None,
-        None,
+        evidence,
         input::Ms2MetaSample::default(),
     )
-    .with_raw_file(true);
+    .with_raw_file(meta.tally.is_some());
     let (activation, instrument) = routed_selection(
         detected,
         fragmentation,
@@ -123,4 +139,96 @@ fn an_mzml_without_a_tally_keeps_its_recorded_analyser() {
         detected_acquisition(&meta, Fragmentation::Hcd, Path::new("run.mzML")),
         (Some(CID), Some(ION_TRAP))
     );
+}
+
+/// `n` MS2 spectra of `activation` with 30 fragments of random m/z, each with its first 13C
+/// isotope peak 1.00335 Da above when `isotopes` (Orbitrap-like), and 60 random peaks of noise.
+fn spectra(
+    activation: ActivationMethod,
+    n: usize,
+    isotopes: bool,
+    seed: u64,
+) -> Vec<model::Spectrum> {
+    let mut state = seed;
+    let mut uniform = move || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    (0..n)
+        .map(|_| {
+            let mut peaks: Vec<(f64, f32)> = Vec::new();
+            for _ in 0..30 {
+                let mz = 150.0 + 1200.0 * uniform();
+                peaks.push((mz, 1000.0));
+                if isotopes {
+                    peaks.push((mz + model::mass::ISOTOPE, 600.0));
+                }
+            }
+            for _ in 0..60 {
+                peaks.push((150.0 + 1200.0 * uniform(), 100.0));
+            }
+            peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+            model::Spectrum {
+                peaks,
+                activation_method: Some(activation),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn ion_trap_cid_with_orbitrap_metadata_is_not_hidden_by_orbitrap_hcd_spectra() {
+    let meta = AcquisitionMetadata::unpaired(Some(CID), Some(ORBITRAP));
+    let mut sample = spectra(CID, 300, false, 3);
+    sample.extend(spectra(HCD, 300, true, 5));
+    let pooled = input::infer_fragment_resolution(&sample);
+    assert_ne!(pooled.high_res, Some(false), "{}", pooled.describe());
+    for fragmentation in [Fragmentation::Auto, Fragmentation::Cid] {
+        assert_eq!(
+            resolve_with_sample(&meta, fragmentation, Some(sample.as_slice())),
+            ("cid_lowres_tryp".to_string(), true)
+        );
+    }
+    let mut few_cid = spectra(CID, 10, false, 3);
+    few_cid.extend(spectra(HCD, 300, true, 5));
+    assert_eq!(
+        resolve_with_sample(&meta, Fragmentation::Auto, Some(few_cid.as_slice())),
+        ("hcd_qexactive_tryp".to_string(), true)
+    );
+}
+
+#[test]
+fn orbitrap_cid_is_not_rerouted_by_ion_trap_etd_spectra() {
+    let meta = AcquisitionMetadata::unpaired(Some(ActivationMethod::ETD), Some(ORBITRAP));
+    let mut sample = spectra(CID, 100, true, 7);
+    sample.extend(spectra(ActivationMethod::ETD, 900, false, 11));
+    assert_eq!(
+        resolve_with_sample(&meta, Fragmentation::Cid, Some(sample.as_slice())),
+        ("hcd_qexactive_tryp".to_string(), true)
+    );
+}
+
+/// The evidence `detect_inputs` reads from the sample: none when neither the metadataless
+/// inference nor the cross-check applies, the routed activation's spectra for the
+/// cross-check, and the whole sample for a run without analyser metadata.
+#[test]
+fn the_cross_check_reads_the_routed_activation_and_metadataless_inference_the_whole_sample() {
+    let mut sample = spectra(CID, 300, false, 3);
+    sample.extend(spectra(HCD, 200, true, 5));
+    let read = |metadataless, cross_check| {
+        sample_evidence(
+            Some(sample.as_slice()),
+            Some(CID),
+            metadataless,
+            cross_check,
+        )
+        .map(|e| e.spectra)
+    };
+    assert_eq!(read(false, false), None);
+    assert_eq!(read(false, true), Some(300));
+    assert_eq!(read(true, false), Some(500));
+    assert_eq!(sample_evidence(None, Some(CID), true, true), None);
 }

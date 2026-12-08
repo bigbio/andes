@@ -127,7 +127,7 @@ impl Ms2Tally {
 }
 
 /// The activation model routing keys `activation` by: PQD is keyed as CID.
-fn routing_class(activation: ActivationMethod) -> ActivationMethod {
+pub(crate) fn routing_class(activation: ActivationMethod) -> ActivationMethod {
     match activation {
         ActivationMethod::PQD => ActivationMethod::CID,
         other => other,

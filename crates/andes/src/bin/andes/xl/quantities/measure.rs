@@ -115,7 +115,7 @@ fn params_at(settings: &Settings, scale: PeakScale, window_s: f64) -> LfqParams 
 
 /// The standard deviation of the prior on the apex around a match and the extraction
 /// half-window, both in seconds.
-fn match_prior(settings: &Settings, scale: PeakScale) -> (f64, f64) {
+pub(super) fn match_prior(settings: &Settings, scale: PeakScale) -> (f64, f64) {
     let sd = MATCH_PRIOR_PEAK_SDS * scale.sd_s;
     let window = settings
         .rt_window_s

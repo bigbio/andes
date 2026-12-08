@@ -437,7 +437,7 @@ fn an_ion_identified_in_one_channel_is_no_anchor() {
     lib.matches.retain(|m| !(m.ion == 1 && m.channel == 1));
     lib.matches.retain(|m| !(m.ion == 2 && m.channel == 0));
     let ids: Vec<usize> = (0..lib.matches.len()).collect();
-    let found = anchors(&lib, &ids, &[], &settings(Some(f)));
+    let found = anchors(&lib, &ids, &[], SCALE, &settings(Some(f)));
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].ion, 0);
     assert_eq!(found[0].t, light_apex(0) + LIGHT_MATCH_S);
@@ -467,7 +467,7 @@ fn a_shift_is_looked_for_around_the_apexes_of_the_two_channels_features() {
         .iter()
         .map(|m| (Some(feature_at(apex(m))), None))
         .collect();
-    let found = anchors(&lib, &ids, &features, &settings(Some(f)));
+    let found = anchors(&lib, &ids, &features, SCALE, &settings(Some(f)));
     assert_eq!(found[0].t, light_apex(0));
     assert_eq!(found[0].channels, vec![(1, -14.0)]);
 }
@@ -829,7 +829,8 @@ fn a_match_identifies_the_channel_of_the_nearest_row_within_its_window() {
         groups: &fx.groups,
         rows: &fx.rows,
     };
-    let found = identifications(&input, 0, &[0.0, -3.0], 2);
+    let settings = settings(Some(f));
+    let found = identifications(&input, 0, &settings, 2);
     assert_eq!(found.len(), 2);
     assert_eq!((found[0].row, found[0].t_ref), (0, light_apex(0)));
     assert_eq!(
@@ -846,7 +847,7 @@ fn a_match_identifies_the_channel_of_the_nearest_row_within_its_window() {
         vec![None, Some(ChannelId { best: 3, n_csms: 1 })],
         "the match 60 s on is nearer the second row but outside its window"
     );
-    assert!(identifications(&input, 1, &[0.0, -3.0], 2).is_empty());
+    assert!(identifications(&input, 1, &settings, 2).is_empty());
 }
 
 /// Replicates of a noisy d4 pair at H:L 1:2 for the error of its ratio.
@@ -927,7 +928,8 @@ fn a_row_whose_peak_is_another_groups_identifies_nothing() {
         groups: &fx.groups,
         rows: &fx.rows,
     };
-    let found = identifications(&input, 0, &[0.0, -3.0], 2);
+    let settings = settings(Some(f));
+    let found = identifications(&input, 0, &settings, 2);
     assert_eq!(found.len(), 1, "only the row that keeps the peak");
     assert_eq!(found[0].row, 1);
     assert_eq!(
@@ -1161,3 +1163,6 @@ fn a_row_without_a_fit_has_no_shift() {
         );
     }
 }
+
+#[path = "labelled_own_shift.rs"]
+mod own_shift;

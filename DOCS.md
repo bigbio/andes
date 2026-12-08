@@ -2280,19 +2280,25 @@ share in the weaker channel. Then:
   identified in channel 1 and in another channel gives that channel one shift, profiled on the
   run's MS1 with both channels in the envelope model, within 3 elution-peak standard deviations
   of the difference between the apexes of the ion's own features in the two channels (or of
-  its matches' retention times where a feature's isotope pattern does not fit). A channel with
+  its matches' retention times where a feature's isotope pattern does not fit): the
+  best-scoring channel-1 match and the other channel's match nearest it. An ion gives no shift
+  for a channel when a channel-1 match on another elution peak of the ion, such as another
+  site isomer, lies nearer that channel's match. A channel with
   20 or more such links in the run takes their median (level `run`). A run with fewer takes the
   median over the links of all runs of the search when those are 20 or more (level `pooled`),
   and otherwise keeps 0 (level `none`). The log has one line per run
   (`run: channel RT shifts: DSS-d4 -2.85 s from 57 links identified in both channels`, or the
   pooled shift with the links of all runs and of this run). A family without deuterium
   co-elutes and is not fitted, with one line for the search. The elution groups of a family are
-  formed on channel 1's time, at the run's shift.
+  formed on channel 1's time. A feature is put there at its ion's own profiled shift when, so
+  shifted, it lies within one elution peak (the full width at half maximum, the grouping gap of
+  one run) of where that shift was profiled, and at the run's shift otherwise. So an ion whose
+  shift was profiled forms one group of its channels even in a run without a run or pooled
+  shift, and another site isomer of the ion keeps its own group.
 - **Joint fit.** Each row, one charge of an elution group in one run, is fitted once over the
   whole envelope of the cross-link with all channels in the model, each at its shifted apex.
-  When every channel of the row is identified, a channel is fitted at the ion's own profiled
-  shift (level `ion`) where it has one, its first channel was placed within the row's
-  extraction window and the channel's best match lies within that window of the shifted apex;
+  A channel is fitted at the ion's own profiled shift (level `ion`) when the ion has one and
+  the row's apex lies within one elution peak of where it was profiled, identified or not;
   otherwise at the run's shift and level.
   A channel's envelope comes from the elemental formula of the cross-link with its form's heavy
   atoms, and its lower isotopologues (one or two label atoms short) from
@@ -2303,7 +2309,8 @@ share in the weaker channel. Then:
   on most Orbitrap scans, and the fit tells them apart by their envelopes, not by m/z.
 - **Only identified channels are quantified.** A channel has a value in a row when a match of
   its form identifies the ion in that run within the row's extraction window, after the
-  channel's shift. A channel without an identification stays in the fit, so its signal is not
+  match's shift (the ion's own on the elution peak it was profiled at, as for the groups, else
+  the run's). A channel without an identification stays in the fit, so its signal is not
   read as another channel's, but its row has no status, quantity or ratio. There is no match
   between channels.
 - **Raw values.** Quantities and ratios are not normalised between channels or runs.

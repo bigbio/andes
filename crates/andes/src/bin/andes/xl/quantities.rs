@@ -253,8 +253,9 @@ fn common_time_scale(
 }
 
 /// The features of the matches whose isotope pattern fits, each apex on the time of the first
-/// channel of its run (`measure::Matched::shifts`); their place on the common time scale is set
-/// once the runs are aligned.
+/// channel of its run less the shift of the match at that apex (`labelled::RunTime::shift`: the
+/// ion's own where the apex lies on the elution peak it was profiled at, else the run's or the
+/// pooled one); their place on the common time scale is set once the runs are aligned.
 fn peaks_of(
     lib: &library::Library,
     matched: &measure::Matched,
@@ -266,13 +267,9 @@ fn peaks_of(
         .enumerate()
         .filter_map(|(i, (m, (feature, _)))| {
             let f = feature.as_ref().filter(|f| settings.fits(f))?;
-            let shift = matched
-                .shifts
-                .get(m.run)
-                .and_then(Option::as_ref)
-                .and_then(|s| s.shift_s.get(m.channel))
-                .copied()
-                .unwrap_or(0.0);
+            let shift = labelled::RunTime::of(matched, m.run)
+                .shift(m.ion, m.channel, f.apex_rt)
+                .shift_s;
             Some(groups::Peak {
                 matched: i,
                 ion: m.ion,

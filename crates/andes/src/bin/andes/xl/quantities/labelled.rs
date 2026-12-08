@@ -4,17 +4,23 @@
 //! A deuterated form elutes slightly before the light one, so each run learns the retention-time
 //! shift of every channel from the ions identified in that channel and in the first: the shift
 //! of one ion is profiled with both channels in the model (`quant::label::profile_shift`)
-//! around the apex difference of the ion's own features in the two channels, and the run's
-//! shift is the median of those of its ions once there are enough of them. A run with too few
-//! takes the median over all runs of the search when those are enough (`pool_shifts`).
+//! around the apex difference of the ion's own features in the two channels on one elution
+//! peak (`anchors`), and the run's shift is the median of those of its ions once there are
+//! enough of them. A run with too few takes the median over all runs of the search when those
+//! are enough (`pool_shifts`).
+//!
+//! Every match is put on the time of the first channel at the ion's own shift when the match lies
+//! on the elution peak that shift was profiled at, else at the run's or the pooled shift
+//! (`RunTime::shift`): its feature where its elution group is formed, and the match itself
+//! where it identifies a channel of a row.
 //!
 //! Each row of an identified elution group (one ion in one run) is then fitted once over every
 //! channel (`fit_rows`): the matches of the ion in the run that lie in the row's window
 //! identify its channels, and `quant::label::fit_channels` fits the channels, each at the ion's
-//! own shift when every channel is identified and that shift agrees with the identifications,
-//! else at the run's or the pooled shift, keeping the channels without an identification in the
-//! model without reporting them. A deuterated channel with no shift learnt at any level has no
-//! ratio.
+//! own shift where the row stands for the elution peak that shift was profiled at, else at the
+//! run's or the pooled shift, keeping the channels without an identification in the model
+//! without reporting them.
+//! A deuterated channel with no shift learnt at any level has no ratio.
 
 use std::collections::BTreeMap;
 
@@ -28,7 +34,7 @@ use quant::ms1::Ms1RunIndex;
 use rayon::prelude::*;
 
 use super::family::Family;
-use super::groups::{Group, Peak};
+use super::groups::{gap_s, Group, Peak};
 use super::library::Library;
 use super::measure::{Matched, Measured, PeakScale};
 use super::{accepted, Evidence, Row, Settings};
@@ -37,7 +43,7 @@ use crate::quant::run::RunMs1;
 /// Where the retention-time shift of a channel was learnt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ShiftLevel {
-    /// From the ion itself, identified in every channel of the row.
+    /// From the ion itself, profiled at the elution peak the match or the row lies on.
     Ion,
     /// The median over the links of the run.
     Run,
@@ -157,53 +163,177 @@ fn shift_grid(scale: PeakScale) -> Vec<f64> {
     (-half..=half).map(|k| k as f64 * step).collect()
 }
 
+/// Where match `i` of the library is placed in its run: at the apex of its feature (by match
+/// in `features`) when its isotope pattern fits, else at its retention time.
+fn place_of(lib: &Library, features: &[Measured], settings: &Settings, i: usize) -> f64 {
+    features
+        .get(i)
+        .and_then(|(f, _)| f.as_ref())
+        .filter(|f| settings.fits(f))
+        .map_or(lib.matches[i].rt, |f| f.apex_rt)
+}
+
+/// What puts the matches of one run on the time of the first channel: the run's channel
+/// shifts, with the ions' own, and the width of its elution peaks.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RunTime<'a> {
+    pub(super) shifts: Option<&'a Shifts>,
+    pub(super) scale: Option<PeakScale>,
+}
+
+impl<'a> RunTime<'a> {
+    /// Run `r` of `matched`.
+    pub(super) fn of(matched: &'a Matched, r: usize) -> Self {
+        Self {
+            shifts: matched.shifts.get(r).and_then(Option::as_ref),
+            scale: matched.scales.get(r).copied().flatten(),
+        }
+    }
+
+    /// The shift of a match of ion `ion` in channel `channel` placed at `place` (`place_of`),
+    /// and where it was learnt. The ion's own profiled shift (`Ion`) when the run has one for
+    /// the channel and the place less that shift lies on one elution peak (`one_peak_s`) with
+    /// where the ion's first channel was placed when the shift was profiled (`IonShift::t`):
+    /// the match is then on the peak the shift was profiled at. A match of another peak of the
+    /// ion, such as another site isomer, lies further away and takes, as every other match, the
+    /// run's shift and level, or 0 at level `None` without them. The first channel has shift 0.
+    pub(super) fn shift(&self, ion: usize, channel: usize, place: f64) -> ChannelShift {
+        self.own_or_run(ion, channel, |d| place - d)
+    }
+
+    /// The shift of channel `channel` of a row of ion `ion` whose apex on the first channel's
+    /// time is `t_ref`, and where it was learnt: the ion's own profiled shift (`Ion`) when the
+    /// run has one for the channel and `t_ref` lies on one elution peak (`one_peak_s`) with
+    /// `IonShift::t`, as the row then stands for the peak the shift was profiled at; else the
+    /// run's shift and level, or 0 at level `None` without them. The first channel has shift 0.
+    pub(super) fn row_shift(&self, ion: usize, channel: usize, t_ref: f64) -> ChannelShift {
+        self.own_or_run(ion, channel, |_| t_ref)
+    }
+
+    /// The ion's own shift of `channel` (`Ion`) when `on_first` of it, a time on the first
+    /// channel's time, lies within one elution peak of `IonShift::t`; else `run_shift`.
+    fn own_or_run(
+        &self,
+        ion: usize,
+        channel: usize,
+        on_first: impl Fn(f64) -> f64,
+    ) -> ChannelShift {
+        let Some(run) = self.shifts.filter(|_| channel > 0) else {
+            return self.run_shift(channel);
+        };
+        let near = self.scale.and_then(one_peak_s);
+        let own = run
+            .ions
+            .binary_search_by_key(&ion, |i| i.ion)
+            .ok()
+            .and_then(|k| run.ions.get(k))
+            .and_then(|i| {
+                let d = i.shift_s.get(channel).copied().flatten()?;
+                let gap = near?;
+                ((on_first(d) - i.t).abs() <= gap).then_some(d)
+            });
+        match own {
+            Some(shift_s) => ChannelShift {
+                shift_s,
+                level: ShiftLevel::Ion,
+            },
+            None => self.run_shift(channel),
+        }
+    }
+
+    /// The run's shift of channel `channel` and its level, or 0 at level `None` without them
+    /// and for the first channel.
+    pub(super) fn run_shift(&self, channel: usize) -> ChannelShift {
+        match self.shifts.filter(|_| channel > 0) {
+            Some(run) => ChannelShift {
+                shift_s: run.shift_s.get(channel).copied().unwrap_or(0.0),
+                level: run.level.get(channel).copied().unwrap_or(ShiftLevel::None),
+            },
+            None => ChannelShift {
+                shift_s: 0.0,
+                level: ShiftLevel::None,
+            },
+        }
+    }
+}
+
 /// An ion identified in the first channel and in another one of a run.
 struct Anchor {
     ion: usize,
     /// Where the first channel elutes, in seconds.
     t: f64,
     /// The other channels the ion is identified in, each with where its shift is looked for:
-    /// the place of its own best match (as for `t`) less `t`, in seconds.
+    /// the place of its match paired with the first channel's (as for `t`) less `t`, in seconds.
     channels: Vec<(usize, f64)>,
 }
 
-/// The ions of the matches `ids` of one run identified in the first channel and in at least one
-/// other. Each channel is placed at the apex of the feature of its best match when its isotope
-/// pattern fits, else at the retention time of that match: the ion at its first channel's
-/// place, and each other channel's shift around the difference of the two places.
+/// The distance, in seconds, within which two places of an ion in a run of elution width
+/// `scale` lie on one elution peak: the grouping gap of one run (`groups::gap_s` without an
+/// alignment error), as two features of a run that close are one elution group. `None` for a
+/// scale without a positive peak width.
+fn one_peak_s(scale: PeakScale) -> Option<f64> {
+    Some(gap_s(scale.sd_s, 0.0)).filter(|gap| gap.is_finite() && *gap > 0.0)
+}
+
+/// The ions of the matches `ids` of one run of elution width `scale` identified in the first
+/// channel and in at least one other. Each match is placed at the apex of its feature when its
+/// isotope pattern fits, else at its retention time (`place_of`). The ion is placed at its best
+/// match in the first channel, and each other channel at its match nearest that place, with
+/// its shift looked for around the difference of the two places. A channel gives no anchor when
+/// a match of the first channel on another elution peak (`one_peak_s` from the ion's place)
+/// lies nearer its match: the two matches are then on different peaks of the ion, such as two
+/// site isomers, and their difference is not a shift.
 fn anchors(
     lib: &Library,
     ids: &[usize],
     features: &[Measured],
+    scale: PeakScale,
     settings: &Settings,
 ) -> Vec<Anchor> {
-    let mut by_ion: BTreeMap<usize, BTreeMap<usize, usize>> = BTreeMap::new();
+    let mut by_ion: BTreeMap<usize, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
     for &i in ids {
         let m = &lib.matches[i];
-        let best = by_ion
+        by_ion
             .entry(m.ion)
             .or_default()
             .entry(m.channel)
-            .or_insert(i);
-        if m.score > lib.matches[*best].score {
-            *best = i;
-        }
+            .or_default()
+            .push(i);
     }
-    let place = |i: usize| {
-        features
-            .get(i)
-            .and_then(|(f, _)| f.as_ref())
-            .filter(|f| settings.fits(f))
-            .map_or(lib.matches[i].rt, |f| f.apex_rt)
-    };
+    let place = |i: usize| place_of(lib, features, settings, i);
+    let score = |i: usize| lib.matches[i].score;
+    let peak = one_peak_s(scale);
     by_ion
         .into_iter()
-        .filter_map(|(ion, best)| {
-            let t = place(*best.get(&0)?);
-            let channels: Vec<(usize, f64)> = best
+        .filter_map(|(ion, by_channel)| {
+            let first = by_channel.get(&0)?;
+            let best =
+                first
+                    .iter()
+                    .copied()
+                    .reduce(|kept, i| if score(i) > score(kept) { i } else { kept })?;
+            let t = place(best);
+            let paired = |i: usize| {
+                let p = place(i);
+                !first.iter().any(|&l| {
+                    let at = place(l);
+                    peak.is_some_and(|gap| (at - t).abs() > gap) && (at - p).abs() < (t - p).abs()
+                })
+            };
+            let channels: Vec<(usize, f64)> = by_channel
                 .iter()
                 .filter(|(&c, _)| c != 0)
-                .map(|(&c, &i)| (c, place(i) - t))
+                .filter_map(|(&c, matches)| {
+                    let nearest = matches.iter().copied().reduce(|kept, i| {
+                        let (d, d_kept) = ((place(i) - t).abs(), (place(kept) - t).abs());
+                        if d < d_kept || (d == d_kept && score(i) > score(kept)) {
+                            i
+                        } else {
+                            kept
+                        }
+                    })?;
+                    paired(nearest).then(|| (c, place(nearest) - t))
+                })
                 .collect();
             (!channels.is_empty()).then_some(Anchor { ion, t, channels })
         })
@@ -237,7 +367,7 @@ pub(super) fn learn_shifts(
         widths: DEFAULT_WIDTHS,
     };
     let zeros = vec![0.0; n];
-    let ions: Vec<IonShift> = anchors(lib, ids, features, settings)
+    let ions: Vec<IonShift> = anchors(lib, ids, features, scale, settings)
         .par_iter()
         .filter(|a| lib.ions[a.ion].channels.len() == n)
         .map(|a| {
@@ -431,10 +561,12 @@ fn t_ref(input: &RowInputs<'_>, row: &Row) -> Option<f64> {
 
 /// The identified rows of run `r` that keep their peak, each with the matches that identify
 /// each of its `n` channels: a match of the row's ion in the run identifies its channel when
-/// its retention time, less the channel's shift, lies within the row's half-window of the row's
-/// apex, and that apex is the nearest of the ion's rows in the run. A row whose peak is another
-/// elution group's (`Row::lost_to`) is not among them, so it takes no match from that group.
-fn identifications(input: &RowInputs<'_>, r: usize, shifts: &[f64], n: usize) -> Vec<RowIds> {
+/// its retention time, less the shift of the match (`RunTime::shift`, at its `place_of`), lies
+/// within the row's half-window of the row's apex, and that apex is the nearest of the ion's
+/// rows in the run. A row whose peak is another elution group's (`Row::lost_to`) is not among
+/// them, so it takes no match from that group.
+fn identifications(input: &RowInputs<'_>, r: usize, settings: &Settings, n: usize) -> Vec<RowIds> {
+    let time = RunTime::of(input.matched, r);
     let mut by_ion: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut out: Vec<RowIds> = Vec::new();
     for (k, row) in input.rows.iter().enumerate() {
@@ -457,7 +589,8 @@ fn identifications(input: &RowInputs<'_>, r: usize, shifts: &[f64], n: usize) ->
         let Some(candidates) = by_ion.get(&m.ion) else {
             continue;
         };
-        let t = m.rt - shifts.get(m.channel).copied().unwrap_or(0.0);
+        let place = place_of(input.lib, &input.matched.features, settings, j);
+        let t = m.rt - time.shift(m.ion, m.channel, place).shift_s;
         let Some(&nearest) = candidates.iter().min_by(|&&a, &&b| {
             (out[a].t_ref - t)
                 .abs()
@@ -483,61 +616,27 @@ fn identifications(input: &RowInputs<'_>, r: usize, shifts: &[f64], n: usize) ->
     out
 }
 
-/// The shift of each of the `n` channels of a row of a run whose shifts are `run`, for every
-/// channel after the first. When every channel of the row is identified, a channel takes the
-/// ion's own shift (`Ion`) when the ion's first channel was placed within the row's half-window
-/// of the row's apex and the channel's best identifying match lies within that half-window of
-/// the apex plus the shift; any other channel takes the run's shift and level, or 0 at level
-/// `None` without them.
+/// The shift of each of the `n` channels of a row of a run, for every channel after the first
+/// (`RunTime::row_shift` at the row's apex): the ion's own shift (`Ion`) where the row stands
+/// for the elution peak that shift was profiled at, whichever match is the best of a channel,
+/// else the run's shift and level, or 0 at level `None` without them.
 fn row_shifts(
     input: &RowInputs<'_>,
     found: &RowIds,
-    run: Option<&Shifts>,
+    time: RunTime<'_>,
     n: usize,
 ) -> Vec<Option<ChannelShift>> {
-    let row = &input.rows[found.row];
-    let window = row.spot.window_s;
-    let own = run
-        .filter(|_| found.ids.iter().all(Option::is_some))
-        .and_then(|s| {
-            let k = s.ions.binary_search_by_key(&row.spot.ion, |i| i.ion).ok()?;
-            Some(&s.ions[k])
-        })
-        .filter(|i| (i.t - found.t_ref).abs() <= window);
+    let ion = input.rows[found.row].spot.ion;
     (0..n)
-        .map(|c| {
-            if c == 0 {
-                return None;
-            }
-            let agrees = |d: f64| {
-                found.ids.get(c).copied().flatten().is_some_and(|id| {
-                    (input.lib.matches[id.best].rt - d - found.t_ref).abs() <= window
-                })
-            };
-            let ion = own
-                .and_then(|i| i.shift_s.get(c).copied().flatten())
-                .filter(|&d| agrees(d));
-            Some(match ion {
-                Some(shift_s) => ChannelShift {
-                    shift_s,
-                    level: ShiftLevel::Ion,
-                },
-                None => ChannelShift {
-                    shift_s: run.and_then(|s| s.shift_s.get(c).copied()).unwrap_or(0.0),
-                    level: run
-                        .and_then(|s| s.level.get(c).copied())
-                        .unwrap_or(ShiftLevel::None),
-                },
-            })
-        })
+        .map(|c| (c > 0).then(|| time.row_shift(ion, c, found.t_ref)))
         .collect()
 }
 
 /// The joint fit of every identified row of run `r` over the channels of the family, on the
 /// run's MS1 `ms1`, by row index: each at its member peak's apex, with the shifts of
 /// `row_shifts`, its identified channels fitted freely and the others held in the model. The
-/// matches identify the channels of a row after the run's shifts. Empty without a family or a
-/// peak scale of the run.
+/// matches identify the channels of a row after their own shifts (`identifications`). Empty
+/// without a family or a peak scale of the run.
 pub(super) fn fit_rows_in_run(
     ms1: &Ms1RunIndex,
     r: usize,
@@ -551,18 +650,17 @@ pub(super) fn fit_rows_in_run(
         return Vec::new();
     };
     let n = family.labels.len();
-    let run = input.matched.shifts.get(r).and_then(Option::as_ref);
-    let shifts: Vec<f64> = run.map_or_else(|| vec![0.0; n], |s| s.shift_s.clone());
+    let time = RunTime::of(input.matched, r);
     let params = FitParams {
         tol_ppm: family.tol_ppm,
         widths: DEFAULT_WIDTHS,
     };
-    identifications(input, r, &shifts, n)
+    identifications(input, r, settings, n)
         .into_par_iter()
         .map(|found| {
             let ion = input.rows[found.row].spot.ion;
             let identified: Vec<bool> = found.ids.iter().map(Option::is_some).collect();
-            let row_shifts = row_shifts(input, &found, run, n);
+            let row_shifts = row_shifts(input, &found, time, n);
             let probe_shifts: Vec<f64> = row_shifts
                 .iter()
                 .map(|s| s.map_or(0.0, |s| s.shift_s))

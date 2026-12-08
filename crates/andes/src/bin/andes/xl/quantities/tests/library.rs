@@ -6,7 +6,7 @@ use quant::formula::Formula;
 use xl::crosslinker::Crosslinker;
 
 use super::*;
-use crate::xl::csms::peptidoform;
+use crate::xl::csms::{pair_formula, peptidoform};
 
 fn peptide(sequence: &[u8]) -> Peptide {
     let residues = sequence
@@ -61,6 +61,77 @@ fn the_pair_formula_is_both_peptides_and_the_link() {
         "{} vs {neutral}",
         f.monoisotopic_mass()
     );
+}
+
+/// A reagent without heavy isotopes has one formula for its report and its envelope, so the
+/// envelopes of label-free quantification with such a reagent do not change.
+#[test]
+fn the_envelope_formula_of_an_unlabelled_link_is_the_reported_formula() {
+    let (a, b) = (peptide(b"AAK"), peptide(b"GDK"));
+    for name in ["DSS", "DSSO", "EDC", "DSA", "BS2G"] {
+        let x = linker(name);
+        assert_eq!(
+            envelope_formula(&a, &b, &x),
+            pair_formula(&a, &b, &x),
+            "{name}"
+        );
+    }
+}
+
+/// The six fixed 13C of DSA-13C6 (`H(6) 13C(6) O(2)`) are in its intact mass and not in its
+/// envelope: the envelope is that of DSA's pair less six natural carbons, so its monoisotopic
+/// peak is larger by 1/0.9893^6, 0.9893 being the natural abundance of 12C (IUPAC). The
+/// reported formula counts them as carbon, as it does for DSA.
+#[test]
+fn the_envelope_of_a_13c_labelled_link_leaves_out_its_heavy_carbons() {
+    let (a, b) = (peptide(b"AAK"), peptide(b"GK"));
+    let (light, heavy) = (linker("DSA"), linker("DSA-13C6"));
+    assert_eq!(pair_formula(&a, &b, &heavy), pair_formula(&a, &b, &light));
+    let el = envelope_formula(&a, &b, &light);
+    let eh = envelope_formula(&a, &b, &heavy);
+    assert_eq!(eh.c + 6, el.c);
+    assert_eq!((eh.h, eh.n, eh.o, eh.s), (el.h, el.n, el.o, el.s));
+    let neutral = a.mass() + b.mass() + heavy.intact;
+    assert!(
+        (eh.monoisotopic_mass() + 6.0 * model::mass::C13 - neutral).abs() < 1e-6,
+        "{} vs {neutral}",
+        eh.monoisotopic_mass()
+    );
+    let m0 = |f: &Formula| {
+        let (env, share) = f.envelope_and_share(ENVELOPE_ISOTOPES);
+        env[0] * share
+    };
+    let ratio = m0(&eh) / m0(&el);
+    assert!((ratio - 0.9893_f64.powi(-6)).abs() < 1e-9, "{ratio}");
+    let (traced, _) = traced_envelope(&eh.envelope(ENVELOPE_ISOTOPES));
+    let (folded, _) = traced_envelope(&pair_formula(&a, &b, &heavy).envelope(ENVELOPE_ISOTOPES));
+    assert!(traced[0] > folded[0], "{traced:?} vs {folded:?}");
+}
+
+/// The deuterium of DSS-d4 (`H(6) 2H(4) C(8) O(2)`) and DSS-d12 (`H(-2) 2H(12) C(8) O(2)`) is
+/// in the intact mass and not in the envelope; the reported formula counts it as hydrogen.
+#[test]
+fn the_envelope_of_a_deuterated_link_leaves_out_its_deuterium() {
+    let (a, b) = (peptide(b"AAK"), peptide(b"GK"));
+    let light = linker("DSS");
+    let el = envelope_formula(&a, &b, &light);
+    for (name, d) in [("DSS-d4", 4), ("DSS-d12", 12)] {
+        let heavy = linker(name);
+        assert_eq!(
+            pair_formula(&a, &b, &heavy),
+            pair_formula(&a, &b, &light),
+            "{name}"
+        );
+        let eh = envelope_formula(&a, &b, &heavy);
+        assert_eq!(eh.h + d, el.h, "{name}");
+        assert_eq!((eh.c, eh.n, eh.o, eh.s), (el.c, el.n, el.o, el.s), "{name}");
+        let neutral = a.mass() + b.mass() + heavy.intact;
+        assert!(
+            (eh.monoisotopic_mass() + f64::from(d) * model::mass::H2 - neutral).abs() < 1e-6,
+            "{name}: {} vs {neutral}",
+            eh.monoisotopic_mass()
+        );
+    }
 }
 
 #[test]

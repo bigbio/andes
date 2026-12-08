@@ -286,6 +286,8 @@ pub fn from_reagent(
         ends: parse_ends(spec, sites.unwrap_or(&r.sites))?,
         monolinks,
         label_of: r.label_of.as_deref().map(light_name),
+        aliases: r.aliases.clone(),
+        xlmod: r.xlmod.clone(),
     })
 }
 
@@ -298,6 +300,50 @@ fn light_name(label_of: &str) -> String {
         .find(label_of)
         .or_else(|| table.find_xlmod(label_of))
         .map_or_else(|| label_of.trim().to_string(), |r| r.name.clone())
+}
+
+/// Points the `label_of` of each isotope-labelled linker of `linkers`, the linkers one search
+/// declares, at the declared linker it is a form of, by that linker's name, so that
+/// [`crate::crosslinker::family`] gives a light linker and its labelled forms one key whatever
+/// names their declarations use. A labelled form whose light reagent is not declared keeps
+/// its `label_of`. Run it once on the declared set, before families are looked up.
+pub fn resolve_label_of(linkers: &mut [Crosslinker]) {
+    for i in 0..linkers.len() {
+        if let Some(name) = declared_light(linkers, i) {
+            linkers[i].label_of = Some(name);
+        }
+    }
+}
+
+/// The name of the declared linker that the labelled linker `linkers[i]` is a form of: first
+/// one whose name, alias or XLMOD accession is its `label_of` (a custom light entry with alias
+/// `ML` and a heavy entry with `label_of: ML`); else a declared linker without a label that
+/// is, by its name, an alias or an XLMOD accession, the reagent of the table its `label_of`
+/// names (a custom entry named `BS3` and the table's `DSS-d4`, whose light reagent is `DSS`).
+fn declared_light(linkers: &[Crosslinker], i: usize) -> Option<String> {
+    let light = linkers.get(i)?.label_of.as_deref()?;
+    let others = move || {
+        linkers
+            .iter()
+            .enumerate()
+            .filter(move |&(j, _)| j != i)
+            .map(|(_, x)| x)
+    };
+    if let Some(x) = others().find(|x| x.answers_to(light)) {
+        return Some(x.name.clone());
+    }
+    let table = model::crosslinkers::bundled();
+    let reagent = table.find(light)?;
+    let is_reagent = |x: &Crosslinker| {
+        std::iter::once(&x.name)
+            .chain(&x.aliases)
+            .chain(&x.xlmod)
+            .filter_map(|n| table.find(n).or_else(|| table.find_xlmod(n)))
+            .any(|r| r.name == reagent.name)
+    };
+    others()
+        .find(|x| x.label_of.is_none() && is_reagent(x))
+        .map(|x| x.name.clone())
 }
 
 fn order_doublets(mut c: Cleavage) -> Cleavage {
@@ -588,6 +634,10 @@ fn parse_end(spec: &str, sites: &str, end: &str) -> Result<LinkEnd, XlSpecError>
     }
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "spec/tests/labels.rs"]
+mod label_tests;
 
 #[cfg(test)]
 mod tests {

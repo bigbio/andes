@@ -15,7 +15,7 @@ use xl::decoy::PairClass;
 use super::accept::{self, CohortFdr};
 use super::{Search, Settings, ENVELOPE_ISOTOPES, ISOTOPE_COVERAGE, MAX_ISOTOPES, MIN_ISOTOPES};
 use crate::quant::run::RunMs1;
-pub(crate) use crate::xl::csms::{pair_formula, peptide_formula, side_of, Side};
+pub(crate) use crate::xl::csms::{envelope_formula, peptide_formula, side_of, Side};
 use crate::xl::fdr::XlRun;
 
 /// A cross-linked peptide pair: the linker and both peptides with their modifications.
@@ -187,7 +187,8 @@ impl Builder {
         if ion == next {
             let neutral = pa.peptide.mass() + pb.peptide.mass() + run.linker.intact;
             let (envelope, isotope_share) = traced_envelope(
-                &pair_formula(&pa.peptide, &pb.peptide, &run.linker).envelope(ENVELOPE_ISOTOPES),
+                &envelope_formula(&pa.peptide, &pb.peptide, &run.linker)
+                    .envelope(ENVELOPE_ISOTOPES),
             );
             self.lib.ions.push(Ion {
                 pair,

@@ -172,6 +172,59 @@ fn xl_quantification_is_lfq_with_optional_match_between_runs() {
     assert_eq!(cli.xl_cohort_fdr, None);
 }
 
+/// The `--xl --lfq` refusal keys reagent families on the linkers `search.xl` declares: a heavy
+/// entry that names a custom light entry by its name, an alias or an XLMOD accession is a form
+/// of it, as the table's `BS3-d4` is of a custom entry named `BS3`.
+#[test]
+fn xl_lfq_refuses_the_forms_of_one_declared_reagent_whatever_names_they_use() {
+    let check = |yaml: &str| {
+        let mut cli = args(&["--lfq"]);
+        let v: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        cli.xl = Some(crate::config::mods::xl_set(&v).unwrap());
+        check_flag_combinations(&cli)
+    };
+    let light = "sites: K, intact: {composition: H(10) C(8) O(2)}";
+    let heavy = "sites: K, intact: {composition: H(6) 2H(4) C(8) O(2)}";
+    for (yaml, family) in [
+        (
+            format!("[{{name: BS3, {light}}}, {{name: MyBS3-d4, label_of: BS3, {heavy}}}]"),
+            "BS3 and MyBS3-d4 are forms of one reagent, BS3",
+        ),
+        (
+            format!("[{{name: BS3, {light}}}, BS3-d4]"),
+            "BS3 and DSS-d4 are forms of one reagent, BS3",
+        ),
+        (
+            format!(
+                "[{{name: MyLight, aliases: [ML], {light}}}, \
+                 {{name: MyLight-d4, label_of: ML, {heavy}}}]"
+            ),
+            "MyLight and MyLight-d4 are forms of one reagent, MyLight",
+        ),
+        (
+            format!(
+                "[{{name: MyBS3, xlmod: [XLMOD:02000], {light}}}, \
+                 {{name: MyBS3-d4, label_of: XLMOD:02000, {heavy}}}]"
+            ),
+            "MyBS3 and MyBS3-d4 are forms of one reagent, MyBS3",
+        ),
+    ] {
+        match check(&yaml) {
+            Ok(()) => panic!("{yaml} was accepted"),
+            Err(e) => assert!(e.contains(family), "{yaml}: {e}"),
+        }
+    }
+    for yaml in [
+        format!("[{{name: MyLinker, {light}}}, {{name: Other, {heavy}}}]"),
+        "[BS3, DSSO]".to_string(),
+        format!("[{{name: MyLinker-d4, label_of: MyLinker, {heavy}}}, DSSO]"),
+    ] {
+        if let Err(e) = check(&yaml) {
+            panic!("{yaml} was rejected: {e}");
+        }
+    }
+}
+
 #[test]
 fn xl_quantification_rejects_two_inputs_that_share_a_run_name() {
     let dir = tempfile::tempdir().unwrap();

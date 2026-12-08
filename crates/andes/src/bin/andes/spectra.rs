@@ -818,7 +818,12 @@ pub(crate) fn compare_with_first_input(
             "low"
         }
     };
-    let analyzer_name = |i: Option<InstrumentType>| i.map_or("not recorded", |i| i.name());
+    let label = |path: &Path, i: InstrumentType| {
+        crate::acquisition::analyzer_label(i, input_format_flags(path).1)
+    };
+    let analyzer_name = |path: &Path, i: Option<InstrumentType>| {
+        i.map_or("not recorded", |i| label(path, i))
+    };
     let activation_name = |a: Option<ActivationMethod>| a.map_or("not recorded", |a| a.name());
     if let (Some(a), Some(b)) = (first.1, other.1) {
         if a.is_high_resolution() != b.is_high_resolution() {
@@ -829,10 +834,10 @@ pub(crate) fn compare_with_first_input(
                  separately.",
                 first_path.display(),
                 class(a),
-                a.name(),
+                label(first_path, a),
                 other_path.display(),
                 class(b),
-                b.name(),
+                label(other_path, b),
             ));
         }
     }
@@ -844,8 +849,8 @@ pub(crate) fn compare_with_first_input(
          {}. The run-level model and tolerances come from the first input.",
         other_path.display(),
         first_path.display(),
-        analyzer_name(other.1),
-        analyzer_name(first.1),
+        analyzer_name(other_path, other.1),
+        analyzer_name(first_path, first.1),
         activation_name(other.0),
         activation_name(first.0),
     )))
@@ -881,8 +886,8 @@ mod acquisition_metadata_tests {
             (CID, Some(InstrumentType::LowRes)),
         )
         .unwrap_err();
-        assert!(err.contains("a.mzML is high-resolution MS2"), "{err}");
-        assert!(err.contains("b.mzML is low-resolution MS2"), "{err}");
+        assert!(err.contains("a.mzML is high-resolution MS2 (Orbitrap)"), "{err}");
+        assert!(err.contains("b.mzML is low-resolution MS2 (ion trap)"), "{err}");
         assert!(compare(
             (None, Some(InstrumentType::LowRes)),
             (None, Some(InstrumentType::OrbitrapAstral)),
@@ -902,6 +907,7 @@ mod acquisition_metadata_tests {
             w.contains("b.mzML differs from the first input a.mzML"),
             "{w}"
         );
+        assert!(w.contains("analyzer Astral vs Orbitrap"), "{w}");
         let w = compare(
             (HCD, Some(InstrumentType::QExactive)),
             (CID, Some(InstrumentType::QExactive)),

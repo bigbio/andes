@@ -12,7 +12,7 @@ use super::{RunInputs, ScoringModel};
 use crate::cli::{Cli, FragmentIndexFlag, Protocol};
 use crate::models::{
     cli_fragment_tol_override, cli_fragmentation_to_activation_opt, load_param_from_store,
-    resolve_metadataless_selection, search_aa_set,
+    peak_checked_instrument, resolve_metadataless_selection, search_aa_set,
 };
 
 /// Chooses the scoring model for the detected activation and instrument, and builds the scorer.
@@ -32,6 +32,7 @@ pub(crate) fn resolve_scoring_model(
     let t_phase = std::time::Instant::now();
     let (mut param, routed_activation, routed_instrument, resolved_model_id) = {
         let detected = (detected_activation, detected_instrument);
+        let analyzer = acquisition.analyzer_label().unwrap_or("not recorded");
         let (activation, instrument_opt): (ActivationMethod, Option<InstrumentType>) =
             match detected {
                 (Some(method), Some(inst)) => {
@@ -40,15 +41,15 @@ pub(crate) fn resolve_scoring_model(
                     if chosen != method {
                         log::info!(
                             target: "model",
-                            "auto-detected activation = {} (instrument = {}) from {}, \
+                            "auto-detected activation = {} (MS2 analyzer {}) from {}, \
                              OVERRIDDEN by --fragmentation {}",
-                            method.name(), inst.name(), spectrum_path.display(), chosen.name()
+                            method.name(), analyzer, spectrum_path.display(), chosen.name()
                         );
                     } else {
                         log::info!(
                             target: "model",
-                            "auto-detected activation = {} (instrument = {}) from {}",
-                            method.name(), inst.name(), spectrum_path.display()
+                            "auto-detected activation = {} (MS2 analyzer {}) from {}",
+                            method.name(), analyzer, spectrum_path.display()
                         );
                     }
                     (chosen, Some(inst))
@@ -62,9 +63,9 @@ pub(crate) fn resolve_scoring_model(
                     });
                     log::info!(
                         target: "model",
-                        "instrument = {} from {}, no activation recorded; \
+                        "MS2 analyzer {} from {}, no activation recorded; \
                          activation = {} [{}]",
-                        inst.name(),
+                        analyzer,
                         spectrum_path.display(),
                         chosen.name(),
                         if explicit.is_some() {
@@ -83,6 +84,17 @@ pub(crate) fn resolve_scoring_model(
                     acquisition.inferred_high_res(),
                 ),
             };
+        let instrument_opt = if cli.model_id_override.is_some() {
+            instrument_opt
+        } else {
+            peak_checked_instrument(
+                activation,
+                instrument_opt,
+                acquisition,
+                cli.fragment_tol_ppm,
+                &spectrum_path,
+            )
+        };
 
         let (model_id, p) = load_param_from_store(
             activation,
@@ -195,7 +207,7 @@ pub(crate) fn resolve_scoring_model(
         if instrument_was_detected && !dia_tol_default {
             log::info!(target: "search",
                 "--fragment-tol-* {t:?} overrides the feature tolerance of the detected {} analyzer",
-                acquisition.analyzer.map_or("", |i| i.name())
+                acquisition.analyzer_label().unwrap_or("")
             );
         }
         scorer.set_fragment_tol_override(frag_tol_override);

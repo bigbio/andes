@@ -2,6 +2,7 @@
 //! protein databases (FASTA, UniProt, PEFF) and acquisition metadata. It is the first stage of
 //! the pipeline and hands the other crates normalised spectra and protein entries.
 
+pub mod acquisition;
 pub mod annotations;
 pub mod database;
 pub mod fasta;

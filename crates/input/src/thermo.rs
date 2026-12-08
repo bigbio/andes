@@ -1,13 +1,12 @@
 use std::path::Path;
 
-use std::collections::HashMap;
-
 use thermorawfilereader::schema::{DissociationMethod, MassAnalyzer};
 use thermorawfilereader::{RawFileReader, RawSpectrum, TrailerValues};
 
 use model::scan::{Ms1Scan, NoiseProfile, ProductScan, ScanContext};
 use model::{ActivationMethod, InstrumentType};
 
+use crate::acquisition::Ms2Tally;
 use crate::{Ms1Link, Spectrum};
 
 #[derive(Debug, thiserror::Error)]
@@ -689,11 +688,9 @@ pub fn detect_activation_instrument<P: AsRef<Path>>(
         return (None, None);
     };
     reader.set_signal_loading(false);
-    let mut act: HashMap<u8, usize> = HashMap::new();
-    let mut inst: HashMap<u8, usize> = HashMap::new();
-    let mut seen = 0usize;
+    let mut tally = Ms2Tally::default();
     for i in 0..reader.len() {
-        if seen >= peek_n {
+        if tally.scans() >= peek_n {
             break;
         }
         let raw = match reader.get(i) {
@@ -703,53 +700,20 @@ pub fn detect_activation_instrument<P: AsRef<Path>>(
         if raw.ms_level() != 2 {
             continue;
         }
-        seen += 1;
-        if let Some(m) = scan_activation(&raw) {
-            *act.entry(m as u8).or_insert(0) += 1;
-        }
-        if let Some(a) = raw.acquisition() {
-            if let Some(t) = map_analyzer(a.mass_analyzer()) {
-                *inst.entry(t as u8).or_insert(0) += 1;
-            }
-        }
+        let analyser = raw
+            .acquisition()
+            .and_then(|a| map_analyzer(a.mass_analyzer()));
+        tally.add(scan_activation(&raw), analyser);
     }
-    warn_mixed_electron_activation(&act, seen);
-    dominant_acquisition(act, inst)
+    warn_mixed_electron_activation(&tally);
+    tally.warn_mixed_cid_analysers(path.as_ref());
+    tally.dominant()
 }
 
-fn dominant_acquisition(
-    act: HashMap<u8, usize>,
-    inst: HashMap<u8, usize>,
-) -> (Option<ActivationMethod>, Option<InstrumentType>) {
-    let activation = act
-        .into_iter()
-        .max_by_key(|&(k, n)| (n, std::cmp::Reverse(k)))
-        .map(|(k, _)| match k {
-            x if x == ActivationMethod::CID as u8 => ActivationMethod::CID,
-            x if x == ActivationMethod::HCD as u8 => ActivationMethod::HCD,
-            x if x == ActivationMethod::ETD as u8 => ActivationMethod::ETD,
-            x if x == ActivationMethod::PQD as u8 => ActivationMethod::PQD,
-            x if x == ActivationMethod::UVPD as u8 => ActivationMethod::UVPD,
-            x if x == ActivationMethod::EThcD as u8 => ActivationMethod::EThcD,
-            _ => ActivationMethod::HCD,
-        });
-    let instrument = inst
-        .into_iter()
-        .max_by_key(|&(k, n)| (n, std::cmp::Reverse(k)))
-        .map(|(k, _)| match k {
-            x if x == InstrumentType::LowRes as u8 => InstrumentType::LowRes,
-            x if x == InstrumentType::TOF as u8 => InstrumentType::TOF,
-            x if x == InstrumentType::HighRes as u8 => InstrumentType::HighRes,
-            x if x == InstrumentType::OrbitrapAstral as u8 => InstrumentType::OrbitrapAstral,
-            x if x == InstrumentType::TimsTOF as u8 => InstrumentType::TimsTOF,
-            _ => InstrumentType::QExactive,
-        });
-    (activation, instrument)
-}
-
-fn warn_mixed_electron_activation(act: &HashMap<u8, usize>, seen: usize) {
-    let n = |m: ActivationMethod| act.get(&(m as u8)).copied().unwrap_or(0);
+fn warn_mixed_electron_activation(tally: &Ms2Tally) {
+    let n = |m: ActivationMethod| tally.activation_count(m);
     let (etd, ethcd) = (n(ActivationMethod::ETD), n(ActivationMethod::EThcD));
+    let seen = tally.scans();
     if etd > 0 && ethcd > 0 {
         log::warn!(
             "mixed electron activation in the first {seen} MS2 scans: EThcD/ETciD {ethcd}, \
@@ -836,44 +800,6 @@ mod tests {
             last_reaction_mz("FTMS + p NSI Full ms [375.0000-1600.0000]"),
             None
         );
-    }
-
-    fn tally(pairs: &[(u8, usize)]) -> HashMap<u8, usize> {
-        pairs.iter().copied().collect()
-    }
-
-    #[test]
-    fn analyzer_is_kept_when_no_scan_names_an_activation() {
-        let (activation, instrument) = dominant_acquisition(
-            HashMap::new(),
-            tally(&[(InstrumentType::OrbitrapAstral as u8, 64)]),
-        );
-        assert_eq!(activation, None);
-        assert_eq!(instrument, Some(InstrumentType::OrbitrapAstral));
-    }
-
-    #[test]
-    fn activation_is_kept_when_no_scan_names_an_analyzer() {
-        let (activation, instrument) =
-            dominant_acquisition(tally(&[(ActivationMethod::ETD as u8, 3)]), HashMap::new());
-        assert_eq!(activation, Some(ActivationMethod::ETD));
-        assert_eq!(instrument, None);
-    }
-
-    #[test]
-    fn dominant_acquisition_is_the_most_frequent_of_each_tally() {
-        let (activation, instrument) = dominant_acquisition(
-            tally(&[
-                (ActivationMethod::CID as u8, 10),
-                (ActivationMethod::HCD as u8, 54),
-            ]),
-            tally(&[
-                (InstrumentType::LowRes as u8, 10),
-                (InstrumentType::QExactive as u8, 54),
-            ]),
-        );
-        assert_eq!(activation, Some(ActivationMethod::HCD));
-        assert_eq!(instrument, Some(InstrumentType::QExactive));
     }
 
     #[test]

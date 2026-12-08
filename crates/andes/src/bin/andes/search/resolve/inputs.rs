@@ -8,7 +8,10 @@ use super::checks::{check_mbr_args, deuterated_tag_warning, warn_search};
 use super::{isobaric_label_of_plex, RunInputs, RunPaths, TempDirs};
 use crate::acquisition::Acquisition;
 use crate::cli::{Cli, EthcdActivationFlag, Protocol};
-use crate::models::{label_from_mods, routing_protocol};
+use crate::models::{
+    cli_fragmentation_to_activation_opt, label_from_mods, peak_cross_check_applies,
+    routing_protocol,
+};
 use crate::quant::run::QuantSettings;
 use crate::spectra::{
     compare_with_first_input, detect_acquisition_metadata, detect_isobaric_in, input_format_flags,
@@ -136,12 +139,18 @@ pub(crate) fn detect_inputs(
         }
     }
 
-    let peak_evidence = if !instrument_was_detected && maybe_peak_evidence {
+    let metadataless = !instrument_was_detected && maybe_peak_evidence;
+    let cid_cross_check = peak_cross_check_applies(
+        cli_fragmentation_to_activation_opt(cli.fragmentation).or(detected_activation),
+        detected_instrument,
+        cli.fragment_tol_ppm,
+    );
+    let peak_evidence = if metadataless || cid_cross_check {
         let ev = probes
             .sample
             .as_deref()
             .map(input::infer_fragment_resolution);
-        if let Some(e) = &ev {
+        if let Some(e) = ev.as_ref().filter(|_| metadataless) {
             log::info!(
                 target: "acquisition",
                 "no analyzer metadata; fragment resolution from the peaks: {} -> {}",
@@ -164,7 +173,8 @@ pub(crate) fn detect_inputs(
         cli.fragment_tol_da,
         peak_evidence,
         probes.ms2_meta,
-    );
+    )
+    .with_raw_file(is_raw);
     if let (Some(said), Some(read)) = (cli.sdrf_dissociation, acquisition.activation) {
         if said != read {
             log::warn!(target: "search",

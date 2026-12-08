@@ -256,6 +256,10 @@ pub(crate) fn bundled_store_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/models")
 }
 
+/// The store key a run of `activation` on `instrument` is routed to. CID and PQD spectra read
+/// in the Orbitrap or the FT-ICR cell, like those of a TOF, take the HCD model of that analyser
+/// with the run's protocol, as no store model is trained on high-resolution CID; CID read in the
+/// ion trap keeps the CID model.
 pub(crate) fn build_selection_key(
     activation: ActivationMethod,
     instrument: Option<InstrumentType>,
@@ -278,7 +282,7 @@ pub(crate) fn build_selection_key(
         match (act_str, inst_after_family) {
             ("HCD", "LowRes") => ("CID", "LowRes", true),
             ("HCD" | "CID", "TOF") => ("HCD", "TOF", false),
-            ("CID", "QExactive") => ("CID", "LowRes", true),
+            ("CID", i @ ("QExactive" | "HighRes")) => ("HCD", i, false),
             ("ETD", i) if !matches!(i, "LowRes" | "HighRes") => ("ETD", "LowRes", true),
             ("UVPD", i) if i != "QExactive" => ("CID", "LowRes", true),
             _ => (act_str, inst_after_family, false),
@@ -296,6 +300,65 @@ pub(crate) fn build_selection_key(
         enzyme: routing_enzyme(enzyme).name().to_string(),
         experiment_class,
     }
+}
+
+/// Whether a run of `activation` on `instrument` is CID or PQD read in the Orbitrap or the
+/// FT-ICR cell, the case [`build_selection_key`] routes to the HCD model of that analyser.
+pub(crate) fn cid_read_in_orbitrap_or_ft(
+    activation: Option<ActivationMethod>,
+    instrument: Option<InstrumentType>,
+) -> bool {
+    matches!(
+        activation,
+        Some(ActivationMethod::CID | ActivationMethod::PQD)
+    ) && instrument.is_some_and(|i| {
+        matches!(
+            i.family_fallback(),
+            InstrumentType::QExactive | InstrumentType::HighRes
+        )
+    })
+}
+
+/// Whether the analyser metadata of a run is cross-checked against its fragment peaks: CID or
+/// PQD read in the Orbitrap or the FT-ICR cell ([`cid_read_in_orbitrap_or_ft`]), unless
+/// `--fragment-tol-ppm` is given, which asserts high-resolution fragments.
+pub(crate) fn peak_cross_check_applies(
+    activation: Option<ActivationMethod>,
+    instrument: Option<InstrumentType>,
+    fragment_tol_ppm: Option<f64>,
+) -> bool {
+    fragment_tol_ppm.is_none() && cid_read_in_orbitrap_or_ft(activation, instrument)
+}
+
+/// The instrument a run is routed with. A CID or PQD run whose analyser metadata names the
+/// Orbitrap or the FT-ICR cell, but whose sampled fragment peaks say low resolution, is routed
+/// as an ion-trap run and keeps the CID model, with one warning naming `file`; any other run,
+/// and any run with `--fragment-tol-ppm` (`fragment_tol_ppm`), keeps `instrument`.
+pub(crate) fn peak_checked_instrument(
+    activation: ActivationMethod,
+    instrument: Option<InstrumentType>,
+    acquisition: &crate::acquisition::Acquisition,
+    fragment_tol_ppm: Option<f64>,
+    file: &Path,
+) -> Option<InstrumentType> {
+    let metadata = acquisition.resolution_source == crate::acquisition::ResolutionSource::Metadata;
+    let Some(evidence) = acquisition.peak_evidence.as_ref().filter(|e| {
+        metadata
+            && e.high_res == Some(false)
+            && peak_cross_check_applies(Some(activation), instrument, fragment_tol_ppm)
+    }) else {
+        return instrument;
+    };
+    log::warn!(
+        target: "model",
+        "{}: the analyzer metadata says {} MS2, but the fragment peaks look low-resolution \
+         ({}); the run is routed as ion-trap CID and scored with the CID model. Pass --model \
+         to choose explicitly.",
+        file.display(),
+        acquisition.analyzer_label().unwrap_or("high-resolution"),
+        evidence.describe()
+    );
+    Some(InstrumentType::LowRes)
 }
 
 pub(crate) fn routing_enzyme(enzyme: model::enzyme::Enzyme) -> model::enzyme::Enzyme {
@@ -660,6 +723,10 @@ pub(crate) fn load_activation_route(
 }
 
 #[cfg(test)]
+#[path = "models/tests/routing.rs"]
+mod routing_tests;
+
+#[cfg(test)]
 mod param_resolver_tests {
     use super::*;
 
@@ -996,6 +1063,16 @@ mod param_resolver_tests {
                                 cell(ActivationMethod::PQD, inst, prot, enz),
                                 got,
                                 "PQD/{inst:?}/{prot:?}/{enz:?} must resolve as CID"
+                            );
+                        }
+                        if act == ActivationMethod::CID
+                            && cid_read_in_orbitrap_or_ft(Some(act), inst)
+                        {
+                            let hcd = cell(ActivationMethod::HCD, inst, prot, enz);
+                            assert_eq!(
+                                got,
+                                format!("{}*", hcd.trim_end_matches('*')),
+                                "CID/{inst:?}/{prot:?}/{enz:?} must take the HCD model of its analyser"
                             );
                         }
                         if prot == Protocol::Auto {

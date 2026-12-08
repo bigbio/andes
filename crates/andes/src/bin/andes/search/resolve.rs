@@ -131,6 +131,7 @@ pub(super) fn resolve_search_params(
     }
     let fixed_terminal_mods = aa.fixed_terminal_deltas();
     let mut params = SearchParams::default_tryptic(aa);
+    params.run_activation = Some(model.routed_activation);
     params.precursor_tolerance = PrecursorTolerance::symmetric(cli.precursor_tol);
     let (charge_min, charge_max) = cli.charge;
     params.charge_range = charge_min..=charge_max;
@@ -512,7 +513,6 @@ pub(super) fn log_resolved_parameters(
     let param = &model.param;
     let resolved_model_id = &model.resolved_model_id;
     let routed_activation = model.routed_activation;
-    let routed_instrument = model.routed_instrument;
     let search_enzyme = db.search_enzyme;
     let extra_enzymes = &db.extra_enzymes;
     let decoy_strategy = db.decoy_strategy;
@@ -538,11 +538,13 @@ pub(super) fn log_resolved_parameters(
         param.data_type.activation.name()
     );
     let instrument_source = acquisition.resolution_source.tag();
+    let analyzer = acquisition
+        .analyzer_label()
+        .map_or_else(|| "not recorded".to_string(), |a| format!("{a} MS2"));
     log::info!(
         target: "run",
-        "instrument     : {} [{instrument_source}] (model trained on {})",
-        routed_instrument.map_or("LowRes", |i| i.name()),
-        param.data_type.instrument.name()
+        "instrument     : {analyzer} [{instrument_source}] (model trained on {})",
+        crate::models::analyser_of(param.data_type.instrument.name())
     );
     log::info!(target: "run", "acquisition    : {}", acquisition.describe());
     log::info!(target: "run", "protocol       : {:?}", param.data_type.protocol);

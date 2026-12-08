@@ -1,5 +1,6 @@
 use std::ops::RangeInclusive;
 
+use model::activation::ActivationMethod;
 use model::amino_acid::set::AminoAcidSet;
 use model::enzyme::Enzyme;
 use model::tolerance::{PrecursorTolerance, Tolerance};
@@ -70,6 +71,10 @@ pub struct SearchParams {
     pub refine_select_psm_fdr: f64,
     pub require_nxst_sequon: bool,
     pub open_search: Option<OpenSearch>,
+    /// The run's resolved activation (`--fragmentation`, else the detected one, else the
+    /// default of the analyser class), reported for spectra that record none; `None` reports
+    /// the activation of the scoring model.
+    pub run_activation: Option<ActivationMethod>,
 }
 
 impl SearchParams {
@@ -104,6 +109,7 @@ impl SearchParams {
             refine_select_psm_fdr: 0.01,
             require_nxst_sequon: false,
             open_search: None,
+            run_activation: None,
         }
     }
 

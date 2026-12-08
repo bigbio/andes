@@ -46,11 +46,27 @@ fn resolve_with_sample(
     fragmentation: Fragmentation,
     sample: Option<&[model::Spectrum]>,
 ) -> (String, bool) {
+    resolve_with_probes(meta, fragmentation, sample.map(<[_]>::to_vec), None)
+}
+
+/// [`resolve`] with the spectrum sample the input probes read (`probed`) and the one the peak
+/// cross-check reads itself when they read none (`on_demand`).
+fn resolve_with_probes(
+    meta: &AcquisitionMetadata,
+    fragmentation: Fragmentation,
+    mut probed: Option<Vec<model::Spectrum>>,
+    on_demand: Option<Vec<model::Spectrum>>,
+) -> (String, bool) {
     let file = Path::new("run.raw");
     let detected = detected_acquisition(meta, fragmentation, file);
     let routed = cli_fragmentation_to_activation_opt(fragmentation).or(detected.0);
     let cross_check = peak_cross_check_applies(routed, detected.1, None);
-    let evidence = sample_evidence(sample, routed, false, cross_check);
+    let evidence = sample_evidence(
+        &mut probed,
+        || on_demand,
+        routed,
+        (false, cross_check, true),
+    );
     let acquisition = Acquisition::resolve(
         detected.0,
         detected.1,
@@ -220,15 +236,53 @@ fn the_cross_check_reads_the_routed_activation_and_metadataless_inference_the_wh
     sample.extend(spectra(HCD, 200, true, 5));
     let read = |metadataless, cross_check| {
         sample_evidence(
-            Some(sample.as_slice()),
+            &mut Some(sample.clone()),
+            || None,
             Some(CID),
-            metadataless,
-            cross_check,
+            (metadataless, cross_check, true),
         )
         .map(|e| e.spectra)
     };
     assert_eq!(read(false, false), None);
     assert_eq!(read(false, true), Some(300));
     assert_eq!(read(true, false), Some(500));
-    assert_eq!(sample_evidence(None, Some(CID), true, true), None);
+    assert_eq!(
+        sample_evidence(&mut None, || None, Some(CID), (true, true, true)),
+        None
+    );
+}
+
+/// The cross-check reads the spectrum sample itself when the input probes read none (a
+/// `.raw` without isobaric-label detection, an mzML with `--fragment-tol-da`), so ion-trap CID
+/// peaks under Orbitrap metadata keep the CID model whether or not labels are detected; it
+/// reads nothing under `--model`, which skips the peak check, nor when it does not apply.
+#[test]
+fn the_cross_check_reads_a_sample_the_input_probes_did_not() {
+    let meta = AcquisitionMetadata::unpaired(Some(CID), Some(ORBITRAP));
+    let ion_trap = spectra(CID, 300, false, 3);
+    for fragmentation in [Fragmentation::Auto, Fragmentation::Cid] {
+        assert_eq!(
+            resolve_with_probes(&meta, fragmentation, None, Some(ion_trap.clone())),
+            ("cid_lowres_tryp".to_string(), true)
+        );
+    }
+    let reads = |cross_check, peak_check, probed: Option<Vec<model::Spectrum>>| {
+        let mut read = false;
+        let mut sample = probed;
+        let evidence = sample_evidence(
+            &mut sample,
+            || {
+                read = true;
+                Some(ion_trap.clone())
+            },
+            Some(CID),
+            (false, cross_check, peak_check),
+        );
+        (read, evidence.map(|e| e.spectra))
+    };
+    assert_eq!(reads(true, true, None), (true, Some(300)));
+    assert_eq!(reads(true, false, None), (false, None));
+    assert_eq!(reads(false, true, None), (false, None));
+    let probed = spectra(CID, 100, false, 7);
+    assert_eq!(reads(true, true, Some(probed)), (false, Some(100)));
 }

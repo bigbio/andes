@@ -2634,12 +2634,13 @@ look low-resolution (the isotope-pair test above, on all sampled spectra when no
 activation; too few CID and PQD spectra make no call), the run keeps the CID model and a `WARN`
 says that metadata and peaks disagree; the acquisition class, and with it the feature tolerance,
 still follows the metadata. `--fragment-tol-ppm` skips this check, as an explicit ppm tolerance
-asserts high-resolution fragments; `--fragment-tol-da` keeps it. The check needs the spectrum
-sample, which an mzML input reads unless `--fragment-tol-da` is given without isobaric-label
-detection, and a `.raw` input reads only for isobaric-label detection (`--protocol` `auto`, `tmt`,
-`itraq` or `itraq-phospho` without `--tmt`). A `.raw` file whose first 64 MS2 scans hold CID scans
-in both the ion trap and the Orbitrap/FT gets one `WARN` naming the file: all CID scans of the run
-share one model and one fragment tolerance. mzML records the activation and the analyser in separate
+asserts high-resolution fragments, and so does `--model`, which names the model; `--fragment-tol-da`
+keeps it. The check reads the spectrum sample of the first input (the 1,000 spectra isobaric-label
+detection reads), and reads it for itself when no other step has, so the routing is the same with
+and without label detection. The first `.raw` input of a run whose first 64 MS2 scans hold CID
+scans in both the ion trap and the Orbitrap/FT gets one `WARN` naming it: all CID scans of the run
+share one model and one fragment tolerance. The warning is logged once per run, so a later input
+with the same mix is not named; the run is routed by its first input. mzML records the activation and the analyser in separate
 passes, so there the two are taken as two separate majorities, and `--fragmentation` keeps the
 file's dominant analyser. `--glyco` and the cross-link search score with the run model, so they
 follow this routing too.

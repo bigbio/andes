@@ -122,7 +122,7 @@ pub(crate) fn detect_inputs(
             Protocol::Auto | Protocol::Tmt | Protocol::Itraq | Protocol::ItraqPhospho
         );
     let maybe_peak_evidence = cli.fragment_tol_ppm.is_none() && cli.fragment_tol_da.is_none();
-    let probes = read_probes(
+    let mut probes = read_probes(
         &spectrum_path,
         &spectrum_paths[1..],
         (is_mzml, is_raw, is_d, is_mgf),
@@ -150,10 +150,14 @@ pub(crate) fn detect_inputs(
     let cid_cross_check =
         peak_cross_check_applies(routed, detected_instrument, cli.fragment_tol_ppm);
     let peak_evidence = sample_evidence(
-        probes.sample.as_deref(),
+        &mut probes.sample,
+        || sample_spectra(&spectrum_path, is_mzml, is_mgf, is_raw, ms_level),
         routed,
-        metadataless,
-        cid_cross_check,
+        (
+            metadataless,
+            cid_cross_check,
+            cli.model_id_override.is_none(),
+        ),
     );
     if let Some(e) = peak_evidence.as_ref().filter(|_| metadataless) {
         log::info!(
@@ -282,17 +286,23 @@ pub(super) fn detected_acquisition(
 /// metadata (`metadataless`) or the analyser cross-check of the `routed` activation applies
 /// (`cid_cross_check`), else `None`. For the cross-check only the sampled spectra of the routed
 /// activation count (PQD counted as CID; all of them when none records an activation);
-/// otherwise the whole sample does.
+/// otherwise the whole sample does. When the cross-check applies and the peak check runs
+/// (`peak_check`: no `--model`) but the input probes read no sample (no isobaric-label
+/// detection, and a fragment tolerance or an analyser recorded), `read_sample` reads it into
+/// `sample`, so that the routing does not depend on the label detection.
 pub(super) fn sample_evidence(
-    sample: Option<&[model::Spectrum]>,
+    sample: &mut Option<Vec<model::Spectrum>>,
+    read_sample: impl FnOnce() -> Option<Vec<model::Spectrum>>,
     routed: Option<ActivationMethod>,
-    metadataless: bool,
-    cid_cross_check: bool,
+    (metadataless, cid_cross_check, peak_check): (bool, bool, bool),
 ) -> Option<input::ResolutionEvidence> {
     if !(metadataless || cid_cross_check) {
         return None;
     }
-    let sample = sample?;
+    if sample.is_none() && cid_cross_check && peak_check {
+        *sample = read_sample();
+    }
+    let sample = sample.as_deref()?;
     Some(match routed.filter(|_| cid_cross_check) {
         Some(a) => input::infer_fragment_resolution_of(sample, a),
         None => input::infer_fragment_resolution(sample),

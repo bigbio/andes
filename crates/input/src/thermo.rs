@@ -6,7 +6,7 @@ use thermorawfilereader::{RawFileReader, RawSpectrum, TrailerValues};
 use model::scan::{Ms1Scan, NoiseProfile, ProductScan, ScanContext};
 use model::{ActivationMethod, InstrumentType};
 
-use crate::acquisition::Ms2Tally;
+use crate::acquisition::{AcquisitionMetadata, Ms2Tally};
 use crate::{Ms1Link, Spectrum};
 
 #[derive(Debug, thiserror::Error)]
@@ -680,12 +680,11 @@ fn map_analyzer(a: MassAnalyzer) -> Option<InstrumentType> {
     }
 }
 
-pub fn detect_activation_instrument<P: AsRef<Path>>(
-    path: P,
-    peek_n: usize,
-) -> (Option<ActivationMethod>, Option<InstrumentType>) {
+/// The acquisition metadata of the first `peek_n` MS2 scans of a .raw file, with their
+/// (activation, analyser) tally; nothing is recorded when the file cannot be opened.
+pub fn detect_activation_instrument<P: AsRef<Path>>(path: P, peek_n: usize) -> AcquisitionMetadata {
     let Ok(mut reader) = RawFileReader::open(path.as_ref()) else {
-        return (None, None);
+        return AcquisitionMetadata::default();
     };
     reader.set_signal_loading(false);
     let mut tally = Ms2Tally::default();
@@ -707,7 +706,7 @@ pub fn detect_activation_instrument<P: AsRef<Path>>(
     }
     warn_mixed_electron_activation(&tally);
     tally.warn_mixed_cid_analysers(path.as_ref());
-    tally.dominant()
+    AcquisitionMetadata::from_tally(tally)
 }
 
 fn warn_mixed_electron_activation(tally: &Ms2Tally) {

@@ -1,6 +1,7 @@
 //! The run-level acquisition of a spectrum file: its dominant MS2 activation and the MS2
-//! analyser of the scans with that activation, decided from a tally of the first MS2 scans,
-//! and the warning when CID scans were read in both the ion trap and the Orbitrap or FT-ICR.
+//! analyser of the scans of the activation the run is scored with, decided from a tally of
+//! the first MS2 scans, and the warning when CID scans were read in both the ion trap and the
+//! Orbitrap or FT-ICR.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -37,26 +38,49 @@ impl Ms2Tally {
             .sum()
     }
 
-    /// The most frequent activation, and the most frequent analyser among the scans of that
-    /// activation, so that the pair names scans the run has. When no scan records an
-    /// activation, the analyser is the most frequent of all scans; when the scans of the
-    /// dominant activation record no analyser, there is none, and the analyser of scans of
-    /// another activation is not borrowed. A tie goes to the variant declared first.
+    /// The most frequent activation, and the analyser of its scans
+    /// ([`Ms2Tally::analyser_of`]), so that the pair names scans the run has.
     pub fn dominant(&self) -> (Option<ActivationMethod>, Option<InstrumentType>) {
-        let activation = most_frequent(
+        let activation = self.dominant_activation();
+        (activation, self.analyser_of(activation))
+    }
+
+    /// The most frequent activation; `None` when no scan records one. A tie goes to the
+    /// variant declared first.
+    pub fn dominant_activation(&self) -> Option<ActivationMethod> {
+        most_frequent(
             self.pairs
                 .iter()
                 .filter_map(|(&(a, _), &n)| a.map(|a| (a, n))),
             |a: ActivationMethod| a as u8,
-        );
-        let analyser = most_frequent(
+        )
+    }
+
+    /// The most frequent analyser among the scans of `activation` (`None`: the scans that
+    /// record no activation), with PQD counted as CID, as model routing folds it. When the
+    /// scans of `activation` record no analyser, there is none: the analyser of scans of
+    /// another activation is not borrowed. When no counted scan has `activation`, for example
+    /// an activation passed with `--fragmentation` that the run does not record, it is the
+    /// most frequent analyser of all scans. A tie goes to the variant declared first.
+    pub fn analyser_of(&self, activation: Option<ActivationMethod>) -> Option<InstrumentType> {
+        let class = activation.map(routing_class);
+        let recorded = self.has_activation(activation);
+        most_frequent(
             self.pairs
                 .iter()
-                .filter(|((a, _), _)| *a == activation)
+                .filter(|((a, _), _)| !recorded || a.map(routing_class) == class)
                 .filter_map(|(&(_, i), &n)| i.map(|i| (i, n))),
             |i: InstrumentType| i as u8,
-        );
-        (activation, analyser)
+        )
+    }
+
+    /// Whether a counted scan has `activation` (`None`: records no activation), with PQD
+    /// counted as CID.
+    pub fn has_activation(&self, activation: Option<ActivationMethod>) -> bool {
+        let class = activation.map(routing_class);
+        self.pairs
+            .keys()
+            .any(|(a, _)| a.map(routing_class) == class)
     }
 
     /// The CID or PQD scans read in the ion trap and in the Orbitrap or FT-ICR, when the tally
@@ -84,9 +108,9 @@ impl Ms2Tally {
         Some(format!(
             "{}: of the first {} MS2 scans, {ion_trap} CID scans were read in the ion trap and \
              {orbitrap_ft} in the Orbitrap/FT. All CID scans of the run are scored with one \
-             model and one fragment tolerance, chosen from the dominant analyser of the first \
-             input; pass --model and --fragment-tol-ppm or --fragment-tol-da to choose \
-             explicitly.",
+             model and one fragment tolerance, chosen from the analyser of the first input's \
+             scans of the run's activation; pass --model and --fragment-tol-ppm or \
+             --fragment-tol-da to choose explicitly.",
             file.display(),
             self.scans
         ))
@@ -99,6 +123,78 @@ impl Ms2Tally {
         if let Some(w) = self.mixed_cid_analysers_warning(file) {
             WARNED.call_once(|| log::warn!(target: "input", "{w}"));
         }
+    }
+}
+
+/// The activation model routing keys `activation` by: PQD is keyed as CID.
+fn routing_class(activation: ActivationMethod) -> ActivationMethod {
+    match activation {
+        ActivationMethod::PQD => ActivationMethod::CID,
+        other => other,
+    }
+}
+
+/// The acquisition metadata read from the head of a spectrum file: its dominant MS2
+/// activation and analyser, and the per-scan (activation, analyser) tally they come from
+/// where the reader pairs the two per scan (Thermo .raw). Other formats have no tally: mzML
+/// reads the activation from the spectra and the analyser from a separate pass over the
+/// instrument configurations, and timsTOF and SCIEX files record one of each.
+#[derive(Debug, Default, Clone)]
+pub struct AcquisitionMetadata {
+    /// The most frequent MS2 activation; `None` when no scan records one.
+    pub activation: Option<ActivationMethod>,
+    /// The MS2 analyser of the scans of `activation`; `None` when none is recorded.
+    pub analyser: Option<InstrumentType>,
+    /// The per-scan tally, for a reader that pairs activation and analyser per scan.
+    pub tally: Option<Ms2Tally>,
+}
+
+impl AcquisitionMetadata {
+    /// The metadata of a file whose activation and analyser are not paired per scan.
+    pub fn unpaired(
+        activation: Option<ActivationMethod>,
+        analyser: Option<InstrumentType>,
+    ) -> Self {
+        AcquisitionMetadata {
+            activation,
+            analyser,
+            tally: None,
+        }
+    }
+
+    /// The metadata of a file whose scans were tallied per (activation, analyser) pair.
+    pub fn from_tally(tally: Ms2Tally) -> Self {
+        let (activation, analyser) = tally.dominant();
+        AcquisitionMetadata {
+            activation,
+            analyser,
+            tally: Some(tally),
+        }
+    }
+
+    /// The dominant activation, and the MS2 analyser of the scans of the activation the run
+    /// is scored with: `requested` (from `--fragmentation`) when given, else the dominant
+    /// one. With a tally this is [`Ms2Tally::analyser_of`], so a requested activation is
+    /// paired with the analyser its own scans were read in, and one the tally does not hold
+    /// takes the most frequent analyser of all scans. Without a tally it is the recorded
+    /// analyser, whatever `requested` is.
+    pub fn for_activation(
+        &self,
+        requested: Option<ActivationMethod>,
+    ) -> (Option<ActivationMethod>, Option<InstrumentType>) {
+        let analyser = match (&self.tally, requested) {
+            (Some(t), Some(r)) => t.analyser_of(Some(r)),
+            _ => self.analyser,
+        };
+        (self.activation, analyser)
+    }
+
+    /// Whether the tally holds scans of `activation` (PQD counted as CID); `None` without a
+    /// tally.
+    pub fn records(&self, activation: ActivationMethod) -> Option<bool> {
+        self.tally
+            .as_ref()
+            .map(|t| t.has_activation(Some(activation)))
     }
 }
 

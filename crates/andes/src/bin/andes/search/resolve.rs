@@ -680,3 +680,7 @@ mod d_archive_tests;
 #[cfg(test)]
 #[path = "resolve/tests/flags.rs"]
 mod flag_combination_tests;
+
+#[cfg(test)]
+#[path = "resolve/tests/pairing.rs"]
+mod acquisition_pairing_tests;

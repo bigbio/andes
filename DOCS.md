@@ -2584,19 +2584,21 @@ every modification accession its peptidoforms use (`andes.run_quant.mods`).
 
 ## 4. Auto-detection
 
-With `--fragmentation auto`, andes takes the dominant `<activation>` cvParam over the first 64
-MS2 spectra of an mzML (mixed methods warn) and the dominant analyser (none → `low-res`).
-`.raw` carries both in vendor metadata per scan (HCD on an Orbitrap → `hcd_qexactive_tryp`), and
-andes takes the dominant analyser among the scans of the dominant activation, so the pair names
-scans the run has; `.d`
-(timsTOF, beam-type CID) routes to the high-res HCD model `hcd_qexactive_tryp` (or its protocol
-variant) with a 20 ppm feature tolerance, as in §1. **MGF** has none: andes counts 13C isotope
-pairs (1.00335/z apart within 10 ppm) among the most intense peaks of the first 1,000 spectra and
-compares the count with control spacings 0.07-0.21 Da away. An enrichment of at least 4x reads as
-high resolution (HCD high-res model, 20 ppm features), below 1.8x as low resolution; in between,
-or with fewer than 5,000 peaks, andes assumes CID / low-res / 0.5 Da (`cid_lowres_tryp`) and
-warns. `--fragment-tol-ppm` implies a high-res instrument and `--fragment-tol-da` a low-res one,
-whatever the peaks show. `--protocol` applies on top.
+With `--fragmentation auto`, andes takes the dominant `<activation>` cvParam over the first 64 MS2
+spectra of an mzML (mixed methods warn) and the dominant analyser (none → `low-res`). `.raw` carries
+both in vendor metadata per scan (HCD on an Orbitrap → `hcd_qexactive_tryp`), and andes takes the
+dominant analyser among the scans of the activation the run is scored with, so the pair names scans
+the run has: the dominant activation, or the one given with `--fragmentation` (PQD scans count as
+CID). When none of the first 64 MS2 scans has the given activation, the analyser is the dominant one
+of all of them. The acquisition class and the model both follow this analyser. `.d` (timsTOF,
+beam-type CID) routes to the high-res HCD model `hcd_qexactive_tryp` (or its protocol variant) with
+a 20 ppm feature tolerance, as in §1. **MGF** has none: andes counts 13C isotope pairs (1.00335/z
+apart within 10 ppm) among the most intense peaks of the first 1,000 spectra and compares the count
+with control spacings 0.07-0.21 Da away. An enrichment of at least 4x reads as high resolution (HCD
+high-res model, 20 ppm features), below 1.8x as low resolution; in between, or with fewer than 5,000
+peaks, andes assumes CID / low-res / 0.5 Da (`cid_lowres_tryp`) and warns. `--fragment-tol-ppm`
+implies a high-res instrument and `--fragment-tol-da` a low-res one, whatever the peaks show.
+`--protocol` applies on top.
 
 **Mixed activation.** A run that alternates or decision-trees its MS2 activation (HCD with
 EThcD, for instance) is routed by its dominant activation, and each scan recorded with
@@ -2618,26 +2620,27 @@ use the HCD model of that analyser. Feature tolerances, the fragment-index vote 
 `--score auto`, the `--refine` high-res gate, isobaric-label detection, `--tmt-level` auto and the
 `--predict` instrument and NCE follow the acquisition class.
 
-**CID read in the Orbitrap.** No store model is trained on CID spectra read at high resolution,
-so CID or PQD whose MS2 analyser is the Orbitrap or the FT-ICR cell (an Orbitrap Velos or Elite
-with FTMS MS2, a tribrid's CID-OT scans) is scored with the HCD model of that analyser, which
-deconvolutes the fragment peaks, with the run's protocol variant (`hcd_qexactive_tryp`,
-`_tmt`, `_phosphorylation`, ...; `hcd_astral_tryp` on an Astral), and one `model-routing` `WARN`
-names the untrained CID / Orbitrap cell. CID read in the ion trap keeps `cid_lowres_*`. The same
-holds for an explicit `--fragmentation cid` on Orbitrap data; `--model cid_lowres_tryp` scores
-with the ion-trap CID model instead. When the analyser metadata names the Orbitrap or FT-ICR but
-the sampled fragment peaks look low-resolution (the isotope-pair test above), the run keeps the
-CID model and a `WARN` says that metadata and peaks disagree; the acquisition class, and with it
-the feature tolerance, still follows the metadata. `--fragment-tol-ppm` skips this check, as an
-explicit ppm tolerance asserts high-resolution fragments; `--fragment-tol-da` keeps it. The check
-needs the spectrum sample, which an mzML input reads unless `--fragment-tol-da` is given without
-isobaric-label detection, and a `.raw` input reads only for isobaric-label detection
-(`--protocol` `auto`, `tmt`, `itraq` or `itraq-phospho` without `--tmt`). A `.raw` file whose
-first 64 MS2 scans hold CID scans in both the ion trap and the Orbitrap/FT gets one `WARN` naming
-the file: all CID scans of the run share one model and one fragment tolerance. mzML records the
-activation and the analyser in separate passes, so there the two are taken as two separate
-majorities. `--glyco` and the cross-link search score with the run model, so they follow this
-routing too.
+**CID read in the Orbitrap.** No store model is trained on CID spectra read at high resolution, so
+CID or PQD whose MS2 analyser is the Orbitrap or the FT-ICR cell (an Orbitrap Velos or Elite with
+FTMS MS2, a tribrid's CID-OT scans) is scored with the HCD model of that analyser, which
+deconvolutes the fragment peaks, with the run's protocol variant (`hcd_qexactive_tryp`, `_tmt`,
+`_phosphorylation`, ...; `hcd_astral_tryp` on an Astral), and one `model-routing` `WARN` names the
+untrained CID / Orbitrap cell. CID read in the ion trap keeps `cid_lowres_*`. The same holds for an
+explicit `--fragmentation cid` on CID scans read in the Orbitrap; on a `.raw` whose CID scans were
+read in the ion trap, `--fragmentation cid` keeps `cid_lowres_*` even when most scans are HCD in the
+Orbitrap. `--model cid_lowres_tryp` scores with the ion-trap CID model instead. When the analyser
+metadata names the Orbitrap or FT-ICR but the sampled fragment peaks look low-resolution (the
+isotope-pair test above), the run keeps the CID model and a `WARN` says that metadata and peaks
+disagree; the acquisition class, and with it the feature tolerance, still follows the metadata.
+`--fragment-tol-ppm` skips this check, as an explicit ppm tolerance asserts high-resolution
+fragments; `--fragment-tol-da` keeps it. The check needs the spectrum sample, which an mzML input
+reads unless `--fragment-tol-da` is given without isobaric-label detection, and a `.raw` input reads
+only for isobaric-label detection (`--protocol` `auto`, `tmt`, `itraq` or `itraq-phospho` without
+`--tmt`). A `.raw` file whose first 64 MS2 scans hold CID scans in both the ion trap and the
+Orbitrap/FT gets one `WARN` naming the file: all CID scans of the run share one model and one
+fragment tolerance. mzML records the activation and the analyser in separate passes, so there the
+two are taken as two separate majorities, and `--fragmentation` keeps the file's dominant analyser.
+`--glyco` and the cross-link search score with the run model, so they follow this routing too.
 
 **Per-run fragment tolerance.** On a high-resolution acquisition without `--fragment-tol-*`,
 each input file's fragment mass error is measured before it is scored: up to 3,000 spectra around

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::SyncSender;
 
+use input::acquisition::AcquisitionMetadata;
 use input::{detect_instrument_type, MgfReader, Ms1Link, MzMLReader};
 use model::scan::Ms1Scan;
 use model::{activation::ActivationMethod, InstrumentType, Spectrum, Tolerance};
@@ -771,12 +772,12 @@ pub(crate) fn detect_instrument_type_for_path(
     detect_instrument_type(input::open_buf_maybe_gz(spectrum_path).ok()?)
 }
 
-pub(crate) fn detect_acquisition_metadata(
-    spectrum_path: &Path,
-) -> (Option<ActivationMethod>, Option<InstrumentType>) {
+/// The acquisition metadata of a spectrum file: its dominant MS2 activation and analyser, with
+/// the per-scan tally where the format pairs them (Thermo .raw).
+pub(crate) fn detect_acquisition_metadata(spectrum_path: &Path) -> AcquisitionMetadata {
     let (is_mzml, is_raw, is_d, _is_mgf) = input_format_flags(spectrum_path);
     if is_mzml {
-        (
+        AcquisitionMetadata::unpaired(
             detect_dominant_activation(spectrum_path),
             detect_instrument_type_for_path(spectrum_path),
         )
@@ -787,21 +788,23 @@ pub(crate) fn detect_acquisition_metadata(
         }
         #[cfg(not(feature = "thermo"))]
         {
-            (None, None)
+            AcquisitionMetadata::default()
         }
     } else if is_d {
-        (Some(ActivationMethod::CID), Some(InstrumentType::TimsTOF))
+        AcquisitionMetadata::unpaired(Some(ActivationMethod::CID), Some(InstrumentType::TimsTOF))
     } else if is_wiff_path(spectrum_path) {
         #[cfg(feature = "sciex")]
         {
-            input::sciex::reader::detect_activation_instrument(spectrum_path)
+            let (activation, analyser) =
+                input::sciex::reader::detect_activation_instrument(spectrum_path);
+            AcquisitionMetadata::unpaired(activation, analyser)
         }
         #[cfg(not(feature = "sciex"))]
         {
-            (None, None)
+            AcquisitionMetadata::default()
         }
     } else {
-        (None, None)
+        AcquisitionMetadata::default()
     }
 }
 
@@ -821,9 +824,8 @@ pub(crate) fn compare_with_first_input(
     let label = |path: &Path, i: InstrumentType| {
         crate::acquisition::analyzer_label(i, input_format_flags(path).1)
     };
-    let analyzer_name = |path: &Path, i: Option<InstrumentType>| {
-        i.map_or("not recorded", |i| label(path, i))
-    };
+    let analyzer_name =
+        |path: &Path, i: Option<InstrumentType>| i.map_or("not recorded", |i| label(path, i));
     let activation_name = |a: Option<ActivationMethod>| a.map_or("not recorded", |a| a.name());
     if let (Some(a), Some(b)) = (first.1, other.1) {
         if a.is_high_resolution() != b.is_high_resolution() {
@@ -886,8 +888,14 @@ mod acquisition_metadata_tests {
             (CID, Some(InstrumentType::LowRes)),
         )
         .unwrap_err();
-        assert!(err.contains("a.mzML is high-resolution MS2 (Orbitrap)"), "{err}");
-        assert!(err.contains("b.mzML is low-resolution MS2 (ion trap)"), "{err}");
+        assert!(
+            err.contains("a.mzML is high-resolution MS2 (Orbitrap)"),
+            "{err}"
+        );
+        assert!(
+            err.contains("b.mzML is low-resolution MS2 (ion trap)"),
+            "{err}"
+        );
         assert!(compare(
             (None, Some(InstrumentType::LowRes)),
             (None, Some(InstrumentType::OrbitrapAstral)),
@@ -923,10 +931,9 @@ mod acquisition_metadata_tests {
 
     #[test]
     fn mgf_has_no_acquisition_metadata() {
-        assert_eq!(
-            detect_acquisition_metadata(Path::new("no-such-file.mgf")),
-            (None, None)
-        );
+        let meta = detect_acquisition_metadata(Path::new("no-such-file.mgf"));
+        assert_eq!((meta.activation, meta.analyser), (None, None));
+        assert!(meta.tally.is_none());
     }
 }
 

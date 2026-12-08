@@ -3,11 +3,14 @@
 
 use std::path::{Path, PathBuf};
 
+use input::acquisition::AcquisitionMetadata;
+use model::{ActivationMethod, InstrumentType};
+
 use super::super::scratch_tempdir;
 use super::checks::{check_mbr_args, deuterated_tag_warning, warn_search};
 use super::{isobaric_label_of_plex, RunInputs, RunPaths, TempDirs};
 use crate::acquisition::Acquisition;
-use crate::cli::{Cli, EthcdActivationFlag, Protocol};
+use crate::cli::{Cli, EthcdActivationFlag, Fragmentation, Protocol};
 use crate::models::{
     cli_fragmentation_to_activation_opt, label_from_mods, peak_cross_check_applies,
     routing_protocol,
@@ -125,15 +128,18 @@ pub(crate) fn detect_inputs(
         (is_mzml, is_raw, is_d, is_mgf),
         ms_level,
         (maybe_peak_evidence, detect_label),
+        cli.fragmentation,
     );
-    let (detected_activation, detected_instrument) = probes.first;
+    let (detected_activation, detected_instrument) =
+        detected_acquisition(&probes.first, cli.fragmentation, &spectrum_path);
     let instrument_was_detected = detected_instrument.is_some();
+    let requested = cli_fragmentation_to_activation_opt(cli.fragmentation);
     for (other_path, other) in spectrum_paths[1..].iter().zip(probes.others) {
         if let Some(warning) = compare_with_first_input(
             &spectrum_path,
             (detected_activation, detected_instrument),
             other_path,
-            other,
+            other.for_activation(requested),
         )? {
             warn_search(&warning);
         }
@@ -141,7 +147,7 @@ pub(crate) fn detect_inputs(
 
     let metadataless = !instrument_was_detected && maybe_peak_evidence;
     let cid_cross_check = peak_cross_check_applies(
-        cli_fragmentation_to_activation_opt(cli.fragmentation).or(detected_activation),
+        requested.or(detected_activation),
         detected_instrument,
         cli.fragment_tol_ppm,
     );
@@ -224,10 +230,63 @@ pub(crate) fn detect_inputs(
     })
 }
 
+/// The dominant activation of the first input and the MS2 analyser the run is resolved with,
+/// computed once for the acquisition (resolution class, tolerances, banner) and the model
+/// routing: the analyser of the scans of `--fragmentation` (`fragmentation`) when it is given,
+/// else of the scans of the dominant activation
+/// ([`input::acquisition::AcquisitionMetadata::for_activation`]). A file without a per-scan
+/// tally (mzML, timsTOF, SCIEX) keeps its recorded analyser. For a tallied file (Thermo .raw)
+/// where the explicit activation changes the analyser, or is not among the tallied scans, one
+/// line says which scans the analyser was taken from.
+pub(super) fn detected_acquisition(
+    metadata: &AcquisitionMetadata,
+    fragmentation: Fragmentation,
+    file: &Path,
+) -> (Option<ActivationMethod>, Option<InstrumentType>) {
+    let requested = cli_fragmentation_to_activation_opt(fragmentation);
+    let (activation, analyser) = metadata.for_activation(requested);
+    let (Some(r), Some(recorded)) = (requested, requested.and_then(|r| metadata.records(r))) else {
+        return (activation, analyser);
+    };
+    let scans = metadata.tally.as_ref().map_or(0, |t| t.scans());
+    if scans == 0 {
+        return (activation, analyser);
+    }
+    let label = |i: Option<InstrumentType>| {
+        i.map_or("not recorded", |i| {
+            crate::acquisition::analyzer_label(i, true)
+        })
+    };
+    if !recorded {
+        log::info!(
+            target: "acquisition",
+            "{}: no {} scan among the first {scans} MS2 scans; --fragmentation {} takes the \
+             MS2 analyzer of all of them: {}",
+            file.display(),
+            r.name(),
+            r.name(),
+            label(analyser)
+        );
+    } else if analyser != metadata.analyser {
+        log::info!(
+            target: "acquisition",
+            "{}: --fragmentation {} takes the MS2 analyzer of its {} scans: {} (the dominant \
+             {} scans: {})",
+            file.display(),
+            r.name(),
+            r.name(),
+            label(analyser),
+            activation.map_or("unrecorded", |a| a.name()),
+            label(metadata.analyser)
+        );
+    }
+    (activation, analyser)
+}
+
 /// What input detection reads from the spectrum files.
 struct ReadProbes {
-    first: (Option<model::ActivationMethod>, Option<model::InstrumentType>),
-    others: Vec<(Option<model::ActivationMethod>, Option<model::InstrumentType>)>,
+    first: AcquisitionMetadata,
+    others: Vec<AcquisitionMetadata>,
     ms2_meta: input::Ms2MetaSample,
     sample: Option<Vec<model::Spectrum>>,
     /// The MS3 sample when it was read ahead (`None`: not read).
@@ -246,11 +305,14 @@ fn read_probes(
     (is_mzml, is_raw, is_d, is_mgf): (bool, bool, bool, bool),
     ms_level: u32,
     (want_peak_evidence, want_label): (bool, bool),
+    fragmentation: Fragmentation,
 ) -> ReadProbes {
     let want_ms3 = want_label && ms_level == 2 && (is_mzml || is_raw);
     if is_raw {
         let first_meta = detect_acquisition_metadata(first);
-        let want_sample = want_label || (want_peak_evidence && first_meta.1.is_none());
+        let requested = cli_fragmentation_to_activation_opt(fragmentation);
+        let want_sample =
+            want_label || (want_peak_evidence && first_meta.for_activation(requested).1.is_none());
         return ReadProbes {
             first: first_meta,
             others: others.iter().map(|p| detect_acquisition_metadata(p)).collect(),

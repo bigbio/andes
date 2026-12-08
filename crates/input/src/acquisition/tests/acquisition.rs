@@ -94,3 +94,67 @@ fn cid_read_in_one_analyser_is_not_reported() {
         assert_eq!(t.mixed_cid_analysers_warning(file), None, "{t:?}");
     }
 }
+
+/// The reviewer's mixed .raw tallies: the dominant activation and its analyser disagree with
+/// the analyser of the other activation's scans.
+fn cid_majority() -> Ms2Tally {
+    tally(&[(CID, ION_TRAP, 30), (CID, ORBITRAP, 4), (HCD, ORBITRAP, 30)])
+}
+
+fn hcd_majority() -> Ms2Tally {
+    tally(&[(HCD, ORBITRAP, 40), (CID, ION_TRAP, 24)])
+}
+
+#[test]
+fn an_explicit_activation_takes_the_analyser_of_its_own_scans() {
+    let meta = AcquisitionMetadata::from_tally(cid_majority());
+    assert_eq!(meta.for_activation(HCD), (CID, ORBITRAP));
+    assert_eq!(meta.for_activation(CID), (CID, ION_TRAP));
+    assert_eq!(meta.for_activation(None), (CID, ION_TRAP));
+    let meta = AcquisitionMetadata::from_tally(hcd_majority());
+    assert_eq!(meta.for_activation(CID), (HCD, ION_TRAP));
+    assert_eq!(meta.for_activation(HCD), (HCD, ORBITRAP));
+    assert_eq!(meta.for_activation(None), (HCD, ORBITRAP));
+}
+
+#[test]
+fn an_activation_the_tally_lacks_takes_the_analyser_of_all_scans() {
+    let etd = Some(ActivationMethod::ETD);
+    let meta = AcquisitionMetadata::from_tally(cid_majority());
+    assert_eq!(meta.records(ActivationMethod::ETD), Some(false));
+    assert_eq!(meta.for_activation(etd), (CID, ORBITRAP));
+    let meta = AcquisitionMetadata::from_tally(tally(&[(CID, ION_TRAP, 40), (CID, ORBITRAP, 24)]));
+    assert_eq!(meta.for_activation(HCD), (CID, ION_TRAP));
+    let meta = AcquisitionMetadata::from_tally(tally(&[(CID, None, 64)]));
+    assert_eq!(meta.for_activation(HCD), (CID, None));
+}
+
+#[test]
+fn pqd_scans_count_as_cid_scans() {
+    let pqd = Some(ActivationMethod::PQD);
+    let t = tally(&[
+        (pqd, ION_TRAP, 20),
+        (CID, ORBITRAP, 10),
+        (HCD, ORBITRAP, 25),
+    ]);
+    assert_eq!(t.analyser_of(CID), ION_TRAP);
+    assert_eq!(t.analyser_of(pqd), ION_TRAP);
+    let meta = AcquisitionMetadata::from_tally(t);
+    assert_eq!(meta.records(ActivationMethod::CID), Some(true));
+    assert_eq!(meta.for_activation(CID), (HCD, ION_TRAP));
+    let meta = AcquisitionMetadata::from_tally(tally(&[(pqd, ION_TRAP, 30), (HCD, ORBITRAP, 20)]));
+    assert_eq!(meta.for_activation(None), (pqd, ION_TRAP));
+}
+
+#[test]
+fn a_file_without_a_tally_keeps_its_recorded_analyser() {
+    let meta = AcquisitionMetadata::unpaired(CID, ORBITRAP);
+    assert_eq!(meta.records(ActivationMethod::HCD), None);
+    for requested in [None, CID, HCD] {
+        assert_eq!(meta.for_activation(requested), (CID, ORBITRAP));
+    }
+    let none = AcquisitionMetadata::default();
+    assert_eq!(none.for_activation(HCD), (None, None));
+    let empty = AcquisitionMetadata::from_tally(Ms2Tally::default());
+    assert_eq!(empty.for_activation(HCD), (None, None));
+}

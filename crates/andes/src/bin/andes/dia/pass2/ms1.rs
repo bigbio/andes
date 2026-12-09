@@ -1,0 +1,260 @@
+//! MS1 precursor evidence for pass 2: run-level monoisotopic mass-error sampling, per-row MS1
+//! peak-group features (intensity, isotope count, apex offset, MS1-MS2 trace correlation,
+//! isotope-envelope cosine and monoisotopic mass error), and MS1 elution-window quantity.
+
+use model::mass::{ISOTOPE, PROTON};
+use quant::formula::Formula;
+use quant::Ms1RunIndex;
+
+use super::{ms1_quantity, pearson, Nominee, MS1_ISOTOPES, PPM_SCALE, SECS_PER_MIN};
+
+
+/// Most intense positive peak `(m/z, intensity)` within `tol_ppm` of `mz` in MS1 scan `s`;
+/// `None` when `mz` is not positive or no positive peak lies in the window.
+fn best_peak(ms1: &Ms1RunIndex, s: usize, mz: f64, tol_ppm: f64) -> Option<(f64, f64)> {
+    if !mz.is_finite() || mz <= 0.0 || s >= ms1.len() {
+        return None;
+    }
+    let peaks = &ms1.scan(s).peaks;
+    let tol = mz * tol_ppm * PPM_SCALE.recip();
+    let lo = peaks.partition_point(|p| p.0 < mz - tol);
+    peaks[lo..]
+        .iter()
+        .take_while(|p| p.0 <= mz + tol)
+        .filter(|p| p.0.is_finite() && p.1.is_finite() && p.1 > 0.0)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|p| (p.0, f64::from(p.1)))
+}
+
+/// Monoisotopic mass error (ppm) of nominee `n` in the MS1 scan nearest `rt_min` (minutes);
+/// `None` when `ms1` is empty, `rt_min` or `n.prec_mz` is invalid, or no monoisotopic peak lies
+/// within `tol_ppm`.
+pub(super) fn mono_error(ms1: &Ms1RunIndex, n: &Nominee, rt_min: f64, tol_ppm: f64) -> Option<f64> {
+    if !rt_min.is_finite() || !n.prec_mz.is_finite() || n.prec_mz <= 0.0 {
+        return None;
+    }
+    let s = ms1.nearest_scan(rt_min * SECS_PER_MIN)?;
+    let (obs_mz, _) = best_peak(ms1, s, n.prec_mz, tol_ppm)?;
+    Some((obs_mz - n.prec_mz) / n.prec_mz * PPM_SCALE)
+}
+
+/// Expected [`MS1_ISOTOPES`]-peak isotope envelope for unmodified sequence `seq` at precursor
+/// `prec_mz` and `charge`; any mass difference from the unmodified sequence is placed on the
+/// first residue as averagine atoms.
+fn expected_envelope(seq: &str, prec_mz: f64, charge: u8) -> Vec<f64> {
+    let z = f64::from(charge.max(1));
+    let neutral = (prec_mz - PROTON) * z;
+    let unmodified = Formula::peptide(seq.bytes().map(|r| (r, 0.0))).monoisotopic_mass();
+    let delta = if neutral.is_finite() && unmodified.is_finite() {
+        neutral - unmodified
+    } else {
+        0.0
+    };
+    Formula::peptide(
+        seq.bytes()
+            .enumerate()
+            .map(|(i, r)| (r, if i == 0 { delta } else { 0.0 })),
+    )
+    .envelope(usize::from(MS1_ISOTOPES))
+}
+
+/// Plain cosine similarity of observed isotope intensities `obs` against expected envelope
+/// `exp`; 0 when either vector has zero norm.
+fn isotope_cosine(obs: &[f64], exp: &[f64]) -> f64 {
+    let (mut num, mut no, mut ne) = (0.0, 0.0, 0.0);
+    for (&o, &e) in obs.iter().zip(exp) {
+        let o = if o.is_finite() && o > 0.0 { o } else { 0.0 };
+        let e = if e.is_finite() && e > 0.0 { e } else { 0.0 };
+        num += o * e;
+        no += o * o;
+        ne += e * e;
+    }
+    let den = (no * ne).sqrt();
+    if den > 0.0 {
+        num / den
+    } else {
+        0.0
+    }
+}
+
+/// MS1 quantity of a row over the retention times `rt_lo_min..=rt_hi_min` (minutes), matching
+/// precursor isotope peaks within `ms1_ppm`.
+pub(super) fn ms1_row_quantity(
+    ms1: &Ms1RunIndex,
+    n: &Nominee,
+    rt_lo_min: f64,
+    rt_hi_min: f64,
+    ms1_ppm: f64,
+) -> Option<f64> {
+    let len = ms1.len();
+    let first_at = |rt_s: f64, inclusive: bool| {
+        let (mut lo, mut hi) = (0usize, len);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let before = if inclusive {
+                ms1.rt(mid) < rt_s
+            } else {
+                ms1.rt(mid) <= rt_s
+            };
+            if before {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    let (s0, s1) = (
+        first_at(rt_lo_min * SECS_PER_MIN, true),
+        first_at(rt_hi_min * SECS_PER_MIN, false),
+    );
+    if s0 >= s1 {
+        return None;
+    }
+    let z = f64::from(n.charge.max(1));
+    let at = |s: usize, mz: f64| -> f32 {
+        let peaks = &ms1.scan(s).peaks;
+        let tol = mz * ms1_ppm * PPM_SCALE.recip();
+        let lo = peaks.partition_point(|p| p.0 < mz - tol);
+        peaks[lo..]
+            .iter()
+            .take_while(|p| p.0 <= mz + tol)
+            .map(|p| p.1)
+            .fold(0.0, f32::max)
+    };
+    let mono: Vec<f32> = (s0..s1).map(|s| at(s, n.prec_mz)).collect();
+    let m1: Vec<f32> = (s0..s1).map(|s| at(s, n.prec_mz + ISOTOPE / z)).collect();
+    ms1_quantity(&mono, &m1, 0..mono.len())
+}
+
+/// MS1 columns at the fragment apex: (log intensity, isotopes seen, apex offset, trace corr,
+/// isotope-envelope cosine, monoisotopic mass error in units of `ms1_sd`), using tolerance
+/// `ms1_ppm` and scan half-window `ms1_half`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ms1_columns(
+    ms1: &Ms1RunIndex,
+    n: &Nominee,
+    rt_star: f64,
+    tt: &[f64],
+    tr: &[f32],
+    ms1_sd: f64,
+    ms1_ppm: f64,
+    ms1_half: usize,
+) -> [f64; 6] {
+    let ppm_fallback = ms1_ppm / ms1_sd;
+    let len = ms1.len();
+    if len == 0 {
+        return [0.0, 0.0, 0.0, 0.0, 0.0, ppm_fallback];
+    }
+    let rt_s = rt_star * SECS_PER_MIN;
+    let (mut lo, mut hi) = (0usize, len);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if ms1.rt(mid) < rt_s {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let c1 = lo;
+    let scans: Vec<usize> = (0..=2 * ms1_half)
+        .map(|d| c1.saturating_add(d).saturating_sub(ms1_half).min(len - 1))
+        .collect();
+    let z = f64::from(n.charge.max(1));
+    let mono_peaks: Vec<Option<(f64, f64)>> = scans
+        .iter()
+        .map(|&s| best_peak(ms1, s, n.prec_mz, ms1_ppm))
+        .collect();
+    let mono: Vec<f64> = mono_peaks
+        .iter()
+        .map(|p| p.map_or(0.0, |(_, i)| i))
+        .collect();
+    let mid = ms1_half.saturating_sub(1)..=(ms1_half + 1).min(mono.len() - 1);
+    let log_i = (mono[mid.clone()].iter().copied().fold(0.0, f64::max) + 1.0).log10();
+    let distinct: Vec<usize> = mid
+        .clone()
+        .filter(|&d| d == *mid.start() || scans[d] != scans[d - 1])
+        .collect();
+    let mut obs = [0.0f64; MS1_ISOTOPES as usize];
+    let mut iso = 0usize;
+    for (k, slot) in obs.iter_mut().enumerate() {
+        let sum: f64 = if k == 0 {
+            distinct.iter().map(|&d| mono[d]).sum()
+        } else {
+            let mz = n.prec_mz + (k as f64) * ISOTOPE / z;
+            distinct
+                .iter()
+                .map(|&d| best_peak(ms1, scans[d], mz, ms1_ppm).map_or(0.0, |(_, i)| i))
+                .sum()
+        };
+        *slot = sum;
+        if sum > 0.0 {
+            iso += 1;
+        }
+    }
+    let env = expected_envelope(&n.seq, n.prec_mz, n.charge);
+    let ms1_cos = isotope_cosine(&obs, &env);
+    let best_mono = mid
+        .clone()
+        .filter_map(|d| mono_peaks[d])
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    let ms1_ppm_err = match best_mono {
+        Some((obs_mz, _)) if n.prec_mz.is_finite() && n.prec_mz > 0.0 => {
+            ((obs_mz - n.prec_mz) / n.prec_mz * PPM_SCALE).abs() / ms1_sd
+        }
+        _ => ppm_fallback,
+    };
+    let mut apex = 0usize;
+    for k in 1..mono.len() {
+        if mono[k] > mono[apex] {
+            apex = k;
+        }
+    }
+    let off = (apex as f64 - ms1_half as f64).abs();
+    let frag: Vec<f64> = scans
+        .iter()
+        .map(|&s| {
+            if tt.is_empty() || tr.is_empty() {
+                return 0.0;
+            }
+            let t = ms1.rt(s) / SECS_PER_MIN;
+            let k = tt.partition_point(|&x| x < t);
+            if k == 0 {
+                f64::from(tr[0])
+            } else if k >= tt.len() || k >= tr.len() {
+                f64::from(tr[tr.len() - 1])
+            } else {
+                let (t0, t1) = (tt[k - 1], tt[k]);
+                let f = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
+                f64::from(tr[k - 1]) + f * (f64::from(tr[k]) - f64::from(tr[k - 1]))
+            }
+        })
+        .collect();
+    [
+        log_i,
+        iso as f64,
+        off,
+        pearson(&frag, &mono),
+        ms1_cos,
+        ms1_ppm_err,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isotope_cosine_is_one_for_the_expected_envelope() {
+        let base = Formula::peptide(b"PEPTIDEK".iter().map(|&r| (r, 0.0)));
+        let prec_mz = base.monoisotopic_mass() / 2.0 + PROTON;
+        let expected = expected_envelope("PEPTIDEK", prec_mz, 2);
+        assert_eq!(expected.len(), usize::from(MS1_ISOTOPES));
+        let scaled: Vec<f64> = expected.iter().map(|&v| 7.5 * v).collect();
+        let cos_match = isotope_cosine(&scaled, &expected);
+        assert!((cos_match - 1.0).abs() < 1e-9, "got {cos_match}");
+        let mono_only = isotope_cosine(&[1.0, 0.0, 0.0, 0.0], &expected);
+        assert!(mono_only < 0.95, "got {mono_only}");
+        assert_eq!(isotope_cosine(&[0.0; 4], &expected), 0.0);
+    }
+}

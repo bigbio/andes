@@ -20,6 +20,7 @@ pub(crate) struct RunInput<'a> {
     pub(crate) rt_cal: &'a [f64],
     pub(crate) shift: f64,
     pub(crate) rt_sigma_min: f64,
+    pub(crate) spread_ppm: Option<f64>,
 }
 
 pub(crate) const COLUMNS: [&str; 10] = [
@@ -35,16 +36,46 @@ pub(crate) const COLUMNS: [&str; 10] = [
     "dia_jf_cor",
 ];
 
-const SEARCH_PPM: f64 = 15.0;
-const PRESENT_PPM: f64 = 7.0;
+/// Default peak search window (ppm) when a run has no measured fragment mass-error spread: about
+/// twice the presence window, so a peak shifted by up to one window is still found.
+const DEFAULT_SEARCH_PPM: f64 = 15.0;
+/// Default presence window (ppm) of fragment and precursor peaks when a run has no measured
+/// mass-error spread: the DIA fragment tolerance ([`crate::dia::FRAGMENT_TOL_PPM`]).
+pub(super) const DEFAULT_PRESENT_PPM: f64 = crate::dia::FRAGMENT_TOL_PPM;
 const MIN_PRESENT: usize = 6;
 const DECOY_SAMPLE_EVERY: usize = 5;
-const PROFILE_HALF: usize = 8;
-const PROFILE: usize = 2 * PROFILE_HALF + 1;
-const FIT_HALF: isize = 5;
-const COELUTE_HALF: usize = 3;
-const FAR_CYCLES: usize = 8;
-const OFFSETS: usize = 28;
+/// Upper bound on the elution profile half-window (cycles), also used in the pilot pass: half
+/// the trace half-length, so the other half is left for the RT offsets searched.
+const PROFILE_HALF_MAX: usize = HALF_CYCLES / 2;
+/// Ratio of the profile half-window, and of the far-cycle exclusion distance, to the run's peak
+/// width: 8 cycles at the Astral width of 2.65 cycles.
+const PROFILE_PER_WIDTH: f64 = 3.0;
+/// Ratio of fit half-window to the run's peak width: 5 cycles at the Astral width of 2.65 cycles.
+const FIT_PER_WIDTH: f64 = 1.9;
+/// Ratio of co-elution half-window to the run's peak width: 3 cycles at the Astral width of 2.65 cycles.
+pub(super) const COELUTE_PER_WIDTH: f64 = 1.1;
+/// Ratio of fragment presence tolerance to the run's fragment mass-error spread (robust SD):
+/// ~7 ppm at the Astral spread of 1.43 ppm.
+pub(super) const PRESENT_PER_SPREAD: f64 = 5.0;
+/// Ratio of peak search window to presence tolerance, that of the defaults.
+const SEARCH_PER_PRESENT: f64 = DEFAULT_SEARCH_PPM / DEFAULT_PRESENT_PPM;
+/// RT-prior standard deviations searched either side of the calibrated RT.
+const OFFSET_SIGMAS: f64 = 3.0;
+/// Lower bound on the fit half-window (cycles).
+const FIT_HALF_MIN: usize = 2;
+/// Upper bound on the fit half-window (cycles).
+const FIT_HALF_MAX: usize = 12;
+/// Lower bound on the co-elution half-window (cycles).
+const COELUTE_HALF_MIN: usize = 1;
+/// Lower bound on the fragment presence tolerance (ppm): below the m/z accuracy that any
+/// instrument's calibration holds across a run.
+pub(super) const PRESENT_PPM_MIN: f64 = 2.0;
+/// Upper bound on the fragment presence tolerance (ppm): wider windows collect more chance
+/// peaks than they recover on low-resolution TOF spectra.
+const PRESENT_PPM_MAX: f64 = 50.0;
+/// Astral anchor peak width (cycles), fallback when a run has fewer than [`SCALE_MIN_TARGETS`]
+/// confident profiles.
+pub(super) const DEFAULT_PEAK_WIDTH: f64 = 2.65;
 const SHAPES: usize = 3;
 /// Width of the expected-log10-intensity bins of the detection, residual and bias tables.
 const LM_STEP: f64 = 0.25;
@@ -52,8 +83,16 @@ const LM_BINS: usize = 31;
 /// Log10 amplitudes of the marginalised peak height, `AMP_STEP` apart.
 const AMP_GRID: [f64; 10] = [2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0];
 const AMP_STEP: f64 = 0.5;
-const MZ_EDGES: [f64; 7] = [300.0, 400.0, 500.0, 650.0, 800.0, 1000.0, 1300.0];
+/// Log10 amplitude to which a run's confident targets are scaled before the log-intensity grids
+/// ([`AMP_GRID`], chance-intensity, mass-error and expected-intensity bins) apply: the median
+/// amplitude of confident targets on an Orbitrap Astral run, where the grids were set.
+const LOG_AMP_REF: f64 = 4.5;
+/// Confident targets a run needs to set its intensity scale; below it the scale is 1.
+const SCALE_MIN_TARGETS: usize = 50;
 const MZ_BINS: usize = 8;
+/// Default fragment m/z bin edges (Th), used with fewer than [`SCALE_MIN_TARGETS`] confident
+/// targets or when the octiles are not strictly increasing.
+const DEFAULT_MZ_EDGES: [f64; MZ_BINS - 1] = [300.0, 400.0, 500.0, 650.0, 800.0, 1000.0, 1300.0];
 /// Bins of the log10 intensity of chance peaks, `INT_STEP` wide from 0 up to `INT_MAX_LOG`.
 const INT_BINS: usize = 40;
 const INT_STEP: f64 = 0.25;
@@ -69,18 +108,15 @@ const DEV_SD_MIN_PPM: f64 = 0.5;
 const DEV_SD_FALLBACK_PPM: f64 = 2.0;
 /// Share of a present fragment's mass error from a uniform outlier density.
 const MASS_EPS: f64 = 0.02;
-/// Width (ppm) of that uniform density: the presence window either side of the ion.
-const MASS_UNIFORM_PPM: f64 = 2.0 * PRESENT_PPM;
 const HALF_LOG_2PI: f64 = 0.918_938_533_204_672_7;
 const SQRT_2PI: f64 = 2.506_628_274_631_000_5;
-/// Pseudo-counts of the chance rate of a fragment (hits, trials), and its bounds per run and
-/// per (ion rank, m/z bin) cell.
+/// Pseudo-counts of the chance rate of a fragment (hits, trials), and numeric-safety bounds per
+/// run and per (ion rank, m/z bin) cell keeping `ln(p0)` and `ln(1 - p0)` finite.
 const P0_PRIOR_HITS: f64 = 0.5;
 const P0_PRIOR_TRIALS: f64 = 50.0;
 const P0_RUN_MIN: f64 = 1e-3;
-const P0_RUN_MAX: f64 = 0.3;
 const P0_CELL_MIN: f64 = 1e-4;
-const P0_CELL_MAX: f64 = 0.5;
+const P0_MAX: f64 = 0.95;
 /// Trials of an expected-intensity bin below which its detection probability is the chance rate.
 const DET_MIN_TRIALS: f64 = 30.0;
 /// Upper bound of a detection probability.
@@ -100,6 +136,100 @@ const DIV_EPS: f64 = 1e-9;
 const CYCLE_MIN_FLOOR: f64 = 1e-6;
 const PRIOR_SD_MIN_CYCLES: f64 = 1e-3;
 
+/// One run's data-derived scan windows (cycles), mass tolerances (ppm) and m/z bins.
+#[derive(Clone, Debug, PartialEq)]
+struct Geometry {
+    profile_half: usize,
+    fit_half: usize,
+    coelute_half: usize,
+    far_cycles: usize,
+    offsets: usize,
+    present_ppm: f64,
+    search_ppm: f64,
+    mz_edges: [f64; MZ_BINS - 1],
+}
+
+impl Geometry {
+    /// Number of cycles in an elution profile (`2 * profile_half + 1`).
+    fn profile_len(&self) -> usize {
+        2 * self.profile_half + 1
+    }
+
+    /// Width (ppm) of the uniform outlier mass-error density: the presence window either side.
+    fn mass_uniform_ppm(&self) -> f64 {
+        2.0 * self.present_ppm
+    }
+}
+
+/// Scan windows `(profile_half, fit_half, coelute_half, far_cycles)` from the run's median
+/// central peak width `w` (cycles), see [`central_width`]. `far_cycles` stays below
+/// [`HALF_CYCLES`] so a trace always keeps cycles far enough from its apex to sample the null.
+fn windows_from_width(w: f64) -> (usize, usize, usize, usize) {
+    if !w.is_finite() || w <= 0.0 {
+        return windows_from_width(DEFAULT_PEAK_WIDTH);
+    }
+    let fit_half = ((FIT_PER_WIDTH * w).round() as usize).clamp(FIT_HALF_MIN, FIT_HALF_MAX);
+    let span = (PROFILE_PER_WIDTH * w).round() as usize;
+    let profile_half = span.clamp(fit_half + 1, PROFILE_HALF_MAX);
+    let coelute_half = ((COELUTE_PER_WIDTH * w).round() as usize).clamp(COELUTE_HALF_MIN, fit_half);
+    let far_cycles = span.max(profile_half).min(HALF_CYCLES - 1);
+    (profile_half, fit_half, coelute_half, far_cycles)
+}
+
+/// Presence and search windows (ppm) from the run's fragment mass-error spread (robust SD, ppm).
+pub(crate) fn tolerances_from_spread(spread_ppm: Option<f64>) -> (f64, f64) {
+    let Some(s) = spread_ppm.filter(|s| s.is_finite() && *s > 0.0) else {
+        return (DEFAULT_PRESENT_PPM, DEFAULT_SEARCH_PPM);
+    };
+    let present = (PRESENT_PER_SPREAD * s).clamp(PRESENT_PPM_MIN, PRESENT_PPM_MAX);
+    (present, SEARCH_PER_PRESENT * present)
+}
+
+/// Elution offsets searched either side of the calibrated RT: [`OFFSET_SIGMAS`] RT-prior SDs in
+/// cycles, at least 1, at most the traced cycles beyond the profile. Returns `(offsets, capped)`.
+fn offsets_for(sigma_min: f64, cycle_min: f64, profile_half: usize) -> (usize, bool) {
+    let cap = HALF_CYCLES.saturating_sub(profile_half).max(1);
+    let want =
+        ((OFFSET_SIGMAS * sigma_min / cycle_min.max(CYCLE_MIN_FLOOR)).ceil() as usize).max(1);
+    (want.min(cap), want > cap)
+}
+
+/// Median cycle time (minutes) of a run: median over windows of the median RT step of `w.rt`,
+/// skipping windows with fewer than 2 scans and falling back to [`CYCLE_MIN_FLOOR`].
+fn median_cycle_min(wins: &[&Window]) -> f64 {
+    let mut steps: Vec<f64> = wins
+        .iter()
+        .filter(|w| w.rt.len() >= 2)
+        .map(|w| {
+            let mut d: Vec<f64> = w.rt.windows(2).map(|p| p[1] - p[0]).collect();
+            median(&mut d)
+        })
+        .filter(|m| m.is_finite() && *m > 0.0)
+        .collect();
+    if steps.is_empty() {
+        CYCLE_MIN_FLOOR
+    } else {
+        median(&mut steps).max(CYCLE_MIN_FLOOR)
+    }
+}
+
+/// m/z bin edges at the octiles of the confident targets' fragment m/z; the defaults with fewer
+/// than [`SCALE_MIN_TARGETS`] targets' ions or when the octiles are not strictly increasing.
+fn mz_edges_from(mz: &mut [f64], n_targets: usize) -> [f64; MZ_BINS - 1] {
+    if n_targets < SCALE_MIN_TARGETS || mz.is_empty() {
+        return DEFAULT_MZ_EDGES;
+    }
+    let mut edges = [0.0; MZ_BINS - 1];
+    for (k, slot) in edges.iter_mut().enumerate() {
+        *slot = percentile(mz, 100.0 * (k + 1) as f64 / MZ_BINS as f64);
+    }
+    if edges.iter().all(|e| e.is_finite()) && edges.windows(2).all(|p| p[0] < p[1]) {
+        edges
+    } else {
+        DEFAULT_MZ_EDGES
+    }
+}
+
 /// One nominee's traces: intensity and ppm error of the nearest peak per cycle and ion.
 struct Traces {
     v: Vec<[f32; TOP_IONS]>,
@@ -108,15 +238,16 @@ struct Traces {
     logr: [f64; TOP_IONS],
     mzb: [usize; TOP_IONS],
     wn: [f64; TOP_IONS],
+    present_ppm: f64,
 }
 
 impl Traces {
     fn present(&self, k: usize, j: usize) -> bool {
-        self.valid_ion[j] && self.v[k][j] > 0.0 && f64::from(self.d[k][j]).abs() <= PRESENT_PPM
+        self.valid_ion[j] && self.v[k][j] > 0.0 && f64::from(self.d[k][j]).abs() <= self.present_ppm
     }
 }
 
-fn traces(w: &Window, n: &Nominee, rt_cal: f64, shift: f64) -> Traces {
+fn traces(w: &Window, n: &Nominee, rt_cal: f64, shift: f64, scale: f32, g: &Geometry) -> Traces {
     let c0 = w.rt.partition_point(|&t| t < rt_cal) as isize - HALF_CYCLES as isize;
     let mut v = vec![[0f32; TOP_IONS]; CYCLES];
     let mut d = vec![[f32::NAN; TOP_IONS]; CYCLES];
@@ -129,7 +260,7 @@ fn traces(w: &Window, n: &Nominee, rt_cal: f64, shift: f64) -> Traces {
         valid_ion[j] = mz > 0.0;
         wn[j] = f64::from(p) / wmax;
         logr[j] = wn[j].max(REL_INT_MIN).log10();
-        mzb[j] = MZ_EDGES.iter().filter(|&&e| mz >= e).count();
+        mzb[j] = g.mz_edges.iter().filter(|&&e| mz >= e).count();
     }
     for k in 0..CYCLES {
         let c = c0 + k as isize;
@@ -153,8 +284,8 @@ fn traces(w: &Window, n: &Nominee, rt_cal: f64, shift: f64) -> Traces {
                 });
             if let Some(p) = near {
                 let ppm = (peaks[p].0 - target) / target * 1e6;
-                if ppm.abs() <= SEARCH_PPM {
-                    v[k][j] = peaks[p].1;
+                if ppm.abs() <= g.search_ppm {
+                    v[k][j] = peaks[p].1 * scale;
                     d[k][j] = ppm as f32;
                 }
             }
@@ -167,34 +298,44 @@ fn traces(w: &Window, n: &Nominee, rt_cal: f64, shift: f64) -> Traces {
         logr,
         mzb,
         wn,
+        present_ppm: g.present_ppm,
     }
 }
 
 /// Apex cycle (weighted presence), co-elution with the other fragments, and the summed
-/// profile over +-8 cycles of the apex.
+/// profile over ±`profile_half` cycles of the apex.
 struct Summary {
     cs: usize,
     npres: usize,
     cor: f64,
-    prof: [f64; PROFILE],
+    prof: Vec<f64>,
 }
 
 fn clampc(c: isize) -> usize {
     c.clamp(0, CYCLES as isize - 1) as usize
 }
 
-fn summarise(t: &Traces) -> Summary {
-    let vp = |k: usize, j: usize| if t.present(k, j) { f64::from(t.v[k][j]) } else { 0.0 };
+fn summarise(t: &Traces, g: &Geometry) -> Summary {
+    let vp = |k: usize, j: usize| {
+        if t.present(k, j) {
+            f64::from(t.v[k][j])
+        } else {
+            0.0
+        }
+    };
     let mut cs = 0usize;
     let mut best = f64::NEG_INFINITY;
     for k in 0..CYCLES {
-        let s: f64 = (0..TOP_IONS).map(|j| vp(k, j).sqrt() * t.wn[j].sqrt()).sum();
+        let s: f64 = (0..TOP_IONS)
+            .map(|j| vp(k, j).sqrt() * t.wn[j].sqrt())
+            .sum();
         if s > best {
             best = s;
             cs = k;
         }
     }
-    let span: Vec<usize> = (-(COELUTE_HALF as isize)..=COELUTE_HALF as isize)
+    let coelute = g.coelute_half as isize;
+    let span: Vec<usize> = (-coelute..=coelute)
         .map(|d| clampc(cs as isize + d))
         .collect();
     let mut npres = 0usize;
@@ -208,9 +349,9 @@ fn summarise(t: &Traces) -> Summary {
             .collect();
         cor_sum += pearson(&a, &b);
     }
-    let mut prof = [0f64; PROFILE];
+    let mut prof = vec![0f64; g.profile_len()];
     for (p, slot) in prof.iter_mut().enumerate() {
-        let k = clampc(cs as isize + p as isize - PROFILE_HALF as isize);
+        let k = clampc(cs as isize + p as isize - g.profile_half as isize);
         *slot = (0..TOP_IONS).map(|j| vp(k, j)).sum();
     }
     Summary {
@@ -233,18 +374,19 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
     s / ((sa * sb).sqrt() + DIV_EPS)
 }
 
-fn normalised(p: &[f64; PROFILE]) -> [f64; PROFILE] {
+fn normalised(p: &[f64]) -> Vec<f64> {
     let m = p.iter().copied().fold(0.0, f64::max).max(DIV_EPS);
-    let mut o = [0.0; PROFILE];
-    for (a, b) in o.iter_mut().zip(p) {
-        *a = b / m;
-    }
-    o
+    p.iter().map(|&b| b / m).collect()
 }
 
-fn central_width(p: &[f64; PROFILE]) -> f64 {
-    let lo = (PROFILE_HALF as isize - FIT_HALF) as usize;
-    let hi = (PROFILE_HALF as isize + FIT_HALF) as usize;
+/// Area of a max-normalised profile `p` (centre at `p.len() / 2`) over `centre ± fit_half` cycles.
+fn central_width(p: &[f64], fit_half: usize) -> f64 {
+    if p.is_empty() {
+        return 0.0;
+    }
+    let centre = p.len() / 2;
+    let lo = centre.saturating_sub(fit_half);
+    let hi = (centre + fit_half).min(p.len() - 1);
     p[lo..=hi].iter().sum()
 }
 
@@ -262,11 +404,24 @@ fn median(v: &mut [f64]) -> f64 {
     percentile(v, 50.0)
 }
 
+/// The run's intensity scale: `10^(LOG_AMP_REF - median(amps))` over the confident targets'
+/// raw log10 amplitudes `amps`; 1 with fewer than [`SCALE_MIN_TARGETS`].
+fn intensity_scale(amps: &mut [f64]) -> f64 {
+    if amps.len() < SCALE_MIN_TARGETS {
+        return 1.0;
+    }
+    let med = median(amps);
+    if !med.is_finite() {
+        return 1.0;
+    }
+    10.0_f64.powf(LOG_AMP_REF - med)
+}
+
 /// Per-run fitted model.
 struct Model {
-    log_shape: [[f64; PROFILE]; SHAPES],
+    log_shape: [Vec<f64>; SHAPES],
     width_edges: [f64; 2],
-    e_prof: [f64; PROFILE],
+    e_prof: Vec<f64>,
     lpd: [f64; LM_BINS],
     l1mpd: [f64; LM_BINS],
     ls: [f64; LM_BINS],
@@ -307,7 +462,7 @@ struct Stats {
     k: [f64; LM_BINS],
     r1: [f64; LM_BINS],
     r2: [f64; LM_BINS],
-    prof: [f64; PROFILE],
+    prof: Vec<f64>,
     nprof: f64,
     la: Vec<f64>,
     dev: Vec<Vec<f64>>,
@@ -316,14 +471,14 @@ struct Stats {
     f0: [f64; INT_BINS],
 }
 
-impl Default for Stats {
-    fn default() -> Self {
+impl Stats {
+    fn new(g: &Geometry) -> Self {
         Self {
             n: [0.0; LM_BINS],
             k: [0.0; LM_BINS],
             r1: [0.0; LM_BINS],
             r2: [0.0; LM_BINS],
-            prof: [0.0; PROFILE],
+            prof: vec![0.0; g.profile_len()],
             nprof: 0.0,
             la: Vec::new(),
             dev: vec![Vec::new(); DEV_BINS],
@@ -332,9 +487,7 @@ impl Default for Stats {
             f0: [0.0; INT_BINS],
         }
     }
-}
 
-impl Stats {
     fn add(mut self, o: Stats) -> Stats {
         for b in 0..LM_BINS {
             self.n[b] += o.n[b];
@@ -342,8 +495,8 @@ impl Stats {
             self.r1[b] += o.r1[b];
             self.r2[b] += o.r2[b];
         }
-        for p in 0..PROFILE {
-            self.prof[p] += o.prof[p];
+        for (a, b) in self.prof.iter_mut().zip(&o.prof) {
+            *a += *b;
         }
         self.nprof += o.nprof;
         self.la.extend(o.la);
@@ -363,45 +516,52 @@ impl Stats {
     }
 }
 
-fn shapes(confident: &[[f64; PROFILE]]) -> ([[f64; PROFILE]; SHAPES], [f64; 2]) {
-    let mut widths: Vec<f64> = confident.iter().map(central_width).collect();
+fn shapes(confident: &[Vec<f64>], g: &Geometry) -> ([Vec<f64>; SHAPES], [f64; 2]) {
+    let plen = g.profile_len();
+    let mut widths: Vec<f64> = confident
+        .iter()
+        .map(|p| central_width(p, g.fit_half))
+        .collect();
     let edges = [
         percentile(&mut widths, SHAPE_SPLIT_PCT[0]),
         percentile(&mut widths, SHAPE_SPLIT_PCT[1]),
     ];
-    let mut sum = [[0f64; PROFILE]; SHAPES];
+    let mut sum: [Vec<f64>; SHAPES] = std::array::from_fn(|_| vec![0f64; plen]);
     let mut cnt = [0f64; SHAPES];
     for p in confident {
-        let g = edges.iter().filter(|&&e| central_width(p) >= e).count();
-        for (a, b) in sum[g].iter_mut().zip(p) {
+        let w = central_width(p, g.fit_half);
+        let s = edges.iter().filter(|&&e| w >= e).count();
+        for (a, b) in sum[s].iter_mut().zip(p) {
             *a += b;
         }
-        cnt[g] += 1.0;
+        cnt[s] += 1.0;
     }
-    let mut log_shape = [[0f64; PROFILE]; SHAPES];
-    for g in 0..SHAPES {
-        let mean: Vec<f64> = sum[g].iter().map(|s| s / cnt[g].max(1.0)).collect();
+    let mut log_shape: [Vec<f64>; SHAPES] = std::array::from_fn(|_| vec![0f64; plen]);
+    for s in 0..SHAPES {
+        let mean: Vec<f64> = sum[s].iter().map(|v| v / cnt[s].max(1.0)).collect();
         let m = mean.iter().copied().fold(0.0, f64::max).max(DIV_EPS);
-        for (ls, &mp) in log_shape[g].iter_mut().zip(&mean) {
+        for (ls, &mp) in log_shape[s].iter_mut().zip(&mean) {
             *ls = (mp / m).max(SHAPE_MIN).log10();
         }
     }
     (log_shape, edges)
 }
 
-fn shape_of(edges: &[f64; 2], prof: &[f64; PROFILE]) -> usize {
-    let w = central_width(&normalised(prof));
+fn shape_of(edges: &[f64; 2], prof: &[f64], g: &Geometry) -> usize {
+    let w = central_width(&normalised(prof), g.fit_half);
     edges.iter().filter(|&&e| w >= e).count()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fit_row(
     st: &mut Stats,
     t: &Traces,
     s: &Summary,
     confident: bool,
     decoy: bool,
-    log_shape: &[[f64; PROFILE]; SHAPES],
+    log_shape: &[Vec<f64>; SHAPES],
     edges: &[f64; 2],
+    g: &Geometry,
 ) {
     if confident && s.npres >= MIN_PRESENT {
         let mut diffs: Vec<f64> = (0..TOP_IONS)
@@ -409,11 +569,13 @@ fn fit_row(
             .map(|j| l10(t.v[s.cs][j]) - t.logr[j])
             .collect();
         let la = median(&mut diffs);
-        let g = shape_of(edges, &s.prof);
-        for d in -FIT_HALF..=FIT_HALF {
+        let sh = shape_of(edges, &s.prof, g);
+        let fit_half = g.fit_half.min(g.profile_half) as isize;
+        for d in -fit_half..=fit_half {
             let k = clampc(s.cs as isize + d);
+            let pi = (g.profile_half as isize + d) as usize;
             for j in (0..TOP_IONS).filter(|&j| t.valid_ion[j]) {
-                let lm = la + t.logr[j] + log_shape[g][(PROFILE_HALF as isize + d) as usize];
+                let lm = la + t.logr[j] + log_shape[sh][pi];
                 let b = lm_bin(lm);
                 st.n[b] += 1.0;
                 if t.present(k, j) {
@@ -437,7 +599,7 @@ fn fit_row(
         }
     }
     if decoy {
-        for k in (0..CYCLES).filter(|&k| k.abs_diff(s.cs) > FAR_CYCLES) {
+        for k in (0..CYCLES).filter(|&k| k.abs_diff(s.cs) > g.far_cycles) {
             for j in (0..TOP_IONS).filter(|&j| t.valid_ion[j]) {
                 st.p0n[j][t.mzb[j]] += 1.0;
                 if t.present(k, j) {
@@ -452,10 +614,11 @@ fn fit_row(
     }
 }
 
-fn model(st: Stats, log_shape: [[f64; PROFILE]; SHAPES], edges: [f64; 2]) -> Model {
+fn model(st: Stats, log_shape: [Vec<f64>; SHAPES], edges: [f64; 2], g: &Geometry) -> Model {
     let p0k: f64 = st.p0k.iter().flatten().sum();
     let p0n: f64 = st.p0n.iter().flatten().sum();
-    let p0m = ((p0k + P0_PRIOR_HITS) / (p0n + P0_PRIOR_TRIALS)).clamp(P0_RUN_MIN, P0_RUN_MAX);
+    let p0_raw = (p0k + P0_PRIOR_HITS) / (p0n + P0_PRIOR_TRIALS);
+    let p0m = p0_raw.clamp(P0_RUN_MIN, P0_MAX);
     let mut pdet = [0f64; LM_BINS];
     let mut run = 0f64;
     for (b, pd) in pdet.iter_mut().enumerate() {
@@ -470,7 +633,7 @@ fn model(st: Stats, log_shape: [[f64; PROFILE]; SHAPES], edges: [f64; 2]) -> Mod
     let mut m = Model {
         log_shape,
         width_edges: edges,
-        e_prof: [0.0; PROFILE],
+        e_prof: vec![0.0; g.profile_len()],
         lpd: [0.0; LM_BINS],
         l1mpd: [0.0; LM_BINS],
         ls: [0.0; LM_BINS],
@@ -495,9 +658,14 @@ fn model(st: Stats, log_shape: [[f64; PROFILE]; SHAPES], edges: [f64; 2]) -> Mod
         m.sd_res[b] = m.ls[b].exp();
         m.bias[b] = bias;
     }
-    let pm = st.prof.iter().map(|p| p / st.nprof.max(1.0)).fold(0.0, f64::max).max(DIV_EPS);
-    for p in 0..PROFILE {
-        m.e_prof[p] = st.prof[p] / st.nprof.max(1.0) / pm;
+    let pm = st
+        .prof
+        .iter()
+        .map(|p| p / st.nprof.max(1.0))
+        .fold(0.0, f64::max)
+        .max(DIV_EPS);
+    for (ep, &sp) in m.e_prof.iter_mut().zip(&st.prof) {
+        *ep = sp / st.nprof.max(1.0) / pm;
     }
     let mut sd: Vec<Option<f64>> = Vec::with_capacity(DEV_BINS);
     for mut v in st.dev {
@@ -514,12 +682,23 @@ fn model(st: Stats, log_shape: [[f64; PROFILE]; SHAPES], edges: [f64; 2]) -> Mod
     for (q, s) in sd.into_iter().enumerate() {
         m.sd_dev[q] = s.unwrap_or(floor);
     }
+    let mut p0_at_bound = 0usize;
     for j in 0..TOP_IONS {
         for b in 0..MZ_BINS {
-            m.p0[j][b] = ((st.p0k[j][b] + P0_PRIOR_HITS) / (st.p0n[j][b] + P0_PRIOR_TRIALS))
-                .clamp(P0_CELL_MIN, P0_CELL_MAX);
+            let raw = (st.p0k[j][b] + P0_PRIOR_HITS) / (st.p0n[j][b] + P0_PRIOR_TRIALS);
+            if raw <= P0_CELL_MIN || raw >= P0_MAX {
+                p0_at_bound += 1;
+            }
+            m.p0[j][b] = raw.clamp(P0_CELL_MIN, P0_MAX);
         }
     }
+    let p0_cells = TOP_IONS * MZ_BINS;
+    log::debug!(
+        target: "dia",
+        "joint model: chance rate raw {p0_raw:.4} (clamped {p0m:.4}), {p0_at_bound}/{p0_cells} \
+         ({:.1}%) (rank, m/z) cells at bound",
+        100.0 * p0_at_bound as f64 / p0_cells as f64
+    );
     let ftot: f64 = st.f0.iter().map(|c| c + 1.0).sum();
     for b in 0..INT_BINS {
         m.f0[b] = (st.f0[b] + 1.0) / ftot / INT_STEP;
@@ -538,7 +717,14 @@ fn model(st: Stats, log_shape: [[f64; PROFILE]; SHAPES], edges: [f64; 2]) -> Mod
 }
 
 /// The ten joint-model columns of one nominee.
-fn score(m: &Model, t: &Traces, s: &Summary, log_prior: &[f64]) -> [f32; COLUMNS.len()] {
+fn score(
+    m: &Model,
+    t: &Traces,
+    s: &Summary,
+    log_prior: &[f64],
+    g: &Geometry,
+) -> [f32; COLUMNS.len()] {
+    let mass_uniform_ppm = g.mass_uniform_ppm();
     let mut base = vec![[0f64; TOP_IONS]; CYCLES];
     let mut ly = vec![[0f64; TOP_IONS]; CYCLES];
     for k in 0..CYCLES {
@@ -553,9 +739,9 @@ fn score(m: &Model, t: &Traces, s: &Summary, log_prior: &[f64]) -> [f32; COLUMNS
                 let dn = f64::from(t.d[k][j]);
                 let cmass = ((1.0 - MASS_EPS) * (-0.5 * (dn / sdd).powi(2)).exp()
                     / (sdd * SQRT_2PI)
-                    + MASS_EPS / MASS_UNIFORM_PPM)
+                    + MASS_EPS / mass_uniform_ppm)
                     .ln()
-                    + MASS_UNIFORM_PPM.ln();
+                    + mass_uniform_ppm.ln();
                 base[k][j] = -lp0.ln() + cint + cmass - HALF_LOG_2PI;
             } else {
                 base[k][j] = -(1.0 - lp0).ln();
@@ -570,15 +756,16 @@ fn score(m: &Model, t: &Traces, s: &Summary, log_prior: &[f64]) -> [f32; COLUMNS
             row[j] = t.present(k, j);
         }
     }
-    let fit = 2 * FIT_HALF as usize + 1;
-    let cell = |sh: usize, a: usize, d: isize| {
-        (sh * AMP_GRID.len() + a) * fit + (d + FIT_HALF) as usize
-    };
+    let fit_half_u = g.fit_half.min(g.profile_half);
+    let fit_half = fit_half_u as isize;
+    let fit = 2 * fit_half_u + 1;
+    let cell =
+        |sh: usize, a: usize, d: isize| (sh * AMP_GRID.len() + a) * fit + (d + fit_half) as usize;
     let mut expect = vec![[(0f64, 0usize); TOP_IONS]; SHAPES * AMP_GRID.len() * fit];
     for sh in 0..SHAPES {
         for (a, &ga) in AMP_GRID.iter().enumerate() {
-            for d in -FIT_HALF..=FIT_HALF {
-                let lef = m.log_shape[sh][(PROFILE_HALF as isize + d) as usize];
+            for d in -fit_half..=fit_half {
+                let lef = m.log_shape[sh][(g.profile_half as isize + d) as usize];
                 let e = &mut expect[cell(sh, a, d)];
                 for &j in &ions {
                     let lm = ga + t.logr[j] + lef;
@@ -587,12 +774,13 @@ fn score(m: &Model, t: &Traces, s: &Summary, log_prior: &[f64]) -> [f32; COLUMNS
             }
         }
     }
+    let offsets = g.offsets as isize;
     let eval = |wd: isize| -> (f64, f64, usize, usize, usize) {
         let mut best = f64::NEG_INFINITY;
         let (mut bt, mut ba, mut bs) = (0usize, 0usize, 0usize);
         let mut acc = f64::NEG_INFINITY;
         for (ti, lpi) in log_prior.iter().enumerate() {
-            let c0 = HALF_CYCLES as isize - OFFSETS as isize + ti as isize;
+            let c0 = HALF_CYCLES as isize - offsets + ti as isize;
             for sh in 0..SHAPES {
                 for (a, &lpa) in m.log_pa.iter().enumerate() {
                     let mut tot = 0.0;
@@ -627,17 +815,17 @@ fn score(m: &Model, t: &Traces, s: &Summary, log_prior: &[f64]) -> [f32; COLUMNS
         }
         (acc, best, bt, ba, bs)
     };
-    let (llr, llr_max, bt, ba, bs) = eval(FIT_HALF);
+    let (llr, llr_max, bt, ba, bs) = eval(fit_half);
     let (llr_apex, _, _, _, _) = eval(0);
-    let c0 = HALF_CYCLES as isize - OFFSETS as isize + bt as isize;
+    let c0 = HALF_CYCLES as isize - offsets + bt as isize;
     let (mut det, mut int, mut mass) = (0.0, 0.0, 0.0);
-    for d in -FIT_HALF..=FIT_HALF {
+    for d in -fit_half..=fit_half {
         let c = c0 + d;
         if c < 0 || c >= CYCLES as isize {
             continue;
         }
         let c = c as usize;
-        let lef = m.log_shape[bs][(PROFILE_HALF as isize + d) as usize];
+        let lef = m.log_shape[bs][(g.profile_half as isize + d) as usize];
         for j in (0..TOP_IONS).filter(|&j| t.valid_ion[j]) {
             let lm = AMP_GRID[ba] + t.logr[j] + lef;
             let b = lm_bin(lm);
@@ -659,7 +847,7 @@ fn score(m: &Model, t: &Traces, s: &Summary, log_prior: &[f64]) -> [f32; COLUMNS
         llr as f32,
         llr_apex as f32,
         llr_max as f32,
-        (bt as isize - OFFSETS as isize) as f32,
+        (bt as isize - offsets) as f32,
         AMP_GRID[ba] as f32,
         det as f32,
         int as f32,
@@ -670,9 +858,10 @@ fn score(m: &Model, t: &Traces, s: &Summary, log_prior: &[f64]) -> [f32; COLUMNS
 }
 
 /// RT prior over the elution offsets: Gaussian with the run's RT calibration spread.
-fn log_prior(sigma_min: f64, cycle_min: f64) -> Vec<f64> {
+fn log_prior(sigma_min: f64, cycle_min: f64, g: &Geometry) -> Vec<f64> {
     let sg = (sigma_min / cycle_min.max(CYCLE_MIN_FLOOR)).max(PRIOR_SD_MIN_CYCLES);
-    let lp: Vec<f64> = (-(OFFSETS as isize)..=OFFSETS as isize)
+    let offsets = g.offsets as isize;
+    let lp: Vec<f64> = (-offsets..=offsets)
         .map(|o| -0.5 * (o as f64 / sg).powi(2))
         .collect();
     let hi = lp.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -680,9 +869,116 @@ fn log_prior(sigma_min: f64, cycle_min: f64) -> Vec<f64> {
     lp.into_iter().map(|v| v - lse).collect()
 }
 
+/// Per-run pilot measurements shared between pass 2 and the joint model: median peak width,
+/// intensity scale, fragment m/z bin edges and fragment mass tolerances.
+pub(crate) struct Pilot {
+    /// Median central peak width (cycles) of the run's confident profiles, or
+    /// [`DEFAULT_PEAK_WIDTH`] when fewer than [`SCALE_MIN_TARGETS`] profiles are available.
+    pub(crate) width: f64,
+    /// Intensity scale mapping the run's median confident amplitude to [`LOG_AMP_REF`].
+    pub(crate) scale: f32,
+    /// Confident profiles used to measure `width`; 0 when `width` fell back to
+    /// [`DEFAULT_PEAK_WIDTH`].
+    pub(crate) n: usize,
+    /// Total confident profiles collected in the pilot pass (sample size of `scale`).
+    pub(crate) amps_n: usize,
+    /// Octile fragment m/z bin edges (Th), or [`DEFAULT_MZ_EDGES`].
+    mz_edges: [f64; MZ_BINS - 1],
+    /// Fragment presence tolerance (ppm) derived from the run's fragment spread.
+    pub(crate) present_ppm: f64,
+    /// Peak search window (ppm) derived from the run's fragment spread.
+    search_ppm: f64,
+}
+
+/// Measures a run's peak width, intensity scale, fragment m/z bin edges and mass tolerances in
+/// one pilot pass over its confident targets.
+pub(crate) fn pilot(inp: &RunInput) -> Pilot {
+    let (wins, by_win, noms, rt_cal, shift) =
+        (inp.wins, inp.by_win, inp.noms, inp.rt_cal, inp.shift);
+    let confident = |n: &Nominee| crate::dia::pass2::confident(n);
+    let (present_ppm, search_ppm) = tolerances_from_spread(inp.spread_ppm);
+    let (_, pilot_fit, pilot_coelute, _) = windows_from_width(DEFAULT_PEAK_WIDTH);
+    let pilot = Geometry {
+        profile_half: PROFILE_HALF_MAX,
+        fit_half: pilot_fit,
+        coelute_half: pilot_coelute,
+        far_cycles: PROFILE_HALF_MAX,
+        offsets: 1,
+        present_ppm,
+        search_ppm,
+        mz_edges: DEFAULT_MZ_EDGES,
+    };
+    let pilot_rows: Vec<(f64, Vec<f64>, Vec<f64>)> = by_win
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(w, ks)| {
+            ks.iter()
+                .filter(|&&k| confident(noms[k]))
+                .filter_map(|&k| {
+                    let t = traces(wins[w], noms[k], rt_cal[k], shift, 1.0, &pilot);
+                    let s = summarise(&t, &pilot);
+                    (s.npres >= MIN_PRESENT).then(|| {
+                        let mut diffs: Vec<f64> = (0..TOP_IONS)
+                            .filter(|&j| t.present(s.cs, j))
+                            .map(|j| f64::from(t.v[s.cs][j]).log10() - t.logr[j])
+                            .collect();
+                        let amp = median(&mut diffs);
+                        let row_mzs: Vec<f64> = noms[k]
+                            .ions
+                            .iter()
+                            .take(TOP_IONS)
+                            .map(|&(mz, _)| mz)
+                            .filter(|&mz| mz > 0.0)
+                            .collect();
+                        (amp, normalised(&s.prof), row_mzs)
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let n_pilot = pilot_rows.len();
+    let mut amps = Vec::with_capacity(n_pilot);
+    let mut pilot_profiles = Vec::with_capacity(n_pilot);
+    let mut mzs = Vec::with_capacity(n_pilot * TOP_IONS);
+    for (amp, prof, row_mzs) in pilot_rows {
+        amps.push(amp);
+        pilot_profiles.push(prof);
+        mzs.extend(row_mzs);
+    }
+    let amps_n = amps.len();
+    let scale = intensity_scale(&mut amps) as f32;
+    let (width, n) = if n_pilot >= SCALE_MIN_TARGETS {
+        let mut w0s: Vec<f64> = pilot_profiles
+            .iter()
+            .map(|p| central_width(p, pilot_fit))
+            .collect();
+        let w0 = median(&mut w0s);
+        let fit1 = windows_from_width(w0).1;
+        let mut ws: Vec<f64> = pilot_profiles
+            .iter()
+            .map(|p| central_width(p, fit1))
+            .collect();
+        (median(&mut ws), n_pilot)
+    } else {
+        (DEFAULT_PEAK_WIDTH, 0)
+    };
+    drop(pilot_profiles);
+    let mz_edges = mz_edges_from(&mut mzs, n_pilot);
+    Pilot {
+        width,
+        scale,
+        n,
+        amps_n,
+        mz_edges,
+        present_ppm,
+        search_ppm,
+    }
+}
+
 /// Joint-model columns of one run's nominees, grouped by window (`by_win[w]` = indices into
-/// `noms` and `rt_cal`). Returns one row of `COLUMNS` per nominee index.
-pub(crate) fn run(inp: &RunInput) -> Vec<(usize, [f32; COLUMNS.len()])> {
+/// `noms` and `rt_cal`), using the pilot measurements `p` from [`pilot`]. Returns one row of
+/// `COLUMNS` per nominee index.
+pub(crate) fn run(inp: &RunInput, p: &Pilot) -> Vec<(usize, [f32; COLUMNS.len()])> {
     let (wins, by_win, noms, rt_cal, shift, rt_sigma_min) = (
         inp.wins,
         inp.by_win,
@@ -701,43 +997,94 @@ pub(crate) fn run(inp: &RunInput) -> Vec<(usize, [f32; COLUMNS.len()])> {
         }
     }
     let sampled = |k: usize| decoy_rank[k] != usize::MAX && decoy_rank[k] % DECOY_SAMPLE_EVERY == 0;
-    let profiles: Vec<[f64; PROFILE]> = by_win
+    let w = p.width;
+    let scale = p.scale;
+    let (profile_half, fit_half, coelute_half, far_cycles) = if p.n >= SCALE_MIN_TARGETS {
+        windows_from_width(w)
+    } else {
+        windows_from_width(DEFAULT_PEAK_WIDTH)
+    };
+    let cycle_min = median_cycle_min(wins);
+    let (offsets, capped) = offsets_for(rt_sigma_min, cycle_min, profile_half);
+    let g = Geometry {
+        profile_half,
+        fit_half,
+        coelute_half,
+        far_cycles,
+        offsets,
+        present_ppm: p.present_ppm,
+        search_ppm: p.search_ppm,
+        mz_edges: p.mz_edges,
+    };
+    let profiles: Vec<Vec<f64>> = by_win
         .par_iter()
         .enumerate()
         .flat_map_iter(|(w, ks)| {
             ks.iter()
                 .filter(|&&k| confident(noms[k]))
                 .filter_map(|&k| {
-                    let t = traces(wins[w], noms[k], rt_cal[k], shift);
-                    let s = summarise(&t);
+                    let t = traces(wins[w], noms[k], rt_cal[k], shift, scale, &g);
+                    let s = summarise(&t, &g);
                     (s.npres >= MIN_PRESENT).then(|| normalised(&s.prof))
                 })
                 .collect::<Vec<_>>()
         })
         .collect();
-    let (log_shape, edges) = shapes(&profiles);
+    let (log_shape, edges) = shapes(&profiles, &g);
     let per_win: Vec<Stats> = by_win
         .par_iter()
         .enumerate()
         .map(|(w, ks)| {
-            let mut st = Stats::default();
+            let mut st = Stats::new(&g);
             for &k in ks.iter().filter(|&&k| confident(noms[k]) || sampled(k)) {
-                let t = traces(wins[w], noms[k], rt_cal[k], shift);
-                let s = summarise(&t);
-                fit_row(&mut st, &t, &s, confident(noms[k]), noms[k].decoy, &log_shape, &edges);
+                let t = traces(wins[w], noms[k], rt_cal[k], shift, scale, &g);
+                let s = summarise(&t, &g);
+                fit_row(
+                    &mut st,
+                    &t,
+                    &s,
+                    confident(noms[k]),
+                    noms[k].decoy,
+                    &log_shape,
+                    &edges,
+                    &g,
+                );
             }
             st
         })
         .collect();
-    let stats = per_win.into_iter().fold(Stats::default(), Stats::add);
+    let stats = per_win.into_iter().fold(Stats::new(&g), Stats::add);
     let n_conf = stats.la.len();
-    let m = model(stats, log_shape, edges);
+    let m = model(stats, log_shape, edges, &g);
+    let spread_src = match inp.spread_ppm {
+        Some(s) if s.is_finite() && s > 0.0 => format!("from spread {s:.2} ppm"),
+        _ => "default".to_string(),
+    };
+    let cap_label = if capped { "capped" } else { "not capped" };
+    let edges_str = g
+        .mz_edges
+        .iter()
+        .map(|e| format!("{e:.1}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     log::info!(
         target: "dia",
         "joint model: {n_conf} confident targets with >= {MIN_PRESENT} fragments, shape width edges \
-         {:.2} / {:.2}, RT prior sigma {rt_sigma_min:.3} min",
+         {:.2} / {:.2}, RT prior sigma {rt_sigma_min:.3} min, intensity scale 10^{:.2} from {} \
+         confident targets, peak width {w:.2} cycles, profile ±{}, fit ±{}, co-elution ±{}, \
+         far > {}, offsets ±{} ({cap_label} by the traced cycles), presence {:.1} ppm, \
+         search {:.1} ppm ({spread_src}), m/z edges [{edges_str}]",
         m.width_edges[0],
-        m.width_edges[1]
+        m.width_edges[1],
+        f64::from(scale).log10(),
+        p.amps_n,
+        g.profile_half,
+        g.fit_half,
+        g.coelute_half,
+        g.far_cycles,
+        g.offsets,
+        g.present_ppm,
+        g.search_ppm,
     );
     by_win
         .par_iter()
@@ -747,12 +1094,12 @@ pub(crate) fn run(inp: &RunInput) -> Vec<(usize, [f32; COLUMNS.len()])> {
                 let mut d: Vec<f64> = wins[w].rt.windows(2).map(|p| p[1] - p[0]).collect();
                 median(&mut d)
             };
-            let prior = log_prior(rt_sigma_min, dt);
+            let prior = log_prior(rt_sigma_min, dt, &g);
             ks.iter()
                 .map(|&k| {
-                    let t = traces(wins[w], noms[k], rt_cal[k], shift);
-                    let s = summarise(&t);
-                    (k, score(&m, &t, &s, &prior))
+                    let t = traces(wins[w], noms[k], rt_cal[k], shift, scale, &g);
+                    let s = summarise(&t, &g);
+                    (k, score(&m, &t, &s, &prior, &g))
                 })
                 .collect::<Vec<_>>()
         })
@@ -763,7 +1110,25 @@ pub(crate) fn run(inp: &RunInput) -> Vec<(usize, [f32; COLUMNS.len()])> {
 mod tests {
     use super::*;
 
+    impl Geometry {
+        fn astral_default() -> Self {
+            let (profile_half, fit_half, coelute_half, far_cycles) =
+                windows_from_width(DEFAULT_PEAK_WIDTH);
+            Self {
+                profile_half,
+                fit_half,
+                coelute_half,
+                far_cycles,
+                offsets: HALF_CYCLES - profile_half,
+                present_ppm: DEFAULT_PRESENT_PPM,
+                search_ppm: DEFAULT_SEARCH_PPM,
+                mz_edges: DEFAULT_MZ_EDGES,
+            }
+        }
+    }
+
     fn nominee(decoy: bool, apex_rt: f64, ions: Vec<(f64, f32)>) -> Nominee {
+        let dia_llr = if decoy { 0.0 } else { 20.0 };
         Nominee {
             run: 0,
             charge: 2,
@@ -773,7 +1138,7 @@ mod tests {
             rt_missing: false,
             raw_rt: f64::NAN,
             apex_rt,
-            dia_llr: if decoy { 0.0 } else { 20.0 },
+            dia_llr,
             mobility: f64::NAN,
             ions,
             seq: "PEPTIDEK".into(),
@@ -781,6 +1146,7 @@ mod tests {
             proteins: "P1".into(),
             spec_id: "s".into(),
             xfer: false,
+            confident: !decoy && dia_llr > crate::dia::pass2::CONFIDENT_LLR,
             anchor_rt: f64::NAN,
         }
     }
@@ -845,10 +1211,14 @@ mod tests {
             rt_cal: &rt_cal,
             shift: 1.0,
             rt_sigma_min: 0.2,
+            spread_ppm: None,
         };
         let bits = |threads: usize| -> Vec<(usize, Vec<u32>)> {
-            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
-            let mut out = pool.install(|| run(&inp));
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let mut out = pool.install(|| run(&inp, &pilot(&inp)));
             out.sort_by_key(|r| r.0);
             out.into_iter()
                 .map(|(k, v)| (k, v.iter().map(|x| x.to_bits()).collect()))
@@ -864,7 +1234,8 @@ mod tests {
 
     #[test]
     fn log_prior_is_normalised_and_centred() {
-        let lp = log_prior(0.27, 0.02);
+        let g = Geometry::astral_default();
+        let lp = log_prior(0.27, 0.02, &g);
         let total: f64 = lp.iter().map(|v| v.exp()).sum();
         assert!((total - 1.0).abs() < 1e-9);
         let best = lp
@@ -873,15 +1244,83 @@ mod tests {
             .max_by(|a, b| a.1.total_cmp(b.1))
             .unwrap()
             .0;
-        assert_eq!(best, OFFSETS);
+        assert_eq!(best, g.offsets);
     }
 
     #[test]
     fn central_width_counts_the_middle_cycles() {
-        let mut p = [0f64; PROFILE];
-        p[PROFILE_HALF] = 1.0;
+        let g = Geometry::astral_default();
+        let mut p = vec![0f64; g.profile_len()];
+        p[g.profile_half] = 1.0;
         p[0] = 1.0;
-        assert_eq!(central_width(&p), 1.0);
+        assert_eq!(central_width(&p, g.fit_half), 1.0);
+    }
+
+    #[test]
+    fn central_width_reads_the_centre_of_any_length() {
+        let mut p = vec![0f64; 37];
+        p[18] = 1.0;
+        p[17] = 0.5;
+        p[19] = 0.5;
+        assert_eq!(central_width(&p, 1), 2.0);
+        assert_eq!(central_width(&p, 5), 2.0);
+    }
+
+    #[test]
+    fn windows_from_width_reproduces_the_astral_constants() {
+        assert_eq!(windows_from_width(2.65), (8, 5, 3, 8));
+        assert_eq!(windows_from_width(4.0), (12, 8, 4, 12));
+        assert_eq!(windows_from_width(10.0), (18, 12, 11, 30));
+        assert_eq!(windows_from_width(f64::NAN), (8, 5, 3, 8));
+        assert_eq!(windows_from_width(0.0), (8, 5, 3, 8));
+        assert_eq!(windows_from_width(0.5), (3, 2, 1, 3));
+        assert_eq!(windows_from_width(40.0).3, HALF_CYCLES - 1);
+    }
+
+    #[test]
+    fn tolerances_follow_the_spread() {
+        let (p, s) = tolerances_from_spread(Some(1.43));
+        assert!((p - 7.15).abs() < 1e-12, "present {p}");
+        assert!((s - 7.15 * 15.0 / 7.0).abs() < 1e-12, "search {s}");
+        let (p, s) = tolerances_from_spread(Some(4.24));
+        assert!((p - 21.2).abs() < 1e-12, "present {p}");
+        assert!((s - 21.2 * 15.0 / 7.0).abs() < 1e-12, "search {s}");
+        let (p, s) = tolerances_from_spread(Some(0.1));
+        assert!((p - 2.0).abs() < 1e-12, "floor {p}");
+        assert!((s - 2.0 * 15.0 / 7.0).abs() < 1e-12, "search {s}");
+        let (p, s) = tolerances_from_spread(Some(20.0));
+        assert!((p - 50.0).abs() < 1e-12, "cap {p}");
+        assert!((s - 50.0 * 15.0 / 7.0).abs() < 1e-12, "search {s}");
+        assert_eq!(tolerances_from_spread(None), (7.0, 15.0));
+        assert_eq!(tolerances_from_spread(Some(f64::NAN)), (7.0, 15.0));
+        assert_eq!(tolerances_from_spread(Some(0.0)), (7.0, 15.0));
+    }
+
+    #[test]
+    fn offsets_cover_three_sigmas_within_the_traced_cycles() {
+        assert_eq!(offsets_for(0.274, 0.0051, 8), (28, true));
+        assert_eq!(offsets_for(0.01, 0.0051, 8), (6, false));
+        assert_eq!(offsets_for(1.1, 0.043, 12), (24, true));
+        assert_eq!(offsets_for(0.0, 0.01, 8), (1, false));
+    }
+
+    #[test]
+    fn mz_edges_are_octiles() {
+        let mut mz: Vec<f64> = (100..900).map(|i| i as f64).collect();
+        let mut ref_mz = mz.clone();
+        let edges = mz_edges_from(&mut mz, 100);
+        assert!(
+            edges.windows(2).all(|p| p[0] < p[1]),
+            "not strictly increasing: {edges:?}"
+        );
+        assert!((edges[0] - 199.875).abs() < 1.0, "first edge {}", edges[0]);
+        for (i, &e) in edges.iter().enumerate() {
+            let want = percentile(&mut ref_mz, 100.0 * (i + 1) as f64 / 8.0);
+            assert!((e - want).abs() < 1e-12, "edge {i}: {e} vs {want}");
+        }
+        assert_eq!(mz_edges_from(&mut mz, 10), DEFAULT_MZ_EDGES);
+        let mut flat = vec![500.0; 800];
+        assert_eq!(mz_edges_from(&mut flat, 100), DEFAULT_MZ_EDGES);
     }
 
     #[test]
@@ -890,5 +1329,73 @@ mod tests {
         assert_eq!(lm_bin(f64::NEG_INFINITY), 0);
         assert_eq!(lm_bin(0.3), 1);
         assert_eq!(lm_bin(99.0), LM_BINS - 1);
+    }
+
+    #[test]
+    fn intensity_scale_maps_the_median_to_the_reference() {
+        let mut amps = [2.0; 60];
+        let got = intensity_scale(&mut amps);
+        let want = 10.0_f64.powf(2.5);
+        assert!((got - want).abs() / want < 1e-9, "got {got}, want {want}");
+        let mut short = [2.0; 10];
+        assert_eq!(intensity_scale(&mut short), 1.0);
+    }
+
+    #[test]
+    fn scores_do_not_depend_on_the_intensity_unit() {
+        let (scans, rt, noms, by_win) = study();
+        let n_conf = noms
+            .iter()
+            .filter(|n| crate::dia::pass2::confident(n))
+            .count();
+        assert!(
+            n_conf >= SCALE_MIN_TARGETS,
+            "need >= {SCALE_MIN_TARGETS} confident targets"
+        );
+        let scaled_scans: Vec<Vec<Vec<(f64, f32)>>> = scans
+            .iter()
+            .map(|w| {
+                w.iter()
+                    .map(|sc| sc.iter().map(|&(mz, v)| (mz, v * 1e-3)).collect())
+                    .collect()
+            })
+            .collect();
+        let eval = |sc: &[Vec<Vec<(f64, f32)>>]| -> Vec<(usize, [f32; COLUMNS.len()])> {
+            let wins: Vec<Window> = sc
+                .iter()
+                .map(|w| Window::for_test(rt.clone(), w.iter().map(|s| s.as_slice()).collect()))
+                .collect();
+            let win_refs: Vec<&Window> = wins.iter().collect();
+            let refs: Vec<&Nominee> = noms.iter().collect();
+            let rt_cal: Vec<f64> = noms.iter().map(|n| n.pred_rt).collect();
+            let inp = RunInput {
+                wins: &win_refs,
+                by_win: &by_win,
+                noms: &refs,
+                rt_cal: &rt_cal,
+                shift: 1.0,
+                rt_sigma_min: 0.2,
+                spread_ppm: None,
+            };
+            let mut out = run(&inp, &pilot(&inp));
+            out.sort_by_key(|r| r.0);
+            out
+        };
+        let a = eval(&scans);
+        let b = eval(&scaled_scans);
+        assert_eq!(a.len(), b.len());
+        for ((ka, va), (kb, vb)) in a.iter().zip(&b) {
+            assert_eq!(ka, kb);
+            for (c, (&x, &y)) in va.iter().zip(vb).enumerate() {
+                let diff = (x - y).abs();
+                let mag = x.abs().max(y.abs());
+                let tol = if mag > 10.0 { 1e-4 * mag } else { 1e-3 };
+                assert!(
+                    diff <= tol,
+                    "nominee {ka} col {c} ({}): {x} vs {y} (diff {diff} > {tol})",
+                    COLUMNS[c]
+                );
+            }
+        }
     }
 }

@@ -143,6 +143,9 @@ pub struct Pass2Table {
     pub quant_ions: IonQuantities,
     /// Quantity-window place of each row; empty (none) or one entry per row.
     pub quant_place: Vec<Option<QuantPlace>>,
+    /// Fragment m/z tolerance (ppm) the quantities of a one-run table were traced with; `None`
+    /// for a table of several runs or one read back from parquet (not stored in the columns).
+    pub frag_ppm: Option<f64>,
 }
 
 impl Pass2Table {
@@ -632,6 +635,7 @@ mod tests {
                 None,
                 Some(QuantPlace { window: 0, rt_min: [10.1, 10.3] }),
             ],
+            frag_ppm: None,
         }
     }
 

@@ -68,8 +68,6 @@ pub(crate) fn feature_tolerance(cli: &Cli, high_res: bool) -> FragmentTolerance 
     }
 }
 
-pub(crate) const ANCHOR_Q: f64 = 0.01;
-
 /// The bundled andes-rt model as the per-form RT predictor of the DIA vote cut: the raw
 /// prediction of a peptidoform's own sequence, NaN when the model cannot encode it.
 pub(crate) fn andes_rt_form_model(
@@ -862,7 +860,7 @@ pub(crate) fn check_new_columns(pin: &Path, new_cols: &[String]) -> Result<(), S
 }
 
 /// The RT anchors of each run: the best row of each spectrum (by `score`) that is a target at
-/// q <= `ANCHOR_Q`, in spectrum order, and the score that ranked them. A run whose scores give
+/// q <= [`crate::dia::pass2::CONFIDENT_Q`], in spectrum order, and the score that ranked them. A run whose scores give
 /// fewer than [`search::dia::MIN_ANCHORS`] is ranked by the same rows' `RichIonLLR` when that
 /// gives more ([`search::tdc::calibration_targets`]). Only spectra whose best row is `usable`
 /// (by row index) take part, so both rankings are counted on the rows the caller can use.
@@ -906,7 +904,7 @@ pub(crate) fn anchor_rows(
             let (confident, by) = calibration_targets(
                 &items,
                 || ix.iter().map(|&i| rows[i].rich_ion_llr).collect(),
-                ANCHOR_Q,
+                crate::dia::pass2::CONFIDENT_Q,
                 search::dia::MIN_ANCHORS,
             );
             let mut keep = vec![false; ix.len()];

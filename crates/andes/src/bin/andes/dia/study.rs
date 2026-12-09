@@ -18,11 +18,15 @@
 //!
 //! Cross-run columns of a precursor (peptide string, charge, target or decoy) of run r, from
 //! every other run o that nominated the same key (first row of the key in o's table):
-//! - `xr_max`: the largest `p2_llr` of the other runs ([`ABSENT_LLR`] when none has the key);
-//! - `xr_n`: the number of other runs with `p2_llr` > [`DETECTED_LLR`];
-//! - `xr_rtd`: the smallest |`p2_rtstar` of o - `p2_rtstar` of the row|, capped at
-//!   [`MAX_RTD_MIN`] minutes (also the value when no other run has the key). Retention times
-//!   are compared unaligned.
+//! - `xr_max`: the largest `p2_llr` of the other runs (the study's lowest `p2_llr`,
+//!   [`absent_llr`], when none has the key);
+//! - `xr_n`: the number of other runs where the key passed that run's search: its pass-1
+//!   Percolator score at least the run's target score at q <= [`crate::dia::pass2::CONFIDENT_Q`]
+//!   (targets and decoys by the same rule; [`store_run`] stores the passed keys);
+//! - `xr_rtd`: |anchor - `p2_rtstar` of the row|, the anchor being the precursor's retention
+//!   time in r expected from the other runs after alignment
+//!   ([`crate::dia::transfer::anchors::study_anchors`]), capped at the run's [`rtd_cap`] (also
+//!   the value when the precursor has no anchor).
 //!
 //! A decoy is keyed by its own (shuffled) peptide string, so it only ever meets the same decoy
 //! in other runs, never its source target, and targets and decoys get the columns by the same
@@ -47,7 +51,7 @@
 //! [`normalisation::MIN_SHARED_PRECURSORS`] in every remaining run) is dropped from the shared set one at a
 //! time, fewest shared first, and left unscaled.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -67,15 +71,17 @@ pub(crate) const PASS2_DIR: &str = "dia_pass2";
 /// Metadata key of the pass-2 table that holds the run's Percolator storage budget and
 /// arguments.
 pub(crate) const RESCORE_KEY: &str = "andes.dia.rescore";
-/// `xr_max` of a precursor no other run nominated (a `p2_llr`, natural log units).
-const ABSENT_LLR: f32 = -30.0;
-/// `p2_llr` above which another run counts toward `xr_n`.
-const DETECTED_LLR: f32 = 8.0;
-/// Cap of `xr_rtd` and its value when no other run has the precursor, in minutes.
-const MAX_RTD_MIN: f32 = 5.0;
-/// Median `xr_rtd` of the detected targets above which the runs' retention times likely differ
-/// by more than replicate drift, in minutes (a warning only; the columns stay unaligned).
-const RTD_WARN_MIN: f32 = 1.0;
+/// Metadata key of the pass-2 table that holds the precursors that passed the run's search
+/// ([`crate::dia::qvalue::passed_keys`]), one `Peptide, charge, decoy (0 or 1)` per line,
+/// tab-separated and sorted.
+pub(crate) const PASSED_KEY: &str = "andes.dia.passed";
+/// Metadata key of the pass-2 table that holds the precursors interference removal took out of
+/// pass 1, targets and decoys, one `FileName, Peptide, charge` per line, tab-separated and
+/// sorted; empty when none were removed.
+const REMOVED_KEY: &str = "andes.dia.removed";
+/// Pass-2 parquet metadata key: the fragment m/z tolerance (ppm) the run's quantities were
+/// traced with, for the study's shared-ion test ([`shared_ions::own_shares`]).
+const FRAG_PPM_KEY: &str = "andes.dia.frag_ppm";
 /// Names of the cross-run columns, in the order they enter the precursor PIN.
 pub(crate) const XR_COLUMNS: [&str; 3] = ["xr_max", "xr_n", "xr_rtd"];
 const LLR: &str = "p2_llr";
@@ -170,12 +176,14 @@ pub(crate) fn quant_candidates(t: &Pass2Table) -> Vec<QuantCandidate> {
 }
 
 /// The rows of run `stem` at reported q <= `max_q` (`q` by PIN SpecId), one per peptide and
-/// charge (lowest q, then the run's own row, then SpecId), sorted by peptide and charge.
+/// charge (lowest q, then the run's own row, then SpecId), sorted by peptide and charge; ion own
+/// shares use the run's fragment extraction tolerance `frag_ppm`.
 pub(crate) fn reported_rows(
     stem: &str,
     cands: &[QuantCandidate],
     q: &std::collections::HashMap<String, output::PercolatorPsm>,
     max_q: f64,
+    frag_ppm: f64,
 ) -> Vec<Reported> {
     let mut best: std::collections::BTreeMap<(&str, u8), (f64, &QuantCandidate)> =
         std::collections::BTreeMap::new();
@@ -209,7 +217,7 @@ pub(crate) fn reported_rows(
             pred: &c.ion_pred,
         })
         .collect();
-    let own = shared_ions::own_shares(&rows);
+    let own = shared_ions::own_shares(&rows, frag_ppm);
     drop(rows);
     drop(areas);
     chosen
@@ -398,16 +406,17 @@ pub(crate) fn precursor_key(peptide: &str, charge: u8, decoy: bool) -> u128 {
     (u128::from(half(0)) << 64) | u128::from(half(1))
 }
 
-/// One run's precursors for the join: `p2_llr` and `p2_rtstar` of the first row of every key
-/// (in table order), sorted by key. About 24 bytes per precursor.
+/// One run's precursors for the join: `p2_llr` of the first row of every key (in table order),
+/// sorted by key, and the keys that passed the run's search ([`read_passed`]). About 20 bytes
+/// per precursor.
 pub(crate) struct RunKeys {
     key: Vec<u128>,
     llr: Vec<f32>,
-    rt: Vec<f32>,
+    passed: HashSet<u128>,
 }
 
 impl RunKeys {
-    pub(crate) fn new(t: &Pass2Keys) -> Self {
+    pub(crate) fn new(t: &Pass2Keys, passed: HashSet<u128>) -> Self {
         let keys: Vec<u128> = (0..t.peptide.len())
             .into_par_iter()
             .map(|i| precursor_key(&t.peptide[i], t.charge[i], t.decoy[i]))
@@ -416,9 +425,9 @@ impl RunKeys {
         order.sort_by_key(|&i| (keys[i as usize], i));
         order.dedup_by_key(|i| keys[*i as usize]);
         RunKeys {
-            key: order.iter().map(|&i| keys[i as usize]).collect(),
             llr: order.iter().map(|&i| t.features[0][i as usize]).collect(),
-            rt: order.iter().map(|&i| t.features[1][i as usize]).collect(),
+            key: order.iter().map(|&i| keys[i as usize]).collect(),
+            passed,
         }
     }
 
@@ -426,20 +435,76 @@ impl RunKeys {
         self.key.len()
     }
 
-    fn get(&self, k: u128) -> Option<(f32, f32)> {
-        self.key
-            .binary_search(&k)
-            .ok()
-            .map(|i| (self.llr[i], self.rt[i]))
+    /// Keys that passed the run's search.
+    pub(crate) fn n_passed(&self) -> usize {
+        self.passed.len()
+    }
+
+    fn get(&self, k: u128) -> Option<f32> {
+        self.key.binary_search(&k).ok().map(|i| self.llr[i])
     }
 }
 
-/// The cross-run columns of every row of `this` from the other runs (module doc). A
-/// non-finite `p2_llr` of another run counts as absent; a non-finite `p2_rtstar` of the row or
-/// of another run gives that run the cap.
+/// The `xr_max` of a precursor no other run holds: the lowest finite `p2_llr` over the study's
+/// runs, so that absence never scores above a weak observation; 0 when no run has a finite one.
+pub(crate) fn absent_llr(runs: &[RunKeys]) -> f32 {
+    runs.iter()
+        .flat_map(|r| r.llr.iter().copied())
+        .filter(|v| v.is_finite())
+        .reduce(f32::min)
+        .unwrap_or(0.0)
+}
+
+/// |anchor - `p2_rtstar`| (min) of row `i` of a table with `p2_rtstar` column `rt`, when the
+/// row's precursor `k` has an anchor and the distance is finite.
+fn anchor_distance(anchor: &HashMap<u128, f64>, k: u128, rt: &[f32], i: usize) -> Option<f32> {
+    anchor
+        .get(&k)
+        .map(|&a| (a as f32 - rt[i]).abs())
+        .filter(|d| d.is_finite())
+}
+
+/// The cap of `xr_rtd` in a run (min), also its value for a precursor without an anchor: the
+/// `1 - CONFIDENT_Q` quantile (nearest rank) of the anchor distances of the run's targets that
+/// passed its search (`passed`), so that the false share of that set cannot set it. Without such
+/// a target, the largest finite anchor distance of any row; 0 without one.
+pub(crate) fn rtd_cap(
+    this: &Pass2Table,
+    anchor: &HashMap<u128, f64>,
+    passed: &HashSet<u128>,
+) -> Result<f32, String> {
+    let rt = this
+        .feature(RTSTAR)
+        .ok_or_else(|| format!("pass-2 table has no {RTSTAR} column"))?;
+    let (mut good, mut any) = (Vec::new(), None::<f32>);
+    for i in 0..this.len() {
+        let k = precursor_key(&this.peptide[i], this.charge[i], this.decoy[i]);
+        if let Some(d) = anchor_distance(anchor, k, rt, i) {
+            any = Some(any.map_or(d, |m| m.max(d)));
+            if !this.decoy[i] && passed.contains(&k) {
+                good.push(d);
+            }
+        }
+    }
+    if good.is_empty() {
+        return Ok(any.unwrap_or(0.0));
+    }
+    good.sort_by(f32::total_cmp);
+    let rank = ((1.0 - crate::dia::pass2::CONFIDENT_Q) * good.len() as f64).ceil() as usize;
+    Ok(good[rank.clamp(1, good.len()) - 1])
+}
+
+/// The cross-run columns of every row of `this` from the other runs and the row's anchors in
+/// this run (`anchor`: precursor key -> RT, min; module doc). A non-finite `p2_llr` of another
+/// run counts as absent, and `absent` ([`absent_llr`]) is the `xr_max` of a precursor no other
+/// run holds; `xr_rtd` is capped at `rtd_max` ([`rtd_cap`]), also its value without an anchor or
+/// with a non-finite `p2_rtstar`.
 pub(crate) fn cross_run_columns(
     this: &Pass2Table,
     others: &[&RunKeys],
+    anchor: &HashMap<u128, f64>,
+    absent: f32,
+    rtd_max: f32,
 ) -> Result<Vec<(String, Vec<f32>)>, String> {
     let rt = this
         .feature(RTSTAR)
@@ -448,21 +513,15 @@ pub(crate) fn cross_run_columns(
         .into_par_iter()
         .map(|i| {
             let k = precursor_key(&this.peptide[i], this.charge[i], this.decoy[i]);
-            let (mut best, mut n, mut rtd) = (ABSENT_LLR, 0u32, MAX_RTD_MIN);
+            let (mut best, mut n) = (None::<f32>, 0u32);
             for o in others {
-                let Some((llr, rt_o)) = o.get(k) else {
-                    continue;
-                };
-                if !llr.is_finite() {
-                    continue;
-                }
-                best = best.max(llr);
-                n += u32::from(llr > DETECTED_LLR);
-                let d = (rt_o - rt[i]).abs();
-                if d.is_finite() {
-                    rtd = rtd.min(d);
+                n += u32::from(o.passed.contains(&k));
+                if let Some(llr) = o.get(k).filter(|l| l.is_finite()) {
+                    best = Some(best.map_or(llr, |b| b.max(llr)));
                 }
             }
+            let best = best.unwrap_or(absent);
+            let rtd = anchor_distance(anchor, k, rt, i).map_or(rtd_max, |d| d.min(rtd_max));
             [best, n as f32, rtd]
         })
         .collect();
@@ -552,8 +611,10 @@ fn study_rescore(
 /// `<stem>.parquet` in `<quant_dir>/dia_pass2/`, the table last (its presence marks a complete
 /// run). `rescore` is the run's Percolator storage budget and arguments; `None` without
 /// rescoring. `removed` holds the `(FileName, Peptide, charge)` precursors, targets and decoys,
-/// that --dia-interference took out of pass 1, stored as `<stem>.removed.tsv` for [`finalize`]
-/// (no file when empty).
+/// that interference removal took out of pass 1, stored in the pass-2 table's [`REMOVED_KEY`]
+/// metadata for [`finalize`] ([`read_removed`]). `passed` holds the `(Peptide, charge, is
+/// decoy)` precursors that passed the run's search ([`crate::dia::qvalue::passed_keys`]), stored in the pass-2 table's
+/// [`PASSED_KEY`] metadata ([`read_passed`]).
 pub(crate) fn store_run(
     quant_dir: &Path,
     spectrum: &Path,
@@ -561,6 +622,7 @@ pub(crate) fn store_run(
     table: &Pass2Table,
     rescore: Option<(&MemLimit, &[String])>,
     removed: &HashSet<(String, String, u8)>,
+    passed: &HashSet<(String, u8, bool)>,
 ) -> Result<(), String> {
     let runs: BTreeSet<u32> = table.run.iter().copied().collect();
     if runs.len() > 1 {
@@ -578,10 +640,12 @@ pub(crate) fn store_run(
         .map_err(|e| format!("copy {} to {}: {e}", pin.display(), partial.display()))?;
     std::fs::rename(&partial, &pin_out)
         .map_err(|e| format!("rename {}: {e}", partial.display()))?;
-    write_removed(&removed_path(&dir, &stem), removed)?;
     let meta: Vec<(&str, String)> = rescore
         .map(|(b, a)| (RESCORE_KEY, encode_rescore(b, a)))
         .into_iter()
+        .chain([(PASSED_KEY, encode_passed(passed))])
+        .chain([(REMOVED_KEY, encode_removed(removed))])
+        .chain(table.frag_ppm.map(|v| (FRAG_PPM_KEY, format!("{v}"))))
         .chain([(crate::dia::transfer::STAMP_KEY, crate::dia::transfer::pass2_stamp(table))])
         .collect();
     let table_out = dir.join(format!("{stem}.parquet"));
@@ -598,34 +662,88 @@ pub(crate) fn store_run(
     Ok(())
 }
 
-fn removed_path(dir: &Path, stem: &str) -> PathBuf {
-    dir.join(format!("{stem}.removed.tsv"))
+/// The [`PASSED_KEY`] metadata value of `passed`: one tab-separated `Peptide, charge, decoy (0 or
+/// 1)` per line, sorted.
+pub(crate) fn encode_passed(passed: &HashSet<(String, u8, bool)>) -> String {
+    let mut v: Vec<&(String, u8, bool)> = passed.iter().collect();
+    v.sort_unstable();
+    v.iter()
+        .map(|(p, z, d)| format!("{p}\t{z}\t{}\n", u8::from(*d)))
+        .collect()
 }
 
-/// Writes the removed precursors of [`store_run`] to `path`, one tab-separated
-/// `FileName, Peptide, charge` per line, sorted. Removes `path` when `removed` is empty.
-fn write_removed(path: &Path, removed: &HashSet<(String, String, u8)>) -> Result<(), String> {
-    if removed.is_empty() {
-        return match std::fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(format!("remove {}: {e}", path.display()))
+/// The precursor keys ([`precursor_key`]) of an [`encode_passed`] value; `origin` names its
+/// source in errors.
+pub(crate) fn decode_passed(text: &str, origin: &str) -> Result<HashSet<u128>, String> {
+    text.lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let mut x = l.split('\t');
+            match (
+                x.next(),
+                x.next().and_then(|z| z.parse::<u8>().ok()),
+                x.next(),
+            ) {
+                (Some(p), Some(z), Some(d @ ("0" | "1"))) => Ok(precursor_key(p, z, d == "1")),
+                _ => Err(format!("{origin}: unreadable {PASSED_KEY} line {l:?}")),
             }
-            _ => Ok(()),
-        };
-    }
-    let mut v: Vec<_> = removed.iter().collect();
-    v.sort();
-    let text: String = v.iter().map(|(f, p, z)| format!("{f}\t{p}\t{z}\n")).collect();
-    std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+        })
+        .collect()
 }
 
-/// Reads the file of [`write_removed`]; empty when it does not exist.
-fn read_removed(path: &Path) -> Result<HashSet<(String, String, u8)>, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+/// The precursor keys ([`precursor_key`]) that passed run `stem`'s search, from the
+/// [`PASSED_KEY`] metadata of its pass-2 table in `dir`.
+pub(crate) fn read_passed(dir: &Path, stem: &str) -> Result<HashSet<u128>, String> {
+    let (text, origin) = stored_meta(dir, stem, PASSED_KEY)?;
+    decode_passed(&text, &origin)
+}
+
+/// The fragment m/z tolerance (ppm) run `stem` was traced with, from the [`FRAG_PPM_KEY`]
+/// metadata of its pass-2 table in `dir`.
+fn read_frag_ppm(dir: &Path, stem: &str) -> Result<f64, String> {
+    let (text, origin) = stored_meta(dir, stem, FRAG_PPM_KEY)?;
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .ok_or_else(|| format!("{origin}: bad {FRAG_PPM_KEY} value `{text}`"))
+}
+
+/// The precursors interference removal took out of run `stem`, from the [`REMOVED_KEY`]
+/// metadata of its pass-2 table in `dir`.
+fn read_removed(dir: &Path, stem: &str) -> Result<HashSet<(String, String, u8)>, String> {
+    let (text, origin) = stored_meta(dir, stem, REMOVED_KEY)?;
+    decode_removed(&text, &origin)
+}
+
+/// The `key` metadata value of run `stem`'s pass-2 table in `dir`, with the table's path for
+/// errors; an error when the table lacks it.
+fn stored_meta(dir: &Path, stem: &str, key: &str) -> Result<(String, String), String> {
+    let path = dir.join(format!("{stem}.parquet"));
+    let origin = path.display().to_string();
+    let text = read_pass2_meta(&path)?
+        .into_iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+        .ok_or_else(|| {
+            format!("{origin}: no {key} metadata; search run {stem} again with --dia --quant-dir")
+        })?;
+    Ok((text, origin))
+}
+
+/// The [`REMOVED_KEY`] metadata value of `removed`: one tab-separated `FileName, Peptide,
+/// charge` per line, sorted.
+fn encode_removed(removed: &HashSet<(String, String, u8)>) -> String {
+    let mut v: Vec<&(String, String, u8)> = removed.iter().collect();
+    v.sort_unstable();
+    v.iter().map(|(f, p, z)| format!("{f}\t{p}\t{z}\n")).collect()
+}
+
+/// The precursors of an [`encode_removed`] value; `origin` names its source in errors.
+fn decode_removed(
+    text: &str,
+    origin: &str,
+) -> Result<HashSet<(String, String, u8)>, String> {
     text.lines()
         .filter(|l| !l.is_empty())
         .map(|l| {
@@ -633,7 +751,7 @@ fn read_removed(path: &Path) -> Result<HashSet<(String, String, u8)>, String> {
             let (f, p, z) = (x.next(), x.next(), x.next().and_then(|z| z.parse().ok()));
             match (f, p, z) {
                 (Some(f), Some(p), Some(z)) => Ok((f.to_string(), p.to_string(), z)),
-                _ => Err(format!("{}: unreadable line {l:?}", path.display())),
+                _ => Err(format!("{origin}: unreadable {REMOVED_KEY} line {l:?}")),
             }
         })
         .collect()
@@ -780,11 +898,24 @@ pub(crate) fn finalize(
         args
     );
 
+    let passed: Vec<HashSet<u128>> = stems
+        .iter()
+        .map(|s| read_passed(&dir, s))
+        .collect::<Result<_, _>>()?;
+    let apexes: Vec<crate::dia::transfer::anchors::RunApexes> = stems
+        .iter()
+        .zip(&passed)
+        .map(|(s, p)| {
+            crate::dia::transfer::anchors::RunApexes::read(&dir.join(format!("{s}.parquet")), p)
+        })
+        .collect::<Result<_, _>>()?;
+    let alignment = crate::dia::transfer::anchors::study_alignment(&apexes);
     let mut keys: Vec<RunKeys> = Vec::with_capacity(stems.len());
-    for s in stems {
+    for (s, p) in stems.iter().zip(passed) {
         let k = read_pass2_keys(&table_path(s), [LLR, RTSTAR])?;
-        keys.push(RunKeys::new(&k));
+        keys.push(RunKeys::new(&k, p));
     }
+    let absent = absent_llr(&keys);
     log::info!(
         target: "dia",
         "cross-run keys: {} precursors over {} runs [{:.2}s]",
@@ -805,43 +936,46 @@ pub(crate) fn finalize(
             .filter(|(o, _)| *o != r)
             .map(|(_, k)| k)
             .collect();
-        let xr = cross_run_columns(&t, &others)?;
+        let wanted: HashSet<u128> = (0..t.len())
+            .map(|i| precursor_key(&t.peptide[i], t.charge[i], t.decoy[i]))
+            .collect();
+        let anchor =
+            crate::dia::transfer::anchors::study_anchors(&apexes, &alignment, r, &wanted);
+        drop(wanted);
+        let rtd_max = rtd_cap(&t, &anchor, &keys[r].passed)?;
+        let xr = cross_run_columns(&t, &others, &anchor, absent, rtd_max)?;
+        drop(anchor);
         let n_seen = xr[1].1.iter().filter(|&&v| v > 0.0).count();
-        let own = t.feature(LLR).unwrap_or(&[]);
         let rtd_detected = median(
             (0..t.len())
-                .filter(|&i| !t.decoy[i] && xr[1].1[i] > 0.0 && own.get(i).is_some_and(|&l| l > DETECTED_LLR))
+                .filter(|&i| !t.decoy[i] && xr[1].1[i] > 0.0)
                 .map(|i| xr[2].1[i])
                 .collect(),
         );
         log::info!(
             target: "dia",
-            "run {s}: {} precursors, {n_seen} detected in another run (p2_llr > {DETECTED_LLR}), \
-             median xr_rtd of the detected targets {}",
+            "run {s}: {} precursors, {n_seen} passed in another run's search (passed keys {}), median \
+             aligned xr_rtd of those targets {}, xr_rtd cap {rtd_max:.3} min (also the value \
+             without an anchor)",
             t.len(),
+            others.iter().map(|o| o.n_passed().to_string()).collect::<Vec<_>>().join(", "),
             rtd_detected.map_or("n/a".to_string(), |m| format!("{m:.3} min"))
         );
-        if rtd_detected.is_some_and(|m| m > RTD_WARN_MIN) {
-            log::warn!(
-                "run {s}: the detected targets are {:.2} min (median) from their apex in the \
-                 nearest other run; the cross-run columns compare unaligned retention times",
-                rtd_detected.unwrap_or(0.0)
-            );
-        }
         let pin_in = dir.join(format!("{s}.pin"));
         let pin = with_suffix(&a.output, &format!(".{s}.pin"));
         if let Some(parent) = pin.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("create {}: {e}", parent.display()))?;
         }
-        let removed = read_removed(&removed_path(&dir, s))?;
+        let removed = read_removed(&dir, s)?;
+        let frag_ppm = read_frag_ppm(&dir, s)?;
         crate::dia::score::write_precursor_pin(&pin_in, &pin, &t, &xr, seed, &removed)?;
         let has_xfer = t.feature(crate::dia::pass2::XFER_COLUMN).is_some();
         let cands = quant_candidates(&t);
         drop(t);
         drop(xr);
         let (map, decoys) = rescore_run(s, &pin, &memory, &extra, has_xfer, t_run)?;
-        let rows = reported_rows(s, &cands, &map, a.quant_fdr);
+        let rows = reported_rows(s, &cands, &map, a.quant_fdr, frag_ppm);
         drop(cands);
         log::info!(
             target: "dia",
@@ -1003,8 +1137,9 @@ fn check_transfer_tables(
     Ok(())
 }
 
-/// Each run's stored rescoring settings, from its pass-2 table.
-fn rescore_settings<'s>(
+/// Each run's stored rescoring settings, from its pass-2 table; an error for a run searched
+/// without --rescore.
+pub(crate) fn rescore_settings<'s>(
     stems: &'s [String],
     table_path: &dyn Fn(&str) -> PathBuf,
 ) -> Result<Vec<(&'s str, String)>, String> {
@@ -1045,7 +1180,8 @@ fn rescore_run(
     let decoys =
         output::parse_psm_results(&text).map_err(|e| format!("{}: {e}", dpath.display()))?;
     drop(text);
-    let ((nt, nd, n01), _, _) = crate::dia::precursor_q(pin, &[], &mut map, &decoys, None)?;
+    let ((nt, nd, n01), _, _, _) =
+        crate::dia::precursor_q(pin, &[], &mut map, &decoys)?;
     log::info!(
         target: "rescore",
         "run {s}: precursor-level q (DIA): {nt} target and {nd} decoy precursors, {n01} at \

@@ -5,7 +5,8 @@
 //! One row per nominee: its precursor (peptide string, charge, decoy, m/z), the predicted RT
 //! (calibrated to the run), the raw andes-rt prediction (NaN without one) and whether the PIN
 //! row had no prediction, the RT of the scan that nominated it, its pool `dia_llr`, the ion mobility of that scan's
-//! isolation window (NaN without one), and its top predicted fragments (m/z and predicted
+//! isolation window (NaN without one), whether the run added it without a nominating scan (a
+//! transferred row, such as a charge sibling), and its top predicted fragments (m/z and predicted
 //! intensity, most intense first) as two list columns.
 
 use std::fs::File;
@@ -24,7 +25,7 @@ use parquet::arrow::ProjectionMask;
 use crate::versioned::{write_table, TableVersion, BATCH_ROWS};
 
 pub const DIA_NOMINEE_SCHEMA_MAJOR: u32 = 1;
-const SCHEMA_VERSION: &str = "1.2";
+const SCHEMA_VERSION: &str = "1.3";
 const TABLE: TableVersion = TableVersion {
     key: "andes.dia_nominees.schema",
     version: SCHEMA_VERSION,
@@ -48,6 +49,8 @@ pub struct NomineeRow<'a> {
     pub dia_llr: f64,
     /// Centre of the nominating scan's mobility window (scan index), NaN without one.
     pub mobility: f64,
+    /// Added by the run without a nominating scan (a charge sibling): scored as transferred.
+    pub xfer: bool,
     pub ions: &'a [(f64, f32)],
 }
 
@@ -68,6 +71,7 @@ pub struct NomineeTable {
     pub apex_rt: Vec<f64>,
     pub dia_llr: Vec<f64>,
     pub mobility: Vec<f64>,
+    pub xfer: Vec<bool>,
     pub ion_off: Vec<usize>,
     pub ion_mz: Vec<f64>,
     pub ion_int: Vec<f32>,
@@ -120,6 +124,7 @@ fn schema() -> Arc<Schema> {
         Field::new("apex_rt", DataType::Float64, false),
         Field::new("dia_llr", DataType::Float64, false),
         Field::new("mobility", DataType::Float64, false),
+        Field::new("xfer", DataType::Boolean, false),
         Field::new("ion_mz", list(DataType::Float64), false),
         Field::new("ion_int", list(DataType::Float32), false),
     ]))
@@ -160,6 +165,7 @@ pub fn write_nominees<'a>(
             Arc::new(Float64Array::from_iter_values(rows.iter().map(|x| x.apex_rt))),
             Arc::new(Float64Array::from_iter_values(rows.iter().map(|x| x.dia_llr))),
             Arc::new(Float64Array::from_iter_values(rows.iter().map(|x| x.mobility))),
+            Arc::new(BooleanArray::from_iter(rows.iter().map(|x| Some(x.xfer)))),
             Arc::new(mz.finish()),
             Arc::new(int.finish()),
         ];
@@ -282,6 +288,7 @@ pub fn read_nominees(path: &Path, keep: Option<&[u32]>) -> Result<NomineeTable, 
         let f64col = |c: &str| column::<Float64Array>(&b, c, path);
         let (mz, pred, apex, llr) = (f64col("prec_mz")?, f64col("pred_rt")?, f64col("apex_rt")?, f64col("dia_llr")?);
         let mobility = f64col("mobility")?;
+        let xfer = column::<BooleanArray>(&b, "xfer", path)?;
         let raw = f64col("raw_pred_rt")?;
         let rt_missing = column::<BooleanArray>(&b, "rt_missing", path)?;
         let ion_mz = column::<ListArray>(&b, "ion_mz", path)?;
@@ -300,6 +307,7 @@ pub fn read_nominees(path: &Path, keep: Option<&[u32]>) -> Result<NomineeTable, 
             t.apex_rt.push(apex.value(i));
             t.dia_llr.push(llr.value(i));
             t.mobility.push(mobility.value(i));
+            t.xfer.push(xfer.value(i));
             let m = ion_mz.value(i);
             let p = ion_int.value(i);
             let m = m
@@ -377,6 +385,7 @@ mod tests {
                 apex_rt: 11.0 + i as f64,
                 dia_llr: 20.0 - 10.0 * i as f64,
                 mobility: if i == 0 { 702.5 } else { f64::NAN },
+                xfer: i == 2,
                 ions: &ions[i],
             },
             &[("andes.test", "x".into())],
@@ -390,6 +399,7 @@ mod tests {
         assert_eq!(t.raw_pred_rt[..2], [0.3, 1.3]);
         assert!(t.raw_pred_rt[2].is_nan());
         assert_eq!(t.rt_missing, vec![false, false, true]);
+        assert_eq!(t.xfer, vec![false, false, true]);
         assert!(t.mobility[1].is_nan() && t.mobility[2].is_nan());
         assert_eq!(t.ions(0).collect::<Vec<_>>(), ions[0]);
         assert_eq!(t.ions(1).count(), 0);

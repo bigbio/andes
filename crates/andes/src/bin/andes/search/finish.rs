@@ -485,7 +485,15 @@ fn store_dia_run(
     pin: &Path,
 ) -> Result<(), String> {
     if let (Some(table), Some(dir)) = (table, cli.quant_dir.as_deref()) {
-        crate::dia::study::store_run(dir, spectrum, pin, &table, None, &Default::default())?;
+        crate::dia::study::store_run(
+            dir,
+            spectrum,
+            pin,
+            &table,
+            None,
+            &Default::default(),
+            &Default::default(),
+        )?;
     }
     if cli.dia {
         crate::memory::release_free_memory();
@@ -770,8 +778,10 @@ pub(super) fn write_pin_and_rescore(
     };
     let fragment_shift_ppm = measurer.recentre_ppm(run_ends.len());
     let ms1_shift_ppm = measurer.ms1_recentre_ppm(run_ends.len());
+    let fragment_tol_ppm = measurer.feature_tolerance_ppm(run_ends.len());
     let runs = crate::dia::Runs::new(&run_ends, &fragment_shift_ppm)
-        .with_ms1_shift_ppm(&ms1_shift_ppm);
+        .with_ms1_shift_ppm(&ms1_shift_ppm)
+        .with_fragment_tolerance_ppm(&fragment_tol_ppm);
     let mut dia_pass2 = match &predictors {
         Some(p) => predictor_passes(
             &cli,

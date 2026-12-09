@@ -295,6 +295,22 @@ impl FragmentErrorMeasurer {
             .collect()
     }
 
+    /// Each of `n_runs` runs' fragment matching tolerance (ppm) learned from its measured
+    /// fragment mass-error spread (`FragmentErrorModel::feature_tolerance_ppm`), `None` for a run
+    /// whose spread was not measured or when recentring is off.
+    pub(super) fn feature_tolerance_ppm(&self, n_runs: usize) -> Vec<Option<f64>> {
+        (0..n_runs)
+            .map(|f| {
+                self.per_file
+                    .get(f)
+                    .copied()
+                    .flatten()
+                    .filter(|m| self.enabled && m.sigma_ppm.is_finite() && m.sigma_ppm > 0.0)
+                    .map(|m| m.feature_tolerance_ppm())
+            })
+            .collect()
+    }
+
     /// Each of `n_runs` runs' MS1 m/z offset (ppm) by which its DIA survey peaks were
     /// recentred, 0 for a run without a measurement.
     pub(super) fn ms1_recentre_ppm(&self, n_runs: usize) -> Vec<f64> {

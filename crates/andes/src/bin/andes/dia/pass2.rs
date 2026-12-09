@@ -6,10 +6,10 @@
 //! against chance with per-run rates, and the best cycle gives the pass-2 columns.
 //!
 //! Each row also gets its quantities in the run, over the elution window: the apex ± the run's
-//! learned peak width, the median half-maximum width (cycles) of the summed fragment traces of
-//! the run's confident targets. The apex is the local maximum of the row's summed fragment
-//! trace reached from its best cycle, then moved within one learned width to the largest summed
-//! trace above background of the [`CO_ELUTING_IONS`] fragments that co-elute best there, so
+//! learned peak half-width, derived from the joint-model pilot's median peak width. The apex is
+//! the local maximum of the row's summed fragment trace reached from its best cycle, then moved
+//! within one learned width to the largest summed trace above background of the
+//! [`CO_ELUTING_IONS`] fragments that co-elute best there, so
 //! that interference on the other fragments does not pull the window. The fragment quantity is
 //! the summed intensity over that window of the [`QUANT_TOP_FRAGMENTS`] most intense predicted
 //! fragments, each above its
@@ -23,56 +23,63 @@
 //! row with a quantity window also gets its own share in a joint mixture of the window's rows
 //! ([`mixture`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::Path;
 
-use model::mass::ISOTOPE;
-use model::stats::MAD_TO_SD;
 use model::Spectrum;
-use onnx_infer::predictors::form::{H2O, PROTON};
 use quant::Ms1RunIndex;
 use rayon::prelude::*;
 
-use crate::dia::rt::{PinTable, PredictedMs2, Predictors, NONE};
+use crate::dia::joint::{DEFAULT_PRESENT_PPM, PRESENT_PER_SPREAD};
+use crate::dia::rt::{PredictedMs2, Predictors};
 
 mod anchor;
+mod apex;
+mod geometry;
 mod mixture;
+mod ms1;
+mod nominate;
+mod peak;
 mod quantity;
+mod rt;
 mod siblings;
+use geometry::Geometry;
+pub(crate) use nominate::nominate;
+pub(crate) use quantity::ms1_quantity;
 use quantity::row_quantity;
 #[cfg(test)]
 use quantity::{fragment_quantity, fragment_sum, ion_areas, ion_correlations, recentred};
-pub(crate) use quantity::ms1_quantity;
-use siblings::{
-    at_supported_charges, charge_siblings, charge_support_summary, isolation_ranges, sibling_pairs,
-    supported_charges,
-};
+use rt::{calibrate_rt, robust_sigma};
 
 pub(crate) const TOP_IONS: usize = 12;
-const NOMINATE_MIN_LLR: f64 = -15.0;
-/// Pool `dia_llr` above which a target nominee is confident ([`confident`]).
+/// `dia_llr` above which a target is confident in a run with too few targets for its own cutoff
+/// ([`mark_confident_by`]).
 pub(crate) const CONFIDENT_LLR: f64 = 15.0;
+/// Minimum confident targets for a run's data-derived cutoff, enough for a stable 1 % target-decoy
+/// cut; below it the run keeps [`CONFIDENT_LLR`].
+const MIN_CONFIDENT: usize = 500;
+/// Target-decoy q-value under which a run's own target nominees are confident.
+pub(crate) const CONFIDENT_Q: f64 = 0.01;
 /// `dia_llr` of a nominee transferred from another run of a study (no pool row in this run).
 pub(crate) const TRANSFER_DIA_LLR: f64 = -50.0;
 /// Name of the pass-2 column that marks transferred nominees (1) against the run's own (0).
 pub(crate) const XFER_COLUMN: &str = "xfer";
+/// Half-length (cycles) of a nominee's pass-2 trace around its centre (its pass-1 apex, its
+/// anchor when transferred, else its calibrated RT): the trace holds [`CYCLES`] cycles of its
+/// isolation window.
 pub(crate) const HALF_CYCLES: usize = 36;
 pub(crate) const CYCLES: usize = 2 * HALF_CYCLES + 1;
-/// m/z tolerance (ppm) of a predicted fragment's peak in a cycle of its trace, around the run's
-/// shifted fragment position; tighter than the pool search's tolerance because the shift is
-/// learned first.
-pub(crate) const FRAG_TRACE_PPM: f64 = 7.0;
-/// m/z tolerance (ppm) of the precursor's isotope peaks in the MS1 scans around the fragment apex.
-const MS1_TRACE_PPM: f64 = 7.0;
-const MS1_HALF: usize = 5;
+/// Full width at half maximum of a Gaussian in units of its standard deviation (`2 sqrt(2 ln 2)`).
+pub(super) const FWHM_PER_SD: f64 = 2.354_820_045_030_949_3;
+/// Sentinel peak index in [`Trace::peak`] when an ion has no matched peak in a cycle.
+pub(super) const NO_PEAK: u32 = u32::MAX;
+/// Parts per million in one.
+pub(super) const PPM_SCALE: f64 = 1e6;
+/// Seconds per minute: spectra carry RT in seconds, pass 2 works in minutes.
+pub(super) const SECS_PER_MIN: f64 = 60.0;
 /// Isotope peaks (monoisotopic first) looked up for `p2_ms1_iso`.
 const MS1_ISOTOPES: u8 = 4;
-/// Half-width (Th) of a window's isolation range when the spectrum gives no isolation offsets.
-const WINDOW_REACH_MZ: f64 = 1.6;
-const RIDGE_LAMBDA: f64 = 1e-3;
-/// Pivot magnitude below which the RT ridge system counts as singular.
-const PIVOT_MIN: f64 = 1e-12;
 /// Ions, most intense first, that `p2_n6` and `p2_any6` count.
 const TOP_SUBSET: usize = 6;
 /// Floor of a per-cycle log-likelihood ratio where a cycle has no value: the second-best cycle of
@@ -87,13 +94,7 @@ const RATE_MAX: f64 = 0.999;
 const Z_SD_EPS: f64 = 1e-3;
 /// Added to denominators of correlations and fractions.
 const DIV_EPS: f64 = 1e-9;
-const COELUTE_HALF: usize = 3;
 const COELUTE_MIN_CORR: f64 = 0.6;
-const FAR_CYCLES: usize = 3;
-const AA: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
-/// RT prior spread when a run has too few confident targets to measure it.
-const RT_SIGMA_FALLBACK_MIN: f64 = 0.5;
-const RT_TERMS: usize = 4 + 20;
 /// Fragments summed into the fragment quantity: the most intense predicted.
 const QUANT_TOP_FRAGMENTS: usize = 6;
 /// Fragments whose summed trace above background centres the quantity window: those with the
@@ -110,13 +111,8 @@ const QUANT_BACKGROUND_REACH_HALF_WIDTHS: usize = 6;
 const QUANT_BACKGROUND_MIN_CYCLES: usize = 4;
 /// Smallest half-width (cycles) of the quantity window.
 const QUANT_MIN_HALF_CYCLES: usize = 2;
-/// Half-width (cycles) of the quantity window when a run has too few confident targets to
-/// learn its peak width.
-const QUANT_HALF_CYCLES_FALLBACK: usize = 3;
-/// Confident targets with a measurable peak a run needs to learn its peak width.
-const QUANT_WIDTH_MIN_TARGETS: usize = 50;
 
-pub(crate) const COLUMNS: [&str; 27] = [
+pub(crate) const COLUMNS: [&str; 37] = [
     "p2_llr",
     "p2_llr2",
     "p2_z",
@@ -144,6 +140,16 @@ pub(crate) const COLUMNS: [&str; 27] = [
     "p2_dia_llr",
     "p2_rt_pred_err",
     "p2_ok",
+    "p2_ref_cor",
+    "p2_pair_med",
+    "p2_cos_sum",
+    "p2_cos_clip",
+    "p2_ppm_rms",
+    "p2_ppm_mean",
+    "p2_ppm_cyc",
+    "p2_ms1_cos",
+    "p2_ms1_ppm",
+    "p2_llr_max",
 ];
 
 /// One nominated precursor of one run.
@@ -175,15 +181,100 @@ pub(crate) struct Nominee {
     pub(crate) spec_id: Box<str>,
     /// Nominated in another run of the study and scored here: never in a fit set.
     pub(crate) xfer: bool,
+    /// A confident target of its run (see [`mark_confident_by`]): the RT ridge, the presence rates
+    /// at the apex, the joint model's fits and the mixture's members use these.
+    pub(crate) confident: bool,
     /// Expected RT (min) of the precursor in this run from the study's other runs
     /// ([`anchor`]); NaN without one.
     pub(crate) anchor_rt: f64,
 }
 
-/// A confident target of the run: the RT ridge, the presence rates at the apex and the joint
-/// model's fits use these. Transferred nominees never count.
+/// A confident target of its run (marked by [`mark_confident_by`]): the RT ridge, the presence
+/// rates at the apex, the joint model's fits and the mixture's members use these. Transferred
+/// nominees never count.
 pub(crate) fn confident(n: &Nominee) -> bool {
-    !n.xfer && !n.decoy && n.dia_llr > CONFIDENT_LLR
+    !n.xfer && n.confident
+}
+
+/// Marks the confident targets of each run in `noms` using `score` (logged as `name`).
+///
+/// Within each run, non-transferred nominees are sorted by `score` descending (decoys first
+/// among equal scores) and given a monotone target-decoy q-value, one per group of equal scores;
+/// the run's cutoff is the smallest `score` among target rows
+/// with `q <= CONFIDENT_Q`. Runs with fewer than [`MIN_CONFIDENT`]
+/// target rows at `q <= CONFIDENT_Q` keep `dia_llr > CONFIDENT_LLR`. Transferred rows, decoys
+/// and rows without a finite `score` (not scored) are never confident and do not compete.
+pub(crate) fn mark_confident_by(noms: &mut [Nominee], score: &[f64], name: &str) {
+    let mut by_run: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (i, n) in noms.iter().enumerate() {
+        by_run.entry(n.run).or_default().push(i);
+    }
+    for (run, rows) in by_run {
+        let mut own: Vec<usize> = rows
+            .iter()
+            .copied()
+            .filter(|&i| !noms[i].xfer && score[i].is_finite())
+            .collect();
+        own.sort_by(|&a, &b| {
+            score[b]
+                .total_cmp(&score[a])
+                .then(noms[b].decoy.cmp(&noms[a].decoy))
+        });
+        let mut q = vec![0.0f64; own.len()];
+        let (mut t, mut d) = (0usize, 0usize);
+        let mut k = 0;
+        while k < own.len() {
+            let mut j = k;
+            while j < own.len() && score[own[j]].total_cmp(&score[own[k]]).is_eq() {
+                if noms[own[j]].decoy {
+                    d += 1;
+                } else {
+                    t += 1;
+                }
+                j += 1;
+            }
+            q[k..j].fill(d as f64 / t.max(1) as f64);
+            k = j;
+        }
+        for k in (0..own.len().saturating_sub(1)).rev() {
+            q[k] = q[k].min(q[k + 1]);
+        }
+        let mut q_targets = 0usize;
+        let mut min_score: Option<f64> = None;
+        for (&i, &qi) in own.iter().zip(&q) {
+            if !noms[i].decoy && qi <= CONFIDENT_Q {
+                q_targets += 1;
+                let s = score[i];
+                min_score = Some(min_score.map_or(s, |m| m.min(s)));
+            }
+        }
+        let cutoff = min_score.filter(|_| q_targets >= MIN_CONFIDENT);
+        let mut n = 0usize;
+        for &i in &rows {
+            let row = &mut noms[i];
+            let ok = !row.xfer
+                && !row.decoy
+                && score[i].is_finite()
+                && match cutoff {
+                    Some(c) => score[i] >= c,
+                    None => row.dia_llr > CONFIDENT_LLR,
+                };
+            row.confident = ok;
+            n += usize::from(ok);
+        }
+        match cutoff {
+            Some(c) => log::info!(
+                target: "dia",
+                "pass 2 confident targets, run {run}: {n} at {name} q <= {CONFIDENT_Q} \
+                 ({name} >= {c:.2})"
+            ),
+            None => log::info!(
+                target: "dia",
+                "pass 2 confident targets, run {run}: {n} at dia_llr > {CONFIDENT_LLR} \
+                 (too few at {name} q <= {CONFIDENT_Q})"
+            ),
+        }
+    }
 }
 
 /// A decoy of the run's chance model (presence rates, joint-model decoy sample); transferred
@@ -198,6 +289,8 @@ pub(crate) struct Pass2 {
     pub(crate) cols: Vec<Vec<f32>>,
     pub(crate) joint: Vec<Vec<f32>>,
     pub(crate) quant: Vec<RowQuant>,
+    /// Fragment m/z tolerance (ppm) each run was traced with, by run index.
+    pub(crate) frag_ppm: Vec<f64>,
 }
 
 /// Quantities of one row in its run (module doc).
@@ -235,352 +328,23 @@ impl Pass2 {
     }
 }
 
-/// The row of the highest pool LLR per (peptidoform, charge, run) among the rows above
-/// `NOMINATE_MIN_LLR`, the first such row on ties, as sorted row indices. Without a NaN LLR the
-/// rows are ranked by one parallel sort; with one, they are walked in order (a NaN never
-/// replaces the best row and is replaced by none).
-fn best_rows(
-    table: &PinTable,
-    llr: &[f64],
-    run_of: &(impl Fn(usize) -> usize + Sync),
-) -> Vec<usize> {
-    let eligible = |i: usize| {
-        let r = &table.rows[i];
-        !(r.spec == NONE || r.form == NONE || r.charge == 0 || llr[i] <= NOMINATE_MIN_LLR)
-    };
-    let key = |i: usize| {
-        let r = &table.rows[i];
-        (r.form, r.charge, run_of(r.spec as usize))
-    };
-    let mut want: Vec<usize> = if llr.par_iter().any(|v| v.is_nan()) {
-        let mut best: HashMap<(u32, u8, usize), usize> = HashMap::new();
-        for i in (0..table.rows.len()).filter(|&i| eligible(i)) {
-            let e = best.entry(key(i)).or_insert(i);
-            if llr[i] > llr[*e] {
-                *e = i;
-            }
-        }
-        best.into_values().collect()
-    } else {
-        let mut rows: Vec<(u32, u8, usize, usize)> = (0..table.rows.len())
-            .into_par_iter()
-            .filter(|&i| eligible(i))
-            .map(|i| {
-                let (form, charge, run) = key(i);
-                (form, charge, run, i)
-            })
-            .collect();
-        rows.par_sort_unstable_by(|a, b| {
-            (a.0, a.1, a.2)
-                .cmp(&(b.0, b.1, b.2))
-                .then(
-                    llr[b.3]
-                        .partial_cmp(&llr[a.3])
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                )
-                .then(a.3.cmp(&b.3))
-        });
-        rows.chunk_by(|a, b| (a.0, a.1, a.2) == (b.0, b.1, b.2))
-            .map(|g| g[0].3)
-            .collect()
-    };
-    want.par_sort_unstable();
-    want
-}
-
-/// The best pool row of every (run, peptidoform, charge) with `llr` above the nomination
-/// threshold, then the charge siblings of the nominated peptidoforms ([`charge_siblings`]) at
-/// the charges each run's confident targets support ([`supported_charges`]), each predicted by
-/// `predictors` only once nomination has chosen them. `llr` is the pool `dia_llr` of each PIN
-/// row of `table`.
-pub(crate) fn nominate(
-    pin: &Path,
-    spectra: &[Spectrum],
-    run_ends: &[usize],
-    table: &PinTable,
-    llr: &[f64],
-    predicted: &mut PredictedMs2,
-    predictors: &Predictors,
-) -> Result<Vec<Nominee>, String> {
-    let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
-    if !predicted.rt_raw.is_empty() && predicted.rt_raw.len() != table.forms.len() {
-        return Err(format!(
-            "{}: {} peptidoforms with an andes-rt prediction, {} in the pool table",
-            pin.display(),
-            predicted.rt_raw.len(),
-            table.forms.len()
-        ));
-    }
-    let want = best_rows(table, llr, &run_of);
-    predicted.keep_only(want.iter().map(|&i| (table.rows[i].form, table.rows[i].charge)));
-    crate::memory::release_free_memory();
-    let support = supported_charges(table, &want, llr, &run_of);
-    let siblings = charge_siblings(table, &want, &run_of, &isolation_ranges(spectra, run_ends));
-    let siblings = at_supported_charges(table, &want, &run_of, &support, siblings);
-    let pairs = sibling_pairs(table, &want, &siblings, |f, z| predicted.get(f, z).is_some());
-    let values = predictors.predict_ms2(&table.forms, &pairs)?;
-    predicted.extend(&pairs, values);
-    log::info!(
-        target: "dia",
-        "pass 2: {} charge siblings in a window at a supported charge ({}), {} predicted",
-        siblings.len(),
-        charge_support_summary(&support),
-        pairs.len()
-    );
-    let predicted = &*predicted;
-    let fields = pin_fields(pin, &want)?;
-    let layout = &predicted.ions;
-    let build = |i: usize, charge: u8, sibling: bool, f: &PinFields| {
-        let (pred_rt, rt_missing, peptide, proteins, spec_id) = f;
-        let r = &table.rows[i];
-        let (form, mass) = &table.forms[r.form as usize];
-        let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
-        let mut ions: Vec<(f64, f32)> = Vec::new();
-        if let Some(pred) = predicted.get(r.form, charge) {
-            let mut prefix = mass.nterm;
-            for site in 0..mass.res.len().saturating_sub(1) {
-                prefix += mass.res[site];
-                for (k, &(is_b, z)) in layout.iter().enumerate() {
-                    if z > charge {
-                        continue;
-                    }
-                    let neutral = if is_b { prefix } else { total - prefix + H2O };
-                    let mz = (neutral + f64::from(z) * PROTON) / f64::from(z);
-                    let p = pred.get(site * layout.len() + k).copied().unwrap_or(0.0);
-                    ions.push((mz, if p > 0.0 { p } else { 0.0 }));
-                }
-            }
-            ions.sort_by(|a, b| b.1.total_cmp(&a.1));
-            ions.truncate(TOP_IONS);
-            ions.shrink_to_fit();
-        }
-        let sp = &spectra[r.spec as usize];
-        Nominee {
-            run: run_of(r.spec as usize) as u32,
-            charge,
-            decoy: r.decoy,
-            prec_mz: (total + H2O) / f64::from(charge) + PROTON,
-            pred_rt: *pred_rt,
-            rt_missing: *rt_missing,
-            raw_rt: predicted
-                .rt_raw
-                .get(r.form as usize)
-                .map_or(f64::NAN, |&v| f64::from(v)),
-            apex_rt: if sibling { f64::NAN } else { sp.rt_seconds.unwrap_or(0.0) / 60.0 },
-            dia_llr: if sibling { TRANSFER_DIA_LLR } else { llr[i] },
-            mobility: if sibling { f64::NAN } else { mobility_centre(sp.mobility_window) },
-            ions,
-            seq: form.seq.as_str().into(),
-            peptide: peptide.as_str().into(),
-            proteins: proteins.as_str().into(),
-            spec_id: if sibling {
-                format!("zsib{charge}_{spec_id}").into()
-            } else {
-                spec_id.as_str().into()
-            },
-            xfer: sibling,
-            anchor_rt: f64::NAN,
-        }
-    };
-    let mut out: Vec<Nominee> = want
-        .par_iter()
-        .zip(fields.par_iter())
-        .map(|(&i, f)| build(i, table.rows[i].charge, false, f))
-        .filter(|n| !n.ions.is_empty())
-        .collect();
-    let sibs: Vec<Nominee> = siblings
-        .par_iter()
-        .map(|&(k, z)| build(want[k], z, true, &fields[k]))
-        .filter(|n| !n.ions.is_empty())
-        .collect();
-    out.extend(sibs);
-    Ok(out)
-}
-
-/// Predicted RT, its missing flag, Peptide, Proteins and SpecId of a PIN row.
-type PinFields = (f64, bool, String, String, String);
-
-/// Predicted RT, its missing flag, Peptide, Proteins and SpecId of the wanted PIN rows (sorted
-/// row indices).
-fn pin_fields(
-    pin: &Path,
-    want: &[usize],
-) -> Result<Vec<PinFields>, String> {
-    let cols: std::cell::OnceCell<[usize; 5]> = std::cell::OnceCell::new();
-    let mut out = Vec::with_capacity(want.len());
-    crate::dia::blocks::read_blocks(
-        pin,
-        |header| {
-            let h: Vec<&str> = header.split('\t').collect();
-            let at = |n: &str| {
-                h.iter()
-                    .position(|c| *c == n)
-                    .ok_or_else(|| format!("{}: PIN has no {n} column", pin.display()))
-            };
-            let _ = cols.set([
-                at("SpecId")?,
-                at("andesrt_predicted_rt")?,
-                at("andesrt_missing")?,
-                at("Peptide")?,
-                at("Proteins")?,
-            ]);
-            Ok(())
-        },
-        |first, lines| {
-            let Some(&[c_id, c_rt, c_miss, c_pep, c_prot]) = cols.get() else {
-                return Err(format!("{}: empty PIN", pin.display()));
-            };
-            let lo = want.partition_point(|&i| i < first);
-            let hi = want.partition_point(|&i| i < first + lines.len());
-            let rows: Vec<Result<PinFields, String>> = want[lo..hi]
-                .par_iter()
-                .map(|&idx| {
-                    let x: Vec<&str> = lines[idx - first].split('\t').collect();
-                    if x.len() <= c_prot.max(c_pep).max(c_rt).max(c_miss) {
-                        return Err(format!("{}: PIN row {} is short", pin.display(), idx + 2));
-                    }
-                    Ok((
-                        x[c_rt].trim().parse().unwrap_or(f64::NAN),
-                        x[c_miss].trim().parse::<f64>() != Ok(0.0),
-                        x[c_pep].to_string(),
-                        x[c_prot..].join(";"),
-                        x[c_id].to_string(),
-                    ))
-                })
-                .collect();
-            for r in rows {
-                out.push(r?);
-            }
-            Ok(())
-        },
-    )?;
-    if out.len() != want.len() {
-        return Err(format!(
-            "{}: {} of {} nominee rows found",
-            pin.display(),
-            out.len(),
-            want.len()
-        ));
-    }
-    Ok(out)
-}
-
-/// Ridge fit of the observed apex RT on predicted RT (cubic) and residue counts over the
-/// confident targets of one run; returns the calibrated RT of every nominee given and the
-/// robust spread (min) of the fit residuals.
-fn calibrate_rt(noms: &[&Nominee]) -> (Vec<f64>, f64) {
-    let design = |n: &Nominee| -> [f64; RT_TERMS] {
-        let mut x = [0.0; RT_TERMS];
-        let p = n.pred_rt;
-        x[0] = 1.0;
-        x[1] = p;
-        x[2] = p * p;
-        x[3] = p * p * p;
-        for b in n.seq.bytes() {
-            if let Some(k) = AA.iter().position(|&a| a == b) {
-                x[4 + k] += 1.0;
-            }
-        }
-        x
-    };
-    let mut a = [[0.0f64; RT_TERMS]; RT_TERMS];
-    let mut v = [0.0f64; RT_TERMS];
-    let mut n_fit = 0usize;
-    for n in noms
-        .iter()
-        .filter(|n| rt_fit_member(n))
-    {
-        let x = design(n);
-        for i in 0..RT_TERMS {
-            v[i] += x[i] * n.apex_rt;
-            for j in 0..RT_TERMS {
-                a[i][j] += x[i] * x[j];
-            }
-        }
-        n_fit += 1;
-    }
-    let beta = if n_fit > RT_TERMS {
-        for (i, row) in a.iter_mut().enumerate() {
-            row[i] += RIDGE_LAMBDA;
-        }
-        solve(a, v)
-    } else {
-        None
-    };
-    let cal: Vec<f64> = noms
-        .iter()
-        .map(|n| match beta {
-            Some(b) => design(n).iter().zip(b.iter()).map(|(x, c)| x * c).sum(),
-            None => n.pred_rt,
-        })
-        .collect();
-    let mut res: Vec<f64> = noms
-        .iter()
-        .zip(&cal)
-        .filter(|(n, _)| rt_fit_member(n))
-        .map(|(n, c)| n.apex_rt - c)
-        .collect();
-    let sigma = robust_sigma(&mut res).unwrap_or(RT_SIGMA_FALLBACK_MIN);
-    (cal, sigma)
-}
-
-/// `MAD_TO_SD` x median absolute deviation; `None` for fewer than 50 values.
-fn robust_sigma(v: &mut [f64]) -> Option<f64> {
-    if v.len() < 50 {
-        return None;
-    }
-    v.sort_by(f64::total_cmp);
-    let med = v[v.len() / 2];
-    let mut dev: Vec<f64> = v.iter().map(|x| (x - med).abs()).collect();
-    dev.sort_by(f64::total_cmp);
-    Some(MAD_TO_SD * dev[dev.len() / 2])
-}
-
-/// A confident target with an andes-rt prediction: a row of the RT ridge.
-fn rt_fit_member(n: &Nominee) -> bool {
-    confident(n) && !n.rt_missing && n.pred_rt.is_finite()
-}
-
-/// Gaussian elimination with partial pivoting; `None` when singular.
-fn solve(mut a: [[f64; RT_TERMS]; RT_TERMS], mut b: [f64; RT_TERMS]) -> Option<[f64; RT_TERMS]> {
-    for c in 0..RT_TERMS {
-        let p = (c..RT_TERMS).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
-        if a[p][c].abs() < PIVOT_MIN {
-            return None;
-        }
-        a.swap(c, p);
-        b.swap(c, p);
-        for r in c + 1..RT_TERMS {
-            let f = a[r][c] / a[c][c];
-            for k in c..RT_TERMS {
-                a[r][k] -= f * a[c][k];
-            }
-            b[r] -= f * b[c];
-        }
-    }
-    let mut x = [0.0; RT_TERMS];
-    for r in (0..RT_TERMS).rev() {
-        let s: f64 = (r + 1..RT_TERMS).map(|k| a[r][k] * x[k]).sum();
-        x[r] = (b[r] - s) / a[r][r];
-    }
-    Some(x)
-}
-
 /// One isolation window of one run: its cycles in RT order.
 pub(crate) struct Window<'a> {
     centre: f64,
     /// Isolation range (Th), lower and upper bound.
     iso: (f64, f64),
     mobility: Option<(u32, u32)>,
+    /// Fragment peak matching tolerance (ppm) for [`Window::peak`].
+    frag_ppm: f64,
     pub(crate) rt: Vec<f64>,
     pub(crate) scans: Vec<&'a [(f64, f32)]>,
 }
 
 impl Window<'_> {
-    /// Most intense peak within the tolerance of `mz` in cycle `c`: (intensity, peak id).
+    /// Most intense peak within `self.frag_ppm` of `mz` in cycle `c`: (intensity, peak id).
     fn peak(&self, c: usize, mz: f64) -> Option<(f32, u32)> {
         let peaks = self.scans[c];
-        let tol = mz * FRAG_TRACE_PPM * 1e-6;
+        let tol = mz * self.frag_ppm * 1e-6;
         let lo = peaks.partition_point(|p| p.0 < mz - tol);
         peaks[lo..]
             .iter()
@@ -599,6 +363,7 @@ impl<'a> Window<'a> {
             centre: 0.0,
             iso: (0.0, f64::INFINITY),
             mobility: None,
+            frag_ppm: DEFAULT_PRESENT_PPM,
             rt,
             scans,
         }
@@ -618,7 +383,7 @@ fn trace(w: &Window, n: &Nominee, rt_cal: f64, shift: f64) -> Trace {
     let c0 = c_first - HALF_CYCLES as isize;
     let mut valid = [false; CYCLES];
     let mut x = vec![[0f32; TOP_IONS]; CYCLES];
-    let mut peak = vec![[u32::MAX; TOP_IONS]; CYCLES];
+    let mut peak = vec![[NO_PEAK; TOP_IONS]; CYCLES];
     for (k, v) in valid.iter_mut().enumerate() {
         let c = c0 + k as isize;
         if c < 0 || c as usize >= w.rt.len() {
@@ -632,11 +397,43 @@ fn trace(w: &Window, n: &Nominee, rt_cal: f64, shift: f64) -> Trace {
             }
         }
     }
-    Trace {
-        c0,
-        valid,
-        x,
-        peak,
+    Trace { c0, valid, x, peak }
+}
+
+/// Traces `n` in `win` around `centre`; when `rt_cal` is finite and lies outside the peak-bearing
+/// interior of that trace ([`apex::far_from_trace`]), also traces around `rt_cal` and keeps the
+/// second trace when its best apex score over cycles whose quantity window fits inside the trace
+/// and that hold an ion ([`apex::candidates`]) is strictly higher. Returns the kept trace, its
+/// centre retention time (min), and whether the second trace was kept.
+fn pick_trace(
+    win: &Window,
+    n: &Nominee,
+    centre: f64,
+    rt_cal: f64,
+    shift: f64,
+    geo: &Geometry,
+) -> (Trace, f64, bool) {
+    let t1 = trace(win, n, centre, shift);
+    if !centre.is_finite() || !rt_cal.is_finite() {
+        return (t1, centre, false);
+    }
+    let c_first = win.rt.partition_point(|&t| t < centre);
+    let c_cal = win.rt.partition_point(|&t| t < rt_cal);
+    if !apex::far_from_trace(c_first, c_cal, geo.half) {
+        return (t1, centre, false);
+    }
+    let t2 = trace(win, n, rt_cal, shift);
+    let nj = n.ions.len();
+    let lib: Vec<f32> = n.ions.iter().map(|i| i.1).collect();
+    let best = |t: &Trace| {
+        let s = apex::apex_scores(&t.x, &t.valid, nj, &lib, geo.width);
+        apex::max_score(&s, &apex::candidates(&t.x, &t.valid, nj, geo.half))
+    };
+    let (s1, s2) = (best(&t1), best(&t2));
+    if s2 > s1 {
+        (t2, rt_cal, true)
+    } else {
+        (t1, centre, false)
     }
 }
 
@@ -710,9 +507,18 @@ fn collect_rates(w: &Window, n: &Nominee, t: &Trace) -> Rates {
 
 /// A peak claimed by a nominee at its best cycle: (cycle spectrum, peak id) -> claimants.
 type PeakKey = (u32, u32);
-/// One window's rows with their features, the rows in its mixture, the mixture's sweeps and the
-/// rows moved to their anchor.
-type WindowRows = (Vec<(usize, RowFeatures)>, usize, usize, usize);
+/// One window's rows with their features, the rows in its mixture, the mixture's sweeps, the
+/// rows moved to their anchor and to their identification, the rows whose apex moved from the
+/// first highest-presence cycle, and the rows traced again at the calibrated RT.
+type WindowRows = (
+    Vec<(usize, RowFeatures)>,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+    usize,
+);
 
 struct RowFeatures {
     vals: [f32; COLUMNS.len()],
@@ -721,9 +527,14 @@ struct RowFeatures {
     claims: Vec<(PeakKey, f64)>,
     /// Best cycle (index into the traced cycles).
     apex: usize,
+    /// Whether the chosen apex differs from the earliest highest-presence cycle.
+    moved_apex: bool,
     quant: RowQuant,
     /// Traced cycles of the quantity window; `None` without a contained peak.
     quant_window: Option<Range<usize>>,
+    /// Retention times (min) of the quantity window's first and last cycle, on the trace the
+    /// quantity was taken from; `None` without a contained peak.
+    quant_rt: Option<(f64, f64)>,
 }
 
 fn pearson(a: &[f64], b: &[f64]) -> f64 {
@@ -738,16 +549,20 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
     s / ((sa * sb).sqrt() + DIV_EPS)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row_features(
     w: &Window,
     win_scans: &[u32],
     n: &Nominee,
     t: &Trace,
     terms: &[(f64, f64); TOP_IONS],
+    geo: &Geometry,
     rt_cal: f64,
+    centre: f64,
 ) -> RowFeatures {
     let nj = n.ions.len();
-    let wt: Vec<f64> = n.ions.iter().map(|i| f64::from(i.1)).collect();
+    let lib: Vec<f32> = n.ions.iter().map(|i| i.1).collect();
+    let wt: Vec<f64> = lib.iter().map(|&v| f64::from(v)).collect();
     let pres = |k: usize, j: usize| t.x[k][j] > 0.0;
     let mut lc = [f64::NEG_INFINITY; CYCLES];
     for (k, l) in lc.iter_mut().enumerate() {
@@ -757,20 +572,44 @@ fn row_features(
                 .sum();
         }
     }
-    let mut cs = 0usize;
+    let mut cs_old = 0usize;
     for k in 1..CYCLES {
-        if lc[k] > lc[cs] {
-            cs = k;
+        if lc[k] > lc[cs_old] {
+            cs_old = k;
         }
     }
+    let scores = apex::apex_scores(&t.x, &t.valid, nj, &lib, geo.width);
+    let cs = apex::best_cycle(
+        &scores,
+        &apex::candidates(&t.x, &t.valid, nj, geo.half),
+        HALF_CYCLES,
+    )
+    .or_else(|| apex::best_cycle(&scores, &t.valid, HALF_CYCLES))
+    .unwrap_or_else(|| {
+        (0..CYCLES)
+            .filter(|&k| t.valid[k])
+            .max_by(|&a, &b| {
+                lc[a]
+                    .total_cmp(&lc[b])
+                    .then_with(|| b.abs_diff(HALF_CYCLES).cmp(&a.abs_diff(HALF_CYCLES)))
+                    .then_with(|| b.cmp(&a))
+            })
+            .unwrap_or(0)
+    });
+    let moved_apex = cs != cs_old;
     let best = lc[cs];
+    let llr_max = (0..CYCLES)
+        .filter(|&k| t.valid[k])
+        .map(|k| lc[k])
+        .reduce(f64::max)
+        .unwrap_or(LLR_FLOOR);
     let vk: Vec<usize> = (0..CYCLES).filter(|&k| t.valid[k]).collect();
     let vm = vk.len().max(1) as f64;
     let mean = vk.iter().map(|&k| lc[k]).sum::<f64>() / vm;
     let sd = (vk.iter().map(|&k| (lc[k] - mean).powi(2)).sum::<f64>() / vm).sqrt() + Z_SD_EPS;
     let second = vk
         .iter()
-        .filter(|&&k| k.abs_diff(cs) > FAR_CYCLES)
+        .filter(|&&k| k.abs_diff(cs) > geo.far_cycles)
         .map(|&k| lc[k])
         .reduce(f64::max)
         .unwrap_or(LLR_FLOOR);
@@ -792,8 +631,8 @@ fn row_features(
         .sqrt()
         + DIV_EPS;
     let ang = num / den;
-    let span: Vec<usize> = (0..=2 * COELUTE_HALF)
-        .map(|d| (cs + d).saturating_sub(COELUTE_HALF).min(CYCLES - 1))
+    let span: Vec<usize> = (0..=2 * geo.coelute_half)
+        .map(|d| (cs + d).saturating_sub(geo.coelute_half).min(CYCLES - 1))
         .collect();
     let tr: Vec<f64> = span
         .iter()
@@ -848,172 +687,44 @@ fn row_features(
     set(&mut vals, "p2_lsum3", beside(lo1) + best + beside(hi1));
     set(&mut vals, "p2_logI", (tr.iter().sum::<f64>() + 1.0).log10());
     set(&mut vals, "p2_width", width as f64);
-    set(&mut vals, "p2_rterr", (tt[cs] - rt_cal).abs());
+    set(&mut vals, "p2_rterr", (tt[cs] - centre).abs());
     set(&mut vals, "p2_rtstar", tt[cs]);
     set(&mut vals, "p2_dia_llr", n.dia_llr);
     set(
         &mut vals,
         "p2_rt_pred_err",
-        if n.xfer { 0.0 } else { (rt_cal - n.apex_rt).abs() },
+        if n.xfer {
+            0.0
+        } else {
+            (rt_cal - n.apex_rt).abs()
+        },
     );
     set(&mut vals, "p2_ok", 1.0);
+    set(&mut vals, "p2_llr_max", llr_max);
     RowFeatures {
         vals,
         tr_full,
         tt,
         claims,
         apex: cs,
+        moved_apex,
         quant: RowQuant::default(),
         quant_window: None,
+        quant_rt: None,
     }
 }
 
-/// Half-maximum width (cycles) of the summed fragment trace of a confident target around its
-/// observed apex: the contiguous traced cycles at or above half the largest summed intensity
-/// within `COELUTE_HALF` cycles of the cycle nearest `n.apex_rt`. `None` without signal there.
-fn half_max_width(w: &Window, n: &Nominee, t: &Trace) -> Option<usize> {
-    let near = (0..CYCLES).filter(|&k| t.valid[k]).min_by(|&a, &b| {
-        (t.rt(w, a) - n.apex_rt)
-            .abs()
-            .total_cmp(&(t.rt(w, b) - n.apex_rt).abs())
-    })?;
-    let nj = n.ions.len();
-    let sum = |k: usize| -> f64 { (0..nj).map(|j| f64::from(t.x[k][j])).sum() };
-    let lo = near.saturating_sub(COELUTE_HALF);
-    let hi = (near + COELUTE_HALF).min(CYCLES - 1);
-    let top = (lo..=hi)
-        .filter(|&k| t.valid[k])
-        .max_by(|&a, &b| sum(a).total_cmp(&sum(b)).then(b.cmp(&a)))?;
-    let half_max = 0.5 * sum(top);
-    if half_max.is_nan() || half_max <= 0.0 {
-        return None;
+/// Mass-error standard deviation (ppm) from confident-target errors, with optional calibration
+/// and tolerance fallbacks and a source label for the run log.
+fn mass_spread(errs: &mut [f64], cal: Option<f64>, tol_ppm: f64) -> (f64, String) {
+    let valid = |s: f64| s.is_finite() && s > 0.0;
+    if let Some(s) = robust_sigma(errs).filter(|&s| valid(s)) {
+        (s, format!("from {} confident ions", errs.len()))
+    } else if let Some(s) = cal.filter(|&s| valid(s)) {
+        (s, "pool calibration".to_string())
+    } else {
+        (tol_ppm / PRESENT_PER_SPREAD, "fallback".to_string())
     }
-    let (mut l, mut r) = (top, top);
-    while l > 0 && t.valid[l - 1] && sum(l - 1) >= half_max {
-        l -= 1;
-    }
-    while r + 1 < CYCLES && t.valid[r + 1] && sum(r + 1) >= half_max {
-        r += 1;
-    }
-    Some(r - l + 1)
-}
-
-/// Half-width (cycles) of a run's quantity window from the half-maximum widths of its
-/// confident targets: their median, at least [`QUANT_MIN_HALF_CYCLES`] and inside the traced
-/// cycles; the fallback with fewer than [`QUANT_WIDTH_MIN_TARGETS`] widths.
-fn quant_half_cycles(widths: &mut [usize]) -> usize {
-    if widths.len() < QUANT_WIDTH_MIN_TARGETS {
-        return QUANT_HALF_CYCLES_FALLBACK;
-    }
-    let m = widths.len() / 2;
-    let (_, med, _) = widths.select_nth_unstable(m);
-    (*med).clamp(QUANT_MIN_HALF_CYCLES, HALF_CYCLES - 1)
-}
-
-/// MS1 quantity of a row over the retention times `rt_lo_min..=rt_hi_min` (minutes).
-fn ms1_row_quantity(ms1: &Ms1RunIndex, n: &Nominee, rt_lo_min: f64, rt_hi_min: f64) -> Option<f64> {
-    let len = ms1.len();
-    let first_at = |rt_s: f64, inclusive: bool| {
-        let (mut lo, mut hi) = (0usize, len);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            let before = if inclusive {
-                ms1.rt(mid) < rt_s
-            } else {
-                ms1.rt(mid) <= rt_s
-            };
-            if before {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        lo
-    };
-    let (s0, s1) = (first_at(rt_lo_min * 60.0, true), first_at(rt_hi_min * 60.0, false));
-    if s0 >= s1 {
-        return None;
-    }
-    let z = f64::from(n.charge.max(1));
-    let at = |s: usize, mz: f64| -> f32 {
-        let peaks = &ms1.scan(s).peaks;
-        let tol = mz * MS1_TRACE_PPM * 1e-6;
-        let lo = peaks.partition_point(|p| p.0 < mz - tol);
-        peaks[lo..]
-            .iter()
-            .take_while(|p| p.0 <= mz + tol)
-            .map(|p| p.1)
-            .fold(0.0, f32::max)
-    };
-    let mono: Vec<f32> = (s0..s1).map(|s| at(s, n.prec_mz)).collect();
-    let m1: Vec<f32> = (s0..s1).map(|s| at(s, n.prec_mz + ISOTOPE / z)).collect();
-    ms1_quantity(&mono, &m1, 0..mono.len())
-}
-
-/// MS1 columns at the fragment apex: (log intensity, isotopes seen, apex offset, trace corr).
-fn ms1_columns(ms1: &Ms1RunIndex, n: &Nominee, rt_star: f64, tt: &[f64], tr: &[f32]) -> [f64; 4] {
-    let len = ms1.len();
-    if len == 0 {
-        return [0.0; 4];
-    }
-    let rt_s = rt_star * 60.0;
-    let (mut lo, mut hi) = (0usize, len);
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if ms1.rt(mid) < rt_s {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    let c1 = lo;
-    let scans: Vec<usize> = (0..=2 * MS1_HALF)
-        .map(|d| (c1 + d).saturating_sub(MS1_HALF).min(len - 1))
-        .collect();
-    let z = f64::from(n.charge.max(1));
-    let at = |s: usize, mz: f64| -> f64 {
-        let peaks = &ms1.scan(s).peaks;
-        let tol = mz * MS1_TRACE_PPM * 1e-6;
-        let lo = peaks.partition_point(|p| p.0 < mz - tol);
-        peaks[lo..]
-            .iter()
-            .take_while(|p| p.0 <= mz + tol)
-            .map(|p| f64::from(p.1))
-            .fold(0.0, f64::max)
-    };
-    let mono: Vec<f64> = scans.iter().map(|&s| at(s, n.prec_mz)).collect();
-    let mid = MS1_HALF - 1..=MS1_HALF + 1;
-    let log_i = (mono[mid.clone()].iter().copied().fold(0.0, f64::max) + 1.0).log10();
-    let iso = (0..MS1_ISOTOPES)
-        .filter(|&k| {
-            let mz = n.prec_mz + f64::from(k) * ISOTOPE / z;
-            mid.clone().map(|d| at(scans[d], mz)).sum::<f64>() > 0.0
-        })
-        .count();
-    let mut apex = 0usize;
-    for k in 1..mono.len() {
-        if mono[k] > mono[apex] {
-            apex = k;
-        }
-    }
-    let off = (apex as f64 - MS1_HALF as f64).abs();
-    let frag: Vec<f64> = scans
-        .iter()
-        .map(|&s| {
-            let t = ms1.rt(s) / 60.0;
-            let k = tt.partition_point(|&x| x < t);
-            if k == 0 {
-                f64::from(tr[0])
-            } else if k >= tt.len() {
-                f64::from(tr[tt.len() - 1])
-            } else {
-                let (t0, t1) = (tt[k - 1], tt[k]);
-                let f = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
-                f64::from(tr[k - 1]) + f * (f64::from(tr[k]) - f64::from(tr[k - 1]))
-            }
-        })
-        .collect();
-    [log_i, iso as f64, off, pearson(&frag, &mono)]
 }
 
 /// Centre (scan index) of a mobility window; NaN without one.
@@ -1033,20 +744,57 @@ struct Place {
     first: u32,
 }
 
+/// Isolation target (Th) of a window's spectrum: its isolation target, else its precursor m/z.
+fn isolation_target(s: &Spectrum) -> f64 {
+    s.isolation_target_mz.unwrap_or(s.precursor_mz)
+}
+
 /// Isolation range of a window's spectrum: target minus its lower offset to target plus its
-/// upper offset, or [`WINDOW_REACH_MZ`] either side of the target when the offsets are missing.
-fn isolation_range(s: &Spectrum) -> (f64, f64) {
-    let t = s.isolation_target_mz.unwrap_or(s.precursor_mz);
+/// upper offset; `None` when the offsets are missing.
+fn isolation_range(s: &Spectrum) -> Option<(f64, f64)> {
+    let t = isolation_target(s);
     let off = |o: Option<f64>| o.filter(|v| v.is_finite() && *v >= 0.0);
     match (off(s.isolation_lower_offset), off(s.isolation_upper_offset)) {
-        (Some(lo), Some(hi)) if lo + hi > 0.0 => (t - lo, t + hi),
-        _ => (t - WINDOW_REACH_MZ, t + WINDOW_REACH_MZ),
+        (Some(lo), Some(hi)) if lo + hi > 0.0 => Some((t - lo, t + hi)),
+        _ => None,
+    }
+}
+
+/// Isolation reach (Th) either side of the target of a window whose spectrum gives no isolation
+/// offsets: half the median spacing of the run's distinct finite window targets `centres`, so
+/// adjacent windows meet halfway. `None` with fewer than two distinct targets.
+fn layout_reach(centres: &[f64]) -> Option<f64> {
+    let mut c: Vec<f64> = centres.iter().copied().filter(|v| v.is_finite()).collect();
+    c.sort_by(f64::total_cmp);
+    c.dedup();
+    let mut gaps: Vec<f64> = c.windows(2).map(|w| w[1] - w[0]).collect();
+    if gaps.is_empty() {
+        return None;
+    }
+    gaps.sort_by(f64::total_cmp);
+    let n = gaps.len();
+    let median = if n % 2 == 1 {
+        gaps[n / 2]
+    } else {
+        0.5 * (gaps[n / 2 - 1] + gaps[n / 2])
+    };
+    Some(0.5 * median)
+}
+
+/// Isolation range of a window with target `t` and offsets `iso` (from [`isolation_range`]):
+/// the offsets when present, else [`layout_reach`] `reach` either side of the target, else (a
+/// run with a single window and no offsets) the whole m/z axis.
+fn window_range(t: f64, iso: Option<(f64, f64)>, reach: Option<f64>) -> (f64, f64) {
+    match (iso, reach) {
+        (Some(r), _) => r,
+        (None, Some(h)) => (t - h, t + h),
+        (None, None) => (f64::NEG_INFINITY, f64::INFINITY),
     }
 }
 
 /// The window of a nominee at precursor `mz` and `mobility` (NaN without one) among `places`,
 /// one [`Place`] per window: of the windows whose isolation range holds `mz` (within the
-/// precursor m/z accuracy `MS1_TRACE_PPM`, as the search widens a window by its precursor
+/// default presence window [`DEFAULT_PRESENT_PPM`], as the search widens a window by its precursor
 /// tolerance; adjacent windows may leave sub-mTh gaps), the first by
 /// (mobility outside the window, m/z distance to the centre, distance to the window's mobility
 /// centre, first spectrum index). Without mobility on either side the mobility keys are equal,
@@ -1066,7 +814,7 @@ fn window_of(places: &[Place], mz: f64, mobility: f64) -> Option<usize> {
         .iter()
         .enumerate()
         .filter(|(_, p)| {
-            let tol = mz * MS1_TRACE_PPM * 1e-6;
+            let tol = mz * DEFAULT_PRESENT_PPM * 1e-6;
             mz >= p.iso.0 - tol && mz <= p.iso.1 + tol
         })
         .min_by(|(_, a), (_, b)| {
@@ -1079,14 +827,204 @@ fn window_of(places: &[Place], mz: f64, mobility: f64) -> Option<usize> {
         .map(|(w, _)| w)
 }
 
-/// Pass-2 columns of every nominee. `ms1` is indexed by run; `shift_ppm` is each run's learned
-/// fragment m/z shift.
+/// Isolation windows of one run with their spectra and fragment matching tolerance `frag_ppm`.
+fn run_windows<'a>(
+    windows: &'a [Vec<u32>],
+    spectra: &'a [Spectrum],
+    run: usize,
+    run_of: &impl Fn(usize) -> usize,
+    frag_ppm: f64,
+) -> Vec<(&'a Vec<u32>, Window<'a>)> {
+    let mine: Vec<&Vec<u32>> = windows
+        .iter()
+        .filter(|v| !v.is_empty() && run_of(v[0] as usize) == run)
+        .collect();
+    let centres: Vec<f64> = mine
+        .iter()
+        .map(|v| isolation_target(&spectra[v[0] as usize]))
+        .collect();
+    let reach = mine
+        .iter()
+        .any(|v| isolation_range(&spectra[v[0] as usize]).is_none())
+        .then(|| layout_reach(&centres))
+        .flatten();
+    mine.into_iter()
+        .map(|v| {
+            let s0 = &spectra[v[0] as usize];
+            let centre = isolation_target(s0);
+            (
+                v,
+                Window {
+                    centre,
+                    iso: window_range(centre, isolation_range(s0), reach),
+                    mobility: s0.mobility_window,
+                    frag_ppm,
+                    rt: v
+                        .iter()
+                        .map(|&i| spectra[i as usize].rt_seconds.unwrap_or(0.0) / SECS_PER_MIN)
+                        .collect(),
+                    scans: v
+                        .iter()
+                        .map(|&i| spectra[i as usize].peaks.as_slice())
+                        .collect(),
+                },
+            )
+        })
+        .collect()
+}
+
+/// Logs how many of a run's confident targets have their pass-1 apex more than [`HALF_CYCLES`]
+/// cycles of their isolation window (`wins`, `by_win`: nominee positions per window) from their
+/// calibrated RT (`rt_cal`), the share pass 2 can only reach by tracing again.
+fn log_rt_reach(
+    run: usize,
+    wins: &[(&Vec<u32>, Window)],
+    by_win: &[Vec<usize>],
+    refs: &[&Nominee],
+    rt_cal: &[f64],
+) {
+    let (far, n_conf) = by_win
+        .iter()
+        .enumerate()
+        .flat_map(|(w, ks)| ks.iter().map(move |&k| (w, k)))
+        .filter(|&(_, k)| confident(refs[k]) && refs[k].apex_rt.is_finite())
+        .fold((0usize, 0usize), |(f, c), (w, k)| {
+            let rt = &wins[w].1.rt;
+            let apex = rt.partition_point(|&t| t < refs[k].apex_rt);
+            let cal = rt.partition_point(|&t| t < rt_cal[k]);
+            (f + usize::from(apex.abs_diff(cal) > HALF_CYCLES), c + 1)
+        });
+    log::info!(
+        target: "dia",
+        "pass 2 RT reach, run {run}: {far} of {n_conf} confident targets have their pass-1 \
+         apex more than {HALF_CYCLES} cycles from their calibrated RT"
+    );
+}
+
+/// One run's fragment rate terms and mass-error spreads (ppm), from its confident targets and
+/// null members traced around `centre`: returns `(terms, fragment spread, MS1 spread)`. Sets
+/// `geo.ms1_ppm` from the MS1 spread, or its fallback, and logs both spreads; `pilot_n` is the
+/// number of confident targets of the joint pilot, for the geometry log.
+fn mass_model(
+    run: usize,
+    inp: &crate::dia::joint::RunInput,
+    centre: &[f64],
+    run_ms1: Option<&Ms1RunIndex>,
+    geo: &mut Geometry,
+    pilot_n: usize,
+) -> ([(f64, f64); TOP_IONS], f64, f64) {
+    let refs = inp.noms;
+    let run_spread = inp.spread_ppm;
+    let per_win_rates: Vec<_> = inp
+        .by_win
+        .par_iter()
+        .enumerate()
+        .map(|(w, ks)| {
+            let win = inp.wins[w];
+            let mut r = Rates::default();
+            let mut f_errs = Vec::new();
+            let mut m_errs = Vec::new();
+            for &k in ks
+                .iter()
+                .filter(|&&k| confident(refs[k]) || null_member(refs[k]))
+            {
+                let t = trace(win, refs[k], centre[k], inp.shift);
+                r.add(&collect_rates(win, refs[k], &t));
+                if confident(refs[k]) {
+                    f_errs.extend(peak::apex_errors(win, refs[k], &t, inp.shift));
+                    if let Some(m1) = run_ms1 {
+                        m_errs.extend(ms1::mono_error(
+                            m1,
+                            refs[k],
+                            refs[k].apex_rt,
+                            geometry::MS1_PILOT_PPM,
+                        ));
+                    }
+                }
+            }
+            (r, f_errs, m_errs)
+        })
+        .collect();
+    let mut frag_errs: Vec<f64> = Vec::new();
+    let mut ms1_errs: Vec<f64> = Vec::new();
+    let rates = per_win_rates
+        .iter()
+        .fold(Rates::default(), |mut a, (b, fe, me)| {
+            a.add(b);
+            frag_errs.extend(fe);
+            ms1_errs.extend(me);
+            a
+        });
+    let (frag_sd, frag_src) = mass_spread(&mut frag_errs, run_spread, geo.frag_ppm);
+    let measured_ms1 = robust_sigma(&mut ms1_errs);
+    let raw_ms1_sd = measured_ms1.filter(|s| s.is_finite() && *s > 0.0);
+    let ms1_offset = measured_ms1.map_or(0.0, |_| ms1_errs[ms1_errs.len() / 2]);
+    geo.ms1_ppm = geometry::ms1_tolerance(raw_ms1_sd, ms1_offset);
+    let (ms1_sd, ms1_src) = match raw_ms1_sd {
+        Some(s) => (
+            s,
+            format!("from {} confident ions, offset {ms1_offset:+.2} ppm", ms1_errs.len()),
+        ),
+        None => (geo.ms1_ppm / PRESENT_PER_SPREAD, "fallback".to_string()),
+    };
+    geometry::log(run, geo, pilot_n, run_spread, raw_ms1_sd);
+    log::info!(
+        target: "dia",
+        "pass 2 mass errors, run {run}: fragment spread {frag_sd:.2} ppm ({frag_src}), \
+         MS1 spread {ms1_sd:.2} ppm ({ms1_src})"
+    );
+    (rates.terms(), frag_sd, ms1_sd)
+}
+
+/// MS1 columns and MS1 quantity of one window's rows (`out`, indexed into `refs`), at each
+/// row's `p2_rtstar` and quantity RT range, with MS1 spread `ms1_sd` (ppm).
+fn ms1_into(
+    out: &mut [(usize, RowFeatures)],
+    refs: &[&Nominee],
+    m1: &Ms1RunIndex,
+    ms1_sd: f64,
+    geo: &Geometry,
+) {
+    for (k, f) in out.iter_mut() {
+        let rt_star = f.vals[col_ix("p2_rtstar")] as f64;
+        let m = ms1::ms1_columns(
+            m1,
+            refs[*k],
+            rt_star,
+            &f.tt,
+            &f.tr_full,
+            ms1_sd,
+            geo.ms1_ppm,
+            geo.ms1_half,
+        );
+        for (name, v) in [
+            "p2_ms1_log",
+            "p2_ms1_iso",
+            "p2_ms1_off",
+            "p2_ms1_corr",
+            "p2_ms1_cos",
+            "p2_ms1_ppm",
+        ]
+        .iter()
+        .zip(m)
+        {
+            f.vals[col_ix(name)] = v as f32;
+        }
+        if let Some((lo, hi)) = f.quant_rt {
+            f.quant.ms1 = ms1::ms1_row_quantity(m1, refs[*k], lo, hi, geo.ms1_ppm);
+        }
+    }
+}
+
+/// Pass-2 columns of every nominee. `ms1` is indexed by run; `shift_ppm` and `spread_ppm` are
+/// each run's learned fragment m/z shift and measured mass-error spread.
 pub(crate) fn extract(
     noms: &[Nominee],
     spectra: &[Spectrum],
     run_ends: &[usize],
     ms1: &[Option<Ms1RunIndex>],
     shift_ppm: &[f64],
+    spread_ppm: &[Option<f64>],
 ) -> Pass2 {
     let n = noms.len();
     let mut cols = vec![vec![0f32; n]; COLUMNS.len()];
@@ -1095,30 +1033,28 @@ pub(crate) fn extract(
     let (_, windows) = crate::dia::windows(spectra, run_ends);
     let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
     let n_runs = run_ends.len().max(1);
+    let mut run_frag_ppm = Vec::with_capacity(n_runs);
     for run in 0..n_runs {
-        let wins: Vec<(&Vec<u32>, Window)> = windows
-            .iter()
-            .filter(|v| !v.is_empty() && run_of(v[0] as usize) == run)
-            .map(|v| {
-                let s0 = &spectra[v[0] as usize];
-                (
-                    v,
-                    Window {
-                        centre: s0.isolation_target_mz.unwrap_or(s0.precursor_mz),
-                        iso: isolation_range(s0),
-                        mobility: s0.mobility_window,
-                        rt: v
-                            .iter()
-                            .map(|&i| spectra[i as usize].rt_seconds.unwrap_or(0.0) / 60.0)
-                            .collect(),
-                        scans: v.iter().map(|&i| spectra[i as usize].peaks.as_slice()).collect(),
-                    },
-                )
-            })
-            .collect();
+        let run_spread = spread_ppm.get(run).copied().flatten();
+        let frag_ppm = crate::dia::joint::tolerances_from_spread(run_spread).0;
+        run_frag_ppm.push(frag_ppm);
+        let wins = run_windows(&windows, spectra, run, &run_of, frag_ppm);
         let idx: Vec<usize> = (0..n).filter(|&i| noms[i].run as usize == run).collect();
         let refs: Vec<&Nominee> = idx.iter().map(|&i| &noms[i]).collect();
         let (rt_cal, rt_sigma) = calibrate_rt(&refs);
+        let centre: Vec<f64> = refs
+            .iter()
+            .zip(&rt_cal)
+            .map(|(n, &c)| {
+                if !n.xfer && n.apex_rt.is_finite() && n.apex_rt > 0.0 {
+                    n.apex_rt
+                } else if n.xfer && n.anchor_rt.is_finite() {
+                    n.anchor_rt
+                } else {
+                    c
+                }
+            })
+            .collect();
         let mut by_win: Vec<Vec<usize>> = vec![Vec::new(); wins.len()];
         let places: Vec<Place> = wins
             .iter()
@@ -1134,74 +1070,110 @@ pub(crate) fn extract(
                 by_win[w].push(k);
             }
         }
+        log_rt_reach(run, &wins, &by_win, &refs, &rt_cal);
         let shift = 1.0 + shift_ppm.get(run).copied().unwrap_or(0.0) * 1e-6;
-        let per_win_rates: Vec<(Rates, Vec<usize>)> = by_win
-            .par_iter()
-            .enumerate()
-            .map(|(w, ks)| {
-                let mut r = Rates::default();
-                let mut widths = Vec::new();
-                for &k in ks.iter().filter(|&&k| confident(refs[k]) || null_member(refs[k])) {
-                    let t = trace(&wins[w].1, refs[k], rt_cal[k], shift);
-                    r.add(&collect_rates(&wins[w].1, refs[k], &t));
-                    if confident(refs[k]) {
-                        widths.extend(half_max_width(&wins[w].1, refs[k], &t));
-                    }
-                }
-                (r, widths)
-            })
-            .collect();
-        let mut widths: Vec<usize> = Vec::new();
-        let rates = per_win_rates.iter().fold(Rates::default(), |mut a, (b, wb)| {
-            a.add(b);
-            widths.extend(wb);
-            a
+        let run_ms1 = ms1.get(run).and_then(Option::as_ref);
+        let win_refs: Vec<&Window> = wins.iter().map(|(_, w)| w).collect();
+        let inp = crate::dia::joint::RunInput {
+            wins: &win_refs,
+            by_win: &by_win,
+            noms: &refs,
+            rt_cal: &rt_cal,
+            shift,
+            rt_sigma_min: rt_sigma,
+            spread_ppm: run_spread,
+        };
+        let p = crate::dia::joint::pilot(&inp);
+        let ms1_per_cycle = run_ms1.and_then(|m1| {
+            let ms1_rt: Vec<f64> = (0..m1.len())
+                .map(|i| m1.rt(i) / SECS_PER_MIN)
+                .collect();
+            let window_rt: Vec<&[f64]> = wins.iter().map(|(_, w)| w.rt.as_slice()).collect();
+            geometry::ms1_scans_per_cycle(&window_rt, &ms1_rt)
         });
-        let terms = rates.terms();
-        let n_widths = widths.len();
-        let half = quant_half_cycles(&mut widths);
-        if n_widths >= QUANT_WIDTH_MIN_TARGETS {
-            log::info!(
-                target: "dia",
-                "pass 2 quantities, run {run}: window apex ± {half} cycles (median half-maximum \
-                 width of {n_widths} confident targets)"
-            );
-        } else {
-            log::info!(
-                target: "dia",
-                "pass 2 quantities, run {run}: window apex ± {half} cycles (fallback: {n_widths} \
-                 confident targets with a peak, {QUANT_WIDTH_MIN_TARGETS} needed)"
-            );
-        }
+        let mut geo = geometry::from_width(p.width, p.present_ppm, ms1_per_cycle);
+        let (terms, frag_sd, ms1_sd) = mass_model(run, &inp, &centre, run_ms1, &mut geo, p.n);
+        let half = geo.half;
         let per_win: Vec<WindowRows> = by_win
             .par_iter()
             .enumerate()
             .map(|(w, ks)| {
                 let (scans, win) = &wins[w];
                 let (mut mix_at, mut mix_rows) = (Vec::new(), Vec::new());
-                let mut moved = 0usize;
+                let (mut moved, mut moved_id, mut moved_apex, mut second) =
+                    (0usize, 0usize, 0usize, 0usize);
                 let mut out: Vec<(usize, RowFeatures)> = ks
                     .iter()
                     .enumerate()
                     .map(|(pos, &k)| {
-                        let t = trace(win, refs[k], rt_cal[k], shift);
-                        let mut f = row_features(win, scans, refs[k], &t, &terms, rt_cal[k]);
-                        (f.quant, f.quant_window) = row_quantity(&t, refs[k].ions.len(), f.apex, half);
+                        let (t, used_centre, took_second) =
+                            pick_trace(win, refs[k], centre[k], rt_cal[k], shift, &geo);
+                        second += usize::from(took_second);
+                        let mut f = row_features(
+                            win,
+                            scans,
+                            refs[k],
+                            &t,
+                            &terms,
+                            &geo,
+                            rt_cal[k],
+                            used_centre,
+                        );
+                        moved_apex += usize::from(f.moved_apex);
+                        (f.quant, f.quant_window) =
+                            row_quantity(&t, refs[k].ions.len(), f.apex, half);
+                        let pk =
+                            peak::fragment_columns(win, refs[k], &t, f.apex, half, shift, frag_sd);
+                        for (name, v) in [
+                            "p2_ref_cor",
+                            "p2_pair_med",
+                            "p2_cos_sum",
+                            "p2_cos_clip",
+                            "p2_ppm_rms",
+                            "p2_ppm_mean",
+                            "p2_ppm_cyc",
+                        ]
+                        .iter()
+                        .zip(pk)
+                        {
+                            f.vals[col_ix(name)] = v as f32;
+                        }
+                        let mut at_id: Option<Trace> = None;
                         if !refs[k].decoy {
                             let (own, own_window) = (&f.quant, f.quant_window.as_ref());
                             let nj = refs[k].ions.len();
-                            if let Some(m) = anchor::moved_to_anchor(&t, nj, &f.tt, refs[k].anchor_rt, half, own, own_window) {
+                            if let Some(m) = anchor::moved_to_identification(
+                                win, refs[k], &f.tt, shift, half, own, own_window,
+                            ) {
+                                (f.quant, f.quant_window, at_id) = (m.0, Some(m.1), Some(m.2));
+                                moved_id += 1;
+                            } else if let Some(m) = anchor::moved_to_anchor(
+                                &t,
+                                nj,
+                                &f.tt,
+                                refs[k].anchor_rt,
+                                half,
+                                own,
+                                own_window,
+                            ) {
                                 (f.quant, f.quant_window) = (m.0, Some(m.1));
                                 moved += 1;
                             }
                         }
-                        f.quant.place = f.quant_window.as_ref().map(|q| output::dia::pass2::QuantPlace {
+                        let qt = at_id.as_ref().unwrap_or(&t);
+                        f.quant_rt = f
+                            .quant_window
+                            .as_ref()
+                            .map(|q| (qt.rt(win, q.start), qt.rt(win, q.end - 1)));
+                        f.quant.place = f.quant_rt.map(|(lo, hi)| output::dia::pass2::QuantPlace {
                             window: w as u32,
-                            rt_min: [f.tt[q.start] as f32, f.tt[q.end - 1] as f32],
+                            rt_min: [lo as f32, hi as f32],
                         });
-                        if let (Some(q), Some(ions), false) = (&f.quant_window, &f.quant.ions, refs[k].decoy) {
+                        if let (Some(q), Some(ions), false) =
+                            (&f.quant_window, &f.quant.ions, refs[k].decoy)
+                        {
                             mix_at.push(pos);
-                            mix_rows.push(mixture::mix_row(refs[k], &t, q, &ions.background));
+                            mix_rows.push(mixture::mix_row(refs[k], qt, q, &ions.background));
                         }
                         (k, f)
                     })
@@ -1211,33 +1183,32 @@ pub(crate) fn extract(
                     let k = out[pos].0;
                     let pred: Vec<f32> = refs[k].ions.iter().map(|&(_, p)| p).collect();
                     let q = &mut out[pos].1.quant;
-                    q.ion_own = q.ions.map(|ions| mixture::own_shares(&ions.area, mixed, &pred));
+                    q.ion_own = q
+                        .ions
+                        .map(|ions| mixture::own_shares(&ions.area, mixed, &pred));
                 }
                 share_peaks(&mut out);
-                if let Some(Some(m1)) = ms1.get(run) {
-                    for (k, f) in out.iter_mut() {
-                        let rt_star = f.vals[col_ix("p2_rtstar")] as f64;
-                        let m = ms1_columns(m1, refs[*k], rt_star, &f.tt, &f.tr_full);
-                        for (name, v) in ["p2_ms1_log", "p2_ms1_iso", "p2_ms1_off", "p2_ms1_corr"]
-                            .iter()
-                            .zip(m)
-                        {
-                            f.vals[col_ix(name)] = v as f32;
-                        }
-                        if let Some(win) = &f.quant_window {
-                            let (lo, hi) = (f.tt[win.start], f.tt[win.end - 1]);
-                            f.quant.ms1 = ms1_row_quantity(m1, refs[*k], lo, hi);
-                        }
-                    }
+                if let Some(m1) = run_ms1 {
+                    ms1_into(&mut out, &refs, m1, ms1_sd, &geo);
                 }
-                (out, mix_rows.len(), sweeps, moved)
+                (
+                    out,
+                    mix_rows.len(),
+                    sweeps,
+                    moved,
+                    moved_id,
+                    moved_apex,
+                    second,
+                )
             })
             .collect();
-        let (mut mixed_rows, mut sweeps, mut moved) = (0usize, 0usize, 0usize);
-        for (out, m, s, a) in &per_win {
-            mixed_rows += m;
-            sweeps += s;
-            moved += a;
+        let (mut mixed_rows, mut sweeps, mut moved, mut moved_id) =
+            (0usize, 0usize, 0usize, 0usize);
+        let (mut moved_apex, mut second, mut rows) = (0usize, 0usize, 0usize);
+        for (out, m, s, a, b, ma, sc) in &per_win {
+            (mixed_rows, sweeps, moved, moved_id) =
+                (mixed_rows + m, sweeps + s, moved + a, moved_id + b);
+            (moved_apex, second, rows) = (moved_apex + ma, second + sc, rows + out.len());
             for (k, f) in out {
                 let row = idx[*k];
                 for (c, v) in cols.iter_mut().zip(&f.vals) {
@@ -1250,26 +1221,65 @@ pub(crate) fn extract(
         log::info!(
             target: "dia",
             "pass 2 mixture, run {run}: {mixed_rows} target rows with a quantity window in {} \
-             windows ({moved} moved to their anchor), {:.1} sweeps per window",
+             windows ({moved_id} moved to their identification, {moved} to their anchor), {:.1} \
+             sweeps per window",
             by_win.len(),
             sweeps as f64 / by_win.len().max(1) as f64
         );
-        let win_refs: Vec<&Window> = wins.iter().map(|(_, w)| w).collect();
-        let jf = crate::dia::joint::run(&crate::dia::joint::RunInput {
-            wins: &win_refs,
-            by_win: &by_win,
-            noms: &refs,
-            rt_cal: &rt_cal,
-            shift,
-            rt_sigma_min: rt_sigma,
-        });
+        log::info!(
+            target: "dia",
+            "pass 2 apex, run {run}: {moved_apex} of {rows} rows moved from the first \
+             highest-presence cycle, {second} traced again at the calibrated RT"
+        );
+        let jf = crate::dia::joint::run(&inp, &p);
         for (k, vals) in jf {
             for (c, v) in joint.iter_mut().zip(vals) {
                 c[idx[k]] = v;
             }
         }
     }
-    Pass2 { cols, joint, quant }
+    Pass2 {
+        cols,
+        joint,
+        quant,
+        frag_ppm: run_frag_ppm,
+    }
+}
+
+/// Marks each run's confident targets from `dia_llr`, runs [`extract`], then re-marks them from
+/// `p2_llr`. Runs [`extract`] a second time
+/// only when any nominee's confident flag changed; otherwise returns the first extraction.
+pub(crate) fn extract_twice(
+    noms: &mut [Nominee],
+    spectra: &[Spectrum],
+    run_ends: &[usize],
+    ms1: &[Option<Ms1RunIndex>],
+    shift_ppm: &[f64],
+    spread_ppm: &[Option<f64>],
+) -> Pass2 {
+    let dia_llr: Vec<f64> = noms.iter().map(|n| n.dia_llr).collect();
+    mark_confident_by(noms, &dia_llr, "dia_llr");
+    drop(dia_llr);
+    let first = extract(noms, spectra, run_ends, ms1, shift_ppm, spread_ppm);
+    let before: Vec<bool> = noms.iter().map(|n| n.confident).collect();
+    let p2: Vec<f64> = first
+        .col("p2_llr")
+        .iter()
+        .zip(first.col("p2_ok"))
+        .map(|(&v, &ok)| {
+            if ok > 0.0 && v.is_finite() {
+                f64::from(v)
+            } else {
+                f64::NEG_INFINITY
+            }
+        })
+        .collect();
+    mark_confident_by(noms, &p2, "p2_llr");
+    if noms.iter().zip(&before).all(|(n, &b)| n.confident == b) {
+        return first;
+    }
+    drop((p2, before, first));
+    extract(noms, spectra, run_ends, ms1, shift_ppm, spread_ppm)
 }
 
 /// Nominates, extracts and writes `<pin>.dia_pass2.parquet` beside the PIN. With
@@ -1288,7 +1298,7 @@ pub(crate) fn run(
 ) -> Result<output::dia::pass2::Pass2Table, String> {
     let t0 = std::time::Instant::now();
     let (mut predicted, predictors) = predictions;
-    let noms = nominate(
+    let mut noms = nominate(
         pin,
         spectra,
         run_ends,
@@ -1297,10 +1307,9 @@ pub(crate) fn run(
         &mut predicted,
         predictors,
     )?;
-    let shift_ppm = pool.shift_ppm.clone();
+    let (shift_ppm, spread_ppm) = (pool.shift_ppm.clone(), pool.spread_ppm.clone());
     let rt_cal = predicted.rt_cal.first().cloned().flatten();
-    drop(pool);
-    drop(predicted);
+    drop((pool, predicted));
     crate::memory::release_free_memory();
     log::info!(
         target: "dia",
@@ -1309,27 +1318,16 @@ pub(crate) fn run(
         t0.elapsed().as_secs_f64()
     );
     let shift = shift_ppm.first().copied().unwrap_or(0.0);
+    let spread = spread_ppm.first().copied().flatten();
     let rt_cal = rt_cal.as_ref();
-    let (stored, p2) = std::thread::scope(|scope| {
-        let stored = nominees_out.map(|out| {
-            let noms = &noms;
-            scope.spawn(move || {
-                let t = std::time::Instant::now();
-                crate::dia::transfer::write_nominees_table(&out, noms, shift, rt_cal)
-                    .map(|()| t.elapsed().as_secs_f64())
-            })
-        });
-        let p2 = extract(&noms, spectra, run_ends, ms1, &shift_ppm);
-        let stored = stored.map(|h| {
-            h.join()
-                .unwrap_or_else(|_| Err("writing the nominee table panicked".to_string()))
-        });
-        (stored, p2)
-    });
-    if let Some(secs) = stored.transpose()? {
+    let p2 = extract_twice(&mut noms, spectra, run_ends, ms1, &shift_ppm, &spread_ppm);
+    if let Some(out) = nominees_out {
+        let t = std::time::Instant::now();
+        crate::dia::transfer::write_nominees_table(&out, &noms, shift, spread, rt_cal)?;
         log::info!(
             target: "dia",
-            "pass 2: stored the nominees for the study, beside the extraction [{secs:.2}s]"
+            "pass 2: stored the nominees for the study [{:.2}s]",
+            t.elapsed().as_secs_f64()
         );
     }
     let table = to_table(&noms, &p2);
@@ -1391,6 +1389,13 @@ pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass
             q
         },
         quant_place: keep.iter().map(|&i| p2.quant[i].place).collect(),
+        frag_ppm: {
+            let mut runs = keep.iter().map(|&i| noms[i].run);
+            match runs.next() {
+                Some(r) if runs.all(|x| x == r) => p2.frag_ppm.get(r as usize).copied(),
+                _ => None,
+            }
+        },
     }
 }
 

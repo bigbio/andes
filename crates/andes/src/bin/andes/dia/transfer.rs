@@ -43,7 +43,7 @@ use rayon::prelude::*;
 use crate::dia::pass2::{Nominee, TRANSFER_DIA_LLR};
 use crate::dia::study::{precursor_key, PASS2_DIR};
 
-mod anchors;
+pub(crate) mod anchors;
 
 /// Subdirectory of `dia_pass2/` with each run's nominee table.
 const NOMINEE_DIR: &str = "nominees";
@@ -53,6 +53,9 @@ const XFER_DIR: &str = "xfer";
 const SPECTRUM_KEY: &str = "andes.dia.spectrum";
 /// Nominee-table metadata: the run's learned fragment m/z shift (ppm).
 const SHIFT_KEY: &str = "andes.dia.fragment_shift_ppm";
+/// Nominee-table metadata: the run's measured fragment mass-error spread (robust SD, ppm), empty
+/// when the run had too few anchor ions to measure it.
+const SPREAD_KEY: &str = "andes.dia.fragment_spread_ppm";
 /// Nominee-table metadata: the run's MS1 m/z offset (ppm) by which the search recentred its
 /// survey peaks, applied again to the MS1 the transfer reads.
 const MS1_SHIFT_KEY: &str = "andes.dia.ms1_shift_ppm";
@@ -154,6 +157,7 @@ fn decode_rt_cal(s: &str) -> Result<Option<RtCalibration>, String> {
 struct RunRead {
     spectrum: PathBuf,
     shift_ppm: f64,
+    spread_ppm: Option<f64>,
     ms1_shift_ppm: f64,
     rt_cal: Option<RtCalibration>,
     mobility_slices: usize,
@@ -172,6 +176,15 @@ fn run_read(path: &Path) -> Result<RunRead, String> {
         shift_ppm: get(SHIFT_KEY)?
             .parse()
             .map_err(|_| format!("{}: unreadable {SHIFT_KEY}", path.display()))?,
+        spread_ppm: match get(SPREAD_KEY)? {
+            "" => None,
+            v => Some(
+                v.parse::<f64>()
+                    .ok()
+                    .filter(|x| x.is_finite())
+                    .ok_or_else(|| format!("{}: unreadable {SPREAD_KEY}", path.display()))?,
+            ),
+        },
         ms1_shift_ppm: meta
             .iter()
             .find(|(m, _)| m == MS1_SHIFT_KEY)
@@ -195,7 +208,8 @@ fn run_read(path: &Path) -> Result<RunRead, String> {
 }
 
 /// Fingerprint of one run's stored inputs: the content stamps of its nominee table and its
-/// pass-2 table, and the byte size of its pass-1 PIN.
+/// pass-2 table, the byte size of its pass-1 PIN and a content hash of the precursors that
+/// passed its search (the pass-2 table's [`crate::dia::study::PASSED_KEY`] metadata).
 pub(crate) fn run_inputs(quant_dir: &Path, stem: &str) -> Result<String, String> {
     let stamp = |meta: Vec<(String, String)>, p: &Path| {
         meta.into_iter()
@@ -214,10 +228,28 @@ pub(crate) fn run_inputs(quant_dir: &Path, stem: &str) -> Result<String, String>
     let pin_bytes = std::fs::metadata(&pin)
         .map_err(|e| format!("{}: {e}", pin.display()))?
         .len();
+    let p2_meta = read_pass2_meta(&p2)?;
+    let passed_hash = {
+        use std::hash::Hasher;
+        let text = p2_meta
+            .iter()
+            .find(|(k, _)| k == crate::dia::study::PASSED_KEY)
+            .map(|(_, v)| v.as_str())
+            .ok_or_else(|| {
+                format!(
+                    "{}: no {} metadata; search run {stem} again with --dia --quant-dir",
+                    p2.display(),
+                    crate::dia::study::PASSED_KEY
+                )
+            })?;
+        let mut h = rustc_hash::FxHasher::default();
+        h.write(text.as_bytes());
+        h.finish()
+    };
     Ok(format!(
-        "{stem}\t{}\t{}\t{pin_bytes}",
+        "{stem}\t{}\t{}\t{pin_bytes}\t{passed_hash:016x}",
         stamp(read_nominee_meta(&nom)?, &nom)?,
-        stamp(read_pass2_meta(&p2)?, &p2)?
+        stamp(p2_meta, &p2)?
     ))
 }
 
@@ -272,11 +304,12 @@ pub(crate) fn xfer_path(quant_dir: &Path, stem: &str) -> PathBuf {
 }
 
 /// Stores the nominees of a run with its spectrum file, its mobility slicing, its fragment and
-/// MS1 m/z shifts, its andes-rt calibration and a content stamp.
+/// MS1 m/z shifts, its fragment mass-error spread, its andes-rt calibration and a content stamp.
 pub(crate) fn write_nominees_table(
     out: &NomineesOut,
     noms: &[Nominee],
     shift_ppm: f64,
+    spread_ppm: Option<f64>,
     rt_cal: Option<&RtCalibration>,
 ) -> Result<(), String> {
     let path = out.path;
@@ -288,6 +321,10 @@ pub(crate) fn write_nominees_table(
     let meta = [
         (SPECTRUM_KEY, spectrum.display().to_string()),
         (SHIFT_KEY, format!("{shift_ppm}")),
+        (
+            SPREAD_KEY,
+            spread_ppm.map_or_else(String::new, |v| format!("{v}")),
+        ),
         (MS1_SHIFT_KEY, format!("{}", out.ms1_shift_ppm)),
         (RT_CAL_KEY, encode_rt_cal(rt_cal)),
         (MOBILITY_SLICES_KEY, out.mobility_slices.to_string()),
@@ -312,6 +349,7 @@ pub(crate) fn write_nominees_table(
                 apex_rt: n.apex_rt,
                 dia_llr: n.dia_llr,
                 mobility: n.mobility,
+                xfer: n.xfer,
                 ions: &n.ions,
             }
         },
@@ -323,7 +361,8 @@ pub(crate) fn write_nominees_table(
 /// of the run they come from) get the flag `dia_llr`, an unknown nominating RT, a SpecId that
 /// names their source run, and their raw andes-rt prediction through the receiving run's
 /// calibration `rt_cal`; without a raw prediction or a calibration they keep the source run's
-/// predicted RT and count as missing (they never enter a fit either way).
+/// predicted RT and count as missing (they never enter a fit either way). Rows the run stored as
+/// transferred (charge siblings) stay transferred as own rows.
 fn nominees_of(
     t: &NomineeTable,
     source: Option<&str>,
@@ -361,7 +400,8 @@ fn nominees_of(
                 Some(s) => format!("xfer_{s}_{}", t.spec_id[i]).into(),
                 None => t.spec_id[i].as_str().into(),
             },
-            xfer: source.is_some(),
+            xfer: t.xfer[i] || source.is_some(),
+            confident: false,
             anchor_rt: f64::NAN,
         })
         .collect()
@@ -529,6 +569,9 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
             ));
         }
     }
+    crate::dia::study::rescore_settings(&stems, &|s: &str| {
+        quant_dir.join(PASS2_DIR).join(format!("{s}.parquet"))
+    })?;
     let own_path = nominee_path(quant_dir, stem);
     let inputs: Vec<String> = stems
         .iter()
@@ -558,17 +601,33 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         per_source.push(format!("{} from {}", t.len(), stems[o]));
         noms.extend(nominees_of(&t, Some(&stems[o]), read.rt_cal.as_ref()));
     }
+    let pass2_dir = quant_dir.join(PASS2_DIR);
+    let passed: Vec<HashSet<u128>> = stems
+        .iter()
+        .map(|s| crate::dia::study::read_passed(&pass2_dir, s))
+        .collect::<Result<_, _>>()?;
+    for (s, _) in stems.iter().zip(&passed).filter(|(_, p)| p.is_empty()) {
+        log::warn!(
+            target: "dia",
+            "run {s}: no precursor passed its search at q <= {}, so it gives no confident \
+             targets, anchors or cross-run evidence and its pass-2 fit uses the defaults; check \
+             the run's search (spectrum file, database, tolerances)",
+            crate::dia::pass2::CONFIDENT_Q
+        );
+    }
     let apexes: Vec<anchors::RunApexes> = stems
         .iter()
-        .map(|s| anchors::RunApexes::read(&quant_dir.join(PASS2_DIR).join(format!("{s}.parquet"))))
+        .zip(&passed)
+        .map(|(s, p)| anchors::RunApexes::read(&pass2_dir.join(format!("{s}.parquet")), p))
         .collect::<Result<_, _>>()?;
     let anchored = {
         let keys: Vec<Option<u128>> = noms
             .iter()
-            .map(|n| (!n.decoy).then(|| precursor_key(&n.peptide, n.charge, false)))
+            .map(|n| Some(precursor_key(&n.peptide, n.charge, n.decoy)))
             .collect();
         let wanted: HashSet<u128> = keys.iter().flatten().copied().collect();
-        let anchor = anchors::study_anchors(&apexes, me, &wanted);
+        let alignment = anchors::study_alignment(&apexes);
+        let anchor = anchors::study_anchors(&apexes, &alignment, me, &wanted);
         let mut n_set = 0usize;
         for (n, k) in noms.iter_mut().zip(&keys) {
             if let Some(&rt) = k.and_then(|k| anchor.get(&k)) {
@@ -579,6 +638,15 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         n_set
     };
     drop(apexes);
+    let own_passed = &passed[me];
+    let mut n_confident = 0usize;
+    for n in noms.iter_mut() {
+        n.confident = !n.xfer
+            && !n.decoy
+            && own_passed.contains(&precursor_key(&n.peptide, n.charge, n.decoy));
+        n_confident += usize::from(n.confident);
+    }
+    drop(passed);
     let count = |r: std::ops::Range<usize>, decoy: bool| {
         noms[r].iter().filter(|n| n.decoy == decoy).count()
     };
@@ -593,7 +661,8 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     log::info!(
         target: "dia",
         "run {stem}: {n_own} own nominees ({} targets, {} decoys), {} transferred ({} targets, \
-         {} decoys; {}), {anchored} targets anchored by the study's other runs [{:.2}s]",
+         {} decoys; {}), {anchored} targets anchored by the study's other runs, {n_confident} \
+         confident (passed the run's search) [{:.2}s]",
         count(0..n_own, false),
         count(0..n_own, true),
         noms.len() - n_own,
@@ -619,8 +688,14 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     );
     let t_p2 = std::time::Instant::now();
     let idx = vec![Some(Ms1RunIndex::new(ms1))];
-    let p2 =
-        crate::dia::pass2::extract(&noms, &spectra, &[spectra.len()], &idx, &[read.shift_ppm]);
+    let p2 = crate::dia::pass2::extract(
+        &noms,
+        &spectra,
+        &[spectra.len()],
+        &idx,
+        &[read.shift_ppm],
+        &[read.spread_ppm],
+    );
     drop(idx);
     drop(spectra);
     let table = crate::dia::pass2::to_table(&noms, &p2);
@@ -721,6 +796,7 @@ mod tests {
             apex_rt: vec![12.5],
             dia_llr: vec![30.0],
             mobility: vec![f64::NAN],
+            xfer: vec![false],
             ion_off: vec![0, 1],
             ion_mz: vec![300.0],
             ion_int: vec![1.0],
@@ -752,6 +828,7 @@ mod tests {
             apex_rt: vec![pred],
             dia_llr: vec![30.0],
             mobility: vec![f64::NAN],
+            xfer: vec![false],
             ion_off: vec![0, 1],
             ion_mz: vec![300.0],
             ion_int: vec![1.0],
@@ -804,6 +881,7 @@ mod tests {
     }
 
     fn nominee(rt: f64) -> Nominee {
+        let dia_llr = 30.0;
         Nominee {
             run: 0,
             charge: 2,
@@ -813,7 +891,7 @@ mod tests {
             rt_missing: false,
             raw_rt: rt / 10.0,
             apex_rt: rt,
-            dia_llr: 30.0,
+            dia_llr,
             mobility: f64::NAN,
             ions: vec![(300.0, 1.0)],
             seq: "PEPTIDEK".into(),
@@ -821,11 +899,56 @@ mod tests {
             proteins: "P1".into(),
             spec_id: "s_9_1".into(),
             xfer: false,
+            confident: dia_llr > crate::dia::pass2::CONFIDENT_LLR,
             anchor_rt: f64::NAN,
         }
     }
 
+    #[test]
+    fn stored_charge_siblings_stay_transferred_through_the_nominee_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = nominee_path(dir.path(), "run01");
+        let spectrum = dir.path().join("run01.mzML");
+        let out = NomineesOut {
+            path: &path,
+            spectrum: &spectrum,
+            mobility_slices: 0,
+            ms1_shift_ppm: 0.0,
+        };
+        let sibling = |decoy: bool| Nominee {
+            decoy,
+            charge: 3,
+            dia_llr: TRANSFER_DIA_LLR,
+            apex_rt: f64::NAN,
+            spec_id: format!("zsib3_s_9_1{}", if decoy { "_d" } else { "" }).into(),
+            xfer: true,
+            confident: false,
+            ..nominee(20.0)
+        };
+        let decoy_own = Nominee {
+            decoy: true,
+            spec_id: "s_9_2".into(),
+            ..nominee(20.0)
+        };
+        let noms = [nominee(20.0), sibling(false), sibling(true), decoy_own];
+        write_nominees_table(&out, &noms, 0.0, None, None).unwrap();
+        let t = read_nominees(&path, None).unwrap();
+        let back = nominees_of(&t, None, None);
+        assert_eq!(back.iter().map(|n| n.xfer).collect::<Vec<_>>(), [false, true, true, false]);
+        assert!(!crate::dia::pass2::null_member(&back[2]), "a decoy sibling stays out of the null");
+        assert!(crate::dia::pass2::null_member(&back[3]));
+        assert!(back[1..3].iter().all(|n| !crate::dia::pass2::confident(n)));
+        let x = nominees_of(&t, Some("run02"), None);
+        assert!(x.iter().all(|n| n.xfer));
+    }
+
     fn store(quant_dir: &Path, stem: &str, rt: f64) {
+        store_passed(quant_dir, stem, rt, &[("-.PEPTIDEK.-", 2, false)]);
+    }
+
+    fn store_passed(quant_dir: &Path, stem: &str, rt: f64, passed: &[(&str, u8, bool)]) {
+        let passed: Vec<(String, u8, bool)> =
+            passed.iter().map(|&(p, z, d)| (p.to_string(), z, d)).collect();
         let spectrum = quant_dir.join(format!("{stem}.mzML"));
         let path = nominee_path(quant_dir, stem);
         let out = NomineesOut {
@@ -834,7 +957,7 @@ mod tests {
             mobility_slices: 3,
             ms1_shift_ppm: -9.25,
         };
-        write_nominees_table(&out, &[nominee(rt)], 1.5, None).unwrap();
+        write_nominees_table(&out, &[nominee(rt)], 1.5, Some(4.25), None).unwrap();
         let pin = quant_dir.join(format!("{stem}.pin"));
         std::fs::write(&pin, format!("SpecId\tLabel\n{stem}/s_9_1\t1\n")).unwrap();
         let table = Pass2Table {
@@ -849,7 +972,16 @@ mod tests {
             features: vec![("p2_llr".into(), vec![rt as f32])],
             ..Default::default()
         };
-        crate::dia::study::store_run(quant_dir, &spectrum, &pin, &table, None, &Default::default()).unwrap();
+        crate::dia::study::store_run(
+            quant_dir,
+            &spectrum,
+            &pin,
+            &table,
+            None,
+            &Default::default(),
+            &passed.iter().cloned().collect(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -859,6 +991,7 @@ mod tests {
         let r = run_read(&nominee_path(dir.path(), "run01")).unwrap();
         assert_eq!(r.mobility_slices, 3);
         assert_eq!(r.shift_ppm, 1.5);
+        assert_eq!(r.spread_ppm, Some(4.25));
         assert_eq!(r.ms1_shift_ppm, -9.25);
         assert!(r.rt_cal.is_none());
         assert!(r.spectrum.ends_with("run01.mzML"));
@@ -872,6 +1005,7 @@ mod tests {
         let meta = [
             (SPECTRUM_KEY, "run01.mzML".to_string()),
             (SHIFT_KEY, "1.5".to_string()),
+            (SPREAD_KEY, String::new()),
             (RT_CAL_KEY, encode_rt_cal(None)),
             (MOBILITY_SLICES_KEY, "3".to_string()),
         ];
@@ -893,6 +1027,11 @@ mod tests {
         let built = inputs(qd).join("\n");
         let table = xfer_path(qd, "run01");
         check_inputs(qd, &table, "run01", Some(&built), &inputs(qd)).unwrap();
+        store(qd, "run02", 14.0);
+        check_inputs(qd, &table, "run01", Some(&built), &inputs(qd)).unwrap();
+        store_passed(qd, "run02", 14.0, &[("-.PEPTIDER.-", 2, false)]);
+        let e = check_inputs(qd, &table, "run01", Some(&built), &inputs(qd)).unwrap_err();
+        assert!(e.contains("run(s) run02 were stored again"), "{e}");
         store(qd, "run02", 14.0);
         check_inputs(qd, &table, "run01", Some(&built), &inputs(qd)).unwrap();
         store(qd, "run02", 15.0);

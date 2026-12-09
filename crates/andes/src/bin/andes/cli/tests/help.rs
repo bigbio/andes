@@ -76,7 +76,6 @@ const HIDDEN: &[&str] = &[
     "xl_oracle",
     "optimize_sample",
     "rescore_memory_gb",
-    "dia_interference",
 ];
 
 #[test]

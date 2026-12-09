@@ -1,4 +1,10 @@
+use super::siblings::{
+    at_supported_charges, charge_siblings, charge_support_summary, sibling_pairs,
+    supported_charges,
+};
 use super::*;
+use crate::dia::rt::PinTable;
+use onnx_infer::predictors::form::{H2O, PROTON};
 
 fn nominee(decoy: bool, llr: f64, ions: Vec<(f64, f32)>) -> Nominee {
     Nominee {
@@ -18,6 +24,7 @@ fn nominee(decoy: bool, llr: f64, ions: Vec<(f64, f32)>) -> Nominee {
         proteins: "P1".into(),
         spec_id: "s_1_1".into(),
         xfer: false,
+        confident: !decoy && llr > CONFIDENT_LLR,
         anchor_rt: f64::NAN,
     }
 }
@@ -93,16 +100,41 @@ fn a_precursor_inside_a_wide_isolation_window_is_placed_in_it() {
 }
 
 #[test]
-fn isolation_range_uses_the_offsets_and_falls_back_to_the_reach() {
+fn isolation_range_uses_the_offsets_and_falls_back_to_the_window_layout() {
     let mut s = Spectrum {
         isolation_target_mz: Some(600.0),
         isolation_lower_offset: Some(12.5),
         isolation_upper_offset: Some(12.5),
         ..Default::default()
     };
-    assert_eq!(isolation_range(&s), (587.5, 612.5));
+    assert_eq!(isolation_range(&s), Some((587.5, 612.5)));
+    assert_eq!(
+        window_range(600.0, isolation_range(&s), Some(4.0)),
+        (587.5, 612.5)
+    );
     s.isolation_upper_offset = None;
-    assert_eq!(isolation_range(&s), (600.0 - WINDOW_REACH_MZ, 600.0 + WINDOW_REACH_MZ));
+    assert_eq!(isolation_range(&s), None);
+    let reach = layout_reach(&[600.0, 610.0, 590.0, 610.0, 630.0, f64::NAN]);
+    assert_eq!(reach, Some(5.0));
+    assert_eq!(window_range(600.0, None, reach), (595.0, 605.0));
+    assert_eq!(layout_reach(&[600.0, 600.0]), None);
+    assert_eq!(
+        window_range(600.0, None, None),
+        (f64::NEG_INFINITY, f64::INFINITY)
+    );
+}
+
+fn test_geo_half3() -> Geometry {
+    Geometry {
+        width: 3.0,
+        half: 3,
+        coelute_half: 3,
+        far_cycles: 3,
+        ms1_half: 5,
+        ms1_per_cycle: 1.0,
+        frag_ppm: crate::dia::joint::DEFAULT_PRESENT_PPM,
+        ms1_ppm: DEFAULT_PRESENT_PPM,
+    }
 }
 
 fn edge_features(on: std::ops::Range<usize>, rt_cal_cycle: usize, n_cycles: usize) -> RowFeatures {
@@ -112,6 +144,7 @@ fn edge_features(on: std::ops::Range<usize>, rt_cal_cycle: usize, n_cycles: usiz
         centre: 500.0,
         iso: (499.0, 501.0),
         mobility: None,
+        frag_ppm: crate::dia::joint::DEFAULT_PRESENT_PPM,
         rt: rt.clone(),
         scans: scans.iter().map(|s| s.as_slice()).collect(),
     };
@@ -120,7 +153,7 @@ fn edge_features(on: std::ops::Range<usize>, rt_cal_cycle: usize, n_cycles: usiz
     let rt_cal = rt[rt_cal_cycle];
     let t = trace(&w, &n, rt_cal, 1.0);
     let terms = [(2.0, -1.0); TOP_IONS];
-    row_features(&w, &ids, &n, &t, &terms, rt_cal)
+    row_features(&w, &ids, &n, &t, &terms, &test_geo_half3(), rt_cal, rt_cal)
 }
 
 #[test]
@@ -130,19 +163,49 @@ fn lsum3_stays_bounded_when_the_best_cycle_is_the_first_of_the_run() {
     assert_eq!(v("p2_llr"), 24.0);
     assert_eq!(v("p2_lsum3"), (LLR_FLOOR + 24.0 - 12.0) as f32);
     let f = edge_features(119..120, 119, 120);
-    assert_eq!(f.vals[col_ix("p2_lsum3")], (LLR_FLOOR + 24.0 - 12.0) as f32, "last cycle of the run");
+    assert_eq!(
+        f.vals[col_ix("p2_lsum3")],
+        (LLR_FLOOR + 24.0 - 12.0) as f32,
+        "last cycle of the run"
+    );
 }
 
 #[test]
 fn lsum3_counts_the_best_cycle_once_at_the_trace_edge() {
-    let f = edge_features(0..120, 60, 200);
+    let f = edge_features(0..120, 33 + HALF_CYCLES, 200);
     let v = |c: &str| f.vals[col_ix(c)];
+    assert_eq!(
+        f.apex, 3,
+        "the top at trace cycle 0 moves to the first cycle whose window fits"
+    );
     assert_eq!(v("p2_llr"), 24.0);
-    assert_eq!(v("p2_lsum3"), (LLR_FLOOR + 24.0 + 24.0) as f32, "best at trace cycle 0");
-    let short = edge_features(0..3, 1, 3);
-    let v = |c: &str| short.vals[col_ix(c)];
-    assert_eq!(v("p2_llr2"), LLR_FLOOR as f32, "no far cycle in a three-cycle run");
-    assert_eq!(v("p2_lsum3"), (LLR_FLOOR + 24.0 + 24.0) as f32);
+    assert_eq!(v("p2_lsum3"), (24.0 + 24.0 + 24.0) as f32);
+    let short_mid = edge_features(0..3, 1, 3);
+    let v = |c: &str| short_mid.vals[col_ix(c)];
+    assert_eq!(short_mid.apex, HALF_CYCLES);
+    assert_eq!(
+        v("p2_llr2"),
+        LLR_FLOOR as f32,
+        "no far cycle in a three-cycle run"
+    );
+    assert_eq!(
+        v("p2_lsum3"),
+        (24.0 + 24.0 + 24.0) as f32,
+        "centre tie has both neighbours valid"
+    );
+    let short_edge = edge_features(0..3, 0, 3);
+    let v = |c: &str| short_edge.vals[col_ix(c)];
+    assert_eq!(short_edge.apex, HALF_CYCLES);
+    assert_eq!(
+        v("p2_llr2"),
+        LLR_FLOOR as f32,
+        "no far cycle in a three-cycle run"
+    );
+    assert_eq!(
+        v("p2_lsum3"),
+        (LLR_FLOOR + 24.0 + 24.0) as f32,
+        "best at first cycle of a three-cycle run"
+    );
 }
 
 #[test]
@@ -178,6 +241,7 @@ fn pass2_llr_peaks_at_the_coeluting_cycle() {
         centre: 500.0,
         iso: (499.0, 501.0),
         mobility: None,
+        frag_ppm: crate::dia::joint::DEFAULT_PRESENT_PPM,
         rt: rt.clone(),
         scans: scans.iter().map(|s| s.as_slice()).collect(),
     };
@@ -187,13 +251,50 @@ fn pass2_llr_peaks_at_the_coeluting_cycle() {
     let t = trace(&w, &n, rt_cal, 1.0);
     let mut terms = [(2.0, -1.0); TOP_IONS];
     terms[11] = (1.0, -0.5);
-    let f = row_features(&w, &ids, &n, &t, &terms, rt_cal);
+    let f = row_features(&w, &ids, &n, &t, &terms, &test_geo_half3(), rt_cal, rt_cal);
     let v = |c: &str| f.vals[col_ix(c)];
     assert!(v("p2_rtstar") >= rt[30] as f32 && v("p2_rtstar") <= rt[36] as f32);
     assert_eq!(v("p2_n6"), 6.0);
     assert_eq!(v("p2_nall"), 12.0);
     assert!(v("p2_llr") > v("p2_llr2"));
     assert!(v("p2_cor") > 0.9);
+}
+
+#[test]
+fn pass2_apex_is_the_intensity_top_not_the_first_present_cycle() {
+    let mzs: Vec<f64> = (0..12).map(|j| 300.0 + 50.0 * j as f64).collect();
+    let mut scans = Vec::with_capacity(120);
+    let mut rt = Vec::with_capacity(120);
+    for c in 0..120usize {
+        let mut p: Vec<(f64, f32)> = vec![(150.0, 10.0), (999.0, 10.0)];
+        if (30..=40).contains(&c) {
+            let h = (10.0 - (c as f64 - 37.0).abs()).max(1.0);
+            for (j, &mz) in mzs.iter().enumerate() {
+                p.push((mz, (1000.0 * h * (1.0 + j as f64)) as f32));
+            }
+        }
+        p.sort_by(|a, b| a.0.total_cmp(&b.0));
+        scans.push(p);
+        rt.push(c as f64 * 0.02);
+    }
+    let w = Window {
+        centre: 500.0,
+        iso: (499.0, 501.0),
+        mobility: None,
+        frag_ppm: crate::dia::joint::DEFAULT_PRESENT_PPM,
+        rt: rt.clone(),
+        scans: scans.iter().map(|s| s.as_slice()).collect(),
+    };
+    let ids: Vec<u32> = (0..120).collect();
+    let n = nominee(false, 20.0, mzs.iter().map(|&m| (m, 1.0)).collect());
+    let rt_cal = rt[33];
+    let t = trace(&w, &n, rt_cal, 1.0);
+    let terms = [(2.0, -1.0); TOP_IONS];
+    let f = row_features(&w, &ids, &n, &t, &terms, &test_geo_half3(), rt_cal, rt_cal);
+    let v = |c: &str| f.vals[col_ix(c)];
+    assert_eq!(v("p2_rtstar"), rt[37] as f32);
+    assert_eq!(v("p2_llr"), v("p2_llr_max"));
+    assert!(f.moved_apex);
 }
 
 #[test]
@@ -207,8 +308,10 @@ fn pass2_shared_peak_goes_to_the_higher_llr() {
             tt: [0.0; CYCLES],
             claims: vec![(key, 2.0)],
             apex: 0,
+            moved_apex: false,
             quant: RowQuant::default(),
             quant_window: None,
+            quant_rt: None,
         }
     };
     let mut rows = vec![(0, mk(10.0, (5, 7))), (1, mk(4.0, (5, 7)))];
@@ -248,6 +351,7 @@ fn transferred_rows_stay_out_of_the_rt_ridge_and_the_rates() {
         centre: 500.0,
         iso: (499.0, 501.0),
         mobility: None,
+        frag_ppm: crate::dia::joint::DEFAULT_PRESENT_PPM,
         rt: rt.clone(),
         scans: scans.iter().map(|s| s.as_slice()).collect(),
     };
@@ -300,6 +404,7 @@ fn xfer_column_marks_transferred_rows() {
             },
             RowQuant::default(),
         ],
+        frag_ppm: vec![7.0],
     };
     assert!(to_table(&noms, &p2).feature(XFER_COLUMN).is_none());
     noms[2].xfer = true;
@@ -459,6 +564,7 @@ fn transferred_row_at_window_edge_is_missing() {
         centre: 500.0,
         iso: (499.0, 501.0),
         mobility: None,
+        frag_ppm: crate::dia::joint::DEFAULT_PRESENT_PPM,
         rt: rt.clone(),
         scans: scans.iter().map(|s| s.as_slice()).collect(),
     };
@@ -467,9 +573,10 @@ fn transferred_row_at_window_edge_is_missing() {
     n.xfer = true;
     let terms = [(2.0, -1.0); TOP_IONS];
     let ids: Vec<u32> = (0..40).collect();
+    let geo = test_geo_half3();
     for rt_cal in [rt[39], rt[39] + 100.0] {
         let t = trace(&w, &n, rt_cal, 1.0);
-        let f = row_features(&w, &ids, &n, &t, &terms, rt_cal);
+        let f = row_features(&w, &ids, &n, &t, &terms, &geo, rt_cal, rt_cal);
         let (q, win) = row_quantity(&t, n.ions.len(), f.apex, 3);
         assert_eq!(q, RowQuant::default(), "rt_cal {rt_cal}");
         assert!(win.is_none());
@@ -479,16 +586,21 @@ fn transferred_row_at_window_edge_is_missing() {
         centre: 500.0,
         iso: (499.0, 501.0),
         mobility: None,
+        frag_ppm: crate::dia::joint::DEFAULT_PRESENT_PPM,
         rt: rt.clone(),
         scans: scans.iter().map(|s| s.as_slice()).collect(),
     };
     let ids: Vec<u32> = (0..120).collect();
     let t = trace(&w, &n, rt[33], 1.0);
-    let f = row_features(&w, &ids, &n, &t, &terms, rt[33]);
+    let f = row_features(&w, &ids, &n, &t, &terms, &geo, rt[33], rt[33]);
     let (q, win) = row_quantity(&t, n.ions.len(), f.apex, 3);
     let win = win.unwrap();
-    assert_eq!(win.len(), 7);
-    assert_eq!(t.rt(&w, win.start + 3), rt[33], "the window is centred on the trace maximum");
+    assert!(win.len() >= 7 && win.len() % 2 == 1, "window {win:?}");
+    assert_eq!(
+        t.rt(&w, win.start + win.len() / 2),
+        rt[33],
+        "the window is centred on the trace maximum"
+    );
     assert_eq!(q.n_frag, 6);
     assert!(q.frag.is_some_and(|v| v > 0.0));
     let ions = q.ions.unwrap();
@@ -500,29 +612,27 @@ fn transferred_row_at_window_edge_is_missing() {
 }
 
 #[test]
-fn run_peak_width_is_the_median_half_maximum_width() {
-    let mut few = vec![9usize; QUANT_WIDTH_MIN_TARGETS - 1];
-    assert_eq!(quant_half_cycles(&mut few), QUANT_HALF_CYCLES_FALLBACK);
-    let mut w: Vec<usize> = (0..101).map(|i| 1 + i % 9).collect();
-    assert_eq!(quant_half_cycles(&mut w), 5);
-    let mut narrow = vec![1usize; 60];
-    assert_eq!(quant_half_cycles(&mut narrow), QUANT_MIN_HALF_CYCLES);
-    let mut wide = vec![500usize; 60];
-    assert_eq!(quant_half_cycles(&mut wide), HALF_CYCLES - 1);
-
-    let mzs: Vec<f64> = (0..12).map(|j| 300.0 + 50.0 * j as f64).collect();
-    let (scans, rt) = window(120, &mzs, 28..39);
-    let win = Window {
-        centre: 500.0,
-        iso: (499.0, 501.0),
-        mobility: None,
-        rt: rt.clone(),
-        scans: scans.iter().map(|s| s.as_slice()).collect(),
+fn rt_sigma_fallback_scales_with_nominee_rt_span() {
+    let mk = |rts: &[f64]| -> Vec<Nominee> {
+        rts.iter()
+            .map(|&rt| {
+                let mut n = nominee(false, 1.0, vec![(300.0, 1.0)]);
+                n.apex_rt = rt;
+                n
+            })
+            .collect()
     };
-    let mut n = nominee(false, 20.0, mzs.iter().map(|&m| (m, 1.0)).collect());
-    n.apex_rt = rt[33];
-    let t = trace(&win, &n, rt[33], 1.0);
-    assert_eq!(half_max_width(&win, &n, &t), Some(7));
+    let short = mk(&[0.0, 15.0]);
+    let (_, s_short) = calibrate_rt(&short.iter().collect::<Vec<_>>());
+    assert!((s_short - 0.5).abs() < 1e-12, "15-min span: {s_short}");
+    let long = mk(&[5.0, 65.0]);
+    let (_, s_long) = calibrate_rt(&long.iter().collect::<Vec<_>>());
+    assert!((s_long - 2.0).abs() < 1e-12, "60-min span: {s_long}");
+    let flat = mk(&[10.0, 10.0]);
+    let (_, s_flat) = calibrate_rt(&flat.iter().collect::<Vec<_>>());
+    assert!((s_flat - 0.5).abs() < 1e-12, "zero span: {s_flat}");
+    let (_, s_empty) = calibrate_rt(&[]);
+    assert!((s_empty - 0.5).abs() < 1e-12, "empty: {s_empty}");
 }
 
 #[test]
@@ -695,4 +805,208 @@ fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
     );
     assert!(supported_charges(&table, &[], &llr, &run_of).is_empty());
     assert_eq!(charge_support_summary(&std::collections::HashSet::new()), "none");
+}
+
+#[test]
+fn mark_confident_gives_tied_targets_and_decoys_one_q() {
+    let mut noms: Vec<Nominee> = (0..MIN_CONFIDENT)
+        .map(|k| nominee(false, 100.0 + k as f64, vec![(300.0, 1.0)]))
+        .collect();
+    noms.extend((0..60).map(|_| nominee(false, 15.8, vec![(300.0, 1.0)])));
+    noms.extend((0..40).map(|_| nominee(true, 15.8, vec![(300.0, 1.0)])));
+    let scores: Vec<f64> = noms.iter().map(|n| n.dia_llr).collect();
+    mark_confident_by(&mut noms, &scores, "p2_llr");
+    assert_eq!(noms.iter().filter(|n| n.confident).count(), MIN_CONFIDENT);
+    assert!(
+        noms.iter()
+            .filter(|n| n.dia_llr == 15.8)
+            .all(|n| !n.confident),
+        "a tie block above 1 % decoys is never confident, whatever its order"
+    );
+}
+
+#[test]
+fn mark_confident_uses_pass1_q() {
+    let mut noms: Vec<Nominee> = (0..1000)
+        .map(|k| nominee(false, (1000 - k) as f64 / 50.0, vec![(300.0, 1.0)]))
+        .collect();
+    for d in 0..20 {
+        noms.push(nominee(true, 1.01 + 0.2 * d as f64, vec![(300.0, 1.0)]));
+    }
+    let mut xfer = nominee(false, 30.0, vec![(300.0, 1.0)]);
+    xfer.xfer = true;
+    noms.push(xfer);
+
+    let q_raw = |x: f64| -> f64 {
+        let t = noms
+            .iter()
+            .filter(|n| !n.xfer && !n.decoy && n.dia_llr >= x)
+            .count()
+            .max(1);
+        let d = noms
+            .iter()
+            .filter(|n| !n.xfer && n.decoy && n.dia_llr >= x)
+            .count();
+        d as f64 / t as f64
+    };
+    let tail_q: Vec<(f64, f64)> = noms
+        .iter()
+        .filter(|n| !n.xfer)
+        .map(|n| (n.dia_llr, q_raw(n.dia_llr)))
+        .collect();
+    let expected_cutoff = noms
+        .iter()
+        .filter(|n| !n.xfer && !n.decoy)
+        .filter(|n| {
+            tail_q
+                .iter()
+                .any(|&(x, q)| x <= n.dia_llr && q <= CONFIDENT_Q)
+        })
+        .map(|n| n.dia_llr)
+        .fold(f64::INFINITY, f64::min);
+    assert!(expected_cutoff < CONFIDENT_LLR);
+
+    let scores: Vec<f64> = noms.iter().map(|n| n.dia_llr).collect();
+    mark_confident_by(&mut noms, &scores, "dia_llr");
+
+    let xfer_row = noms.last().unwrap();
+    assert!(xfer_row.xfer && !xfer_row.confident && !confident(xfer_row));
+    for n in &noms {
+        if n.decoy || n.xfer {
+            assert!(!n.confident && !confident(n));
+        } else {
+            let want = n.dia_llr >= expected_cutoff;
+            assert_eq!(n.confident, want, "dia_llr {}", n.dia_llr);
+            assert_eq!(confident(n), want, "dia_llr {}", n.dia_llr);
+        }
+    }
+    let just_below = noms
+        .iter()
+        .filter(|n| !n.xfer && !n.decoy && n.dia_llr < expected_cutoff)
+        .max_by(|a, b| a.dia_llr.total_cmp(&b.dia_llr))
+        .unwrap();
+    assert!(!just_below.confident && !confident(just_below));
+
+    let mut small: Vec<Nominee> = (0..100)
+        .map(|k| {
+            let mut n = nominee(false, (100 - k) as f64 / 5.0, vec![(300.0, 1.0)]);
+            n.confident = true;
+            n
+        })
+        .collect();
+    let small_scores: Vec<f64> = small.iter().map(|n| n.dia_llr).collect();
+    mark_confident_by(&mut small, &small_scores, "dia_llr");
+    for n in &small {
+        let want = n.dia_llr > CONFIDENT_LLR;
+        assert_eq!(n.confident, want, "fallback dia_llr {}", n.dia_llr);
+        assert_eq!(confident(n), want, "fallback dia_llr {}", n.dia_llr);
+    }
+}
+
+#[test]
+fn mark_confident_cutoff_can_exceed_the_fallback() {
+    let mut noms: Vec<Nominee> = (0..1000)
+        .map(|_| nominee(false, 0.0, vec![(300.0, 1.0)]))
+        .collect();
+    let mut scores: Vec<f64> = (0..1000).map(|k| (1000 - k) as f64 / 25.0).collect();
+    for d in 0..20 {
+        noms.push(nominee(true, 0.0, vec![(300.0, 1.0)]));
+        scores.push(5.1 + d as f64);
+    }
+
+    let q_raw = |x: f64| -> f64 {
+        let t = noms
+            .iter()
+            .zip(&scores)
+            .filter(|&(n, &s)| !n.xfer && !n.decoy && s >= x)
+            .count()
+            .max(1);
+        let d = noms
+            .iter()
+            .zip(&scores)
+            .filter(|&(n, &s)| !n.xfer && n.decoy && s >= x)
+            .count();
+        d as f64 / t as f64
+    };
+    let tail_q: Vec<(f64, f64)> = noms
+        .iter()
+        .zip(&scores)
+        .filter(|&(n, _)| !n.xfer)
+        .map(|(_, &s)| (s, q_raw(s)))
+        .collect();
+    let expected_cutoff = noms
+        .iter()
+        .zip(&scores)
+        .filter(|&(n, _)| !n.xfer && !n.decoy)
+        .filter(|&(_, &s)| tail_q.iter().any(|&(x, q)| x <= s && q <= CONFIDENT_Q))
+        .map(|(_, &s)| s)
+        .fold(f64::INFINITY, f64::min);
+    assert!(expected_cutoff > CONFIDENT_LLR);
+
+    mark_confident_by(&mut noms, &scores, "p2_llr");
+
+    for (n, &s) in noms.iter().zip(&scores) {
+        if n.decoy || n.xfer {
+            assert!(!n.confident && !confident(n));
+        } else {
+            let want = s >= expected_cutoff;
+            assert_eq!(n.confident, want, "score {s}");
+            assert_eq!(confident(n), want, "score {s}");
+        }
+    }
+    let just_below = noms
+        .iter()
+        .zip(&scores)
+        .filter(|&(n, &s)| !n.xfer && !n.decoy && s < expected_cutoff)
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert!(!just_below.confident && !confident(just_below));
+}
+
+#[test]
+fn unscored_rows_do_not_count_towards_the_confident_cutoff() {
+    let mut noms: Vec<Nominee> = (0..MIN_CONFIDENT)
+        .map(|_| nominee(false, 10.0, vec![(300.0, 1.0)]))
+        .collect();
+    let mut scores: Vec<f64> = (0..MIN_CONFIDENT - 1).map(|k| 100.0 + k as f64).collect();
+    scores.push(f64::NEG_INFINITY);
+    mark_confident_by(&mut noms, &scores, "p2_llr");
+    assert!(
+        noms.iter().all(|n| !n.confident),
+        "499 scored targets keep the dia_llr fallback, whatever an unscored row does"
+    );
+    scores[MIN_CONFIDENT - 1] = 50.0;
+    mark_confident_by(&mut noms, &scores, "p2_llr");
+    assert_eq!(noms.iter().filter(|n| n.confident).count(), MIN_CONFIDENT);
+}
+
+#[test]
+fn quantity_window_widens_only_while_a_background_stays_measurable() {
+    let mut x = vec![[0f32; TOP_IONS]; CYCLES];
+    for (k, row) in x.iter_mut().enumerate() {
+        for v in row.iter_mut().take(4) {
+            *v = 10.0 + if (28..=32).contains(&k) { 10.0 } else { 0.0 };
+        }
+    }
+    let mut valid = [false; CYCLES];
+    valid[24..37].iter_mut().for_each(|v| *v = true);
+    let t = Trace {
+        c0: 0,
+        valid,
+        x: x.clone(),
+        peak: vec![[u32::MAX; TOP_IONS]; CYCLES],
+    };
+    let (q, win) = row_quantity(&t, 4, 30, 2);
+    assert_eq!(win, Some(28..33), "a nine-cycle window would leave no background cycle");
+    let area = q.ions.map(|i| i.area[0]).unwrap_or(f32::NAN);
+    assert!((area - 50.0).abs() < 1e-3, "peak above a flat background of 10: {area}");
+    let wide = Trace {
+        c0: 0,
+        valid: [true; CYCLES],
+        x,
+        peak: vec![[u32::MAX; TOP_IONS]; CYCLES],
+    };
+    let (_, win) = row_quantity(&wide, 4, 30, 2);
+    assert_eq!(win, Some(26..35));
 }

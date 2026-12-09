@@ -10,31 +10,32 @@ use onnx_infer::predictors::form::{H2O, PROTON};
 
 use crate::dia::rt::PinTable;
 
-use super::{isolation_range, CONFIDENT_LLR, MS1_TRACE_PPM};
+use super::{run_windows, CONFIDENT_LLR};
+use crate::dia::joint::DEFAULT_PRESENT_PPM;
 
 /// The minimum share of a run's confident target nominees a charge needs before other
 /// peptidoforms get a sibling at it; a property of the run's charge distribution, applied to
 /// target and decoy sibling sources alike.
 const SIBLING_CHARGE_SHARE: f64 = 0.01;
 
-/// Isolation ranges (Th, [`isolation_range`]) of each run's windows, by run.
+/// Isolation ranges (Th) of each run's windows, by run, as pass 2 places nominees in them
+/// ([`run_windows`]).
 pub(super) fn isolation_ranges(spectra: &[Spectrum], run_ends: &[usize]) -> Vec<Vec<(f64, f64)>> {
     let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
-    let mut out = vec![Vec::new(); run_ends.len().max(1)];
-    for v in crate::dia::windows(spectra, run_ends).1 {
-        let Some(&first) = v.first() else {
-            continue;
-        };
-        if let Some(r) = out.get_mut(run_of(first as usize)) {
-            r.push(isolation_range(&spectra[first as usize]));
-        }
-    }
-    out
+    let windows = crate::dia::windows(spectra, run_ends).1;
+    (0..run_ends.len().max(1))
+        .map(|run| {
+            run_windows(&windows, spectra, run, &run_of, DEFAULT_PRESENT_PPM)
+                .into_iter()
+                .map(|(_, w)| w.iso)
+                .collect()
+        })
+        .collect()
 }
 
 /// Every other charge, within the pool table's charge range, of each nominated
 /// (peptidoform, run) that is not itself nominated in that run and whose precursor m/z lies in
-/// an isolation range of the run (`iso`, by run; within `MS1_TRACE_PPM` as in
+/// an isolation range of the run (`iso`, by run; within [`DEFAULT_PRESENT_PPM`] as in
 /// [`super::window_of`]), as (index into `want`, charge); the first nominee of a peptidoform
 /// and run is the source.
 pub(super) fn charge_siblings(
@@ -67,7 +68,7 @@ pub(super) fn charge_siblings(
         let neutral = mass.res.iter().sum::<f64>() + mass.nterm + H2O;
         for z in lo..=hi {
             let mz = neutral / f64::from(z) + PROTON;
-            let tol = mz * MS1_TRACE_PPM * 1e-6;
+            let tol = mz * DEFAULT_PRESENT_PPM * 1e-6;
             let inside = ranges.iter().any(|&(a, b)| mz >= a - tol && mz <= b + tol);
             if !have.contains(&z) && inside {
                 out.push((k, z));

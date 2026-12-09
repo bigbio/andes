@@ -491,12 +491,12 @@ higher value (0.5 = no separation), mutant / reverse:
   fragments of the stronger peptide are taken out, or a fixed slot per precursor in each
   spectrum instead of a top-10 list.
 
-### Interference removal before the precursor q (`--dia-interference`)
+### Interference removal before the precursor q
 
-This follows DIA-NN's interference removal. With `--dia-interference F:DRT`, a precursor (the
-best row of a run, peptide form and charge) leaves the precursor-level target-decoy
+This follows DIA-NN's interference removal. A precursor (the best row of a run, peptide form and
+charge) leaves the precursor-level target-decoy
 competition, and its target rows get q = 1, when a higher-scoring precursor of any label meets
-all of these:
+all of these (F and DRT are estimated from each run, below):
 
 - its best row is in the same isolation window;
 - its best row is in an overlapping mobility slice;
@@ -504,11 +504,14 @@ all of these:
 - it holds at least F of the first precursor's b/y m/z (charge 1, plus 2 for z ≥ 3, 0.02 Th
   bins).
 
-Only precursors at q ≤ 0.2 take part, both as the higher-scoring precursor and as the one
-removed. The rule never reads labels, so decoys, entrapment and
-HYE targets are removed by the same test. The flag is hidden and off by default.
+The precursors that take part, both as the higher-scoring precursor and as the one removed,
+are learned per run: in decreasing best score, in blocks of 50 decoys, the pool ends before the
+first block whose decoys reach half its targets, where a new precursor is more likely false than
+true. A run with no such block keeps every precursor. The rule never reads labels, so decoys, entrapment and HYE targets are removed by the
+same test. Removal always runs, followed by the sequence-neighbour step (below); there is no
+option. A run whose estimate shows no excess over chance loses nothing.
 
-**How 0.4:4 was chosen.** An offline sweep replayed the rule on the PINs and Percolator scores of
+**Fixed rules, offline.** An offline sweep replayed the rule on the PINs and Percolator scores of
 three control seeds per run, over F in {0.3, 0.4, 0.5, 0.6} and DRT in {2, 4, 8} s. Means of
 three seeds, q ≤ 1% precursors / FDP_c:
 
@@ -527,8 +530,8 @@ raise FDP_c. 0.4:4 sits in the middle of the plateau. It was not chosen as the b
 the sweep cannot tell its neighbours apart. The sweep chose F and DRT on the same two runs it
 reports, so the in-tool numbers below are on these runs too. They are not a held-out test.
 
-**In andes.** `--dia-interference 0.4:4` against the same binary without it, built from this
-branch, Percolator seeds through the then external-Percolator option `--percolator-args "--seed S"`. The table counts andes's own
+**A fixed 0.4:4 rule in andes (earlier build).** The rule fixed at 0.4:4 against the same build
+without it, Percolator seeds through the then external-Percolator option `--percolator-args "--seed S"`. The table counts andes's own
 `<base>.q0p01.tsv` (precursors at q ≤ 1%, PIN charge, entrapment precursors map only to
 `_ARATH`).
 
@@ -567,9 +570,8 @@ On HeLa, a single species with reversed decoys, it is 33-40%. Removal acts on co
 near-identical sequences, which a three-species sample with near-variant decoys has and a
 single-species sample with reversed decoys mostly does not.
 
-**`--dia-interference auto`.** F and DRT are estimated from each run separately, without labels,
-from the
-pool precursors' pairs in one window with overlapping mobility slices:
+**Estimated from the run.** F and DRT are estimated from each run separately, without labels,
+from the pool precursors' pairs in one window with overlapping mobility slices:
 
 - **Null:** pairs 60-200 s apart cannot co-elute. Their 0.999 share quantile is the hit share,
   and their rate of hits is the null rate.
@@ -578,7 +580,7 @@ pool precursors' pairs in one window with overlapping mobility slices:
   bins.
 - **F:** the smallest F (0.20 to 0.80 by 0.05) at which chance, at the null rate, would explain
   at most 1% of the pairs within DRT that share ≥ F.
-- **Off:** removal is off when the hit rate at 0 s is under 5x the null rate (co-eluting pairs
+- **No excess:** removal does nothing when the hit rate at 0 s is under 5x the null rate (co-eluting pairs
   share fragments little more than chance). It is also off when the excess does not fade
   within 20 s, or with fewer than 1000 null pairs or 20 hits at 0 s.
 
@@ -587,33 +589,59 @@ at any RT gap, which raised the null's top share and pushed F to 0.55 in a first
 
 In andes, three seeds, q ≤ 1% precursors / FDP_c (means), with the rule each run chose:
 
-| run | control | 0.4:4 | auto | auto rule (seeds 42, 1, 2) | removed |
+| run | control | 0.4:4 | estimated | estimated rule (seeds 42, 1, 2) | removed |
 |---|---:|---:|---:|---|---:|
 | O4 | 3,774 / 2.45% | 4,027 / 2.35% | 4,030 / 2.34% | 0.4:3, 0.4:3, 0.4:3 | 341-351 |
 | B18 | 3,096 / 1.92% | 3,455 / 1.58% | 3,406 / 1.48% | 0.45:4, 0.45:3.5, 0.45:3.5 | 333-345 |
-| HeLa 5.6 min | 19,407 / 1.05% | 19,469 / 1.06% | 19,407 / 1.05% | off, off, off | 0 |
-| HeLa 21 min | 25,089 / 1.09% | 25,134 / 1.12% | 25,089 / 1.09% | off, off, off | 0 |
+| HeLa 5.6 min | 19,407 / 1.05% | 19,469 / 1.06% | 19,407 / 1.05% | none, none, none | 0 |
+| HeLa 21 min | 25,089 / 1.09% | 25,134 / 1.12% | 25,089 / 1.09% | none, none, none | 0 |
 
-On O4, `auto` matches 0.4:4. On B18 it picks F 0.45, removes fewer precursors and keeps 310 of
-the 359 gained, at lower FDP_c. On HeLa it turns removal off, from a hit rate at 0 s of
+On O4, the estimate matches 0.4:4. On B18 it picks F 0.45, removes fewer precursors and keeps 310 of
+the 359 gained, at lower FDP_c. On HeLa it removes nothing, from a hit rate at 0 s of
 0.0037-0.0056 over a null of 0.0011-0.0014. The numbers equal the control's. The HeLa runs
 predate leaving out same-sequence pairs. Replayed offline with the final rule, the six HeLa
-control PINs also turn removal off.
+control PINs also remove nothing.
 
 **Limits.**
 
 - **Data tested:** four diaPASEF runs from two studies. The gain is on the three-species HYE
   runs only.
-- **Narrow windows:** on Orbitrap Astral (2 Th windows) fewer precursors share a window, so the
-  rule should remove less. This is not measured.
+- **Narrow windows:** on Orbitrap Astral (2 Th windows) both estimates find no excess over
+  chance and remove nothing (table below).
 - **Mobility:** without mobility slices (mzML, `.raw`) the mobility test passes for every pair,
   so only window, RT and fragments decide.
 - **DRT:** DRT bounds the distance between the best rows, not a peak overlap.
 - **Fragment share:** the share counts theoretical b/y m/z, not observed intensities. Two
   peptides that share theoretical fragments but not observed ones can still remove each other.
 
-Before this becomes a default, it needs a check on Astral and on more multi-species diaPASEF
-sets.
+**Sequence neighbours.** After the shared-fragment step, a precursor also leaves the competition
+when a higher-scoring precursor that is its sequence neighbour co-elutes in any isolation window and
+an overlapping mobility slice. Neighbours have the same length and are one residue apart or the
+same residues in another order (I and L count as equal). The RT window comes from each run, in
+units of its acquisition cycle (the median gap between spectra of one isolation window): it is
+where neighbour pairs stop co-eluting more often than pairs 60-200 s apart. With fewer than 1,000
+pairs 60-200 s apart, fewer than 20 neighbour pairs within one cycle, an excess of less than 5x,
+or an excess that does not fade within 20 s, the step removes nothing. Removal is greedy by score
+and never reads labels.
+
+The final build against a test build of the same branch with removal disabled; timsTOF at three
+Percolator seeds, FDP_c at seed 42.
+
+| Data | no removal | removal | Rule |
+|---|---|---|---|
+| SCIEX TOF, PXD030304, 3 HeLa runs | — | identical output | both steps off on every run |
+| Orbitrap Astral 15 min, 3 runs | — | identical output | both steps off on every run |
+| diaPASEF O4, FDP_c / N at 1 % FDP | 1.74 % / 5,068-5,319 | 1.31 % / 5,586-5,794 | shared fragments 0.55 within 13 s, 80 removed; neighbours 16.0 s, 108 removed |
+| diaPASEF B18, FDP_c / N at 1 % FDP | 1.95 % / 5,282-5,891 | 1.42 % / 5,707-6,007 | shared fragments off (excess does not fade); neighbours 17.9 s, 184 removed |
+
+The learned pool ends at precursor q 0.041-0.081 on these runs (7,315-8,031 precursors on
+diaPASEF). Removal takes out 40 / 36 decoys on O4 / B18, and 19 / 19 entrapment hits, about 59 /
+59 false targets (× (1 + 1/r)): false targets leave more often than decoys, which keeps the
+precursor q conservative.
+
+Accepted entrapment hits on the two diaPASEF runs fall from 75 to 55 (one-residue variants 16 to
+9, same-composition rearrangements 29 to 15). FDP_c stays above 1 % on diaPASEF: the remaining
+hits are near-variants of a confident target that a shuffled decoy does not mimic.
 
 - The timsTOF model was trained with `andes train-from-search` on three public ddaPASEF runs of
   a human, yeast and E. coli benchmark set (213,326 labels). On a held-out QC ddaPASEF run of the

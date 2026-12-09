@@ -481,6 +481,11 @@ pub(crate) struct Learned {
     learned: LearnedScore,
 }
 
+/// Name prefix of the pass-1 PIN columns copied into the learned score's inputs when the score
+/// is learned here ([`write_precursor_pin_with`] without `learned`). The copies feed the score
+/// only; the PIN carries the pass-1 columns once, under their own names.
+const P1_COPY_PREFIX: &str = "p1x_";
+
 /// [`Learned`] of the pass-2 table `t` with the `extra` columns in front.
 pub(crate) fn learn(t: &Pass2Table, extra: &[(String, Vec<f32>)], seed: u64) -> Learned {
     let n = t.len();
@@ -515,7 +520,7 @@ pub(crate) fn learn(t: &Pass2Table, extra: &[(String, Vec<f32>)], seed: u64) -> 
 /// Writes the precursor PIN `out` from the pass-1 PIN `pin` (they may be the same file): one row
 /// per pass-2 precursor with the learned score (left out when its first round is degenerate),
 /// `extra` columns (e.g. cross-run), the pass-2 columns and the best pass-1 row. Rows whose
-/// `(FileName, Peptide, charge)` is in `removed` (precursors that --dia-interference took out of
+/// `(FileName, Peptide, charge)` is in `removed` (precursors that interference removal took out of
 /// the competition) are left out, targets and decoys alike.
 pub(crate) fn write_precursor_pin(
     pin: &Path,
@@ -558,9 +563,24 @@ pub(crate) fn write_precursor_pin_with(
     let n = t.len();
     let Learned { names, x, learned } = match learned {
         Some(l) => l,
-        None => learn(t, extra, seed),
+        None => {
+            let mut with_p1: Vec<(String, Vec<f32>)> = extra.to_vec();
+            for (k, name) in p1.names.iter().enumerate() {
+                let col = p1_of.iter().map(|p| p.map_or(0.0, |r| r[k])).collect();
+                with_p1.push((format!("{P1_COPY_PREFIX}{name}"), col));
+            }
+            let present = p1_of
+                .iter()
+                .map(|p| f32::from(u8::from(p.is_some())))
+                .collect();
+            with_p1.push((format!("{P1_COPY_PREFIX}present"), present));
+            learn(t, &with_p1, seed)
+        }
     };
     let nf = names.len();
+    let written: Vec<usize> = (0..nf)
+        .filter(|&j| !names[j].starts_with(P1_COPY_PREFIX))
+        .collect();
     let gb = learned.score.as_deref();
     let t_write = std::time::Instant::now();
 
@@ -576,7 +596,7 @@ pub(crate) fn write_precursor_pin_with(
     if gb.is_some() {
         head.push(GB_COLUMN.into());
     }
-    head.extend(names.iter().cloned());
+    head.extend(written.iter().map(|&j| names[j].clone()));
     head.extend(p1.names.iter().cloned());
     head.extend([PRESENT_COLUMN.to_string(), "Peptide".into(), "Proteins".into()]);
     writeln!(out, "{}", head.join("\t")).map_err(|e| err(&e))?;
@@ -615,8 +635,9 @@ pub(crate) fn write_precursor_pin_with(
                     if let Some(gb) = gb {
                         let _ = write!(line, "\t{:.5}", gb[i]);
                     }
-                    for v in &x[i * nf..(i + 1) * nf] {
-                        let _ = write!(line, "\t{v}");
+                    let xi = &x[i * nf..(i + 1) * nf];
+                    for &j in &written {
+                        let _ = write!(line, "\t{}", xi[j]);
                     }
                     for v in p.unwrap_or(&zeros) {
                         let _ = write!(line, "\t{v}");

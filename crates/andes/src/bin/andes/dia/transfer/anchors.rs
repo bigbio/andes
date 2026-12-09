@@ -2,7 +2,8 @@
 //! expected from the study's other runs ([`crate::dia::pass2`] moves a quantity window that does
 //! not hold it). Each run's own pass-2 targets (the search's pass-2 table, before transfer) are
 //! observations (precursor, run, pass-2 best-cycle RT `p2_rtstar`). The study's runs are aligned
-//! on the confident ones only (`p2_dia_llr` above the confident level of pass 2) with
+//! on the confident ones only (the targets that passed the run's search,
+//! [`crate::dia::study::read_passed`]) with
 //! [`quant::align::align`], the alignment of match between runs. A precursor's anchor in run r is
 //! then the median over its other runs, confident or not, of their observations mapped to the
 //! consensus time and onto r.
@@ -11,55 +12,61 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use output::dia::pass2::read_pass2_keys;
-use quant::align::{align, AlignParams, Observation};
+use quant::align::{align, AlignParams, Alignment, Observation};
 
 use crate::dia::study::precursor_key;
 
 /// Target rows of one run's pass-2 table: precursor keys, best-cycle RTs (min) and whether each
 /// is confident. A key appears at most once.
-pub(super) struct RunApexes {
+pub(crate) struct RunApexes {
     pub(super) keys: Vec<u128>,
     pub(super) apex_rt: Vec<f64>,
     pub(super) confident: Vec<bool>,
 }
 
 impl RunApexes {
-    /// The targets of a run's pass-2 table at `path`, the first row of each key.
-    pub(super) fn read(path: &Path) -> Result<Self, String> {
-        let t = read_pass2_keys(path, ["p2_dia_llr", "p2_rtstar"])?;
+    /// The precursors, targets and decoys, of a run's pass-2 table at `path`, the first row of
+    /// each key; confident are the targets in `passed`, the keys that passed the run's search.
+    pub(crate) fn read(path: &Path, passed: &HashSet<u128>) -> Result<Self, String> {
+        let t = read_pass2_keys(path, ["p2_rtstar", "p2_rtstar"])?;
         let keys: Vec<u128> = (0..t.decoy.len())
             .map(|i| precursor_key(&t.peptide[i], t.charge[i], t.decoy[i]))
             .collect();
-        let llr: Vec<f64> = t.features[0].iter().map(|&v| v as f64).collect();
-        let rt: Vec<f64> = t.features[1].iter().map(|&v| v as f64).collect();
-        Ok(Self::targets(&keys, &t.decoy, &llr, &rt))
+        let rt: Vec<f64> = t.features[0].iter().map(|&v| v as f64).collect();
+        Ok(Self::targets(&keys, &t.decoy, passed, &rt))
     }
 
-    /// The targets of a run's keys (`keys` from [`crate::dia::study::precursor_key`]), the first
-    /// row of each key.
-    fn targets(keys: &[u128], decoy: &[bool], dia_llr: &[f64], apex_rt: &[f64]) -> Self {
+    /// The precursors, targets and decoys, of a run's keys (`keys` from
+    /// [`crate::dia::study::precursor_key`]), the first row of each key.
+    fn targets(keys: &[u128], decoy: &[bool], passed: &HashSet<u128>, apex_rt: &[f64]) -> Self {
         let mut seen = HashSet::new();
         let keep: Vec<usize> = (0..keys.len())
-            .filter(|&i| !decoy[i] && apex_rt[i].is_finite() && seen.insert(keys[i]))
+            .filter(|&i| apex_rt[i].is_finite() && seen.insert(keys[i]))
             .collect();
         RunApexes {
             keys: keep.iter().map(|&i| keys[i]).collect(),
             apex_rt: keep.iter().map(|&i| apex_rt[i]).collect(),
             confident: keep
                 .iter()
-                .map(|&i| dia_llr[i] > crate::dia::pass2::CONFIDENT_LLR)
+                .map(|&i| !decoy[i] && passed.contains(&keys[i]))
                 .collect(),
         }
     }
 }
 
-/// The anchors in run `me` of `runs` (one entry per study run, study order) of the precursors in
-/// `wanted`: key -> RT (min). A precursor seen in no other run aligned with `me` has none.
-pub(super) fn study_anchors(runs: &[RunApexes], me: usize, wanted: &HashSet<u128>) -> HashMap<u128, f64> {
+/// The alignment of the study's `runs` (one entry per study run, study order) on their confident
+/// targets, shared by every run's [`study_anchors`].
+pub(crate) fn study_alignment(runs: &[RunApexes]) -> Alignment {
     let mut index: HashMap<u128, u32> = HashMap::new();
     let mut obs = Vec::new();
     for (r, run) in runs.iter().enumerate() {
-        for ((&k, &rt), _) in run.keys.iter().zip(&run.apex_rt).zip(&run.confident).filter(|(_, &c)| c) {
+        for ((&k, &rt), _) in run
+            .keys
+            .iter()
+            .zip(&run.apex_rt)
+            .zip(&run.confident)
+            .filter(|(_, &c)| c)
+        {
             let n = index.len() as u32;
             let p = *index.entry(k).or_insert(n);
             obs.push(Observation {
@@ -69,7 +76,18 @@ pub(super) fn study_anchors(runs: &[RunApexes], me: usize, wanted: &HashSet<u128
             });
         }
     }
-    let a = align(&obs, index.len(), runs.len(), &AlignParams::default());
+    align(&obs, index.len(), runs.len(), &AlignParams::default())
+}
+
+/// The anchors in run `me` of `runs` (one entry per study run, study order, aligned as `a` by
+/// [`study_alignment`]) of the precursors in `wanted`: key -> RT (min). A precursor seen in no
+/// other run aligned with `me` has none.
+pub(crate) fn study_anchors(
+    runs: &[RunApexes],
+    a: &Alignment,
+    me: usize,
+    wanted: &HashSet<u128>,
+) -> HashMap<u128, f64> {
     let (Some(home), Some(onto)) = (a.component(me as u16), a.maps.get(me).cloned().flatten()) else {
         return HashMap::new();
     };
@@ -118,7 +136,7 @@ mod tests {
         let mut runs = vec![run(&keys, shifted(0.0)), run(&keys, shifted(1.0)), run(&keys, shifted(-0.5))];
         runs[0].apex_rt[200] = 50.0;
         let wanted: HashSet<u128> = keys.iter().copied().collect();
-        let anchors = study_anchors(&runs, 0, &wanted);
+        let anchors = study_anchors(&runs, &study_alignment(&runs), 0, &wanted);
         let a = anchors[&200];
         assert!((a - base[200]).abs() < 0.1, "anchor {a} against {}", base[200]);
         assert!((anchors[&100] - base[100]).abs() < 0.1);
@@ -134,8 +152,8 @@ mod tests {
         runs[0].apex_rt.push(30.0);
         runs[0].confident.push(true);
         let wanted: HashSet<u128> = [9999].into_iter().collect();
-        assert!(!study_anchors(&runs, 0, &wanted).contains_key(&9999));
-        assert!(study_anchors(&runs, 1, &wanted).contains_key(&9999));
+        assert!(!study_anchors(&runs, &study_alignment(&runs), 0, &wanted).contains_key(&9999));
+        assert!(study_anchors(&runs, &study_alignment(&runs), 1, &wanted).contains_key(&9999));
     }
 
     #[test]
@@ -151,7 +169,7 @@ mod tests {
         runs[1].apex_rt[150] = 40.0;
         runs[2].apex_rt[150] = 40.0;
         let wanted: HashSet<u128> = [150].into_iter().collect();
-        let a = study_anchors(&runs, 0, &wanted)[&150];
+        let a = study_anchors(&runs, &study_alignment(&runs), 0, &wanted)[&150];
         assert!((a - 39.0).abs() < 0.1, "anchor {a}");
     }
 }

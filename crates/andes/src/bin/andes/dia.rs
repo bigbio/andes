@@ -29,7 +29,6 @@ use quant::Ms1RunIndex;
 use rayon::prelude::*;
 
 use crate::dia::interference::removed_keys;
-pub(crate) use crate::dia::interference::Interference;
 use crate::dia::rt::{read_pin, write_pin, NONE};
 
 pub(crate) const COLUMNS: [&str; 16] = [
@@ -51,11 +50,17 @@ pub(crate) const COLUMNS: [&str; 16] = [
     "dia_sum_gain",
 ];
 
+/// Half-window (cycles) of the same isolation window around a pass-1 spectrum in which its
+/// fragment ions are traced for co-elution, before the run's peak width is known.
 pub(crate) const HALF_CYCLES: usize = 5;
 const TOP_FRAGMENTS: usize = 6;
 const MIN_ION_LEN: usize = 3;
 const COELUTE_MIN_CORR: f64 = 0.6;
+/// Fragment matching tolerance (ppm) of the co-elution columns for a run whose fragment
+/// mass-error spread was not measured; a measured run uses its PIN feature tolerance instead.
 const FRAG_PPM: f64 = 20.0;
+/// Fragment matching tolerance (ppm) of the apex-sum columns for a run whose fragment mass-error
+/// spread was not measured; a measured run uses its PIN feature tolerance instead.
 const SUM_PPM: f64 = 10.0;
 const MS1_PPM: f64 = 10.0;
 pub(crate) const FRAGMENT_TOL_PPM: f64 = 7.0;
@@ -406,12 +411,14 @@ pub(crate) fn centre(mz: f64, shift_ppm: f64) -> f64 {
 /// a measurement that did not run); its fragments are looked up at their theoretical m/z.
 /// `ms1_shift_ppm` is each run's MS1 m/z offset (ppm) by which its survey peaks were recentred
 /// (0 or no entry: not recentred); it is stored with a study run's nominees so the transfer
-/// re-read recentres the same way.
+/// re-read recentres the same way. `frag_tol_ppm` is each run's fragment matching tolerance
+/// (ppm) learned from its measured fragment mass-error spread (`None` or no entry: not measured).
 #[derive(Clone, Copy)]
 pub(crate) struct Runs<'a> {
     pub(crate) ends: &'a [usize],
     pub(crate) shift_ppm: &'a [f64],
     pub(crate) ms1_shift_ppm: &'a [f64],
+    pub(crate) frag_tol_ppm: &'a [Option<f64>],
 }
 
 impl<'a> Runs<'a> {
@@ -422,7 +429,25 @@ impl<'a> Runs<'a> {
             ends,
             shift_ppm,
             ms1_shift_ppm: &[],
+            frag_tol_ppm: &[],
         }
+    }
+
+    /// The same runs with learned fragment tolerances `frag_tol_ppm` (one per run, or empty).
+    pub(crate) fn with_fragment_tolerance_ppm(self, frag_tol_ppm: &'a [Option<f64>]) -> Self {
+        Self {
+            frag_tol_ppm,
+            ..self
+        }
+    }
+
+    /// The fragment matching tolerance (ppm) learned for run `run`, if its spread was measured.
+    pub(crate) fn run_fragment_tol_ppm(&self, run: usize) -> Option<f64> {
+        self.frag_tol_ppm
+            .get(run)
+            .copied()
+            .flatten()
+            .filter(|t| t.is_finite() && *t > 0.0)
     }
 
     /// The same runs with MS1 offsets `ms1_shift_ppm` (one per run, or empty).
@@ -510,6 +535,20 @@ pub(crate) fn add_to_pin(
     let run_of = |i: usize| run_ends.partition_point(|&e| e <= i);
     let rt = |i: u32| spectra[i as usize].rt_seconds.unwrap_or(0.0);
     let (slot, windows) = windows(spectra, run_ends);
+    for run in 0..run_ends.len() {
+        match runs.run_fragment_tol_ppm(run) {
+            Some(t) => log::info!(
+                target: "dia",
+                "co-elution columns, run {run}: fragments matched within {t:.1} ppm, learned from \
+                 the run's fragment mass-error spread"
+            ),
+            None => log::info!(
+                target: "dia",
+                "co-elution columns, run {run}: fragment spread not measured, fragments matched \
+                 within the default {FRAG_PPM:.1} ppm (apex sums {SUM_PPM:.1} ppm)"
+            ),
+        }
+    }
 
     let mut best_of_spec: rustc_hash::FxHashMap<u32, f64> = rustc_hash::FxHashMap::default();
     for r in &table.rows {
@@ -566,6 +605,7 @@ pub(crate) fn add_to_pin(
             let rts: Vec<f64> = win[lo..hi].iter().map(|&i| rt(i)).collect();
             let run = run_of(r.spec as usize);
             let shift_ppm = runs.run_shift_ppm(run);
+            let tol_ppm = runs.run_fragment_tol_ppm(run);
             let mut f = row_features(
                 &scans,
                 p - lo,
@@ -573,7 +613,7 @@ pub(crate) fn add_to_pin(
                 &table.forms[r.form as usize].1,
                 r.charge,
                 ms1.get(run).and_then(Option::as_ref),
-                shift_ppm,
+                (shift_ppm, tol_ppm),
             );
             let (s_any, s_top) = support(r.form, r.charge, w, p as u32);
             f[11] = s_any;
@@ -585,7 +625,7 @@ pub(crate) fn add_to_pin(
                 nb((p + 1 < win.len()).then_some(p + 1)),
                 &table.forms[r.form as usize].1,
                 r.charge,
-                shift_ppm,
+                (shift_ppm, tol_ppm),
             );
             f[13] = n2;
             f[14] = frac2;
@@ -984,7 +1024,8 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// The co-elution columns of a row from its window's `scans` (its own at `center`); fragments are
-/// looked up at their [`centre`] under the run's first-pass offset `shift_ppm`.
+/// looked up at their [`centre`] under the run's first-pass offset `shift_ppm`, within the run's
+/// learned fragment tolerance `tol_ppm` ([`FRAG_PPM`] when `None`).
 fn row_features(
     scans: &[&[(f64, f32)]],
     center: usize,
@@ -992,8 +1033,9 @@ fn row_features(
     mass: &Mass,
     charge: u8,
     ms1: Option<&Ms1RunIndex>,
-    shift_ppm: f64,
+    (shift_ppm, tol_ppm): (f64, Option<f64>),
 ) -> [f64; COLUMNS.len()] {
+    let frag_ppm = tol_ppm.unwrap_or(FRAG_PPM);
     let n = mass.res.len();
     let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
     let mut ions: Vec<f64> = Vec::new();
@@ -1014,7 +1056,7 @@ fn row_features(
     let here = scans[center];
     let mut matched: Vec<(f64, f32)> = ions
         .iter()
-        .filter_map(|&mz| best_peak(here, mz, FRAG_PPM).map(|(_, i)| (mz, i)))
+        .filter_map(|&mz| best_peak(here, mz, frag_ppm).map(|(_, i)| (mz, i)))
         .collect();
     let n_frag = matched.len() as f64;
     matched.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -1024,7 +1066,7 @@ fn row_features(
         .map(|&(mz, _)| {
             scans
                 .iter()
-                .map(|s| best_peak(s, mz, FRAG_PPM).map_or(0.0, |p| p.1 as f64))
+                .map(|s| best_peak(s, mz, frag_ppm).map_or(0.0, |p| p.1 as f64))
                 .collect()
         })
         .collect();
@@ -1124,21 +1166,23 @@ fn row_features(
 
 /// The ions of a row present in at least two of its scan and the previous and next cycle, their
 /// share, and the ions absent here but present next to it; fragments are looked up at their
-/// [`centre`] under the run's first-pass offset `shift_ppm`.
+/// [`centre`] under the run's first-pass offset `shift_ppm`, within the run's learned fragment
+/// tolerance `tol_ppm` ([`SUM_PPM`] when `None`).
 fn apex_sum(
     here: &[(f64, f32)],
     prev: Option<&[(f64, f32)]>,
     next: Option<&[(f64, f32)]>,
     mass: &Mass,
     charge: u8,
-    shift_ppm: f64,
+    (shift_ppm, tol_ppm): (f64, Option<f64>),
 ) -> (f64, f64, f64) {
+    let sum_ppm = tol_ppm.unwrap_or(SUM_PPM);
     let n = mass.res.len();
     let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
     let mut prefix = mass.nterm;
     let (mut ions, mut n2, mut gain) = (0usize, 0usize, 0usize);
     let has =
-        |s: Option<&[(f64, f32)]>, mz: f64| s.is_some_and(|s| best_peak(s, mz, SUM_PPM).is_some());
+        |s: Option<&[(f64, f32)]>, mz: f64| s.is_some_and(|s| best_peak(s, mz, sum_ppm).is_some());
     for i in 0..n.saturating_sub(1) {
         prefix += mass.res[i];
         let (b_len, y_len) = (i + 1, n - i - 1);
@@ -1382,13 +1426,15 @@ pub(crate) fn default_train_fdr(args: &mut Vec<String>) {
     }
 }
 
-/// Precursor counts of [`precursor_q`], the best `(score, is decoy)` of every precursor, and the
+/// Precursor counts of [`precursor_q`], the best `(score, is decoy)` of every precursor, the
 /// `(FileName, Peptide, charge)` of the precursors, of both labels, that interference removal
-/// dropped.
+/// dropped, and the `(Peptide, charge, is decoy)` of the precursors that passed the run's search
+/// ([`crate::dia::qvalue::passed_keys`]).
 pub(crate) type PrecursorQ = (
     (usize, usize, usize),
     Vec<(f64, bool)>,
     std::collections::HashSet<(String, String, u8)>,
+    std::collections::HashSet<(String, u8, bool)>,
 );
 
 #[cfg(test)]

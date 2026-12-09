@@ -281,7 +281,7 @@ fn inter_sites(a: usize, protein_pair: &str, q: Option<f64>) -> Sites {
 }
 
 /// Sites 0 and 1 link P and Q (q 0.003), 2 links P and R, 3 is an intra-link of P, and 4
-/// links P and S, whose protein pair is above `--xl-fdr`.
+/// links P and S, whose protein pair has a q-value above `--xl-fdr`.
 fn inter_library() -> Library {
     Library {
         sites: vec![
@@ -296,11 +296,10 @@ fn inter_library() -> Library {
 }
 
 #[test]
-fn a_group_counts_toward_a_protein_pair_only_when_all_the_sites_it_stands_for_link_it() {
+fn a_group_names_one_protein_pair_only_when_all_the_sites_it_stands_for_link_it() {
     let lib = inter_library();
-    let xl_fdr = settings().xl_fdr;
     let counts = |support: &[usize], resolved: bool| {
-        counts_toward_protein_pair(&lib, &group(1, support, resolved), xl_fdr)
+        names_one_protein_pair(&lib, &group(1, support, resolved))
     };
     assert!(counts(&[0], true));
     assert!(
@@ -320,10 +319,9 @@ fn a_group_counts_toward_a_protein_pair_only_when_all_the_sites_it_stands_for_li
         "an intra-link candidate keeps the group out"
     );
     assert!(!counts(&[3], true), "an intra-link has no protein pair");
-    assert!(!counts(&[4], true), "the protein pair is above --xl-fdr");
     assert!(
-        counts_toward_protein_pair(&lib, &group(1, &[0], true), 0.003),
-        "a protein pair at --xl-fdr counts"
+        counts(&[4], true),
+        "the q-value of the protein pair is left to the consumer"
     );
 }
 
@@ -342,7 +340,7 @@ fn a_feature_row_carries_its_elution_group_key_and_protein_pair_q_value() {
     );
     assert_eq!(inter.elution_group_key, "DSS|AKAK@2|GKG@2#1");
     assert_eq!(inter.protein_pair_q, Some(0.003));
-    assert!(inter.protein_pair_member && !inter.site_resolved);
+    assert!(inter.protein_pair_unambiguous && !inter.site_resolved);
     let intra = feature_row(
         &row(1, 0, 0, Evidence::Identified, 30.0, Some(0.0)),
         &lib,
@@ -352,7 +350,7 @@ fn a_feature_row_carries_its_elution_group_key_and_protein_pair_q_value() {
         &s,
     );
     assert_eq!(intra.protein_pair_q, None);
-    assert!(!intra.protein_pair_member);
+    assert!(!intra.protein_pair_unambiguous);
 }
 
 #[test]

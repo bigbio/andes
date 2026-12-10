@@ -80,13 +80,32 @@ pub(crate) fn peptide_formula(p: &Peptide) -> Formula {
     )
 }
 
-/// The elemental formula of a cross-linked pair: both peptides and the intact link. A linker
-/// that is defined by a mass alone adds averagine atoms of that mass.
+/// The elemental formula of a cross-linked pair, as the match table reports it: both peptides
+/// and the intact link. A linker that is defined by a mass alone adds averagine atoms of that
+/// mass; the heavy isotopes of an isotope-labelled linker count as their element
+/// (`Formula::add_elements`). The isotope envelope of the pair is that of `envelope_formula`.
 pub(crate) fn pair_formula(a: &Peptide, b: &Peptide, linker: &Crosslinker) -> Formula {
+    with_link(a, b, linker, Formula::add_elements)
+}
+
+/// The formula whose isotope envelope a cross-linked pair has above its monoisotopic mass:
+/// `pair_formula` without the fixed heavy isotopes of an isotope-labelled linker
+/// (`Formula::add_light_elements`), which the linker's intact mass already carries. For a
+/// linker without heavy isotopes it is `pair_formula`.
+pub(crate) fn envelope_formula(a: &Peptide, b: &Peptide, linker: &Crosslinker) -> Formula {
+    with_link(a, b, linker, Formula::add_light_elements)
+}
+
+fn with_link(
+    a: &Peptide,
+    b: &Peptide,
+    linker: &Crosslinker,
+    add: fn(&mut Formula, &model::crosslinkers::Elements),
+) -> Formula {
     let mut f = peptide_formula(a);
     f.add(peptide_formula(b));
     match &linker.composition {
-        Some(e) => f.add_elements(e),
+        Some(e) => add(&mut f, e),
         None if linker.intact >= 0.0 => f.add(Formula::averagine(linker.intact)),
         None => f.sub_saturating(Formula::averagine(-linker.intact)),
     }

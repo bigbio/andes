@@ -127,6 +127,17 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
                     .into(),
             );
         }
+        if let (true, Some(x)) = (cli.lfq, &cli.xl) {
+            if let Some((a, b, family)) = xl::crosslinker::labelled_family(&x.0) {
+                return Err(format!(
+                    "--xl --lfq: {} and {} are forms of one reagent, {family}, that differ in \
+                     their isotope labels, and their quantification as light/heavy channels is not supported yet. Label-free \
+                     quantification would add the forms of one cross-link up; search them \
+                     without --lfq, or quantify one linker",
+                    a.name, b.name
+                ));
+            }
+        }
     }
     if cli.glyco {
         let unsupported = set_flags(&[

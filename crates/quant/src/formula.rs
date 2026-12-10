@@ -78,8 +78,33 @@ impl Formula {
 
     /// Adds the signed element counts of `e`; an element that would fall below zero stops at
     /// zero. Phosphorus is left out: it has one stable isotope, so it moves the mass and not
-    /// the shape of the isotope envelope.
+    /// the shape of the isotope envelope. A heavy isotope counts as its element
+    /// (`Elements::natural`), so an isotope-labelled reagent and its light form add the same
+    /// atoms: this is the elemental formula a report gives. It is not the formula of the
+    /// envelope of a labelled reagent, whose fixed heavy atoms do not vary
+    /// (`add_light_elements`).
     pub fn add_elements(&mut self, e: &model::crosslinkers::Elements) {
+        self.apply_elements(&e.natural());
+    }
+
+    /// Adds the signed counts of the light atoms of `e` (H, C, N, O and S) and leaves out its
+    /// fixed heavy isotopes (`2H`, `13C`, `15N`, `18O`), for the isotope envelope of an
+    /// isotope-labelled reagent: a fixed heavy atom is taken as fully enriched, so it moves the
+    /// monoisotopic mass, which the caller takes from the reagent, and adds no isotope spread
+    /// of its own. The `13C(6)` of `H(6) 13C(6) O(2)` thus adds no carbon, where counting it as
+    /// natural carbon would spread six atoms that are already `13C` over the envelope again.
+    /// For a reagent without heavy isotopes this adds the same atoms as `add_elements`.
+    pub fn add_light_elements(&mut self, e: &model::crosslinkers::Elements) {
+        self.apply_elements(&model::crosslinkers::Elements {
+            h2: 0,
+            c13: 0,
+            n15: 0,
+            o18: 0,
+            ..*e
+        });
+    }
+
+    fn apply_elements(&mut self, e: &model::crosslinkers::Elements) {
         let apply = |slot: &mut u32, n: i32| {
             *slot = if n >= 0 {
                 slot.saturating_add(n.unsigned_abs())
@@ -139,6 +164,25 @@ mod tests {
                 s: 0
             }
         );
+    }
+
+    #[test]
+    fn a_heavy_isotope_adds_an_atom_of_its_element() {
+        let light = model::crosslinkers::composition_elements("H(10) C(8) O(2)").unwrap();
+        for heavy in [
+            "H(6) 2H(4) C(8) O(2)",
+            "H(-2) 2H(12) C(8) O(2)",
+            "H(10) C(2) 13C(6) O 18O",
+        ] {
+            let mut a = Formula::peptide([(b'G', 0.0)]);
+            let mut b = a;
+            a.add_elements(&light);
+            b.add_elements(&model::crosslinkers::composition_elements(heavy).unwrap());
+            assert_eq!(a, b, "{heavy}");
+        }
+        let mut f = Formula::default();
+        f.add_elements(&model::crosslinkers::composition_elements("N 15N(2)").unwrap());
+        assert_eq!(f.n, 3);
     }
 
     #[test]

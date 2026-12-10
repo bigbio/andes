@@ -92,6 +92,17 @@ pub struct Crosslinker {
     pub cleavage: Option<Cleavage>,
     pub ends: [LinkEnd; 2],
     pub monolinks: Vec<Monolink>,
+    /// The reagent this one is an isotope-labelled form of (`DSS` for `DSS-d12`); `None` for a
+    /// reagent that is not a labelled form. Once the linkers of a search are declared
+    /// (`crate::spec::resolve_label_of`), it is the name of the declared linker it is a form
+    /// of, when one is declared; otherwise it is the name the reagent table gives that reagent,
+    /// or the name as written when the table does not hold it.
+    pub label_of: Option<String>,
+    /// The other names of the reagent (`BS3` for `DSS`), from the reagent table or the custom
+    /// entry, by which a labelled form may name it.
+    pub aliases: Vec<String>,
+    /// The XLMOD accessions of the reagent, by which a labelled form may name it.
+    pub xlmod: Vec<String>,
 }
 
 impl Crosslinker {
@@ -133,6 +144,16 @@ impl Crosslinker {
         }
     }
 
+    /// Whether `name` is this linker's name, one of its aliases or one of its XLMOD
+    /// accessions, ignoring case.
+    pub fn answers_to(&self, name: &str) -> bool {
+        let n = name.trim();
+        std::iter::once(&self.name)
+            .chain(&self.aliases)
+            .chain(&self.xlmod)
+            .any(|a| a.eq_ignore_ascii_case(n))
+    }
+
     pub fn describe_sites(&self) -> String {
         if self.is_homobifunctional() {
             self.ends[0].describe()
@@ -172,6 +193,25 @@ pub fn crosslink_mass(linker: &Crosslinker, a: f64, b: f64) -> f64 {
     a + b + linker.intact
 }
 
+/// The reagent family of a linker: the light reagent it is an isotope-labelled form of, else its
+/// own name. On the linkers of one search it is the name of a declared linker wherever one is
+/// the light form (`crate::spec::resolve_label_of`).
+pub fn family(linker: &Crosslinker) -> &str {
+    linker.label_of.as_deref().unwrap_or(&linker.name)
+}
+
+/// The first two linkers of `linkers` that are forms of one reagent, a light reagent and its
+/// isotope-labelled form or two labelled forms of one light reagent, with the name of that
+/// reagent: `(first, second, family)`.
+pub fn labelled_family(linkers: &[Crosslinker]) -> Option<(&Crosslinker, &Crosslinker, &str)> {
+    linkers.iter().enumerate().find_map(|(i, a)| {
+        linkers[i + 1..]
+            .iter()
+            .find(|b| family(a).eq_ignore_ascii_case(family(b)))
+            .map(|b| (a, b, family(a)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +228,42 @@ mod tests {
         assert_eq!(c.doublets, vec![(0, 1)]);
         assert!((c.doublet_delta(0) - 31.972_07).abs() < 1e-4);
         assert!((c.doublet_light(0) - 54.010_565).abs() < 1e-9);
+    }
+
+    #[test]
+    fn linkers_of_one_reagent_family_are_found_with_or_without_the_light_form() {
+        let resolve = |spec: &str| -> Vec<Crosslinker> {
+            spec.split(';')
+                .map(|s| {
+                    crate::spec::XlDecl::parse(s)
+                        .and_then(|d| d.resolve(model::unimod::bundled()))
+                        .unwrap()
+                })
+                .collect()
+        };
+        let set = resolve("DSSO; BS3-d12; BS3");
+        let (a, b, f) = labelled_family(&set).unwrap();
+        assert_eq!(
+            (a.name.as_str(), b.name.as_str(), f),
+            ("DSS-d12", "DSS", "DSS")
+        );
+        let two_heavy = resolve("BS3-d4; DSS-d12");
+        let (a, b, f) = labelled_family(&two_heavy).unwrap();
+        assert_eq!(
+            (a.name.as_str(), b.name.as_str(), f),
+            ("DSS-d4", "DSS-d12", "DSS")
+        );
+        assert!(labelled_family(&resolve("DSS-d12")).is_none());
+        assert!(labelled_family(&resolve("DSS-d4; BS2G")).is_none());
+        assert!(labelled_family(&resolve("BS2G-d4; DSS")).is_none());
+        assert!(labelled_family(&resolve("DSSO; DSBU")).is_none());
+        let heavy = resolve("DSS-d4").remove(0);
+        let light = resolve("DSS").remove(0);
+        assert!((heavy.intact - light.intact - 4.025_107).abs() < 1e-5);
+        assert_eq!(
+            heavy.composition.map(|e| e.natural()),
+            light.composition.map(|e| e.natural())
+        );
     }
 
     #[test]

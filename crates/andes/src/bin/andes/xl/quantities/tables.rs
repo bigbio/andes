@@ -375,7 +375,9 @@ pub(super) struct Tables<'a> {
 /// family: one per channel, from the label-free row `base`. An identified channel reports the
 /// scan, score and count of its matches and the feature of its best match; a channel without an
 /// identification reports none. The status, quantity and ratio are the channel's `values`, and
-/// the RT shift each channel after the first was fitted at is the fit's.
+/// the RT shift each channel after the first was fitted at is the fit's. Every channel row
+/// shares the row's anchor on the first channel's time: the time of its match less the shift
+/// of the channel that match was measured in (`Row::shift_s`).
 fn channel_rows(
     base: &XlFeatureRow,
     row: &Row,
@@ -419,6 +421,7 @@ fn channel_rows(
                 n_isotopes_found: f.map_or(0, |f| f.n_isotopes_found),
                 apex_to_limit: best.and_then(|(b, m)| m.apex_to_limit.get(b).copied()?),
                 apex_to_threshold: best.and_then(|(b, m)| m.apex_to_threshold.get(b).copied()?),
+                anchor_rt_s: base.anchor_rt_s - row.shift_s,
                 ..base.clone()
             }
         })

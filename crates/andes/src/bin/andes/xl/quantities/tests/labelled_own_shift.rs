@@ -577,5 +577,60 @@ fn a_heavy_channel_is_fitted_at_the_shift_its_peak_was_grouped_at() {
     );
 }
 
+/// Of two peaks of the heavy channel in a row's elution group, the one placed at the ion's own
+/// shift identifies the channel over a larger one placed at the run's shift, so the channel is
+/// fitted at the ion's own shift: `heavy_beside_its_own_shift` gets a second heavy feature, half
+/// the size of the first, at the light apex plus the ion's own shift, put in the group at that
+/// shift.
+#[test]
+fn a_heavy_peak_at_the_ions_own_shift_identifies_the_channel_over_a_larger_one() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let mut run = heavy_beside_its_own_shift(&f);
+    let light = light_apex(0);
+    let Some(k) = run
+        .peaks
+        .iter()
+        .position(|p| run.lib.matches[p.matched].channel == 1)
+    else {
+        panic!("no heavy peak: {:?}", run.peaks);
+    };
+    let own = ChannelShift {
+        shift_s: BESIDE_OWN_SHIFT_S,
+        level: ShiftLevel::Ion,
+    };
+    let i = run.peaks[k].matched;
+    let j = run.lib.matches.len();
+    let heavy = Match {
+        rt: light + BESIDE_OWN_SHIFT_S,
+        ..run.lib.matches[i].clone()
+    };
+    run.lib.matches.push(heavy);
+    let spot = run.matched.spots[i].clone();
+    run.matched.spots.push(spot);
+    let feature = run.matched.features[i].clone();
+    run.matched.features.push(feature);
+    run.matched.apex_to_limit.push(None);
+    run.matched.apex_to_threshold.push(None);
+    let at_own = run.peaks.len();
+    let smaller = Peak {
+        matched: j,
+        rt: light,
+        shift: own,
+        area: run.peaks[k].area / 2.0,
+        ..run.peaks[k].clone()
+    };
+    run.peaks.push(smaller);
+    run.groups[0].peaks.push(at_own);
+    let input = run.input();
+    let found = identifications(&input, 0, &settings, 2);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].peaks[1], Some(at_own), "{:?}", run.peaks);
+    assert_eq!(
+        row_shifts(&input, &found[0], RunTime::of(&run.matched, 0), 2),
+        vec![None, Some(own)]
+    );
+}
+
 #[path = "labelled_claims.rs"]
 mod peak_claims;

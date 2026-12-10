@@ -310,9 +310,17 @@ fn names(linkers: &[&Crosslinker]) -> String {
 
 /// Refuses a declared linker that is a labelled form of another labelled form, declared (named
 /// by its name, an alias or an XLMOD accession) or in the bundled reagent table: the forms of
-/// one reagent must all name the light reagent.
+/// one reagent must all name the light reagent. A declared labelled form of the same light
+/// reagent that also answers to that name is a sibling, not the parent, and a declared entry
+/// that is no labelled form is taken before one that is.
 fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
     let table = model::crosslinkers::bundled();
+    let labelled_of = |y: &Crosslinker| {
+        y.label_of
+            .as_deref()
+            .filter(|g| !g.eq_ignore_ascii_case(&y.name))
+            .map(str::to_ascii_lowercase)
+    };
     for (i, m) in linkers.iter().enumerate() {
         let Some(l) = m
             .label_of
@@ -321,10 +329,14 @@ fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
         else {
             continue;
         };
+        let light = l.to_ascii_lowercase();
         let declared = linkers
             .iter()
             .enumerate()
-            .find(|&(j, y)| j != i && y.answers_to(l));
+            .filter(|&(j, y)| {
+                j != i && y.answers_to(l) && labelled_of(y).as_deref() != Some(light.as_str())
+            })
+            .min_by_key(|&(_, y)| labelled_of(y).is_some());
         let parent = match declared {
             Some((_, p)) => Some((p.name.as_str(), p.label_of.as_deref())),
             None => table

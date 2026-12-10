@@ -1076,8 +1076,8 @@ fn a_row_whose_peak_is_another_groups_identifies_nothing() {
 /// A peak of an elution group whose row lost its peak to another group identifies that
 /// group's row only within the row's half-window of its apex: the light peak B at 90 s is on
 /// the owner's light peak A at 80 s, but the heavy peak D of B's group, at 108 s on the light
-/// channel's time, is 28 s from the owner's apex, outside its window (`ROW_WINDOW_S`), and is
-/// then a match like one without a feature, nearest no row within its window.
+/// channel's time, is 28 s from the owner's apex, outside its window (`ROW_WINDOW_S`), and
+/// identifies no row.
 #[test]
 fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
     let f = family("BS3", "BS3-d4");
@@ -1090,6 +1090,7 @@ fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
     };
     lib.matches = vec![at(0, 80.0, 9.0), at(0, 90.0, 5.0), at(1, 105.0, 5.0)];
     let mut fx = fixture(&lib, -3.0);
+    fx.rows[0].feature = Some(feature_at(80.0));
     for (p, rt) in fx.peaks.iter_mut().zip([80.0, 90.0, 108.0]) {
         p.rt = rt;
     }
@@ -1118,6 +1119,66 @@ fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
         found[0].ids,
         vec![Some(ChannelId { best: 0, n_csms: 2 }), None],
         "B identifies the owner's light channel; D, 28 s away, nothing"
+    );
+}
+
+/// A peak of an elution group whose row lost its peak to another group identifies that
+/// group's row only when it is that row's peak (`claims::same_peak`), not merely within the
+/// row's half-window: the heavy peak D of B's group lies at 95 s on the light channel's time,
+/// 15 s from the owner's apex at 80 s and within its window (`ROW_WINDOW_S`), but its feature
+/// there, 85 s to 105 s, and the owner's, 70 s to 90 s, hold neither the other's apex, so D
+/// identifies no row, while B, on the owner's peak, identifies its light channel.
+#[test]
+fn a_peak_of_a_lost_group_identifies_the_owner_row_only_on_its_peak() {
+    let f = family("BS3", "BS3-d4");
+    let mut lib = library(1, &f, -3.0);
+    let at = |channel: usize, rt: f64, score: f64| Match {
+        rt,
+        score,
+        channel,
+        ..lib.matches[0].clone()
+    };
+    lib.matches = vec![at(0, 80.0, 9.0), at(0, 90.0, 5.0), at(1, 92.0, 5.0)];
+    let mut fx = fixture(&lib, -3.0);
+    fx.rows[0].feature = Some(feature_at(80.0));
+    let heavy = ChannelShift {
+        shift_s: -3.0,
+        level: ShiftLevel::Run,
+    };
+    let placed = [
+        (80.0, ChannelShift::NONE),
+        (90.0, ChannelShift::NONE),
+        (95.0, heavy),
+    ];
+    for (p, (rt, shift)) in fx.peaks.iter_mut().zip(placed) {
+        p.rt = rt;
+        p.shift = shift;
+    }
+    fx.groups[0].members = vec![0];
+    fx.groups[0].peaks = vec![0];
+    fx.groups.push(Group {
+        members: vec![1],
+        peaks: vec![1, 2],
+        ..fx.groups[0].clone()
+    });
+    let mut lost = fx.rows[0].clone();
+    lost.group = 1;
+    lost.lost_to = Some(0);
+    fx.rows.push(lost);
+    let input = RowInputs {
+        lib: &lib,
+        matched: &fx.matched,
+        peaks: &fx.peaks,
+        groups: &fx.groups,
+        rows: &fx.rows,
+    };
+    let found = identifications(&input, 0, &settings(Some(f)), 2);
+    assert_eq!(found.len(), 1, "only the row that keeps the peak");
+    assert_eq!((found[0].row, found[0].t_ref), (0, 80.0));
+    assert_eq!(
+        found[0].ids,
+        vec![Some(ChannelId { best: 0, n_csms: 2 }), None],
+        "B identifies the owner's light channel; D, in its window but off its peak, nothing"
     );
 }
 

@@ -13,6 +13,9 @@ use super::{ms1_quantity, pearson, Nominee, MS1_ISOTOPES, PPM_SCALE, SECS_PER_MI
 const K0_BIN: f64 = 0.001;
 /// Width (bins of [`K0_BIN`]) of the box that smooths each 1/K0 profile of [`apex_mobility`].
 const K0_BOX_BINS: usize = 5;
+/// Most bins of [`K0_BIN`] (2 Vs/cm2, wider than any TIMS 1/K0 range) the profiles of
+/// [`apex_mobility`] span; a wider span means a corrupt 1/K0 and gives no measurement.
+const MAX_K0_SPAN_BINS: usize = 2000;
 
 /// Most intense positive peak `(m/z, intensity)` within `tol_ppm` of `mz` in MS1 scan `s`;
 /// `None` when `mz` is not positive or no positive peak lies in the window.
@@ -232,6 +235,9 @@ pub(super) fn apex_mobility(
     let first = m0.iter().chain(&m1).map(|p| p.0).min()? - reach;
     let last = m0.iter().chain(&m1).map(|p| p.0).max()? + reach;
     let n_bins = usize::try_from(last - first).ok()? + 1;
+    if n_bins > MAX_K0_SPAN_BINS {
+        return None;
+    }
     let p0 = smoothed_profile(&m0, first, n_bins);
     let p1 = smoothed_profile(&m1, first, n_bins);
     let both: Vec<f64> = p0.iter().zip(&p1).map(|(a, b)| (a * b).sqrt()).collect();

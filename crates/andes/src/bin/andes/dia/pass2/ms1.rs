@@ -219,7 +219,8 @@ pub(super) fn apex_mobility(
     let m1_mz = n.prec_mz + ISOTOPE / f64::from(n.charge.max(1));
     let mut scans = scans_around(ms1, rt_star, ms1_half);
     scans.dedup();
-    let (mut m0, mut m1): (Vec<(i64, f64)>, Vec<(i64, f64)>) = (Vec::new(), Vec::new());
+    let mut m0: Vec<(i64, f64)> = Vec::new();
+    let mut m1: Vec<(i64, f64)> = Vec::new();
     for s in scans {
         let (peaks, k0) = (ms1.peaks(s), ms1.mobility(s));
         if k0.len() != peaks.len() {

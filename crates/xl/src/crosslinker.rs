@@ -92,9 +92,17 @@ pub struct Crosslinker {
     pub cleavage: Option<Cleavage>,
     pub ends: [LinkEnd; 2],
     pub monolinks: Vec<Monolink>,
-    /// The reagent this one is an isotope-labelled form of, as the reagent table names it
-    /// (`DSS` for `DSS-d12`); `None` for a reagent that is not a labelled form.
+    /// The reagent this one is an isotope-labelled form of (`DSS` for `DSS-d12`); `None` for a
+    /// reagent that is not a labelled form. Once the linkers of a search are declared
+    /// (`crate::spec::resolve_label_of`), it is the name of the declared linker it is a form
+    /// of, when one is declared; otherwise it is the name the reagent table gives that reagent,
+    /// or the name as written when the table does not hold it.
     pub label_of: Option<String>,
+    /// The other names of the reagent (`BS3` for `DSS`), from the reagent table or the custom
+    /// entry, by which a labelled form may name it.
+    pub aliases: Vec<String>,
+    /// The XLMOD accessions of the reagent, by which a labelled form may name it.
+    pub xlmod: Vec<String>,
 }
 
 impl Crosslinker {
@@ -134,6 +142,16 @@ impl Crosslinker {
                 .and_then(|c| c.stubs.get(k as usize))
                 .map_or("stub", |s| s.name.as_str()),
         }
+    }
+
+    /// Whether `name` is this linker's name, one of its aliases or one of its XLMOD
+    /// accessions, ignoring case.
+    pub fn answers_to(&self, name: &str) -> bool {
+        let n = name.trim();
+        std::iter::once(&self.name)
+            .chain(&self.aliases)
+            .chain(&self.xlmod)
+            .any(|a| a.eq_ignore_ascii_case(n))
     }
 
     pub fn describe_sites(&self) -> String {
@@ -176,7 +194,8 @@ pub fn crosslink_mass(linker: &Crosslinker, a: f64, b: f64) -> f64 {
 }
 
 /// The reagent family of a linker: the light reagent it is an isotope-labelled form of, else its
-/// own name.
+/// own name. On the linkers of one search it is the name of a declared linker wherever one is
+/// the light form (`crate::spec::resolve_label_of`).
 pub fn family(linker: &Crosslinker) -> &str {
     linker.label_of.as_deref().unwrap_or(&linker.name)
 }

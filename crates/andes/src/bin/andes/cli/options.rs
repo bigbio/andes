@@ -552,11 +552,12 @@ pub(crate) struct SearchArgs {
     /// With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>`
     ///
     /// Reads <BASE>.xl.tsv, <BASE>.xl.residue_pairs.tsv and <BASE>.xl.ppi.tsv, which hold the
-    /// q-values of the matches, residue pairs and protein pairs pooled over all runs, and
-    /// applies --xl-fdr to them instead of to this search's own q-values. Intra-links are
-    /// rescored; inter-links are rescored only when `andes cohort xl-fdr` was given --database,
-    /// else they keep the pair score. The runs of that stage must be the --spectrum inputs of
-    /// this search, searched with the same database and settings.
+    /// q-values of the matches, residue pairs and protein pairs pooled over all runs.
+    /// --xl-fdr applies to the q-values of the matches and residue pairs instead of to this
+    /// search's own; those of the protein pairs are written to the feature table. Intra-links
+    /// are rescored; inter-links are rescored only when `andes cohort xl-fdr` was given
+    /// --database, else they keep the pair score. The runs of that stage must be the
+    /// --spectrum inputs of this search, searched with the same database and settings.
     #[arg(
         long = "xl-cohort-fdr",
         value_name = "BASE",

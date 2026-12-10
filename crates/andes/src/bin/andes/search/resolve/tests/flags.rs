@@ -179,6 +179,60 @@ fn xl_quantification_is_lfq_with_optional_match_between_runs() {
     assert_eq!(cli.xl_cohort_fdr, None);
 }
 
+/// `--xl --lfq` keys reagent families on the linkers `search.xl` declares: a heavy entry that
+/// names a custom light entry by its name, an alias or an XLMOD accession is a form of it, as
+/// the table's `BS3-d4` is of a custom entry named `BS3`. A family is quantified as labelled
+/// channels, which `--mbr` does not support, so its refusal names the family that was found.
+#[test]
+fn xl_lfq_finds_the_forms_of_one_declared_reagent_whatever_names_they_use() {
+    let check = |yaml: &str| {
+        let mut cli = args(&["--lfq", "--mbr"]);
+        let v: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        cli.xl = Some(crate::config::mods::xl_set(&v).unwrap());
+        check_flag_combinations(&cli)
+    };
+    let light = "sites: K, intact: {composition: H(10) C(8) O(2)}";
+    let heavy = "sites: K, intact: {composition: H(6) 2H(4) C(8) O(2)}";
+    for (yaml, family) in [
+        (
+            format!("[{{name: BS3, {light}}}, {{name: MyBS3-d4, label_of: BS3, {heavy}}}]"),
+            "labelled reagent family BS3 (BS3, MyBS3-d4)",
+        ),
+        (
+            format!("[{{name: BS3, {light}}}, BS3-d4]"),
+            "labelled reagent family BS3 (BS3, DSS-d4)",
+        ),
+        (
+            format!(
+                "[{{name: MyLight, aliases: [ML], {light}}}, \
+                 {{name: MyLight-d4, label_of: ML, {heavy}}}]"
+            ),
+            "labelled reagent family MyLight (MyLight, MyLight-d4)",
+        ),
+        (
+            format!(
+                "[{{name: MyBS3, xlmod: [XLMOD:02000], {light}}}, \
+                 {{name: MyBS3-d4, label_of: XLMOD:02000, {heavy}}}]"
+            ),
+            "labelled reagent family MyBS3 (MyBS3, MyBS3-d4)",
+        ),
+    ] {
+        match check(&yaml) {
+            Ok(()) => panic!("{yaml} was accepted"),
+            Err(e) => assert!(e.contains(family), "{yaml}: {e}"),
+        }
+    }
+    for yaml in [
+        format!("[{{name: MyLinker, {light}}}, {{name: Other, {heavy}}}]"),
+        "[BS3, DSSO]".to_string(),
+        format!("[{{name: MyLinker-d4, label_of: MyLinker, {heavy}}}, DSSO]"),
+    ] {
+        if let Err(e) = check(&yaml) {
+            panic!("{yaml} was rejected: {e}");
+        }
+    }
+}
+
 #[test]
 fn a_labelled_reagent_family_is_refused_naming_the_flag_to_change() {
     rejected(

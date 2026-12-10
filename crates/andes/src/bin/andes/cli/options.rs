@@ -801,8 +801,8 @@ pub(crate) struct SearchArgs {
     /// Predicted features added to the PIN, comma-separated
     ///
     /// Predicted retention times are calibrated to the observed ones per input file.
-    /// peptdeep-ms2, peptdeep-rt, peptdeep-ccs and deeplc-rt load exported ONNX models from
-    /// --predictor-models and fail at start-up when a model file is missing. peptdeep-ccs
+    /// peptdeep-ms2, peptdeep-rt, peptdeep-im and deeplc-rt load exported ONNX models from
+    /// --predictor-models and fail at start-up when a model file is missing. peptdeep-im
     /// scores DIA runs (--dia) only: it adds the deviation of each pass-2 precursor's measured
     /// 1/K0 from its calibrated prediction (diaPASEF). With --xl and an
     /// MS-cleavable linker, ms2 adds to <base>.xl.pin the andes-ms2 similarity of each

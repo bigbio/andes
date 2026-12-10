@@ -187,7 +187,7 @@ impl Predictors {
         };
         let peptdeep = has(PredictFeature::PeptDeepMs2)
             || has(PredictFeature::PeptDeepRt)
-            || has(PredictFeature::PeptDeepCcs);
+            || has(PredictFeature::PeptDeepIm);
         let third_party = peptdeep || has(PredictFeature::DeepLcRt);
         let dir: Option<PathBuf> = cli.predictor_models.clone();
         if third_party && dir.is_none() {
@@ -198,7 +198,7 @@ impl Predictors {
                     .filter_map(|f| match f {
                         PredictFeature::PeptDeepMs2 => Some("peptdeep-ms2"),
                         PredictFeature::PeptDeepRt => Some("peptdeep-rt"),
-                        PredictFeature::PeptDeepCcs => Some("peptdeep-ccs"),
+                        PredictFeature::PeptDeepIm => Some("peptdeep-im"),
                         PredictFeature::DeepLcRt => Some("deeplc-rt"),
                         _ => None,
                     })
@@ -247,7 +247,7 @@ impl Predictors {
                 engine.clone(),
                 has(PredictFeature::PeptDeepRt),
                 has(PredictFeature::PeptDeepMs2),
-                has(PredictFeature::PeptDeepCcs),
+                has(PredictFeature::PeptDeepIm),
             )
             .map_err(|e| format!("--predict: {e}"))?;
             log::info!(
@@ -265,7 +265,7 @@ impl Predictors {
                 sessions: Vec::new(),
                 rt: has(PredictFeature::PeptDeepRt),
                 ms2: has(PredictFeature::PeptDeepMs2),
-                ccs: has(PredictFeature::PeptDeepCcs),
+                ccs: has(PredictFeature::PeptDeepIm),
             });
         }
         if has(PredictFeature::DeepLcRt) {

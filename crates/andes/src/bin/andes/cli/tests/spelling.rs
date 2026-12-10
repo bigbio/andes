@@ -192,7 +192,7 @@ fn exact_enum_flags_are_unchanged() {
             "ms2",
             "peptdeep-ms2",
             "peptdeep-rt",
-            "peptdeep-ccs",
+            "peptdeep-im",
             "deeplc-rt",
             "none",
             "rt,ms2",
@@ -220,7 +220,7 @@ fn config_enum_parser_names_the_values() {
     assert_eq!(
         e,
         "invalid predict entry `ms3`: expected \
-         rt|ms2|peptdeep-ms2|peptdeep-rt|peptdeep-ccs|deeplc-rt|none"
+         rt|ms2|peptdeep-ms2|peptdeep-rt|peptdeep-im|deeplc-rt|none"
     );
     assert_eq!(
         parse_enum::<PredictorBackend>("predictor_backend", "ORT", true).unwrap(),

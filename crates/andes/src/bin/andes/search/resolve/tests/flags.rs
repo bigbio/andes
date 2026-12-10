@@ -102,10 +102,10 @@ fn dia_is_not_combined_with_other_modes() {
 #[test]
 fn predicted_mobility_needs_dia() {
     rejected(
-        &["--predict", "rt,peptdeep-ccs"],
-        "--predict peptdeep-ccs scores DIA runs: add --dia",
+        &["--predict", "rt,peptdeep-im"],
+        "--predict peptdeep-im scores DIA runs: add --dia",
     );
-    accepted(&["--dia", "--predict", "rt,ms2,peptdeep-ccs"]);
+    accepted(&["--dia", "--predict", "rt,ms2,peptdeep-im"]);
 }
 
 #[test]

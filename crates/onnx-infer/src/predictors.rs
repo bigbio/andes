@@ -231,7 +231,7 @@ pub const PEPTDEEP_FILES: [&str; 3] = [
 ];
 
 /// Manifest of the exported AlphaPeptDeep CCS graph (`aa_indices`, `mod_x`, `charges` ->
-/// `ccs_pred`), loaded for `--predict peptdeep-ccs`.
+/// `ccs_pred`), loaded for `--predict peptdeep-im`.
 pub const PEPTDEEP_CCS_FILE: &str = "peptdeep_ccs_dynamic.json";
 
 pub struct PeptDeep {

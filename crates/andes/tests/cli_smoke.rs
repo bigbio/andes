@@ -630,13 +630,13 @@ fn predict_peptdeep_ccs_needs_dia_and_a_model_directory() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pin = dir.path().join("out.pin");
     let out = base_cmd("test-fixtures/test.mgf.gz", "test-fixtures/BSA.fasta", &pin)
-        .args(["--predict", "rt,peptdeep-ccs"])
+        .args(["--predict", "rt,peptdeep-im"])
         .output()
         .expect("run andes");
-    assert!(!out.status.success(), "--predict peptdeep-ccs without --dia must fail");
+    assert!(!out.status.success(), "--predict peptdeep-im without --dia must fail");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("--predict peptdeep-ccs scores DIA runs: add --dia"),
+        err.contains("--predict peptdeep-im scores DIA runs: add --dia"),
         "{err}"
     );
     assert!(!pin.exists());
@@ -646,12 +646,12 @@ fn predict_peptdeep_ccs_needs_dia_and_a_model_directory() {
         "test-fixtures/BSA.fasta",
         &pin,
     )
-    .args(["--dia", "--predict", "rt,ms2,peptdeep-ccs"])
+    .args(["--dia", "--predict", "rt,ms2,peptdeep-im"])
     .output()
     .expect("run andes --dia");
     assert!(
         !out.status.success(),
-        "--predict peptdeep-ccs without models must fail"
+        "--predict peptdeep-im without models must fail"
     );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("--predictor-models"), "{err}");

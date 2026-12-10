@@ -334,3 +334,25 @@ fn the_time_scale_takes_the_cross_links_when_the_linear_peptides_are_too_few() {
         "nothing aligns runs that share too little"
     );
 }
+
+#[test]
+fn match_between_runs_is_recommended_only_where_it_is_supported() {
+    let label_free = Settings {
+        mbr: false,
+        ..settings()
+    };
+    let hint = mbr_off_hint(&label_free, true);
+    assert!(hint.is_some_and(|h| h.contains("--mbr")), "{hint:?}");
+    assert_eq!(mbr_off_hint(&label_free, false), None, "one run");
+    assert_eq!(mbr_off_hint(&settings(), true), None, "--mbr is on");
+    let labelled = Settings {
+        mbr: false,
+        family: Some(super::labelled::tests::family("BS3", "BS3-d4")),
+        ..settings()
+    };
+    assert_eq!(
+        mbr_off_hint(&labelled, true),
+        None,
+        "a labelled reagent family refuses --mbr"
+    );
+}

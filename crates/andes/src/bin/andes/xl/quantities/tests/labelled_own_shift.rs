@@ -399,5 +399,88 @@ fn an_own_shift_keeps_site_isomers_apart() {
     assert_eq!(q.fits[1].1[1].log2_ratio, None, "{:?}", q.fits[1].1);
 }
 
+/// A row stands for the elution peak of its first channel: where its group's largest peak is
+/// a heavy feature put on the first channel's time at the run's shift, the row's apex is still
+/// that of its light feature, so the heavy channel is fitted at the ion's own shift from where
+/// the light channel elutes. The heavy feature at 38 s lies more than a peak (`one_peak_s` of
+/// an elution sd of 3 s, 7.06 s) from the own shift's peak at 60 s - 14 s, so the run's shift
+/// of -20 s puts it at 58 s, in the light feature's elution group.
+#[test]
+fn a_rows_apex_is_its_first_channels_peak() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let lib = library(1, &f, -20.0);
+    let light = light_apex(0);
+    let scale = PeakScale { sd_s: 3.0, ..SCALE };
+    let feature = |m: &Match| {
+        if m.channel == 0 {
+            feature_at(light)
+        } else {
+            quant::lfq::FeatureQuant {
+                area: 2e6,
+                ..feature_at(light - 22.0)
+            }
+        }
+    };
+    let n = lib.matches.len();
+    let matched = Matched {
+        spots: lib
+            .matches
+            .iter()
+            .map(|m| Spot {
+                ion: m.ion,
+                run: m.run,
+                evidence: Evidence::Identified,
+                rt: m.rt,
+                sd_s: scale.sd_s,
+                window_s: ROW_WINDOW_S,
+            })
+            .collect(),
+        features: lib
+            .matches
+            .iter()
+            .map(|m| (Some(feature(m)), None))
+            .collect(),
+        apex_to_limit: vec![None; n],
+        apex_to_threshold: vec![None; n],
+        linear: Vec::new(),
+        scales: vec![Some(scale)],
+        shifts: vec![Some(Shifts {
+            shift_s: vec![0.0, -20.0],
+            level: vec![ShiftLevel::None, ShiftLevel::Run],
+            ions: vec![IonShift {
+                ion: 0,
+                t: light,
+                shift_s: vec![None, Some(-14.0)],
+            }],
+            ..Shifts::none(2)
+        })],
+    };
+    let peaks = peaks_of(&lib, &matched, &settings);
+    let groups = cluster(&peaks, &lib, gap_s(scale.sd_s, 0.0));
+    assert_eq!(groups.len(), 1, "{peaks:?}");
+    let rows = identified_rows(&lib, &matched, &peaks, &groups);
+    let input = RowInputs {
+        lib: &lib,
+        matched: &matched,
+        peaks: &peaks,
+        groups: &groups,
+        rows: &rows,
+    };
+    let member = &peaks[groups[0].members[0]];
+    assert_eq!(
+        lib.matches[member.matched].channel, 1,
+        "the heavy peak is larger"
+    );
+    assert!((member.rt - (light - 2.0)).abs() < 1e-9, "{member:?}");
+    let found = identifications(&input, 0, &settings, 2);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].t_ref, light);
+    let time = RunTime::of(&matched, 0);
+    let shift = time.row_shift(0, 1, found[0].t_ref);
+    assert_eq!(shift.level, ShiftLevel::Ion);
+    assert_eq!(found[0].t_ref + shift.shift_s, light - 14.0);
+}
+
 #[path = "labelled_claims.rs"]
 mod peak_claims;

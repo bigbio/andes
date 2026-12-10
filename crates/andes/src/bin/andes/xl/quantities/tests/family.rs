@@ -258,6 +258,46 @@ fn a_light_match_with_the_heavy_monolink_is_a_mixed_channel_species() {
 }
 
 #[test]
+fn a_monolink_of_a_form_that_was_not_searched_is_a_mixed_channel_species() {
+    let (d4, d12) = (linker("BS3-d4"), linker("BS3-d12"));
+    let runs = [table(Vec::new(), &d4), table(Vec::new(), &d12)];
+    let f = Family::of(&runs, &cli(&[]))
+        .expect("one family")
+        .expect("a family");
+    assert_eq!(f.labels, vec!["DSS-d4", "DSS-d12"]);
+    assert!(
+        f.monolinks.iter().all(|(_, _, c)| *c < 2),
+        "no channel added"
+    );
+    let water = monolink("DSS", "Xlink:DSS[156]");
+    let light = peptide(b"AKVKR", &[3], Some(water));
+    let own = peptide(b"AKVKR", &[3], Some(monolink("DSS-d4", "DSS-d4:water")));
+    let plain = peptide(b"AKVKR", &[], None);
+    let other = peptide(b"GKLR", &[], None);
+    let run = table(
+        vec![light.clone(), own.clone(), plain.clone(), other.clone()],
+        &d4,
+    );
+    let at = |p: &Peptide| index_of(&run, p);
+    let o = at(&other);
+    for c in 0..2 {
+        assert_eq!(
+            species(&csm(at(&light), o, 3), &run.table, c, &f),
+            Species::MixedChannel,
+            "the light DSS monolink in channel {c}"
+        );
+    }
+    assert_eq!(
+        species(&csm(at(&own), o, 3), &run.table, 0, &f),
+        Species::MultiUnit
+    );
+    assert_eq!(
+        species(&csm(at(&plain), o, 3), &run.table, 0, &f),
+        Species::Plain
+    );
+}
+
+#[test]
 fn a_monolink_inside_a_combined_modification_is_found_through_its_components() {
     let f = dss_family();
     let water = &linker("DSS").monolinks[0];

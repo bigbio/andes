@@ -353,6 +353,16 @@ fn identified_rows(
     rows
 }
 
+/// The line that says match-between-runs is off, for a search of several runs without `--mbr`;
+/// `None` for one run, and for a labelled reagent family, which `--mbr` does not support
+/// (`family::Family::of`).
+fn mbr_off_hint(settings: &Settings, several: bool) -> Option<&'static str> {
+    (several && !settings.mbr && settings.family.is_none()).then_some(
+        "match-between-runs is off; pass --mbr to measure each cross-link in the runs that did \
+         not identify it",
+    )
+}
+
 /// What the cross-link search hands to quantification.
 pub(crate) struct Search<'a> {
     pub(crate) spectra: &'a [Spectrum],
@@ -587,12 +597,8 @@ pub(crate) fn run(
         }
         if settings.mbr {
             log::info!(target: "xl-mbr", "--mbr needs two or more runs; nothing to transfer");
-        } else if several {
-            log::info!(
-                target: "xl-mbr",
-                "match-between-runs is off; pass --mbr to measure each cross-link in the runs \
-                 that did not identify it"
-            );
+        } else if let Some(hint) = mbr_off_hint(&settings, several) {
+            log::info!(target: "xl-mbr", "{hint}");
         }
     }
     let fits = settings

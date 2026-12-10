@@ -450,6 +450,33 @@ fn an_ion_identified_in_one_channel_is_no_anchor() {
     );
 }
 
+/// A heavy match nearer a second light peak than the ion's place is passed over for the
+/// nearest heavy match that is not: with the light peaks at 100 s and 118 s (more than
+/// `one_peak_s` of `SCALE`, 9.4 s, apart), the heavy match at 110 s belongs to the second, and
+/// the one at 88 s anchors the shift.
+#[test]
+fn a_channel_is_anchored_at_its_nearest_match_on_the_ions_peak() {
+    let f = family("BS3", "BS3-d4");
+    let mut lib = library(1, &f, -3.0);
+    let at = |channel: usize, rt: f64, score: f64| Match {
+        rt,
+        score,
+        channel,
+        ..lib.matches[0].clone()
+    };
+    lib.matches = vec![
+        at(0, 100.0, 9.0),
+        at(0, 118.0, 5.0),
+        at(1, 110.0, 1.0),
+        at(1, 88.0, 1.0),
+    ];
+    let ids: Vec<usize> = (0..lib.matches.len()).collect();
+    let found = anchors(&lib, &ids, &[], SCALE, &settings(Some(f)));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].t, 100.0);
+    assert_eq!(found[0].channels, vec![(1, -12.0)]);
+}
+
 #[test]
 fn a_shift_is_looked_for_around_the_apexes_of_the_two_channels_features() {
     let f = family("BS3", "BS3-d4");
@@ -813,6 +840,10 @@ fn a_match_identifies_the_channel_of_the_nearest_row_within_its_window() {
         extra(0, light_apex(0) + ROW_WINDOW_S + 1.0, 9.0),
     ]);
     let mut fx = fixture(&lib, -3.0);
+    for features in &mut fx.matched.features[2..] {
+        *features = (None, None);
+    }
+    fx.groups[0].peaks = vec![0, 1];
     let mut second = fx.rows[0].clone();
     second.group = 1;
     fx.peaks.push(Peak {
@@ -821,6 +852,7 @@ fn a_match_identifies_the_channel_of_the_nearest_row_within_its_window() {
     });
     fx.groups.push(Group {
         members: vec![fx.peaks.len() - 1],
+        peaks: vec![fx.peaks.len() - 1],
         ..fx.groups[0].clone()
     });
     fx.rows.push(second);
@@ -850,6 +882,60 @@ fn a_match_identifies_the_channel_of_the_nearest_row_within_its_window() {
         "the match 60 s on is nearer the second row but outside its window"
     );
     assert!(identifications(&input, 1, &settings, 2).is_empty());
+}
+
+/// A match whose feature formed an elution group identifies the row of that group, even when
+/// the match itself was acquired nearer another row of the ion: match 0 at 111 s has its
+/// feature at 100 s, in the group of the first row (at 100 s), and lies nearer the second row
+/// (at 120 s). A match without a feature identifies the nearest row.
+#[test]
+fn a_match_identifies_the_row_its_feature_was_grouped_into() {
+    let f = family("BS3", "BS3-d4");
+    let mut lib = library(1, &f, -3.0);
+    let at = |rt: f64| Match {
+        rt,
+        channel: 0,
+        ..lib.matches[0].clone()
+    };
+    lib.matches = vec![at(111.0), at(120.0), at(104.0)];
+    let mut fx = fixture(&lib, -3.0);
+    fx.matched.features = vec![
+        (Some(feature_at(100.0)), None),
+        (Some(feature_at(120.0)), None),
+        (None, None),
+    ];
+    fx.peaks[0].rt = 100.0;
+    fx.peaks[1].rt = 120.0;
+    fx.groups[0].members = vec![0];
+    fx.groups[0].peaks = vec![0];
+    fx.groups.push(Group {
+        members: vec![1],
+        peaks: vec![1],
+        ..fx.groups[0].clone()
+    });
+    let mut second = fx.rows[0].clone();
+    second.group = 1;
+    fx.rows.push(second);
+    let input = RowInputs {
+        lib: &lib,
+        matched: &fx.matched,
+        peaks: &fx.peaks,
+        groups: &fx.groups,
+        rows: &fx.rows,
+    };
+    let found = identifications(&input, 0, &settings(Some(f)), 2);
+    assert_eq!(found.len(), 2);
+    assert_eq!((found[0].row, found[0].t_ref), (0, 100.0));
+    assert_eq!(
+        found[0].ids,
+        vec![Some(ChannelId { best: 0, n_csms: 2 }), None],
+        "the match of the first row's feature and the match without a feature near it"
+    );
+    assert_eq!((found[1].row, found[1].t_ref), (1, 120.0));
+    assert_eq!(
+        found[1].ids,
+        vec![Some(ChannelId { best: 1, n_csms: 1 }), None]
+    );
 }
 
 /// Replicates of a noisy d4 pair at H:L 1:2 for the error of its ratio.

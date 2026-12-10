@@ -849,6 +849,17 @@ fn window_by(
         .map(|(w, _)| w)
 }
 
+/// The rows of each of `n` windows, `at[k]` being row `k`'s window, in row order.
+fn rows_by_window(at: &[Option<usize>], n: usize) -> Vec<Vec<usize>> {
+    let mut by_win = vec![Vec::new(); n];
+    for (k, w) in at.iter().enumerate() {
+        if let Some(w) = *w {
+            by_win[w].push(k);
+        }
+    }
+    by_win
+}
+
 /// The 1/K0 range (Vs/cm2) of spectrum `s`'s mobility window in the run's scan tables `table`.
 fn slice_k0(table: Option<&input::DiaScanMobility>, s: &Spectrum) -> Option<(f64, f64)> {
     let (lo, hi) = table?.k0_range(usize::try_from(s.scan?).ok()?, s.mobility_window?)?;
@@ -1085,7 +1096,6 @@ pub(crate) fn extract(
                 }
             })
             .collect();
-        let mut by_win: Vec<Vec<usize>> = vec![Vec::new(); wins.len()];
         let places: Vec<Place> = wins
             .iter()
             .map(|(v, w)| Place {
@@ -1100,12 +1110,7 @@ pub(crate) fn extract(
             .iter()
             .map(|n| window_of(&places, n.prec_mz, n.mobility))
             .collect();
-        mobility::place_siblings(run, &places, &refs, &mut at);
-        for (k, w) in at.into_iter().enumerate() {
-            if let Some(w) = w {
-                by_win[w].push(k);
-            }
-        }
+        let mut by_win = rows_by_window(&at, wins.len());
         log_rt_reach(run, &wins, &by_win, &refs, &rt_cal);
         let shift = 1.0 + shift_ppm.get(run).copied().unwrap_or(0.0) * 1e-6;
         let run_ms1 = ms1.get(run).and_then(Option::as_ref);
@@ -1130,6 +1135,10 @@ pub(crate) fn extract(
         let mut geo = geometry::from_width(p.width, p.present_ppm, ms1_per_cycle);
         let (terms, frag_sd, ms1_sd) = mass_model(run, &inp, &centre, run_ms1, &mut geo, p.n);
         ms1_window.push((geo.ms1_ppm, geo.ms1_half));
+        let apex = run_ms1.map(|m| (m, geo.ms1_ppm, geo.ms1_half));
+        if mobility::place_siblings(run, &places, (&refs, &centre), apex, &mut at) {
+            by_win = rows_by_window(&at, wins.len());
+        }
         let half = geo.half;
         let per_win: Vec<WindowRows> = by_win
             .par_iter()

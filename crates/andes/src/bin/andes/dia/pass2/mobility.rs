@@ -3,7 +3,7 @@
 //! `p2_im_err` and `p2_im_missing` columns. They exist only when a CCS source predicted the
 //! nominees.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use model::stats::{median_mad, median_mut, Even, MAD_TO_SD};
 use quant::Ms1RunIndex;
@@ -217,25 +217,32 @@ pub(crate) fn add_mobility(noms: &[Nominee], p2: &mut Pass2, ms1: &[Option<Ms1Ru
 }
 
 /// A charge sibling: added for another charge of a nominated peptidoform, so it has no
-/// nominating mobility window, and it has a predicted 1/K0.
-fn placeable_sibling(n: &Nominee) -> bool {
-    n.xfer && !n.mobility.is_finite() && n.pred_k0.is_finite()
+/// nominating mobility window.
+fn sibling(n: &Nominee) -> bool {
+    n.xfer && !n.mobility.is_finite()
 }
 
+/// A run's MS1 survey scans, its MS1 m/z tolerance (ppm) and MS1 scan half-window.
+pub(super) type Ms1Apex<'a> = (&'a Ms1RunIndex, f64, usize);
+
 /// Places run `run`'s charge siblings among `places` (`at[k]` is the window of `noms[k]`, from
-/// [`super::window_of`]): each goes to the window whose 1/K0 range holds its calibrated
-/// predicted 1/K0, the m/z window first as before. The calibration is [`calibrate`] of
-/// (predicted 1/K0, centre 1/K0 of the window) over the run's confident own targets, applied
-/// alike to targets and decoys. Without windows that carry a 1/K0 range, without siblings or
-/// without a calibration, `at` is unchanged.
+/// [`super::window_of`], `rt[k]` its RT centre in minutes): each goes to the window, the m/z
+/// window first as before, whose 1/K0 range holds its target 1/K0. The target is its predicted
+/// 1/K0 under a [`calibrate`] of (predicted 1/K0, centre 1/K0 of the window) over the run's
+/// confident own targets; without a prediction or a calibration it is the measured apex 1/K0
+/// of its M0 and M+1 in `ms1` ([`ms1::apex_mobility`]) at the nominating scan's RT of another
+/// charge of its peptidoform, else at `rt[k]`. Targets and decoys alike. A sibling without
+/// either keeps its window. Returns whether any window changed; without windows that carry a
+/// 1/K0 range or without siblings, `at` is unchanged.
 pub(super) fn place_siblings(
     run: usize,
     places: &[Place],
-    noms: &[&Nominee],
+    (noms, rt): (&[&Nominee], &[f64]),
+    ms1: Option<Ms1Apex>,
     at: &mut [Option<usize>],
-) {
-    if places.iter().all(|p| p.k0.is_none()) || !noms.iter().any(|n| placeable_sibling(n)) {
-        return;
+) -> bool {
+    if places.iter().all(|p| p.k0.is_none()) || !noms.iter().any(|n| sibling(n)) {
+        return false;
     }
     let pairs: Vec<(f64, f64)> = noms
         .iter()
@@ -246,34 +253,65 @@ pub(super) fn place_siblings(
             (own && n.pred_k0.is_finite()).then_some((n.pred_k0, 0.5 * (lo + hi)))
         })
         .collect();
-    let Some(cal) = calibrate(&pairs) else {
-        log::info!(
-            target: "dia",
-            "run {run}: charge siblings placed by m/z only ({} slice pairs, too few for a \
-             1/K0 calibration)",
-            pairs.len()
-        );
-        return;
-    };
-    let (mut placed, mut moved) = (0usize, 0usize);
-    for (n, w) in noms.iter().zip(at.iter_mut()) {
-        if !placeable_sibling(n) {
-            continue;
+    let cal = noms
+        .iter()
+        .any(|n| sibling(n) && n.pred_k0.is_finite())
+        .then(|| calibrate(&pairs))
+        .flatten();
+    let ms1 = ms1.filter(|(m, _, _)| m.has_mobility());
+    let mut nominated: HashMap<&str, (f64, f64)> = HashMap::new();
+    for n in noms.iter().filter(|n| !n.xfer && n.apex_rt.is_finite()) {
+        let e = nominated.entry(&*n.peptide).or_insert((f64::NEG_INFINITY, n.apex_rt));
+        if n.dia_llr > e.0 {
+            *e = (n.dia_llr, n.apex_rt);
         }
-        let k = window_by(places, n.prec_mz, cal.apply(n.pred_k0), |p| p.k0);
-        placed += usize::from(k.is_some());
+    }
+    let target: Vec<Option<(f64, bool)>> = noms
+        .par_iter()
+        .zip(rt.par_iter())
+        .map(|(n, &c)| {
+            if !sibling(n) {
+                return None;
+            }
+            if let Some(cal) = cal.as_ref().filter(|_| n.pred_k0.is_finite()) {
+                return Some((cal.apply(n.pred_k0), true));
+            }
+            let (m, ppm, half) = ms1?;
+            let rt_star = nominated.get(&*n.peptide).map_or(c, |e| e.1);
+            ms1::apex_mobility(m, n, rt_star, ppm, half).map(|k0| (k0, false))
+        })
+        .collect();
+    let (mut predicted, mut measured, mut moved) = (0usize, 0usize, 0usize);
+    for (n, (w, t)) in noms.iter().zip(at.iter_mut().zip(&target)) {
+        let Some((k0, from_prediction)) = *t else {
+            continue;
+        };
+        let k = window_by(places, n.prec_mz, k0, |p| p.k0);
+        predicted += usize::from(from_prediction);
+        measured += usize::from(!from_prediction);
         moved += usize::from(k != *w);
         *w = k;
     }
+    let siblings = noms.iter().filter(|n| sibling(n)).count();
+    let how = cal.as_ref().map_or_else(
+        || format!("no 1/K0 calibration ({} slice pairs)", pairs.len()),
+        |c| {
+            format!(
+                "predicted 1/K0 = {:.4} * pred {:+.4} (slice pairs {}{}, sigma {:.4} Vs/cm2)",
+                c.a,
+                c.b,
+                pairs.len(),
+                if c.linear { "" } else { ", offset only" },
+                c.sigma
+            )
+        },
+    );
     log::info!(
         target: "dia",
-        "run {run}: {placed} charge siblings placed by predicted 1/K0 = {:.4} * pred {:+.4} \
-         (slice pairs {}{}, sigma {:.4} Vs/cm2), {moved} in another mobility slice than by m/z \
+        "run {run}: {siblings} charge siblings: {predicted} placed by {how}, {measured} by \
+         their MS1 apex 1/K0, {} by m/z only; {moved} in another mobility slice than by m/z \
          alone",
-        cal.a,
-        cal.b,
-        pairs.len(),
-        if cal.linear { "" } else { ", offset only" },
-        cal.sigma
+        siblings - predicted - measured
     );
+    moved > 0
 }

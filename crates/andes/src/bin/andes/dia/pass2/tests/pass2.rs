@@ -1203,7 +1203,8 @@ fn charge_siblings_go_to_the_slice_of_their_calibrated_predicted_k0() {
         refs.iter().map(|n| window_of(&places, n.prec_mz, n.mobility)).collect();
     assert_eq!(&at[300..], &[Some(0), Some(0)], "by m/z alone both take the first slice");
     let own = at[..300].to_vec();
-    mobility::place_siblings(0, &places, &refs, &mut at);
+    let rt = vec![10.0; refs.len()];
+    assert!(mobility::place_siblings(0, &places, (&refs, &rt), None, &mut at));
     assert_eq!(&at[..300], own.as_slice(), "nominated rows keep their slice");
     assert_eq!(&at[300..], &[Some(3), Some(1)], "target and decoy siblings alike");
 }
@@ -1216,10 +1217,51 @@ fn charge_siblings_stay_without_scan_tables_or_a_calibration() {
     }
     let sib = sibling_at(false, 0.98);
     let mut at = vec![Some(0)];
-    mobility::place_siblings(0, &no_k0, &[&sib], &mut at);
+    let ms1 = mobility_run(true, true);
+    let apex = Some((&ms1, 10.0, 2));
+    assert!(!mobility::place_siblings(0, &no_k0, (&[&sib], &[10.0]), apex, &mut at));
     assert_eq!(at, vec![Some(0)], "no 1/K0 ranges");
-    mobility::place_siblings(0, &slices_with_k0(), &[&sib], &mut at);
-    assert_eq!(at, vec![Some(0)], "no confident targets to calibrate on");
+    assert!(!mobility::place_siblings(0, &slices_with_k0(), (&[&sib], &[10.0]), None, &mut at));
+    assert_eq!(at, vec![Some(0)], "no confident targets to calibrate on and no MS1");
+    let flat = mobility_run(true, false);
+    let no_k0_peaks = Some((&flat, 10.0, 2));
+    assert!(!mobility::place_siblings(0, &slices_with_k0(), (&[&sib], &[10.0]), no_k0_peaks, &mut at));
+    assert_eq!(at, vec![Some(0)], "MS1 without 1/K0 per peak");
+}
+
+#[test]
+fn without_a_prediction_a_sibling_goes_to_the_slice_of_its_ms1_apex_k0() {
+    let places = slices_with_k0();
+    let ms1 = mobility_run(true, true);
+    let apex = Some((&ms1, 10.0, 2));
+    let sib = sibling_at(false, f64::NAN);
+    let mut at = vec![Some(0)];
+    assert!(mobility::place_siblings(0, &places, (&[&sib], &[10.0]), apex, &mut at));
+    assert_eq!(at, vec![Some(3)], "apex 0.950 lies in the 0.95-1.05 slice only");
+    let mz1 = 500.0 + model::mass::ISOTOPE / 2.0;
+    let mut scans: Vec<model::scan::Ms1Scan> = (0..5)
+        .map(|s| mobility_scan(598.0 + s as f64, &[(500.0, 1e3, 0.950), (mz1, 6e2, 0.950)], true))
+        .collect();
+    scans.extend(
+        (0..5).map(|s| mobility_scan(1798.0 + s as f64, &[(500.0, 1e3, 1.060), (mz1, 6e2, 1.060)], true)),
+    );
+    let two = Ms1RunIndex::new(scans);
+    let at_rt = |noms: &[&Nominee], rt: &[f64]| {
+        let mut at = vec![Some(0); noms.len()];
+        mobility::place_siblings(0, &places, (noms, rt), Some((&two, 10.0, 2)), &mut at);
+        at[noms.len() - 1]
+    };
+    assert_eq!(at_rt(&[&sib], &[30.0]), Some(2), "its own RT centre: apex 1.060");
+    let other_charge = Nominee { charge: 3, ..nominee(false, 5.0, vec![]) };
+    assert_eq!(
+        at_rt(&[&other_charge, &sib], &[10.0, 30.0]),
+        Some(3),
+        "the nominating RT (10 min) of its other charge comes first"
+    );
+    let decoy = sibling_at(true, f64::NAN);
+    let mut at = vec![Some(0)];
+    mobility::place_siblings(0, &places, (&[&decoy], &[10.0]), apex, &mut at);
+    assert_eq!(at, vec![Some(3)], "decoys alike");
 }
 
 #[test]

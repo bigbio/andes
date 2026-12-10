@@ -42,6 +42,12 @@ NORMALISE_FALLBACK_SHARE = 0.9
 # channel in a matrix row.
 CHANNEL = "channel"
 CHANNEL_SEP = "#channel="
+# The optional ratio columns of a labelled table (xlq/table.py): the log2 ratio of a row's channel
+# over the table's first channel, and the identification status of each channel.
+LOG2_RATIO = "log2_ratio"
+LOG2_RATIO_BASE_CHANNEL = 1
+CHANNEL_STATUS = "channel_status"
+CHANNEL_IDENTIFIED = "identified"
 
 
 def _quiet(fn):
@@ -649,13 +655,28 @@ def labelled(df, runs, level_of, replicate_of, reference_channel, ratio_channel)
       so a quotient of channel sums or of rolled-up channels is not a ratio.
 
     Both are summarised per level by `ratio_levels`. The values of each channel are counted per
-    run (`values_per_channel`)."""
-    if CHANNEL not in df.columns or not df[CHANNEL].notna().any():
+    run (`values_per_channel`). A table with a `log2_ratio` column (an andes feature table) says
+    which ratios over its first channel the tool reported. With `reference_channel` 1, a pair
+    whose `ratio_channel` row has none although both quantities are positive (and, with a
+    `channel_status` column, both channels are `identified`) is a ratio the tool withheld: it is
+    not scored and is counted in `ratios_withheld`. A null `log2_ratio` where a channel is not
+    identified only says that the tool took no ratio there, and the pair is scored."""
+    if CHANNEL not in df.columns or (len(df) and not df[CHANNEL].notna().any()):
         raise ValueError("a labelled design needs a table with a `channel` column")
     ch = pd.to_numeric(df[CHANNEL], errors="coerce")
     ref, other = df[ch == reference_channel], df[ch == ratio_channel]
     keys = ["precursor", "run"]
-    both = ref[keys + ["quantity"]].merge(other[keys + ["quantity"]], on=keys, suffixes=("_ref", "_ratio"))
+    reported = LOG2_RATIO in df.columns and reference_channel == LOG2_RATIO_BASE_CHANNEL
+    status = [CHANNEL_STATUS] if reported and CHANNEL_STATUS in df.columns else []
+    ratio_side = other[keys + ["quantity"] + status + ([LOG2_RATIO] if reported else [])]
+    both = ref[keys + ["quantity"] + status].merge(ratio_side, on=keys, suffixes=("_ref", "_ratio"))
+    withheld = pd.Series(False, index=both.index)
+    if reported:
+        withheld = (both[LOG2_RATIO].isna() & (both["quantity_ref"].astype(float) > 0)
+                    & (both["quantity_ratio"].astype(float) > 0))
+        for side in ("_ref", "_ratio") if status else ():
+            withheld &= both[CHANNEL_STATUS + side] == CHANNEL_IDENTIFIED
+    both = both[~withheld]
     precursor = both.assign(log2_ratio=np.log2(both["quantity_ratio"].astype(float) / both["quantity_ref"].astype(float)))
     precursor = precursor.merge(ref[keys + ["residue_pair"]], on=keys)
     rp = precursor.groupby(["residue_pair", "run"], as_index=False)["log2_ratio"].median()
@@ -665,6 +686,7 @@ def labelled(df, runs, level_of, replicate_of, reference_channel, ratio_channel)
         "reference_channel": reference_channel,
         "ratio_channel": ratio_channel,
         "values_per_channel": counts,
+        "ratios_withheld": int(withheld.sum()),
         "precursor": dict(ratio_levels(precursor, level_of, replicate_of),
                           precursors=int(precursor["precursor"].nunique()), values=int(len(precursor))),
         "residue_pair": dict(ratio_levels(rp, level_of, replicate_of),

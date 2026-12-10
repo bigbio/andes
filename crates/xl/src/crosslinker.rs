@@ -148,10 +148,25 @@ impl Crosslinker {
     /// accessions, ignoring case.
     pub fn answers_to(&self, name: &str) -> bool {
         let n = name.trim();
+        self.identifiers().any(|a| a.eq_ignore_ascii_case(n))
+    }
+
+    /// The linker's name, its aliases and its XLMOD accessions.
+    pub fn identifiers(&self) -> impl Iterator<Item = &str> {
         std::iter::once(&self.name)
             .chain(&self.aliases)
             .chain(&self.xlmod)
-            .any(|a| a.eq_ignore_ascii_case(n))
+            .map(String::as_str)
+    }
+
+    /// The reagents of the bundled reagent table that the linker's name, one of its aliases or
+    /// one of its XLMOD accessions names.
+    pub fn bundled_reagents(
+        &self,
+    ) -> impl Iterator<Item = &'static model::crosslinkers::Reagent> + '_ {
+        let table = model::crosslinkers::bundled();
+        self.identifiers()
+            .filter_map(move |n| table.find(n).or_else(|| table.find_xlmod(n)))
     }
 
     pub fn describe_sites(&self) -> String {

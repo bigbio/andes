@@ -72,6 +72,7 @@ fn peak(matched: usize, lib: &Library, time: Option<f64>, rt: f64, area: f64) ->
         ion: lib.matches[matched].ion,
         run: lib.matches[matched].run,
         rt,
+        shift: ChannelShift::NONE,
         time,
         component: time.map(|_| 0),
         area,

@@ -76,7 +76,9 @@ pub struct XlFeatureRow {
     pub quant_q: Option<f64>,
     pub feature_score: Option<f64>,
     /// Where the feature was looked for: the retention time of the identification, or the
-    /// predicted one of a transfer with its standard deviation, in seconds.
+    /// predicted one of a transfer with its standard deviation, in seconds. With a labelled
+    /// reagent family it is on the time of the first channel: an identification in a later
+    /// channel is moved by that channel's retention-time shift.
     pub anchor_rt_s: f64,
     pub anchor_sd_s: f64,
     pub apex_rt_s: Option<f64>,

@@ -429,7 +429,11 @@ def alignment_check(ident):
             out["runs"][run] = {"ions": int(len(both))}
             continue
         x, y = both[ref].to_numpy(), both[run].to_numpy()
-        slope, icpt = theil_sen(x, y)
+        fit = theil_sen(x, y)
+        if fit is None:
+            out["runs"][run] = {"ions": int(len(both)), "fit": None}
+            continue
+        slope, icpt = fit
         resid = y - (slope * x + icpt)
         sd = 1.4826 * float(np.median(np.abs(resid - np.median(resid))))
         sds.append(sd)

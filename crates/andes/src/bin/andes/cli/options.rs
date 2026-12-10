@@ -174,11 +174,11 @@ pub(crate) struct SearchArgs {
     #[arg(skip)]
     pub(crate) sdrf_dissociation: Option<model::activation::ActivationMethod>,
 
-    /// Why the SDRF's files cannot be quantified as the channels of one labelled reagent
-    /// family: some file lacks a form of the family the files declare together (set from
-    /// --sdrf, refused with --xl --lfq).
+    /// The cross-linkers each SDRF file declares, by the file name the SDRF gives (set from
+    /// --sdrf whatever sets --xl): --xl --lfq refuses a file that declares some but not all
+    /// forms of the declared labelled reagent family.
     #[arg(skip)]
-    pub(crate) sdrf_xl_split: Option<String>,
+    pub(crate) sdrf_xl_files: Vec<(String, Vec<xl::crosslinker::Crosslinker>)>,
 
     /// Spectrum file: mzML, MGF, Thermo .raw or Bruker .d; repeat for several runs
     ///
@@ -552,11 +552,15 @@ pub(crate) struct SearchArgs {
     /// With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>`
     ///
     /// Reads <BASE>.xl.tsv, <BASE>.xl.residue_pairs.tsv and <BASE>.xl.ppi.tsv, which hold the
-    /// q-values of the matches, residue pairs and protein pairs of all runs together after
-    /// rescoring. --xl-fdr applies to the q-values of the matches and residue pairs instead of
-    /// to this search's own; those of the protein pairs are written to the feature table. The
-    /// runs of that stage must be the --spectrum inputs of this search, searched with the same
-    /// database and settings.
+    /// q-values of the matches, residue pairs and protein pairs pooled over all runs.
+    /// --xl-fdr applies to the q-values of the matches and residue pairs instead of to this
+    /// search's own; those of the protein pairs are written to the feature table. Intra-links,
+    /// and inter-links when `andes cohort xl-fdr` was given --database, are rescored when the
+    /// pooled runs hold enough decoy matches. Homotypic links keep the pair score; so does
+    /// every class when a run's PIN is missing or the pool has too few decoys, and a class
+    /// that Percolator cannot rescore (the log of that stage says which). The runs of that
+    /// stage must be the --spectrum inputs of this search, searched with the same database
+    /// and settings.
     #[arg(
         long = "xl-cohort-fdr",
         value_name = "BASE",

@@ -27,9 +27,12 @@ pub struct SdrfSettings {
     pub quant: Option<Quant>,
     pub dissociation: Option<ActivationMethod>,
     pub xl: Vec<String>,
-    /// Why the files cannot be quantified as the channels of one labelled reagent family:
-    /// the files declare the forms of one reagent together, but some file lacks one of them.
-    pub xl_split: Option<String>,
+    /// The cross-linkers each input file's rows declare: the file name the SDRF first gives
+    /// for it and the linkers, in the order the files first appear. Files are told apart by
+    /// the stem of their path, the key [`apply`] matches `--spectrum` inputs to the SDRF by, so
+    /// rows that name one input twice, as a raw file and its converted copy, are one file
+    /// whether or not the files lie next to the SDRF.
+    pub xl_files: Vec<(String, Vec<xl::crosslinker::Crosslinker>)>,
 }
 
 const DATA_FILE: &str = "comment[data file]";
@@ -194,16 +197,34 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
              linear runs"
         ));
     }
-    let xl_split = xl_split(rows)?;
 
     let first = &rows[0];
     let mut data_files: Vec<PathBuf> = Vec::new();
     let mut data_names: Vec<String> = Vec::new();
+    let mut xl_files: Vec<(String, Vec<xl::crosslinker::Crosslinker>)> = Vec::new();
+    let mut xl_stems: Vec<std::ffi::OsString> = Vec::new();
     for r in rows {
         let p = resolve_data_file(dir, &r.file);
+        let stem = p.file_stem().unwrap_or(p.as_os_str()).to_os_string();
         if !data_files.contains(&p) {
             data_files.push(p);
             data_names.push(r.file.clone());
+        }
+        let file = match xl_stems.iter().position(|f| *f == stem) {
+            Some(i) => i,
+            None => {
+                xl_stems.push(stem);
+                xl_files.push((r.file.clone(), Vec::new()));
+                xl_stems.len() - 1
+            }
+        };
+        for v in &r.xl {
+            let x = xl::spec::from_sdrf(v, model::unimod::bundled())
+                .map_err(|e| format!("`{XL}`: {e}"))?;
+            let forms = &mut xl_files[file].1;
+            if !forms.iter().any(|f| f.name.eq_ignore_ascii_case(&x.name)) {
+                forms.push(x);
+            }
         }
     }
     let labels: BTreeSet<String> = rows.iter().filter_map(|r| r.label.clone()).collect();
@@ -238,72 +259,8 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
         quant,
         dissociation: first.dissociation.as_deref().and_then(dissociation_of),
         xl: linkers,
-        xl_split,
+        xl_files,
     })
-}
-
-/// A message when the files' cross-linkers, taken together, hold the forms of one labelled
-/// reagent family but some file lacks one of them: files that hold one form each are
-/// separate samples, not the channels of one labelled sample.
-fn xl_split(rows: &[RowSettings]) -> Result<Option<String>, String> {
-    let mut union: Vec<xl::crosslinker::Crosslinker> = Vec::new();
-    let mut files: Vec<(&str, BTreeSet<String>)> = Vec::new();
-    for r in rows {
-        let file = match files.iter().position(|(f, _)| *f == r.file) {
-            Some(i) => i,
-            None => {
-                files.push((&r.file, BTreeSet::new()));
-                files.len() - 1
-            }
-        };
-        for v in &r.xl {
-            let x = xl::spec::from_sdrf(v, model::unimod::bundled())
-                .map_err(|e| format!("`{XL}`: {e}"))?;
-            files[file].1.insert(x.name.to_ascii_lowercase());
-            if !union.iter().any(|y| y.name.eq_ignore_ascii_case(&x.name)) {
-                union.push(x);
-            }
-        }
-    }
-    for family in xl::crosslinker::label_families(&union) {
-        let members: Vec<&str> = family
-            .members
-            .iter()
-            .map(|&i| union[i].name.as_str())
-            .collect();
-        let short: Vec<&(&str, BTreeSet<String>)> = files
-            .iter()
-            .filter(|(_, names)| {
-                members
-                    .iter()
-                    .any(|m| !names.contains(&m.to_ascii_lowercase()))
-            })
-            .collect();
-        if let Some((file, names)) = short.first() {
-            let held: Vec<&str> = members
-                .iter()
-                .copied()
-                .filter(|m| names.contains(&m.to_ascii_lowercase()))
-                .collect();
-            return Ok(Some(format!(
-                "`{XL}` declares {}, the forms of one reagent, {}, across the files, but {file} \
-                 holds only {}{}: a file that lacks a form does not hold the labelled channels of \
-                 one sample; give each form its own SDRF, or search without --lfq",
-                members.join(", "),
-                family.name,
-                if held.is_empty() {
-                    "none".to_string()
-                } else {
-                    held.join(", ")
-                },
-                match short.len() {
-                    1 => String::new(),
-                    n => format!(" ({} more files lack a form)", n - 1),
-                }
-            )));
-        }
-    }
-    Ok(None)
 }
 
 const SPECTRUM_EXTENSIONS: &[&str] = &["mzML", "mzml", "raw", "d", "mgf"];
@@ -886,9 +843,9 @@ pub fn apply(
                 .collect();
             applied.push(format!("crosslink search --xl {}", names.join("; ")));
             args.xl = Some(crate::cli::XlSet(set));
-            args.sdrf_xl_split = s.xl_split.clone();
             src.record_without_value("xl", Source::Sdrf);
         }
+        args.sdrf_xl_files = s.xl_files.clone();
     }
     args.sdrf_dissociation = s.dissociation;
     let mut out = vec![format!("SDRF {}: {}", s.path.display(), applied.join("; "))];

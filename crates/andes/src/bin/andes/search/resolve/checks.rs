@@ -172,12 +172,12 @@ pub(super) fn check_xl_family(cli: &Cli) -> Result<(), String> {
         return Ok(());
     };
     let linkers = &x.0;
+    check_label_chains(linkers)?;
     let families = xl::crosslinker::label_families(linkers);
     let Some(family) = families.first() else {
         return Ok(());
     };
     let members: Vec<&Crosslinker> = family.members.iter().map(|&i| &linkers[i]).collect();
-    check_label_chains(linkers)?;
     if families.len() > 1 {
         let all: Vec<String> = families
             .iter()
@@ -232,10 +232,48 @@ pub(super) fn check_xl_family(cli: &Cli) -> Result<(), String> {
     if let Some(model::Tolerance::Da(_)) = cli.lfq_tol {
         return Err("--xl --lfq: labelled cross-link quantification needs --lfq-tol in ppm".into());
     }
-    if let Some(split) = &cli.sdrf_xl_split {
-        return Err(format!("--sdrf with --lfq: {split}"));
-    }
-    Ok(())
+    check_sdrf_split(cli, &family.name, &members)
+}
+
+/// Refuses an SDRF file that declares some but not all of the family's forms: such a file
+/// does not hold the labelled channels of one sample. A file that declares none of them says
+/// nothing about the family. A member is declared by a file when it answers to a name, alias
+/// or XLMOD accession of one of the file's cross-linkers, or when both name the same reagent
+/// of the bundled table, as a custom entry named `BS3` and the SDRF's `NT=BS3` do.
+fn check_sdrf_split(cli: &Cli, family: &str, members: &[&Crosslinker]) -> Result<(), String> {
+    let declares = |f: &Crosslinker, m: &Crosslinker| {
+        f.identifiers().any(|n| m.answers_to(n))
+            || f.bundled_reagents()
+                .any(|r| m.bundled_reagents().any(|q| q.name == r.name))
+    };
+    let held = |forms: &[Crosslinker]| -> Vec<&str> {
+        members
+            .iter()
+            .filter(|m| forms.iter().any(|f| declares(f, m)))
+            .map(|m| m.name.as_str())
+            .collect()
+    };
+    let short: Vec<(&str, Vec<&str>)> = cli
+        .sdrf_xl_files
+        .iter()
+        .map(|(file, forms)| (file.as_str(), held(forms)))
+        .filter(|(_, held)| !held.is_empty() && held.len() < members.len())
+        .collect();
+    let Some((file, forms)) = short.first() else {
+        return Ok(());
+    };
+    Err(format!(
+        "--sdrf with --lfq: `comment[cross-linker]` of {file} declares only {} of {}, the forms \
+         of {family}{}: a file that lacks a form does not hold the labelled channels of one \
+         sample; search the files of each form with that form alone in --xl, or search \
+         without --lfq",
+        forms.join(", "),
+        names(members),
+        match short.len() {
+            1 => String::new(),
+            n => format!(" ({} more files lack a form)", n - 1),
+        }
+    ))
 }
 
 /// The names of `linkers`, comma-separated.
@@ -247,25 +285,36 @@ fn names(linkers: &[&Crosslinker]) -> String {
         .join(", ")
 }
 
-/// Refuses a declared linker that is a labelled form of another declared linker which is
-/// itself a labelled form: the forms of one reagent must all name the light reagent.
+/// Refuses a declared linker that is a labelled form of another labelled form, declared (named
+/// by its name, an alias or an XLMOD accession) or in the bundled reagent table: the forms of
+/// one reagent must all name the light reagent.
 fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
-    for m in linkers {
-        let parent = m
+    let table = model::crosslinkers::bundled();
+    for (i, m) in linkers.iter().enumerate() {
+        let Some(l) = m
             .label_of
             .as_deref()
             .filter(|l| !l.eq_ignore_ascii_case(&m.name))
-            .and_then(|l| linkers.iter().find(|y| y.name.eq_ignore_ascii_case(l)));
-        if let Some(p) = parent {
-            if let Some(grand) = p
-                .label_of
-                .as_deref()
-                .filter(|g| !g.eq_ignore_ascii_case(&p.name))
-            {
+        else {
+            continue;
+        };
+        let declared = linkers
+            .iter()
+            .enumerate()
+            .find(|&(j, y)| j != i && y.answers_to(l));
+        let parent = match declared {
+            Some((_, p)) => Some((p.name.as_str(), p.label_of.as_deref())),
+            None => table
+                .find(l)
+                .or_else(|| table.find_xlmod(l))
+                .map(|r| (r.name.as_str(), r.label_of.as_deref())),
+        };
+        if let Some((p, Some(grand))) = parent {
+            if !grand.eq_ignore_ascii_case(p) {
                 return Err(format!(
-                    "--xl --lfq: {} is a labelled form of {}, itself a labelled form of {grand}; \
+                    "--xl --lfq: {} is a labelled form of {p}, itself a labelled form of {grand}; \
                      declare the forms of one light reagent in --xl (--config)",
-                    m.name, p.name
+                    m.name
                 ));
             }
         }
@@ -274,8 +323,9 @@ fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
 }
 
 /// Refuses a family member whose channel envelope cannot be built from its composition: none
-/// given, an 18O label, or a heavy isotope removed.
+/// given, an 18O label, a heavy isotope removed, or atoms other than the first member's.
 fn check_family_compositions(members: &[&Crosslinker]) -> Result<(), String> {
+    let mut first: Option<(&Crosslinker, model::crosslinkers::Elements)> = None;
     for m in members {
         let Some(c) = m.composition else {
             return Err(format!(
@@ -299,13 +349,29 @@ fn check_family_compositions(members: &[&Crosslinker]) -> Result<(), String> {
                 m.name
             ));
         }
+        match first {
+            None => first = Some((m, c)),
+            Some((f, fc)) if fc.natural() != c.natural() => {
+                return Err(format!(
+                    "--xl --lfq: {} and {} differ in more than their isotopes: counting each \
+                     heavy isotope as its element, their compositions are not the same atoms, \
+                     so they are not forms of one reagent; correct the composition or \
+                     `label_of` (--config), or search without --lfq",
+                    f.name, m.name
+                ));
+            }
+            Some(_) => {}
+        }
     }
     Ok(())
 }
 
 /// Refuses a family whose channels lie too far apart for one envelope, too close to be told
-/// apart, or at an isotope offset the search tries, where a precursor of one channel would
-/// also match the other channel's linker.
+/// apart, or `k` isotope spacings apart where two isotope offsets the search tries differ by
+/// `k`, or where `k` or `-k` is itself an offset the search tries: a precursor of the lighter
+/// channel picked at the higher offset would also match the heavier channel's linker at the
+/// lower one, and a monoisotopic precursor of one channel would match the other channel's
+/// linker at offset `+k` or `-k`.
 fn check_family_spacing(cli: &Cli, members: &[&Crosslinker]) -> Result<(), String> {
     use model::mass::ISOTOPE;
     let first = members[0];
@@ -336,12 +402,36 @@ fn check_family_spacing(cli: &Cli, members: &[&Crosslinker]) -> Result<(), Strin
                 ));
             }
             let k = (delta / ISOTOPE).round();
-            if let Some(o) = offsets.clone().map(f64::from).find(|&o| o.abs() == k) {
-                let range = format!("--isotope-error {}..{}", offsets.start(), offsets.end());
+            let (lo, hi) = (*offsets.start(), *offsets.end());
+            let tried = |o: f64| offsets.clone().map(f64::from).any(|x| x == o);
+            let clash = if k >= 1.0 && k <= f64::from(i16::from(hi) - i16::from(lo)) {
+                Some(format!(
+                    "a precursor of {} picked at isotope offset {:+} would also match {} at \
+                     offset {lo:+}",
+                    a.name,
+                    f64::from(lo) + k,
+                    b.name
+                ))
+            } else if tried(k) {
+                Some(format!(
+                    "a precursor of {} picked at its monoisotopic peak would also match {} at \
+                     isotope offset {k:+}",
+                    b.name, a.name
+                ))
+            } else if tried(-k) {
+                Some(format!(
+                    "a precursor of {} picked at its monoisotopic peak would also match {} at \
+                     isotope offset {:+}",
+                    a.name, b.name, -k
+                ))
+            } else {
+                None
+            };
+            if let Some(clash) = clash {
                 return Err(format!(
-                    "{}{range}: {} lies {k} isotope spacings above {}, so a precursor of one \
-                     channel would also match the other channel's linker at isotope offset \
-                     {o:+}; give --isotope-error a range without {k} and -{k}",
+                    "{}--isotope-error {lo}..{hi}: {} lies {k} isotope spacings above {}, so \
+                     {clash}; give --isotope-error a range whose ends differ by less than {k} \
+                     and that holds neither {k} nor -{k}",
                     if cli.isotope_error.is_some() {
                         ""
                     } else {

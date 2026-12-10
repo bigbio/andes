@@ -609,9 +609,13 @@ fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair
     };
     lib.matches = vec![at(0, 0, 11, 100.0), at(0, 1, 12, 97.0), at(1, 0, 21, 100.0)];
     let groups = vec![group(1, &[0], true)];
+    let mut heavy_anchor = row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0));
+    heavy_anchor.spot.rt = 97.0;
+    heavy_anchor.shift_s = -2.5;
+    heavy_anchor.channel = 1;
     let rows = vec![
         row(0, 0, 1, Evidence::Identified, 100.0, Some(0.0)),
-        row(0, 0, 0, Evidence::Identified, 100.0, Some(0.0)),
+        heavy_anchor,
     ];
     let id = |best: usize| Some(ChannelId { best, n_csms: 1 });
     let shift = |shift_s: f64, level: ShiftLevel| vec![None, Some(ChannelShift { shift_s, level })];
@@ -732,6 +736,12 @@ fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair
     for name in ["csm_score", "apex_rt_s", "cosine", "apex_to_limit"] {
         assert!(col::<Float64Array>(b, name).is_null(3), "{name}");
     }
+    let anchor = col::<Float64Array>(b, "anchor_rt_s");
+    assert_eq!(
+        (0..4).map(|i| anchor.value(i)).collect::<Vec<_>>(),
+        vec![99.5, 99.5, 100.0, 100.0],
+        "a heavy anchor is put on the first channel's time"
+    );
     let shift_s = col::<Float64Array>(b, "rt_shift_s");
     let shift_level = col::<StringArray>(b, "rt_shift_level");
     assert_eq!((shift_s.value(1), shift_level.value(1)), (-2.5, "ion"));

@@ -32,6 +32,9 @@ pub(crate) struct Family {
     pub(crate) members: Vec<Crosslinker>,
     /// Monolinks of every member: (name, accession, channel).
     pub(crate) monolinks: Vec<(String, Option<String>, usize)>,
+    /// Monolinks of the bundled forms of the reagent that were not searched, which are no
+    /// channel: (name, accession).
+    pub(crate) unsearched: Vec<(String, Option<String>)>,
     /// `--label-2h-enrichment-chemical`: the 2H enrichment of a deuterated reagent, per atom.
     pub(crate) p_2h: f64,
     /// `--label-heavy-enrichment`: the 13C and 15N enrichment of a heavy reagent, per atom.
@@ -109,12 +112,14 @@ impl Family {
                     .map(move |x| (x.name.clone(), x.accession.clone(), c))
             })
             .collect();
+        let unsearched = unsearched_monolinks(&family.name, &members);
         Ok(Some(Family {
             name: family.name.clone(),
             channel_of_linker,
             labels: members.iter().map(|m| m.name.clone()).collect(),
             members,
             monolinks,
+            unsearched,
             p_2h: cli.label_2h_enrichment_chemical,
             p_heavy: cli.label_heavy_enrichment,
             tol_ppm,
@@ -137,11 +142,42 @@ impl Family {
             })
             .map(|&(_, _, c)| c)
     }
+
+    /// Whether `m` is a monolink of a form of the reagent that was not searched
+    /// (`Family::unsearched`), by its name, or by its accession where both have one.
+    fn is_unsearched(&self, m: &Modification) -> bool {
+        self.unsearched.iter().any(|(name, accession)| {
+            *name == m.name || (accession.is_some() && *accession == m.accession)
+        })
+    }
+}
+
+/// The monolinks of the bundled reagents of the family `name` (the reagent itself and its
+/// isotope-labelled forms) that are not among the searched `members`, named as the search
+/// names them (`xl::spec::from_reagent`): (name, accession). A reagent that does not resolve
+/// gives none.
+fn unsearched_monolinks(name: &str, members: &[Crosslinker]) -> Vec<(String, Option<String>)> {
+    let db = model::unimod::bundled();
+    model::crosslinkers::bundled()
+        .reagents
+        .iter()
+        .filter(|r| {
+            r.label_of
+                .as_deref()
+                .unwrap_or(&r.name)
+                .eq_ignore_ascii_case(name)
+        })
+        .filter(|r| !members.iter().any(|m| r.is_named(&m.name)))
+        .filter_map(|r| xl::spec::from_reagent(r, db, &r.name, None).ok())
+        .flat_map(|x| x.monolinks)
+        .map(|m| (m.name, m.accession))
+        .collect()
 }
 
 /// What a match of a linker of `channel` is: the plain cross-link of the channel, or one that
 /// carries a monolink of the family on either peptide, as a modification or as a component
-/// of a combined one.
+/// of a combined one. A monolink of a form that was not searched (`Family::unsearched`) is of
+/// no channel, so its match is a mixed-channel species too.
 pub(crate) fn species(csm: &Csm, table: &XlCandidates, channel: usize, family: &Family) -> Species {
     let peptides = table.peptides();
     let mut own = false;
@@ -151,6 +187,9 @@ pub(crate) fn species(csm: &Csm, table: &XlCandidates, channel: usize, family: &
         };
         let mods = p.peptide.residues.iter().filter_map(|aa| aa.mod_);
         for m in mods.flat_map(Modification::components) {
+            if family.is_unsearched(m) {
+                return Species::MixedChannel;
+            }
             for c in family.monolink_channels(m) {
                 if c != channel {
                     return Species::MixedChannel;

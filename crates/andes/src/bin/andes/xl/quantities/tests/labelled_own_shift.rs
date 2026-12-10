@@ -399,5 +399,183 @@ fn an_own_shift_keeps_site_isomers_apart() {
     assert_eq!(q.fits[1].1[1].log2_ratio, None, "{:?}", q.fits[1].1);
 }
 
+/// The ion's own shift of `heavy_beside_its_own_shift`, profiled at the light apex.
+const BESIDE_OWN_SHIFT_S: f64 = -14.0;
+/// The run's shift of `heavy_beside_its_own_shift`.
+const BESIDE_RUN_SHIFT_S: f64 = -20.0;
+/// How far before the light apex the heavy feature of `heavy_beside_its_own_shift` lies.
+const BESIDE_HEAVY_S: f64 = -22.0;
+
+/// One run of `heavy_beside_its_own_shift`: the library, its measured matches, their peaks,
+/// elution groups and identified rows.
+struct Beside {
+    lib: Library,
+    matched: Matched,
+    peaks: Vec<Peak>,
+    groups: Vec<Group>,
+    rows: Vec<Row>,
+}
+
+impl Beside {
+    fn input(&self) -> RowInputs<'_> {
+        RowInputs {
+            lib: &self.lib,
+            matched: &self.matched,
+            peaks: &self.peaks,
+            groups: &self.groups,
+            rows: &self.rows,
+        }
+    }
+}
+
+/// One link with its light feature at `light_apex(0)` (60 s) and a larger heavy feature
+/// `BESIDE_HEAVY_S` from it (38 s), in a run of elution sd 3 s (`one_peak_s` 7.06 s) whose
+/// heavy channel has the run's shift `BESIDE_RUN_SHIFT_S` and the ion's own shift
+/// `BESIDE_OWN_SHIFT_S` profiled at the light apex. The heavy feature, 38 s + 14 s = 52 s, lies
+/// more than a peak from the own shift's peak at 60 s, so the run's shift puts it at 58 s, in
+/// the light feature's elution group, as its member.
+fn heavy_beside_its_own_shift(f: &Family) -> Beside {
+    let settings = settings(Some(f.clone()));
+    let lib = library(1, f, BESIDE_RUN_SHIFT_S);
+    let light = light_apex(0);
+    let scale = PeakScale { sd_s: 3.0, ..SCALE };
+    let feature = |m: &Match| {
+        if m.channel == 0 {
+            feature_at(light)
+        } else {
+            quant::lfq::FeatureQuant {
+                area: 2e6,
+                ..feature_at(light + BESIDE_HEAVY_S)
+            }
+        }
+    };
+    let n = lib.matches.len();
+    let matched = Matched {
+        spots: lib
+            .matches
+            .iter()
+            .map(|m| Spot {
+                ion: m.ion,
+                run: m.run,
+                evidence: Evidence::Identified,
+                rt: m.rt,
+                sd_s: scale.sd_s,
+                window_s: ROW_WINDOW_S,
+            })
+            .collect(),
+        features: lib
+            .matches
+            .iter()
+            .map(|m| (Some(feature(m)), None))
+            .collect(),
+        apex_to_limit: vec![None; n],
+        apex_to_threshold: vec![None; n],
+        linear: Vec::new(),
+        scales: vec![Some(scale)],
+        shifts: vec![Some(Shifts {
+            shift_s: vec![0.0, BESIDE_RUN_SHIFT_S],
+            level: vec![ShiftLevel::None, ShiftLevel::Run],
+            ions: vec![IonShift {
+                ion: 0,
+                t: light,
+                shift_s: vec![None, Some(BESIDE_OWN_SHIFT_S)],
+            }],
+            ..Shifts::none(2)
+        })],
+    };
+    let peaks = peaks_of(&lib, &matched, &settings);
+    let groups = cluster(&peaks, &lib, gap_s(scale.sd_s, 0.0));
+    let rows = identified_rows(&lib, &matched, &peaks, &groups);
+    Beside {
+        lib,
+        matched,
+        peaks,
+        groups,
+        rows,
+    }
+}
+
+/// A row stands for the elution peak of its first channel: where its group's largest peak is
+/// a heavy feature put on the first channel's time at the run's shift, the row's apex is still
+/// that of its light feature (`heavy_beside_its_own_shift`).
+#[test]
+fn a_rows_apex_is_its_first_channels_peak() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let run = heavy_beside_its_own_shift(&f);
+    let light = light_apex(0);
+    assert_eq!(run.groups.len(), 1, "{:?}", run.peaks);
+    let member = &run.peaks[run.groups[0].members[0]];
+    assert_eq!(
+        run.lib.matches[member.matched].channel, 1,
+        "the heavy peak is larger"
+    );
+    assert!(
+        (member.rt - (light + BESIDE_HEAVY_S - BESIDE_RUN_SHIFT_S)).abs() < 1e-9,
+        "{member:?}"
+    );
+    let found = identifications(&run.input(), 0, &settings, 2);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].t_ref, light);
+}
+
+/// A heavy channel identified by a peak is fitted at the shift that peak was grouped at, so a
+/// match gets one shift in grouping, identification and the fit: in
+/// `heavy_beside_its_own_shift` the heavy feature was put in the light feature's group at the
+/// run's shift, and the row is fitted at that shift, although the row's apex lies on the peak
+/// the ion's own shift was profiled at (`RunTime::row_shift` gives `Ion`). The heavy probe then
+/// lies as far from the measured heavy apex as the heavy peak from the row's apex on the first
+/// channel's time (2 s), where the ion's own shift would put it 8 s off.
+#[test]
+fn a_heavy_channel_is_fitted_at_the_shift_its_peak_was_grouped_at() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let run = heavy_beside_its_own_shift(&f);
+    let light = light_apex(0);
+    let heavy_apex = light + BESIDE_HEAVY_S;
+    let Some(k) = run
+        .peaks
+        .iter()
+        .position(|p| run.lib.matches[p.matched].channel == 1)
+    else {
+        panic!("no heavy peak: {:?}", run.peaks);
+    };
+    let grouped = ChannelShift {
+        shift_s: BESIDE_RUN_SHIFT_S,
+        level: ShiftLevel::Run,
+    };
+    assert_eq!(run.peaks[k].shift, grouped);
+    let input = run.input();
+    let found = identifications(&input, 0, &settings, 2);
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].ids.iter().all(Option::is_some),
+        "{:?}",
+        found[0].ids
+    );
+    assert_eq!(
+        found[0].peaks[1],
+        Some(k),
+        "the heavy peak identifies the row"
+    );
+    let time = RunTime::of(&run.matched, 0);
+    let own = time.row_shift(0, 1, found[0].t_ref);
+    assert_eq!(own.level, ShiftLevel::Ion);
+    assert_eq!(
+        row_shifts(&input, &found[0], time, 2),
+        vec![None, Some(grouped)]
+    );
+    let probe = found[0].t_ref + grouped.shift_s;
+    let off = (probe - heavy_apex).abs();
+    assert!(
+        (off - (found[0].t_ref - run.peaks[k].rt).abs()).abs() < 1e-9,
+        "probe {probe} s, heavy apex {heavy_apex} s"
+    );
+    assert!(
+        off < (found[0].t_ref + own.shift_s - heavy_apex).abs(),
+        "probe {probe} s"
+    );
+}
+
 #[path = "labelled_claims.rs"]
 mod peak_claims;

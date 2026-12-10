@@ -16,6 +16,8 @@ One row per (precursor, run), TSV or Parquet; a table with a `channel` column ha
 | `alpha_peptide`, `alpha_site`, `beta_peptide`, `beta_site` | optional: bare peptides and 1-based link sites, needed by the peptide-library truth of the false-transfer designs |
 | `charge`, `apex_rt_s`, `rt_start_s`, `rt_stop_s` | optional: the precursor's charge, and the apex and bounds of its peak in seconds, which the comparison of two tools on the same peaks needs |
 | `channel` | optional: the channel of a labelled reagent family (1 the lightest form, as andes writes it with `--xl "BS3; BS3-d4" --lfq`); null for a label-free row |
+| `log2_ratio` | optional, labelled: the tool's log2 ratio of the row's channel over channel 1, on the rows after channel 1. Null on such a row with a positive quantity in both channels (and, with `channel_status`, both `identified`) means the tool withheld that ratio, and the pair is not scored; any other null only means no ratio was taken, and the pair is scored from the quantities. Ratios against another channel are always taken from the quantities |
+| `channel_status` | optional, labelled: the tool's status of the channel (`identified`, `match_channel`, `below_detection`, `not_quantifiable`, ...); null for a channel without an identification. Only `identified` is read, to tell a withheld `log2_ratio` from a missing one |
 
 A table with an `accepted` column lists every attempt of the tool, also the features it
 measured and then rejected (andes keeps their value in `<base>.xl.features.parquet`). Only the

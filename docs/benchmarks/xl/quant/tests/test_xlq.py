@@ -931,6 +931,17 @@ class Fetch(unittest.TestCase):
         self.assertEqual(stop.exception.code, 2)
         self.assertIn("unknown dataset(s) hsa_dilutoin", err.getvalue())
 
+    def test_references_are_the_published_entries_with_a_url(self):
+        from unittest import mock
+        from xlq import fetch
+        got = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch, "small", lambda url, path: got.append((url, path))):
+            fetch.main([tmp, "--references-only"])
+        datasets = json.loads((Path(fetch.HERE) / "datasets.json").read_text(encoding="utf-8"))
+        references = {e["url"] for d in datasets for e in d.get("published", {}).values() if isinstance(e, dict) and "url" in e}
+        self.assertTrue(references)
+        self.assertLessEqual(references, {url for url, _ in got})
+
 
 class UnresolvedSites(unittest.TestCase):
     """Accepted values whose link sites are not resolved are not quantities of a residue pair:
@@ -1347,6 +1358,58 @@ class Labelled(unittest.TestCase):
             own = strict_json(out.read_text())["arms"]["a"]["own"]
         self.assertAlmostEqual(own["labelled"]["precursor"]["levels"]["2"]["median"], 2 + self.bias, places=4)
         self.assertEqual(own["depth"]["precursors"], 10)
+
+    def test_a_ratio_the_tool_withheld_is_not_scored(self):
+        df = self.rows()
+        heavy = (df["channel"] == 2) & (df["precursor"] == "p0/3")
+        df["log2_ratio"] = np.where(heavy & (df["run"] == self.runs[0]), np.nan, np.where(df["channel"] == 2, 1.0, np.nan))
+        r = metrics.labelled(df, self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (44, 1))
+        r = metrics.labelled(df.drop(columns="log2_ratio"), self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
+
+    def test_a_missing_ratio_of_a_channel_that_is_not_identified_is_scored(self):
+        df = self.rows().assign(channel_status="identified")
+        below = (df["channel"] == 2) & (df["precursor"] == "p0/3") & (df["run"] == self.runs[0])
+        df.loc[below, "channel_status"] = "below_detection"
+        df["log2_ratio"] = np.where((df["channel"] == 2) & ~below, 1.0, np.nan)
+        r = metrics.labelled(df, self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
+        r = metrics.labelled(df.assign(channel_status="identified"), self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (44, 1))
+
+    def test_a_ratio_between_two_channels_after_the_first_is_scored(self):
+        df = self.rows().assign(channel=lambda d: d["channel"] + 1, channel_status="identified", log2_ratio=np.nan)
+        r = metrics.labelled(df, self.runs, self.level_of, self.replicate_of, 2, 3)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
+        self.assertAlmostEqual(r["precursor"]["levels"]["2"]["median"], 2 + self.bias, places=6)
+
+    def test_an_empty_common_view_scores_no_ratio(self):
+        dataset = {"design": "labelled", "reference_channel": 1, "ratio_channel": 2,
+                   "runs": [{"run": r, "level": self.level_of[r], "replicate": self.replicate_of[r]} for r in self.runs]}
+        out = evaluate.score(self.rows(), dataset, ".", "median-polish", keep=set())
+        self.assertEqual((out["labelled"]["precursor"]["values"], out["labelled"]["residue_pair"]["values"]), (0, 0))
+        with self.assertRaisesRegex(ValueError, "channel"):
+            metrics.labelled(self.rows().assign(channel=None), self.runs, self.level_of, self.replicate_of, 1, 2)
+
+    def test_an_alignment_without_distinct_reference_times_has_no_fit(self):
+        ident = pd.DataFrame({"site_resolved": True, "elution_group_key": list("abcabc"), "charge": 3,
+                              "run": ["r1"] * 3 + ["r2"] * 3, "t1": [100.0, 100.0, 100.0, 90.0, 95.0, 99.0]})
+        r = labelled.alignment_check(ident)
+        self.assertEqual(r["runs"]["r2"], {"ions": 3, "fit": None})
+        self.assertIsNone(r["median_residual_robust_sd_s"])
+
+    def test_a_se_check_without_a_complete_level_is_rendered_as_unavailable(self):
+        import importlib.util
+        here = Path(__file__).resolve().parents[3]
+        spec = importlib.util.spec_from_file_location("render", here / "render.py")
+        render = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(render)
+        data = json.loads((here / "results" / "xl_quant_label_fischer_andes.json").read_text(encoding="utf-8"))
+        for a in data["arms"].values():
+            a["quantification"]["se_calibration_accepted"] = {"precursor_levels": 0}
+        text = render.xlq_label_checks({"xl_quant_label_fischer_andes": data})
+        self.assertIn("no precursor with a ratio in all 3 runs of a level", text)
 
     def test_replicate_scatter_against_the_reported_se(self):
         w = pd.DataFrame({"precursor": ["a"] * 3 + ["b"] * 2, "run": ["r1", "r2", "r3", "r1", "r2"],

@@ -18,7 +18,7 @@ use onnx_infer::predictors::form::{Form, Mass};
 use onnx_infer::predictors::spectral::{
     ms2_features, ms2_features_with, FragmentTolerance, MS2_FEATURES,
 };
-use onnx_infer::predictors::{DeepLc, Engine, NativeMs2, NativeRt, PeptDeep, Predictor};
+use onnx_infer::predictors::{DeepLc, Engine, NativeCcs, NativeMs2, NativeRt, PeptDeep, Predictor};
 use onnx_infer::{BackendKind, BackendOptions, OnnxSession};
 use search::tdc::{calibration_targets, CalibrationScore, ScoredLabel};
 
@@ -33,6 +33,9 @@ use layout::{blocks, Block, Graphs};
 
 static ANDES_RT_WEIGHTS: &[u8] =
     include_bytes!("../../../../../../resources/predictors/andes_rt.artn");
+
+static ANDES_CCS_WEIGHTS: &[u8] =
+    include_bytes!("../../../../../../resources/predictors/andes_ccs.accs");
 
 static ANDES_MS2_WEIGHTS: &[u8] =
     include_bytes!("../../../../../../resources/predictors/andes_ms2.ams2");
@@ -243,6 +246,12 @@ impl Predictors {
                 Block::AndesMs2 => {
                     source(Box::new(andes_ms2(cli, acquisition)?), false, true, false)
                 }
+                Block::AndesIm => source(
+                    Box::new(NativeCcs::from_bytes(ANDES_CCS_WEIGHTS).map_err(|e| e.to_string())?),
+                    false,
+                    false,
+                    true,
+                ),
                 Block::PeptDeep(g) => {
                     let p = peptdeep(cli, acquisition, instrument, model_dir()?, &engine, g)?;
                     source(Box::new(p), g.rt, g.ms2, g.ccs)

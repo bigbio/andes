@@ -812,9 +812,9 @@ pub(crate) struct SearchArgs {
 
     /// Model of each predicted property, PROP=MODEL [default: andes for every property]
     ///
-    /// Comma-separated, one entry per property, each property also in --predict. im has no
-    /// bundled model: --predict im needs im=peptdeep. peptdeep and deeplc load exported ONNX
-    /// models from --predictor-models and fail at start-up when a model file is missing.
+    /// Comma-separated, one entry per property, each property also in --predict. peptdeep and
+    /// deeplc load exported ONNX models from --predictor-models and fail at start-up when a
+    /// model file is missing.
     #[arg(long, value_name = "PROP=MODEL", value_delimiter = ',', hide_short_help = true,
           help_heading = H_PREDICTION, value_parser = Listed::new(PREDICTORS, parse_predictor))]
     pub(crate) predictor: Vec<PredictorChoice>,

@@ -57,6 +57,8 @@ pub(crate) enum Ms2Model {
 /// The ion-mobility model of `--predictor im=MODEL`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImModel {
+    /// The bundled andes-ccs model.
+    Andes,
     /// The AlphaPeptDeep CCS model, from --predictor-models.
     PeptDeep,
 }
@@ -87,6 +89,7 @@ impl PredictorChoice {
             PredictorChoice::Rt(RtModel::DeepLc) => "rt=deeplc",
             PredictorChoice::Ms2(Ms2Model::Andes) => "ms2=andes",
             PredictorChoice::Ms2(Ms2Model::PeptDeep) => "ms2=peptdeep",
+            PredictorChoice::Im(ImModel::Andes) => "im=andes",
             PredictorChoice::Im(ImModel::PeptDeep) => "im=peptdeep",
         }
     }
@@ -99,6 +102,7 @@ pub(crate) const PREDICTORS: &[(&str, &str)] = &[
     ("rt=deeplc", "DeepLC"),
     ("ms2=andes", "bundled andes-ms2 model (default)"),
     ("ms2=peptdeep", "AlphaPeptDeep"),
+    ("im=andes", "bundled andes-ccs model (default)"),
     ("im=peptdeep", "AlphaPeptDeep CCS"),
 ];
 
@@ -113,7 +117,7 @@ pub(crate) fn parse_predictor(s: &str) -> Result<PredictorChoice, String> {
     let models = match prop {
         "rt" => "andes|peptdeep|deeplc",
         "ms2" => "andes|peptdeep",
-        "im" => "peptdeep",
+        "im" => "andes|peptdeep",
         _ => {
             return Err(format!(
                 "invalid predictor entry `{s}`: unknown property `{prop}`, expected rt|ms2|im"
@@ -126,6 +130,7 @@ pub(crate) fn parse_predictor(s: &str) -> Result<PredictorChoice, String> {
         ("rt", "deeplc") => Ok(PredictorChoice::Rt(RtModel::DeepLc)),
         ("ms2", "andes") => Ok(PredictorChoice::Ms2(Ms2Model::Andes)),
         ("ms2", "peptdeep") => Ok(PredictorChoice::Ms2(Ms2Model::PeptDeep)),
+        ("im", "andes") => Ok(PredictorChoice::Im(ImModel::Andes)),
         ("im", "peptdeep") => Ok(PredictorChoice::Im(ImModel::PeptDeep)),
         _ => Err(format!("invalid predictor entry `{s}`: the {prop} models are {models}")),
     }
@@ -144,7 +149,7 @@ pub(crate) struct PredictPlan {
 impl PredictPlan {
     /// The plan of the `--predict` properties with the `--predictor` models, andes where no
     /// model is named. Fails when `none` comes with another property, a property is named
-    /// twice in `predictor` or is not in `predict`, or `im` has no model.
+    /// twice in `predictor` or is not in `predict`.
     pub(crate) fn resolve(
         predict: &[PredictProperty],
         predictor: &[PredictorChoice],
@@ -178,15 +183,10 @@ impl PredictPlan {
             Some(PredictorChoice::Ms2(m)) => m,
             _ => Ms2Model::Andes,
         });
-        let im = match (wants(PredictProperty::Im), chosen(PredictProperty::Im)) {
-            (false, _) => None,
-            (true, Some(PredictorChoice::Im(m))) => Some(m),
-            (true, _) => {
-                return Err("--predict im needs --predictor im=peptdeep (no bundled andes \
-                            ion-mobility model yet)"
-                    .into());
-            }
-        };
+        let im = wants(PredictProperty::Im).then(|| match chosen(PredictProperty::Im) {
+            Some(PredictorChoice::Im(m)) => m,
+            _ => ImModel::Andes,
+        });
         Ok(Self { rt, ms2, im })
     }
 
@@ -206,7 +206,7 @@ impl PredictPlan {
     pub(crate) fn third_party(&self) -> Vec<&'static str> {
         let rt = self.rt.filter(|&m| m != RtModel::Andes).map(PredictorChoice::Rt);
         let ms2 = self.ms2.filter(|&m| m != Ms2Model::Andes).map(PredictorChoice::Ms2);
-        let im = self.im.map(PredictorChoice::Im);
+        let im = self.im.filter(|&m| m != ImModel::Andes).map(PredictorChoice::Im);
         [rt, ms2, im].into_iter().flatten().map(PredictorChoice::text).collect()
     }
 

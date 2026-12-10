@@ -92,11 +92,12 @@ fn malformed_unknown_and_invalid_predictor_entries_are_rejected() {
 }
 
 #[test]
-fn ion_mobility_needs_its_model_named() {
-    fails(
-        &["--predict", "im"],
-        "--predict im needs --predictor im=peptdeep (no bundled andes ion-mobility model yet)",
-    );
+fn ion_mobility_defaults_to_the_bundled_andes_ccs_model() {
+    let p = resolved(&["--predict", "im"]).unwrap();
+    assert_eq!(p.im, Some(ImModel::Andes));
+    assert!(p.third_party().is_empty() && p.model_files().is_empty());
+    let p = resolved(&["--predict", "im", "--predictor", "im=andes"]).unwrap();
+    assert_eq!(p.im, Some(ImModel::Andes));
     let p = resolved(&["--predict", "im", "--predictor", "im=peptdeep"]).unwrap();
     assert_eq!(p.im, Some(ImModel::PeptDeep));
     assert_eq!(p.third_party(), vec!["im=peptdeep"]);

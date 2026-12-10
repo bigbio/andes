@@ -112,10 +112,8 @@ fn predicted_mobility_needs_dia() {
         &["--predict", "rt,im", "--predictor", "im=peptdeep"],
         "--predict im scores DIA runs: add --dia",
     );
-    rejected(
-        &["--dia", "--predict", "rt,im"],
-        "--predict im needs --predictor im=peptdeep (no bundled andes ion-mobility model yet)",
-    );
+    rejected(&["--predict", "rt,im"], "--predict im scores DIA runs: add --dia");
+    accepted(&["--dia", "--predict", "rt,im"]);
     rejected(
         &["--dia", "--predict", "rt", "--predictor", "ms2=peptdeep"],
         "ms2 is not in --predict",

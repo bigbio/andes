@@ -627,16 +627,16 @@ fn a_third_party_predictor_without_a_model_directory_fails_before_the_search() {
 }
 
 #[test]
-fn predict_im_needs_its_model_dia_and_a_model_directory() {
+fn predict_im_needs_dia_and_peptdeep_needs_a_model_directory() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pin = dir.path().join("out.pin");
     let out = base_cmd("test-fixtures/test.mgf.gz", "test-fixtures/BSA.fasta", &pin)
         .args(["--predict", "rt,im"])
         .output()
         .expect("run andes");
-    assert!(!out.status.success(), "--predict im without a model must fail");
+    assert!(!out.status.success(), "--predict im without --dia must fail");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("--predict im needs --predictor im=peptdeep"), "{err}");
+    assert!(err.contains("--predict im scores DIA runs: add --dia"), "{err}");
     assert!(!pin.exists());
 
     let out = base_cmd("test-fixtures/test.mgf.gz", "test-fixtures/BSA.fasta", &pin)

@@ -50,6 +50,15 @@ fn an_ion_mobility_plan_loads_only_the_ccs_graph_of_one_peptdeep_source() {
 }
 
 #[test]
+fn ion_mobility_uses_the_bundled_andes_ccs_source_by_default() {
+    use PredictProperty::{Im, Ms2, Rt};
+    let p = plan(&[Rt, Ms2, Im], &[]);
+    assert_eq!(p.im, Some(ImModel::Andes));
+    assert_eq!(blocks(&p), vec![Block::AndesRt, Block::AndesMs2, Block::AndesIm]);
+    assert_eq!(blocks(&plan(&[Im], &["im=andes"])), vec![Block::AndesIm]);
+}
+
+#[test]
 fn sources_keep_the_column_order_of_the_old_model_values() {
     use PredictProperty::{Im, Ms2, Rt};
     assert!(blocks(&plan(&[PredictProperty::None], &[])).is_empty());

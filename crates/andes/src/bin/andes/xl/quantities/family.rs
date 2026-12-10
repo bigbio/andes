@@ -15,7 +15,7 @@ use quant::label::{ChannelEnvelope, SPAN_ISOTOPES};
 use search::crosslinks::{Csm, XlCandidates};
 use xl::crosslinker::{label_families, Crosslinker};
 
-use super::library::{pair_formula, traced_envelope, ChannelIon};
+use super::library::{envelope_formula, traced_envelope, ChannelIon};
 use super::{DEFAULT_TOL_PPM, ENVELOPE_ISOTOPES};
 use crate::cli::Cli;
 use crate::xl::fdr::XlRun;
@@ -167,9 +167,11 @@ pub(crate) fn species(csm: &Csm, table: &XlCandidates, channel: usize, family: &
 }
 
 /// The ion of the pair of `pa` and `pb` at `charge` in each channel of `family`, lightest
-/// first: its monoisotopic m/z, the traced isotopes of its natural envelope as label-free
-/// quantification traces them, and the model of its envelope across the channel spacing,
-/// in which the label atoms that are not heavy shift signal below the monoisotope.
+/// first: its monoisotopic m/z, the traced isotopes of its envelope as label-free
+/// quantification traces them (`envelope_formula`: the fixed heavy atoms of the channel's
+/// reagent move the monoisotope and add no isotope spread), and the model of that envelope
+/// across the channel spacing, in which the label atoms that are not heavy shift signal below
+/// the monoisotope.
 pub(crate) fn channel_ions(
     pa: &Peptide,
     pb: &Peptide,
@@ -180,14 +182,8 @@ pub(crate) fn channel_ions(
         .members
         .iter()
         .map(|linker| {
-            let natural = pair_formula(pa, pb, linker);
-            let (envelope, isotope_share) = traced_envelope(&natural.envelope(ENVELOPE_ISOTOPES));
-            let e = linker.composition.unwrap_or_default();
-            let positive = |v: i32| v.max(0).unsigned_abs();
-            let mut light = natural;
-            light.c = light.c.saturating_sub(positive(e.c13));
-            light.n = light.n.saturating_sub(positive(e.n15));
-            light.h = light.h.saturating_sub(positive(e.h2));
+            let light = envelope_formula(pa, pb, linker);
+            let (envelope, isotope_share) = traced_envelope(&light.envelope(ENVELOPE_ISOTOPES));
             let (deuterium, heavy) = label_atoms(linker);
             let neutral = pa.mass() + pb.mass() + linker.intact;
             ChannelIon {

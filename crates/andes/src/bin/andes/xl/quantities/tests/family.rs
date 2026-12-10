@@ -12,6 +12,7 @@ use xl::crosslinker::LinkForm;
 use xl::sites::LinkSite;
 
 use super::*;
+use crate::xl::csms::{envelope_formula, pair_formula};
 
 #[derive(Parser, Debug)]
 struct Wrap {
@@ -330,8 +331,49 @@ fn the_heavy_channel_lies_four_deuterium_spacings_above_the_light_one() {
     );
     let at_minus_1 = heavy.model.at(-1) * total;
     assert!((at_minus_1 - (s1 * l[0] + s2 * l[1])).abs() < 1e-12);
-    assert_eq!(
-        heavy.envelope, light.envelope,
-        "the traced natural envelope of the two channels is one"
+    for (ion, linker) in ions.iter().zip(&f.members) {
+        let traced = traced_envelope(&envelope_formula(&a, &b, linker).envelope(ENVELOPE_ISOTOPES));
+        assert_eq!((&ion.envelope, ion.isotope_share), (&traced.0, traced.1));
+    }
+}
+
+/// A fixed heavy atom of a labelled reagent is fully enriched: it moves the monoisotope and
+/// adds no isotope spread, so each channel traces the envelope label-free quantification
+/// traces for its linker (`envelope_formula`), not that of its natural formula, which would
+/// spread the six 13C of DSA-13C6 over the envelope a second time.
+#[test]
+fn a_channel_traces_its_envelope_without_the_fixed_heavy_atoms_of_its_reagent() {
+    let runs = [
+        table(Vec::new(), &linker("DSA")),
+        table(Vec::new(), &linker("DSA-13C6")),
+    ];
+    let f = Family::of(&runs, &cli(&[]))
+        .expect("one family")
+        .expect("a family");
+    let (a, b) = (
+        peptide(b"LVNEVTEFAKTCVADESAENCDK", &[], None),
+        peptide(b"ALVLIAFAQYLQQCPFEDHVK", &[], None),
+    );
+    let ions = channel_ions(&a, &b, 3, &f);
+    assert_eq!(ions.len(), 2);
+    for (ion, linker) in ions.iter().zip(&f.members) {
+        let traced = traced_envelope(&envelope_formula(&a, &b, linker).envelope(ENVELOPE_ISOTOPES));
+        assert_eq!(
+            (&ion.envelope, ion.isotope_share),
+            (&traced.0, traced.1),
+            "{}",
+            linker.name
+        );
+    }
+    let natural =
+        traced_envelope(&pair_formula(&a, &b, &f.members[1]).envelope(ENVELOPE_ISOTOPES)).0;
+    let (light, heavy) = (&ions[0], &ions[1]);
+    assert_ne!(heavy.envelope, natural, "DSA-13C6 traced as natural carbon");
+    let mono_share = |ion: &ChannelIon| ion.envelope[0] * ion.isotope_share;
+    assert!(
+        mono_share(heavy) > mono_share(light),
+        "six fewer carbons that spread put more of the envelope on the monoisotope: {} vs {}",
+        mono_share(heavy),
+        mono_share(light)
     );
 }

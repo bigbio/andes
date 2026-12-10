@@ -209,6 +209,17 @@ fn a_labelled_reagent_family_is_refused_naming_the_flag_to_change() {
         &["--xl", "BS3; BS3-d4", "--label", "silac2"],
         "--xl does not support: --label",
     );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error=-1..3"],
+        "--isotope-error -1..3: DSS-d4 lies 4 isotope spacings above DSS, so a precursor of \
+         DSS picked at isotope offset +3 would also match DSS-d4 at offset -1",
+    );
+    rejected(
+        &["--xl", "DSA; DSA-13C6", "--lfq", "--isotope-error", "7..13"],
+        "--isotope-error 7..13: DSA-13C6 lies 6 isotope spacings above DSA",
+    );
+    accepted(&["--xl", "DSA; DSA-13C6", "--lfq"]);
+    accepted(&["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error=-1..2"]);
     accepted(&["--xl", "BS3; BS3-d4", "--isotope-error", "0..6"]);
     let mut cli = args(&["--xl", "BS3; BS3-d4", "--lfq"]);
     cli.sdrf_xl_split = Some("`comment[cross-linker]` declares DSS, DSS-d4".into());
@@ -285,6 +296,40 @@ fn a_labelled_reagent_family_is_refused_for_what_its_envelope_cannot_model() {
         ]),
         "--xl --lfq: DSS-d8 is a labelled form of DSS-d4, itself a labelled form of DSS",
     );
+    rejected_cli(
+        &family(&[
+            ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+            ("DSS-d8", dss.intact + 8.0, d4, Some("DSS-d4")),
+        ]),
+        "--xl --lfq: DSS-d8 is a labelled form of DSS-d4, itself a labelled form of DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS-d8a", dss.intact + 8.0, d4, Some("DSS-d4")),
+            ("DSS-d8b", dss.intact + 12.0, d4, Some("DSS-d4")),
+        ]),
+        "--xl --lfq: DSS-d8a is a labelled form of DSS-d4, itself a labelled form of DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            (
+                "DSS-c",
+                dss.intact + 16.09,
+                with(|c| {
+                    c.h -= 4;
+                    c.h2 += 4;
+                    c.c += 1;
+                }),
+                Some("DSS"),
+            ),
+        ]),
+        "--xl --lfq: DSS and DSS-c differ in more than their isotopes",
+    );
+    accepted_cli(&family(&[
+        ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+        ("DSS-d12", dss.intact + 12.0, d4, Some("DSS")),
+    ]));
     accepted_cli(&family(&[
         ("DSS", dss.intact, Some(light), Some("DSS")),
         ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),

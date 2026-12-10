@@ -172,12 +172,12 @@ pub(super) fn check_xl_family(cli: &Cli) -> Result<(), String> {
         return Ok(());
     };
     let linkers = &x.0;
+    check_label_chains(linkers)?;
     let families = xl::crosslinker::label_families(linkers);
     let Some(family) = families.first() else {
         return Ok(());
     };
     let members: Vec<&Crosslinker> = family.members.iter().map(|&i| &linkers[i]).collect();
-    check_label_chains(linkers)?;
     if families.len() > 1 {
         let all: Vec<String> = families
             .iter()
@@ -247,25 +247,31 @@ fn names(linkers: &[&Crosslinker]) -> String {
         .join(", ")
 }
 
-/// Refuses a declared linker that is a labelled form of another declared linker which is
-/// itself a labelled form: the forms of one reagent must all name the light reagent.
+/// Refuses a declared linker that is a labelled form of another labelled form, declared or in
+/// the bundled reagent table: the forms of one reagent must all name the light reagent.
 fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
+    let table = model::crosslinkers::bundled();
     for m in linkers {
-        let parent = m
+        let Some(l) = m
             .label_of
             .as_deref()
             .filter(|l| !l.eq_ignore_ascii_case(&m.name))
-            .and_then(|l| linkers.iter().find(|y| y.name.eq_ignore_ascii_case(l)));
-        if let Some(p) = parent {
-            if let Some(grand) = p
-                .label_of
-                .as_deref()
-                .filter(|g| !g.eq_ignore_ascii_case(&p.name))
-            {
+        else {
+            continue;
+        };
+        let parent = match linkers.iter().find(|y| y.name.eq_ignore_ascii_case(l)) {
+            Some(p) => Some((p.name.as_str(), p.label_of.as_deref())),
+            None => table
+                .find(l)
+                .or_else(|| table.find_xlmod(l))
+                .map(|r| (r.name.as_str(), r.label_of.as_deref())),
+        };
+        if let Some((p, Some(grand))) = parent {
+            if !grand.eq_ignore_ascii_case(p) {
                 return Err(format!(
-                    "--xl --lfq: {} is a labelled form of {}, itself a labelled form of {grand}; \
+                    "--xl --lfq: {} is a labelled form of {p}, itself a labelled form of {grand}; \
                      declare the forms of one light reagent in --xl (--config)",
-                    m.name, p.name
+                    m.name
                 ));
             }
         }
@@ -274,8 +280,9 @@ fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
 }
 
 /// Refuses a family member whose channel envelope cannot be built from its composition: none
-/// given, an 18O label, or a heavy isotope removed.
+/// given, an 18O label, a heavy isotope removed, or atoms other than the first member's.
 fn check_family_compositions(members: &[&Crosslinker]) -> Result<(), String> {
+    let mut first: Option<(&Crosslinker, model::crosslinkers::Elements)> = None;
     for m in members {
         let Some(c) = m.composition else {
             return Err(format!(
@@ -299,13 +306,27 @@ fn check_family_compositions(members: &[&Crosslinker]) -> Result<(), String> {
                 m.name
             ));
         }
+        match first {
+            None => first = Some((m, c)),
+            Some((f, fc)) if fc.natural() != c.natural() => {
+                return Err(format!(
+                    "--xl --lfq: {} and {} differ in more than their isotopes: counting each \
+                     heavy isotope as its element, their compositions are not the same atoms, \
+                     so they are not forms of one reagent; correct the composition or \
+                     `label_of` (--config), or search without --lfq",
+                    f.name, m.name
+                ));
+            }
+            Some(_) => {}
+        }
     }
     Ok(())
 }
 
 /// Refuses a family whose channels lie too far apart for one envelope, too close to be told
-/// apart, or at an isotope offset the search tries, where a precursor of one channel would
-/// also match the other channel's linker.
+/// apart, or `k` isotope spacings apart where two isotope offsets the search tries differ by
+/// `k`: a precursor of the lighter channel picked at the higher offset would also match the
+/// heavier channel's linker at the lower one.
 fn check_family_spacing(cli: &Cli, members: &[&Crosslinker]) -> Result<(), String> {
     use model::mass::ISOTOPE;
     let first = members[0];
@@ -336,19 +357,23 @@ fn check_family_spacing(cli: &Cli, members: &[&Crosslinker]) -> Result<(), Strin
                 ));
             }
             let k = (delta / ISOTOPE).round();
-            if let Some(o) = offsets.clone().map(f64::from).find(|&o| o.abs() == k) {
-                let range = format!("--isotope-error {}..{}", offsets.start(), offsets.end());
+            let (lo, hi) = (*offsets.start(), *offsets.end());
+            if k >= 1.0 && k <= f64::from(i16::from(hi) - i16::from(lo)) {
                 return Err(format!(
-                    "{}{range}: {} lies {k} isotope spacings above {}, so a precursor of one \
-                     channel would also match the other channel's linker at isotope offset \
-                     {o:+}; give --isotope-error a range without {k} and -{k}",
+                    "{}--isotope-error {lo}..{hi}: {} lies {k} isotope spacings above {}, so a \
+                     precursor of {} picked at isotope offset {:+} would also match {} at \
+                     offset {lo:+}; give --isotope-error a range whose ends differ by less \
+                     than {k}",
                     if cli.isotope_error.is_some() {
                         ""
                     } else {
                         "the --xl default "
                     },
                     b.name,
-                    a.name
+                    a.name,
+                    a.name,
+                    f64::from(lo) + k,
+                    b.name
                 ));
             }
         }

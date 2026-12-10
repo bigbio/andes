@@ -2329,12 +2329,13 @@ share in the weaker channel. Then:
 - `--mbr`, which is not supported for a family yet;
 - more than 5 forms;
 - a form defined by a mass alone, one with 18O, one whose composition removes heavy isotopes,
-  or a labelled form of a labelled form (from `--config`);
+  one whose atoms, counting each heavy isotope as its element, differ from another form's, or
+  a labelled form of a labelled form, declared or bundled (from `--config`);
 - forms more than 26 isotope spacings apart, which one envelope does not span, or less than
   half a spacing apart;
-- forms whose difference, in isotope spacings, is a precursor isotope offset the search tries
-  (`--isotope-error`, 0 to 2 by default), where a precursor of one channel would also match the
-  other form;
+- forms k isotope spacings apart when two precursor isotope offsets the search tries differ by
+  k (`--isotope-error`, 0 to 2 by default, so forms 1 or 2 spacings apart): a precursor of the
+  lighter form picked at the higher offset would also match the heavier form at the lower one;
 - `--lfq-tol` in Da;
 - an SDRF in which some files lack a form that others declare in `comment[cross-linker]`
   (`--sdrf`): files that each hold one form are separate samples cross-linked with one

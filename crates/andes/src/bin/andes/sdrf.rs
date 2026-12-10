@@ -28,9 +28,11 @@ pub struct SdrfSettings {
     pub dissociation: Option<ActivationMethod>,
     pub xl: Vec<String>,
     /// The cross-linkers each input file's rows declare: the file name the SDRF first gives
-    /// for it and the linker names, in the order of `data_files` (rows that name one input
-    /// file twice, as a raw file and its converted copy, are one file).
-    pub xl_files: Vec<(String, Vec<String>)>,
+    /// for it and the linkers, in the order the files first appear. Files are told apart by
+    /// the stem of their path, the key [`apply`] matches `--spectrum` inputs to the SDRF by, so
+    /// rows that name one input twice, as a raw file and its converted copy, are one file
+    /// whether or not the files lie next to the SDRF.
+    pub xl_files: Vec<(String, Vec<xl::crosslinker::Crosslinker>)>,
 }
 
 const DATA_FILE: &str = "comment[data file]";
@@ -199,24 +201,29 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
     let first = &rows[0];
     let mut data_files: Vec<PathBuf> = Vec::new();
     let mut data_names: Vec<String> = Vec::new();
-    let mut xl_files: Vec<(String, Vec<String>)> = Vec::new();
+    let mut xl_files: Vec<(String, Vec<xl::crosslinker::Crosslinker>)> = Vec::new();
+    let mut xl_stems: Vec<std::ffi::OsString> = Vec::new();
     for r in rows {
         let p = resolve_data_file(dir, &r.file);
-        let file = match data_files.iter().position(|f| *f == p) {
+        let stem = p.file_stem().unwrap_or(p.as_os_str()).to_os_string();
+        if !data_files.contains(&p) {
+            data_files.push(p);
+            data_names.push(r.file.clone());
+        }
+        let file = match xl_stems.iter().position(|f| *f == stem) {
             Some(i) => i,
             None => {
-                data_files.push(p);
-                data_names.push(r.file.clone());
+                xl_stems.push(stem);
                 xl_files.push((r.file.clone(), Vec::new()));
-                data_files.len() - 1
+                xl_stems.len() - 1
             }
         };
         for v in &r.xl {
             let x = xl::spec::from_sdrf(v, model::unimod::bundled())
                 .map_err(|e| format!("`{XL}`: {e}"))?;
-            let names = &mut xl_files[file].1;
-            if !names.iter().any(|n| n.eq_ignore_ascii_case(&x.name)) {
-                names.push(x.name);
+            let forms = &mut xl_files[file].1;
+            if !forms.iter().any(|f| f.name.eq_ignore_ascii_case(&x.name)) {
+                forms.push(x);
             }
         }
     }

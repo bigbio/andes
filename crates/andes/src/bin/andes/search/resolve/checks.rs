@@ -237,19 +237,26 @@ pub(super) fn check_xl_family(cli: &Cli) -> Result<(), String> {
 
 /// Refuses an SDRF file that declares some but not all of the family's forms: such a file
 /// does not hold the labelled channels of one sample. A file that declares none of them says
-/// nothing about the family.
+/// nothing about the family. A member is declared by a file when it answers to a name, alias
+/// or XLMOD accession of one of the file's cross-linkers, or when both name the same reagent
+/// of the bundled table, as a custom entry named `BS3` and the SDRF's `NT=BS3` do.
 fn check_sdrf_split(cli: &Cli, family: &str, members: &[&Crosslinker]) -> Result<(), String> {
-    let held = |names: &[String]| -> Vec<&str> {
+    let declares = |f: &Crosslinker, m: &Crosslinker| {
+        f.identifiers().any(|n| m.answers_to(n))
+            || f.bundled_reagents()
+                .any(|r| m.bundled_reagents().any(|q| q.name == r.name))
+    };
+    let held = |forms: &[Crosslinker]| -> Vec<&str> {
         members
             .iter()
+            .filter(|m| forms.iter().any(|f| declares(f, m)))
             .map(|m| m.name.as_str())
-            .filter(|m| names.iter().any(|n| n.eq_ignore_ascii_case(m)))
             .collect()
     };
     let short: Vec<(&str, Vec<&str>)> = cli
         .sdrf_xl_files
         .iter()
-        .map(|(file, names)| (file.as_str(), held(names)))
+        .map(|(file, forms)| (file.as_str(), held(forms)))
         .filter(|(_, held)| !held.is_empty() && held.len() < members.len())
         .collect();
     let Some((file, forms)) = short.first() else {
@@ -278,11 +285,12 @@ fn names(linkers: &[&Crosslinker]) -> String {
         .join(", ")
 }
 
-/// Refuses a declared linker that is a labelled form of another labelled form, declared or in
-/// the bundled reagent table: the forms of one reagent must all name the light reagent.
+/// Refuses a declared linker that is a labelled form of another labelled form, declared (named
+/// by its name, an alias or an XLMOD accession) or in the bundled reagent table: the forms of
+/// one reagent must all name the light reagent.
 fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
     let table = model::crosslinkers::bundled();
-    for m in linkers {
+    for (i, m) in linkers.iter().enumerate() {
         let Some(l) = m
             .label_of
             .as_deref()
@@ -290,8 +298,12 @@ fn check_label_chains(linkers: &[Crosslinker]) -> Result<(), String> {
         else {
             continue;
         };
-        let parent = match linkers.iter().find(|y| y.name.eq_ignore_ascii_case(l)) {
-            Some(p) => Some((p.name.as_str(), p.label_of.as_deref())),
+        let declared = linkers
+            .iter()
+            .enumerate()
+            .find(|&(j, y)| j != i && y.answers_to(l));
+        let parent = match declared {
+            Some((_, p)) => Some((p.name.as_str(), p.label_of.as_deref())),
             None => table
                 .find(l)
                 .or_else(|| table.find_xlmod(l))
@@ -356,8 +368,10 @@ fn check_family_compositions(members: &[&Crosslinker]) -> Result<(), String> {
 
 /// Refuses a family whose channels lie too far apart for one envelope, too close to be told
 /// apart, or `k` isotope spacings apart where two isotope offsets the search tries differ by
-/// `k`: a precursor of the lighter channel picked at the higher offset would also match the
-/// heavier channel's linker at the lower one.
+/// `k`, or where `k` or `-k` is itself an offset the search tries: a precursor of the lighter
+/// channel picked at the higher offset would also match the heavier channel's linker at the
+/// lower one, and a monoisotopic precursor of one channel would match the other channel's
+/// linker at offset `+k` or `-k`.
 fn check_family_spacing(cli: &Cli, members: &[&Crosslinker]) -> Result<(), String> {
     use model::mass::ISOTOPE;
     let first = members[0];
@@ -389,22 +403,42 @@ fn check_family_spacing(cli: &Cli, members: &[&Crosslinker]) -> Result<(), Strin
             }
             let k = (delta / ISOTOPE).round();
             let (lo, hi) = (*offsets.start(), *offsets.end());
-            if k >= 1.0 && k <= f64::from(i16::from(hi) - i16::from(lo)) {
+            let tried = |o: f64| offsets.clone().map(f64::from).any(|x| x == o);
+            let clash = if k >= 1.0 && k <= f64::from(i16::from(hi) - i16::from(lo)) {
+                Some(format!(
+                    "a precursor of {} picked at isotope offset {:+} would also match {} at \
+                     offset {lo:+}",
+                    a.name,
+                    f64::from(lo) + k,
+                    b.name
+                ))
+            } else if tried(k) {
+                Some(format!(
+                    "a precursor of {} picked at its monoisotopic peak would also match {} at \
+                     isotope offset {k:+}",
+                    b.name, a.name
+                ))
+            } else if tried(-k) {
+                Some(format!(
+                    "a precursor of {} picked at its monoisotopic peak would also match {} at \
+                     isotope offset {:+}",
+                    a.name, b.name, -k
+                ))
+            } else {
+                None
+            };
+            if let Some(clash) = clash {
                 return Err(format!(
-                    "{}--isotope-error {lo}..{hi}: {} lies {k} isotope spacings above {}, so a \
-                     precursor of {} picked at isotope offset {:+} would also match {} at \
-                     offset {lo:+}; give --isotope-error a range whose ends differ by less \
-                     than {k}",
+                    "{}--isotope-error {lo}..{hi}: {} lies {k} isotope spacings above {}, so \
+                     {clash}; give --isotope-error a range whose ends differ by less than {k} \
+                     and that holds neither {k} nor -{k}",
                     if cli.isotope_error.is_some() {
                         ""
                     } else {
                         "the --xl default "
                     },
                     b.name,
-                    a.name,
-                    a.name,
-                    f64::from(lo) + k,
-                    b.name
+                    a.name
                 ));
             }
         }

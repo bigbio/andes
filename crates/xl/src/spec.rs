@@ -336,13 +336,7 @@ fn declared_light(linkers: &[Crosslinker], i: usize) -> Option<String> {
     }
     let table = model::crosslinkers::bundled();
     let reagent = table.find(light)?;
-    let is_reagent = |x: &Crosslinker| {
-        std::iter::once(&x.name)
-            .chain(&x.aliases)
-            .chain(&x.xlmod)
-            .filter_map(|n| table.find(n).or_else(|| table.find_xlmod(n)))
-            .any(|r| r.name == reagent.name)
-    };
+    let is_reagent = |x: &Crosslinker| x.bundled_reagents().any(|r| r.name == reagent.name);
     others()
         .find(|x| x.label_of.is_none() && is_reagent(x))
         .map(|x| x.name.clone())

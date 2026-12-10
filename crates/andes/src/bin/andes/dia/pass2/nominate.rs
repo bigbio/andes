@@ -115,6 +115,7 @@ pub(crate) fn nominate(
         charge_support_summary(&support),
         pairs.len()
     );
+    let k0 = predicted_k0(table, &want, &siblings, predictors)?;
     let predicted = &*predicted;
     let fields = pin_fields(pin, &want)?;
     let layout = &predicted.ions;
@@ -161,6 +162,7 @@ pub(crate) fn nominate(
             },
             dia_llr: if sibling { TRANSFER_DIA_LLR } else { llr[i] },
             mobility: if sibling { f64::NAN } else { mobility_centre(sp.mobility_window) },
+            pred_k0: k0.get(r.form, charge),
             ions,
             seq: form.seq.as_str().into(),
             peptide: peptide.as_str().into(),
@@ -205,6 +207,47 @@ pub(crate) fn nominate(
     }
     out.extend(sibs);
     Ok(out)
+}
+
+/// Predicted 1/K0 (Vs/cm2) of the nominated (peptidoform, charge) pairs, sorted by pair.
+struct PairK0 {
+    pairs: Vec<(u32, u8)>,
+    k0: Vec<f32>,
+}
+
+impl PairK0 {
+    /// The prediction of `form` at `charge`; NaN when it has none.
+    fn get(&self, form: u32, charge: u8) -> f64 {
+        self.pairs
+            .binary_search(&(form, charge))
+            .map_or(f64::NAN, |k| f64::from(self.k0[k]))
+    }
+}
+
+/// Predicted 1/K0 of every nominated pair: the best rows `want` at their charge and the charge
+/// siblings `siblings` (index into `want`, charge), targets and decoys alike, each from its own
+/// sequence. Empty without a CCS source.
+fn predicted_k0(
+    table: &PinTable,
+    want: &[usize],
+    siblings: &[(usize, u8)],
+    predictors: &Predictors,
+) -> Result<PairK0, String> {
+    if !predictors.has_ccs() {
+        return Ok(PairK0 {
+            pairs: Vec::new(),
+            k0: Vec::new(),
+        });
+    }
+    let mut pairs: Vec<(u32, u8)> = want
+        .iter()
+        .map(|&i| (table.rows[i].form, table.rows[i].charge))
+        .chain(siblings.iter().map(|&(k, z)| (table.rows[want[k]].form, z)))
+        .collect();
+    pairs.par_sort_unstable();
+    pairs.dedup();
+    let k0 = predictors.predict_k0(&table.forms, &pairs)?;
+    Ok(PairK0 { pairs, k0 })
 }
 
 /// Predicted RT, its missing flag, Peptide, Proteins and SpecId of a PIN row.

@@ -18,6 +18,7 @@ fn nominee(decoy: bool, llr: f64, ions: Vec<(f64, f32)>) -> Nominee {
         apex_rt: 10.0,
         dia_llr: llr,
         mobility: f64::NAN,
+        pred_k0: f64::NAN,
         ions,
         seq: "PEPTIDEK".into(),
         peptide: "-.PEPTIDEK.-".into(),
@@ -405,8 +406,14 @@ fn xfer_column_marks_transferred_rows() {
             RowQuant::default(),
         ],
         frag_ppm: vec![7.0],
+        ms1_window: vec![(10.0, 2)],
+        mobility: None,
     };
     assert!(to_table(&noms, &p2).feature(XFER_COLUMN).is_none());
+    assert!(
+        to_table(&noms, &p2).feature("p2_im_err").is_none(),
+        "no mobility columns without a CCS source"
+    );
     noms[2].xfer = true;
     let t = to_table(&noms, &p2);
     assert_eq!(t.feature(XFER_COLUMN).unwrap(), &[0.0, 0.0, 1.0]);
@@ -1009,4 +1016,150 @@ fn quantity_window_widens_only_while_a_background_stays_measurable() {
     };
     let (_, win) = row_quantity(&wide, 4, 30, 2);
     assert_eq!(win, Some(26..35));
+}
+
+/// One MS1 scan at `rt_s` seconds of (m/z, intensity, 1/K0) peaks; without `with_mobility` the
+/// scan has no 1/K0 array.
+fn mobility_scan(
+    rt_s: f64,
+    peaks: &[(f64, f32, f32)],
+    with_mobility: bool,
+) -> model::scan::Ms1Scan {
+    model::scan::Ms1Scan {
+        rt: rt_s,
+        peaks: peaks.iter().map(|&(mz, i, _)| (mz, i)).collect(),
+        id: String::new(),
+        faims_cv: None,
+        mobility: if with_mobility {
+            peaks.iter().map(|&(_, _, k)| k).collect()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// Five MS1 scans around 10 min: a precursor at m/z 500 (charge 2) with its M0 (and, with
+/// `m1`, its M+1) at 1/K0 0.950, and a stronger M0-only interferer of the same m/z at 1.100.
+fn mobility_run(m1: bool, with_mobility: bool) -> Ms1RunIndex {
+    let mz1 = 500.0 + model::mass::ISOTOPE / 2.0;
+    let shape = [(-2.0f32, 1.0f32), (-1.0, 2.0), (0.0, 4.0), (1.0, 2.0), (2.0, 1.0)];
+    let scans = (0..5)
+        .map(|s| {
+            let mut peaks = Vec::new();
+            for &(d, w) in &shape {
+                peaks.push((500.0, 1000.0 * w, 0.950 + 0.001 * d));
+                if m1 {
+                    peaks.push((mz1, 600.0 * w, 0.950 + 0.001 * d));
+                }
+                peaks.push((500.0, 20000.0 * w, 1.100 + 0.001 * d));
+            }
+            mobility_scan(598.0 + s as f64, &peaks, with_mobility)
+        })
+        .collect();
+    Ms1RunIndex::new(scans)
+}
+
+#[test]
+fn apex_mobility_follows_the_isotope_pair_not_a_stronger_monoisotopic_interferer() {
+    let n = nominee(false, 20.0, vec![(300.0, 1.0)]);
+    let k0 = ms1::apex_mobility(&mobility_run(true, true), &n, 10.0, 10.0, 2).unwrap();
+    assert!((k0 - 0.950).abs() < 0.002, "{k0}");
+    assert!(ms1::apex_mobility(&mobility_run(false, true), &n, 10.0, 10.0, 2).is_none());
+    assert!(ms1::apex_mobility(&mobility_run(true, false), &n, 10.0, 10.0, 2).is_none());
+}
+
+/// `n` calibration pairs on `meas = 1.02 * pred - 0.01` with a small symmetric spread and
+/// every 20th pair (5 %) a gross outlier.
+fn k0_pairs(n: usize) -> Vec<(f64, f64)> {
+    (0..n)
+        .map(|i| {
+            let pred = 0.7 + 0.6 * i as f64 / n as f64;
+            let noise = (((i * 7919) % 101) as f64 / 100.0 - 0.5) * 0.01;
+            let outlier = match i % 40 {
+                0 => 0.15,
+                20 => -0.15,
+                _ => 0.0,
+            };
+            (pred, 1.02 * pred - 0.01 + noise + outlier)
+        })
+        .collect()
+}
+
+#[test]
+fn mobility_calibration_is_an_l1_line_robust_to_outliers() {
+    let c = mobility::calibrate(&k0_pairs(500)).unwrap();
+    assert!(c.linear);
+    assert!((c.a - 1.02).abs() < 0.005, "slope {}", c.a);
+    assert!((c.b + 0.01).abs() < 0.005, "offset {}", c.b);
+    assert!(c.sigma >= 0.002);
+}
+
+#[test]
+fn mobility_calibration_falls_back_to_an_offset_then_to_none() {
+    let c = mobility::calibrate(&k0_pairs(120)).unwrap();
+    assert!(!c.linear);
+    assert_eq!(c.a, 1.0);
+    assert!(mobility::calibrate(&k0_pairs(30)).is_none());
+}
+
+#[test]
+fn missing_mobility_rows_get_the_label_blind_median() {
+    let cal = mobility::K0Calibration {
+        a: 1.0,
+        b: 0.0,
+        sigma: 0.01,
+        linear: true,
+    };
+    let pred = [0.95, 0.95, 0.95, f64::NAN, 0.95];
+    let meas = [Some(0.96), Some(0.98), None, Some(0.95), Some(2.0)];
+    let (err, missing) = mobility::run_columns(&pred, &meas, Some(&cal));
+    assert!((err[0] - 1.0).abs() < 1e-4 && (err[1] - 3.0).abs() < 1e-4);
+    assert_eq!(err[4], 10.0, "the error is capped");
+    assert_eq!(err[2], 3.0, "median of 1, 3 and 10");
+    assert_eq!(err[3], err[2]);
+    assert_eq!(missing, vec![0.0f32, 0.0, 1.0, 1.0, 0.0]);
+    let (err, missing) = mobility::run_columns(&pred, &meas, None);
+    assert!(err.iter().all(|&e| e == 0.0) && missing.iter().all(|&m| m == 1.0));
+}
+
+#[test]
+fn mobility_columns_are_the_same_for_a_missing_target_and_a_missing_decoy() {
+    let mut noms: Vec<Nominee> = (0..60)
+        .map(|i| Nominee {
+            pred_k0: 0.95 + 0.002 * ((i % 3) as f64 - 1.0),
+            ..nominee(false, 20.0, vec![(300.0, 1.0)])
+        })
+        .collect();
+    noms.push(nominee(false, 20.0, vec![(300.0, 1.0)]));
+    noms.push(nominee(true, 20.0, vec![(300.0, 1.0)]));
+    let n = noms.len();
+    let mut p2 = Pass2 {
+        cols: COLUMNS
+            .iter()
+            .map(|&c| match c {
+                "p2_ok" => vec![1.0; n],
+                "p2_rtstar" => vec![10.0; n],
+                _ => vec![0.0; n],
+            })
+            .collect(),
+        joint: vec![vec![0.0; n]; crate::dia::joint::COLUMNS.len()],
+        quant: vec![RowQuant::default(); n],
+        frag_ppm: vec![10.0],
+        ms1_window: vec![(10.0, 2)],
+        mobility: None,
+    };
+    add_mobility(&noms, &mut p2, &[Some(mobility_run(true, true))]);
+    let [err, missing] = p2.mobility.clone().unwrap();
+    assert!(missing[..60].iter().all(|&m| m == 0.0));
+    assert_eq!(missing[60..].to_vec(), vec![1.0f32, 1.0]);
+    let mut present: Vec<f64> = err[..60].iter().map(|&e| f64::from(e)).collect();
+    let median = model::stats::median_mut(&mut present, model::stats::Even::Mean).unwrap();
+    assert!(median > 0.0);
+    assert_eq!(err[60], err[61], "target and decoy get the same value");
+    assert!((f64::from(err[60]) - median).abs() < 1e-6, "{} vs {median}", err[60]);
+    let t = to_table(&noms, &p2);
+    let names: Vec<&str> = t.features.iter().map(|(n, _)| n.as_str()).collect();
+    let at = names.len() - 2;
+    assert_eq!(&names[at..], &["p2_im_err", "p2_im_missing"]);
+    assert_eq!(t.feature("p2_im_missing").unwrap()[61], 1.0);
 }

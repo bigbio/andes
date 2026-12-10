@@ -38,6 +38,7 @@ mod anchor;
 mod apex;
 mod geometry;
 mod mixture;
+mod mobility;
 mod ms1;
 mod nominate;
 mod peak;
@@ -45,6 +46,7 @@ mod quantity;
 mod rt;
 mod siblings;
 use geometry::Geometry;
+pub(crate) use mobility::add_mobility;
 pub(crate) use nominate::nominate;
 pub(crate) use quantity::ms1_quantity;
 use quantity::row_quantity;
@@ -172,6 +174,9 @@ pub(crate) struct Nominee {
     pub(crate) dia_llr: f64,
     /// Centre (scan index) of the nominating scan's mobility window; NaN without one.
     pub(crate) mobility: f64,
+    /// Predicted 1/K0 (Vs/cm2) of the peptidoform at its charge, from its own sequence (decoys
+    /// too); NaN without a CCS source or for a form the source does not support.
+    pub(crate) pred_k0: f64,
     /// Top predicted fragments, (m/z, predicted intensity), most intense first.
     pub(crate) ions: Vec<(f64, f32)>,
     /// Residue letters without modifications.
@@ -291,6 +296,11 @@ pub(crate) struct Pass2 {
     pub(crate) quant: Vec<RowQuant>,
     /// Fragment m/z tolerance (ppm) each run was traced with, by run index.
     pub(crate) frag_ppm: Vec<f64>,
+    /// MS1 m/z tolerance (ppm) and MS1 scan half-window of each run's MS1 columns, by run index.
+    pub(crate) ms1_window: Vec<(f64, usize)>,
+    /// The [`mobility::COLUMNS`] (`p2_im_err`, `p2_im_missing`); `None` without a CCS source,
+    /// and then the table has no such columns.
+    pub(crate) mobility: Option<[Vec<f32>; 2]>,
 }
 
 /// Quantities of one row in its run (module doc).
@@ -1034,6 +1044,7 @@ pub(crate) fn extract(
     let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
     let n_runs = run_ends.len().max(1);
     let mut run_frag_ppm = Vec::with_capacity(n_runs);
+    let mut ms1_window = Vec::with_capacity(n_runs);
     for run in 0..n_runs {
         let run_spread = spread_ppm.get(run).copied().flatten();
         let frag_ppm = crate::dia::joint::tolerances_from_spread(run_spread).0;
@@ -1093,6 +1104,7 @@ pub(crate) fn extract(
         });
         let mut geo = geometry::from_width(p.width, p.present_ppm, ms1_per_cycle);
         let (terms, frag_sd, ms1_sd) = mass_model(run, &inp, &centre, run_ms1, &mut geo, p.n);
+        ms1_window.push((geo.ms1_ppm, geo.ms1_half));
         let half = geo.half;
         let per_win: Vec<WindowRows> = by_win
             .par_iter()
@@ -1243,6 +1255,8 @@ pub(crate) fn extract(
         joint,
         quant,
         frag_ppm: run_frag_ppm,
+        ms1_window,
+        mobility: None,
     }
 }
 
@@ -1320,10 +1334,14 @@ pub(crate) fn run(
     let shift = shift_ppm.first().copied().unwrap_or(0.0);
     let spread = spread_ppm.first().copied().flatten();
     let rt_cal = rt_cal.as_ref();
-    let p2 = extract_twice(&mut noms, spectra, run_ends, ms1, &shift_ppm, &spread_ppm);
+    let mut p2 = extract_twice(&mut noms, spectra, run_ends, ms1, &shift_ppm, &spread_ppm);
+    let ccs = predictors.has_ccs();
+    if ccs {
+        add_mobility(&noms, &mut p2, ms1);
+    }
     if let Some(out) = nominees_out {
         let t = std::time::Instant::now();
-        crate::dia::transfer::write_nominees_table(&out, &noms, shift, spread, rt_cal)?;
+        crate::dia::transfer::write_nominees_table(&out, &noms, shift, spread, rt_cal, ccs)?;
         log::info!(
             target: "dia",
             "pass 2: stored the nominees for the study [{:.2}s]",
@@ -1363,6 +1381,7 @@ pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass
             .iter()
             .zip(&p2.cols)
             .chain(crate::dia::joint::COLUMNS.iter().zip(&p2.joint))
+            .chain(p2.mobility.iter().flat_map(|c| mobility::COLUMNS.iter().zip(c.iter())))
             .map(|(n, v)| (n.to_string(), keep.iter().map(|&i| v[i]).collect()))
             .chain(noms.iter().any(|n| n.xfer).then(|| {
                 (

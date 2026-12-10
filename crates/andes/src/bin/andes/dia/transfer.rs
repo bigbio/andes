@@ -63,6 +63,9 @@ const MS1_SHIFT_KEY: &str = "andes.dia.ms1_shift_ppm";
 const RT_CAL_KEY: &str = "andes.dia.rt_calibration";
 /// Nominee-table metadata: `--dia-mobility-slices` of the run's search.
 const MOBILITY_SLICES_KEY: &str = "andes.dia.mobility_slices";
+/// Nominee-table metadata: whether a CCS source predicted the nominees' 1/K0 (`true` or
+/// `false`), so that the transfer adds the same mobility columns as the run's search.
+const CCS_KEY: &str = "andes.dia.predicted_k0";
 /// Nominee-table and pass-2-table metadata: a content hash of the table's rows.
 pub(crate) const STAMP_KEY: &str = "andes.dia.stamp";
 /// Transfer-table metadata: the study's run stems (one per line) the transfer was built from.
@@ -89,7 +92,7 @@ fn nominee_stamp(noms: &[Nominee]) -> String {
     for n in noms {
         h = fnv1a64_extend(h, n.spec_id.bytes().chain(n.peptide.bytes()));
         h = fnv1a64_extend(h, [u8::from(n.decoy), n.charge, u8::from(n.rt_missing)]);
-        for v in [n.prec_mz, n.pred_rt, n.raw_rt, n.apex_rt, n.dia_llr, n.mobility] {
+        for v in [n.prec_mz, n.pred_rt, n.raw_rt, n.apex_rt, n.dia_llr, n.mobility, n.pred_k0] {
             h = fnv1a64_extend(h, v.to_bits().to_le_bytes());
         }
         for &(mz, p) in &n.ions {
@@ -161,6 +164,8 @@ struct RunRead {
     ms1_shift_ppm: f64,
     rt_cal: Option<RtCalibration>,
     mobility_slices: usize,
+    /// A CCS source predicted the nominees' 1/K0 ([`CCS_KEY`]).
+    ccs: bool,
 }
 
 fn run_read(path: &Path) -> Result<RunRead, String> {
@@ -204,6 +209,9 @@ fn run_read(path: &Path) -> Result<RunRead, String> {
         mobility_slices: get(MOBILITY_SLICES_KEY)?
             .parse()
             .map_err(|_| format!("{}: unreadable {MOBILITY_SLICES_KEY}", path.display()))?,
+        ccs: get(CCS_KEY)?
+            .parse()
+            .map_err(|_| format!("{}: unreadable {CCS_KEY}", path.display()))?,
     })
 }
 
@@ -304,13 +312,15 @@ pub(crate) fn xfer_path(quant_dir: &Path, stem: &str) -> PathBuf {
 }
 
 /// Stores the nominees of a run with its spectrum file, its mobility slicing, its fragment and
-/// MS1 m/z shifts, its fragment mass-error spread, its andes-rt calibration and a content stamp.
+/// MS1 m/z shifts, its fragment mass-error spread, its andes-rt calibration, whether a CCS
+/// source predicted the nominees' 1/K0 (`ccs`) and a content stamp.
 pub(crate) fn write_nominees_table(
     out: &NomineesOut,
     noms: &[Nominee],
     shift_ppm: f64,
     spread_ppm: Option<f64>,
     rt_cal: Option<&RtCalibration>,
+    ccs: bool,
 ) -> Result<(), String> {
     let path = out.path;
     if let Some(dir) = path.parent() {
@@ -328,6 +338,7 @@ pub(crate) fn write_nominees_table(
         (MS1_SHIFT_KEY, format!("{}", out.ms1_shift_ppm)),
         (RT_CAL_KEY, encode_rt_cal(rt_cal)),
         (MOBILITY_SLICES_KEY, out.mobility_slices.to_string()),
+        (CCS_KEY, ccs.to_string()),
         (STAMP_KEY, nominee_stamp(noms)),
     ];
     write_nominees(
@@ -349,6 +360,7 @@ pub(crate) fn write_nominees_table(
                 apex_rt: n.apex_rt,
                 dia_llr: n.dia_llr,
                 mobility: n.mobility,
+                pred_k0: n.pred_k0,
                 xfer: n.xfer,
                 ions: &n.ions,
             }
@@ -392,6 +404,7 @@ fn nominees_of(
             apex_rt: if source.is_some() { f64::NAN } else { t.apex_rt[i] },
             dia_llr: if source.is_some() { TRANSFER_DIA_LLR } else { t.dia_llr[i] },
             mobility: t.mobility[i],
+            pred_k0: t.pred_k0[i],
             ions: t.ions(i).collect(),
             seq: t.seq[i].as_str().into(),
             peptide: t.peptide[i].as_str().into(),
@@ -688,7 +701,7 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     );
     let t_p2 = std::time::Instant::now();
     let idx = vec![Some(Ms1RunIndex::new(ms1))];
-    let p2 = crate::dia::pass2::extract(
+    let mut p2 = crate::dia::pass2::extract(
         &noms,
         &spectra,
         &[spectra.len()],
@@ -696,6 +709,9 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         &[read.shift_ppm],
         &[read.spread_ppm],
     );
+    if read.ccs {
+        crate::dia::pass2::add_mobility(&noms, &mut p2, &idx);
+    }
     drop(idx);
     drop(spectra);
     let table = crate::dia::pass2::to_table(&noms, &p2);
@@ -796,6 +812,7 @@ mod tests {
             apex_rt: vec![12.5],
             dia_llr: vec![30.0],
             mobility: vec![f64::NAN],
+            pred_k0: vec![0.95],
             xfer: vec![false],
             ion_off: vec![0, 1],
             ion_mz: vec![300.0],
@@ -809,6 +826,7 @@ mod tests {
         assert!(x[0].apex_rt.is_nan());
         assert_eq!(&*x[0].spec_id, "xfer_run02_s_9_1");
         assert_eq!(x[0].ions, vec![(300.0, 1.0)]);
+        assert_eq!((own[0].pred_k0, x[0].pred_k0), (0.95, 0.95));
         assert!(!crate::dia::pass2::confident(&x[0]) && !crate::dia::pass2::null_member(&x[0]));
         assert!(crate::dia::pass2::null_member(&own[0]));
     }
@@ -828,6 +846,7 @@ mod tests {
             apex_rt: vec![pred],
             dia_llr: vec![30.0],
             mobility: vec![f64::NAN],
+            pred_k0: vec![f64::NAN],
             xfer: vec![false],
             ion_off: vec![0, 1],
             ion_mz: vec![300.0],
@@ -893,6 +912,7 @@ mod tests {
             apex_rt: rt,
             dia_llr,
             mobility: f64::NAN,
+            pred_k0: f64::NAN,
             ions: vec![(300.0, 1.0)],
             seq: "PEPTIDEK".into(),
             peptide: "-.PEPTIDEK.-".into(),
@@ -931,7 +951,7 @@ mod tests {
             ..nominee(20.0)
         };
         let noms = [nominee(20.0), sibling(false), sibling(true), decoy_own];
-        write_nominees_table(&out, &noms, 0.0, None, None).unwrap();
+        write_nominees_table(&out, &noms, 0.0, None, None, false).unwrap();
         let t = read_nominees(&path, None).unwrap();
         let back = nominees_of(&t, None, None);
         assert_eq!(back.iter().map(|n| n.xfer).collect::<Vec<_>>(), [false, true, true, false]);
@@ -957,7 +977,7 @@ mod tests {
             mobility_slices: 3,
             ms1_shift_ppm: -9.25,
         };
-        write_nominees_table(&out, &[nominee(rt)], 1.5, Some(4.25), None).unwrap();
+        write_nominees_table(&out, &[nominee(rt)], 1.5, Some(4.25), None, true).unwrap();
         let pin = quant_dir.join(format!("{stem}.pin"));
         std::fs::write(&pin, format!("SpecId\tLabel\n{stem}/s_9_1\t1\n")).unwrap();
         let table = Pass2Table {
@@ -994,6 +1014,7 @@ mod tests {
         assert_eq!(r.spread_ppm, Some(4.25));
         assert_eq!(r.ms1_shift_ppm, -9.25);
         assert!(r.rt_cal.is_none());
+        assert!(r.ccs);
         assert!(r.spectrum.ends_with("run01.mzML"));
     }
 

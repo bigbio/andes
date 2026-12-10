@@ -8,6 +8,11 @@ use quant::Ms1RunIndex;
 
 use super::{ms1_quantity, pearson, Nominee, MS1_ISOTOPES, PPM_SCALE, SECS_PER_MIN};
 
+/// Width (Vs/cm2) of the 1/K0 bins of the profiles of [`apex_mobility`], about one native TIMS
+/// scan.
+const K0_BIN: f64 = 0.001;
+/// Width (bins of [`K0_BIN`]) of the box that smooths each 1/K0 profile of [`apex_mobility`].
+const K0_BOX_BINS: usize = 5;
 
 /// Most intense positive peak `(m/z, intensity)` within `tol_ppm` of `mz` in MS1 scan `s`;
 /// `None` when `mz` is not positive or no positive peak lies in the window.
@@ -127,6 +132,132 @@ pub(super) fn ms1_row_quantity(
     ms1_quantity(&mono, &m1, 0..mono.len())
 }
 
+/// The `2 * ms1_half + 1` MS1 scans centred on the first scan at or after `rt_star` (minutes),
+/// clamped to the run (an edge scan repeats); empty for a run without MS1 scans.
+fn scans_around(ms1: &Ms1RunIndex, rt_star: f64, ms1_half: usize) -> Vec<usize> {
+    let len = ms1.len();
+    if len == 0 {
+        return Vec::new();
+    }
+    let rt_s = rt_star * SECS_PER_MIN;
+    let (mut lo, mut hi) = (0usize, len);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if ms1.rt(mid) < rt_s {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let c1 = lo;
+    (0..=2 * ms1_half)
+        .map(|d| c1.saturating_add(d).saturating_sub(ms1_half).min(len - 1))
+        .collect()
+}
+
+/// Adds to `out` the (1/K0 bin, intensity) of every positive peak of one MS1 scan within
+/// `tol_ppm` of `mz`; `k0` holds the 1/K0 of each of the m/z-sorted `peaks`.
+fn mobility_peaks(
+    peaks: &[(f64, f32)],
+    k0: &[f32],
+    mz: f64,
+    tol_ppm: f64,
+    out: &mut Vec<(i64, f64)>,
+) {
+    let tol = mz * tol_ppm * PPM_SCALE.recip();
+    let lo = peaks.partition_point(|p| p.0 < mz - tol);
+    for (p, &k) in peaks[lo..]
+        .iter()
+        .zip(&k0[lo..])
+        .take_while(|(p, _)| p.0 <= mz + tol)
+    {
+        if p.1.is_finite() && p.1 > 0.0 && k.is_finite() && k > 0.0 {
+            out.push(((f64::from(k) / K0_BIN).floor() as i64, f64::from(p.1)));
+        }
+    }
+}
+
+/// Intensity profile of `peaks` (1/K0 bin, intensity) over `n_bins` bins from bin `first`,
+/// smoothed by a centred box of [`K0_BOX_BINS`] bins (bins outside the profile count as 0).
+fn smoothed_profile(peaks: &[(i64, f64)], first: i64, n_bins: usize) -> Vec<f64> {
+    let mut raw = vec![0.0f64; n_bins];
+    for &(b, v) in peaks {
+        if let Some(slot) = usize::try_from(b - first).ok().and_then(|k| raw.get_mut(k)) {
+            *slot += v;
+        }
+    }
+    let reach = K0_BOX_BINS / 2;
+    (0..n_bins)
+        .map(|k| {
+            let window = &raw[k.saturating_sub(reach)..(k + reach + 1).min(n_bins)];
+            window.iter().sum::<f64>() / K0_BOX_BINS as f64
+        })
+        .collect()
+}
+
+/// Measured apex 1/K0 (Vs/cm2) of nominee `n` in the MS1 scans of [`ms1_columns`] around
+/// `rt_star` (minutes): the monoisotopic (M0) and M+1 peaks within `ms1_ppm` of their m/z give
+/// two intensity profiles over 1/K0 bins of [`K0_BIN`], each smoothed by a box of
+/// [`K0_BOX_BINS`] bins; their geometric mean per bin is high only where both isotopes are, so
+/// an interferer of the same m/z without the M+1 does not pull it. Returns the
+/// intensity-weighted centroid of that combined profile over the bins around its maximum that
+/// stay at or above half of it. Scans without a 1/K0 per peak are skipped; `None` when M0 or
+/// M+1 has no peak, or the combined profile is empty.
+pub(super) fn apex_mobility(
+    ms1: &Ms1RunIndex,
+    n: &Nominee,
+    rt_star: f64,
+    ms1_ppm: f64,
+    ms1_half: usize,
+) -> Option<f64> {
+    if !rt_star.is_finite() || !n.prec_mz.is_finite() || n.prec_mz <= 0.0 {
+        return None;
+    }
+    let m1_mz = n.prec_mz + ISOTOPE / f64::from(n.charge.max(1));
+    let mut scans = scans_around(ms1, rt_star, ms1_half);
+    scans.dedup();
+    let (mut m0, mut m1): (Vec<(i64, f64)>, Vec<(i64, f64)>) = (Vec::new(), Vec::new());
+    for s in scans {
+        let (peaks, k0) = (ms1.peaks(s), ms1.mobility(s));
+        if k0.len() != peaks.len() {
+            continue;
+        }
+        mobility_peaks(peaks, k0, n.prec_mz, ms1_ppm, &mut m0);
+        mobility_peaks(peaks, k0, m1_mz, ms1_ppm, &mut m1);
+    }
+    if m0.is_empty() || m1.is_empty() {
+        return None;
+    }
+    let reach = (K0_BOX_BINS / 2) as i64;
+    let first = m0.iter().chain(&m1).map(|p| p.0).min()? - reach;
+    let last = m0.iter().chain(&m1).map(|p| p.0).max()? + reach;
+    let n_bins = usize::try_from(last - first).ok()? + 1;
+    let p0 = smoothed_profile(&m0, first, n_bins);
+    let p1 = smoothed_profile(&m1, first, n_bins);
+    let both: Vec<f64> = p0.iter().zip(&p1).map(|(a, b)| (a * b).sqrt()).collect();
+    let (top, &max) = both
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))?;
+    if !max.is_finite() || max <= 0.0 {
+        return None;
+    }
+    let half = max * 0.5;
+    let (mut lo, mut hi) = (top, top);
+    while lo > 0 && both[lo - 1] >= half {
+        lo -= 1;
+    }
+    while hi + 1 < n_bins && both[hi + 1] >= half {
+        hi += 1;
+    }
+    let (mut sum, mut moment) = (0.0f64, 0.0f64);
+    for (k, &v) in both.iter().enumerate().take(hi + 1).skip(lo) {
+        sum += v;
+        moment += v * ((first + k as i64) as f64 + 0.5) * K0_BIN;
+    }
+    (sum > 0.0).then_some(moment / sum)
+}
+
 /// MS1 columns at the fragment apex: (log intensity, isotopes seen, apex offset, trace corr,
 /// isotope-envelope cosine, monoisotopic mass error in units of `ms1_sd`), using tolerance
 /// `ms1_ppm` and scan half-window `ms1_half`.
@@ -142,24 +273,10 @@ pub(super) fn ms1_columns(
     ms1_half: usize,
 ) -> [f64; 6] {
     let ppm_fallback = ms1_ppm / ms1_sd;
-    let len = ms1.len();
-    if len == 0 {
+    if ms1.is_empty() {
         return [0.0, 0.0, 0.0, 0.0, 0.0, ppm_fallback];
     }
-    let rt_s = rt_star * SECS_PER_MIN;
-    let (mut lo, mut hi) = (0usize, len);
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if ms1.rt(mid) < rt_s {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    let c1 = lo;
-    let scans: Vec<usize> = (0..=2 * ms1_half)
-        .map(|d| c1.saturating_add(d).saturating_sub(ms1_half).min(len - 1))
-        .collect();
+    let scans = scans_around(ms1, rt_star, ms1_half);
     let z = f64::from(n.charge.max(1));
     let mono_peaks: Vec<Option<(f64, f64)>> = scans
         .iter()

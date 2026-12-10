@@ -1140,6 +1140,7 @@ mod tests {
             apex_rt,
             dia_llr,
             mobility: f64::NAN,
+            pred_k0: f64::NAN,
             ions,
             seq: "PEPTIDEK".into(),
             peptide: "-.PEPTIDEK.-".into(),

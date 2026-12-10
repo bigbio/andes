@@ -553,8 +553,10 @@ pub(crate) struct SearchArgs {
     ///
     /// Reads <BASE>.xl.tsv, <BASE>.xl.residue_pairs.tsv and <BASE>.xl.ppi.tsv, which hold the
     /// q-values of the matches, residue pairs and protein pairs of all runs together after
-    /// rescoring, and applies --xl-fdr to them instead of to this search's own q-values. The runs of that stage must be the
-    /// --spectrum inputs of this search, searched with the same database and settings.
+    /// rescoring. --xl-fdr applies to the q-values of the matches and residue pairs instead of
+    /// to this search's own; those of the protein pairs are written to the feature table. The
+    /// runs of that stage must be the --spectrum inputs of this search, searched with the same
+    /// database and settings.
     #[arg(
         long = "xl-cohort-fdr",
         value_name = "BASE",

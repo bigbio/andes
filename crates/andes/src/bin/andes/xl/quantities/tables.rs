@@ -71,7 +71,9 @@ fn precursor_key(lib: &Library, group: &Group, charge: u8, several: bool) -> Str
 
 /// The key of an elution group, unique in the feature table: the sites the group is reported
 /// with, and the position of the group when its peptide pair has several. The precursor keys
-/// of its ions are this key with their charge.
+/// of its ions are this key with their charge. Groups are formed among runs on one time
+/// scale, so the groups of a peptide pair in runs that are not aligned together always have
+/// different keys.
 fn elution_group_key(lib: &Library, group: &Group, several: bool) -> String {
     let sites = &lib.sites[group.sites()].key;
     if several {
@@ -81,11 +83,11 @@ fn elution_group_key(lib: &Library, group: &Group, several: bool) -> String {
     }
 }
 
-/// Whether the quantities of an elution group count toward its protein pair: the sites the
-/// group stands for (its first, when it is site-resolved; else every site its matches name)
-/// all link the same two proteins, and that protein pair's q-value is at or below `xl_fdr`.
-/// A group whose candidate sites name different protein pairs counts toward none of them.
-fn counts_toward_protein_pair(lib: &Library, group: &Group, xl_fdr: f64) -> bool {
+/// Whether the sites an elution group stands for (its first, when it is site-resolved; else
+/// every site its matches name) are all inter-protein links of the same two proteins. A group
+/// whose candidate sites name different protein pairs, or an intra-protein link, does not
+/// name one protein pair. The q-value of the protein pair does not enter.
+fn names_one_protein_pair(lib: &Library, group: &Group) -> bool {
     let reported = &lib.sites[group.sites()];
     let named = if group.resolved {
         &group.support[..1]
@@ -95,7 +97,7 @@ fn counts_toward_protein_pair(lib: &Library, group: &Group, xl_fdr: f64) -> bool
     named.iter().all(|s| {
         let sites = &lib.sites[s.sites];
         sites.link == LinkClass::Inter.name() && sites.protein_pair == reported.protein_pair
-    }) && reported.protein_pair_q.is_some_and(|q| q <= xl_fdr)
+    })
 }
 
 fn feature_row(
@@ -159,7 +161,7 @@ fn feature_row(
         residue_pair_q: sites.q,
         elution_group_key: elution_group_key(lib, group, several),
         protein_pair_q: sites.protein_pair_q,
-        protein_pair_member: counts_toward_protein_pair(lib, group, settings.xl_fdr),
+        protein_pair_unambiguous: names_one_protein_pair(lib, group),
         channel: None,
         label: None,
         channel_status: None,

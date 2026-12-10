@@ -34,15 +34,20 @@ use onnx_infer::predictors::form::{H2O, PROTON};
 use quant::Ms1RunIndex;
 use rayon::prelude::*;
 
-use crate::dia::rt::{PinTable, PredictedMs2, NONE};
+use crate::dia::rt::{PinTable, PredictedMs2, Predictors, NONE};
 
 mod anchor;
 mod mixture;
 mod quantity;
+mod siblings;
 use quantity::row_quantity;
 #[cfg(test)]
 use quantity::{fragment_quantity, fragment_sum, ion_areas, ion_correlations, recentred};
 pub(crate) use quantity::ms1_quantity;
+use siblings::{
+    at_supported_charges, charge_siblings, charge_support_summary, isolation_ranges, sibling_pairs,
+    supported_charges,
+};
 
 pub(crate) const TOP_IONS: usize = 12;
 const NOMINATE_MIN_LLR: f64 = -15.0;
@@ -284,7 +289,10 @@ fn best_rows(
 }
 
 /// The best pool row of every (run, peptidoform, charge) with `llr` above the nomination
-/// threshold. `llr` is the pool `dia_llr` of each PIN row of `table`.
+/// threshold, then the charge siblings of the nominated peptidoforms ([`charge_siblings`]) at
+/// the charges each run's confident targets support ([`supported_charges`]), each predicted by
+/// `predictors` only once nomination has chosen them. `llr` is the pool `dia_llr` of each PIN
+/// row of `table`.
 pub(crate) fn nominate(
     pin: &Path,
     spectra: &[Spectrum],
@@ -292,6 +300,7 @@ pub(crate) fn nominate(
     table: &PinTable,
     llr: &[f64],
     predicted: &mut PredictedMs2,
+    predictors: &Predictors,
 ) -> Result<Vec<Nominee>, String> {
     let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
     if !predicted.rt_raw.is_empty() && predicted.rt_raw.len() != table.forms.len() {
@@ -305,61 +314,86 @@ pub(crate) fn nominate(
     let want = best_rows(table, llr, &run_of);
     predicted.keep_only(want.iter().map(|&i| (table.rows[i].form, table.rows[i].charge)));
     crate::memory::release_free_memory();
+    let support = supported_charges(table, &want, llr, &run_of);
+    let siblings = charge_siblings(table, &want, &run_of, &isolation_ranges(spectra, run_ends));
+    let siblings = at_supported_charges(table, &want, &run_of, &support, siblings);
+    let pairs = sibling_pairs(table, &want, &siblings, |f, z| predicted.get(f, z).is_some());
+    let values = predictors.predict_ms2(&table.forms, &pairs)?;
+    predicted.extend(&pairs, values);
+    log::info!(
+        target: "dia",
+        "pass 2: {} charge siblings in a window at a supported charge ({}), {} predicted",
+        siblings.len(),
+        charge_support_summary(&support),
+        pairs.len()
+    );
     let predicted = &*predicted;
     let fields = pin_fields(pin, &want)?;
     let layout = &predicted.ions;
-    let out = want
-        .par_iter()
-        .zip(fields.into_par_iter())
-        .map(|(&i, (pred_rt, rt_missing, peptide, proteins, spec_id))| {
-            let r = &table.rows[i];
-            let (form, mass) = &table.forms[r.form as usize];
-            let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
-            let mut ions: Vec<(f64, f32)> = Vec::new();
-            if let Some(pred) = predicted.get(r.form, r.charge) {
-                let mut prefix = mass.nterm;
-                for site in 0..mass.res.len().saturating_sub(1) {
-                    prefix += mass.res[site];
-                    for (k, &(is_b, z)) in layout.iter().enumerate() {
-                        if z > r.charge {
-                            continue;
-                        }
-                        let neutral = if is_b { prefix } else { total - prefix + H2O };
-                        let mz = (neutral + f64::from(z) * PROTON) / f64::from(z);
-                        let p = pred.get(site * layout.len() + k).copied().unwrap_or(0.0);
-                        ions.push((mz, if p > 0.0 { p } else { 0.0 }));
+    let build = |i: usize, charge: u8, sibling: bool, f: &PinFields| {
+        let (pred_rt, rt_missing, peptide, proteins, spec_id) = f;
+        let r = &table.rows[i];
+        let (form, mass) = &table.forms[r.form as usize];
+        let total: f64 = mass.res.iter().sum::<f64>() + mass.nterm;
+        let mut ions: Vec<(f64, f32)> = Vec::new();
+        if let Some(pred) = predicted.get(r.form, charge) {
+            let mut prefix = mass.nterm;
+            for site in 0..mass.res.len().saturating_sub(1) {
+                prefix += mass.res[site];
+                for (k, &(is_b, z)) in layout.iter().enumerate() {
+                    if z > charge {
+                        continue;
                     }
+                    let neutral = if is_b { prefix } else { total - prefix + H2O };
+                    let mz = (neutral + f64::from(z) * PROTON) / f64::from(z);
+                    let p = pred.get(site * layout.len() + k).copied().unwrap_or(0.0);
+                    ions.push((mz, if p > 0.0 { p } else { 0.0 }));
                 }
-                ions.sort_by(|a, b| b.1.total_cmp(&a.1));
-                ions.truncate(TOP_IONS);
-                ions.shrink_to_fit();
             }
-            let sp = &spectra[r.spec as usize];
-            Nominee {
-                run: run_of(r.spec as usize) as u32,
-                charge: r.charge,
-                decoy: r.decoy,
-                prec_mz: (total + H2O) / f64::from(r.charge) + PROTON,
-                pred_rt,
-                rt_missing,
-                raw_rt: predicted
-                    .rt_raw
-                    .get(r.form as usize)
-                    .map_or(f64::NAN, |&v| f64::from(v)),
-                apex_rt: sp.rt_seconds.unwrap_or(0.0) / 60.0,
-                dia_llr: llr[i],
-                mobility: mobility_centre(sp.mobility_window),
-                ions,
-                seq: form.seq.as_str().into(),
-                peptide: peptide.into(),
-                proteins: proteins.into(),
-                spec_id: spec_id.into(),
-                xfer: false,
-                anchor_rt: f64::NAN,
-            }
-        })
+            ions.sort_by(|a, b| b.1.total_cmp(&a.1));
+            ions.truncate(TOP_IONS);
+            ions.shrink_to_fit();
+        }
+        let sp = &spectra[r.spec as usize];
+        Nominee {
+            run: run_of(r.spec as usize) as u32,
+            charge,
+            decoy: r.decoy,
+            prec_mz: (total + H2O) / f64::from(charge) + PROTON,
+            pred_rt: *pred_rt,
+            rt_missing: *rt_missing,
+            raw_rt: predicted
+                .rt_raw
+                .get(r.form as usize)
+                .map_or(f64::NAN, |&v| f64::from(v)),
+            apex_rt: if sibling { f64::NAN } else { sp.rt_seconds.unwrap_or(0.0) / 60.0 },
+            dia_llr: if sibling { TRANSFER_DIA_LLR } else { llr[i] },
+            mobility: if sibling { f64::NAN } else { mobility_centre(sp.mobility_window) },
+            ions,
+            seq: form.seq.as_str().into(),
+            peptide: peptide.as_str().into(),
+            proteins: proteins.as_str().into(),
+            spec_id: if sibling {
+                format!("zsib{charge}_{spec_id}").into()
+            } else {
+                spec_id.as_str().into()
+            },
+            xfer: sibling,
+            anchor_rt: f64::NAN,
+        }
+    };
+    let mut out: Vec<Nominee> = want
+        .par_iter()
+        .zip(fields.par_iter())
+        .map(|(&i, f)| build(i, table.rows[i].charge, false, f))
         .filter(|n| !n.ions.is_empty())
         .collect();
+    let sibs: Vec<Nominee> = siblings
+        .par_iter()
+        .map(|&(k, z)| build(want[k], z, true, &fields[k]))
+        .filter(|n| !n.ions.is_empty())
+        .collect();
+    out.extend(sibs);
     Ok(out)
 }
 
@@ -1241,19 +1275,28 @@ pub(crate) fn extract(
 /// Nominates, extracts and writes `<pin>.dia_pass2.parquet` beside the PIN. With
 /// `nominees_out` (study mode), the nominees are also stored for the study's candidate
 /// transfer (`dia_xfer`). The pool table and the kept predictions are only needed to
-/// nominate, so they are taken by value and freed before the extraction.
+/// nominate, so they are taken by value and freed before the extraction; `predictions` pairs
+/// them with the predictors that made them, which predict the charge siblings.
 pub(crate) fn run(
     pin: &Path,
     spectra: &[Spectrum],
     run_ends: &[usize],
     ms1: &[Option<Ms1RunIndex>],
     pool: crate::dia::llr::PoolScores,
-    predicted: PredictedMs2,
+    predictions: (PredictedMs2, &Predictors),
     nominees_out: Option<crate::dia::transfer::NomineesOut>,
 ) -> Result<output::dia::pass2::Pass2Table, String> {
     let t0 = std::time::Instant::now();
-    let mut predicted = predicted;
-    let noms = nominate(pin, spectra, run_ends, &pool.table, &pool.llr, &mut predicted)?;
+    let (mut predicted, predictors) = predictions;
+    let noms = nominate(
+        pin,
+        spectra,
+        run_ends,
+        &pool.table,
+        &pool.llr,
+        &mut predicted,
+        predictors,
+    )?;
     let shift_ppm = pool.shift_ppm.clone();
     let rt_cal = predicted.rt_cal.first().cloned().flatten();
     drop(pool);

@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use model::Spectrum;
 use search::crosslinks::{Csm, PeptideHit, XlCandidates, XlPeptide, XlSpectrumResult};
@@ -509,51 +509,61 @@ fn fmt_q(q: Option<f64>) -> String {
 /// Write the residue-pair and protein-pair tables; `title_of` names the spectrum of the CSM
 /// at a `csm_rows` value.
 pub(crate) fn write_levels(
-    rp_path: &PathBuf,
-    ppi_path: &PathBuf,
+    rp_path: &Path,
+    ppi_path: &Path,
     l: &Levels,
     title_of: &dyn Fn(usize) -> String,
 ) -> std::io::Result<()> {
-    let mut w = std::io::BufWriter::new(std::fs::File::create(rp_path)?);
-    writeln!(
-        w,
-        "residue_pair\tclass\tlink\tscore\tq_value\tq_value_min2\tn_csms\tbest_spectrum"
-    )?;
-    for (g, (q, q2)) in l.rp.iter().zip(l.rp_q.iter().zip(&l.rp_q2)) {
+    output::write_atomic(rp_path, |tmp| {
+        let mut w = std::io::BufWriter::new(std::fs::File::create(tmp)?);
         writeln!(
             w,
-            "{}\t{}\t{}\t{:.4}\t{}\t{}\t{}\t{}",
-            g.key,
-            g.class.name(),
-            g.link.name(),
-            g.score,
-            fmt_q(*q),
-            fmt_q(*q2),
-            g.n_csms,
-            title_of(l.csm_rows[g.best])
+            "residue_pair\tclass\tlink\tscore\tq_value\tq_value_min2\tn_csms\tbest_spectrum"
         )?;
-    }
-    w.flush()?;
-    let mut w = std::io::BufWriter::new(std::fs::File::create(ppi_path)?);
-    writeln!(
-        w,
-        "protein_pair\tclass\tlink\tscore\tq_value\tn_residue_pairs\tn_csms\tbest_spectrum"
-    )?;
-    for (g, q) in l.ppi.iter().zip(&l.ppi_q) {
+        for (g, (q, q2)) in l.rp.iter().zip(l.rp_q.iter().zip(&l.rp_q2)) {
+            writeln!(
+                w,
+                "{}\t{}\t{}\t{:.4}\t{}\t{}\t{}\t{}",
+                g.key,
+                g.class.name(),
+                g.link.name(),
+                g.score,
+                fmt_q(*q),
+                fmt_q(*q2),
+                g.n_csms,
+                title_of(l.csm_rows[g.best])
+            )?;
+        }
+        w.flush()
+    })
+    .map_err(|e| in_file(rp_path, e))?;
+    output::write_atomic(ppi_path, |tmp| {
+        let mut w = std::io::BufWriter::new(std::fs::File::create(tmp)?);
         writeln!(
             w,
-            "{}\t{}\t{}\t{:.4}\t{}\t{}\t{}\t{}",
-            g.key,
-            g.class.name(),
-            g.link.name(),
-            g.score,
-            fmt_q(*q),
-            g.n_members,
-            g.n_csms,
-            title_of(l.csm_rows[l.rp[g.best].best])
+            "protein_pair\tclass\tlink\tscore\tq_value\tn_residue_pairs\tn_csms\tbest_spectrum"
         )?;
-    }
-    w.flush()
+        for (g, q) in l.ppi.iter().zip(&l.ppi_q) {
+            writeln!(
+                w,
+                "{}\t{}\t{}\t{:.4}\t{}\t{}\t{}\t{}",
+                g.key,
+                g.class.name(),
+                g.link.name(),
+                g.score,
+                fmt_q(*q),
+                g.n_members,
+                g.n_csms,
+                title_of(l.csm_rows[l.rp[g.best].best])
+            )?;
+        }
+        w.flush()
+    })
+    .map_err(|e| in_file(ppi_path, e))
+}
+
+fn in_file(path: &Path, e: std::io::Error) -> std::io::Error {
+    std::io::Error::new(e.kind(), format!("cannot write {}: {e}", path.display()))
 }
 
 #[cfg(test)]

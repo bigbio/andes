@@ -41,6 +41,12 @@ class Peptidoform(unittest.TestCase):
         self.assertEqual(conv.to_proforma("A[UNIMOD:1]PEPK")[1], "[Acetyl]-APEPK")
         self.assertEqual(conv.to_proforma("S[+42.01057]PEPK")[1], "[Acetyl]-SPEPK")
 
+    def test_nterm_prefix_form(self):
+        self.assertEqual(conv.to_proforma("[UNIMOD:1]-AAAAGAAGGR"), ("AAAAGAAGGR", "[Acetyl]-AAAAGAAGGR"))
+        self.assertEqual(conv.to_proforma("[UNIMOD:1]-M[UNIMOD:35]PEPK")[1], "[Acetyl]-M[Oxidation]PEPK")
+        with self.assertRaises(ValueError):
+            conv.to_proforma("[UNIMOD:1]-")
+
     def test_summed_first_residue_delta_is_split(self):
         self.assertEqual(conv.to_proforma("C[+99.03203]PEPK")[1], "[Acetyl]-C[Carbamidomethyl]PEPK")
         self.assertEqual(conv.to_proforma("M[+58.00548]PEPK")[1], "[Acetyl]-M[Oxidation]PEPK")

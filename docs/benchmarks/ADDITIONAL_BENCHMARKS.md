@@ -40,7 +40,7 @@ From [Label-free quantification, ProteoBench](lfq.md#proteobench).
 
 Setup: "Quant LFQ DDA ion" modules, six runs each: QExactive (PXD028735, Q Exactive HF-X) and
 Astral (PXD070049, 15 min, 50 ng); human/yeast/E. coli at known A:B ratios. andes `09e1c00d`,
-2026-11-05, defaults (`--predict rt`), Percolator through `--rescore` (seed 42), scored with
+2026-11-05, defaults (`--predict rt`), Percolator 3.7.1 through `--rescore` (seed 42), scored with
 `proteobench` 0.18.6 ("Custom" format via [`proteobench/andes_to_proteobench.py`](proteobench/)).
 Quantity: `quantity_normalized` (run loading and gradient drift removed) unless a row says raw.
 Cells read precursors ≥ 3 runs / median |ε| / E. coli |ε| / CV.
@@ -70,6 +70,28 @@ Cells read precursors ≥ 3 runs / median |ε| / E. coli |ε| / CV.
 - The `--predict` rows are from 2026-10-21 at `a27a72c`, before the extraction change of #240.
 - Raw `quantity` is less accurate than most leaderboard submissions; normalisation differs between
   tools, so the |ε| column does not compare extraction alone.
+
+### Native rescoring against Percolator 3.7.1 (2026-12-03)
+
+Setup: both modules re-run on the vendor `.raw` files with the same defaults and seed 42, rescored
+by native `--rescore` and, as the control, by Percolator 3.7.1 through the external backend of main
+`e5f31b86`; `proteobench` 0.18.6. Cells read precursors ≥ 3 runs / median |ε| / E. coli |ε| / CV.
+
+| view | QExactive, native | QExactive, 3.7.1 | Astral, native | Astral, 3.7.1 |
+|---|---|---|---|---|
+| default | 63,229 / 0.159 / 0.239 / 0.111 | 63,525 / 0.161 / 0.249 / 0.112 | 36,438 / 0.174 / 0.249 / 0.095 | 36,713 / 0.174 / 0.251 / 0.095 |
+| precursors in ≥ 1 run / all 6 runs | 79,226 / 35,567 | 79,271 / 36,002 | 48,307 / 19,310 | 48,480 / 19,545 |
+
+Native views at the same build: raw `quantity` 63,229 / 0.224 / 0.298 / 0.242 (QExactive) and
+36,438 / 0.191 / 0.232 / 0.096 (Astral); transfer q ≤ 0.05 72,652 / 0.175 / 0.404 / 0.127 and
+44,666 / 0.194 / 0.337 / 0.117; identified rows only 52,192 / 0.152 / 0.204 / 0.102 and
+31,608 / 0.169 / 0.232 / 0.086.
+
+- Native rescoring reports 0.5-0.7 % fewer precursors in ≥ 3 runs and 1.2 % fewer in all six runs,
+  at equal or lower error on both modules. One seed per arm.
+- Precursors in all six runs are lower than the 2026-11-05 table (41,370 / 24,393) with either
+  rescorer, so that drop comes from changes on main since `09e1c00d`, not from the rescoring. The
+  table above keeps the `09e1c00d` values until it is re-run in full.
 
 ### Against the ProteoBench leaderboard
 

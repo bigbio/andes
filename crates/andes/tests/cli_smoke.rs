@@ -668,48 +668,6 @@ fn rescore_native_is_an_unknown_flag() {
 }
 
 #[test]
-fn native_rejects_a_percolator_image_without_docker() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let out = base_cmd(
-        "test-fixtures/test.mgf.gz",
-        "test-fixtures/BSA.fasta",
-        &dir.path().join("out.pin"),
-    )
-    .args(["--rescore", "--percolator-image", "example/percolator:1"])
-    .output()
-    .expect("run andes");
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("--percolator-image has no effect without --percolator-docker"),
-        "stderr: {stderr}"
-    );
-    assert!(!dir.path().join("out.pin").exists());
-}
-
-#[test]
-fn native_rejects_percolator_args() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let out = base_cmd(
-        "test-fixtures/test.mgf.gz",
-        "test-fixtures/BSA.fasta",
-        &dir.path().join("out.pin"),
-    )
-    .args(["--rescore", "--percolator-args", "--testFDR 0.05"])
-    .output()
-    .expect("run andes");
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains(
-            "native rescoring takes no percolator_args; add --percolator-bin or --percolator-docker"
-        ),
-        "stderr: {stderr}"
-    );
-    assert!(!dir.path().join("out.pin").exists());
-}
-
-#[test]
 fn dia_refuses_the_searches_without_its_window_and_ms1_gate() {
     let gdb = fixture("test-fixtures/glyco_fixture.gdb");
     let gdb = gdb.to_str().expect("utf-8 fixture path");
@@ -766,4 +724,16 @@ fn crosslink_rescoring_writes_the_search_score_and_no_class_pins() {
     for gone in ["s.xl.intra.pin", "s.xl.inter.pin"] {
         assert!(!dir.path().join(gone).exists(), "{gone}");
     }
+    let n_csms = table.lines().count() - 1;
+    let csms = output::crosslinks::csms::read_xl_csms(&dir.path().join("s.xl.csms.parquet"))
+        .expect("CSM parquet table");
+    let rows: usize = csms.batches.iter().map(|b| b.num_rows()).sum();
+    assert_eq!(rows, n_csms, "one parquet row per CSM of s.xl.tsv");
+    let partial: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("output dir")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".partial"))
+        .collect();
+    assert!(partial.is_empty(), "left behind: {partial:?}");
 }

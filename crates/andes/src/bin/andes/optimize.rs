@@ -12,7 +12,7 @@ const TOP_NS: [u32; 4] = [1, 2, 3, 5];
 const OPTIMIZE_Q: f64 = 0.01;
 
 pub(crate) struct SampleRescorer {
-    pub(crate) backend: output::PercolatorBackend,
+    pub(crate) memory: output::MemLimit,
     pub(crate) args: Vec<String>,
     pub(crate) dir: PathBuf,
 }
@@ -204,7 +204,7 @@ fn evaluate(
     output::write_pin_to(&mut file, sample, &queues, &prepared.candidates, params, idx).ok()?;
     file.flush().ok()?;
     drop(file);
-    let targets = output::run_percolator_pooled(&rescorer.backend, &pin, &rescorer.args).ok()?;
+    let targets = output::run_percolator_pooled(&rescorer.memory, &pin, &rescorer.args).ok()?;
     Some(
         targets
             .values()

@@ -204,10 +204,15 @@ pub(super) fn refine_rescored(
         let searched_with = scoring.fragment_error();
         let mut evidence: std::collections::HashMap<String, search::ipf::IpfEvidence> =
             std::collections::HashMap::new();
+        let peak_groups = cli.dia.then(|| crate::dia::windows(spectra, run_ends));
+        let mut cycles = output::ipf::PeakGroups {
+            of: std::collections::HashMap::new(),
+            gap_cycles: crate::dia::HALF_CYCLES as u32,
+        };
         let mut lo = 0usize;
         for (f, &hi) in run_ends.iter().enumerate() {
             scoring.set_fragment_error(measurer.per_file.get(f).copied().flatten());
-            let part: Vec<(String, search::ipf::IpfEvidence)> = queues[lo..hi]
+            let part: Vec<(String, usize, u8, search::ipf::IpfEvidence)> = queues[lo..hi]
                 .par_iter()
                 .enumerate()
                 .map(|(j, q)| (lo + j, q))
@@ -225,56 +230,104 @@ pub(super) fn refine_rescored(
                         .iter()
                         .map(|(_, c, z)| (&pin_candidates[*c as usize].peptide, *z))
                         .collect();
-                    let found = if peptides.is_empty() {
-                        Vec::new()
-                    } else {
-                        scoring.evidence(&spectra[i], &peptides)
+                    let found = match &peak_groups {
+                        _ if peptides.is_empty() => Vec::new(),
+                        Some((slot, windows)) => {
+                            let (group, centre) = crate::dia::neighbours(slot, windows, i);
+                            if group.len() < search::ipf::MIN_PEAK_GROUP_SCANS {
+                                scoring.evidence(&spectra[i], &peptides)
+                            } else {
+                                let scans: Vec<&model::Spectrum> =
+                                    group.iter().map(|&j| &spectra[j as usize]).collect();
+                                scoring.peak_group_evidence(&scans, centre, &peptides)
+                            }
+                        }
+                        None => scoring.evidence(&spectra[i], &peptides),
                     };
                     rows.into_iter()
                         .zip(found)
-                        .filter_map(|((id, _, _), e)| e.map(|e| (id, e)))
+                        .filter_map(|((id, _, z), e)| e.map(|e| (id, i, z, e)))
                         .collect::<Vec<_>>()
                 })
                 .collect();
-            evidence.extend(part);
+            for (id, i, charge, e) in part {
+                if let Some((slot, _)) = &peak_groups {
+                    let at = output::ipf::ScanCycle {
+                        run: f as u32,
+                        window: slot[i].0,
+                        charge,
+                        cycle: slot[i].1,
+                    };
+                    cycles.of.insert(id.clone(), at);
+                }
+                evidence.insert(id, e);
+            }
             lo = hi;
         }
         scoring.set_fragment_error(searched_with);
-        let (rows, model) = output::ipf::localize_psms(map_ref, &evidence, cli.ipf_debug);
-        let stem = report_base
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "andes".to_string());
-        let dir = report_base.parent().unwrap_or_else(|| Path::new("."));
-        let path = dir.join(format!("{stem}.ipf.tsv"));
-        output::ipf::write_ipf_tsv(&path, &rows)
-            .map_err(|e| format!("could not write {}: {e}", path.display()))?;
-        if rows.is_empty() {
-            log::warn!(
-                "--localize ipf: no identified target PSM has a variable \
-                 modification with more than one possible site; {} is empty",
-                path.display()
-            );
-        }
-        let truncated = rows.iter().filter(|r| r.truncated).count();
-        log::info!(
-            target: "output",
-            "Wrote IPF localization: {} ({} PSMs, {} with placements limited to the \
-             {} nearest the search's; ion PEP by intensity quartile {:?}, unmatched \
-             {:.3}) [{:.2}s]",
-            path.display(),
-            rows.len(),
-            truncated,
-            search::ipf::MAX_PLACEMENTS,
-            model.matched.map(|p| (p * 1000.0).round() / 1000.0),
-            model.unmatched,
-            t_ipf.elapsed().as_secs_f64()
+        let (rows, model) = output::ipf::localize_psms(
+            map_ref,
+            &evidence,
+            peak_groups.is_some().then_some(&cycles),
+            cli.ipf_debug,
         );
+        write_ipf(report_base, &rows, &model, t_ipf)?;
         if cli.output_parquet.is_some() {
             ipf_qpx = Some(output::ipf::qpx_map(&rows));
         }
     }
     Ok((knockoff_rows, ipf_qpx))
+}
+
+/// Writes `{report_base stem}.ipf.tsv` and logs the IPF summary with the ion PEP `model`.
+fn write_ipf(
+    report_base: &Path,
+    rows: &[output::ipf::IpfRow],
+    model: &search::ipf::IonPepModel,
+    t_ipf: std::time::Instant,
+) -> Result<(), String> {
+    let stem = report_base
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "andes".to_string());
+    let dir = report_base.parent().unwrap_or_else(|| Path::new("."));
+    let path = dir.join(format!("{stem}.ipf.tsv"));
+    output::ipf::write_ipf_tsv(&path, rows)
+        .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    if rows.is_empty() {
+        log::warn!(
+            "--localize ipf: no identified target PSM has a variable \
+             modification with more than one possible site; {} is empty",
+            path.display()
+        );
+    }
+    let truncated = rows.iter().filter(|r| r.truncated).count();
+    let round = |p: f64| (p * 1000.0).round() / 1000.0;
+    let ion_pep = if model.coelution.is_empty() {
+        format!("by intensity quartile {:?}", model.matched.map(round))
+    } else {
+        let at = |c: f32| {
+            round(model.ion_pep(&search::ipf::IonMatch {
+                forms: Default::default(),
+                tier: None,
+                coelution: Some(c),
+                height: None,
+            }))
+        };
+        format!("at co-elution 0/0.5/0.9 {}/{}/{}", at(0.0), at(0.5), at(0.9))
+    };
+    log::info!(
+        target: "output",
+        "Wrote IPF localization: {} ({} PSMs, {} with placements limited to the \
+         {} nearest the search's; ion PEP {ion_pep}, unmatched {:.3}) [{:.2}s]",
+        path.display(),
+        rows.len(),
+        truncated,
+        search::ipf::MAX_PLACEMENTS,
+        model.unmatched,
+        t_ipf.elapsed().as_secs_f64()
+    );
+    Ok(())
 }
 
 /// Offset groups named in the run log; the rest are summarized by their count.

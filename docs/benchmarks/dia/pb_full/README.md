@@ -106,6 +106,20 @@ DIA-NN 2.3.2 first pass is 82068 / 83424 / 81598 at q <= 0.01, so andes is at 79
 matched true FDP of 1 %. On raw03 main's nominal q <= 0.01 is already at 1.04-1.07 % true FDP, and the
 change does not move it. PAIRLIB was not run (its inputs are not on the cluster).
 
+### Native rescoring against Percolator 3.7.1 (2026-12-03)
+
+The same single-run search (`run.sh search`, defaults above) rescored two ways, seeds 42, 1 and 2:
+native `andes rescore` (`--trainFDR 0.05 -Y`, 14 threads, as `run.sh perc` now runs it) and
+Percolator 3.7.1 through the external backend of main `e5f31b86`, the last build that had it.
+
+| rescoring | N@FDP_c 1 %, raw01 | raw02 | raw03 |
+|---|---|---|---|
+| native | 75452 / 75420 / 75346 (mean 75406) | 77226 / 77180 / 77152 (77186) | 75854 / 76044 / 75917 (75938) |
+| Percolator 3.7.1 | 75233 / 75437 / 75539 (75403) | 77247 / 77194 / 77208 (77216) | 75924 / 75981 / 75873 (75926) |
+
+Verdict: on par. The mean differences (+3 / −30 / +12) are inside the seed range of each raw.
+FDP_c at the native q ≤ 0.01 is 1.09-1.10 / 0.98-1.02 / 1.01-1.07 %.
+
 ## Full stack: pass 2, learned score, study mode and transfer
 
 Data as above: the full paired entrapment FASTA, the three runs `LFQ_Astral_DIA_15min_50ng_Human`

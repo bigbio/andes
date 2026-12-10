@@ -5,9 +5,6 @@ pub use results::read_psm_results;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-pub const DEFAULT_PERCOLATOR_IMAGE: &str = "quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PercolatorPsm {
@@ -29,36 +26,24 @@ impl PercolatorPsm {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum PercolatorBackend {
-    Binary(PathBuf),
-    Docker { image: String },
-    Native { memory: rescore::MemLimit },
-}
-
-impl PercolatorBackend {
-    pub fn describe(&self) -> String {
-        match self {
-            PercolatorBackend::Binary(p) => format!("binary {}", p.display()),
-            PercolatorBackend::Docker { image } => format!("docker {image}"),
-            PercolatorBackend::Native { memory } => match memory.sizing {
-                rescore::Sizing::Fixed => format!(
-                    "native ({:.1} GB in memory, spill to {})",
-                    memory.bytes as f64 / (1u64 << 30) as f64,
-                    memory.spill_dir.display()
-                ),
-                rescore::Sizing::Cap => format!(
-                    "native (memory capped at {:.1} GB, spill to {})",
-                    memory.bytes as f64 / (1u64 << 30) as f64,
-                    memory.spill_dir.display()
-                ),
-                rescore::Sizing::FitInput { cap, .. } => format!(
-                    "native (memory sized to the PIN, up to {:.1} GB, spill to {})",
-                    memory.bytes.min(cap) as f64 / (1u64 << 30) as f64,
-                    memory.spill_dir.display()
-                ),
-            },
-        }
+/// The native engine with storage budget `memory`, as the log names it.
+pub fn describe_engine(memory: &rescore::MemLimit) -> String {
+    match memory.sizing {
+        rescore::Sizing::Fixed => format!(
+            "native ({:.1} GB in memory, spill to {})",
+            memory.bytes as f64 / (1u64 << 30) as f64,
+            memory.spill_dir.display()
+        ),
+        rescore::Sizing::Cap => format!(
+            "native (memory capped at {:.1} GB, spill to {})",
+            memory.bytes as f64 / (1u64 << 30) as f64,
+            memory.spill_dir.display()
+        ),
+        rescore::Sizing::FitInput { cap, .. } => format!(
+            "native (memory sized to the PIN, up to {:.1} GB, spill to {})",
+            memory.bytes.min(cap) as f64 / (1u64 << 30) as f64,
+            memory.spill_dir.display()
+        ),
     }
 }
 
@@ -69,18 +54,6 @@ struct Invocation {
 }
 
 impl Invocation {
-    fn of_process(output: std::process::Output) -> Self {
-        let mut log = String::from_utf8_lossy(&output.stderr).into_owned();
-        if log.trim().is_empty() {
-            log = String::from_utf8_lossy(&output.stdout).into_owned();
-        }
-        Invocation {
-            success: output.status.success(),
-            status: output.status.to_string(),
-            log,
-        }
-    }
-
     fn of_native(args: &[String], memory: &rescore::MemLimit) -> Self {
         match rescore::run(args, memory.clone()) {
             Ok(()) => Invocation {
@@ -96,9 +69,9 @@ impl Invocation {
         }
     }
 
-    fn failure(&self, backend: &PercolatorBackend, tail: usize) -> PercolatorError {
+    fn failure(&self, memory: &rescore::MemLimit, tail: usize) -> PercolatorError {
         PercolatorError::Run {
-            backend: backend.describe(),
+            backend: describe_engine(memory),
             status: self.status.clone(),
             log_tail: tail_lines(&self.log, tail),
         }
@@ -107,15 +80,11 @@ impl Invocation {
 
 #[derive(Debug)]
 pub enum PercolatorError {
-    NoBackend,
-    BinaryNotFound(PathBuf),
-    DockerUnavailable,
     Run {
         backend: String,
         status: String,
         log_tail: String,
     },
-    Spawn(std::io::Error),
     Io(std::io::Error),
     MissingColumn {
         column: &'static str,
@@ -129,25 +98,6 @@ pub enum PercolatorError {
 impl std::fmt::Display for PercolatorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PercolatorError::NoBackend => write!(
-                f,
-                "no Percolator backend: pass --percolator-bin <path>, put `percolator` on PATH, \
-                 or enable the docker fallback with --percolator-docker (needs the `docker` CLI \
-                 and image {DEFAULT_PERCOLATOR_IMAGE})"
-            ),
-            PercolatorError::BinaryNotFound(p) => {
-                write!(
-                    f,
-                    "--percolator-bin {} not found or not executable",
-                    p.display()
-                )
-            }
-            PercolatorError::DockerUnavailable => {
-                write!(
-                    f,
-                    "docker fallback requested but the `docker` CLI is not available"
-                )
-            }
             PercolatorError::Run {
                 backend,
                 status,
@@ -156,7 +106,6 @@ impl std::fmt::Display for PercolatorError {
                 f,
                 "Percolator ({backend}) failed ({status}); last log lines:\n{log_tail}"
             ),
-            PercolatorError::Spawn(e) => write!(f, "failed to spawn Percolator: {e}"),
             PercolatorError::Io(e) => write!(f, "reading Percolator results: {e}"),
             PercolatorError::MissingColumn { column, header } => {
                 write!(
@@ -189,57 +138,6 @@ impl From<std::io::Error> for PercolatorError {
     fn from(e: std::io::Error) -> Self {
         PercolatorError::Io(e)
     }
-}
-
-pub fn resolve_backend(
-    explicit_bin: Option<&Path>,
-    force_docker: bool,
-    image: &str,
-) -> Result<PercolatorBackend, PercolatorError> {
-    if let Some(bin) = explicit_bin {
-        if bin.exists() {
-            return Ok(PercolatorBackend::Binary(bin.to_path_buf()));
-        }
-        return Err(PercolatorError::BinaryNotFound(bin.to_path_buf()));
-    }
-    if force_docker {
-        if docker_available() {
-            return Ok(PercolatorBackend::Docker {
-                image: image.to_string(),
-            });
-        }
-        return Err(PercolatorError::DockerUnavailable);
-    }
-    if let Some(p) = which_on_path("percolator") {
-        return Ok(PercolatorBackend::Binary(p));
-    }
-    if docker_available() {
-        return Ok(PercolatorBackend::Docker {
-            image: image.to_string(),
-        });
-    }
-    Err(PercolatorError::NoBackend)
-}
-
-fn which_on_path(bin: &str) -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&paths) {
-        let cand = dir.join(bin);
-        if cand.is_file() {
-            return Some(cand);
-        }
-    }
-    None
-}
-
-fn docker_available() -> bool {
-    Command::new("docker")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
 }
 
 struct ResultPaths {
@@ -317,54 +215,6 @@ fn native_args(pin: &Path, out: &ResultPaths, extra_args: &[String]) -> Vec<Stri
     args
 }
 
-fn docker_args(
-    image: &str,
-    pin: &Path,
-    out_dir: &Path,
-    out: &ResultPaths,
-    extra_args: &[String],
-) -> std::io::Result<Vec<String>> {
-    let pin_dir = host_dir(pin.parent().unwrap_or_else(|| Path::new(".")))?;
-    let out_dir = host_dir(out_dir)?;
-    let pin_name = pin
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let in_out = |p: &Path| {
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        format!("/out/{name}")
-    };
-    let mut args = vec![
-        "run".to_string(),
-        "--rm".to_string(),
-        "--platform".to_string(),
-        "linux/amd64".to_string(),
-        "-v".to_string(),
-        format!("{}:/pin:ro", pin_dir.display()),
-        "-v".to_string(),
-        format!("{}:/out", out_dir.display()),
-        image.to_string(),
-        "percolator".to_string(),
-    ];
-    args.extend(default_seed(extra_args));
-    args.extend([
-        "--results-psms".to_string(),
-        in_out(&out.target),
-        "--decoy-results-psms".to_string(),
-        in_out(&out.decoy),
-        "--weights".to_string(),
-        in_out(&out.weights),
-        "--only-psms".to_string(),
-    ]);
-    args.extend(tdc_flag(extra_args));
-    args.extend(extra_args.iter().cloned());
-    args.push(format!("/pin/{pin_name}"));
-    Ok(args)
-}
-
 const ACCEPTED_Q: f64 = 0.01;
 
 pub fn pep_is_degenerate(targets: &HashMap<String, PercolatorPsm>) -> bool {
@@ -416,96 +266,30 @@ fn static_pass_args(
 }
 
 fn run_static_pass(
-    backend: &PercolatorBackend,
+    memory: &rescore::MemLimit,
     pin: &Path,
-    out_dir: &Path,
     pass: &ResultPaths,
     weights: &Path,
     extra_args: &[String],
     tdc: bool,
 ) -> Result<Invocation, PercolatorError> {
-    let local_args = || {
-        static_pass_args(
-            pin.to_string_lossy().into_owned(),
-            pass.target.to_string_lossy().into_owned(),
-            pass.decoy.to_string_lossy().into_owned(),
-            weights.to_string_lossy().into_owned(),
-            extra_args,
-            tdc,
-        )
-    };
-    match backend {
-        PercolatorBackend::Binary(bin) => Command::new(bin)
-            .args(local_args())
-            .output()
-            .map(Invocation::of_process)
-            .map_err(PercolatorError::Spawn),
-        PercolatorBackend::Native { memory } => Ok(Invocation::of_native(&local_args(), memory)),
-        PercolatorBackend::Docker { image } => {
-            let pin_dir = host_dir(pin.parent().unwrap_or_else(|| Path::new(".")))?;
-            let in_out = |p: &Path| {
-                let name = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                format!("/out/{name}")
-            };
-            let pin_name = pin
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let mut args = vec![
-                "run".to_string(),
-                "--rm".to_string(),
-                "--platform".to_string(),
-                "linux/amd64".to_string(),
-                "-v".to_string(),
-                format!("{}:/pin:ro", pin_dir.display()),
-                "-v".to_string(),
-                format!("{}:/out", host_dir(out_dir)?.display()),
-                image.clone(),
-                "percolator".to_string(),
-            ];
-            args.extend(static_pass_args(
-                format!("/pin/{pin_name}"),
-                in_out(&pass.target),
-                in_out(&pass.decoy),
-                in_out(weights),
-                extra_args,
-                tdc,
-            ));
-            Command::new("docker")
-                .args(args)
-                .output()
-                .map(Invocation::of_process)
-                .map_err(PercolatorError::Spawn)
-        }
-    }
+    let args = static_pass_args(
+        pin.to_string_lossy().into_owned(),
+        pass.target.to_string_lossy().into_owned(),
+        pass.decoy.to_string_lossy().into_owned(),
+        weights.to_string_lossy().into_owned(),
+        extra_args,
+        tdc,
+    );
+    Ok(Invocation::of_native(&args, memory))
 }
-
-fn host_dir(dir: &Path) -> std::io::Result<PathBuf> {
-    if dir.as_os_str().is_empty() {
-        std::env::current_dir()
-    } else {
-        std::path::absolute(dir)
-    }
-}
-
-pub fn run_percolator(
-    backend: &PercolatorBackend,
-    pin: &Path,
-    extra_args: &[String],
-) -> Result<HashMap<String, PercolatorPsm>, PercolatorError> {
-    run_percolator_with_decoys(backend, pin, extra_args).map(|(targets, _)| targets)
-}
-
 pub fn run_percolator_with_decoys(
-    backend: &PercolatorBackend,
+    memory: &rescore::MemLimit,
     pin: &Path,
     extra_args: &[String],
 ) -> Result<(HashMap<String, PercolatorPsm>, HashSet<String>), PercolatorError> {
-    let mut targets = run_percolator_pooled(backend, pin, extra_args)?;
-    if let Some(summary) = apply_per_run_q(backend, pin, extra_args, &mut targets)? {
+    let mut targets = run_percolator_pooled(memory, pin, extra_args)?;
+    if let Some(summary) = apply_per_run_q(memory, pin, extra_args, &mut targets)? {
         log::info!("{summary}");
     }
     let out = result_paths(pin);
@@ -518,7 +302,7 @@ pub fn run_percolator_with_decoys(
 }
 
 pub fn run_percolator_pooled(
-    backend: &PercolatorBackend,
+    memory: &rescore::MemLimit,
     pin: &Path,
     extra_args: &[String],
 ) -> Result<HashMap<String, PercolatorPsm>, PercolatorError> {
@@ -526,30 +310,16 @@ pub fn run_percolator_pooled(
     let out = result_paths(pin);
     out.clear_stale()?;
 
-    let ran = match backend {
-        PercolatorBackend::Binary(bin) => Command::new(bin)
-            .args(native_args(pin, &out, extra_args))
-            .output()
-            .map(Invocation::of_process)
-            .map_err(PercolatorError::Spawn)?,
-        PercolatorBackend::Docker { image } => Command::new("docker")
-            .args(docker_args(image, pin, &out_dir, &out, extra_args)?)
-            .output()
-            .map(Invocation::of_process)
-            .map_err(PercolatorError::Spawn)?,
-        PercolatorBackend::Native { memory } => {
-            Invocation::of_native(&native_args(pin, &out, extra_args), memory)
-        }
-    };
+    let ran = Invocation::of_native(&native_args(pin, &out, extra_args), memory);
 
     if !ran.success || !out.target.exists() {
-        return Err(ran.failure(backend, 20));
+        return Err(ran.failure(memory, 20));
     }
 
     let text = std::fs::read_to_string(&out.target)?;
     let mut targets = parse_psm_results(&text)?;
     if pep_is_degenerate(&targets) {
-        if let Err(e) = repair_pep(backend, pin, &out_dir, &out, extra_args, &mut targets) {
+        if let Err(e) = repair_pep(memory, pin, &out_dir, &out, extra_args, &mut targets) {
             log::warn!("Percolator's PEP is 1 for every accepted PSM and the mix-max re-estimate failed: {e}");
         }
     }
@@ -731,21 +501,20 @@ struct RunQ {
 }
 
 fn score_run(
-    backend: &PercolatorBackend,
+    memory: &rescore::MemLimit,
     run_pin: &Path,
-    out_dir: &Path,
     pass: &ResultPaths,
     weights: &Path,
     extra_args: &[String],
 ) -> Result<RunQ, PercolatorError> {
     let ids = pin_spec_ids(run_pin)?;
     pass.clear_stale()?;
-    let result = run_static_pass(backend, run_pin, out_dir, pass, weights, extra_args, true)
+    let result = run_static_pass(memory, run_pin, pass, weights, extra_args, true)
         .and_then(|ran| {
             if ran.success && pass.target.exists() {
                 Ok(())
             } else {
-                Err(ran.failure(backend, 5))
+                Err(ran.failure(memory, 5))
             }
         })
         .and_then(|()| {
@@ -768,7 +537,7 @@ fn score_run(
 }
 
 pub fn apply_per_run_q(
-    backend: &PercolatorBackend,
+    memory: &rescore::MemLimit,
     pin: &Path,
     extra_args: &[String],
     targets: &mut HashMap<String, PercolatorPsm>,
@@ -825,14 +594,7 @@ pub fn apply_per_run_q(
                             .map_err(PercolatorError::Io)
                     } else {
                         let pass = ResultPaths::new(&out_dir, &format!("{stem}.run{}", first + i));
-                        score_run(
-                            backend,
-                            &rp.path,
-                            &out_dir,
-                            &pass,
-                            &main.weights,
-                            extra_args,
-                        )
+                        score_run(memory, &rp.path, &pass, &main.weights, extra_args)
                     };
                     match outcome {
                         Ok(r) => {
@@ -889,7 +651,7 @@ pub fn apply_per_run_q(
 }
 
 fn repair_pep(
-    backend: &PercolatorBackend,
+    memory: &rescore::MemLimit,
     pin: &Path,
     out_dir: &Path,
     main: &ResultPaths,
@@ -902,21 +664,13 @@ fn repair_pep(
         .unwrap_or_else(|| "andes".to_string());
     let pass = ResultPaths::new(out_dir, &format!("{stem}.pep"));
     pass.clear_stale()?;
-    let ran = run_static_pass(
-        backend,
-        pin,
-        out_dir,
-        &pass,
-        &main.weights,
-        extra_args,
-        false,
-    )?;
+    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args, false)?;
     let result = if ran.success && pass.target.exists() {
         std::fs::read_to_string(&pass.target)
             .map_err(PercolatorError::Io)
             .and_then(|t| parse_psm_results(&t))
     } else {
-        Err(ran.failure(backend, 20))
+        Err(ran.failure(memory, 20))
     };
     pass.clear_stale()?;
     let repaired = result?;
@@ -945,7 +699,7 @@ fn repair_pep(
 pub type RowScores = (HashMap<String, f64>, HashMap<String, f64>);
 
 pub fn score_all_rows(
-    backend: &PercolatorBackend,
+    memory: &rescore::MemLimit,
     pin: &Path,
     extra_args: &[String],
 ) -> Result<RowScores, PercolatorError> {
@@ -957,15 +711,7 @@ pub fn score_all_rows(
         .unwrap_or_else(|| "andes".to_string());
     let pass = ResultPaths::new(&out_dir, &format!("{stem}.rows"));
     pass.clear_stale()?;
-    let ran = run_static_pass(
-        backend,
-        pin,
-        &out_dir,
-        &pass,
-        &main.weights,
-        extra_args,
-        false,
-    )?;
+    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args, false)?;
     let scores = |path: &Path| -> Result<HashMap<String, f64>, PercolatorError> {
         let text = std::fs::read_to_string(path).map_err(PercolatorError::Io)?;
         Ok(parse_psm_results(&text)?
@@ -976,7 +722,7 @@ pub fn score_all_rows(
     let result = if ran.success && pass.target.exists() && pass.decoy.exists() {
         scores(&pass.target).and_then(|t| Ok((t, scores(&pass.decoy)?)))
     } else {
-        Err(ran.failure(backend, 20))
+        Err(ran.failure(memory, 20))
     };
     pass.clear_stale()?;
     result

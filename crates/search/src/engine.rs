@@ -167,6 +167,59 @@ impl IpfScoring<'_> {
             })
             .collect()
     }
+
+    /// [`Self::evidence`] of the PSMs of `scans[centre]` over its DIA peak group: `scans` are
+    /// the MS2 scans of its isolation window around it in retention-time order
+    /// ([`crate::ipf::peak_group_evidence`]).
+    pub fn peak_group_evidence(
+        &self,
+        scans: &[&Spectrum],
+        centre: usize,
+        rows: &[(&Peptide, u8)],
+    ) -> Vec<Option<crate::ipf::IpfEvidence>> {
+        let Some(&own) = scans.get(centre) else {
+            return vec![None; rows.len()];
+        };
+        let offset = self.scorers.primary.fragment_recentre_ppm();
+        let shifted: Vec<Option<Vec<Spectrum>>> = scans
+            .iter()
+            .map(|s| recentred_spectra(std::slice::from_ref(*s), offset))
+            .collect();
+        let peaks: Vec<&[(f64, f32)]> = scans
+            .iter()
+            .zip(&shifted)
+            .map(|(s, sh)| sh.as_ref().map_or(&s.peaks[..], |v| &v[0].peaks[..]))
+            .collect();
+        let spec = shifted[centre].as_ref().map_or(own, |v| &v[0]);
+        let scorer = self.scorers.for_spec(spec);
+        let tol = scorer.pin_match_tolerance();
+        let mut scored: SmallVec<[(u8, ScoredSpectrum<'_>); 4]> = SmallVec::new();
+        rows.iter()
+            .map(|&(peptide, z)| {
+                let k = match scored.iter().position(|(c, _)| *c == z) {
+                    Some(k) => k,
+                    None => {
+                        scored.push((z, ScoredSpectrum::new(spec, scorer, z)));
+                        scored.len() - 1
+                    }
+                };
+                let ss = &scored[k].1;
+                let score = |p: &Peptide| {
+                    score_psm(ss, p, scorer, z, self.fragment_tolerance_da)
+                        + psm_edge_score(ss, p, scorer, z) as f32
+                };
+                crate::ipf::peak_group_evidence(
+                    &peaks,
+                    centre,
+                    peptide,
+                    z,
+                    move |mz| tol.as_da(mz),
+                    &self.declared,
+                    Some(&score),
+                )
+            })
+            .collect()
+    }
 }
 
 pub(crate) fn recentred_spectra(spectra: &[Spectrum], offset_ppm: f64) -> Option<Vec<Spectrum>> {

@@ -732,15 +732,15 @@ fn pin_of(table: &Path) -> PathBuf {
     ))
 }
 
-/// How the cohort's rescoring models run: on `backend`, in `dir`, with no engine argument but
-/// the seeds, which start at `seed` (--rescore-seed).
+/// How the cohort's rescoring models run: with storage budget `memory`, in `dir`, with no
+/// engine argument but the seeds, which start at `seed` (--rescore-seed).
 fn cohort_rescore_run<'a>(
-    backend: &'a output::PercolatorBackend,
+    memory: &'a output::MemLimit,
     dir: &'a Path,
     seed: u64,
 ) -> RescoreRun<'a> {
     RescoreRun {
-        backend,
+        memory,
         extra: &[],
         seed,
         dir,
@@ -796,14 +796,12 @@ fn xl_fdr_tables(
     let dir = tempfile::Builder::new()
         .prefix("andes-xl-rescore")
         .tempdir()?;
-    let backend = output::PercolatorBackend::Native {
-        memory: crate::memory::rescore_memory(None, dir.path().to_path_buf()),
-    };
+    let memory = crate::memory::rescore_memory(None, dir.path().to_path_buf());
     rescore_classes(
         &pins,
         &mut csms,
         &class_models(&pins, database.is_some())?,
-        &cohort_rescore_run(&backend, dir.path(), seed),
+        &cohort_rescore_run(&memory, dir.path(), seed),
     )?;
     let items: Vec<xl::rollup::Item> = csms
         .iter()
@@ -825,35 +823,35 @@ fn xl_fdr_tables(
         PathBuf::from(s)
     };
     let csm_path = with(".xl.tsv");
-    let mut w = std::io::BufWriter::new(
-        std::fs::File::create(&csm_path)
-            .map_err(|e| format!("cannot write {}: {e}", csm_path.display()))?,
-    );
-    use std::io::Write;
-    writeln!(
-        w,
-        "run\tspectrum\tclass\tlink\tscore\tscore_source\tq_value\tresidue_pair\tprotein_pair"
-    )?;
     let mut q = vec![None; csms.len()];
     for (&row, v) in levels.csm_rows.iter().zip(&levels.csm_q) {
         q[row] = *v;
     }
-    for (c, q) in csms.iter().zip(&q) {
+    output::write_atomic(&csm_path, |tmp| {
+        use std::io::Write;
+        let mut w = std::io::BufWriter::new(std::fs::File::create(tmp)?);
         writeln!(
             w,
-            "{}\t{}\t{}\t{}\t{:.4}\t{}\t{}\t{}\t{}",
-            c.run,
-            c.spectrum,
-            c.class.name(),
-            c.link.name(),
-            c.score,
-            c.score_source,
-            q.map_or("NA".to_string(), |v| format!("{v:.5}")),
-            c.residue_pair,
-            c.protein_pair
+            "run\tspectrum\tclass\tlink\tscore\tscore_source\tq_value\tresidue_pair\tprotein_pair"
         )?;
-    }
-    w.flush()?;
+        for (c, q) in csms.iter().zip(&q) {
+            writeln!(
+                w,
+                "{}\t{}\t{}\t{}\t{:.4}\t{}\t{}\t{}\t{}",
+                c.run,
+                c.spectrum,
+                c.class.name(),
+                c.link.name(),
+                c.score,
+                c.score_source,
+                q.map_or("NA".to_string(), |v| format!("{v:.5}")),
+                c.residue_pair,
+                c.protein_pair
+            )?;
+        }
+        w.flush()
+    })
+    .map_err(|e| format!("cannot write {}: {e}", csm_path.display()))?;
     crate::xl::fdr::write_levels(
         &with(".xl.residue_pairs.tsv"),
         &with(".xl.ppi.tsv"),

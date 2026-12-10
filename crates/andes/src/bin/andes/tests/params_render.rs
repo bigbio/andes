@@ -176,15 +176,11 @@ fn printed_strings_read_back_unchanged() {
     ];
     for text in texts {
         let mut sources = ParamSources::default();
-        sources.record_as("percolator_image", Source::CommandLine, text);
+        sources.record_as("decoy_prefix", Source::CommandLine, text);
         let printed = effective_config(&sources).expect("printable");
         let cfg = RunConfig::from_yaml_str(&printed)
             .unwrap_or_else(|e| panic!("{text:?}: {e}\n{printed}"));
-        assert_eq!(
-            cfg.rescoring.percolator_image.as_deref(),
-            Some(text),
-            "{printed}"
-        );
+        assert_eq!(cfg.decoys.prefix.as_deref(), Some(text), "{printed}");
     }
 }
 
@@ -214,8 +210,8 @@ impl serde::Serialize for Unwritable {
 #[test]
 fn a_value_without_config_form_refuses_to_print() {
     let mut sources = ParamSources::default();
-    sources.record_as("percolator_image", Source::CommandLine, &Unwritable);
-    assert_eq!(sources.source("percolator_image"), Source::CommandLine);
+    sources.record_as("decoy_prefix", Source::CommandLine, &Unwritable);
+    assert_eq!(sources.source("decoy_prefix"), Source::CommandLine);
     assert_eq!(sources.unwritable().len(), 1);
     assert!(effective_config(&sources).is_err());
 }

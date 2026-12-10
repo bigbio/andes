@@ -60,6 +60,7 @@ DELTAS = {  # mass delta -> the Unimod names it stands for
     58.005480: ["Acetyl", "Oxidation"],
 }
 TOKEN = re.compile(r"([A-Z])((?:\[[^\]]+\])*)")
+NTERM_PREFIX = re.compile(r"((?:\[[^\]]+\])+)-(?=[A-Z])")
 PIN_PEPTIDE = re.compile(r"^.\.(.+)\..$")
 PIN_TOKEN = re.compile(r"([A-Z])([+-]\d+(?:\.\d+)?)?")
 
@@ -96,8 +97,13 @@ def to_proforma(peptidoform):
     Acetyl on the first residue is the protein N-terminal acetylation, written as the
     ProForma N-terminal prefix `[Acetyl]-`.
     """
-    toks = TOKEN.findall(peptidoform)
-    if "".join(a + m for a, m in toks) != peptidoform or not toks:
+    body = peptidoform
+    prefix = NTERM_PREFIX.match(body)
+    if prefix:
+        rest = body[prefix.end():]
+        body = rest[:1] + prefix.group(1) + rest[1:]
+    toks = TOKEN.findall(body)
+    if "".join(a + m for a, m in toks) != body or not toks:
         raise ValueError(f"cannot parse peptidoform {peptidoform!r}")
     nterm, out = "", []
     for i, (aa, mods) in enumerate(toks):

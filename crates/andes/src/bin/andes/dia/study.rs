@@ -55,7 +55,7 @@ use output::dia::pass2::{
     read_pass2, read_pass2_keys, read_pass2_meta, write_pass2_with, Pass2Keys, Pass2Table,
 };
 use output::dia::quantities::{write_dia_quant, DiaQuantRow};
-use output::PercolatorBackend;
+use output::MemLimit;
 use rayon::prelude::*;
 
 mod normalisation;
@@ -64,7 +64,8 @@ pub(crate) use normalisation::normalise;
 
 /// Subdirectory of the quant directory with every DIA run's pass-1 PIN and pass-2 table.
 pub(crate) const PASS2_DIR: &str = "dia_pass2";
-/// Metadata key of the pass-2 table that holds the run's Percolator backend and arguments.
+/// Metadata key of the pass-2 table that holds the run's Percolator storage budget and
+/// arguments.
 pub(crate) const RESCORE_KEY: &str = "andes.dia.rescore";
 /// `xr_max` of a precursor no other run nominated (a `p2_llr`, natural log units).
 const ABSENT_LLR: f32 = -30.0;
@@ -472,48 +473,33 @@ pub(crate) fn cross_run_columns(
         .collect())
 }
 
-/// The run's Percolator backend and arguments as stored in its pass-2 table.
-fn encode_rescore(backend: &PercolatorBackend, args: &[String]) -> String {
-    let head = match backend {
-        PercolatorBackend::Binary(p) => format!("binary\n{}", p.display()),
-        PercolatorBackend::Docker { image } => format!("docker\n{image}"),
-        PercolatorBackend::Native { memory } => format!(
-            "native\n{}\n{}",
-            match memory.sizing {
-                output::Sizing::Fixed | output::Sizing::Cap => memory.bytes.to_string(),
-                output::Sizing::FitInput { .. } => "auto".to_string(),
-            },
-            memory.spill_dir.display()
-        ),
-    };
-    format!("{head}\n{}", args.join(" "))
+/// The run's Percolator storage budget and arguments as stored in its pass-2 table.
+fn encode_rescore(memory: &MemLimit, args: &[String]) -> String {
+    format!(
+        "native\n{}\n{}\n{}",
+        match memory.sizing {
+            output::Sizing::Fixed | output::Sizing::Cap => memory.bytes.to_string(),
+            output::Sizing::FitInput { .. } => "auto".to_string(),
+        },
+        memory.spill_dir.display(),
+        args.join(" ")
+    )
 }
 
-fn decode_rescore(s: &str) -> Result<(PercolatorBackend, Vec<String>), String> {
+fn decode_rescore(s: &str) -> Result<(MemLimit, Vec<String>), String> {
     let f: Vec<&str> = s.split('\n').collect();
     let bad = || format!("unreadable {RESCORE_KEY} metadata {s:?}");
     let args = |a: &str| a.split_whitespace().map(str::to_string).collect::<Vec<_>>();
     match f.as_slice() {
-        ["binary", path, a] => Ok((PercolatorBackend::Binary(PathBuf::from(path)), args(a))),
-        ["docker", image, a] => Ok((
-            PercolatorBackend::Docker {
-                image: image.to_string(),
-            },
-            args(a),
-        )),
         ["native", "auto", spill, a] => Ok((
-            PercolatorBackend::Native {
-                memory: crate::memory::rescore_memory(None, PathBuf::from(spill)),
-            },
+            crate::memory::rescore_memory(None, PathBuf::from(spill)),
             args(a),
         )),
         ["native", bytes, spill, a] => Ok((
-            PercolatorBackend::Native {
-                memory: output::MemLimit {
-                    bytes: bytes.parse().map_err(|_| bad())?,
-                    spill_dir: PathBuf::from(spill),
-                    sizing: output::Sizing::Cap,
-                },
+            MemLimit {
+                bytes: bytes.parse().map_err(|_| bad())?,
+                spill_dir: PathBuf::from(spill),
+                sizing: output::Sizing::Cap,
             },
             args(a),
         )),
@@ -521,20 +507,15 @@ fn decode_rescore(s: &str) -> Result<(PercolatorBackend, Vec<String>), String> {
     }
 }
 
-/// The scoring part of stored rescoring settings: the engine and its arguments. The native
-/// engine's storage budget and spill directory only bound memory, so runs searched with
-/// per-job budgets or temporary directories still compare equal.
+/// The scoring part of stored rescoring settings: the engine's arguments. The storage budget
+/// and spill directory only bound memory, so runs searched with per-job budgets or temporary
+/// directories still compare equal.
 fn scoring_settings(stored: &str) -> Result<String, String> {
-    let (backend, args) = decode_rescore(stored)?;
-    let engine = match &backend {
-        PercolatorBackend::Binary(p) => format!("binary {}", p.display()),
-        PercolatorBackend::Docker { image } => format!("docker {image}"),
-        PercolatorBackend::Native { .. } => "native".to_string(),
-    };
-    Ok(format!("{engine}; {}", args.join(" ")))
+    let (_, args) = decode_rescore(stored)?;
+    Ok(format!("native; {}", args.join(" ")))
 }
 
-/// The study's rescoring backend and arguments from the settings stored by each run (`(stem,
+/// The study's rescoring budget and arguments from the settings stored by each run (`(stem,
 /// stored)`, study order, at least one): an error when two runs differ in their scoring
 /// settings. The study is always rescored by the native engine, with the first run's fixed
 /// storage budget, else a budget sized to the study's PIN within the memory free now, spilling
@@ -542,7 +523,7 @@ fn scoring_settings(stored: &str) -> Result<String, String> {
 fn study_rescore(
     stored: &[(&str, String)],
     scratch: &Path,
-) -> Result<(PercolatorBackend, Vec<String>), String> {
+) -> Result<(MemLimit, Vec<String>), String> {
     let (s0, r0) = &stored[0];
     let k0 = scoring_settings(r0)?;
     for (s, r) in &stored[1..] {
@@ -554,48 +535,31 @@ fn study_rescore(
         }
     }
     let (searched, searched_args) = decode_rescore(r0)?;
-    Ok(match searched {
-        PercolatorBackend::Native { memory } => (
-            PercolatorBackend::Native {
-                memory: match memory.sizing {
-                    output::Sizing::Fixed | output::Sizing::Cap => output::MemLimit {
-                        bytes: memory.bytes,
-                        spill_dir: scratch.to_path_buf(),
-                        sizing: memory.sizing,
-                    },
-                    output::Sizing::FitInput { .. } => {
-                        crate::memory::rescore_memory(None, scratch.to_path_buf())
-                    }
-                },
-            },
-            searched_args,
-        ),
-        other => {
-            log::info!(
-                target: "dia",
-                "the runs were rescored with Percolator {}; the study is rescored with the \
-                 native engine (storage budget sized to the study's PIN, spill to {})",
-                other.describe(),
-                scratch.display()
-            );
-            let memory = crate::memory::rescore_memory(None, scratch.to_path_buf());
-            (PercolatorBackend::Native { memory }, Vec::new())
+    let memory = match searched.sizing {
+        output::Sizing::Fixed | output::Sizing::Cap => MemLimit {
+            bytes: searched.bytes,
+            spill_dir: scratch.to_path_buf(),
+            sizing: searched.sizing,
+        },
+        output::Sizing::FitInput { .. } => {
+            crate::memory::rescore_memory(None, scratch.to_path_buf())
         }
-    })
+    };
+    Ok((memory, searched_args))
 }
 
 /// Stores a run of a DIA study: its pass-1 PIN as `<stem>.pin` and its pass-2 table as
 /// `<stem>.parquet` in `<quant_dir>/dia_pass2/`, the table last (its presence marks a complete
-/// run). `rescore` is the run's Percolator backend and arguments; `None` without rescoring.
-/// `removed` holds the `(FileName, Peptide, charge)` precursors, targets and decoys, that
-/// --dia-interference took out of pass 1, stored as `<stem>.removed.tsv` for [`finalize`] (no
-/// file when empty).
+/// run). `rescore` is the run's Percolator storage budget and arguments; `None` without
+/// rescoring. `removed` holds the `(FileName, Peptide, charge)` precursors, targets and decoys,
+/// that --dia-interference took out of pass 1, stored as `<stem>.removed.tsv` for [`finalize`]
+/// (no file when empty).
 pub(crate) fn store_run(
     quant_dir: &Path,
     spectrum: &Path,
     pin: &Path,
     table: &Pass2Table,
-    rescore: Option<(&PercolatorBackend, &[String])>,
+    rescore: Option<(&MemLimit, &[String])>,
     removed: &HashSet<(String, String, u8)>,
 ) -> Result<(), String> {
     let runs: BTreeSet<u32> = table.run.iter().copied().collect();
@@ -799,22 +763,20 @@ pub(crate) fn finalize(
                 .map(Path::to_path_buf)
         })
         .unwrap_or_else(|| PathBuf::from("."));
-    let (backend, mut args) = study_rescore(&stored, &scratch)?;
+    let (memory, mut args) = study_rescore(&stored, &scratch)?;
     drop(stored);
     let seed = a.seed;
     crate::dia::default_train_fdr(&mut args);
     set_seed(&mut args, seed);
-    if let PercolatorBackend::Native { memory } = &backend {
-        std::fs::create_dir_all(&memory.spill_dir)
-            .map_err(|e| format!("create {}: {e}", memory.spill_dir.display()))?;
-    }
+    std::fs::create_dir_all(&memory.spill_dir)
+        .map_err(|e| format!("create {}: {e}", memory.spill_dir.display()))?;
     let threads = a.threads.unwrap_or_else(rayon::current_num_threads);
     let extra = output::percolator_args_with_threads(&args, threads);
     log::info!(
         target: "dia",
         "DIA study: {} runs, Percolator {} with {:?}, learned-score seed {seed}",
         stems.len(),
-        backend.describe(),
+        output::describe_engine(&memory),
         args
     );
 
@@ -878,7 +840,7 @@ pub(crate) fn finalize(
         let cands = quant_candidates(&t);
         drop(t);
         drop(xr);
-        let (map, decoys) = rescore_run(s, &pin, &backend, &extra, has_xfer, t_run)?;
+        let (map, decoys) = rescore_run(s, &pin, &memory, &extra, has_xfer, t_run)?;
         let rows = reported_rows(s, &cands, &map, a.quant_fdr);
         drop(cands);
         log::info!(
@@ -1071,12 +1033,12 @@ fn rescore_settings<'s>(
 fn rescore_run(
     s: &str,
     pin: &Path,
-    backend: &PercolatorBackend,
+    memory: &MemLimit,
     extra: &[String],
     has_xfer: bool,
     t_run: std::time::Instant,
 ) -> Result<(PsmMap, PsmMap), String> {
-    let (mut map, _) = output::run_percolator_with_decoys(backend, pin, extra)
+    let (mut map, _) = output::run_percolator_with_decoys(memory, pin, extra)
         .map_err(|e| format!("Percolator on {}: {e}", pin.display()))?;
     let dpath = output::decoy_results_path(pin);
     let text = std::fs::read_to_string(&dpath).map_err(|e| format!("{}: {e}", dpath.display()))?;

@@ -470,6 +470,10 @@ fn tied_wrong_peak_probabilities_share_one_quant_q() {
 /// FNV-1a digest of every per-row readout of the transfer q fixture.
 const TRANSFER_FIXTURE_DIGEST: u64 = 0xd25b74ce82b7b7a1;
 
+/// The digest is pinned on Linux x86_64. Training calls `exp` and `ln`, whose last bit depends
+/// on the platform's maths library, so other platforms check everything but the bits.
+const DIGEST_PINNED_HERE: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
 /// Relative difference allowed between the PEP of spilled and of held scores. Merging sorted
 /// spill files presents tied scores in another order than one held run, so the PEP fit sums in
 /// another order; on this fixture the two differ by about 1e-15 relative while every q-value and
@@ -635,6 +639,9 @@ fn the_transfer_q_fixture_matches_its_golden_with_strata_spills_and_thresholds()
         assert_eq!(spilled.pooled_steps(), held.pooled_steps());
     }
     let digest = model::hash::fnv1a64(&bytes);
+    if !DIGEST_PINNED_HERE {
+        return;
+    }
     assert_eq!(
         digest, TRANSFER_FIXTURE_DIGEST,
         "pin: const TRANSFER_FIXTURE_DIGEST: u64 = {digest:#018x};"

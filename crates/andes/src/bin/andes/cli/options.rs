@@ -351,15 +351,14 @@ pub(crate) struct SearchArgs {
     /// is written. Every Percolator pass (the main run, the per-run q-values, the PEP
     /// repair and the scores of every PIN row) runs in process with the native engine, which
     /// implements the Percolator algorithm (Käll et al., Nat. Methods 2007), tracks upstream
-    /// Percolator master (commit a9783ee8) and writes Percolator's output files; no Percolator binary or Docker is needed. --percolator-bin or
-    /// --percolator-docker runs an external Percolator instead. With --xl it rescores the
-    /// cross-link matches instead of PSMs, on the same engine: one model for intra-protein
+    /// Percolator master (commit a9783ee8) and writes Percolator's output files; no
+    /// Percolator binary or Docker is needed. With --xl it rescores the cross-link matches
+    /// instead of PSMs, on the same engine: one model for intra-protein
     /// links and one for inter-protein links without the features that compare with the
     /// runner-up pair, every model with the fragment-evidence columns of the PIN (inter-links
     /// with a near-identical copy in another protein of the database go to inter_ambiguous,
     /// which gets no q-value and is never accepted), each the mean of 10 Percolator runs with
-    /// consecutive seeds from 42 (or from the --seed in --percolator-args, 1 to 20000; after
-    /// 20000 they continue at 1), all trained on all matches of the search; homotypic links
+    /// consecutive seeds from 42, all trained on all matches of the search; homotypic links
     /// keep the pair score, and so does every match when the search has fewer than 6 decoy
     /// matches. The q-values still come from each link class's TT, TD and DD counts (no
     /// Percolator q-value or PEP, so no --psm-fdr or --pep). Cross-link rescoring stays
@@ -681,28 +680,6 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_name = "PEP", value_parser = parse_unit_fraction, hide_short_help = true,
           help_heading = H_RESCORING)]
     pub(crate) pep: Option<f64>,
-
-    /// Run --rescore with this external Percolator binary instead of the native engine
-    #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = H_RESCORING)]
-    pub(crate) percolator_bin: Option<PathBuf>,
-
-    /// Run --rescore with Percolator from its Docker image instead of the native engine
-    ///
-    /// Needs the docker command.
-    #[arg(long, hide_short_help = true, help_heading = H_RESCORING)]
-    pub(crate) percolator_docker: bool,
-
-    /// Docker image of Percolator, with --percolator-docker
-    #[arg(long, value_name = "IMAGE", default_value = output::DEFAULT_PERCOLATOR_IMAGE,
-          hide_short_help = true, help_heading = H_RESCORING)]
-    pub(crate) percolator_image: String,
-
-    /// Extra arguments for an external Percolator, e.g. "--testFDR 0.05"
-    ///
-    /// Only with --percolator-bin or --percolator-docker; the native engine takes none.
-    #[arg(long, value_name = "ARGS", default_value = "", hide_default_value = true,
-          hide_short_help = true, help_heading = H_RESCORING)]
-    pub(crate) percolator_args: String,
 
     /// Keep the PIN after rescoring
     ///
@@ -1183,12 +1160,6 @@ pub(crate) struct SearchArgs {
 impl SearchArgs {
     pub(crate) fn psm_fdr(&self) -> f64 {
         self.psm_fdr.unwrap_or(DEFAULT_FDR)
-    }
-
-    /// True when --rescore runs an external Percolator (--percolator-bin or
-    /// --percolator-docker) instead of the native engine.
-    pub(crate) fn external_percolator(&self) -> bool {
-        self.percolator_bin.is_some() || self.percolator_docker
     }
 
     pub(crate) fn proteoform_fdr(&self) -> f64 {

@@ -423,7 +423,7 @@ fn apply_open_search(
         if !cli.rescore {
             return Err(
                 "--open-search-fdr offset needs --rescore: the grouped q is computed in the \
-                 in-process rescorer, and an external Percolator cannot apply it"
+                 in-process rescorer"
                     .into(),
             );
         }

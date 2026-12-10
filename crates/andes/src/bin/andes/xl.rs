@@ -1,4 +1,5 @@
 pub(crate) mod ambiguity;
+pub(crate) mod csms;
 pub(crate) mod fdr;
 pub(crate) mod fragments;
 pub(crate) mod ms2;
@@ -679,6 +680,12 @@ pub(crate) fn run_xl(
             .and_then(|p| p.file_stem())
             .map_or_else(|| "run".to_string(), |s| s.to_string_lossy().into_owned())
     };
+    let run_name = |i: usize| -> String {
+        let k = run_ends.partition_point(|&end| end <= i);
+        spectrum_paths
+            .get(k)
+            .map_or_else(|| "run".to_string(), |p| crate::quant::run::run_stem(p))
+    };
     let ms2_rows = ms2_model.as_ref().map(|m| {
         let t = std::time::Instant::now();
         let rows = m.rows(spectra_for_xl, &results, &runs);
@@ -697,15 +704,18 @@ pub(crate) fn run_xl(
         rows
     });
     let pin_path = sibling(report_base, ".xl.pin");
-    let n_pin = crate::xl::fdr::write_xl_pin(
-        &pin_path,
-        spectra_for_xl,
-        &results,
-        &runs,
-        prepared,
-        &run_of,
-        ms2_rows.as_deref(),
-    )?;
+    let n_pin = output::write_atomic(&pin_path, |tmp| {
+        crate::xl::fdr::write_xl_pin(
+            tmp,
+            spectra_for_xl,
+            &results,
+            &runs,
+            prepared,
+            &run_of,
+            ms2_rows.as_deref(),
+        )
+    })
+    .map_err(|e| format!("cannot write {}: {e}", pin_path.display()))?;
     log::info!(target: "xl", "wrote {} ({n_pin} CSM rows)", pin_path.display());
     let scores = crate::xl::rescoring::rescore_search(cli, &pin_path, &results, &runs, prepared)?;
     let levels = crate::xl::fdr::roll_up(&results, &scores.score, &scores.link, &runs, prepared);
@@ -715,27 +725,36 @@ pub(crate) fn run_xl(
         q[row] = *v;
     }
     let csm_path = sibling(report_base, ".xl.tsv");
-    let n = write_csms(
-        &csm_path,
-        spectra_for_xl,
-        &results,
-        &scores,
-        &q,
-        &runs,
-        prepared,
-    )?;
+    let n = output::write_atomic(&csm_path, |tmp| {
+        write_csms(tmp, spectra_for_xl, &results, &scores, &q, &runs, prepared)
+    })
+    .map_err(|e| format!("cannot write {}: {e}", csm_path.display()))?;
     crate::xl::fdr::write_levels(
         &sibling(report_base, ".xl.residue_pairs.tsv"),
         &sibling(report_base, ".xl.ppi.tsv"),
         &levels,
         &|row| spectra_for_xl[results[row].spec_idx].title.clone(),
     )?;
+    let csm_rows = csms::rows(&csms::Matches {
+        spectra: spectra_for_xl,
+        results: &results,
+        scores: &scores,
+        q: &q,
+        levels: &levels,
+        runs: &runs,
+        prepared,
+        run_of: &run_name,
+    });
+    output::crosslinks::csms::write_xl_csms(&sibling(report_base, ".xl.csms.parquet"), &csm_rows)?;
     let dbl_path = sibling(report_base, ".xl.doublets.tsv");
-    write_doublets(&dbl_path, spectra_for_xl, &results, &runs)?;
+    output::write_atomic(&dbl_path, |tmp| {
+        write_doublets(tmp, spectra_for_xl, &results, &runs)
+    })
+    .map_err(|e| format!("cannot write {}: {e}", dbl_path.display()))?;
     log::info!(
         target: "xl",
-        "wrote {} ({n} CSMs), the residue-pair, protein-pair and doublet tables; \
-         total {:.2} s",
+        "wrote {} ({n} CSMs; also .xl.csms.parquet), the residue-pair, protein-pair and \
+         doublet tables; total {:.2} s",
         csm_path.display(),
         t_total.elapsed().as_secs_f64()
     );

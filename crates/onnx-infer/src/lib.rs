@@ -8,6 +8,7 @@ mod session;
 mod tensor;
 
 pub mod backend;
+pub mod ccs;
 pub mod deeplc;
 pub mod ms2;
 pub mod ms2pip;

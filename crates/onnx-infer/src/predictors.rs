@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::ccs::CcsModel;
 use crate::deeplc::{self, DeepLcPeptide};
 use crate::error::{Error, Result};
 use crate::ms2::{Ms2Conditions, Ms2Model, Ms2Scratch, N_BASE_ION, N_ION};
@@ -138,6 +139,66 @@ impl Predictor for NativeRt {
     }
     fn ms2(&self, _: &mut [OnnxSession], _: &[(&Form, u8)]) -> Result<Vec<Vec<f32>>> {
         Err(Error::InvalidArg("andes-rt has no MS2 model".into()))
+    }
+}
+
+/// The bundled andes-ccs model: collision cross sections only, no RT or MS2.
+pub struct NativeCcs {
+    model: CcsModel,
+}
+
+impl NativeCcs {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self> {
+        let model = CcsModel::from_bytes(buf)
+            .map_err(|e| Error::InvalidArg(format!("andes-ccs weights: {e}")))?;
+        Ok(Self { model })
+    }
+}
+
+impl Predictor for NativeCcs {
+    fn prefix(&self) -> &str {
+        "andesccs"
+    }
+    fn ions(&self) -> &[Ion] {
+        &[]
+    }
+    fn has_rt(&self) -> bool {
+        false
+    }
+    fn supports_rt(&self, _: &Form) -> bool {
+        false
+    }
+    fn supports_ms2(&self, _: &Form, _: u8) -> bool {
+        false
+    }
+    fn batch_key(&self, _: &Form) -> usize {
+        0
+    }
+    fn sessions(&self) -> Result<Vec<OnnxSession>> {
+        Ok(Vec::new())
+    }
+    fn rt(&self, _: &mut [OnnxSession], _: &[&Form]) -> Result<Vec<f32>> {
+        Err(Error::InvalidArg("andes-ccs has no RT model".into()))
+    }
+    fn ms2(&self, _: &mut [OnnxSession], _: &[(&Form, u8)]) -> Result<Vec<Vec<f32>>> {
+        Err(Error::InvalidArg("andes-ccs has no MS2 model".into()))
+    }
+    fn has_ccs(&self) -> bool {
+        true
+    }
+    fn supports_ccs(&self, f: &Form, z: u8) -> bool {
+        self.model.supports(&f.rt_peptide(), z)
+    }
+    fn ccs(&self, _: &mut [OnnxSession], items: &[(&Form, u8)]) -> Result<Vec<f32>> {
+        let mut scratch = Scratch::default();
+        Ok(items
+            .iter()
+            .map(|(f, z)| {
+                self.model
+                    .predict_with(&f.rt_peptide(), *z, &mut scratch)
+                    .unwrap_or(f32::NAN)
+            })
+            .collect())
     }
 }
 

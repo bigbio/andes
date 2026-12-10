@@ -537,7 +537,10 @@ pub(crate) fn silu(v: f32) -> f32 {
     v / (1.0 + (-v).exp())
 }
 
-pub struct RtModel {
+/// The andes-rt network up to the pooled vector: residue embedding ++ composition, dilated
+/// residual convolutions, attention pooling ++ mean pooling. Shared by [`RtModel`] and the
+/// CCS model ([`crate::ccs::CcsModel`]).
+pub(crate) struct Trunk {
     emb: Vec<f32>,
     emb_dim: usize,
     ch: usize,
@@ -545,10 +548,20 @@ pub struct RtModel {
     blocks: Vec<(Conv, Conv)>,
     att_w: Vec<f32>,
     att_b: f32,
+}
+
+/// `fc2(silu(fc1(pooled)))`, one output; `fc1` takes `cin` inputs.
+pub(crate) struct Head {
+    cin: usize,
     fc1_w: Vec<f32>,
     fc1_b: Vec<f32>,
     fc2_w: Vec<f32>,
     fc2_b: f32,
+}
+
+pub struct RtModel {
+    trunk: Trunk,
+    head: Head,
 }
 
 #[derive(Default)]
@@ -557,6 +570,51 @@ pub struct Scratch {
     x: Vec<f32>,
     h: Vec<f32>,
     z: Vec<f32>,
+    pub(crate) pooled: Vec<f32>,
+}
+
+pub(crate) fn get_tensor<'t>(
+    t: &'t HashMap<String, Tensor>,
+    k: &str,
+) -> Result<&'t Tensor, RtError> {
+    t.get(k)
+        .ok_or_else(|| RtError::Format(format!("missing tensor {k}")))
+}
+
+impl Head {
+    pub(crate) fn from_tensors(
+        t: &HashMap<String, Tensor>,
+        ch: usize,
+        cin: usize,
+    ) -> Result<Self, RtError> {
+        let fc1 = get_tensor(t, "fc1.weight")?;
+        let fc2 = get_tensor(t, "fc2.weight")?;
+        if fc1.dims != [ch, cin] || fc2.dims != [1, ch] {
+            return Err(RtError::Format("head shapes".into()));
+        }
+        Ok(Self {
+            cin,
+            fc1_w: fc1.data.clone(),
+            fc1_b: get_tensor(t, "fc1.bias")?.data.clone(),
+            fc2_w: fc2.data.clone(),
+            fc2_b: get_tensor(t, "fc2.bias")?.data[0],
+        })
+    }
+
+    fn n_params(&self) -> usize {
+        self.fc1_w.len() + self.fc1_b.len() + self.fc2_w.len() + 1
+    }
+
+    pub(crate) fn apply(&self, pooled: &[f32]) -> f32 {
+        debug_assert_eq!(pooled.len(), self.cin);
+        let mut out = self.fc2_b;
+        for o in 0..self.fc1_b.len() {
+            let row = &self.fc1_w[o * self.cin..(o + 1) * self.cin];
+            let h = self.fc1_b[o] + row.iter().zip(pooled).map(|(a, b)| a * b).sum::<f32>();
+            out += self.fc2_w[o] * silu(h);
+        }
+        out
+    }
 }
 
 impl RtModel {
@@ -567,12 +625,34 @@ impl RtModel {
     }
 
     pub fn from_bytes(buf: &[u8]) -> Result<Self, RtError> {
-        let bad = |m: &str| RtError::Format(m.to_string());
         let t = read_tensors(buf, b"ARTN0001")?;
-        let get = |k: &str| {
-            t.get(k)
-                .ok_or_else(|| RtError::Format(format!("missing tensor {k}")))
-        };
+        let trunk = Trunk::from_tensors(&t)?;
+        let head = Head::from_tensors(&t, trunk.ch, 2 * trunk.ch)?;
+        Ok(Self { trunk, head })
+    }
+
+    pub fn n_params(&self) -> usize {
+        self.trunk.n_params() + self.head.n_params()
+    }
+
+    pub fn predict(&self, p: &RtPeptide) -> Option<f32> {
+        self.predict_with(p, &mut Scratch::default())
+    }
+
+    pub fn predict_with(&self, p: &RtPeptide, s: &mut Scratch) -> Option<f32> {
+        self.trunk.pool(p, s)?;
+        Some(self.head.apply(&s.pooled))
+    }
+}
+
+impl Trunk {
+    pub(crate) fn ch(&self) -> usize {
+        self.ch
+    }
+
+    pub(crate) fn from_tensors(t: &HashMap<String, Tensor>) -> Result<Self, RtError> {
+        let bad = |m: &str| RtError::Format(m.to_string());
+        let get = |k: &str| get_tensor(t, k);
         let dil: Vec<usize> = get("dilations")?.data.iter().map(|&d| d as usize).collect();
         let emb = get("emb.weight")?;
         let [ntok, emb_dim] = emb.dims[..] else {
@@ -604,9 +684,7 @@ impl RtModel {
             blocks.push((c, m));
         }
         let att = get("att.weight")?;
-        let fc1 = get("fc1.weight")?;
-        let fc2 = get("fc2.weight")?;
-        if att.dims != [1, ch, 1] || fc1.dims != [ch, 2 * ch] || fc2.dims != [1, ch] {
+        if att.dims != [1, ch, 1] {
             return Err(bad("head shapes"));
         }
         Ok(Self {
@@ -617,14 +695,10 @@ impl RtModel {
             blocks,
             att_w: att.data.clone(),
             att_b: get("att.bias")?.data[0],
-            fc1_w: fc1.data.clone(),
-            fc1_b: get("fc1.bias")?.data.clone(),
-            fc2_w: fc2.data.clone(),
-            fc2_b: get("fc2.bias")?.data[0],
         })
     }
 
-    pub fn n_params(&self) -> usize {
+    fn n_params(&self) -> usize {
         let conv = |c: &Conv| c.w.len() + c.b.len();
         self.emb.len()
             + conv(&self.inp)
@@ -635,17 +709,11 @@ impl RtModel {
                 .sum::<usize>()
             + self.att_w.len()
             + 1
-            + self.fc1_w.len()
-            + self.fc1_b.len()
-            + self.fc2_w.len()
-            + 1
     }
 
-    pub fn predict(&self, p: &RtPeptide) -> Option<f32> {
-        self.predict_with(p, &mut Scratch::default())
-    }
-
-    pub fn predict_with(&self, p: &RtPeptide, s: &mut Scratch) -> Option<f32> {
+    /// Writes the attention-pooled ++ mean-pooled vector (2 × `ch`) of `p` to `s.pooled`;
+    /// `None` when `p` cannot be encoded.
+    pub(crate) fn pool(&self, p: &RtPeptide, s: &mut Scratch) -> Option<()> {
         let (tok, comp) = p.encode()?;
         let n = tok.len();
         let (ed, ch) = (self.emb_dim, self.ch);
@@ -681,28 +749,108 @@ impl RtModel {
             *l = (*l - mx).exp();
             wsum += *l;
         }
-        let mut pooled = vec![0.0f32; 2 * ch];
+        s.pooled.clear();
+        s.pooled.resize(2 * ch, 0.0);
         for (p, l) in logits.iter().enumerate() {
             let a = l / wsum;
             let xp = &s.x[p * ch..(p + 1) * ch];
-            for c in 0..ch {
-                pooled[c] += a * xp[c];
-                pooled[ch + c] += xp[c] / n as f32;
+            let (att, mean) = s.pooled.split_at_mut(ch);
+            for ((pa, pm), &x) in att.iter_mut().zip(mean.iter_mut()).zip(xp) {
+                *pa += a * x;
+                *pm += x / n as f32;
             }
         }
-        let mut out = self.fc2_b;
-        for o in 0..ch {
-            let row = &self.fc1_w[o * 2 * ch..(o + 1) * 2 * ch];
-            let h = self.fc1_b[o] + row.iter().zip(&pooled).map(|(a, b)| a * b).sum::<f32>();
-            out += self.fc2_w[o] * silu(h);
-        }
-        Some(out)
+        Some(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The single-function andes-rt forward pass as it was before the trunk and head were
+    /// split, kept as the bit-identity reference of [`RtModel::predict_with`].
+    #[allow(clippy::needless_range_loop)]
+    fn unsplit_predict(m: &RtModel, p: &RtPeptide) -> Option<f32> {
+        let (t, h) = (&m.trunk, &m.head);
+        let (tok, comp) = p.encode()?;
+        let n = tok.len();
+        let (ed, ch) = (t.emb_dim, t.ch);
+        let mut input = Vec::new();
+        for (k, c) in tok.iter().zip(&comp) {
+            input.extend_from_slice(&t.emb[k * ed..(k + 1) * ed]);
+            input.extend_from_slice(c);
+        }
+        let mut x = vec![0.0f32; n * ch];
+        let mut hb = vec![0.0f32; n * ch];
+        let mut z = vec![0.0f32; n * ch];
+        t.inp.apply(&input, n, &mut x);
+        for (conv, mix) in &t.blocks {
+            conv.apply(&x, n, &mut hb);
+            for v in hb.iter_mut() {
+                *v = silu(*v);
+            }
+            mix.apply(&hb, n, &mut z);
+            for (a, b) in x.iter_mut().zip(&z) {
+                *a += b;
+            }
+        }
+        let mut logits = Vec::with_capacity(n);
+        for q in 0..n {
+            let xp = &x[q * ch..(q + 1) * ch];
+            logits.push(t.att_b + xp.iter().zip(&t.att_w).map(|(a, b)| a * b).sum::<f32>());
+        }
+        let mx = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let mut wsum = 0.0f32;
+        for l in &mut logits {
+            *l = (*l - mx).exp();
+            wsum += *l;
+        }
+        let mut pooled = vec![0.0f32; 2 * ch];
+        for (q, l) in logits.iter().enumerate() {
+            let a = l / wsum;
+            let xp = &x[q * ch..(q + 1) * ch];
+            for c in 0..ch {
+                pooled[c] += a * xp[c];
+                pooled[ch + c] += xp[c] / n as f32;
+            }
+        }
+        let mut out = h.fc2_b;
+        for o in 0..ch {
+            let row = &h.fc1_w[o * 2 * ch..(o + 1) * 2 * ch];
+            let v = h.fc1_b[o] + row.iter().zip(&pooled).map(|(a, b)| a * b).sum::<f32>();
+            out += h.fc2_w[o] * silu(v);
+        }
+        Some(out)
+    }
+
+    #[test]
+    fn bundled_rt_predictions_are_bit_identical_to_the_unsplit_forward_pass() {
+        let m = RtModel::from_bytes(include_bytes!(
+            "../../../resources/predictors/andes_rt.artn"
+        ))
+        .unwrap();
+        let forms: Vec<&str> = include_str!("../fixtures/andes_ccs_parity.tsv")
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split('\t').next())
+            .chain([
+                "[UNIMOD:737]-PEPS[UNIMOD:21]K[UNIMOD:737]",
+                "AC[UNIMOD:4]K-[UNIMOD:2]",
+                "PEPTIDE",
+                "K",
+            ])
+            .collect();
+        let mut s = Scratch::default();
+        let mut checked = 0;
+        for f in forms {
+            let p = RtPeptide::from_proforma(f).unwrap();
+            let got = m.predict_with(&p, &mut s).map(f32::to_bits);
+            assert_eq!(got, unsplit_predict(&m, &p).map(f32::to_bits), "{f}");
+            checked += usize::from(got.is_some());
+        }
+        assert!(checked >= 387, "{checked} encoded forms");
+    }
 
     #[test]
     fn conv_apply_matches_reference_bitwise() {

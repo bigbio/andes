@@ -33,7 +33,7 @@ python scripts/export_peptdeep_to_onnx.py \
 
 Then optionally: `cargo test -p onnx-infer -- --ignored`
 
-For `andes --predict ms2 / peptdeep-rt / peptdeep-im`, the model directory also needs
+For `andes --predictor ms2=peptdeep / rt=peptdeep / im=peptdeep`, the model directory also needs
 `peptdeep_mods.json`, written by
 [`peptdeep_reference.py`](scripts/peptdeep_reference.py) next to the graphs. By
 default it carries every modification andes parses (carbamidomethyl, oxidation,

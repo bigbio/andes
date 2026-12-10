@@ -477,6 +477,37 @@ fn a_channel_is_anchored_at_its_nearest_match_on_the_ions_peak() {
     assert_eq!(found[0].channels, vec![(1, -12.0)]);
 }
 
+/// A heavy match that no other light match lies nearer is still no anchor when it lies
+/// further from the ion's place than the half-window extracted around a match
+/// (`measure::match_prior`, 53.7 s for `SCALE`): with light matches at 100 s (the best) and
+/// 135 s, the heavy match at 140 s belongs to the second and the one at 30 s, 70 s away, to no
+/// peak extracted around the first.
+#[test]
+fn a_heavy_match_beyond_the_extraction_window_is_no_anchor() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let mut lib = library(1, &f, -3.0);
+    let at = |channel: usize, rt: f64, score: f64| Match {
+        rt,
+        score,
+        channel,
+        ..lib.matches[0].clone()
+    };
+    lib.matches = vec![
+        at(0, 100.0, 9.0),
+        at(0, 135.0, 5.0),
+        at(1, 140.0, 1.0),
+        at(1, 30.0, 1.0),
+    ];
+    let (_, window) = match_prior(&settings, SCALE);
+    assert!(window < 70.0, "half-window {window:.1} s");
+    let ids: Vec<usize> = (0..lib.matches.len()).collect();
+    assert!(
+        anchors(&lib, &ids, &[], SCALE, &settings).is_empty(),
+        "the heavy match at 30 s is outside the half-window of 100 s"
+    );
+}
+
 #[test]
 fn a_shift_is_looked_for_around_the_apexes_of_the_two_channels_features() {
     let f = family("BS3", "BS3-d4");
@@ -643,6 +674,7 @@ fn fixture(lib: &Library, shift_s: f64) -> Fixture {
             ion: m.ion,
             run: m.run,
             rt: light_apex(m.ion),
+            shift: ChannelShift::NONE,
             time: None,
             component: None,
             area: 1.0,
@@ -695,11 +727,22 @@ fn fixture(lib: &Library, shift_s: f64) -> Fixture {
             scale: (Some(0), None),
         });
     }
-    Fixture {
+    let mut fx = Fixture {
         matched,
         peaks,
         groups,
         rows,
+    };
+    record_shifts(lib, &mut fx);
+    fx
+}
+
+/// Records on each peak of `fx` the shift its match's feature, at the match's retention time,
+/// is put on the first channel's time at with the shifts of `fx.matched`, as `peaks_of` does.
+fn record_shifts(lib: &Library, fx: &mut Fixture) {
+    for p in &mut fx.peaks {
+        let m = &lib.matches[p.matched];
+        p.shift = RunTime::of(&fx.matched, m.run).shift(m.ion, m.channel, m.rt);
     }
 }
 
@@ -1030,6 +1073,54 @@ fn a_row_whose_peak_is_another_groups_identifies_nothing() {
     );
 }
 
+/// A peak of an elution group whose row lost its peak to another group identifies that
+/// group's row only within the row's half-window of its apex: the light peak B at 90 s is on
+/// the owner's light peak A at 80 s, but the heavy peak D of B's group, at 108 s on the light
+/// channel's time, is 28 s from the owner's apex, outside its window (`ROW_WINDOW_S`), and is
+/// then a match like one without a feature, nearest no row within its window.
+#[test]
+fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
+    let f = family("BS3", "BS3-d4");
+    let mut lib = library(1, &f, -3.0);
+    let at = |channel: usize, rt: f64, score: f64| Match {
+        rt,
+        score,
+        channel,
+        ..lib.matches[0].clone()
+    };
+    lib.matches = vec![at(0, 80.0, 9.0), at(0, 90.0, 5.0), at(1, 105.0, 5.0)];
+    let mut fx = fixture(&lib, -3.0);
+    for (p, rt) in fx.peaks.iter_mut().zip([80.0, 90.0, 108.0]) {
+        p.rt = rt;
+    }
+    fx.groups[0].members = vec![0];
+    fx.groups[0].peaks = vec![0];
+    fx.groups.push(Group {
+        members: vec![1],
+        peaks: vec![1, 2],
+        ..fx.groups[0].clone()
+    });
+    let mut lost = fx.rows[0].clone();
+    lost.group = 1;
+    lost.lost_to = Some(0);
+    fx.rows.push(lost);
+    let input = RowInputs {
+        lib: &lib,
+        matched: &fx.matched,
+        peaks: &fx.peaks,
+        groups: &fx.groups,
+        rows: &fx.rows,
+    };
+    let found = identifications(&input, 0, &settings(Some(f)), 2);
+    assert_eq!(found.len(), 1, "only the row that keeps the peak");
+    assert_eq!((found[0].row, found[0].t_ref), (0, 80.0));
+    assert_eq!(
+        found[0].ids,
+        vec![Some(ChannelId { best: 0, n_csms: 2 }), None],
+        "B identifies the owner's light channel; D, 28 s away, nothing"
+    );
+}
+
 /// A heavy channel 15 s before the light one: further than `SHIFT_SEARCH_PEAK_SDS` peak
 /// widths from 0, as the d4 channels of real runs can be.
 const FAR_SHIFT_S: f64 = -15.0;
@@ -1092,6 +1183,7 @@ fn pooled_values(
     let run0 = run0(f);
     let mut fx = fixture(&run0, FAR_SHIFT_S);
     fx.matched.shifts[0] = Some(shifts);
+    record_shifts(&run0, &mut fx);
     fit_fixture(&run0, ms1, &fx, &settings(Some(f.clone())))
 }
 
@@ -1193,6 +1285,7 @@ fn a_deuterated_channel_without_a_learnt_shift_has_no_ratio() {
         pooled: vec![0, LINKS_PER_RUN],
         ..Shifts::none(2)
     });
+    record_shifts(&lib, &mut fx);
     let mut unshifted = Vec::new();
     for (k, (fit, values)) in fit_fixture(&lib, &ms1, &fx, &settings).iter().enumerate() {
         assert_eq!(

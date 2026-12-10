@@ -272,7 +272,8 @@ fn shift_at(matched: &measure::Matched, m: &library::Match, apex_rt: f64) -> f64
 /// The features of the matches whose isotope pattern fits, each apex on the time of the first
 /// channel of its run less the shift of the match at that apex (`labelled::RunTime::shift`: the
 /// ion's own where the apex lies on the elution peak it was profiled at, else the run's or the
-/// pooled one); their place on the common time scale is set once the runs are aligned.
+/// pooled one), kept with the peak (`Peak::shift`) so the fit of its row uses the same shift;
+/// their place on the common time scale is set once the runs are aligned.
 fn peaks_of(
     lib: &library::Library,
     matched: &measure::Matched,
@@ -284,12 +285,13 @@ fn peaks_of(
         .enumerate()
         .filter_map(|(i, (m, (feature, _)))| {
             let f = feature.as_ref().filter(|f| settings.fits(f))?;
-            let shift = shift_at(matched, m, f.apex_rt);
+            let shift = labelled::RunTime::of(matched, m.run).shift(m.ion, m.channel, f.apex_rt);
             Some(groups::Peak {
                 matched: i,
                 ion: m.ion,
                 run: m.run,
-                rt: f.apex_rt - shift,
+                rt: f.apex_rt - shift.shift_s,
+                shift,
                 time: None,
                 component: None,
                 area: f.area,

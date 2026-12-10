@@ -22,7 +22,7 @@ use search::crosslinks::{Csm, PeptideHit, XlCandidates, XlSpectrumResult};
 use xl::crosslinker::Crosslinker;
 
 use crate::acquisition::Acquisition;
-use crate::cli::{Cli, PredictFeature};
+use crate::cli::{Cli, Ms2Model};
 use crate::xl::fdr::XlRun;
 
 /// The PIN columns `--predict ms2` adds to a crosslink PIN.
@@ -53,14 +53,14 @@ pub(crate) struct XlMs2 {
 }
 
 impl XlMs2 {
-    /// The model when `--predict` asks for `ms2` and one of `linkers` is MS-cleavable, else
-    /// `None`.
+    /// The model when `--predict` asks for `ms2` with the andes model and one of `linkers` is
+    /// MS-cleavable, else `None`.
     pub(crate) fn from_cli(
         cli: &Cli,
         acquisition: &Acquisition,
         linkers: &[Crosslinker],
     ) -> Result<Option<Self>, String> {
-        if !cli.predict.contains(&PredictFeature::Ms2) {
+        if cli.predict_plan.ms2 != Some(Ms2Model::Andes) {
             return Ok(None);
         }
         if !applies(linkers) {

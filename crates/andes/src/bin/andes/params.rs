@@ -229,6 +229,7 @@ pub const PARAMS: &[ParamSpec] = &[
     with_example(row("pep", Section::Rescoring, "pep", Unit::Fraction, Some("0..1"), Unset::Off, None), "0.05"),
     row("keep_pin", Section::Rescoring, "keep_pin", Unit::None, None, Unset::ClapDefault, None),
     row("predict", Section::Rescoring, "predict", Unit::None, None, Unset::ClapDefault, None),
+    with_example(row("predictor", Section::Rescoring, "predictor", Unit::None, None, Unset::Auto("andes for every property"), None), "rt=deeplc"),
     with_example(row("predictor_models", Section::Rescoring, "predictor_models", Unit::Path, None, Unset::Off, None), "models/"),
     row("predictor_backend", Section::Rescoring, "predictor_backend", Unit::None, None, Unset::ClapDefault, None),
     with_example(row("predictor_nce", Section::Rescoring, "predictor_nce", Unit::Number, None, Unset::Auto("28 on Q Exactive, else 30"), None), "28"),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::cli::{ImModel, Ms2Model, PredictPlan, PredictProperty, RtModel};
 
 fn spectrum(title: &str, scan: i32, rt_min: f64) -> Spectrum {
     Spectrum {
@@ -17,13 +18,63 @@ fn spectrum(title: &str, scan: i32, rt_min: f64) -> Spectrum {
     }
 }
 
+fn plan(predict: &[PredictProperty], predictor: &[&str]) -> PredictPlan {
+    let choices: Vec<_> = predictor
+        .iter()
+        .map(|s| crate::cli::parse_predictor(s).unwrap())
+        .collect();
+    PredictPlan::resolve(predict, &choices).unwrap()
+}
+
 #[test]
-fn requested_dedups_and_rejects_none_with_others() {
-    use PredictFeature::*;
-    assert_eq!(requested(&[None]).unwrap(), Option::None);
-    assert_eq!(requested(&[]).unwrap(), Option::None);
-    assert_eq!(requested(&[Ms2, Rt, Rt]).unwrap(), Some(vec![Rt, Ms2]));
-    assert!(requested(&[None, Rt]).is_err());
+fn an_ion_mobility_plan_loads_only_the_ccs_graph_of_one_peptdeep_source() {
+    use PredictProperty::{Im, Ms2, Rt};
+    let p = plan(&[Rt, Ms2, Im], &["im=peptdeep"]);
+    assert_eq!(
+        p,
+        PredictPlan {
+            rt: Some(RtModel::Andes),
+            ms2: Some(Ms2Model::Andes),
+            im: Some(ImModel::PeptDeep),
+        }
+    );
+    let only_ccs = Graphs {
+        rt: false,
+        ms2: false,
+        ccs: true,
+    };
+    assert_eq!(
+        blocks(&p),
+        vec![Block::AndesRt, Block::AndesMs2, Block::PeptDeep(only_ccs)]
+    );
+}
+
+#[test]
+fn sources_keep_the_column_order_of_the_old_model_values() {
+    use PredictProperty::{Im, Ms2, Rt};
+    assert!(blocks(&plan(&[PredictProperty::None], &[])).is_empty());
+    assert_eq!(blocks(&plan(&[Ms2, Rt, Rt], &[])), vec![Block::AndesRt, Block::AndesMs2]);
+    let all = Graphs {
+        rt: true,
+        ms2: true,
+        ccs: true,
+    };
+    assert_eq!(
+        blocks(&plan(
+            &[Rt, Ms2, Im],
+            &["rt=peptdeep", "ms2=peptdeep", "im=peptdeep"]
+        )),
+        vec![Block::PeptDeep(all)]
+    );
+    let ms2_only = Graphs {
+        rt: false,
+        ms2: true,
+        ccs: false,
+    };
+    assert_eq!(
+        blocks(&plan(&[Rt, Ms2], &["rt=deeplc", "ms2=peptdeep"])),
+        vec![Block::PeptDeep(ms2_only), Block::DeepLc]
+    );
 }
 
 #[test]

@@ -15,7 +15,7 @@ impl Predictors {
         self.sources.iter().filter(|s| s.rt || s.ms2)
     }
 
-    /// Whether a source predicts the CCS of the nominees (`--predict peptdeep-im`).
+    /// Whether a source predicts the CCS of the nominees (`--predict im --predictor im=peptdeep`).
     pub(crate) fn has_ccs(&self) -> bool {
         self.sources.iter().any(|s| s.ccs && s.pred.has_ccs())
     }

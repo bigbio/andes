@@ -18,18 +18,18 @@ use onnx_infer::predictors::form::{Form, Mass};
 use onnx_infer::predictors::spectral::{
     ms2_features, ms2_features_with, FragmentTolerance, MS2_FEATURES,
 };
-use onnx_infer::predictors::{
-    DeepLc, Engine, NativeMs2, NativeRt, PeptDeep, Predictor, DEEPLC_FILE, PEPTDEEP_CCS_FILE,
-    PEPTDEEP_FILES,
-};
+use onnx_infer::predictors::{DeepLc, Engine, NativeMs2, NativeRt, PeptDeep, Predictor};
 use onnx_infer::{BackendKind, BackendOptions, OnnxSession};
 use search::tdc::{calibration_targets, CalibrationScore, ScoredLabel};
 
-use crate::cli::{Cli, PredictFeature, PredictorBackend};
+use crate::cli::{Cli, PredictorBackend};
 pub(crate) use crate::dia::pin::read_pin;
 
+mod layout;
 mod mobility;
 mod ms2;
+
+use layout::{blocks, Block, Graphs};
 
 static ANDES_RT_WEIGHTS: &[u8] =
     include_bytes!("../../../../../../resources/predictors/andes_rt.artn");
@@ -145,19 +145,6 @@ pub(crate) struct Predictors {
     dia: bool,
 }
 
-fn requested(list: &[PredictFeature]) -> Result<Option<Vec<PredictFeature>>, String> {
-    let mut v: Vec<PredictFeature> = list.to_vec();
-    v.sort_unstable();
-    v.dedup();
-    if v.contains(&PredictFeature::None) {
-        if v.len() > 1 {
-            return Err("--predict none cannot be combined with other entries".into());
-        }
-        return Ok(None);
-    }
-    Ok((!v.is_empty()).then_some(v))
-}
-
 fn peptdeep_instrument(i: InstrumentType) -> &'static str {
     match i {
         InstrumentType::QExactive => "QE",
@@ -167,6 +154,43 @@ fn peptdeep_instrument(i: InstrumentType) -> &'static str {
     }
 }
 
+/// The AlphaPeptDeep source with `graphs` from `dir`, with the collision energy and instrument
+/// of the run unless --predictor-nce or --predictor-instrument set them.
+fn peptdeep(
+    cli: &Cli,
+    acquisition: &Acquisition,
+    instrument: InstrumentType,
+    dir: &Path,
+    engine: &Engine,
+    graphs: Graphs,
+) -> Result<PeptDeep, String> {
+    let nce = cli
+        .predictor_nce
+        .or_else(|| acquisition.predictor_nce().map(|v| v as f32))
+        .unwrap_or(match instrument {
+            InstrumentType::QExactive => 28.0,
+            _ => 30.0,
+        });
+    let inst = cli
+        .predictor_instrument
+        .clone()
+        .unwrap_or_else(|| peptdeep_instrument(instrument).to_string());
+    let Graphs { rt, ms2, ccs } = graphs;
+    let p = PeptDeep::new(dir, nce, &inst, engine.clone(), rt, ms2, ccs)
+        .map_err(|e| format!("--predictor: {e}"))?;
+    log::info!(
+        target: "predict",
+        "AlphaPeptDeep from {} (instrument {inst}, NCE {nce}); modifications: {}",
+        dir.display(),
+        {
+            let mut m: Vec<&str> = p.known_mods().collect();
+            m.sort_unstable();
+            m.join(", ")
+        }
+    );
+    Ok(p)
+}
+
 impl Predictors {
     pub(crate) fn from_cli(
         cli: &Cli,
@@ -174,10 +198,10 @@ impl Predictors {
         model_instrument: InstrumentType,
     ) -> Result<Option<Self>, String> {
         let instrument = acquisition.predictor_instrument(model_instrument);
-        let Some(want) = requested(&cli.predict)? else {
+        let plan = cli.predict_plan;
+        if plan.is_empty() {
             return Ok(None);
-        };
-        let has = |f: PredictFeature| want.contains(&f);
+        }
         let engine = Engine {
             kind: match cli.predictor_backend {
                 PredictorBackend::Tract => BackendKind::Tract,
@@ -185,99 +209,53 @@ impl Predictors {
             },
             opts: BackendOptions::default(),
         };
-        let peptdeep = has(PredictFeature::PeptDeepMs2)
-            || has(PredictFeature::PeptDeepRt)
-            || has(PredictFeature::PeptDeepIm);
-        let third_party = peptdeep || has(PredictFeature::DeepLcRt);
+        let third_party = plan.third_party();
         let dir: Option<PathBuf> = cli.predictor_models.clone();
-        if third_party && dir.is_none() {
-            return Err(format!(
-                "--predict {} loads exported ONNX models: pass --predictor-models DIR, a directory holding {} (AlphaPeptDeep) and/or {} \
-                 (DeepLC), as written by the onnx-infer export scripts",
-                want.iter()
-                    .filter_map(|f| match f {
-                        PredictFeature::PeptDeepMs2 => Some("peptdeep-ms2"),
-                        PredictFeature::PeptDeepRt => Some("peptdeep-rt"),
-                        PredictFeature::PeptDeepIm => Some("peptdeep-im"),
-                        PredictFeature::DeepLcRt => Some("deeplc-rt"),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(","),
-                [&PEPTDEEP_FILES[..], &[PEPTDEEP_CCS_FILE][..]].concat().join(", "),
-                DEEPLC_FILE
-            ));
+        let model_dir = || {
+            dir.as_deref().ok_or_else(|| {
+                format!(
+                    "--predictor {} loads exported ONNX models: pass --predictor-models DIR, a \
+                     directory holding {}, as written by the onnx-infer export scripts",
+                    third_party.join(","),
+                    plan.model_files().join(", ")
+                )
+            })
+        };
+        if !third_party.is_empty() {
+            model_dir()?;
         }
+        let source = |pred: Box<dyn Predictor>, rt: bool, ms2: bool, ccs: bool| Source {
+            pred,
+            sessions: Vec::new(),
+            rt,
+            ms2,
+            ccs,
+        };
         let mut sources = Vec::new();
-        if has(PredictFeature::Rt) {
-            sources.push(Source {
-                pred: Box::new(NativeRt::from_bytes(ANDES_RT_WEIGHTS).map_err(|e| e.to_string())?),
-                sessions: Vec::new(),
-                rt: true,
-                ms2: false,
-                ccs: false,
-            });
-        }
-        if has(PredictFeature::Ms2) {
-            sources.push(Source {
-                pred: Box::new(andes_ms2(cli, acquisition)?),
-                sessions: Vec::new(),
-                rt: false,
-                ms2: true,
-                ccs: false,
-            });
-        }
-        if peptdeep {
-            let dir = dir.as_deref().expect("checked above");
-            let nce = cli
-                .predictor_nce
-                .or_else(|| acquisition.predictor_nce().map(|v| v as f32))
-                .unwrap_or(match instrument {
-                    InstrumentType::QExactive => 28.0,
-                    _ => 30.0,
-                });
-            let inst = cli
-                .predictor_instrument
-                .clone()
-                .unwrap_or_else(|| peptdeep_instrument(instrument).to_string());
-            let p = PeptDeep::new(
-                dir,
-                nce,
-                &inst,
-                engine.clone(),
-                has(PredictFeature::PeptDeepRt),
-                has(PredictFeature::PeptDeepMs2),
-                has(PredictFeature::PeptDeepIm),
-            )
-            .map_err(|e| format!("--predict: {e}"))?;
-            log::info!(
-                target: "predict",
-                "AlphaPeptDeep from {} (instrument {inst}, NCE {nce}); modifications: {}",
-                dir.display(),
-                {
-                    let mut m: Vec<&str> = p.known_mods().collect();
-                    m.sort_unstable();
-                    m.join(", ")
-                }
-            );
-            sources.push(Source {
-                pred: Box::new(p),
-                sessions: Vec::new(),
-                rt: has(PredictFeature::PeptDeepRt),
-                ms2: has(PredictFeature::PeptDeepMs2),
-                ccs: has(PredictFeature::PeptDeepIm),
-            });
-        }
-        if has(PredictFeature::DeepLcRt) {
-            let dir = dir.as_deref().expect("checked above");
-            sources.push(Source {
-                pred: Box::new(
-                    DeepLc::new(dir, engine.clone()).map_err(|e| format!("--predict: {e}"))?,
+        for block in blocks(&plan) {
+            sources.push(match block {
+                Block::AndesRt => source(
+                    Box::new(NativeRt::from_bytes(ANDES_RT_WEIGHTS).map_err(|e| e.to_string())?),
+                    true,
+                    false,
+                    false,
                 ),
-                sessions: Vec::new(),
-                rt: true,
-                ms2: false,
-                ccs: false,
+                Block::AndesMs2 => {
+                    source(Box::new(andes_ms2(cli, acquisition)?), false, true, false)
+                }
+                Block::PeptDeep(g) => {
+                    let p = peptdeep(cli, acquisition, instrument, model_dir()?, &engine, g)?;
+                    source(Box::new(p), g.rt, g.ms2, g.ccs)
+                }
+                Block::DeepLc => source(
+                    Box::new(
+                        DeepLc::new(model_dir()?, engine.clone())
+                            .map_err(|e| format!("--predictor rt=deeplc: {e}"))?,
+                    ),
+                    true,
+                    false,
+                    false,
+                ),
             });
         }
         for s in &mut sources {

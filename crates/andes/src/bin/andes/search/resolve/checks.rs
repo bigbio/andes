@@ -4,7 +4,15 @@
 use super::set_flags;
 use crate::cli::Cli;
 
-/// Rejects flag combinations that cannot work, using the flags alone.
+/// Resolves `--predict` and `--predictor` into the run's [`crate::cli::PredictPlan`], once,
+/// before [`check_flag_combinations`] and the rest of the run read it.
+pub(crate) fn resolve_predict_plan(cli: &mut Cli) -> Result<(), String> {
+    cli.predict_plan = crate::cli::PredictPlan::resolve(&cli.predict, &cli.predictor)?;
+    Ok(())
+}
+
+/// Rejects flag combinations that cannot work, using the flags alone and the resolved
+/// prediction plan.
 pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
     if cli.top_n == 0 {
         return Err("--top-n must be at least 1".into());
@@ -15,8 +23,8 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
     if !cli.dia_ms1_tol_ppm.is_finite() || cli.dia_ms1_tol_ppm <= 0.0 {
         return Err("--dia-ms1-tol-ppm must be a positive number".into());
     }
-    if !cli.dia && cli.predict.contains(&crate::cli::PredictFeature::PeptDeepIm) {
-        return Err("--predict peptdeep-im scores DIA runs: add --dia".into());
+    if !cli.dia && cli.predict_plan.im.is_some() {
+        return Err("--predict im scores DIA runs: add --dia".into());
     }
     if cli.localize.is_some() && !cli.rescore {
         return Err("--localize ipf needs --rescore".into());

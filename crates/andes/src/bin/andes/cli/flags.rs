@@ -94,32 +94,6 @@ pub(crate) enum FragmentIndexFlag {
     Off,
 }
 
-/// One `--predict` entry: a predicted-feature block added to the PIN.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ValueEnum)]
-pub(crate) enum PredictFeature {
-    /// Retention-time deviation from the bundled andes-rt model
-    #[value(name = "rt")]
-    Rt,
-    /// Spectral similarity to the fragment intensities of the bundled andes-ms2 model
-    #[value(name = "ms2")]
-    Ms2,
-    /// Spectral similarity to the fragment intensities of AlphaPeptDeep
-    #[value(name = "peptdeep-ms2")]
-    PeptDeepMs2,
-    /// Retention-time deviation from AlphaPeptDeep
-    #[value(name = "peptdeep-rt")]
-    PeptDeepRt,
-    /// Ion-mobility (1/K0) deviation from AlphaPeptDeep CCS (diaPASEF)
-    #[value(name = "peptdeep-im")]
-    PeptDeepIm,
-    /// Retention-time deviation from DeepLC
-    #[value(name = "deeplc-rt")]
-    DeepLcRt,
-    /// No predicted features
-    #[value(name = "none")]
-    None,
-}
-
 /// `--predictor-backend`: ONNX engine of the third-party predictors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum PredictorBackend {

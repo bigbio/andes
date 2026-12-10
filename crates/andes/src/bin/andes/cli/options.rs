@@ -14,14 +14,13 @@ use super::flags::{
     parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods, EnzymeSpecificity,
     EthcdActivationFlag,
     FragmentIndexFlag, Fragmentation, GlycoCoreFlag, GlycoSpeciesFlag, Listed, ModList,
-    OpenFdrMode, PrecursorMonoFlag, PredictFeature, PredictorBackend, Protocol, ScoreFlag,
-    TmtUnmix, XlSet,
+    OpenFdrMode, PrecursorMonoFlag, PredictorBackend, Protocol, ScoreFlag, TmtUnmix, XlSet,
 };
 use super::{
-    ADVANCED_FDR, COARSE_QUANT_FDR, DECOY_STRATEGIES, DEFAULT_DECOY_STRATEGY, DEFAULT_FDR, ENZYMES,
-    EVIDENCE_LEVELS, H_DATABASE, H_FDR, H_GLYCO, H_IO, H_ISOBARIC, H_LABEL, H_LFQ, H_MODES,
-    H_PREDICTION, H_QUANT, H_RESCORING, H_RUNTIME, H_SEARCH, OPEN_FDR_MODES, PLEXES,
-    PRECURSOR_CAL_MODES,
+    parse_predictor, PredictPlan, PredictProperty, PredictorChoice, ADVANCED_FDR, COARSE_QUANT_FDR,
+    DECOY_STRATEGIES, DEFAULT_DECOY_STRATEGY, DEFAULT_FDR, ENZYMES, EVIDENCE_LEVELS, H_DATABASE,
+    H_FDR, H_GLYCO, H_IO, H_ISOBARIC, H_LABEL, H_LFQ, H_MODES, H_PREDICTION, H_QUANT, H_RESCORING,
+    H_RUNTIME, H_SEARCH, OPEN_FDR_MODES, PLEXES, PRECURSOR_CAL_MODES, PREDICTORS,
     PROTEOFORM_FDR_FLOOR,
 };
 use crate::cli::parse::{
@@ -798,18 +797,32 @@ pub(crate) struct SearchArgs {
     #[arg(long, hide = true, default_value = "0")]
     pub(crate) max_spectra: usize,
 
-    /// Predicted features added to the PIN, comma-separated
+    /// Predicted properties whose features are added to the PIN, comma-separated
     ///
-    /// Predicted retention times are calibrated to the observed ones per input file.
-    /// peptdeep-ms2, peptdeep-rt, peptdeep-im and deeplc-rt load exported ONNX models from
-    /// --predictor-models and fail at start-up when a model file is missing. peptdeep-im
-    /// scores DIA runs (--dia) only: it adds the deviation of each pass-2 precursor's measured
-    /// 1/K0 from its calibrated prediction (diaPASEF). With --xl and an
-    /// MS-cleavable linker, ms2 adds to <base>.xl.pin the andes-ms2 similarity of each
-    /// peptide's fragments that do not carry the link; the other features do not apply.
-    #[arg(long, value_name = "FEATURES", value_delimiter = ',', default_value = "rt",
+    /// rt is the retention time, ms2 the fragment intensities, im the ion mobility (1/K0);
+    /// --predictor chooses the model of each. Predicted retention times are calibrated to the
+    /// observed ones per input file. im scores DIA runs (--dia) only: it adds the deviation of
+    /// each pass-2 precursor's measured 1/K0 from its calibrated prediction (diaPASEF). With
+    /// --xl and an MS-cleavable linker, ms2 with the andes model adds to <base>.xl.pin the
+    /// andes-ms2 similarity of each peptide's fragments that do not carry the link; the other
+    /// features do not apply.
+    #[arg(long, value_name = "PROPERTIES", value_delimiter = ',', default_value = "rt",
           hide_short_help = true, help_heading = H_PREDICTION)]
-    pub(crate) predict: Vec<PredictFeature>,
+    pub(crate) predict: Vec<PredictProperty>,
+
+    /// Model of each predicted property, PROP=MODEL [default: andes for every property]
+    ///
+    /// Comma-separated, one entry per property, each property also in --predict. im has no
+    /// bundled model: --predict im needs im=peptdeep. peptdeep and deeplc load exported ONNX
+    /// models from --predictor-models and fail at start-up when a model file is missing.
+    #[arg(long, value_name = "PROP=MODEL", value_delimiter = ',', hide_short_help = true,
+          help_heading = H_PREDICTION, value_parser = Listed::new(PREDICTORS, parse_predictor))]
+    pub(crate) predictor: Vec<PredictorChoice>,
+
+    /// The model of each predicted property, resolved from --predict and --predictor before
+    /// the run starts (`search::resolve::checks::resolve_predict_plan`).
+    #[arg(skip)]
+    pub(crate) predict_plan: PredictPlan,
 
     /// Directory of the exported AlphaPeptDeep and DeepLC models
     ///

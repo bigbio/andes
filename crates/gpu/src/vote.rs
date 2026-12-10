@@ -79,6 +79,8 @@ mod device {
         n_queries: u32,
         span_off: u32,
         n_spans: u32,
+        part_off: u32,
+        n_parts: u32,
         id_lo: u32,
         width: u32,
         min_matched: u32,
@@ -161,15 +163,19 @@ mod device {
         ) -> Result<Vec<Vec<VoteHit>>, GpuError> {
             let mut queries = Vec::new();
             let mut spans = Vec::new();
+            let mut part_ids = Vec::new();
             let mut descs = Vec::with_capacity(spectra.len());
-            let mut max_parts = 1u32;
+            let mut max_parts = 0u32;
             for s in spectra {
                 let width = s.id_hi.saturating_sub(s.id_lo);
+                let parts = overlapping_parts(s.spans, s.id_lo, s.id_hi);
                 descs.push(Desc {
                     query_off: queries.len() as u32,
                     n_queries: s.queries.len() as u32,
                     span_off: spans.len() as u32,
                     n_spans: s.spans.len() as u32,
+                    part_off: part_ids.len() as u32,
+                    n_parts: parts.len() as u32,
                     id_lo: s.id_lo,
                     width,
                     min_matched: u32::from(s.min_matched),
@@ -177,20 +183,25 @@ mod device {
                 });
                 queries.extend_from_slice(s.queries);
                 spans.extend_from_slice(s.spans);
-                max_parts = max_parts.max((width >> PART_BITS) + 1);
+                max_parts = max_parts.max(parts.len() as u32);
+                part_ids.extend(parts);
             }
             if spectra.is_empty() {
                 return Ok(Vec::new());
             }
+            if max_parts == 0 {
+                return Ok(vec![Vec::new(); spectra.len()]);
+            }
             let d_descs = self.stream.clone_htod(&descs)?;
             let d_queries = self.stream.clone_htod(&queries)?;
             let d_spans = self.stream.clone_htod(&spans)?;
+            let d_parts = self.stream.clone_htod(&part_ids)?;
             let cfg = LaunchConfig {
                 grid_dim: (max_parts, spectra.len() as u32, 1),
                 block_dim: (BLOCK_THREADS, 1, 1),
                 shared_mem_bytes: 0,
             };
-            let mut cap = INITIAL_CAP;
+            let mut cap = spectra.len().saturating_mul(1024).max(INITIAL_CAP);
             loop {
                 let mut out = self.stream.alloc_zeros::<RawHit>(cap)?;
                 let mut out_n = self.stream.alloc_zeros::<u32>(1)?;
@@ -204,6 +215,7 @@ mod device {
                     .arg(&d_descs)
                     .arg(&d_queries)
                     .arg(&d_spans)
+                    .arg(&d_parts)
                     .arg(&mut out)
                     .arg(&mut out_n)
                     .arg(&cap_arg);
@@ -228,5 +240,31 @@ mod device {
                 return Ok(result);
             }
         }
+    }
+
+    /// Partition offsets from `id_lo` that intersect `[id_lo, id_hi)` and a span.
+    ///
+    /// Charge windows are narrow and far apart, so the dense range `id_hi - id_lo` is mostly
+    /// empty. The kernel launches one block per entry of this list.
+    fn overlapping_parts(spans: &[super::VoteSpan], id_lo: u32, id_hi: u32) -> Vec<u32> {
+        let mut parts = Vec::new();
+        if id_lo >= id_hi {
+            return parts;
+        }
+        for sp in spans {
+            let lo = sp.lo.max(id_lo);
+            let hi = sp.hi.min(id_hi);
+            if lo >= hi {
+                continue;
+            }
+            let first = (lo - id_lo) >> PART_BITS;
+            let last = (hi - id_lo - 1) >> PART_BITS;
+            for part in first..=last {
+                parts.push(part);
+            }
+        }
+        parts.sort_unstable();
+        parts.dedup();
+        parts
     }
 }

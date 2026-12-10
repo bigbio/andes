@@ -17,6 +17,8 @@ struct Desc {
     unsigned n_queries;
     unsigned span_off;
     unsigned n_spans;
+    unsigned part_off;
+    unsigned n_parts;
     unsigned id_lo;
     unsigned width;
     unsigned min_matched;
@@ -41,12 +43,14 @@ extern "C" __global__ void vote_kernel(
     const Desc* descs,
     const Query* queries,
     const Span* spans,
+    const unsigned* part_ids,
     Hit* out,
     unsigned* out_n,
     unsigned cap)
 {
     const Desc d = descs[blockIdx.y];
-    const unsigned part_lo = blockIdx.x << PART_BITS;
+    if (blockIdx.x >= d.n_parts) return;
+    const unsigned part_lo = part_ids[d.part_off + blockIdx.x] << PART_BITS;
     if (part_lo >= d.width) return;
     const unsigned part_hi = min(d.width, part_lo + PART_LEN);
     const unsigned a_lo = d.id_lo + part_lo;

@@ -34,6 +34,34 @@ struct VoteBuffers {
 /// 32 KiB, so they stay in the L1 data cache while its matches are summed.
 const VOTE_PARTITION_BITS: u32 = 12;
 
+/// One spectrum's raw vote: form id, match count, summed matched intensity.
+pub(crate) struct SpectrumVote {
+    pub hits: Vec<(u32, u16, f32)>,
+}
+
+/// One spectrum's CUDA vote: the queries and spans [`ChunkFragmentIndex::fill_vote`] wrote.
+#[cfg(feature = "cuda")]
+pub(crate) struct VotePlan {
+    queries: Vec<gpu::VoteQuery>,
+    spans: Vec<gpu::VoteSpan>,
+    id_lo: u32,
+    id_hi: u32,
+    min_matched: u16,
+}
+
+#[cfg(feature = "cuda")]
+impl VotePlan {
+    pub(crate) fn empty() -> Self {
+        Self {
+            queries: Vec::new(),
+            spans: Vec::new(),
+            id_lo: 0,
+            id_hi: 0,
+            min_matched: 1,
+        }
+    }
+}
+
 thread_local! {
     static VOTE_BUF: std::cell::RefCell<VoteBuffers> = const {
         std::cell::RefCell::new(VoteBuffers {
@@ -417,59 +445,51 @@ impl ChunkFragmentIndex {
         keep: &dyn Fn(f64) -> bool,
         rt: Option<&FormRtSource<'_>>,
     ) -> Vec<(u32, u16)> {
-        let shift_ppm = params.precursor_mass_shift_ppm;
-        let mut exact: smallvec::SmallVec<[(f64, f64); 16]> = smallvec::SmallVec::new();
-        for &z in charges {
-            if params.dia {
-                let (w_lo, w_hi) = crate::precursor::matching::dia_neutral_window(
-                    spec,
-                    z,
-                    &params.precursor_tolerance,
-                    params.chimeric_isolation_halfwidth_da,
-                    shift_ppm,
-                );
-                exact.push((
-                    w_lo - PRECURSOR_GATE_MARGIN_DA,
-                    w_hi + PRECURSOR_GATE_MARGIN_DA,
-                ));
-                continue;
-            }
-            let zf = z as f64;
-            let obs =
-                adjusted_observed_neutral_mass(spec.precursor_mz * zf - zf * PROTON, shift_ppm);
-            for o in params.isotope_error_range.clone() {
-                let c = obs - (o as f64) * ISOTOPE;
-                let (w_lo, w_hi) = (
-                    c - params.precursor_tolerance.left.as_da(c),
-                    c + params.precursor_tolerance.right.as_da(c),
-                );
-                exact.push((
-                    w_lo - PRECURSOR_GATE_MARGIN_DA,
-                    w_hi + PRECURSOR_GATE_MARGIN_DA,
-                ));
-            }
-        }
-        if exact.is_empty() {
-            return Vec::new();
-        }
-        let complement_masses: Vec<f64> = match (params.open_search.is_some(), charges.len()) {
-            (true, 1) => {
-                let z = f64::from(charges[0]);
-                let obs =
-                    adjusted_observed_neutral_mass(spec.precursor_mz * z - z * PROTON, shift_ppm);
-                vec![obs]
-            }
-            _ => Vec::new(),
-        };
-        let ranges = merged_ranges(&exact);
-        let mut sel = self.vote(
+        self.query_precomputed(
             spec,
-            &ranges,
+            charges,
+            params,
             fragment_tol,
+            top_k,
             min_matched,
             vote_peaks,
-            &complement_masses,
-        );
+            keep,
+            rt,
+            None,
+        )
+    }
+
+    /// [`Self::query_where`] using a vote already computed for this spectrum. `precomputed` is
+    /// the `(form id, matches, summed intensity)` list [`Self::vote`] would return.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn query_precomputed(
+        &self,
+        spec: &Spectrum,
+        charges: &[u8],
+        params: &SearchParams,
+        fragment_tol: Tolerance,
+        top_k: usize,
+        min_matched: u16,
+        vote_peaks: usize,
+        keep: &dyn Fn(f64) -> bool,
+        rt: Option<&FormRtSource<'_>>,
+        precomputed: Option<&SpectrumVote>,
+    ) -> Vec<(u32, u16)> {
+        let Some(windows) = vote_context(spec, charges, params) else {
+            return Vec::new();
+        };
+        let mut sel = if let Some(vote) = precomputed {
+            vote.hits.clone()
+        } else {
+            self.vote(
+                spec,
+                &windows.ranges,
+                fragment_tol,
+                min_matched,
+                vote_peaks,
+                &windows.complements,
+            )
+        };
         match (
             spec.rt_seconds
                 .filter(|t| params.dia && t.is_finite() && !self.form_rt_min.is_empty()),
@@ -490,6 +510,81 @@ impl ChunkFragmentIndex {
             }
         }
         sel.into_iter().map(|(id, v, _)| (id, v)).collect()
+    }
+
+    /// The queries and spans [`Self::query_where`] would vote for this spectrum.
+    #[cfg(feature = "cuda")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn plan_for(
+        &self,
+        spec: &Spectrum,
+        charges: &[u8],
+        params: &SearchParams,
+        fragment_tol: Tolerance,
+        vote_peaks: usize,
+        min_matched: u16,
+    ) -> VotePlan {
+        let Some(windows) = vote_context(spec, charges, params) else {
+            return VotePlan::empty();
+        };
+        let mut queries = Vec::new();
+        let mut spans = Vec::new();
+        let Some((id_lo, id_hi)) = self.fill_vote(
+            spec,
+            &windows.ranges,
+            fragment_tol,
+            vote_peaks,
+            &windows.complements,
+            &mut queries,
+            &mut spans,
+        ) else {
+            return VotePlan::empty();
+        };
+        VotePlan {
+            queries,
+            spans,
+            id_lo,
+            id_hi,
+            min_matched,
+        }
+    }
+
+    /// One device launch for every plan. Empty plans contribute an empty hit list.
+    #[cfg(feature = "cuda")]
+    pub(crate) fn vote_plans(&self, plans: &[VotePlan]) -> Vec<SpectrumVote> {
+        let Some(voter) = &self.voter else {
+            return (0..plans.len())
+                .map(|_| SpectrumVote { hits: Vec::new() })
+                .collect();
+        };
+        let spectra: Vec<gpu::VoteSpectrum<'_>> = plans
+            .iter()
+            .map(|plan| gpu::VoteSpectrum {
+                queries: &plan.queries,
+                spans: &plan.spans,
+                id_lo: plan.id_lo,
+                id_hi: plan.id_hi,
+                min_matched: plan.min_matched,
+            })
+            .collect();
+        let guard = voter.lock().unwrap_or_else(|err| err.into_inner());
+        match guard.vote_batch(&spectra) {
+            Ok(all) => all
+                .into_iter()
+                .map(|hits| SpectrumVote {
+                    hits: hits
+                        .into_iter()
+                        .map(|hit| (hit.id, hit.count, hit.intensity))
+                        .collect(),
+                })
+                .collect(),
+            Err(err) => gpu_stop(err),
+        }
+    }
+
+    #[cfg(feature = "cuda")]
+    pub(crate) fn on_gpu(&self) -> bool {
+        self.voter.is_some()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -882,6 +977,62 @@ fn vote_bins(
         .min(b + span)
         .min(n_bins - 1);
     (first <= last).then_some((first as u32, last as u32))
+}
+
+/// Precursor mass ranges and open-search complement masses [`ChunkFragmentIndex::query_where`]
+/// votes. `None` when no charge produces a window.
+struct VoteWindows {
+    ranges: smallvec::SmallVec<[(f64, f64); 16]>,
+    complements: Vec<f64>,
+}
+
+fn vote_context(spec: &Spectrum, charges: &[u8], params: &SearchParams) -> Option<VoteWindows> {
+    let shift_ppm = params.precursor_mass_shift_ppm;
+    let mut exact: smallvec::SmallVec<[(f64, f64); 16]> = smallvec::SmallVec::new();
+    for &z in charges {
+        if params.dia {
+            let (w_lo, w_hi) = crate::precursor::matching::dia_neutral_window(
+                spec,
+                z,
+                &params.precursor_tolerance,
+                params.chimeric_isolation_halfwidth_da,
+                shift_ppm,
+            );
+            exact.push((
+                w_lo - PRECURSOR_GATE_MARGIN_DA,
+                w_hi + PRECURSOR_GATE_MARGIN_DA,
+            ));
+            continue;
+        }
+        let zf = z as f64;
+        let obs = adjusted_observed_neutral_mass(spec.precursor_mz * zf - zf * PROTON, shift_ppm);
+        for o in params.isotope_error_range.clone() {
+            let c = obs - (o as f64) * ISOTOPE;
+            let (w_lo, w_hi) = (
+                c - params.precursor_tolerance.left.as_da(c),
+                c + params.precursor_tolerance.right.as_da(c),
+            );
+            exact.push((
+                w_lo - PRECURSOR_GATE_MARGIN_DA,
+                w_hi + PRECURSOR_GATE_MARGIN_DA,
+            ));
+        }
+    }
+    if exact.is_empty() {
+        return None;
+    }
+    let complement_masses = match (params.open_search.is_some(), charges.len()) {
+        (true, 1) => {
+            let z = f64::from(charges[0]);
+            let obs = adjusted_observed_neutral_mass(spec.precursor_mz * z - z * PROTON, shift_ppm);
+            vec![obs]
+        }
+        _ => Vec::new(),
+    };
+    Some(VoteWindows {
+        ranges: merged_ranges(&exact),
+        complements: complement_masses,
+    })
 }
 
 /// `ranges` sorted by start, with overlapping or touching ranges merged.

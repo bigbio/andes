@@ -39,6 +39,7 @@ struct ChunkScoring<'c> {
     rt_source: &'c Option<crate::fragments::index::FormRtSource<'c>>,
     record_cache: &'c Option<MmapRecordCache>,
     frag_index: Option<&'c ChunkFragmentIndex>,
+    gpu_votes: Option<&'c [crate::fragments::index::SpectrumVote]>,
     params: &'c SearchParams,
     spectrum_idx_offset: usize,
     complete_later: bool,
@@ -47,6 +48,56 @@ struct ChunkScoring<'c> {
 
 /// A spectrum's DIA isolation windows: (charge, lowest and highest neutral mass) per charge.
 type DiaWindows = SmallVec<[(u8, f64, f64); 4]>;
+
+/// The spectrum the fragment-index vote sees: the DIA windowed top-k peaks when that filter
+/// is on, otherwise `spec` itself.
+fn vote_input<'a>(
+    spec: &'a Spectrum,
+    params: &SearchParams,
+    scratch: &'a mut Option<Spectrum>,
+) -> &'a Spectrum {
+    let Some((width, k)) = params.dia_vote_filter.filter(|_| params.dia) else {
+        return spec;
+    };
+    *scratch = Some(Spectrum {
+        peaks: windowed_top_k(&spec.peaks, width, k),
+        title: String::new(),
+        ..*spec
+    });
+    scratch.as_ref().unwrap_or(spec)
+}
+
+/// One CUDA launch for every spectrum of the chunk. Spectra under `min_peaks` get an empty
+/// plan and are never read.
+#[cfg(feature = "cuda")]
+fn chunk_gpu_votes(
+    index: &ChunkFragmentIndex,
+    spectra: &[Spectrum],
+    params: &SearchParams,
+    scorer_set: &ScorerSet<'_>,
+) -> Vec<crate::fragments::index::SpectrumVote> {
+    let plans: Vec<_> = spectra
+        .par_iter()
+        .map(|spec| {
+            if spec.peaks.len() < params.min_peaks as usize {
+                return crate::fragments::index::VotePlan::empty();
+            }
+            let charges = charges_to_try(spec, params);
+            let mut scratch = None;
+            let input = vote_input(spec, params, &mut scratch);
+            let tol = scorer_set.for_spec(spec).feature_match_tolerance();
+            index.plan_for(
+                input,
+                &charges,
+                params,
+                tol,
+                crate::fragments::index::vote_peaks_for(tol),
+                crate::params::FRAGMENT_INDEX_MIN_MATCHED,
+            )
+        })
+        .collect();
+    index.vote_plans(&plans)
+}
 
 /// The DIA isolation windows of `spec` for each charge of `charges` (empty outside `--dia`).
 fn dia_windows(spec: &Spectrum, charges: &[u8], params: &SearchParams) -> DiaWindows {
@@ -523,11 +574,20 @@ impl<'a> PreparedSearch<'a> {
         self.chunk_prep_nanos
             .fetch_add(t_chunk_prep.elapsed().as_nanos() as u64, Ordering::Relaxed);
 
+        #[cfg(feature = "cuda")]
+        let gpu_votes = frag_index.and_then(|fi| {
+            fi.on_gpu()
+                .then(|| chunk_gpu_votes(fi, spectra, params, &scorer_set))
+        });
+        #[cfg(not(feature = "cuda"))]
+        let gpu_votes: Option<Vec<crate::fragments::index::SpectrumVote>> = None;
+
         let chunk = ChunkScoring {
             scorer_set: &scorer_set,
             rt_source: &rt_source,
             record_cache: &record_cache,
             frag_index,
+            gpu_votes: gpu_votes.as_deref(),
             params,
             spectrum_idx_offset,
             complete_later,
@@ -596,6 +656,7 @@ impl<'a> PreparedSearch<'a> {
         } else {
             None
         };
+        let precomputed = chunk.gpu_votes.and_then(|votes| votes.get(local_idx));
         let mmap_cands_owned = self.spectrum_candidates(
             chunk,
             spec,
@@ -603,6 +664,7 @@ impl<'a> PreparedSearch<'a> {
             &charges_to_try,
             &dia_windows,
             ms1_gate.as_ref(),
+            precomputed,
         );
         let window_cand_indices: Vec<usize> = (0..mmap_cands_owned.len()).collect();
         let mmap_cands: &[Candidate] = &mmap_cands_owned;
@@ -837,6 +899,7 @@ impl<'a> PreparedSearch<'a> {
     /// The candidates of one spectrum: from the fragment-ion index (gated by the DIA windows
     /// and the DIA MS1 gate) or the precursor window of the out-of-core index, then the
     /// candidate filter.
+    #[allow(clippy::too_many_arguments)]
     fn spectrum_candidates(
         &self,
         chunk: &ChunkScoring<'_>,
@@ -845,6 +908,7 @@ impl<'a> PreparedSearch<'a> {
         charges_to_try: &[u8],
         dia_windows: &DiaWindows,
         ms1_gate: Option<&super::ms1::DiaMs1Gate>,
+        precomputed: Option<&crate::fragments::index::SpectrumVote>,
     ) -> Vec<Candidate> {
         let ChunkScoring {
             rt_source,
@@ -866,16 +930,10 @@ impl<'a> PreparedSearch<'a> {
                     })
                 })
             };
-            let voted = params
-                .dia_vote_filter
-                .filter(|_| params.dia)
-                .map(|(w, k)| Spectrum {
-                    peaks: windowed_top_k(&spec.peaks, w, k),
-                    title: String::new(),
-                    ..*spec
-                });
-            let sel = fi.query_where(
-                voted.as_ref().unwrap_or(spec),
+            let mut scratch = None;
+            let voted = vote_input(spec, params, &mut scratch);
+            let sel = fi.query_precomputed(
+                voted,
                 charges_to_try,
                 params,
                 scorer.feature_match_tolerance(),
@@ -884,6 +942,7 @@ impl<'a> PreparedSearch<'a> {
                 crate::fragments::index::vote_peaks_for(scorer.feature_match_tolerance()),
                 &gate,
                 rt_source.as_ref(),
+                precomputed,
             );
             let relabel =
                 |v: &mut [Candidate]| relabel_collision_decoys_with(v, &self.target_bare_seqs);

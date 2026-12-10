@@ -1245,7 +1245,8 @@ def xlq_label_checks(data):
             [f"`{name}`", "ratio SE: replicate SD over median reported SE (precursors with a ratio in all 3 runs of a level)",
              f"median {se['sd_over_se']['median']:.1f} [IQR {se['sd_over_se']['iqr'][0]:.1f}–{se['sd_over_se']['iqr'][1]:.1f}], "
              f"pooled {se['pooled_sd_over_median_se']:.1f}; {se['precursor_levels']} precursor-levels, replicate SD median "
-             f"{se['replicate_sd']['median']:.3f}, SE median {se['reported_se']['median']:.3f}"],
+             f"{se['replicate_sd']['median']:.3f}, SE median {se['reported_se']['median']:.3f}"
+             if se["precursor_levels"] else "— (no precursor with a ratio in all 3 runs of a level)"],
             [f"`{name}`", "heavy channels not quantifiable",
              f"{ov['heavy_not_quantifiable']} of {ov['heavy_identified']} (light {ov['light_not_quantifiable']} of "
              f"{ov['light_identified']}); by level " + ", ".join(

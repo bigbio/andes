@@ -649,13 +649,20 @@ def labelled(df, runs, level_of, replicate_of, reference_channel, ratio_channel)
       so a quotient of channel sums or of rolled-up channels is not a ratio.
 
     Both are summarised per level by `ratio_levels`. The values of each channel are counted per
-    run (`values_per_channel`)."""
-    if CHANNEL not in df.columns or not df[CHANNEL].notna().any():
+    run (`values_per_channel`). A table with a `log2_ratio` column (an andes feature table) says
+    which pairs have a ratio: a pair whose `ratio_channel` row has none, a ratio the tool withheld
+    although both quantities are there, is not scored and is counted in `ratios_withheld`."""
+    if CHANNEL not in df.columns or (len(df) and not df[CHANNEL].notna().any()):
         raise ValueError("a labelled design needs a table with a `channel` column")
     ch = pd.to_numeric(df[CHANNEL], errors="coerce")
     ref, other = df[ch == reference_channel], df[ch == ratio_channel]
     keys = ["precursor", "run"]
-    both = ref[keys + ["quantity"]].merge(other[keys + ["quantity"]], on=keys, suffixes=("_ref", "_ratio"))
+    reported = ["log2_ratio"] if "log2_ratio" in df.columns else []
+    both = ref[keys + ["quantity"]].merge(other[keys + ["quantity"] + reported], on=keys, suffixes=("_ref", "_ratio"))
+    withheld = 0
+    if reported:
+        withheld = int(both["log2_ratio"].isna().sum())
+        both = both[both["log2_ratio"].notna()]
     precursor = both.assign(log2_ratio=np.log2(both["quantity_ratio"].astype(float) / both["quantity_ref"].astype(float)))
     precursor = precursor.merge(ref[keys + ["residue_pair"]], on=keys)
     rp = precursor.groupby(["residue_pair", "run"], as_index=False)["log2_ratio"].median()
@@ -665,6 +672,7 @@ def labelled(df, runs, level_of, replicate_of, reference_channel, ratio_channel)
         "reference_channel": reference_channel,
         "ratio_channel": ratio_channel,
         "values_per_channel": counts,
+        "ratios_withheld": withheld,
         "precursor": dict(ratio_levels(precursor, level_of, replicate_of),
                           precursors=int(precursor["precursor"].nunique()), values=int(len(precursor))),
         "residue_pair": dict(ratio_levels(rp, level_of, replicate_of),

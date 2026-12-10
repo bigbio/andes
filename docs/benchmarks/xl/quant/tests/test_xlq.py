@@ -1368,6 +1368,22 @@ class Labelled(unittest.TestCase):
         r = metrics.labelled(df.drop(columns="log2_ratio"), self.runs, self.level_of, self.replicate_of, 1, 2)
         self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
 
+    def test_a_missing_ratio_of_a_channel_that_is_not_identified_is_scored(self):
+        df = self.rows().assign(channel_status="identified")
+        below = (df["channel"] == 2) & (df["precursor"] == "p0/3") & (df["run"] == self.runs[0])
+        df.loc[below, "channel_status"] = "below_detection"
+        df["log2_ratio"] = np.where((df["channel"] == 2) & ~below, 1.0, np.nan)
+        r = metrics.labelled(df, self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
+        r = metrics.labelled(df.assign(channel_status="identified"), self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (44, 1))
+
+    def test_a_ratio_between_two_channels_after_the_first_is_scored(self):
+        df = self.rows().assign(channel=lambda d: d["channel"] + 1, channel_status="identified", log2_ratio=np.nan)
+        r = metrics.labelled(df, self.runs, self.level_of, self.replicate_of, 2, 3)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
+        self.assertAlmostEqual(r["precursor"]["levels"]["2"]["median"], 2 + self.bias, places=6)
+
     def test_an_empty_common_view_scores_no_ratio(self):
         dataset = {"design": "labelled", "reference_channel": 1, "ratio_channel": 2,
                    "runs": [{"run": r, "level": self.level_of[r], "replicate": self.replicate_of[r]} for r in self.runs]}

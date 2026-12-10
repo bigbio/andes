@@ -419,6 +419,8 @@ pub(crate) struct Runs<'a> {
     pub(crate) shift_ppm: &'a [f64],
     pub(crate) ms1_shift_ppm: &'a [f64],
     pub(crate) frag_tol_ppm: &'a [Option<f64>],
+    /// Each run's DIA scan 1/K0 tables (one per run, or empty without ion mobility).
+    pub(crate) scan_k0: &'a [input::DiaScanMobility],
 }
 
 impl<'a> Runs<'a> {
@@ -430,7 +432,13 @@ impl<'a> Runs<'a> {
             shift_ppm,
             ms1_shift_ppm: &[],
             frag_tol_ppm: &[],
+            scan_k0: &[],
         }
+    }
+
+    /// The same runs with each run's DIA scan 1/K0 tables `scan_k0` (one per run, or empty).
+    pub(crate) fn with_scan_k0(self, scan_k0: &'a [input::DiaScanMobility]) -> Self {
+        Self { scan_k0, ..self }
     }
 
     /// The same runs with learned fragment tolerances `frag_tol_ppm` (one per run, or empty).

@@ -750,6 +750,8 @@ struct Place {
     /// Isolation range (Th), lower and upper bound.
     iso: (f64, f64),
     mobility: Option<(u32, u32)>,
+    /// 1/K0 range (Vs/cm2) of the mobility window, low to high; `None` without a scan table.
+    k0: Option<(f64, f64)>,
     /// Index of the window's first spectrum.
     first: u32,
 }
@@ -810,12 +812,22 @@ fn window_range(t: f64, iso: Option<(f64, f64)>, reach: Option<f64>) -> (f64, f6
 /// centre, first spectrum index). Without mobility on either side the mobility keys are equal,
 /// so the nearest centre wins.
 fn window_of(places: &[Place], mz: f64, mobility: f64) -> Option<usize> {
+    window_by(places, mz, mobility, |p| {
+        p.mobility.map(|(lo, hi)| (f64::from(lo), f64::from(hi)))
+    })
+}
+
+/// [`window_of`] with the mobility `at` on the axis of `range` (each window's mobility range on
+/// that axis, low to high; `None` without one).
+fn window_by(
+    places: &[Place],
+    mz: f64,
+    at: f64,
+    range: impl Fn(&Place) -> Option<(f64, f64)>,
+) -> Option<usize> {
     let key = |p: &Place| {
-        let (outside, dmob) = match p.mobility {
-            Some((lo, hi)) if mobility.is_finite() => (
-                mobility < f64::from(lo) || mobility > f64::from(hi),
-                (mobility_centre(p.mobility) - mobility).abs(),
-            ),
+        let (outside, dmob) = match range(p) {
+            Some((lo, hi)) if at.is_finite() => (at < lo || at > hi, (0.5 * (lo + hi) - at).abs()),
             _ => (false, 0.0),
         };
         (outside, (p.centre - mz).abs(), dmob, p.first)
@@ -835,6 +847,12 @@ fn window_of(places: &[Place], mz: f64, mobility: f64) -> Option<usize> {
                 .then(ka.3.cmp(&kb.3))
         })
         .map(|(w, _)| w)
+}
+
+/// The 1/K0 range (Vs/cm2) of spectrum `s`'s mobility window in the run's scan tables `table`.
+fn slice_k0(table: Option<&input::DiaScanMobility>, s: &Spectrum) -> Option<(f64, f64)> {
+    let (lo, hi) = table?.k0_range(usize::try_from(s.scan?).ok()?, s.mobility_window?)?;
+    Some((f64::from(lo), f64::from(hi)))
 }
 
 /// Isolation windows of one run with their spectra and fragment matching tolerance `frag_ppm`.
@@ -1035,6 +1053,7 @@ pub(crate) fn extract(
     ms1: &[Option<Ms1RunIndex>],
     shift_ppm: &[f64],
     spread_ppm: &[Option<f64>],
+    scan_k0: &[input::DiaScanMobility],
 ) -> Pass2 {
     let n = noms.len();
     let mut cols = vec![vec![0f32; n]; COLUMNS.len()];
@@ -1073,11 +1092,17 @@ pub(crate) fn extract(
                 centre: w.centre,
                 iso: w.iso,
                 mobility: w.mobility,
+                k0: slice_k0(scan_k0.get(run), &spectra[v[0] as usize]),
                 first: v[0],
             })
             .collect();
-        for (k, &i) in idx.iter().enumerate() {
-            if let Some(w) = window_of(&places, noms[i].prec_mz, noms[i].mobility) {
+        let mut at: Vec<Option<usize>> = refs
+            .iter()
+            .map(|n| window_of(&places, n.prec_mz, n.mobility))
+            .collect();
+        mobility::place_siblings(run, &places, &refs, &mut at);
+        for (k, w) in at.into_iter().enumerate() {
+            if let Some(w) = w {
                 by_win[w].push(k);
             }
         }
@@ -1270,11 +1295,12 @@ pub(crate) fn extract_twice(
     ms1: &[Option<Ms1RunIndex>],
     shift_ppm: &[f64],
     spread_ppm: &[Option<f64>],
+    scan_k0: &[input::DiaScanMobility],
 ) -> Pass2 {
     let dia_llr: Vec<f64> = noms.iter().map(|n| n.dia_llr).collect();
     mark_confident_by(noms, &dia_llr, "dia_llr");
     drop(dia_llr);
-    let first = extract(noms, spectra, run_ends, ms1, shift_ppm, spread_ppm);
+    let first = extract(noms, spectra, run_ends, ms1, shift_ppm, spread_ppm, scan_k0);
     let before: Vec<bool> = noms.iter().map(|n| n.confident).collect();
     let p2: Vec<f64> = first
         .col("p2_llr")
@@ -1293,7 +1319,7 @@ pub(crate) fn extract_twice(
         return first;
     }
     drop((p2, before, first));
-    extract(noms, spectra, run_ends, ms1, shift_ppm, spread_ppm)
+    extract(noms, spectra, run_ends, ms1, shift_ppm, spread_ppm, scan_k0)
 }
 
 /// Nominates, extracts and writes `<pin>.dia_pass2.parquet` beside the PIN. With
@@ -1304,7 +1330,7 @@ pub(crate) fn extract_twice(
 pub(crate) fn run(
     pin: &Path,
     spectra: &[Spectrum],
-    run_ends: &[usize],
+    runs: crate::dia::Runs,
     ms1: &[Option<Ms1RunIndex>],
     pool: crate::dia::llr::PoolScores,
     predictions: (PredictedMs2, &Predictors),
@@ -1312,6 +1338,7 @@ pub(crate) fn run(
 ) -> Result<output::dia::pass2::Pass2Table, String> {
     let t0 = std::time::Instant::now();
     let (mut predicted, predictors) = predictions;
+    let run_ends = runs.ends;
     let mut noms = nominate(
         pin,
         spectra,
@@ -1334,7 +1361,15 @@ pub(crate) fn run(
     let shift = shift_ppm.first().copied().unwrap_or(0.0);
     let spread = spread_ppm.first().copied().flatten();
     let rt_cal = rt_cal.as_ref();
-    let mut p2 = extract_twice(&mut noms, spectra, run_ends, ms1, &shift_ppm, &spread_ppm);
+    let mut p2 = extract_twice(
+        &mut noms,
+        spectra,
+        run_ends,
+        ms1,
+        &shift_ppm,
+        &spread_ppm,
+        runs.scan_k0,
+    );
     let ccs = predictors.has_ccs();
     if ccs {
         add_mobility(&noms, &mut p2, ms1);

@@ -662,6 +662,8 @@ pub(super) struct PinAndRescore<'a> {
     pub(super) predictors: Option<crate::dia::rt::Predictors>,
     pub(super) run_ends: Vec<usize>,
     pub(super) dia_ms1: Vec<Vec<model::scan::Ms1Scan>>,
+    /// Each DIA run's scan 1/K0 tables (empty without ion mobility).
+    pub(super) dia_scan_k0: Vec<input::DiaScanMobility>,
     pub(super) measurer: FragmentErrorMeasurer,
     pub(super) file_calibrations: Vec<search::FileCalibration>,
     pub(super) spectra: Vec<Spectrum>,
@@ -698,6 +700,7 @@ pub(super) fn write_pin_and_rescore(
         predictors,
         run_ends,
         dia_ms1,
+        dia_scan_k0,
         measurer,
         file_calibrations,
         mut spectra,
@@ -781,7 +784,8 @@ pub(super) fn write_pin_and_rescore(
     let fragment_tol_ppm = measurer.feature_tolerance_ppm(run_ends.len());
     let runs = crate::dia::Runs::new(&run_ends, &fragment_shift_ppm)
         .with_ms1_shift_ppm(&ms1_shift_ppm)
-        .with_fragment_tolerance_ppm(&fragment_tol_ppm);
+        .with_fragment_tolerance_ppm(&fragment_tol_ppm)
+        .with_scan_k0(&dia_scan_k0);
     let mut dia_pass2 = match &predictors {
         Some(p) => predictor_passes(
             &cli,
@@ -940,7 +944,7 @@ fn predictor_passes(
     let pass2 = crate::dia::pass2::run(
         pin,
         spectra,
-        runs.ends,
+        runs,
         dia_ms1,
         pool,
         (predicted, p),

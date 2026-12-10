@@ -708,6 +708,7 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         &idx,
         &[read.shift_ppm],
         &[read.spread_ppm],
+        &[],
     );
     if read.ccs {
         crate::dia::pass2::add_mobility(&noms, &mut p2, &idx);

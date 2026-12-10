@@ -9,7 +9,7 @@ use model::stats::{median_mad, median_mut, Even, MAD_TO_SD};
 use quant::Ms1RunIndex;
 use rayon::prelude::*;
 
-use super::{ms1, Nominee, Pass2};
+use super::{confident, ms1, window_by, Nominee, Pass2, Place};
 
 /// The mobility columns of the pass-2 table, after the joint-model columns.
 pub(crate) const COLUMNS: [&str; 2] = ["p2_im_err", "p2_im_missing"];
@@ -214,4 +214,66 @@ pub(crate) fn add_mobility(noms: &[Nominee], p2: &mut Pass2, ms1: &[Option<Ms1Ru
         }
     }
     p2.mobility = Some([err, missing]);
+}
+
+/// A charge sibling: added for another charge of a nominated peptidoform, so it has no
+/// nominating mobility window, and it has a predicted 1/K0.
+fn placeable_sibling(n: &Nominee) -> bool {
+    n.xfer && !n.mobility.is_finite() && n.pred_k0.is_finite()
+}
+
+/// Places run `run`'s charge siblings among `places` (`at[k]` is the window of `noms[k]`, from
+/// [`super::window_of`]): each goes to the window whose 1/K0 range holds its calibrated
+/// predicted 1/K0, the m/z window first as before. The calibration is [`calibrate`] of
+/// (predicted 1/K0, centre 1/K0 of the window) over the run's confident own targets, applied
+/// alike to targets and decoys. Without windows that carry a 1/K0 range, without siblings or
+/// without a calibration, `at` is unchanged.
+pub(super) fn place_siblings(
+    run: usize,
+    places: &[Place],
+    noms: &[&Nominee],
+    at: &mut [Option<usize>],
+) {
+    if places.iter().all(|p| p.k0.is_none()) || !noms.iter().any(|n| placeable_sibling(n)) {
+        return;
+    }
+    let pairs: Vec<(f64, f64)> = noms
+        .iter()
+        .zip(at.iter())
+        .filter_map(|(n, w)| {
+            let (lo, hi) = places.get((*w)?)?.k0?;
+            let own = confident(n) && !n.decoy && n.mobility.is_finite();
+            (own && n.pred_k0.is_finite()).then_some((n.pred_k0, 0.5 * (lo + hi)))
+        })
+        .collect();
+    let Some(cal) = calibrate(&pairs) else {
+        log::info!(
+            target: "dia",
+            "run {run}: charge siblings placed by m/z only ({} slice pairs, too few for a \
+             1/K0 calibration)",
+            pairs.len()
+        );
+        return;
+    };
+    let (mut placed, mut moved) = (0usize, 0usize);
+    for (n, w) in noms.iter().zip(at.iter_mut()) {
+        if !placeable_sibling(n) {
+            continue;
+        }
+        let k = window_by(places, n.prec_mz, cal.apply(n.pred_k0), |p| p.k0);
+        placed += usize::from(k.is_some());
+        moved += usize::from(k != *w);
+        *w = k;
+    }
+    log::info!(
+        target: "dia",
+        "run {run}: {placed} charge siblings placed by predicted 1/K0 = {:.4} * pred {:+.4} \
+         (slice pairs {}{}, sigma {:.4} Vs/cm2), {moved} in another mobility slice than by m/z \
+         alone",
+        cal.a,
+        cal.b,
+        pairs.len(),
+        if cal.linear { "" } else { ", offset only" },
+        cal.sigma
+    );
 }

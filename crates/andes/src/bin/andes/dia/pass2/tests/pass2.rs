@@ -53,6 +53,7 @@ fn place(centre: f64, half: f64, mobility: Option<(u32, u32)>, first: u32) -> Pl
         centre,
         iso: (centre - half, centre + half),
         mobility,
+        k0: None,
         first,
     }
 }
@@ -93,7 +94,7 @@ fn a_precursor_inside_a_wide_isolation_window_is_placed_in_it() {
     ];
     assert_eq!(window_of(&pasef, 621.0, 500.0), Some(1), "the m/z window, then the mobility slice");
     assert_eq!(window_of(&pasef, 630.0, 350.0), Some(2));
-    let asym = [Place { centre: 700.0, iso: (699.0, 712.0), mobility: None, first: 0 }];
+    let asym = [Place { centre: 700.0, iso: (699.0, 712.0), mobility: None, k0: None, first: 0 }];
     assert_eq!(window_of(&asym, 711.0, f64::NAN), Some(0), "asymmetric offsets");
     assert_eq!(window_of(&asym, 698.5, f64::NAN), None);
     let gap = [place(381.42325, 1.0, None, 1), place(383.42416, 1.0, None, 2)];
@@ -1162,4 +1163,70 @@ fn mobility_columns_are_the_same_for_a_missing_target_and_a_missing_decoy() {
     let at = names.len() - 2;
     assert_eq!(&names[at..], &["p2_im_err", "p2_im_missing"]);
     assert_eq!(t.feature("p2_im_missing").unwrap()[61], 1.0);
+}
+
+fn slices_with_k0() -> Vec<Place> {
+    [(1.10, 1.20), (1.05, 1.15), (1.00, 1.10), (0.95, 1.05)]
+        .iter()
+        .enumerate()
+        .map(|(j, &(lo, hi))| {
+            let scan = 100 + 50 * j as u32;
+            Place {
+                k0: Some((lo, hi)),
+                ..place(500.0, 12.5, Some((scan, scan + 100)), j as u32)
+            }
+        })
+        .collect()
+}
+
+fn sibling_at(decoy: bool, pred_k0: f64) -> Nominee {
+    Nominee { xfer: true, confident: false, pred_k0, ..nominee(decoy, -5.0, vec![]) }
+}
+
+#[test]
+fn charge_siblings_go_to_the_slice_of_their_calibrated_predicted_k0() {
+    let places = slices_with_k0();
+    let mut noms: Vec<Nominee> = (0..300)
+        .map(|k| {
+            let (lo, hi) = places[k % 4].k0.unwrap();
+            Nominee {
+                mobility: 150.0 + 50.0 * (k % 4) as f64,
+                pred_k0: 0.5 * (lo + hi) - 0.02,
+                ..nominee(false, 50.0, vec![])
+            }
+        })
+        .collect();
+    noms.push(sibling_at(false, 0.98));
+    noms.push(sibling_at(true, 1.08));
+    let refs: Vec<&Nominee> = noms.iter().collect();
+    let mut at: Vec<Option<usize>> =
+        refs.iter().map(|n| window_of(&places, n.prec_mz, n.mobility)).collect();
+    assert_eq!(&at[300..], &[Some(0), Some(0)], "by m/z alone both take the first slice");
+    let own = at[..300].to_vec();
+    mobility::place_siblings(0, &places, &refs, &mut at);
+    assert_eq!(&at[..300], own.as_slice(), "nominated rows keep their slice");
+    assert_eq!(&at[300..], &[Some(3), Some(1)], "target and decoy siblings alike");
+}
+
+#[test]
+fn charge_siblings_stay_without_scan_tables_or_a_calibration() {
+    let mut no_k0 = slices_with_k0();
+    for p in &mut no_k0 {
+        p.k0 = None;
+    }
+    let sib = sibling_at(false, 0.98);
+    let mut at = vec![Some(0)];
+    mobility::place_siblings(0, &no_k0, &[&sib], &mut at);
+    assert_eq!(at, vec![Some(0)], "no 1/K0 ranges");
+    mobility::place_siblings(0, &slices_with_k0(), &[&sib], &mut at);
+    assert_eq!(at, vec![Some(0)], "no confident targets to calibrate on");
+}
+
+#[test]
+fn window_by_on_the_k0_axis_matches_window_of_on_scans() {
+    let places = slices_with_k0();
+    assert_eq!(window_by(&places, 500.0, 1.00, |p| p.k0), Some(3));
+    assert_eq!(window_by(&places, 500.0, 1.15, |p| p.k0), Some(0));
+    assert_eq!(window_by(&places, 500.0, f64::NAN, |p| p.k0), window_of(&places, 500.0, f64::NAN));
+    assert_eq!(window_by(&places, 540.0, 1.00, |p| p.k0), None, "outside the m/z window");
 }

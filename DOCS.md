@@ -127,7 +127,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--xl` (advanced) | — | *(off)* | — | Crosslink search into <base>.xl.tsv, linker as Name (sites), e.g. "DSSO"; several as "DSSO; DSBU" (experimental) The linker is written like a modification: a reagent name (DSSO, DSBU or BuUrBu, DSBSO, CDI; non-cleavable DSS or BS3, BS2G or DSG, EGS, DST, DSP or DTSSP, PhoX or DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM), its XLMOD accession (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link (Xlink:DSS[138], UNIMOD:1898), then optionally its sites in parentheses: "DSSO (K, S, T, Y, Protein N-term)". Without sites the reagent's usual ones apply (Lys and the protein N-terminus for NHS esters); N-term adds every peptide N-terminus (synthetic peptide libraries), and a heterobifunctional reagent separates its two ends with /. The reagents and their masses (UNIMOD records, or cited compositions for reagents UNIMOD lacks) are the entries of resources/crosslinkers.yaml; a reagent the table lacks is an entry of the same schema in the config file (search.xl). An --sdrf comment[cross-linker] column sets the linker when neither the command line nor the config does. Monolinks are variable modifications, by UNIMOD record or as reagent:quencher (--variable-mods "Xlink:DSSO[176] (K), DSBSO:water (K)"). For an MS-cleavable linker each MS2 is searched for the reporter doublets; the doublet peptide masses and the precursor give the candidate peptide pairs. For a non-cleavable linker the fragment-ion index retrieves one peptide by its fragments that do not carry the link, and its partner is looked up by the remaining precursor mass. Each peptide is scored with the standard scorer carrying the cleaved stub or its partner on the link residue. Writes the best crosslink-spectrum match per spectrum into a pair-aware PIN (<base>.xl.pin; the matches are scored by the pair score, or with --rescore by Percolator, as the score_source column says) and the q-values, from the target-target, target-decoy and decoy-decoy counts split by intra-protein, homotypic (one peptide sequence on both sides, or two peptides linked at the same or the next residue of one protein) and inter-protein links (with --rescore, inter-links with a peptide that has a near-identical copy in another protein go to inter_ambiguous, which gets no q-value) and pooled over the runs, of the matches (<base>.xl.tsv), residue pairs (<base>.xl.residue_pairs.tsv) and protein pairs (<base>.xl.ppi.tsv; inter-links only), with the doublet summary of every spectrum (<base>.xl.doublets.tsv). A residue pair takes the link class of its match with the lowest q-value, a protein pair that of its residue pair with the lowest. | — |
 | `--xl-linear-only` (advanced) | — | *(off)* | — | With --xl: search only linear and monolinked peptides and write their protein groups The search runs with the variable modifications --xl implies (the default ones plus the linker's water-quenched monolink) and no cross-link search; with --rescore it writes <stem>.protein_groups.tsv. | — |
 | `--xl-fdr` (advanced) | fraction | `0.01` | `0..1` | With --xl --lfq: q-value threshold of the quantified cross-links A cross-linked peptide pair is quantified when a target cross-link spectrum match of it has a q-value at or below this, and the residue pair of that match too. The q-values are those of this search (<base>.xl.tsv and <base>.xl.residue_pairs.tsv), or those of --xl-cohort-fdr. With few cross-links, as from one purified protein or complex, the pair score alone accepts little at 1 %: add --rescore, or run `andes cohort xl-fdr` on the search's table first and pass its output as --xl-cohort-fdr. | — |
-| `--xl-cohort-fdr` (advanced) | path | *(off)* | — | With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>` Reads <BASE>.xl.tsv and <BASE>.xl.residue_pairs.tsv, which hold the q-values of the matches and residue pairs of all runs together after rescoring, and applies --xl-fdr to them instead of to this search's own q-values. The runs of that stage must be the --spectrum inputs of this search, searched with the same database and settings. | — |
+| `--xl-cohort-fdr` (advanced) | path | *(off)* | — | With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>` Reads <BASE>.xl.tsv, <BASE>.xl.residue_pairs.tsv and <BASE>.xl.ppi.tsv, which hold the q-values of the matches, residue pairs and protein pairs of all runs together after rescoring. --xl-fdr applies to the q-values of the matches and residue pairs instead of to this search's own; those of the protein pairs are written to the feature table. The runs of that stage must be the --spectrum inputs of this search, searched with the same database and settings. | — |
 | `--glyco-species` | — | *(off)* | `human \| mouse \| mouse-large \| high-mannose` | Bundled N-glycan database of --glyco The databases and their attribution: crates/glyco/glycan-db/. | — |
 | `--chimeric-max-coisolated` (advanced) | count | `4` | — | Most co-isolated peptides searched per scan with --chimeric | — |
 | `--chimeric-max-kl` (advanced) | number | `0.3` | `>= 0` | Largest averagine-envelope KL divergence of an accepted co-isolated precursor (--chimeric) Lower is stricter: fewer spurious second peptides. | — |
@@ -2246,9 +2246,10 @@ group that has the peak in `claimed_by`.
 
 **Tables.** `<base>.xl.features.parquet` has one row per charge of an elution group and run
 with `run`, `precursor` (linker, peptides with link sites, charge, and `#n` for the n-th
-elution group of a peptide pair that has several), `residue_pair`, `protein_pair`, `link`,
-`crosslinker`, `elution_group`, `site_resolved`, `site_candidates`, both peptides with their
-sites, `charge`, `mono_mz`, `evidence` (`identified` or `transferred`), `accepted`,
+elution group of a peptide pair that has several), `residue_pair`,
+`protein_pair`, `link`, `crosslinker`, `elution_group`, `site_resolved`, `site_candidates`,
+both peptides with their sites (`alpha_*` and `beta_*`: the two peptides in sorted order, as
+in the keys, not the alpha and beta peptide of the search), `charge`, `mono_mz`, `evidence` (`identified` or `transferred`), `accepted`,
 `claimed_by`, `apex_to_limit`, `apex_to_threshold`, `quantity`,
 `quant_q`, `feature_score`, the anchor and apex retention times, the peak bounds, `cosine`,
 the isotopes traced and found, and the scan, score and count of the identifying matches. Rows
@@ -2263,6 +2264,24 @@ detection threshold there, the intensity the run records half of the time: below
 feature is below the run's detection. Unlike `apex_to_limit` it needs no chosen cut, since the
 threshold is measured per run; a filter on the transfers at 1 keeps the transfers the run
 would detect.
+Three columns name what a row can be rolled up into, so that a downstream tool can quantify
+residue pairs, groups of site isomers and protein pairs from this table alone:
+`elution_group_key` is the elution group (the sites it is reported with, and `#n` when its
+peptide pair has several), the same for every charge and run of the group; an elution group
+that is not site-resolved is the quantity of its site isomers together, which no residue pair
+holds. A key is unique in the table and rows with one key are one elution peak. Groups are
+formed among runs aligned together, so runs that are not aligned together never share a key,
+whether or not they hold the same cross-link: their retention times cannot be compared. Across
+such runs a site-resolved group is the same cross-link by its `residue_pair` and peptides, as
+in the residue-pair table; a group that is not site-resolved cannot be matched.
+`protein_pair_q` is the q-value of the protein pair of an inter-protein link (null for other
+links, and for a protein pair with no q-value). `protein_pair_unambiguous` says whether the
+sites the group stands for (its reported sites when it is site-resolved, else every
+candidate) are all inter-protein links of `protein_pair`; a group whose candidates name two
+protein pairs counts toward neither. A row counts toward its protein pair when it is
+`accepted`, `protein_pair_unambiguous` and `protein_pair_q` is at or below the threshold of
+the roll-up, which need not be `--xl-fdr`. With `--xl-cohort-fdr` the protein-pair q-values
+are those of the cohort's `.xl.ppi.tsv`.
 `<base>.xl.residue_pairs.quant.parquet` has one row per residue pair and run: `residue_pair`,
 `protein_pair`, `link`, `run`, `quantity` (the sum of the accepted quantities of the charges
 of the residue pair's site-resolved elution group; null where the run has none), `n_values`,

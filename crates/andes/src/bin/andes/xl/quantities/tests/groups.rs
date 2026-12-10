@@ -22,6 +22,7 @@ fn sites(pair: usize, a: usize, b: usize) -> Sites {
         protein_pair: "P -- P".into(),
         link: "intra",
         q: 0.0,
+        protein_pair_q: None,
     }
 }
 
@@ -200,10 +201,7 @@ fn features_of_two_alignment_components_are_not_one_group() {
     let groups = cluster(&peaks, &lib, 10.0);
     assert_eq!(groups.len(), 2);
     assert_eq!(
-        groups
-            .iter()
-            .map(|g| g.members.len())
-            .collect::<Vec<_>>(),
+        groups.iter().map(|g| g.members.len()).collect::<Vec<_>>(),
         vec![2, 1]
     );
     assert!(

@@ -14,7 +14,7 @@ use crate::versioned::{read_table, write_table, ReadTable, TableVersion, BATCH_R
 
 const TABLE: TableVersion = TableVersion {
     key: "andes.xl_features.schema",
-    version: "1.1",
+    version: "1.2",
     major: 1,
     what: "cross-link feature table",
 };
@@ -41,7 +41,8 @@ pub struct XlFeatureRow {
     /// first, joined by ` | `.
     pub site_candidates: String,
     /// The bare sequence, the peptide with its modifications, the 1-based link site and the
-    /// kind of site (`nterm`, `cterm` or the linked residue) of each peptide.
+    /// kind of site (`nterm`, `cterm` or the linked residue) of each peptide. The two
+    /// peptides are in sorted order, as in the keys, not the alpha and beta of the search.
     pub alpha_peptide: String,
     pub alpha_peptidoform: String,
     pub alpha_site: u32,
@@ -90,6 +91,21 @@ pub struct XlFeatureRow {
     pub csm_score: Option<f64>,
     pub n_csms: u32,
     pub residue_pair_q: f64,
+    /// The elution group, unique in the table: the sites it is reported with, and `#n` for
+    /// the n-th group of a peptide pair that has several. Its precursors are this key with
+    /// their charge. An elution group that is not site-resolved is its own entity, a group of
+    /// site isomers that the matches could not tell apart. Rows with one key are one elution
+    /// peak. Groups are formed among runs aligned together, so runs that are not aligned
+    /// together never share a key: there a cross-link is the same by its `residue_pair` and
+    /// peptides when it is site-resolved, and cannot be told otherwise.
+    pub elution_group_key: String,
+    /// The q-value of `protein_pair` for an inter-protein link that has one; null otherwise.
+    pub protein_pair_q: Option<f64>,
+    /// Whether the sites the elution group stands for (its reported sites when it is
+    /// site-resolved, else every candidate) are all inter-protein links of `protein_pair`.
+    /// A row counts toward its protein pair when it is `accepted`, this is true and
+    /// `protein_pair_q` is at or below the threshold the consumer chooses.
+    pub protein_pair_unambiguous: bool,
 }
 
 fn schema() -> Schema {
@@ -138,6 +154,9 @@ fn schema() -> Schema {
         maybe("csm_score"),
         count("n_csms"),
         number("residue_pair_q"),
+        text("elution_group_key"),
+        maybe("protein_pair_q"),
+        Field::new("protein_pair_unambiguous", DataType::Boolean, false),
     ])
 }
 
@@ -199,6 +218,11 @@ fn batch(schema: &Arc<Schema>, rows: &[XlFeatureRow]) -> Result<RecordBatch, Str
         maybe(&|r| r.csm_score),
         count(&|r| r.n_csms),
         number(&|r| r.residue_pair_q),
+        text(&|r| &r.elution_group_key),
+        maybe(&|r| r.protein_pair_q),
+        Arc::new(BooleanArray::from_iter(
+            rows.iter().map(|r| Some(r.protein_pair_unambiguous)),
+        )),
     ];
     RecordBatch::try_new(schema.clone(), cols).map_err(|e| e.to_string())
 }
@@ -237,6 +261,9 @@ mod tests {
             elution_group: 2,
             site_resolved: true,
             site_candidates: "P1:10 -- P1:40".into(),
+            elution_group_key: "BS3|AAK@3|CCK@3#2".into(),
+            protein_pair_q: Some(0.003),
+            protein_pair_unambiguous: true,
             ..XlFeatureRow::default()
         };
         let missing = XlFeatureRow {
@@ -251,11 +278,13 @@ mod tests {
             quant_q: None,
             site_resolved: false,
             site_candidates: "P1:10 -- P1:40 | P1:12 -- P1:40".into(),
+            protein_pair_q: None,
+            protein_pair_unambiguous: false,
             ..missing
         };
         write_xl_features(&p, &[found, missing]).unwrap();
         let back = read_xl_features(&p).unwrap();
-        assert_eq!(back.meta.get(TABLE.key).map(String::as_str), Some("1.1"));
+        assert_eq!(back.meta.get(TABLE.key).map(String::as_str), Some("1.2"));
         let b = &back.batches[0];
         assert_eq!(b.num_rows(), 2);
         let evidence = column::<StringArray>(b, "evidence", &p).unwrap();
@@ -277,5 +306,12 @@ mod tests {
         assert_eq!(claimed.value(1), 1);
         assert!(resolved.value(0) && !resolved.value(1));
         assert_eq!(candidates.value(1), "P1:10 -- P1:40 | P1:12 -- P1:40");
+        let key = column::<StringArray>(b, "elution_group_key", &p).unwrap();
+        let ppi_q = column::<Float64Array>(b, "protein_pair_q", &p).unwrap();
+        let unambiguous = column::<BooleanArray>(b, "protein_pair_unambiguous", &p).unwrap();
+        assert_eq!(key.value(1), "BS3|AAK@3|CCK@3#2");
+        assert_eq!(ppi_q.value(0), 0.003);
+        assert!(ppi_q.is_null(1));
+        assert!(unambiguous.value(0) && !unambiguous.value(1));
     }
 }

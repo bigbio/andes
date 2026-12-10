@@ -6,11 +6,12 @@
 //! the linked residues have one mass, and whether they are one elution peak or two is
 //! decided on the chromatogram (`groups`), not here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use model::mass::PROTON;
 use search::crosslinks::Csm;
 use xl::decoy::PairClass;
+use xl::rollup::LinkClass;
 
 use super::accept::{self, CohortFdr};
 use super::{Search, Settings, ENVELOPE_ISOTOPES, ISOTOPE_COVERAGE, MAX_ISOTOPES, MIN_ISOTOPES};
@@ -38,6 +39,9 @@ pub(crate) struct Sites {
     pub(crate) link: &'static str,
     /// The q-value of the residue pair.
     pub(crate) q: f64,
+    /// The q-value of the protein pair: of an inter-protein link whose protein pair has one,
+    /// `None` for any other.
+    pub(crate) protein_pair_q: Option<f64>,
 }
 
 /// A peptide pair at one charge.
@@ -179,6 +183,7 @@ impl Builder {
                 protein_pair,
                 link,
                 q,
+                protein_pair_q: None,
             });
         }
         let charge = csm.charge.max(1);
@@ -198,6 +203,16 @@ impl Builder {
             });
         }
         (ion, sites)
+    }
+}
+
+/// Gives the sites of each inter-protein link the q-value of its protein pair in
+/// `protein_pairs`; the sites of any other link, or of a protein pair without one, have none.
+fn set_protein_pair_q(sites: &mut [Sites], protein_pairs: &HashMap<String, f64>) {
+    for s in sites {
+        s.protein_pair_q = (s.link == LinkClass::Inter.name())
+            .then(|| protein_pairs.get(&s.protein_pair).copied())
+            .flatten();
     }
 }
 
@@ -268,6 +283,10 @@ pub(super) fn build(
         );
     }
     let mut lib = builder.lib;
+    set_protein_pair_q(
+        &mut lib.sites,
+        &accept::protein_pair_qvalues(search, cohort),
+    );
     lib.matches.sort_by(|a, b| {
         (a.ion, a.run)
             .cmp(&(b.ion, b.run))

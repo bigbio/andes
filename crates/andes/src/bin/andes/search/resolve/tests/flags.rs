@@ -221,9 +221,73 @@ fn a_labelled_reagent_family_is_refused_naming_the_flag_to_change() {
     accepted(&["--xl", "DSA; DSA-13C6", "--lfq"]);
     accepted(&["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error=-1..2"]);
     accepted(&["--xl", "BS3; BS3-d4", "--isotope-error", "0..6"]);
-    let mut cli = args(&["--xl", "BS3; BS3-d4", "--lfq"]);
-    cli.sdrf_xl_split = Some("`comment[cross-linker]` declares DSS, DSS-d4".into());
-    rejected_cli(&cli, "--sdrf with --lfq: `comment[cross-linker]`");
+}
+
+/// An SDRF file that declares some but not all forms of the family --xl --lfq quantifies is
+/// refused, whether the SDRF or --xl declares the family; a single reagent in --xl, files
+/// that declare every form, and files that declare none of the family's forms pass.
+#[test]
+fn an_sdrf_file_that_lacks_a_form_of_the_family_is_refused_for_lfq() {
+    use clap::{CommandFactory, FromArgMatches};
+    let sdrf = |xl: &[&str], files: &[(&str, &[&str])]| crate::sdrf::SdrfSettings {
+        xl: xl.iter().map(|x| x.to_string()).collect(),
+        xl_files: files
+            .iter()
+            .map(|(f, n)| (f.to_string(), n.iter().map(|n| n.to_string()).collect()))
+            .collect(),
+        ..Default::default()
+    };
+    let checked = |s: &crate::sdrf::SdrfSettings, extra: &[&str]| -> Result<(), String> {
+        let base = [
+            "andes",
+            "--spectrum",
+            "x",
+            "--database",
+            "y",
+            "--output-pin",
+            "o",
+            "--lfq",
+        ];
+        let m = crate::TopCli::command()
+            .try_get_matches_from(base.iter().chain(extra))
+            .unwrap();
+        let mut cli = Cli::from_arg_matches(&m).unwrap();
+        let mut sources = crate::params::sources::ParamSources::default();
+        crate::sdrf::apply(s, &mut cli, &m, &mut sources)?;
+        check_flag_combinations(&cli)
+    };
+    let family = ["NT=DSS;AC=XLMOD:02001", "NT=DSS-d4;AC=XLMOD:02002"];
+    let split = sdrf(
+        &family,
+        &[
+            ("a.raw", &["DSS"]),
+            ("b.raw", &["DSS-d4"]),
+            ("c.raw", &["DSS"]),
+        ],
+    );
+    for extra in [&[][..], &["--xl", "DSS; DSS-d4"], &["--xl", "BS3; BS3-d4"]] {
+        let e = checked(&split, extra).unwrap_err();
+        assert!(
+            e.contains(
+                "--sdrf with --lfq: `comment[cross-linker]` of a.raw declares only DSS of DSS, \
+                 DSS-d4, the forms of DSS (2 more files lack a form)"
+            ),
+            "{extra:?}: {e}"
+        );
+    }
+    checked(&split, &["--xl", "DSS"]).unwrap();
+    checked(&split, &["--xl", "DSS-d4"]).unwrap();
+    let whole = sdrf(
+        &family,
+        &[("a.raw", &["DSS", "DSS-d4"]), ("b.raw", &["DSS-d4", "DSS"])],
+    );
+    checked(&whole, &[]).unwrap();
+    checked(&whole, &["--xl", "DSS; DSS-d4"]).unwrap();
+    let other = sdrf(
+        &["NT=DSSO;AC=XLMOD:02126"],
+        &[("a.raw", &["DSSO"]), ("b.raw", &["DSSO"])],
+    );
+    checked(&other, &["--xl", "DSS; DSS-d4"]).unwrap();
 }
 
 #[test]

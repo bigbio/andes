@@ -232,10 +232,41 @@ pub(super) fn check_xl_family(cli: &Cli) -> Result<(), String> {
     if let Some(model::Tolerance::Da(_)) = cli.lfq_tol {
         return Err("--xl --lfq: labelled cross-link quantification needs --lfq-tol in ppm".into());
     }
-    if let Some(split) = &cli.sdrf_xl_split {
-        return Err(format!("--sdrf with --lfq: {split}"));
-    }
-    Ok(())
+    check_sdrf_split(cli, &family.name, &members)
+}
+
+/// Refuses an SDRF file that declares some but not all of the family's forms: such a file
+/// does not hold the labelled channels of one sample. A file that declares none of them says
+/// nothing about the family.
+fn check_sdrf_split(cli: &Cli, family: &str, members: &[&Crosslinker]) -> Result<(), String> {
+    let held = |names: &[String]| -> Vec<&str> {
+        members
+            .iter()
+            .map(|m| m.name.as_str())
+            .filter(|m| names.iter().any(|n| n.eq_ignore_ascii_case(m)))
+            .collect()
+    };
+    let short: Vec<(&str, Vec<&str>)> = cli
+        .sdrf_xl_files
+        .iter()
+        .map(|(file, names)| (file.as_str(), held(names)))
+        .filter(|(_, held)| !held.is_empty() && held.len() < members.len())
+        .collect();
+    let Some((file, forms)) = short.first() else {
+        return Ok(());
+    };
+    Err(format!(
+        "--sdrf with --lfq: `comment[cross-linker]` of {file} declares only {} of {}, the forms \
+         of {family}{}: a file that lacks a form does not hold the labelled channels of one \
+         sample; search the files of each form with that form alone in --xl, or search \
+         without --lfq",
+        forms.join(", "),
+        names(members),
+        match short.len() {
+            1 => String::new(),
+            n => format!(" ({} more files lack a form)", n - 1),
+        }
+    ))
 }
 
 /// The names of `linkers`, comma-separated.

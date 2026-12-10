@@ -100,6 +100,15 @@ fn dia_is_not_combined_with_other_modes() {
 }
 
 #[test]
+fn predicted_mobility_needs_dia() {
+    rejected(
+        &["--predict", "rt,peptdeep-ccs"],
+        "--predict peptdeep-ccs scores DIA runs: add --dia",
+    );
+    accepted(&["--dia", "--predict", "rt,ms2,peptdeep-ccs"]);
+}
+
+#[test]
 fn sequon_only_needs_glyco() {
     rejected(
         &["--glyco-index-sequon-only"],

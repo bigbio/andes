@@ -15,6 +15,9 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
     if !cli.dia_ms1_tol_ppm.is_finite() || cli.dia_ms1_tol_ppm <= 0.0 {
         return Err("--dia-ms1-tol-ppm must be a positive number".into());
     }
+    if !cli.dia && cli.predict.contains(&crate::cli::PredictFeature::PeptDeepCcs) {
+        return Err("--predict peptdeep-ccs scores DIA runs: add --dia".into());
+    }
     if cli.localize.is_some() && !cli.rescore {
         return Err("--localize ipf needs --rescore".into());
     }

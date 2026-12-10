@@ -109,6 +109,9 @@ pub(crate) enum PredictFeature {
     /// Retention-time deviation from AlphaPeptDeep
     #[value(name = "peptdeep-rt")]
     PeptDeepRt,
+    /// Ion-mobility (1/K0) deviation from AlphaPeptDeep CCS (diaPASEF)
+    #[value(name = "peptdeep-ccs")]
+    PeptDeepCcs,
     /// Retention-time deviation from DeepLC
     #[value(name = "deeplc-rt")]
     DeepLcRt,

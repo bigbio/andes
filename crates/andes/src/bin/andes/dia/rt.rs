@@ -19,7 +19,8 @@ use onnx_infer::predictors::spectral::{
     ms2_features, ms2_features_with, FragmentTolerance, MS2_FEATURES,
 };
 use onnx_infer::predictors::{
-    DeepLc, Engine, NativeMs2, NativeRt, PeptDeep, Predictor, DEEPLC_FILE, PEPTDEEP_FILES,
+    DeepLc, Engine, NativeMs2, NativeRt, PeptDeep, Predictor, DEEPLC_FILE, PEPTDEEP_CCS_FILE,
+    PEPTDEEP_FILES,
 };
 use onnx_infer::{BackendKind, BackendOptions, OnnxSession};
 use search::tdc::{calibration_targets, CalibrationScore, ScoredLabel};
@@ -27,6 +28,7 @@ use search::tdc::{calibration_targets, CalibrationScore, ScoredLabel};
 use crate::cli::{Cli, PredictFeature, PredictorBackend};
 pub(crate) use crate::dia::pin::read_pin;
 
+mod mobility;
 mod ms2;
 
 static ANDES_RT_WEIGHTS: &[u8] =
@@ -90,6 +92,8 @@ struct Source {
     sessions: Vec<OnnxSession>,
     rt: bool,
     ms2: bool,
+    /// Predicts the CCS of DIA nominees ([`Predictors::predict_k0`]); adds no PIN column.
+    ccs: bool,
 }
 
 /// Predicted fragment intensities of the first MS2 source, kept for the DIA pool scores.
@@ -181,9 +185,10 @@ impl Predictors {
             },
             opts: BackendOptions::default(),
         };
-        let third_party = has(PredictFeature::PeptDeepMs2)
+        let peptdeep = has(PredictFeature::PeptDeepMs2)
             || has(PredictFeature::PeptDeepRt)
-            || has(PredictFeature::DeepLcRt);
+            || has(PredictFeature::PeptDeepCcs);
+        let third_party = peptdeep || has(PredictFeature::DeepLcRt);
         let dir: Option<PathBuf> = cli.predictor_models.clone();
         if third_party && dir.is_none() {
             return Err(format!(
@@ -193,12 +198,13 @@ impl Predictors {
                     .filter_map(|f| match f {
                         PredictFeature::PeptDeepMs2 => Some("peptdeep-ms2"),
                         PredictFeature::PeptDeepRt => Some("peptdeep-rt"),
+                        PredictFeature::PeptDeepCcs => Some("peptdeep-ccs"),
                         PredictFeature::DeepLcRt => Some("deeplc-rt"),
                         _ => None,
                     })
                     .collect::<Vec<_>>()
                     .join(","),
-                PEPTDEEP_FILES.join(", "),
+                [&PEPTDEEP_FILES[..], &[PEPTDEEP_CCS_FILE][..]].concat().join(", "),
                 DEEPLC_FILE
             ));
         }
@@ -209,6 +215,7 @@ impl Predictors {
                 sessions: Vec::new(),
                 rt: true,
                 ms2: false,
+                ccs: false,
             });
         }
         if has(PredictFeature::Ms2) {
@@ -217,9 +224,10 @@ impl Predictors {
                 sessions: Vec::new(),
                 rt: false,
                 ms2: true,
+                ccs: false,
             });
         }
-        if has(PredictFeature::PeptDeepMs2) || has(PredictFeature::PeptDeepRt) {
+        if peptdeep {
             let dir = dir.as_deref().expect("checked above");
             let nce = cli
                 .predictor_nce
@@ -239,6 +247,7 @@ impl Predictors {
                 engine.clone(),
                 has(PredictFeature::PeptDeepRt),
                 has(PredictFeature::PeptDeepMs2),
+                has(PredictFeature::PeptDeepCcs),
             )
             .map_err(|e| format!("--predict: {e}"))?;
             log::info!(
@@ -256,6 +265,7 @@ impl Predictors {
                 sessions: Vec::new(),
                 rt: has(PredictFeature::PeptDeepRt),
                 ms2: has(PredictFeature::PeptDeepMs2),
+                ccs: has(PredictFeature::PeptDeepCcs),
             });
         }
         if has(PredictFeature::DeepLcRt) {
@@ -267,6 +277,7 @@ impl Predictors {
                 sessions: Vec::new(),
                 rt: true,
                 ms2: false,
+                ccs: false,
             });
         }
         for s in &mut sources {
@@ -298,7 +309,7 @@ impl Predictors {
             .sources
             .iter()
             .map(|s| {
-                let kinds: Vec<&str> = [(s.ms2, "MS2"), (s.rt, "RT")]
+                let kinds: Vec<&str> = [(s.ms2, "MS2"), (s.rt, "RT"), (s.ccs, "CCS")]
                     .iter()
                     .filter(|(on, _)| *on)
                     .map(|(_, k)| *k)
@@ -311,7 +322,7 @@ impl Predictors {
 
     fn columns(&self) -> Vec<String> {
         let mut cols = Vec::new();
-        for s in &self.sources {
+        for s in self.pin_sources() {
             let p = s.pred.prefix();
             if s.ms2 {
                 cols.extend(MS2_FEATURES.iter().map(|f| format!("{p}_{f}")));
@@ -328,7 +339,7 @@ impl Predictors {
                 cols.push(format!("{p}_predicted_rt"));
             }
         }
-        for s in &self.sources {
+        for s in self.pin_sources() {
             cols.push(format!("{}_missing", s.pred.prefix()));
         }
         cols
@@ -371,7 +382,7 @@ impl Predictors {
         let mut report: Vec<String> = Vec::new();
         let mut kept: Option<PredictedMs2> = None;
         let mut kept_rt: Option<(Vec<f32>, Vec<Option<RtCalibration>>)> = None;
-        for src in &self.sources {
+        for src in self.pin_sources() {
             let pred = src.pred.as_ref();
             let mut miss = vec![false; n];
             let mut cols: Vec<Vec<f64>> = Vec::new();
@@ -476,7 +487,7 @@ impl Predictors {
             blocks.push((cols, miss));
         }
 
-        for (src, (_, flags)) in self.sources.iter().zip(&blocks) {
+        for (src, (_, flags)) in self.pin_sources().zip(&blocks) {
             if n > 0 && flags.iter().all(|&m| m) {
                 log::warn!(
                     target: "predict",

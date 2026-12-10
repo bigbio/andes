@@ -801,8 +801,10 @@ pub(crate) struct SearchArgs {
     /// Predicted features added to the PIN, comma-separated
     ///
     /// Predicted retention times are calibrated to the observed ones per input file.
-    /// peptdeep-ms2, peptdeep-rt and deeplc-rt load exported ONNX models from
-    /// --predictor-models and fail at start-up when a model file is missing. With --xl and an
+    /// peptdeep-ms2, peptdeep-rt, peptdeep-ccs and deeplc-rt load exported ONNX models from
+    /// --predictor-models and fail at start-up when a model file is missing. peptdeep-ccs
+    /// scores DIA runs (--dia) only: it adds the deviation of each pass-2 precursor's measured
+    /// 1/K0 from its calibrated prediction (diaPASEF). With --xl and an
     /// MS-cleavable linker, ms2 adds to <base>.xl.pin the andes-ms2 similarity of each
     /// peptide's fragments that do not carry the link; the other features do not apply.
     #[arg(long, value_name = "FEATURES", value_delimiter = ',', default_value = "rt",
@@ -811,7 +813,7 @@ pub(crate) struct SearchArgs {
 
     /// Directory of the exported AlphaPeptDeep and DeepLC models
     ///
-    /// peptdeep_mods.json, peptdeep_{ms2,rt}_dynamic.{json,onnx} and deeplc_rt.{json,onnx},
+    /// peptdeep_mods.json, peptdeep_{ms2,rt,ccs}_dynamic.{json,onnx} and deeplc_rt.{json,onnx},
     /// as the onnx-infer export scripts write them.
     #[arg(long, value_name = "DIR", hide_short_help = true, help_heading = H_PREDICTION)]
     pub(crate) predictor_models: Option<PathBuf>,

@@ -626,6 +626,40 @@ fn predict_peptdeep_ms2_without_a_model_directory_fails_before_the_search() {
 }
 
 #[test]
+fn predict_peptdeep_ccs_needs_dia_and_a_model_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pin = dir.path().join("out.pin");
+    let out = base_cmd("test-fixtures/test.mgf.gz", "test-fixtures/BSA.fasta", &pin)
+        .args(["--predict", "rt,peptdeep-ccs"])
+        .output()
+        .expect("run andes");
+    assert!(!out.status.success(), "--predict peptdeep-ccs without --dia must fail");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("--predict peptdeep-ccs scores DIA runs: add --dia"),
+        "{err}"
+    );
+    assert!(!pin.exists());
+
+    let out = base_cmd(
+        "test-fixtures/astral_pxd070049_slice.mzML.gz",
+        "test-fixtures/BSA.fasta",
+        &pin,
+    )
+    .args(["--dia", "--predict", "rt,ms2,peptdeep-ccs"])
+    .output()
+    .expect("run andes --dia");
+    assert!(
+        !out.status.success(),
+        "--predict peptdeep-ccs without models must fail"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--predictor-models"), "{err}");
+    assert!(err.contains("peptdeep_ccs_dynamic.json"), "{err}");
+    assert!(!pin.exists(), "no PIN is written when a model is missing");
+}
+
+#[test]
 fn predict_rt_keeps_the_pin_well_formed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pin = dir.path().join("out.pin");

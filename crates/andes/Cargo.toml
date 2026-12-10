@@ -61,6 +61,8 @@ timstof = ["input/timstof"]
 # Native SCIEX TripleTOF `.wiff`/`.wiff.scan` input (delegates to input's
 # `sciex` feature, pure Rust).
 sciex = ["input/sciex"]
+# CUDA fragment-index vote (`--gpu`). Needs a CUDA driver at run time.
+cuda = ["search/cuda"]
 
 [dev-dependencies]
 tempfile = "3.10"

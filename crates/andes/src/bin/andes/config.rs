@@ -68,6 +68,7 @@ pub struct SearchCfg {
     pub localize: Option<String>,
     pub fragment_index: Option<String>,
     pub fragment_index_slice_da: Option<f64>,
+    pub gpu: Option<bool>,
     pub index_cache_dir: Option<PathBuf>,
     pub dia: Option<bool>,
     pub dia_mobility_slices: Option<usize>,

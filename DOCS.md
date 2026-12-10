@@ -17,7 +17,7 @@ a measurement or override a derivation. A few test hooks and diagnostics are in 
 | Quantification | `--tmt`, `--lfq`, `--label`, `--mbr`, `--quant-dir` | |
 | Database variants | | `--uniprot-variants`, `--uniprot-isoforms`, `--uniprot-chains`, `--uniprot-evidence`, `--annotations`, `--knockoffs` |
 | Rescoring | | `--pep`, `--keep-pin` |
-| Calibration and runtime | | `--precursor-cal`, `--score`, `--fragmentation`, `--protocol`, `--fragment-tol-ppm`, `--fragment-tol-da`, `--peak-filter`, `--ethcd-activation`, `--ms-level`, `--fragment-index`, `--fragment-index-slice-da`, `--index-cache-dir`, `--temp-dir`, `--model-store`, `--model`, `--gbdt-max-trees` |
+| Calibration and runtime | | `--precursor-cal`, `--score`, `--fragmentation`, `--protocol`, `--fragment-tol-ppm`, `--fragment-tol-da`, `--peak-filter`, `--ethcd-activation`, `--ms-level`, `--fragment-index`, `--fragment-index-slice-da`, `--gpu`, `--index-cache-dir`, `--temp-dir`, `--model-store`, `--model`, `--gbdt-max-trees` |
 | Prediction | | `--predict`, `--predictor-models`, `--predictor-backend`, `--predictor-nce`, `--predictor-instrument`, `--predictor-batch` |
 | Isobaric (TMT, iTRAQ) | | `--tmt-level`, `--tmt-tol`, `--tmt-correction`, `--tmt-min-purity`, `--tmt-min-sn`, `--tmt-unmix`, `--mbr-wrong-log2`; `quant finalize` on a TMT study: `--sdrf`, `--pep` |
 | Label-free | | `--lfq-tol`, `--lfq-rt-window`, `--lfq-gaussian-width`, `--lfq-min-cosine` |
@@ -225,6 +225,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--ms-level` (advanced) | count | `2` | — | MS level searched in mzML (MGF, .raw, .d and --chimeric search MS2) | — |
 | `--fragment-index` (advanced) | — | `auto` | `auto \| on \| off` | Candidate retrieval At a low-resolution fragment tolerance only the 150 most intense peaks vote in the fragment-ion index. The search log reports the retrieval used. | — |
 | `--fragment-index-slice-da` (advanced) | Da | *(from the memory budget)* | — | Precursor-mass width of one fragment-index slice, in Da [default: from the memory budget] | — |
+| `--gpu` (advanced) | — | *(off)* | — | Vote the fragment-ion index on CUDA device 0 The binary must be built with `--features cuda`. The search log names the device. | — |
 | `--index-cache-dir` (advanced) | path | *(the directory of the outputs)* | — | Directory of the candidate-index cache [default: the directory of the outputs] The cache (andes-candidx-<key>.bin) is created if missing. A shared directory builds the index once for several tasks, a node-local one gives a cache per node. A directory that cannot be written is an error. | — |
 | `--temp-dir` (advanced) | path | *(the directory of the outputs)* | — | Directory of the run's temporary files [default: the directory of the outputs] Created if missing and emptied at exit. It holds the MS1 scans kept between searching and quantification, the directory of --mbr without --quant-dir, and the PIN of --rescore with --keep-pin false. A directory that cannot be written is an error. | — |
 | `--model-store` (advanced) | path | *(the bundled store)* | — | Parquet model store (a file or a partitioned directory) instead of the bundled one | — |

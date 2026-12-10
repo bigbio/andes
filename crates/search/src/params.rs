@@ -70,6 +70,8 @@ pub struct SearchParams {
     pub refine_select_psm_fdr: f64,
     pub require_nxst_sequon: bool,
     pub open_search: Option<OpenSearch>,
+    /// Vote the fragment-ion index on CUDA device 0 (`--gpu`).
+    pub gpu: bool,
 }
 
 impl SearchParams {
@@ -104,6 +106,7 @@ impl SearchParams {
             refine_select_psm_fdr: 0.01,
             require_nxst_sequon: false,
             open_search: None,
+            gpu: false,
         }
     }
 
@@ -168,6 +171,7 @@ mod tests {
         assert_eq!(params.chimeric_max_kl, 0.3);
         assert_eq!(params.score_mode, ScoreMode::Rank);
         assert_eq!(params.refine_select_psm_fdr, 0.01);
+        assert!(!params.gpu);
     }
 
     #[test]

@@ -367,6 +367,7 @@ mod tests {
             refine_select_psm_fdr: 0.01,
             require_nxst_sequon: false,
             open_search: None,
+            gpu: false,
         }
     }
 

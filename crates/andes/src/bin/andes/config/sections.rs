@@ -151,6 +151,7 @@ fn apply_search(search: SearchCfg, c: &mut ConfigApply<'_>) -> Result<(), String
         search.fragment_index,
         parse_value_enum::<crate::cli::FragmentIndexFlag>
     );
+    set!(c, "gpu", gpu, search.gpu);
     set_opt!(
         c,
         "fragment_index_slice_da",

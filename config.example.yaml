@@ -66,6 +66,7 @@ search:
   #   monolinks: [{name: water, mass: 176.01433}]
   # xl_linear_only: false               # --xl-linear-only (advanced): With --xl: search only linear and monolinked peptides and write their protein groups
   # fragment_index: auto                # --fragment-index (advanced): Candidate retrieval; auto | on | off
+  # gpu: false                          # --gpu (advanced): Vote the fragment-ion index on CUDA device 0
   # fragment_index_slice_da: 80         # --fragment-index-slice-da (advanced): Precursor-mass width of one fragment-index slice, in Da [default: from the memory budget] (example)
   # index_cache_dir: cache              # --index-cache-dir (advanced): Directory of the candidate-index cache [default: the directory of the outputs] (example)
 

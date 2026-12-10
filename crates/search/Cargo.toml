@@ -5,8 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+cuda = ["gpu/cuda"]
+
 [dependencies]
 aho-corasick = "1"
+gpu = { path = "../gpu" }
 log = { workspace = true }
 xl = { path = "../xl" }
 glyco = { path = "../glyco" }

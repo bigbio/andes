@@ -766,6 +766,12 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_name = "DA", hide_short_help = true, help_heading = H_RUNTIME)]
     pub(crate) fragment_index_slice_da: Option<f64>,
 
+    /// Vote the fragment-ion index on CUDA device 0
+    ///
+    /// The binary must be built with `--features cuda`. The search log names the device.
+    #[arg(long, hide_short_help = true, help_heading = H_RUNTIME)]
+    pub(crate) gpu: bool,
+
     /// Directory of the candidate-index cache [default: the directory of the outputs]
     ///
     /// The cache (andes-candidx-<key>.bin) is created if missing. A shared directory builds

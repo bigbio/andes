@@ -1,0 +1,13 @@
+[package]
+name = "gpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+cuda = ["dep:cudarc"]
+
+[dependencies]
+cudarc = { version = "0.19", optional = true, default-features = false, features = ["std", "driver", "nvrtc", "dynamic-loading", "cuda-13000"] }
+thiserror = { workspace = true }

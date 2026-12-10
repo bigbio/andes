@@ -194,6 +194,7 @@ pub const PARAMS: &[ParamSpec] = &[
     with_block(with_example(row("xl", Section::Search, "xl", Unit::None, None, Unset::Off, None), "DSSO (K, Protein N-term)"), XL_BLOCK),
     row("xl_linear_only", Section::Search, "xl_linear_only", Unit::None, None, Unset::Off, None),
     row("fragment_index", Section::Search, "fragment_index", Unit::None, None, Unset::ClapDefault, None),
+    row("gpu", Section::Search, "gpu", Unit::None, None, Unset::Off, None),
     with_example(row("fragment_index_slice_da", Section::Search, "fragment_index_slice_da", Unit::Da, None, Unset::Auto("from the memory budget"), None), "80"),
     with_example(row("index_cache_dir", Section::Search, "index_cache_dir", Unit::Path, None, Unset::Auto("the directory of the outputs"), None), "cache"),
     with_example(row("threads", Section::Scoring, "threads", Unit::Count, None, Unset::Auto("the number of logical CPUs"), Some("Java -thread N")), "8"),

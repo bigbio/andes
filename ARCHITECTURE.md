@@ -8,7 +8,7 @@ change must follow see [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AG
 
 andes is a peptide identification and quantification engine for tandem mass spectra: database
 search, rescoring, protein inference with protein-level FDR, and label-free, isobaric and SILAC
-quantification. It is one Cargo workspace of twelve crates under `crates/` that builds one
+quantification. It is one Cargo workspace of fourteen crates under `crates/` that builds one
 binary, `andes` (`crates/andes/src/bin/andes/main.rs`). The crates are libraries with one pipeline
 role each; the binary wires them together, owns the command line and is the only place that prints.
 There is no plug-in boundary: a change that spans stages is one change in one repository.
@@ -53,6 +53,7 @@ Each stage and where it lives:
 | `crates/onnx-infer` | ONNX inference for the fragment-intensity and retention-time predictors. | Know about PSMs or the pipeline. |
 | `crates/glyco` | Glycan compositions and masses, oxonium evidence, sequons and glycan-first matching. | Run its own FDR; it supplies candidates and features. |
 | `crates/xl` | Cross-linkers, peptide-pair candidates, doublets, cross-link decoys, error control and site roll-up. | Replace the linear search; it extends it. |
+| `crates/gpu` | Optional CUDA kernels behind the `cuda` feature; today the fragment-index vote, bit-identical to the CPU one. | Add a kernel here with a parity test against its CPU path. |
 | `crates/learn` | The shared modelling core of the target-decoy learners: memory budgets, feature stores, the normalised training matrix, fold maps, seeds, the cross-fit loop, target-decoy and k-decoy q-values, PEPs. | Know about PINs, spectra or a client's row metadata; it takes plain arrays and stores. |
 | `crates/rescore` | The Percolator algorithm run in process, writing Percolator's result files. | Read spectra or know the search internals; its input is a PIN. |
 | `crates/quant` | Chromatogram extraction, alignment, label-free and isobaric intensities, match-between-runs, normalisation. | Change an identification or its q-value. |

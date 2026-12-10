@@ -405,7 +405,39 @@ fn set_candidate_retrieval(
             log::info!(target: "candidate-retrieval", "per-spectrum enumeration ({reason})");
         }
     }
+    require_gpu(cli, params)?;
+    params.gpu = cli.gpu;
     Ok(())
+}
+
+/// `--gpu` votes the fragment-ion index on CUDA device 0. It needs that index and a binary
+/// built with `--features cuda`.
+fn require_gpu(cli: &Cli, params: &SearchParams) -> Result<(), Box<dyn std::error::Error>> {
+    if !cli.gpu {
+        return Ok(());
+    }
+    if params.fragment_index_top_k == 0 {
+        return Err(
+            "--gpu votes the fragment-ion index, which this run does not use \
+             (--fragment-index off, or a mode the index does not cover)"
+                .into(),
+        );
+    }
+    #[cfg(not(feature = "cuda"))]
+    {
+        Err("--gpu needs a binary built with --features cuda".into())
+    }
+    #[cfg(feature = "cuda")]
+    {
+        search::fragments::index::open_gpu(search::fragments::index::GPU_ORDINAL)
+            .map_err(|err| format!("--gpu: {err}"))?;
+        log::info!(
+            target: "candidate-retrieval",
+            "fragment-ion index vote on CUDA device {}",
+            search::fragments::index::GPU_ORDINAL
+        );
+        Ok(())
+    }
 }
 
 /// `--open-search`: the wide precursor window, its fragment-index shortlist and the settings it

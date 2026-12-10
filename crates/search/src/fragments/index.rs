@@ -1,14 +1,14 @@
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use crate::candidates::records::IndexRecord;
 use crate::candidates::{
     expand_base_record_bounded, for_each_record_form_masses_bounded, record_may_have_forms_in,
     BaseRecordKey, Candidate, FormWalkTables,
 };
-use crate::candidates::records::IndexRecord;
-use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
+use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use model::mass::{H2O, ISOTOPE, PROTON};
 use model::spectrum::Spectrum;
 use model::tolerance::Tolerance;
@@ -26,6 +26,8 @@ struct VoteBuffers {
     pairs: Vec<(u32, f32)>,
     grouped: Vec<(u32, f32)>,
     ends: Vec<usize>,
+    queries: Vec<gpu::VoteQuery>,
+    spans: Vec<gpu::VoteSpan>,
 }
 
 /// log2 of the form ids per vote partition: a partition's counts (8 bytes per form) fill
@@ -39,6 +41,8 @@ thread_local! {
             pairs: Vec::new(),
             grouped: Vec::new(),
             ends: Vec::new(),
+            queries: Vec::new(),
+            spans: Vec::new(),
         })
     };
 }
@@ -53,13 +57,19 @@ pub struct ChunkFragmentIndex {
     form_mass: Vec<f64>,
     bin_width: f64,
     bin_start: Vec<u64>,
-    entries: Vec<(u32, f32)>,
+    ids: Vec<u32>,
+    mzs: Vec<f32>,
     n_blocks: usize,
     block_first_id: Vec<u32>,
     block_off: Vec<u32>,
     form_rt_min: Vec<std::sync::OnceLock<f32>>,
     rt_sigma_min: f64,
+    #[cfg(feature = "cuda")]
+    voter: Option<std::sync::Mutex<gpu::GpuVoter>>,
 }
+
+/// CUDA device `--gpu` votes on: the default device.
+pub const GPU_ORDINAL: usize = 0;
 
 /// What a query needs to compute a form's calibrated RT on first use: the andes-rt model, the
 /// search's cache of its raw predictions and the run's prior.
@@ -282,6 +292,18 @@ impl ChunkFragmentIndex {
                     sort_bin_by_block(seg, first, offs);
                 });
         }
+        let mut ids = Vec::with_capacity(entries.len());
+        let mut mzs = Vec::with_capacity(entries.len());
+        for (id, mz) in entries {
+            ids.push(id);
+            mzs.push(mz);
+        }
+        #[cfg(not(feature = "cuda"))]
+        if params.gpu {
+            panic!("--gpu needs a binary built with --features cuda (device {GPU_ORDINAL})");
+        }
+        #[cfg(feature = "cuda")]
+        let voter = load_voter(params.gpu, &bin_start, &block_off, &ids, &mzs, n_blocks);
         Self {
             records,
             tables,
@@ -292,12 +314,26 @@ impl ChunkFragmentIndex {
             form_mass,
             bin_width,
             bin_start,
-            entries,
+            ids,
+            mzs,
             n_blocks,
             block_first_id,
             block_off,
             form_rt_min: Vec::new(),
             rt_sigma_min: f64::NAN,
+            #[cfg(feature = "cuda")]
+            voter,
+        }
+    }
+
+    /// The arrays the fragment-index vote reads, on the host.
+    pub fn vote_index(&self) -> gpu::VoteIndexView<'_> {
+        gpu::VoteIndexView {
+            bin_start: &self.bin_start,
+            block_off: &self.block_off,
+            ids: &self.ids,
+            mzs: &self.mzs,
+            n_blocks: self.n_blocks,
         }
     }
 
@@ -342,6 +378,8 @@ impl ChunkFragmentIndex {
         self.form_mass.len()
     }
 
+    /// Forms from the fragment-ion vote. Queries and spans come from [`Self::fill_vote`],
+    /// the same windows the CUDA vote uses.
     #[allow(clippy::too_many_arguments)]
     pub fn query(
         &self,
@@ -417,10 +455,8 @@ impl ChunkFragmentIndex {
         let complement_masses: Vec<f64> = match (params.open_search.is_some(), charges.len()) {
             (true, 1) => {
                 let z = f64::from(charges[0]);
-                let obs = adjusted_observed_neutral_mass(
-                    spec.precursor_mz * z - z * PROTON,
-                    shift_ppm,
-                );
+                let obs =
+                    adjusted_observed_neutral_mass(spec.precursor_mz * z - z * PROTON, shift_ppm);
                 vec![obs]
             }
             _ => Vec::new(),
@@ -490,6 +526,8 @@ impl ChunkFragmentIndex {
     /// Counts, for every form whose mass lies in one of `mass_ranges` (sorted, disjoint), the
     /// peaks of `spec` that match one of its b/y ions, and returns the forms with at least
     /// `min_matched` matches as `(form id, matches, summed matched intensity)`.
+    ///
+    /// The queries and spans are [`Self::fill_vote`], shared with the CUDA vote.
     fn vote(
         &self,
         spec: &Spectrum,
@@ -499,22 +537,6 @@ impl ChunkFragmentIndex {
         vote_peaks: usize,
         complement_masses: &[f64],
     ) -> Vec<(u32, u16, f32)> {
-        let block_of = |id: u32| self.block_first_id.partition_point(|&f| f <= id) - 1;
-        let spans: smallvec::SmallVec<[(u32, u32, usize, usize); 16]> = mass_ranges
-            .iter()
-            .filter_map(|&(lo, hi)| {
-                let a = self.form_mass.partition_point(|&m| m < lo) as u32;
-                let b = self.form_mass.partition_point(|&m| m <= hi) as u32;
-                (a < b).then(|| (a, b, block_of(a), block_of(b - 1)))
-            })
-            .collect();
-        let (Some(first_span), Some(last_span)) = (spans.first(), spans.last()) else {
-            return Vec::new();
-        };
-        let (id_lo, id_hi) = (first_span.0, last_span.1);
-        let n_bins = self.bin_start.len() - 1;
-        let width = (id_hi - id_lo) as usize;
-        let row_len = self.n_blocks + 1;
         VOTE_BUF.with(|cell| {
             let mut buf = cell.borrow_mut();
             let VoteBuffers {
@@ -522,113 +544,214 @@ impl ChunkFragmentIndex {
                 pairs,
                 grouped,
                 ends,
+                queries,
+                spans,
             } = &mut *buf;
-            let part_len = 1usize << VOTE_PARTITION_BITS;
-            if counts.len() < part_len {
-                counts.resize(part_len, (0, 0.0));
-            }
-            pairs.clear();
-            let floor = vote_intensity_floor(&spec.peaks, vote_peaks);
-            let vote = |mz: f64, intensity: f32, pairs: &mut Vec<(u32, f32)>, clip: bool| {
-                let tol_da = fragment_tol.as_da(mz);
-                let b = (mz / self.bin_width) as usize;
-                if clip && b >= n_bins {
-                    return;
-                }
-                let span = ((tol_da / self.bin_width).ceil() as usize).max(1);
-                let first = (((mz - tol_da - VOTE_BIN_MARGIN_DA).max(0.0) / self.bin_width)
-                    as usize)
-                    .max(b.saturating_sub(span));
-                let last = (((mz + tol_da + VOTE_BIN_MARGIN_DA) / self.bin_width) as usize)
-                    .min(b + span)
-                    .min(n_bins - 1);
-                for bb in first..=last {
-                    let base = self.bin_start[bb] as usize;
-                    let row = &self.block_off[bb * row_len..(bb + 1) * row_len];
-                    for &(s_lo, s_hi, blk_lo, blk_hi) in &spans {
-                        let seg = &self.entries
-                            [base + row[blk_lo] as usize..base + row[blk_hi + 1] as usize];
-                        for e in seg {
-                            if e.0 < s_lo {
-                                continue;
-                            }
-                            if e.0 >= s_hi {
-                                break;
-                            }
-                            if ((e.1 as f64) - mz).abs() <= tol_da {
-                                pairs.push((e.0 - id_lo, intensity));
-                            }
-                        }
-                    }
-                }
+            let Some((id_lo, id_hi)) = self.fill_vote(
+                spec,
+                mass_ranges,
+                fragment_tol,
+                vote_peaks,
+                complement_masses,
+                queries,
+                spans,
+            ) else {
+                return Vec::new();
             };
+            #[cfg(feature = "cuda")]
+            if let Some(voter) = &self.voter {
+                return vote_on_gpu(voter, queries, spans, id_lo, id_hi, min_matched);
+            }
+            self.accumulate(
+                queries,
+                spans,
+                id_lo,
+                id_hi,
+                min_matched,
+                counts,
+                pairs,
+                grouped,
+                ends,
+            )
+        })
+    }
+
+    /// Writes the queries and spans [`Self::vote`] walks, in that order, and returns the
+    /// form-id window `[id_lo, id_hi)` when at least one span is non-empty.
+    ///
+    /// `queries` and `spans` are cleared first. A complement whose m/z falls past the last bin
+    /// is left out, as the CPU walk skips it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_vote(
+        &self,
+        spec: &Spectrum,
+        mass_ranges: &[(f64, f64)],
+        fragment_tol: Tolerance,
+        vote_peaks: usize,
+        complement_masses: &[f64],
+        queries: &mut Vec<gpu::VoteQuery>,
+        spans: &mut Vec<gpu::VoteSpan>,
+    ) -> Option<(u32, u32)> {
+        queries.clear();
+        spans.clear();
+        let n_bins = self.bin_start.len() - 1;
+        for &(lo, hi) in mass_ranges {
+            let a = self.form_mass.partition_point(|&m| m < lo) as u32;
+            let b = self.form_mass.partition_point(|&m| m <= hi) as u32;
+            if a >= b {
+                continue;
+            }
+            spans.push(gpu::VoteSpan {
+                lo: a,
+                hi: b,
+                blk_lo: self.block_of(a) as u32,
+                blk_hi: self.block_of(b - 1) as u32,
+            });
+        }
+        let (id_lo, id_hi) = match (spans.first(), spans.last()) {
+            (Some(first), Some(last)) => (first.lo, last.hi),
+            _ => return None,
+        };
+        let floor = vote_intensity_floor(&spec.peaks, vote_peaks);
+        for &(mz, intensity) in &spec.peaks {
+            if intensity < floor {
+                continue;
+            }
+            self.push_query(queries, mz, intensity, fragment_tol, n_bins, false);
+        }
+        for &base in complement_masses {
             for &(mz, intensity) in &spec.peaks {
                 if intensity < floor {
                     continue;
                 }
-                vote(mz, intensity, pairs, false);
+                let q = base + 2.0 * PROTON - mz;
+                if q <= 0.0 {
+                    continue;
+                }
+                self.push_query(queries, q, intensity, fragment_tol, n_bins, true);
             }
-            for &base in complement_masses {
-                for &(mz, intensity) in &spec.peaks {
-                    if intensity < floor {
-                        continue;
+        }
+        Some((id_lo, id_hi))
+    }
+
+    fn block_of(&self, id: u32) -> usize {
+        self.block_first_id.partition_point(|&f| f <= id) - 1
+    }
+
+    fn push_query(
+        &self,
+        queries: &mut Vec<gpu::VoteQuery>,
+        mz: f64,
+        intensity: f32,
+        fragment_tol: Tolerance,
+        n_bins: usize,
+        clip: bool,
+    ) {
+        let tol_da = fragment_tol.as_da(mz);
+        let Some((first_bin, last_bin)) = vote_bins(mz, tol_da, self.bin_width, n_bins, clip)
+        else {
+            return;
+        };
+        queries.push(gpu::VoteQuery {
+            mz,
+            tol_da,
+            intensity,
+            first_bin,
+            last_bin,
+            pad: 0,
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate(
+        &self,
+        queries: &[gpu::VoteQuery],
+        spans: &[gpu::VoteSpan],
+        id_lo: u32,
+        id_hi: u32,
+        min_matched: u16,
+        counts: &mut Vec<(u16, f32)>,
+        pairs: &mut Vec<(u32, f32)>,
+        grouped: &mut Vec<(u32, f32)>,
+        ends: &mut Vec<usize>,
+    ) -> Vec<(u32, u16, f32)> {
+        let width = (id_hi - id_lo) as usize;
+        let row_len = self.n_blocks + 1;
+        let part_len = 1usize << VOTE_PARTITION_BITS;
+        if counts.len() < part_len {
+            counts.resize(part_len, (0, 0.0));
+        }
+        pairs.clear();
+        for q in queries {
+            for bb in q.first_bin as usize..=q.last_bin as usize {
+                let base = self.bin_start[bb] as usize;
+                let row = &self.block_off[bb * row_len..(bb + 1) * row_len];
+                for sp in spans {
+                    let seg_lo = base + row[sp.blk_lo as usize] as usize;
+                    let seg_hi = base + row[sp.blk_hi as usize + 1] as usize;
+                    for s in seg_lo..seg_hi {
+                        let id = self.ids[s];
+                        if id < sp.lo {
+                            continue;
+                        }
+                        if id >= sp.hi {
+                            break;
+                        }
+                        if (f64::from(self.mzs[s]) - q.mz).abs() <= q.tol_da {
+                            pairs.push((id - id_lo, q.intensity));
+                        }
                     }
-                    let q = base + 2.0 * PROTON - mz;
-                    if q <= 0.0 {
-                        continue;
-                    }
-                    vote(q, intensity, pairs, true);
                 }
             }
-            let n_parts = (width >> VOTE_PARTITION_BITS) + 1;
-            ends.clear();
-            let src: &[(u32, f32)] = if n_parts == 1 {
-                ends.push(pairs.len());
-                pairs
-            } else {
-                ends.resize(n_parts, 0);
-                for &(rel, _) in pairs.iter() {
-                    ends[(rel >> VOTE_PARTITION_BITS) as usize] += 1;
-                }
-                let mut at = 0;
-                for e in ends.iter_mut() {
-                    let n = *e;
-                    *e = at;
-                    at += n;
-                }
-                grouped.clear();
-                grouped.resize(pairs.len(), (0, 0.0));
-                for &p in pairs.iter() {
-                    let slot = &mut ends[(p.0 >> VOTE_PARTITION_BITS) as usize];
-                    grouped[*slot] = p;
-                    *slot += 1;
-                }
-                grouped
-            };
-            let mask = (part_len - 1) as u32;
-            let mut sel = Vec::new();
-            let mut lo = 0;
-            for &hi in ends.iter() {
-                let part = &src[lo..hi];
-                lo = hi;
-                for &(rel, intensity) in part {
-                    let slot = &mut counts[(rel & mask) as usize];
-                    slot.0 += 1;
-                    slot.1 += intensity;
-                }
-                for &(rel, _) in part {
-                    let slot = &mut counts[(rel & mask) as usize];
-                    if slot.0 == 0 {
-                        continue;
-                    }
-                    if slot.0 >= min_matched {
-                        sel.push((id_lo + rel, slot.0, slot.1));
-                    }
-                    *slot = (0, 0.0);
-                }
+        }
+        let n_parts = (width >> VOTE_PARTITION_BITS) + 1;
+        ends.clear();
+        let src: &[(u32, f32)] = if n_parts == 1 {
+            ends.push(pairs.len());
+            pairs
+        } else {
+            ends.resize(n_parts, 0);
+            for &(rel, _) in pairs.iter() {
+                ends[(rel >> VOTE_PARTITION_BITS) as usize] += 1;
             }
-            sel
-        })
+            let mut at = 0;
+            for e in ends.iter_mut() {
+                let n = *e;
+                *e = at;
+                at += n;
+            }
+            grouped.clear();
+            grouped.resize(pairs.len(), (0, 0.0));
+            for &p in pairs.iter() {
+                let slot = &mut ends[(p.0 >> VOTE_PARTITION_BITS) as usize];
+                grouped[*slot] = p;
+                *slot += 1;
+            }
+            grouped
+        };
+        let mask = (part_len - 1) as u32;
+        let mut sel = Vec::new();
+        let mut lo = 0;
+        for &hi in ends.iter() {
+            let part = &src[lo..hi];
+            lo = hi;
+            for &(rel, intensity) in part {
+                let slot = &mut counts[(rel & mask) as usize];
+                slot.0 += 1;
+                slot.1 += intensity;
+            }
+            for &(rel, _) in part {
+                let slot = &mut counts[(rel & mask) as usize];
+                if slot.0 == 0 {
+                    continue;
+                }
+                if slot.0 >= min_matched {
+                    sel.push((id_lo + rel, slot.0, slot.1));
+                }
+                *slot = (0, 0.0);
+            }
+        }
+        sel
     }
 
     pub fn materialise(
@@ -671,6 +794,94 @@ impl ChunkFragmentIndex {
         }
         out
     }
+}
+
+/// Opens CUDA device `ordinal`. The search command calls this before a `--gpu` run.
+#[cfg(feature = "cuda")]
+pub fn open_gpu(ordinal: usize) -> Result<(), gpu::GpuError> {
+    gpu::open_device(ordinal)
+}
+
+/// The search command opens the device before an index is built, so a failure here is an
+/// upload or launch error with no `Result` path through the chunk scorer.
+#[cfg(feature = "cuda")]
+fn gpu_stop(err: gpu::GpuError) -> ! {
+    panic!("--gpu: {err}");
+}
+
+#[cfg(feature = "cuda")]
+fn load_voter(
+    enabled: bool,
+    bin_start: &[u64],
+    block_off: &[u32],
+    ids: &[u32],
+    mzs: &[f32],
+    n_blocks: usize,
+) -> Option<std::sync::Mutex<gpu::GpuVoter>> {
+    if !enabled {
+        return None;
+    }
+    let view = gpu::VoteIndexView {
+        bin_start,
+        block_off,
+        ids,
+        mzs,
+        n_blocks,
+    };
+    match gpu::GpuVoter::new(GPU_ORDINAL, &view) {
+        Ok(voter) => Some(std::sync::Mutex::new(voter)),
+        Err(err) => gpu_stop(err),
+    }
+}
+
+#[cfg(feature = "cuda")]
+fn vote_on_gpu(
+    voter: &std::sync::Mutex<gpu::GpuVoter>,
+    queries: &[gpu::VoteQuery],
+    spans: &[gpu::VoteSpan],
+    id_lo: u32,
+    id_hi: u32,
+    min_matched: u16,
+) -> Vec<(u32, u16, f32)> {
+    let guard = voter.lock().unwrap_or_else(|err| err.into_inner());
+    let spectrum = gpu::VoteSpectrum {
+        queries,
+        spans,
+        id_lo,
+        id_hi,
+        min_matched,
+    };
+    match guard.vote_batch(std::slice::from_ref(&spectrum)) {
+        Ok(mut hits) => hits
+            .pop()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|hit| (hit.id, hit.count, hit.intensity))
+            .collect(),
+        Err(err) => gpu_stop(err),
+    }
+}
+
+/// Bins a peak (or complement) votes in. `None` when `clip` and the m/z is past the last bin,
+/// or when the window is empty.
+fn vote_bins(
+    mz: f64,
+    tol_da: f64,
+    bin_width: f64,
+    n_bins: usize,
+    clip: bool,
+) -> Option<(u32, u32)> {
+    let b = (mz / bin_width) as usize;
+    if clip && b >= n_bins {
+        return None;
+    }
+    let span = ((tol_da / bin_width).ceil() as usize).max(1);
+    let first = (((mz - tol_da - VOTE_BIN_MARGIN_DA).max(0.0) / bin_width) as usize)
+        .max(b.saturating_sub(span));
+    let last = (((mz + tol_da + VOTE_BIN_MARGIN_DA) / bin_width) as usize)
+        .min(b + span)
+        .min(n_bins - 1);
+    (first <= last).then_some((first as u32, last as u32))
 }
 
 /// `ranges` sorted by start, with overlapping or touching ranges merged.
@@ -891,7 +1102,13 @@ mod select_top_k_tests {
         for round in 0..200 {
             let n = (next() % 300) as usize;
             let base: Vec<(u32, u16, f32)> = (0..n)
-                .map(|i| (i as u32 * 7 % 1009, (next() % 12) as u16 + 3, (next() % 50) as f32))
+                .map(|i| {
+                    (
+                        i as u32 * 7 % 1009,
+                        (next() % 12) as u16 + 3,
+                        (next() % 50) as f32,
+                    )
+                })
                 .collect();
             let pen = |id: u32| -((id % 13) as f64) * 0.75;
             let keep = |id: u32| id % 5 != 0;
@@ -1045,5 +1262,27 @@ mod vote_peaks_tests {
         let peaks = vec![(100.0, 4.0), (200.0, 2.0), (300.0, 2.0), (400.0, 1.0)];
         let floor = vote_intensity_floor(&peaks, 2);
         assert_eq!(peaks.iter().filter(|p| p.1 >= floor).count(), 3);
+    }
+}
+
+#[cfg(test)]
+mod vote_bins_tests {
+    use super::vote_bins;
+
+    #[test]
+    fn a_peak_window_stays_inside_its_tolerance_span() {
+        let bin_width = 0.02;
+        let tol = 0.05;
+        let mz = 500.0;
+        let (first, last) = vote_bins(mz, tol, bin_width, 100_000, false).unwrap();
+        let span = ((tol / bin_width).ceil() as usize).max(1);
+        let b = (mz / bin_width) as usize;
+        assert!(first as usize + span >= b && (last as usize) <= b + span);
+        assert!(first <= last);
+    }
+
+    #[test]
+    fn a_complement_past_the_last_bin_is_not_a_query() {
+        assert!(vote_bins(10_000.0, 0.02, 0.02, 100, true).is_none());
     }
 }

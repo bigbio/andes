@@ -118,8 +118,8 @@ fn ms2pip_parity(a: &Args) {
 
 fn peptdeep_parity(a: &Args) {
     use models::{parse_peptide, PeptDeep, Predictor};
-    let pred =
-        PeptDeep::new(&a.models, 30.0, "Lumos", models::engine(), true, true).expect("PeptDeep");
+    let pred = PeptDeep::new(&a.models, 30.0, "Lumos", models::engine(), true, true, false)
+        .expect("PeptDeep");
     let mut s = pred.sessions().expect("PeptDeep sessions");
     let text = fs::read_to_string(&a.reference).expect("reference TSV");
     let mut lines = text.lines();

@@ -1931,7 +1931,14 @@ its mass. The light forms also answer to their `-d0`, `-H12` and `-12C6` names. 
 (`--xl "BS3; BS3-d4"`) searches each as its own linker, so each match is assigned to one
 form in the `crosslinker` column; with `--lfq` the forms are quantified as the channels of one
 labelled reagent family, lightest first (see *Labelled reagent families* under cross-link
-quantification below).
+quantification below). A custom
+`search.xl` entry of `--config` names its light form by `label_of` too, by the name, an alias
+or an XLMOD accession of another declared entry or of the table, and the forms of one reagent
+are found among the declared linkers: a custom light entry named `BS3` and `BS3-d4` are two
+forms of one reagent. Quantifying a single labelled reagent, `--lfq` traces the isotope
+envelope of the light atoms of its cross-links; its heavy atoms are taken as fully enriched,
+as its mass is, and the `formula_c` to `formula_s` columns of the match table count them as
+their element.
 
 MS-cleavable linkers take their candidate pairs from the reporter doublets of the cleavage
 stubs; non-cleavable linkers from open-mass retrieval on the fragment-ion index (one peptide by

@@ -933,7 +933,7 @@ fn predictor_passes(
         runs.ends,
         dia_ms1,
         pool,
-        predicted,
+        (predicted, p),
         nominees_out
             .as_deref()
             .map(|path| crate::dia::transfer::NomineesOut {

@@ -79,10 +79,32 @@ impl Formula {
     /// Adds the signed element counts of `e`; an element that would fall below zero stops at
     /// zero. Phosphorus is left out: it has one stable isotope, so it moves the mass and not
     /// the shape of the isotope envelope. A heavy isotope counts as its element
-    /// (`Elements::natural`): an isotope-labelled reagent moves the mass, which the caller
-    /// takes from the reagent, and its envelope here is that of its light form.
+    /// (`Elements::natural`), so an isotope-labelled reagent and its light form add the same
+    /// atoms: this is the elemental formula a report gives. It is not the formula of the
+    /// envelope of a labelled reagent, whose fixed heavy atoms do not vary
+    /// (`add_light_elements`).
     pub fn add_elements(&mut self, e: &model::crosslinkers::Elements) {
-        let e = e.natural();
+        self.apply_elements(&e.natural());
+    }
+
+    /// Adds the signed counts of the light atoms of `e` (H, C, N, O and S) and leaves out its
+    /// fixed heavy isotopes (`2H`, `13C`, `15N`, `18O`), for the isotope envelope of an
+    /// isotope-labelled reagent: a fixed heavy atom is taken as fully enriched, so it moves the
+    /// monoisotopic mass, which the caller takes from the reagent, and adds no isotope spread
+    /// of its own. The `13C(6)` of `H(6) 13C(6) O(2)` thus adds no carbon, where counting it as
+    /// natural carbon would spread six atoms that are already `13C` over the envelope again.
+    /// For a reagent without heavy isotopes this adds the same atoms as `add_elements`.
+    pub fn add_light_elements(&mut self, e: &model::crosslinkers::Elements) {
+        self.apply_elements(&model::crosslinkers::Elements {
+            h2: 0,
+            c13: 0,
+            n15: 0,
+            o18: 0,
+            ..*e
+        });
+    }
+
+    fn apply_elements(&mut self, e: &model::crosslinkers::Elements) {
         let apply = |slot: &mut u32, n: i32| {
             *slot = if n >= 0 {
                 slot.saturating_add(n.unsigned_abs())

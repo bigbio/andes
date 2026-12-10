@@ -27,6 +27,8 @@ use search::tdc::{calibration_targets, CalibrationScore, ScoredLabel};
 use crate::cli::{Cli, PredictFeature, PredictorBackend};
 pub(crate) use crate::dia::pin::read_pin;
 
+mod ms2;
+
 static ANDES_RT_WEIGHTS: &[u8] =
     include_bytes!("../../../../../../resources/predictors/andes_rt.artn");
 

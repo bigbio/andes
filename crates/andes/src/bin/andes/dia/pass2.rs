@@ -1345,7 +1345,8 @@ pub(crate) fn run(
     Ok(table)
 }
 
-/// The rows inside an isolation window as the versioned pass-2 table.
+/// The rows inside an isolation window as the versioned pass-2 table. A table of a one-run
+/// extraction carries that run's fragment tolerance even when no row is kept.
 pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass2Table {
     let ok = p2.col("p2_ok");
     let keep: Vec<usize> = (0..noms.len()).filter(|&i| ok[i] > 0.0).collect();
@@ -1389,11 +1390,14 @@ pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass
             q
         },
         quant_place: keep.iter().map(|&i| p2.quant[i].place).collect(),
-        frag_ppm: {
-            let mut runs = keep.iter().map(|&i| noms[i].run);
-            match runs.next() {
-                Some(r) if runs.all(|x| x == r) => p2.frag_ppm.get(r as usize).copied(),
-                _ => None,
+        frag_ppm: match p2.frag_ppm.as_slice() {
+            [only] => Some(*only),
+            all => {
+                let mut runs = keep.iter().map(|&i| noms[i].run);
+                match runs.next() {
+                    Some(r) if runs.all(|x| x == r) => all.get(r as usize).copied(),
+                    _ => None,
+                }
             }
         },
     }

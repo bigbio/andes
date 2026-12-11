@@ -308,8 +308,9 @@ impl std::fmt::Display for NeighbourEstimate {
 /// start of the first two non-empty bins whose excess share is at or below [`FADE_SHARE`] of
 /// the first bin's, at least one cycle.
 ///
-/// Removal is off without a cycle, with fewer than [`MIN_NULL_PAIRS`] null pairs or
-/// [`MIN_HITS_AT_ZERO`] neighbour pairs within one cycle, an excess there under
+/// Removal is off without a cycle, with a cycle that would need more than
+/// [`MAX_NEIGHBOUR_DRT_BINS`] bins over [`DRT_SPAN`], with fewer than [`MIN_NULL_PAIRS`] null
+/// pairs or [`MIN_HITS_AT_ZERO`] neighbour pairs within one cycle, an excess there under
 /// [`MIN_EXCESS_OVER_NULL`] times the null share, or an excess that does not fade within
 /// [`DRT_SPAN`] s.
 fn estimate_neighbours(
@@ -330,7 +331,15 @@ fn estimate_neighbours(
         e.off = Some("no acquisition cycle".into());
         return e;
     };
-    let nb = ((DRT_SPAN / cycle).ceil() as usize).max(2);
+    let bins = (DRT_SPAN / cycle).ceil();
+    if bins > MAX_NEIGHBOUR_DRT_BINS as f64 {
+        e.off = Some(format!(
+            "acquisition cycle {cycle:.2e} s is below {:.2} s",
+            DRT_SPAN / MAX_NEIGHBOUR_DRT_BINS as f64
+        ));
+        return e;
+    }
+    let nb = (bins as usize).max(2);
     let rts: Vec<f64> = pool.iter().map(|p| p.rt).collect();
     let (mut all, mut all_null) = (vec![0usize; nb], 0usize);
     for (a, &t) in rts.iter().enumerate() {
@@ -568,6 +577,10 @@ const MZ_KEY_PER_TH: f64 = 100.0;
 /// |dRT| bin (s) and span (s) over which the excess sharing is traced.
 const DRT_BIN: f64 = 0.5;
 const DRT_SPAN: f64 = 20.0;
+/// Most acquisition-cycle bins of |dRT| over [`DRT_SPAN`] in the sequence-neighbour estimate: a
+/// shorter cycle (0.05 s), such as one set by a spurious RT gap, turns the estimate off before
+/// any bin is allocated.
+const MAX_NEIGHBOUR_DRT_BINS: usize = 400;
 /// The shared-fragment step removes nothing unless the high-share rate of pairs at the same RT
 /// exceeds the null rate by this factor: below it, co-eluting precursors share fragments little
 /// more than chance.

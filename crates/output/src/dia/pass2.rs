@@ -15,8 +15,13 @@
 //! its window's mixture ([`ION_OWN_COLUMN`]); a 1.4 table reads it as NaN (no share). Schema 1.6
 //! has the columns of 1.5, but `andes quant extract` moves a target row's quantity window onto
 //! the row's anchor (its RT expected from the study's other runs) where its ions co-elute better
-//! there, so a 1.5 and a 1.6 transfer table measure different quantities. A study's
-//! runs must share one version ([`DIA_PASS2_SCHEMA_KEY`]).
+//! there, so a 1.5 and a 1.6 transfer table measure different quantities. Schema 2.0 adds the
+//! pass-2 evidence features `p2_ref_cor`, `p2_pair_med`, `p2_cos_sum`, `p2_cos_clip`,
+//! `p2_ppm_rms`, `p2_ppm_mean`, `p2_ppm_cyc`, `p2_ms1_cos`, `p2_ms1_ppm` and `p2_llr_max`, and a
+//! study run's table carries the precursors that passed its search and its fragment tolerance in
+//! the metadata, which `andes quant finalize` needs. A 1.x table is rejected when opened; search
+//! the run again with this andes to regenerate it. A study's runs must share one version
+//! ([`DIA_PASS2_SCHEMA_KEY`]).
 
 use std::fs::File;
 use std::path::Path;
@@ -34,10 +39,10 @@ use parquet::arrow::ProjectionMask;
 
 use crate::versioned::{write_table, TableVersion, BATCH_ROWS};
 
-pub const DIA_PASS2_SCHEMA_MAJOR: u32 = 1;
+pub const DIA_PASS2_SCHEMA_MAJOR: u32 = 2;
 /// Metadata key of the table's schema version.
 pub const DIA_PASS2_SCHEMA_KEY: &str = "andes.dia_pass2.schema";
-const SCHEMA_VERSION: &str = "1.6";
+const SCHEMA_VERSION: &str = "2.0";
 const TABLE: TableVersion = TableVersion {
     key: DIA_PASS2_SCHEMA_KEY,
     version: SCHEMA_VERSION,
@@ -340,7 +345,8 @@ fn open(path: &Path) -> Result<ParquetRecordBatchReaderBuilder<File>, String> {
         .unwrap_or(0);
     if major != DIA_PASS2_SCHEMA_MAJOR {
         return Err(format!(
-            "{}: {} schema {version}, this andes reads {DIA_PASS2_SCHEMA_MAJOR}.x",
+            "{}: {} schema {version}, this andes reads {DIA_PASS2_SCHEMA_MAJOR}.x; search \
+             the run again with this andes to regenerate it",
             path.display(),
             TABLE.what
         ));
@@ -767,5 +773,16 @@ mod tests {
         writer.unwrap().close().unwrap();
         let e = read_pass2(&part, None).unwrap_err();
         assert!(e.contains("per-ion columns incomplete"), "{e}");
+    }
+
+    #[test]
+    fn a_table_of_an_older_major_is_rejected_with_a_regeneration_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("old.parquet");
+        let none = std::iter::empty::<Result<RecordBatch, String>>();
+        write_table(&p, &TABLE, "1.6", schema(&[]), none, &[]).unwrap();
+        for e in [read_pass2(&p, None).unwrap_err(), read_pass2_meta(&p).unwrap_err()] {
+            assert!(e.contains("schema 1.6") && e.contains("search the run again"), "{e}");
+        }
     }
 }

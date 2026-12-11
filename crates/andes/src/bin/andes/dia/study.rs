@@ -465,9 +465,12 @@ fn anchor_distance(anchor: &HashMap<u128, f64>, k: u128, rt: &[f32], i: usize) -
 }
 
 /// The cap of `xr_rtd` in a run (min), also its value for a precursor without an anchor: the
-/// `1 - CONFIDENT_Q` quantile (nearest rank) of the anchor distances of the run's targets that
-/// passed its search (`passed`), so that the false share of that set cannot set it. Without such
-/// a target, the largest finite anchor distance of any row; 0 without one.
+/// `1 - CONFIDENT_Q` quantile (nearest rank, `ceil((1 - CONFIDENT_Q) * n)`) of the anchor
+/// distances of the `n` run targets that passed its search (`passed`). From `1 / CONFIDENT_Q`
+/// such targets on, the largest distances, about `CONFIDENT_Q * n` of them (the expected false
+/// share of the set), cannot set the cap. With fewer, the rank is `n`: the cap is their largest
+/// distance, and one false match can set it. Without such a target, the largest finite anchor
+/// distance of any row; 0 without one.
 pub(crate) fn rtd_cap(
     this: &Pass2Table,
     anchor: &HashMap<u128, f64>,

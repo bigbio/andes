@@ -8,6 +8,9 @@
 //! isolation window (NaN without one), whether the run added it without a nominating scan (a
 //! transferred row, such as a charge sibling), and its top predicted fragments (m/z and predicted
 //! intensity, most intense first) as two list columns.
+//!
+//! Schema 2.0 adds the `xfer` column. A 1.x table has no `xfer` and is rejected when opened;
+//! re-run the search (`andes --dia --quant-dir`) to regenerate the run's nominee table.
 
 use std::fs::File;
 use std::path::Path;
@@ -24,8 +27,8 @@ use parquet::arrow::ProjectionMask;
 
 use crate::versioned::{write_table, TableVersion, BATCH_ROWS};
 
-pub const DIA_NOMINEE_SCHEMA_MAJOR: u32 = 1;
-const SCHEMA_VERSION: &str = "1.3";
+pub const DIA_NOMINEE_SCHEMA_MAJOR: u32 = 2;
+const SCHEMA_VERSION: &str = "2.0";
 const TABLE: TableVersion = TableVersion {
     key: "andes.dia_nominees.schema",
     version: SCHEMA_VERSION,
@@ -192,7 +195,8 @@ fn open(path: &Path) -> Result<ParquetRecordBatchReaderBuilder<File>, String> {
         .unwrap_or(0);
     if major != DIA_NOMINEE_SCHEMA_MAJOR {
         return Err(format!(
-            "{}: {} schema {version}, this andes reads {DIA_NOMINEE_SCHEMA_MAJOR}.x",
+            "{}: {} schema {version}, this andes reads {DIA_NOMINEE_SCHEMA_MAJOR}.x; re-run \
+             the search with this andes and --quant-dir to regenerate it",
             path.display(),
             TABLE.what
         ));
@@ -415,5 +419,20 @@ mod tests {
             .unwrap()
             .iter()
             .any(|(k, v)| k == "andes.test" && v == "x"));
+    }
+
+    #[test]
+    fn a_nominee_table_of_an_older_major_is_rejected_with_a_regeneration_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("old.parquet");
+        let none = std::iter::empty::<Result<RecordBatch, String>>();
+        write_table(&p, &TABLE, "1.2", schema(), none, &[]).unwrap();
+        for e in [
+            read_nominees(&p, None).unwrap_err(),
+            read_nominee_keys(&p).unwrap_err(),
+            read_nominee_meta(&p).unwrap_err(),
+        ] {
+            assert!(e.contains("schema 1.2") && e.contains("regenerate"), "{e}");
+        }
     }
 }

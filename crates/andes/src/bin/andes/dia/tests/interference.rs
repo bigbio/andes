@@ -207,6 +207,24 @@ fn neighbour_estimate_finds_the_coelution_window_and_stays_off_without_excess() 
 }
 
 #[test]
+fn a_spurious_tiny_cycle_turns_the_neighbour_estimate_off_before_binning() {
+    let pool: Vec<Coeluting> = (0..50)
+        .map(|i| pool_entry(i, 1.0, 100.0 + i as f64, "K.QEYDESGPSIVHR.K"))
+        .collect();
+    let refs: Vec<&Coeluting> = pool.iter().collect();
+    let pairs = neighbour_pairs(&refs);
+    let e = estimate_neighbours(&refs, &pairs, Some(1e-6));
+    assert!(e.drt.is_none());
+    assert!(e.off.as_deref().is_some_and(|o| o.contains("acquisition cycle")), "{e}");
+    let in_budget = 1.01 * DRT_SPAN / MAX_NEIGHBOUR_DRT_BINS as f64;
+    let e = estimate_neighbours(&refs, &pairs, Some(in_budget));
+    assert!(
+        e.off.as_deref().is_none_or(|o| !o.contains("acquisition cycle")),
+        "a cycle within the bin budget is binned: {e}"
+    );
+}
+
+#[test]
 fn neighbour_removal_is_greedy_label_blind_and_needs_coelution_and_mobility() {
     let real = pool_entry(0, 5.0, 100.0, "K.QEYDESGPSIVHR.K");
     let variant = pool_entry(1, 3.0, 101.0, "K.AEYDESGPSIVHR.K");

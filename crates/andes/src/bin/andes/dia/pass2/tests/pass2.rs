@@ -428,6 +428,32 @@ fn xfer_column_marks_transferred_rows() {
 }
 
 #[test]
+fn a_one_run_table_keeps_its_fragment_tolerance_without_rows() {
+    let noms = vec![nominee(false, 20.0, vec![(300.0, 1.0)])];
+    let p2 = Pass2 {
+        cols: vec![vec![0.0; 1]; COLUMNS.len()],
+        joint: vec![vec![0.0; 1]; crate::dia::joint::COLUMNS.len()],
+        quant: vec![RowQuant::default()],
+        frag_ppm: vec![12.5],
+    };
+    let t = to_table(&noms, &p2);
+    assert!(t.is_empty(), "a row without p2_ok is not kept");
+    assert_eq!(t.frag_ppm, Some(12.5));
+    let none = Pass2 {
+        cols: vec![Vec::new(); COLUMNS.len()],
+        joint: vec![Vec::new(); crate::dia::joint::COLUMNS.len()],
+        quant: Vec::new(),
+        frag_ppm: vec![9.0],
+    };
+    assert_eq!(to_table(&[], &none).frag_ppm, Some(9.0));
+    let two_runs = Pass2 {
+        frag_ppm: vec![9.0, 11.0],
+        ..none
+    };
+    assert_eq!(to_table(&[], &two_runs).frag_ppm, None);
+}
+
+#[test]
 fn ion_correlations_follow_the_shared_elution_profile() {
     let g = gauss(41, 20.0, 2.0);
     let valid = [true; 41];

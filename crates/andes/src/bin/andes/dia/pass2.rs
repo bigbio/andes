@@ -911,14 +911,15 @@ fn mass_model(
     (rates.terms(), frag_sd, ms1_sd)
 }
 
-/// MS1 columns of one window's rows (`out`) in a run without MS1 scans: `p2_ms1_ppm` takes the
-/// missing value of a row whose MS1 window has no matching peak ([`ms1::ppm_missing`], MS1
-/// spread `ms1_sd` in ppm), not 0, which would read as an exact mass match; the other MS1
-/// columns stay 0.
+/// MS1 columns of one window's rows (`out`) in a run without MS1 scans: `p2_ms1_ppm` and
+/// `p2_ms1_off` take the missing values of a row whose MS1 window has no matching peak
+/// ([`ms1::ppm_missing`], MS1 spread `ms1_sd` in ppm, and [`ms1::MS1_OFF_MISSING`]), not 0,
+/// which would read as an exact mass match at the fragment apex; the other MS1 columns stay 0.
 fn ms1_absent(out: &mut [(usize, RowFeatures)], ms1_sd: f64, geo: &Geometry) {
     let missing = ms1::ppm_missing(geo.ms1_ppm, ms1_sd) as f32;
     for (_, f) in out.iter_mut() {
         f.vals[col_ix("p2_ms1_ppm")] = missing;
+        f.vals[col_ix("p2_ms1_off")] = ms1::MS1_OFF_MISSING as f32;
     }
 }
 

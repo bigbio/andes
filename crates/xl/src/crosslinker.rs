@@ -92,6 +92,17 @@ pub struct Crosslinker {
     pub cleavage: Option<Cleavage>,
     pub ends: [LinkEnd; 2],
     pub monolinks: Vec<Monolink>,
+    /// The reagent this one is an isotope-labelled form of (`DSS` for `DSS-d12`); `None` for a
+    /// reagent that is not a labelled form. Once the linkers of a search are declared
+    /// (`crate::spec::resolve_label_of`), it is the name of the declared linker it is a form
+    /// of, when one is declared; otherwise it is the name the reagent table gives that reagent,
+    /// or the name as written when the table does not hold it.
+    pub label_of: Option<String>,
+    /// The other names of the reagent (`BS3` for `DSS`), from the reagent table or the custom
+    /// entry, by which a labelled form may name it.
+    pub aliases: Vec<String>,
+    /// The XLMOD accessions of the reagent, by which a labelled form may name it.
+    pub xlmod: Vec<String>,
 }
 
 impl Crosslinker {
@@ -133,6 +144,31 @@ impl Crosslinker {
         }
     }
 
+    /// Whether `name` is this linker's name, one of its aliases or one of its XLMOD
+    /// accessions, ignoring case.
+    pub fn answers_to(&self, name: &str) -> bool {
+        let n = name.trim();
+        self.identifiers().any(|a| a.eq_ignore_ascii_case(n))
+    }
+
+    /// The linker's name, its aliases and its XLMOD accessions.
+    pub fn identifiers(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.name)
+            .chain(&self.aliases)
+            .chain(&self.xlmod)
+            .map(String::as_str)
+    }
+
+    /// The reagents of the bundled reagent table that the linker's name, one of its aliases or
+    /// one of its XLMOD accessions names.
+    pub fn bundled_reagents(
+        &self,
+    ) -> impl Iterator<Item = &'static model::crosslinkers::Reagent> + '_ {
+        let table = model::crosslinkers::bundled();
+        self.identifiers()
+            .filter_map(move |n| table.find(n).or_else(|| table.find_xlmod(n)))
+    }
+
     pub fn describe_sites(&self) -> String {
         if self.is_homobifunctional() {
             self.ends[0].describe()
@@ -172,6 +208,54 @@ pub fn crosslink_mass(linker: &Crosslinker, a: f64, b: f64) -> f64 {
     a + b + linker.intact
 }
 
+/// The reagent family of a linker: the light reagent it is an isotope-labelled form of, else its
+/// own name. On the linkers of one search it is the name of a declared linker wherever one is
+/// the light form (`crate::spec::resolve_label_of`).
+pub fn family(linker: &Crosslinker) -> &str {
+    linker.label_of.as_deref().unwrap_or(&linker.name)
+}
+
+/// The linkers of one reagent family: indices into the declared list, lightest intact first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelFamily {
+    /// The light reagent the members are forms of, as [`family`] names it for the first member.
+    pub name: String,
+    /// Indices into the declared linkers, sorted by intact mass ascending, ties by name.
+    pub members: Vec<usize>,
+}
+
+/// Every family with two or more forms among `linkers`, matched by [`family`] ignoring case:
+/// a light reagent and its isotope-labelled forms, or two labelled forms of one light reagent.
+/// Families are listed in the order their first declared member appears.
+pub fn label_families(linkers: &[Crosslinker]) -> Vec<LabelFamily> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, linker) in linkers.iter().enumerate() {
+        match groups
+            .iter_mut()
+            .find(|g| family(&linkers[g[0]]).eq_ignore_ascii_case(family(linker)))
+        {
+            Some(g) => g.push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    groups
+        .into_iter()
+        .filter(|g| g.len() >= 2)
+        .map(|mut members| {
+            members.sort_by(|&a, &b| {
+                linkers[a]
+                    .intact
+                    .total_cmp(&linkers[b].intact)
+                    .then_with(|| linkers[a].name.cmp(&linkers[b].name))
+            });
+            LabelFamily {
+                name: family(&linkers[members[0]]).to_string(),
+                members,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +272,99 @@ mod tests {
         assert_eq!(c.doublets, vec![(0, 1)]);
         assert!((c.doublet_delta(0) - 31.972_07).abs() < 1e-4);
         assert!((c.doublet_light(0) - 54.010_565).abs() < 1e-9);
+    }
+
+    #[test]
+    fn linkers_of_one_reagent_family_are_found_with_or_without_the_light_form() {
+        let resolve = |spec: &str| -> Vec<Crosslinker> {
+            spec.split(';')
+                .map(|s| {
+                    crate::spec::XlDecl::parse(s)
+                        .and_then(|d| d.resolve(model::unimod::bundled()))
+                        .unwrap()
+                })
+                .collect()
+        };
+        let named = |spec: &str| -> Vec<(String, Vec<String>)> {
+            let set = resolve(spec);
+            label_families(&set)
+                .into_iter()
+                .map(|f| {
+                    let names = f.members.iter().map(|&i| set[i].name.clone()).collect();
+                    (f.name, names)
+                })
+                .collect()
+        };
+        let one = |name: &str, members: &[&str]| -> Vec<(String, Vec<String>)> {
+            vec![(
+                name.to_string(),
+                members.iter().map(|m| m.to_string()).collect(),
+            )]
+        };
+        assert_eq!(named("BS3; BS3-d4"), one("DSS", &["DSS", "DSS-d4"]));
+        assert_eq!(named("BS3-d12; BS3"), one("DSS", &["DSS", "DSS-d12"]));
+        assert_eq!(named("BS3-d4; BS3-d12"), one("DSS", &["DSS-d4", "DSS-d12"]));
+        assert_eq!(named("DSSO; BS3-d12; BS3"), one("DSS", &["DSS", "DSS-d12"]));
+        assert_eq!(named("DSS; DSS-d4; DSSO"), one("DSS", &["DSS", "DSS-d4"]));
+        assert_eq!(
+            named("BS2G-d4; DSS; BS2G; DSS-d4"),
+            [
+                one("BS2G", &["BS2G", "BS2G-d4"]),
+                one("DSS", &["DSS", "DSS-d4"])
+            ]
+            .concat()
+        );
+        assert_eq!(
+            label_families(&resolve("DSS; DSS-d4; BS2G; BS2G-d4"))
+                .iter()
+                .map(|f| (f.name.as_str(), f.members.clone()))
+                .collect::<Vec<_>>(),
+            [("DSS", vec![0, 1]), ("BS2G", vec![2, 3])]
+        );
+        assert_eq!(
+            label_families(&resolve("DSS; DSS-d4; DSSO"))[0].members,
+            vec![0, 1]
+        );
+        assert_eq!(
+            label_families(&resolve("BS3-d12; BS3"))[0].members,
+            vec![1, 0]
+        );
+        assert!(named("DSSO; DSBU").is_empty());
+        assert!(named("DSS-d4; BS2G").is_empty());
+        assert!(named("BS2G-d4; DSS").is_empty());
+        assert!(named("DSS-d12").is_empty());
+        assert_eq!(named("DSA-13C6; DSA"), one("DSA", &["DSA", "DSA-13C6"]));
+        assert_eq!(named("DSA; DSA-13C6"), one("DSA", &["DSA", "DSA-13C6"]));
+        let heavy = resolve("DSS-d4").remove(0);
+        let light = resolve("DSS").remove(0);
+        assert!((heavy.intact - light.intact - 4.025_107).abs() < 1e-5);
+        assert_eq!(
+            heavy.composition.map(|e| e.natural()),
+            light.composition.map(|e| e.natural())
+        );
+    }
+
+    #[test]
+    fn family_members_of_equal_mass_sort_by_name_and_family_names_ignore_case() {
+        let light = crate::spec::XlDecl::parse("DSS")
+            .and_then(|d| d.resolve(model::unimod::bundled()))
+            .unwrap();
+        let heavy = crate::spec::XlDecl::parse("DSS-d4")
+            .and_then(|d| d.resolve(model::unimod::bundled()))
+            .unwrap();
+        let twin = Crosslinker {
+            name: "DSS-a".to_string(),
+            label_of: Some("dss".to_string()),
+            ..heavy.clone()
+        };
+        let set = vec![heavy, twin, light];
+        assert_eq!(
+            label_families(&set),
+            vec![LabelFamily {
+                name: "DSS".to_string(),
+                members: vec![2, 1, 0],
+            }]
+        );
     }
 
     #[test]

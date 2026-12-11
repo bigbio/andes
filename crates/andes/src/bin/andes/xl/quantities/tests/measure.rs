@@ -5,7 +5,9 @@ use model::mass::ISOTOPE;
 use model::Tolerance;
 use quant::ms1::Ms1Scan;
 
-use super::super::library::{Ion, Pair};
+use quant::label::ChannelEnvelope;
+
+use super::super::library::{ChannelIon, Ion, Pair};
 use super::super::{feature_score, passes, score_rows};
 use super::*;
 
@@ -26,6 +28,7 @@ fn settings() -> Settings {
         transfer_fdr: 0.05,
         mbr: true,
         sample_of: Vec::new(),
+        family: None,
     }
 }
 
@@ -41,6 +44,7 @@ fn library() -> Library {
             mono_mz: MONO,
             envelope: ENVELOPE.to_vec(),
             isotope_share: 0.9,
+            channels: Vec::new(),
         }],
         ..Library::default()
     }
@@ -294,7 +298,7 @@ fn a_spot_is_measured_at_its_peak_and_its_decoy_finds_nothing() {
     let (sd, window) = match_prior(&s, SCALE);
     let mut id = spot(Evidence::Identified, 0, 0, 94.0);
     (id.sd_s, id.window_s) = (sd, window);
-    let (feature, decoy) = measure_spot(&ms1, &lib, &id, &s, SCALE);
+    let (feature, decoy) = measure_spot(&ms1, &lib, &id, 0, &s, SCALE);
     let feature = feature.expect("feature");
     assert!((feature.apex_rt - 100.0).abs() <= 1.0, "{feature:?}");
     assert!(feature.cosine > 0.999);
@@ -315,7 +319,82 @@ fn a_spot_is_measured_at_its_peak_and_its_decoy_finds_nothing() {
         },
         SCALE,
     );
-    assert_eq!(measure_spot(&ms1, &lib, &far, &s, SCALE), (None, None));
+    assert_eq!(measure_spot(&ms1, &lib, &far, 0, &s, SCALE), (None, None));
+}
+
+#[test]
+fn a_spot_is_measured_with_the_values_of_its_own_channel() {
+    let ms1 = run(&[100.0]);
+    let mut lib = library();
+    let channel = |mono_mz: f64| ChannelIon {
+        mono_mz,
+        envelope: ENVELOPE.to_vec(),
+        isotope_share: 0.9,
+        model: ChannelEnvelope::spanning(&ENVELOPE, 0, 1.0, 0, 1.0),
+    };
+    let elsewhere = MONO - 3.1;
+    lib.ions[0].mono_mz = elsewhere;
+    lib.ions[0].channels = vec![channel(elsewhere), channel(MONO)];
+    let s = settings();
+    let (sd, window) = match_prior(&s, SCALE);
+    let mut id = spot(Evidence::Identified, 0, 0, 94.0);
+    (id.sd_s, id.window_s) = (sd, window);
+    let heavy = measure_spot(&ms1, &lib, &id, 1, &s, SCALE)
+        .0
+        .expect("the feature of the channel at the ion's m/z");
+    assert!((heavy.apex_rt - 100.0).abs() <= 1.0, "{heavy:?}");
+    assert_eq!(measure_spot(&ms1, &lib, &id, 0, &s, SCALE).0, None);
+    let traced = lib.traced(0, 1);
+    assert_eq!((traced.mono_mz, traced.charge), (MONO, CHARGE));
+}
+
+#[test]
+fn a_run_measured_with_a_deuterated_family_learns_its_channel_shifts() {
+    use super::super::labelled::tests::{family, labelled_run, settings, SCALE};
+    use quant::label::MIN_SHIFT_PAIRS;
+    let f = family("BS3", "BS3-d4");
+    let (lib, ms1) = labelled_run(25, &f, 1.0, -3.0);
+    let ids: Vec<usize> = (0..lib.matches.len()).collect();
+    let n = ids.len();
+    let empty = || Matched {
+        spots: lib
+            .matches
+            .iter()
+            .map(|m| spot(Evidence::Identified, m.ion, m.run, m.rt))
+            .collect(),
+        features: vec![(None, None); n],
+        apex_to_limit: vec![None; n],
+        apex_to_threshold: vec![None; n],
+        linear: vec![BTreeMap::new()],
+        scales: vec![None],
+        shifts: vec![None],
+    };
+    let mut labelled = empty();
+    let with_family = settings(Some(f));
+    measure_run(
+        &mut labelled,
+        &lib,
+        (0, &ids, &[]),
+        &ms1,
+        &with_family,
+        SCALE,
+    );
+    let Some(shifts) = labelled.shifts[0].as_ref() else {
+        panic!("no channel RT shifts with a family");
+    };
+    assert!(shifts.pairs[1] >= MIN_SHIFT_PAIRS, "{shifts:?}");
+    assert!((shifts.shift_s[1] + 3.0).abs() < 0.3, "{shifts:?}");
+    let mut label_free = empty();
+    measure_run(
+        &mut label_free,
+        &lib,
+        (0, &ids, &[]),
+        &ms1,
+        &settings(None),
+        SCALE,
+    );
+    assert_eq!(label_free.shifts[0], None);
+    assert_eq!(label_free.features, labelled.features);
 }
 
 #[test]
@@ -327,7 +406,9 @@ fn two_matches_along_one_peak_give_the_same_feature() {
     let at = |rt: f64| {
         let mut id = spot(Evidence::Identified, 0, 0, rt);
         (id.sd_s, id.window_s) = (sd, window);
-        measure_spot(&ms1, &lib, &id, &s, SCALE).0.expect("feature")
+        measure_spot(&ms1, &lib, &id, 0, &s, SCALE)
+            .0
+            .expect("feature")
     };
     let (early, late) = (at(95.0), at(106.0));
     assert_eq!(early.apex_rt, late.apex_rt);
@@ -408,11 +489,10 @@ fn the_area_of_a_unit_gaussian_is_its_integral_over_the_bounds() {
 #[test]
 fn a_feature_at_the_detection_threshold_reads_one() {
     let ms1 = censored_run(&[100.0]);
-    let ion = super::super::library::Ion {
-        pair: 0,
-        charge: CHARGE,
+    let ion = Traced {
         mono_mz: MONO,
-        envelope: WIDE.to_vec(),
+        charge: CHARGE,
+        envelope: &WIDE,
         isotope_share: 0.9,
     };
     let scale = PeakScale {
@@ -480,6 +560,7 @@ fn absent_transfers(n: usize) -> (Ms1RunIndex, Library, Vec<Spot>) {
             mono_mz: MONO + 4.0 * i as f64,
             envelope: ENVELOPE.to_vec(),
             isotope_share: 0.9,
+            channels: Vec::new(),
         })
         .collect();
     let mut clusters: Vec<(f64, f64)> = Vec::new();
@@ -547,7 +628,7 @@ fn an_unrelated_ion_at_the_transfer_mz_is_no_transfer() {
     let mut rows: Vec<Row> = spots
         .iter()
         .map(|spot| {
-            let (feature, decoy) = measure_spot(&ms1, &lib, spot, &s, SCALE);
+            let (feature, decoy) = measure_spot(&ms1, &lib, spot, 0, &s, SCALE);
             Row {
                 group: 0,
                 spot: spot.clone(),
@@ -555,6 +636,8 @@ fn an_unrelated_ion_at_the_transfer_mz_is_no_transfer() {
                 csm_score: f64::NAN,
                 n_csms: 0,
                 feature,
+                shift_s: 0.0,
+                channel: 0,
                 decoy,
                 score: None,
                 q: None,
@@ -619,6 +702,7 @@ fn mixed_transfers(n: usize) -> (Ms1RunIndex, Library, Vec<Spot>, Vec<bool>) {
             mono_mz: MONO + 4.0 * i as f64,
             envelope: ENVELOPE.to_vec(),
             isotope_share: 0.9,
+            channels: Vec::new(),
         })
         .collect();
     let mut clusters: Vec<(f64, f64, f64, &[f64])> = Vec::new();
@@ -708,7 +792,7 @@ fn the_accepted_transfers_of_a_mixed_run_hold_the_transfer_fdr() {
     let mut rows: Vec<Row> = spots
         .iter()
         .map(|spot| {
-            let (feature, decoy) = measure_spot(&ms1, &lib, spot, &s, SCALE);
+            let (feature, decoy) = measure_spot(&ms1, &lib, spot, 0, &s, SCALE);
             Row {
                 group: 0,
                 spot: spot.clone(),
@@ -716,6 +800,8 @@ fn the_accepted_transfers_of_a_mixed_run_hold_the_transfer_fdr() {
                 csm_score: f64::NAN,
                 n_csms: 0,
                 feature,
+                shift_s: 0.0,
+                channel: 0,
                 decoy,
                 score: None,
                 q: None,
@@ -750,7 +836,7 @@ fn split_transfers(n: usize, s: &Settings) -> Vec<Row> {
         .iter()
         .zip(&present)
         .map(|(spot, &is_present)| {
-            let (feature, decoy) = measure_spot(&ms1, &lib, spot, s, SCALE);
+            let (feature, decoy) = measure_spot(&ms1, &lib, spot, 0, s, SCALE);
             Row {
                 group: 0,
                 spot: Spot {
@@ -761,6 +847,8 @@ fn split_transfers(n: usize, s: &Settings) -> Vec<Row> {
                 csm_score: f64::NAN,
                 n_csms: 0,
                 feature,
+                shift_s: 0.0,
+                channel: 0,
                 decoy,
                 score: None,
                 q: None,
@@ -877,14 +965,14 @@ fn a_transfer_competes_with_its_own_signal_read_through_a_scrambled_envelope() {
     let s = settings();
     let mut transfer = spot(Evidence::Transferred, 0, 0, 98.0);
     (transfer.sd_s, transfer.window_s) = match_prior(&s, SCALE);
-    let (feature, decoy) = measure_spot(&ms1, &lib, &transfer, &s, SCALE);
+    let (feature, decoy) = measure_spot(&ms1, &lib, &transfer, 0, &s, SCALE);
     let feature = feature.expect("feature");
     assert!(feature.cosine > 0.999, "{feature:?}");
     let identified = Spot {
         evidence: Evidence::Identified,
         ..transfer.clone()
     };
-    let (_, shifted) = measure_spot(&ms1, &lib, &identified, &s, SCALE);
+    let (_, shifted) = measure_spot(&ms1, &lib, &identified, 0, &s, SCALE);
     assert_eq!(shifted, None, "the shifted mass finds nothing in this run");
     let decoy = decoy.expect("the scrambled envelope reads the transfer's own signal");
     assert!(decoy.cosine < feature.cosine - 0.05, "{decoy:?}");

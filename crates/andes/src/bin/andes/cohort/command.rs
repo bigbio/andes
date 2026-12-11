@@ -437,6 +437,9 @@ struct CsmRow {
     /// near-copy check of inter-links; empty when the table has no such columns.
     peptides: [Vec<u8>; 2],
     proteins: [Vec<String>; 2],
+    /// The cross-linker of the CSM, from the table's `crosslinker` column, which a search
+    /// with more than one linker writes; `None` without it.
+    linker: Option<String>,
 }
 
 impl Rescorable for CsmRow {
@@ -532,6 +535,7 @@ fn read_csms(path: &Path, table: usize, out: &mut Vec<CsmRow>) -> Result<(usize,
     let spec_id = col("spec_id")?;
     let opt = |c: &str| header.iter().position(|h| *h == c);
     let search_score = opt("search_score");
+    let linker_col = opt("crosslinker");
     let sides = [
         (opt("alpha_peptide"), opt("alpha_proteins")),
         (opt("beta_peptide"), opt("beta_proteins")),
@@ -588,6 +592,10 @@ fn read_csms(path: &Path, table: usize, out: &mut Vec<CsmRow>) -> Result<(usize,
                         .collect()
                 })
             }),
+            linker: linker_col
+                .map(get)
+                .filter(|v| !v.is_empty() && *v != "NA")
+                .map(str::to_string),
         });
         n += 1;
     }
@@ -720,6 +728,34 @@ fn report_project_error(rows: &[output::crosslinks::XlProjectRow]) {
     }
 }
 
+/// The per-linker lines of `xl::fdr::linker_lines` over the CSMs whose table names their
+/// linker, when the tables name two or more; CSMs of a table without a `crosslinker` column
+/// (a search with one linker) are not in them.
+fn cohort_linker_lines(csms: &[CsmRow], levels: &crate::xl::fdr::Levels) -> Vec<String> {
+    let named: std::collections::BTreeSet<&str> =
+        csms.iter().filter_map(|c| c.linker.as_deref()).collect();
+    if named.len() < 2 {
+        return Vec::new();
+    }
+    crate::xl::fdr::linker_lines(
+        levels
+            .csm_items
+            .iter()
+            .zip(&levels.csm_rows)
+            .zip(&levels.csm_q)
+            .filter_map(|((it, &row), q)| {
+                let linker = csms.get(row)?.linker.as_deref()?;
+                Some((linker, it.class, it.link, *q))
+            }),
+    )
+}
+
+fn report_linkers(csms: &[CsmRow], levels: &crate::xl::fdr::Levels) {
+    for line in cohort_linker_lines(csms, levels) {
+        log::info!(target: "xl", "{line}");
+    }
+}
+
 /// The sibling PIN of a run's CSM table: `<base>.xl.pin` beside `<base>.xl.tsv`.
 fn pin_of(table: &Path) -> PathBuf {
     let name = table
@@ -817,6 +853,7 @@ fn xl_fdr_tables(
     let rows: Vec<usize> = (0..csms.len()).collect();
     let levels = crate::xl::fdr::levels_of(items, ppi, rows);
     crate::xl::fdr::report_levels(&levels);
+    report_linkers(&csms, &levels);
     let with = |ext: &str| {
         let mut s = output.to_path_buf().into_os_string();
         s.push(ext);

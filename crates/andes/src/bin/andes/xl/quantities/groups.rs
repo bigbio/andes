@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use model::stats::{median_mut, Even};
 
+use super::labelled::ChannelShift;
 use super::library::Library;
 
 /// The full width at half maximum of a Gaussian peak in standard deviations: 2 sqrt(2 ln 2).
@@ -46,8 +47,12 @@ pub(super) struct Peak {
     pub(super) matched: usize,
     pub(super) ion: usize,
     pub(super) run: usize,
-    /// The apex in the run, in seconds.
+    /// The apex in the run, in seconds, on the time of the first channel of a labelled
+    /// reagent family: the apex less the RT shift of its match (`labelled::RunTime::shift`).
     pub(super) rt: f64,
+    /// The shift `rt` was put on the first channel's time at, and where it was learnt; no
+    /// shift, at level `None`, without a labelled reagent family and in its first channel.
+    pub(super) shift: ChannelShift,
     /// The apex on the common time scale, in seconds; `None` in a run that is not aligned.
     pub(super) time: Option<f64>,
     /// The alignment component whose time scale `time` is on; `None` in a run that is not

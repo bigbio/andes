@@ -21,6 +21,7 @@ fn settings(sample_of: Vec<usize>) -> Settings {
         xl_fdr: 0.01,
         transfer_fdr: 0.05,
         mbr: true,
+        family: None,
         sample_of,
     }
 }
@@ -187,6 +188,8 @@ fn transfer(run: usize, q: Option<f64>, measured: bool) -> Row {
         csm_score: 0.0,
         n_csms: 0,
         feature: measured.then_some(feature),
+        shift_s: 0.0,
+        channel: 0,
         decoy: None,
         score: None,
         q,

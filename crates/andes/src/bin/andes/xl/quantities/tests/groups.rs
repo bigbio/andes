@@ -22,6 +22,7 @@ fn sites(pair: usize, a: usize, b: usize) -> Sites {
         protein_pair: "P -- P".into(),
         link: "intra",
         q: 0.0,
+        protein_pair_q: None,
     }
 }
 
@@ -34,6 +35,7 @@ fn library(matches: Vec<Match>) -> Library {
         mono_mz: 500.0,
         envelope: vec![0.4, 0.3, 0.2, 0.1],
         isotope_share: 1.0,
+        channels: Vec::new(),
     };
     let pair = |key: &str| Pair {
         key: key.into(),
@@ -60,6 +62,7 @@ fn placed(ion: usize, sites: usize, run: usize, score: f64, site_margin: f64) ->
         scan: 1,
         score,
         site_margin,
+        channel: 0,
     }
 }
 
@@ -69,6 +72,7 @@ fn peak(matched: usize, lib: &Library, time: Option<f64>, rt: f64, area: f64) ->
         ion: lib.matches[matched].ion,
         run: lib.matches[matched].run,
         rt,
+        shift: ChannelShift::NONE,
         time,
         component: time.map(|_| 0),
         area,
@@ -200,10 +204,7 @@ fn features_of_two_alignment_components_are_not_one_group() {
     let groups = cluster(&peaks, &lib, 10.0);
     assert_eq!(groups.len(), 2);
     assert_eq!(
-        groups
-            .iter()
-            .map(|g| g.members.len())
-            .collect::<Vec<_>>(),
+        groups.iter().map(|g| g.members.len()).collect::<Vec<_>>(),
         vec![2, 1]
     );
     assert!(

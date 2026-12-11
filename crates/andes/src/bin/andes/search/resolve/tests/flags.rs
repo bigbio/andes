@@ -29,6 +29,19 @@ fn rejected(extra: &[&str], fragment: &str) {
     }
 }
 
+fn accepted_cli(cli: &Cli) {
+    if let Err(e) = check_flag_combinations(cli) {
+        panic!("{:?} was rejected: {e}", cli.xl);
+    }
+}
+
+fn rejected_cli(cli: &Cli, fragment: &str) {
+    match check_flag_combinations(cli) {
+        Ok(()) => panic!("{:?} was accepted", cli.xl),
+        Err(e) => assert!(e.contains(fragment), "{e}"),
+    }
+}
+
 #[test]
 fn typical_runs_are_accepted() {
     accepted(&[]);
@@ -157,9 +170,408 @@ fn xl_quantification_is_lfq_with_optional_match_between_runs() {
         "out/cohort",
     ]);
     rejected(&["--xl", "DSSO", "--mbr"], "--xl --mbr needs --lfq");
+    accepted(&["--xl", "BS3; BS3-d4"]);
+    accepted(&["--xl", "DSS-d12", "--lfq"]);
+    accepted(&["--xl", "BS3; BS3-d4", "--lfq"]);
+    accepted(&["--xl", "BS3-d4; BS3-d12", "--lfq"]);
     let cli = args(&["--xl", "DSSO", "--lfq"]);
     assert_eq!(cli.xl_fdr, 0.01);
     assert_eq!(cli.xl_cohort_fdr, None);
+}
+
+/// `--xl --lfq` keys reagent families on the linkers `search.xl` declares: a heavy entry that
+/// names a custom light entry by its name, an alias or an XLMOD accession is a form of it, as
+/// the table's `BS3-d4` is of a custom entry named `BS3`. A family is quantified as labelled
+/// channels, which `--mbr` does not support, so its refusal names the family that was found.
+#[test]
+fn xl_lfq_finds_the_forms_of_one_declared_reagent_whatever_names_they_use() {
+    let check = |yaml: &str| {
+        let mut cli = args(&["--lfq", "--mbr"]);
+        let v: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        cli.xl = Some(crate::config::mods::xl_set(&v).unwrap());
+        check_flag_combinations(&cli)
+    };
+    let light = "sites: K, intact: {composition: H(10) C(8) O(2)}";
+    let heavy = "sites: K, intact: {composition: H(6) 2H(4) C(8) O(2)}";
+    for (yaml, family) in [
+        (
+            format!("[{{name: BS3, {light}}}, {{name: MyBS3-d4, label_of: BS3, {heavy}}}]"),
+            "labelled reagent family BS3 (BS3, MyBS3-d4)",
+        ),
+        (
+            format!("[{{name: BS3, {light}}}, BS3-d4]"),
+            "labelled reagent family BS3 (BS3, DSS-d4)",
+        ),
+        (
+            format!(
+                "[{{name: MyLight, aliases: [ML], {light}}}, \
+                 {{name: MyLight-d4, label_of: ML, {heavy}}}]"
+            ),
+            "labelled reagent family MyLight (MyLight, MyLight-d4)",
+        ),
+        (
+            format!(
+                "[{{name: MyBS3, xlmod: [XLMOD:02000], {light}}}, \
+                 {{name: MyBS3-d4, label_of: XLMOD:02000, {heavy}}}]"
+            ),
+            "labelled reagent family MyBS3 (MyBS3, MyBS3-d4)",
+        ),
+    ] {
+        match check(&yaml) {
+            Ok(()) => panic!("{yaml} was accepted"),
+            Err(e) => assert!(e.contains(family), "{yaml}: {e}"),
+        }
+    }
+    for yaml in [
+        format!("[{{name: MyLinker, {light}}}, {{name: Other, {heavy}}}]"),
+        "[BS3, DSSO]".to_string(),
+        format!("[{{name: MyLinker-d4, label_of: MyLinker, {heavy}}}, DSSO]"),
+    ] {
+        if let Err(e) = check(&yaml) {
+            panic!("{yaml} was rejected: {e}");
+        }
+    }
+}
+
+/// A labelled form whose `label_of` names a declared labelled form by that form's alias is a
+/// labelled form of a labelled form, refused as one that names it by its name.
+#[test]
+fn a_labelled_form_of_a_declared_labelled_form_named_by_its_alias_is_refused() {
+    let mut cli = args(&["--lfq"]);
+    let v: serde_yaml::Value = serde_yaml::from_str(
+        "[{name: MyD4, aliases: [MD4], label_of: DSS, sites: K, \
+           intact: {composition: H(6) 2H(4) C(8) O(2)}}, \
+          {name: MyD8, label_of: MD4, sites: K, intact: {composition: H(2) 2H(8) C(8) O(2)}}]",
+    )
+    .unwrap();
+    cli.xl = Some(crate::config::mods::xl_set(&v).unwrap());
+    rejected_cli(
+        &cli,
+        "--xl --lfq: MyD8 is a labelled form of MyD4, itself a labelled form of DSS",
+    );
+}
+
+#[test]
+fn a_labelled_reagent_family_is_refused_naming_the_flag_to_change() {
+    rejected(
+        &["--xl", "DSS; DSS-d4; DSSO", "--lfq"],
+        "--xl --lfq: DSSO is not a form of DSS",
+    );
+    rejected(
+        &["--xl", "DSS; DSS-d4; BS2G; BS2G-d4", "--lfq"],
+        "--xl --lfq: the declared linkers hold 2 labelled reagent families",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--mbr"],
+        "--xl --lfq --mbr: match between runs is not supported",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--lfq-tol", "0.01da"],
+        "needs --lfq-tol in ppm",
+    );
+    rejected(
+        &["--xl", "DSA; DSA-13C6", "--lfq", "--isotope-error", "0..6"],
+        "--isotope-error 0..6: DSA-13C6 lies 6 isotope spacings above DSA",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error=-6..0"],
+        "--isotope-error -6..0: DSS-d4 lies 4 isotope spacings above DSS",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--label", "silac2"],
+        "--xl does not support: --label",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error=-1..3"],
+        "--isotope-error -1..3: DSS-d4 lies 4 isotope spacings above DSS, so a precursor of \
+         DSS picked at isotope offset +3 would also match DSS-d4 at offset -1",
+    );
+    rejected(
+        &["--xl", "DSA; DSA-13C6", "--lfq", "--isotope-error", "7..13"],
+        "--isotope-error 7..13: DSA-13C6 lies 6 isotope spacings above DSA",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error", "3..5"],
+        "--isotope-error 3..5: DSS-d4 lies 4 isotope spacings above DSS, so a precursor of \
+         DSS-d4 picked at its monoisotopic peak would also match DSS at isotope offset +4; give \
+         --isotope-error a range whose ends differ by less than 4 and that holds neither 4 nor -4",
+    );
+    rejected(
+        &["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error=-4..-3"],
+        "--isotope-error -4..-3: DSS-d4 lies 4 isotope spacings above DSS, so a precursor of \
+         DSS picked at its monoisotopic peak would also match DSS-d4 at isotope offset -4",
+    );
+    accepted(&["--xl", "DSA; DSA-13C6", "--lfq"]);
+    accepted(&["--xl", "BS3; BS3-d4", "--lfq", "--isotope-error=-1..2"]);
+    accepted(&["--xl", "BS3; BS3-d4", "--isotope-error", "0..6"]);
+}
+
+/// SDRF settings declaring the cross-linker cells `xl`, and in each file the cross-linkers
+/// its rows name, resolved as the SDRF reader resolves them.
+fn sdrf(xl: &[&str], files: &[(&str, &[&str])]) -> crate::sdrf::SdrfSettings {
+    let form = |n: &&str| xl::spec::from_sdrf(n, model::unimod::bundled()).unwrap();
+    crate::sdrf::SdrfSettings {
+        xl: xl.iter().map(|x| x.to_string()).collect(),
+        xl_files: files
+            .iter()
+            .map(|(f, n)| (f.to_string(), n.iter().map(form).collect()))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// The flags of an `--lfq` search given `--spectrum` and `extra`, with the SDRF `s` applied.
+fn sdrf_applied(s: &crate::sdrf::SdrfSettings, extra: &[&str]) -> Result<Cli, String> {
+    use clap::{CommandFactory, FromArgMatches};
+    let base = [
+        "andes",
+        "--spectrum",
+        "x",
+        "--database",
+        "y",
+        "--output-pin",
+        "o",
+        "--lfq",
+    ];
+    let m = crate::TopCli::command()
+        .try_get_matches_from(base.iter().chain(extra))
+        .unwrap();
+    let mut cli = Cli::from_arg_matches(&m).unwrap();
+    let mut sources = crate::params::sources::ParamSources::default();
+    crate::sdrf::apply(s, &mut cli, &m, &mut sources)?;
+    Ok(cli)
+}
+
+/// An SDRF file that declares some but not all forms of the family --xl --lfq quantifies is
+/// refused, whether the SDRF or --xl declares the family; a single reagent in --xl, files
+/// that declare every form, and files that declare none of the family's forms pass.
+#[test]
+fn an_sdrf_file_that_lacks_a_form_of_the_family_is_refused_for_lfq() {
+    let checked = |s: &crate::sdrf::SdrfSettings, extra: &[&str]| -> Result<(), String> {
+        check_flag_combinations(&sdrf_applied(s, extra)?)
+    };
+    let family = ["NT=DSS;AC=XLMOD:02001", "NT=DSS-d4;AC=XLMOD:02002"];
+    let split = sdrf(
+        &family,
+        &[
+            ("a.raw", &["DSS"]),
+            ("b.raw", &["DSS-d4"]),
+            ("c.raw", &["DSS"]),
+        ],
+    );
+    for extra in [&[][..], &["--xl", "DSS; DSS-d4"], &["--xl", "BS3; BS3-d4"]] {
+        let e = checked(&split, extra).unwrap_err();
+        assert!(
+            e.contains(
+                "--sdrf with --lfq: `comment[cross-linker]` of a.raw declares only DSS of DSS, \
+                 DSS-d4, the forms of DSS (2 more files lack a form)"
+            ),
+            "{extra:?}: {e}"
+        );
+    }
+    checked(&split, &["--xl", "DSS"]).unwrap();
+    checked(&split, &["--xl", "DSS-d4"]).unwrap();
+    let whole = sdrf(
+        &family,
+        &[("a.raw", &["DSS", "DSS-d4"]), ("b.raw", &["DSS-d4", "DSS"])],
+    );
+    checked(&whole, &[]).unwrap();
+    checked(&whole, &["--xl", "DSS; DSS-d4"]).unwrap();
+    let other = sdrf(
+        &["NT=DSSO;AC=XLMOD:02126"],
+        &[("a.raw", &["DSSO"]), ("b.raw", &["DSSO"])],
+    );
+    checked(&other, &["--xl", "DSS; DSS-d4"]).unwrap();
+}
+
+/// Rows that name one input as a raw file and its converted copy declare the forms of that one
+/// input when `--spectrum` points at it and neither file lies next to the SDRF: the forms are
+/// grouped by the file stem, the key `--spectrum` inputs are matched to the SDRF by.
+#[test]
+fn one_input_named_two_ways_holds_both_forms_with_spectrum_and_no_files_by_the_sdrf() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "source name\tcomment[data file]\tcomment[label]\tcomment[cross-linker]\n\
+                s\ta.raw\tlabel free sample\tNT=DSS;AC=XLMOD:02001\n\
+                s\ta.mzML\tlabel free sample\tNT=DSS-d4;AC=XLMOD:02002\n";
+    let s = crate::sdrf::parse(text, dir.path()).unwrap();
+    let cli = sdrf_applied(&s, &["--spectrum", "/data/a.mzML"]).unwrap();
+    if let Err(e) = check_flag_combinations(&cli) {
+        panic!("one input named two ways was refused: {e}");
+    }
+}
+
+/// A family member is declared by an SDRF file when it is the file's reagent, by a name, an
+/// alias or an XLMOD accession, whatever the member is called: a custom entry named `BS3` is
+/// the SDRF's `NT=BS3`, and custom entries known only by their XLMOD accessions are the
+/// SDRF's forms of those accessions.
+#[test]
+fn an_sdrf_file_declares_the_custom_entries_that_are_its_reagents() {
+    let configured = |s: &crate::sdrf::SdrfSettings, yaml: &str| -> Result<(), String> {
+        let mut cli = sdrf_applied(s, &[]).unwrap();
+        let v: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        cli.xl = Some(crate::config::mods::xl_set(&v).unwrap());
+        check_flag_combinations(&cli)
+    };
+    let light = "sites: K, intact: {composition: H(10) C(8) O(2)}";
+    let heavy = "sites: K, intact: {composition: H(6) 2H(4) C(8) O(2)}";
+    let cells = ["NT=BS3;AC=XLMOD:02000", "NT=BS3-d4;AC=XLMOD:02002"];
+    let whole = sdrf(&cells, &[("a.raw", &cells[..]), ("b.raw", &cells[..])]);
+    let named_bs3 = format!("[{{name: BS3, {light}}}, BS3-d4]");
+    if let Err(e) = configured(&whole, &named_bs3) {
+        panic!("{named_bs3} with whole files was refused: {e}");
+    }
+    let split = sdrf(&cells, &[("a.raw", &cells[..1]), ("b.raw", &cells[1..])]);
+    let by_xlmod = format!(
+        "[{{name: MyBS3, xlmod: [XLMOD:02000], {light}}}, \
+         {{name: MyBS3-d4, label_of: XLMOD:02000, xlmod: [XLMOD:02002], {heavy}}}]"
+    );
+    let e = configured(&split, &by_xlmod).unwrap_err();
+    assert!(
+        e.contains(
+            "`comment[cross-linker]` of a.raw declares only MyBS3 of MyBS3, MyBS3-d4, the forms \
+             of MyBS3 (1 more files lack a form)"
+        ),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_labelled_reagent_family_is_refused_for_what_its_envelope_cannot_model() {
+    let dss = args(&["--xl", "DSS"]).xl.unwrap().0[0].clone();
+    let family = |forms: &[(
+        &str,
+        f64,
+        Option<model::crosslinkers::Elements>,
+        Option<&str>,
+    )]| {
+        let mut cli = args(&["--xl", "DSS", "--lfq"]);
+        cli.xl = Some(crate::cli::XlSet(
+            forms
+                .iter()
+                .map(
+                    |&(name, intact, composition, label_of)| xl::crosslinker::Crosslinker {
+                        name: name.into(),
+                        intact,
+                        composition,
+                        label_of: label_of.map(str::to_string),
+                        ..dss.clone()
+                    },
+                )
+                .collect(),
+        ));
+        cli
+    };
+    let light = dss.composition.unwrap();
+    let with = |f: fn(&mut model::crosslinkers::Elements)| {
+        let mut c = light;
+        f(&mut c);
+        Some(c)
+    };
+    let d4 = with(|c| {
+        c.h -= 4;
+        c.h2 += 4;
+    });
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, None, None),
+            ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+        ]),
+        "--xl --lfq: DSS is defined by a mass alone",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            (
+                "DSS-18O",
+                dss.intact + 4.0,
+                with(|c| c.o18 = 2),
+                Some("DSS"),
+            ),
+        ]),
+        "--xl --lfq: DSS-18O carries 18O",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-x", dss.intact + 4.0, with(|c| c.c13 = -1), Some("DSS")),
+        ]),
+        "--xl --lfq: the composition of DSS-x removes heavy isotopes",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+            ("DSS-d8", dss.intact + 8.0, d4, Some("DSS-d4")),
+        ]),
+        "--xl --lfq: DSS-d8 is a labelled form of DSS-d4, itself a labelled form of DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+            ("DSS-d8", dss.intact + 8.0, d4, Some("DSS-d4")),
+        ]),
+        "--xl --lfq: DSS-d8 is a labelled form of DSS-d4, itself a labelled form of DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS-d8a", dss.intact + 8.0, d4, Some("DSS-d4")),
+            ("DSS-d8b", dss.intact + 12.0, d4, Some("DSS-d4")),
+        ]),
+        "--xl --lfq: DSS-d8a is a labelled form of DSS-d4, itself a labelled form of DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            (
+                "DSS-c",
+                dss.intact + 16.09,
+                with(|c| {
+                    c.h -= 4;
+                    c.h2 += 4;
+                    c.c += 1;
+                }),
+                Some("DSS"),
+            ),
+        ]),
+        "--xl --lfq: DSS and DSS-c differ in more than their isotopes",
+    );
+    accepted_cli(&family(&[
+        ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+        ("DSS-d12", dss.intact + 12.0, d4, Some("DSS")),
+    ]));
+    accepted_cli(&family(&[
+        ("DSS", dss.intact, Some(light), Some("DSS")),
+        ("DSS-d4", dss.intact + 4.0, d4, Some("DSS")),
+    ]));
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-d4", dss.intact + 0.3, d4, Some("DSS")),
+        ]),
+        "less than half an isotope spacing",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-d40", dss.intact + 40.0, d4, Some("DSS")),
+        ]),
+        "--xl --lfq: DSS-d40 lies 40 isotope spacings above DSS",
+    );
+    rejected_cli(
+        &family(&[
+            ("DSS", dss.intact, Some(light), None),
+            ("DSS-d2", dss.intact + 2.0, d4, Some("DSS")),
+        ]),
+        "the --xl default --isotope-error 0..2: DSS-d2 lies 2 isotope spacings above DSS",
+    );
+    let six: Vec<(String, f64)> = (0..=quant::label::MAX_CHANNELS)
+        .map(|k| (format!("DSS-x{k}"), dss.intact + 4.0 * k as f64))
+        .collect();
+    let six: Vec<_> = six
+        .iter()
+        .map(|(n, m)| (n.as_str(), *m, Some(light), Some("DSS")))
+        .collect();
+    rejected_cli(&family(&six), "--xl --lfq: DSS has 6 forms");
 }
 
 #[test]

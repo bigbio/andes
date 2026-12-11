@@ -80,9 +80,10 @@ pub struct XlCsmRow {
     pub search_score: Option<f64>,
     pub q_value: Option<f64>,
     /// The elemental formula of the cross-linked pair, both peptides and the intact link, as
-    /// carbon, hydrogen, nitrogen, oxygen and sulfur counts (`formula_c` to `formula_s`): the
-    /// isotope envelope that quantification traces. A linker defined by a mass alone counts as
-    /// averagine atoms of that mass.
+    /// carbon, hydrogen, nitrogen, oxygen and sulfur counts (`formula_c` to `formula_s`). A
+    /// linker defined by a mass alone counts as averagine atoms of that mass, and the heavy
+    /// isotopes of an isotope-labelled linker count as their element; the isotope envelope
+    /// that quantification traces leaves those heavy isotopes out, as fully enriched.
     pub formula: [u32; 5],
     pub alpha: XlCsmSide,
     pub beta: XlCsmSide,

@@ -17,7 +17,8 @@ use rayon::prelude::*;
 
 use super::align::{LinearAnchor, LinearKey};
 use super::groups::FWHM_PER_SD;
-use super::library::Library;
+use super::labelled::{self, Shifts};
+use super::library::{Library, Traced};
 use super::{Evidence, Row, Settings, Spot};
 use crate::quant::run::RunMs1;
 
@@ -72,6 +73,9 @@ pub(super) struct Matched {
     pub(super) linear: Vec<BTreeMap<LinearKey, f64>>,
     /// Per run, the width of its elution peaks; `None` where none could be estimated.
     pub(super) scales: Vec<Option<PeakScale>>,
+    /// Per run, the retention-time shift of each channel of the labelled reagent family;
+    /// `None` without a family or in a run that was not measured.
+    pub(super) shifts: Vec<Option<Shifts>>,
 }
 
 fn target_of(mono_mz: f64, charge: u8, envelope: &[f64], share: f64, rt: f64) -> LfqTarget {
@@ -82,6 +86,17 @@ fn target_of(mono_mz: f64, charge: u8, envelope: &[f64], share: f64, rt: f64) ->
         envelope: envelope.to_vec(),
         isotope_share: share,
     }
+}
+
+/// The target of an ion as `traced` in one channel, around `rt`.
+fn traced_target(traced: &Traced<'_>, rt: f64) -> LfqTarget {
+    target_of(
+        traced.mono_mz,
+        traced.charge,
+        traced.envelope,
+        traced.isotope_share,
+        rt,
+    )
 }
 
 /// The extraction settings of a probe in a run of elution width `scale`.
@@ -100,7 +115,7 @@ fn params_at(settings: &Settings, scale: PeakScale, window_s: f64) -> LfqParams 
 
 /// The standard deviation of the prior on the apex around a match and the extraction
 /// half-window, both in seconds.
-fn match_prior(settings: &Settings, scale: PeakScale) -> (f64, f64) {
+pub(super) fn match_prior(settings: &Settings, scale: PeakScale) -> (f64, f64) {
     let sd = MATCH_PRIOR_PEAK_SDS * scale.sd_s;
     let window = settings
         .rt_window_s
@@ -249,7 +264,7 @@ fn gaussian_area(sd_s: f64, left_s: f64, right_s: f64) -> f64 {
 /// below it is below the run's detection.
 fn apex_to_threshold(
     ms1: &Ms1RunIndex,
-    ion: &super::library::Ion,
+    ion: &Traced<'_>,
     f: &FeatureQuant,
     scale: PeakScale,
 ) -> Option<f64> {
@@ -271,7 +286,8 @@ fn decoy_of(all: &[Probe]) -> Option<&Probe> {
         .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
 }
 
-/// The target feature at `spot` and the feature of its decoy.
+/// The target feature at `spot`, measured with the ion's values in `channel`, and the
+/// feature of its decoy.
 ///
 /// An identified spot, and a transfer whose envelope has too few isotopes to reorder, compete
 /// with the envelope at a shifted mass. A transfer competes with the stronger of two decoys,
@@ -287,17 +303,12 @@ fn measure_spot(
     ms1: &Ms1RunIndex,
     lib: &Library,
     spot: &Spot,
+    channel: usize,
     settings: &Settings,
     scale: PeakScale,
 ) -> Measured {
-    let ion = &lib.ions[spot.ion];
-    let target = target_of(
-        ion.mono_mz,
-        ion.charge,
-        &ion.envelope,
-        ion.isotope_share,
-        spot.rt,
-    );
+    let ion = lib.traced(spot.ion, channel);
+    let target = traced_target(&ion, spot.rt);
     let Some(run_rt) = ms1.rt_range() else {
         return (None, None);
     };
@@ -411,7 +422,8 @@ fn by_run<T>(items: &[T], n_runs: usize, run_of: impl Fn(&T) -> usize) -> Vec<Ve
     out
 }
 
-/// The targets of the matches `ids` and of the linear anchors of one run.
+/// The targets of the matches `ids`, each in its own channel, and of the linear anchors of
+/// one run.
 fn run_targets(
     lib: &Library,
     spots: &[Spot],
@@ -421,12 +433,8 @@ fn run_targets(
     let mut targets: Vec<LfqTarget> = ids
         .iter()
         .map(|&i| {
-            let ion = &lib.ions[spots[i].ion];
-            target_of(
-                ion.mono_mz,
-                ion.charge,
-                &ion.envelope,
-                ion.isotope_share,
+            traced_target(
+                &lib.traced(spots[i].ion, lib.matches[i].channel),
                 spots[i].rt,
             )
         })
@@ -438,7 +446,9 @@ fn run_targets(
     targets
 }
 
-/// Measures the matches `ids` and the linear anchors of run `r` at its peak scale, into `out`.
+/// Measures the matches `ids`, each with the values of its own channel, and the linear anchors
+/// of run `r` at its peak scale, into `out`; with a labelled reagent family, learns the run's
+/// channel RT shifts from the features of the matches.
 fn measure_run(
     out: &mut Matched,
     lib: &Library,
@@ -456,22 +466,54 @@ fn measure_run(
     let spots = &out.spots;
     let measured: Vec<(usize, Measured)> = ids
         .par_iter()
-        .map(|&i| (i, measure_spot(ms1, lib, &spots[i], settings, scale)))
+        .map(|&i| {
+            let channel = lib.matches[i].channel;
+            (
+                i,
+                measure_spot(ms1, lib, &spots[i], channel, settings, scale),
+            )
+        })
         .collect();
     for (i, m) in measured {
-        let ion = &lib.ions[out.spots[i].ion];
+        let ion = lib.traced(out.spots[i].ion, lib.matches[i].channel);
         out.apex_to_limit[i] =
             m.0.as_ref()
-                .and_then(|f| apex_to_limit(ms1, &ion.envelope, f));
+                .and_then(|f| apex_to_limit(ms1, ion.envelope, f));
         out.apex_to_threshold[i] =
             m.0.as_ref()
-                .and_then(|f| apex_to_threshold(ms1, ion, f, scale));
+                .and_then(|f| apex_to_threshold(ms1, &ion, f, scale));
         out.features[i] = m;
+    }
+    if settings.family.is_some() {
+        out.shifts[r] = Some(labelled::learn_shifts(
+            ms1,
+            lib,
+            ids,
+            &out.features,
+            scale,
+            settings,
+        ));
     }
     out.linear[r] = anchors
         .par_iter()
         .filter_map(|a| Some((a.key, linear_apex(ms1, a, settings, scale)?)))
         .collect();
+}
+
+/// Logs the channel RT shifts of run `stem`, once every run's are pooled, when its labelled
+/// reagent family carries deuterium; a family without deuterium has its one line from
+/// `matched`.
+fn log_shifts(stem: &str, settings: &Settings, shifts: Option<&Shifts>) {
+    let (Some(family), Some(shifts)) = (settings.family.as_ref(), shifts) else {
+        return;
+    };
+    if family.has_deuterium() {
+        log::info!(
+            target: "xl-quant",
+            "{stem}: {}",
+            labelled::shifts_message(family, shifts)
+        );
+    }
 }
 
 /// Looks for a feature around every match of the library in its run, and in the same pass
@@ -504,7 +546,16 @@ pub(super) fn matched(
         spots,
         linear: vec![BTreeMap::new(); runs.len()],
         scales: vec![None; runs.len()],
+        shifts: vec![None; runs.len()],
     };
+    if let Some(family) = settings.family.as_ref().filter(|f| !f.has_deuterium()) {
+        log::info!(
+            target: "xl-quant",
+            "channel RT shifts: none, as no form of {} carries deuterium; its channels are \
+             taken to co-elute in every run",
+            family.name
+        );
+    }
     let mut shapes: Vec<Option<RunShape>> = (0..runs.len()).map(|_| None).collect();
     let mut deferred = Vec::new();
     for (r, run) in runs.iter().enumerate() {
@@ -541,8 +592,33 @@ pub(super) fn matched(
             t0.elapsed().as_secs_f64()
         );
     }
+    measure_deferred(
+        &mut out,
+        lib,
+        (anchors, &in_run),
+        runs,
+        settings,
+        (&shapes, deferred),
+    )?;
+    labelled::pool_shifts(&mut out.shifts);
+    for (run, shifts) in runs.iter().zip(&out.shifts) {
+        log_shifts(run.stem, settings, shifts.as_ref());
+    }
+    Ok(out)
+}
+
+/// Measures the `deferred` runs, whose own matches were too few for their peak scale, with
+/// what they lack from the `shapes` of all runs together.
+fn measure_deferred(
+    out: &mut Matched,
+    lib: &Library,
+    (anchors, in_run): (&[Vec<LinearAnchor>], &[Vec<usize>]),
+    runs: &[RunMs1<'_>],
+    settings: &Settings,
+    (shapes, deferred): (&[Option<RunShape>], Vec<usize>),
+) -> Result<(), String> {
     if deferred.is_empty() {
-        return Ok(out);
+        return Ok(());
     }
     let pooled = pooled(shapes.iter().flatten());
     for r in deferred {
@@ -570,9 +646,9 @@ pub(super) fn matched(
             n
         );
         let ms1 = runs[r].load().map_err(|e| format!("--xl --lfq: {e}"))?;
-        measure_run(&mut out, lib, (r, ids, run_anchors), &ms1, settings, scale);
+        measure_run(out, lib, (r, ids, run_anchors), &ms1, settings, scale);
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Where a transfer is looked for in a run of elution width `scale`: the prior on the apex
@@ -590,7 +666,8 @@ fn transfer_spot(t: &Transfer, scale: PeakScale) -> Spot {
 }
 
 /// Measures every transfer around its predicted retention time, in the runs whose elution
-/// width is known.
+/// width is known, with the values of the first channel (`--mbr` takes no labelled reagent
+/// family).
 pub(super) fn transferred(
     lib: &Library,
     transfers: &[Transfer],
@@ -609,6 +686,8 @@ pub(super) fn transferred(
                 csm_score: f64::NAN,
                 n_csms: 0,
                 feature: None,
+                shift_s: 0.0,
+                channel: 0,
                 decoy: None,
                 score: None,
                 q: None,
@@ -629,15 +708,21 @@ pub(super) fn transferred(
         let ms1 = run.load().map_err(|e| format!("--xl --lfq --mbr: {e}"))?;
         let measured: Vec<(usize, Measured)> = ids
             .par_iter()
-            .map(|&i| (i, measure_spot(&ms1, lib, &rows[i].spot, settings, scale)))
+            .map(|&i| {
+                (
+                    i,
+                    measure_spot(&ms1, lib, &rows[i].spot, 0, settings, scale),
+                )
+            })
             .collect();
         for (i, (feature, decoy)) in measured {
+            let ion = lib.traced(rows[i].spot.ion, 0);
             rows[i].apex_to_limit = feature
                 .as_ref()
-                .and_then(|f| apex_to_limit(&ms1, &lib.ions[rows[i].spot.ion].envelope, f));
+                .and_then(|f| apex_to_limit(&ms1, ion.envelope, f));
             rows[i].apex_to_threshold = feature
                 .as_ref()
-                .and_then(|f| apex_to_threshold(&ms1, &lib.ions[rows[i].spot.ion], f, scale));
+                .and_then(|f| apex_to_threshold(&ms1, &ion, f, scale));
             rows[i].feature = feature;
             rows[i].decoy = decoy;
         }

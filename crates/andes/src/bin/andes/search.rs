@@ -29,6 +29,7 @@ use crate::monoisotopic::{MonoDump, MonoStats};
 use calibrate::{finish_mono_correction, optimize_on_sample, FragmentErrorMeasurer};
 use collect::quant_collector;
 use files::{FileInputs, FileOutputs};
+pub(crate) use finish::report_files;
 use finish::{post_search, PostSearch, PostSearchOwned};
 pub(crate) use outputs::load_claim_database;
 use outputs::{

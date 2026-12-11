@@ -184,10 +184,12 @@ pub(crate) fn parse_variable_mods(s: &str) -> Result<ModList, String> {
 pub(crate) struct XlSet(pub(crate) Vec<xl::crosslinker::Crosslinker>);
 
 impl XlSet {
-    /// One or more crosslinkers with distinct names; `key` names the option in an error.
+    /// One or more crosslinkers with distinct names; `key` names the option in an error. The
+    /// `label_of` of each labelled form names the declared linker it is a form of
+    /// (`xl::spec::resolve_label_of`), so that reagent families are keyed on the declared set.
     pub(crate) fn new(
         key: &str,
-        linkers: Vec<xl::crosslinker::Crosslinker>,
+        mut linkers: Vec<xl::crosslinker::Crosslinker>,
     ) -> Result<Self, String> {
         if linkers.is_empty() {
             return Err(format!("{key}: no crosslinker"));
@@ -197,6 +199,7 @@ impl XlSet {
                 return Err(format!("{key}: {} is given twice", a.name));
             }
         }
+        xl::spec::resolve_label_of(&mut linkers);
         Ok(Self(linkers))
     }
 }

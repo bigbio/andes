@@ -4,61 +4,113 @@
 use model::mass::ISOTOPE;
 use model::stats::{median_mut, Even, MAD_TO_SD};
 
-use super::{HIGHEST_OFFSET, LOWEST_OFFSET, MAX_CHANNELS, MAX_COMPONENTS, N_OFFSETS, READ_OFFSETS};
+use super::{
+    HIGHEST_OFFSET, LOWEST_OFFSET, MAX_CHANNELS, MAX_COMPONENTS, READ_OFFSETS, SPAN_HIGHEST,
+    SPAN_SLOTS,
+};
 use crate::ms1::{MobilityGate, Ms1RunIndex};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ChannelEnvelope(pub [f64; N_OFFSETS]);
-
-impl ChannelEnvelope {
-    pub fn new(light: &[f64], deuterium: u32, p_2h: f64, heavy: u32, p_heavy: f64) -> Self {
-        let lower = |n: u32, p: f64| -> [f64; 3] {
-            if n == 0 || p >= 1.0 {
-                return [1.0, 0.0, 0.0];
-            }
-            let q = (1.0 - p).clamp(0.0, 1.0);
-            let nf = n as f64;
-            let p0 = p.powf(nf);
-            let p1 = nf * q * p.powf(nf - 1.0);
-            let p2 = if n >= 2 {
-                nf * (nf - 1.0) / 2.0 * q * q * p.powf(nf - 2.0)
-            } else {
-                0.0
-            };
-            [p0, p1, p2]
+/// The shares of a channel's signal with none, one and two of its label atoms unlabelled, for
+/// `deuterium` 2H atoms enriched to `p_2h` and `heavy` other heavy atoms enriched to `p_heavy`.
+/// A channel envelope models these three; one minus their sum is the signal it leaves out.
+pub fn missing_atom_shares(deuterium: u32, p_2h: f64, heavy: u32, p_heavy: f64) -> [f64; 3] {
+    let lower = |n: u32, p: f64| -> [f64; 3] {
+        if n == 0 || p >= 1.0 {
+            return [1.0, 0.0, 0.0];
+        }
+        let q = (1.0 - p).clamp(0.0, 1.0);
+        let nf = n as f64;
+        let p0 = p.powf(nf);
+        let p1 = nf * q * p.powf(nf - 1.0);
+        let p2 = if n >= 2 {
+            nf * (nf - 1.0) / 2.0 * q * q * p.powf(nf - 2.0)
+        } else {
+            0.0
         };
-        let a = lower(deuterium, p_2h);
-        let b = lower(heavy, p_heavy);
-        let mut shift = [0.0; 3];
-        for (i, x) in a.iter().enumerate() {
-            for (j, y) in b.iter().enumerate() {
-                if i + j < 3 {
-                    shift[i + j] += x * y;
-                }
+        [p0, p1, p2]
+    };
+    let a = lower(deuterium, p_2h);
+    let b = lower(heavy, p_heavy);
+    let mut shift = [0.0; 3];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            if i + j < 3 {
+                shift[i + j] += x * y;
             }
         }
-        let mut out = [0.0; N_OFFSETS];
-        for (k, &v) in light.iter().take((HIGHEST_OFFSET + 1) as usize).enumerate() {
+    }
+    shift
+}
+
+/// A channel's isotope envelope, normalised to sum to one, on the slots from `LOWEST_OFFSET` to
+/// its highest offset: `HIGHEST_OFFSET` for a peptide (`new`), `SPAN_HIGHEST` for an envelope
+/// that spans the channel spacing of a cross-linked pair (`spanning`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChannelEnvelope {
+    values: [f64; SPAN_SLOTS],
+    highest: i32,
+}
+
+impl ChannelEnvelope {
+    /// The envelope from `LOWEST_OFFSET` to `HIGHEST_OFFSET` of a channel whose light envelope is
+    /// `light` (from the monoisotope) and that carries `deuterium` 2H atoms enriched to `p_2h`
+    /// and `heavy` other heavy atoms enriched to `p_heavy`.
+    pub fn new(light: &[f64], deuterium: u32, p_2h: f64, heavy: u32, p_heavy: f64) -> Self {
+        Self::enriched(light, HIGHEST_OFFSET, deuterium, p_2h, heavy, p_heavy)
+    }
+
+    /// As `new`, from `LOWEST_OFFSET` to `SPAN_HIGHEST`, for a light envelope of up to
+    /// `SPAN_ISOTOPES` isotopes.
+    pub fn spanning(light: &[f64], deuterium: u32, p_2h: f64, heavy: u32, p_heavy: f64) -> Self {
+        Self::enriched(light, SPAN_HIGHEST, deuterium, p_2h, heavy, p_heavy)
+    }
+
+    fn enriched(
+        light: &[f64],
+        highest: i32,
+        deuterium: u32,
+        p_2h: f64,
+        heavy: u32,
+        p_heavy: f64,
+    ) -> Self {
+        let shift = missing_atom_shares(deuterium, p_2h, heavy, p_heavy);
+        let mut out = [0.0; SPAN_SLOTS];
+        for (k, &v) in light.iter().take((highest + 1) as usize).enumerate() {
             for (j, &s) in shift.iter().enumerate() {
                 let idx = k as i32 - j as i32 - LOWEST_OFFSET;
                 out[idx as usize] += v * s;
             }
         }
-        let total: f64 = out.iter().sum();
+        let used = &mut out[..(highest - LOWEST_OFFSET + 1) as usize];
+        let total: f64 = used.iter().sum();
         if total > 0.0 {
-            for v in &mut out {
+            for v in used.iter_mut() {
                 *v /= total;
             }
         }
-        ChannelEnvelope(out)
+        ChannelEnvelope {
+            values: out,
+            highest,
+        }
     }
 
+    /// The envelope's share at isotope `offset`; 0 outside `LOWEST_OFFSET..=highest()`.
     pub fn at(&self, offset: i32) -> f64 {
-        if (LOWEST_OFFSET..=HIGHEST_OFFSET).contains(&offset) {
-            self.0[(offset - LOWEST_OFFSET) as usize]
+        if (LOWEST_OFFSET..=self.highest).contains(&offset) {
+            self.values[(offset - LOWEST_OFFSET) as usize]
         } else {
             0.0
         }
+    }
+
+    /// The highest isotope offset the envelope models.
+    pub fn highest(&self) -> i32 {
+        self.highest
+    }
+
+    /// The envelope's shares from `LOWEST_OFFSET` to `highest()`.
+    pub fn values(&self) -> &[f64] {
+        &self.values[..(self.highest - LOWEST_OFFSET + 1) as usize]
     }
 }
 
@@ -117,6 +169,11 @@ pub struct GroupFit {
     pub rt_z: f64,
     pub n_points: u32,
     pub channels: Vec<ChannelFit>,
+    /// The covariance of the fitted amplitudes over the probe's components, row-major and
+    /// conditional on the fitted `t0` and `w`: the inverse of the normal matrix over the
+    /// components the fit kept (passive), 0 for every pair outside that block and 0 everywhere
+    /// when that block is singular.
+    pub amplitude_cov: Vec<f64>,
 }
 
 pub(super) struct Traces {
@@ -148,7 +205,7 @@ fn build_traces(probe: &GroupProbe, tol_ppm: f64) -> Traces {
     let mut mix = vec![0.0; n_t * n_ch];
     for (t, &mt) in mz.iter().enumerate() {
         for (c, &mc) in probe.channel_mz.iter().enumerate() {
-            for off in LOWEST_OFFSET..=HIGHEST_OFFSET {
+            for off in LOWEST_OFFSET..=probe.envelopes[c].highest() {
                 let m = mc + off as f64 * ISOTOPE / z;
                 if (m - mt).abs() <= tol(mt) {
                     mix[t * n_ch + c] += probe.envelopes[c].at(off);
@@ -157,6 +214,18 @@ fn build_traces(probe: &GroupProbe, tol_ppm: f64) -> Traces {
         }
     }
     Traces { mz, mix, own }
+}
+
+/// The traces `build_traces` lays out for a probe: their m/z values, each channel's trace per
+/// read offset, and the channel mix of every trace (row-major, one row per trace).
+#[cfg(test)]
+pub(super) type TraceLayout = (Vec<f64>, Vec<[usize; READ_OFFSETS.len()]>, Vec<f64>);
+
+/// `build_traces` for the tests that pin its layout.
+#[cfg(test)]
+pub(super) fn trace_layout(probe: &GroupProbe, tol_ppm: f64) -> TraceLayout {
+    let t = build_traces(probe, tol_ppm);
+    (t.mz, t.own, t.mix)
 }
 
 fn nn_quadratic(h: &[f64], b: &[f64], n: usize, free: &[bool]) -> (Vec<f64>, f64, Vec<bool>) {
@@ -352,16 +421,30 @@ fn robust_sigma(y: &[f64], floor: f64) -> f64 {
         .max(1e-9)
 }
 
-pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> Option<GroupFit> {
-    let n_ch = probe.channel_mz.len();
-    if n_ch == 0 || n_ch > MAX_COMPONENTS {
-        return None;
-    }
-    let s = probe.s.max(1e-3);
-    let w_prior = probe.w_prior.max(1e-3);
-    let widths: &[f64] = if probe.pinned { &[1.0] } else { params.widths };
-    let max_shift = probe.rt_shift.iter().fold(0.0f64, |a, &d| a.max(d.abs()));
-    let w_max = w_prior * widths.iter().fold(1.0f64, |a, &b| a.max(b));
+/// The MS1 a group is fitted to: the scans within reach of its apex, the group's traces read
+/// over them and centred on their mean, and each trace's inverse noise variance.
+struct Window {
+    range: std::ops::Range<usize>,
+    rt: Vec<f64>,
+    traces: Traces,
+    y: Vec<Vec<f64>>,
+    ybar: Vec<f64>,
+    yc: Vec<Vec<f64>>,
+    w_inv: Vec<f64>,
+}
+
+/// The window of `probe` for an apex prior of width `s`, elution widths up to `w_max` and
+/// component shifts up to `max_shift`: the noise weights are taken from the scans of a wide
+/// window away from the apex, and the fit keeps the scans within reach of it. `None` with fewer
+/// than 3 scans.
+fn read_window(
+    ms1: &Ms1RunIndex,
+    probe: &GroupProbe,
+    params: &FitParams,
+    s: f64,
+    w_max: f64,
+    max_shift: f64,
+) -> Option<Window> {
     let half = (4.0 * s + 4.0 * w_max).max(8.0 * w_max) + max_shift;
     let window = ms1.scan_window(probe.t_hat - half, probe.t_hat + half);
     if window.len() < 3 {
@@ -369,7 +452,6 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
     }
     let rt: Vec<f64> = window.clone().map(|i| ms1.rt(i)).collect();
     let traces = build_traces(probe, params.tol_ppm);
-    let n_t = traces.mz.len();
     let read = |m: f64| -> Vec<f64> {
         let tol = m * params.tol_ppm * 1e-6;
         window
@@ -388,7 +470,7 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
     let reach = 3.0 * s + 3.0 * w_max + max_shift;
     let j0 = rt.partition_point(|&t| t < probe.t_hat - reach);
     let j1 = rt.partition_point(|&t| t <= probe.t_hat + reach);
-    let (rt, y, window) = if j1 >= j0 + 5 {
+    let (rt, y, range) = if j1 >= j0 + 5 {
         (
             rt[j0..j1].to_vec(),
             y.iter().map(|t| t[j0..j1].to_vec()).collect::<Vec<_>>(),
@@ -407,6 +489,37 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
         .zip(&ybar)
         .map(|(t, m)| t.iter().map(|v| v - m).collect())
         .collect();
+    Some(Window {
+        range,
+        rt,
+        traces,
+        y,
+        ybar,
+        yc,
+        w_inv,
+    })
+}
+
+pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> Option<GroupFit> {
+    let n_ch = probe.channel_mz.len();
+    if n_ch == 0 || n_ch > MAX_COMPONENTS {
+        return None;
+    }
+    let s = probe.s.max(1e-3);
+    let w_prior = probe.w_prior.max(1e-3);
+    let widths: &[f64] = if probe.pinned { &[1.0] } else { params.widths };
+    let max_shift = probe.rt_shift.iter().fold(0.0f64, |a, &d| a.max(d.abs()));
+    let w_max = w_prior * widths.iter().fold(1.0f64, |a, &b| a.max(b));
+    let Window {
+        range: window,
+        rt,
+        traces,
+        y,
+        ybar,
+        yc,
+        w_inv,
+    } = read_window(ms1, probe, params, s, w_max, max_shift)?;
+    let n_t = traces.mz.len();
 
     let profiles = |t0: f64, w: f64| centred_profiles(&rt, &probe.rt_shift, n_ch, t0, w);
     let normal =
@@ -489,29 +602,10 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
             let mut changed = false;
             for t in 0..n_t {
                 let mt = &traces.mix[t * n_ch..(t + 1) * n_ch];
-                if mt.iter().all(|&m| m == 0.0) {
+                let Some(ms) = apex_mean_square(&yc[t], mt, &a, &gc, &rt, (t0, w)) else {
                     continue;
-                }
-                let mut ss = 0.0;
-                let mut n = 0usize;
-                for (j, &tj) in rt.iter().enumerate() {
-                    if (tj - t0).abs() > 2.0 * w {
-                        continue;
-                    }
-                    let model: f64 = (0..n_ch).map(|c| mt[c] * a[c] * gc[c][j]).sum();
-                    let r = yc[t][j] - model;
-                    ss += r * r;
-                    n += 1;
-                }
-                if n < 3 {
-                    continue;
-                }
-                let chi = ss / n as f64 * w_inv[t];
-                let target = if chi > 9.0 {
-                    w_inv[t] * 9.0 / chi
-                } else {
-                    w_inv[t]
                 };
+                let target = capped_weight(ms, w_inv[t]);
                 if (target - w_fit[t]).abs() > 1e-12 * w_inv[t] {
                     w_fit[t] = target;
                     changed = true;
@@ -541,7 +635,7 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
     }
     let area = w * (2.0 * std::f64::consts::PI).sqrt();
 
-    let se = amplitude_se(&h, &passive, n_ch);
+    let (se, amplitude_cov) = amplitude_errors(&h, &passive, n_ch);
 
     let n_points = rt.iter().filter(|&&t| (t - t0).abs() <= 2.0 * w).count() as u32;
     let inputs = ChannelInputs {
@@ -575,7 +669,139 @@ pub fn fit_group(ms1: &Ms1RunIndex, probe: &GroupProbe, params: &FitParams) -> O
         rt_z: (t0 - probe.t_hat) / s,
         n_points,
         channels,
+        amplitude_cov,
     })
+}
+
+/// The mean squared residual of a centred trace `yc_t` of channel mix `mt` against the model of
+/// amplitudes `a` and centred profiles `gc`, over the scans `rt` within two widths of the apex
+/// (the last argument is the apex and the width). `None` for a trace no channel contributes to
+/// or with fewer than 3 such scans.
+fn apex_mean_square(
+    yc_t: &[f64],
+    mt: &[f64],
+    a: &[f64],
+    gc: &[Vec<f64>],
+    rt: &[f64],
+    (t0, w): (f64, f64),
+) -> Option<f64> {
+    if mt.iter().all(|&m| m == 0.0) {
+        return None;
+    }
+    let mut ss = 0.0;
+    let mut n = 0usize;
+    for (j, &tj) in rt.iter().enumerate() {
+        if (tj - t0).abs() > 2.0 * w {
+            continue;
+        }
+        let model: f64 = (0..mt.len()).map(|c| mt[c] * a[c] * gc[c][j]).sum();
+        let r = yc_t[j] - model;
+        ss += r * r;
+        n += 1;
+    }
+    (n >= 3).then(|| ss / n as f64)
+}
+
+/// A trace's weight in a robust fit: its noise weight `w_inv`, lowered so that its mean squared
+/// residual near the apex `ms` is at most 9 noise variances.
+fn capped_weight(ms: f64, w_inv: f64) -> f64 {
+    let chi = ms * w_inv;
+    if chi > 9.0 {
+        w_inv * 9.0 / chi
+    } else {
+        w_inv
+    }
+}
+
+/// A probe's MS1 read once to profile the retention-time shift of its components: the window and
+/// the noise weights cover shifts up to the largest tried, so every shift is fitted to the same
+/// scans, and under weights the caller holds fixed the likelihood is a smooth function of the
+/// apex and the shifts. The width is the probe's `w_prior`, and the window is centred on its
+/// `t_hat`.
+pub(super) struct ShiftTraces {
+    window: Window,
+    free: Vec<bool>,
+    w: f64,
+}
+
+impl ShiftTraces {
+    /// The traces of `probe` for component shifts up to `max_shift` seconds. `None` for a probe
+    /// without components or a window of fewer than 3 scans.
+    pub(super) fn read(
+        ms1: &Ms1RunIndex,
+        probe: &GroupProbe,
+        params: &FitParams,
+        max_shift: f64,
+    ) -> Option<Self> {
+        let n_ch = probe.channel_mz.len();
+        if n_ch == 0 || n_ch > MAX_COMPONENTS {
+            return None;
+        }
+        let w = probe.w_prior.max(1e-3);
+        let max_shift = probe
+            .rt_shift
+            .iter()
+            .fold(max_shift.abs(), |a, &d| a.max(d.abs()));
+        let window = read_window(ms1, probe, params, probe.s.max(1e-3), w, max_shift)?;
+        Some(Self {
+            window,
+            free: (0..n_ch)
+                .map(|c| probe.free.get(c).copied().unwrap_or(false))
+                .collect(),
+            w,
+        })
+    }
+
+    /// Each trace's inverse noise variance.
+    pub(super) fn noise_weights(&self) -> &[f64] {
+        &self.window.w_inv
+    }
+
+    /// The amplitudes, log-likelihood ratio and centred profiles of the free components at apex
+    /// `t0`, component `c` at `rt_shift[c]` seconds from it, under the trace `weights`.
+    fn solve(&self, t0: f64, rt_shift: &[f64], weights: &[f64]) -> (Vec<f64>, f64, Vec<Vec<f64>>) {
+        let n_ch = self.free.len();
+        let gc = centred_profiles(&self.window.rt, rt_shift, n_ch, t0, self.w);
+        let (h, b, _, _) =
+            normal_equations(&gc, weights, &self.window.yc, &self.window.traces.mix, n_ch);
+        let (a, llr, _) = nn_quadratic(&h, &b, n_ch, &self.free);
+        (a, llr, gc)
+    }
+
+    /// The log-likelihood ratio of the free components at apex `t0` and shifts `rt_shift`
+    /// (seconds, by component) under the trace `weights`.
+    pub(super) fn llr(&self, t0: f64, rt_shift: &[f64], weights: &[f64]) -> f64 {
+        self.solve(t0, rt_shift, weights).1
+    }
+
+    /// The trace weights of a robust fit at apex `t0` and shifts `rt_shift`: each trace's noise
+    /// weight, lowered where the fit under the noise weights leaves a mean squared residual near
+    /// the apex above 9 noise variances, and refitted once more as `fit_group` does.
+    pub(super) fn robust_weights(&self, t0: f64, rt_shift: &[f64]) -> Vec<f64> {
+        let n_ch = self.free.len();
+        let w_inv = &self.window.w_inv;
+        let mut weights = w_inv.clone();
+        for _ in 0..2 {
+            let (a, _, gc) = self.solve(t0, rt_shift, &weights);
+            let mut changed = false;
+            for (t, yc_t) in self.window.yc.iter().enumerate() {
+                let mt = &self.window.traces.mix[t * n_ch..(t + 1) * n_ch];
+                let Some(ms) = apex_mean_square(yc_t, mt, &a, &gc, &self.window.rt, (t0, self.w))
+                else {
+                    continue;
+                };
+                let target = capped_weight(ms, w_inv[t]);
+                if (target - weights[t]).abs() > 1e-12 * w_inv[t] {
+                    weights[t] = target;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        weights
+    }
 }
 
 /// The weighted normal equations of the channel amplitudes for the centred profiles `gc`.
@@ -666,9 +892,11 @@ fn normal_equations(
     (h, b, proj, sgg)
 }
 
-/// The standard error of each channel's amplitude: from the inverse of the normal matrix over the
-/// channels the fit kept free (passive), else from the channel's own diagonal.
-fn amplitude_se(h: &[f64], passive: &[bool], n_ch: usize) -> Vec<f64> {
+/// The standard error of each channel's amplitude and the row-major covariance of the amplitudes:
+/// from the inverse of the normal matrix over the channels the fit kept free (passive), else the
+/// error from the channel's own diagonal and a covariance of 0. A singular block gives a covariance
+/// of 0 everywhere.
+fn amplitude_errors(h: &[f64], passive: &[bool], n_ch: usize) -> (Vec<f64>, Vec<f64>) {
     let pidx: Vec<usize> = (0..n_ch).filter(|&c| passive[c]).collect();
     let mut se = vec![0.0; n_ch];
     let k = pidx.len();
@@ -685,7 +913,15 @@ fn amplitude_se(h: &[f64], passive: &[bool], n_ch: usize) -> Vec<f64> {
             _ => 1.0 / h[c * n_ch + c].max(1e-300).sqrt(),
         };
     }
-    se
+    let mut cov = vec![0.0; n_ch * n_ch];
+    if let Some(inv) = inv.as_ref() {
+        for (i, &ci) in pidx.iter().enumerate() {
+            for (j, &cj) in pidx.iter().enumerate() {
+                cov[ci * n_ch + cj] = inv[i * k + j];
+            }
+        }
+    }
+    (se, cov)
 }
 
 /// What fitting one channel of a group reads: the MS1 window and its traces, the group's joint

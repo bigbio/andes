@@ -131,6 +131,12 @@ pub(super) fn ms1_row_quantity(
     ms1_quantity(&mono, &m1, 0..mono.len())
 }
 
+/// `p2_ms1_ppm` of a row without a measured monoisotopic mass error: the run's MS1 matching
+/// tolerance `ms1_ppm` in units of its MS1 spread `ms1_sd`, the largest error a match could have.
+pub(super) fn ppm_missing(ms1_ppm: f64, ms1_sd: f64) -> f64 {
+    ms1_ppm / ms1_sd
+}
+
 /// MS1 columns at the fragment apex: (log intensity, isotopes seen, apex offset, trace corr,
 /// isotope-envelope cosine, monoisotopic mass error in units of `ms1_sd`), using tolerance
 /// `ms1_ppm` and scan half-window `ms1_half`. The apex offset is [`MS1_OFF_MISSING`] without a
@@ -146,7 +152,7 @@ pub(super) fn ms1_columns(
     ms1_ppm: f64,
     ms1_half: usize,
 ) -> [f64; 6] {
-    let ppm_fallback = ms1_ppm / ms1_sd;
+    let ppm_fallback = ppm_missing(ms1_ppm, ms1_sd);
     let len = ms1.len();
     if len == 0 {
         return [0.0, 0.0, 0.0, 0.0, 0.0, ppm_fallback];

@@ -976,6 +976,17 @@ fn mass_model(
     (rates.terms(), frag_sd, ms1_sd)
 }
 
+/// MS1 columns of one window's rows (`out`) in a run without MS1 scans: `p2_ms1_ppm` takes the
+/// missing value of a row whose MS1 window has no matching peak ([`ms1::ppm_missing`], MS1
+/// spread `ms1_sd` in ppm), not 0, which would read as an exact mass match; the other MS1
+/// columns stay 0.
+fn ms1_absent(out: &mut [(usize, RowFeatures)], ms1_sd: f64, geo: &Geometry) {
+    let missing = ms1::ppm_missing(geo.ms1_ppm, ms1_sd) as f32;
+    for (_, f) in out.iter_mut() {
+        f.vals[col_ix("p2_ms1_ppm")] = missing;
+    }
+}
+
 /// MS1 columns and MS1 quantity of one window's rows (`out`, indexed into `refs`), at each
 /// row's `p2_rtstar` and quantity RT range, with MS1 spread `ms1_sd` (ppm).
 fn ms1_into(
@@ -1188,8 +1199,9 @@ pub(crate) fn extract(
                         .map(|ions| mixture::own_shares(&ions.area, mixed, &pred));
                 }
                 share_peaks(&mut out);
-                if let Some(m1) = run_ms1 {
-                    ms1_into(&mut out, &refs, m1, ms1_sd, &geo);
+                match run_ms1 {
+                    Some(m1) => ms1_into(&mut out, &refs, m1, ms1_sd, &geo),
+                    None => ms1_absent(&mut out, ms1_sd, &geo),
                 }
                 (
                     out,

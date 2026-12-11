@@ -157,6 +157,23 @@ fn edge_features(on: std::ops::Range<usize>, rt_cal_cycle: usize, n_cycles: usiz
 }
 
 #[test]
+fn a_run_without_ms1_scans_gets_the_missing_ms1_mass_error_not_zero() {
+    let geo = test_geo_half3();
+    let ms1_sd = 2.5;
+    let mut out = vec![(0usize, edge_features(30..40, 35, 120))];
+    ms1_absent(&mut out, ms1_sd, &geo);
+    let got = out[0].1.vals[col_ix("p2_ms1_ppm")];
+    let n = nominee(false, 20.0, vec![(300.0, 1.0)]);
+    let empty = quant::Ms1RunIndex::new(vec![model::scan::Ms1Scan {
+        rt: 0.0,
+        ..Default::default()
+    }]);
+    let unmatched = ms1::ms1_columns(&empty, &n, 0.0, &[], &[], ms1_sd, geo.ms1_ppm, 5)[5];
+    assert!(got > 0.0);
+    assert_eq!(got, unmatched as f32, "the same value as an MS1 window without a match");
+}
+
+#[test]
 fn lsum3_stays_bounded_when_the_best_cycle_is_the_first_of_the_run() {
     let f = edge_features(0..1, 0, 120);
     let v = |c: &str| f.vals[col_ix(c)];

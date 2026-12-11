@@ -32,7 +32,8 @@ pub(super) struct Geometry {
     /// Minimum cycle separation from the apex for the second-best cycle: a second-best cycle must
     /// lie outside the co-elution window.
     pub(super) far_cycles: usize,
-    /// Half-window of MS1 scans around the fragment apex (scans).
+    /// Half-window of MS1 scans around the fragment apex (scans); at most the trace's half-window
+    /// in cycles converted to MS1 scans with `ms1_per_cycle`.
     pub(super) ms1_half: usize,
     /// MS1 scans per cycle of the run ([`ms1_scans_per_cycle`]); 1 when it cannot be measured.
     pub(super) ms1_per_cycle: f64,
@@ -58,7 +59,9 @@ pub(super) fn from_width(width: f64, frag_ppm: f64, ms1_per_cycle: Option<f64>) 
     let ms1_per_cycle = ms1_per_cycle
         .filter(|r| r.is_finite() && *r > 0.0)
         .unwrap_or(1.0);
-    let ms1_half = ((MS1_HALF_PER_WIDTH * w * ms1_per_cycle).round() as usize).clamp(1, max_half);
+    let ms1_max_half = ((max_half as f64 * ms1_per_cycle).round() as usize).max(1);
+    let ms1_half =
+        ((MS1_HALF_PER_WIDTH * w * ms1_per_cycle).round() as usize).clamp(1, ms1_max_half);
     Geometry {
         width: w,
         half,
@@ -177,6 +180,17 @@ mod tests {
         assert_eq!(ms1_scans_per_cycle(&[cycle.as_slice()], &[1.0]), None);
         let one: &[f64] = &[1.0];
         assert_eq!(ms1_scans_per_cycle(&[one], &ms1), None);
+    }
+
+    #[test]
+    fn the_ms1_window_bound_is_the_trace_reach_in_ms1_scans() {
+        let max_half = HALF_CYCLES - 1;
+        assert_eq!(from_width(10.0, 7.0, Some(1.0)).ms1_half, 20);
+        assert_eq!(from_width(10.0, 7.0, Some(2.0)).ms1_half, 40, "20 cycles at 2 scans a cycle");
+        assert_eq!(from_width(100.0, 7.0, Some(1.0)).ms1_half, max_half);
+        assert_eq!(from_width(100.0, 7.0, Some(2.0)).ms1_half, 2 * max_half);
+        assert_eq!(from_width(100.0, 7.0, Some(0.5)).ms1_half, (max_half + 1) / 2);
+        assert_eq!(from_width(2.55, 7.15, Some(0.01)).ms1_half, 1);
     }
 
     #[test]

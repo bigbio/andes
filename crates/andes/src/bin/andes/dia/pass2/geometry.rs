@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(from_width(10.0, 7.0, Some(2.0)).ms1_half, 40, "20 cycles at 2 scans a cycle");
         assert_eq!(from_width(100.0, 7.0, Some(1.0)).ms1_half, max_half);
         assert_eq!(from_width(100.0, 7.0, Some(2.0)).ms1_half, 2 * max_half);
-        assert_eq!(from_width(100.0, 7.0, Some(0.5)).ms1_half, (max_half + 1) / 2);
+        assert_eq!(from_width(100.0, 7.0, Some(0.5)).ms1_half, max_half.div_ceil(2));
         assert_eq!(from_width(2.55, 7.15, Some(0.01)).ms1_half, 1);
     }
 

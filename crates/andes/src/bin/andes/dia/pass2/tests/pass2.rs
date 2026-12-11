@@ -719,6 +719,20 @@ fn quantity_window_moves_to_an_anchor_where_the_ions_co_elute_better() {
 }
 
 #[test]
+fn an_anchored_window_that_climbs_away_from_the_anchor_is_not_taken() {
+    let (t, tt) = two_peak_trace(1.5);
+    let (own, win) = row_quantity(&t, 4, 20, 2);
+    let win = win.unwrap();
+    let (_, climbed) = row_quantity(&t, 4, 40, 2);
+    let climbed = climbed.unwrap();
+    assert!(!climbed.contains(&40), "the climb from cycle 40 ends at the peak at 50: {climbed:?}");
+    assert!(
+        anchor::moved_to_anchor(&t, 4, &tt, tt[40], 2, &own, Some(&win)).is_none(),
+        "a window that leaves out the anchor's cycle never replaces the own one"
+    );
+}
+
+#[test]
 fn quantity_window_stays_where_the_ions_co_elute_as_well() {
     let (t, tt) = two_peak_trace(0.0);
     let (own, win) = row_quantity(&t, 4, 20, 2);

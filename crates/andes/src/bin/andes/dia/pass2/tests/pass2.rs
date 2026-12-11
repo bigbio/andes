@@ -1191,6 +1191,15 @@ fn apex_mobility_follows_the_isotope_pair_not_a_stronger_monoisotopic_interferer
     assert!(ms1::apex_mobility(&mobility_run(true, false), &n, 10.0, 10.0, 2).is_none());
 }
 
+#[test]
+fn apex_mobility_rejects_a_corrupt_1k0_without_overflow() {
+    let n = nominee(false, 20.0, vec![(300.0, 1.0)]);
+    let mz1 = 500.0 + model::mass::ISOTOPE / 2.0;
+    let peaks = [(500.0, 1000.0, f32::MAX), (mz1, 600.0, 0.950)];
+    let run = Ms1RunIndex::new(vec![mobility_scan(600.0, &peaks, true)]);
+    assert!(ms1::apex_mobility(&run, &n, 10.0, 10.0, 2).is_none());
+}
+
 /// `n` calibration pairs on `meas = 1.02 * pred - 0.01` with a small symmetric spread and
 /// every 20th pair (5 %) a gross outlier.
 fn k0_pairs(n: usize) -> Vec<(f64, f64)> {

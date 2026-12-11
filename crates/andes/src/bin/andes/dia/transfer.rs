@@ -604,6 +604,20 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         .map(|s| run_inputs(quant_dir, s))
         .collect::<Result<_, _>>()?;
     let read = run_read(&own_path)?;
+    let with = |on: bool| if on { "with" } else { "without" };
+    for (_, s) in stems.iter().enumerate().filter(|(o, _)| *o != me) {
+        let donor = nominee_path(quant_dir, s);
+        if run_read(&donor)?.ccs != read.ccs {
+            return Err(format!(
+                "{} was searched {} --predict im and {} {}; search all runs of a study with \
+                 the same --predict",
+                own_path.display(),
+                with(read.ccs),
+                donor.display(),
+                with(!read.ccs)
+            ));
+        }
+    }
     let own = read_nominees(&own_path, None)?;
     let own_keys: HashSet<u128> = keys_of(&own.peptide, &own.charge, &own.decoy)
         .into_iter()

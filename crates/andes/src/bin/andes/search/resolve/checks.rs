@@ -27,6 +27,18 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
     if !cli.dia && cli.predict_plan.im.is_some() {
         return Err("--predict im scores DIA runs: add --dia".into());
     }
+    if cli.dia && cli.predict_plan.im.is_some() {
+        let plan = &cli.predict_plan;
+        let andes_rt = plan.rt == Some(crate::cli::RtModel::Andes);
+        let andes_ms2 = plan.ms2 == Some(crate::cli::Ms2Model::Andes);
+        if !andes_rt || !andes_ms2 || cli.top_n >= crate::dia::RERANK_POOL {
+            return Err(format!(
+                "--predict im places DIA pass-2 precursors, which needs --predict rt,ms2 with the \
+                 andes models and --top-n below {}",
+                crate::dia::RERANK_POOL
+            ));
+        }
+    }
     if cli.localize.is_some() && !cli.rescore {
         return Err("--localize ipf needs --rescore".into());
     }

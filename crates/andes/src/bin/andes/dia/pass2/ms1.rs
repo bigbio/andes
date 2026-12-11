@@ -237,9 +237,9 @@ pub(super) fn apex_mobility(
         return None;
     }
     let reach = (K0_BOX_BINS / 2) as i64;
-    let first = m0.iter().chain(&m1).map(|p| p.0).min()? - reach;
-    let last = m0.iter().chain(&m1).map(|p| p.0).max()? + reach;
-    let n_bins = usize::try_from(last - first).ok()? + 1;
+    let first = m0.iter().chain(&m1).map(|p| p.0).min()?.checked_sub(reach)?;
+    let last = m0.iter().chain(&m1).map(|p| p.0).max()?.checked_add(reach)?;
+    let n_bins = usize::try_from(last.checked_sub(first)?).ok()?.checked_add(1)?;
     if n_bins > MAX_K0_SPAN_BINS {
         return None;
     }

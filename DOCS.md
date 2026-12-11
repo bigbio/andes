@@ -914,7 +914,8 @@ the pool scores:
    `p2_im_err` is the absolute deviation in units of the run's robust spread (at least 0.002
    Vs/cm2), capped at 10, and `p2_im_missing` marks rows without a prediction, a measurement or
    a calibration, which get the run's median `p2_im_err`. Without `--predict im` the columns do
-   not exist.
+   not exist. `--predict im` needs pass 2, so it is refused without `--predict rt,ms2` on the
+   andes models or with `--top-n` at 100 or more; all runs of a study must agree on it.
 2. **Learned score and precursor PIN.** A precursor PIN is written beside the pass-1 PIN
    (`<stem>.precursor.pin`) with one row per nominated precursor: the pass-2 columns, the best
    pass-1 row of the precursor (`p1_*`, `p1_present`) and `dia_gb_score`, an out-of-fold

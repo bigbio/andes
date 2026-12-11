@@ -366,6 +366,7 @@ impl FragmentErrorMeasurer {
         let queues = sample_queues(prepared, &sample, prepared.params, index_span_da);
         let mut result = search::fragments::error::measure_on_queues(prepared, &sample, &queues);
         if prepared.params.dia
+            && prepared.scorer.recentres_fragments()
             && matches!(result, Err(search::fragments::error::NotMeasured::TooFewPsms { .. }))
         {
             let wide = mid_mass_sample(&refs, DIA_OFFSET_SCAN_SPECTRA);

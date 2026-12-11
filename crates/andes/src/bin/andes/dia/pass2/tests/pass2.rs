@@ -186,9 +186,20 @@ fn a_run_without_ms1_scans_gets_the_missing_ms1_mass_error_not_zero() {
         rt: 0.0,
         ..Default::default()
     }]);
-    let unmatched = ms1::ms1_columns(&empty, &n, 0.0, &[], &[], ms1_sd, geo.ms1_ppm, 5)[5];
+    let cols = ms1::ms1_columns(&empty, &n, 0.0, &[], &[], ms1_sd, geo.ms1_ppm, 5);
     assert!(got > 0.0);
-    assert_eq!(got, unmatched as f32, "the same value as an MS1 window without a match");
+    assert_eq!(got, cols[5] as f32, "the same value as an MS1 window without a match");
+    let off = out[0].1.vals[col_ix("p2_ms1_off")];
+    assert_eq!(off, ms1::MS1_OFF_MISSING as f32, "no MS1 apex, not an exact apex match");
+    assert_eq!(cols[2], ms1::MS1_OFF_MISSING, "same apex offset as a window without a match");
+}
+
+#[test]
+fn an_empty_ms1_run_gets_the_missing_apex_offset() {
+    let n = nominee(false, 20.0, vec![(300.0, 1.0)]);
+    let none = quant::Ms1RunIndex::new(Vec::new());
+    let cols = ms1::ms1_columns(&none, &n, 0.0, &[], &[], 2.5, 20.0, 5);
+    assert_eq!(cols[2], ms1::MS1_OFF_MISSING);
 }
 
 #[test]

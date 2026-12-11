@@ -11,7 +11,7 @@ use super::{ms1_quantity, pearson, Nominee, MS1_ISOTOPES, PPM_SCALE, SECS_PER_MI
 /// `p2_ms1_off` (MS1 scans) of a row without a monoisotopic MS1 peak near its apex: a fixed
 /// missing value, the MS1 half-window at the default peak width with one MS1 scan per cycle, so
 /// that it does not vary with a run's learned MS1 window.
-const MS1_OFF_MISSING: f64 = 5.0;
+pub(super) const MS1_OFF_MISSING: f64 = 5.0;
 
 /// Most intense positive peak `(m/z, intensity)` within `tol_ppm` of `mz` in MS1 scan `s`;
 /// `None` when `mz` is not positive or no positive peak lies in the window.
@@ -155,7 +155,7 @@ pub(super) fn ms1_columns(
     let ppm_fallback = ppm_missing(ms1_ppm, ms1_sd);
     let len = ms1.len();
     if len == 0 {
-        return [0.0, 0.0, 0.0, 0.0, 0.0, ppm_fallback];
+        return [0.0, 0.0, MS1_OFF_MISSING, 0.0, 0.0, ppm_fallback];
     }
     let rt_s = rt_star * SECS_PER_MIN;
     let (mut lo, mut hi) = (0usize, len);

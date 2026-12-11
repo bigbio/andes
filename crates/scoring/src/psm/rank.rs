@@ -200,6 +200,12 @@ impl RankScorer {
         }
     }
 
+    /// Whether an installed fragment error model recentres the fragment peaks: on
+    /// high-resolution MS2 without a fixed fragment tolerance.
+    pub fn recentres_fragments(&self) -> bool {
+        self.fragment_tol_override.is_none() && self.acquisition_is_high_res()
+    }
+
     pub fn fragment_recentre_ppm(&self) -> f64 {
         match self.fragment_error.get() {
             Some(m) if self.fragment_tol_override.is_none() && self.acquisition_is_high_res() => {
@@ -327,6 +333,7 @@ mod tests {
         lo_model.set_acquisition_high_res(Some(true));
         assert!(lo_model.acquisition_is_high_res());
         assert_eq!(lo_model.feature_match_tolerance(), Tolerance::Ppm(20.0));
+        assert!(lo_model.recentres_fragments());
         let mut hi_model = RankScorer::new(&tiny_param());
         hi_model.set_acquisition_high_res(Some(false));
         assert_eq!(hi_model.feature_match_tolerance(), Tolerance::Da(0.5));
@@ -334,6 +341,7 @@ mod tests {
         assert_eq!(hi_model.feature_match_tolerance(), Tolerance::Ppm(20.0));
         lo_model.set_fragment_tol_override(Some(Tolerance::Ppm(7.0)));
         assert_eq!(lo_model.feature_match_tolerance(), Tolerance::Ppm(7.0));
+        assert!(!lo_model.recentres_fragments(), "a fixed tolerance does not recentre");
     }
 
     #[test]

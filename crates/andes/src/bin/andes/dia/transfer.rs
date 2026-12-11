@@ -463,14 +463,22 @@ fn keys_of(peptide: &[String], charge: &[u8], decoy: &[bool]) -> Vec<u128> {
         .collect()
 }
 
+/// The MS2 spectra, MS1 scans and diaPASEF scan 1/K0 tables of one DIA run.
+struct RunSpectra {
+    spectra: Vec<Spectrum>,
+    ms1: Vec<Ms1Scan>,
+    /// The scan 1/K0 tables of a Bruker `.d` run (empty for other formats), which place
+    /// charge siblings in the mobility slice of their 1/K0 as the search did.
+    scan_k0: input::DiaScanMobility,
+}
+
 /// The MS2 spectra and MS1 scans of one DIA run, read as the search read them.
-fn read_run_spectra(
-    path: &Path,
-    mobility_slices: usize,
-) -> Result<(Vec<Spectrum>, Vec<Ms1Scan>), String> {
+fn read_run_spectra(path: &Path, mobility_slices: usize) -> Result<RunSpectra, String> {
     let (is_mzml, is_raw, is_d, _) = crate::spectra::input_format_flags(path);
     let mut errors = 0usize;
     let mut spectra = Vec::new();
+    #[cfg_attr(not(feature = "timstof"), allow(unused_mut))]
+    let mut scan_k0 = input::DiaScanMobility::default();
     let mut take = |r: Result<Spectrum, String>| match r {
         Ok(s) => spectra.push(s),
         Err(_) => errors += 1,
@@ -515,6 +523,7 @@ fn read_run_spectra(
             for r in reader.by_ref() {
                 take(r.map_err(|e| e.to_string()));
             }
+            scan_k0 = reader.dia_scan_mobility();
             reader.take_run_ms1()
         }
         #[cfg(not(feature = "timstof"))]
@@ -558,7 +567,11 @@ fn read_run_spectra(
     }
     ms1.retain(|s| s.rt.is_finite());
     ms1.sort_by(|a, b| a.rt.total_cmp(&b.rt));
-    Ok((spectra, ms1))
+    Ok(RunSpectra {
+        spectra,
+        ms1,
+        scan_k0,
+    })
 }
 
 /// `andes quant extract --run <stem>` on a DIA study (module doc): writes the run's pass-2
@@ -686,7 +699,11 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
     );
     let t_read = std::time::Instant::now();
     let spectrum = &read.spectrum;
-    let (spectra, mut ms1) = read_run_spectra(spectrum, read.mobility_slices)?;
+    let RunSpectra {
+        spectra,
+        mut ms1,
+        scan_k0,
+    } = read_run_spectra(spectrum, read.mobility_slices)?;
     model::scan::recentre_ms1_ppm(&mut ms1, read.ms1_shift_ppm);
     if ms1.is_empty() {
         return Err(format!("{}: no MS1 survey scans", spectrum.display()));
@@ -708,7 +725,7 @@ pub(crate) fn extract_run(quant_dir: &Path, stem: &str) -> Result<(), String> {
         &idx,
         &[read.shift_ppm],
         &[read.spread_ppm],
-        &[],
+        std::slice::from_ref(&scan_k0),
     );
     if read.ccs {
         crate::dia::pass2::add_mobility(&noms, &mut p2, &idx);

@@ -1210,6 +1210,50 @@ fn charge_siblings_go_to_the_slice_of_their_calibrated_predicted_k0() {
 }
 
 #[test]
+fn scan_tables_place_a_sibling_in_the_second_slice_at_the_same_mz() {
+    let table = input::DiaScanMobility {
+        tables: vec![(0..1000).map(|scan| 1.3 - 0.001 * scan as f32).collect()],
+        table_for_scan: vec![Some(0); 4],
+    };
+    let spectrum = |scan: i32, window: (u32, u32)| Spectrum {
+        scan: Some(scan),
+        mobility_window: Some(window),
+        ..Default::default()
+    };
+    let spectra = [spectrum(1, (100, 400)), spectrum(2, (500, 800))];
+    let k0 = |s: &Spectrum, t: Option<&input::DiaScanMobility>| slice_k0(t, s);
+    assert!(k0(&spectra[0], None).is_none(), "no scan table, no 1/K0 range");
+    let places: Vec<Place> = spectra
+        .iter()
+        .enumerate()
+        .map(|(j, s)| Place {
+            k0: k0(s, Some(&table)),
+            ..place(500.0, 12.5, s.mobility_window, j as u32)
+        })
+        .collect();
+    let (lo, hi) = places[1].k0.unwrap();
+    assert!((lo - 0.5).abs() < 1e-5 && (hi - 0.8).abs() < 1e-5, "{lo}-{hi}");
+    let mut noms: Vec<Nominee> = (0..300)
+        .map(|k| {
+            let (lo, hi) = places[k % 2].k0.unwrap();
+            Nominee {
+                mobility: 250.0 + 400.0 * (k % 2) as f64,
+                pred_k0: 0.5 * (lo + hi) - 0.02,
+                ..nominee(false, 50.0, vec![])
+            }
+        })
+        .collect();
+    noms.push(sibling_at(false, 0.63));
+    let refs: Vec<&Nominee> = noms.iter().collect();
+    let mut at: Vec<Option<usize>> =
+        refs.iter().map(|n| window_of(&places, n.prec_mz, n.mobility)).collect();
+    assert_eq!(at[300], Some(0), "by m/z alone the sibling takes the first slice");
+    let rt = vec![10.0; refs.len()];
+    assert!(mobility::place_siblings(0, &places, (&refs, &rt), None, &mut at));
+    assert_eq!(at[300], Some(1), "its calibrated 1/K0 selects the second slice");
+}
+
+#[test]
 fn charge_siblings_stay_without_scan_tables_or_a_calibration() {
     let mut no_k0 = slices_with_k0();
     for p in &mut no_k0 {

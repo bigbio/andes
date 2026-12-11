@@ -903,7 +903,8 @@ the pool scores:
    and peak-sharing evidence). A joint model of the traces adds ten `dia_jf_*` columns: a
    likelihood ratio over elution offset, peak shape and amplitude, learned per run from confident
    targets and a sample of decoys. With `--predict im` (diaPASEF), each nominee also
-   carries the 1/K0 of its AlphaPeptDeep CCS (from its own sequence, decoys too), and two more
+   carries the 1/K0 of its predicted CCS (the bundled andes-ccs model by default, or AlphaPeptDeep
+   with `--predictor im=peptdeep`; from its own sequence, decoys too), and two more
    columns compare it with the measured apex 1/K0: the 1/K0 centroid where the monoisotopic and
    M+1 MS1 peaks coincide around `p2_rtstar`. Each run maps predicted to measured 1/K0 by an L1
    line fitted on its confident own targets (an offset only with 50 to 199 pairs, none below);

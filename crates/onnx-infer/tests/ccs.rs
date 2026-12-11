@@ -57,6 +57,7 @@ fn bundled_ccs_weights_reproduce_the_pytorch_predictions() {
         let got = m
             .predict_with(&p, r.charge, &mut s)
             .unwrap_or_else(|| panic!("unsupported {} {}", r.form, r.charge));
+        assert!(got.is_finite(), "non-finite CCS for {} {}", r.form, r.charge);
         worst = worst.max((got - r.ccs).abs() / r.ccs);
     }
     assert!(worst < 1e-4, "largest relative difference {worst}");

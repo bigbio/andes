@@ -60,8 +60,17 @@ impl XlMs2 {
         acquisition: &Acquisition,
         linkers: &[Crosslinker],
     ) -> Result<Option<Self>, String> {
-        if cli.predict_plan.ms2 != Some(Ms2Model::Andes) {
-            return Ok(None);
+        match cli.predict_plan.ms2 {
+            Some(Ms2Model::Andes) => {}
+            Some(_) => {
+                log::warn!(
+                    target: "xl",
+                    "--predictor ms2: crosslink fragment-intensity features use the andes model \
+                     only; the crosslink PIN has none with another ms2 model"
+                );
+                return Ok(None);
+            }
+            None => return Ok(None),
         }
         if !applies(linkers) {
             log::info!(

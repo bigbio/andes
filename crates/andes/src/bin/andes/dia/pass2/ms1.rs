@@ -8,6 +8,10 @@ use quant::Ms1RunIndex;
 
 use super::{ms1_quantity, pearson, Nominee, MS1_ISOTOPES, PPM_SCALE, SECS_PER_MIN};
 
+/// `p2_ms1_off` (MS1 scans) of a row without a monoisotopic MS1 peak near its apex: a fixed
+/// missing value, the MS1 half-window at the default peak width with one MS1 scan per cycle, so
+/// that it does not vary with a run's learned MS1 window.
+const MS1_OFF_MISSING: f64 = 5.0;
 
 /// Most intense positive peak `(m/z, intensity)` within `tol_ppm` of `mz` in MS1 scan `s`;
 /// `None` when `mz` is not positive or no positive peak lies in the window.
@@ -129,7 +133,8 @@ pub(super) fn ms1_row_quantity(
 
 /// MS1 columns at the fragment apex: (log intensity, isotopes seen, apex offset, trace corr,
 /// isotope-envelope cosine, monoisotopic mass error in units of `ms1_sd`), using tolerance
-/// `ms1_ppm` and scan half-window `ms1_half`.
+/// `ms1_ppm` and scan half-window `ms1_half`. The apex offset is [`MS1_OFF_MISSING`] without a
+/// monoisotopic peak in the window.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ms1_columns(
     ms1: &Ms1RunIndex,
@@ -210,7 +215,11 @@ pub(super) fn ms1_columns(
             apex = k;
         }
     }
-    let off = (apex as f64 - ms1_half as f64).abs();
+    let off = if mono[apex] > 0.0 {
+        (apex as f64 - ms1_half as f64).abs()
+    } else {
+        MS1_OFF_MISSING
+    };
     let frag: Vec<f64> = scans
         .iter()
         .map(|&s| {
@@ -308,5 +317,20 @@ mod tests {
         let twice = isotope_cosine(&[200.0, 100.0, 0.0, 0.0], &env);
         assert!((cols[4] - once).abs() < 1e-12, "{} vs {once}", cols[4]);
         assert!((once - twice).abs() > 1e-6);
+    }
+
+    #[test]
+    fn the_apex_offset_without_a_monoisotopic_peak_does_not_follow_the_window() {
+        let n = pep_nominee();
+        let m1 = n.prec_mz + ISOTOPE / 2.0;
+        let run = ms1_run((0..30).map(|_| vec![(m1, 50.0)]).collect());
+        for half in [2, 7, 12] {
+            let cols = ms1_columns(&run, &n, 0.25, &[], &[], 2.0, 10.0, half);
+            assert_eq!(cols[2], MS1_OFF_MISSING, "half-window {half}");
+        }
+        let mut scans: Vec<Vec<(f64, f32)>> = (0..30).map(|_| Vec::new()).collect();
+        scans[15] = vec![(n.prec_mz, 80.0)];
+        let cols = ms1_columns(&ms1_run(scans), &n, 0.25, &[], &[], 2.0, 10.0, 2);
+        assert_eq!(cols[2], 0.0, "a monoisotopic apex at the window centre");
     }
 }

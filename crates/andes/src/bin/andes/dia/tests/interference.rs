@@ -225,6 +225,97 @@ fn a_spurious_tiny_cycle_turns_the_neighbour_estimate_off_before_binning() {
 }
 
 #[test]
+fn pair_counts_keep_only_pairs_in_overlapping_mobility_slices() {
+    let slices = [(0u32, 10u32), (5, 15), (20, 30)];
+    let pool: Vec<Coeluting> = (0..40)
+        .map(|i| {
+            let rt = 100.0 + 0.5 * ((i * 7) % 23) as f64 + if i % 5 == 0 { 70.0 } else { 0.0 };
+            Coeluting {
+                mob: slices[i % 3],
+                ..pool_entry(i, 1.0, rt, "K.PEPTIDEK.L")
+            }
+        })
+        .collect();
+    let mut refs: Vec<&Coeluting> = pool.iter().collect();
+    refs.sort_by(|a, b| a.rt.total_cmp(&b.rt));
+    let (cycle, nb) = (2.0, 10);
+    let (mut all, mut null) = (vec![0usize; nb], 0usize);
+    for (i, a) in refs.iter().enumerate() {
+        for b in &refs[i + 1..] {
+            if !mobility_overlap(a, b) {
+                continue;
+            }
+            let (t, u) = (a.rt.min(b.rt), a.rt.max(b.rt));
+            if let Some(k) = (0..nb)
+                .find(|&k| u >= t + k as f64 * cycle && u < t + (k + 1) as f64 * cycle)
+            {
+                all[k] += 1;
+            }
+            null += usize::from(u >= t + NULL_MIN_DRT && u < t + NULL_MAX_DRT);
+        }
+    }
+    assert!(all[0] > 0 && null > 0);
+    assert_eq!(overlapping_pair_counts(&refs, cycle, nb), (all, null));
+    let one: Vec<Coeluting> = pool
+        .iter()
+        .map(|p| Coeluting { mob: (0, u32::MAX), ..pool_entry(p.key, 1.0, p.rt, "K.PEPTIDEK.L") })
+        .collect();
+    let mut one: Vec<&Coeluting> = one.iter().collect();
+    one.sort_by(|a, b| a.rt.total_cmp(&b.rt));
+    let (all_one, _) = overlapping_pair_counts(&one, cycle, nb);
+    let (all_split, _) = overlapping_pair_counts(&refs, cycle, nb);
+    assert!(all_one.iter().sum::<usize>() > all_split.iter().sum::<usize>());
+}
+
+#[test]
+fn neighbours_in_disjoint_mobility_slices_give_no_evidence() {
+    let residues = b"ACDEFGHKMNPQRSTVWY";
+    let mut state = 42u64;
+    let mut residue = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        residues[((state >> 33) % residues.len() as u64) as usize] as char
+    };
+    let base: Vec<Coeluting> = (0..3000)
+        .map(|i| {
+            let seq: String = (0..10).map(|_| residue()).collect();
+            Coeluting {
+                mob: (10, 20),
+                ..pool_entry(i, 1.0, i as f64 * 1.2, &format!("K.{seq}K.L"))
+            }
+        })
+        .collect();
+    let variants = |mob: (u32, u32)| -> Vec<Coeluting> {
+        (0..40)
+            .map(|n| {
+                let p = &base[n * 50];
+                let mut seq = p.seq.clone().into_bytes();
+                seq[2] = if seq[2] == b'W' { b'Y' } else { b'W' };
+                let seq = String::from_utf8(seq).unwrap();
+                Coeluting {
+                    mob,
+                    ..pool_entry(base.len() + n, 0.5, p.rt + 0.5, &format!("K.{seq}.L"))
+                }
+            })
+            .collect()
+    };
+    for (mob, competes) in [((12, 18), true), ((30, 40), false)] {
+        let extra = variants(mob);
+        let mut pool: Vec<&Coeluting> = base.iter().chain(&extra).collect();
+        pool.sort_by(|a, b| a.rt.total_cmp(&b.rt));
+        let pairs = neighbour_pairs(&pool);
+        let e = estimate_neighbours(&pool, &pairs, Some(2.0));
+        if competes {
+            assert_eq!(e.drt, Some(2.0), "{e}");
+        } else {
+            assert!(e.drt.is_none(), "variants in another mobility slice cannot compete: {e}");
+            assert!(neighbour_removed(&pool, &pairs, 2.0, &[]).is_empty());
+        }
+    }
+}
+
+#[test]
 fn neighbour_removal_is_greedy_label_blind_and_needs_coelution_and_mobility() {
     let real = pool_entry(0, 5.0, 100.0, "K.QEYDESGPSIVHR.K");
     let variant = pool_entry(1, 3.0, 101.0, "K.AEYDESGPSIVHR.K");

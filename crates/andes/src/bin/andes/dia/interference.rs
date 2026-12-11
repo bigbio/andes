@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use model::Spectrum;
 use onnx_infer::predictors::form::{Mass, H2O, PROTON};
+use rayon::prelude::*;
 
 use crate::dia::rt::NONE;
 
@@ -228,7 +229,95 @@ fn neighbour_pairs(pool: &[&Coeluting]) -> Vec<(usize, usize)> {
 
 /// Whether two pool precursors' mobility slices overlap.
 fn mobility_overlap(p: &Coeluting, x: &Coeluting) -> bool {
-    !(x.mob.1 <= p.mob.0 || p.mob.1 <= x.mob.0)
+    slices_overlap(p.mob, x.mob)
+}
+
+/// Whether two mobility slices (first and last scan) overlap.
+fn slices_overlap(a: (u32, u32), b: (u32, u32)) -> bool {
+    !(b.1 <= a.0 || a.1 <= b.0)
+}
+
+/// How [`count_pairs`] counts a pair at equal RT.
+#[derive(Clone, Copy)]
+enum Ties {
+    /// Both sides are one group: each unordered pair once, by position.
+    Same,
+    /// Counted from this side.
+    Counted,
+    /// Counted from the other side.
+    Skipped,
+}
+
+/// Adds, for every RT `t` of `from` (sorted), the RTs of `to` (sorted) in `[t + k * cycle,
+/// t + (k + 1) * cycle)` to `all[k]` and those [`NULL_MIN_DRT`]-[`NULL_MAX_DRT`] s later to
+/// `null`; `ties` says whether an RT of `to` equal to `t` counts.
+fn count_pairs(
+    from: &[f64],
+    to: &[f64],
+    ties: Ties,
+    cycle: f64,
+    all: &mut [usize],
+    null: &mut usize,
+) {
+    for (a, &t) in from.iter().enumerate() {
+        let after = |x: f64| to.partition_point(|&r| r < x);
+        let start = match ties {
+            Ties::Same => after(t).max(a + 1),
+            Ties::Counted => after(t),
+            Ties::Skipped => to.partition_point(|&r| r <= t),
+        };
+        let at = |x: f64| after(x).max(start);
+        for (k, n) in all.iter_mut().enumerate() {
+            *n += at(t + (k + 1) as f64 * cycle) - at(t + k as f64 * cycle);
+        }
+        *null += at(t + NULL_MAX_DRT) - at(t + NULL_MIN_DRT);
+    }
+}
+
+/// Pairs of one run's pool (`pool`) whose mobility slices overlap ([`mobility_overlap`]), the
+/// pairs the sequence-neighbour rule can act on, by |dRT| bin of `cycle` s (`nb` bins from 0),
+/// and those [`NULL_MIN_DRT`]-[`NULL_MAX_DRT`] s apart; each unordered pair once. A run without
+/// mobility has one slice, and every pair counts.
+fn overlapping_pair_counts(pool: &[&Coeluting], cycle: f64, nb: usize) -> (Vec<usize>, usize) {
+    let mut slices: Vec<(u32, u32)> = pool.iter().map(|p| p.mob).collect();
+    slices.sort_unstable();
+    slices.dedup();
+    let mut rts: Vec<Vec<f64>> = vec![Vec::new(); slices.len()];
+    for p in pool {
+        if let Ok(g) = slices.binary_search(&p.mob) {
+            rts[g].push(p.rt);
+        }
+    }
+    for r in &mut rts {
+        r.sort_by(f64::total_cmp);
+    }
+    (0..slices.len())
+        .into_par_iter()
+        .map(|g| {
+            let (mut all, mut null) = (vec![0usize; nb], 0usize);
+            let own = &rts[g];
+            for (h, (&slice, other)) in slices.iter().zip(&rts).enumerate().skip(g) {
+                if !slices_overlap(slices[g], slice) {
+                    continue;
+                }
+                if h == g {
+                    count_pairs(own, own, Ties::Same, cycle, &mut all, &mut null);
+                } else {
+                    count_pairs(own, other, Ties::Counted, cycle, &mut all, &mut null);
+                    count_pairs(other, own, Ties::Skipped, cycle, &mut all, &mut null);
+                }
+            }
+            (all, null)
+        })
+        .reduce(
+            || (vec![0usize; nb], 0usize),
+            |(mut a, null_a), (b, null_b)| {
+                for (x, y) in a.iter_mut().zip(&b) {
+                    *x += y;
+                }
+                (a, null_a + null_b)
+            },
+        )
 }
 
 /// Keys of one run's pool precursors (`pool`) that a higher-scoring sequence neighbour
@@ -273,7 +362,8 @@ struct NeighbourEstimate {
     drt: Option<f64>,
     /// Acquisition cycle (s), the |dRT| bin.
     cycle: f64,
-    /// Neighbour pairs in the pool, and those within one cycle of RT.
+    /// Neighbour pairs in the pool with overlapping mobility slices, and those within one cycle
+    /// of RT.
     neighbours: usize,
     at_zero: usize,
     /// Share of all pool pairs that are neighbours: within one cycle, and [`NULL_MIN_DRT`]-
@@ -300,7 +390,8 @@ impl std::fmt::Display for NeighbourEstimate {
 }
 
 /// Estimates the RT window within which sequence neighbours (`pairs`) of one run's pool (`pool`,
-/// sorted by RT) are one signal, without labels and from RT alone. |dRT| is binned by the
+/// sorted by RT) are one signal, without labels and from RT alone. Only pairs whose mobility
+/// slices overlap count, as only they compete in [`neighbour_removed`]. |dRT| is binned by the
 /// acquisition cycle (`cycle`), since precursors of one elution in different isolation windows
 /// are sampled up to a cycle apart. In each bin, the share of all pool pairs that are neighbours
 /// is compared with that share [`NULL_MIN_DRT`]-[`NULL_MAX_DRT`] s apart, where pairs cannot
@@ -341,16 +432,15 @@ fn estimate_neighbours(
     }
     let nb = (bins as usize).max(2);
     let rts: Vec<f64> = pool.iter().map(|p| p.rt).collect();
-    let (mut all, mut all_null) = (vec![0usize; nb], 0usize);
-    for (a, &t) in rts.iter().enumerate() {
-        let after = |x: f64| rts.partition_point(|&r| r < x).max(a + 1);
-        for (k, n) in all.iter_mut().enumerate() {
-            *n += after(t + (k + 1) as f64 * cycle) - after(t + k as f64 * cycle);
-        }
-        all_null += after(t + NULL_MAX_DRT) - after(t + NULL_MIN_DRT);
-    }
+    let (all, all_null) = overlapping_pair_counts(pool, cycle, nb);
+    let competing: Vec<(usize, usize)> = pairs
+        .iter()
+        .copied()
+        .filter(|&(i, j)| mobility_overlap(pool[i], pool[j]))
+        .collect();
+    e.neighbours = competing.len();
     let (mut near, mut near_null) = (vec![0usize; nb], 0usize);
-    for &(i, j) in pairs {
+    for &(i, j) in &competing {
         let dt = (rts[i] - rts[j]).abs();
         let k = (dt / cycle) as usize;
         if k < nb {

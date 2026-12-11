@@ -16,6 +16,10 @@ const K0_BOX_BINS: usize = 5;
 /// Most bins of [`K0_BIN`] (2 Vs/cm2, wider than any TIMS 1/K0 range) the profiles of
 /// [`apex_mobility`] span; a wider span means a corrupt 1/K0 and gives no measurement.
 const MAX_K0_SPAN_BINS: usize = 2000;
+/// `p2_ms1_off` (MS1 scans) of a row without a monoisotopic MS1 peak near its apex: a fixed
+/// missing value, the MS1 half-window at the default peak width with one MS1 scan per cycle, so
+/// that it does not vary with a run's learned MS1 window.
+const MS1_OFF_MISSING: f64 = 5.0;
 
 /// Most intense positive peak `(m/z, intensity)` within `tol_ppm` of `mz` in MS1 scan `s`;
 /// `None` when `mz` is not positive or no positive peak lies in the window.
@@ -265,9 +269,16 @@ pub(super) fn apex_mobility(
     (sum > 0.0).then_some(moment / sum)
 }
 
+/// `p2_ms1_ppm` of a row without a measured monoisotopic mass error: the run's MS1 matching
+/// tolerance `ms1_ppm` in units of its MS1 spread `ms1_sd`, the largest error a match could have.
+pub(super) fn ppm_missing(ms1_ppm: f64, ms1_sd: f64) -> f64 {
+    ms1_ppm / ms1_sd
+}
+
 /// MS1 columns at the fragment apex: (log intensity, isotopes seen, apex offset, trace corr,
 /// isotope-envelope cosine, monoisotopic mass error in units of `ms1_sd`), using tolerance
-/// `ms1_ppm` and scan half-window `ms1_half`.
+/// `ms1_ppm` and scan half-window `ms1_half`. The apex offset is [`MS1_OFF_MISSING`] without a
+/// monoisotopic peak in the window.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ms1_columns(
     ms1: &Ms1RunIndex,
@@ -279,7 +290,7 @@ pub(super) fn ms1_columns(
     ms1_ppm: f64,
     ms1_half: usize,
 ) -> [f64; 6] {
-    let ppm_fallback = ms1_ppm / ms1_sd;
+    let ppm_fallback = ppm_missing(ms1_ppm, ms1_sd);
     if ms1.is_empty() {
         return [0.0, 0.0, 0.0, 0.0, 0.0, ppm_fallback];
     }
@@ -334,7 +345,11 @@ pub(super) fn ms1_columns(
             apex = k;
         }
     }
-    let off = (apex as f64 - ms1_half as f64).abs();
+    let off = if mono[apex] > 0.0 {
+        (apex as f64 - ms1_half as f64).abs()
+    } else {
+        MS1_OFF_MISSING
+    };
     let frag: Vec<f64> = scans
         .iter()
         .map(|&s| {
@@ -380,5 +395,72 @@ mod tests {
         let mono_only = isotope_cosine(&[1.0, 0.0, 0.0, 0.0], &expected);
         assert!(mono_only < 0.95, "got {mono_only}");
         assert_eq!(isotope_cosine(&[0.0; 4], &expected), 0.0);
+    }
+
+    fn pep_nominee() -> Nominee {
+        let base = Formula::peptide(b"PEPTIDEK".iter().map(|&r| (r, 0.0)));
+        Nominee {
+            run: 0,
+            charge: 2,
+            decoy: false,
+            prec_mz: base.monoisotopic_mass() / 2.0 + PROTON,
+            pred_rt: 0.0,
+            rt_missing: false,
+            raw_rt: f64::NAN,
+            apex_rt: 0.0,
+            dia_llr: 20.0,
+            mobility: f64::NAN,
+            ions: Vec::new(),
+            seq: "PEPTIDEK".into(),
+            peptide: "-.PEPTIDEK.-".into(),
+            proteins: "P1".into(),
+            spec_id: "s_1_1".into(),
+            xfer: false,
+            confident: false,
+            anchor_rt: f64::NAN,
+        }
+    }
+
+    /// An MS1 run with one scan per second, scan `i` holding `scans[i]`.
+    fn ms1_run(scans: Vec<Vec<(f64, f32)>>) -> Ms1RunIndex {
+        Ms1RunIndex::new(
+            scans
+                .into_iter()
+                .enumerate()
+                .map(|(i, peaks)| model::scan::Ms1Scan {
+                    rt: i as f64,
+                    peaks,
+                    ..Default::default()
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_isotope_envelope_counts_each_scan_once_at_the_run_edge() {
+        let n = pep_nominee();
+        let m1 = n.prec_mz + ISOTOPE / 2.0;
+        let run = ms1_run(vec![vec![(n.prec_mz, 100.0)], vec![(m1, 100.0)], vec![], vec![]]);
+        let cols = ms1_columns(&run, &n, 0.0, &[], &[], 2.0, 10.0, 1);
+        let env = expected_envelope(&n.seq, n.prec_mz, n.charge);
+        let once = isotope_cosine(&[100.0, 100.0, 0.0, 0.0], &env);
+        let twice = isotope_cosine(&[200.0, 100.0, 0.0, 0.0], &env);
+        assert!((cols[4] - once).abs() < 1e-12, "{} vs {once}", cols[4]);
+        assert!((once - twice).abs() > 1e-6);
+    }
+
+    #[test]
+    fn the_apex_offset_without_a_monoisotopic_peak_does_not_follow_the_window() {
+        let n = pep_nominee();
+        let m1 = n.prec_mz + ISOTOPE / 2.0;
+        let run = ms1_run((0..30).map(|_| vec![(m1, 50.0)]).collect());
+        for half in [2, 7, 12] {
+            let cols = ms1_columns(&run, &n, 0.25, &[], &[], 2.0, 10.0, half);
+            assert_eq!(cols[2], MS1_OFF_MISSING, "half-window {half}");
+        }
+        let mut scans: Vec<Vec<(f64, f32)>> = (0..30).map(|_| Vec::new()).collect();
+        scans[15] = vec![(n.prec_mz, 80.0)];
+        let cols = ms1_columns(&ms1_run(scans), &n, 0.25, &[], &[], 2.0, 10.0, 2);
+        assert_eq!(cols[2], 0.0, "a monoisotopic apex at the window centre");
     }
 }

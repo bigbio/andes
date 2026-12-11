@@ -35,36 +35,32 @@ pub(super) fn isolation_range(s: &Spectrum) -> Option<(f64, f64)> {
     }
 }
 
-/// Isolation reach (Th) either side of the target of a window whose spectrum gives no isolation
-/// offsets: half the median spacing of the run's distinct finite window targets `centres`, so
-/// adjacent windows meet halfway. `None` with fewer than two distinct targets.
-pub(super) fn layout_reach(centres: &[f64]) -> Option<f64> {
-    let mut c: Vec<f64> = centres.iter().copied().filter(|v| v.is_finite()).collect();
-    c.sort_by(f64::total_cmp);
-    c.dedup();
-    let mut gaps: Vec<f64> = c.windows(2).map(|w| w[1] - w[0]).collect();
-    if gaps.is_empty() {
-        return None;
+/// Isolation range (Th) of a window with target `t` whose spectrum gives no isolation offsets,
+/// from the run's distinct finite window targets `layout` (sorted ascending): from the midpoint
+/// with the next lower target to the midpoint with the next higher one, so adjacent windows meet
+/// without a gap however unevenly they are spaced. An edge window reaches as far on its outer
+/// side as on its inner one. The whole m/z axis with no other target (a run with a single
+/// window); an empty range at a non-finite `t`.
+pub(super) fn layout_range(t: f64, layout: &[f64]) -> (f64, f64) {
+    if !t.is_finite() {
+        return (t, t);
     }
-    gaps.sort_by(f64::total_cmp);
-    let n = gaps.len();
-    let median = if n % 2 == 1 {
-        gaps[n / 2]
-    } else {
-        0.5 * (gaps[n / 2 - 1] + gaps[n / 2])
-    };
-    Some(0.5 * median)
+    let i = layout.partition_point(|&c| c < t);
+    let below = i.checked_sub(1).map(|j| layout[j]);
+    let above = layout[i..].iter().copied().find(|&c| c > t);
+    match (below, above) {
+        (Some(b), Some(a)) => (0.5 * (b + t), 0.5 * (t + a)),
+        (Some(b), None) => (0.5 * (b + t), t + 0.5 * (t - b)),
+        (None, Some(a)) => (t - 0.5 * (a - t), 0.5 * (t + a)),
+        (None, None) => (f64::NEG_INFINITY, f64::INFINITY),
+    }
 }
 
 /// Isolation range of a window with target `t` and offsets `iso` (from [`isolation_range`]):
-/// the offsets when present, else [`layout_reach`] `reach` either side of the target, else (a
-/// run with a single window and no offsets) the whole m/z axis.
-pub(super) fn window_range(t: f64, iso: Option<(f64, f64)>, reach: Option<f64>) -> (f64, f64) {
-    match (iso, reach) {
-        (Some(r), _) => r,
-        (None, Some(h)) => (t - h, t + h),
-        (None, None) => (f64::NEG_INFINITY, f64::INFINITY),
-    }
+/// the offsets when present, else its place among the run's window targets `layout`
+/// ([`layout_range`]).
+pub(super) fn window_range(t: f64, iso: Option<(f64, f64)>, layout: &[f64]) -> (f64, f64) {
+    iso.unwrap_or_else(|| layout_range(t, layout))
 }
 
 /// The window of a nominee at precursor `mz` and `mobility` (NaN without one) among `places`,

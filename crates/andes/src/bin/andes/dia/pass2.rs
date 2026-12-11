@@ -50,7 +50,7 @@ mod rt;
 mod siblings;
 use geometry::Geometry;
 use place::{
-    isolation_range, isolation_target, layout_reach, rows_by_window, slice_k0, window_by,
+    isolation_range, isolation_target, rows_by_window, slice_k0, window_by,
     window_of, window_range, Place,
 };
 pub(crate) use mobility::add_mobility;
@@ -208,7 +208,28 @@ pub(crate) fn confident(n: &Nominee) -> bool {
     !n.xfer && n.confident
 }
 
-/// Marks the confident targets of each run in `noms` using `score` (logged as `name`).
+/// Marks the confident targets of each run in `noms` using `score` (logged as `name`), as
+/// [`mark_confident`] does.
+pub(crate) fn mark_confident_by(noms: &mut [Nominee], score: &[f64], name: &str) {
+    for (run, n, cutoff) in mark_confident(noms, score) {
+        match cutoff {
+            Some(c) => log::info!(
+                target: "dia",
+                "pass 2 confident targets, run {run}: {n} at {name} q <= {CONFIDENT_Q} \
+                 ({name} >= {c:.2})"
+            ),
+            None => log::info!(
+                target: "dia",
+                "pass 2 confident targets, run {run}: {n} at dia_llr > {CONFIDENT_LLR} \
+                 (too few at {name} q <= {CONFIDENT_Q})"
+            ),
+        }
+    }
+}
+
+/// Marks the confident targets of each run in `noms` using `score`; returns, per run in
+/// increasing order, the run, its number of confident targets and its `score` cutoff (`None`
+/// when the run keeps the `dia_llr` fallback).
 ///
 /// Within each run, non-transferred nominees are sorted by `score` descending (decoys first
 /// among equal scores) and given a monotone target-decoy q-value, one per group of equal scores;
@@ -216,11 +237,15 @@ pub(crate) fn confident(n: &Nominee) -> bool {
 /// with `q <= CONFIDENT_Q`. Runs with fewer than [`MIN_CONFIDENT`]
 /// target rows at `q <= CONFIDENT_Q` keep `dia_llr > CONFIDENT_LLR`. Transferred rows, decoys
 /// and rows without a finite `score` (not scored) are never confident and do not compete.
-pub(crate) fn mark_confident_by(noms: &mut [Nominee], score: &[f64], name: &str) {
+pub(crate) fn mark_confident(
+    noms: &mut [Nominee],
+    score: &[f64],
+) -> Vec<(u32, usize, Option<f64>)> {
     let mut by_run: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, n) in noms.iter().enumerate() {
         by_run.entry(n.run).or_default().push(i);
     }
+    let mut out = Vec::with_capacity(by_run.len());
     for (run, rows) in by_run {
         let mut own: Vec<usize> = rows
             .iter()
@@ -274,19 +299,9 @@ pub(crate) fn mark_confident_by(noms: &mut [Nominee], score: &[f64], name: &str)
             row.confident = ok;
             n += usize::from(ok);
         }
-        match cutoff {
-            Some(c) => log::info!(
-                target: "dia",
-                "pass 2 confident targets, run {run}: {n} at {name} q <= {CONFIDENT_Q} \
-                 ({name} >= {c:.2})"
-            ),
-            None => log::info!(
-                target: "dia",
-                "pass 2 confident targets, run {run}: {n} at dia_llr > {CONFIDENT_LLR} \
-                 (too few at {name} q <= {CONFIDENT_Q})"
-            ),
-        }
+        out.push((run, n, cutoff));
     }
+    out
 }
 
 /// A decoy of the run's chance model (presence rates, joint-model decoy sample); transferred
@@ -761,15 +776,13 @@ fn run_windows<'a>(
         .iter()
         .filter(|v| !v.is_empty() && run_of(v[0] as usize) == run)
         .collect();
-    let centres: Vec<f64> = mine
+    let mut layout: Vec<f64> = mine
         .iter()
         .map(|v| isolation_target(&spectra[v[0] as usize]))
+        .filter(|c| c.is_finite())
         .collect();
-    let reach = mine
-        .iter()
-        .any(|v| isolation_range(&spectra[v[0] as usize]).is_none())
-        .then(|| layout_reach(&centres))
-        .flatten();
+    layout.sort_by(f64::total_cmp);
+    layout.dedup();
     mine.into_iter()
         .map(|v| {
             let s0 = &spectra[v[0] as usize];
@@ -778,7 +791,7 @@ fn run_windows<'a>(
                 v,
                 Window {
                     centre,
-                    iso: window_range(centre, isolation_range(s0), reach),
+                    iso: window_range(centre, isolation_range(s0), &layout),
                     mobility: s0.mobility_window,
                     frag_ppm,
                     rt: v
@@ -896,6 +909,17 @@ fn mass_model(
          MS1 spread {ms1_sd:.2} ppm ({ms1_src})"
     );
     (rates.terms(), frag_sd, ms1_sd)
+}
+
+/// MS1 columns of one window's rows (`out`) in a run without MS1 scans: `p2_ms1_ppm` takes the
+/// missing value of a row whose MS1 window has no matching peak ([`ms1::ppm_missing`], MS1
+/// spread `ms1_sd` in ppm), not 0, which would read as an exact mass match; the other MS1
+/// columns stay 0.
+fn ms1_absent(out: &mut [(usize, RowFeatures)], ms1_sd: f64, geo: &Geometry) {
+    let missing = ms1::ppm_missing(geo.ms1_ppm, ms1_sd) as f32;
+    for (_, f) in out.iter_mut() {
+        f.vals[col_ix("p2_ms1_ppm")] = missing;
+    }
 }
 
 /// MS1 columns and MS1 quantity of one window's rows (`out`, indexed into `refs`), at each
@@ -1118,8 +1142,9 @@ pub(crate) fn extract(
                         .map(|ions| mixture::own_shares(&ions.area, mixed, &pred));
                 }
                 share_peaks(&mut out);
-                if let Some(m1) = run_ms1 {
-                    ms1_into(&mut out, &refs, m1, ms1_sd, &geo);
+                match run_ms1 {
+                    Some(m1) => ms1_into(&mut out, &refs, m1, ms1_sd, &geo),
+                    None => ms1_absent(&mut out, ms1_sd, &geo),
                 }
                 (
                     out,
@@ -1291,7 +1316,8 @@ pub(crate) fn run(
     Ok(table)
 }
 
-/// The rows inside an isolation window as the versioned pass-2 table.
+/// The rows inside an isolation window as the versioned pass-2 table. A table of a one-run
+/// extraction carries that run's fragment tolerance even when no row is kept.
 pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass2Table {
     let ok = p2.col("p2_ok");
     let keep: Vec<usize> = (0..noms.len()).filter(|&i| ok[i] > 0.0).collect();
@@ -1336,11 +1362,14 @@ pub(crate) fn to_table(noms: &[Nominee], p2: &Pass2) -> output::dia::pass2::Pass
             q
         },
         quant_place: keep.iter().map(|&i| p2.quant[i].place).collect(),
-        frag_ppm: {
-            let mut runs = keep.iter().map(|&i| noms[i].run);
-            match runs.next() {
-                Some(r) if runs.all(|x| x == r) => p2.frag_ppm.get(r as usize).copied(),
-                _ => None,
+        frag_ppm: match p2.frag_ppm.as_slice() {
+            [only] => Some(*only),
+            all => {
+                let mut runs = keep.iter().map(|&i| noms[i].run);
+                match runs.next() {
+                    Some(r) if runs.all(|x| x == r) => all.get(r as usize).copied(),
+                    _ => None,
+                }
             }
         },
     }

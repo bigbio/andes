@@ -879,7 +879,10 @@ minutes, out of fold by peptidoform) and Percolator runs a second time (+32 / +6
 1 % true FDP on the Astral benchmark). It needs `--predict rt`. On Orbitrap Astral MS2, `--dia`
 searches and scores fragments at 7 ppm unless `--fragment-tol-*` is set: the per-run fragment
 error measurement needs 100 confident PSMs, which a DIA sample rarely yields (+135 / +72 precursors
-at 1 % true FDP against 20 ppm on the Astral benchmark). The PIN is PSM-level; precursor-level FDR
+at 1 % true FDP against 20 ppm on the Astral benchmark). This automatic 7 ppm does not stop the
+measurement: when it succeeds, the DIA co-elution columns and pass 2 match fragments at the run's
+measured offset and learned tolerance, while the first pass keeps scoring at 7 ppm; only a
+`--fragment-tol-*` flag turns the measurement off. The PIN is PSM-level; precursor-level FDR
 is the best PSM per (peptidoform, charge) after target-decoy competition, as in
 `docs/benchmarks/dia/eval_dia.py`. Minimum input size: on subsets of Astral raw01 (retention-time
 segments and isolation-window subsets, reversed and mutated decoys) the precursor q-value at 0.01
@@ -984,14 +987,18 @@ class 0.90–1.28 %
 ([numbers and limits](docs/benchmarks/dia/pb_full/README.md#full-stack-pass-2-learned-score-study-mode-and-transfer)).
 
 **Files.** All new tables are versioned Parquet with the schema name and version in the file
-metadata.
+metadata. Pass-2 schema 2.0 adds pass-2 evidence features and the study metadata that finalize
+needs, nominee schema 2.0 adds `xfer` and 3.0 `pred_k0`; this andes refuses pass-2 tables of
+schema 1.x and nominee tables of schema 1.x or 2.x when it opens them. A study searched with an older andes, even one whose runs all share one
+1.x version, cannot be finalized: search every run again with `--dia --quant-dir`, then run
+`andes quant extract` again for every run if the study uses transfer.
 
 | File | Schema | Content |
 |---|---|---|
-| `<pin>.dia_pass2.parquet` (single run) | `andes.dia_pass2.schema` 1.6 | One row per nominated precursor, targets and decoys, with the `p2_*` and `dia_jf_*` columns and the row's quantities in its run: `quant_frag` (summed intensity, over the quantity window (Quantities below), of the 6 most intense predicted fragments, each above its background), `quant_ms1` (monoisotopic and M+1 MS1 traces over the same span) and `quant_n_frag` (fragments summed); a quantity is null when the elution window is not contained in the traced cycles or has no signal, never 0. Target rows with a quantity window also carry one list entry per top predicted ion (12, most intense first): `quant_ion_area` (area above background over the window), `quant_ion_background` (background per cycle) and `quant_ion_corr` (correlation of the ion's trace with the other ions' summed trace over the apex ± 2 widths), `quant_ion_mz` (m/z, Th), `quant_ion_pred` (predicted intensity) and `quant_ion_own` (share of the ion's area explained by the row in its window's mixture, at most 1; NaN without a fit); other rows have empty lists. Rows with a quantity window also carry its place: `quant_window` (the run's isolation window index), `quant_rt_lo` and `quant_rt_hi` (first and last retention time of the window, minutes; null without one). The quantities are not PIN features |
-| `<quant-dir>/dia_pass2/<stem>.pin`, `<stem>.parquet` | pass-1 PIN, `andes.dia_pass2.schema` 1.6 | A study run's pass-1 PIN and pass-2 table, with the run's rescoring settings in the metadata |
-| `<quant-dir>/dia_pass2/nominees/<stem>.parquet` | `andes.dia_nominees.schema` 1.4 | The run's nominees (precursor, predicted RT, raw andes-rt prediction and missing flag, nominating scan RT, `dia_llr`, top predicted fragments, mobility centre of the window, predicted 1/K0 `pred_k0`, NaN without `--predict im`), with the run's andes-rt calibration, `--dia-mobility-slices` and whether 1/K0 was predicted in the metadata |
-| `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 1.6 | The pass-2 table over own and transferred nominees, target quantity windows moved to their anchor (Quantities below); column `xfer` is 1 for a transferred row |
+| `<pin>.dia_pass2.parquet` (single run) | `andes.dia_pass2.schema` 2.0 | One row per nominated precursor, targets and decoys, with the `p2_*` and `dia_jf_*` columns and the row's quantities in its run: `quant_frag` (summed intensity, over the quantity window (Quantities below), of the 6 most intense predicted fragments, each above its background), `quant_ms1` (monoisotopic and M+1 MS1 traces over the same span) and `quant_n_frag` (fragments summed); a quantity is null when the elution window is not contained in the traced cycles or has no signal, never 0. Target rows with a quantity window also carry one list entry per top predicted ion (12, most intense first): `quant_ion_area` (area above background over the window), `quant_ion_background` (background per cycle) and `quant_ion_corr` (correlation of the ion's trace with the other ions' summed trace over the apex ± 2 widths), `quant_ion_mz` (m/z, Th), `quant_ion_pred` (predicted intensity) and `quant_ion_own` (share of the ion's area explained by the row in its window's mixture, at most 1; NaN without a fit); other rows have empty lists. Rows with a quantity window also carry its place: `quant_window` (the run's isolation window index), `quant_rt_lo` and `quant_rt_hi` (first and last retention time of the window, minutes; null without one). The quantities are not PIN features |
+| `<quant-dir>/dia_pass2/<stem>.pin`, `<stem>.parquet` | pass-1 PIN, `andes.dia_pass2.schema` 2.0 | A study run's pass-1 PIN and pass-2 table, with the run's rescoring settings, the precursors that passed its search and its fragment tolerance in the metadata |
+| `<quant-dir>/dia_pass2/nominees/<stem>.parquet` | `andes.dia_nominees.schema` 3.0 | The run's nominees (precursor, predicted RT, raw andes-rt prediction and missing flag, nominating scan RT, `dia_llr`, top predicted fragments, mobility centre of the window, `xfer` for a row added without a nominating scan such as a charge sibling, predicted 1/K0 `pred_k0`, NaN without `--predict im`), with the run's andes-rt calibration, `--dia-mobility-slices` and whether 1/K0 was predicted in the metadata |
+| `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 2.0 | The pass-2 table over own and transferred nominees, target quantity windows moved to their anchor (Quantities below); column `xfer` is 1 for a transferred row |
 | `<base>.<stem>.pin` and the Percolator results beside it | PIN, Percolator output | Per run: the precursor PIN and its results with the precursor-level q |
 | `<base>.pg.parquet` | protein groups | Protein groups over all runs (with `--database`) |
 | `<base>.dia_quant.parquet` | `andes.dia_quant.schema` 1.0 | One row per run and target precursor at reported q ≤ `--quant-fdr` (default 0.01), own and transferred: `filename peptide charge proteins evidence_type q_value quantity quantity_frag quantity_ms1 quantity_normalized`. `evidence_type` is `identified` (the run's own nominee) or `transfer`; `peptide` is as in the precursor PIN; `quantity` is the fragment quantity (`quantity_frag`; the metadata key `andes.dia_quant.default` names the arm), `quantity_ms1` the MS1 quantity; `quantity_frag` sums, in every run, the 8 of the precursor's 12 top predicted ions with the highest median `quant_ion_corr` over its reported runs, ions that are mostly another reported precursor's signal last, each area scaled by its median mixture share (below); `quantity_normalized` divides `quantity` by the run's factor at the row's apex retention time (below), over the precursors quantified in every normalised run (a run sharing fewer than 20 with the others is left unscaled and logged). Missing quantities are null, never 0; precursors above the q threshold have no row and are not filled from other runs |
@@ -1029,13 +1036,10 @@ rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above)
   width at the window centre, times the predicted intensities, non-negative least squares),
   each other target alone; an ion's share is the part of its area the row's fit explains,
   at most 1 (1 without a fit). Finalize
-  refuses a study whose runs' pass-2 tables have different schema versions (1.6 moves windows
-  to their anchor, 1.5 adds the ions'
-  mixture shares, 1.4 the ions'
-  m/z and the window place, 1.3 measures over the moved window, 1.2 over the first one, 1.1 has
-  no per-ion areas) and names the runs to rebuild; a study whose tables all predate 1.2 keeps
-  each run's 6-fragment quantity, in a 1.3 study no ion counts as shared, and below 1.5 no
-  area is scaled. The fragment
+  refuses a study whose runs' pass-2 tables have different schema versions and names the runs
+  to rebuild. Tables of schema 1.x (written by an older andes) are refused when opened, also
+  when every run of the study has them: search every run again with this andes (Files above).
+  The fragment
   quantity is the default because it had the lower fold-change error and more precursors than
   the MS1 quantity on the ProteoBench DIA Astral module.
 - Normalisation follows retention time: over the precursors quantified in every run, a run's

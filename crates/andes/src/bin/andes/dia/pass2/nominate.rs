@@ -102,24 +102,15 @@ pub(crate) fn nominate(
             .map(|&i| (table.rows[i].form, table.rows[i].charge)),
     );
     crate::memory::release_free_memory();
-    let support = supported_charges(table, &want, llr, &run_of);
-    let siblings = charge_siblings(table, &want, &run_of, &isolation_ranges(spectra, run_ends));
-    let siblings = at_supported_charges(table, &want, &run_of, &support, siblings);
-    let pairs = sibling_pairs(table, &want, &siblings, |f, z| predicted.get(f, z).is_some());
-    let values = predictors.predict_ms2(&table.forms, &pairs)?;
-    predicted.extend(&pairs, values);
-    log::info!(
-        target: "dia",
-        "pass 2: {} charge siblings in a window at a supported charge ({}), {} predicted",
-        siblings.len(),
-        charge_support_summary(&support),
-        pairs.len()
-    );
-    let k0 = predicted_k0(table, &want, &siblings, predictors)?;
-    let predicted = &*predicted;
     let fields = pin_fields(pin, &want)?;
-    let layout = &predicted.ions;
-    let build = |i: usize, charge: u8, sibling: bool, f: &PinFields| {
+    let own_k0 = predicted_k0(
+        table,
+        want.iter().map(|&i| (table.rows[i].form, table.rows[i].charge)),
+        predictors,
+    )?;
+    let build = |by: (&PredictedMs2, &PairK0), i: usize, charge: u8, sibling: bool, f: &PinFields| {
+        let (predicted, k0) = by;
+        let layout = &predicted.ions;
         let (pred_rt, rt_missing, peptide, proteins, spec_id) = f;
         let r = &table.rows[i];
         let (form, mass) = &table.forms[r.form as usize];
@@ -177,15 +168,39 @@ pub(crate) fn nominate(
             anchor_rt: f64::NAN,
         }
     };
-    let mut out: Vec<Nominee> = want
-        .par_iter()
-        .zip(fields.par_iter())
-        .map(|(&i, f)| build(i, table.rows[i].charge, false, f))
-        .filter(|n| !n.ions.is_empty())
-        .collect();
+    let mut out: Vec<Nominee> = {
+        let predicted = &*predicted;
+        want.par_iter()
+            .zip(fields.par_iter())
+            .map(|(&i, f)| build((predicted, &own_k0), i, table.rows[i].charge, false, f))
+            .filter(|n| !n.ions.is_empty())
+            .collect()
+    };
+    let first_pass: Vec<f64> = out.iter().map(|n| n.dia_llr).collect();
+    super::mark_confident(&mut out, &first_pass);
+    drop(first_pass);
+    let support = supported_charges(&out);
+    let siblings = charge_siblings(table, &want, &run_of, &isolation_ranges(spectra, run_ends));
+    let siblings = at_supported_charges(table, &want, &run_of, &support, siblings);
+    let pairs = sibling_pairs(table, &want, &siblings, |f, z| predicted.get(f, z).is_some());
+    let values = predictors.predict_ms2(&table.forms, &pairs)?;
+    predicted.extend(&pairs, values);
+    log::info!(
+        target: "dia",
+        "pass 2: {} charge siblings in a window at a supported charge ({}), {} predicted",
+        siblings.len(),
+        charge_support_summary(&support),
+        pairs.len()
+    );
+    let sib_k0 = predicted_k0(
+        table,
+        siblings.iter().map(|&(k, z)| (table.rows[want[k]].form, z)),
+        predictors,
+    )?;
+    let predicted = &*predicted;
     let sibs: Vec<Nominee> = siblings
         .par_iter()
-        .map(|&(k, z)| build(want[k], z, true, &fields[k]))
+        .map(|&(k, z)| build((predicted, &sib_k0), want[k], z, true, &fields[k]))
         .filter(|n| !n.ions.is_empty())
         .collect();
     let mut by_run: BTreeMap<u32, (usize, usize)> = BTreeMap::new();
@@ -224,13 +239,11 @@ impl PairK0 {
     }
 }
 
-/// Predicted 1/K0 of every nominated pair: the best rows `want` at their charge and the charge
-/// siblings `siblings` (index into `want`, charge), targets and decoys alike, each from its own
-/// sequence. Empty without a CCS source.
+/// Predicted 1/K0 of the (peptidoform, charge) `pairs`, targets and decoys alike, each from its
+/// own sequence. Empty without a CCS source.
 fn predicted_k0(
     table: &PinTable,
-    want: &[usize],
-    siblings: &[(usize, u8)],
+    pairs: impl Iterator<Item = (u32, u8)>,
     predictors: &Predictors,
 ) -> Result<PairK0, String> {
     if !predictors.has_ccs() {
@@ -239,11 +252,7 @@ fn predicted_k0(
             k0: Vec::new(),
         });
     }
-    let mut pairs: Vec<(u32, u8)> = want
-        .iter()
-        .map(|&i| (table.rows[i].form, table.rows[i].charge))
-        .chain(siblings.iter().map(|&(k, z)| (table.rows[want[k]].form, z)))
-        .collect();
+    let mut pairs: Vec<(u32, u8)> = pairs.collect();
     pairs.par_sort_unstable();
     pairs.dedup();
     let k0 = predictors.predict_k0(&table.forms, &pairs)?;

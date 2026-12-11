@@ -80,6 +80,9 @@ pub(super) struct ScoringModel {
     pub(super) resolved_model_id: String,
     pub(super) gbdt_k: usize,
     pub(super) frag_tol_override: Option<model::tolerance::Tolerance>,
+    /// `frag_tol_override` was set by a `--fragment-tol-*` flag, not by the automatic DIA
+    /// tolerance on Orbitrap Astral MS2.
+    pub(super) frag_tol_from_flag: bool,
 }
 
 /// The search parameters and the values derived while resolving them.

@@ -111,19 +111,37 @@ fn isolation_range_uses_the_offsets_and_falls_back_to_the_window_layout() {
     };
     assert_eq!(isolation_range(&s), Some((587.5, 612.5)));
     assert_eq!(
-        window_range(600.0, isolation_range(&s), Some(4.0)),
-        (587.5, 612.5)
+        window_range(600.0, isolation_range(&s), &[590.0, 600.0, 604.0]),
+        (587.5, 612.5),
+        "explicit offsets stay authoritative"
     );
     s.isolation_upper_offset = None;
     assert_eq!(isolation_range(&s), None);
-    let reach = layout_reach(&[600.0, 610.0, 590.0, 610.0, 630.0, f64::NAN]);
-    assert_eq!(reach, Some(5.0));
-    assert_eq!(window_range(600.0, None, reach), (595.0, 605.0));
-    assert_eq!(layout_reach(&[600.0, 600.0]), None);
+    let layout = [590.0, 600.0, 610.0, 630.0];
+    assert_eq!(window_range(600.0, None, &layout), (595.0, 605.0));
+    assert_eq!(window_range(590.0, None, &layout), (585.0, 595.0), "lower edge");
+    assert_eq!(window_range(630.0, None, &layout), (620.0, 640.0), "upper edge");
     assert_eq!(
-        window_range(600.0, None, None),
+        window_range(600.0, None, &[600.0]),
         (f64::NEG_INFINITY, f64::INFINITY)
     );
+    assert!(window_range(f64::NAN, None, &layout).0.is_nan());
+}
+
+#[test]
+fn windows_without_offsets_leave_no_gap_between_uneven_centres() {
+    let layout = [400.0, 402.0, 405.0];
+    let ranges: Vec<(f64, f64)> = layout.iter().map(|&t| window_range(t, None, &layout)).collect();
+    assert_eq!(ranges, [(399.0, 401.0), (401.0, 403.5), (403.5, 406.5)]);
+    assert!(ranges.windows(2).all(|w| w[0].1 == w[1].0), "adjacent windows meet");
+    let places: Vec<Place> = layout
+        .iter()
+        .zip(&ranges)
+        .enumerate()
+        .map(|(k, (&c, &r))| Place { centre: c, iso: r, mobility: None, first: k as u32 })
+        .collect();
+    assert_eq!(window_of(&places, 403.4, f64::NAN), Some(1));
+    assert_eq!(window_of(&places, 403.6, f64::NAN), Some(2));
 }
 
 fn test_geo_half3() -> Geometry {
@@ -156,6 +174,23 @@ fn edge_features(on: std::ops::Range<usize>, rt_cal_cycle: usize, n_cycles: usiz
     let t = trace(&w, &n, rt_cal, 1.0);
     let terms = [(2.0, -1.0); TOP_IONS];
     row_features(&w, &ids, &n, &t, &terms, &test_geo_half3(), rt_cal, rt_cal)
+}
+
+#[test]
+fn a_run_without_ms1_scans_gets_the_missing_ms1_mass_error_not_zero() {
+    let geo = test_geo_half3();
+    let ms1_sd = 2.5;
+    let mut out = vec![(0usize, edge_features(30..40, 35, 120))];
+    ms1_absent(&mut out, ms1_sd, &geo);
+    let got = out[0].1.vals[col_ix("p2_ms1_ppm")];
+    let n = nominee(false, 20.0, vec![(300.0, 1.0)]);
+    let empty = quant::Ms1RunIndex::new(vec![model::scan::Ms1Scan {
+        rt: 0.0,
+        ..Default::default()
+    }]);
+    let unmatched = ms1::ms1_columns(&empty, &n, 0.0, &[], &[], ms1_sd, geo.ms1_ppm, 5)[5];
+    assert!(got > 0.0);
+    assert_eq!(got, unmatched as f32, "the same value as an MS1 window without a match");
 }
 
 #[test]
@@ -436,6 +471,32 @@ fn xfer_column_marks_transferred_rows() {
 }
 
 #[test]
+fn a_one_run_table_keeps_its_fragment_tolerance_without_rows() {
+    let noms = vec![nominee(false, 20.0, vec![(300.0, 1.0)])];
+    let p2 = Pass2 {
+        cols: vec![vec![0.0; 1]; COLUMNS.len()],
+        joint: vec![vec![0.0; 1]; crate::dia::joint::COLUMNS.len()],
+        quant: vec![RowQuant::default()],
+        frag_ppm: vec![12.5],
+    };
+    let t = to_table(&noms, &p2);
+    assert!(t.is_empty(), "a row without p2_ok is not kept");
+    assert_eq!(t.frag_ppm, Some(12.5));
+    let none = Pass2 {
+        cols: vec![Vec::new(); COLUMNS.len()],
+        joint: vec![Vec::new(); crate::dia::joint::COLUMNS.len()],
+        quant: Vec::new(),
+        frag_ppm: vec![9.0],
+    };
+    assert_eq!(to_table(&[], &none).frag_ppm, Some(9.0));
+    let two_runs = Pass2 {
+        frag_ppm: vec![9.0, 11.0],
+        ..none
+    };
+    assert_eq!(to_table(&[], &two_runs).frag_ppm, None);
+}
+
+#[test]
 fn ion_correlations_follow_the_shared_elution_profile() {
     let g = gauss(41, 20.0, 2.0);
     let valid = [true; 41];
@@ -701,6 +762,20 @@ fn quantity_window_moves_to_an_anchor_where_the_ions_co_elute_better() {
 }
 
 #[test]
+fn an_anchored_window_that_climbs_away_from_the_anchor_is_not_taken() {
+    let (t, tt) = two_peak_trace(1.5);
+    let (own, win) = row_quantity(&t, 4, 20, 2);
+    let win = win.unwrap();
+    let (_, climbed) = row_quantity(&t, 4, 40, 2);
+    let climbed = climbed.unwrap();
+    assert!(!climbed.contains(&40), "the climb from cycle 40 ends at the peak at 50: {climbed:?}");
+    assert!(
+        anchor::moved_to_anchor(&t, 4, &tt, tt[40], 2, &own, Some(&win)).is_none(),
+        "a window that leaves out the anchor's cycle never replaces the own one"
+    );
+}
+
+#[test]
 fn quantity_window_stays_where_the_ions_co_elute_as_well() {
     let (t, tt) = two_peak_trace(0.0);
     let (own, win) = row_quantity(&t, 4, 20, 2);
@@ -767,8 +842,8 @@ fn sibling_pairs_are_predicted_once_across_runs_and_never_when_already_held() {
 
 #[test]
 fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
+    let mut noms: Vec<Nominee> = Vec::new();
     let mut rows = Vec::new();
-    let mut llr = Vec::new();
     let mut push = |spec: u32, charge: u8, decoy: bool, n: usize, l: f64| {
         for _ in 0..n {
             rows.push(crate::dia::rt::PinRow {
@@ -779,7 +854,11 @@ fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
                 score: 0.0,
                 rich_ion_llr: f32::NAN,
             });
-            llr.push(l);
+            noms.push(Nominee {
+                run: spec,
+                charge,
+                ..nominee(decoy, l, vec![(300.0, 1.0)])
+            });
         }
     };
     push(0, 2, false, 199, 20.0);
@@ -793,7 +872,7 @@ fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
     let want: Vec<usize> = (0..table.rows.len()).collect();
     let run_ends = [1usize, 2];
     let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
-    let support = supported_charges(&table, &want, &llr, &run_of);
+    let support = supported_charges(&noms);
     let expected: std::collections::HashSet<(usize, u8)> =
         [(0, 2), (1, 2), (1, 3)].into_iter().collect();
     assert_eq!(support, expected);
@@ -811,8 +890,30 @@ fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
         at_supported_charges(&table, &want, &run_of, &support, siblings),
         vec![(t0, 2), (d0, 2), (t1, 3), (d1, 3)]
     );
-    assert!(supported_charges(&table, &[], &llr, &run_of).is_empty());
+    assert!(supported_charges(&[]).is_empty());
     assert_eq!(charge_support_summary(&std::collections::HashSet::new()), "none");
+}
+
+#[test]
+fn sibling_charges_follow_the_runs_learned_first_pass_cutoff() {
+    let mut noms: Vec<Nominee> = (0..MIN_CONFIDENT)
+        .map(|_| Nominee { charge: 3, ..nominee(false, 10.0, vec![(300.0, 1.0)]) })
+        .collect();
+    noms.push(nominee(true, -5.0, vec![(300.0, 1.0)]));
+    assert!(supported_charges(&noms).is_empty(), "under the fixed cutoff none is confident");
+    let llr: Vec<f64> = noms.iter().map(|n| n.dia_llr).collect();
+    mark_confident(&mut noms, &llr);
+    assert!(
+        noms.iter().filter(|n| !n.decoy).all(|n| n.confident),
+        "{MIN_CONFIDENT} targets at dia_llr 10 pass q <= {CONFIDENT_Q}, below the fixed \
+         {CONFIDENT_LLR}"
+    );
+    let expected: std::collections::HashSet<(usize, u8)> = [(0, 3)].into_iter().collect();
+    assert_eq!(supported_charges(&noms), expected);
+    let mut few = noms[MIN_CONFIDENT - 10..].to_vec();
+    let llr: Vec<f64> = few.iter().map(|n| n.dia_llr).collect();
+    mark_confident(&mut few, &llr);
+    assert!(supported_charges(&few).is_empty(), "too few at q keep the fixed cutoff");
 }
 
 #[test]

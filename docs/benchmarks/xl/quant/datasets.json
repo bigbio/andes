@@ -656,5 +656,140 @@
     "sha1": "437ece3019d34516b7f9cc92271240fcb06d0d06"
    }
   ]
+ },
+ {
+  "name": "label_fischer",
+  "project": "PXD004107",
+  "design": "labelled",
+  "linker": "BS3; BS3-d4",
+  "enzyme": "Trypsin",
+  "fasta": {
+   "file": "db/hsa_ecoli.fasta",
+   "build": "db/HSA-Active.FASTA (the hsa_dilution entry) followed by the reviewed UniProt proteome of E. coli K-12 (UP000000625), an entrapment background: any match that involves an E. coli protein is false",
+   "sha256": "dff3e6e4821cc13f0c6986236a5f205d8abf107f9a2d082c6c17ca9a0fb78942"
+  },
+  "entrapment": "_ECOLI",
+  "reference_channel": 1,
+  "ratio_channel": 2,
+  "search": {
+   "xl": "BS3; BS3-d4",
+   "xl_fdr": 0.1,
+   "rescore": true,
+   "model": "hcd_qexactive_tryp",
+   "compare_xl_fdr": 0.065
+  },
+  "published": {
+   "paper": "Fischer, Chen and Rappsilber, J Proteomics 2013, 88:120-128",
+   "median_log2_ratio": {
+    "manual": {
+     "0": -0.27,
+     "1": 0.99,
+     "2": 1.96
+    },
+    "XiQ": {
+     "0": -0.36,
+     "1": 0.75,
+     "2": 1.81
+    },
+    "MaxQuant": {
+     "0": -0.74,
+     "1": 0.15,
+     "2": 1.19
+    }
+   },
+   "unique_cross_links_per_level": {
+    "0": [
+     17,
+     22,
+     13
+    ],
+    "1": [
+     18,
+     18,
+     21
+    ],
+    "2": [
+     26,
+     34,
+     35
+    ]
+   },
+   "unique_cross_links": 43,
+   "fdr": null
+  },
+  "runs": [
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to1-I",
+    "level": 0,
+    "replicate": "I",
+    "mix": "d0:d4 1:1",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to1-I.raw",
+    "sha1": "64a5aa7745d0d717e4697c3a6d053b62a01d2ea5"
+   },
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to1-II",
+    "level": 0,
+    "replicate": "II",
+    "mix": "d0:d4 1:1",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to1-II.raw",
+    "sha1": "71039b8dd93d29244237013f9dc4ff20266703a8"
+   },
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to1-III",
+    "level": 0,
+    "replicate": "III",
+    "mix": "d0:d4 1:1",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to1-III.raw",
+    "sha1": "70e7cb289fa531709456c7661b7dd378a1128c5c"
+   },
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to2-I",
+    "level": 1,
+    "replicate": "I",
+    "mix": "d0:d4 1:2",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to2-I.raw",
+    "sha1": "9bd6f4fdd54df74996da50b691521e9dd4bc90d8"
+   },
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to2-II",
+    "level": 1,
+    "replicate": "II",
+    "mix": "d0:d4 1:2",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to2-II.raw",
+    "sha1": "c4f2d26ead373a31a3816b0e8c9985235d764e4a"
+   },
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to2-III",
+    "level": 1,
+    "replicate": "III",
+    "mix": "d0:d4 1:2",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to2-III.raw",
+    "sha1": "ddccfc15323875536189325ba52338b8c1286771"
+   },
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to4-I",
+    "level": 2,
+    "replicate": "I",
+    "mix": "d0:d4 1:4",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to4-I.raw",
+    "sha1": "4c6bae351e232e53ce5625a1830f983c92c6bfa0"
+   },
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to4-II",
+    "level": 2,
+    "replicate": "II",
+    "mix": "d0:d4 1:4",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to4-II.raw",
+    "sha1": "33bf093ecebcfd2f2c5212f0def0158953e37432"
+   },
+   {
+    "run": "Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to4-III",
+    "level": 2,
+    "replicate": "III",
+    "mix": "d0:d4 1:4",
+    "url": "https://ftp.pride.ebi.ac.uk/pride/data/archive/2016/05/PXD004107/Fischer_Rappsilber_QCLMS_xHSAd0-d4_1to4-III.raw",
+    "sha1": "566ca4d867bbd43e1c5b2d60e50cd887c2b08cec"
+   }
+  ]
  }
 ]

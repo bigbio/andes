@@ -6,6 +6,72 @@ use std::process::Command;
 use arrow::array::{Array, BooleanArray, Float64Array, StringArray, UInt8Array};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
+/// FNV-1a digest of a label table: its field names and types, then every cell of every row in
+/// file order, with a null tag per cell, floats by their bits and strings by length and bytes.
+/// Schema metadata is left out, so the writer's version string does not enter the digest.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn label_table_digest(path: &Path) -> u64 {
+    use model::hash::{fnv1a64_extend, FNV1A64_OFFSET};
+    let file = File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file).unwrap();
+    let mut h = FNV1A64_OFFSET;
+    for f in builder.schema().fields() {
+        h = fnv1a64_extend(h, format!("{}:{}\t", f.name(), f.data_type()).as_bytes());
+    }
+    h = fnv1a64_extend(h, b"\n");
+    for batch in builder.build().unwrap() {
+        let b = batch.unwrap();
+        for r in 0..b.num_rows() {
+            for col in b.columns() {
+                h = digest_cell(h, col.as_ref(), r);
+            }
+        }
+    }
+    h
+}
+
+/// Feeds one cell into a label-table digest.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn digest_cell(h: u64, col: &dyn Array, r: usize) -> u64 {
+    use arrow::array::Float32Array;
+    use arrow::datatypes::DataType;
+    use model::hash::fnv1a64_extend;
+    if col.is_null(r) {
+        return fnv1a64_extend(h, [0u8]);
+    }
+    let h = fnv1a64_extend(h, [1u8]);
+    let text = |h: u64, s: &str| {
+        fnv1a64_extend(
+            fnv1a64_extend(h, (s.len() as u64).to_le_bytes()),
+            s.as_bytes(),
+        )
+    };
+    let any = col.as_any();
+    match col.data_type() {
+        DataType::Float64 => {
+            let v = any.downcast_ref::<Float64Array>().unwrap().value(r);
+            fnv1a64_extend(h, v.to_bits().to_le_bytes())
+        }
+        DataType::Float32 => {
+            let v = any.downcast_ref::<Float32Array>().unwrap().value(r);
+            fnv1a64_extend(h, v.to_bits().to_le_bytes())
+        }
+        DataType::Utf8 => text(h, any.downcast_ref::<StringArray>().unwrap().value(r)),
+        DataType::Boolean => {
+            let v = any.downcast_ref::<BooleanArray>().unwrap().value(r);
+            fnv1a64_extend(h, [u8::from(v)])
+        }
+        DataType::UInt8 => {
+            let v = any.downcast_ref::<UInt8Array>().unwrap().value(r);
+            fnv1a64_extend(h, v.to_le_bytes())
+        }
+        _ => text(
+            h,
+            &arrow::util::display::array_value_to_string(col, r).unwrap(),
+        ),
+    }
+}
+
 fn fixture(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -67,6 +133,15 @@ fn read_rows(path: &Path) -> Vec<Row> {
     out
 }
 
+/// The silac2 label table (two runs, `--mbr`), digested at the commit that introduced it. A
+/// change to this value is a change to `--label` results.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const SILAC2_LABEL_DIGEST: u64 = 0x149d_1b14_b355_062a;
+
+/// The dimethyl3 label table, digested at the commit that introduced it.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const DIMETHYL3_LABEL_DIGEST: u64 = 0x773a_e044_cd58_e935;
+
 #[test]
 fn silac_duplex_quantifies_matches_and_transfers() {
     let tmp = tempfile::tempdir().unwrap();
@@ -106,6 +181,14 @@ fn silac_duplex_quantifies_matches_and_transfers() {
     let table = tmp.path().join("s.label.parquet");
     let rows = read_rows(&table);
     assert!(!rows.is_empty(), "{log}");
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let digest = label_table_digest(&table);
+        assert_eq!(
+            digest, SILAC2_LABEL_DIGEST,
+            "silac2 label.parquet digest {digest:#018x}"
+        );
+    }
 
     let count = |ch: u8, st: &str| {
         rows.iter()
@@ -254,7 +337,16 @@ fn dimethyl_triplex_learns_shifts_and_unmixes_channels() {
     assert!((offsets[1] + 1.5).abs() < 0.2, "{line}");
     assert!((offsets[2] + 3.0).abs() < 0.2, "{line}");
 
-    let rows = read_rows(&tmp.path().join("d.label.parquet"));
+    let table = tmp.path().join("d.label.parquet");
+    let rows = read_rows(&table);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let digest = label_table_digest(&table);
+        assert_eq!(
+            digest, DIMETHYL3_LABEL_DIGEST,
+            "dimethyl3 label.parquet digest {digest:#018x}"
+        );
+    }
     let count = |ch: u8, st: &str| {
         rows.iter()
             .filter(|r| r.channel == ch && r.status == st)

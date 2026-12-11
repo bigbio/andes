@@ -38,6 +38,16 @@ QUANT_Q_LEVELS = (0.01, 0.05)
 ABSENCE_Q_LEVELS = (0.01, 0.05, 0.1, 0.2, 0.3, 0.5, 1.0)
 NORMALISE_MIN_COMPLETE = 200
 NORMALISE_FALLBACK_SHARE = 0.9
+# The channel column of a labelled table (xlq/table.py), and the separator of a precursor and its
+# channel in a matrix row.
+CHANNEL = "channel"
+CHANNEL_SEP = "#channel="
+# The optional ratio columns of a labelled table (xlq/table.py): the log2 ratio of a row's channel
+# over the table's first channel, and the identification status of each channel.
+LOG2_RATIO = "log2_ratio"
+LOG2_RATIO_BASE_CHANNEL = 1
+CHANNEL_STATUS = "channel_status"
+CHANNEL_IDENTIFIED = "identified"
 
 
 def _quiet(fn):
@@ -50,12 +60,26 @@ def _quiet(fn):
     return wrapper
 
 
+def row_ids(df):
+    """The row of each value in a precursor x run matrix: its precursor or, in a table of a
+    labelled reagent family (a `channel` column with values), its precursor and channel.
+
+    The channels of a labelled precursor are separate quantities of one run (light and heavy
+    forms of the cross-link), so they are separate rows, never one cell."""
+    if CHANNEL in df.columns and df[CHANNEL].notna().any():
+        tag = df[CHANNEL].map(lambda c: "" if pd.isna(c) else f"{CHANNEL_SEP}{int(c)}")
+        return df["precursor"].astype(str) + tag
+    return df["precursor"]
+
+
 @_quiet
 def log_matrix(df, runs, rollup="median-polish"):
-    """Residue pair x run log2 matrix (NaN where a run has no value)."""
+    """Residue pair x run log2 matrix (NaN where a run has no value). In a labelled table the
+    channels of a precursor are rows of their own (`row_ids`); `labelled` reads each channel
+    apart."""
     out = {}
     for rp, sub in df.groupby("residue_pair"):
-        P = sub.pivot(index="precursor", columns="run", values="quantity").reindex(columns=runs)
+        P = sub.assign(row=row_ids(sub)).pivot(index="row", columns="run", values="quantity").reindex(columns=runs)
         L = np.log2(P.to_numpy(dtype=float))
         if rollup == "sum":
             s = np.nansum(P.to_numpy(dtype=float), axis=0)
@@ -70,8 +94,9 @@ def log_matrix(df, runs, rollup="median-polish"):
 
 @_quiet
 def precursor_matrix(df, runs):
-    """Precursor x run log2 matrix."""
-    P = df.pivot(index="precursor", columns="run", values="quantity").reindex(columns=runs)
+    """Precursor x run log2 matrix; in a labelled table one row per precursor and channel
+    (`row_ids`)."""
+    P = df.assign(row=row_ids(df)).pivot(index="row", columns="run", values="quantity").reindex(columns=runs)
     return np.log2(P.astype(float))
 
 
@@ -564,3 +589,106 @@ def transfers(df, absent, levels=QUANT_Q_LEVELS):
             for lim in levels
         }
     return out
+
+
+def _rounded(x):
+    return None if x is None or not np.isfinite(x) else round(float(x), 4)
+
+
+def ratio_levels(ratios, level_of, replicate_of):
+    """Per level of a labelled design, the log2 ratios of its runs against the expected one.
+
+    `ratios` has a `run` and a `log2_ratio` column, one row per value (a precursor or a residue
+    pair in a run). Per level: the count, median and interquartile range, the median absolute
+    deviation from the expected log2 ratio, the median of each replicate run, and the range and
+    sample SD of those replicate medians. Over the levels: the least-squares slope and intercept
+    of the level medians, and of the replicate medians, on the expected log2 ratios (1 and 0
+    mean neither compression nor bias)."""
+    r = ratios[np.isfinite(ratios["log2_ratio"].to_numpy(dtype=float))]
+    r = r.assign(level=r["run"].map(level_of))
+    out, medians, rep_points = {}, [], []
+    for lvl in sorted(set(level_of.values())):
+        sub = r[r["level"] == lvl]
+        v = sub["log2_ratio"].to_numpy(dtype=float)
+        reps = {}
+        for run in sorted((x for x in level_of if level_of[x] == lvl), key=lambda x: str(replicate_of[x])):
+            rv = sub.loc[sub["run"] == run, "log2_ratio"].to_numpy(dtype=float)
+            med = float(np.median(rv)) if len(rv) else None
+            reps[str(replicate_of[run])] = {"n": int(len(rv)), "median": _rounded(med)}
+            if med is not None:
+                rep_points.append((lvl, med))
+        rep_meds = [x["median"] for x in reps.values() if x["median"] is not None]
+        med = float(np.median(v)) if len(v) else None
+        if med is not None:
+            medians.append((lvl, med))
+        out[f"{lvl:g}"] = {
+            "expected": lvl,
+            "n": int(len(v)),
+            "median": _rounded(med),
+            "iqr": [_rounded(np.quantile(v, 0.25)), _rounded(np.quantile(v, 0.75))] if len(v) else None,
+            "median_abs_deviation_from_expected": _rounded(np.median(np.abs(v - lvl))) if len(v) else None,
+            "replicates": reps,
+            "replicate_median_range": [min(rep_meds), max(rep_meds)] if rep_meds else None,
+            "replicate_median_sd": _rounded(np.std(rep_meds, ddof=1)) if len(rep_meds) >= MIN_REPLICATES else None,
+        }
+
+    def line(points):
+        if len({x for x, _ in points}) < 2:
+            return None
+        x, y = np.array(points, dtype=float).T
+        slope, intercept = np.polyfit(x, y, 1)
+        return {"slope": _rounded(slope), "intercept": _rounded(intercept), "points": int(len(points))}
+
+    return {"levels": out, "fit_level_medians": line(medians), "fit_replicate_medians": line(rep_points)}
+
+
+@_quiet
+def labelled(df, runs, level_of, replicate_of, reference_channel, ratio_channel):
+    """The ratios between two channels of a labelled reagent family within each run, against the
+    expected log2 ratio of the run (`level_of`, log2 of `ratio_channel` over
+    `reference_channel`).
+
+    - Precursor: log2 of the two channels' quantities of a precursor in one run, where the
+      table has both.
+    - Residue pair: the median of its precursors' ratios in a run. A ratio is only taken within
+      one precursor: the two channels of a residue pair can be measured in different charges,
+      so a quotient of channel sums or of rolled-up channels is not a ratio.
+
+    Both are summarised per level by `ratio_levels`. The values of each channel are counted per
+    run (`values_per_channel`). A table with a `log2_ratio` column (an andes feature table) says
+    which ratios over its first channel the tool reported. With `reference_channel` 1, a pair
+    whose `ratio_channel` row has none although both quantities are positive (and, with a
+    `channel_status` column, both channels are `identified`) is a ratio the tool withheld: it is
+    not scored and is counted in `ratios_withheld`. A null `log2_ratio` where a channel is not
+    identified only says that the tool took no ratio there, and the pair is scored."""
+    if CHANNEL not in df.columns or (len(df) and not df[CHANNEL].notna().any()):
+        raise ValueError("a labelled design needs a table with a `channel` column")
+    ch = pd.to_numeric(df[CHANNEL], errors="coerce")
+    ref, other = df[ch == reference_channel], df[ch == ratio_channel]
+    keys = ["precursor", "run"]
+    reported = LOG2_RATIO in df.columns and reference_channel == LOG2_RATIO_BASE_CHANNEL
+    status = [CHANNEL_STATUS] if reported and CHANNEL_STATUS in df.columns else []
+    ratio_side = other[keys + ["quantity"] + status + ([LOG2_RATIO] if reported else [])]
+    both = ref[keys + ["quantity"] + status].merge(ratio_side, on=keys, suffixes=("_ref", "_ratio"))
+    withheld = pd.Series(False, index=both.index)
+    if reported:
+        withheld = (both[LOG2_RATIO].isna() & (both["quantity_ref"].astype(float) > 0)
+                    & (both["quantity_ratio"].astype(float) > 0))
+        for side in ("_ref", "_ratio") if status else ():
+            withheld &= both[CHANNEL_STATUS + side] == CHANNEL_IDENTIFIED
+    both = both[~withheld]
+    precursor = both.assign(log2_ratio=np.log2(both["quantity_ratio"].astype(float) / both["quantity_ref"].astype(float)))
+    precursor = precursor.merge(ref[keys + ["residue_pair"]], on=keys)
+    rp = precursor.groupby(["residue_pair", "run"], as_index=False)["log2_ratio"].median()
+    counts = {str(c): {r: int(n) for r, n in df[ch == c].groupby("run").size().reindex(runs, fill_value=0).items()}
+              for c in (reference_channel, ratio_channel)}
+    return {
+        "reference_channel": reference_channel,
+        "ratio_channel": ratio_channel,
+        "values_per_channel": counts,
+        "ratios_withheld": int(withheld.sum()),
+        "precursor": dict(ratio_levels(precursor, level_of, replicate_of),
+                          precursors=int(precursor["precursor"].nunique()), values=int(len(precursor))),
+        "residue_pair": dict(ratio_levels(rp, level_of, replicate_of),
+                             residue_pairs=int(rp["residue_pair"].nunique()), values=int(len(rp))),
+    }

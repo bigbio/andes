@@ -4,7 +4,7 @@
 use model::crosslinkers::Reagent;
 
 use super::{custom, resolve_label_of, XlDecl};
-use crate::crosslinker::{labelled_family, Crosslinker};
+use crate::crosslinker::{family, label_families, Crosslinker};
 
 const LIGHT: &str = "sites: K, Protein N-term\nintact: {composition: H(10) C(8) O(2)}\n";
 const HEAVY: &str = "sites: K, Protein N-term\nintact: {composition: H(6) 2H(4) C(8) O(2)}\n";
@@ -25,8 +25,12 @@ fn declared(mut linkers: Vec<Crosslinker>) -> Vec<Crosslinker> {
     linkers
 }
 
+/// The first two declared linkers of the first reagent family of `linkers`, and its name.
 fn family_of(linkers: &[Crosslinker]) -> Option<(String, String, String)> {
-    labelled_family(linkers).map(|(a, b, f)| (a.name.clone(), b.name.clone(), f.to_string()))
+    let mut members = label_families(linkers).into_iter().next()?.members;
+    members.sort_unstable();
+    let (a, b) = (&linkers[members[0]], &linkers[members[1]]);
+    Some((a.name.clone(), b.name.clone(), family(a).to_string()))
 }
 
 fn named(a: &str, b: &str, f: &str) -> Option<(String, String, String)> {

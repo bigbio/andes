@@ -4,6 +4,16 @@
 use super::fit::ChannelEnvelope;
 use super::{D_H, HIGHEST_OFFSET, MAX_CHANNELS};
 
+/// 2H enrichment of metabolic deuterium labels (Lys4, Leu3), as a fraction per atom: the default
+/// of --label-2h-enrichment-silac.
+pub const DEFAULT_2H_ENRICHMENT_METABOLIC: f64 = 0.96;
+/// 2H enrichment of chemical deuterium labels and deuterated cross-linker reagents, as a
+/// fraction per atom: the default of --label-2h-enrichment-chemical.
+pub const DEFAULT_2H_ENRICHMENT_CHEMICAL: f64 = 0.99;
+/// 13C and 15N enrichment of heavy labels and of 13C/15N cross-linker reagents, as a fraction
+/// per atom: the default of --label-heavy-enrichment.
+pub const DEFAULT_HEAVY_ENRICHMENT: f64 = 0.99;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Site {
     Residue(u8),
@@ -378,9 +388,9 @@ impl LabelSpec {
         Ok(LabelSpec {
             channels,
             reference: 0,
-            enrichment_2h_metabolic: 0.96,
-            enrichment_2h_chemical: 0.99,
-            enrichment_heavy: 0.99,
+            enrichment_2h_metabolic: DEFAULT_2H_ENRICHMENT_METABOLIC,
+            enrichment_2h_chemical: DEFAULT_2H_ENRICHMENT_CHEMICAL,
+            enrichment_heavy: DEFAULT_HEAVY_ENRICHMENT,
         })
     }
 

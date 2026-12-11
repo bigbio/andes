@@ -10,7 +10,9 @@
      false-transfer rate;
   5. arm filters and run matching, with the cases that must be errors;
   6. the evaluate and published commands on synthetic designs; result files hold no NaN; an
-     arm's own scores, its false-transfer rate included, do not depend on the other arms.
+     arm's own scores, its false-transfer rate included, do not depend on the other arms;
+  7. a labelled design: channels are rows of their own, ratios are taken within one precursor
+     and run, and the checks of xlq.labelled.
 
     python3 tests/test_xlq.py
 """
@@ -28,7 +30,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from xlq import design, evaluate, identified, keys, metrics, pdresult, published, signal, skyline, table  # noqa: E402
+from xlq import design, evaluate, identified, keys, labelled, metrics, pdresult, published, signal, skyline, table  # noqa: E402
 
 PROTEIN = "MAKDEFGKHIKLMNPKQR"
 
@@ -123,6 +125,17 @@ class Table(unittest.TestCase):
         with self.assertRaises(ValueError):
             table.validate(df.assign(evidence="mbr"))
         self.assertEqual(len(table.validate(df.assign(quantity=[0.0, 3.0]))), 1)
+
+    def test_the_channels_of_a_labelled_precursor_are_rows_of_their_own(self):
+        df = long_table([1.0, 2.0], ["a", "b"])
+        two = pd.concat([df.assign(channel=1), df.assign(channel=2)])
+        self.assertEqual(len(table.validate(two)), 4)
+        with self.assertRaisesRegex(ValueError, "precursor, run, channel"):
+            table.validate(pd.concat([two, two.iloc[:1]]))
+        label_free = df.assign(channel=[None, None])
+        self.assertEqual(len(table.validate(label_free)), 2)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            table.validate(pd.concat([label_free, label_free]))
 
     def test_only_accepted_rows_are_the_quantities_of_a_tool(self):
         df = long_table([1.0, 2.0, 3.0], ["a", "b", "c"]).assign(
@@ -918,6 +931,17 @@ class Fetch(unittest.TestCase):
         self.assertEqual(stop.exception.code, 2)
         self.assertIn("unknown dataset(s) hsa_dilutoin", err.getvalue())
 
+    def test_references_are_the_published_entries_with_a_url(self):
+        from unittest import mock
+        from xlq import fetch
+        got = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(fetch, "small", lambda url, path: got.append((url, path))):
+            fetch.main([tmp, "--references-only"])
+        datasets = json.loads((Path(fetch.HERE) / "datasets.json").read_text(encoding="utf-8"))
+        references = {e["url"] for d in datasets for e in d.get("published", {}).values() if isinstance(e, dict) and "url" in e}
+        self.assertTrue(references)
+        self.assertLessEqual(references, {url for url, _ in got})
+
 
 class UnresolvedSites(unittest.TestCase):
     """Accepted values whose link sites are not resolved are not quantities of a residue pair:
@@ -1271,6 +1295,146 @@ class EndToEnd(unittest.TestCase):
         check = r["skyline_document"]["xifdr_psms"]
         self.assertEqual((check["residue_pairs_document"], check["residue_pairs_xifdr"], check["shared"]), (2, 2, 1))
         self.assertEqual(r["skyline_document"]["site_isomers"]["site_isomer_sets"], 1)
+
+
+class Labelled(unittest.TestCase):
+    """A reagent family (light channel 1, heavy channel 2) mixed at known ratios per run."""
+    levels = {"0": 0.0, "1": 1.0, "2": 2.0}
+    runs = [f"m{lvl}_{rep}" for lvl in ("0", "1", "2") for rep in ("I", "II", "III")]
+    level_of = dict(zip(runs, [0.0] * 3 + [1.0] * 3 + [2.0] * 3))
+    replicate_of = dict(zip(runs, ["I", "II", "III"] * 3))
+    bias = -0.4
+
+    def rows(self):
+        """Five residue pairs; each has charge 3 in both channels and charge 4 in the heavy one
+        only, which is louder than charge 3, so a quotient of channel sums would be wrong."""
+        out = []
+        for i in range(5):
+            for r in self.runs:
+                lvl = self.level_of[r]
+                for ch, z, q in ((1, 3, 20.0 + i), (2, 3, 20.0 + i + lvl + self.bias), (2, 4, 23.0 + i)):
+                    out.append({"run": r, "precursor": f"p{i}/{z}", "residue_pair": f"P1:{i} -- P1:{i + 50}",
+                                "quantity": 2 ** q, "evidence": "identified", "channel": ch})
+        return pd.DataFrame(out)
+
+    def test_the_channels_of_a_precursor_are_rows_of_the_matrices(self):
+        df = self.rows()
+        P = metrics.precursor_matrix(df, self.runs)
+        self.assertEqual(len(P), 15)
+        self.assertEqual(sorted(P.index)[:2], ["p0/3#channel=1", "p0/3#channel=2"])
+        self.assertEqual(len(metrics.log_matrix(df, self.runs)), 5)
+        label_free = df[df["channel"] == 1].assign(channel=None)
+        self.assertEqual(list(metrics.precursor_matrix(label_free, self.runs).index)[:1], ["p0/3"])
+
+    def test_ratios_are_taken_within_one_precursor_and_run(self):
+        r = metrics.labelled(self.rows(), self.runs, self.level_of, self.replicate_of, 1, 2)
+        for view in ("precursor", "residue_pair"):
+            for key, lvl in self.levels.items():
+                got = r[view]["levels"][key]
+                self.assertAlmostEqual(got["median"], lvl + self.bias, places=6)
+                self.assertAlmostEqual(got["median_abs_deviation_from_expected"], abs(self.bias), places=6)
+                self.assertEqual(got["replicate_median_sd"], 0.0)
+            fit = r[view]["fit_level_medians"]
+            self.assertAlmostEqual(fit["slope"], 1.0, places=6)
+            self.assertAlmostEqual(fit["intercept"], self.bias, places=6)
+        self.assertEqual((r["precursor"]["values"], r["residue_pair"]["residue_pairs"]), (45, 5))
+        self.assertEqual(r["values_per_channel"]["2"][self.runs[0]], 10)
+
+    def test_a_table_without_channels_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "channel"):
+            metrics.labelled(self.rows().drop(columns="channel"), self.runs, self.level_of, self.replicate_of, 1, 2)
+
+    def test_evaluate_scores_a_labelled_design(self):
+        manifest = [{"name": "toy", "design": "labelled", "reference_channel": 1, "ratio_channel": 2,
+                     "fasta": {"file": "x.fasta"},
+                     "runs": [{"run": r, "level": self.level_of[r], "replicate": self.replicate_of[r]} for r in self.runs]}]
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "m.json").write_text(json.dumps(manifest))
+            self.rows().assign(accepted=True, site_resolved=True).to_csv(Path(tmp, "t.tsv"), sep="\t", index=False)
+            out = Path(tmp, "r.json")
+            with contextlib.redirect_stderr(io.StringIO()):
+                evaluate.main(["--dataset", "toy", "--data", tmp, "--manifest", str(Path(tmp, "m.json")),
+                               "--arm", "a:table:t.tsv", "--out", str(out)])
+            own = strict_json(out.read_text())["arms"]["a"]["own"]
+        self.assertAlmostEqual(own["labelled"]["precursor"]["levels"]["2"]["median"], 2 + self.bias, places=4)
+        self.assertEqual(own["depth"]["precursors"], 10)
+
+    def test_a_ratio_the_tool_withheld_is_not_scored(self):
+        df = self.rows()
+        heavy = (df["channel"] == 2) & (df["precursor"] == "p0/3")
+        df["log2_ratio"] = np.where(heavy & (df["run"] == self.runs[0]), np.nan, np.where(df["channel"] == 2, 1.0, np.nan))
+        r = metrics.labelled(df, self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (44, 1))
+        r = metrics.labelled(df.drop(columns="log2_ratio"), self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
+
+    def test_a_missing_ratio_of_a_channel_that_is_not_identified_is_scored(self):
+        df = self.rows().assign(channel_status="identified")
+        below = (df["channel"] == 2) & (df["precursor"] == "p0/3") & (df["run"] == self.runs[0])
+        df.loc[below, "channel_status"] = "below_detection"
+        df["log2_ratio"] = np.where((df["channel"] == 2) & ~below, 1.0, np.nan)
+        r = metrics.labelled(df, self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
+        r = metrics.labelled(df.assign(channel_status="identified"), self.runs, self.level_of, self.replicate_of, 1, 2)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (44, 1))
+
+    def test_a_ratio_between_two_channels_after_the_first_is_scored(self):
+        df = self.rows().assign(channel=lambda d: d["channel"] + 1, channel_status="identified", log2_ratio=np.nan)
+        r = metrics.labelled(df, self.runs, self.level_of, self.replicate_of, 2, 3)
+        self.assertEqual((r["precursor"]["values"], r["ratios_withheld"]), (45, 0))
+        self.assertAlmostEqual(r["precursor"]["levels"]["2"]["median"], 2 + self.bias, places=6)
+
+    def test_an_empty_common_view_scores_no_ratio(self):
+        dataset = {"design": "labelled", "reference_channel": 1, "ratio_channel": 2,
+                   "runs": [{"run": r, "level": self.level_of[r], "replicate": self.replicate_of[r]} for r in self.runs]}
+        out = evaluate.score(self.rows(), dataset, ".", "median-polish", keep=set())
+        self.assertEqual((out["labelled"]["precursor"]["values"], out["labelled"]["residue_pair"]["values"]), (0, 0))
+        with self.assertRaisesRegex(ValueError, "channel"):
+            metrics.labelled(self.rows().assign(channel=None), self.runs, self.level_of, self.replicate_of, 1, 2)
+
+    def test_an_alignment_without_distinct_reference_times_has_no_fit(self):
+        ident = pd.DataFrame({"site_resolved": True, "elution_group_key": list("abcabc"), "charge": 3,
+                              "run": ["r1"] * 3 + ["r2"] * 3, "t1": [100.0, 100.0, 100.0, 90.0, 95.0, 99.0]})
+        r = labelled.alignment_check(ident)
+        self.assertEqual(r["runs"]["r2"], {"ions": 3, "fit": None})
+        self.assertIsNone(r["median_residual_robust_sd_s"])
+
+    def test_a_se_check_without_a_complete_level_is_rendered_as_unavailable(self):
+        import importlib.util
+        here = Path(__file__).resolve().parents[3]
+        spec = importlib.util.spec_from_file_location("render", here / "render.py")
+        render = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(render)
+        data = json.loads((here / "results" / "xl_quant_label_fischer_andes.json").read_text(encoding="utf-8"))
+        for a in data["arms"].values():
+            a["quantification"]["se_calibration_accepted"] = {"precursor_levels": 0}
+        text = render.xlq_label_checks({"xl_quant_label_fischer_andes": data})
+        self.assertIn("no precursor with a ratio in all 3 runs of a level", text)
+
+    def test_replicate_scatter_against_the_reported_se(self):
+        w = pd.DataFrame({"precursor": ["a"] * 3 + ["b"] * 2, "run": ["r1", "r2", "r3", "r1", "r2"],
+                          "level": [1.0] * 5, "log2_ratio": [0.9, 1.0, 1.1, 1.0, 1.2],
+                          "log2_ratio_se": [0.025, 0.025, 0.025, 0.01, 0.01]})
+        r = labelled.se_calibration(w, pd.Series(True, index=w.index), {"r1": 1.0, "r2": 1.0, "r3": 1.0})
+        self.assertEqual(r["precursor_levels"], 1)
+        self.assertAlmostEqual(r["sd_over_se"]["median"], 4.0, places=4)
+
+    def test_a_ratio_needs_both_channels_identified_not_only_a_value(self):
+        w = pd.DataFrame({"channel_status_1": ["identified", "identified", "not_quantifiable", None],
+                          "channel_status_2": ["identified", "not_quantifiable", "identified", "identified"],
+                          "rt_shift_level": ["ion", "pooled", "pooled", "pooled"]})
+        c = labelled.channel_counts(w)
+        self.assertEqual(c["rows_both_channels_with_value"], 3)
+        self.assertEqual(c["rows_both_channels_identified"], 1)
+        self.assertEqual(c["rt_shift_level"], {"ion": 1, "pooled": 2})
+
+    def test_isotope_envelope_and_peak_clusters(self):
+        small, large = labelled.isotope_shares(1000.0), labelled.isotope_shares(4000.0)
+        self.assertLess(small[3], 0.05)
+        self.assertGreater(large[3], small[3])
+        self.assertGreater(large[4], 0.2)
+        ids = labelled.single_linkage(np.array([100.0, 10.0, 30.0, 500.0]), 92.0)
+        self.assertEqual(ids.tolist(), [0, 0, 0, 1])
 
 
 if __name__ == "__main__":

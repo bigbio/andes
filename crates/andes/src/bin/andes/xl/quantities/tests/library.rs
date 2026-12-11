@@ -231,3 +231,116 @@ fn only_the_sites_of_an_inter_protein_link_get_their_protein_pair_q_value() {
     let q: Vec<Option<f64>> = sites.iter().map(|s| s.protein_pair_q).collect();
     assert_eq!(q, vec![Some(0.004), None, None, None]);
 }
+
+mod labelled {
+    use super::super::super::family::tests::{csm, dss_family, index_of, monolink, peptide, table};
+    use super::*;
+
+    const LINK: SitesOf<'static> = SitesOf {
+        residue_pair: "P:2 -- Q:2",
+        class: "inter",
+        q: 0.01,
+    };
+
+    #[test]
+    fn a_light_and_a_heavy_match_of_one_link_share_its_pair_sites_and_ion() {
+        let f = dss_family();
+        let (a, b) = (peptide(b"AKVLR", &[], None), peptide(b"GKLR", &[], None));
+        let light = table(vec![a.clone(), b.clone()], &f.members[0]);
+        let heavy = table(vec![a.clone(), b.clone()], &f.members[1]);
+        let at = |run: &XlRun| csm(index_of(run, &a), index_of(run, &b), 3);
+        let mut builder = Builder::default();
+        let first = builder.add(&at(&light), &light, Some(&f), LINK, || "P -- Q".into());
+        let second = builder.add(&at(&heavy), &heavy, Some(&f), LINK, || {
+            panic!("the sites of the link are known")
+        });
+        assert_eq!(first, second);
+        let lib = builder.lib;
+        assert_eq!(lib.pairs.len(), 1);
+        assert_eq!(lib.pairs[0].linker, "DSS");
+        assert_eq!(lib.pairs[0].key, "DSS|AKVLR|GKLR");
+        assert_eq!(lib.sites.len(), 1);
+        assert_eq!(lib.sites[0].protein_pair, "P -- Q");
+        assert_eq!(lib.ions.len(), 1);
+        let ion = &lib.ions[0];
+        assert_eq!(ion.channels, family::channel_ions(&a, &b, 3, &f));
+        assert_eq!(ion.mono_mz, ion.channels[0].mono_mz);
+        assert_eq!(ion.envelope, ion.channels[0].envelope);
+        let heavy_ion = lib.traced(0, 1);
+        assert_eq!(heavy_ion.mono_mz, ion.channels[1].mono_mz);
+        assert_eq!(heavy_ion.charge, 3);
+        assert_eq!(lib.traced(0, 0).mono_mz, ion.mono_mz);
+    }
+
+    #[test]
+    fn without_a_family_an_ion_is_its_linker_s_own() {
+        let heavy = linker("DSS-d4");
+        let (a, b) = (peptide(b"AKVLR", &[], None), peptide(b"GKLR", &[], None));
+        let run = table(vec![a.clone(), b.clone()], &heavy);
+        let mut builder = Builder::default();
+        let m = csm(index_of(&run, &a), index_of(&run, &b), 2);
+        builder.add(&m, &run, None, LINK, || "P -- Q".into());
+        let lib = builder.lib;
+        assert_eq!(lib.pairs[0].key, "DSS-d4|AKVLR|GKLR");
+        let ion = &lib.ions[0];
+        assert!(ion.channels.is_empty());
+        let neutral = a.mass() + b.mass() + heavy.intact;
+        assert_eq!(ion.mono_mz, neutral / 2.0 + PROTON);
+        let traced = lib.traced(0, 0);
+        assert_eq!(
+            (traced.mono_mz, traced.envelope, traced.isotope_share),
+            (ion.mono_mz, ion.envelope.as_slice(), ion.isotope_share)
+        );
+        assert_eq!(lib.traced(0, 1).mono_mz, ion.mono_mz);
+    }
+
+    #[test]
+    fn a_match_with_a_monolink_of_the_family_is_dropped_and_counted() {
+        let f = dss_family();
+        let water = monolink("DSS-d4", "DSS-d4:water");
+        let plain = peptide(b"AKVKR", &[], None);
+        let mono = peptide(b"AKVKR", &[3], Some(water));
+        let other = peptide(b"GKLR", &[], None);
+        let peptides = vec![plain.clone(), mono.clone(), other.clone()];
+        let light = table(peptides.clone(), &f.members[0]);
+        let heavy = table(peptides, &f.members[1]);
+        let on = |run: &XlRun, p: &Peptide| csm(index_of(run, p), index_of(run, &other), 3);
+        let mut dropped = Dropped::default();
+        let heavy_plain = on(&heavy, &plain);
+        assert_eq!(
+            dropped.channel(&heavy_plain, 1, &heavy.table, Some(&f)),
+            Some(1)
+        );
+        let light_plain = on(&light, &plain);
+        assert_eq!(
+            dropped.channel(&light_plain, 0, &light.table, Some(&f)),
+            Some(0)
+        );
+        let heavy_mono = on(&heavy, &mono);
+        assert_eq!(
+            dropped.channel(&heavy_mono, 1, &heavy.table, Some(&f)),
+            None
+        );
+        let light_mono = on(&light, &mono);
+        assert_eq!(
+            dropped.channel(&light_mono, 0, &light.table, Some(&f)),
+            None
+        );
+        assert_eq!(
+            dropped,
+            Dropped {
+                multi_unit: 1,
+                mixed_channel: 1
+            }
+        );
+        assert_eq!(dropped.channel(&heavy_mono, 1, &heavy.table, None), Some(0));
+        assert_eq!(
+            dropped,
+            Dropped {
+                multi_unit: 1,
+                mixed_channel: 1
+            },
+            "label-free quantification drops nothing"
+        );
+    }
+}

@@ -39,7 +39,7 @@ use scoring_crate::psm::{
 };
 use smallvec::{smallvec, SmallVec};
 
-use crate::candidates::records::MmapCandidateIndex;
+use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
 use crate::candidates::{expand_base_record, BaseRecordKey, Candidate};
 use crate::fragments::index::ChunkFragmentIndex;
 use crate::index::SearchIndex;
@@ -390,7 +390,52 @@ fn mmap_window_key(spec: &Spectrum, params: &SearchParams) -> MmapWindowKey {
 
 type MmapWindowKey = SmallVec<[(i32, i32); 4]>;
 
-type MmapRecordCache = FxHashMap<BaseRecordKey, Vec<Candidate>>;
+/// What a chunk of spectra searched without a fragment index computes once for all its spectra:
+/// the base records of each of its precursor windows and the expanded forms of those records.
+#[derive(Default)]
+struct MmapRecordCache {
+    /// `base_records_for_nominal_window` of the windows of the chunk, up to
+    /// `MMAP_WINDOW_CACHE_MAX_RECORDS` records (see `run::chunk_window_records`).
+    windows: FxHashMap<(i32, i32), Vec<(IndexRecord, u32)>>,
+    /// The forms of the chunk's base records, up to `MMAP_WINDOW_CACHE_MAX_CANDIDATES` forms.
+    forms: FxHashMap<BaseRecordKey, RecordForms>,
+}
+
+/// The forms of one base record, expanded once for a chunk of spectra, with an index by
+/// nominal residue mass so that a spectrum finds the forms in its precursor windows without
+/// testing every form of the record.
+struct RecordForms {
+    forms: Vec<Candidate>,
+    /// `(nominal residue mass, index in forms)` of every form, in ascending order.
+    by_mass: Vec<(i32, u32)>,
+}
+
+impl RecordForms {
+    fn new(forms: Vec<Candidate>) -> Self {
+        let mut by_mass: Vec<(i32, u32)> = forms
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.peptide.nominal_residue_mass(), i as u32))
+            .collect();
+        by_mass.sort_unstable();
+        RecordForms { forms, by_mass }
+    }
+
+    /// Sets `out` to the indices of the forms whose nominal residue mass lies in any of
+    /// `windows` (inclusive bounds), in the order of `forms`.
+    fn in_windows(&self, windows: &[(i32, i32)], out: &mut Vec<u32>) {
+        out.clear();
+        for &(lo, hi) in windows {
+            let from = self.by_mass.partition_point(|&(m, _)| m < lo);
+            let to = self.by_mass.partition_point(|&(m, _)| m <= hi);
+            if let Some(hits) = self.by_mass.get(from..to) {
+                out.extend(hits.iter().map(|&(_, i)| i));
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+    }
+}
 
 /// Re-calibrates `strong_score_cal` of every PSM of one spectrum against `pool`, the strong
 /// scores retained over every charge the spectrum was searched with. With fewer than two pooled
@@ -408,6 +453,10 @@ fn recalibrate_strong_over_spectrum(queue: &mut TopNQueue, pool: &[f32]) {
 #[cfg(test)]
 #[path = "engine/tests/accumulator.rs"]
 mod accumulator_tests;
+
+#[cfg(test)]
+#[path = "engine/tests/record_forms.rs"]
+mod record_forms_tests;
 
 #[cfg(test)]
 #[path = "engine/tests/per_scan_scorer.rs"]

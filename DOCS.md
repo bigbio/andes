@@ -127,7 +127,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--xl` (advanced) | — | *(off)* | — | Crosslink search into <base>.xl.tsv, linker as Name (sites), e.g. "DSSO"; several as "DSSO; DSBU" (experimental) The linker is written like a modification: a reagent name (DSSO, DSBU or BuUrBu, DSBSO, CDI; non-cleavable DSS or BS3, BS2G or DSG, EGS, DST, DSP or DTSSP, PhoX or DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM, DSA; the isotope-labelled DSS-d4, DSS-d12, BS2G-d4, BS2G-d6 (also as BS3-d4 and so on) and DSA-13C6), its XLMOD accession (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link (Xlink:DSS[138], UNIMOD:1898), then optionally its sites in parentheses: "DSSO (K, S, T, Y, Protein N-term)". Without sites the reagent's usual ones apply (Lys and the protein N-terminus for NHS esters); N-term adds every peptide N-terminus (synthetic peptide libraries), and a heterobifunctional reagent separates its two ends with /. The reagents and their masses (UNIMOD records, or cited compositions for reagents UNIMOD lacks) are the entries of resources/crosslinkers.yaml; a reagent the table lacks is an entry of the same schema in the config file (search.xl). An --sdrf comment[cross-linker] column sets the linker when neither the command line nor the config does. Monolinks are variable modifications, by UNIMOD record or as reagent:quencher (--variable-mods "Xlink:DSSO[176] (K), DSBSO:water (K)"). For an MS-cleavable linker each MS2 is searched for the reporter doublets; the doublet peptide masses and the precursor give the candidate peptide pairs. For a non-cleavable linker the fragment-ion index retrieves one peptide by its fragments that do not carry the link, and its partner is looked up by the remaining precursor mass. Each peptide is scored with the standard scorer carrying the cleaved stub or its partner on the link residue. Writes the best crosslink-spectrum match per spectrum into a pair-aware PIN (<base>.xl.pin; the matches are scored by the pair score, or with --rescore by Percolator, as the score_source column says) and the q-values, from the target-target, target-decoy and decoy-decoy counts split by intra-protein, homotypic (one peptide sequence on both sides, or two peptides linked at the same or the next residue of one protein) and inter-protein links (with --rescore, inter-links with a peptide that has a near-identical copy in another protein go to inter_ambiguous, which gets no q-value) and pooled over the runs, of the matches (<base>.xl.tsv), residue pairs (<base>.xl.residue_pairs.tsv) and protein pairs (<base>.xl.ppi.tsv; inter-links only), with the doublet summary of every spectrum (<base>.xl.doublets.tsv). A residue pair takes the link class of its match with the lowest q-value, a protein pair that of its residue pair with the lowest. | — |
 | `--xl-linear-only` (advanced) | — | *(off)* | — | With --xl: search only linear and monolinked peptides and write their protein groups The search runs with the variable modifications --xl implies (the default ones plus the linker's water-quenched monolink) and no cross-link search; with --rescore it writes <stem>.protein_groups.tsv. | — |
 | `--xl-fdr` (advanced) | fraction | `0.01` | `0..1` | With --xl --lfq: q-value threshold of the quantified cross-links A cross-linked peptide pair is quantified when a target cross-link spectrum match of it has a q-value at or below this, and the residue pair of that match too. The q-values are those of this search (<base>.xl.tsv and <base>.xl.residue_pairs.tsv), or those of --xl-cohort-fdr. With few cross-links, as from one purified protein or complex, the pair score alone accepts little at 1 %: add --rescore, or run `andes cohort xl-fdr` on the search's table first and pass its output as --xl-cohort-fdr. | — |
-| `--xl-cohort-fdr` (advanced) | path | *(off)* | — | With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>` Reads <BASE>.xl.tsv, <BASE>.xl.residue_pairs.tsv and <BASE>.xl.ppi.tsv, which hold the q-values of the matches, residue pairs and protein pairs of all runs together after rescoring. --xl-fdr applies to the q-values of the matches and residue pairs instead of to this search's own; those of the protein pairs are written to the feature table. The runs of that stage must be the --spectrum inputs of this search, searched with the same database and settings. | — |
+| `--xl-cohort-fdr` (advanced) | path | *(off)* | — | With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>` Reads <BASE>.xl.tsv, <BASE>.xl.residue_pairs.tsv and <BASE>.xl.ppi.tsv, which hold the q-values of the matches, residue pairs and protein pairs pooled over all runs. --xl-fdr applies to the q-values of the matches and residue pairs instead of to this search's own; those of the protein pairs are written to the feature table. Intra-links, and inter-links when `andes cohort xl-fdr` was given --database, are rescored when the pooled runs hold enough decoy matches. Homotypic links keep the pair score; so does every class when a run's PIN is missing or the pool has too few decoys, and a class that Percolator cannot rescore (the log of that stage says which). The runs of that stage must be the --spectrum inputs of this search, searched with the same database and settings. | — |
 | `--glyco-species` | — | *(off)* | `human \| mouse \| mouse-large \| high-mannose` | Bundled N-glycan database of --glyco The databases and their attribution: crates/glyco/glycan-db/. | — |
 | `--chimeric-max-coisolated` (advanced) | count | `4` | — | Most co-isolated peptides searched per scan with --chimeric | — |
 | `--chimeric-max-kl` (advanced) | number | `0.3` | `>= 0` | Largest averagine-envelope KL divergence of an accepted co-isolated precursor (--chimeric) Lower is stricter: fewer spurious second peptides. | — |
@@ -138,9 +138,9 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | Flag | Unit | Default | Range | Description | Legacy form |
 |---|---|---|---|---|---|
 | `--tmt` | — | *(off)* | `tmt6 \| tmt10 \| tmt11 \| tmt16 \| tmt18 \| tmt32 \| tmt35 \| itraq4 \| itraq8` | Isobaric reporter-ion quantification with this labelling kit Writes <stem>.tmt.parquet and, with --output-parquet, the QPX quantms.feature.parquet. With --rescore only the PSMs at q <= --psm-fdr are quantified. Also accepted: the plex spellings (tmt10plex) and tmtpro, tmtpro16, tmtpro18, tmtpro32, tmtpro35, in any case. | — |
-| `--lfq` | — | *(off)* | — | Label-free MS1 quantification of the identified precursors Isotope chromatograms are extracted around each identified peptidoform's retention time and integrated. Writes <stem>.lfq.parquet and, with --output-parquet, the QPX quantms.feature.parquet. mzML, Thermo .raw and Bruker .d input (a .d's MS1 frames are summed over ion mobility). With --glyco it quantifies intact glycopeptides instead (see --glyco). With --xl it quantifies the cross-linked peptide pairs instead: the elution peaks of the peptide pairs of the cross-link spectrum matches at --xl-fdr, on their whole isotope envelope, into <base>.xl.features.parquet and <base>.xl.residue_pairs.quant.parquet, with the residue-pair quantities also as a matrix in <base>.xl.residue_pairs.quant.tsv (DOCS.md, cross-link quantification). | — |
+| `--lfq` | — | *(off)* | — | Label-free MS1 quantification of the identified precursors Isotope chromatograms are extracted around each identified peptidoform's retention time and integrated. Writes <stem>.lfq.parquet and, with --output-parquet, the QPX quantms.feature.parquet. mzML, Thermo .raw and Bruker .d input (a .d's MS1 frames are summed over ion mobility). With --glyco it quantifies intact glycopeptides instead (see --glyco). With --xl it quantifies the cross-linked peptide pairs instead: the elution peaks of the peptide pairs of the cross-link spectrum matches at --xl-fdr, on their whole isotope envelope, into <base>.xl.features.parquet and <base>.xl.residue_pairs.quant.parquet, with the residue-pair quantities also as a matrix in <base>.xl.residue_pairs.quant.tsv (DOCS.md, cross-link quantification). When the linkers of --xl are the forms of one isotope-labelled reagent (BS3; BS3-d4), they are the channels of a labelled reagent family: the identified channels of a cross-link are fitted jointly on its MS1 isotope envelope, with log2 ratios against the lightest form; every declared linker must then be a form of that one reagent. | — |
 | `--label` | — | *(off)* | `preset or one bracket per channel` | MS1 labelled-pair quantification (SILAC, dimethyl): a preset or one bracket per channel Presets: silac2, silac3, dimethyl2, dimethyl3. Channels are brackets in increasing mass order, as OpenMS FeatureFinderMultiplex writes them ([][Lys8,Arg10], [Dimethyl0][Dimethyl4][Dimethyl8]); a label is one of Lys4 Lys6 Lys8 Arg6 Arg10 Leu3 Dimethyl0 Dimethyl4 Dimethyl6 Dimethyl8, or <site>+<mass>[:[chem]<n>C<n>N<n>D] with the label's 13C, 15N and 2H atoms (chem: a chemical label that adds atoms; without atoms: a chemical shift of natural atoms). The labels are searched as variable modifications that every labelable site of a peptide carries alike, and each identified peptide is measured in every channel by one joint fit of their MS1 isotope traces; channels without an identification are matched at their exact position (match between channels), and with --mbr peptides are transferred between runs. Writes <stem>.label.parquet. mzML or .raw with high-resolution MS1; not with --lfq or --tmt. | — |
-| `--mbr` | — | *(off)* | — | Match between runs across two or more inputs (needs --rescore, and --lfq, --tmt or --label) Label-free: after the per-run quantification, builds the precursor library, aligns retention times across runs, measures every library precursor in every run and writes <base>.mbr.parquet and <base>.mbr_validation.parquet (with --output-parquet, quantms.feature.parquet holds these rows instead of the per-run features, without the transfers above the threshold). Uses --quant-dir for the per-run tables, or a temporary directory. With --rescore (Percolator) it gives the same result as `andes quant library`, `extract` and `finalize` on the same files and Percolator results. With --tmt: the reporter ions of unidentified MS2 scans at an identified peptide's m/z and aligned retention time are transferred into the runs that lack it, each with an evidence type and a quantification-quality q-value (`quant_q`) in tmt.parquet and the QPX feature view; high-resolution MS2 reporters only (not SPS-MS3 or ion-trap MS2); identified rows are unchanged. With --glyco --lfq: every accepted glycopeptide is measured in each run that did not identify it, around its predicted apex on a retention-time map fitted to the first input on the glycopeptides both runs identified, and the transfers are scored in their own target/decoy competition. Transferred rows say so in the Evidence column of .glyco.lfq.tsv. Details: DOCS.md §9. With --xl --lfq (no --rescore needed): every charge of an elution group of a cross-linked peptide pair is measured in each run where it has no feature, around the retention time that a joint alignment of the runs predicts. The alignment is fitted on the MS1 features of the linear peptides without a variable modification that were identified in the same spectra, and of the cross-links. Each transfer competes with the stronger of two decoy features (the envelope at a shifted mass, and its own isotope traces read with the envelope's shares reordered); its q-value is `quant_q` in <base>.xl.features.parquet and --quant-transfer-fdr the threshold of an accepted quantity. The competition is held within each sample: without --sdrf each run competes alone, and at 0.05 a run needs about 20 transfers, plus 20 per decoy win among them, above some score; replicate injections of one sample should share an SDRF source name. Transfers between fractions or samples are mostly ions that are absent and are expected to fail; the log names up to 5 runs or samples where no transfer reaches the threshold and counts the rest, and --verbose gives a line for each competition. | — |
+| `--mbr` | — | *(off)* | — | Match between runs across two or more inputs (needs --rescore, and --lfq, --tmt or --label) Label-free: after the per-run quantification, builds the precursor library, aligns retention times across runs, measures every library precursor in every run and writes <base>.mbr.parquet and <base>.mbr_validation.parquet (with --output-parquet, quantms.feature.parquet holds these rows instead of the per-run features, without the transfers above the threshold). Uses --quant-dir for the per-run tables, or a temporary directory. With --rescore (Percolator) it gives the same result as `andes quant library`, `extract` and `finalize` on the same files and Percolator results. With --tmt: the reporter ions of unidentified MS2 scans at an identified peptide's m/z and aligned retention time are transferred into the runs that lack it, each with an evidence type and a quantification-quality q-value (`quant_q`) in tmt.parquet and the QPX feature view; high-resolution MS2 reporters only (not SPS-MS3 or ion-trap MS2); identified rows are unchanged. With --glyco --lfq: every accepted glycopeptide is measured in each run that did not identify it, around its predicted apex on a retention-time map fitted to the first input on the glycopeptides both runs identified, and the transfers are scored in their own target/decoy competition. Transferred rows say so in the Evidence column of .glyco.lfq.tsv. Details: DOCS.md §9. With --xl --lfq (no --rescore needed): every charge of an elution group of a cross-linked peptide pair is measured in each run where it has no feature, around the retention time that a joint alignment of the runs predicts. The alignment is fitted on the MS1 features of the linear peptides without a variable modification that were identified in the same spectra, and of the cross-links. Each transfer competes with the stronger of two decoy features (the envelope at a shifted mass, and its own isotope traces read with the envelope's shares reordered); its q-value is `quant_q` in <base>.xl.features.parquet and --quant-transfer-fdr the threshold of an accepted quantity. The competition is held within each sample: without --sdrf each run competes alone, and at 0.05 a run needs about 20 transfers, plus 20 per decoy win among them, above some score; replicate injections of one sample should share an SDRF source name. Transfers between fractions or samples are mostly ions that are absent and are expected to fail; the log names up to 5 runs or samples where no transfer reaches the threshold and counts the rest, and --verbose gives a line for each competition. Not with a labelled reagent family (see --lfq). | — |
 | `--quant-dir` | path | *(off)* | — | Directory of the per-run tables of multi-run quantification For each input: <stem>.ms1.parquet (its MS1 scans, every FAIMS voltage), <stem>.ms2.parquet (its MS2 scans, reduced) and <stem>.quant.parquet (every rank-1 PSM, targets and decoys, unfiltered; with --chimeric also the best PSM of each co-isolated precursor). Input as for --lfq (mzML, .raw or .d); not with MGF or --glyco. | — |
 
 ### Rescoring
@@ -189,8 +189,8 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--label-reference` (advanced) | count | `1` | `>= 1` | Reference channel of the --label ratios, 1-based | — |
 | `--label-arg-pro` (advanced) | — | *(off)* | — | SILAC: fit the heavy proline made from heavy arginine and add it back to its channel Arg6 gives 13C5 Pro and Arg10 13C5 15N1 Pro, fitted as a satellite of each proline-containing peptide's arginine-labelled channels. label.parquet reports the converted fraction. | — |
 | `--label-2h-enrichment-silac` (advanced) | fraction | `0.96` | `0..1` | 2H enrichment of metabolic deuterium labels (Lys4, Leu3) | — |
-| `--label-2h-enrichment-chemical` (advanced) | fraction | `0.99` | `0..1` | 2H enrichment of chemical deuterium labels (dimethyl) | — |
-| `--label-heavy-enrichment` (advanced) | fraction | `0.99` | `0..1` | 13C and 15N enrichment of heavy labels, per atom | — |
+| `--label-2h-enrichment-chemical` (advanced) | fraction | `0.99` | `0..1` | 2H enrichment of chemical deuterium labels (dimethyl, deuterated cross-linker reagents) | — |
+| `--label-heavy-enrichment` (advanced) | fraction | `0.99` | `0..1` | 13C and 15N enrichment of heavy labels and of 13C/15N cross-linker reagents, per atom | — |
 
 ### Glycopeptides
 
@@ -1457,7 +1457,7 @@ See [§7](#7-isobaric-labeling) for the search (label as a fixed mod, TMT model)
 | `--label` | spec | *(off)* | MS1 labelled-pair quantification (SILAC, reductive dimethyl; §10 *Labelled pairs*): a preset (`silac2` = `[][Lys8,Arg10]`, `silac3` = `[][Lys4,Arg6][Lys8,Arg10]`, `dimethyl2` = `[Dimethyl0][Dimethyl4]`, `dimethyl3` = `[Dimethyl0][Dimethyl4][Dimethyl8]`) or one bracket per channel in increasing mass order, in the syntax of OpenMS FeatureFinderMultiplex (labels `Lys4 Lys6 Lys8 Arg6 Arg10 Leu3 Dimethyl0 Dimethyl4 Dimethyl6 Dimethyl8`, or a custom `<site>+<mass>[:<annotation>]`). A custom label's annotation gives its heavy isotopes for the envelope model: 13C, 15N and 2H atoms as `<n>C`, `<n>N`, `<n>D`, which must make up its mass (`K+8.014199:6C2N`), with `chem` first for a chemical label that adds atoms, whose number is estimated from the mass as CH2 units (`Nterm+32.056407:chem4D`, light dimethyl plus 4 2H). Without one, the label is a chemical shift of natural atoms (`Nterm+28.0313`): give the annotation for an isotope label, or its enrichment and lower isotopologues are not modelled. The labels join the search as variable mods that every labelable site of a peptide carries alike; labels count apart from `--max-mods`, up to the most labelled sites a peptide can carry (missed cleavages + 1 for residues the enzyme cleaves after, such as K/R with trypsin; for other residues, such as Leu3, or in a non-specific digest, the most of them in any `--max-length` residues of the database, so that no peptide loses its labelled forms; + 1 for an N-terminal label; the search log reports the bound). Writes `<stem>.label.parquet` (§3f). With `--mbr`, groups are transferred between runs. mzML / `.raw` with high-resolution MS1. Not combined with `--lfq` or `--tmt`. |
 | `--label-reference` | channel | `1` | Reference channel (1-based) of the `--label` log-ratios. |
 | `--label-arg-pro` | flag | off | SILAC: fit the heavy proline cells make from heavy arginine (Arg6 → 13C5 Pro, +5.0168 Da; Arg10 → 13C5 15N1 Pro, +6.0138 Da) as a satellite of every proline-containing peptide's arginine-labelled channels and add it back to the channel; `converted_fraction` in `label.parquet`. Without it, conversion lowers the heavy/light ratios of proline peptides by the converted share. |
-| `--label-2h-enrichment-silac`, `--label-2h-enrichment-chemical`, `--label-heavy-enrichment` | 0..1 | `0.96`, `0.99`, `0.99` | *(advanced)* Per-atom enrichment of metabolic 2H labels (Lys4, Leu3), chemical 2H labels (dimethyl) and 13C/15N labels: the lower isotopologues of each channel's pattern. |
+| `--label-2h-enrichment-silac`, `--label-2h-enrichment-chemical`, `--label-heavy-enrichment` | 0..1 | `0.96`, `0.99`, `0.99` | *(advanced)* Per-atom enrichment of metabolic 2H labels (Lys4, Leu3), chemical 2H labels (dimethyl, and the deuterated forms of a cross-linker reagent with `--xl --lfq`) and 13C/15N labels (also of 13C/15N cross-linker reagents): the lower isotopologues of each channel's pattern. |
 | `--mbr` | flag | off | Match-between-runs across two or more inputs (§10): label-free quantification with `--lfq`, or with `--tmt` the transfer of reporter ions (high-resolution MS2 reporters only; refused for SPS-MS3 and ion-trap MS2; see *Match between runs for reporter ions*). Needs `--rescore`; `--lfq` and `--tmt` are not combined. The label-free form: Writes `<stem>.mbr.parquet` and `<stem>.mbr_validation.parquet`; with `--output-parquet`, `quantms.feature.parquet` holds these rows (without the below-threshold transfers) instead of the per-run features. Uses `--quant-dir`, or a temporary directory removed at exit. With `--rescore` (Percolator), same result as `andes quant library`, `extract` and `finalize` on the same Percolator results. |
 | `--quant-fdr` | 0..1 | `0.01` | Quantification FDR: the q-value cut of the values measured without their own identification (match-between-runs transfers, `--label` channels matched without an identification) and, with `--lfq`, of `accepted` in `lfq.parquet` (target/decoy competition of each feature against its +11 Th twin). Quant-quality q-values, not an identification FDR. Unset, the `--label` channels and transfers, `lfq.parquet` `accepted` and the `--glyco --lfq --mbr` transfers use 0.05 (coarse q-values; see *Rescoring & FDR filtering*). The PSMs quantified, and the PSM q-value at which a run identifies a precursor with `--mbr`, follow `--psm-fdr`. |
 | `--mbr-donor-fdr` | 0..1 | `--psm-fdr` | *(advanced)* Library entry gate (precursor-level): best-PSM-per-precursor target/decoy q-value over the rescored PSM scores of all runs. |
@@ -1929,8 +1929,9 @@ deuterium, so its cross-links elute with their light forms): a table entry names
 composition writes the heavy isotopes as `2H(4)` (also `13C`, `15N` and `18O`), which give
 its mass. The light forms also answer to their `-d0`, `-H12` and `-12C6` names. Listing both forms
 (`--xl "BS3; BS3-d4"`) searches each as its own linker, so each match is assigned to one
-form in the `crosslinker` column; their quantification as light/heavy channels is not
-implemented yet, and `--lfq` refuses a list with two forms of one reagent. A custom
+form in the `crosslinker` column; with `--lfq` the forms are quantified as the channels of one
+labelled reagent family, lightest first (see *Labelled reagent families* under cross-link
+quantification below). A custom
 `search.xl` entry of `--config` names its light form by `label_of` too, by the name, an alias
 or an XLMOD accession of another declared entry or of the table, and the forms of one reagent
 are found among the declared linkers: a custom light entry named `BS3` and `BS3-d4` are two
@@ -2117,9 +2118,11 @@ stops leaves none of them half-written for a later step to read.
 
 `--xl --lfq` quantifies the cross-linked peptide pairs of a search from their MS1 signal, and
 `--mbr` adds the runs that did not identify them. It is label-free and works with any linker
-`--xl` searches, except two forms of one reagent that differ in their isotope labels
-(`BS3; BS3-d4`), which it refuses because it would add the forms of one cross-link up.
-`--rescore` is not needed.
+`--xl` searches. When the declared linkers are the forms of one isotope-labelled reagent
+(`BS3; BS3-d4`), it quantifies them as the channels of a labelled reagent family instead
+(below), and the run log says which mode it is in with one line, for example
+`quantification: labelled reagent family DSS: channel 1 DSS (+138.068 Da), channel 2 DSS-d4
+(+142.093 Da); 2H enrichment 0.99`, or `quantification: label-free`. `--rescore` is not needed.
 
 **What is quantified.** The target cross-link spectrum matches whose own q-value and whose
 residue pair's q-value are both at or below `--xl-fdr` (default 0.01). The q-values are those
@@ -2269,6 +2272,87 @@ row with the best claim keeps it: an identification before a transfer, then the 
 then the apex closer to where it was looked for. The other rows are not accepted and name the
 group that has the peak in `claimed_by`.
 
+**Labelled reagent families.** Two to five forms of one reagent that differ only in their heavy
+isotopes, a light reagent and its deuterated or 13C forms (`BS3; BS3-d4`, `BS3-d4; BS3-d12`,
+`DSA; DSA-13C6`), are a labelled reagent family: a cross-link formed with each form is one
+channel of the same cross-link, as in quantitative cross-linking with isotope-labelled
+cross-linkers [cite:fischer2013_quantitative_xl]. The channels are ordered by the intact mass of
+their form, lightest first, and channel 1 is the reference of the ratios. The search is the
+same as without `--lfq`: each form is searched as its own linker and the q-values are pooled
+over the forms. The per-linker lines of the run log and of `<stem>.statistics.log` (§3d) show
+each form's share of the pooled estimate, since the pooled q-value can hide a higher false
+share in the weaker channel. Then:
+
+- **Channel RT shift.** Deuterated forms elute a little earlier. In each run, every ion
+  identified in channel 1 and in another channel gives that channel one shift, profiled on the
+  run's MS1 with both channels in the envelope model, within 3 elution-peak standard deviations
+  of the difference between the apexes of the ion's own features in the two channels (or of
+  its matches' retention times where a feature's isotope pattern does not fit): the
+  best-scoring channel-1 match and the other channel's match nearest it. An ion gives no shift
+  for a channel when a channel-1 match on another elution peak of the ion, such as another
+  site isomer, lies nearer that channel's match. A channel with
+  20 or more such links in the run takes their median (level `run`). A run with fewer takes the
+  median over the links of all runs of the search when those are 20 or more (level `pooled`),
+  and otherwise keeps 0 (level `none`). The log has one line per run
+  (`run: channel RT shifts: DSS-d4 -2.85 s from 57 links identified in both channels`, or the
+  pooled shift with the links of all runs and of this run). A family without deuterium
+  co-elutes and is not fitted, with one line for the search. The elution groups of a family are
+  formed on channel 1's time. A feature is put there at its ion's own profiled shift when, so
+  shifted, it lies within one elution peak (the full width at half maximum, the grouping gap of
+  one run) of where that shift was profiled, and at the run's shift otherwise. So an ion whose
+  shift was profiled forms one group of its channels even in a run without a run or pooled
+  shift, and another site isomer of the ion keeps its own group. Two groups' claims on one peak
+  are compared there too: the feature of a row, that of its largest channel, counts with its
+  bounds and apex less that channel's shift, so rows whose features are of two channels at one
+  retention time are two peaks when their shifts put them apart. Rows whose features are of
+  one channel are one signal at one m/z, and are one peak where their features overlap either
+  there or as measured.
+- **Joint fit.** Each row, one charge of an elution group in one run, is fitted once over the
+  whole envelope of the cross-link with all channels in the model, each at its shifted apex.
+  A channel is fitted at the ion's own profiled shift (level `ion`) when the ion has one and
+  the row's apex lies within one elution peak of where it was profiled, identified or not;
+  otherwise at the run's shift and level.
+  A channel's envelope comes from the elemental formula of the cross-link with its form's heavy
+  atoms, and its lower isotopologues (one or two label atoms short) from
+  `--label-2h-enrichment-chemical` for 2H and `--label-heavy-enrichment` for 13C and 15N. The
+  log warns when a form puts more than 1 % of its signal on isotopologues three or more label
+  atoms short, which the model leaves out and which that channel then lacks. The channels
+  overlap: a d4 monoisotope is 0.012 Da above the light M+4 (4 ppm at 3 kDa), one centroid
+  on most Orbitrap scans, and the fit tells them apart by their envelopes, not by m/z.
+- **Only identified channels are quantified.** A channel has a value in a row when a match of
+  its form identifies the ion in that run within the row's extraction window, after the
+  match's shift (the ion's own on the elution peak it was profiled at, as for the groups, else
+  the run's). A channel without an identification stays in the fit, so its signal is not
+  read as another channel's, but its row has no status, quantity or ratio. There is no match
+  between channels.
+- **Raw values.** Quantities and ratios are not normalised between channels or runs.
+- **Monolinked species.** Matches that also carry a monolink of a form (the form's own, or that
+  of another form, a mixed species) are not quantified, and are counted in one log line.
+
+`--xl --lfq` refuses, each error naming its flag:
+
+- linkers that hold two families, or a linker that is not a form of the family (`--xl`):
+  declare the forms of one reagent alone;
+- `--mbr`, which is not supported for a family yet;
+- more than 5 forms;
+- a form defined by a mass alone, one with 18O, one whose composition removes heavy isotopes,
+  one whose atoms, counting each heavy isotope as its element, differ from another form's, or
+  a labelled form of a labelled form, declared or bundled (from `--config`);
+- forms more than 26 isotope spacings apart, which one envelope does not span, or less than
+  half a spacing apart;
+- forms k isotope spacings apart when two precursor isotope offsets the search tries differ by
+  k, or when k or -k is itself an offset it tries (`--isotope-error`, 0 to 2 by default, so
+  forms 1 or 2 spacings apart): a precursor of the lighter form picked at the higher offset
+  would also match the heavier form at the lower one, and a monoisotopic precursor of one form
+  would match the other form at offset +k or -k;
+- `--lfq-tol` in Da;
+- an SDRF in which some files lack a form that others declare in `comment[cross-linker]`
+  (`--sdrf`): files that each hold one form are separate samples cross-linked with one
+  reagent each, not a mixed light/heavy pair, and quantifying them as channels of one another
+  would compare samples, not channels. A file of a mixed pair declares every form.
+
+Without `--lfq`, `--xl "BS3; BS3-d4"` searches the forms as before.
+
 **Tables.** `<base>.xl.features.parquet` has one row per charge of an elution group and run
 with `run`, `precursor` (linker, peptides with link sites, charge, and `#n` for the n-th
 elution group of a peptide pair that has several), `residue_pair`,
@@ -2314,8 +2398,74 @@ of the residue pair's site-resolved elution group; null where the run has none),
 `<base>.xl.residue_pairs.quant.tsv` holds the same quantities as a matrix with one column per
 run.
 
+**Tables with a labelled reagent family.** `<base>.xl.features.parquet` (schema 1.3) has one
+row per channel of each charge of an elution group and run, in channel order, with `channel`
+(1-based), `label` (the channel's form), `channel_status`, `channel_q`, `quantity_se`,
+`log2_ratio`, `log2_ratio_se`, `rt_shift_s` and `rt_shift_level`; without a family these
+columns are null and the rows and their values are those of a label-free run. `crosslinker`
+names the family. `mono_mz` and `n_isotopes` are the channel's own. An identified channel takes `scan`, `csm_score`, `n_csms`,
+the feature columns (apex and bounds, `apex_intensity`, `cosine`, `n_isotopes_found`),
+`apex_to_limit` and `apex_to_threshold` from the label-free feature of its best match; a
+channel without an identification has scan 0, `n_csms` 0 and nulls there. `evidence`,
+`quant_q` and `feature_score` stay the row's, so a channel without an identification is
+written with `evidence` `identified` when another channel of its row is: its own evidence is
+`channel_status`, which is `identified` (a match of the channel and a joint fit; the quantity
+can be 0), `not_quantifiable` (a match, but no fit, or an envelope that does not match the
+channel's pattern) or null (no match). `channel_q` is reserved for match between channels and
+always null.
+
+`quantity` is the channel's area in the joint fit: its amplitude times the peak's standard
+deviation times √(2π), proportional to the ions of all of the channel's isotopologues. It is
+comparable between the channels of one row, not with a label-free quantity, which is on the
+scale of the traced isotopes. `accepted` holds when the row is accepted, the channel is
+`identified` and its quantity is above 0. `log2_ratio` is the log2 of the channel's quantity
+over channel 1's in the same row, for channel 2 and up when both are `identified` with a
+quantity above 0, and when the family has no deuterium or the channel's `rt_shift_level` is
+not `none`. `rt_shift_s` is the shift, in seconds from channel 1's apex, at which the joint
+fit placed the channel, and `rt_shift_level` where it was learnt: `ion` (from the precursor's
+own channels in this run), `run`, `pooled` or `none` (0, learnt nowhere); both are null on
+channel 1 and on a row that was not fitted. A deuterated channel at level `none` is fitted as if
+it co-eluted with channel 1; it keeps its status and quantity, but its ratio would be biased,
+so `log2_ratio` and `log2_ratio_se` are null and the log counts these channels. A family
+without deuterium co-elutes by design: its channels have `rt_shift_s` 0 at level `none` and
+keep their ratios. `quantity_se` and `log2_ratio_se` come from the joint fit, the ratio's with
+the covariance of the two amplitudes. Both are conditional on the fitted apex and width, whose
+own uncertainty they leave out, and they cover additive noise only: on synthetic replicates of
+a d4 pair with additive noise, 95 % intervals held 93.5 % of the ratios, but with a 5 % relative
+noise on every peak the ratio's SE was about 4 times smaller than the scatter of the ratios
+and the intervals held 40 %, because the fit takes the noise of each trace from its scans away
+from the peak. Real MS1 intensities carry relative noise, so read `log2_ratio_se` as a lower
+bound, not as a calibrated error.
+
+The feature table carries three metadata keys: `andes.xl_features.channels` (`1: DSS` and
+`2: DSS-d4`, one line each), `andes.xl_features.channel_shifts` (one line per run and channel
+after the first: run, label, shift in seconds, the links it was learnt from, and its level:
+`run` from 20 or more links of the run, `pooled` from 20 or more links of all runs (the links
+are then those of all runs), else `none` with a shift of 0 and the run's links) and
+`andes.xl_features.enrichment` (the 2H and 13C/15N enrichments the envelopes assume). `<base>.xl.residue_pairs.quant.parquet`
+(schema 1.1) has a `label` column and one row per residue pair, run and label, from the
+accepted values of that channel; label-free, `label` is null and there is one row per residue
+pair and run. The matrix `<base>.xl.residue_pairs.quant.tsv` has one column per run and label,
+`{run}:{label}`, run by run. Each channel of a residue pair sums only the charges in which that
+channel was identified (`n_values`), so two channels of one residue pair can sum different
+charges and their quotient is not a ratio; compare channels by `log2_ratio` in the feature
+table, which is taken within one row.
+
 **Limits.** The decisive site margin is calibrated on one cleavable linker (DSSO) and a library
-whose alternative sites are mostly S, T and Y against K. Runs with several FAIMS
+whose alternative sites are mostly S, T and Y against K. Labelled reagent families are tested
+on a synthetic end-to-end fixture and on one real dataset, PXD004107 (HSA cross-linked with
+BS3-d0 and BS3-d4 mixed at d0:d4 1:1, 1:2 and 1:4, three runs each): 102 accepted ratios, 83 of
+them site-resolved, with median log2(d4/d0) -0.44, +0.72 and +1.91 against the expected 0, 1
+and 2. Those numbers are from its arm `L`, which used three non-default settings:
+`--model hcd_qexactive_tryp`, a workaround for the model andes selects for its CID spectra with
+FTMS MS2, `--rescore`, and `--xl-fdr 0.1`, since with these settings no residue pair reaches a
+q-value below 2/31 = 0.0645 (2/28 = 0.0714 without `--rescore`;
+`docs/benchmarks/xl/quant/README.md`, section Labelled reagents; commands in
+`docs/benchmarks/reproduce.md`). The channel status thresholds are those of `--label`, set on
+peptides.
+With a d4 form, a `--lfq-tol` below about 4 ppm for a 3 kDa cross-link (2.3 ppm at 5 kDa) makes
+the heavy monoisotope and the light M+4 separate traces whose windows overlap; keep the
+default. Runs with several FAIMS
 compensation voltages are traced over all voltages together. The benchmark against published
 Skyline quantities is `docs/benchmarks/xl/quant/README.md`.
 
@@ -2535,6 +2685,17 @@ One row per input (`section` `input`: `key` the path, `value` the checksum, `sou
 value when it is a number), stage (`stage_seconds` and `stage_peak_rss_bytes`), count (`count`:
 `number` the count, `fdr` the q-value threshold), model (`model`), software field (`software`),
 the Methods paragraph (`methods`) and reference (`reference`: `number` its citation number).
+
+A cross-link search (`--xl`) writes a `<stem>.statistics.log` of its own, with one section,
+`Cross-link FDR`: the CSM, residue-pair, residue-pair with two or more CSMs, and protein-pair
+lines of the run log (TT, TD and DD per link class at all q-values, q ≤ 5 % and q ≤ 1 %). With
+two or more linkers it adds one line per linker with its TT, TD and DD at each cut and the false
+count the per-class estimate gives it (`CSM DSS-d4: intra q<=5%: TT 66 TD 0 DD 0 (est. FDR 3.0%,
+2 of 66); ...`), then a line naming that estimate: `(max(TD - DD, DD) + 1) / TT`, for homotypic
+links `(TD + DD + 1) / TT`, with a false count of at least 2. The q-values stay pooled over the
+linkers; these lines show a linker, such as the weaker channel of a labelled reagent family,
+whose own false share is above the pool's. A cross-link search has no run summary, run report
+or Parquet twin.
 
 ### 3e. QPX `.idparquet` bundle (`--output-parquet`)
 

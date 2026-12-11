@@ -34,3 +34,9 @@
   year: 2018
   journal: Nature Methods
   doi: 10.1038/nmeth.4643
+- key: fischer2013_quantitative_xl
+  authors: Fischer L, Chen ZA, Rappsilber J
+  title: Quantitative cross-linking/mass spectrometry using isotope-labelled cross-linkers
+  year: 2013
+  journal: Journal of Proteomics
+  doi: 10.1016/j.jprot.2013.03.005

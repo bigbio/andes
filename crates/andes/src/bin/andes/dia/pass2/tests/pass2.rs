@@ -138,7 +138,13 @@ fn windows_without_offsets_leave_no_gap_between_uneven_centres() {
         .iter()
         .zip(&ranges)
         .enumerate()
-        .map(|(k, (&c, &r))| Place { centre: c, iso: r, mobility: None, first: k as u32 })
+        .map(|(k, (&c, &r))| Place {
+            centre: c,
+            iso: r,
+            mobility: None,
+            k0: None,
+            first: k as u32,
+        })
         .collect();
     assert_eq!(window_of(&places, 403.4, f64::NAN), Some(1));
     assert_eq!(window_of(&places, 403.6, f64::NAN), Some(2));
@@ -478,6 +484,8 @@ fn a_one_run_table_keeps_its_fragment_tolerance_without_rows() {
         joint: vec![vec![0.0; 1]; crate::dia::joint::COLUMNS.len()],
         quant: vec![RowQuant::default()],
         frag_ppm: vec![12.5],
+        ms1_window: vec![(10.0, 2)],
+        mobility: None,
     };
     let t = to_table(&noms, &p2);
     assert!(t.is_empty(), "a row without p2_ok is not kept");
@@ -487,6 +495,8 @@ fn a_one_run_table_keeps_its_fragment_tolerance_without_rows() {
         joint: vec![Vec::new(); crate::dia::joint::COLUMNS.len()],
         quant: Vec::new(),
         frag_ppm: vec![9.0],
+        ms1_window: vec![(10.0, 2)],
+        mobility: None,
     };
     assert_eq!(to_table(&[], &none).frag_ppm, Some(9.0));
     let two_runs = Pass2 {

@@ -257,4 +257,56 @@ mod tests {
         assert!(mono_only < 0.95, "got {mono_only}");
         assert_eq!(isotope_cosine(&[0.0; 4], &expected), 0.0);
     }
+
+    fn pep_nominee() -> Nominee {
+        let base = Formula::peptide(b"PEPTIDEK".iter().map(|&r| (r, 0.0)));
+        Nominee {
+            run: 0,
+            charge: 2,
+            decoy: false,
+            prec_mz: base.monoisotopic_mass() / 2.0 + PROTON,
+            pred_rt: 0.0,
+            rt_missing: false,
+            raw_rt: f64::NAN,
+            apex_rt: 0.0,
+            dia_llr: 20.0,
+            mobility: f64::NAN,
+            ions: Vec::new(),
+            seq: "PEPTIDEK".into(),
+            peptide: "-.PEPTIDEK.-".into(),
+            proteins: "P1".into(),
+            spec_id: "s_1_1".into(),
+            xfer: false,
+            confident: false,
+            anchor_rt: f64::NAN,
+        }
+    }
+
+    /// An MS1 run with one scan per second, scan `i` holding `scans[i]`.
+    fn ms1_run(scans: Vec<Vec<(f64, f32)>>) -> Ms1RunIndex {
+        Ms1RunIndex::new(
+            scans
+                .into_iter()
+                .enumerate()
+                .map(|(i, peaks)| model::scan::Ms1Scan {
+                    rt: i as f64,
+                    peaks,
+                    ..Default::default()
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_isotope_envelope_counts_each_scan_once_at_the_run_edge() {
+        let n = pep_nominee();
+        let m1 = n.prec_mz + ISOTOPE / 2.0;
+        let run = ms1_run(vec![vec![(n.prec_mz, 100.0)], vec![(m1, 100.0)], vec![], vec![]]);
+        let cols = ms1_columns(&run, &n, 0.0, &[], &[], 2.0, 10.0, 1);
+        let env = expected_envelope(&n.seq, n.prec_mz, n.charge);
+        let once = isotope_cosine(&[100.0, 100.0, 0.0, 0.0], &env);
+        let twice = isotope_cosine(&[200.0, 100.0, 0.0, 0.0], &env);
+        assert!((cols[4] - once).abs() < 1e-12, "{} vs {once}", cols[4]);
+        assert!((once - twice).abs() > 1e-6);
+    }
 }

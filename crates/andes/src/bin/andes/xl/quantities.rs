@@ -2,12 +2,20 @@
 //! the accepted cross-link spectrum matches, their features in the runs that identified
 //! them, the elution groups those features form across the runs, the transfer of each group
 //! into the runs that lack it (`--mbr`) and the tables.
+//!
+//! When the declared linkers are the forms of one isotope-labelled reagent (`BS3; BS3-d4`),
+//! they are the channels of one cross-link (`family`): the library keys each pair by the
+//! reagent, each ion holds its values in every channel, each match is measured with the
+//! values of its own channel, and each run learns the retention-time shift of every channel
+//! from the first (`labelled`).
 
 mod accept;
 mod align;
 mod claims;
 mod competition;
+mod family;
 mod groups;
+mod labelled;
 mod library;
 mod measure;
 mod samples;
@@ -20,6 +28,7 @@ use model::spectrum::Spectrum;
 use model::stats::{median_mut, Even};
 use model::Tolerance;
 use output::statistics::thousands;
+use quant::label::ChannelStatus;
 use quant::lfq::{FeatureQuant, LfqParams};
 use quant::tdc::{picked_competitions_by, Competition, Pair};
 use search::crosslinks::XlSpectrumResult;
@@ -36,6 +45,8 @@ const MIN_ISOTOPES: usize = 4;
 const MAX_ISOTOPES: usize = 14;
 /// Isotopes computed before the envelope is cut to its coverage.
 const ENVELOPE_ISOTOPES: usize = 28;
+/// The m/z tolerance of the extraction without `--lfq-tol`, in ppm.
+const DEFAULT_TOL_PPM: f64 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Evidence {
@@ -77,6 +88,15 @@ pub(crate) struct Row {
     pub(crate) csm_score: f64,
     pub(crate) n_csms: u32,
     pub(crate) feature: Option<FeatureQuant>,
+    /// The retention-time shift of the channel `feature` was measured in, at its apex
+    /// (`labelled::RunTime::shift`), in seconds: `feature` less this lies on the time of the
+    /// first channel of a labelled reagent family, where its elution group was formed. 0
+    /// without a family, in the first channel, and for a transfer, which is measured in the
+    /// first channel.
+    pub(crate) shift_s: f64,
+    /// The channel of the labelled reagent family `feature` was measured in, at its m/z: 0
+    /// without a family and for a transfer.
+    pub(crate) channel: usize,
     pub(crate) decoy: Option<FeatureQuant>,
     pub(crate) score: Option<f32>,
     pub(crate) q: Option<f64>,
@@ -103,13 +123,16 @@ pub(crate) struct Settings {
     /// (`samples::of_runs`): the runs of one sample share their transfer competition
     /// (`score_rows`). Empty without an SDRF, and then each run competes alone.
     pub(crate) sample_of: Vec<usize>,
+    /// The labelled reagent family whose forms are the channels of each cross-link; `None`
+    /// for label-free quantification.
+    pub(crate) family: Option<family::Family>,
 }
 
 impl Settings {
     fn from_cli(cli: &Cli) -> Self {
         Self {
             params: LfqParams {
-                tol: cli.lfq_tol.unwrap_or(Tolerance::Ppm(10.0)),
+                tol: cli.lfq_tol.unwrap_or(Tolerance::Ppm(DEFAULT_TOL_PPM)),
                 gaussian_width_s: cli.lfq_gaussian_width,
                 min_cosine: cli.lfq_min_cosine as f32,
                 ..LfqParams::default()
@@ -119,6 +142,7 @@ impl Settings {
             transfer_fdr: cli.coarse_transfer_fdr(),
             mbr: cli.mbr,
             sample_of: Vec::new(),
+            family: None,
         }
     }
 
@@ -237,8 +261,19 @@ fn common_time_scale(
     on_linear
 }
 
-/// The features of the matches whose isotope pattern fits; their place on the common time
-/// scale is set once the runs are aligned.
+/// The shift of match `m` with its feature's apex at `apex_rt` (`labelled::RunTime::shift`),
+/// in seconds: 0 without a labelled reagent family and in the first channel.
+fn shift_at(matched: &measure::Matched, m: &library::Match, apex_rt: f64) -> f64 {
+    labelled::RunTime::of(matched, m.run)
+        .shift(m.ion, m.channel, apex_rt)
+        .shift_s
+}
+
+/// The features of the matches whose isotope pattern fits, each apex on the time of the first
+/// channel of its run less the shift of the match at that apex (`labelled::RunTime::shift`: the
+/// ion's own where the apex lies on the elution peak it was profiled at, else the run's or the
+/// pooled one), kept with the peak (`Peak::shift`) so the fit of its row uses the same shift;
+/// their place on the common time scale is set once the runs are aligned.
 fn peaks_of(
     lib: &library::Library,
     matched: &measure::Matched,
@@ -250,11 +285,13 @@ fn peaks_of(
         .enumerate()
         .filter_map(|(i, (m, (feature, _)))| {
             let f = feature.as_ref().filter(|f| settings.fits(f))?;
+            let shift = labelled::RunTime::of(matched, m.run).shift(m.ion, m.channel, f.apex_rt);
             Some(groups::Peak {
                 matched: i,
                 ion: m.ion,
                 run: m.run,
-                rt: f.apex_rt,
+                rt: f.apex_rt - shift.shift_s,
+                shift,
                 time: None,
                 component: None,
                 area: f.area,
@@ -290,6 +327,9 @@ fn identified_rows(
         for &i in &group.members {
             let p = &peaks[i];
             let (feature, decoy) = matched.features[p.matched].clone();
+            let shift_s = feature.as_ref().map_or(0.0, |f| {
+                shift_at(matched, &lib.matches[p.matched], f.apex_rt)
+            });
             let (best, n_csms) = behind
                 .get(&(p.ion, p.run))
                 .copied()
@@ -301,6 +341,8 @@ fn identified_rows(
                 csm_score: lib.matches[best].score,
                 n_csms,
                 feature,
+                shift_s,
+                channel: lib.matches[p.matched].channel,
                 decoy,
                 score: None,
                 q: None,
@@ -311,6 +353,16 @@ fn identified_rows(
         }
     }
     rows
+}
+
+/// The line that says match-between-runs is off, for a search of several runs without `--mbr`;
+/// `None` for one run, and for a labelled reagent family, which `--mbr` does not support
+/// (`family::Family::of`).
+fn mbr_off_hint(settings: &Settings, several: bool) -> Option<&'static str> {
+    (several && !settings.mbr && settings.family.is_none()).then_some(
+        "match-between-runs is off; pass --mbr to measure each cross-link in the runs that did \
+         not identify it",
+    )
 }
 
 /// What the cross-link search hands to quantification.
@@ -347,6 +399,64 @@ fn log_settings(settings: &Settings, cohort: bool) {
     );
 }
 
+/// Logs what the joint fits of the rows (`fits`) give as the `values` of their channels (by
+/// row).
+fn log_channel_values(fits: &[labelled::RowFit], values: &[Vec<labelled::ChannelValue>]) {
+    let n = |keep: &dyn Fn(&labelled::ChannelValue) -> bool| {
+        values.iter().flatten().filter(|v| keep(v)).count()
+    };
+    let count = |keep: &dyn Fn(&labelled::ChannelValue) -> bool| thousands(n(keep));
+    let withheld = n(&|v| v.ratio_withheld);
+    let withheld = if withheld > 0 {
+        format!(
+            " ({} more written without a ratio, as no RT shift of their channel was learnt)",
+            thousands(withheld)
+        )
+    } else {
+        String::new()
+    };
+    log::info!(
+        target: "xl-quant",
+        "{} labelled precursor values fitted jointly; channel values: {} identified, {} \
+         quantified ({} not quantifiable), {} ratios to channel 1{withheld}; {} channels \
+         without an identification written without a value",
+        thousands(fits.iter().filter(|f| f.fit.is_some()).count()),
+        count(&|v| v.status.is_some()),
+        count(&|v| v.status == Some(ChannelStatus::Identified)
+            && v.quantity.is_some_and(|q| q > 0.0)),
+        count(&|v| v.status == Some(ChannelStatus::NotQuantifiable)),
+        count(&|v| v.log2_ratio.is_some()),
+        count(&|v| v.status.is_none())
+    );
+}
+
+/// The linear peptide anchors of every run (see `align::linear_peptides`), with one line on
+/// what their search found and took.
+fn linear_anchors(search: &Search<'_>, runs: &[RunMs1<'_>]) -> Vec<Vec<align::LinearAnchor>> {
+    let t = std::time::Instant::now();
+    let mut searched = 0;
+    let anchors: Vec<Vec<align::LinearAnchor>> = runs
+        .iter()
+        .map(|run| {
+            let (found, n) = align::linear_peptides(search, run);
+            searched += n;
+            found
+        })
+        .collect();
+    let per_run: Vec<usize> = anchors.iter().map(Vec::len).collect();
+    log::info!(
+        target: "xl-quant",
+        "linear peptide anchors for the alignment: {} spectra of {} runs searched, {} to {} \
+         anchors per run [{:.2} s]",
+        thousands(searched),
+        runs.len(),
+        thousands(per_run.iter().copied().min().unwrap_or(0)),
+        thousands(per_run.iter().copied().max().unwrap_or(0)),
+        t.elapsed().as_secs_f64()
+    );
+    anchors
+}
+
 pub(crate) fn run(
     report_base: &Path,
     search: &Search<'_>,
@@ -355,6 +465,7 @@ pub(crate) fn run(
 ) -> Result<(), String> {
     let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
     let mut settings = Settings::from_cli(cli);
+    settings.family = family::Family::of(search.linkers, cli)?;
     let samples = samples::of_runs(cli.sdrf.as_deref(), &run_names)?;
     settings.sample_of = samples.of_run;
     let cohort = match &cli.xl_cohort_fdr {
@@ -371,14 +482,20 @@ pub(crate) fn run(
              hold no rows. --xl-fdr sets the threshold",
             settings.xl_fdr
         );
-        tables::write(report_base, &lib, &[], &[], &run_names, &settings)?;
+        tables::write(&tables::Tables {
+            report_base,
+            lib: &lib,
+            groups: &[],
+            rows: &[],
+            runs: &run_names,
+            settings: &settings,
+            labelled: None,
+        })?;
         return Ok(());
     }
     let several = runs.len() > 1;
-    let anchors: Vec<Vec<align::LinearAnchor>> = if several {
-        runs.iter()
-            .map(|run| align::linear_peptides(search, run))
-            .collect()
+    let anchors = if several {
+        linear_anchors(search, runs)
     } else {
         Vec::new()
     };
@@ -482,19 +599,53 @@ pub(crate) fn run(
         }
         if settings.mbr {
             log::info!(target: "xl-mbr", "--mbr needs two or more runs; nothing to transfer");
-        } else if several {
-            log::info!(
-                target: "xl-mbr",
-                "match-between-runs is off; pass --mbr to measure each cross-link in the runs \
-                 that did not identify it"
-            );
+        } else if let Some(hint) = mbr_off_hint(&settings, several) {
+            log::info!(target: "xl-mbr", "{hint}");
         }
     }
-    let written = tables::write(report_base, &lib, &groups, &rows, &run_names, &settings)?;
-    let n = |evidence: Evidence| {
+    let fits = settings
+        .family
+        .as_ref()
+        .map(|_| {
+            let input = labelled::RowInputs {
+                lib: &lib,
+                matched: &matched,
+                peaks: &peaks,
+                groups: &groups,
+                rows: &rows,
+            };
+            labelled::fit_rows(&input, runs, &settings)
+        })
+        .transpose()?;
+    let written = tables::write(&tables::Tables {
+        report_base,
+        lib: &lib,
+        groups: &groups,
+        rows: &rows,
+        runs: &run_names,
+        settings: &settings,
+        labelled: fits.as_deref().map(|f| (f, &matched)),
+    })?;
+    let values: Option<Vec<Vec<labelled::ChannelValue>>> = fits.as_ref().map(|fits| {
         rows.iter()
+            .zip(fits)
+            .map(|(row, fit)| labelled::channel_values(row, fit, &settings))
+            .collect()
+    });
+    if let (Some(fits), Some(values)) = (&fits, &values) {
+        log_channel_values(fits, values);
+    }
+    let n = |evidence: Evidence| match &values {
+        Some(values) => rows
+            .iter()
+            .zip(values)
+            .filter(|(r, _)| r.spot.evidence == evidence)
+            .map(|(_, v)| v.iter().filter(|v| v.accepted).count())
+            .sum(),
+        None => rows
+            .iter()
             .filter(|r| r.spot.evidence == evidence && accepted(r, &settings))
-            .count()
+            .count(),
     };
     log::info!(
         target: "xl-quant",

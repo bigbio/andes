@@ -800,3 +800,72 @@ fn the_order_key_tells_apart_a_modification_at_another_residue() {
         .collect();
     assert_ne!(keys[0], keys[1]);
 }
+
+#[test]
+fn a_table_kept_for_its_results_reads_the_same_peptides_by_their_new_ids() {
+    let (mut table, pairs) = tie_table(20);
+    let with_csm = |a: u32, b: u32| {
+        let mut r = trial(3, "PEPTIDEK", 10.0, None);
+        if let Some(c) = r.csm.as_mut() {
+            c.alpha.pep = a;
+            c.beta.pep = b;
+        }
+        r
+    };
+    let mut oracle_only = trial(3, "PEPTIDEK", 10.0, None);
+    oracle_only.csm = None;
+    oracle_only.oracle = Some(OracleResult {
+        n_pairs: 1,
+        csm_pair: None,
+        best: Some((pairs[10].0, pairs[2].1, 5.0)),
+        class: None,
+        doublet_support: (false, false),
+    });
+    let mut results = vec![
+        with_csm(pairs[5].0, pairs[3].1),
+        oracle_only,
+        with_csm(pairs[5].0, pairs[5].0),
+        with_csm(pairs[17].1, pairs[0].0),
+    ];
+    let ids = |rs: &[XlSpectrumResult]| -> Vec<u32> {
+        rs.iter()
+            .flat_map(|r| {
+                let csm = r.csm.iter().flat_map(|c| [c.alpha.pep, c.beta.pep]);
+                let oracle = r.oracle.iter().filter_map(|o| o.best);
+                csm.chain(oracle.flat_map(|(i, j, _)| [i, j]))
+            })
+            .collect()
+    };
+    let read = |t: &XlCandidates, rs: &[XlSpectrumResult]| -> Vec<(String, bool, Vec<u32>)> {
+        ids(rs)
+            .into_iter()
+            .map(|i| {
+                let p = &t.peptides()[i as usize];
+                (p.peptide.to_proforma(), p.is_decoy, p.proteins.clone())
+            })
+            .collect()
+    };
+    let before_ids = ids(&results);
+    let before = read(&table, &results);
+    let mut distinct = before_ids.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert!(table.peptides().len() > 20);
+    table.retain_for(&mut results);
+    assert_eq!(read(&table, &results), before);
+    assert_eq!(table.peptides().len(), distinct.len());
+    let moved: Vec<(u32, u32)> = before_ids.into_iter().zip(ids(&results)).collect();
+    for &(a, x) in &moved {
+        for &(b, y) in &moved {
+            assert_eq!(
+                a.cmp(&b),
+                x.cmp(&y),
+                "the new ids keep the order of the old"
+            );
+        }
+    }
+    assert!(!table.has_open_index());
+    for (i, p) in table.peptides().iter().enumerate() {
+        assert_eq!(table.index().mass(i as u32), p.peptide.mass());
+    }
+}

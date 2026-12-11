@@ -622,7 +622,7 @@ fn cut_note(cli: &Cli, pin_index: &search::SearchIndex, fdr: f64, proteoform_fdr
 
 /// The paths of `<stem>.statistics.log` and its Parquet twin `<stem>.statistics.parquet`,
 /// beside the report, and the twin's file name.
-fn report_files(report_base: &Path) -> (PathBuf, String, PathBuf) {
+pub(crate) fn report_files(report_base: &Path) -> (PathBuf, String, PathBuf) {
     let (stem, dir) = report_stem(report_base);
     let parquet_name = format!("{stem}.statistics.parquet");
     (

@@ -14,6 +14,7 @@ fn settings() -> Settings {
         transfer_fdr: 0.05,
         mbr: true,
         sample_of: Vec::new(),
+        family: None,
     }
 }
 
@@ -51,6 +52,8 @@ fn row(evidence: Evidence, target: Option<FeatureQuant>, decoy: Option<FeatureQu
         csm_score: 1.0,
         n_csms: 1,
         feature: target,
+        shift_s: 0.0,
+        channel: 0,
         decoy,
         score: None,
         q: None,
@@ -164,6 +167,7 @@ fn one_ion() -> (Library, Matched) {
         scan,
         score,
         site_margin: f64::INFINITY,
+        channel: 0,
     };
     let lib = Library {
         pairs: vec![Pair {
@@ -178,6 +182,7 @@ fn one_ion() -> (Library, Matched) {
             protein_pair: "P -- P".into(),
             link: "intra",
             q: 0.0,
+            protein_pair_q: None,
         }],
         ions: vec![Ion {
             pair: 0,
@@ -185,6 +190,7 @@ fn one_ion() -> (Library, Matched) {
             mono_mz: 500.0,
             envelope: vec![0.4, 0.3, 0.2, 0.1],
             isotope_share: 1.0,
+            channels: Vec::new(),
         }],
         matches: vec![
             matched(0, 95.0, 11, 3.0),
@@ -210,6 +216,7 @@ fn one_ion() -> (Library, Matched) {
         apex_to_threshold: vec![Some(8.0), Some(1.2), None],
         linear: Vec::new(),
         scales: Vec::new(),
+        shifts: Vec::new(),
     };
     (lib, found)
 }
@@ -259,6 +266,7 @@ fn three_runs(
                 mono_mz: 500.0,
                 envelope: vec![1.0],
                 isotope_share: 1.0,
+                channels: Vec::new(),
             })
             .collect(),
         matches: (0..n)
@@ -271,6 +279,7 @@ fn three_runs(
                     scan: 1,
                     score: 1.0,
                     site_margin: f64::INFINITY,
+                    channel: 0,
                 })
             })
             .collect(),
@@ -285,6 +294,7 @@ fn three_runs(
             ion: m.ion,
             run: m.run,
             rt: 700.0 + 55.0 * m.ion as f64 + OFFSET_S[m.run],
+            shift: labelled::ChannelShift::NONE,
             time: None,
             component: None,
             area: 10.0,
@@ -323,5 +333,27 @@ fn the_time_scale_takes_the_cross_links_when_the_linear_peptides_are_too_few() {
     assert_eq!(
         none.counts.aligned_runs, 0,
         "nothing aligns runs that share too little"
+    );
+}
+
+#[test]
+fn match_between_runs_is_recommended_only_where_it_is_supported() {
+    let label_free = Settings {
+        mbr: false,
+        ..settings()
+    };
+    let hint = mbr_off_hint(&label_free, true);
+    assert!(hint.is_some_and(|h| h.contains("--mbr")), "{hint:?}");
+    assert_eq!(mbr_off_hint(&label_free, false), None, "one run");
+    assert_eq!(mbr_off_hint(&settings(), true), None, "--mbr is on");
+    let labelled = Settings {
+        mbr: false,
+        family: Some(super::labelled::tests::family("BS3", "BS3-d4")),
+        ..settings()
+    };
+    assert_eq!(
+        mbr_off_hint(&labelled, true),
+        None,
+        "a labelled reagent family refuses --mbr"
     );
 }

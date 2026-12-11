@@ -533,6 +533,101 @@ fn report_linker(linker: &Crosslinker) {
     );
 }
 
+/// The largest share of a labelled form's signal, with three or more of its label atoms
+/// unlabelled, that the run accepts without a warning: the channel envelope models up to two.
+const MAX_UNMODELLED_LABEL_SHARE: f64 = 0.01;
+
+/// The heavy-isotope atoms of a reagent: its 2H atoms, and its 13C and 15N atoms together.
+pub(crate) fn label_atoms(linker: &Crosslinker) -> (u32, u32) {
+    linker.composition.map_or((0, 0), |c| {
+        (
+            c.h2.max(0).unsigned_abs(),
+            (c.c13.max(0) + c.n15.max(0)).unsigned_abs(),
+        )
+    })
+}
+
+/// The quantification mode of an `--xl --lfq` run: the channels of the labelled reagent
+/// family among `linkers`, with the enrichments that apply to them, or label-free.
+fn quant_mode_line(linkers: &[Crosslinker], cli: &Cli) -> String {
+    let families = xl::crosslinker::label_families(linkers);
+    let Some(family) = families.first() else {
+        return "quantification: label-free".to_string();
+    };
+    let channels: Vec<String> = family
+        .members
+        .iter()
+        .enumerate()
+        .map(|(k, &i)| {
+            format!(
+                "channel {} {} ({:+.3} Da)",
+                k + 1,
+                linkers[i].name,
+                linkers[i].intact
+            )
+        })
+        .collect();
+    let atoms: Vec<(u32, u32)> = family
+        .members
+        .iter()
+        .map(|&i| label_atoms(&linkers[i]))
+        .collect();
+    let mut line = format!(
+        "quantification: labelled reagent family {}: {}",
+        family.name,
+        channels.join(", ")
+    );
+    if atoms.iter().any(|a| a.0 > 0) {
+        line.push_str(&format!(
+            "; 2H enrichment {}",
+            cli.label_2h_enrichment_chemical
+        ));
+    }
+    if atoms.iter().any(|a| a.1 > 0) {
+        line.push_str(&format!(
+            "; 13C/15N enrichment {}",
+            cli.label_heavy_enrichment
+        ));
+    }
+    line
+}
+
+/// Warns once when a form of the labelled reagent family among `linkers` puts more than
+/// `MAX_UNMODELLED_LABEL_SHARE` of its signal on isotopologues with three or more label atoms
+/// unlabelled, which its channel envelope leaves out.
+fn warn_unmodelled_label_atoms(linkers: &[Crosslinker], cli: &Cli) {
+    let families = xl::crosslinker::label_families(linkers);
+    let Some(family) = families.first() else {
+        return;
+    };
+    let low: Vec<String> = family
+        .members
+        .iter()
+        .filter_map(|&i| {
+            let (h2, heavy) = label_atoms(&linkers[i]);
+            let shares = quant::label::missing_atom_shares(
+                h2,
+                cli.label_2h_enrichment_chemical,
+                heavy,
+                cli.label_heavy_enrichment,
+            );
+            let left_out = 1.0 - shares.iter().sum::<f64>();
+            (left_out > MAX_UNMODELLED_LABEL_SHARE)
+                .then(|| format!("{} {:.1}%", linkers[i].name, 100.0 * left_out))
+        })
+        .collect();
+    if !low.is_empty() {
+        log::warn!(
+            target: "xl",
+            "labelled reagent signal on isotopologues with three or more unlabelled atoms, \
+             which the channel envelope leaves out: {}; those channels are underestimated by \
+             about that share. Check --label-2h-enrichment-chemical and \
+             --label-heavy-enrichment",
+            low.join(", ")
+        );
+    }
+}
+
 pub(crate) fn water_monolink_mods(linker: &Crosslinker) -> Vec<model::Modification> {
     use model::modification::{ModLocation, ResidueSpec};
     let Some(water) = linker
@@ -608,12 +703,16 @@ pub(crate) fn run_xl(
     } else {
         spectra
     };
+    if cli.lfq {
+        log::info!(target: "xl", "{}", quant_mode_line(&linkers, cli));
+        warn_unmodelled_label_atoms(&linkers, cli);
+    }
     let mut runs: Vec<XlRun> = Vec::new();
     let mut results: Vec<XlSpectrumResult> = Vec::new();
     for (li, linker) in linkers.into_iter().enumerate() {
         report_linker(&linker);
         let t = std::time::Instant::now();
-        let table = XlCandidates::from_index(prepared, &linker);
+        let mut table = XlCandidates::from_index(prepared, &linker);
         let n_decoy = table.peptides().iter().filter(|p| p.is_decoy).count();
         log::info!(
             target: "xl",
@@ -627,6 +726,7 @@ pub(crate) fn run_xl(
             },
             t.elapsed().as_secs_f64()
         );
+        crate::memory::release_free_memory();
         let mut cfg = XlConfig::new(linker.clone());
         cfg.oracle_spectra = cli.xl_oracle;
         cfg.charge_by_pair_score = several;
@@ -649,6 +749,8 @@ pub(crate) fn run_xl(
         for r in found.iter_mut() {
             r.linker = li;
         }
+        table.retain_for(&mut found);
+        crate::memory::release_free_memory();
         runs.push(XlRun { linker, table });
         if li == 0 {
             results = found;
@@ -720,6 +822,30 @@ pub(crate) fn run_xl(
     let scores = crate::xl::rescoring::rescore_search(cli, &pin_path, &results, &runs, prepared)?;
     let levels = crate::xl::fdr::roll_up(&results, &scores.score, &scores.link, &runs, prepared);
     crate::xl::fdr::report_levels(&levels);
+    let linker_lines = if runs.len() > 1 {
+        crate::xl::fdr::linker_lines(
+            levels
+                .csm_items
+                .iter()
+                .zip(&levels.csm_rows)
+                .zip(&levels.csm_q)
+                .map(|((it, &row), q)| {
+                    (
+                        runs[results[row].linker].linker.name.as_str(),
+                        it.class,
+                        it.link,
+                        *q,
+                    )
+                }),
+        )
+    } else {
+        Vec::new()
+    };
+    for line in &linker_lines {
+        log::info!(target: "xl", "{line}");
+    }
+    let (stats_path, _, _) = crate::search::report_files(report_base);
+    crate::xl::fdr::write_fdr_statistics(&stats_path, &levels, &linker_lines);
     let mut q = vec![None; results.len()];
     for (&row, v) in levels.csm_rows.iter().zip(&levels.csm_q) {
         q[row] = *v;
@@ -1083,5 +1209,46 @@ mod tests {
         assert!(off.0.is_empty());
         assert!(xl_default_variable_mods(Some(&off), std::slice::from_ref(&x)).is_none());
         assert!(xl_default_variable_mods(None, &[linker("CDI")]).is_none());
+    }
+
+    fn lfq_cli(extra: &[&str]) -> Cli {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            args: Cli,
+        }
+        let argv = ["andes", "--lfq"].into_iter().chain(extra.iter().copied());
+        Wrap::try_parse_from(argv).unwrap().args
+    }
+
+    #[test]
+    fn the_quantification_mode_names_the_channels_and_their_enrichments() {
+        let line = |xl: &str, extra: &[&str]| {
+            let cli = lfq_cli(extra);
+            quant_mode_line(&crate::cli::parse_xl(xl).unwrap().0, &cli)
+        };
+        assert_eq!(line("DSSO", &[]), "quantification: label-free");
+        assert_eq!(line("DSS; DSSO", &[]), "quantification: label-free");
+        assert_eq!(
+            line("BS3-d4; BS3", &[]),
+            "quantification: labelled reagent family DSS: channel 1 DSS (+138.068 Da), \
+             channel 2 DSS-d4 (+142.093 Da); 2H enrichment 0.99"
+        );
+        let dsa = line(
+            "DSA; DSA-13C6",
+            &[
+                "--label-heavy-enrichment",
+                "0.98",
+                "--label-2h-enrichment-chemical",
+                "0.9",
+            ],
+        );
+        assert!(
+            dsa.starts_with("quantification: labelled reagent family DSA: channel 1 DSA (")
+                && dsa.ends_with("; 13C/15N enrichment 0.98"),
+            "{dsa}"
+        );
+        assert!(!dsa.contains("2H"), "{dsa}");
     }
 }

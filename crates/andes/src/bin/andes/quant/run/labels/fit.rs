@@ -5,6 +5,7 @@ use model::mass::PROTON;
 use quant::label::{
     fit_group, learn_rt_shifts, ChannelFit, FitParams, GroupFit, GroupProbe, LabelSpec, FREE_WIDTHS,
 };
+pub(super) use quant::label::{MIN_SHIFT_PAIRS, MIN_WIDTH_LLR};
 use quant::Ms1RunIndex;
 use rayon::prelude::*;
 
@@ -28,10 +29,8 @@ pub(super) struct Scales {
     pub(super) shifts: Vec<f64>,
 }
 
-pub(super) const MIN_WIDTH_LLR: f64 = 25.0;
 pub(super) const MIN_WIDTH_FITS: usize = 20;
 const MAX_WIDTH_FITS: usize = 500;
-const MIN_SHIFT_PAIRS: usize = 20;
 pub(super) const MIN_NORM_RATIOS: usize = 10;
 pub(super) const N_DECOYS: usize = 4;
 pub(super) const N_TRANSFER_DECOYS: usize = 8;
@@ -100,18 +99,10 @@ pub(super) fn fit_at_identified_profile(
     params: &FitParams,
 ) -> Option<ProfileFit> {
     let n = g.channel_mz.len();
-    let mut shape = probe.clone();
-    shape.free = (0..shape.channel_mz.len())
+    let mask: Vec<bool> = (0..probe.channel_mz.len())
         .map(|k| ids[if k < n { k } else { g.satellites[k - n].0 }].is_some())
         .collect();
-    let (profile, _) = fit_folded(ms1, g, &shape, params)?;
-    let mut pinned = probe.clone();
-    pinned.t_hat = profile.t0;
-    pinned.w_prior = profile.w;
-    pinned.pinned = true;
-    let (mut fit, converted) = fit_folded(ms1, g, &pinned, params)?;
-    fit.rt_z = profile.rt_z;
-    Some(((fit, converted), pinned))
+    quant::label::fit_at_profile(probe, &mask, |p| fit_folded(ms1, g, p, params))
 }
 
 pub(super) fn learn_width(

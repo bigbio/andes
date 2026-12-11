@@ -22,6 +22,10 @@ fn csm_rows_are_read_by_header_and_unscored_rows_skipped() {
     );
     assert_eq!(rows[0].class, xl::decoy::PairClass::TT);
     assert_eq!(rows[1].link, xl::rollup::LinkClass::Homotypic);
+    assert!(
+        rows.iter().all(|r| r.linker.is_none()),
+        "a table without a crosslinker column names no linker"
+    );
     let old = t.path().join("B.xl.tsv");
     std::fs::write(&old, "spectrum\tclass\tlink\tscore\n").unwrap();
     assert!(read_csms(&old, 0, &mut rows)
@@ -193,6 +197,7 @@ fn an_inter_link_with_a_near_copy_in_an_unlisted_protein_is_ambiguous() {
             crate::xl::ambiguity::folded(b),
         ],
         proteins: [vec![pa.to_string()], vec![pb.to_string()]],
+        linker: None,
     };
     let mut rows = vec![
         row("K.TLDEAGHSK.R", "P1", "K.AAAAWWWK.R", "P3"),
@@ -240,6 +245,7 @@ fn a_near_copy_in_a_decoy_protein_leaves_an_inter_link_unambiguous() {
             crate::xl::ambiguity::folded("K.AAAAWWWK.R"),
         ],
         proteins: [vec![pa.to_string()], vec!["P3".to_string()]],
+        linker: None,
     };
     let mut rows = vec![row("K.TLDEAGHSK.R", "P1"), row("K.GGGGYYYK.R", "P4")];
     let n = flag_ambiguous(
@@ -427,6 +433,7 @@ fn each_project_share_is_counted_at_the_pooled_cuts() {
         protein_pair: String::new(),
         peptides: [Vec::new(), Vec::new()],
         proteins: [Vec::new(), Vec::new()],
+        linker: None,
     };
     let csms = vec![
         row("A.r1", TT, Intra),
@@ -470,4 +477,79 @@ fn the_cohort_passes_no_seed_to_the_engine_and_starts_the_members_at_rescore_see
     let run = cohort_rescore_run(&memory, t.path(), 5);
     assert!(run.extra.iter().all(|a| a != "--seed" && a != "-S"));
     assert_eq!(run.seed, 5);
+}
+
+#[test]
+fn the_crosslinker_column_names_each_csms_linker() {
+    let t = tempfile::tempdir().unwrap();
+    let p = t.path().join("A.r1.xl.tsv");
+    std::fs::write(
+        &p,
+        "spectrum\tspec_id\tscore_source\tclass\tlink\tscore\tcrosslinker\tresidue_pair\tprotein_pair\n\
+         A.r1/s1\txl0\tpair\tTT\tinter\t12.5\tBS3\tP1:5 -- P2:9\tP1 -- P2\n\
+         A.r1/s2\txl1\tpair\tTD\tintra\t8.0\tBS3-d4\tP1:5 -- P1:30\tP1 -- P1\n",
+    )
+    .unwrap();
+    let mut rows = Vec::new();
+    assert_eq!(read_csms(&p, 0, &mut rows).unwrap(), (2, 0));
+    assert_eq!(rows[0].linker.as_deref(), Some("BS3"));
+    assert_eq!(rows[1].linker.as_deref(), Some("BS3-d4"));
+}
+
+#[test]
+fn the_cohort_reports_each_named_linker_only_when_two_are_named() {
+    use xl::decoy::PairClass::{TD, TT};
+    use xl::rollup::LinkClass::Intra;
+    let row = |linker: Option<&str>, class, score: f64| CsmRow {
+        run: "A.r1".to_string(),
+        table: 0,
+        spec_id: String::new(),
+        spectrum: String::new(),
+        class,
+        link: Intra,
+        score,
+        score_source: "pair",
+        residue_pair: format!("P1:{score} -- P1:1"),
+        protein_pair: "P1 -- P1".to_string(),
+        peptides: [Vec::new(), Vec::new()],
+        proteins: [Vec::new(), Vec::new()],
+        linker: linker.map(str::to_string),
+    };
+    let levels_of = |csms: &[CsmRow]| {
+        let items = csms
+            .iter()
+            .map(|c| xl::rollup::Item {
+                key: c.residue_pair.clone(),
+                score: c.score,
+                class: c.class,
+                link: c.link,
+                n_csms: 1,
+            })
+            .collect();
+        let ppi = csms.iter().map(|c| c.protein_pair.clone()).collect();
+        crate::xl::fdr::levels_of(items, ppi, (0..csms.len()).collect())
+    };
+    let one = vec![row(Some("BS3"), TT, 10.0), row(None, TT, 9.0)];
+    assert!(cohort_linker_lines(&one, &levels_of(&one)).is_empty());
+    let mut two: Vec<CsmRow> = (0..50)
+        .map(|k| {
+            let linker = if k % 2 == 0 { "BS3" } else { "BS3-d4" };
+            row(Some(linker), TT, 100.0 - k as f64)
+        })
+        .collect();
+    two.push(row(None, TT, 1.0));
+    two.push(row(Some("BS3"), TD, 0.5));
+    let lines = cohort_linker_lines(&two, &levels_of(&two));
+    assert_eq!(
+        lines,
+        vec![
+            "CSM BS3: intra q<=5%: TT 25 TD 1 DD 0 (est. FDR 8.0%, 2 of 25); \
+             intra q<=1%: TT 0 TD 0 DD 0"
+                .to_string(),
+            "CSM BS3-d4: intra q<=5%: TT 25 TD 0 DD 0 (est. FDR 8.0%, 2 of 25); \
+             intra q<=1%: TT 0 TD 0 DD 0"
+                .to_string(),
+        ],
+        "the unnamed CSM counts towards the pooled q-values but towards no linker"
+    );
 }

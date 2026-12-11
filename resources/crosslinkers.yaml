@@ -55,7 +55,7 @@
   source: "Hage et al. 2017, Angew Chem Int Ed 56:14551; XLMOD (zero-length urea: cleavage leaves an isocyanate on one peptide and the free amine on the other)"
 
 - name: DSS
-  aliases: [BS3]
+  aliases: [BS3, DSS-d0, BS3-d0, DSS-H12, BS3-H12]
   xlmod: [XLMOD:02001, XLMOD:02000]
   sites: K, Protein N-term
   intact: {unimod: "Xlink:DSS[138]", composition: H(10) C(8) O(2)}
@@ -66,7 +66,7 @@
   source: UNIMOD
 
 - name: BS2G
-  aliases: [DSG]
+  aliases: [DSG, BS2G-d0, DSG-d0]
   xlmod: [XLMOD:02005, XLMOD:02006]
   sites: K, Protein N-term
   intact: {unimod: "Xlink:BS2G[96]", composition: H(4) C(5) O(2)}
@@ -75,6 +75,74 @@
     - {name: ammonia, unimod: "Xlink:BS2G[113]", composition: H(7) C(5) N O(2)}
     - {name: tris, unimod: "Xlink:BS2G[217]", composition: H(15) C(9) N O(5)}
   source: UNIMOD
+
+- name: DSS-d4
+  aliases: [BS3-d4]
+  xlmod: [XLMOD:02002, XLMOD:02004]
+  label_of: DSS
+  sites: K, Protein N-term
+  intact: {composition: H(6) 2H(4) C(8) O(2)}
+  monolinks:
+    - {name: water, composition: H(8) 2H(4) C(8) O(3)}
+    - {name: ammonia, composition: H(9) 2H(4) C(8) N O(2)}
+    - {name: tris, composition: H(17) 2H(4) C(12) N O(5)}
+  source: "Fischer et al. 2013, J Proteomics 88:120; XLMOD (DSS with four of the twelve suberyl hydrogens deuterated: BS3-d4 is its sulfo form, with the same bridge)"
+
+- name: DSS-d12
+  aliases: [BS3-d12]
+  xlmod: [XLMOD:02003, XLMOD:02063]
+  label_of: DSS
+  sites: K, Protein N-term
+  intact: {composition: H(-2) 2H(12) C(8) O(2)}
+  monolinks:
+    - {name: water, composition: 2H(12) C(8) O(3)}
+    - {name: ammonia, composition: H 2H(12) C(8) N O(2)}
+    - {name: tris, composition: H(9) 2H(12) C(12) N O(5)}
+  source: "Walzthoeni et al. 2015, Nat Methods 12:1185; XLMOD (all twelve suberyl hydrogens deuterated; the bridge loses the two amine hydrogens it links)"
+
+- name: BS2G-d4
+  aliases: [DSG-d4]
+  xlmod: [XLMOD:02008, XLMOD:02007]
+  label_of: BS2G
+  sites: K, Protein N-term
+  intact: {composition: 2H(4) C(5) O(2)}
+  monolinks:
+    - {name: water, composition: H(2) 2H(4) C(5) O(3)}
+    - {name: ammonia, composition: H(3) 2H(4) C(5) N O(2)}
+    - {name: tris, composition: H(11) 2H(4) C(9) N O(5)}
+  source: "Fiala et al. 2020, J Proteomics 218:103716; XLMOD (four of the six glutaryl hydrogens deuterated)"
+
+- name: BS2G-d6
+  aliases: [DSG-d6]
+  xlmod: [XLMOD:02065, XLMOD:02064]
+  label_of: BS2G
+  sites: K, Protein N-term
+  intact: {composition: H(-2) 2H(6) C(5) O(2)}
+  monolinks:
+    - {name: water, composition: 2H(6) C(5) O(3)}
+    - {name: ammonia, composition: H 2H(6) C(5) N O(2)}
+    - {name: tris, composition: H(9) 2H(6) C(9) N O(5)}
+  source: "Fiala et al. 2020, J Proteomics 218:103716; XLMOD (all six glutaryl hydrogens deuterated; XLMOD gives BS2G-d6 the d4 formula and mass, so the composition here is the chemistry's)"
+
+- name: DSA
+  aliases: [DSA-12C6]
+  xlmod: [XLMOD:02043]
+  sites: K, Protein N-term
+  intact: {composition: H(6) C(6) O(2)}
+  monolinks:
+    - {name: water, composition: H(8) C(6) O(3)}
+    - {name: ammonia, composition: H(9) C(6) N O(2)}
+  source: "Teixeira et al. 2019, Nat Commun 10:659; XLMOD (disuccinimidyl adipate: the adipoyl bridge less the two amine hydrogens it links; XLMOD's masses are one electron mass low, so the masses are the compositions')"
+
+- name: DSA-13C6
+  xlmod: [XLMOD:02053]
+  label_of: DSA
+  sites: K, Protein N-term
+  intact: {composition: H(6) 13C(6) O(2)}
+  monolinks:
+    - {name: water, composition: H(8) 13C(6) O(3)}
+    - {name: ammonia, composition: H(9) 13C(6) N O(2)}
+  source: "Teixeira et al. 2019, Nat Commun 10:659; XLMOD (all six adipoyl carbons 13C: no deuterium, so no retention-time shift against DSA)"
 
 - name: EGS
   aliases: [sulfo-EGS]

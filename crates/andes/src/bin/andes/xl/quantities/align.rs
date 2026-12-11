@@ -15,9 +15,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::mass::PROTON;
 use model::peptide::Peptide;
+use model::spectrum::Spectrum;
 use model::stats::{median_mut, Even, MAD_TO_SD};
 use quant::align::{align, AlignParams, Alignment, Observation, RunMap};
+use search::fragments::index::index_order_mass;
 use search::tdc::{qvalues, ScoredLabel};
+use search::PreparedSearch;
 
 use super::groups::{Group, Peak};
 use super::library::{peptide_formula, traced_envelope, Library};
@@ -28,8 +31,10 @@ use crate::quant::run::RunMs1;
 /// A linear peptide is an anchor when its best match in a run is a target at or below this
 /// q-value of the run's target-decoy competition.
 const LINEAR_ANCHOR_Q: f64 = 0.01;
-/// Spectra searched for linear anchors at a time.
-const LINEAR_CHUNK: usize = 4096;
+/// Spectra searched for linear anchors at a time, in order of precursor mass. The candidates
+/// of a chunk's precursor windows are expanded once and kept while the chunk is searched, so a
+/// chunk over a narrow mass range keeps them few.
+const LINEAR_CHUNK: usize = 1024;
 
 /// The anchors a run needs to be aligned, as `quant::align` sets it.
 pub(super) const MIN_ANCHORS: usize = 50;
@@ -73,33 +78,65 @@ fn has_one_form(peptide: &Peptide) -> bool {
         .all(|aa| aa.mod_.is_none_or(|m| m.fixed))
 }
 
-/// The confident linear peptides of one run that have no variable modification, with the
-/// retention times of their matches.
-pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> Vec<LinearAnchor> {
-    let prepared = search.prepared;
-    let spectra = search.spectra.get(run.span.clone()).unwrap_or(&[]);
-    let mut tops: Vec<(LinearKey, f64, u32)> = Vec::new();
-    let mut labels: Vec<ScoredLabel> = Vec::new();
-    for (c, chunk) in spectra.chunks(LINEAR_CHUNK).enumerate() {
-        let offset = run.span.start + c * LINEAR_CHUNK;
-        let queues = prepared.run_chunk_for_top(chunk, offset, prepared.params);
-        for (spec, queue) in chunk.iter().zip(queues) {
-            let (Some(top), Some(rt)) = (queue.peek_top(), spec.rt_seconds) else {
-                continue;
-            };
-            if !rt.is_finite() {
-                continue;
-            }
-            tops.push((
-                (top.tie_key, top.charge_used),
-                rt,
-                top.primary_candidate_idx(),
-            ));
-            labels.push(ScoredLabel {
+/// The top match of one spectrum in the search for linear anchors: its ion, score, whether
+/// it is a decoy, and its candidate.
+struct LinearTop {
+    key: LinearKey,
+    score: f32,
+    is_decoy: bool,
+    candidate: u32,
+}
+
+/// The top linear match of each of `spectra` with a finite retention time, in their order;
+/// `None` for a spectrum without a match or a retention time. The spectra are searched in
+/// order of precursor mass, so the precursor windows of a chunk are close together and their
+/// candidates are expanded once per chunk; a spectrum's matches do not depend on the other
+/// spectra of its chunk. The spectrum indices the queues record are positions in the chunk;
+/// nothing here reads them.
+fn linear_tops(prepared: &PreparedSearch<'_>, spectra: &[Spectrum]) -> Vec<Option<LinearTop>> {
+    let mut order: Vec<usize> = (0..spectra.len())
+        .filter(|&i| spectra[i].rt_seconds.is_some_and(f64::is_finite))
+        .collect();
+    let mass = |i: usize| index_order_mass(&spectra[i]);
+    order.sort_by(|&a, &b| mass(a).total_cmp(&mass(b)).then(a.cmp(&b)));
+    let mut tops: Vec<Option<LinearTop>> = (0..spectra.len()).map(|_| None).collect();
+    for chunk in order.chunks(LINEAR_CHUNK) {
+        let batch: Vec<Spectrum> = chunk.iter().map(|&i| spectra[i].clone()).collect();
+        let queues = prepared.run_chunk_for_top(&batch, 0, prepared.params);
+        for (&i, queue) in chunk.iter().zip(queues) {
+            tops[i] = queue.peek_top().map(|top| LinearTop {
+                key: (top.tie_key, top.charge_used),
                 score: top.score,
                 is_decoy: prepared.candidate_is_decoy(top.primary_candidate_idx()),
+                candidate: top.primary_candidate_idx(),
             });
         }
+    }
+    tops
+}
+
+/// The confident linear peptides of one run that have no variable modification, with the
+/// retention times of their matches, and the number of spectra searched for them.
+pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> (Vec<LinearAnchor>, usize) {
+    let prepared = search.prepared;
+    let spectra = search.spectra.get(run.span.clone()).unwrap_or(&[]);
+    let materialized = prepared.materialized_len();
+    let found = linear_tops(prepared, spectra);
+    let searched = spectra
+        .iter()
+        .filter(|s| s.rt_seconds.is_some_and(f64::is_finite))
+        .count();
+    let mut tops: Vec<(LinearKey, f64, u32)> = Vec::new();
+    let mut labels: Vec<ScoredLabel> = Vec::new();
+    for (spec, top) in spectra.iter().zip(found) {
+        let (Some(top), Some(rt)) = (top, spec.rt_seconds) else {
+            continue;
+        };
+        tops.push((top.key, rt, top.candidate));
+        labels.push(ScoredLabel {
+            score: top.score,
+            is_decoy: top.is_decoy,
+        });
     }
     let q = qvalues(&labels);
     let mut matches: BTreeMap<LinearKey, Vec<(f32, f64, u32)>> = BTreeMap::new();
@@ -111,7 +148,7 @@ pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> Vec<Line
                 .push((label.score, rt, candidate));
         }
     }
-    matches
+    let anchors = matches
         .into_iter()
         .filter_map(|(key, mut found)| {
             found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
@@ -130,7 +167,9 @@ pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> Vec<Line
                 envelope,
             })
         })
-        .collect()
+        .collect();
+    prepared.truncate_materialized(materialized);
+    (anchors, searched)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

@@ -67,6 +67,10 @@ pub struct Reagent {
     pub doublets: Vec<[String; 2]>,
     #[serde(default)]
     pub monolinks: Vec<Part>,
+    /// The reagent this one is an isotope-labelled form of (`DSS-d12` of `DSS`): the same
+    /// chemistry and sites, its atoms partly replaced by heavy isotopes.
+    #[serde(default)]
+    pub label_of: Option<String>,
     #[serde(default)]
     pub source: Option<String>,
 }
@@ -176,7 +180,9 @@ fn monolink_in(table: &ReagentTable, db: &UnimodDb, token: &str) -> Option<Unimo
     }
 }
 
-/// The signed element counts of a composition: `H(-2) O(-1)` removes atoms.
+/// The signed element counts of a composition: `H(-2) O(-1)` removes atoms. The heavy
+/// isotopes of an isotope-labelled reagent are counted apart (`h2` deuterium, `c13`, `n15`,
+/// `o18`): `H(-2) 2H(12) C(8) O(2)` replaces all twelve hydrogens of a suberyl bridge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Elements {
     pub h: i32,
@@ -185,6 +191,10 @@ pub struct Elements {
     pub o: i32,
     pub s: i32,
     pub p: i32,
+    pub h2: i32,
+    pub c13: i32,
+    pub n15: i32,
+    pub o18: i32,
 }
 
 impl Elements {
@@ -195,11 +205,35 @@ impl Elements {
             + f64::from(self.o) * crate::mass::O
             + f64::from(self.s) * crate::mass::S
             + f64::from(self.p) * crate::mass::P
+            + f64::from(self.h2) * crate::mass::H2
+            + f64::from(self.c13) * crate::mass::C13
+            + f64::from(self.n15) * crate::mass::N15
+            + f64::from(self.o18) * crate::mass::O18
+    }
+
+    /// The same atoms with each heavy isotope counted as its element. An isotope-labelled
+    /// reagent and its light form have one natural composition.
+    pub fn natural(&self) -> Elements {
+        Elements {
+            h: self.h + self.h2,
+            c: self.c + self.c13,
+            n: self.n + self.n15,
+            o: self.o + self.o18,
+            s: self.s,
+            p: self.p,
+            ..Elements::default()
+        }
+    }
+
+    /// Whether the composition adds or removes a heavy isotope.
+    pub fn is_labelled(&self) -> bool {
+        self.h2 != 0 || self.c13 != 0 || self.n15 != 0 || self.o18 != 0
     }
 }
 
-/// The element counts of a composition written as `H(10) C(8) O(2)`; `None` for an element
-/// outside H, C, N, O, S and P or a count that is not a whole number.
+/// The element counts of a composition written as `H(10) C(8) O(2)`, with the heavy isotopes
+/// as `2H`, `13C`, `15N` and `18O`; `None` for an atom outside these and H, C, N, O, S and P, or
+/// a count that is not a whole number.
 pub fn composition_elements(composition: &str) -> Option<Elements> {
     let mut e = Elements::default();
     for tok in composition.split_whitespace() {
@@ -217,6 +251,10 @@ pub fn composition_elements(composition: &str) -> Option<Elements> {
             "O" => &mut e.o,
             "S" => &mut e.s,
             "P" => &mut e.p,
+            "2H" => &mut e.h2,
+            "13C" => &mut e.c13,
+            "15N" => &mut e.n15,
+            "18O" => &mut e.o18,
             _ => return None,
         };
         *slot = slot.checked_add(n)?;
@@ -292,6 +330,89 @@ mod tests {
         assert_eq!(composition_elements("H(3) C(8) O(5) P").unwrap().p, 1);
         assert_eq!(composition_elements("H(2) Se"), None);
         assert_eq!(composition_elements("H(1.5)"), None);
+        let d12 = composition_elements("H(-2) 2H(12) C(8) O(2)").unwrap();
+        assert_eq!((d12.h, d12.h2, d12.c), (-2, 12, 8));
+        assert!(d12.is_labelled() && !dss.is_labelled());
+        assert_eq!(d12.natural(), dss);
+        assert!((d12.monoisotopic_mass() - 150.143_400_5).abs() < 1e-6);
+        let heavy = composition_elements("13C(6) C(2) 15N 18O(2)").unwrap();
+        assert_eq!((heavy.c13, heavy.c, heavy.n15, heavy.o18), (6, 2, 1, 2));
+        assert_eq!(
+            (heavy.natural().c, heavy.natural().n, heavy.natural().o),
+            (8, 1, 2)
+        );
+        assert_eq!(composition_elements("Hex"), None);
+    }
+
+    #[test]
+    fn a_labelled_reagent_is_its_light_form_with_heavy_isotopes() {
+        let t = table();
+        let mut n = 0;
+        for heavy in t.reagents.iter().filter(|r| r.label_of.is_some()) {
+            let name = heavy.label_of.as_deref().unwrap_or_default();
+            let light = t
+                .reagents
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap_or_else(|| panic!("{}: label_of {name} is not a reagent", heavy.name));
+            assert!(light.label_of.is_none(), "{}: chained label_of", heavy.name);
+            assert_eq!(heavy.sites, light.sites, "{}: sites", heavy.name);
+            assert!(heavy.stubs.is_empty(), "{}: labelled stubs", heavy.name);
+            let elements =
+                |p: &Part| composition_elements(p.composition.as_deref().unwrap()).unwrap();
+            let (h, l) = (elements(&heavy.intact), elements(&light.intact));
+            assert!(h.is_labelled() && !l.is_labelled(), "{}", heavy.name);
+            assert_eq!(h.natural(), l.natural(), "{}: atoms", heavy.name);
+            assert_eq!(h.o18, 0, "{}: 18O", heavy.name);
+            assert_eq!(
+                heavy.monolinks.len(),
+                light.monolinks.len(),
+                "{}",
+                heavy.name
+            );
+            for (hm, lm) in heavy.monolinks.iter().zip(&light.monolinks) {
+                assert_eq!(hm.name, lm.name, "{}", heavy.name);
+                let (a, b) = (elements(hm), elements(lm));
+                assert_eq!(a.natural(), b.natural(), "{} {}", heavy.name, hm.name);
+                assert_eq!(
+                    (a.h2, a.c13, a.n15),
+                    (h.h2, h.c13, h.n15),
+                    "{} {}: the monolink carries the bridge's label",
+                    heavy.name,
+                    hm.name
+                );
+            }
+            n += 1;
+        }
+        assert_eq!(n, 5, "labelled reagents");
+    }
+
+    /// The masses come from the compositions, with the isotope masses: XLMOD 1.5.4 gives the
+    /// d4 forms the same masses, but writes DSS-d12 as C8 D10 O2, gives BS2G-d6 the formula
+    /// and mass of BS2G-d4, and gives DSA and DSA-13C6 masses one electron mass low. The XLMOD
+    /// and light-form names resolve too.
+    #[test]
+    fn labelled_reagents_have_the_masses_of_their_compositions() {
+        let t = table();
+        let m = |name: &str| mass_of(&t.find(name).unwrap().intact);
+        assert!((m("DSS-d4") - 142.093_186_586).abs() < 1e-6);
+        assert!((m("BS3-d4") - 142.093_186_586).abs() < 1e-6);
+        assert!((m("DSS-d12") - 150.143_400_538).abs() < 1e-6);
+        assert!((m("BS2G-d4") - 100.046_236_376).abs() < 1e-6);
+        assert!((m("DSG-d6") - 102.058_790).abs() < 1e-6);
+        assert!((m("DSS-d4") - m("DSS") - 4.025_107).abs() < 1e-6);
+        assert!((m("DSS-d12") - m("DSS") - 12.075_321).abs() < 1e-6);
+        assert!((m("DSA") - 110.036_779_432).abs() < 1e-6);
+        assert!((m("DSA-13C6") - 116.056_908_458).abs() < 1e-6);
+        assert!((m("DSA-13C6") - m("DSA") - 6.020_129).abs() < 1e-6);
+        assert_eq!(t.find_xlmod("XLMOD:02053").unwrap().name, "DSA-13C6");
+        assert_eq!(t.find("DSA-12C6").unwrap().name, "DSA");
+        assert_eq!(t.find_xlmod("XLMOD:02004").unwrap().name, "DSS-d4");
+        assert_eq!(t.find_xlmod("XLMOD:02065").unwrap().name, "BS2G-d6");
+        for light in ["BS3-d0", "DSS-H12", "bs3-h12"] {
+            assert_eq!(t.find(light).unwrap().name, "DSS", "{light}");
+        }
+        assert_eq!(t.find("DSG-d0").unwrap().name, "BS2G");
     }
 
     #[test]

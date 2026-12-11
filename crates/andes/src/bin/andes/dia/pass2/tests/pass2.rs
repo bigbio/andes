@@ -109,19 +109,37 @@ fn isolation_range_uses_the_offsets_and_falls_back_to_the_window_layout() {
     };
     assert_eq!(isolation_range(&s), Some((587.5, 612.5)));
     assert_eq!(
-        window_range(600.0, isolation_range(&s), Some(4.0)),
-        (587.5, 612.5)
+        window_range(600.0, isolation_range(&s), &[590.0, 600.0, 604.0]),
+        (587.5, 612.5),
+        "explicit offsets stay authoritative"
     );
     s.isolation_upper_offset = None;
     assert_eq!(isolation_range(&s), None);
-    let reach = layout_reach(&[600.0, 610.0, 590.0, 610.0, 630.0, f64::NAN]);
-    assert_eq!(reach, Some(5.0));
-    assert_eq!(window_range(600.0, None, reach), (595.0, 605.0));
-    assert_eq!(layout_reach(&[600.0, 600.0]), None);
+    let layout = [590.0, 600.0, 610.0, 630.0];
+    assert_eq!(window_range(600.0, None, &layout), (595.0, 605.0));
+    assert_eq!(window_range(590.0, None, &layout), (585.0, 595.0), "lower edge");
+    assert_eq!(window_range(630.0, None, &layout), (620.0, 640.0), "upper edge");
     assert_eq!(
-        window_range(600.0, None, None),
+        window_range(600.0, None, &[600.0]),
         (f64::NEG_INFINITY, f64::INFINITY)
     );
+    assert!(window_range(f64::NAN, None, &layout).0.is_nan());
+}
+
+#[test]
+fn windows_without_offsets_leave_no_gap_between_uneven_centres() {
+    let layout = [400.0, 402.0, 405.0];
+    let ranges: Vec<(f64, f64)> = layout.iter().map(|&t| window_range(t, None, &layout)).collect();
+    assert_eq!(ranges, [(399.0, 401.0), (401.0, 403.5), (403.5, 406.5)]);
+    assert!(ranges.windows(2).all(|w| w[0].1 == w[1].0), "adjacent windows meet");
+    let places: Vec<Place> = layout
+        .iter()
+        .zip(&ranges)
+        .enumerate()
+        .map(|(k, (&c, &r))| Place { centre: c, iso: r, mobility: None, first: k as u32 })
+        .collect();
+    assert_eq!(window_of(&places, 403.4, f64::NAN), Some(1));
+    assert_eq!(window_of(&places, 403.6, f64::NAN), Some(2));
 }
 
 fn test_geo_half3() -> Geometry {

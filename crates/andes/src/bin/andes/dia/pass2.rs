@@ -196,7 +196,28 @@ pub(crate) fn confident(n: &Nominee) -> bool {
     !n.xfer && n.confident
 }
 
-/// Marks the confident targets of each run in `noms` using `score` (logged as `name`).
+/// Marks the confident targets of each run in `noms` using `score` (logged as `name`), as
+/// [`mark_confident`] does.
+pub(crate) fn mark_confident_by(noms: &mut [Nominee], score: &[f64], name: &str) {
+    for (run, n, cutoff) in mark_confident(noms, score) {
+        match cutoff {
+            Some(c) => log::info!(
+                target: "dia",
+                "pass 2 confident targets, run {run}: {n} at {name} q <= {CONFIDENT_Q} \
+                 ({name} >= {c:.2})"
+            ),
+            None => log::info!(
+                target: "dia",
+                "pass 2 confident targets, run {run}: {n} at dia_llr > {CONFIDENT_LLR} \
+                 (too few at {name} q <= {CONFIDENT_Q})"
+            ),
+        }
+    }
+}
+
+/// Marks the confident targets of each run in `noms` using `score`; returns, per run in
+/// increasing order, the run, its number of confident targets and its `score` cutoff (`None`
+/// when the run keeps the `dia_llr` fallback).
 ///
 /// Within each run, non-transferred nominees are sorted by `score` descending (decoys first
 /// among equal scores) and given a monotone target-decoy q-value, one per group of equal scores;
@@ -204,11 +225,15 @@ pub(crate) fn confident(n: &Nominee) -> bool {
 /// with `q <= CONFIDENT_Q`. Runs with fewer than [`MIN_CONFIDENT`]
 /// target rows at `q <= CONFIDENT_Q` keep `dia_llr > CONFIDENT_LLR`. Transferred rows, decoys
 /// and rows without a finite `score` (not scored) are never confident and do not compete.
-pub(crate) fn mark_confident_by(noms: &mut [Nominee], score: &[f64], name: &str) {
+pub(crate) fn mark_confident(
+    noms: &mut [Nominee],
+    score: &[f64],
+) -> Vec<(u32, usize, Option<f64>)> {
     let mut by_run: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, n) in noms.iter().enumerate() {
         by_run.entry(n.run).or_default().push(i);
     }
+    let mut out = Vec::with_capacity(by_run.len());
     for (run, rows) in by_run {
         let mut own: Vec<usize> = rows
             .iter()
@@ -262,19 +287,9 @@ pub(crate) fn mark_confident_by(noms: &mut [Nominee], score: &[f64], name: &str)
             row.confident = ok;
             n += usize::from(ok);
         }
-        match cutoff {
-            Some(c) => log::info!(
-                target: "dia",
-                "pass 2 confident targets, run {run}: {n} at {name} q <= {CONFIDENT_Q} \
-                 ({name} >= {c:.2})"
-            ),
-            None => log::info!(
-                target: "dia",
-                "pass 2 confident targets, run {run}: {n} at dia_llr > {CONFIDENT_LLR} \
-                 (too few at {name} q <= {CONFIDENT_Q})"
-            ),
-        }
+        out.push((run, n, cutoff));
     }
+    out
 }
 
 /// A decoy of the run's chance model (presence rates, joint-model decoy sample); transferred

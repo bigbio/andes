@@ -10,7 +10,7 @@ use onnx_infer::predictors::form::{H2O, PROTON};
 
 use crate::dia::rt::PinTable;
 
-use super::{run_windows, CONFIDENT_LLR};
+use super::{confident, run_windows, Nominee};
 use crate::dia::joint::DEFAULT_PRESENT_PPM;
 
 /// The minimum share of a run's confident target nominees a charge needs before other
@@ -78,25 +78,16 @@ pub(super) fn charge_siblings(
     out
 }
 
-/// The (run, charge) pairs supported by the run's confident target nominees: rows of `want`
-/// that are targets with `llr` above [`CONFIDENT_LLR`]. A charge is supported in a run when it
-/// holds at least [`SIBLING_CHARGE_SHARE`] of the run's confident target nominees.
-pub(super) fn supported_charges(
-    table: &PinTable,
-    want: &[usize],
-    llr: &[f64],
-    run_of: &(impl Fn(usize) -> usize + Sync),
-) -> HashSet<(usize, u8)> {
+/// The (run, charge) pairs supported by the run's confident target nominees (`noms`, marked by
+/// [`super::mark_confident`] from the run's first-pass `dia_llr`, the same membership pass 2
+/// starts from). A charge is supported in a run when it holds at least
+/// [`SIBLING_CHARGE_SHARE`] of the run's confident target nominees.
+pub(super) fn supported_charges(noms: &[Nominee]) -> HashSet<(usize, u8)> {
     let mut per_run: HashMap<usize, (usize, HashMap<u8, usize>)> = HashMap::new();
-    for &i in want {
-        let r = &table.rows[i];
-        let confident = !r.decoy && llr[i] > CONFIDENT_LLR;
-        if !confident {
-            continue;
-        }
-        let (n, by_charge) = per_run.entry(run_of(r.spec as usize)).or_default();
-        *n += 1;
-        *by_charge.entry(r.charge).or_default() += 1;
+    for n in noms.iter().filter(|n| confident(n)) {
+        let (total, by_charge) = per_run.entry(n.run as usize).or_default();
+        *total += 1;
+        *by_charge.entry(n.charge).or_default() += 1;
     }
     let mut out = HashSet::new();
     for (run, (n, by_charge)) in per_run {

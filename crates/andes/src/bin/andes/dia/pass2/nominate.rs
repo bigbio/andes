@@ -102,23 +102,9 @@ pub(crate) fn nominate(
             .map(|&i| (table.rows[i].form, table.rows[i].charge)),
     );
     crate::memory::release_free_memory();
-    let support = supported_charges(table, &want, llr, &run_of);
-    let siblings = charge_siblings(table, &want, &run_of, &isolation_ranges(spectra, run_ends));
-    let siblings = at_supported_charges(table, &want, &run_of, &support, siblings);
-    let pairs = sibling_pairs(table, &want, &siblings, |f, z| predicted.get(f, z).is_some());
-    let values = predictors.predict_ms2(&table.forms, &pairs)?;
-    predicted.extend(&pairs, values);
-    log::info!(
-        target: "dia",
-        "pass 2: {} charge siblings in a window at a supported charge ({}), {} predicted",
-        siblings.len(),
-        charge_support_summary(&support),
-        pairs.len()
-    );
-    let predicted = &*predicted;
     let fields = pin_fields(pin, &want)?;
-    let layout = &predicted.ions;
-    let build = |i: usize, charge: u8, sibling: bool, f: &PinFields| {
+    let build = |predicted: &PredictedMs2, i: usize, charge: u8, sibling: bool, f: &PinFields| {
+        let layout = &predicted.ions;
         let (pred_rt, rt_missing, peptide, proteins, spec_id) = f;
         let r = &table.rows[i];
         let (form, mass) = &table.forms[r.form as usize];
@@ -175,15 +161,34 @@ pub(crate) fn nominate(
             anchor_rt: f64::NAN,
         }
     };
-    let mut out: Vec<Nominee> = want
-        .par_iter()
-        .zip(fields.par_iter())
-        .map(|(&i, f)| build(i, table.rows[i].charge, false, f))
-        .filter(|n| !n.ions.is_empty())
-        .collect();
+    let mut out: Vec<Nominee> = {
+        let predicted = &*predicted;
+        want.par_iter()
+            .zip(fields.par_iter())
+            .map(|(&i, f)| build(predicted, i, table.rows[i].charge, false, f))
+            .filter(|n| !n.ions.is_empty())
+            .collect()
+    };
+    let first_pass: Vec<f64> = out.iter().map(|n| n.dia_llr).collect();
+    super::mark_confident(&mut out, &first_pass);
+    drop(first_pass);
+    let support = supported_charges(&out);
+    let siblings = charge_siblings(table, &want, &run_of, &isolation_ranges(spectra, run_ends));
+    let siblings = at_supported_charges(table, &want, &run_of, &support, siblings);
+    let pairs = sibling_pairs(table, &want, &siblings, |f, z| predicted.get(f, z).is_some());
+    let values = predictors.predict_ms2(&table.forms, &pairs)?;
+    predicted.extend(&pairs, values);
+    log::info!(
+        target: "dia",
+        "pass 2: {} charge siblings in a window at a supported charge ({}), {} predicted",
+        siblings.len(),
+        charge_support_summary(&support),
+        pairs.len()
+    );
+    let predicted = &*predicted;
     let sibs: Vec<Nominee> = siblings
         .par_iter()
-        .map(|&(k, z)| build(want[k], z, true, &fields[k]))
+        .map(|&(k, z)| build(predicted, want[k], z, true, &fields[k]))
         .filter(|n| !n.ions.is_empty())
         .collect();
     let mut by_run: BTreeMap<u32, (usize, usize)> = BTreeMap::new();

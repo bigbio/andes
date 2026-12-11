@@ -834,8 +834,8 @@ fn sibling_pairs_are_predicted_once_across_runs_and_never_when_already_held() {
 
 #[test]
 fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
+    let mut noms: Vec<Nominee> = Vec::new();
     let mut rows = Vec::new();
-    let mut llr = Vec::new();
     let mut push = |spec: u32, charge: u8, decoy: bool, n: usize, l: f64| {
         for _ in 0..n {
             rows.push(crate::dia::rt::PinRow {
@@ -846,7 +846,11 @@ fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
                 score: 0.0,
                 rich_ion_llr: f32::NAN,
             });
-            llr.push(l);
+            noms.push(Nominee {
+                run: spec,
+                charge,
+                ..nominee(decoy, l, vec![(300.0, 1.0)])
+            });
         }
     };
     push(0, 2, false, 199, 20.0);
@@ -860,7 +864,7 @@ fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
     let want: Vec<usize> = (0..table.rows.len()).collect();
     let run_ends = [1usize, 2];
     let run_of = |s: usize| run_ends.partition_point(|&e| e <= s);
-    let support = supported_charges(&table, &want, &llr, &run_of);
+    let support = supported_charges(&noms);
     let expected: std::collections::HashSet<(usize, u8)> =
         [(0, 2), (1, 2), (1, 3)].into_iter().collect();
     assert_eq!(support, expected);
@@ -878,8 +882,30 @@ fn sibling_charges_need_a_share_of_the_runs_confident_targets() {
         at_supported_charges(&table, &want, &run_of, &support, siblings),
         vec![(t0, 2), (d0, 2), (t1, 3), (d1, 3)]
     );
-    assert!(supported_charges(&table, &[], &llr, &run_of).is_empty());
+    assert!(supported_charges(&[]).is_empty());
     assert_eq!(charge_support_summary(&std::collections::HashSet::new()), "none");
+}
+
+#[test]
+fn sibling_charges_follow_the_runs_learned_first_pass_cutoff() {
+    let mut noms: Vec<Nominee> = (0..MIN_CONFIDENT)
+        .map(|_| Nominee { charge: 3, ..nominee(false, 10.0, vec![(300.0, 1.0)]) })
+        .collect();
+    noms.push(nominee(true, -5.0, vec![(300.0, 1.0)]));
+    assert!(supported_charges(&noms).is_empty(), "under the fixed cutoff none is confident");
+    let llr: Vec<f64> = noms.iter().map(|n| n.dia_llr).collect();
+    mark_confident(&mut noms, &llr);
+    assert!(
+        noms.iter().filter(|n| !n.decoy).all(|n| n.confident),
+        "{MIN_CONFIDENT} targets at dia_llr 10 pass q <= {CONFIDENT_Q}, below the fixed \
+         {CONFIDENT_LLR}"
+    );
+    let expected: std::collections::HashSet<(usize, u8)> = [(0, 3)].into_iter().collect();
+    assert_eq!(supported_charges(&noms), expected);
+    let mut few = noms[MIN_CONFIDENT - 10..].to_vec();
+    let llr: Vec<f64> = few.iter().map(|n| n.dia_llr).collect();
+    mark_confident(&mut few, &llr);
+    assert!(supported_charges(&few).is_empty(), "too few at q keep the fixed cutoff");
 }
 
 #[test]

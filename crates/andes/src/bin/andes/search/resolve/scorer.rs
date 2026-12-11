@@ -213,6 +213,7 @@ pub(crate) fn resolve_scoring_model(
         resolved_model_id,
         gbdt_k,
         frag_tol_override,
+        frag_tol_from_flag: frag_tol_override.is_some() && !dia_tol_default,
     })
 }
 

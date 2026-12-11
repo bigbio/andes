@@ -878,7 +878,10 @@ minutes, out of fold by peptidoform) and Percolator runs a second time (+32 / +6
 1 % true FDP on the Astral benchmark). It needs `--predict rt`. On Orbitrap Astral MS2, `--dia`
 searches and scores fragments at 7 ppm unless `--fragment-tol-*` is set: the per-run fragment
 error measurement needs 100 confident PSMs, which a DIA sample rarely yields (+135 / +72 precursors
-at 1 % true FDP against 20 ppm on the Astral benchmark). The PIN is PSM-level; precursor-level FDR
+at 1 % true FDP against 20 ppm on the Astral benchmark). This automatic 7 ppm does not stop the
+measurement: when it succeeds, the DIA co-elution columns and pass 2 match fragments at the run's
+measured offset and learned tolerance, while the first pass keeps scoring at 7 ppm; only a
+`--fragment-tol-*` flag turns the measurement off. The PIN is PSM-level; precursor-level FDR
 is the best PSM per (peptidoform, charge) after target-decoy competition, as in
 `docs/benchmarks/dia/eval_dia.py`. Minimum input size: on subsets of Astral raw01 (retention-time
 segments and isolation-window subsets, reversed and mutated decoys) the precursor q-value at 0.01

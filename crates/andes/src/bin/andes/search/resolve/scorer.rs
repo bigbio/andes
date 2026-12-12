@@ -1,7 +1,7 @@
 //! The scoring model of the run (bundled, trained or given), the retrieval mode and the
 //! model-dependent settings (GBDT truncation, isobaric peak filter).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use model::activation::ActivationMethod;
@@ -9,10 +9,11 @@ use model::InstrumentType;
 use scoring_crate::RankScorer;
 
 use super::{RunInputs, ScoringModel};
-use crate::cli::{Cli, FragmentIndexFlag, Protocol};
+use crate::acquisition::Acquisition;
+use crate::cli::{Cli, FragmentIndexFlag, Fragmentation, Protocol};
 use crate::models::{
     cli_fragment_tol_override, cli_fragmentation_to_activation_opt, load_param_from_store,
-    resolve_metadataless_selection, search_aa_set,
+    peak_checked_instrument, resolve_metadataless_selection, search_aa_set,
 };
 
 /// Chooses the scoring model for the detected activation and instrument, and builds the scorer.
@@ -31,59 +32,14 @@ pub(crate) fn resolve_scoring_model(
     let route_protocol = inputs.route_protocol;
     let t_phase = std::time::Instant::now();
     let (mut param, routed_activation, routed_instrument, resolved_model_id) = {
-        let detected = (detected_activation, detected_instrument);
-        let (activation, instrument_opt): (ActivationMethod, Option<InstrumentType>) =
-            match detected {
-                (Some(method), Some(inst)) => {
-                    let chosen =
-                        cli_fragmentation_to_activation_opt(cli.fragmentation).unwrap_or(method);
-                    if chosen != method {
-                        log::info!(
-                            target: "model",
-                            "auto-detected activation = {} (instrument = {}) from {}, \
-                             OVERRIDDEN by --fragmentation {}",
-                            method.name(), inst.name(), spectrum_path.display(), chosen.name()
-                        );
-                    } else {
-                        log::info!(
-                            target: "model",
-                            "auto-detected activation = {} (instrument = {}) from {}",
-                            method.name(), inst.name(), spectrum_path.display()
-                        );
-                    }
-                    (chosen, Some(inst))
-                }
-                (None, Some(inst)) => {
-                    let explicit = cli_fragmentation_to_activation_opt(cli.fragmentation);
-                    let chosen = explicit.unwrap_or(if inst.is_high_resolution() {
-                        ActivationMethod::HCD
-                    } else {
-                        ActivationMethod::CID
-                    });
-                    log::info!(
-                        target: "model",
-                        "instrument = {} from {}, no activation recorded; \
-                         activation = {} [{}]",
-                        inst.name(),
-                        spectrum_path.display(),
-                        chosen.name(),
-                        if explicit.is_some() {
-                            "--fragmentation"
-                        } else {
-                            "default of the analyzer class"
-                        }
-                    );
-                    (chosen, Some(inst))
-                }
-                (method, None) => resolve_metadataless_selection(
-                    method,
-                    cli.fragmentation,
-                    cli.fragment_tol_ppm,
-                    cli.fragment_tol_da,
-                    acquisition.inferred_high_res(),
-                ),
-            };
-
+        let (activation, instrument_opt) = routed_selection(
+            (detected_activation, detected_instrument),
+            cli.fragmentation,
+            (cli.fragment_tol_ppm, cli.fragment_tol_da),
+            acquisition,
+            &spectrum_path,
+            cli.model_id_override.is_none(),
+        );
         let (model_id, p) = load_param_from_store(
             activation,
             instrument_opt,
@@ -195,7 +151,7 @@ pub(crate) fn resolve_scoring_model(
         if instrument_was_detected && !dia_tol_default {
             log::info!(target: "search",
                 "--fragment-tol-* {t:?} overrides the feature tolerance of the detected {} analyzer",
-                acquisition.analyzer.map_or("", |i| i.name())
+                acquisition.analyzer_label().unwrap_or("")
             );
         }
         scorer.set_fragment_tol_override(frag_tol_override);
@@ -285,4 +241,85 @@ pub(super) fn isobaric_peak_filter(
     high_res: bool,
 ) -> Option<(f64, usize)> {
     explicit.or(high_res.then_some((0.0, 0)))
+}
+
+/// The activation and instrument the run is routed with. `detected` is the dominant activation
+/// of the first input and the MS2 analyser of the scans of the run's activation
+/// ([`super::inputs::detected_acquisition`]), the same analyser the acquisition (`acquisition`)
+/// was resolved with. The activation is `--fragmentation` (`fragmentation`) when given, else
+/// the detected one, else the default of the analyser class; without an analyser, it and the
+/// instrument come from [`resolve_metadataless_selection`] with the `--fragment-tol-ppm` and
+/// `--fragment-tol-da` values (`fragment_tol_ppm`, `fragment_tol_da`). With `peak_check` (no
+/// `--model`), the instrument is cross-checked against the fragment peaks
+/// ([`peak_checked_instrument`]).
+pub(super) fn routed_selection(
+    detected: (Option<ActivationMethod>, Option<InstrumentType>),
+    fragmentation: Fragmentation,
+    (fragment_tol_ppm, fragment_tol_da): (Option<f64>, Option<f64>),
+    acquisition: &Acquisition,
+    spectrum_path: &Path,
+    peak_check: bool,
+) -> (ActivationMethod, Option<InstrumentType>) {
+    let analyzer = acquisition.analyzer_label().unwrap_or("not recorded");
+    let (activation, instrument_opt): (ActivationMethod, Option<InstrumentType>) = match detected {
+        (Some(method), Some(inst)) => {
+            let chosen = cli_fragmentation_to_activation_opt(fragmentation).unwrap_or(method);
+            if chosen != method {
+                log::info!(
+                    target: "model",
+                    "auto-detected activation = {} from {}, OVERRIDDEN by --fragmentation {} \
+                     (MS2 analyzer {})",
+                    method.name(), spectrum_path.display(), chosen.name(), analyzer
+                );
+            } else {
+                log::info!(
+                    target: "model",
+                    "auto-detected activation = {} (MS2 analyzer {}) from {}",
+                    method.name(), analyzer, spectrum_path.display()
+                );
+            }
+            (chosen, Some(inst))
+        }
+        (None, Some(inst)) => {
+            let explicit = cli_fragmentation_to_activation_opt(fragmentation);
+            let chosen = explicit.unwrap_or(if inst.is_high_resolution() {
+                ActivationMethod::HCD
+            } else {
+                ActivationMethod::CID
+            });
+            log::info!(
+                target: "model",
+                "MS2 analyzer {} from {}, no activation recorded; \
+                 activation = {} [{}]",
+                analyzer,
+                spectrum_path.display(),
+                chosen.name(),
+                if explicit.is_some() {
+                    "--fragmentation"
+                } else {
+                    "default of the analyzer class"
+                }
+            );
+            (chosen, Some(inst))
+        }
+        (method, None) => resolve_metadataless_selection(
+            method,
+            fragmentation,
+            fragment_tol_ppm,
+            fragment_tol_da,
+            acquisition.inferred_high_res(),
+        ),
+    };
+    let instrument_opt = if peak_check {
+        peak_checked_instrument(
+            activation,
+            instrument_opt,
+            acquisition,
+            fragment_tol_ppm,
+            spectrum_path,
+        )
+    } else {
+        instrument_opt
+    };
+    (activation, instrument_opt)
 }

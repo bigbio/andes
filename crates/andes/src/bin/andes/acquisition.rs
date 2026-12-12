@@ -21,6 +21,20 @@ impl ResolutionSource {
 
 const PREDICTOR_NCE_RANGE: (f64, f64) = (10.0, 60.0);
 
+/// The MS2 analyser a report names for a detected analyser class. `raw_file`: the class was
+/// read from a Thermo .raw file, whose FTMS code covers both the Orbitrap and the FT-ICR cell.
+pub(crate) fn analyzer_label(analyzer: InstrumentType, raw_file: bool) -> &'static str {
+    match analyzer {
+        InstrumentType::LowRes => "ion trap",
+        InstrumentType::QExactive if raw_file => "Orbitrap/FT",
+        InstrumentType::QExactive => "Orbitrap",
+        InstrumentType::HighRes => "FT-ICR",
+        InstrumentType::OrbitrapAstral => "Astral",
+        InstrumentType::TOF => "TOF",
+        InstrumentType::TimsTOF => "timsTOF",
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Acquisition {
     pub(crate) activation: Option<ActivationMethod>,
@@ -29,6 +43,8 @@ pub(crate) struct Acquisition {
     pub(crate) resolution_source: ResolutionSource,
     pub(crate) peak_evidence: Option<input::ResolutionEvidence>,
     pub(crate) meta: input::Ms2MetaSample,
+    /// The analyser was read from a Thermo .raw file (see [`analyzer_label`]).
+    pub(crate) raw_file: bool,
 }
 
 impl Acquisition {
@@ -59,7 +75,19 @@ impl Acquisition {
             resolution_source,
             peak_evidence,
             meta,
+            raw_file: false,
         }
+    }
+
+    /// Marks the analyser as read from a Thermo .raw file.
+    pub(crate) fn with_raw_file(mut self, raw_file: bool) -> Self {
+        self.raw_file = raw_file;
+        self
+    }
+
+    /// The detected MS2 analyser as a report names it; `None` when no analyser was recorded.
+    pub(crate) fn analyzer_label(&self) -> Option<&'static str> {
+        self.analyzer.map(|i| analyzer_label(i, self.raw_file))
     }
 
     pub(crate) fn inferred_high_res(&self) -> Option<bool> {
@@ -124,8 +152,8 @@ impl Acquisition {
             },
             self.resolution_source.tag()
         )];
-        if let Some(i) = self.analyzer {
-            parts.push(format!("analyzer {}", i.name()));
+        if let Some(label) = self.analyzer_label() {
+            parts.push(format!("analyzer {label}"));
         }
         if let Some((lo, hi)) = self.meta.collision_energy_range() {
             let med = self.meta.median_collision_energy().unwrap_or(lo);
@@ -307,9 +335,51 @@ mod tests {
         );
         let d = a.describe();
         assert!(d.starts_with("high-resolution MS2 [detected]"), "{d}");
+        assert!(d.contains("analyzer Orbitrap,"), "{d}");
         assert!(d.contains("collision energy 28.0"), "{d}");
         assert!(d.contains("isolation width 1.40 Th"), "{d}");
         assert!(d.contains("FAIMS CV -65/-45 V"), "{d}");
+    }
+
+    #[test]
+    fn the_report_names_the_analyser_not_the_routing_key() {
+        let mzml = [
+            (InstrumentType::LowRes, "ion trap"),
+            (InstrumentType::QExactive, "Orbitrap"),
+            (InstrumentType::HighRes, "FT-ICR"),
+            (InstrumentType::OrbitrapAstral, "Astral"),
+            (InstrumentType::TOF, "TOF"),
+            (InstrumentType::TimsTOF, "timsTOF"),
+        ];
+        for (analyzer, label) in mzml {
+            assert_eq!(analyzer_label(analyzer, false), label);
+        }
+        assert_eq!(
+            analyzer_label(InstrumentType::QExactive, true),
+            "Orbitrap/FT"
+        );
+        assert_eq!(analyzer_label(InstrumentType::LowRes, true), "ion trap");
+        let raw = Acquisition::resolve(
+            Some(ActivationMethod::CID),
+            Some(InstrumentType::QExactive),
+            None,
+            None,
+            None,
+            meta(&[]),
+        )
+        .with_raw_file(true);
+        assert_eq!(raw.analyzer_label(), Some("Orbitrap/FT"));
+        assert!(raw.describe().contains("analyzer Orbitrap/FT"));
+        let mgf = Acquisition::resolve(
+            None,
+            None,
+            None,
+            None,
+            Some(evidence(Some(true))),
+            meta(&[]),
+        );
+        assert_eq!(mgf.analyzer_label(), None);
+        assert!(!mgf.describe().contains("analyzer"), "{}", mgf.describe());
     }
 
     #[test]

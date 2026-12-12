@@ -1,5 +1,6 @@
 //! Activation methods: the EThcD/ETciD policy (label as EThcD, or as ETD with
-//! `--ethcd-activation etd`) and the Thermo filter-string check for supplemental activation.
+//! `--ethcd-activation etd`) and the Thermo filter-string checks for supplemental activation
+//! and PQD.
 
 use super::cv::{CV_CID, CV_ETD, CV_HCD};
 
@@ -37,21 +38,40 @@ pub(super) fn activation_user_param_accession(name: &str) -> Option<&'static str
 }
 
 pub fn filter_has_supplemental_collision(filter: &str) -> bool {
+    let methods = last_reaction_methods(filter);
+    let electron = methods
+        .iter()
+        .any(|m| matches!(m.as_str(), "etd" | "ecd" | "netd"));
+    let collisional = methods.iter().any(|m| matches!(m.as_str(), "hcd" | "cid"));
+    electron && collisional
+}
+
+/// Whether the last reaction of a Thermo scan filter (`ITMS + c NSI d Full ms2 445.12@pqd35.00
+/// [110.00-1790.00]`) is pulsed-Q dissociation. The RawFileReader bridge reports such scans as
+/// an unknown dissociation, so the filter is the only record of PQD in a .raw file.
+pub fn filter_last_reaction_is_pqd(filter: &str) -> bool {
+    last_reaction_methods(filter).iter().any(|m| m == "pqd")
+}
+
+/// The activation names, in lower case, of the last reaction of a Thermo scan filter: every
+/// `@method` of the trailing `precursor@method...` tokens that share the last precursor; none
+/// when the filter names no MSn stage or no reaction.
+fn last_reaction_methods(filter: &str) -> Vec<String> {
     let head = filter.split('[').next().unwrap_or("");
     let mut tokens = head.split_whitespace();
     if !tokens.any(|t| {
         let t = t.to_ascii_lowercase();
         t.len() > 2 && t.starts_with("ms") && t[2..].bytes().all(|b| b.is_ascii_digit())
     }) {
-        return false;
+        return Vec::new();
     }
     let stages: Vec<&str> = tokens.filter(|t| t.contains('@')).collect();
     let Some(last) = stages.last() else {
-        return false;
+        return Vec::new();
     };
     let precursor = |t: &str| t.split('@').next().unwrap_or("").to_string();
     let last_precursor = precursor(last);
-    let methods: Vec<String> = stages
+    stages
         .iter()
         .rev()
         .take_while(|t| precursor(t) == last_precursor)
@@ -62,12 +82,7 @@ pub fn filter_has_supplemental_collision(filter: &str) -> bool {
                 .collect::<String>()
                 .to_ascii_lowercase()
         })
-        .collect();
-    let electron = methods
-        .iter()
-        .any(|m| matches!(m.as_str(), "etd" | "ecd" | "netd"));
-    let collisional = methods.iter().any(|m| matches!(m.as_str(), "hcd" | "cid"));
-    electron && collisional
+        .collect()
 }
 
 static ETHCD_AS_ETD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

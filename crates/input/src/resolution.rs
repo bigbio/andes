@@ -3,6 +3,8 @@ use std::io::BufRead;
 use model::stats::{finite_vec, median_mut, Even};
 use quick_xml::{events::Event, Reader};
 
+use crate::acquisition::routing_class;
+
 const CV_COLLISION_ENERGY: &str = "MS:1000045";
 const CV_NORMALIZED_COLLISION_ENERGY: &str = "MS:1000138";
 const CV_MS_LEVEL: &str = "MS:1000511";
@@ -248,6 +250,29 @@ fn count_partners(mzs: &[f64], delta: f64) -> usize {
 }
 
 pub fn infer_fragment_resolution(spectra: &[model::Spectrum]) -> ResolutionEvidence {
+    infer_over(spectra)
+}
+
+/// The fragment resolution of the spectra of `activation`'s routing class (PQD counted as
+/// CID), as the analyser cross-check of that activation reads it, so that spectra of another
+/// activation read in another analyser do not decide it; of all spectra when none records an
+/// activation. Too few spectra of the class make no call.
+pub fn infer_fragment_resolution_of(
+    spectra: &[model::Spectrum],
+    activation: model::ActivationMethod,
+) -> ResolutionEvidence {
+    if spectra.iter().all(|s| s.activation_method.is_none()) {
+        return infer_over(spectra);
+    }
+    let class = Some(routing_class(activation));
+    infer_over(
+        spectra
+            .iter()
+            .filter(|s| s.activation_method.map(routing_class) == class),
+    )
+}
+
+fn infer_over<'a>(spectra: impl IntoIterator<Item = &'a model::Spectrum>) -> ResolutionEvidence {
     let mut peaks = 0usize;
     let mut pairs = 0usize;
     let mut control = 0usize;
@@ -458,5 +483,58 @@ mod tests {
         let ev = infer_fragment_resolution(&[]);
         assert_eq!(ev.high_res, None);
         assert_eq!(ev.peaks, 0);
+    }
+
+    fn tagged(
+        mut spectra: Vec<model::Spectrum>,
+        activation: model::ActivationMethod,
+    ) -> Vec<model::Spectrum> {
+        for s in &mut spectra {
+            s.activation_method = Some(activation);
+        }
+        spectra
+    }
+
+    #[test]
+    fn ion_trap_pqd_is_not_hidden_by_orbitrap_hcd_spectra() {
+        use model::ActivationMethod::{CID, HCD, PQD};
+        let mut run = tagged(synthetic(300, 0.1, 13), PQD);
+        run.extend(tagged(synthetic(300, 0.0015, 17), HCD));
+        let pooled = infer_fragment_resolution(&run);
+        assert_ne!(pooled.high_res, Some(false), "{}", pooled.describe());
+        let cid = infer_fragment_resolution_of(&run, CID);
+        assert_eq!(cid.high_res, Some(false), "{}", cid.describe());
+        assert_eq!(cid.spectra, 300);
+        assert_eq!(infer_fragment_resolution_of(&run, PQD), cid);
+    }
+
+    #[test]
+    fn orbitrap_cid_is_not_hidden_by_ion_trap_etd_spectra() {
+        use model::ActivationMethod::{CID, ETD};
+        let mut run = tagged(synthetic(100, 0.0015, 7), CID);
+        run.extend(tagged(synthetic(900, 0.1, 11), ETD));
+        let cid = infer_fragment_resolution_of(&run, CID);
+        assert_eq!(cid.high_res, Some(true), "{}", cid.describe());
+        assert_eq!(cid.spectra, 100);
+    }
+
+    #[test]
+    fn too_few_spectra_of_the_activation_make_no_call() {
+        use model::ActivationMethod::{CID, HCD};
+        let mut run = tagged(synthetic(10, 0.1, 23), CID);
+        run.extend(tagged(synthetic(300, 0.0015, 29), HCD));
+        let cid = infer_fragment_resolution_of(&run, CID);
+        assert_eq!(cid.high_res, None, "{}", cid.describe());
+    }
+
+    #[test]
+    fn spectra_without_an_activation_are_read_all_together() {
+        let untagged = synthetic(300, 0.1, 19);
+        let all = infer_fragment_resolution(&untagged);
+        assert_eq!(all.high_res, Some(false), "{}", all.describe());
+        assert_eq!(
+            infer_fragment_resolution_of(&untagged, model::ActivationMethod::CID),
+            all
+        );
     }
 }

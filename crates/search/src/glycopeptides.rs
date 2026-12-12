@@ -709,6 +709,7 @@ fn score_spectrum_glyco(
         y_stats,
         gen_peaks,
         spec_scorer,
+        activation: spec.activation_method.or(params.run_activation),
         ox_ev: &ox_ev,
         is_etd,
         gen_is_etd,

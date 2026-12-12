@@ -499,7 +499,10 @@ pub(crate) fn search_secondary(
                 score: raw_score,
                 rank_score: raw_score + edge as f32,
                 edge_score: edge,
-                activation_method: Some(scorer.param().data_type.activation),
+                activation_method: spec
+                    .activation_method
+                    .or(params.run_activation)
+                    .or(Some(scorer.param().data_type.activation)),
                 features: PsmFeatures::default(),
                 isotope_offset: 0,
                 precursor_mz_override: None,

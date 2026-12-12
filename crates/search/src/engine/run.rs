@@ -818,7 +818,10 @@ impl<'a> PreparedSearch<'a> {
                     score: pin_score,
                     rank_score,
                     edge_score: edge_i,
-                    activation_method: Some(scorer.param().data_type.activation),
+                    activation_method: spec
+                        .activation_method
+                        .or(params.run_activation)
+                        .or(Some(scorer.param().data_type.activation)),
                     features,
                     isotope_offset: err.isotope_offset,
                     precursor_mz_override: params

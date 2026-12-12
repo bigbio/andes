@@ -1,13 +1,12 @@
 use std::path::Path;
 
-use std::collections::HashMap;
-
 use thermorawfilereader::schema::{DissociationMethod, MassAnalyzer};
 use thermorawfilereader::{RawFileReader, RawSpectrum, TrailerValues};
 
 use model::scan::{Ms1Scan, NoiseProfile, ProductScan, ScanContext};
 use model::{ActivationMethod, InstrumentType};
 
+use crate::acquisition::{AcquisitionMetadata, Ms2Tally};
 use crate::{Ms1Link, Spectrum};
 
 #[derive(Debug, thiserror::Error)]
@@ -643,12 +642,20 @@ fn sanitize_thermo_peaks(pairs: Vec<(f64, f32)>) -> Vec<(f64, f32)> {
 
 fn scan_activation(raw: &RawSpectrum) -> Option<ActivationMethod> {
     let d = raw.precursor()?.activation().dissociation_method();
+    activation_of(d, raw.filter_string())
+}
+
+/// The activation of an MSn scan whose bridge dissociation is `d` and whose scan filter is
+/// `filter`. The RawFileReader bridge has no PQD and reports it as an unknown dissociation,
+/// so an unknown one is read as PQD when the last reaction of the filter is `@pqd`.
+fn activation_of(d: DissociationMethod, filter: Option<&str>) -> Option<ActivationMethod> {
+    if d == DissociationMethod::Unknown {
+        return filter
+            .is_some_and(crate::mzml::filter_last_reaction_is_pqd)
+            .then_some(ActivationMethod::PQD);
+    }
     let electron = matches!(d.0, 4 | 8 | 16);
-    if electron
-        && raw
-            .filter_string()
-            .is_some_and(crate::mzml::filter_has_supplemental_collision)
-    {
+    if electron && filter.is_some_and(crate::mzml::filter_has_supplemental_collision) {
         return map_dissociation(DissociationMethod::ETHCD);
     }
     map_dissociation(d)
@@ -681,19 +688,16 @@ fn map_analyzer(a: MassAnalyzer) -> Option<InstrumentType> {
     }
 }
 
-pub fn detect_activation_instrument<P: AsRef<Path>>(
-    path: P,
-    peek_n: usize,
-) -> (Option<ActivationMethod>, Option<InstrumentType>) {
+/// The acquisition metadata of the first `peek_n` MS2 scans of a .raw file, with their
+/// (activation, analyser) tally; nothing is recorded when the file cannot be opened.
+pub fn detect_activation_instrument<P: AsRef<Path>>(path: P, peek_n: usize) -> AcquisitionMetadata {
     let Ok(mut reader) = RawFileReader::open(path.as_ref()) else {
-        return (None, None);
+        return AcquisitionMetadata::default();
     };
     reader.set_signal_loading(false);
-    let mut act: HashMap<u8, usize> = HashMap::new();
-    let mut inst: HashMap<u8, usize> = HashMap::new();
-    let mut seen = 0usize;
+    let mut tally = Ms2Tally::default();
     for i in 0..reader.len() {
-        if seen >= peek_n {
+        if tally.scans() >= peek_n {
             break;
         }
         let raw = match reader.get(i) {
@@ -703,53 +707,20 @@ pub fn detect_activation_instrument<P: AsRef<Path>>(
         if raw.ms_level() != 2 {
             continue;
         }
-        seen += 1;
-        if let Some(m) = scan_activation(&raw) {
-            *act.entry(m as u8).or_insert(0) += 1;
-        }
-        if let Some(a) = raw.acquisition() {
-            if let Some(t) = map_analyzer(a.mass_analyzer()) {
-                *inst.entry(t as u8).or_insert(0) += 1;
-            }
-        }
+        let analyser = raw
+            .acquisition()
+            .and_then(|a| map_analyzer(a.mass_analyzer()));
+        tally.add(scan_activation(&raw), analyser);
     }
-    warn_mixed_electron_activation(&act, seen);
-    dominant_acquisition(act, inst)
+    warn_mixed_electron_activation(&tally);
+    tally.warn_mixed_cid_analysers(path.as_ref());
+    AcquisitionMetadata::from_tally(tally)
 }
 
-fn dominant_acquisition(
-    act: HashMap<u8, usize>,
-    inst: HashMap<u8, usize>,
-) -> (Option<ActivationMethod>, Option<InstrumentType>) {
-    let activation = act
-        .into_iter()
-        .max_by_key(|&(k, n)| (n, std::cmp::Reverse(k)))
-        .map(|(k, _)| match k {
-            x if x == ActivationMethod::CID as u8 => ActivationMethod::CID,
-            x if x == ActivationMethod::HCD as u8 => ActivationMethod::HCD,
-            x if x == ActivationMethod::ETD as u8 => ActivationMethod::ETD,
-            x if x == ActivationMethod::PQD as u8 => ActivationMethod::PQD,
-            x if x == ActivationMethod::UVPD as u8 => ActivationMethod::UVPD,
-            x if x == ActivationMethod::EThcD as u8 => ActivationMethod::EThcD,
-            _ => ActivationMethod::HCD,
-        });
-    let instrument = inst
-        .into_iter()
-        .max_by_key(|&(k, n)| (n, std::cmp::Reverse(k)))
-        .map(|(k, _)| match k {
-            x if x == InstrumentType::LowRes as u8 => InstrumentType::LowRes,
-            x if x == InstrumentType::TOF as u8 => InstrumentType::TOF,
-            x if x == InstrumentType::HighRes as u8 => InstrumentType::HighRes,
-            x if x == InstrumentType::OrbitrapAstral as u8 => InstrumentType::OrbitrapAstral,
-            x if x == InstrumentType::TimsTOF as u8 => InstrumentType::TimsTOF,
-            _ => InstrumentType::QExactive,
-        });
-    (activation, instrument)
-}
-
-fn warn_mixed_electron_activation(act: &HashMap<u8, usize>, seen: usize) {
-    let n = |m: ActivationMethod| act.get(&(m as u8)).copied().unwrap_or(0);
+fn warn_mixed_electron_activation(tally: &Ms2Tally) {
+    let n = |m: ActivationMethod| tally.activation_count(m);
     let (etd, ethcd) = (n(ActivationMethod::ETD), n(ActivationMethod::EThcD));
+    let seen = tally.scans();
     if etd > 0 && ethcd > 0 {
         log::warn!(
             "mixed electron activation in the first {seen} MS2 scans: EThcD/ETciD {ethcd}, \
@@ -838,44 +809,6 @@ mod tests {
         );
     }
 
-    fn tally(pairs: &[(u8, usize)]) -> HashMap<u8, usize> {
-        pairs.iter().copied().collect()
-    }
-
-    #[test]
-    fn analyzer_is_kept_when_no_scan_names_an_activation() {
-        let (activation, instrument) = dominant_acquisition(
-            HashMap::new(),
-            tally(&[(InstrumentType::OrbitrapAstral as u8, 64)]),
-        );
-        assert_eq!(activation, None);
-        assert_eq!(instrument, Some(InstrumentType::OrbitrapAstral));
-    }
-
-    #[test]
-    fn activation_is_kept_when_no_scan_names_an_analyzer() {
-        let (activation, instrument) =
-            dominant_acquisition(tally(&[(ActivationMethod::ETD as u8, 3)]), HashMap::new());
-        assert_eq!(activation, Some(ActivationMethod::ETD));
-        assert_eq!(instrument, None);
-    }
-
-    #[test]
-    fn dominant_acquisition_is_the_most_frequent_of_each_tally() {
-        let (activation, instrument) = dominant_acquisition(
-            tally(&[
-                (ActivationMethod::CID as u8, 10),
-                (ActivationMethod::HCD as u8, 54),
-            ]),
-            tally(&[
-                (InstrumentType::LowRes as u8, 10),
-                (InstrumentType::QExactive as u8, 54),
-            ]),
-        );
-        assert_eq!(activation, Some(ActivationMethod::HCD));
-        assert_eq!(instrument, Some(InstrumentType::QExactive));
-    }
-
     #[test]
     fn open_failure_names_the_file_and_the_runtime_only_when_it_may_be_missing() {
         let host = ThermoParseError::Open {
@@ -954,6 +887,27 @@ mod tests {
             );
         }
         assert_eq!(map_dissociation(DissociationMethod(0)), None);
+    }
+
+    #[test]
+    fn an_unknown_dissociation_with_a_pqd_filter_is_pqd() {
+        let pqd = "ITMS + c NSI d w Full ms2 445.12@pqd35.00 [110.00-1790.00]";
+        let cid = "ITMS + c NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]";
+        assert_eq!(
+            activation_of(DissociationMethod::Unknown, Some(pqd)),
+            Some(ActivationMethod::PQD)
+        );
+        assert_eq!(activation_of(DissociationMethod::Unknown, Some(cid)), None);
+        assert_eq!(activation_of(DissociationMethod::Unknown, None), None);
+        assert_eq!(
+            activation_of(DissociationMethod::CID, Some(pqd)),
+            Some(ActivationMethod::CID)
+        );
+        assert_eq!(
+            activation_of(DissociationMethod::HCD, None),
+            Some(ActivationMethod::HCD)
+        );
+        assert_eq!(activation_of(DissociationMethod::MPD, Some(pqd)), None);
     }
 
     #[test]

@@ -171,6 +171,9 @@ pub(super) struct GlycoScan<'a, 'c, 's> {
     pub(super) y_stats: &'a SpectrumStats,
     pub(super) gen_peaks: &'a [(f64, f32)],
     pub(super) spec_scorer: &'a scoring_crate::psm::RankScorer,
+    /// The activation the spectrum records, else the run's; reported in place of the model's
+    /// when present.
+    pub(super) activation: Option<model::activation::ActivationMethod>,
     pub(super) ox_ev: &'a glyco::oxonium::OxoniumEvidence,
     pub(super) is_etd: bool,
     pub(super) gen_is_etd: bool,
@@ -715,7 +718,9 @@ impl GlycoScan<'_, '_, '_> {
                 w.rank
             },
             edge_score: w.edge,
-            activation_method: Some(spec_scorer.param().data_type.activation),
+            activation_method: self
+                .activation
+                .or(Some(spec_scorer.param().data_type.activation)),
             features,
             isotope_offset: w.isotope_offset,
             precursor_mz_override: None,

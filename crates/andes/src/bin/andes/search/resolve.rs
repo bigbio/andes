@@ -19,7 +19,7 @@ use crate::acquisition::Acquisition;
 use crate::cli::{Cli, Fragmentation, PrecursorMonoFlag, Protocol, ScoreFlag};
 use crate::spectra::input_format_flags;
 use crate::{arg_present, EXPLICIT_MISSED_CLEAVAGES};
-pub(super) use checks::check_flag_combinations;
+pub(super) use checks::{check_flag_combinations, resolve_predict_plan};
 use checks::warn_restricted_artefacts;
 pub(super) use database::load_search_database;
 use database::{max_missed_cleavages, report_annotated_site_mods};
@@ -80,6 +80,9 @@ pub(super) struct ScoringModel {
     pub(super) resolved_model_id: String,
     pub(super) gbdt_k: usize,
     pub(super) frag_tol_override: Option<model::tolerance::Tolerance>,
+    /// `frag_tol_override` was set by a `--fragment-tol-*` flag, not by the automatic DIA
+    /// tolerance on Orbitrap Astral MS2.
+    pub(super) frag_tol_from_flag: bool,
 }
 
 /// The search parameters and the values derived while resolving them.
@@ -182,7 +185,7 @@ pub(super) fn resolve_search_params(
     params.chimeric_max_coisolated = cli.chimeric_max_coisolated;
     params.chimeric_max_kl = cli.chimeric_max_kl;
     params.top_n_psms_per_spectrum = cli.top_n;
-    if cli.dia && cli.predict.contains(&crate::cli::PredictFeature::Ms2) {
+    if cli.dia && cli.predict_plan.ms2 == Some(crate::cli::Ms2Model::Andes) {
         params.top_n_psms_per_spectrum = cli.top_n.max(crate::dia::RERANK_POOL);
     }
     params.enzyme = search_enzyme;

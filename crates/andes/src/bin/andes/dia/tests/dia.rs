@@ -138,7 +138,7 @@ fn coeluting_fragments_and_precursor_score_high() {
     } = coeluting_window(0.0);
     let z = 2u8;
     let refs: Vec<&[(f64, f32)]> = scans.iter().map(Vec::as_slice).collect();
-    let f = row_features(&refs, 4, &rts, &mass, z, Some(&ms1), 0.0);
+    let f = row_features(&refs, 4, &rts, &mass, z, Some(&ms1), (0.0, None));
     assert!(f[0] > 0.95, "frag corr {}", f[0]);
     assert_eq!(f[2], 0.0, "apex offset");
     assert!(f[4] > 0.95, "ms1 corr {}", f[4]);
@@ -146,15 +146,18 @@ fn coeluting_fragments_and_precursor_score_high() {
     assert!(f[8] > 0.99, "iso cos {}", f[8]);
 
     let (_, other) = parse_peptide("K.GGGGWWWWK.A").unwrap();
-    let g = row_features(&refs, 4, &rts, &other, z, Some(&ms1), 0.0);
+    let g = row_features(&refs, 4, &rts, &other, z, Some(&ms1), (0.0, None));
     assert_eq!((g[0], g[5], g[10]), (0.0, 0.0, 0.0));
 
     let n = n_ys as f64;
-    let (n2, _, gain) = apex_sum(refs[4], Some(refs[3]), Some(refs[5]), &mass, z, 0.0);
+    let (n2, _, gain) = apex_sum(refs[4], Some(refs[3]), Some(refs[5]), &mass, z, (0.0, None));
     assert_eq!((n2, gain), (n, 0.0));
-    assert_eq!(apex_sum(refs[4], None, None, &mass, z, 0.0).0, 0.0);
-    assert_eq!(apex_sum(refs[4], Some(refs[3]), None, &mass, z, 0.0).0, n);
-    assert_eq!(apex_sum(refs[4], None, None, &other, z, 0.0).0, 0.0);
+    assert_eq!(apex_sum(refs[4], None, None, &mass, z, (0.0, None)).0, 0.0);
+    assert_eq!(
+        apex_sum(refs[4], Some(refs[3]), None, &mass, z, (0.0, None)).0,
+        n
+    );
+    assert_eq!(apex_sum(refs[4], None, None, &other, z, (0.0, None)).0, 0.0);
 }
 
 #[test]
@@ -171,14 +174,14 @@ fn co_elution_of_a_run_shifted_by_its_offset_equals_the_unshifted_run() {
     let shifted = coeluting_window(shift_ppm).scans;
     let refs: Vec<&[(f64, f32)]> = scans.iter().map(Vec::as_slice).collect();
     let moved: Vec<&[(f64, f32)]> = shifted.iter().map(Vec::as_slice).collect();
-    let want = row_features(&refs, 4, &rts, &mass, z, Some(&ms1), 0.0);
-    let got = row_features(&moved, 4, &rts, &mass, z, Some(&ms1), shift_ppm);
+    let want = row_features(&refs, 4, &rts, &mass, z, Some(&ms1), (0.0, None));
+    let got = row_features(&moved, 4, &rts, &mass, z, Some(&ms1), (shift_ppm, None));
     assert_eq!(got.map(f64::to_bits), want.map(f64::to_bits));
     assert_eq!(want[10], n_ys as f64);
-    let blind = row_features(&moved, 4, &rts, &mass, z, Some(&ms1), 0.0);
+    let blind = row_features(&moved, 4, &rts, &mass, z, Some(&ms1), (0.0, None));
     assert_eq!(blind[10], 0.0);
     let sums = |s: &[&[(f64, f32)]], ppm: f64| {
-        apex_sum(s[4], Some(s[3]), Some(s[5]), &mass, z, ppm)
+        apex_sum(s[4], Some(s[3]), Some(s[5]), &mass, z, (ppm, None))
     };
     assert_eq!(sums(&moved, shift_ppm), sums(&refs, 0.0));
     assert_eq!(sums(&refs, 0.0).0, n_ys as f64);
@@ -186,8 +189,40 @@ fn co_elution_of_a_run_shifted_by_its_offset_equals_the_unshifted_run() {
 }
 
 #[test]
+fn co_elution_matches_fragments_within_the_runs_learned_tolerance() {
+    let off_ppm = 15.0;
+    let z = 2u8;
+    let Window {
+        mass,
+        n_ys,
+        rts,
+        scans,
+        ms1,
+    } = coeluting_window(off_ppm);
+    let s: Vec<&[(f64, f32)]> = scans.iter().map(Vec::as_slice).collect();
+    let sums = |tol: Option<f64>| apex_sum(s[4], Some(s[3]), Some(s[5]), &mass, z, (0.0, tol)).0;
+    assert_eq!(sums(None), 0.0);
+    assert_eq!(sums(Some(20.0)), n_ys as f64);
+    let found = |tol: Option<f64>| row_features(&s, 4, &rts, &mass, z, Some(&ms1), (0.0, tol))[10];
+    assert_eq!(found(None), n_ys as f64);
+    assert_eq!(found(Some(10.0)), 0.0);
+
+    let ends = [s.len(), 2 * s.len(), 3 * s.len()];
+    let tols = [Some(12.5), None, Some(f64::NAN)];
+    let runs = Runs::new(&ends, &[]).with_fragment_tolerance_ppm(&tols);
+    assert_eq!(
+        (0..4)
+            .map(|r| runs.run_fragment_tol_ppm(r))
+            .collect::<Vec<_>>(),
+        vec![Some(12.5), None, None, None]
+    );
+}
+
+#[test]
 fn windows_come_out_in_key_order() {
-    let targets: Vec<f64> = (0..64).map(|i| 400.0 + ((i * 37) % 64) as f64 * 2.5).collect();
+    let targets: Vec<f64> = (0..64)
+        .map(|i| 400.0 + ((i * 37) % 64) as f64 * 2.5)
+        .collect();
     let spectra: Vec<Spectrum> = targets
         .iter()
         .enumerate()

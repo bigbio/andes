@@ -34,3 +34,21 @@
   year: 2018
   journal: Nature Methods
   doi: 10.1038/nmeth.4643
+- key: mason1958_mobility
+  authors: Mason EA, Schamp HW
+  title: Mobility of gaseous ions in weak electric fields
+  year: 1958
+  journal: Annals of Physics
+  doi: 10.1016/0003-4916(58)90049-6
+- key: zeng2022_alphapeptdeep
+  authors: Zeng WF, Zhou XX, Willems S, Ammar C, Wahle M, Bludau I, Voytik E, Strauss MT, Mann M
+  title: 'AlphaPeptDeep: a modular deep learning framework to predict peptide properties for proteomics'
+  year: 2022
+  journal: Nature Communications
+  doi: 10.1038/s41467-022-34904-3
+- key: fischer2013_quantitative_xl
+  authors: Fischer L, Chen ZA, Rappsilber J
+  title: Quantitative cross-linking/mass spectrometry using isotope-labelled cross-linkers
+  year: 2013
+  journal: Journal of Proteomics
+  doi: 10.1016/j.jprot.2013.03.005

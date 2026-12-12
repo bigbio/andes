@@ -49,13 +49,17 @@ Version 2.0, with andes. The andes-ms2 fragment-intensity model weights
 (`resources/predictors/andes_ms2.ams2`) were trained by the andes authors on
 annotated MS/MS spectra of publicly available, openly licensed proteomics
 datasets and are distributed under the
-Apache License, Version 2.0, with andes. The glyco MBR match-scoring
+Apache License, Version 2.0, with andes. The andes-ccs collision cross section
+model weights (`resources/predictors/andes_ccs.accs`) were trained by the andes
+authors on precursor ion mobilities of publicly available, openly licensed
+timsTOF proteomics datasets and are distributed under the Apache License,
+Version 2.0, with andes. The glyco MBR match-scoring
 weights (`resources/quant/glyco_mbr_model.txt`) were trained by the andes authors
 on labels andes generates itself (`--glyco-mbr-match-train`) from its own
 benchmark runs, and are distributed under the Apache License, Version 2.0, with
 andes. Their network (a 10-64-32-8-2 MLP and the training recipe of Zeng et
 al., Nat. Commun. 2022) is reimplemented from the published method; no
 third-party match-model weights are redistributed. The third-party predictor
-models that `--predict peptdeep-ms2`, `peptdeep-rt` and `deeplc-rt` load
+models that `--predictor` loads for `peptdeep` and `deeplc`
 (AlphaPeptDeep, DeepLC) are not distributed with andes; users export or obtain
 them under their own terms (see `crates/onnx-infer/MODELS.md`).

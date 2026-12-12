@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::ccs::CcsModel;
 use crate::deeplc::{self, DeepLcPeptide};
 use crate::error::{Error, Result};
 use crate::ms2::{Ms2Conditions, Ms2Model, Ms2Scratch, N_BASE_ION, N_ION};
-use crate::peptdeep::{pack_ms2_batch, pack_rt_batch, PeptDeepPeptide};
+use crate::peptdeep::{pack_ccs_batch, pack_ms2_batch, pack_rt_batch, PeptDeepPeptide};
 use crate::rt::{RtModel, Scratch};
 use crate::{BackendKind, BackendOptions, OnnxSession};
 
@@ -48,6 +49,41 @@ pub trait Predictor: Sync {
     fn sessions(&self) -> Result<Vec<OnnxSession>>;
     fn rt(&self, s: &mut [OnnxSession], forms: &[&Form]) -> Result<Vec<f32>>;
     fn ms2(&self, s: &mut [OnnxSession], items: &[(&Form, u8)]) -> Result<Vec<Vec<f32>>>;
+    /// Whether the source predicts collision cross sections.
+    fn has_ccs(&self) -> bool {
+        false
+    }
+    /// Whether the source predicts the collision cross section of `form` at `charge`.
+    fn supports_ccs(&self, _form: &Form, _charge: u8) -> bool {
+        false
+    }
+    /// Collision cross sections (Å²) of `items`, one per item, in order; every item shares one
+    /// [`Self::batch_key`].
+    fn ccs(&self, _s: &mut [OnnxSession], _items: &[(&Form, u8)]) -> Result<Vec<f32>> {
+        Err(Error::InvalidArg(format!("{} has no CCS model", self.prefix())))
+    }
+}
+
+/// Mason-Schamp coefficient of the collision cross section to reduced mobility conversion for
+/// N2 drift gas at 305 K, as in AlphaBase `ccs_to_mobility_bruker`: 1/K0 (Vs/cm2) =
+/// CCS (Å²) x sqrt(reduced mass, Da) / charge / this coefficient, so its unit is
+/// Å² Da^0.5 cm2/(V s).
+pub const CCS_K0_COEFF: f64 = 1059.62245;
+/// Mass (Da) of the drift gas, N2, in the reduced mass of [`ccs_to_k0`].
+pub const DRIFT_GAS_MASS_DA: f64 = 28.0;
+
+/// Reduced ion mobility 1/K0 (Vs/cm2) of an ion of collision cross section `ccs_a2` (Å²) at
+/// `mz` and `charge` in N2: the Mason-Schamp equation [cite:mason1958_mobility] in the form
+/// of AlphaBase `ccs_to_mobility_bruker` [cite:zeng2022_alphapeptdeep], with the reduced mass
+/// of the ion (`mz` x `charge`) and [`DRIFT_GAS_MASS_DA`]. NaN at charge 0.
+pub fn ccs_to_k0(ccs_a2: f64, mz: f64, charge: u8) -> f64 {
+    if charge == 0 {
+        return f64::NAN;
+    }
+    let z = f64::from(charge);
+    let mass = mz * z;
+    let mu = mass * DRIFT_GAS_MASS_DA / (mass + DRIFT_GAS_MASS_DA);
+    ccs_a2 * mu.sqrt() / z / CCS_K0_COEFF
 }
 
 pub struct NativeRt {
@@ -103,6 +139,66 @@ impl Predictor for NativeRt {
     }
     fn ms2(&self, _: &mut [OnnxSession], _: &[(&Form, u8)]) -> Result<Vec<Vec<f32>>> {
         Err(Error::InvalidArg("andes-rt has no MS2 model".into()))
+    }
+}
+
+/// The bundled andes-ccs model: collision cross sections only, no RT or MS2.
+pub struct NativeCcs {
+    model: CcsModel,
+}
+
+impl NativeCcs {
+    pub fn from_bytes(buf: &[u8]) -> Result<Self> {
+        let model = CcsModel::from_bytes(buf)
+            .map_err(|e| Error::InvalidArg(format!("andes-ccs weights: {e}")))?;
+        Ok(Self { model })
+    }
+}
+
+impl Predictor for NativeCcs {
+    fn prefix(&self) -> &str {
+        "andesccs"
+    }
+    fn ions(&self) -> &[Ion] {
+        &[]
+    }
+    fn has_rt(&self) -> bool {
+        false
+    }
+    fn supports_rt(&self, _: &Form) -> bool {
+        false
+    }
+    fn supports_ms2(&self, _: &Form, _: u8) -> bool {
+        false
+    }
+    fn batch_key(&self, _: &Form) -> usize {
+        0
+    }
+    fn sessions(&self) -> Result<Vec<OnnxSession>> {
+        Ok(Vec::new())
+    }
+    fn rt(&self, _: &mut [OnnxSession], _: &[&Form]) -> Result<Vec<f32>> {
+        Err(Error::InvalidArg("andes-ccs has no RT model".into()))
+    }
+    fn ms2(&self, _: &mut [OnnxSession], _: &[(&Form, u8)]) -> Result<Vec<Vec<f32>>> {
+        Err(Error::InvalidArg("andes-ccs has no MS2 model".into()))
+    }
+    fn has_ccs(&self) -> bool {
+        true
+    }
+    fn supports_ccs(&self, f: &Form, z: u8) -> bool {
+        self.model.supports(&f.rt_peptide(), z)
+    }
+    fn ccs(&self, _: &mut [OnnxSession], items: &[(&Form, u8)]) -> Result<Vec<f32>> {
+        let mut scratch = Scratch::default();
+        Ok(items
+            .iter()
+            .map(|(f, z)| {
+                self.model
+                    .predict_with(&f.rt_peptide(), *z, &mut scratch)
+                    .unwrap_or(f32::NAN)
+            })
+            .collect())
     }
 }
 
@@ -195,6 +291,10 @@ pub const PEPTDEEP_FILES: [&str; 3] = [
     "peptdeep_mods.json",
 ];
 
+/// Manifest of the exported AlphaPeptDeep CCS graph (`aa_indices`, `mod_x`, `charges` ->
+/// `ccs_pred`), loaded for `--predictor im=peptdeep`.
+pub const PEPTDEEP_CCS_FILE: &str = "peptdeep_ccs_dynamic.json";
+
 pub struct PeptDeep {
     dir: PathBuf,
     meta: PeptDeepMeta,
@@ -204,9 +304,18 @@ pub struct PeptDeep {
     engine: Engine,
     load_rt: bool,
     load_ms2: bool,
+    load_ccs: bool,
 }
 
 const PDEEP_IONS: [Ion; 4] = [(true, 1), (true, 2), (false, 1), (false, 2)];
+
+/// One AlphaPeptDeep graph, for [`PeptDeep::slot`].
+#[derive(Clone, Copy)]
+enum Task {
+    Rt,
+    Ms2,
+    Ccs,
+}
 
 impl PeptDeep {
     pub fn new(
@@ -216,10 +325,12 @@ impl PeptDeep {
         engine: Engine,
         load_rt: bool,
         load_ms2: bool,
+        load_ccs: bool,
     ) -> Result<Self> {
         let need = [
             (load_rt, PEPTDEEP_FILES[0]),
             (load_ms2, PEPTDEEP_FILES[1]),
+            (load_ccs, PEPTDEEP_CCS_FILE),
             (true, PEPTDEEP_FILES[2]),
         ];
         for (want, name) in need {
@@ -260,6 +371,7 @@ impl PeptDeep {
             engine,
             load_rt,
             load_ms2,
+            load_ccs,
         })
     }
 
@@ -313,8 +425,14 @@ impl PeptDeep {
             .collect()
     }
 
-    fn slot(&self, ms2: bool) -> usize {
-        usize::from(ms2 && self.load_rt)
+    /// Session index of the RT, MS2 and CCS graphs, in the order [`Predictor::sessions`] loads
+    /// the subset of them that is requested.
+    fn slot(&self, task: Task) -> usize {
+        match task {
+            Task::Rt => 0,
+            Task::Ms2 => usize::from(self.load_rt),
+            Task::Ccs => usize::from(self.load_rt) + usize::from(self.load_ms2),
+        }
     }
 }
 
@@ -349,13 +467,16 @@ impl Predictor for PeptDeep {
         if self.load_ms2 {
             s.push(self.engine.load(&self.dir, PEPTDEEP_FILES[1])?);
         }
+        if self.load_ccs {
+            s.push(self.engine.load(&self.dir, PEPTDEEP_CCS_FILE)?);
+        }
         Ok(s)
     }
     fn rt(&self, s: &mut [OnnxSession], forms: &[&Form]) -> Result<Vec<f32>> {
         let names = Self::names(forms);
         let len = forms[0].seq.len();
         let batch = pack_rt_batch(&self.peptides(forms, &names), len, self.meta.mod_dim)?;
-        let out = s[self.slot(false)].run(&batch.as_inputs())?;
+        let out = s[self.slot(Task::Rt)].run(&batch.as_inputs())?;
         let first = out
             .into_iter()
             .next()
@@ -375,7 +496,7 @@ impl Predictor for PeptDeep {
             self.nce,
             self.instrument,
         )?;
-        let outs = s[self.slot(true)].run(&batch.as_inputs())?;
+        let outs = s[self.slot(Task::Ms2)].run(&batch.as_inputs())?;
         let out = outs
             .first()
             .ok_or_else(|| Error::Inference("PeptDeep MS2 produced no output".into()))?;
@@ -399,6 +520,37 @@ impl Predictor for PeptDeep {
                 v
             })
             .collect())
+    }
+    fn has_ccs(&self) -> bool {
+        self.load_ccs
+    }
+    fn supports_ccs(&self, f: &Form, z: u8) -> bool {
+        self.load_ccs && z > 0 && self.supported(f)
+    }
+    fn ccs(&self, s: &mut [OnnxSession], items: &[(&Form, u8)]) -> Result<Vec<f32>> {
+        let len = items[0].0.seq.len();
+        let forms: Vec<&Form> = items.iter().map(|(f, _)| *f).collect();
+        let charges: Vec<u8> = items.iter().map(|(_, z)| *z).collect();
+        let names = Self::names(&forms);
+        let batch = pack_ccs_batch(
+            &self.peptides(&forms, &names),
+            &charges,
+            len,
+            self.meta.mod_dim,
+        )?;
+        let out = s[self.slot(Task::Ccs)]
+            .run(&batch.as_inputs())?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Inference("PeptDeep CCS produced no output".into()))?;
+        if out.data.len() != items.len() {
+            return Err(Error::Inference(format!(
+                "PeptDeep CCS output shape {:?}, expected one value for each of {} peptides",
+                out.shape,
+                items.len()
+            )));
+        }
+        Ok(out.data)
     }
 }
 
@@ -511,11 +663,16 @@ mod tests {
     #[test]
     fn missing_model_files_are_named_in_the_error() {
         let dir = tempfile::tempdir().unwrap();
-        let e = PeptDeep::new(dir.path(), 30.0, "QE", engine(), false, true)
+        let e = PeptDeep::new(dir.path(), 30.0, "QE", engine(), false, true, false)
             .err()
             .unwrap()
             .to_string();
         assert!(e.contains("peptdeep_ms2_dynamic.json"), "{e}");
+        let e = PeptDeep::new(dir.path(), 30.0, "QE", engine(), false, false, true)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains(PEPTDEEP_CCS_FILE), "{e}");
         let e = DeepLc::new(dir.path(), engine()).err().unwrap().to_string();
         assert!(e.contains("deeplc_rt.json"), "{e}");
         let e = engine()
@@ -536,13 +693,44 @@ mod tests {
             "ms2_frag_types": ["b_z1","b_z2","y_z1","y_z2"],
             "instrument_index": {"QE": 0}, "unknown_instrument_index": 7}"#;
         std::fs::write(dir.path().join(PEPTDEEP_FILES[2]), meta).unwrap();
-        let p = PeptDeep::new(dir.path(), 30.0, "qe", engine(), true, true).unwrap();
+        let p = PeptDeep::new(dir.path(), 30.0, "qe", engine(), true, true, false).unwrap();
         let (cam, _) = form::parse_peptide("K.PEPC+57.02146K.R").unwrap();
         let (ox, _) = form::parse_peptide("K.PEPM+15.99491K.R").unwrap();
         assert!(p.supports_rt(&cam) && p.supports_ms2(&cam, 2));
         assert!(!p.supports_rt(&ox) && !p.supports_ms2(&ox, 2));
         assert!(!p.supports_ms2(&cam, 0));
-        let rt_only = PeptDeep::new(dir.path(), 30.0, "QE", engine(), true, false).unwrap();
+        let rt_only =
+            PeptDeep::new(dir.path(), 30.0, "QE", engine(), true, false, false).unwrap();
         assert!(rt_only.ions().is_empty() && !rt_only.supports_ms2(&cam, 2));
+        assert!(!p.has_ccs() && !p.supports_ccs(&cam, 2));
+        std::fs::write(dir.path().join(PEPTDEEP_CCS_FILE), "{}").unwrap();
+        let ccs = PeptDeep::new(dir.path(), 30.0, "QE", engine(), false, false, true).unwrap();
+        assert!(ccs.has_ccs() && ccs.supports_ccs(&cam, 2));
+        assert!(!ccs.supports_ccs(&cam, 0) && !ccs.supports_ccs(&ox, 2));
+        assert!(!ccs.has_rt() && ccs.ions().is_empty());
+        assert_eq!(ccs.slot(Task::Ccs), 0);
+        assert_eq!(p.slot(Task::Ms2), 1);
+        let all = PeptDeep::new(dir.path(), 30.0, "QE", engine(), true, true, true).unwrap();
+        assert_eq!(all.slot(Task::Ccs), 2);
+    }
+
+    #[test]
+    fn ccs_converts_to_the_reduced_mobility_of_alphabase() {
+        assert!((ccs_to_k0(399.589142, 701.841133, 2) - 0.98792194).abs() < 1e-7);
+        assert!((ccs_to_k0(674.160767, 991.824470, 3) - 1.11695641).abs() < 1e-7);
+        assert!(ccs_to_k0(400.0, 700.0, 0).is_nan());
+    }
+
+    #[test]
+    fn predictors_without_a_ccs_model_say_so() {
+        let buf = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/ms2_native/tiny.ams2"
+        ))
+        .unwrap();
+        let p = NativeMs2::from_bytes(&buf, Some(28.0), "HCD-FTMS", "Q Exactive").unwrap();
+        let (f, _) = form::parse_peptide("K.PEPTIDEK.R").unwrap();
+        assert!(!p.has_ccs() && !p.supports_ccs(&f, 2));
+        assert!(p.ccs(&mut [], &[(&f, 2)]).is_err());
     }
 }

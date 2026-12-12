@@ -23,16 +23,13 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use super::{confident, Nominee, Trace, TOP_IONS};
+use super::{confident, Nominee, Trace, FWHM_PER_SD, NO_PEAK, TOP_IONS};
 
 /// Coordinate-descent sweeps at most per window.
 const MAX_SWEEPS: usize = 100;
 /// Convergence: the amplitude change of a sweep, weighted by each row's prediction norm, at
 /// most this fraction of the weighted amplitudes.
 const CONVERGED: f64 = 1e-4;
-/// Full width at half maximum over the standard deviation of a Gaussian.
-const FWHM_PER_SD: f64 = 2.354_820_045;
-const NO_PEAK: u32 = u32::MAX;
 
 /// One target row of a window with a quantity window: its ions' intensities and peak ids over
 /// the window's cycles (cycle-major, `nj` ions each).

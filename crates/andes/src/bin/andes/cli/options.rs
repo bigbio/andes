@@ -12,20 +12,19 @@ use search::PrecursorCalMode;
 use super::flags::{
     parse_decoy_strategy, parse_enzyme_list, parse_fixed_mods, parse_open_fdr, parse_plex,
     parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods, EnzymeSpecificity,
-    EthcdActivationFlag,
-    FragmentIndexFlag, Fragmentation, GlycoCoreFlag, GlycoSpeciesFlag, Listed, ModList,
-    OpenFdrMode, PrecursorMonoFlag, PredictFeature, PredictorBackend, Protocol, ScoreFlag,
-    TmtUnmix, XlSet,
+    EthcdActivationFlag, FragmentIndexFlag, Fragmentation, GlycoCoreFlag, GlycoSpeciesFlag, Listed,
+    ModList, OpenFdrMode, PrecursorMonoFlag, PredictorBackend, Protocol, ScoreFlag, TmtUnmix,
+    XlSet,
 };
 use super::{
-    ADVANCED_FDR, COARSE_QUANT_FDR, DECOY_STRATEGIES, DEFAULT_DECOY_STRATEGY, DEFAULT_FDR, ENZYMES,
-    EVIDENCE_LEVELS, H_DATABASE, H_FDR, H_GLYCO, H_IO, H_ISOBARIC, H_LABEL, H_LFQ, H_MODES,
-    H_PREDICTION, H_QUANT, H_RESCORING, H_RUNTIME, H_SEARCH, OPEN_FDR_MODES, PLEXES,
-    PRECURSOR_CAL_MODES,
+    parse_predictor, PredictPlan, PredictProperty, PredictorChoice, ADVANCED_FDR, COARSE_QUANT_FDR,
+    DECOY_STRATEGIES, DEFAULT_DECOY_STRATEGY, DEFAULT_FDR, ENZYMES, EVIDENCE_LEVELS, H_DATABASE,
+    H_FDR, H_GLYCO, H_IO, H_ISOBARIC, H_LABEL, H_LFQ, H_MODES, H_PREDICTION, H_QUANT, H_RESCORING,
+    H_RUNTIME, H_SEARCH, OPEN_FDR_MODES, PLEXES, PRECURSOR_CAL_MODES, PREDICTORS,
     PROTEOFORM_FDR_FLOOR,
 };
 use crate::cli::parse::{
-    parse_charge_range, parse_dia_interference, parse_isotope_error_range, parse_non_negative,
+    parse_charge_range, parse_isotope_error_range, parse_non_negative,
     parse_non_negative_f32, parse_open_search_delta, parse_positive_tol, parse_precursor_tol,
     parse_unit_fraction, parse_xl,
 };
@@ -175,6 +174,12 @@ pub(crate) struct SearchArgs {
     /// The SDRF dissociation method, checked against the files (set from --sdrf).
     #[arg(skip)]
     pub(crate) sdrf_dissociation: Option<model::activation::ActivationMethod>,
+
+    /// The cross-linkers each SDRF file declares, by the file name the SDRF gives (set from
+    /// --sdrf whatever sets --xl): --xl --lfq refuses a file that declares some but not all
+    /// forms of the declared labelled reagent family.
+    #[arg(skip)]
+    pub(crate) sdrf_xl_files: Vec<(String, Vec<xl::crosslinker::Crosslinker>)>,
 
     /// Spectrum file: mzML, MGF, Thermo .raw or Bruker .d; repeat for several runs
     ///
@@ -410,22 +415,6 @@ pub(crate) struct SearchArgs {
           help_heading = H_MODES)]
     pub(crate) dia_ms1_tol_ppm: f64,
 
-    /// --dia --rescore: drop precursors whose fragments a stronger co-eluting precursor explains
-    ///
-    /// `F:DRT`, e.g. `0.4:4`, or `auto`. Before the precursor-level q, a precursor leaves the
-    /// target-decoy competition (its rows get q = 1) when a higher-scoring precursor of any label
-    /// has its best row in the same isolation window and an overlapping mobility slice within DRT
-    /// seconds and holds at least F of its b/y fragment m/z. Only precursors at precursor q <= 0.2
-    /// take part, on both sides. Labels are not used. `auto` estimates F and DRT from each run:
-    /// pairs 60-200 s apart give the chance fragment share, DRT is where the excess share of closer
-    /// pairs fades, and F is the smallest
-    /// share whose chance pairs are at most 1% of those observed within DRT. When co-eluting pairs
-    /// share fragments little more than chance, `auto` removes nothing. Off by default; measured
-    /// on diaPASEF (docs/benchmarks/dia/README.md).
-    #[arg(long, value_name = "F:DRT|auto", value_parser = parse_dia_interference,
-          hide = true, help_heading = H_MODES)]
-    pub(crate) dia_interference: Option<crate::dia::Interference>,
-
     /// Second pass for further modifications (oxidation, deamidation, ...) over the confident proteins
     ///
     /// The modifications are a built-in tier, or the tier of --refine-config.
@@ -466,8 +455,9 @@ pub(crate) struct SearchArgs {
     ///
     /// The linker is written like a modification: a reagent name (DSSO, DSBU or BuUrBu,
     /// DSBSO, CDI; non-cleavable DSS or BS3, BS2G or DSG, EGS, DST, DSP or DTSSP, PhoX or
-    /// DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM), its XLMOD accession
-    /// (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link
+    /// DSPP, DMP, DTBP, DFDNB, BMOE, SMCC, SDA, EDC or DMTMM, DSA; the isotope-labelled
+    /// DSS-d4, DSS-d12, BS2G-d4, BS2G-d6 (also as BS3-d4 and so on) and DSA-13C6), its XLMOD
+    /// accession (XLMOD:02126), or the UNIMOD name or accession of its intact cross-link
     /// (Xlink:DSS[138], UNIMOD:1898), then optionally
     /// its sites in parentheses: "DSSO (K, S, T, Y, Protein N-term)". Without sites the
     /// reagent's usual ones apply (Lys and the protein N-terminus for NHS esters); N-term
@@ -546,10 +536,16 @@ pub(crate) struct SearchArgs {
 
     /// With --xl --lfq: take the q-values of the quantified cross-links from `andes cohort xl-fdr --output <BASE>`
     ///
-    /// Reads <BASE>.xl.tsv and <BASE>.xl.residue_pairs.tsv, which hold the q-values of the
-    /// matches and residue pairs of all runs together after rescoring, and applies --xl-fdr
-    /// to them instead of to this search's own q-values. The runs of that stage must be the
-    /// --spectrum inputs of this search, searched with the same database and settings.
+    /// Reads <BASE>.xl.tsv, <BASE>.xl.residue_pairs.tsv and <BASE>.xl.ppi.tsv, which hold the
+    /// q-values of the matches, residue pairs and protein pairs pooled over all runs.
+    /// --xl-fdr applies to the q-values of the matches and residue pairs instead of to this
+    /// search's own; those of the protein pairs are written to the feature table. Intra-links,
+    /// and inter-links when `andes cohort xl-fdr` was given --database, are rescored when the
+    /// pooled runs hold enough decoy matches. Homotypic links keep the pair score; so does
+    /// every class when a run's PIN is missing or the pool has too few decoys, and a class
+    /// that Percolator cannot rescore (the log of that stage says which). The runs of that
+    /// stage must be the --spectrum inputs of this search, searched with the same database
+    /// and settings.
     #[arg(
         long = "xl-cohort-fdr",
         value_name = "BASE",
@@ -601,6 +597,10 @@ pub(crate) struct SearchArgs {
     /// --xl-fdr, on their whole isotope envelope, into <base>.xl.features.parquet and
     /// <base>.xl.residue_pairs.quant.parquet, with the residue-pair quantities also as a
     /// matrix in <base>.xl.residue_pairs.quant.tsv (DOCS.md, cross-link quantification).
+    /// When the linkers of --xl are the forms of one isotope-labelled reagent (BS3; BS3-d4),
+    /// they are the channels of a labelled reagent family: the identified channels of a
+    /// cross-link are fitted jointly on its MS1 isotope envelope, with log2 ratios against
+    /// the lightest form; every declared linker must then be a form of that one reagent.
     #[arg(long, help_heading = H_QUANT)]
     pub(crate) lfq: bool,
 
@@ -657,6 +657,7 @@ pub(crate) struct SearchArgs {
     /// name. Transfers between fractions or samples are mostly ions that are absent and are
     /// expected to fail; the log names up to 5 runs or samples where no transfer reaches the
     /// threshold and counts the rest, and --verbose gives a line for each competition.
+    /// Not with a labelled reagent family (see --lfq).
     #[arg(long, help_heading = H_QUANT)]
     pub(crate) mbr: bool,
 
@@ -814,20 +815,36 @@ pub(crate) struct SearchArgs {
     #[arg(long, hide = true, default_value = "0")]
     pub(crate) max_spectra: usize,
 
-    /// Predicted features added to the PIN, comma-separated
+    /// Predicted properties whose features are added to the PIN, comma-separated
     ///
-    /// Predicted retention times are calibrated to the observed ones per input file.
-    /// peptdeep-ms2, peptdeep-rt and deeplc-rt load exported ONNX models from
-    /// --predictor-models and fail at start-up when a model file is missing. With --xl and an
-    /// MS-cleavable linker, ms2 adds to <base>.xl.pin the andes-ms2 similarity of each
-    /// peptide's fragments that do not carry the link; the other features do not apply.
-    #[arg(long, value_name = "FEATURES", value_delimiter = ',', default_value = "rt",
+    /// rt is the retention time, ms2 the fragment intensities, im the ion mobility (1/K0);
+    /// --predictor chooses the model of each. Predicted retention times are calibrated to the
+    /// observed ones per input file. im scores DIA runs (--dia) only: it adds the deviation of
+    /// each pass-2 precursor's measured 1/K0 from its calibrated prediction (diaPASEF). With
+    /// --xl and an MS-cleavable linker, ms2 with the andes model adds to <base>.xl.pin the
+    /// andes-ms2 similarity of each peptide's fragments that do not carry the link; the other
+    /// features do not apply.
+    #[arg(long, value_name = "PROPERTIES", value_delimiter = ',', default_value = "rt",
           hide_short_help = true, help_heading = H_PREDICTION)]
-    pub(crate) predict: Vec<PredictFeature>,
+    pub(crate) predict: Vec<PredictProperty>,
+
+    /// Model of each predicted property, PROP=MODEL [default: andes for every property]
+    ///
+    /// Comma-separated, one entry per property, each property also in --predict. peptdeep and
+    /// deeplc load exported ONNX models from --predictor-models and fail at start-up when a
+    /// model file is missing.
+    #[arg(long, value_name = "PROP=MODEL", value_delimiter = ',', hide_short_help = true,
+          help_heading = H_PREDICTION, value_parser = Listed::new(PREDICTORS, parse_predictor))]
+    pub(crate) predictor: Vec<PredictorChoice>,
+
+    /// The model of each predicted property, resolved from --predict and --predictor before
+    /// the run starts (`search::resolve::checks::resolve_predict_plan`).
+    #[arg(skip)]
+    pub(crate) predict_plan: PredictPlan,
 
     /// Directory of the exported AlphaPeptDeep and DeepLC models
     ///
-    /// peptdeep_mods.json, peptdeep_{ms2,rt}_dynamic.{json,onnx} and deeplc_rt.{json,onnx},
+    /// peptdeep_mods.json, peptdeep_{ms2,rt,ccs}_dynamic.{json,onnx} and deeplc_rt.{json,onnx},
     /// as the onnx-infer export scripts write them.
     #[arg(long, value_name = "DIR", hide_short_help = true, help_heading = H_PREDICTION)]
     pub(crate) predictor_models: Option<PathBuf>,
@@ -956,17 +973,22 @@ pub(crate) struct SearchArgs {
     pub(crate) label_arg_pro: bool,
 
     /// 2H enrichment of metabolic deuterium labels (Lys4, Leu3)
-    #[arg(long = "label-2h-enrichment-silac", value_name = "FRACTION", default_value = "0.96", value_parser = parse_unit_fraction,
+    #[arg(long = "label-2h-enrichment-silac", value_name = "FRACTION",
+          default_value_t = quant::label::DEFAULT_2H_ENRICHMENT_METABOLIC,
+          value_parser = parse_unit_fraction,
           hide_short_help = true, help_heading = H_LABEL)]
     pub(crate) label_2h_enrichment_silac: f64,
 
-    /// 2H enrichment of chemical deuterium labels (dimethyl)
-    #[arg(long = "label-2h-enrichment-chemical", value_name = "FRACTION", default_value = "0.99", value_parser = parse_unit_fraction,
+    /// 2H enrichment of chemical deuterium labels (dimethyl, deuterated cross-linker reagents)
+    #[arg(long = "label-2h-enrichment-chemical", value_name = "FRACTION",
+          default_value_t = quant::label::DEFAULT_2H_ENRICHMENT_CHEMICAL,
+          value_parser = parse_unit_fraction,
           hide_short_help = true, help_heading = H_LABEL)]
     pub(crate) label_2h_enrichment_chemical: f64,
 
-    /// 13C and 15N enrichment of heavy labels, per atom
-    #[arg(long, value_name = "FRACTION", default_value = "0.99", value_parser = parse_unit_fraction,
+    /// 13C and 15N enrichment of heavy labels and of 13C/15N cross-linker reagents, per atom
+    #[arg(long, value_name = "FRACTION", default_value_t = quant::label::DEFAULT_HEAVY_ENRICHMENT,
+          value_parser = parse_unit_fraction,
           hide_short_help = true, help_heading = H_LABEL)]
     pub(crate) label_heavy_enrichment: f64,
 

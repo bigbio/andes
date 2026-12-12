@@ -109,7 +109,8 @@ rescoring:
   # enabled: false            # --rescore: Rescore the PIN with Percolator and write q-values, PEPs and the PSMs at --psm-fdr
   # pep: 0.05                 # --pep (advanced): PEP threshold applied with --psm-fdr: a PSM must pass both [default: none] (example)
   # keep_pin: true            # --keep-pin (advanced): Keep the PIN after rescoring; true | false
-  # predict: [rt]             # --predict (advanced): Predicted features added to the PIN, comma-separated; rt | ms2 | peptdeep-ms2 | peptdeep-rt | deeplc-rt | none
+  # predict: [rt]             # --predict (advanced): Predicted properties whose features are added to the PIN, comma-separated; rt | ms2 | im | none
+  # predictor: ["rt=deeplc"]  # --predictor (advanced): Model of each predicted property, PROP=MODEL [default: andes for every property]; rt=andes | rt=peptdeep | rt=deeplc | ms2=andes | ms2=peptdeep | im=andes | im=peptdeep (example)
   # predictor_models: models/ # --predictor-models (advanced): Directory of the exported AlphaPeptDeep and DeepLC models (example)
   # predictor_backend: tract  # --predictor-backend (advanced): ONNX engine of the AlphaPeptDeep and DeepLC models; tract | ort
   # predictor_nce: 28         # --predictor-nce (advanced): Collision energy given to the MS2 model [default: 28 on Q Exactive, else 30] (example)
@@ -160,8 +161,8 @@ quant:
   # label_reference: 1                 # --label-reference (advanced): Reference channel of the --label ratios, 1-based
   # label_arg_pro: false               # --label-arg-pro (advanced): SILAC: fit the heavy proline made from heavy arginine and add it back to its channel
   # label_2h_enrichment_silac: 0.96    # --label-2h-enrichment-silac (advanced): 2H enrichment of metabolic deuterium labels (Lys4, Leu3)
-  # label_2h_enrichment_chemical: 0.99 # --label-2h-enrichment-chemical (advanced): 2H enrichment of chemical deuterium labels (dimethyl)
-  # label_heavy_enrichment: 0.99       # --label-heavy-enrichment (advanced): 13C and 15N enrichment of heavy labels, per atom
+  # label_2h_enrichment_chemical: 0.99 # --label-2h-enrichment-chemical (advanced): 2H enrichment of chemical deuterium labels (dimethyl, deuterated cross-linker reagents)
+  # label_heavy_enrichment: 0.99       # --label-heavy-enrichment (advanced): 13C and 15N enrichment of heavy labels and of 13C/15N cross-linker reagents, per atom
   # mbr_donor_fdr: 0.01                # --mbr-donor-fdr (advanced): Precursor q-value threshold of a match-between-runs library donor [default: inherits --psm-fdr] (example)
   # quant_transfer_fdr: 0.01           # --quant-transfer-fdr (advanced): q-value threshold of a reported transfer [default: inherits --quant-fdr] (example)
   # quant_channel_fdr: 0.05            # --quant-channel-fdr (advanced): --label: q-value threshold of a channel matched without an identification [default: inherits --quant-fdr] (example)

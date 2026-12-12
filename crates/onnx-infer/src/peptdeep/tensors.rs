@@ -31,6 +31,15 @@ pub struct PeptDeepMs2Batch {
     pub instrument_indices: NamedTensor,
 }
 
+/// The inputs of the AlphaPeptDeep CCS graph: `aa_indices` (the same residue indices as the RT
+/// graph's `input_sequences`), `mod_x` and `charges` scaled by [`CHARGE_FACTOR`].
+#[derive(Debug, Clone)]
+pub struct PeptDeepCcsBatch {
+    pub aa_indices: NamedTensor,
+    pub mod_x: NamedTensor,
+    pub charges: NamedTensor,
+}
+
 impl PeptDeepRtBatch {
     pub fn as_inputs(&self) -> [NamedTensor; 2] {
         [self.input_sequences.clone(), self.mod_x.clone()]
@@ -45,6 +54,16 @@ impl PeptDeepMs2Batch {
             self.charges.clone(),
             self.nce.clone(),
             self.instrument_indices.clone(),
+        ]
+    }
+}
+
+impl PeptDeepCcsBatch {
+    pub fn as_inputs(&self) -> [NamedTensor; 3] {
+        [
+            self.aa_indices.clone(),
+            self.mod_x.clone(),
+            self.charges.clone(),
         ]
     }
 }
@@ -185,6 +204,31 @@ pub fn pack_ms2_batch(
     })
 }
 
+/// Packs a batch of peptides of length `seq_len` at `charges` (one per peptide) for the
+/// AlphaPeptDeep CCS graph: `aa_indices` `[batch, seq_len + 2]`, `mod_x`
+/// `[batch, seq_len + 2, mod_dim]` and `charges` `[batch, 1]`.
+pub fn pack_ccs_batch(
+    peptides: &[PeptDeepPeptide<'_>],
+    charges: &[u8],
+    seq_len: usize,
+    mod_dim: usize,
+) -> Result<PeptDeepCcsBatch> {
+    let b = peptides.len();
+    if charges.len() != b {
+        return Err(Error::InvalidArg(format!(
+            "charges len {} != peptides len {b}",
+            charges.len()
+        )));
+    }
+    let (aa, mod_x) = pack_sequences(peptides, seq_len, mod_dim)?;
+    let charges_f: Vec<f32> = charges.iter().map(|&c| c as f32 * CHARGE_FACTOR).collect();
+    Ok(PeptDeepCcsBatch {
+        aa_indices: NamedTensor::new("aa_indices", vec![b, seq_len + 2], aa)?,
+        mod_x: NamedTensor::new("mod_x", vec![b, seq_len + 2, mod_dim], mod_x)?,
+        charges: NamedTensor::new("charges", vec![b, 1], charges_f)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +271,39 @@ mod tests {
             mods: vec![(4, &f[..])],
         };
         assert!(pack_rt_batch(&[pep], 2, 1).is_err());
+    }
+
+    #[test]
+    fn packs_ccs_batch_shapes_and_values() {
+        let f = [0.0f32, 1.0, 0.0];
+        let peps = [
+            PeptDeepPeptide {
+                sequence: "PEPCIDE",
+                mods: vec![(4, &f[..])],
+            },
+            PeptDeepPeptide {
+                sequence: "SAMPLER",
+                mods: Vec::new(),
+            },
+        ];
+        let batch = pack_ccs_batch(&peps, &[2, 3], 7, 3).unwrap();
+        let rt = pack_rt_batch(&peps, 7, 3).unwrap();
+        assert_eq!(batch.aa_indices.name, "aa_indices");
+        assert_eq!(batch.aa_indices.shape, vec![2, 9]);
+        assert_eq!(batch.aa_indices.data, rt.input_sequences.data);
+        assert!(batch
+            .aa_indices
+            .data
+            .iter()
+            .all(|v| v.fract() == 0.0 && *v >= 0.0));
+        assert_eq!(batch.mod_x.shape, vec![2, 9, 3]);
+        assert_eq!(&batch.mod_x.data[4 * 3..5 * 3], &f);
+        assert_eq!(batch.mod_x.data.iter().filter(|&&v| v != 0.0).count(), 1);
+        assert_eq!(batch.charges.shape, vec![2, 1]);
+        assert!((batch.charges.data[0] - 0.2).abs() < 1e-6);
+        assert!((batch.charges.data[1] - 0.3).abs() < 1e-6);
+        let names: Vec<String> = batch.as_inputs().iter().map(|t| t.name.clone()).collect();
+        assert_eq!(names, ["aa_indices", "mod_x", "charges"]);
+        assert!(pack_ccs_batch(&peps, &[2], 7, 3).is_err());
     }
 }

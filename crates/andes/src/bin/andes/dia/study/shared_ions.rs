@@ -2,8 +2,8 @@
 //!
 //! In a run, ion i of a reported precursor p is shared when another reported precursor q of
 //! the same isolation window, whose quantity window overlaps p's in retention time, has an ion
-//! within twice the fragment extraction tolerance ([`crate::dia::pass2::FRAG_TRACE_PPM`]) of
-//! i's m/z: the two extraction windows overlap, so the trace of i also holds q's signal.
+//! within twice the run's fragment extraction tolerance of i's m/z: the two extraction windows
+//! overlap, so the trace of i also holds q's signal.
 //!
 //! The own share of a shared ion is p's expected contribution to its area over the expected
 //! total. A precursor's expected contribution to one of its ions is its scale times the ion's
@@ -24,9 +24,10 @@ pub(crate) struct RowIons<'a> {
     pub(crate) pred: &'a [f32],
 }
 
-/// Own share of every ion of every row (module doc): 1 unshared, NaN without an estimate.
-pub(crate) fn own_shares(rows: &[RowIons]) -> Vec<Vec<f32>> {
-    let tol = 2.0 * crate::dia::pass2::FRAG_TRACE_PPM * 1e-6;
+/// Own share of every ion of every row (module doc), for a run traced at a fragment extraction
+/// tolerance of `frag_ppm`: 1 unshared, NaN without an estimate.
+pub(crate) fn own_shares(rows: &[RowIons], frag_ppm: f64) -> Vec<Vec<f32>> {
+    let tol = 2.0 * frag_ppm * 1e-6;
     let mut ions: Vec<(u32, f64, usize, usize, [f64; 2])> = Vec::new();
     for (r, row) in rows.iter().enumerate() {
         let Some(p) = row.place else { continue };
@@ -118,7 +119,7 @@ mod tests {
             row(1, [10.0, 10.4], &[30.0, 20.0, 40.0], &p_mz, &[1.0, 1.0, 2.0]),
             row(1, [10.2, 10.6], &[60.0, 30.0], &q_mz, &[2.0, 1.0]),
         ];
-        let own = own_shares(&rows);
+        let own = own_shares(&rows, 7.0);
         assert_eq!(own[0][1..], [1.0, 1.0]);
         assert_eq!(own[1][1], 1.0);
         let (p_scale, q_scale) = (60.0 / 3.0, 30.0);
@@ -141,7 +142,7 @@ mod tests {
             row(1, [10.4, 10.8], &[5.0], &a, &[1.0]),
             RowIons { place: None, area: &[5.0], mz: &a, pred: &[1.0] },
         ];
-        assert!(own_shares(&rows).iter().flatten().all(|&s| s == 1.0));
+        assert!(own_shares(&rows, 7.0).iter().flatten().all(|&s| s == 1.0));
     }
 
     #[test]
@@ -151,6 +152,18 @@ mod tests {
             row(1, [10.0, 10.4], &[5.0], &a, &[1.0]),
             row(1, [10.0, 10.4], &[5.0], &a, &[1.0]),
         ];
-        assert!(own_shares(&rows).iter().flatten().all(|s| s.is_nan()));
+        assert!(own_shares(&rows, 7.0).iter().flatten().all(|s| s.is_nan()));
+    }
+
+    #[test]
+    fn a_wider_extraction_tolerance_shares_ions_further_apart() {
+        let a = [300.0, 400.0];
+        let near = [300.0 * (1.0 + 15e-6), 500.0];
+        let rows = [
+            row(1, [10.0, 10.4], &[5.0, 5.0], &a, &[1.0, 1.0]),
+            row(1, [10.0, 10.4], &[5.0, 5.0], &near, &[1.0, 1.0]),
+        ];
+        assert_eq!(own_shares(&rows, 7.0)[0][0], 1.0);
+        assert!(own_shares(&rows, 10.0)[0][0] < 1.0);
     }
 }

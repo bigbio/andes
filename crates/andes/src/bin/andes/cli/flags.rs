@@ -94,29 +94,6 @@ pub(crate) enum FragmentIndexFlag {
     Off,
 }
 
-/// One `--predict` entry: a predicted-feature block added to the PIN.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ValueEnum)]
-pub(crate) enum PredictFeature {
-    /// Retention-time deviation from the bundled andes-rt model
-    #[value(name = "rt")]
-    Rt,
-    /// Spectral similarity to the fragment intensities of the bundled andes-ms2 model
-    #[value(name = "ms2")]
-    Ms2,
-    /// Spectral similarity to the fragment intensities of AlphaPeptDeep
-    #[value(name = "peptdeep-ms2")]
-    PeptDeepMs2,
-    /// Retention-time deviation from AlphaPeptDeep
-    #[value(name = "peptdeep-rt")]
-    PeptDeepRt,
-    /// Retention-time deviation from DeepLC
-    #[value(name = "deeplc-rt")]
-    DeepLcRt,
-    /// No predicted features
-    #[value(name = "none")]
-    None,
-}
-
 /// `--predictor-backend`: ONNX engine of the third-party predictors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum PredictorBackend {
@@ -184,10 +161,12 @@ pub(crate) fn parse_variable_mods(s: &str) -> Result<ModList, String> {
 pub(crate) struct XlSet(pub(crate) Vec<xl::crosslinker::Crosslinker>);
 
 impl XlSet {
-    /// One or more crosslinkers with distinct names; `key` names the option in an error.
+    /// One or more crosslinkers with distinct names; `key` names the option in an error. The
+    /// `label_of` of each labelled form names the declared linker it is a form of
+    /// (`xl::spec::resolve_label_of`), so that reagent families are keyed on the declared set.
     pub(crate) fn new(
         key: &str,
-        linkers: Vec<xl::crosslinker::Crosslinker>,
+        mut linkers: Vec<xl::crosslinker::Crosslinker>,
     ) -> Result<Self, String> {
         if linkers.is_empty() {
             return Err(format!("{key}: no crosslinker"));
@@ -197,6 +176,7 @@ impl XlSet {
                 return Err(format!("{key}: {} is given twice", a.name));
             }
         }
+        xl::spec::resolve_label_of(&mut linkers);
         Ok(Self(linkers))
     }
 }

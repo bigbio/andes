@@ -17,6 +17,10 @@ pub const FRAGMENT_INDEX_LOWRES_VOTE_PEAKS: usize = 150;
 
 pub const MMAP_WINDOW_CACHE_MAX_CANDIDATES: usize = 4_000_000;
 
+/// The base records of its precursor windows a chunk of spectra searched without a fragment
+/// index keeps for its spectra, at most: 32 bytes each, so at most 128 MiB.
+pub const MMAP_WINDOW_CACHE_MAX_RECORDS: usize = 4_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OpenSearch {
     pub delta_min: f64,

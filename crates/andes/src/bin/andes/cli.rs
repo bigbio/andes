@@ -4,6 +4,7 @@
 mod commands;
 mod flags;
 mod options;
+mod predict;
 pub(crate) mod parse;
 
 use std::path::{Path, PathBuf};
@@ -21,10 +22,14 @@ pub(crate) use flags::{
     decoy_strategy_name, parse_decoy_strategy, parse_enum, parse_enzyme_list, parse_fixed_mods,
     parse_open_fdr, parse_plex, parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods,
     EnzymeSpecificity, EthcdActivationFlag, FragmentIndexFlag, Fragmentation, GlycoCoreFlag,
-    GlycoSpeciesFlag, ModList, OpenFdrMode, PrecursorMonoFlag, PredictFeature, PredictorBackend,
-    Protocol, ScoreFlag, TmtUnmix, XlSet,
+    GlycoSpeciesFlag, ModList, OpenFdrMode, PrecursorMonoFlag, PredictorBackend, Protocol,
+    ScoreFlag, TmtUnmix, XlSet,
 };
 pub(crate) use options::{DatabaseArgs, GeometryArgs, SearchArgs};
+pub(crate) use predict::{
+    parse_predictor, ImModel, Ms2Model, PredictPlan, PredictProperty, PredictorChoice, RtModel,
+    PREDICTORS,
+};
 
 pub(crate) const H_IO: &str = "Input and output";
 pub(crate) const H_SEARCH: &str = "Search";
@@ -176,6 +181,10 @@ mod dir_or_output_dir_tests;
 #[cfg(test)]
 #[path = "cli/tests/spelling.rs"]
 mod spelling_tests;
+
+#[cfg(test)]
+#[path = "cli/tests/predict.rs"]
+mod predict_tests;
 
 #[cfg(test)]
 #[path = "cli/tests/help.rs"]

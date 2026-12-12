@@ -600,29 +600,67 @@ fn top_n_zero_is_rejected() {
 }
 
 #[test]
-fn predict_peptdeep_ms2_without_a_model_directory_fails_before_the_search() {
+fn a_third_party_predictor_without_a_model_directory_fails_before_the_search() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pin = dir.path().join("out.pin");
     let out = base_cmd("test-fixtures/test.mgf.gz", "test-fixtures/BSA.fasta", &pin)
-        .args(["--predict", "rt,peptdeep-ms2"])
+        .args(["--predict", "rt,ms2", "--predictor", "ms2=peptdeep"])
         .output()
         .expect("run andes");
     assert!(
         !out.status.success(),
-        "--predict peptdeep-ms2 without models must fail"
+        "--predictor ms2=peptdeep without models must fail"
     );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("--predictor-models"), "{err}");
+    assert!(err.contains("peptdeep_ms2_dynamic.json"), "{err}");
     assert!(!pin.exists(), "no PIN is written when a model is missing");
 
     let out = base_cmd("test-fixtures/test.mgf.gz", "test-fixtures/BSA.fasta", &pin)
-        .args(["--predict", "deeplc-rt", "--predictor-models"])
+        .args(["--predictor", "rt=deeplc", "--predictor-models"])
         .arg(dir.path())
         .output()
         .expect("run andes");
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("deeplc_rt.json"), "{err}");
+}
+
+#[test]
+fn predict_im_needs_dia_and_peptdeep_needs_a_model_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pin = dir.path().join("out.pin");
+    let out = base_cmd("test-fixtures/test.mgf.gz", "test-fixtures/BSA.fasta", &pin)
+        .args(["--predict", "rt,im"])
+        .output()
+        .expect("run andes");
+    assert!(!out.status.success(), "--predict im without --dia must fail");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--predict im scores DIA runs: add --dia"), "{err}");
+    assert!(!pin.exists());
+
+    let out = base_cmd("test-fixtures/test.mgf.gz", "test-fixtures/BSA.fasta", &pin)
+        .args(["--predict", "rt,im", "--predictor", "im=peptdeep"])
+        .output()
+        .expect("run andes");
+    assert!(!out.status.success(), "--predict im without --dia must fail");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--predict im scores DIA runs: add --dia"), "{err}");
+    assert!(!pin.exists());
+
+    let out = base_cmd(
+        "test-fixtures/astral_pxd070049_slice.mzML.gz",
+        "test-fixtures/BSA.fasta",
+        &pin,
+    )
+    .args(["--dia", "--predict", "rt,ms2,im", "--predictor", "im=peptdeep"])
+    .output()
+    .expect("run andes --dia");
+    assert!(!out.status.success(), "--predict im without models must fail");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--predictor-models"), "{err}");
+    assert!(err.contains("peptdeep_ccs_dynamic.json"), "{err}");
+    assert!(!pin.exists(), "no PIN is written when a model is missing");
 }
 
 #[test]
@@ -729,6 +767,23 @@ fn crosslink_rescoring_writes_the_search_score_and_no_class_pins() {
         .expect("CSM parquet table");
     let rows: usize = csms.batches.iter().map(|b| b.num_rows()).sum();
     assert_eq!(rows, n_csms, "one parquet row per CSM of s.xl.tsv");
+    let stats = std::fs::read_to_string(dir.path().join("s.statistics.log"))
+        .expect("an XL search writes s.statistics.log");
+    let lines: Vec<&str> = stats.lines().collect();
+    assert_eq!(lines.first(), Some(&"──────── Cross-link FDR ────────"));
+    for (line, level) in lines[1..].iter().zip([
+        "CSM: ",
+        "residue pair: ",
+        "residue pair (>=2 CSMs with a q-value): ",
+        "protein pair (inter only): ",
+    ]) {
+        assert!(line.starts_with(&format!("  {level}")), "{stats}");
+        assert!(
+            stderr.contains(line.trim_start()),
+            "the file repeats the logged level line {line:?}"
+        );
+    }
+    assert_eq!(lines.len(), 5, "one linker, no per-linker lines: {stats}");
     let partial: Vec<_> = std::fs::read_dir(dir.path())
         .expect("output dir")
         .filter_map(|e| e.ok())
@@ -736,4 +791,36 @@ fn crosslink_rescoring_writes_the_search_score_and_no_class_pins() {
         .filter(|n| n.ends_with(".partial"))
         .collect();
     assert!(partial.is_empty(), "left behind: {partial:?}");
+}
+
+#[test]
+fn a_two_linker_crosslink_search_reports_each_linkers_share_of_the_fdr() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pin_path = dir.path().join("s.pin");
+    let out = base_cmd(
+        "test-fixtures/test.mgf.gz",
+        "test-fixtures/BSA.fasta",
+        &pin_path,
+    )
+    .args(["--xl", "DSS; DSS-d4"])
+    .output()
+    .expect("run andes --xl with two linkers");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "stderr: {stderr}");
+    let stats = std::fs::read_to_string(dir.path().join("s.statistics.log"))
+        .expect("an XL search writes s.statistics.log");
+    let lines: Vec<&str> = stats.lines().collect();
+    assert_eq!(
+        lines.len(),
+        8,
+        "header, four levels, two linkers, the estimator: {stats}"
+    );
+    for (line, linker) in lines[5..7].iter().zip(["DSS", "DSS-d4"]) {
+        assert!(line.starts_with(&format!("  CSM {linker}: ")), "{stats}");
+        assert!(
+            stderr.contains(line.trim_start()),
+            "the linker line {line:?} is logged: {stderr}"
+        );
+    }
+    assert!(lines[7].starts_with("  per-linker estimate: "), "{stats}");
 }

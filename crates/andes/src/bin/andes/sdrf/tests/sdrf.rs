@@ -566,3 +566,127 @@ fn the_sample_of_a_label_free_run_is_its_source_name() {
     assert!(e.contains("one sample"), "{e}");
     assert!(parse_sources_by_run("comment[data file]\nr.raw\n").is_err());
 }
+
+/// The cross-linker names each file of `s` declares.
+fn xl_names(s: &SdrfSettings) -> Vec<(String, Vec<String>)> {
+    s.xl_files
+        .iter()
+        .map(|(f, x)| (f.clone(), x.iter().map(|x| x.name.clone()).collect()))
+        .collect()
+}
+
+#[test]
+fn each_file_records_the_crosslinkers_its_rows_declare() {
+    let h = [
+        "source name",
+        "comment[data file]",
+        "comment[label]",
+        "comment[cross-linker]",
+        "comment[cross-linker]",
+    ];
+    let dss = "NT=DSS;AC=XLMOD:02001";
+    let d4 = "NT=DSS-d4;AC=XLMOD:02002";
+    let files = |rows: &[&[&str]]| xl_names(&parse(&sdrf(&h, rows), Path::new(".")).unwrap());
+    let owned = |v: &[(&str, &[&str])]| -> Vec<(String, Vec<String>)> {
+        v.iter()
+            .map(|(f, n)| (f.to_string(), n.iter().map(|n| n.to_string()).collect()))
+            .collect()
+    };
+    let s = parse(
+        &sdrf(
+            &h,
+            &[
+                &["s", "a.raw", "label free sample", dss, "not applicable"],
+                &["s", "b.raw", "label free sample", d4, "not applicable"],
+            ],
+        ),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(s.xl, vec![dss.to_string(), d4.to_string()]);
+    assert_eq!(
+        xl_names(&s),
+        owned(&[("a.raw", &["DSS"]), ("b.raw", &["DSS-d4"])])
+    );
+    assert_eq!(
+        files(&[
+            &["s", "a.raw", "label free sample", dss, d4],
+            &["s", "b.raw", "label free sample", d4, dss],
+        ]),
+        owned(&[("a.raw", &["DSS", "DSS-d4"]), ("b.raw", &["DSS-d4", "DSS"])])
+    );
+}
+
+/// Two rows that name one input file in two ways, as a raw file and the converted copy found
+/// next to the SDRF, declare the cross-linkers of that one file.
+#[test]
+fn rows_that_name_one_input_two_ways_declare_its_crosslinkers_together() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.mzML"), "").unwrap();
+    let h = [
+        "source name",
+        "comment[data file]",
+        "comment[label]",
+        "comment[cross-linker]",
+    ];
+    let t = sdrf(
+        &h,
+        &[
+            &["s", "a.raw", "label free sample", "NT=DSS;AC=XLMOD:02001"],
+            &[
+                "s",
+                "a.mzML",
+                "label free sample",
+                "NT=DSS-d4;AC=XLMOD:02002",
+            ],
+        ],
+    );
+    let s = parse(&t, dir.path()).unwrap();
+    assert_eq!(s.data_files, vec![dir.path().join("a.mzML")]);
+    assert_eq!(
+        xl_names(&s),
+        vec![(
+            "a.raw".to_string(),
+            vec!["DSS".to_string(), "DSS-d4".to_string()]
+        )]
+    );
+}
+
+/// The SDRF's per-file cross-linkers reach the search whatever sets --xl, so that a family
+/// re-declared by --xl or --config is checked against the files as the SDRF's own is.
+#[test]
+fn a_split_family_reaches_the_search_whatever_sets_the_crosslinkers() {
+    use clap::{CommandFactory, FromArgMatches};
+    let form = |n: &str| xl::spec::from_sdrf(n, model::unimod::bundled()).unwrap();
+    let files = vec![
+        ("a.raw".to_string(), vec![form("DSS")]),
+        ("b.raw".to_string(), vec![form("DSS-d4")]),
+    ];
+    let s = SdrfSettings {
+        xl: vec![
+            "NT=DSS;AC=XLMOD:02001".into(),
+            "NT=DSS-d4;AC=XLMOD:02002".into(),
+        ],
+        xl_files: files.clone(),
+        ..Default::default()
+    };
+    let run = |extra: &[&str]| -> crate::SearchArgs {
+        let base = [
+            "andes",
+            "--spectrum",
+            "x",
+            "--database",
+            "y",
+            "--output-pin",
+            "o",
+        ];
+        let m = crate::TopCli::command()
+            .try_get_matches_from(base.iter().chain(extra))
+            .unwrap();
+        let mut a = crate::SearchArgs::from_arg_matches(&m).unwrap();
+        apply(&s, &mut a, &m, &mut ParamSources::default()).unwrap();
+        a
+    };
+    assert_eq!(run(&[]).sdrf_xl_files, files);
+    assert_eq!(run(&["--xl", "DSS; DSS-d4"]).sdrf_xl_files, files);
+}

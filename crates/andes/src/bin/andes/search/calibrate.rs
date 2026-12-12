@@ -267,6 +267,19 @@ pub(super) fn recalibrate_dia_ms1(
     }
 }
 
+/// Whether a search measures each run's fragment mass error: on high-resolution MS2, outside a
+/// standalone search, unless `--fragment-tol-*` fixed the fragment tolerance
+/// (`tolerance_from_flag`). The automatic DIA tolerance on Orbitrap Astral MS2 is not a flag: the
+/// first pass still scores at it (a fixed tolerance keeps the scorer from using the
+/// measurement), but the run's error is measured and handed to the DIA pool and pass 2.
+pub(super) fn measures_fragment_error(
+    high_res: bool,
+    tolerance_from_flag: bool,
+    standalone: bool,
+) -> bool {
+    high_res && !tolerance_from_flag && !standalone
+}
+
 pub(super) struct FragmentErrorMeasurer {
     pub(super) enabled: bool,
     pub(super) done: bool,
@@ -277,11 +290,12 @@ pub(super) struct FragmentErrorMeasurer {
 }
 
 impl FragmentErrorMeasurer {
-    /// Each of `n_runs` runs' fragment m/z offset (ppm) by which the first pass recentred its
-    /// peaks, as `RankScorer::fragment_recentre_ppm` gave it while the run was searched: the
-    /// file's measured offset, or 0 when recentring is off (fixed fragment tolerance,
-    /// low-resolution acquisition, glyco or crosslink search) or the file's measurement did not
-    /// run or failed.
+    /// Each of `n_runs` runs' measured fragment m/z offset (ppm), at which the DIA pool and pass 2
+    /// look fragments up: the offset by which the first pass recentred the run's peaks
+    /// (`RankScorer::fragment_recentre_ppm`), except under the automatic DIA tolerance, where the
+    /// first pass scores at the fixed tolerance without recentring. 0 when the measurement is off
+    /// (a `--fragment-tol-*` flag, low-resolution acquisition, glyco or crosslink search) or the
+    /// file's measurement did not run or failed.
     pub(super) fn recentre_ppm(&self, n_runs: usize) -> Vec<f64> {
         (0..n_runs)
             .map(|f| {
@@ -291,6 +305,22 @@ impl FragmentErrorMeasurer {
                     .flatten()
                     .filter(|m| self.enabled && m.offset_ppm.is_finite())
                     .map_or(0.0, |m| m.offset_ppm)
+            })
+            .collect()
+    }
+
+    /// Each of `n_runs` runs' fragment matching tolerance (ppm) learned from its measured
+    /// fragment mass-error spread (`FragmentErrorModel::feature_tolerance_ppm`), `None` for a run
+    /// whose spread was not measured or when the measurement is off.
+    pub(super) fn feature_tolerance_ppm(&self, n_runs: usize) -> Vec<Option<f64>> {
+        (0..n_runs)
+            .map(|f| {
+                self.per_file
+                    .get(f)
+                    .copied()
+                    .flatten()
+                    .filter(|m| self.enabled && m.sigma_ppm.is_finite() && m.sigma_ppm > 0.0)
+                    .map(|m| m.feature_tolerance_ppm())
             })
             .collect()
     }
@@ -336,6 +366,7 @@ impl FragmentErrorMeasurer {
         let queues = sample_queues(prepared, &sample, prepared.params, index_span_da);
         let mut result = search::fragments::error::measure_on_queues(prepared, &sample, &queues);
         if prepared.params.dia
+            && prepared.scorer.recentres_fragments()
             && matches!(result, Err(search::fragments::error::NotMeasured::TooFewPsms { .. }))
         {
             let wide = mid_mass_sample(&refs, DIA_OFFSET_SCAN_SPECTRA);
@@ -354,8 +385,8 @@ impl FragmentErrorMeasurer {
                     target: "fragment-error",
                     "offset {:+.2} ppm, spread {:.2} ppm from {} ions of {} PSMs \
                      at 1% q{} in {} sampled spectra -> fragment peaks recentred by {:+.2} ppm, \
-                     PIN feature tolerance {:.1} ppm, ppm-Gaussian width {:.2} ppm, \
-                     node-score window {:?} ({:.1}s)",
+                     learned feature tolerance {:.1} ppm (PIN features at {:?}), ppm-Gaussian \
+                     width {:.2} ppm, node-score window {:?} ({:.1}s)",
                     m.offset_ppm,
                     m.sigma_ppm,
                     m.ions,
@@ -364,6 +395,7 @@ impl FragmentErrorMeasurer {
                     sample.len(),
                     prepared.scorer.fragment_recentre_ppm(),
                     m.feature_tolerance_ppm(),
+                    prepared.scorer.pin_match_tolerance(),
                     m.gaussian_sigma_ppm(),
                     prepared.scorer.node_score_window(),
                     t.elapsed().as_secs_f64()

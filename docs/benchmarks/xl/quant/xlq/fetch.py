@@ -84,7 +84,8 @@ def main(argv=None):
         if d["fasta"].get("url"):
             small(d["fasta"]["url"], data / d["fasta"]["file"])
         for entry in d.get("published", {}).values():
-            small(entry["url"], data / entry["file"])
+            if isinstance(entry, dict) and "url" in entry and "file" in entry:
+                small(entry["url"], data / entry["file"])
         if a.references_only:
             continue
         (data / "raw").mkdir(parents=True, exist_ok=True)

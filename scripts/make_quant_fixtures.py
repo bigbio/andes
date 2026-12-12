@@ -57,9 +57,23 @@ With `--dimethyl` it writes one dimethyl triplex run instead:
   `-1.00628 Da` each). The medium's monoisotope shares a centroid with the
   light M+4 at charge 2 (about 5 ppm apart).
 
+With `--xl-label` it writes one run of BSA cross-linked with a light/heavy reagent pair for
+the labelled cross-link quantification end-to-end test instead:
+
+* xl_label_run1.mzML.gz — `XL_LABEL_LINKS` K-K cross-links between BSA peptides with one
+  missed cleavage at the linked lysine, each formed with BS3 (C8H10O2, +138.0681) and with
+  BS3-d4 (C8H6 2H4 O2, +142.0932) at H:L `XL_LABEL_RATIO` (of all isotopologues of each
+  channel), at the charges of `XL_LABEL_CHARGES` whose monoisotopic m/z is at most
+  `XL_LABEL_MAX_MZ`. The heavy channel elutes `XL_LABEL_RT_SHIFT_S`
+  earlier and carries its lower isotopologues at 2H enrichment `XL_LABEL_2H_ENRICHMENT`.
+  Each channel of each charge is triggered for MS2 independently with probability
+  `XL_LABEL_TRIGGER_PROBABILITY`; an MS2 holds the b and y ions of both peptides, those that
+  contain the linked lysine carrying the partner peptide and the linker, at charges 1 up to
+  one below the precursor's.
+
 The exact numbers the tests assert are the constants below.
 
-Usage: scripts/make_quant_fixtures.py [--out test-fixtures] [--mbr | --silac | --dimethyl]
+Usage: scripts/make_quant_fixtures.py [--out test-fixtures] [--mbr | --silac | --dimethyl | --xl-label]
 """
 import argparse
 import gzip
@@ -662,6 +676,227 @@ def make_dimethyl_run(precursors, path: str):
     print(f"wrote {path}: {len(spectra)} spectra, {len(species)} channel species, {n_ms2} triggered")
 
 
+XL_LABEL_LINKS = 30
+XL_LABEL_LINKS_PER_PEPTIDE = 3
+XL_LABEL_RATIO = 0.5
+XL_LABEL_CHARGES = (3, 4, 5)
+XL_LABEL_RT_SHIFT_S = -3.0
+XL_LABEL_2H_ENRICHMENT = 0.99
+XL_LABEL_2H_ATOMS = 4
+XL_LABEL_TRIGGER_PROBABILITY = 0.7
+XL_LABEL_MASS_DA = (3000.0, 5000.0)
+XL_LABEL_MAX_MZ = 1600.0
+# log10 of the summed intensity of all isotopologues and charges of a light channel at its apex
+XL_LABEL_LOG10_TOTAL = (5.5, 6.5)
+XL_LABEL_ISOTOPES = 14
+XL_LABEL_FIRST_APEX_S = 60.0
+XL_LABEL_LAST_APEX_S = 600.0
+XL_LABEL_BACKGROUND_PEAKS = 150
+XL_LABEL_BACKGROUND_LOG = (math.log(0.2), math.log(4.0))
+# An MS1 centroid carries a log-normal intensity noise of XL_LABEL_INTENSITY_NOISE and is
+# recorded when it reaches a threshold that is itself log-normal around
+# XL_LABEL_DETECTION_THRESHOLD with log standard deviation XL_LABEL_DETECTION_NOISE, so the
+# weakest centroids a scan records lie below the threshold, as on an Orbitrap; background
+# peaks are 0.2-4 thresholds high. Peaks closer than XL_LABEL_RESOLUTION (relative) are one
+# centroid, so the heavy monoisotope merges with the light M+4 (2-4 ppm apart).
+XL_LABEL_DETECTION_THRESHOLD = 2000.0
+XL_LABEL_DETECTION_NOISE = 0.5
+XL_LABEL_INTENSITY_NOISE = 0.1
+XL_LABEL_RESOLUTION = 8e-6
+XL_LABEL_LINKER = "C8H10O2"
+PROTON = 1.007276467
+
+
+def linked_peptides(fasta: str):
+    """BSA peptides of 7-25 residues with one missed cleavage, at their only internal K, and
+    no M."""
+    seq = "".join(l.strip() for l in open(fasta) if not l.startswith(">"))
+    pieces, cur = [], ""
+    for i, aa in enumerate(seq):
+        cur += aa
+        nxt = seq[i + 1] if i + 1 < len(seq) else ""
+        if aa in "KR" and nxt != "P":
+            pieces.append(cur)
+            cur = ""
+    out = []
+    for a, b in zip(pieces, pieces[1:]):
+        pep = a + b
+        if a.endswith("K") and pep[:-1].count("K") == 1 and 7 <= len(pep) <= 25 and "M" not in pep:
+            out.append((pep, len(a) - 1))
+    return sorted(set(out))
+
+
+def xl_fragments(seqs, sites, masses, linker: float, z: int):
+    """b and y ions of both peptides; an ion that contains its peptide's linked K also carries
+    the partner peptide and the linker, at charges 1 up to z - 1."""
+    out = []
+    for k in range(2):
+        seq, site, partner = seqs[k], sites[k], masses[1 - k]
+        n = seq.size()
+        for i in range(1, n):
+            for kind, ion, linked in (
+                ("b", seq.getPrefix(i), i - 1 >= site),
+                ("y", seq.getSuffix(n - i), i <= site),
+            ):
+                t = ion.getMonoWeight(
+                    p.Residue.ResidueType.BIon if kind == "b" else p.Residue.ResidueType.YIon, 0
+                )
+                length = ion.size()
+                base = (2000.0 if kind == "y" else 600.0) * (0.4 + length / n)
+                if linked:
+                    for c in range(1, z):
+                        out.append(((t + partner + linker + c * PROTON) / c, base * (0.6 if c > 1 else 1.0)))
+                else:
+                    out.append(((t + PROTON), base))
+    return sorted(out)
+
+
+def make_xl_label_run(fasta: str, path: str):
+    rnd = random.Random(503)
+    exp = p.MSExperiment()
+    instrument = exp.getInstrument()
+    analyzer = p.MassAnalyzer()
+    analyzer.setType(p.MassAnalyzer.AnalyzerType.ORBITRAP)
+    instrument.setMassAnalyzers([analyzer])
+    instrument.setName("Q Exactive")
+    exp.setInstrument(instrument)
+
+    peptides = []
+    for pep, site in linked_peptides(fasta):
+        seq = p.AASequence.fromString(pep.replace("C", "C(Carbamidomethyl)"))
+        peptides.append((seq, site))
+    light = p.EmpiricalFormula(XL_LABEL_LINKER)
+    linker_mass = [light.getMonoWeight(), light.getMonoWeight() + XL_LABEL_2H_ATOMS * D_H]
+    rnd.shuffle(peptides)
+    links, used = [], {}
+    for rank in range(XL_LABEL_LINKS_PER_PEPTIDE):
+        for i, (sa, ka) in enumerate(peptides):
+            for sb, kb in peptides[i + 1 :]:
+                mass = sa.getMonoWeight() + sb.getMonoWeight() + linker_mass[0]
+                key_a, key_b = sa.toString(), sb.toString()
+                if (
+                    len(links) == XL_LABEL_LINKS
+                    or used.get(key_a, 0) > rank
+                    or used.get(key_b, 0) > rank
+                    or (key_a, key_b) in {(a[0].toString(), b[0].toString()) for a, b in links}
+                    or not XL_LABEL_MASS_DA[0] <= mass <= XL_LABEL_MASS_DA[1]
+                ):
+                    continue
+                links.append(((sa, ka), (sb, kb)))
+                used[key_a] = used.get(key_a, 0) + 1
+                used[key_b] = used.get(key_b, 0) + 1
+                break
+    if len(links) < XL_LABEL_LINKS:
+        raise SystemExit(f"only {len(links)} links in {XL_LABEL_MASS_DA} Da")
+    slots = [XL_LABEL_FIRST_APEX_S + k * (XL_LABEL_LAST_APEX_S - XL_LABEL_FIRST_APEX_S) / (len(links) - 1)
+             for k in range(len(links))]
+    rnd.shuffle(slots)
+
+    q = 1.0 - XL_LABEL_2H_ENRICHMENT
+    n2h = XL_LABEL_2H_ATOMS
+    lower = [math.comb(n2h, j) * q**j * (1 - q) ** (n2h - j) for j in range(n2h + 1)]
+    species = []
+    for ((sa, ka), (sb, kb)), apex in zip(links, slots):
+        masses = [sa.getMonoWeight(), sb.getMonoWeight()]
+        formula = sa.getFormula() + sb.getFormula() + light
+        dist = formula.getIsotopeDistribution(p.CoarseIsotopePatternGenerator(XL_LABEL_ISOTOPES))
+        natural = [c.getIntensity() for c in dist.getContainer()]
+        total = 10 ** rnd.uniform(*XL_LABEL_LOG10_TOTAL)
+        for z in XL_LABEL_CHARGES:
+            for c in range(2):
+                mono = (masses[0] + masses[1] + linker_mass[c]) / z + PROTON
+                if mono > XL_LABEL_MAX_MZ:
+                    continue
+                if c == 0:
+                    peaks = [(mono + i * 1.0033548 / z, e) for i, e in enumerate(natural)]
+                else:
+                    peaks = [(mono - j * D_H / z + i * 1.0033548 / z, e * w)
+                             for j, w in enumerate(lower) for i, e in enumerate(natural)]
+                norm = sum(w for _, w in peaks)
+                scale = total * (XL_LABEL_RATIO if c == 1 else 1.0) / norm / len(XL_LABEL_CHARGES)
+                triggered = rnd.random() < XL_LABEL_TRIGGER_PROBABILITY
+                species.append(dict(
+                    seqs=(sa, sb), sites=(ka, kb), masses=masses, linker=linker_mass[c], z=z, mono=mono,
+                    peaks=[(mz, w * scale) for mz, w in peaks],
+                    apex=apex + (XL_LABEL_RT_SHIFT_S if c == 1 else 0.0), triggered=triggered,
+                ))
+
+    end = XL_LABEL_LAST_APEX_S + MBR_TAIL_S
+    scan = 1
+    spectra = []
+    t = 0.0
+    while t <= end:
+        ms1 = p.MSSpectrum()
+        ms1.setMSLevel(1)
+        ms1.setRT(t)
+        ms1.setNativeID(f"controllerType=0 controllerNumber=1 scan={scan}")
+        ms1.setType(p.SpectrumSettings.SpectrumType.CENTROID)
+        peaks = [
+            (rnd.uniform(350.0, 1700.0), XL_LABEL_DETECTION_THRESHOLD * math.exp(rnd.uniform(*XL_LABEL_BACKGROUND_LOG)))
+            for _ in range(XL_LABEL_BACKGROUND_PEAKS)
+        ]
+        for sp in species:
+            g = math.exp(-0.5 * ((t - sp["apex"]) / MBR_SIGMA_S) ** 2)
+            if g < 1e-3:
+                continue
+            for mz, it in sp["peaks"]:
+                peaks.append((mz, it * g))
+        peaks.sort()
+        merged = []
+        for mz, it in peaks:
+            if merged and mz - merged[-1][0] < merged[-1][0] * XL_LABEL_RESOLUTION:
+                pm, pi = merged[-1]
+                merged[-1] = ((pm * pi + mz * it) / (pi + it), pi + it)
+            else:
+                merged.append((mz, it))
+        recorded = []
+        for mz, it in merged:
+            it *= math.exp(rnd.gauss(0.0, XL_LABEL_INTENSITY_NOISE))
+            if it >= XL_LABEL_DETECTION_THRESHOLD * math.exp(rnd.gauss(0.0, XL_LABEL_DETECTION_NOISE)):
+                recorded.append((mz, it))
+        ms1.set_peaks(([mz for mz, _ in recorded], [it for _, it in recorded]))
+        spectra.append(ms1)
+        scan += 1
+        j = 0
+        for sp in species:
+            trigger = sp["apex"] - MS2_BEFORE_APEX_S
+            if not sp["triggered"] or not (t <= trigger < t + 1.0):
+                continue
+            j += 1
+            ms2 = p.MSSpectrum()
+            ms2.setMSLevel(2)
+            ms2.setRT(t + 0.05 * j)
+            ms2.setNativeID(f"controllerType=0 controllerNumber=1 scan={scan}")
+            ms2.setType(p.SpectrumSettings.SpectrumType.CENTROID)
+            pre = p.Precursor()
+            pre.setMZ(sp["mono"])
+            pre.setCharge(sp["z"])
+            pre.setIntensity(sp["peaks"][0][1])
+            pre.setIsolationWindowLowerOffset(0.7)
+            pre.setIsolationWindowUpperOffset(0.7)
+            pre.setActivationMethods({hcd_activation()})
+            ms2.setPrecursors([pre])
+            frag = xl_fragments(sp["seqs"], sp["sites"], sp["masses"], sp["linker"], sp["z"])
+            ms2.set_peaks(([mz for mz, _ in frag], [it for _, it in frag]))
+            spectra.append(ms2)
+            scan += 1
+        t += 1.0
+
+    exp.setSpectra(spectra)
+    tmp = path[:-3]
+    opts = p.PeakFileOptions()
+    opts.setIntensity32Bit(True)
+    opts.setCompression(True)
+    f = p.MzMLFile()
+    f.setOptions(opts)
+    f.store(tmp, exp)
+    with open(tmp, "rb") as src, gzip.open(path, "wb", compresslevel=9) as dst:
+        shutil.copyfileobj(src, dst)
+    os.remove(tmp)
+    n_ms2 = sum(1 for x in species if x["triggered"])
+    print(f"wrote {path}: {len(spectra)} spectra, {len(links)} links, {len(species)} channel ions, {n_ms2} triggered")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="test-fixtures")
@@ -669,7 +904,11 @@ def main():
     mode.add_argument("--mbr", action="store_true", help="write the three MBR runs only")
     mode.add_argument("--silac", action="store_true", help="write the two SILAC runs only")
     mode.add_argument("--dimethyl", action="store_true", help="write the dimethyl triplex run only")
+    mode.add_argument("--xl-label", action="store_true", help="write the labelled cross-link run only")
     args = ap.parse_args()
+    if args.xl_label:
+        make_xl_label_run(os.path.join(args.out, "BSA.fasta"), os.path.join(args.out, "xl_label_run1.mzML.gz"))
+        return
     if args.dimethyl:
         precursors = mbr_precursors(os.path.join(args.out, "BSA.fasta"))
         make_dimethyl_run(precursors, os.path.join(args.out, "dimethyl_run1.mzML.gz"))

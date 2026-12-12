@@ -58,10 +58,12 @@ const CALIB_MIN_IONS: usize = 500;
 const TOL_FLOOR_PPM: f64 = 5.0;
 
 /// A run's fragment m/z calibration: the median ppm error (observed − theoretical) of the
-/// confident rows' top ions and the tolerance around the shifted position (the search tolerance).
+/// confident rows' top ions, their robust spread (ppm) when measured, and the tolerance around the
+/// shifted position (the search tolerance).
 #[derive(Clone, Copy)]
 struct Calib {
     shift_ppm: f64,
+    spread_ppm: Option<f64>,
     tol: FragmentTolerance,
 }
 
@@ -78,6 +80,7 @@ fn first_calibrations(runs: Runs, n_runs: usize, tol: FragmentTolerance) -> Vec<
     (0..n_runs)
         .map(|run| Calib {
             shift_ppm: runs.run_shift_ppm(run),
+            spread_ppm: None,
             tol,
         })
         .collect()
@@ -352,11 +355,13 @@ struct RowOut {
     vals: [f64; COLUMNS.len()],
 }
 
-/// The pool table with its `dia_llr` per row and each run's learned fragment m/z shift.
+/// The pool table with its `dia_llr` per row and each run's learned fragment m/z shift and
+/// measured mass-error spread (ppm).
 pub(crate) struct PoolScores {
     pub(crate) table: crate::dia::rt::PinTable,
     pub(crate) llr: Vec<f64>,
     pub(crate) shift_ppm: Vec<f64>,
+    pub(crate) spread_ppm: Vec<Option<f64>>,
 }
 
 /// Adds the `COLUMNS` to every row of the PIN (the full pool, before re-ranking). Each run's
@@ -541,6 +546,7 @@ pub(crate) fn add_to_pin(
     crate::memory::mark_stage("pool scores: columns computed");
     write_pin(pin, &table, &cols, &values)?;
     let shift_ppm: Vec<f64> = cals.iter().map(|c| c.shift_ppm).collect();
+    let spread_ppm: Vec<Option<f64>> = cals.iter().map(|c| c.spread_ppm).collect();
     let llr = values.swap_remove(0);
     let report = table_report(&tables);
     log::info!(
@@ -554,6 +560,7 @@ pub(crate) fn add_to_pin(
         table,
         llr,
         shift_ppm,
+        spread_ppm,
     })
 }
 
@@ -585,6 +592,7 @@ fn fragment_calibrations(
             );
             Calib {
                 shift_ppm: med,
+                spread_ppm: Some(sigma),
                 tol: tol0,
             }
         })
@@ -870,6 +878,7 @@ mod tests {
             Some(&here),
             Calib {
                 shift_ppm: 0.0,
+                spread_ppm: None,
                 tol: FragmentTolerance::Ppm(7.0),
             },
         );

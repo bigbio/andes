@@ -18,17 +18,24 @@ use onnx_infer::predictors::form::{Form, Mass};
 use onnx_infer::predictors::spectral::{
     ms2_features, ms2_features_with, FragmentTolerance, MS2_FEATURES,
 };
-use onnx_infer::predictors::{
-    DeepLc, Engine, NativeMs2, NativeRt, PeptDeep, Predictor, DEEPLC_FILE, PEPTDEEP_FILES,
-};
+use onnx_infer::predictors::{DeepLc, Engine, NativeCcs, NativeMs2, NativeRt, PeptDeep, Predictor};
 use onnx_infer::{BackendKind, BackendOptions, OnnxSession};
 use search::tdc::{calibration_targets, CalibrationScore, ScoredLabel};
 
-use crate::cli::{Cli, PredictFeature, PredictorBackend};
+use crate::cli::{Cli, PredictorBackend};
 pub(crate) use crate::dia::pin::read_pin;
+
+mod layout;
+mod mobility;
+mod ms2;
+
+use layout::{blocks, Block, Graphs};
 
 static ANDES_RT_WEIGHTS: &[u8] =
     include_bytes!("../../../../../../resources/predictors/andes_rt.artn");
+
+static ANDES_CCS_WEIGHTS: &[u8] =
+    include_bytes!("../../../../../../resources/predictors/andes_ccs.accs");
 
 static ANDES_MS2_WEIGHTS: &[u8] =
     include_bytes!("../../../../../../resources/predictors/andes_ms2.ams2");
@@ -66,8 +73,6 @@ pub(crate) fn feature_tolerance(cli: &Cli, high_res: bool) -> FragmentTolerance 
     }
 }
 
-pub(crate) const ANCHOR_Q: f64 = 0.01;
-
 /// The bundled andes-rt model as the per-form RT predictor of the DIA vote cut: the raw
 /// prediction of a peptidoform's own sequence, NaN when the model cannot encode it.
 pub(crate) fn andes_rt_form_model(
@@ -90,6 +95,8 @@ struct Source {
     sessions: Vec<OnnxSession>,
     rt: bool,
     ms2: bool,
+    /// Predicts the CCS of DIA nominees ([`Predictors::predict_k0`]); adds no PIN column.
+    ccs: bool,
 }
 
 /// Predicted fragment intensities of the first MS2 source, kept for the DIA pool scores.
@@ -141,19 +148,6 @@ pub(crate) struct Predictors {
     dia: bool,
 }
 
-fn requested(list: &[PredictFeature]) -> Result<Option<Vec<PredictFeature>>, String> {
-    let mut v: Vec<PredictFeature> = list.to_vec();
-    v.sort_unstable();
-    v.dedup();
-    if v.contains(&PredictFeature::None) {
-        if v.len() > 1 {
-            return Err("--predict none cannot be combined with other entries".into());
-        }
-        return Ok(None);
-    }
-    Ok((!v.is_empty()).then_some(v))
-}
-
 fn peptdeep_instrument(i: InstrumentType) -> &'static str {
     match i {
         InstrumentType::QExactive => "QE",
@@ -163,6 +157,43 @@ fn peptdeep_instrument(i: InstrumentType) -> &'static str {
     }
 }
 
+/// The AlphaPeptDeep source with `graphs` from `dir`, with the collision energy and instrument
+/// of the run unless --predictor-nce or --predictor-instrument set them.
+fn peptdeep(
+    cli: &Cli,
+    acquisition: &Acquisition,
+    instrument: InstrumentType,
+    dir: &Path,
+    engine: &Engine,
+    graphs: Graphs,
+) -> Result<PeptDeep, String> {
+    let nce = cli
+        .predictor_nce
+        .or_else(|| acquisition.predictor_nce().map(|v| v as f32))
+        .unwrap_or(match instrument {
+            InstrumentType::QExactive => 28.0,
+            _ => 30.0,
+        });
+    let inst = cli
+        .predictor_instrument
+        .clone()
+        .unwrap_or_else(|| peptdeep_instrument(instrument).to_string());
+    let Graphs { rt, ms2, ccs } = graphs;
+    let p = PeptDeep::new(dir, nce, &inst, engine.clone(), rt, ms2, ccs)
+        .map_err(|e| format!("--predictor: {e}"))?;
+    log::info!(
+        target: "predict",
+        "AlphaPeptDeep from {} (instrument {inst}, NCE {nce}); modifications: {}",
+        dir.display(),
+        {
+            let mut m: Vec<&str> = p.known_mods().collect();
+            m.sort_unstable();
+            m.join(", ")
+        }
+    );
+    Ok(p)
+}
+
 impl Predictors {
     pub(crate) fn from_cli(
         cli: &Cli,
@@ -170,10 +201,10 @@ impl Predictors {
         model_instrument: InstrumentType,
     ) -> Result<Option<Self>, String> {
         let instrument = acquisition.predictor_instrument(model_instrument);
-        let Some(want) = requested(&cli.predict)? else {
+        let plan = cli.predict_plan;
+        if plan.is_empty() {
             return Ok(None);
-        };
-        let has = |f: PredictFeature| want.contains(&f);
+        }
         let engine = Engine {
             kind: match cli.predictor_backend {
                 PredictorBackend::Tract => BackendKind::Tract,
@@ -181,92 +212,59 @@ impl Predictors {
             },
             opts: BackendOptions::default(),
         };
-        let third_party = has(PredictFeature::PeptDeepMs2)
-            || has(PredictFeature::PeptDeepRt)
-            || has(PredictFeature::DeepLcRt);
+        let third_party = plan.third_party();
         let dir: Option<PathBuf> = cli.predictor_models.clone();
-        if third_party && dir.is_none() {
-            return Err(format!(
-                "--predict {} loads exported ONNX models: pass --predictor-models DIR, a directory holding {} (AlphaPeptDeep) and/or {} \
-                 (DeepLC), as written by the onnx-infer export scripts",
-                want.iter()
-                    .filter_map(|f| match f {
-                        PredictFeature::PeptDeepMs2 => Some("peptdeep-ms2"),
-                        PredictFeature::PeptDeepRt => Some("peptdeep-rt"),
-                        PredictFeature::DeepLcRt => Some("deeplc-rt"),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join(","),
-                PEPTDEEP_FILES.join(", "),
-                DEEPLC_FILE
-            ));
+        let model_dir = || {
+            dir.as_deref().ok_or_else(|| {
+                format!(
+                    "--predictor {} loads exported ONNX models: pass --predictor-models DIR, a \
+                     directory holding {}, as written by the onnx-infer export scripts",
+                    third_party.join(","),
+                    plan.model_files().join(", ")
+                )
+            })
+        };
+        if !third_party.is_empty() {
+            model_dir()?;
         }
+        let source = |pred: Box<dyn Predictor>, rt: bool, ms2: bool, ccs: bool| Source {
+            pred,
+            sessions: Vec::new(),
+            rt,
+            ms2,
+            ccs,
+        };
         let mut sources = Vec::new();
-        if has(PredictFeature::Rt) {
-            sources.push(Source {
-                pred: Box::new(NativeRt::from_bytes(ANDES_RT_WEIGHTS).map_err(|e| e.to_string())?),
-                sessions: Vec::new(),
-                rt: true,
-                ms2: false,
-            });
-        }
-        if has(PredictFeature::Ms2) {
-            sources.push(Source {
-                pred: Box::new(andes_ms2(cli, acquisition)?),
-                sessions: Vec::new(),
-                rt: false,
-                ms2: true,
-            });
-        }
-        if has(PredictFeature::PeptDeepMs2) || has(PredictFeature::PeptDeepRt) {
-            let dir = dir.as_deref().expect("checked above");
-            let nce = cli
-                .predictor_nce
-                .or_else(|| acquisition.predictor_nce().map(|v| v as f32))
-                .unwrap_or(match instrument {
-                    InstrumentType::QExactive => 28.0,
-                    _ => 30.0,
-                });
-            let inst = cli
-                .predictor_instrument
-                .clone()
-                .unwrap_or_else(|| peptdeep_instrument(instrument).to_string());
-            let p = PeptDeep::new(
-                dir,
-                nce,
-                &inst,
-                engine.clone(),
-                has(PredictFeature::PeptDeepRt),
-                has(PredictFeature::PeptDeepMs2),
-            )
-            .map_err(|e| format!("--predict: {e}"))?;
-            log::info!(
-                target: "predict",
-                "AlphaPeptDeep from {} (instrument {inst}, NCE {nce}); modifications: {}",
-                dir.display(),
-                {
-                    let mut m: Vec<&str> = p.known_mods().collect();
-                    m.sort_unstable();
-                    m.join(", ")
-                }
-            );
-            sources.push(Source {
-                pred: Box::new(p),
-                sessions: Vec::new(),
-                rt: has(PredictFeature::PeptDeepRt),
-                ms2: has(PredictFeature::PeptDeepMs2),
-            });
-        }
-        if has(PredictFeature::DeepLcRt) {
-            let dir = dir.as_deref().expect("checked above");
-            sources.push(Source {
-                pred: Box::new(
-                    DeepLc::new(dir, engine.clone()).map_err(|e| format!("--predict: {e}"))?,
+        for block in blocks(&plan) {
+            sources.push(match block {
+                Block::AndesRt => source(
+                    Box::new(NativeRt::from_bytes(ANDES_RT_WEIGHTS).map_err(|e| e.to_string())?),
+                    true,
+                    false,
+                    false,
                 ),
-                sessions: Vec::new(),
-                rt: true,
-                ms2: false,
+                Block::AndesMs2 => {
+                    source(Box::new(andes_ms2(cli, acquisition)?), false, true, false)
+                }
+                Block::AndesIm => source(
+                    Box::new(NativeCcs::from_bytes(ANDES_CCS_WEIGHTS).map_err(|e| e.to_string())?),
+                    false,
+                    false,
+                    true,
+                ),
+                Block::PeptDeep(g) => {
+                    let p = peptdeep(cli, acquisition, instrument, model_dir()?, &engine, g)?;
+                    source(Box::new(p), g.rt, g.ms2, g.ccs)
+                }
+                Block::DeepLc => source(
+                    Box::new(
+                        DeepLc::new(model_dir()?, engine.clone())
+                            .map_err(|e| format!("--predictor rt=deeplc: {e}"))?,
+                    ),
+                    true,
+                    false,
+                    false,
+                ),
             });
         }
         for s in &mut sources {
@@ -298,7 +296,7 @@ impl Predictors {
             .sources
             .iter()
             .map(|s| {
-                let kinds: Vec<&str> = [(s.ms2, "MS2"), (s.rt, "RT")]
+                let kinds: Vec<&str> = [(s.ms2, "MS2"), (s.rt, "RT"), (s.ccs, "CCS")]
                     .iter()
                     .filter(|(on, _)| *on)
                     .map(|(_, k)| *k)
@@ -311,7 +309,7 @@ impl Predictors {
 
     fn columns(&self) -> Vec<String> {
         let mut cols = Vec::new();
-        for s in &self.sources {
+        for s in self.pin_sources() {
             let p = s.pred.prefix();
             if s.ms2 {
                 cols.extend(MS2_FEATURES.iter().map(|f| format!("{p}_{f}")));
@@ -328,7 +326,7 @@ impl Predictors {
                 cols.push(format!("{p}_predicted_rt"));
             }
         }
-        for s in &self.sources {
+        for s in self.pin_sources() {
             cols.push(format!("{}_missing", s.pred.prefix()));
         }
         cols
@@ -371,7 +369,7 @@ impl Predictors {
         let mut report: Vec<String> = Vec::new();
         let mut kept: Option<PredictedMs2> = None;
         let mut kept_rt: Option<(Vec<f32>, Vec<Option<RtCalibration>>)> = None;
-        for src in &self.sources {
+        for src in self.pin_sources() {
             let pred = src.pred.as_ref();
             let mut miss = vec![false; n];
             let mut cols: Vec<Vec<f64>> = Vec::new();
@@ -476,7 +474,7 @@ impl Predictors {
             blocks.push((cols, miss));
         }
 
-        for (src, (_, flags)) in self.sources.iter().zip(&blocks) {
+        for (src, (_, flags)) in self.pin_sources().zip(&blocks) {
             if n > 0 && flags.iter().all(|&m| m) {
                 log::warn!(
                     target: "predict",
@@ -860,7 +858,7 @@ pub(crate) fn check_new_columns(pin: &Path, new_cols: &[String]) -> Result<(), S
 }
 
 /// The RT anchors of each run: the best row of each spectrum (by `score`) that is a target at
-/// q <= `ANCHOR_Q`, in spectrum order, and the score that ranked them. A run whose scores give
+/// q <= [`crate::dia::pass2::CONFIDENT_Q`], in spectrum order, and the score that ranked them. A run whose scores give
 /// fewer than [`search::dia::MIN_ANCHORS`] is ranked by the same rows' `RichIonLLR` when that
 /// gives more ([`search::tdc::calibration_targets`]). Only spectra whose best row is `usable`
 /// (by row index) take part, so both rankings are counted on the rows the caller can use.
@@ -904,7 +902,7 @@ pub(crate) fn anchor_rows(
             let (confident, by) = calibration_targets(
                 &items,
                 || ix.iter().map(|&i| rows[i].rich_ion_llr).collect(),
-                ANCHOR_Q,
+                crate::dia::pass2::CONFIDENT_Q,
                 search::dia::MIN_ANCHORS,
             );
             let mut keep = vec![false; ix.len()];
@@ -1126,353 +1124,5 @@ fn process_cpu_seconds() -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn spectrum(title: &str, scan: i32, rt_min: f64) -> Spectrum {
-        Spectrum {
-            title: title.to_string(),
-            precursor_mz: 500.0,
-            precursor_intensity: None,
-            precursor_charge: Some(2),
-            rt_seconds: Some(rt_min * 60.0),
-            scan: Some(scan),
-            peaks: vec![(100.0, 1.0)],
-            activation_method: None,
-            isolation_lower_offset: None,
-            isolation_upper_offset: None,
-            isolation_target_mz: None,
-            mobility_window: None,
-        }
-    }
-
-    #[test]
-    fn requested_dedups_and_rejects_none_with_others() {
-        use PredictFeature::*;
-        assert_eq!(requested(&[None]).unwrap(), Option::None);
-        assert_eq!(requested(&[]).unwrap(), Option::None);
-        assert_eq!(requested(&[Ms2, Rt, Rt]).unwrap(), Some(vec![Rt, Ms2]));
-        assert!(requested(&[None, Rt]).is_err());
-    }
-
-    #[test]
-    fn rows_locate_their_spectrum_by_spec_id_and_scan() {
-        let spectra = vec![
-            spectrum("run.10.10.2", 10, 1.0),
-            spectrum("", 11, 2.0),
-            spectrum("a_b", 12, 3.0),
-        ];
-        let b = spectrum_bases(&spectra);
-        assert_eq!(locate(&b, &spectra, "run.10.10.2_10_1", 10), 0);
-        assert_eq!(locate(&b, &spectra, "run.10.10.2_10_2_1", 10), 0);
-        assert_eq!(locate(&b, &spectra, "scan=11_11_1", 11), 1);
-        assert_eq!(locate(&b, &spectra, "a_b_12_1_0", 12), 2);
-        assert_eq!(locate(&b, &spectra, "run.10.10.2_10_1", 9), NONE);
-        assert_eq!(locate(&b, &spectra, "other_5_1", 5), NONE);
-    }
-
-    #[test]
-    fn unlocated_and_peakless_rows_get_no_prediction_of_a_located_row() {
-        let mut empty = spectrum("run.11.11.2", 11, 2.0);
-        empty.peaks.clear();
-        let spectra = vec![spectrum("run.10.10.2", 10, 1.0), empty];
-        let row = |spec: u32, form: u32| PinRow {
-            spec,
-            form,
-            charge: 2,
-            decoy: false,
-            score: 0.0,
-            rich_ion_llr: f32::NAN,
-        };
-        let rows = [row(0, 7), row(NONE, 7), row(1, 7), row(0, 8)];
-        let fz_ix = FxHashMap::from_iter([((7u32, 2u8), 0u32)]);
-        assert_eq!(
-            prediction_of_rows(&rows, &spectra, &fz_ix),
-            [0, NONE, NONE, NONE]
-        );
-    }
-
-    #[test]
-    fn row_charge_recovers_a_charge_beyond_the_columns() {
-        let mz = 500.0;
-        let exp = |z: f64| Some(z * (mz - model::PROTON));
-        assert_eq!(row_charge(Some(3), (2, 4), exp(3.0), Some(mz)), 3);
-        assert_eq!(row_charge(Some(4), (2, 4), exp(6.0), Some(mz)), 6);
-        assert_eq!(row_charge(Some(2), (2, 4), exp(1.0), Some(mz)), 1);
-        assert_eq!(row_charge(Some(4), (2, 4), exp(4.0), Some(mz)), 4);
-        assert_eq!(row_charge(Some(4), (2, 4), Some(3456.789), Some(mz)), 4);
-        assert_eq!(row_charge(Some(4), (2, 4), None, Some(mz)), 4);
-        assert_eq!(row_charge(Some(4), (2, 4), exp(6.0), None), 4);
-        assert_eq!(row_charge(None, (2, 4), exp(6.0), Some(mz)), 0);
-    }
-
-    #[test]
-    fn anchors_are_confident_best_rows_per_file() {
-        let mut rows = Vec::new();
-        for s in 0..40u32 {
-            rows.push(PinRow {
-                spec: s,
-                form: 0,
-                charge: 2,
-                decoy: s == 39,
-                score: 100.0 - s as f64,
-                rich_ion_llr: f32::NAN,
-            });
-            rows.push(PinRow {
-                spec: s,
-                form: 0,
-                charge: 2,
-                decoy: false,
-                score: 0.0,
-                rich_ion_llr: f32::NAN,
-            });
-        }
-        let a = anchor_rows(&rows, 1, &|_| 0, &|_| true);
-        assert_eq!(a.len(), 1);
-        assert_eq!(a[0].0.len(), 39);
-        assert_eq!(a[0].1, CalibrationScore::Search);
-        assert!(a[0].0.iter().all(|&i| i % 2 == 0 && !rows[i].decoy));
-    }
-
-    #[test]
-    fn a_run_without_confident_scores_takes_its_anchors_from_the_rich_ion_llr() {
-        let rows: Vec<PinRow> = (0..200u32)
-            .map(|s| PinRow {
-                spec: s,
-                form: s,
-                charge: 2,
-                decoy: s % 4 == 0,
-                score: 1.0,
-                rich_ion_llr: if s % 4 == 0 { -1.0 } else { s as f32 },
-            })
-            .collect();
-        let a = anchor_rows(&rows, 1, &|_| 0, &|_| true);
-        assert_eq!(a[0].1, CalibrationScore::RichIonLlr);
-        assert_eq!(a[0].0.len(), 150);
-        assert!(a[0].0.windows(2).all(|w| w[0] < w[1]));
-        assert!(a[0].0.iter().all(|&i| !rows[i].decoy));
-    }
-
-    #[test]
-    fn rows_without_a_usable_retention_time_do_not_decide_the_ranking() {
-        let rows: Vec<PinRow> = (0..200u32)
-            .map(|s| PinRow {
-                spec: s,
-                form: s,
-                charge: 2,
-                decoy: s >= 30 && s % 4 == 0,
-                score: if s < 30 { 10.0 } else { 1.0 },
-                rich_ion_llr: match s {
-                    0..30 => f32::NAN,
-                    _ if s % 4 == 0 => -1.0,
-                    _ => s as f32,
-                },
-            })
-            .collect();
-        let all = anchor_rows(&rows, 1, &|_| 0, &|_| true);
-        assert_eq!(all[0].1, CalibrationScore::RichIonLlr);
-        let a = anchor_rows(&rows, 1, &|_| 0, &|i| i < 30);
-        assert_eq!(a[0].1, CalibrationScore::Search);
-        assert_eq!(a[0].0, (0..30).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn an_anchor_is_calibrated_without_its_own_retention_time() {
-        let rows: Vec<PinRow> = (0..90u32)
-            .map(|f| PinRow {
-                spec: f,
-                form: f,
-                charge: 2,
-                decoy: false,
-                score: 1.0,
-                rich_ion_llr: f32::NAN,
-            })
-            .collect();
-        let anchors: Vec<(usize, f64, f64)> = (0..90)
-            .map(|i| (i, i as f64, if i == 45 { 90.0 } else { i as f64 }))
-            .collect();
-        let held = cross_fit_calibrations(&rows, &anchors);
-        for (k, cal) in held.iter().enumerate() {
-            let outside: Vec<(f64, f64)> = anchors
-                .iter()
-                .filter(|&&(i, _, _)| rt_fold(&rows[i]) != k)
-                .map(|&(_, p, o)| (p, o))
-                .collect();
-            assert_eq!(cal, &RtCalibration::fit(&outside));
-        }
-        let all: Vec<(f64, f64)> = anchors.iter().map(|&(_, p, o)| (p, o)).collect();
-        let full = RtCalibration::fit(&all).unwrap();
-        let own = held[rt_fold(&rows[45])].as_ref().unwrap();
-        assert!((own.apply(45.0) - 45.0).abs() < 1e-9);
-        assert!(full.apply(45.0) > 50.0, "{}", full.apply(45.0));
-    }
-
-    #[test]
-    fn impute_uses_the_median_of_scored_rows() {
-        let mut col = vec![1.0, f64::NAN, 3.0, 100.0, 2.0];
-        let miss = vec![false, true, false, true, false];
-        impute_median(&mut col, &miss);
-        assert_eq!(col, vec![1.0, 2.0, 3.0, 2.0, 2.0]);
-    }
-
-    #[test]
-    fn split_before_field_matches_split_and_join() {
-        for line in ["a\tb\tc\td", "a\t\t\tb", "\ta\tb", "a\tb\t"] {
-            let x: Vec<&str> = line.split('\t').collect();
-            for k in 0..x.len() {
-                assert_eq!(
-                    split_before_field(line, k),
-                    Some((x[..k].join("\t").as_str(), x[k..].join("\t").as_str())),
-                    "{line:?} k {k}"
-                );
-            }
-            assert_eq!(split_before_field(line, x.len()), None);
-        }
-    }
-
-    #[test]
-    fn values_format_compactly() {
-        let mut s = String::new();
-        for v in [
-            0.0,
-            1.0,
-            0.5,
-            0.123456789,
-            12.3456789,
-            1234.56789,
-            1e-7,
-            2.5e7,
-            -0.25,
-        ] {
-            push_value(&mut s, v);
-            s.push(' ');
-        }
-        assert_eq!(
-            s.trim_end(),
-            "0 1 0.500000 0.123457 12.3457 1234.57 1.00000e-7 25000000 -0.250000"
-        );
-    }
-
-    #[test]
-    fn the_table_of_a_pin_describes_it_after_columns_are_added() {
-        let dir = tempfile::tempdir().unwrap();
-        let pin = dir.path().join("x.pin");
-        let mut text = String::from(
-            "SpecId\tLabel\tScanNr\tRawScore\tcharge2\tcharge3\tPeptide\tProteins\n",
-        );
-        let mut spectra = Vec::new();
-        let peptides = ["K.AEFVEVTK.L", "K.YLYEIAR.R", "K.AEFVEVTK.L", "R.HPEYAVSVLLR.L"];
-        for (i, p) in peptides.iter().enumerate() {
-            let scan = i as i32 + 1;
-            let title = format!("t.{scan}");
-            spectra.push(spectrum(&title, scan, 10.0 + i as f64));
-            let (z2, z3) = if i % 2 == 0 { (1, 0) } else { (0, 1) };
-            text.push_str(&format!(
-                "{title}_{scan}_1\t1\t{scan}\t{}\t{z2}\t{z3}\t{p}\tP1\n",
-                5 - i
-            ));
-        }
-        std::fs::write(&pin, &text).unwrap();
-        let cols = vec!["a_x".to_string(), "a_y".to_string()];
-        let mut table = read_pin(&pin, &spectra, &cols).unwrap();
-        write_pin(&pin, &table, &cols, &[vec![1.0; 4], vec![2.0; 4]]).unwrap();
-        table.peptide_col += cols.len();
-        let fresh = read_pin(&pin, &spectra, &["b".to_string()]).unwrap();
-        assert_eq!(table.peptide_col, fresh.peptide_col);
-        assert_eq!(table.rows.len(), fresh.rows.len());
-        for (a, b) in table.rows.iter().zip(&fresh.rows) {
-            assert_eq!(
-                (a.spec, a.form, a.charge, a.decoy, a.score.to_bits()),
-                (b.spec, b.form, b.charge, b.decoy, b.score.to_bits())
-            );
-        }
-        let forms =
-            |t: &PinTable| -> Vec<Form> { t.forms.iter().map(|f| f.0.clone()).collect() };
-        assert_eq!(forms(&table), forms(&fresh));
-        assert!(check_new_columns(&pin, &cols).is_err());
-        assert!(check_new_columns(&pin, &["b".to_string()]).is_ok());
-    }
-
-    #[test]
-    fn pin_gets_native_rt_columns_before_peptide() {
-        let dir = tempfile::tempdir().unwrap();
-        let pin = dir.path().join("x.pin");
-        let peptides = [
-            "K.LGEYGFQNALIVR.Y",
-            "K.AEFVEVTK.L",
-            "R.HPEYAVSVLLR.L",
-            "K.YLYEIAR.R",
-            "K.SLHTLFGDELCK.V",
-        ];
-        let mut text =
-            String::from("SpecId\tLabel\tScanNr\tRawScore\tcharge2\tPeptide\tProteins\n");
-        let mut spectra = Vec::new();
-        for i in 0..60 {
-            let p = peptides[i % peptides.len()];
-            let scan = i as i32 + 1;
-            let title = format!("t.{scan}");
-            spectra.push(spectrum(&title, scan, 10.0 + i as f64));
-            let decoy = i >= 55;
-            text.push_str(&format!(
-                "{title}_{scan}_1\t{}\t{scan}\t{}\t1\t{p}\tP1\n",
-                if decoy { -1 } else { 1 },
-                200 - i
-            ));
-        }
-        std::fs::write(&pin, &text).unwrap();
-        let preds = Predictors {
-            sources: vec![Source {
-                pred: Box::new(NativeRt::from_bytes(ANDES_RT_WEIGHTS).unwrap()),
-                sessions: Vec::new(),
-                rt: true,
-                ms2: false,
-            }],
-            tol: FragmentTolerance::Ppm(20.0),
-            threads: 2,
-            batch: 7,
-            dia: false,
-        };
-        preds
-            .add_to_pin(&pin, &spectra, crate::dia::Runs::new(&[spectra.len()], &[]), false)
-            .unwrap();
-        let out = std::fs::read_to_string(&pin).unwrap();
-        let mut lines = out.lines();
-        assert_eq!(
-            lines.next().unwrap(),
-            "SpecId\tLabel\tScanNr\tRawScore\tcharge2\tandesrt_rt_diff\tandesrt_predicted_rt\t\
-             andesrt_missing\tPeptide\tProteins"
-        );
-        let rows: Vec<Vec<&str>> = lines.map(|l| l.split('\t').collect()).collect();
-        assert_eq!(rows.len(), 60);
-        for r in &rows {
-            assert_eq!(r.len(), 10);
-            assert_eq!(r[7], "0");
-            let d: f64 = r[5].parse().unwrap();
-            assert!(d.is_finite() && d >= 0.0);
-        }
-        assert!(!dir.path().join("x.pin.predict.tmp").exists());
-        assert!(preds
-            .add_to_pin(&pin, &spectra, crate::dia::Runs::new(&[spectra.len()], &[]), false)
-            .is_err());
-
-        std::fs::write(&pin, &text).unwrap();
-        for s in &mut spectra {
-            s.rt_seconds = None;
-        }
-        preds
-            .add_to_pin(&pin, &spectra, crate::dia::Runs::new(&[spectra.len()], &[]), false)
-            .unwrap();
-        let out = std::fs::read_to_string(&pin).unwrap();
-        let mut lines = out.lines();
-        assert_eq!(
-            lines.next().unwrap(),
-            "SpecId\tLabel\tScanNr\tRawScore\tcharge2\tandesrt_rt_diff\tandesrt_predicted_rt\t\
-             andesrt_missing\tPeptide\tProteins"
-        );
-        let rows: Vec<Vec<&str>> = lines.map(|l| l.split('\t').collect()).collect();
-        assert_eq!(rows.len(), 60);
-        for r in &rows {
-            assert_eq!((r[5], r[6], r[7]), ("0", "0", "1"));
-        }
-    }
-}
+#[path = "rt/tests/rt.rs"]
+mod tests;

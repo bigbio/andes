@@ -22,6 +22,7 @@ mod evidence;
 mod fragments;
 mod order;
 mod orientation;
+mod retain;
 mod stub_mods;
 pub use fragments::{CsmFragFeatures, PeptideFragFeatures};
 use order::{hit_order_key, pair_order, row_pair_order_key, PairCand};
@@ -48,6 +49,9 @@ pub struct XlConfig {
     pub charge_by_pair_score: bool,
 }
 
+/// Precursor isotope offsets a cross-link search tries without --isotope-error.
+pub const DEFAULT_ISOTOPE_OFFSETS: RangeInclusive<i8> = 0..=2;
+
 pub const STUB_ION_WEIGHT: f32 = 3.0;
 
 pub const SECONDARY_SITE_PENALTY: f32 = 12.0;
@@ -70,7 +74,7 @@ impl XlConfig {
             linker,
             doublet: DoubletParams::default(),
             doublet_mass_tol_ppm: 10.0,
-            isotope_offsets: 0..=2,
+            isotope_offsets: DEFAULT_ISOTOPE_OFFSETS,
             min_precursor_charge: 3,
             min_peptide_mass: 400.0,
             top_per_mass: 4,

@@ -2858,13 +2858,15 @@ still follows the metadata. `--fragment-tol-ppm` skips this check, as an explici
 asserts high-resolution fragments, and so does `--model`, which names the model; `--fragment-tol-da`
 keeps it. The check reads the spectrum sample of the first input (the 1,000 spectra isobaric-label
 detection reads), and reads it for itself when no other step has, so the routing is the same with
-and without label detection. The first `.raw` input whose first 64 MS2 scans hold CID scans in
+and without label detection. The first `.raw` or mzML input whose first 64 MS2 scans hold CID scans in
 both the ion trap and the Orbitrap/FT gets one `WARN` naming it: all CID scans of the run share one
 model and one fragment tolerance. The warning is logged once per run, so a later input with the
 same mix is not named. The run is routed by its first input, which need not be the input the
-warning names. mzML records the activation and the analyser in separate
-passes, so there the two are taken as two separate majorities, and `--fragmentation` keeps the
-file's dominant analyser. `--glyco` and the cross-link search score with the run model, so they
+warning names. In mzML, each MS2 spectrum's activation is paired, by spectrum id, with the
+analyser of the instrument configuration it references, so the analyser is taken among the scans
+of the run's activation as for `.raw`; a spectrum whose configuration names no known analyser
+counts for none, unless no spectrum's does, in which case all take the run's default
+configuration. `--glyco` and the cross-link search score with the run model, so they
 follow this routing too.
 
 **Per-run fragment tolerance.** On a high-resolution acquisition without `--fragment-tol-*`,

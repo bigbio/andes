@@ -136,9 +136,9 @@ pub(crate) fn routing_class(activation: ActivationMethod) -> ActivationMethod {
 
 /// The acquisition metadata read from the head of a spectrum file: its dominant MS2
 /// activation and analyser, and the per-scan (activation, analyser) tally they come from
-/// where the reader pairs the two per scan (Thermo .raw). Other formats have no tally: mzML
-/// reads the activation from the spectra and the analyser from a separate pass over the
-/// instrument configurations, and timsTOF and SCIEX files record one of each.
+/// where the reader pairs the two per scan (Thermo .raw, and mzML, whose spectra are paired by
+/// id with the analyser of the instrument configuration they reference). timsTOF and SCIEX
+/// files have no tally: they record one of each.
 #[derive(Debug, Default, Clone)]
 pub struct AcquisitionMetadata {
     /// The most frequent MS2 activation; `None` when no scan records one.

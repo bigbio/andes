@@ -420,3 +420,54 @@ fn detect_instrument_fusion_ion_trap_ms2_is_low_res() {
         Some(InstrumentType::QExactive)
     );
 }
+
+fn ms2_spectrum_with_id(id: &str, ic_ref: &str) -> String {
+    ms2_spectrum_with_ic_ref(ic_ref).replace(r#"id="scan=1""#, &format!(r#"id="{id}""#))
+}
+
+#[test]
+fn ms2_analysers_are_listed_per_spectrum() {
+    let ics = format!(
+        "{}{}{}",
+        ic_block("IT", "MS:1000291"),
+        ic_block("OT", "MS:1000484"),
+        ic_block("Q", "MS:1000081")
+    );
+    let spectra = [("a", "IT"), ("b", "OT"), ("c", "Q"), ("d", "missing")]
+        .iter()
+        .map(|(id, ic)| ms2_spectrum_with_id(id, ic))
+        .collect::<String>();
+    let xml = wrap_with_instrument_configs(&ics, "OT", &spectra);
+    assert_eq!(
+        crate::mzml::detect_ms2_analysers(Cursor::new(xml)),
+        vec![
+            ("a".to_string(), Some(InstrumentType::LowRes)),
+            ("b".to_string(), Some(InstrumentType::QExactive)),
+            ("c".to_string(), None),
+            ("d".to_string(), None),
+        ]
+    );
+}
+
+#[test]
+fn ms2_analysers_take_the_default_configuration_when_none_is_known() {
+    let ics = format!(
+        "{}{}",
+        ic_block("Q", "MS:1000081"),
+        ic_block("OT", "MS:1000484")
+    );
+    let spectra = ms2_spectrum_with_id("a", "Q") + &ms2_spectrum_with_id("b", "Q");
+    let xml = wrap_with_instrument_configs(&ics, "OT", &spectra);
+    let got = crate::mzml::detect_ms2_analysers(Cursor::new(xml.clone()));
+    assert_eq!(
+        got,
+        vec![
+            ("a".to_string(), Some(InstrumentType::QExactive)),
+            ("b".to_string(), Some(InstrumentType::QExactive)),
+        ]
+    );
+    assert_eq!(
+        detect_instrument_type(Cursor::new(xml)),
+        Some(InstrumentType::QExactive)
+    );
+}

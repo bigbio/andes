@@ -208,6 +208,10 @@ pub(super) fn resolve_search_params(
     }
     let dia_d = cli.dia && cli.spectrum.iter().all(|p| input_format_flags(p).2);
     let vote_filter = peak_filter.filter(|&(w, k)| dia_d && w > 0.0 && k > 0);
+    search::engine::init_index_budget(
+        crate::memory::index_chunk_budget,
+        crate::memory::release_free_memory,
+    );
     scoring_crate::psm::init_scoring_settings(scoring_crate::psm::ScoringSettings {
         peak_filter: if vote_filter.is_some() {
             Some((0.0, 0))

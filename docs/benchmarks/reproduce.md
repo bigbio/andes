@@ -27,14 +27,13 @@ andes --spectrum "$DATA"/phospho/20151014_QEp6_NaKr_SA_totalliver_control2_phosp
       --database "$DATA"/databases/mouse_entrap.fasta \
       --variable-mods "Oxidation (M), Acetyl (Protein N-term), Phospho (STY)" --max-mods 4 \
       --threads 8 \
-      --fragment-index-slice-da 80 --output-pin phospho.pin
+      --output-pin phospho.pin
 docker run --rm -v "$PWD":/r quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2 percolator \
       --seed 42 -Y --results-psms /r/phospho.t.psms --decoy-results-psms /r/phospho.d.psms /r/phospho.pin
 ```
 
 Count rows at `q-value ≤ 0.01` with `entrap_common.py` (FDP = hits / PSMs × (1 + T/E), T/E from
-`build_databases.sh`); it takes about 6 minutes on 8 threads, and the slice width is pinned because it
-sets peak memory.
+`build_databases.sh`); it takes about 6 minutes on 8 threads.
 
 ## Glyco (commands; scripts in [`glyco/`](glyco/))
 

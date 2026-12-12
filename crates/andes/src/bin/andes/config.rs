@@ -68,7 +68,6 @@ pub struct SearchCfg {
     pub xl_linear_only: Option<bool>,
     pub localize: Option<String>,
     pub fragment_index: Option<String>,
-    pub fragment_index_slice_da: Option<f64>,
     pub index_cache_dir: Option<PathBuf>,
     pub dia: Option<bool>,
     pub dia_mobility_slices: Option<usize>,
@@ -601,6 +600,15 @@ glyco:
     }
 
     #[test]
+    fn the_removed_slice_width_key_is_an_unknown_field() {
+        let e = RunConfig::from_yaml_str("search:\n  fragment_index_slice_da: 80\n").unwrap_err();
+        assert!(
+            e.contains("unknown field `fragment_index_slice_da`"),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn uniprot_keys_apply_with_cli_precedence() {
         use clap::{CommandFactory, FromArgMatches};
         let base = [
@@ -939,7 +947,7 @@ glyco:
     #[test]
     fn new_keys_apply_and_validate() {
         let a = applied(
-            "search:\n  fragment_index: \"off\"\n  fragment_index_slice_da: 40\n  index_cache_dir: shared/cache\n  \
+            "search:\n  fragment_index: \"off\"\n  index_cache_dir: shared/cache\n  \
              localize: ipf\n\
              scoring:\n  gbdt_max_trees: 0\n  precursor_mono: \"off\"\n  ethcd_activation: etd\n  \
              peak_filter: \"100:20\"\n\
@@ -951,7 +959,6 @@ glyco:
         )
         .unwrap();
         assert_eq!(a.fragment_index, crate::cli::FragmentIndexFlag::Off);
-        assert_eq!(a.fragment_index_slice_da, Some(40.0));
         assert_eq!(a.localize.as_deref(), Some("ipf"));
         assert_eq!(a.index_cache_dir, Some(PathBuf::from("shared/cache")));
         assert_eq!(a.gbdt_max_trees, Some(0));
@@ -975,7 +982,6 @@ glyco:
 
         for bad in [
             "search:\n  fragment_index: sometimes\n",
-            "search:\n  fragment_index_slice_da: 0\n",
             "search:\n  localize: ascore\n",
             "scoring:\n  precursor_mono: maybe\n",
             "quant:\n  lfq_gaussian_width: -1\n",

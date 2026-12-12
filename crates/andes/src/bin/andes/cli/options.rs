@@ -768,10 +768,6 @@ pub(crate) struct SearchArgs {
           help_heading = H_RUNTIME)]
     pub(crate) fragment_index: FragmentIndexFlag,
 
-    /// Precursor-mass width of one fragment-index slice, in Da [default: from the memory budget]
-    #[arg(long, value_name = "DA", hide_short_help = true, help_heading = H_RUNTIME)]
-    pub(crate) fragment_index_slice_da: Option<f64>,
-
     /// Directory of the candidate-index cache [default: the directory of the outputs]
     ///
     /// The cache (andes-candidx-<key>.bin) is created if missing. A shared directory builds

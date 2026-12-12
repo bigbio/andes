@@ -627,7 +627,7 @@ pub(super) fn optimize_on_sample(
                 ),
                 args: output::percolator_args_with_threads(&[], cli.threads),
                 dir: optimize_dir.path().to_path_buf(),
-                span_da: super::files::index_chunk_span_da(cli.fragment_index_slice_da),
+                span_da: search::fragments::index::INDEX_SLICE_MAX_DA,
             };
             let tuned = crate::strategy::optimize_parameters(
                 idx,

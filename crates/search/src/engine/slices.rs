@@ -3,6 +3,8 @@
 
 use super::*;
 
+/// Precursor-mass span of one slice of [`match_spectra`], in Da. The chunked searches of a
+/// run start from `fragments::index::INDEX_SLICE_MAX_DA` instead.
 pub const INDEX_SLICE_DA: f64 = 80.0;
 
 pub fn match_spectra(

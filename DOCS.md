@@ -17,7 +17,7 @@ a measurement or override a derivation. A few test hooks and diagnostics are in 
 | Quantification | `--tmt`, `--lfq`, `--label`, `--mbr`, `--quant-dir` | |
 | Database variants | | `--uniprot-variants`, `--uniprot-isoforms`, `--uniprot-chains`, `--uniprot-evidence`, `--annotations`, `--knockoffs` |
 | Rescoring | | `--pep`, `--keep-pin` |
-| Calibration and runtime | | `--precursor-cal`, `--score`, `--fragmentation`, `--protocol`, `--fragment-tol-ppm`, `--fragment-tol-da`, `--peak-filter`, `--ethcd-activation`, `--ms-level`, `--fragment-index`, `--fragment-index-slice-da`, `--index-cache-dir`, `--temp-dir`, `--model-store`, `--model`, `--gbdt-max-trees` |
+| Calibration and runtime | | `--precursor-cal`, `--score`, `--fragmentation`, `--protocol`, `--fragment-tol-ppm`, `--fragment-tol-da`, `--peak-filter`, `--ethcd-activation`, `--ms-level`, `--fragment-index`, `--index-cache-dir`, `--temp-dir`, `--model-store`, `--model`, `--gbdt-max-trees` |
 | Prediction | | `--predict`, `--predictor-models`, `--predictor-backend`, `--predictor-nce`, `--predictor-instrument`, `--predictor-batch` |
 | Isobaric (TMT, iTRAQ) | | `--tmt-level`, `--tmt-tol`, `--tmt-correction`, `--tmt-min-purity`, `--tmt-min-sn`, `--tmt-unmix`, `--mbr-wrong-log2`; `quant finalize` on a TMT study: `--sdrf`, `--pep` |
 | Label-free | | `--lfq-tol`, `--lfq-rt-window`, `--lfq-gaussian-width`, `--lfq-min-cosine` |
@@ -222,7 +222,6 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--ethcd-activation` (advanced) | — | `ethcd` | `ethcd \| etd` | How EThcD and ETciD spectra are labelled | — |
 | `--ms-level` (advanced) | count | `2` | — | MS level searched in mzML (MGF, .raw, .d and --chimeric search MS2) | — |
 | `--fragment-index` (advanced) | — | `auto` | `auto \| on \| off` | Candidate retrieval At a low-resolution fragment tolerance only the 150 most intense peaks vote in the fragment-ion index. The search log reports the retrieval used. | — |
-| `--fragment-index-slice-da` (advanced) | Da | *(from the memory budget)* | — | Precursor-mass width of one fragment-index slice, in Da [default: from the memory budget] | — |
 | `--index-cache-dir` (advanced) | path | *(the directory of the outputs)* | — | Directory of the candidate-index cache [default: the directory of the outputs] The cache (andes-candidx-<key>.bin) is created if missing. A shared directory builds the index once for several tasks, a node-local one gives a cache per node. A directory that cannot be written is an error. | — |
 | `--temp-dir` (advanced) | path | *(the directory of the outputs)* | — | Directory of the run's temporary files [default: the directory of the outputs] Created if missing and emptied at exit. It holds the MS1 scans kept between searching and quantification, the directory of --mbr without --quant-dir, and the PIN of --rescore with --keep-pin false. A directory that cannot be written is an error. | — |
 | `--model-store` (advanced) | path | *(the bundled store)* | — | Parquet model store (a file or a partitioned directory) instead of the bundled one | — |
@@ -780,9 +779,8 @@ and 10 nocodazole, searched together), for peptides with one phospho placement a
 3.5% with the search-score prior (4.1% predicted); `best_prob` ≥ 0.75 keeps 93.4% at 1.6%
 (`ModSiteLocalized=1` keeps 71% at 2.0%), ≥ 0.99 keeps 79.1% at 0.64%.
 
-A semi-specific search of the synthetic files (`--enzyme-specificity semi
---fragment-index-slice-da 20`, 1 h 41 min, 64 GB on 16 threads; the default slice width ran out of
-160 GB) gives FLR 10.6% for IPF with the search-score prior (12.2% with the uniform prior) against
+A semi-specific search of the synthetic files (`--enzyme-specificity semi`, fragment-index chunks
+of 20 Da, 1 h 41 min, 64 GB on 16 threads) gives FLR 10.6% for IPF with the search-score prior (12.2% with the uniform prior) against
 18.9% for the search placement, 10.2% predicted; `best_prob` ≥ 0.99 keeps 60.9% at 1.1%. Before mods
 could move across sibling records, IPF gave 19.6% on the synthetic set and was overconfident.
 Phospho is declared with its neutral loss (`{name: Phospho, sites: ST, neutral_loss: [97.976896],
@@ -4503,7 +4501,8 @@ here only where the value is a fixed choice rather than a documented option.
 | Residual rejection | 50 ppm | `search/src/precursor/prepass.rs:30` | residuals dropped as isotope contamination | no | No recorded evidence |
 | Fragment-index candidates | top 100 by votes, at least 3 matched b/y | `search/src/params.rs:24,28` | peptidoforms scored per spectrum | `--fragment-index` (advanced) only chooses the mode | 50-1000 within seed noise on phospho (code comment); +22.2% PSMs over window enumeration on Astral at 1.00% true FDP ([§1](#calibration-and-runtime)) |
 | Low-res voting peaks | 150 most intense | `search/src/params.rs:34` | peaks that vote at a low-resolution fragment tolerance | no | TMT low-res: all peaks 4,368 PSMs at 1%; 50/100/150 peaks 12,285/12,276/12,347 (code comment) |
-| Index slice width | 80 Da | `search/src/engine/slices.rs` (`INDEX_SLICE_DA`) | precursor-mass span of one search slice | no | Changes which candidates share a vote table; no recorded evidence beyond the pinned value |
+| Fragment-index chunk width | starts at 150 Da; a chunk whose index does not fit the memory budget is cut by spectrum count into as many pieces as its projected size needs (each sized to 0.8 of the budget), every piece at least 10 Da wide; a piece that still does not fit is cut again | `search/src/fragments/index.rs` (`INDEX_SLICE_MAX_DA`, `INDEX_SLICE_MIN_DA`, `INDEX_FIT_FACTOR`) | precursor-mass span of one fragment-index chunk of a search | no | PIN byte-identical at 10, 20, 80 and 150 Da on a label-free Q Exactive run; at 5 Da 51,143 of 317,901 rows differ |
+| Index slice width (library) | 80 Da | `search/src/engine/slices.rs` (`INDEX_SLICE_DA`) | precursor-mass span of one slice of the library entry point `match_spectra`; the `andes` searches use the chunk width above | no | Changes which candidates share a vote table; no recorded evidence beyond the pinned value |
 | Strong-score retention | 25 | `search/src/params.rs:20` | candidates the strong re-rank can promote (strong mode only) | no | Code comment: larger pool recovers top-1 flips; no recorded measurement |
 | Tailor calibration | 100 candidates minimum, quantile 0.01 | `search/src/psm.rs:284,288` | score calibration per spectrum | no | Quantile follows Yang et al.; minimum: no recorded evidence |
 | Fragment-error measurement | 50 ppm window, 7 ions per PSM, 100 PSMs, q 0.01, 3,000 spectra | `search/src/fragments/error.rs:31-39` | the run's measured fragment error spread | no | Window wider than any supported analyzer (code comment); others: no recorded evidence |

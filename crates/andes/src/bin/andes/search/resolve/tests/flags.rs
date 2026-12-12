@@ -721,6 +721,12 @@ fn tune_combines_with_open_and_open_with_chemistry() {
 }
 
 #[test]
+fn the_removed_slice_width_flag_is_unknown() {
+    let err = Wrap::try_parse_from(["andes", "--fragment-index-slice-da", "80"]).unwrap_err();
+    assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+}
+
+#[test]
 fn the_removed_mode_flags_are_unknown() {
     for removed in ["--refine", "--optimize", "--open-search"] {
         let err = Wrap::try_parse_from(["andes", removed]).unwrap_err();

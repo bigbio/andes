@@ -153,12 +153,6 @@ fn apply_search(search: SearchCfg, c: &mut ConfigApply<'_>) -> Result<(), String
     );
     set_opt!(
         c,
-        "fragment_index_slice_da",
-        fragment_index_slice_da,
-        search.fragment_index_slice_da
-    );
-    set_opt!(
-        c,
         "index_cache_dir",
         index_cache_dir,
         search.index_cache_dir
@@ -604,9 +598,6 @@ fn check_search_args(args: &SearchArgs) -> Result<(), String> {
             "config: `chimeric_max_kl` must be finite and >= 0 (got {})",
             args.chimeric_max_kl
         ));
-    }
-    if let Some(v) = args.fragment_index_slice_da {
-        check_positive("fragment_index_slice_da", v)?;
     }
     if let Some(v) = args.fragment_tol_ppm {
         check_positive("fragment_tol_ppm", v)?;

@@ -17,6 +17,7 @@ struct GroupPass1 {
     forms: Vec<(f64, u32, u32)>,
     forms_per_record: Vec<u32>,
     counts: Vec<u32>,
+    entries: u64,
 }
 
 /// The per-thread buffers of [`ChunkFragmentIndex::vote`]: one partition's counts, the
@@ -100,8 +101,100 @@ fn neutral_mass(masses: &[f64]) -> f64 {
     masses.iter().sum::<f64>() + H2O
 }
 
+/// A chunk index that was not built: the arrays it allocates after its counting pass would
+/// not fit the memory budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChunkTooLarge {
+    /// Bytes the index would allocate after its counting pass.
+    pub projected_bytes: u64,
+    /// Bytes the caller allowed.
+    pub budget_bytes: u64,
+}
+
+/// What the counting pass of a chunk index leaves to the pass that fills it: the records
+/// with forms in the mass window, their forms, and the ion count of every bin, per group of
+/// records.
+struct ChunkPlan {
+    records: Vec<IndexRecord>,
+    tables: FormWalkTables,
+    mass_lo: f64,
+    mass_hi: f64,
+    bin_width: f64,
+    n_bins: usize,
+    groups: Vec<std::ops::Range<usize>>,
+    pass1: Vec<GroupPass1>,
+}
+
+/// Bytes of the arrays a chunk index allocates after its counting pass, for `n_forms` forms
+/// and `n_entries` ion entries of `n_records` records over `n_bins` bins: the mass-sorted
+/// form list and the per-form tables, the ion entries, the per-bin block offsets and the
+/// bin and record starts.
+fn projected_bytes(n_forms: u64, n_entries: u64, n_bins: u64, n_records: u64) -> u64 {
+    use std::mem::size_of;
+    let per_form = size_of::<(f64, u32, u32)>() + 3 * size_of::<u32>() + size_of::<f64>();
+    let n_blocks = block_count(n_entries, n_bins);
+    n_forms
+        .saturating_mul(per_form as u64)
+        .saturating_add(n_entries.saturating_mul(size_of::<(u32, f32)>() as u64))
+        .saturating_add(
+            n_bins
+                .saturating_mul(n_blocks + 1)
+                .saturating_mul(size_of::<u32>() as u64),
+        )
+        .saturating_add((n_blocks + 1).saturating_mul(size_of::<u32>() as u64))
+        .saturating_add((n_bins + n_records + 2).saturating_mul(size_of::<u64>() as u64))
+}
+
+/// The form-id blocks each bin of an index of `n_entries` ion entries over `n_bins` bins is
+/// cut into.
+fn block_count(n_entries: u64, n_bins: u64) -> u64 {
+    (n_entries / (n_bins.max(1) * ENTRIES_PER_CELL as u64)).clamp(1, u64::from(u16::MAX))
+}
+
 impl ChunkFragmentIndex {
+    /// Builds the index of the forms of `records` with a mass in `mass_lo..=mass_hi`,
+    /// whatever memory it takes.
     pub fn build(
+        records: Vec<IndexRecord>,
+        db: &SearchIndex,
+        params: &SearchParams,
+        fragment_tol: Tolerance,
+        mass_lo: f64,
+        mass_hi: f64,
+    ) -> Self {
+        ChunkPlan::count(records, db, params, fragment_tol, mass_lo, mass_hi).fill(db, params)
+    }
+
+    /// [`Self::build`] under a memory budget: when the arrays allocated after the counting
+    /// pass would take more than `budget_bytes`, none of them is allocated and the projected
+    /// size is returned. Without a budget the index is always built.
+    pub fn build_within(
+        records: Vec<IndexRecord>,
+        db: &SearchIndex,
+        params: &SearchParams,
+        fragment_tol: Tolerance,
+        mass_lo: f64,
+        mass_hi: f64,
+        budget_bytes: Option<u64>,
+    ) -> Result<Self, ChunkTooLarge> {
+        let plan = ChunkPlan::count(records, db, params, fragment_tol, mass_lo, mass_hi);
+        if let Some(budget_bytes) = budget_bytes {
+            let projected_bytes = plan.projected_bytes();
+            if projected_bytes > budget_bytes {
+                return Err(ChunkTooLarge {
+                    projected_bytes,
+                    budget_bytes,
+                });
+            }
+        }
+        Ok(plan.fill(db, params))
+    }
+}
+
+impl ChunkPlan {
+    /// The counting pass: keeps the records with forms in the mass window and counts their
+    /// forms and the ions of every bin.
+    fn count(
         records: Vec<IndexRecord>,
         db: &SearchIndex,
         params: &SearchParams,
@@ -135,6 +228,7 @@ impl ChunkFragmentIndex {
                 let mut forms_per_record: Vec<u32> = Vec::with_capacity(range.len());
                 let mut counts = vec![0u32; n_bins];
                 let mut ions: Vec<f32> = Vec::new();
+                let mut entries = 0u64;
                 for r in range.clone() {
                     let before = forms.len();
                     for_each_record_form_masses_bounded(
@@ -148,6 +242,7 @@ impl ChunkFragmentIndex {
                             forms.push((neutral_mass(masses), r as u32, k as u32));
                             ions.clear();
                             by_ions_from_masses(masses, &mut ions);
+                            entries += ions.len() as u64;
                             for &mz in &ions {
                                 counts[(mz as f64 / bin_width) as usize] += 1;
                             }
@@ -159,10 +254,46 @@ impl ChunkFragmentIndex {
                     forms,
                     forms_per_record,
                     counts,
+                    entries,
                 }
             })
             .collect();
+        Self {
+            records,
+            tables,
+            mass_lo,
+            mass_hi,
+            bin_width,
+            n_bins,
+            groups,
+            pass1,
+        }
+    }
 
+    /// Bytes [`Self::fill`] allocates (see [`projected_bytes`]).
+    fn projected_bytes(&self) -> u64 {
+        let n_forms: u64 = self.pass1.iter().map(|g| g.forms.len() as u64).sum();
+        let n_entries: u64 = self.pass1.iter().map(|g| g.entries).sum();
+        projected_bytes(
+            n_forms,
+            n_entries,
+            self.n_bins as u64,
+            self.records.len() as u64,
+        )
+    }
+
+    /// The filling pass: sorts the forms by mass and writes every ion into its bin.
+    fn fill(self, db: &SearchIndex, params: &SearchParams) -> ChunkFragmentIndex {
+        let Self {
+            records,
+            tables,
+            mass_lo,
+            mass_hi,
+            bin_width,
+            n_bins,
+            groups,
+            pass1,
+        } = self;
         let mut cursors: Vec<Vec<u32>> = Vec::with_capacity(pass1.len());
         let mut bin_start = vec![0u64; n_bins + 1];
         let mut running = vec![0u32; n_bins];
@@ -252,7 +383,7 @@ impl ChunkFragmentIndex {
                     }
                 });
         }
-        let n_blocks = (n_entries / (n_bins * ENTRIES_PER_CELL)).clamp(1, u16::MAX as usize);
+        let n_blocks = block_count(n_entries as u64, n_bins as u64) as usize;
         let block_first_id: Vec<u32> = (0..=n_blocks)
             .map(|k| {
                 if k == 0 {
@@ -282,7 +413,7 @@ impl ChunkFragmentIndex {
                     sort_bin_by_block(seg, first, offs);
                 });
         }
-        Self {
+        ChunkFragmentIndex {
             records,
             tables,
             mass_lo,
@@ -300,7 +431,9 @@ impl ChunkFragmentIndex {
             rt_sigma_min: f64::NAN,
         }
     }
+}
 
+impl ChunkFragmentIndex {
     /// Makes the DIA queries rank the vote cut with the RT term of [`crate::dia`]: a
     /// form's calibrated RT (minutes), predicted from its own sequence and mapped by the prior
     /// of the query's [`FormRtSource`], is computed the first time a query ranks the form.
@@ -714,6 +847,102 @@ pub fn index_order_mass(s: &Spectrum) -> f64 {
 
 pub const INDEX_CHUNK_SIZE: usize = 20_000;
 
+/// Narrowest precursor-mass span a fragment-index chunk is cut to, in Da: a chunk whose
+/// index does not fit the memory budget is split only into pieces that can span this much.
+pub const INDEX_SLICE_MIN_DA: f64 = 10.0;
+
+/// Widest precursor-mass span of one fragment-index chunk, in Da: the width every chunk
+/// starts at before any split.
+pub const INDEX_SLICE_MAX_DA: f64 = 150.0;
+
+/// Share of the memory budget the index of one piece of a split chunk is sized to: a chunk
+/// whose index is projected at `p` bytes under a budget of `b` bytes is cut into
+/// `ceil(p / (b * INDEX_FIT_FACTOR))` pieces, so a piece with more than its share of the
+/// chunk's forms still fits.
+pub const INDEX_FIT_FACTOR: f64 = 0.8;
+
+/// The pieces a chunk whose index is projected at `projected_bytes` is cut into to fit
+/// `budget_bytes` (see [`INDEX_FIT_FACTOR`]); at least two.
+pub fn pieces_needed(projected_bytes: u64, budget_bytes: u64) -> usize {
+    let pieces = (projected_bytes as f64 / (budget_bytes as f64 * INDEX_FIT_FACTOR)).ceil();
+    if pieces.is_nan() {
+        return usize::MAX;
+    }
+    (pieces as usize).max(2)
+}
+
+/// A chunk of spectra that can be split by precursor mass: `order` lists the spectra by
+/// ascending [`index_order_mass`] (ties in input order).
+pub struct ChunkSplit {
+    pub order: Vec<usize>,
+    masses: Vec<f64>,
+}
+
+impl ChunkSplit {
+    /// Whether the spectra were already in mass order, so each piece is a contiguous slice.
+    pub fn is_in_order(&self) -> bool {
+        self.order.iter().enumerate().all(|(i, &o)| i == o)
+    }
+
+    /// The positions in `order` at which the chunk is cut into at most `pieces` pieces (see
+    /// [`split_points`]): piece `j` is `order[cuts[j - 1]..cuts[j]]`.
+    pub fn cuts(&self, pieces: usize) -> Vec<usize> {
+        split_points(&self.masses, pieces)
+    }
+}
+
+/// The mass order of a chunk that may be split when its fragment index does not fit the
+/// memory budget. `None` for a chunk that spans less than twice [`INDEX_SLICE_MIN_DA`], which
+/// is never split.
+pub fn chunk_split(spectra: &[Spectrum]) -> Option<ChunkSplit> {
+    let mut order: Vec<usize> = (0..spectra.len()).collect();
+    order.sort_by(|&a, &b| {
+        index_order_mass(&spectra[a])
+            .total_cmp(&index_order_mass(&spectra[b]))
+            .then(a.cmp(&b))
+    });
+    let masses: Vec<f64> = order
+        .iter()
+        .map(|&i| index_order_mass(&spectra[i]))
+        .collect();
+    let span = masses.last()? - masses.first()?;
+    if span.is_nan() || span < 2.0 * INDEX_SLICE_MIN_DA {
+        return None;
+    }
+    Some(ChunkSplit { order, masses })
+}
+
+/// Where ascending `masses` are cut into at most `pieces` pieces of near-equal spectrum
+/// count: the index each piece after the first starts at. The number of pieces is capped at
+/// the chunk's span over [`INDEX_SLICE_MIN_DA`]. Cut `j` is at `j * len / pieces`, moved up
+/// as little as needed to start at least [`INDEX_SLICE_MIN_DA`] above the start of the piece
+/// before it, and down to leave the last piece that much of the span; cuts the floor leaves
+/// no room for are dropped. Empty for a span under twice the floor.
+fn split_points(masses: &[f64], pieces: usize) -> Vec<usize> {
+    let (Some(&lo), Some(&hi)) = (masses.first(), masses.last()) else {
+        return Vec::new();
+    };
+    let span = hi - lo;
+    if span.is_nan() || span < 2.0 * INDEX_SLICE_MIN_DA {
+        return Vec::new();
+    }
+    let pieces = pieces.min((span / INDEX_SLICE_MIN_DA) as usize);
+    let last = masses.partition_point(|&m| m <= hi - INDEX_SLICE_MIN_DA);
+    let mut cuts: Vec<usize> = Vec::new();
+    let mut piece_start = lo;
+    for j in 1..pieces {
+        let first = masses.partition_point(|&m| m < piece_start + INDEX_SLICE_MIN_DA);
+        if first > last {
+            break;
+        }
+        let target = (j as u128 * masses.len() as u128 / pieces as u128) as usize;
+        let cut = target.clamp(first, last);
+        piece_start = masses[cut];
+        cuts.push(cut);
+    }
+    cuts
+}
+
 pub fn index_chunk_len<T>(rest: &[T], mass: impl Fn(&T) -> f64, span_da: f64) -> usize {
     let Some(head) = rest.first() else {
         return 0;
@@ -963,6 +1192,76 @@ mod select_top_k_tests {
         select_top_k(&mut a, 2);
         select_top_k(&mut b, 2);
         assert_eq!(a, b, "input order must not survive into the selection");
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn a_chunk_under_twice_the_floor_is_never_split() {
+        assert!(split_points(&[], 2).is_empty());
+        assert!(split_points(&[1000.0], 2).is_empty());
+        assert!(split_points(&[1000.0, 1005.0, 1019.9], usize::MAX).is_empty());
+        let dense: Vec<f64> = (0..2000).map(|i| 1000.0 + f64::from(i) * 0.009).collect();
+        assert!(split_points(&dense, usize::MAX).is_empty());
+        assert!(split_points(&[1000.0, f64::NAN], 2).is_empty());
+    }
+
+    #[test]
+    fn a_wide_chunk_is_cut_into_pieces_of_equal_spectrum_count() {
+        let masses: Vec<f64> = (0..100).map(|i| 1000.0 + f64::from(i)).collect();
+        assert_eq!(split_points(&masses, 2), vec![50]);
+        assert_eq!(split_points(&masses, 5), vec![20, 40, 60, 80]);
+        assert_eq!(split_points(&[1000.0, 1020.0], 2), vec![1]);
+    }
+
+    #[test]
+    fn a_projection_of_three_and_a_half_budgets_asks_for_five_pieces() {
+        assert_eq!(pieces_needed(350, 100), 5);
+        assert_eq!(pieces_needed(101, 100), 2);
+        assert_eq!(pieces_needed(80, 100), 2);
+        assert_eq!(pieces_needed(800, 100), 10);
+        assert_eq!(pieces_needed(1, 0), usize::MAX);
+        let masses: Vec<f64> = (0..100).map(|i| 1000.0 + f64::from(i)).collect();
+        assert_eq!(split_points(&masses, pieces_needed(350, 100)).len() + 1, 5);
+    }
+
+    #[test]
+    fn the_pieces_are_capped_by_the_floor() {
+        let masses: Vec<f64> = (0..=350).map(|i| 1000.0 + f64::from(i) * 0.1).collect();
+        let cuts = split_points(&masses, 10);
+        assert_eq!(cuts, vec![117, 234]);
+        let all = split_points(&masses, usize::MAX);
+        assert_eq!(all.len() + 1, 3);
+        let mut start = masses[0];
+        for &c in &all {
+            assert!(masses[c] >= start + INDEX_SLICE_MIN_DA);
+            start = masses[c];
+        }
+    }
+
+    #[test]
+    fn the_cuts_stay_the_floor_away_from_both_ends() {
+        let mut low_heavy: Vec<f64> = (0..90).map(|i| 1000.0 + f64::from(i) * 0.01).collect();
+        low_heavy.extend((0..10).map(|i| 1011.0 + f64::from(i) * 10.0));
+        assert_eq!(split_points(&low_heavy, 2), vec![90]);
+        assert_eq!(split_points(&low_heavy, 4), vec![90, 91, 92]);
+
+        let mut high_heavy: Vec<f64> = (0..10).map(|i| 1000.0 + f64::from(i) * 10.0).collect();
+        high_heavy.extend((0..90).map(|i| 1099.0 + f64::from(i) * 0.01));
+        assert_eq!(split_points(&high_heavy, 2), vec![9]);
+        assert!(high_heavy[8] <= high_heavy[99] - INDEX_SLICE_MIN_DA);
+        assert_eq!(split_points(&high_heavy, 3), vec![9]);
+    }
+
+    #[test]
+    fn the_projected_size_is_dominated_by_eight_bytes_per_ion() {
+        let small = projected_bytes(1_000, 40_000, 100, 10);
+        let large = projected_bytes(1_000, 80_000, 100, 10);
+        assert!(large - small >= 40_000 * 8);
+        assert!(small >= 40_000 * 8 + 1_000 * 36);
     }
 }
 

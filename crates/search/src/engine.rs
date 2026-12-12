@@ -53,6 +53,27 @@ pub use slices::*;
 
 pub type CandidateFilter = Box<dyn Fn(&Candidate) -> bool + Send + Sync>;
 
+/// Reads the memory one chunk's fragment index may take now, in bytes; `None` where it
+/// cannot be read.
+pub type IndexBudget = fn() -> Option<u64>;
+
+static INDEX_BUDGET: std::sync::OnceLock<IndexBudget> = std::sync::OnceLock::new();
+
+/// Returns the heap's free pages to the system, so memory freed by a rejected or finished
+/// chunk index no longer counts as resident when the next budget is read.
+pub type MemoryRelease = fn();
+
+static MEMORY_RELEASE: std::sync::OnceLock<MemoryRelease> = std::sync::OnceLock::new();
+
+/// Installs, once at startup, the budget every `PreparedSearch` prepared afterwards reads
+/// before it builds a chunk's fragment index, and the release it calls after an index that
+/// did not fit and after each piece of a split chunk. Without it a chunk is built whatever
+/// its size.
+pub fn init_index_budget(budget: IndexBudget, release: MemoryRelease) {
+    let _ = INDEX_BUDGET.set(budget);
+    let _ = MEMORY_RELEASE.set(release);
+}
+
 const DIA_MS1_GATE_SCANS: usize = 1;
 /// Spectra whose kept PSMs get their full-pass-only features per lock of the candidate store.
 const KEPT_FEATURE_BATCH_SPECTRA: usize = 2048;
@@ -250,6 +271,10 @@ pub struct PreparedSearch<'a> {
     pub mmap_index: MmapCandidateIndex,
     mmap_accum: Mutex<MmapAccumulator>,
     chunk_prep_nanos: AtomicU64,
+    index_budget: Option<IndexBudget>,
+    memory_release: Option<MemoryRelease>,
+    index_splits: AtomicUsize,
+    index_split_pieces: AtomicUsize,
     open_rescore_attempts: AtomicUsize,
     open_rescore_wins: AtomicUsize,
     pub aa_set_for_scoring: AminoAcidSet,
@@ -465,6 +490,10 @@ mod per_scan_scorer_tests;
 #[cfg(test)]
 #[path = "engine/tests/chargeless.rs"]
 mod chargeless_unit_tests;
+
+#[cfg(test)]
+#[path = "engine/tests/split.rs"]
+mod split_tests;
 
 #[cfg(test)]
 #[path = "engine/tests/charges_to_try.rs"]

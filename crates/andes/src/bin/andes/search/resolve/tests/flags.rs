@@ -23,6 +23,15 @@ fn checked(extra: &[&str]) -> Result<(), String> {
     check_flag_combinations(&cli)
 }
 
+/// A strategy file with a chemistry stage, in a directory that lives as long as the guard.
+fn chemistry_strategy() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("chemistry.yaml");
+    std::fs::write(&path, "strategy:\n  stages: [main, chemistry]\n").unwrap();
+    let text = path.to_str().unwrap().to_string();
+    (dir, text)
+}
+
 fn accepted(extra: &[&str]) {
     if let Err(e) = checked(extra) {
         panic!("{extra:?} was rejected: {e}");
@@ -54,9 +63,11 @@ fn typical_runs_are_accepted() {
     accepted(&[]);
     accepted(&["--rescore"]);
     accepted(&["--rescore", "--localize", "ipf"]);
-    accepted(&["--rescore", "--chimeric", "--refine"]);
+    let (_dir, chemistry) = chemistry_strategy();
+    accepted(&["--rescore", "--chimeric", "--strategy", chemistry.as_str()]);
     accepted(&["--dia"]);
-    accepted(&["--open-search"]);
+    accepted(&["--strategy", "open"]);
+    accepted(&["--strategy", "advanced"]);
     accepted(&["--lfq", "--mbr", "--rescore"]);
     accepted(&["--glyco", "--glyco-index-sequon-only"]);
     accepted(&["--glyco", "--lfq", "--mbr"]);
@@ -113,8 +124,15 @@ fn rescore_native_is_an_unknown_flag() {
 #[test]
 fn dia_is_not_combined_with_other_modes() {
     rejected(&["--dia", "--chimeric"], "--dia and --chimeric");
-    rejected(&["--dia", "--open-search"], "--dia and --open-search");
-    rejected(&["--dia", "--refine"], "--dia and --refine");
+    rejected(
+        &["--dia", "--strategy", "open"],
+        "--dia and --strategy open",
+    );
+    let (_dir, chemistry) = chemistry_strategy();
+    rejected(
+        &["--dia", "--strategy", chemistry.as_str()],
+        "--dia and a chemistry stage",
+    );
     rejected(&["--dia", "--glyco"], "--dia and --glyco");
     rejected(&["--dia", "--xl", "DSSO"], "--dia and --xl");
 }
@@ -155,22 +173,24 @@ fn sequon_only_needs_glyco() {
 
 #[test]
 fn open_search_is_not_combined_with_other_modes() {
-    rejected(&["--open-search", "--glyco"], "not supported with --glyco");
-    rejected(&["--open-search", "--chimeric"], "with --chimeric");
-    rejected(&["--open-search", "--label", "x"], "with --label");
-    rejected(&["--open-search", "--tmt", "tmt10plex"], "with --tmt");
-    rejected(&["--open-search", "--lfq"], "with --lfq or --mbr");
-    rejected(&["--open-search", "--mbr"], "with --lfq or --mbr");
-    rejected(&["--open-search", "--refine"], "with --refine");
-    rejected(&["--open-search", "--xl", "DSSO"], "with --xl");
+    let open = ["--strategy", "open"];
+    let with = |extra: &[&'static str]| [&open[..], extra].concat();
+    rejected(&with(&["--glyco"]), "not supported with --glyco");
+    rejected(&with(&["--chimeric"]), "with --chimeric");
+    rejected(&with(&["--label", "x"]), "with --label");
+    rejected(&with(&["--tmt", "tmt10plex"]), "with --tmt");
+    rejected(&with(&["--lfq"]), "with --lfq or --mbr");
+    rejected(&with(&["--mbr"]), "with --lfq or --mbr");
+    rejected(&with(&["--xl", "DSSO"]), "with --xl");
     rejected(
-        &["--open-search", "--isotope-error", "0..2"],
+        &with(&["--isotope-error", "0..2"]),
         "remove --isotope-error",
     );
 }
 
 #[test]
 fn xl_rejects_the_flags_it_does_not_support() {
+    let (_dir, chemistry) = chemistry_strategy();
     rejected(
         &[
             "--xl",
@@ -178,9 +198,10 @@ fn xl_rejects_the_flags_it_does_not_support() {
             "--output-tsv",
             "out.tsv",
             "--chimeric",
-            "--refine",
+            "--strategy",
+            chemistry.as_str(),
         ],
-        "--xl does not support: --output-tsv, --refine, --chimeric",
+        "--xl does not support: --output-tsv, a chemistry stage, --chimeric",
     );
     rejected(
         &["--xl", "DSSO", "--tmt", "tmt10plex"],
@@ -655,9 +676,10 @@ fn glyco_rejects_the_flags_it_does_not_support() {
         ],
         "--glyco does not support: --output-parquet, --rescore, --pep",
     );
+    let (_dir, chemistry) = chemistry_strategy();
     rejected(
-        &["--glyco", "--refine"],
-        "--glyco does not support: --refine",
+        &["--glyco", "--strategy", chemistry.as_str()],
+        "--glyco does not support: a chemistry stage",
     );
 }
 
@@ -666,10 +688,63 @@ fn glyco_match_between_runs_needs_lfq() {
     rejected(&["--glyco", "--mbr"], "--glyco --mbr needs --lfq");
 }
 
+/// A strategy file with `text`, in a directory that lives as long as the guard.
+fn strategy_file(text: &str) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("strategy.yaml");
+    std::fs::write(&path, text).unwrap();
+    let path = path.to_str().unwrap().to_string();
+    (dir, path)
+}
+
 #[test]
-fn optimize_is_not_supported_with_glyco() {
-    rejected(
-        &["--glyco", "--optimize"],
-        "--optimize is not supported with --glyco",
-    );
+fn dia_glyco_and_xl_run_the_main_search_alone() {
+    for mode in [&["--dia"][..], &["--glyco"][..], &["--xl", "DSSO"][..]] {
+        let mut argv = mode.to_vec();
+        argv.extend(["--strategy", "advanced"]);
+        rejected(
+            &argv,
+            "runs the main search alone: strategy advanced adds tune, widen, widen",
+        );
+        accepted(mode);
+    }
+}
+
+#[test]
+fn tune_combines_with_open_and_open_with_chemistry() {
+    let (_g, tune_open) = strategy_file("strategy:\n  stages: [tune, open]\n");
+    accepted(&["--strategy", tune_open.as_str()]);
+    let (_h, open_chemistry) = strategy_file("strategy:\n  stages: [open, chemistry]\n");
+    accepted(&["--strategy", open_chemistry.as_str()]);
+    let (_i, all) = strategy_file("strategy:\n  stages: [tune, open, chemistry]\n");
+    accepted(&["--strategy", all.as_str()]);
+}
+
+#[test]
+fn the_removed_mode_flags_are_unknown() {
+    for removed in ["--refine", "--optimize", "--open-search"] {
+        let err = Wrap::try_parse_from(["andes", removed]).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            clap::error::ErrorKind::UnknownArgument,
+            "{removed}"
+        );
+    }
+    let err = Wrap::try_parse_from(["andes", "--refine-config", "x.yaml"]).unwrap_err();
+    assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+    let err = Wrap::try_parse_from(["andes", "--optimize-sample", "60"]).unwrap_err();
+    assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+}
+
+#[test]
+fn a_strategy_with_a_widen_stage_runs_it_as_its_own_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("widen.yaml");
+    std::fs::write(
+        &path,
+        "strategy:\n  stages:\n    - main\n    - {kind: widen, digestion: {termini: 1}}\n",
+    )
+    .unwrap();
+    let parsed = Wrap::try_parse_from(["andes", "--strategy", path.to_str().unwrap()]).unwrap();
+    assert!(parsed.args.strategy.runs_stages());
 }

@@ -1,8 +1,8 @@
 use super::*;
 use crate::psm::{PsmFeatures, PsmMatch};
 use model::amino_acid::set::{AminoAcidSet, AminoAcidSetBuilder};
-use model::modification::{Modification, ResidueSpec};
 use model::amino_acid::AminoAcid;
+use model::modification::{Modification, ResidueSpec};
 use model::peptide::Peptide;
 use model::protein::Protein;
 
@@ -343,8 +343,7 @@ fn anchored_mini_proteins_keep_their_source_origin() {
 #[test]
 fn build_peptide_anchored_index_one_mini_protein_per_base_seq_plus_decoys() {
     let base_seqs = vec![b"PEPTIK".to_vec(), b"SAMPLER".to_vec()];
-    let idx =
-        build_peptide_anchored_index(&base_seqs, &[], &[], "XXX", DecoyStrategy::Reverse, 42);
+    let idx = build_peptide_anchored_index(&base_seqs, &[], &[], "XXX", DecoyStrategy::Reverse, 42);
 
     assert_eq!(idx.db.len(), 4);
     assert_eq!(idx.db.proteins[0].accession, "BASEPEP_0");
@@ -368,8 +367,7 @@ fn anchored_decoys_keep_termini_and_pair_full_length_with_targets() {
         b"ACDKNQMR",
     ];
     let base_seqs: Vec<Vec<u8>> = anchors.iter().map(|a| a.to_vec()).collect();
-    let idx =
-        build_peptide_anchored_index(&base_seqs, &[], &[], "XXX", DecoyStrategy::Reverse, 42);
+    let idx = build_peptide_anchored_index(&base_seqs, &[], &[], "XXX", DecoyStrategy::Reverse, 42);
     let n = anchors.len();
     assert_eq!(idx.db.proteins[n].sequence, b"PEDITPEK".to_vec());
     assert_eq!(idx.db.proteins[n + 1].sequence, b"PEDITKPEK".to_vec());
@@ -897,10 +895,7 @@ fn run_refinement_tag_merge_preserves_pass1_and_tags_pass2() {
     let cfg = RefineConfig::default_tier();
 
     let pass1_cands = [cand(0, false)];
-    let mut global_queues = [
-        queue_with(vec![psm(0, 0, 40.0)]),
-        TopNQueue::new(10),
-    ];
+    let mut global_queues = [queue_with(vec![psm(0, 0, 40.0)]), TopNQueue::new(10)];
 
     let pass2_cands = [Candidate {
         peptide: modded_pep(b'M', 15.994915),

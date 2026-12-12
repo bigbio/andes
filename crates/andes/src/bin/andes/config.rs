@@ -17,7 +17,8 @@ pub struct RunConfig {
     pub scoring: ScoringCfg,
     pub decoys: DecoysCfg,
     pub chimeric: ChimericCfg,
-    pub refine: RefineCfg,
+    /// A preset name, a strategy file, or the `stages` mapping of a strategy.
+    pub strategy: Option<serde_yaml::Value>,
     pub rescoring: RescoringCfg,
     pub glyco: GlycoCfg,
     #[serde(default)]
@@ -72,12 +73,10 @@ pub struct SearchCfg {
     pub dia: Option<bool>,
     pub dia_mobility_slices: Option<usize>,
     pub dia_ms1_tol_ppm: Option<f64>,
-    pub open_search: Option<bool>,
     pub open_search_delta: Option<String>,
     pub open_search_top_k: Option<u32>,
     pub open_search_fdr: Option<String>,
-    pub optimize: Option<bool>,
-    pub optimize_sample: Option<usize>,
+    pub strategy_sample: Option<usize>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -115,13 +114,6 @@ pub struct ChimericCfg {
     pub enabled: Option<bool>,
     pub max_coisolated: Option<usize>,
     pub max_kl: Option<f32>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RefineCfg {
-    pub enabled: Option<bool>,
-    pub config: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -590,6 +582,10 @@ glyco:
         for old in [
             "rescoring:\n  fdr: 0.01\n",
             "refine:\n  select_psm_fdr: 0.01\n",
+            "refine:\n  enabled: true\n",
+            "search:\n  open_search: true\n",
+            "search:\n  optimize: true\n",
+            "search:\n  optimize_sample: 100\n",
             "quant:\n  mbr_fdr: 0.01\n",
             "quant:\n  mbr_library_fdr: 0.01\n",
             "quant:\n  label_fdr: 0.05\n",
@@ -931,11 +927,11 @@ glyco:
     #[test]
     fn open_search_keys_apply() {
         let a = applied(
-            "search:\n  open_search: true\n  open_search_delta: \"-50..200\"\n  open_search_top_k: 50\n",
+            "strategy: open\nsearch:\n  open_search_delta: \"-50..200\"\n  open_search_top_k: 50\n",
             &[],
         )
         .unwrap();
-        assert!(a.open_search);
+        assert!(a.strategy.open());
         assert_eq!(a.open_search_delta, (-50.0, 200.0));
         assert_eq!(a.open_search_top_k, 50);
     }

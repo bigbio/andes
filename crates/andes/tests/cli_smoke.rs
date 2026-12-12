@@ -709,8 +709,13 @@ fn rescore_native_is_an_unknown_flag() {
 fn dia_refuses_the_searches_without_its_window_and_ms1_gate() {
     let gdb = fixture("test-fixtures/glyco_fixture.gdb");
     let gdb = gdb.to_str().expect("utf-8 fixture path");
+    let chemistry = fixture("test-fixtures/strategies/chemistry.yaml");
+    let chemistry = chemistry.to_str().expect("utf-8 fixture path");
     for (extra, message) in [
-        (vec!["--refine"], "--dia and --refine cannot be combined"),
+        (
+            vec!["--strategy", chemistry],
+            "--dia and a chemistry stage cannot be combined",
+        ),
         (
             vec!["--glyco", "--glyco-glycan-gdb", gdb],
             "--dia and --glyco cannot be combined",

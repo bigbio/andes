@@ -23,7 +23,7 @@ pub fn apply(
     apply_scoring(cfg.scoring, &mut c)?;
     apply_decoys(cfg.decoys, &mut c)?;
     apply_chimeric(cfg.chimeric, &mut c)?;
-    apply_refine(cfg.refine, &mut c)?;
+    apply_strategy(cfg.strategy, &mut c)?;
     apply_rescoring(cfg.rescoring, &mut c)?;
     apply_quant(cfg.quant, &mut c)?;
     apply_glyco(cfg.glyco, xl, xl_linear_only, &mut c)?;
@@ -163,7 +163,6 @@ fn apply_search(search: SearchCfg, c: &mut ConfigApply<'_>) -> Result<(), String
         index_cache_dir,
         search.index_cache_dir
     );
-    set!(c, "open_search", open_search, search.open_search);
     set_parsed!(
         c,
         "open_search_delta",
@@ -184,12 +183,11 @@ fn apply_search(search: SearchCfg, c: &mut ConfigApply<'_>) -> Result<(), String
         search.open_search_fdr,
         crate::parse_open_fdr
     );
-    set!(c, "optimize", optimize, search.optimize);
     set!(
         c,
-        "optimize_sample",
-        optimize_sample,
-        search.optimize_sample
+        "strategy_sample",
+        strategy_sample,
+        search.strategy_sample
     );
     Ok(())
 }
@@ -284,10 +282,30 @@ fn apply_chimeric(chimeric: ChimericCfg, c: &mut ConfigApply<'_>) -> Result<(), 
     Ok(())
 }
 
-/// Applies the config file's refine settings to the search arguments not set on the command line.
-fn apply_refine(refine: RefineCfg, c: &mut ConfigApply<'_>) -> Result<(), String> {
-    set!(c, "refine", refine, refine.enabled);
-    set_opt!(c, "refine_config", refine_config, refine.config);
+/// Applies the config file's `strategy` (a preset name, a strategy file, or an inline `stages`
+/// mapping) unless the command line set `--strategy`.
+fn apply_strategy(
+    strategy: Option<serde_yaml::Value>,
+    c: &mut ConfigApply<'_>,
+) -> Result<(), String> {
+    let Some(value) = strategy else {
+        return Ok(());
+    };
+    if cli_set(c.m, "strategy") {
+        return Ok(());
+    }
+    let parsed = match value {
+        serde_yaml::Value::String(s) => crate::strategy::stages::parse_strategy(&s)?,
+        other => {
+            let def: crate::strategy::stages::Def = serde_yaml::from_value(other)
+                .map_err(|e| format!("--config parse error in `strategy`: {e}"))?;
+            let parsed = def.resolve("in --config")?;
+            parsed.check_runnable()?;
+            parsed
+        }
+    };
+    c.src.record_config("strategy", c.written);
+    c.args.strategy = parsed;
     Ok(())
 }
 

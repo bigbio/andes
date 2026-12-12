@@ -14,13 +14,13 @@ mod logging;
 mod memory;
 mod models;
 mod monoisotopic;
-mod optimize;
 mod params;
 mod quant;
 mod report;
 mod sdrf;
 mod search;
 mod spectra;
+mod strategy;
 mod train;
 mod transfers;
 mod xl;
@@ -29,11 +29,11 @@ use crate::cli::{
     parse_charge_range, parse_isotope_error_range, parse_open_fdr, parse_open_search_delta,
     parse_precursor_cal, parse_precursor_tol, parse_uniprot_evidence, Cli, ScoreFlag, SearchArgs,
 };
-use crate::search::run;
-use crate::train::{run_train, run_train_from_search, TrainArgs, TrainFromSearchArgs};
+use crate::strategy::run;
 use crate::train::intensity::{
     run_train_intensity_gbdt, run_train_rich_ion_llr, TrainIntensityGbdtArgs, TrainRichIonLlrArgs,
 };
+use crate::train::{run_train, run_train_from_search, TrainArgs, TrainFromSearchArgs};
 
 /// Time between two progress lines at the default level; every chunk's line is a debug
 /// line.
@@ -96,6 +96,13 @@ enum Command {
     /// them, and writes every run's settings and the groups that share one FDR as JSON.
     #[command(subcommand)]
     Cohort(cli::CohortCommand),
+
+    /// Inspect, choose or explain a search strategy
+    ///
+    /// `show` prints the stages of a preset or a strategy file, `suggest` writes the strategy a
+    /// tune stage chooses on a sample, `explain` prints what each stage of a past run won.
+    #[command(subcommand)]
+    Strategy(cli::StrategyCommand),
 
     /// Target + decoy database of a study or cohort, with the decoy-target overlap report
     ///
@@ -201,46 +208,18 @@ fn main() -> ExitCode {
             .and_then(|()| run_rescore(*args)),
         Some(Command::Database(args)) => database::run(*args),
         Some(Command::Cohort(cmd)) => cohort::command::run(cmd),
+        Some(Command::Strategy(cmd)) => strategy::run_command(cmd, run_suggest),
         None => {
-            let mut cfg_missed_cleavages = false;
-            let mut sources = params::sources::from_command_line(&matches);
-            if let Some(cfg_path) = top.search.config.clone() {
-                if let Err(e) = config::RunConfig::load(&cfg_path).and_then(|c| {
-                    cfg_missed_cleavages = c.search.max_missed_cleavages.is_some();
-                    config::apply(c, &mut top.search, &matches, &mut sources)
-                }) {
+            let (search, sources) = match resolved_search(top.search, &matches) {
+                Ok(r) => r,
+                Err(e) => {
                     log::error!("{e}");
                     return ExitCode::from(2);
                 }
-            }
-            if let Some(sdrf_path) = top.search.sdrf.clone() {
-                match sdrf::read(&sdrf_path)
-                    .and_then(|s| sdrf::apply(&s, &mut top.search, &matches, &mut sources))
-                {
-                    Ok(lines) => lines.iter().for_each(|l| match l.strip_prefix("WARN: ") {
-                        Some(w) => log::warn!(target: "sdrf", "{w}"),
-                        None => log::info!(target: "sdrf", "{l}"),
-                    }),
-                    Err(e) => {
-                        log::error!("{e}");
-                        return ExitCode::from(2);
-                    }
-                }
-            }
-            if let Err(e) = config::check_resolved(&top.search)
-                .and_then(|()| config::check_xl_settings(&top.search, &sources))
-            {
-                log::error!("{e}");
-                return ExitCode::from(2);
-            }
-            if let Some(dest) = top.search.print_config.as_deref() {
+            };
+            if let Some(dest) = search.print_config.as_deref() {
                 return print_config(dest, &sources);
             }
-            let _ = EXPLICIT_MISSED_CLEAVAGES.set(missed_cleavages_explicit(
-                matches.value_source("max_missed_cleavages"),
-                cfg_missed_cleavages,
-            ));
-            let search = top.search;
             if search.spectrum.is_empty() {
                 log::error!("--spectrum is required for search (or use `andes train`)");
                 return ExitCode::from(2);
@@ -278,6 +257,54 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// The search options of `matches` with the config file and the SDRF they name applied, and
+/// checked; records whether the missed cleavages were given.
+fn resolved_search(
+    mut search: SearchArgs,
+    matches: &clap::ArgMatches,
+) -> Result<(SearchArgs, params::sources::ParamSources), String> {
+    let mut cfg_missed_cleavages = false;
+    let mut sources = params::sources::from_command_line(matches);
+    if let Some(cfg_path) = search.config.clone() {
+        config::RunConfig::load(&cfg_path).and_then(|c| {
+            cfg_missed_cleavages = c.search.max_missed_cleavages.is_some();
+            config::apply(c, &mut search, matches, &mut sources)
+        })?;
+    }
+    if let Some(sdrf_path) = search.sdrf.clone() {
+        let lines = sdrf::read(&sdrf_path)
+            .and_then(|s| sdrf::apply(&s, &mut search, matches, &mut sources))?;
+        lines.iter().for_each(|l| match l.strip_prefix("WARN: ") {
+            Some(w) => log::warn!(target: "sdrf", "{w}"),
+            None => log::info!(target: "sdrf", "{l}"),
+        });
+    }
+    config::check_resolved(&search).and_then(|()| config::check_xl_settings(&search, &sources))?;
+    let _ = EXPLICIT_MISSED_CLEAVAGES.set(missed_cleavages_explicit(
+        matches.value_source("max_missed_cleavages"),
+        cfg_missed_cleavages,
+    ));
+    Ok((search, sources))
+}
+
+/// `andes strategy suggest`: the search options after `--` are read as a search's (config file
+/// and SDRF included), then the tune stage writes its strategy file.
+fn run_suggest(args: cli::StrategySuggestArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let argv = std::iter::once("andes".to_string()).chain(args.search);
+    let matches = <TopCli as clap::CommandFactory>::command().try_get_matches_from(argv)?;
+    let top = <TopCli as clap::FromArgMatches>::from_arg_matches(&matches)?;
+    if top.command.is_some() {
+        return Err(
+            "andes strategy suggest: the options after -- are a search's, not a command".into(),
+        );
+    }
+    let (search, sources) = resolved_search(top.search, &matches)?;
+    if search.spectrum.is_empty() || search.database.is_none() {
+        return Err("andes strategy suggest: give --spectrum and --database after --".into());
+    }
+    strategy::suggest(search, sources, &args.output)
 }
 
 fn print_config(dest: &std::path::Path, sources: &params::sources::ParamSources) -> ExitCode {

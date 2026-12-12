@@ -52,7 +52,7 @@ const MAIN: &[&str] = &[
     "--rescore",
     "--chimeric",
     "--dia",
-    "--refine",
+    "--strategy",
     "--glyco",
     "--glyco-species",
     "--tmt",
@@ -74,7 +74,7 @@ const HIDDEN: &[&str] = &[
     "glyco_mbr_match_train",
     "ipf_debug",
     "xl_oracle",
-    "optimize_sample",
+    "strategy_sample",
     "rescore_memory_gb",
 ];
 

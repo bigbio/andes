@@ -100,7 +100,8 @@ finished tables and runs no search; write one manifest per set (format in `quant
 ```bash
 # andes (one search per run, Percolator over the set, then the three quant stages)
 andes --spectrum $R.mzML --database db.fasta --output-pin $R.pin --quant-dir q/ --threads 8 \
-      --predict rt,ms2 --chimeric --refine --max-missed-cleavages 2
+      --predict rt,ms2 --chimeric --strategy chemistry.yaml --max-missed-cleavages 2
+# chemistry.yaml: strategy: {stages: [main, chemistry]}
 andes quant library  --quant-dir q/ --psms target.psms.tsv --decoy-psms decoy.psms.tsv
 andes quant extract  --quant-dir q/ --run $R
 andes quant finalize --quant-dir q/ -o set --quant-fdr 0.01 --seed 42      # also --seed 1 and 7

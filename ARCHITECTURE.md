@@ -78,7 +78,7 @@ library crates and binary alike.
 3. **Search.** `SearchParams` (`crates/search/src/params.rs`) carries every setting.
    `engine.rs` retrieves candidates per spectrum and scores them into `PsmMatch` values
    (`crates/search/src/psm.rs`), each holding its `PsmFeatures`. `TopNQueue` keeps the best few
-   per spectrum. `refinement.rs` runs a second pass restricted to confident proteins.
+   per spectrum. `chemistry.rs` runs a second pass restricted to confident proteins.
 4. **Features.** `scoring` adds fragment, retention-time and tree-model features to each PSM;
    `glyco` and `xl` supply their candidate types for glyco and cross-link runs.
 5. **PIN.** `output::write_pin` (`crates/output/src/pin.rs`) writes one row per PSM with the

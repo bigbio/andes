@@ -31,7 +31,9 @@ use crate::spectra::{
 #[cfg(feature = "thermo")]
 pub(super) const THERMO_READERS_MAX: usize = 4;
 
-fn index_chunk_span_da(flag: Option<f64>) -> f64 {
+/// The precursor-mass span of one fragment-index chunk, in Da: `--fragment-index-slice-da`, or
+/// derived from the memory budget.
+pub(super) fn index_chunk_span_da(flag: Option<f64>) -> f64 {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
     match flag {
         Some(d) => d.max(1.0),

@@ -1268,7 +1268,7 @@ impl BestTwo {
     }
 }
 
-/// The precursor mass error a PSM reports: with `--open-search`, the error at the isotope
+/// The precursor mass error a PSM reports: with `--strategy open`, the error at the isotope
 /// offset its shift was localized at (`open_iso`, else offset 0); otherwise, and as the
 /// fallback, the smallest |ppm|.
 fn chosen_error(iso_errs: &[MassError], open_iso: Option<i8>, open_search: bool) -> MassError {

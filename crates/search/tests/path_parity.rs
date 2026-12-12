@@ -65,7 +65,7 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ("ref_best_raw", "companion of ref_competitor, same reason."),
     (
         "open_site",
-        "`--open-search` is refused with `--glyco` (search.rs), so the glyco driver \
+        "`--strategy open` is refused with `--glyco` (search.rs), so the glyco driver \
          never sees an open-search PSM. The three Open* fields stay 0 there by design.",
     ),
     ("open_loc_score", "companion of open_site, same reason."),

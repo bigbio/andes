@@ -157,7 +157,11 @@ pub(crate) fn run(
     setup::warn_mgf_ms_level(&cli, inputs.is_mgf);
 
     let mut measurer = FragmentErrorMeasurer {
-        enabled: inputs.acquisition.high_res && model.frag_tol_override.is_none() && !standalone,
+        enabled: calibrate::measures_fragment_error(
+            inputs.acquisition.high_res,
+            model.frag_tol_from_flag,
+            standalone,
+        ),
         done: false,
         per_file: Vec::with_capacity(spectrum_paths.len()),
         ms1_shift_ppm: Vec::with_capacity(spectrum_paths.len()),
@@ -190,6 +194,7 @@ pub(crate) fn run(
         all_queues,
         run_ends,
         dia_ms1,
+        dia_scan_k0,
         xl_ms3,
         xl_snapped,
         xl_snap_files,
@@ -268,6 +273,7 @@ pub(crate) fn run(
         predictors,
         run_ends,
         dia_ms1,
+        dia_scan_k0,
         measurer,
         file_calibrations,
         spectra,

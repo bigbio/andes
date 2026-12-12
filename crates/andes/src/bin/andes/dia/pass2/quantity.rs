@@ -80,6 +80,17 @@ pub(super) fn recentred(
     }
 }
 
+/// The `valid` cycles at most [`QUANT_BACKGROUND_REACH_HALF_WIDTHS`] × `half` from the apex of
+/// `window` and more than `half` outside it: where [`ion_areas`] measures the background.
+fn background_cycles(valid: &[bool], window: &Range<usize>, half: usize) -> Vec<usize> {
+    let apex = (window.start + window.end - 1) / 2;
+    let reach = QUANT_BACKGROUND_REACH_HALF_WIDTHS * half;
+    (apex.saturating_sub(reach)..=apex + reach)
+        .filter(|&k| valid.get(k).copied().unwrap_or(false))
+        .filter(|&k| k + half < window.start || k >= window.end + half)
+        .collect()
+}
+
 /// Each trace's (summed intensity over `window` less its background and floored at 0 per
 /// cycle, background per cycle); `None` for a trace that does not cover the window. The
 /// background of a trace is its median over the `valid` cycles at most
@@ -94,12 +105,7 @@ pub(crate) fn ion_areas(
     if window.is_empty() {
         return vec![None; traces.len()];
     }
-    let apex = (window.start + window.end - 1) / 2;
-    let reach = QUANT_BACKGROUND_REACH_HALF_WIDTHS * half;
-    let background_cycles: Vec<usize> = (apex.saturating_sub(reach)..=apex + reach)
-        .filter(|&k| valid.get(k).copied().unwrap_or(false))
-        .filter(|&k| k + half < window.start || k >= window.end + half)
-        .collect();
+    let background_cycles = background_cycles(valid, &window, half);
     traces
         .iter()
         .map(|tr| {
@@ -193,6 +199,12 @@ pub(crate) fn ms1_quantity(mono: &[f32], m1: &[f32], window: Range<usize>) -> Op
     (s_mono > 0.0 && (s_mono + s_m1).is_finite()).then_some(s_mono + s_m1)
 }
 
+/// Half-width of the widened quantity window around the recentred apex, in multiples of the
+/// run's quantity half-window (dimensionless); the recentred window is kept when the widened one
+/// would leave the valid trace or leave too few cycles for a background estimate where the
+/// recentred one has enough.
+const QUANT_WINDOW_FACTOR: usize = 2;
+
 /// Fragment quantity of a traced row with its window (module doc of `pass2`). The ions'
 /// correlations are those at the window found first; the areas are those of the window after
 /// [`recentred`].
@@ -215,6 +227,20 @@ pub(super) fn row_quantity(
     let apex = (first.start + first.end - 1) / 2;
     let corr = ion_correlations(&traces, &t.valid, apex, ION_CORR_HALF_WIDTHS * half);
     let win = recentred(&traces, &t.valid, &first_areas, &corr, first.clone(), half);
+    let win = {
+        let c = (win.start + win.end - 1) / 2;
+        let h = QUANT_WINDOW_FACTOR * half;
+        let ok = |k: usize| k < CYCLES && t.valid[k];
+        let enough = |w: &Range<usize>| {
+            background_cycles(&t.valid, w, half).len() >= QUANT_BACKGROUND_MIN_CYCLES
+        };
+        match c.checked_sub(h) {
+            Some(lo) if ok(lo) && ok(c + h) && (enough(&(lo..c + h + 1)) || !enough(&win)) => {
+                lo..c + h + 1
+            }
+            _ => win,
+        }
+    };
     let areas = if win == first {
         first_areas
     } else {

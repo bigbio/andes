@@ -285,6 +285,11 @@ impl<'a> PreparedSearch<'a> {
         })
     }
 
+    /// Takes the run's DIA scan 1/K0 tables, leaving none.
+    pub fn take_dia_scan_mobility(&mut self) -> input::DiaScanMobility {
+        std::mem::take(&mut self.dia_scan_mobility)
+    }
+
     pub fn take_dia_ms1(&mut self) -> Vec<model::scan::Ms1Scan> {
         self.dia_ms1_bins = Vec::new();
         std::mem::take(&mut self.dia_ms1)
@@ -353,13 +358,8 @@ fn dia_scan_mobility_range(
     mobility: &input::DiaScanMobility,
     spec: &model::Spectrum,
 ) -> Option<(f32, f32)> {
-    let (a, b) = spec.mobility_window?;
-    let scan = usize::try_from(spec.scan?).ok()?;
-    let table_index = mobility.table_for_scan.get(scan)?.as_ref()?;
-    let table = mobility.tables.get(*table_index)?;
-    let ka = *table.get(a as usize)?;
-    let kb = *table.get(b as usize)?;
-    Some((ka.min(kb), ka.max(kb)))
+    let window = spec.mobility_window?;
+    mobility.k0_range(usize::try_from(spec.scan?).ok()?, window)
 }
 
 #[cfg(test)]

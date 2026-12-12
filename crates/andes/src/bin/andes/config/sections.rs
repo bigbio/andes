@@ -321,6 +321,15 @@ fn apply_rescoring(rescoring: RescoringCfg, c: &mut ConfigApply<'_>) -> Result<(
             c.src.record_config("predict", c.written);
         }
     }
+    if let Some(list) = rescoring.predictor {
+        if !cli_set(c.m, "predictor") {
+            c.args.predictor = list
+                .iter()
+                .map(|s| crate::cli::parse_predictor(s))
+                .collect::<Result<_, _>>()?;
+            c.src.record_config("predictor", c.written);
+        }
+    }
     set_opt!(
         c,
         "predictor_models",

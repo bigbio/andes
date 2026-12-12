@@ -56,6 +56,18 @@ pub struct DiaScanMobility {
     pub table_for_scan: Vec<Option<usize>>,
 }
 
+impl DiaScanMobility {
+    /// The 1/K0 range (Vs/cm2), low to high, of the TIMS scans `window` (first and last scan)
+    /// of DIA precursor scan `scan`; `None` without a table for that scan or with a scan
+    /// outside its table.
+    pub fn k0_range(&self, scan: usize, window: (u32, u32)) -> Option<(f32, f32)> {
+        let table = self.tables.get((*self.table_for_scan.get(scan)?)?)?;
+        let ka = *table.get(window.0 as usize)?;
+        let kb = *table.get(window.1 as usize)?;
+        Some((ka.min(kb), ka.max(kb)))
+    }
+}
+
 pub fn open_buf_maybe_gz(
     path: &std::path::Path,
 ) -> std::io::Result<Box<dyn std::io::BufRead + Send>> {

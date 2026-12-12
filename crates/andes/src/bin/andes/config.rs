@@ -137,6 +137,7 @@ pub struct RescoringCfg {
     pub keep_pin: Option<bool>,
     pub memory_gb: Option<u64>,
     pub predict: Option<Vec<String>>,
+    pub predictor: Option<Vec<String>>,
     pub predictor_models: Option<PathBuf>,
     pub predictor_backend: Option<String>,
     pub predictor_nce: Option<f32>,
@@ -646,7 +647,7 @@ glyco:
 
     #[test]
     fn predict_keys_apply_with_cli_precedence() {
-        use crate::cli::{PredictFeature, PredictorBackend};
+        use crate::cli::{Ms2Model, PredictProperty, PredictorBackend, PredictorChoice};
         use clap::{CommandFactory, FromArgMatches};
         let base = [
             "andes",
@@ -662,12 +663,13 @@ glyco:
             .expect("parse baseline args");
         let mut a = crate::SearchArgs::from_arg_matches(&matches).unwrap();
         let cfg = RunConfig::from_yaml_str(
-            "rescoring:\n  predict: [rt, ms2]\n  predictor_models: /m\n  \
-             predictor_backend: ort\n  predictor_nce: 27\n",
+            "rescoring:\n  predict: [rt, ms2]\n  predictor: [ms2=peptdeep]\n  \
+             predictor_models: /m\n  predictor_backend: ort\n  predictor_nce: 27\n",
         )
         .unwrap();
         apply(cfg, &mut a, &matches).unwrap();
-        assert_eq!(a.predict, vec![PredictFeature::Rt, PredictFeature::Ms2]);
+        assert_eq!(a.predict, vec![PredictProperty::Rt, PredictProperty::Ms2]);
+        assert_eq!(a.predictor, vec![PredictorChoice::Ms2(Ms2Model::PeptDeep)]);
         assert_eq!(a.predictor_models, Some(PathBuf::from("/m")));
         assert_eq!(a.predictor_backend, PredictorBackend::Ort);
         assert_eq!(a.predictor_nce, Some(27.0));
@@ -675,6 +677,10 @@ glyco:
         let bad = RunConfig::from_yaml_str("rescoring:\n  predict: [ms3]\n").unwrap();
         let mut a = crate::SearchArgs::from_arg_matches(&matches).unwrap();
         assert!(apply(bad, &mut a, &matches).is_err());
+        let bad = RunConfig::from_yaml_str("rescoring:\n  predictor: [ms2=deeplc]\n").unwrap();
+        let mut a = crate::SearchArgs::from_arg_matches(&matches).unwrap();
+        let e = apply(bad, &mut a, &matches).unwrap_err();
+        assert!(e.contains("the ms2 models are andes|peptdeep"), "{e}");
 
         let cli = crate::TopCli::command()
             .try_get_matches_from(base.into_iter().chain(["--predict", "none"]))
@@ -682,7 +688,7 @@ glyco:
         let mut a = crate::SearchArgs::from_arg_matches(&cli).unwrap();
         let cfg = RunConfig::from_yaml_str("rescoring:\n  predict: [rt]\n").unwrap();
         apply(cfg, &mut a, &cli).unwrap();
-        assert_eq!(a.predict, vec![PredictFeature::None]);
+        assert_eq!(a.predict, vec![PredictProperty::None]);
     }
 
     #[test]

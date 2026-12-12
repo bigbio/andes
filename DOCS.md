@@ -154,8 +154,9 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 
 | Flag | Unit | Default | Range | Description | Legacy form |
 |---|---|---|---|---|---|
-| `--predict` (advanced) | — | `rt` | `rt \| ms2 \| peptdeep-ms2 \| peptdeep-rt \| deeplc-rt \| none` | Predicted features added to the PIN, comma-separated Predicted retention times are calibrated to the observed ones per input file. peptdeep-ms2, peptdeep-rt and deeplc-rt load exported ONNX models from --predictor-models and fail at start-up when a model file is missing. With --xl and an MS-cleavable linker, ms2 adds to <base>.xl.pin the andes-ms2 similarity of each peptide's fragments that do not carry the link; the other features do not apply. | — |
-| `--predictor-models` (advanced) | path | *(off)* | — | Directory of the exported AlphaPeptDeep and DeepLC models peptdeep_mods.json, peptdeep_{ms2,rt}_dynamic.{json,onnx} and deeplc_rt.{json,onnx}, as the onnx-infer export scripts write them. | — |
+| `--predict` (advanced) | — | `rt` | `rt \| ms2 \| im \| none` | Predicted properties whose features are added to the PIN, comma-separated rt is the retention time, ms2 the fragment intensities, im the ion mobility (1/K0); --predictor chooses the model of each. Predicted retention times are calibrated to the observed ones per input file. im scores DIA runs (--dia) only: it adds the deviation of each pass-2 precursor's measured 1/K0 from its calibrated prediction (diaPASEF). With --xl and an MS-cleavable linker, ms2 with the andes model adds to <base>.xl.pin the andes-ms2 similarity of each peptide's fragments that do not carry the link; the other features do not apply. | — |
+| `--predictor` (advanced) | — | *(andes for every property)* | `rt=andes \| rt=peptdeep \| rt=deeplc \| ms2=andes \| ms2=peptdeep \| im=andes \| im=peptdeep` | Model of each predicted property, PROP=MODEL [default: andes for every property] Comma-separated, one entry per property, each property also in --predict. peptdeep and deeplc load exported ONNX models from --predictor-models and fail at start-up when a model file is missing. | — |
+| `--predictor-models` (advanced) | path | *(off)* | — | Directory of the exported AlphaPeptDeep and DeepLC models peptdeep_mods.json, peptdeep_{ms2,rt,ccs}_dynamic.{json,onnx} and deeplc_rt.{json,onnx}, as the onnx-infer export scripts write them. | — |
 | `--predictor-backend` (advanced) | — | `tract` | `tract \| ort` | ONNX engine of the AlphaPeptDeep and DeepLC models | — |
 | `--predictor-nce` (advanced) | number | *(28 on Q Exactive, else 30)* | — | Collision energy given to the MS2 model [default: 28 on Q Exactive, else 30] | — |
 | `--predictor-instrument` (advanced) | — | *(from the instrument)* | — | Instrument given to the MS2 model, e.g. QE, Lumos, timsTOF [default: from the instrument] One of the model's instrument names. Unset: QE for a Q Exactive, timsTOF for a timsTOF, SciexTOF for another TOF, otherwise Lumos. | — |
@@ -878,7 +879,10 @@ minutes, out of fold by peptidoform) and Percolator runs a second time (+32 / +6
 1 % true FDP on the Astral benchmark). It needs `--predict rt`. On Orbitrap Astral MS2, `--dia`
 searches and scores fragments at 7 ppm unless `--fragment-tol-*` is set: the per-run fragment
 error measurement needs 100 confident PSMs, which a DIA sample rarely yields (+135 / +72 precursors
-at 1 % true FDP against 20 ppm on the Astral benchmark). The PIN is PSM-level; precursor-level FDR
+at 1 % true FDP against 20 ppm on the Astral benchmark). This automatic 7 ppm does not stop the
+measurement: when it succeeds, the DIA co-elution columns and pass 2 match fragments at the run's
+measured offset and learned tolerance, while the first pass keeps scoring at 7 ppm; only a
+`--fragment-tol-*` flag turns the measurement off. The PIN is PSM-level; precursor-level FDR
 is the best PSM per (peptidoform, charge) after target-decoy competition, as in
 `docs/benchmarks/dia/eval_dia.py`. Minimum input size: on subsets of Astral raw01 (retention-time
 segments and isolation-window subsets, reversed and mutated decoys) the precursor q-value at 0.01
@@ -901,7 +905,17 @@ the pool scores:
    against per-run chance rates. The best cycle gives 27 `p2_*` columns (fragment, co-elution, MS1
    and peak-sharing evidence). A joint model of the traces adds ten `dia_jf_*` columns: a
    likelihood ratio over elution offset, peak shape and amplitude, learned per run from confident
-   targets and a sample of decoys.
+   targets and a sample of decoys. With `--predict im` (diaPASEF), each nominee also
+   carries the 1/K0 of its predicted CCS (the bundled andes-ccs model by default, or AlphaPeptDeep
+   with `--predictor im=peptdeep`; from its own sequence, decoys too), and two more
+   columns compare it with the measured apex 1/K0: the 1/K0 centroid where the monoisotopic and
+   M+1 MS1 peaks coincide around `p2_rtstar`. Each run maps predicted to measured 1/K0 by an L1
+   line fitted on its confident own targets (an offset only with 50 to 199 pairs, none below);
+   `p2_im_err` is the absolute deviation in units of the run's robust spread (at least 0.002
+   Vs/cm2), capped at 10, and `p2_im_missing` marks rows without a prediction, a measurement or
+   a calibration, which get the run's median `p2_im_err`. Without `--predict im` the columns do
+   not exist. `--predict im` needs pass 2, so it is refused without `--predict rt,ms2` on the
+   andes models or with `--top-n` at 100 or more; all runs of a study must agree on it.
 2. **Learned score and precursor PIN.** A precursor PIN is written beside the pass-1 PIN
    (`<stem>.precursor.pin`) with one row per nominated precursor: the pass-2 columns, the best
    pass-1 row of the precursor (`p1_*`, `p1_present`) and `dia_gb_score`, an out-of-fold
@@ -974,14 +988,18 @@ class 0.90–1.28 %
 ([numbers and limits](docs/benchmarks/dia/pb_full/README.md#full-stack-pass-2-learned-score-study-mode-and-transfer)).
 
 **Files.** All new tables are versioned Parquet with the schema name and version in the file
-metadata.
+metadata. Pass-2 schema 2.0 adds pass-2 evidence features and the study metadata that finalize
+needs, nominee schema 2.0 adds `xfer` and 3.0 `pred_k0`; this andes refuses pass-2 tables of
+schema 1.x and nominee tables of schema 1.x or 2.x when it opens them. A study searched with an older andes, even one whose runs all share one
+1.x version, cannot be finalized: search every run again with `--dia --quant-dir`, then run
+`andes quant extract` again for every run if the study uses transfer.
 
 | File | Schema | Content |
 |---|---|---|
-| `<pin>.dia_pass2.parquet` (single run) | `andes.dia_pass2.schema` 1.6 | One row per nominated precursor, targets and decoys, with the `p2_*` and `dia_jf_*` columns and the row's quantities in its run: `quant_frag` (summed intensity, over the quantity window (Quantities below), of the 6 most intense predicted fragments, each above its background), `quant_ms1` (monoisotopic and M+1 MS1 traces over the same span) and `quant_n_frag` (fragments summed); a quantity is null when the elution window is not contained in the traced cycles or has no signal, never 0. Target rows with a quantity window also carry one list entry per top predicted ion (12, most intense first): `quant_ion_area` (area above background over the window), `quant_ion_background` (background per cycle) and `quant_ion_corr` (correlation of the ion's trace with the other ions' summed trace over the apex ± 2 widths), `quant_ion_mz` (m/z, Th), `quant_ion_pred` (predicted intensity) and `quant_ion_own` (share of the ion's area explained by the row in its window's mixture, at most 1; NaN without a fit); other rows have empty lists. Rows with a quantity window also carry its place: `quant_window` (the run's isolation window index), `quant_rt_lo` and `quant_rt_hi` (first and last retention time of the window, minutes; null without one). The quantities are not PIN features |
-| `<quant-dir>/dia_pass2/<stem>.pin`, `<stem>.parquet` | pass-1 PIN, `andes.dia_pass2.schema` 1.6 | A study run's pass-1 PIN and pass-2 table, with the run's rescoring settings in the metadata |
-| `<quant-dir>/dia_pass2/nominees/<stem>.parquet` | `andes.dia_nominees.schema` 1.2 | The run's nominees (precursor, predicted RT, raw andes-rt prediction and missing flag, nominating scan RT, `dia_llr`, top predicted fragments, mobility centre of the window), with the run's andes-rt calibration and `--dia-mobility-slices` in the metadata |
-| `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 1.6 | The pass-2 table over own and transferred nominees, target quantity windows moved to their anchor (Quantities below); column `xfer` is 1 for a transferred row |
+| `<pin>.dia_pass2.parquet` (single run) | `andes.dia_pass2.schema` 2.0 | One row per nominated precursor, targets and decoys, with the `p2_*` and `dia_jf_*` columns and the row's quantities in its run: `quant_frag` (summed intensity, over the quantity window (Quantities below), of the 6 most intense predicted fragments, each above its background), `quant_ms1` (monoisotopic and M+1 MS1 traces over the same span) and `quant_n_frag` (fragments summed); a quantity is null when the elution window is not contained in the traced cycles or has no signal, never 0. Target rows with a quantity window also carry one list entry per top predicted ion (12, most intense first): `quant_ion_area` (area above background over the window), `quant_ion_background` (background per cycle) and `quant_ion_corr` (correlation of the ion's trace with the other ions' summed trace over the apex ± 2 widths), `quant_ion_mz` (m/z, Th), `quant_ion_pred` (predicted intensity) and `quant_ion_own` (share of the ion's area explained by the row in its window's mixture, at most 1; NaN without a fit); other rows have empty lists. Rows with a quantity window also carry its place: `quant_window` (the run's isolation window index), `quant_rt_lo` and `quant_rt_hi` (first and last retention time of the window, minutes; null without one). The quantities are not PIN features |
+| `<quant-dir>/dia_pass2/<stem>.pin`, `<stem>.parquet` | pass-1 PIN, `andes.dia_pass2.schema` 2.0 | A study run's pass-1 PIN and pass-2 table, with the run's rescoring settings, the precursors that passed its search and its fragment tolerance in the metadata |
+| `<quant-dir>/dia_pass2/nominees/<stem>.parquet` | `andes.dia_nominees.schema` 3.0 | The run's nominees (precursor, predicted RT, raw andes-rt prediction and missing flag, nominating scan RT, `dia_llr`, top predicted fragments, mobility centre of the window, `xfer` for a row added without a nominating scan such as a charge sibling, predicted 1/K0 `pred_k0`, NaN without `--predict im`), with the run's andes-rt calibration, `--dia-mobility-slices` and whether 1/K0 was predicted in the metadata |
+| `<quant-dir>/dia_pass2/xfer/<stem>.parquet` | `andes.dia_pass2.schema` 2.0 | The pass-2 table over own and transferred nominees, target quantity windows moved to their anchor (Quantities below); column `xfer` is 1 for a transferred row |
 | `<base>.<stem>.pin` and the Percolator results beside it | PIN, Percolator output | Per run: the precursor PIN and its results with the precursor-level q |
 | `<base>.pg.parquet` | protein groups | Protein groups over all runs (with `--database`) |
 | `<base>.dia_quant.parquet` | `andes.dia_quant.schema` 1.0 | One row per run and target precursor at reported q ≤ `--quant-fdr` (default 0.01), own and transferred: `filename peptide charge proteins evidence_type q_value quantity quantity_frag quantity_ms1 quantity_normalized`. `evidence_type` is `identified` (the run's own nominee) or `transfer`; `peptide` is as in the precursor PIN; `quantity` is the fragment quantity (`quantity_frag`; the metadata key `andes.dia_quant.default` names the arm), `quantity_ms1` the MS1 quantity; `quantity_frag` sums, in every run, the 8 of the precursor's 12 top predicted ions with the highest median `quant_ion_corr` over its reported runs, ions that are mostly another reported precursor's signal last, each area scaled by its median mixture share (below); `quantity_normalized` divides `quantity` by the run's factor at the row's apex retention time (below), over the precursors quantified in every normalised run (a run sharing fewer than 20 with the others is left unscaled and logged). Missing quantities are null, never 0; precursors above the q threshold have no row and are not filled from other runs |
@@ -1019,13 +1037,10 @@ rows at reported q ≤ `--quant-fdr` to `<base>.dia_quant.parquet` (table above)
   width at the window centre, times the predicted intensities, non-negative least squares),
   each other target alone; an ion's share is the part of its area the row's fit explains,
   at most 1 (1 without a fit). Finalize
-  refuses a study whose runs' pass-2 tables have different schema versions (1.6 moves windows
-  to their anchor, 1.5 adds the ions'
-  mixture shares, 1.4 the ions'
-  m/z and the window place, 1.3 measures over the moved window, 1.2 over the first one, 1.1 has
-  no per-ion areas) and names the runs to rebuild; a study whose tables all predate 1.2 keeps
-  each run's 6-fragment quantity, in a 1.3 study no ion counts as shared, and below 1.5 no
-  area is scaled. The fragment
+  refuses a study whose runs' pass-2 tables have different schema versions and names the runs
+  to rebuild. Tables of schema 1.x (written by an older andes) are refused when opened, also
+  when every run of the study has them: search every run again with this andes (Files above).
+  The fragment
   quantity is the default because it had the lower fold-change error and more precursors than
   the MS1 quantity on the ProteoBench DIA Astral module.
 - Normalisation follows retention time: over the precursors quantified in every run, a run's
@@ -1304,8 +1319,9 @@ finer.
 | `--protein-fdr` | fraction | *(off)* | Protein-group q-value cutoff: the filtered TSV keeps only PSMs whose peptide counts for a group at or below it, and the proteoform table only families of such groups. `<stem>.protein_groups.tsv` is written either way ([protein groups](#protein-groups-and-protein-fdr)). With `--mbr --output-parquet`, the QPX pg and feature views keep the groups at or below it, 0.01 unless given. |
 | `--pep` | fraction | *(off)* | *(advanced)* PEP threshold, ANDed with `--psm-fdr` (also for quantification targets and `--mbr` donors). |
 | `--keep-pin` | bool | `true` | *(advanced)* With `--rescore` and no `--output-pin`: `true` writes the PIN (and Percolator's result files) as `<base>.pin`, where `<base>` is `--output-tsv`, else `--output-parquet`, else `./andes`; `false` uses a temporary PIN in `--temp-dir`, deleted at exit. An explicit `--output-pin` is always kept. |
-| `--predict` | list | `rt` | Predicted-spectrum and retention-time features added to the PIN (§3a, predicted features): `rt` (bundled andes-rt model), `ms2` (bundled andes-ms2 fragment-intensity model), `peptdeep-ms2` (AlphaPeptDeep fragment intensities), `peptdeep-rt`, `deeplc-rt`, comma-separated, or `none`. They are Percolator features; andes computes no FDR from them. With `--xl` and an MS-cleavable linker, `ms2` adds four columns to `<base>.xl.pin`: the spectral angle of each peptide's fragments that do not carry the link against the andes-ms2 prediction of the linear peptide (at charge 2, or 3 from a precursor charge of 5), its minimum over the two peptides, and `ms2_missing` for a CSM without a prediction (a peptide the model cannot encode, or a non-cleavable linker's CSM in a search that also has a cleavable one). A search with only non-cleavable linkers gets no columns: a partner that is in the spectrum but not linked has a genuine intensity pattern, and the decoys cannot model it. `andes cohort xl-fdr` gives the runs without the columns the missing encoding when other runs of the cohort have them. |
-| `--predictor-models` | dir | *(none)* | Directory with the exported AlphaPeptDeep (`peptdeep_mods.json`, `peptdeep_{ms2,rt}_dynamic.{json,onnx}`) and DeepLC (`deeplc_rt.{json,onnx}`) models that `peptdeep-ms2`, `peptdeep-rt` and `deeplc-rt` load. A requested model that is missing stops the run before the search. |
+| `--predict` | list | `rt` | Predicted properties whose features are added to the PIN (§3a, predicted features): `rt` (retention time), `ms2` (fragment intensities), `im` (ion mobility from the collision cross section; DIA only), comma-separated, or `none`. `--predictor` chooses the model of each. They are Percolator features; andes computes no FDR from them. With `--xl` and an MS-cleavable linker, `ms2` with the andes model adds four columns to `<base>.xl.pin`: the spectral angle of each peptide's fragments that do not carry the link against the andes-ms2 prediction of the linear peptide (at charge 2, or 3 from a precursor charge of 5), its minimum over the two peptides, and `ms2_missing` for a CSM without a prediction (a peptide the model cannot encode, or a non-cleavable linker's CSM in a search that also has a cleavable one). A search with only non-cleavable linkers gets no columns: a partner that is in the spectrum but not linked has a genuine intensity pattern, and the decoys cannot model it. `andes cohort xl-fdr` gives the runs without the columns the missing encoding when other runs of the cohort have them. |
+| `--predictor` | list | *(andes for every property)* | Model of each `--predict` property, `PROP=MODEL`, comma-separated: `rt=andes` (bundled andes-rt), `rt=peptdeep` (AlphaPeptDeep), `rt=deeplc` (DeepLC), `ms2=andes` (bundled andes-ms2), `ms2=peptdeep`, `im=andes` (bundled andes-ccs), `im=peptdeep` (AlphaPeptDeep CCS). One model per property, and each property must be in `--predict`. |
+| `--predictor-models` | dir | *(none)* | Directory with the exported AlphaPeptDeep (`peptdeep_mods.json`, `peptdeep_{ms2,rt,ccs}_dynamic.{json,onnx}`) and DeepLC (`deeplc_rt.{json,onnx}`) models that the `peptdeep` and `deeplc` models of `--predictor` load. A requested model that is missing stops the run before the search. |
 | `--predictor-backend` | `tract`\|`ort` | `tract` | *(advanced)* ONNX engine for those models: tract (pure Rust, built in) or ONNX Runtime (a build with `--features ort`; the runtime library is found through `ORT_DYLIB_PATH`). |
 | `--predictor-nce` / `--predictor-instrument` | — | auto | *(advanced)* Collision energy and instrument given to the MS2 model (andes-ms2 and AlphaPeptDeep). andes-ms2 takes the NCE from the run (HCD outside a TOF) or leaves it unknown, the activation (`HCD-FTMS`, `HCD-ITMS`, `CID-ITMS`...) from the activation and analyser of the run, and an instrument family from the analyzer (Q Exactive; Astral runs use the Exploris family, as the training spectra hold no Astral run; unknown otherwise). AlphaPeptDeep defaults to NCE 28 on Q Exactive, 30 otherwise, and the instrument from the resolved one (Q Exactive → `QE`, timsTOF → `timsTOF`, TOF → `SciexTOF`, otherwise `Lumos`). |
 | `--predictor-batch` | int | `256` | *(advanced)* Peptides per predictor batch. |
@@ -2580,7 +2596,7 @@ a true FDP of 1% on UPS1, whose true FDP also rose 0.17 points (#305).
 
 **Predicted features (`--predict`).** After the PIN is written, each requested predictor scores
 every row, targets and decoys alike, and its columns are inserted before `Peptide`
-(`<p>` = `andesrt` for `rt`, `andesms2` for `ms2`, `pdeep` for `peptdeep-ms2` / `peptdeep-rt`, `deeplc` for `deeplc-rt`; the MS2 columns are named `<p>_<feature>`, shown here with `pdeep`):
+(`<p>` = `andesrt` for `rt=andes`, `andesms2` for `ms2=andes`, `pdeep` for `ms2=peptdeep` / `rt=peptdeep`, `deeplc` for `rt=deeplc`; the MS2 columns are named `<p>_<feature>`, shown here with `pdeep`):
 
 | Column | Type | Description |
 |---|---|---|

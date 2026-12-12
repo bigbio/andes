@@ -139,6 +139,7 @@ pub(super) fn rescore_pin(
             q_count: pass1_q,
             best: pass1_best,
             removed: pass1_removed,
+            passed: pass1_passed,
         } = pass1;
         rescore_decoy_psms = pass1_decoys;
         let mut results_pin = output_pin_path.clone();
@@ -150,6 +151,7 @@ pub(super) fn rescore_pin(
                 t,
                 Some((&memory, &user_args)),
                 &pass1_removed,
+                &pass1_passed,
             )?;
             crate::memory::mark_stage("study tables stored");
             *dia_pass2 = None;
@@ -250,6 +252,7 @@ struct Pass1 {
     q_count: usize,
     best: Vec<(f64, bool)>,
     removed: std::collections::HashSet<(String, String, u8)>,
+    passed: std::collections::HashSet<(String, u8, bool)>,
 }
 
 /// Rescores the pass-1 PIN: Percolator, on DIA the RT refit and a second Percolator run when
@@ -280,12 +283,14 @@ fn rescore_pass1(
     let mut q_count = 0;
     let mut best = Vec::new();
     let mut removed = std::collections::HashSet::new();
+    let mut passed = std::collections::HashSet::new();
     if cli.dia {
-        let ((t, d, n), b, r) =
-            crate::dia::precursor_q(pin, spectra, &mut map, &decoy_psms, cli.dia_interference)?;
+        let ((t, d, n), b, r, pk) =
+            crate::dia::precursor_q(pin, spectra, &mut map, &decoy_psms)?;
         q_count = n;
         best = b;
         removed = r;
+        passed = pk;
         crate::memory::mark_stage("precursor q");
         log::info!(
             target: "rescore",
@@ -299,5 +304,6 @@ fn rescore_pass1(
         q_count,
         best,
         removed,
+        passed,
     })
 }

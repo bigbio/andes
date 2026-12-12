@@ -1,7 +1,7 @@
 # Count of .unwrap() and .expect( calls in live (non-test) code per file.
 # Lines are path<TAB>count; a count may only go down. After a cleanup, lower the counts with:
 # cargo test -p andes --release --test structure -- --ignored write_unwrap_expect_baseline (it refuses to raise any count)
-crates/andes/src/bin/andes/dia/rt.rs	10
+crates/andes/src/bin/andes/dia/rt.rs	8
 crates/andes/src/bin/andes/glyco/matching.rs	1
 crates/andes/src/bin/andes/glyco/quantities.rs	1
 crates/andes/src/bin/andes/quant/extract.rs	1

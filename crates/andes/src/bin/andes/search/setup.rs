@@ -40,6 +40,7 @@ pub(super) fn prepare_cli(cli: Cli) -> Result<Cli, Box<dyn std::error::Error>> {
             cli.xl = None;
         }
     }
+    resolve::resolve_predict_plan(&mut cli)?;
     check_flag_combinations(&cli)?;
     Ok(cli)
 }

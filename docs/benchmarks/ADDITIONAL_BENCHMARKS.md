@@ -56,7 +56,7 @@ Cells read precursors ≥ 3 runs / median |ε| / E. coli |ε| / CV.
 | Q2 | 0.169 / 0.263 / 0.130 | 0.208 / 0.303 / 0.138 |
 | Q3 | 0.136 / 0.205 / 0.105 | 0.161 / 0.212 / 0.103 |
 | Q4 (highest) | 0.122 / 0.183 / 0.077 | 0.122 / 0.197 / 0.060 |
-| opt-in `--predict rt,ms2` / `ms2,peptdeep-rt,deeplc-rt`: precursors (default on that build) | 67,906 / 68,077 (65,391) | 34,413 / 33,987 (33,876) |
+| opt-in `--predict rt,ms2` / andes-ms2 with both AlphaPeptDeep and DeepLC RT (two RT models, which one run can no longer combine): precursors (default on that build) | 67,906 / 68,077 (65,391) | 34,413 / 33,987 (33,876) |
 | CPU-s, six runs: search + Percolator / library / extract / finalize per threshold | 5.8k / 4 / 0.2k / 0.2k | 5.8k / 4 / 30 / 0.1k |
 | wall: search per run / extract per run / finalize | 3–4 min / 6 s / 34 s | 3–4 min / 2 s / 19 s |
 | PSM FDP at `q ≤ 0.01` (entrapment, T/E 1.075) | 0.84–0.85% | — |

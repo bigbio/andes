@@ -1,6 +1,6 @@
 //! Tests of incompatible flag combinations.
 
-use super::checks::check_flag_combinations;
+use super::checks::{check_flag_combinations, resolve_predict_plan};
 
 use super::*;
 use clap::Parser;
@@ -16,14 +16,21 @@ fn args(extra: &[&str]) -> Cli {
     Wrap::try_parse_from(argv).unwrap().args
 }
 
+/// The start-up checks of `prepare_cli`: the prediction plan, then the flag combinations.
+fn checked(extra: &[&str]) -> Result<(), String> {
+    let mut cli = args(extra);
+    resolve_predict_plan(&mut cli)?;
+    check_flag_combinations(&cli)
+}
+
 fn accepted(extra: &[&str]) {
-    if let Err(e) = check_flag_combinations(&args(extra)) {
+    if let Err(e) = checked(extra) {
         panic!("{extra:?} was rejected: {e}");
     }
 }
 
 fn rejected(extra: &[&str], fragment: &str) {
-    match check_flag_combinations(&args(extra)) {
+    match checked(extra) {
         Ok(()) => panic!("{extra:?} was accepted"),
         Err(e) => assert!(e.contains(fragment), "{extra:?}: {e}"),
     }
@@ -110,6 +117,32 @@ fn dia_is_not_combined_with_other_modes() {
     rejected(&["--dia", "--refine"], "--dia and --refine");
     rejected(&["--dia", "--glyco"], "--dia and --glyco");
     rejected(&["--dia", "--xl", "DSSO"], "--dia and --xl");
+}
+
+#[test]
+fn predicted_mobility_needs_dia() {
+    rejected(
+        &["--predict", "rt,im", "--predictor", "im=peptdeep"],
+        "--predict im scores DIA runs: add --dia",
+    );
+    rejected(&["--predict", "rt,im"], "--predict im scores DIA runs: add --dia");
+    rejected(
+        &["--dia", "--predict", "rt", "--predictor", "ms2=peptdeep"],
+        "ms2 is not in --predict",
+    );
+    accepted(&["--dia", "--predict", "rt,ms2,im", "--predictor", "im=peptdeep"]);
+    accepted(&["--dia", "--predict", "rt,ms2,im"]);
+}
+
+#[test]
+fn predicted_mobility_needs_the_andes_pass_2() {
+    let needs = "--predict im places DIA pass-2 precursors";
+    rejected(&["--dia", "--predict", "im"], needs);
+    rejected(&["--dia", "--predict", "rt,im"], needs);
+    rejected(&["--dia", "--predict", "ms2,im"], needs);
+    rejected(&["--dia", "--predict", "rt,ms2,im", "--predictor", "rt=peptdeep"], needs);
+    rejected(&["--dia", "--predict", "rt,ms2,im", "--predictor", "ms2=peptdeep"], needs);
+    rejected(&["--dia", "--predict", "rt,ms2,im", "--top-n", "100"], needs);
 }
 
 #[test]

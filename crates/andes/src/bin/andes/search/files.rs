@@ -130,6 +130,8 @@ pub(super) struct FileOutputs {
     pub(super) all_queues: Vec<TopNQueue>,
     pub(super) run_ends: Vec<usize>,
     pub(super) dia_ms1: Vec<Vec<model::scan::Ms1Scan>>,
+    /// Each DIA run's scan 1/K0 tables (empty without ion mobility).
+    pub(super) dia_scan_k0: Vec<input::DiaScanMobility>,
     pub(super) xl_ms3: Vec<Vec<model::scan::ProductScan>>,
     pub(super) xl_snapped: usize,
     pub(super) xl_snap_files: usize,
@@ -149,6 +151,7 @@ impl FileOutputs {
             all_queues: Vec::new(),
             run_ends: Vec::with_capacity(n_files),
             dia_ms1: Vec::new(),
+            dia_scan_k0: Vec::new(),
             xl_ms3: Vec::new(),
             xl_snapped: 0,
             xl_snap_files: 0,
@@ -289,6 +292,7 @@ pub(super) fn search_file<'a>(
         all_spectra,
         run_ends,
         dia_ms1,
+        dia_scan_k0,
         xl_ms3,
         parse_stats,
         ..
@@ -301,6 +305,7 @@ pub(super) fn search_file<'a>(
     .map_err(|e| crate::spectra::with_first_read_error(e, &file_stats.first_errors))?;
     merge_parse_stats(parse_stats, file_stats);
     if cli.dia {
+        dia_scan_k0.push(prepared.take_dia_scan_mobility());
         let gated = prepared.take_dia_ms1();
         dia_ms1.push(if !gated.is_empty() {
             gated

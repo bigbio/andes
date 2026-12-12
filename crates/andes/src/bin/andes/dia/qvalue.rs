@@ -10,15 +10,13 @@ use super::*;
 /// decoys, target precursors at q <= 0.01) and the best `(score, is decoy)` of every precursor,
 /// for comparing the run's precursor-level target-decoy curve at other q-values. A precursor
 /// PIN (one with the `score::PRESENT_COLUMN` column) is keyed by its Peptide string and
-/// charge columns and needs no spectra. With `interference` (--dia-interference) and a PSM
-/// PIN, [`interference_removed`] drops precursors from the competition first; their target rows
-/// get q = 1.
+/// charge columns and needs no spectra. With a PSM PIN, [`removed_keys`] drops precursors from
+/// the competition first, by rules estimated from each run; their target rows get q = 1.
 pub(crate) fn precursor_q(
     pin: &Path,
     spectra: &[Spectrum],
     targets: &mut HashMap<String, output::PercolatorPsm>,
     decoys: &HashMap<String, output::PercolatorPsm>,
-    interference: Option<Interference>,
 ) -> Result<PrecursorQ, String> {
     let header = {
         use std::io::BufRead;
@@ -122,12 +120,12 @@ pub(crate) fn precursor_q(
             Ok(())
         },
     )?;
-    let removed = match (&table, interference) {
-        (Some(t), Some(choice)) => {
+    let removed = match &table {
+        Some(t) => {
             let q0 = precursor_q_values(keys.len(), &rows);
-            removed_keys(&keys, &rows, &line_of, &q0, t, spectra, choice)
+            removed_keys(&keys, &rows, &line_of, &q0, t, spectra)
         }
-        _ => vec![false; keys.len()],
+        None => vec![false; keys.len()],
     };
     for (k, _, decoy, id) in &rows {
         if removed[*k as usize] && !*decoy {
@@ -135,6 +133,10 @@ pub(crate) fn precursor_q(
                 p.q_value = 1.0;
             }
         }
+    }
+    let mut key_pep: Vec<Option<(String, u8)>> = vec![None; keys.len()];
+    for (r, n) in rows.iter().zip(&raw) {
+        key_pep[r.0 as usize].get_or_insert_with(|| (n.1.clone(), n.2));
     }
     let removed_precursors = rows
         .iter()
@@ -156,8 +158,22 @@ pub(crate) fn precursor_q(
             p.q_value = curve_at(&curve, *score);
         }
     }
+    let passed = passed_keys(&q, crate::dia::pass2::CONFIDENT_Q)
+        .into_iter()
+        .zip(&q)
+        .zip(key_pep)
+        .filter_map(|((ok, p), kp)| {
+            let (pep, z) = kp.filter(|_| ok)?;
+            Some((pep, z, p.as_ref()?.1))
+        })
+        .collect();
     let best = q.iter().flatten().map(|p| (p.0, p.1)).collect();
-    Ok(((n_targets, n_decoys, passing), best, removed_precursors))
+    Ok((
+        (n_targets, n_decoys, passing),
+        best,
+        removed_precursors,
+        passed,
+    ))
 }
 
 /// Best score of each precursor and its precursor-level q: `(best score, is decoy, q)`,
@@ -207,6 +223,21 @@ pub(super) fn precursor_q_values(
     best.iter()
         .zip(q)
         .map(|(b, qv)| b.map(|(s, d)| (s, d, qv)))
+        .collect()
+}
+
+/// The precursors that passed a run's search: best score at least the smallest best score of a
+/// target precursor at q <= `level`, targets and decoys by the same rule; none when no target
+/// reaches `level`. `q` holds each precursor's `(best score, is decoy, q)` ([`precursor_q_values`]).
+pub(crate) fn passed_keys(q: &[Option<(f64, bool, f64)>], level: f64) -> Vec<bool> {
+    let cut = q
+        .iter()
+        .flatten()
+        .filter(|p| !p.1 && p.2 <= level)
+        .map(|p| p.0)
+        .reduce(f64::min);
+    q.iter()
+        .map(|p| matches!((p, cut), (Some(p), Some(c)) if p.0 >= c))
         .collect()
 }
 

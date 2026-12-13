@@ -55,6 +55,39 @@ fn a_profile_peak_does_not_extend_across_a_gap_in_the_samples() {
     assert!((c[1].0 - 500.0).abs() < 0.01, "second centroid {}", c[1].0);
 }
 
+#[test]
+fn a_peak_that_starts_right_after_a_gap_is_kept() {
+    let profile = [
+        (199.995, 100.0),
+        (200.0, 1000.0),
+        (200.005, 500.0),
+        (500.0, 400.0),
+        (500.005, 100.0),
+        (500.010, 50.0),
+    ];
+    let c = centroid_profile(&profile);
+    assert_eq!(c.len(), 2, "{c:?}");
+    assert!((c[0].0 - 200.0).abs() < 0.01, "first centroid {}", c[0].0);
+    assert_eq!(c[1].1, 400.0, "the second peak keeps its apex");
+    assert!((c[1].0 - 500.0).abs() < 0.01, "second centroid {}", c[1].0);
+}
+
+#[test]
+fn peaks_cut_off_at_either_end_of_the_profile_are_kept() {
+    let profile = [
+        (300.0, 800.0),
+        (300.005, 300.0),
+        (300.010, 0.0),
+        (300.015, 0.0),
+        (300.020, 200.0),
+        (300.025, 600.0),
+    ];
+    let c = centroid_profile(&profile);
+    assert_eq!(c.len(), 2, "{c:?}");
+    assert_eq!(c[0].1, 800.0);
+    assert_eq!(c[1].1, 600.0);
+}
+
 fn profile_spectrum_xml(profile: bool) -> String {
     let mz_b64 = encode_f64_b64(&[150.0, 150.1, 150.2]);
     let int_b64 = encode_f64_b64(&[2.0, 9.0, 2.0]);

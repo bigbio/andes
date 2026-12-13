@@ -55,7 +55,49 @@ fn configuration_type(
     }
 }
 
+/// The MS2 analyser of the run: the most frequent analyser among the first MS2 spectra whose
+/// instrument configuration is known, else the run's default configuration, else its only one.
 pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
+    let header = read_header(reader);
+    let counts = header.ms2.iter().filter_map(|(_, t)| *t).fold(
+        HashMap::<InstrumentType, usize>::new(),
+        |mut m, t| {
+            *m.entry(t).or_insert(0) += 1;
+            m
+        },
+    );
+    counts
+        .iter()
+        .max_by_key(|(&k, &n)| (n, std::cmp::Reverse(k as u8)))
+        .map(|(&t, _)| t)
+        .or(header.fallback)
+}
+
+/// The id and MS2 analyser of each of the first MS2 spectra, in file order, to pair with the
+/// activation read from the same spectrum. When no spectrum's configuration is known, every
+/// spectrum takes the run's default configuration, else its only one, as
+/// [`detect_instrument_type`] does; otherwise a spectrum of an unknown configuration has none.
+pub fn detect_ms2_analysers<R: BufRead>(reader: R) -> Vec<(String, Option<InstrumentType>)> {
+    let header = read_header(reader);
+    if header.ms2.iter().any(|(_, t)| t.is_some()) {
+        return header.ms2;
+    }
+    header
+        .ms2
+        .into_iter()
+        .map(|(id, _)| (id, header.fallback))
+        .collect()
+}
+
+/// The first MS2 spectra of an mzML file with the analyser type of the configuration each
+/// references (`None` when it is not known), and the fallback analyser: the run's default
+/// configuration, else its only configuration.
+struct Header {
+    ms2: Vec<(String, Option<InstrumentType>)>,
+    fallback: Option<InstrumentType>,
+}
+
+fn read_header<R: BufRead>(reader: R) -> Header {
     let mut xml = Reader::from_reader(reader);
     xml.trim_text(true);
 
@@ -87,7 +129,8 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
 
     let mut default_ic_ref: Option<String> = None;
 
-    let mut ms2_counts: HashMap<InstrumentType, usize> = HashMap::new();
+    let mut ms2: Vec<(String, Option<InstrumentType>)> = Vec::new();
+    let mut current_spec_id = String::new();
     let mut current_spec_is_ms2: Option<bool> = None;
     let mut current_spec_ic_ref: Option<String> = None;
     let mut ms2_seen: usize = 0;
@@ -132,6 +175,7 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
                         state = S::Run;
                     }
                     b"spectrum" if state == S::Run => {
+                        current_spec_id = attr_str(e, b"id").unwrap_or_default();
                         current_spec_is_ms2 = None;
                         current_spec_ic_ref = None;
                         state = S::Spectrum;
@@ -245,11 +289,8 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
                             let ic_ref = current_spec_ic_ref
                                 .clone()
                                 .or_else(|| default_ic_ref.clone());
-                            if let Some(r) = ic_ref {
-                                if let Some(&t) = ic_map.get(&r) {
-                                    *ms2_counts.entry(t).or_insert(0) += 1;
-                                }
-                            }
+                            let t = ic_ref.and_then(|r| ic_map.get(&r).copied());
+                            ms2.push((std::mem::take(&mut current_spec_id), t));
                             ms2_seen += 1;
                             if ms2_seen >= MAX_PEEK {
                                 break;
@@ -270,24 +311,15 @@ pub fn detect_instrument_type<R: BufRead>(reader: R) -> Option<InstrumentType> {
         }
     }
 
-    if !ms2_counts.is_empty() {
-        return ms2_counts
-            .iter()
-            .max_by_key(|(&k, &n)| (n, std::cmp::Reverse(k as u8)))
-            .map(|(&t, _)| t);
-    }
-
-    if let Some(r) = default_ic_ref.as_ref() {
-        if let Some(&t) = ic_map.get(r) {
-            return Some(t);
-        }
-    }
-
-    if ic_map.len() == 1 {
-        return ic_map.into_values().next();
-    }
-
-    None
+    let fallback = default_ic_ref
+        .as_ref()
+        .and_then(|r| ic_map.get(r).copied())
+        .or_else(|| {
+            (ic_map.len() == 1)
+                .then(|| ic_map.values().next().copied())
+                .flatten()
+        });
+    Header { ms2, fallback }
 }
 
 fn instrument_model_type(acc: &str, name: &str) -> Option<ModelHint> {

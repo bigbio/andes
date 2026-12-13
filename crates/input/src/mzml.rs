@@ -15,7 +15,7 @@ pub use activation::{
     ethcd_as_etd_policy, filter_has_supplemental_collision, filter_last_reaction_is_pqd,
     init_ethcd_as_etd,
 };
-pub use instrument::detect_instrument_type;
+pub use instrument::{detect_instrument_type, detect_ms2_analysers};
 pub use parallel::{read_ms1_linked_parallel, read_spectra_parallel, Ms1LinkedRead};
 pub use reader::{Ms1Link, MzMLReader, MAX_SKIPPED_ERRORS};
 

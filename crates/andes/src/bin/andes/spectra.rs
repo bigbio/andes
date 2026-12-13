@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::SyncSender;
 
-use input::acquisition::AcquisitionMetadata;
+use input::acquisition::{AcquisitionMetadata, Ms2Tally};
+use input::mzml::detect_ms2_analysers;
 use input::{detect_instrument_type, MgfReader, Ms1Link, MzMLReader};
 use model::scan::Ms1Scan;
 use model::{activation::ActivationMethod, InstrumentType, Spectrum, Tolerance};
@@ -696,29 +697,25 @@ pub(crate) fn learn_file_calibrations(
     Ok(out)
 }
 
-pub(crate) fn detect_dominant_activation(
-    spectrum_path: &std::path::Path,
-) -> Option<ActivationMethod> {
-    let ext_lower = spectrum_ext_lower(spectrum_path);
-    if ext_lower.as_deref() != Some("mzml") {
-        return None;
-    }
-
+/// The id and recorded activation of each of the first 64 MS2 spectra of an mzML file.
+fn peek_mzml_activations(spectrum_path: &Path) -> Vec<(String, Option<ActivationMethod>)> {
     const MAX_PEEK: usize = 64;
+    let Ok(file) = input::open_buf_maybe_gz(spectrum_path) else {
+        return Vec::new();
+    };
+    MzMLReader::new(file)
+        .take(MAX_PEEK)
+        .filter_map(Result::ok)
+        .map(|spec| (spec.title, spec.activation_method))
+        .collect()
+}
 
-    let reader = MzMLReader::new(input::open_buf_maybe_gz(spectrum_path).ok()?);
-
-    let mut counts: std::collections::HashMap<ActivationMethod, usize> =
-        std::collections::HashMap::new();
-    for (seen, item) in reader.enumerate() {
-        if seen >= MAX_PEEK {
-            break;
-        }
-        if let Ok(spec) = item {
-            if let Some(m) = spec.activation_method {
-                *counts.entry(m).or_insert(0) += 1;
-            }
-        }
+/// The most frequent activation among the `peeked` first MS2 spectra of a file, with one
+/// warning when they record more than one.
+fn dominant_activation(peeked: &[(String, Option<ActivationMethod>)]) -> Option<ActivationMethod> {
+    let mut counts: HashMap<ActivationMethod, usize> = HashMap::new();
+    for m in peeked.iter().filter_map(|(_, m)| *m) {
+        *counts.entry(m).or_insert(0) += 1;
     }
 
     if counts.is_empty() {
@@ -761,15 +758,35 @@ pub(crate) fn detect_dominant_activation(
     Some(dominant)
 }
 
-pub(crate) fn detect_instrument_type_for_path(
-    spectrum_path: &std::path::Path,
-) -> Option<InstrumentType> {
-    let ext_lower = spectrum_ext_lower(spectrum_path);
-    if ext_lower.as_deref() != Some("mzml") {
-        return None;
+/// The acquisition metadata of an mzML file. The activation is the dominant one of its first MS2
+/// spectra; each spectrum's activation is paired, by spectrum id, with the analyser of the
+/// instrument configuration it references, so the analyser is taken among the spectra of the
+/// run's activation, as for a Thermo .raw file.
+fn mzml_acquisition_metadata(spectrum_path: &Path) -> AcquisitionMetadata {
+    let peeked = peek_mzml_activations(spectrum_path);
+    let activation = dominant_activation(&peeked);
+    let Ok(file) = input::open_buf_maybe_gz(spectrum_path) else {
+        return AcquisitionMetadata::unpaired(activation, None);
+    };
+    let analysers = detect_ms2_analysers(file);
+    if analysers.is_empty() {
+        let analyser = input::open_buf_maybe_gz(spectrum_path)
+            .ok()
+            .and_then(detect_instrument_type);
+        return AcquisitionMetadata::unpaired(activation, analyser);
     }
-
-    detect_instrument_type(input::open_buf_maybe_gz(spectrum_path).ok()?)
+    let by_id: HashMap<&str, Option<ActivationMethod>> =
+        peeked.iter().map(|(id, m)| (id.as_str(), *m)).collect();
+    let mut tally = Ms2Tally::default();
+    for (id, analyser) in &analysers {
+        tally.add(by_id.get(id.as_str()).copied().flatten(), *analyser);
+    }
+    tally.warn_mixed_cid_analysers(spectrum_path);
+    AcquisitionMetadata {
+        activation,
+        analyser: tally.analyser_of(activation),
+        tally: Some(tally),
+    }
 }
 
 /// The acquisition metadata of a spectrum file: its dominant MS2 activation and analyser, with
@@ -777,10 +794,7 @@ pub(crate) fn detect_instrument_type_for_path(
 pub(crate) fn detect_acquisition_metadata(spectrum_path: &Path) -> AcquisitionMetadata {
     let (is_mzml, is_raw, is_d, _is_mgf) = input_format_flags(spectrum_path);
     if is_mzml {
-        AcquisitionMetadata::unpaired(
-            detect_dominant_activation(spectrum_path),
-            detect_instrument_type_for_path(spectrum_path),
-        )
+        mzml_acquisition_metadata(spectrum_path)
     } else if is_raw {
         #[cfg(feature = "thermo")]
         {
@@ -927,6 +941,90 @@ mod acquisition_metadata_tests {
             .unwrap()
             .unwrap();
         assert!(w.contains("analyzer not recorded vs"), "{w}");
+    }
+
+    /// An mzML file with one ion-trap and one Orbitrap configuration and one MS2 spectrum per
+    /// `(activation term, configuration)` entry of `scans`.
+    fn mixed_mzml(dir: &Path, scans: &[(&str, &str)]) -> std::path::PathBuf {
+        let ic = |id: &str, analyser: &str| {
+            format!(
+                r#"<instrumentConfiguration id="{id}"><componentList count="1"><analyzer order="1">
+                <cvParam accession="{analyser}" name="" value=""/></analyzer></componentList>
+                </instrumentConfiguration>"#
+            )
+        };
+        let bda = |array: &str, b64: &str| {
+            format!(
+                r#"<binaryDataArray><cvParam accession="MS:1000523" name="" value=""/>
+                <cvParam accession="MS:1000576" name="" value=""/>
+                <cvParam accession="{array}" name="" value=""/><binary>{b64}</binary>
+                </binaryDataArray>"#
+            )
+        };
+        let spectra: String = scans
+            .iter()
+            .enumerate()
+            .map(|(i, (activation, ic_ref))| {
+                format!(
+                    r#"<spectrum index="{i}" id="scan={n}" defaultArrayLength="1">
+                    <cvParam accession="MS:1000511" name="ms level" value="2"/>
+                    <scanList count="1"><scan instrumentConfigurationRef="{ic_ref}"/></scanList>
+                    <precursorList count="1"><precursor><selectedIonList count="1"><selectedIon>
+                    <cvParam accession="MS:1000744" name="" value="500.5"/></selectedIon>
+                    </selectedIonList><activation><cvParam accession="{activation}" name=""
+                    value=""/></activation></precursor></precursorList>
+                    <binaryDataArrayList count="2">{mz}{int}</binaryDataArrayList></spectrum>"#,
+                    n = i + 1,
+                    mz = bda("MS:1000514", "AAAAAAAAWUA="),
+                    int = bda("MS:1000515", "AAAAAABAj0A="),
+                )
+            })
+            .collect();
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><mzML xmlns="http://psi.hupo.org/ms/mzml">
+            <instrumentConfigurationList count="2">{}{}</instrumentConfigurationList>
+            <run id="r" defaultInstrumentConfigurationRef="OT"><spectrumList count="{}">{spectra}
+            </spectrumList></run></mzML>"#,
+            ic("IT", "MS:1000291"),
+            ic("OT", "MS:1000484"),
+            scans.len()
+        );
+        let path = dir.join("mixed.mzML");
+        std::fs::write(&path, xml).expect("write mzML");
+        path
+    }
+
+    #[test]
+    fn mzml_cid_takes_the_analyser_of_its_own_scans() {
+        const CID_TERM: &str = "MS:1000133";
+        const HCD_TERM: &str = "MS:1000422";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scans: Vec<(&str, &str)> = std::iter::repeat_n((CID_TERM, "IT"), 30)
+            .chain(std::iter::repeat_n((CID_TERM, "OT"), 4))
+            .chain(std::iter::repeat_n((HCD_TERM, "OT"), 30))
+            .collect();
+        let meta = detect_acquisition_metadata(&mixed_mzml(dir.path(), &scans));
+        assert_eq!(
+            (meta.activation, meta.analyser),
+            (CID, Some(InstrumentType::LowRes))
+        );
+        assert_eq!(meta.tally.as_ref().map(|t| t.scans()), Some(64));
+        assert_eq!(meta.records(ActivationMethod::HCD), Some(true));
+        assert_eq!(
+            meta.for_activation(HCD),
+            (CID, Some(InstrumentType::QExactive))
+        );
+    }
+
+    #[test]
+    fn mzml_with_one_analyser_keeps_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scans = vec![("MS:1000133", "OT"); 10];
+        let meta = detect_acquisition_metadata(&mixed_mzml(dir.path(), &scans));
+        assert_eq!(
+            (meta.activation, meta.analyser),
+            (CID, Some(InstrumentType::QExactive))
+        );
     }
 
     #[test]

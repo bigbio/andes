@@ -85,7 +85,7 @@
    ],
    [
     "PXD009740 / PXD009815 / QE / Astral",
-    "precursors quantified, andes at matched search settings (no `--chimeric`, no `--refine`)",
+    "precursors quantified, andes at matched search settings (no `--chimeric`, no chemistry stage)",
     "27,226 / 29,600 / 81,987 / 51,798",
     "29,293 / 27,459 / 51,609 / 24,745¹",
     "25,888 / 28,286 / 71,377 / 46,347¹",

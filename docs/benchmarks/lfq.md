@@ -52,7 +52,7 @@ per set and setting (¹ single run); andes values are seed 42 unless a seed rang
 
 - Settings are not matched: andes used `--chimeric`, `--refine` and PSM-level FDR; MaxQuant and
   FragPipe used protein-level 1% FDR. With matched settings (±10 ppm, isotope errors 0 to 2, no
-  `--chimeric`, no `--refine`, seed 42) andes's precursors fall 31% on PXD009740 and PXD009815 (to
+  `--chimeric`, no chemistry stage, seed 42) andes's precursors fall 31% on PXD009740 and PXD009815 (to
   27,226 and 29,600, level with the other tools), 12% on QE (81,987) and 6% on Astral (51,798),
   and DE true positives stay within seed spread (PXD009740 1,293, PXD009815 831, QE 1,049, Astral
   673). The depth lead on the UPS sets comes mostly from the search settings; the DE results come
@@ -80,7 +80,7 @@ identified cells + transferred cells.
 | blank run | 17,625 / 1,728 / 29,755 + 1,641 | 11,010 / 1,229 / 17,749 + 1,305 | 14,153 / 1,403 / 24,638 + 4,015 | MaxQuant 🟢 well ahead · FragPipe 🟢 ahead | +25% |
 
 Result is the precursor gain over the best other tool, each tool at its own search settings (first
-bullet above). With andes at matched settings (no `--chimeric`, no `--refine`), measured on four
+bullet above). With andes at matched settings (no `--chimeric`, no chemistry stage), measured on four
 sets, the gain is −7% on PXD009740, +5% on PXD009815, +15% on QE and +12% on Astral. With MBR off, precursor counts change by less than 0.2% for every tool and the transferred
 cells are 0.
 

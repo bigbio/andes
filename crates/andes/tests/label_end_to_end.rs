@@ -136,7 +136,7 @@ fn read_rows(path: &Path) -> Vec<Row> {
 /// The silac2 label table (two runs, `--mbr`), digested at the commit that introduced it. A
 /// change to this value is a change to `--label` results.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const SILAC2_LABEL_DIGEST: u64 = 0x149d_1b14_b355_062a;
+const SILAC2_LABEL_DIGEST: u64 = 0xcb0f_cfbe_be66_29d8;
 
 /// The dimethyl3 label table, digested at the commit that introduced it.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

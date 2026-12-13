@@ -234,7 +234,6 @@ fn static_pass_args(
     decoy: String,
     weights: String,
     extra_args: &[String],
-    tdc: bool,
 ) -> Vec<String> {
     let mut args = default_seed(extra_args);
     args.extend([
@@ -244,23 +243,15 @@ fn static_pass_args(
         decoy,
         "--only-psms".to_string(),
         "--static".to_string(),
+        "--init-weights".to_string(),
+        weights,
     ]);
-    if tdc {
-        args.push("--override".to_string());
-    }
-    args.push("--init-weights".to_string());
-    args.push(weights);
-    if tdc {
-        args.extend(tdc_flag(extra_args));
-        args.extend(extra_args.iter().cloned());
-    } else {
-        args.extend(
-            extra_args
-                .iter()
-                .filter(|a| *a != "-Y" && *a != "--post-processing-tdc")
-                .cloned(),
-        );
-    }
+    args.extend(
+        extra_args
+            .iter()
+            .filter(|a| *a != "-Y" && *a != "--post-processing-tdc")
+            .cloned(),
+    );
     args.push(pin);
     args
 }
@@ -271,7 +262,6 @@ fn run_static_pass(
     pass: &ResultPaths,
     weights: &Path,
     extra_args: &[String],
-    tdc: bool,
 ) -> Result<Invocation, PercolatorError> {
     let args = static_pass_args(
         pin.to_string_lossy().into_owned(),
@@ -279,7 +269,6 @@ fn run_static_pass(
         pass.decoy.to_string_lossy().into_owned(),
         weights.to_string_lossy().into_owned(),
         extra_args,
-        tdc,
     );
     Ok(Invocation::of_native(&args, memory))
 }
@@ -289,7 +278,7 @@ pub fn run_percolator_with_decoys(
     extra_args: &[String],
 ) -> Result<(HashMap<String, PercolatorPsm>, HashSet<String>), PercolatorError> {
     let mut targets = run_percolator_pooled(memory, pin, extra_args)?;
-    if let Some(summary) = apply_per_run_q(memory, pin, extra_args, &mut targets)? {
+    if let Some(summary) = apply_per_run_q(pin, &mut targets)? {
         log::info!("{summary}");
     }
     let out = result_paths(pin);
@@ -328,98 +317,6 @@ pub fn run_percolator_pooled(
 
 const POOLED_Q_COLUMN: &str = "pooled-q-value";
 const RUN_COLUMN: &str = "FileName";
-const RUNS_PER_SCAN: usize = 64;
-const LABEL_COLUMN: &str = "Label";
-
-fn pin_runs(pin: &Path) -> std::io::Result<Option<(usize, Vec<String>)>> {
-    use std::io::{BufRead, BufReader};
-    let mut lines = BufReader::new(std::fs::File::open(pin)?).lines();
-    let Some(header) = lines.next().transpose()? else {
-        return Ok(None);
-    };
-    let Some(col) = header.split('\t').position(|c| c == RUN_COLUMN) else {
-        return Ok(None);
-    };
-    let mut seen = HashSet::new();
-    let mut runs = Vec::new();
-    for line in lines {
-        let line = line?;
-        if let Some(run) = line.split('\t').nth(col) {
-            if !seen.contains(run) {
-                seen.insert(run.to_string());
-                runs.push(run.to_string());
-            }
-        }
-    }
-    Ok(Some((col, runs)))
-}
-
-struct RunPin {
-    path: PathBuf,
-    targets: usize,
-    decoys: usize,
-}
-
-fn run_pin_path(dir: &Path, stem: &str, i: usize) -> PathBuf {
-    dir.join(format!("{stem}.run{i}.pin"))
-}
-
-fn write_run_pins(
-    pin: &Path,
-    col: usize,
-    chunk: &[String],
-    first: usize,
-    dir: &Path,
-    stem: &str,
-) -> std::io::Result<Vec<RunPin>> {
-    use std::io::{BufRead, BufReader, BufWriter, Write};
-    let mut runs: Vec<RunPin> = (0..chunk.len())
-        .map(|i| RunPin {
-            path: run_pin_path(dir, stem, first + i),
-            targets: 0,
-            decoys: 0,
-        })
-        .collect();
-    let index: HashMap<&str, usize> = chunk
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.as_str(), i))
-        .collect();
-    let mut lines = BufReader::new(std::fs::File::open(pin)?).lines();
-    let header = lines.next().transpose()?.unwrap_or_default();
-    let label = header.split('\t').position(|c| c == LABEL_COLUMN);
-    let mut writers = Vec::with_capacity(runs.len());
-    for r in &runs {
-        let mut w = BufWriter::new(std::fs::File::create(&r.path)?);
-        writeln!(w, "{header}")?;
-        writers.push(w);
-    }
-    for line in lines {
-        let line = line?;
-        if let Some(&i) = line.split('\t').nth(col).and_then(|r| index.get(r)) {
-            writeln!(writers[i], "{line}")?;
-            match label.and_then(|c| line.split('\t').nth(c)) {
-                Some("-1") => runs[i].decoys += 1,
-                _ => runs[i].targets += 1,
-            }
-        }
-    }
-    for mut w in writers {
-        w.flush()?;
-    }
-    Ok(runs)
-}
-
-fn pin_spec_ids(path: &Path) -> std::io::Result<Vec<String>> {
-    use std::io::{BufRead, BufReader};
-    let mut ids = Vec::new();
-    for line in BufReader::new(std::fs::File::open(path)?).lines().skip(1) {
-        let line = line?;
-        ids.push(line.split('\t').next().unwrap_or("").to_string());
-    }
-    Ok(ids)
-}
-
 fn render_q_values(
     path: &Path,
     q: &HashMap<String, f64>,
@@ -494,138 +391,92 @@ fn rewrite_result_q_values(
     Ok(())
 }
 
-struct RunQ {
-    target: HashMap<String, f64>,
-    decoy: HashMap<String, f64>,
-    ids: Vec<String>,
-}
-
-fn score_run(
-    memory: &rescore::MemLimit,
-    run_pin: &Path,
-    pass: &ResultPaths,
-    weights: &Path,
-    extra_args: &[String],
-) -> Result<RunQ, PercolatorError> {
-    let ids = pin_spec_ids(run_pin)?;
-    pass.clear_stale()?;
-    let result = run_static_pass(memory, run_pin, pass, weights, extra_args, true)
-        .and_then(|ran| {
-            if ran.success && pass.target.exists() {
+/// Each run's pooled result rows as (PSMId, score, is decoy), from the `filename` column of
+/// the target and decoy result files; `None` when the results carry no run column or a file
+/// is missing.
+fn pooled_rows_by_run(main: &ResultPaths) -> Result<Option<RunRows>, PercolatorError> {
+    let mut runs = RunRows::new();
+    for (path, decoy) in [(&main.target, false), (&main.decoy, true)] {
+        let file = match std::fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let mut missing_run = false;
+        read_psm_results(
+            file,
+            |row| {
+                (
+                    row.psm_id.to_string(),
+                    row.run.map(str::to_string),
+                    row.score,
+                )
+            },
+            |block| {
+                for (psm_id, run, score) in block {
+                    let Some(run) = run else {
+                        missing_run = true;
+                        continue;
+                    };
+                    let score = score.ok_or_else(|| PercolatorError::NonFiniteScore {
+                        column: "score",
+                        value: format!("no score for {psm_id}"),
+                    })?;
+                    runs.entry(run).or_default().push((psm_id, score, decoy));
+                }
                 Ok(())
-            } else {
-                Err(ran.failure(memory, 5))
-            }
-        })
-        .and_then(|()| {
-            let t = parse_psm_results(&std::fs::read_to_string(&pass.target)?)?;
-            let d = match std::fs::read_to_string(&pass.decoy) {
-                Ok(text) => parse_psm_results(&text)?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-                Err(e) => return Err(e.into()),
-            };
-            Ok((t, d))
-        });
-    let cleared = pass.clear_stale();
-    let (t, d) = result?;
-    cleared?;
-    Ok(RunQ {
-        target: t.into_iter().map(|(id, p)| (id, p.q_value)).collect(),
-        decoy: d.into_iter().map(|(id, p)| (id, p.q_value)).collect(),
-        ids,
-    })
+            },
+        )?;
+        if missing_run {
+            return Ok(None);
+        }
+    }
+    Ok(Some(runs))
 }
 
+type RunRows = std::collections::BTreeMap<String, Vec<(String, f64, bool)>>;
+
+/// Replaces the pooled q-values with per-run q-values: target-decoy competition within each
+/// run on the scores of the pooled, cross-validated Percolator run. No row is re-scored, so
+/// every score stays out-of-fold. The decoy count starts at one, as in the pooled run, so a run
+/// without decoy rows gets q = 1 / (its targets) and a run of one target gets q = 1.
 pub fn apply_per_run_q(
-    memory: &rescore::MemLimit,
     pin: &Path,
-    extra_args: &[String],
     targets: &mut HashMap<String, PercolatorPsm>,
 ) -> Result<Option<String>, PercolatorError> {
-    let (col, runs) = match pin_runs(pin) {
-        Ok(Some(x)) => x,
+    let main = result_paths(pin);
+    let runs = match pooled_rows_by_run(&main) {
+        Ok(Some(runs)) => runs,
         Ok(None) => return Ok(None),
         Err(e) => {
-            log::warn!("per-run q-values skipped, the PIN cannot be read ({e}); the q-values stay pooled");
+            log::warn!("per-run q-values skipped, the pooled results cannot be read ({e}); the q-values stay pooled");
             return Ok(None);
         }
     };
     if runs.len() < 2 {
         return Ok(None);
     }
-    let out_dir = pin.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
-    let main = result_paths(pin);
-    let stem = pin
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "andes".to_string());
     let mut target_q: HashMap<String, f64> = HashMap::new();
     let mut decoy_q: HashMap<String, f64> = HashMap::new();
-    let failed = std::cell::Cell::new(0usize);
-    let unscorable = std::cell::Cell::new(0usize);
-    let warn_failed = |run: &str, why: &dyn std::fmt::Display| {
-        log::warn!(
-            "Percolator per-run q-values of run {run} failed ({why}); \
-             its PSMs keep the pooled q-values"
-        );
-        failed.set(failed.get() + 1);
-    };
-    for (c, chunk) in runs.chunks(RUNS_PER_SCAN).enumerate() {
-        let first = c * RUNS_PER_SCAN;
-        let written = write_run_pins(pin, col, chunk, first, &out_dir, &stem);
-        match written {
-            Err(e) => {
-                for run in chunk {
-                    warn_failed(run, &e);
-                }
-            }
-            Ok(run_pins) => {
-                for (i, (run, rp)) in chunk.iter().zip(&run_pins).enumerate() {
-                    let outcome = if rp.targets == 0 || rp.decoys == 0 {
-                        pin_spec_ids(&rp.path)
-                            .map(|ids| {
-                                unscorable.set(unscorable.get() + 1);
-                                RunQ {
-                                    target: HashMap::new(),
-                                    decoy: HashMap::new(),
-                                    ids,
-                                }
-                            })
-                            .map_err(PercolatorError::Io)
-                    } else {
-                        let pass = ResultPaths::new(&out_dir, &format!("{stem}.run{}", first + i));
-                        score_run(memory, &rp.path, &pass, &main.weights, extra_args)
-                    };
-                    match outcome {
-                        Ok(r) => {
-                            for id in &r.ids {
-                                target_q
-                                    .entry(id.clone())
-                                    .or_insert_with(|| r.target.get(id).copied().unwrap_or(1.0));
-                                decoy_q
-                                    .entry(id.clone())
-                                    .or_insert_with(|| r.decoy.get(id).copied().unwrap_or(1.0));
-                            }
-                        }
-                        Err(e) => warn_failed(run, &e),
-                    }
-                }
+    for rows in runs.values() {
+        let is_decoy: Vec<bool> = rows.iter().map(|r| r.2).collect();
+        let scores: Vec<f64> = rows.iter().map(|r| r.1).collect();
+        let q = rescore::tdc_q(&scores, &is_decoy, false);
+        for ((id, _, decoy), q) in rows.iter().zip(q) {
+            if *decoy {
+                decoy_q.insert(id.clone(), q);
+            } else {
+                target_q.insert(id.clone(), q);
             }
         }
-        for i in 0..chunk.len() {
-            let _ = std::fs::remove_file(run_pin_path(&out_dir, &stem, first + i));
-        }
+    }
+    let mut note = "";
+    if let Err(e) = rewrite_result_q_values(&main, &target_q, &decoy_q) {
+        log::warn!("the per-run q-values could not be written to the result files ({e}); the q-values stay pooled");
+        note = ", result files left pooled";
+        target_q.clear();
     }
     let mut replaced = 0usize;
-    let mut note = "";
-    match rewrite_result_q_values(&main, &target_q, &decoy_q) {
-        Ok(()) => {}
-        Err(e) => {
-            log::warn!("the per-run q-values could not be written to the result files ({e}); the q-values stay pooled");
-            note = ", result files left pooled";
-            target_q.clear();
-        }
-    }
     for (id, psm) in targets.iter_mut() {
         if let Some(&q) = target_q.get(id) {
             psm.pooled_q_value.get_or_insert(psm.q_value);
@@ -634,19 +485,9 @@ pub fn apply_per_run_q(
         }
     }
     Ok(Some(format!(
-        "Percolator: per-run q-values (pooled model applied to each of {} runs): {replaced} of {} target PSMs re-estimated{}{}{note}",
+        "Percolator: per-run q-values (target-decoy competition per run on the pooled scores, {} runs): {replaced} of {} target PSMs re-estimated{note}",
         runs.len(),
         targets.len(),
-        if unscorable.get() == 0 {
-            String::new()
-        } else {
-            format!(", {} runs without targets or decoys got q = 1", unscorable.get())
-        },
-        if failed.get() == 0 {
-            String::new()
-        } else {
-            format!(", {} runs kept the pooled q-values", failed.get())
-        }
     )))
 }
 
@@ -664,7 +505,7 @@ fn repair_pep(
         .unwrap_or_else(|| "andes".to_string());
     let pass = ResultPaths::new(out_dir, &format!("{stem}.pep"));
     pass.clear_stale()?;
-    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args, false)?;
+    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args)?;
     let result = if ran.success && pass.target.exists() {
         std::fs::read_to_string(&pass.target)
             .map_err(PercolatorError::Io)
@@ -711,7 +552,7 @@ pub fn score_all_rows(
         .unwrap_or_else(|| "andes".to_string());
     let pass = ResultPaths::new(&out_dir, &format!("{stem}.rows"));
     pass.clear_stale()?;
-    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args, false)?;
+    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args)?;
     let scores = |path: &Path| -> Result<HashMap<String, f64>, PercolatorError> {
         let text = std::fs::read_to_string(path).map_err(PercolatorError::Io)?;
         Ok(parse_psm_results(&text)?

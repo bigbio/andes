@@ -563,6 +563,46 @@ fn a_selected_ion_of_a_later_precursor_does_not_replace_the_first_window() {
 }
 
 #[test]
+fn the_parent_reference_comes_from_the_first_precursor_only() {
+    let mz_b64 = encode_f64_b64(&[100.0]);
+    let int_b64 = encode_f64_b64(&[1000.0]);
+    let xml = format!(
+        r#"<spectrum index="0" id="scan=30" defaultArrayLength="1">
+              <cvParam accession="MS:1000511" name="ms level" value="2"/>
+              <scanList count="1"><scan/></scanList>
+              <precursorList count="2">
+                <precursor>
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z"
+                             value="500.5"/>
+                  </isolationWindow>
+                </precursor>
+                <precursor spectrumRef="scan=20">
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z"
+                             value="612.2"/>
+                  </isolationWindow>
+                </precursor>
+              </precursorList>
+              <binaryDataArrayList count="2">
+                {mz}
+                {int}
+              </binaryDataArrayList>
+            </spectrum>"#,
+        mz = bda_plain("MS:1000514", &mz_b64),
+        int = bda_plain("MS:1000515", &int_b64),
+    );
+    let mut reader =
+        MzMLReader::new(Cursor::new(wrap_spectra(&xml))).with_scan_context_capture(true);
+    let spectra: Vec<Spectrum> = reader.by_ref().map(|r| r.expect("parse")).collect();
+    assert_eq!(spectra.len(), 1);
+    assert!((spectra[0].precursor_mz - 500.5).abs() < 1e-9);
+    let contexts = reader.take_scan_contexts();
+    assert_eq!(contexts.len(), 1);
+    assert_eq!(contexts[0].parent_id, None);
+}
+
+#[test]
 fn product_isolation_window_does_not_overwrite_precursor_window() {
     let mz_b64 = encode_f64_b64(&[100.0]);
     let int_b64 = encode_f64_b64(&[1000.0]);

@@ -617,7 +617,7 @@ impl<R: BufRead> MzMLReader<R> {
                         b"precursor" if self.state == State::Spectrum => {
                             if let Some(sb) = self.current.as_mut() {
                                 sb.precursors += 1;
-                                if sb.parent_ref.is_none() {
+                                if sb.precursors == 1 {
                                     sb.parent_ref = attr_str(e, b"spectrumRef");
                                 }
                             }

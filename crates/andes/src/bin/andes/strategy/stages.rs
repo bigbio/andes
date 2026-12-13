@@ -490,10 +490,10 @@ impl Def {
                      stage"
                 ));
             }
-            if name.is_empty() || name.contains(['/', '\\', '.']) {
+            if name.is_empty() || name.contains(['/', '\\', '.', '\t', '\r', '\n']) {
                 return Err(format!(
-                    "strategy {source}: the widen stage name `{name}` is part of a file name: \
-                     no `/`, `\\` or `.`, and not empty"
+                    "strategy {source}: the widen stage name `{name}` is part of a file name and \
+                     a table column: no `/`, `\\`, `.`, tab or line break, and not empty"
                 ));
             }
         }

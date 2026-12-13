@@ -682,41 +682,43 @@ fn compare_arms(
     if let Some(why) = semi_skip {
         cascade.skip("A2", "semi", &semi_setup, why);
     } else {
-        let path = index_cache_path(
-            search.idx,
-            &semi,
-            search.index_path.parent().unwrap_or_else(|| Path::new(".")),
-        );
-        let mut semi_prepared = match PreparedSearch::prepare_mmap(
-            search.idx,
-            &semi,
-            search.scorer,
-            search.fragment_tol_da,
-            search.decoy_prefix,
-            &path,
-        ) {
-            Ok(p) => p,
-            Err(e) => {
-                log::warn!("cannot prepare arm A2: {e}; the arm is not compared");
-                cascade.skip("A2", "semi", &semi_setup, "its index could not be prepared");
-                return cascade.finish();
+        'semi: {
+            let path = index_cache_path(
+                search.idx,
+                &semi,
+                search.index_path.parent().unwrap_or_else(|| Path::new(".")),
+            );
+            let mut semi_prepared = match PreparedSearch::prepare_mmap(
+                search.idx,
+                &semi,
+                search.scorer,
+                search.fragment_tol_da,
+                search.decoy_prefix,
+                &path,
+            ) {
+                Ok(p) => p,
+                Err(e) => {
+                    log::warn!("cannot prepare arm A2: {e}; the arm is not compared");
+                    cascade.skip("A2", "semi", &semi_setup, "its index could not be prepared");
+                    break 'semi;
+                }
+            };
+            let rows = match arm_rows(&mut semi_prepared, search, &semi) {
+                Ok(rows) => rows,
+                Err(e) => {
+                    log::warn!("cannot rescore arm A2: {e}; the arm is not compared");
+                    cascade.skip(
+                        "A2",
+                        "semi",
+                        &semi_setup,
+                        "the sample could not be rescored",
+                    );
+                    break 'semi;
+                }
+            };
+            if cascade.add("A2", &semi_setup, rows, ("semi", &semi, false)) {
+                semi_index = Some(semi_prepared);
             }
-        };
-        let rows = match arm_rows(&mut semi_prepared, search, &semi) {
-            Ok(rows) => rows,
-            Err(e) => {
-                log::warn!("cannot rescore arm A2: {e}; the arm is not compared");
-                cascade.skip(
-                    "A2",
-                    "semi",
-                    &semi_setup,
-                    "the sample could not be rescored",
-                );
-                return cascade.finish();
-            }
-        };
-        if cascade.add("A2", &semi_setup, rows, ("semi", &semi, false)) {
-            semi_index = Some(semi_prepared);
         }
     }
     match semi_index.as_mut() {

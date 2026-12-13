@@ -88,7 +88,11 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         .into());
     }
     if !cli.strategy.runs_stages() {
-        crate::search::run(cli, sources)?;
+        let (base, pin) = (cli.clone(), cli.output_pin.clone());
+        let tuned = crate::search::run(cli, sources)?;
+        if let (Some(t), Some(pin)) = (&tuned, &pin) {
+            write_chosen(&base, pin, t)?;
+        }
         return Ok(());
     }
     let Some(main_pin) = cli.output_pin.clone() else {

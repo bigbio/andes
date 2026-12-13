@@ -110,10 +110,12 @@ pub(crate) fn explain(tsv: &Path, fdr: f64) -> Result<Vec<String>, String> {
             ));
             out.extend(text.lines().map(|l| format!("  {l}")));
         }
-        Err(_) => out.push(format!(
-            "no {} next to it: the run had no tune stage, so its stages were run as written",
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => out.push(format!(
+            "no {} next to it: the run had no tune stage, which writes it, or the \
+             file was not copied with the table",
             chosen.display()
         )),
+        Err(e) => out.push(format!("cannot read {}: {e}", chosen.display())),
     }
     Ok(out)
 }

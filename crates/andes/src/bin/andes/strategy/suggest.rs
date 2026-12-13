@@ -137,7 +137,8 @@ pub(crate) fn yaml(strategy: &Strategy, tuned: &Tuned, sample: &str) -> String {
                 let _ = writeln!(out, "    - chemistry");
             }
             Stage::Chemistry { config: Some(p) } => {
-                let _ = writeln!(out, "    - {{kind: chemistry, config: {}}}", p.display());
+                let path = serde_json::to_string(&p.display().to_string()).unwrap_or_default();
+                let _ = writeln!(out, "    - {{kind: chemistry, config: {path}}}");
             }
             Stage::Widen(_) => {}
         }

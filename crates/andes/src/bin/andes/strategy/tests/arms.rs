@@ -229,8 +229,25 @@ fn a_winner_is_accepted_at_no_less_than_its_accept_q() {
     for r in open.iter_mut().take(10) {
         r.accept_q = 0.2;
     }
-    let (kept, _) = combine(&[&open]);
+    let (kept, _) = combine(&[&open], 0.01);
     let raised = kept.iter().filter(|(_, f)| *f >= 0.2).count();
     assert_eq!(raised, 10, "the offset-group q holds back its rows");
     assert_eq!(select(&[&open], 0.01).accepted, 290);
+}
+
+#[test]
+fn a_target_the_offset_group_rejects_does_not_support_the_others() {
+    let closed = clean_targets(99);
+    let mut open = vec![row(900, 0.0005, true, "K.OPENSEQ.A")];
+    let passes = select(&[&closed, &open], 0.01);
+    assert_eq!(
+        passes.accepted, 100,
+        "an open target the group accepts counts"
+    );
+    open[0].accept_q = 0.5;
+    let fails = select(&[&closed, &open], 0.01);
+    assert_eq!(
+        fails.accepted, 0,
+        "a rejected open target adds nothing to the count that supports the closed targets"
+    );
 }

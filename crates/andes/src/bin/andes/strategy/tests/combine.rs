@@ -169,3 +169,29 @@ fn co_isolated_precursors_of_one_scan_are_not_conflicts() {
         "{text}"
     );
 }
+
+#[test]
+fn a_monoisotopic_correction_in_another_stage_is_the_same_precursor() {
+    let mut scans = Scans::default();
+    let main = scans.number("r\t7", 1001.003355, "main");
+    assert_eq!(scans.number("r\t7", 1000.0, "open"), main);
+    assert_eq!(scans.number("r\t7", 1001.003355, "open"), main);
+    assert_ne!(scans.number("r\t7", 1500.0, "open"), main);
+    assert_ne!(scans.number("r\t8", 1000.0, "open"), main);
+}
+
+#[test]
+fn an_isotope_apart_within_one_stage_is_a_co_isolated_precursor() {
+    let mut scans = Scans::default();
+    let first = scans.number("r\t7", 1000.0, "main");
+    let second = scans.number("r\t7", 1000.0 + ISOTOPE, "main");
+    assert_ne!(first, second);
+    assert_eq!(scans.number("r\t7", 1000.0, "main"), first);
+}
+
+#[test]
+fn a_title_ending_in_the_scan_number_is_one_spectrum_per_run_and_scan() {
+    assert_eq!(spectrum_of("r/title_12_12_1", "r", "12"), "r\t12");
+    assert_eq!(spectrum_of("r/title_12_12_1_0", "r", "12"), "r\t12");
+    assert_eq!(spectrum_of("title_12_12_1", "", "12"), "title_12_12");
+}

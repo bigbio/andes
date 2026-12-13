@@ -68,3 +68,25 @@ fn the_suggested_file_replays_the_kept_stages() {
     assert_eq!(replay.widen_names(), vec!["semi"]);
     assert_eq!(value["search"]["top_n"].as_u64(), Some(3));
 }
+
+#[test]
+fn a_chemistry_tier_path_with_a_comma_replays() {
+    let strategy = Strategy {
+        source: "tiers".to_string(),
+        stages: vec![
+            Stage::Main,
+            Stage::Chemistry {
+                config: Some(std::path::PathBuf::from("tiers/oxidation,extra.yaml")),
+            },
+        ],
+    };
+    let text = yaml(&strategy, &tuned(), "run.raw");
+    let value: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+    let def: crate::strategy::stages::Def =
+        serde_yaml::from_value(value["strategy"].clone()).unwrap();
+    let replay = def.resolve("suggested").unwrap();
+    assert!(replay.stages.iter().any(|s| matches!(
+        s,
+        Stage::Chemistry { config: Some(p) } if p.to_str() == Some("tiers/oxidation,extra.yaml")
+    )));
+}

@@ -215,7 +215,7 @@ pub(crate) fn fdr_hat(is_target: &[bool]) -> Vec<f64> {
 /// Selects over `arms`: per-precursor winners sorted by q (decoys first on ties), and the
 /// targets with estimated FDR <= `fdr` accepted.
 pub(crate) fn select(arms: &[&[ArmRow]], fdr: f64) -> Selection {
-    let (kept, conflicts) = combine(arms);
+    let (kept, conflicts) = combine(arms, fdr);
     let errors_ppm: Vec<f64> = kept
         .iter()
         .filter(|(w, f)| w.is_target && *f <= fdr)
@@ -230,8 +230,9 @@ pub(crate) fn select(arms: &[&[ArmRow]], fdr: f64) -> Selection {
 
 /// The per-precursor winners over `arms`, sorted by q (decoys first on ties), each with its
 /// estimated FDR ([`fdr_hat`], raised to the winner's [`Winner::accept_q`]), and the number of
-/// winners with a sequence conflict.
-pub(crate) fn combine(arms: &[&[ArmRow]]) -> (Vec<(Winner, f64)>, usize) {
+/// winners with a sequence conflict. A target whose [`Winner::accept_q`] is above `fdr` is not
+/// accepted and is not counted among the targets that support the estimate of the others.
+pub(crate) fn combine(arms: &[&[ArmRow]], fdr: f64) -> (Vec<(Winner, f64)>, usize) {
     let mut kept = winners(arms);
     let conflicts = kept.iter().filter(|w| w.conflict).count();
     kept.sort_by(|a, b| {
@@ -239,17 +240,26 @@ pub(crate) fn combine(arms: &[&[ArmRow]]) -> (Vec<(Winner, f64)>, usize) {
             .then(a.is_target.cmp(&b.is_target))
             .then(a.scan.cmp(&b.scan))
     });
-    let labels: Vec<bool> = kept.iter().map(|w| w.is_target).collect();
-    (
-        kept.into_iter()
-            .zip(fdr_hat(&labels))
-            .map(|(w, f)| {
-                let f = f.max(w.accept_q);
-                (w, f)
-            })
-            .collect(),
-        conflicts,
-    )
+    let counted = |w: &Winner| !(w.is_target && w.accept_q > fdr);
+    let labels: Vec<bool> = kept
+        .iter()
+        .filter(|w| counted(w))
+        .map(|w| w.is_target)
+        .collect();
+    let mut estimates = fdr_hat(&labels).into_iter();
+    let out = kept
+        .into_iter()
+        .map(|w| {
+            let f = if counted(&w) {
+                estimates.next().unwrap_or(f64::INFINITY)
+            } else {
+                w.accept_q
+            };
+            let f = f.max(w.accept_q);
+            (w, f)
+        })
+        .collect();
+    (out, conflicts)
 }
 
 /// The precursor tolerance the accepted PSMs ask for.

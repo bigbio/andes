@@ -713,6 +713,7 @@ impl<'a> PreparedSearch<'a> {
                 queue.update_in_place(|psm| psm.spectrum_idx = spectrum_idx_offset + orig);
                 placed.push((orig, (queue, pool)));
             }
+            drop(chunk);
             release();
         }
         placed.sort_unstable_by_key(|&(orig, _)| orig);

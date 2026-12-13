@@ -927,7 +927,9 @@ fn split_points(masses: &[f64], pieces: usize) -> Vec<usize> {
         return Vec::new();
     }
     let pieces = pieces.min((span / INDEX_SLICE_MIN_DA) as usize);
-    let last = masses.partition_point(|&m| m <= hi - INDEX_SLICE_MIN_DA);
+    let last = masses
+        .partition_point(|&m| m <= hi - INDEX_SLICE_MIN_DA)
+        .saturating_sub(1);
     let mut cuts: Vec<usize> = Vec::new();
     let mut piece_start = lo;
     for j in 1..pieces {
@@ -1251,9 +1253,10 @@ mod split_tests {
 
         let mut high_heavy: Vec<f64> = (0..10).map(|i| 1000.0 + f64::from(i) * 10.0).collect();
         high_heavy.extend((0..90).map(|i| 1099.0 + f64::from(i) * 0.01));
-        assert_eq!(split_points(&high_heavy, 2), vec![9]);
+        assert_eq!(split_points(&high_heavy, 2), vec![8]);
         assert!(high_heavy[8] <= high_heavy[99] - INDEX_SLICE_MIN_DA);
-        assert_eq!(split_points(&high_heavy, 3), vec![9]);
+        assert_eq!(split_points(&high_heavy, 3), vec![8]);
+        assert!(split_points(&[1000.0, 1009.0, 1020.0, 1021.0], 2).is_empty());
     }
 
     #[test]

@@ -52,6 +52,7 @@ struct SpectrumBuilder {
     precursor_charge: Option<i32>,
     precursor_intensity: Option<f32>,
     selected_ions: u32,
+    isolation_windows: u32,
     activation_method: Option<ActivationMethod>,
     act_saw_electron: bool,
     act_saw_collisional: bool,
@@ -307,6 +308,16 @@ impl<R: BufRead> MzMLReader<R> {
         Ok(peaks)
     }
 
+    /// Inside the isolation window of a spectrum's first precursor: the window that goes with
+    /// the first precursor's `spectrumRef` and selected ion.
+    fn in_first_isolation_window(&self) -> bool {
+        self.state == State::IsolationWindow
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|sb| sb.isolation_windows == 1)
+    }
+
     fn in_first_selected_ion(&self) -> bool {
         self.state == State::SelectedIon
             && self
@@ -326,6 +337,7 @@ impl<R: BufRead> MzMLReader<R> {
 
     fn apply_cv_param(&mut self, cv: &CvParamInfo) {
         let (state, first_ion) = (self.state, self.in_first_selected_ion());
+        let first_window = self.in_first_isolation_window();
         let (in_scan, activation) = (
             matches!(state, State::Scan | State::Spectrum),
             state == State::Activation,
@@ -376,17 +388,17 @@ impl<R: BufRead> MzMLReader<R> {
                 }
             }
 
-            CV_ISOLATION_LOWER_OFFSET if state == State::IsolationWindow => {
+            CV_ISOLATION_LOWER_OFFSET if first_window => {
                 if let (Ok(off), Some(sb)) = (value.parse::<f64>(), sb) {
                     sb.isolation_lower_offset = Some(off);
                 }
             }
-            CV_ISOLATION_UPPER_OFFSET if state == State::IsolationWindow => {
+            CV_ISOLATION_UPPER_OFFSET if first_window => {
                 if let (Ok(off), Some(sb)) = (value.parse::<f64>(), sb) {
                     sb.isolation_upper_offset = Some(off);
                 }
             }
-            CV_ISOLATION_TARGET_MZ if state == State::IsolationWindow => {
+            CV_ISOLATION_TARGET_MZ if first_window => {
                 if let (Ok(mz), Some(sb)) = (value.parse::<f64>(), sb) {
                     sb.isolation_target_mz = (mz.is_finite() && mz > 0.0).then_some(mz);
                 }
@@ -617,6 +629,9 @@ impl<R: BufRead> MzMLReader<R> {
                         }
                         b"isolationWindow" if self.state == State::Spectrum => {
                             self.state = State::IsolationWindow;
+                            if let Some(sb) = self.current.as_mut() {
+                                sb.isolation_windows += 1;
+                            }
                         }
                         b"activation" if self.state == State::Spectrum => {
                             self.state = State::Activation;

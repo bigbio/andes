@@ -234,22 +234,11 @@ pub(crate) fn scored_top(candidates: &CandidateSet) -> Vec<Match> {
         let out = model.forward(&candidates.features[i]);
         logits.extend_from_slice(&out);
     }
-    let n = picked.len();
-    let max_logit = (0..n)
-        .map(|c| logits[c * dims + 1])
-        .fold(f64::NEG_INFINITY, f64::max);
-    let exp_sum: f64 = (0..n)
-        .map(|c| (logits[c * dims + 1] - max_logit).exp())
-        .sum();
     let mut out: Vec<Match> = picked
         .iter()
         .enumerate()
         .map(|(c, &i)| {
-            let p = if exp_sum > 0.0 {
-                (logits[c * dims + 1] - max_logit).exp() / exp_sum
-            } else {
-                0.0
-            };
+            let p = match_probability(&logits[c * dims..(c + 1) * dims]);
             let sim = candidates.features[i][0].clamp(0.0, 1.0);
             Match {
                 start_rt: candidates.start_rt[i],
@@ -262,6 +251,16 @@ pub(crate) fn scored_top(candidates: &CandidateSet) -> Vec<Match> {
         .collect();
     out.sort_by(|a, b| b.score.total_cmp(&a.score));
     out
+}
+
+/// The model's probability that a candidate window is the match: the two-class softmax of its
+/// own logits (class 1 = match), as the scorer was trained, so a window's score does not depend
+/// on how many other windows were scored with it.
+fn match_probability(logits: &[f64]) -> f64 {
+    match logits {
+        [no, yes, ..] => 1.0 / (1.0 + (no - yes).exp()),
+        _ => 0.0,
+    }
 }
 
 fn screen(f: &[f64; N_FEATURES]) -> f64 {
@@ -571,6 +570,35 @@ mod tests {
             m_decoy.score,
             m_target.score
         );
+    }
+
+    #[test]
+    fn a_window_scores_the_same_alone_or_among_other_windows() {
+        let a = [0.9, 0.8, 0.7, 0.6, 0.9, 0.1, 0.2, 0.5, 0.4, 0.8];
+        let b = [0.2, 0.1, 0.3, 0.2, 0.1, 0.9, 0.8, 0.1, 0.2, 0.1];
+        let set = |features: Vec<[f64; N_FEATURES]>| CandidateSet {
+            start_rt: (0..features.len()).map(|k| 10.0 * k as f64).collect(),
+            stop_rt: (0..features.len()).map(|k| 10.0 * k as f64 + 5.0).collect(),
+            features,
+            window_s: 5.0,
+            peak_pts: 2,
+        };
+        let alone = scored_top(&set(vec![b]));
+        let with = scored_top(&set(vec![a, a, a, a, a, a, b]));
+        let score_b = |ms: &[Match]| {
+            ms.iter()
+                .find(|m| m.features == b)
+                .map(|m| m.score)
+                .expect("window b is scored")
+        };
+        assert_eq!(score_b(&alone), score_b(&with));
+    }
+
+    #[test]
+    fn match_probability_is_the_two_class_softmax() {
+        assert!((match_probability(&[0.0, 0.0]) - 0.5).abs() < 1e-12);
+        assert!(match_probability(&[3.0, 0.0]) < 0.05);
+        assert!(match_probability(&[0.0, 3.0]) > 0.95);
     }
 
     #[test]

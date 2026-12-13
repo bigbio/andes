@@ -39,6 +39,22 @@ fn centroid_profile_separates_two_peaks() {
     assert!((c[1].0 - 200.5).abs() < 1e-9);
 }
 
+#[test]
+fn a_profile_peak_does_not_extend_across_a_gap_in_the_samples() {
+    let prof = [
+        (199.995, 100.0f32),
+        (200.000, 1000.0),
+        (200.005, 150.0),
+        (499.995, 80.0),
+        (500.000, 900.0),
+        (500.005, 90.0),
+    ];
+    let c = centroid_profile(&prof);
+    assert_eq!(c.len(), 2, "two peaks across a gap give two centroids");
+    assert!((c[0].0 - 200.0).abs() < 0.01, "first centroid {}", c[0].0);
+    assert!((c[1].0 - 500.0).abs() < 0.01, "second centroid {}", c[1].0);
+}
+
 fn profile_spectrum_xml(profile: bool) -> String {
     let mz_b64 = encode_f64_b64(&[150.0, 150.1, 150.2]);
     let int_b64 = encode_f64_b64(&[2.0, 9.0, 2.0]);

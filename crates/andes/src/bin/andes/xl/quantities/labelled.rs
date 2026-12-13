@@ -597,11 +597,13 @@ fn t_ref(input: &RowInputs<'_>, row: &Row) -> Option<f64> {
 }
 
 /// The row of `found` (by position) each match of run `r` that is a peak (`peaks_of`)
-/// identifies, by match: the row of the peak's elution group with the peak's ion, `None` where
-/// it is not among `found`. Where that row's peak is another elution group's (`Row::lost_to`),
-/// the peak identifies the row of that group with the ion only when it is that row's peak
-/// (`on_peak_of`) and lies within the row's half-window of its apex, as a match without a
-/// feature must (`identifications`); any other peak of the group identifies no row.
+/// identifies, by match: the row of the peak's elution group with the peak's ion, when the
+/// peak lies within the row's half-window of its apex (`RowIds::t_ref`), as a match without a
+/// feature must (`identifications`); `None` where that row is not among `found` or the peak
+/// lies farther, as a group can hold peaks of one ion and run that far apart. Where that row's
+/// peak is another elution group's (`Row::lost_to`), the peak identifies the row of that group
+/// with the ion only when it is also that row's peak (`on_peak_of`); any other peak of the
+/// group identifies no row.
 fn rows_of_peaks(
     input: &RowInputs<'_>,
     r: usize,
@@ -621,6 +623,9 @@ fn rows_of_peaks(
         .filter(|row| row.spot.run == r && row.spot.evidence == Evidence::Identified)
         .filter_map(|row| Some(((row.group, row.spot.ion), row.lost_to?)))
         .collect();
+    let within = |p: &Peak, s: usize| {
+        (p.rt - found[s].t_ref).abs() <= input.rows[found[s].row].spot.window_s
+    };
     let mut of_match: BTreeMap<usize, Option<usize>> = BTreeMap::new();
     for (g, group) in input.groups.iter().enumerate() {
         for p in group.peaks.iter().filter_map(|&i| input.peaks.get(i)) {
@@ -628,11 +633,11 @@ fn rows_of_peaks(
                 continue;
             }
             let row = match lost.get(&(g, p.ion)) {
-                Some(&owner) => slot.get(&(owner, p.ion)).copied().filter(|&s| {
-                    let row = &input.rows[found[s].row];
-                    (p.rt - found[s].t_ref).abs() <= row.spot.window_s && on_peak_of(input, p, row)
-                }),
-                None => slot.get(&(g, p.ion)).copied(),
+                Some(&owner) => slot
+                    .get(&(owner, p.ion))
+                    .copied()
+                    .filter(|&s| within(p, s) && on_peak_of(input, p, &input.rows[found[s].row])),
+                None => slot.get(&(g, p.ion)).copied().filter(|&s| within(p, s)),
             };
             of_match.entry(p.matched).or_insert(row);
         }
@@ -661,8 +666,9 @@ fn on_peak_of(input: &RowInputs<'_>, p: &Peak, row: &Row) -> bool {
 
 /// The identified rows of run `r` that keep their peak, each with the matches that identify
 /// each of its `n` channels. A match that is a peak identifies the channel of the row of its
-/// peak's elution group, or of the group that has that row's peak (`rows_of_peaks`), so a
-/// match counts where its feature was grouped. A match without a feature whose isotope pattern
+/// peak's elution group, or of the group that has that row's peak, when the peak lies within
+/// that row's half-window (`rows_of_peaks`), so a match counts where its feature was grouped
+/// and on the peak the row is fitted at. A match without a feature whose isotope pattern
 /// fits identifies its channel of the ion's row in the run whose apex is nearest its retention
 /// time less its shift (`RunTime::shift`), the time `peaks_of` puts a feature's apex on, when
 /// it lies within that row's half-window. A row whose peak is another elution group's

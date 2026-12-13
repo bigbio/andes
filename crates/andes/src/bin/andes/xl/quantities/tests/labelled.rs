@@ -981,6 +981,49 @@ fn a_match_identifies_the_row_its_feature_was_grouped_into() {
     );
 }
 
+/// A match whose feature is a peak of the row's own elution group identifies the row only
+/// within the row's half-window of its apex: a group can hold peaks of one ion and run far
+/// apart, and the row is fitted at one of them. The light match at 160 s, 60 s from the row's
+/// apex at 100 s and outside its window (`ROW_WINDOW_S`), scores higher than the match on the
+/// row's peak but identifies no channel, so it is neither counted nor the channel's best.
+#[test]
+fn a_peak_of_the_rows_group_beyond_its_window_identifies_nothing() {
+    let f = family("BS3", "BS3-d4");
+    let mut lib = library(1, &f, -3.0);
+    let at = |rt: f64, score: f64| Match {
+        rt,
+        score,
+        channel: 0,
+        ..lib.matches[0].clone()
+    };
+    lib.matches = vec![at(100.0, 5.0), at(160.0, 9.0)];
+    let mut fx = fixture(&lib, -3.0);
+    fx.matched.features = vec![
+        (Some(feature_at(100.0)), None),
+        (Some(feature_at(160.0)), None),
+    ];
+    fx.peaks[0].rt = 100.0;
+    fx.peaks[1].rt = 160.0;
+    fx.groups[0].members = vec![0];
+    fx.groups[0].peaks = vec![0, 1];
+    let input = RowInputs {
+        lib: &lib,
+        matched: &fx.matched,
+        peaks: &fx.peaks,
+        groups: &fx.groups,
+        rows: &fx.rows,
+    };
+    let found = identifications(&input, 0, &settings(Some(f)), 2);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].row, found[0].t_ref), (0, 100.0));
+    assert_eq!(
+        found[0].ids,
+        vec![Some(ChannelId { best: 0, n_csms: 1 }), None],
+        "only the match on the row's peak identifies its light channel"
+    );
+    assert_eq!(found[0].peaks, vec![Some(0), None]);
+}
+
 /// Replicates of a noisy d4 pair at H:L 1:2 for the error of its ratio.
 const REPLICATES: u64 = 200;
 

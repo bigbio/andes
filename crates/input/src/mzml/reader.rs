@@ -52,6 +52,7 @@ struct SpectrumBuilder {
     precursor_charge: Option<i32>,
     precursor_intensity: Option<f32>,
     selected_ions: u32,
+    precursors: u32,
     activation_method: Option<ActivationMethod>,
     act_saw_electron: bool,
     act_saw_collisional: bool,
@@ -242,10 +243,12 @@ impl<R: BufRead> MzMLReader<R> {
     }
 
     fn build_spectrum(sb: SpectrumBuilder) -> Result<Option<Spectrum>, MzMLParseError> {
-        let precursor_mz = match (sb.monoisotopic_mz_override, sb.precursor_mz) {
-            (Some(m), _) => m,
-            (None, Some(v)) => v,
-            (None, None) => return Ok(None),
+        let Some(precursor_mz) = sb
+            .monoisotopic_mz_override
+            .or(sb.precursor_mz)
+            .or(sb.isolation_target_mz)
+        else {
+            return Ok(None);
         };
 
         if !precursor_mz.is_finite() || precursor_mz <= 0.0 {
@@ -305,12 +308,19 @@ impl<R: BufRead> MzMLReader<R> {
         Ok(peaks)
     }
 
+    /// Inside the isolation window of a spectrum's first precursor, the one whose `spectrumRef`
+    /// is kept.
+    fn in_first_isolation_window(&self) -> bool {
+        self.state == State::IsolationWindow
+            && self.current.as_ref().is_some_and(|sb| sb.precursors <= 1)
+    }
+
     fn in_first_selected_ion(&self) -> bool {
         self.state == State::SelectedIon
             && self
                 .current
                 .as_ref()
-                .is_some_and(|sb| sb.selected_ions == 1)
+                .is_some_and(|sb| sb.selected_ions == 1 && sb.precursors <= 1)
     }
 
     /// Applies the cvParams of the referenceable param group `id`; an unknown id adds nothing.
@@ -324,6 +334,7 @@ impl<R: BufRead> MzMLReader<R> {
 
     fn apply_cv_param(&mut self, cv: &CvParamInfo) {
         let (state, first_ion) = (self.state, self.in_first_selected_ion());
+        let first_window = self.in_first_isolation_window();
         let (in_scan, activation) = (
             matches!(state, State::Scan | State::Spectrum),
             state == State::Activation,
@@ -374,17 +385,17 @@ impl<R: BufRead> MzMLReader<R> {
                 }
             }
 
-            CV_ISOLATION_LOWER_OFFSET if state == State::IsolationWindow => {
+            CV_ISOLATION_LOWER_OFFSET if first_window => {
                 if let (Ok(off), Some(sb)) = (value.parse::<f64>(), sb) {
                     sb.isolation_lower_offset = Some(off);
                 }
             }
-            CV_ISOLATION_UPPER_OFFSET if state == State::IsolationWindow => {
+            CV_ISOLATION_UPPER_OFFSET if first_window => {
                 if let (Ok(off), Some(sb)) = (value.parse::<f64>(), sb) {
                     sb.isolation_upper_offset = Some(off);
                 }
             }
-            CV_ISOLATION_TARGET_MZ if state == State::IsolationWindow => {
+            CV_ISOLATION_TARGET_MZ if first_window => {
                 if let (Ok(mz), Some(sb)) = (value.parse::<f64>(), sb) {
                     sb.isolation_target_mz = (mz.is_finite() && mz > 0.0).then_some(mz);
                 }
@@ -527,6 +538,7 @@ impl<R: BufRead> MzMLReader<R> {
                 precursor_mz: sb
                     .monoisotopic_mz_override
                     .or(sb.precursor_mz)
+                    .or(sb.isolation_target_mz)
                     .unwrap_or(0.0),
                 scan_window: sb.scan_window_lower.zip(sb.scan_window_upper),
                 peaks,
@@ -604,7 +616,8 @@ impl<R: BufRead> MzMLReader<R> {
                         }
                         b"precursor" if self.state == State::Spectrum => {
                             if let Some(sb) = self.current.as_mut() {
-                                if sb.parent_ref.is_none() {
+                                sb.precursors += 1;
+                                if sb.precursors == 1 {
                                     sb.parent_ref = attr_str(e, b"spectrumRef");
                                 }
                             }

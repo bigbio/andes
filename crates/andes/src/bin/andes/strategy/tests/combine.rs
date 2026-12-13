@@ -193,5 +193,5 @@ fn an_isotope_apart_within_one_stage_is_a_co_isolated_precursor() {
 fn a_title_ending_in_the_scan_number_is_one_spectrum_per_run_and_scan() {
     assert_eq!(spectrum_of("r/title_12_12_1", "r", "12"), "r\t12");
     assert_eq!(spectrum_of("r/title_12_12_1_0", "r", "12"), "r\t12");
-    assert_eq!(spectrum_of("title_12_12_1", "", "12"), "title_12_12");
+    assert_eq!(spectrum_of("scan=7_7_1_0", "", "7"), "scan=7_7");
 }

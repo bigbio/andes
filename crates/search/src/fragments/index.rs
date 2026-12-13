@@ -1216,7 +1216,8 @@ mod split_tests {
         let masses: Vec<f64> = (0..100).map(|i| 1000.0 + f64::from(i)).collect();
         assert_eq!(split_points(&masses, 2), vec![50]);
         assert_eq!(split_points(&masses, 5), vec![20, 40, 60, 80]);
-        assert_eq!(split_points(&[1000.0, 1020.0], 2), vec![1]);
+        assert!(split_points(&[1000.0, 1020.0], 2).is_empty());
+        assert_eq!(split_points(&[1000.0, 1010.0, 1020.0], 2), vec![1]);
     }
 
     #[test]

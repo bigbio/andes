@@ -527,6 +527,42 @@ fn the_isolation_window_of_the_first_precursor_sets_the_precursor() {
 }
 
 #[test]
+fn a_selected_ion_of_a_later_precursor_does_not_replace_the_first_window() {
+    let mz_b64 = encode_f64_b64(&[100.0]);
+    let int_b64 = encode_f64_b64(&[1000.0]);
+    let xml = format!(
+        r#"<spectrum index="0" id="scan=30" defaultArrayLength="1">
+              <cvParam accession="MS:1000511" name="ms level" value="2"/>
+              <scanList count="1"><scan/></scanList>
+              <precursorList count="2">
+                <precursor spectrumRef="scan=10">
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z"
+                             value="500.5"/>
+                  </isolationWindow>
+                </precursor>
+                <precursor spectrumRef="scan=20">
+                  <selectedIonList count="1">
+                    <selectedIon>
+                      <cvParam accession="MS:1000744" name="selected ion m/z" value="612.2"/>
+                    </selectedIon>
+                  </selectedIonList>
+                </precursor>
+              </precursorList>
+              <binaryDataArrayList count="2">
+                {mz}
+                {int}
+              </binaryDataArrayList>
+            </spectrum>"#,
+        mz = bda_plain("MS:1000514", &mz_b64),
+        int = bda_plain("MS:1000515", &int_b64),
+    );
+    let spectra = collect_ok(&wrap_spectra(&xml));
+    assert_eq!(spectra.len(), 1);
+    assert!((spectra[0].precursor_mz - 500.5).abs() < 1e-9);
+}
+
+#[test]
 fn product_isolation_window_does_not_overwrite_precursor_window() {
     let mz_b64 = encode_f64_b64(&[100.0]);
     let int_b64 = encode_f64_b64(&[1000.0]);

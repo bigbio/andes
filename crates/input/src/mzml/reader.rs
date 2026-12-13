@@ -52,7 +52,7 @@ struct SpectrumBuilder {
     precursor_charge: Option<i32>,
     precursor_intensity: Option<f32>,
     selected_ions: u32,
-    isolation_windows: u32,
+    precursors: u32,
     activation_method: Option<ActivationMethod>,
     act_saw_electron: bool,
     act_saw_collisional: bool,
@@ -308,14 +308,11 @@ impl<R: BufRead> MzMLReader<R> {
         Ok(peaks)
     }
 
-    /// Inside the isolation window of a spectrum's first precursor: the window that goes with
-    /// the first precursor's `spectrumRef` and selected ion.
+    /// Inside the isolation window of a spectrum's first precursor, the one whose `spectrumRef`
+    /// is kept.
     fn in_first_isolation_window(&self) -> bool {
         self.state == State::IsolationWindow
-            && self
-                .current
-                .as_ref()
-                .is_some_and(|sb| sb.isolation_windows == 1)
+            && self.current.as_ref().is_some_and(|sb| sb.precursors <= 1)
     }
 
     fn in_first_selected_ion(&self) -> bool {
@@ -323,7 +320,7 @@ impl<R: BufRead> MzMLReader<R> {
             && self
                 .current
                 .as_ref()
-                .is_some_and(|sb| sb.selected_ions == 1)
+                .is_some_and(|sb| sb.selected_ions == 1 && sb.precursors <= 1)
     }
 
     /// Applies the cvParams of the referenceable param group `id`; an unknown id adds nothing.
@@ -619,6 +616,7 @@ impl<R: BufRead> MzMLReader<R> {
                         }
                         b"precursor" if self.state == State::Spectrum => {
                             if let Some(sb) = self.current.as_mut() {
+                                sb.precursors += 1;
                                 if sb.parent_ref.is_none() {
                                     sb.parent_ref = attr_str(e, b"spectrumRef");
                                 }
@@ -629,9 +627,6 @@ impl<R: BufRead> MzMLReader<R> {
                         }
                         b"isolationWindow" if self.state == State::Spectrum => {
                             self.state = State::IsolationWindow;
-                            if let Some(sb) = self.current.as_mut() {
-                                sb.isolation_windows += 1;
-                            }
                         }
                         b"activation" if self.state == State::Spectrum => {
                             self.state = State::Activation;

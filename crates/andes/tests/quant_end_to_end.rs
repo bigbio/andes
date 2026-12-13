@@ -7,6 +7,9 @@ use arrow::datatypes::DataType;
 use arrow::util::display::{ArrayFormatter, FormatOptions};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
+#[path = "support/pg_quant.rs"]
+mod pg_quant;
+
 fn fixture(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -531,6 +534,35 @@ fn lfq_areas_track_the_designed_intensities() {
         .all(|r| r[col(&header, "filename")] == "lfq_synthetic"));
     let (n, _) = parquet_rows(&qpx.join("quantms.feature.parquet"));
     assert_eq!(n, rows.len());
+}
+
+#[test]
+fn lfq_features_that_fail_their_filters_add_nothing_to_protein_quantities() {
+    for (extra, all_rejected) in [(&[][..], false), (&["--lfq-min-cosine", "1.0"][..], true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = dir.path().join("lfq.pin");
+        let qpx = dir.path().join("lfq.idparquet");
+        run_lfq_fixture(&pin, &qpx, extra);
+        let lfq = output::read_lfq_parquet(&dir.path().join("lfq.lfq.parquet"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let (header, rows) = read_table(&lfq);
+        let accepted = col(&header, "accepted");
+        assert!(!rows.is_empty(), "the fixture gives LFQ features");
+        let n_accepted = rows.iter().filter(|r| r[accepted] == "true").count();
+        if all_rejected {
+            assert_eq!(n_accepted, 0, "no envelope reaches a cosine of 1");
+        } else {
+            assert!(n_accepted > 0, "the fixture accepts features by default");
+        }
+        let weights = pg_quant::quant_weights(&qpx);
+        assert_eq!(weights.len(), rows.len(), "rejected features are still written");
+        assert!(
+            weights.iter().all(|w| *w == Some(0.0) || *w == Some(1.0)),
+            "{weights:?}"
+        );
+        let weighted = weights.iter().filter(|w| **w == Some(1.0)).count();
+        assert_eq!(weighted, n_accepted, "only accepted features reach the roll-up");
+    }
 }
 
 fn run_lfq_fixture(pin: &std::path::Path, qpx: &std::path::Path, extra: &[&str]) {

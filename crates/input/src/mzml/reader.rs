@@ -242,10 +242,12 @@ impl<R: BufRead> MzMLReader<R> {
     }
 
     fn build_spectrum(sb: SpectrumBuilder) -> Result<Option<Spectrum>, MzMLParseError> {
-        let precursor_mz = match (sb.monoisotopic_mz_override, sb.precursor_mz) {
-            (Some(m), _) => m,
-            (None, Some(v)) => v,
-            (None, None) => return Ok(None),
+        let Some(precursor_mz) = sb
+            .monoisotopic_mz_override
+            .or(sb.precursor_mz)
+            .or(sb.isolation_target_mz)
+        else {
+            return Ok(None);
         };
 
         if !precursor_mz.is_finite() || precursor_mz <= 0.0 {
@@ -527,6 +529,7 @@ impl<R: BufRead> MzMLReader<R> {
                 precursor_mz: sb
                     .monoisotopic_mz_override
                     .or(sb.precursor_mz)
+                    .or(sb.isolation_target_mz)
                     .unwrap_or(0.0),
                 scan_window: sb.scan_window_lower.zip(sb.scan_window_upper),
                 peaks,

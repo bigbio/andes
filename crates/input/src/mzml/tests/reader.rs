@@ -453,6 +453,40 @@ fn parses_isolation_window_offsets() {
 }
 
 #[test]
+fn a_spectrum_with_only_an_isolation_window_takes_its_target_as_precursor() {
+    let mz_b64 = encode_f64_b64(&[100.0]);
+    let int_b64 = encode_f64_b64(&[1000.0]);
+    let xml = format!(
+        r#"<spectrum index="0" id="scan=1" defaultArrayLength="1">
+              <cvParam accession="MS:1000511" name="ms level" value="2"/>
+              <scanList count="1"><scan/></scanList>
+              <precursorList count="1">
+                <precursor>
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z"
+                             value="500.5"/>
+                    <cvParam accession="MS:1000828" name="isolation window lower offset"
+                             value="12.5"/>
+                    <cvParam accession="MS:1000829" name="isolation window upper offset"
+                             value="12.5"/>
+                  </isolationWindow>
+                </precursor>
+              </precursorList>
+              <binaryDataArrayList count="2">
+                {mz}
+                {int}
+              </binaryDataArrayList>
+            </spectrum>"#,
+        mz = bda_plain("MS:1000514", &mz_b64),
+        int = bda_plain("MS:1000515", &int_b64),
+    );
+    let spectra = collect_ok(&wrap_spectra(&xml));
+    assert_eq!(spectra.len(), 1);
+    assert!((spectra[0].precursor_mz - 500.5).abs() < 1e-9);
+    assert_eq!(spectra[0].isolation_lower_offset, Some(12.5));
+}
+
+#[test]
 fn product_isolation_window_does_not_overwrite_precursor_window() {
     let mz_b64 = encode_f64_b64(&[100.0]);
     let int_b64 = encode_f64_b64(&[1000.0]);

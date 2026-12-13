@@ -870,7 +870,11 @@ fn quantify_lfq(
         s.feature_fdr,
         s.lfq_params.min_cosine,
     );
-    for r in all_rows.iter().filter(|_| parquet_dir.is_some()) {
+    for (r, &passed) in all_rows
+        .iter()
+        .zip(&accepted)
+        .filter(|_| parquet_dir.is_some())
+    {
         let hit = hits_by_psm[&r.id.psm_index];
         let proteins = proteins_of(&hit.psm, candidates, index);
         let mut rec = base_record(&r.id, proteins, *next_feature_id);
@@ -893,6 +897,11 @@ fn quantify_lfq(
             .push(("n_isotopes".into(), f.n_isotopes_found as f64, true));
         rec.additional_scores
             .push(("feature_score".into(), r.score as f64, true));
+        rec.additional_scores.push((
+            "quant_weight".into(),
+            if passed { 1.0 } else { 0.0 },
+            false,
+        ));
         if let Some(q) = r.feature_q_value {
             rec.additional_scores
                 .push(("feature_q_value".into(), q, false));

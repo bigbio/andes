@@ -1328,23 +1328,17 @@ finer.
 
 **Per-run q-values (PINs of several runs).** When the PIN has more than one `FileName`, the `q-value`
 column of Percolator's result files (and of the in-process result) is the **per-run** q-value, and
-the `PSM list at 1 %` of every output is the per-run 1 %. After the pooled run, andes starts Percolator
-once more per run, `percolator --static --override --init-weights <pooled weights> -Y <PIN of the run>`
-(the same `--seed` and extra arguments; one scratch PIN per run next to the PIN, removed afterwards),
-and Percolator's own target-decoy competition in that run gives the run's q-values. Scores and PEP stay those of the
-pooled run, and the pooled q-value is kept in a `pooled-q-value` column before `proteinIds` (readers take
-columns by header name). andes does no q-value arithmetic.
+the `PSM list at 1 %` of every output is the per-run 1 %. After the pooled run, andes takes the
+pooled result rows of each run (the winners of the pooled target-decoy competition, each spectrum's
+best PSM within its run) with their pooled scores, and gives them Percolator's target-decoy q-values
+((decoys + 1) / targets at or above the score, made monotone) within that run. Every score is the
+held-out score of the pooled cross-validation, so no PSM is scored by a model trained on it; scores
+and PEP stay those of the pooled run, and the pooled q-value is kept in a `pooled-q-value` column
+before `proteinIds` (readers take columns by header name).
 
-- A target PSM of a scored run that is not in the run's target results (it lost the competition in the run) or has no result gets `q-value` 1.
-  A run with no target or no decoy PSMs cannot be scored; all its PSMs get `q-value` 1 (the near-empty blank run).
-- A run whose pass fails for another reason, whose scratch PIN cannot be written or read, or a disk that
-  is full, keeps the pooled q-values of its PSMs, with a warning; the search goes on. A PIN with one run
-  or without a `FileName` column is untouched (byte-identical result files).
-- **Scorer of the per-run pass.** `--init-weights` reads one set of weights, the raw weights of the **first** cross-validation bin of the
-  pooled run, whereas the pooled scores are held-out scores of the three bins. The per-run scores
-  therefore differ a little from the pooled ones (Pearson r of the scores of the same PSMs: 0.9987–0.9998 in the ordinary runs of PXD016921 and
-  PXD009740, 0.983 in the blank run); the mean of the three bins' raw weights does not change this (r 0.9989, 0.9997). q-values come from
-  the per-run scores, the PEP and the `score` column from the pooled run.
+- The decoy count starts at one, as in the pooled run: a run without decoy rows gets `q-value` 1 / (its targets), and a run of one target (the near-empty blank run) gets 1.
+- Result files that cannot be read or rewritten keep the pooled q-values, with a warning; the search goes on.
+  A PIN with one run or without a `FileName` column is untouched (byte-identical result files).
 - Quantification: the PSMs that identify a precursor in a run (`psm_q_value` in `*.tmt.parquet`
   and `*.lfq.parquet`, donors of the match-between-runs library) are those with a per-run q-value at or below the cut. The library's
   `donor_psm_q` (the best donor PSM's) is the **pooled** q-value of that PSM, so that a minimum over a precursor's runs is
@@ -4326,7 +4320,6 @@ here only where the value is a fixed choice rather than a documented option.
 | Constant | Value | Where | Controls | Override | Basis |
 |---|---|---|---|---|---|
 | Percolator invocation | `-Y` (target-decoy competition), `--seed 42`, `--only-psms`, threads = `--threads` | `output/src/percolator.rs:170,185,193` | q-values and PEP | no | Every benchmark and calibration figure was measured with `-Y`; threads change speed, not results (comment) |
-| Per-run pass | `--static --override --init-weights <pooled weights> -Y`, seed 42, one run at a time; `RUNS_PER_SCAN` 64 | `output/src/percolator.rs` (`static_pass_args`, `RUNS_PER_SCAN`) | per-run q-values of PINs of several runs | no | 64: scratch PINs written during one scan of the PIN, far below the usual limit of open files; a PIN of more runs is read once per 64 runs. Weights: first cross-validation bin (§ rescoring) |
 | PSM and protein FDR | 0.01 each | `andes/src/bin/andes/cli/options.rs` | reported cutoffs | `--psm-fdr`, `--protein-fdr` | Convention |
 | Proteoform FDR | max(`--psm-fdr`, 0.05) | `cli/options.rs` (`--proteoform-fdr` text) | variant-class claims | `--proteoform-fdr` | No recorded evidence |
 | Knockoffs per variant | 4 | `andes/src/bin/andes/cli/options.rs` | variant FDR resolution | `--knockoffs` | No recorded evidence |

@@ -176,7 +176,6 @@ fn pep_pass_is_static_mix_max_without_tdc() {
             "-Y".into(),
             "--post-processing-tdc".into(),
         ],
-        false,
     );
     assert!(args.windows(2).any(|w| w == ["--init-weights", "/p/w"]));
     assert!(args.contains(&"--static".to_string()));
@@ -184,24 +183,6 @@ fn pep_pass_is_static_mix_max_without_tdc() {
         .iter()
         .any(|a| a == "-Y" || a == "--post-processing-tdc"));
     assert!(args.windows(2).any(|w| w == ["--num-threads", "4"]));
-    assert_eq!(args.last().unwrap(), "/p/x.pin");
-}
-
-#[test]
-fn per_run_pass_is_static_with_tdc_and_keeps_the_weights() {
-    let args = static_pass_args(
-        "/p/x.pin".into(),
-        "/p/t".into(),
-        "/p/d".into(),
-        "/p/w".into(),
-        &["-Y".into(), "--num-threads".into(), "4".into()],
-        true,
-    );
-    assert_eq!(args.iter().filter(|a| *a == "-Y").count(), 1);
-    for flag in ["--static", "--override"] {
-        assert!(args.contains(&flag.to_string()), "{flag}");
-    }
-    assert!(args.windows(2).any(|w| w == ["--init-weights", "/p/w"]));
     assert_eq!(args.last().unwrap(), "/p/x.pin");
 }
 
@@ -330,7 +311,6 @@ fn native_args_shape() {
         "/p/d".into(),
         "/p/w".into(),
         &["--seed".into(), "7".into()],
-        true,
     );
     assert_eq!(seeded.iter().filter(|a| *a == "--seed").count(), 1);
     assert!(seeded.windows(2).any(|w| w == ["--seed", "7"]));
@@ -409,10 +389,10 @@ fn native_backend_runs_main_and_static_passes() {
     let extra = percolator_args_with_threads(&[], 2);
     let mut targets = run_percolator_pooled(&backend, &pin, &extra).unwrap();
     assert!(targets.values().any(|p| p.q_value < 0.01));
-    let summary = apply_per_run_q(&backend, &pin, &extra, &mut targets)
+    let summary = apply_per_run_q(&pin, &mut targets)
         .unwrap()
         .unwrap();
-    assert!(summary.contains("of 2 runs"), "{summary}");
+    assert!(summary.contains("2 runs)"), "{summary}");
     assert!(!summary.contains("kept the pooled"), "{summary}");
     assert!(targets.values().any(|p| p.pooled_q_value.is_some()));
     let out = result_paths(&pin);
@@ -425,15 +405,59 @@ fn native_backend_runs_main_and_static_passes() {
 }
 
 #[test]
-fn an_unreadable_pin_leaves_the_q_values_pooled() {
+fn missing_pooled_results_leave_the_q_values_pooled() {
     let dir = tempfile::tempdir().unwrap();
-    let memory = rescore::MemLimit {
-        bytes: 1 << 30,
-        spill_dir: dir.path().to_path_buf(),
-        sizing: rescore::Sizing::Fixed,
-    };
     let mut targets = HashMap::new();
-    let r = apply_per_run_q(&memory, dir.path(), &[], &mut targets).unwrap();
+    let r = apply_per_run_q(&dir.path().join("x.pin"), &mut targets).unwrap();
     assert!(r.is_none());
     assert!(targets.is_empty());
+}
+
+#[test]
+fn per_run_q_values_are_target_decoy_competition_within_each_run_on_the_pooled_scores() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join("x.pin");
+    let paths = result_paths(&pin);
+    let header =
+        "PSMId\tfilename\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds\n";
+    let row = |id: &str, run: &str, score: f64| {
+        format!("{id}\t{run}\t{score}\t0.001\t0.001\tK.AAK.R\tP\n")
+    };
+    let mut target = header.to_string();
+    for (id, run, score) in [
+        ("a1", "A", 5.0),
+        ("a2", "A", 4.0),
+        ("a3", "A", 3.0),
+        ("b1", "B", 6.0),
+        ("c1", "C", 7.0),
+        ("d1", "D", 2.0),
+        ("d2", "D", 1.0),
+    ] {
+        target.push_str(&row(id, run, score));
+    }
+    let mut decoy = header.to_string();
+    decoy.push_str(&row("ad", "A", 2.5));
+    decoy.push_str(&row("bd", "B", 1.0));
+    std::fs::write(&paths.target, target).unwrap();
+    std::fs::write(&paths.decoy, decoy).unwrap();
+    let mut targets: HashMap<String, PercolatorPsm> = ["a1", "a2", "a3", "b1", "c1", "d1", "d2"]
+        .iter()
+        .map(|id| (id.to_string(), psm(id, 0.001, 0.001)))
+        .collect();
+    let summary = apply_per_run_q(&pin, &mut targets).unwrap().unwrap();
+    assert!(summary.contains("4 runs"), "{summary}");
+    let q = |id: &str| targets[id].q_value;
+    for id in ["a1", "a2", "a3"] {
+        assert!((q(id) - 1.0 / 3.0).abs() < 1e-12, "{id}: {}", q(id));
+    }
+    assert_eq!(q("b1"), 1.0);
+    assert_eq!(q("c1"), 1.0);
+    assert_eq!(q("d1"), 0.5);
+    assert_eq!(q("d2"), 0.5);
+    assert!(targets.values().all(|p| p.pooled_q_value == Some(0.001)));
+    let decoys = parse_psm_results(&std::fs::read_to_string(&paths.decoy).unwrap()).unwrap();
+    assert!((decoys["ad"].q_value - 2.0 / 3.0).abs() < 1e-12);
+    assert_eq!(decoys["bd"].q_value, 1.0);
+    let written = parse_psm_results(&std::fs::read_to_string(&paths.target).unwrap()).unwrap();
+    assert_eq!(written["a1"].score, Some(5.0));
 }

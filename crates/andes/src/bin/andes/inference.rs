@@ -211,9 +211,14 @@ pub(crate) fn infer_from_maps(
             enzyme,
         }),
     };
-    let db = load_claim_database(database, &a.db.annotations, &opts)?
-        .loaded
-        .db;
+    let db = load_claim_database(
+        database,
+        &a.db.annotations,
+        &opts,
+        usize::from(a.db.graph_max_alterations),
+    )?
+    .loaded
+    .db;
     let mut idx = SearchIndex::from_target_db(&db, &a.db.decoy_prefix);
     idx.decoy_suffix = a.db.decoy_suffix.clone();
     log::debug!(target: "inference", "database and index loaded");

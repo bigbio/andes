@@ -3,6 +3,7 @@
 //! child modules.
 
 mod accumulator;
+mod competition_pass;
 use accumulator::MmapAccumulator;
 pub(crate) mod coisolation;
 mod dedup;

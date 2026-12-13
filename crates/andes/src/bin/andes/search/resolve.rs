@@ -19,8 +19,8 @@ use crate::acquisition::Acquisition;
 use crate::cli::{Cli, Fragmentation, PrecursorMonoFlag, Protocol, ScoreFlag};
 use crate::spectra::input_format_flags;
 use crate::{arg_present, EXPLICIT_MISSED_CLEAVAGES};
-pub(super) use checks::{check_flag_combinations, resolve_predict_plan};
 use checks::warn_restricted_artefacts;
+pub(super) use checks::{check_flag_combinations, resolve_predict_plan};
 pub(super) use database::load_search_database;
 use database::{max_missed_cleavages, report_annotated_site_mods};
 pub(super) use inputs::{detect_inputs, prepare_run};
@@ -54,6 +54,8 @@ pub(super) struct SearchDatabase {
     pub(super) decoy_strategy: search::decoy::DecoyStrategy,
     /// The decoy key of the searched decoys; `None` without decoys.
     pub(super) decoy_key: Option<String>,
+    /// Whether the database came from a pgatk protein variation graph.
+    pub(super) is_graph: bool,
 }
 
 /// What the first spectrum file and the flags say about the input.
@@ -174,6 +176,13 @@ pub(super) fn resolve_search_params(
         params.dia_ms1_tol_ppm = cli.dia_ms1_tol_ppm;
     }
     params.require_nxst_sequon = cli.glyco && cli.glyco_index_sequon_only;
+    params.competitive_scoring = cli.competitive_scoring || db.is_graph;
+    if params.competitive_scoring {
+        log::info!(
+            target: "scoring",
+            "per-spectrum competition across reference/variant/PTM/open explanations is on"
+        );
+    }
     if params.require_nxst_sequon {
         log::info!(
             target: "candidate-index",

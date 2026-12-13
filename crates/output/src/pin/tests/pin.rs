@@ -189,6 +189,7 @@ fn make_params(charge_range: std::ops::RangeInclusive<u8>) -> SearchParams {
         require_nxst_sequon: false,
         open_search: None,
         run_activation: None,
+        competitive_scoring: false,
     }
 }
 

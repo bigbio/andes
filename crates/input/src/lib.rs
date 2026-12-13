@@ -6,6 +6,7 @@ pub mod acquisition;
 pub mod annotations;
 pub mod database;
 pub mod fasta;
+pub mod graph;
 pub mod isobaric;
 pub mod mgf;
 pub mod ms1;
@@ -28,7 +29,13 @@ pub use annotations::entries::{
     add_site_knockoffs, build_entry, knockoff_annotations, KnockoffOptions, SiteKnockoffStats,
 };
 pub use annotations::{load_annotations, sequence_md5, AnnotationLoadStats, AnnotationsError};
-pub use database::{load_protein_database, DatabaseError, DatabaseFormat, LoadedDatabase};
+pub use database::{
+    load_protein_database, load_protein_database_with_graph, DatabaseError, DatabaseFormat,
+    LoadedDatabase,
+};
+pub use graph::{
+    is_graph_dir, load_graph, load_graph_database, GraphError, GraphLoadOptions, GraphLoadStats,
+};
 pub use fasta::{FastaParseError, FastaReader};
 pub use isobaric::{detect_isobaric, IsobaricLabel};
 pub use mgf::{MgfParseError, MgfReader};

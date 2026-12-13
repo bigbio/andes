@@ -15,8 +15,9 @@ pub(crate) fn load_claim_database(
     path: &Path,
     annotations: &[PathBuf],
     opts: &input::UniProtOptions,
+    graph_max_alterations: usize,
 ) -> Result<ClaimDatabase, Box<dyn std::error::Error>> {
-    let mut loaded = input::load_protein_database(path, opts)?;
+    let mut loaded = input::load_protein_database_with_graph(path, opts, graph_max_alterations)?;
     let annotations = if annotations.is_empty() {
         None
     } else {

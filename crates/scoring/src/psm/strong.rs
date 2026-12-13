@@ -395,12 +395,18 @@ pub struct StrongScoreInputs {
     pub mass_competition_evidence: f32,
     pub candidate_rank_entropy: f32,
     pub listwise_score_gap: f32,
+    pub competition_margin: f32,
 }
 
 pub fn fuse_strong_score(f: &StrongScoreInputs) -> f32 {
     let null = -f.chance_match_surprise - f.mass_competition_evidence + f.candidate_rank_entropy
         - f.listwise_score_gap;
-    f.intensity_signal - null
+    let score = f.intensity_signal - null;
+    if f.competition_margin == 0.0 {
+        score
+    } else {
+        score + f.competition_margin
+    }
 }
 
 pub const STRONG_CAL_MIN_CANDIDATES: u32 = 100;
@@ -767,6 +773,7 @@ mod tests {
             mass_competition_evidence: 0.0,
             candidate_rank_entropy: 0.0,
             listwise_score_gap: 0.0,
+            competition_margin: 0.0,
         };
         let low = fuse_strong_score(&base);
         let high = fuse_strong_score(&StrongScoreInputs {

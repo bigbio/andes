@@ -79,6 +79,7 @@ pub struct SearchParams {
     /// default of the analyser class), reported for spectra that record none; `None` reports
     /// the activation of the scoring model.
     pub run_activation: Option<ActivationMethod>,
+    pub competitive_scoring: bool,
 }
 
 impl SearchParams {
@@ -114,6 +115,7 @@ impl SearchParams {
             require_nxst_sequon: false,
             open_search: None,
             run_activation: None,
+            competitive_scoring: false,
         }
     }
 

@@ -75,6 +75,7 @@ fn glyco_candidate_strong_score(
         mass_competition_evidence: features.mass_competition_evidence,
         candidate_rank_entropy: spectrum_rank_entropy,
         listwise_score_gap: spectrum_listwise_gap,
+        competition_margin: 0.0,
     });
     (features, strong)
 }

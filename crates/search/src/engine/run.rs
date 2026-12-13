@@ -1021,7 +1021,6 @@ impl<'a> PreparedSearch<'a> {
                 }
             }
         }
-
         let mut merged: Vec<PsmMatch> = per_charge_queues
             .drain()
             .flat_map(|(_charge, mut per_charge)| per_charge.drain_into_vec())
@@ -1120,6 +1119,7 @@ impl<'a> PreparedSearch<'a> {
                 mass_competition_evidence: features.mass_competition_evidence,
                 candidate_rank_entropy: features.candidate_rank_entropy,
                 listwise_score_gap: features.listwise_score_gap,
+                competition_margin: 0.0,
             });
             if let Some(loc) = open_loc {
                 features.open_site = loc.site;
@@ -1133,7 +1133,6 @@ impl<'a> PreparedSearch<'a> {
         queue.fill_post_topn(|psm| {
             psm.features = make_features(psm, !strong_mode && !top_only);
         });
-
         let retained_strong: Vec<f32> =
             queue.iter_psms().map(|p| p.features.strong_score).collect();
         queue.fill_post_topn(|psm| {
@@ -1143,7 +1142,6 @@ impl<'a> PreparedSearch<'a> {
                 &strong_null_stats,
             );
         });
-
         if strong_mode {
             queue.reorder_by_strong_score();
             queue.trim_to_capacity(params.top_n_psms_per_spectrum);
@@ -1169,7 +1167,16 @@ impl<'a> PreparedSearch<'a> {
                 );
             });
         }
-
+        if params.competitive_scoring {
+            super::competition_pass::apply(
+                &mut queue,
+                cand_slice,
+                self.idx,
+                strong_mode,
+                params.top_n_psms_per_spectrum,
+                &strong_null_stats,
+            );
+        }
         if !top_only {
             let psms: Vec<&PsmMatch> = queue.iter_psms().collect();
             let rows: Vec<crate::sites::Row<'_>> = psms
@@ -1208,12 +1215,10 @@ impl<'a> PreparedSearch<'a> {
                 psm.site_evidence = evidence.remove(&key(psm)).flatten();
             });
         }
-
         {
             let mut accum = self.mmap_accum.lock().unwrap();
             queue.remap_candidate_idxs(|local| accum.intern(&mmap_cands[local as usize]));
         }
-
         if params.open_search.is_some() {
             self.open_rescore_attempts
                 .fetch_add(open_attempts, Ordering::Relaxed);

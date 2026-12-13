@@ -5,9 +5,9 @@
 use super::*;
 use crate::candidates::Candidate;
 use crate::chimeric::precursor_isotope_match;
+use crate::params::SearchParams;
 use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use crate::psm::{PsmFeatures, PsmMatch};
-use crate::params::SearchParams;
 use model::amino_acid::set::AminoAcidSet;
 use model::mass::{nominal_from, H2O, ISOTOPE, PROTON};
 use model::peptide::Peptide;
@@ -579,6 +579,7 @@ pub(crate) fn search_secondary(
             mass_competition_evidence: f.mass_competition_evidence,
             candidate_rank_entropy: f.candidate_rank_entropy,
             listwise_score_gap: f.listwise_score_gap,
+            competition_margin: 0.0,
         });
         f
     };

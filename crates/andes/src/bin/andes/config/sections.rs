@@ -164,6 +164,12 @@ fn apply_search(search: SearchCfg, c: &mut ConfigApply<'_>) -> Result<(), String
         search.index_cache_dir
     );
     set!(c, "open_search", open_search, search.open_search);
+    set!(
+        c,
+        "competitive_scoring",
+        competitive_scoring,
+        search.competitive_scoring
+    );
     set_parsed!(
         c,
         "open_search_delta",

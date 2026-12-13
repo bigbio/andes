@@ -285,6 +285,20 @@ andes --spectrum spectra.mzML --database human.fasta \
   --rescore --output-pin out.pin
 ```
 
+**Protein variation graphs.** `--database graph_dir` accepts a pgatk schema-v1 protein
+variation graph (Parquet tables plus `metadata.json`). Canonical entries are keyed by the
+graph's `protein_id`, every alteration becomes a variant entry, and variant peptides are
+attached to that canonical family for inference and reporting. `--graph-max-alterations
+2..8` additionally materialises phased, non-overlapping combinations from the graph's
+carriers. A graph database enables per-spectrum competition between reference, variant,
+PTM and open-shift explanations; the class margin is folded into the strong `RawScore`.
+Details: [`DOCS.md` §1a](DOCS.md#protein-variation-graph-databases).
+
+```bash
+andes --spectrum spectra.mzML --database graph_dir \
+  --graph-max-alterations 2 --rescore --output-pin out.pin
+```
+
 **Site claims (experimental).** Annotated modification sites are checked against knockoff
 sites: the same modification on matched residues no annotation names. With rescoring, each site
 gets a site q-value, `<stem>.sites.tsv` lists the accepted ones, and each site also gets its

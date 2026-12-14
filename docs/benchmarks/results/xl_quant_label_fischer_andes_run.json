@@ -1,25 +1,26 @@
 {
  "dataset": "label_fischer",
  "andes": "andes 0.4.0",
- "commit": "5e711d66",
- "binary_sha256": "26a452ebf5bb54e53c999eb2b42dbc34dff455622dd1dcbfae655563a4cb4cb6",
+ "commit": "d12d88c4",
+ "binary_sha256": "1423d2d56adcd9b6e74973379abec2a4ab1c32c8067bf90b19322a02efca6253",
  "build": "cargo build --release --locked -p andes --features thermo (rustc 1.88.0)",
- "date": "2026-12-08",
+ "date": "2026-12-13",
  "host": {
   "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
   "logical_cores": 4,
   "memory_gb": 15.7,
   "memory_limit_gb": 13.35,
-  "os": "Ubuntu 24.04.5 LTS, Linux 6.18.44-fc-v1362",
+  "os": "Ubuntu 24.04.5 LTS, Linux 6.18.44-fc-v1607 (rounds 1-4: 6.18.44-fc-v1362)",
   "shared_reference_vm": false
  },
  "measurement": "wall time, user+system CPU and peak RSS from getrusage of the child (ru_maxrss), with VmRSS sampled every 5 s; not /usr/bin/time -v",
  "workarounds_and_deviations": [
-  "--model hcd_qexactive_tryp in every arm is a workaround: on these CID spectra with FTMS MS2 andes selects the ion-trap CID model and identifies almost nothing (a model-routing bug, to be fixed separately).",
-  "--xl-fdr 0.1 in rounds 3 and 4 deviates from the default 0.01: with 43 target intra residue pairs the residue-pair q-value cannot fall below 2/31 = 0.0645 (at least 2 false pairs, MIN_FALSE, with a suffix minimum), so at 0.01 or 0.05 nothing is quantified (round 2). 0.1 was set from that, not from the quantification results.",
+  "--model hcd_qexactive_tryp in rounds 1-6 was a workaround: before the model routing of #653, andes selected the ion-trap CID model for these CID spectra with Orbitrap MS2 and identified almost nothing. Since #653 andes selects hcd_qexactive_tryp itself; round 6 arm L_auto (no --model) wrote output files byte-identical to L, and round 7 runs without the flag.",
+  "--xl-fdr 0.1 from round 3 on deviates from the default 0.01: with 43 target intra residue pairs the residue-pair q-value cannot fall below 2/31 = 0.0645 (at least 2 false pairs, MIN_FALSE, with a suffix minimum), so at 0.01 or 0.05 nothing is quantified (round 2). 0.1 was set from that, not from the quantification results.",
   "Liso adds --isotope-error=-1..2 (the cross-link default is 0..2): a tuned arm, chosen after round 1 showed precursor monoisotope errors. Offsets reaching -4 are never used with this family (d0 and d4 would alias).",
   "N12 (BS3; BS3-d12) is a null control: no d12 reagent was used, so every d12 identification and value is false.",
   "--threads 2 (the host has 4) because of the host's memory limit; see the OOM-killed arms.",
+  "Wall times of the same arm differ between rounds on this host (L: 1139 s in round 4, 1752 s in round 5, 1392 s in round 6, 1192 s in round 7) at identical or near-identical outputs; compare times only within a round.",
   "Nothing was tuned on the quantification results."
  ],
  "rounds": [
@@ -107,7 +108,7 @@
      "wall_s": 494.4,
      "cpu_s": 885.7,
      "max_rss_gb": 12.5,
-     "outcome": "completed; CSM level fine but every intra residue pair has q = 2/31 = 0.0645, so xl-quant warned nothing to quantify; led to --xl-fdr 0.1 in rounds 3 and 4",
+     "outcome": "completed; CSM level fine but every intra residue pair has q = 2/31 = 0.0645, so xl-quant warned nothing to quantify; led to --xl-fdr 0.1 from round 3 on",
      "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L_rescore_q01/L_rescore_q01.pin"
     }
    ]
@@ -250,6 +251,177 @@
      "max_rss_gb": 7.45,
      "outcome": "completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant)",
      "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d12' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/N12/N12.pin"
+    }
+   ]
+  },
+  {
+   "round": "5",
+   "commit": "00d9a54a",
+   "note": "review fixes of the labelled quantifier on top of 61934220, before main's later changes; output files are byte-identical to round 6, which supersedes it",
+   "arms": [
+    {
+     "arm": "L",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1752.4,
+     "cpu_s": 2980.3,
+     "max_rss_gb": 7.56,
+     "outcome": "completed (exit 0); 307 labelled precursor values, 377 quantified channel values, 102 ratios; DSS-d4 shift -13.76 s pooled (93 links)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L/L.pin"
+    },
+    {
+     "arm": "Liso",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": true,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1772.0,
+     "cpu_s": 3335.0,
+     "max_rss_gb": 7.71,
+     "outcome": "completed (exit 0); 313 labelled precursor values, 357 quantified channel values, 95 ratios; DSS-d4 shift -14.04 s pooled (85 links)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --isotope-error=-1..2 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/Liso/Liso.pin"
+    },
+    {
+     "arm": "N12",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": true,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1518.2,
+     "cpu_s": 2846.4,
+     "max_rss_gb": 7.64,
+     "outcome": "completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d12' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/N12/N12.pin"
+    }
+   ]
+  },
+  {
+   "round": "6",
+   "commit": "090fe3e4",
+   "note": "the same review fixes on main 34e1475a (with the CID/FTMS model routing of #653); L_auto is L without --model and writes byte-identical output files to L; superseded by round 7",
+   "arms": [
+    {
+     "arm": "L",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1392.2,
+     "cpu_s": 2300.1,
+     "max_rss_gb": 7.64,
+     "outcome": "completed (exit 0); 307 labelled precursor values, 377 quantified channel values, 102 ratios; DSS-d4 shift -13.76 s pooled (93 links)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L/L.pin"
+    },
+    {
+     "arm": "Liso",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": true,
+     "null_control": false,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1239.4,
+     "cpu_s": 2314.2,
+     "max_rss_gb": 7.64,
+     "outcome": "completed (exit 0); 313 labelled precursor values, 357 quantified channel values, 95 ratios; DSS-d4 shift -14.04 s pooled (85 links)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --isotope-error=-1..2 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/Liso/Liso.pin"
+    },
+    {
+     "arm": "N12",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": true,
+     "model_workaround": true,
+     "exit": 0,
+     "wall_s": 1314.5,
+     "cpu_s": 2437.1,
+     "max_rss_gb": 7.57,
+     "outcome": "completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d12' --lfq --model hcd_qexactive_tryp --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/N12/N12.pin"
+    },
+    {
+     "arm": "L_auto",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": false,
+     "exit": 0,
+     "wall_s": 1258.0,
+     "cpu_s": 2340.6,
+     "max_rss_gb": 7.57,
+     "outcome": "completed (exit 0); model hcd_qexactive_tryp selected from the store for CID with Orbitrap MS2; every output file byte-identical to L",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L_auto/L_auto.pin"
+    }
+   ]
+  },
+  {
+   "round": "7",
+   "commit": "d12d88c4",
+   "note": "round 6 plus a fix: a match on another peak of the row's elution group, beyond the row's half-window, no longer identifies the row (since 63e974c2 it could, and became the best match of 33 channel rows of L in round 6); no --model",
+   "arms": [
+    {
+     "arm": "L",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": false,
+     "model_workaround": false,
+     "exit": 0,
+     "wall_s": 1192.1,
+     "cpu_s": 2239.1,
+     "max_rss_gb": 7.59,
+     "outcome": "completed (exit 0); 307 labelled precursor values, 377 quantified channel values, 102 ratios; DSS-d4 shift -13.76 s pooled (93 links)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/L/L.pin"
+    },
+    {
+     "arm": "Liso",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": true,
+     "null_control": false,
+     "model_workaround": false,
+     "exit": 0,
+     "wall_s": 1215.8,
+     "cpu_s": 2291.8,
+     "max_rss_gb": 7.53,
+     "outcome": "completed (exit 0); 313 labelled precursor values, 354 quantified channel values, 93 ratios; DSS-d4 shift -14.04 s pooled (85 links)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d4' --lfq --rescore --xl-fdr 0.1 --isotope-error=-1..2 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/Liso/Liso.pin"
+    },
+    {
+     "arm": "N12",
+     "rescore": true,
+     "xl_fdr": 0.1,
+     "threads": 2,
+     "tuned": false,
+     "null_control": true,
+     "model_workaround": false,
+     "exit": 0,
+     "wall_s": 1036.0,
+     "cpu_s": 1955.5,
+     "max_rss_gb": 7.52,
+     "outcome": "completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant)",
+     "command": "andes --spectrum $XLBENCH_DATA/raw/<each of the 9 runs>.raw --database $XLBENCH_DATA/db/hsa_ecoli.fasta --xl 'BS3; BS3-d12' --lfq --rescore --xl-fdr 0.1 --threads 2 --output-pin $XLBENCH_DATA/results/label_fischer/N12/N12.pin"
     }
    ]
   }

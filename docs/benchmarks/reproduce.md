@@ -282,10 +282,14 @@ python3 -I ../../render.py
 
 The labelled design `label_fischer` (PXD004107: HSA cross-linked with BS3-d0 and BS3-d4 mixed
 at d0:d4 1:1, 1:2 and 1:4, three runs each, about 6.5 GB of raw files) is searched with plain
-andes commands, one search per arm over all nine runs, one andes process at a time. Every arm
-passes `--model hcd_qexactive_tryp`, a **workaround**: on these CID spectra with FTMS MS2 andes
-selects the ion-trap CID model and identifies almost nothing (a model-routing bug, to be fixed
-separately). The binary is built as above, with `DOTNET_ROOT` set. `--xl-fdr 0.1` deviates from the default because no residue pair of this design
+andes commands, one search per arm over all nine runs, one andes process at a time. Rounds 1
+to 6 passed `--model hcd_qexactive_tryp`, a workaround from before the model routing of #653,
+when andes selected the ion-trap CID model for these CID spectra with FTMS MS2 and identified
+almost nothing. andes now selects `hcd_qexactive_tryp` itself (the round-6 arm `L_auto`, `L`
+without `--model`, wrote output files byte-identical to those of `L`), so the published arms
+`L`, `Liso` and `N12` (round 7, d12d88c4) leave the flag out. The search-only arms are from
+743d8125, before #653, and pass it. The binary is built as above, with `DOTNET_ROOT` set.
+`--xl-fdr 0.1` deviates from the default because no residue pair of this design
 reaches a q-value below 2/31 = 0.0645 (the results page says why). `Liso` is a tuned arm and
 `N12` a null control (no d12 reagent was used). The database is the HSA sequence of
 `hsa_dilution` followed by the reviewed *E. coli* K-12 proteome as an entrapment background;
@@ -305,16 +309,16 @@ S=(); for f in "$XLBENCH_DATA"/raw/Fischer_Rappsilber_QCLMS_xHSAd0-d4_*.raw; do 
 arm() {  # NAME, then the arm's own flags
     n=$1; shift; mkdir -p "$XLBENCH_DATA/$O/$n"
     /usr/bin/time -v ../../../../target/release/andes "${S[@]}" \
-        --database "$XLBENCH_DATA/db/hsa_ecoli.fasta" --model hcd_qexactive_tryp "$@" --threads 2 \
+        --database "$XLBENCH_DATA/db/hsa_ecoli.fasta" "$@" --threads 2 \
         --output-pin "$XLBENCH_DATA/$O/$n/$n.pin" 2> "$XLBENCH_DATA/$O/$n/run.log"
 }
 arm L    --xl "BS3; BS3-d4"  --lfq --rescore --xl-fdr 0.1
 arm Liso --xl "BS3; BS3-d4"  --lfq --rescore --xl-fdr 0.1 --isotope-error=-1..2   # tuned
 arm N12  --xl "BS3; BS3-d12" --lfq --rescore --xl-fdr 0.1                         # null control
-# earlier rounds, at 743d8125: nothing quantified at the default --xl-fdr 0.01
-arm L_norescore    --xl "BS3; BS3-d4" --lfq
-arm Liso_norescore --xl "BS3; BS3-d4" --lfq --isotope-error=-1..2
-arm L_rescore_q01  --xl "BS3; BS3-d4" --lfq --rescore
+# earlier rounds, at 743d8125 (before #653, hence --model): nothing quantified at the default --xl-fdr 0.01
+arm L_norescore    --xl "BS3; BS3-d4" --lfq --model hcd_qexactive_tryp
+arm Liso_norescore --xl "BS3; BS3-d4" --lfq --model hcd_qexactive_tryp --isotope-error=-1..2
+arm L_rescore_q01  --xl "BS3; BS3-d4" --lfq --model hcd_qexactive_tryp --rescore
 python3 -m xlq.labelled --dataset label_fischer --data "$XLBENCH_DATA" \
     --arm L:$O/L/L:$O/L/run.log --arm Liso:$O/Liso/Liso:$O/Liso/run.log --null N12:$O/N12/N12 \
     --search-only L_norescore:$O/L_norescore/L_norescore --search-only Liso_norescore:$O/Liso_norescore/Liso_norescore \

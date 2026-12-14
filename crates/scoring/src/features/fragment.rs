@@ -104,20 +104,14 @@ pub fn hydropathy(b: u8) -> f32 {
 /// shared by all of its ions ([`extract_frag_features_with`]).
 pub struct FragPeptideContext {
     n_basic: usize,
-    mod_positions: Vec<usize>,
+    total_mods: usize,
 }
 
 impl FragPeptideContext {
     pub fn new(p: &Peptide) -> Self {
         Self {
             n_basic: p.residues.iter().filter(|aa| is_basic(aa.residue)).count(),
-            mod_positions: p
-                .residues
-                .iter()
-                .enumerate()
-                .filter(|(_, aa)| aa.mod_.is_some())
-                .map(|(idx, _)| idx)
-                .collect(),
+            total_mods: p.residues.iter().filter(|aa| aa.mod_.is_some()).count(),
         }
     }
 }
@@ -188,15 +182,17 @@ pub fn extract_frag_features_with(
     f[FEAT_HYDRO_NFLANK] = hydropathy(nr);
     f[FEAT_HYDRO_CFLANK] = hydropathy(cr);
 
-    let total_mods = ctx.mod_positions.len();
+    let total_mods = ctx.total_mods;
     f[FEAT_TOTAL_MODS] = total_mods as f32;
 
     let nearest_mod_dist = if total_mods == 0 {
         n as f32
     } else {
-        ctx.mod_positions
+        p.residues
             .iter()
-            .map(|&idx| (idx as isize - ni as isize).unsigned_abs() as f32)
+            .enumerate()
+            .filter(|(_, aa)| aa.mod_.is_some())
+            .map(|(idx, _)| (idx as isize - ni as isize).unsigned_abs() as f32)
             .fold(f32::MAX, f32::min)
     };
     f[FEAT_NEAREST_MOD_DIST] = nearest_mod_dist;

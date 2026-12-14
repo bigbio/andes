@@ -237,8 +237,7 @@ fn train_in_pool(pin: &Pin, norm: &Norm, cfg: &CvConfig) -> Result<CvResult, Str
     let per_fold = cfg.cpos.len() * cfg.cfrac.len();
     let opts = MfnOpts::default();
 
-    let all_sets = (1u8 << FOLDS) - 1;
-    let mask: Vec<u8> = fold.iter().map(|&f| all_sets & !(1u8 << f)).collect();
+    let mask = train_mask(&fold);
     let init = init_directions(
         pin,
         norm,
@@ -538,6 +537,12 @@ fn gather_examples(
         to_positions(&mut t.ex.rows, &union);
     }
     Ok(compact)
+}
+
+/// Each row's set of training folds as a bit mask: every fold but its own test fold.
+pub(crate) fn train_mask(fold: &[u8]) -> Vec<u8> {
+    let all_sets = (1u8 << FOLDS) - 1;
+    fold.iter().map(|&f| all_sets & !(1u8 << f)).collect()
 }
 
 /// The cross-validation folds of `fold` and the number of target PSMs.

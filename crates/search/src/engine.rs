@@ -136,36 +136,20 @@ impl IpfScoring<'_> {
         spec: &Spectrum,
         rows: &[(&Peptide, u8)],
     ) -> Vec<Option<crate::ipf::IpfEvidence>> {
-        let shifted = recentred_spectra(
-            std::slice::from_ref(spec),
-            self.scorers.primary.fragment_recentre_ppm(),
-        );
-        let spec = shifted.as_ref().map_or(spec, |v| &v[0]);
-        let scorer = self.scorers.for_spec(spec);
-        let tol = scorer.pin_match_tolerance();
+        let shifted = recentred_spectrum(spec, self.scorers.primary.fragment_recentre_ppm());
+        let spec = shifted.as_ref().unwrap_or(spec);
         let tiers = crate::ipf::peak_tiers(&spec.peaks);
-        let mut scored: SmallVec<[(u8, ScoredSpectrum<'_>); 4]> = SmallVec::new();
-        rows.iter()
-            .map(|&(peptide, z)| {
-                if !scored.iter().any(|(c, _)| *c == z) {
-                    scored.push((z, ScoredSpectrum::new(spec, scorer, z)));
-                }
-                let ss = &scored.iter().find(|(c, _)| *c == z).expect("built above").1;
-                let score = |p: &Peptide| {
-                    score_psm(ss, p, scorer, z, self.fragment_tolerance_da)
-                        + psm_edge_score(ss, p, scorer, z) as f32
-                };
-                crate::ipf::psm_evidence(
-                    &spec.peaks,
-                    &tiers,
-                    peptide,
-                    z,
-                    move |mz| tol.as_da(mz),
-                    &self.declared,
-                    Some(&score),
-                )
-            })
-            .collect()
+        self.rows_evidence(spec, rows, |peptide, z, tol, score| {
+            crate::ipf::psm_evidence(
+                &spec.peaks,
+                &tiers,
+                peptide,
+                z,
+                move |mz| tol.as_da(mz),
+                &self.declared,
+                Some(score),
+            )
+        })
     }
 
     /// [`Self::evidence`] of the PSMs of `scans[centre]` over its DIA peak group: `scans` are
@@ -181,16 +165,58 @@ impl IpfScoring<'_> {
             return vec![None; rows.len()];
         };
         let offset = self.scorers.primary.fragment_recentre_ppm();
-        let shifted: Vec<Option<Vec<Spectrum>>> = scans
+        let shifted_own = recentred_spectrum(own, offset);
+        let spec = shifted_own.as_ref().unwrap_or(own);
+        let shifted: Vec<Option<Vec<(f64, f32)>>> = scans
             .iter()
-            .map(|s| recentred_spectra(std::slice::from_ref(*s), offset))
+            .enumerate()
+            .map(|(i, s)| {
+                if i == centre {
+                    None
+                } else {
+                    recentred_peaks(&s.peaks, offset)
+                }
+            })
             .collect();
         let peaks: Vec<&[(f64, f32)]> = scans
             .iter()
             .zip(&shifted)
-            .map(|(s, sh)| sh.as_ref().map_or(&s.peaks[..], |v| &v[0].peaks[..]))
+            .enumerate()
+            .map(|(i, (s, sh))| {
+                if i == centre {
+                    &spec.peaks[..]
+                } else {
+                    sh.as_deref().unwrap_or(&s.peaks[..])
+                }
+            })
             .collect();
-        let spec = shifted[centre].as_ref().map_or(own, |v| &v[0]);
+        self.rows_evidence(spec, rows, |peptide, z, tol, score| {
+            crate::ipf::peak_group_evidence(
+                &peaks,
+                centre,
+                peptide,
+                z,
+                move |mz| tol.as_da(mz),
+                &self.declared,
+                Some(score),
+            )
+        })
+    }
+
+    /// `evidence(peptide, z, tolerance, score)` of each row on `spec`, with the PIN match
+    /// tolerance and the search's PSM score (`score_psm` plus the edge score) of the scorer
+    /// of `spec`; the scored spectrum of each charge is built on its first row.
+    fn rows_evidence(
+        &self,
+        spec: &Spectrum,
+        rows: &[(&Peptide, u8)],
+        evidence: impl Fn(
+            &Peptide,
+            u8,
+            model::tolerance::Tolerance,
+            &dyn Fn(&Peptide) -> f32,
+        ) -> Option<crate::ipf::IpfEvidence>,
+    ) -> Vec<Option<crate::ipf::IpfEvidence>> {
         let scorer = self.scorers.for_spec(spec);
         let tol = scorer.pin_match_tolerance();
         let mut scored: SmallVec<[(u8, ScoredSpectrum<'_>); 4]> = SmallVec::new();
@@ -208,37 +234,46 @@ impl IpfScoring<'_> {
                     score_psm(ss, p, scorer, z, self.fragment_tolerance_da)
                         + psm_edge_score(ss, p, scorer, z) as f32
                 };
-                crate::ipf::peak_group_evidence(
-                    &peaks,
-                    centre,
-                    peptide,
-                    z,
-                    move |mz| tol.as_da(mz),
-                    &self.declared,
-                    Some(&score),
-                )
+                evidence(peptide, z, tol, &score)
             })
             .collect()
     }
 }
 
-pub(crate) fn recentred_spectra(spectra: &[Spectrum], offset_ppm: f64) -> Option<Vec<Spectrum>> {
+/// The m/z scale that removes a fragment offset of `offset_ppm`, or `None` when there is no
+/// offset to remove.
+fn recentre_scale(offset_ppm: f64) -> Option<f64> {
     if offset_ppm == 0.0 || !offset_ppm.is_finite() {
         return None;
     }
-    let scale = 1.0 / (1.0 + offset_ppm * 1e-6);
-    Some(
-        spectra
-            .iter()
-            .map(|s| {
-                let mut c = s.clone();
-                for p in &mut c.peaks {
-                    p.0 *= scale;
-                }
-                c
-            })
-            .collect(),
-    )
+    Some(1.0 / (1.0 + offset_ppm * 1e-6))
+}
+
+fn recentred_with(s: &Spectrum, scale: f64) -> Spectrum {
+    let mut c = s.clone();
+    for p in &mut c.peaks {
+        p.0 *= scale;
+    }
+    c
+}
+
+/// `peaks` with their m/z recentred by `offset_ppm`, as [`recentred_spectrum`] recentres
+/// them; `None` when there is no offset to remove.
+fn recentred_peaks(peaks: &[(f64, f32)], offset_ppm: f64) -> Option<Vec<(f64, f32)>> {
+    let scale = recentre_scale(offset_ppm)?;
+    Some(peaks.iter().map(|&(mz, i)| (mz * scale, i)).collect())
+}
+
+/// `spec` with its fragment m/z recentred by the fragment offset `offset_ppm`; `None` when
+/// there is no offset to remove.
+pub(crate) fn recentred_spectrum(spec: &Spectrum, offset_ppm: f64) -> Option<Spectrum> {
+    let scale = recentre_scale(offset_ppm)?;
+    Some(recentred_with(spec, scale))
+}
+
+pub(crate) fn recentred_spectra(spectra: &[Spectrum], offset_ppm: f64) -> Option<Vec<Spectrum>> {
+    let scale = recentre_scale(offset_ppm)?;
+    Some(spectra.iter().map(|s| recentred_with(s, scale)).collect())
 }
 
 pub struct PreparedSearch<'a> {
@@ -359,14 +394,17 @@ pub(crate) fn candidate_nominal_bounds(
     let widen_right = (tol_da_right - 0.4999_f64).round() as i32;
     let min_nominal = nominal_center - iso_max - widen_left;
     let max_nominal = nominal_center - iso_min + widen_right;
-    let observed =
-        adjusted_observed_neutral_mass(spec.precursor_mz * charge_f - charge_f * PROTON, shift_ppm);
     let (mut lightest, mut heaviest) = (f64::MAX, f64::MIN);
-    for offset in params.isotope_error_range.clone() {
-        let target = observed - offset as f64 * model::mass::ISOTOPE;
-        lightest = lightest.min(target - params.precursor_tolerance.left.as_da(target));
-        heaviest = heaviest.max(target + params.precursor_tolerance.right.as_da(target));
-    }
+    crate::precursor::matching::for_each_precursor_neutral_window(
+        spec,
+        z,
+        params,
+        shift_ppm,
+        |lo, hi| {
+            lightest = lightest.min(lo);
+            heaviest = heaviest.max(hi);
+        },
+    );
     (
         min_nominal.min(nominal_from(lightest - H2O)),
         max_nominal.max(nominal_from(heaviest - H2O)),

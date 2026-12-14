@@ -29,7 +29,7 @@ use crate::candidates::{
 };
 use crate::fragments::index::ChunkFragmentIndex;
 use crate::params::{ScoreMode, SearchParams};
-use crate::precursor::calibration::adjusted_observed_neutral_mass;
+use crate::precursor::calibration::observed_neutral_mass;
 use crate::precursor::matching::{matches_precursor, MassError};
 use crate::psm::{PsmFeatures, PsmMatch, TopNQueue};
 
@@ -518,28 +518,16 @@ impl<'a> PreparedSearch<'a> {
                         .filter(|s| s.peaks.len() >= params.min_peaks as usize)
                     {
                         for z in charges_to_try(s, params) {
-                            if params.dia {
-                                let (a, b) = crate::precursor::matching::dia_neutral_window(
-                                    s,
-                                    z,
-                                    &params.precursor_tolerance,
-                                    params.chimeric_isolation_halfwidth_da,
-                                    shift_ppm,
-                                );
-                                lo = lo.min(a);
-                                hi = hi.max(b);
-                                continue;
-                            }
-                            let zf = z as f64;
-                            let obs = adjusted_observed_neutral_mass(
-                                s.precursor_mz * zf - zf * PROTON,
+                            crate::precursor::matching::for_each_precursor_neutral_window(
+                                s,
+                                z,
+                                params,
                                 shift_ppm,
+                                |a, b| {
+                                    lo = lo.min(a);
+                                    hi = hi.max(b);
+                                },
                             );
-                            for o in params.isotope_error_range.clone() {
-                                let c = obs - (o as f64) * model::mass::ISOTOPE;
-                                lo = lo.min(c - params.precursor_tolerance.left.as_da(c));
-                                hi = hi.max(c + params.precursor_tolerance.right.as_da(c));
-                            }
                         }
                     }
                     let tables = FormWalkTables::new(params);
@@ -729,8 +717,9 @@ impl<'a> PreparedSearch<'a> {
                 let mut open_iso: Option<i8> = None;
                 if let (Some(open), Some(peaks)) = (params.open_search, open_peaks.as_deref()) {
                     let zf = f64::from(z);
-                    let observed = adjusted_observed_neutral_mass(
-                        spec.precursor_mz * zf - zf * PROTON,
+                    let observed = observed_neutral_mass(
+                        spec.precursor_mz,
+                        zf,
                         params.precursor_mass_shift_ppm,
                     );
                     for off in params.isotope_error_range.clone() {
@@ -962,7 +951,7 @@ impl<'a> PreparedSearch<'a> {
             );
             let relabel =
                 |v: &mut [Candidate]| relabel_collision_decoys_with(v, &self.target_bare_seqs);
-            fi.materialise(&sel, self.idx, params, None, &relabel)
+            fi.materialise(&sel, self.idx, params, &relabel)
         } else {
             let key = mmap_window_key(spec, params);
             self.expand_mmap_window_candidates(params, &key, record_cache.as_ref())
@@ -1056,10 +1045,8 @@ impl<'a> PreparedSearch<'a> {
                 if let (Some(_), Some(peaks)) = (params.open_search, open_peaks.as_deref()) {
                     let zf = f64::from(psm.charge_used);
                     let mz = psm.precursor_mz_override.unwrap_or(spec.precursor_mz);
-                    let observed = adjusted_observed_neutral_mass(
-                        mz * zf - zf * PROTON,
-                        params.precursor_mass_shift_ppm,
-                    ) - f64::from(psm.isotope_offset) * model::mass::ISOTOPE;
+                    let observed = observed_neutral_mass(mz, zf, params.precursor_mass_shift_ppm)
+                        - f64::from(psm.isotope_offset) * model::mass::ISOTOPE;
                     let delta = observed - cand.peptide.mass();
                     if delta.abs() > 0.5 {
                         let loc_tol = fragment_tolerance_da.max(2e-5 * cand.peptide.mass());

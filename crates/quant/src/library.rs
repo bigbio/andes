@@ -2,28 +2,38 @@ use crate::align::{align, AlignParams, Alignment, Observation};
 use model::fdr::{ranked_q, Counts, Eval};
 use model::stats::{median_f32_mut, nan_low, Even};
 
+/// Keeps in `slot` the higher of its score and `score` (a NaN score counts as the lowest) for
+/// precursor `id`, whose rows are all target or all decoy.
+fn keep_best(slot: &mut Option<(bool, f64)>, id: usize, is_decoy: bool, score: f64) {
+    let score = nan_low(score);
+    match slot {
+        Some((d, s)) => {
+            debug_assert_eq!(
+                *d, is_decoy,
+                "precursor id {id} mixes target and decoy rows"
+            );
+            if score > *s {
+                *s = score;
+            }
+        }
+        None => *slot = Some((is_decoy, score)),
+    }
+}
+
 pub fn precursor_qvalues(rows: &[(u32, bool, f64)]) -> Vec<Option<f64>> {
     let Some(max_id) = rows.iter().map(|r| r.0).max() else {
         return Vec::new();
     };
-    let n = max_id as usize + 1;
-    let mut best: Vec<Option<(bool, f64)>> = vec![None; n];
+    let mut best: Vec<Option<(bool, f64)>> = vec![None; max_id as usize + 1];
     for &(id, is_decoy, score) in rows {
-        let score = nan_low(score);
-        let slot = &mut best[id as usize];
-        match slot {
-            Some((d, s)) => {
-                debug_assert_eq!(
-                    *d, is_decoy,
-                    "precursor id {id} mixes target and decoy rows"
-                );
-                if score > *s {
-                    *s = score;
-                }
-            }
-            None => *slot = Some((is_decoy, score)),
-        }
+        keep_best(&mut best[id as usize], id as usize, is_decoy, score);
     }
+    best_qvalues(&best)
+}
+
+/// The q-value of each precursor from its best score and whether it is a decoy, indexed by
+/// precursor id; `None` where `best` holds no score.
+fn best_qvalues(best: &[Option<(bool, f64)>]) -> Vec<Option<f64>> {
     let mut ranked: Vec<(u32, bool, f64)> = best
         .iter()
         .enumerate()
@@ -39,7 +49,7 @@ pub fn precursor_qvalues(rows: &[(u32, bool, f64)]) -> Vec<Option<f64>> {
         Counts::ratio_plus_one,
         1.0,
     );
-    let mut out = vec![None; n];
+    let mut out = vec![None; best.len()];
     for (&(id, _, _), qi) in ranked.iter().zip(q) {
         out[id as usize] = Some(qi);
     }
@@ -223,19 +233,7 @@ impl LibraryBuilder {
         if id >= self.best.len() || p.run as usize >= self.n_runs {
             return;
         }
-        let score = nan_low(p.score);
-        match &mut self.best[id] {
-            Some((d, s)) => {
-                debug_assert_eq!(
-                    *d, p.is_decoy,
-                    "precursor id {id} mixes target and decoy rows"
-                );
-                if score > *s {
-                    *s = score;
-                }
-            }
-            slot @ None => *slot = Some((p.is_decoy, score)),
-        }
+        keep_best(&mut self.best[id], id, p.is_decoy, p.score);
         if !self.is_donor(p) {
             return;
         }
@@ -285,14 +283,7 @@ impl LibraryBuilder {
     pub fn finish(self, meta: Vec<PrecursorMeta>, max_q: f64, ap: &AlignParams) -> Library {
         let n_prec = meta.len();
         let n_runs = self.n_runs;
-        let rows: Vec<(u32, bool, f64)> = self
-            .best
-            .iter()
-            .enumerate()
-            .filter_map(|(id, b)| b.map(|(d, s)| (id as u32, d, s)))
-            .collect();
-        let qs = precursor_qvalues(&rows);
-        drop(rows);
+        let qs = best_qvalues(&self.best);
 
         let Self {
             slot, mut donors, ..

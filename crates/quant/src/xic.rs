@@ -55,6 +55,15 @@ pub fn gaussian_smooth(rt: &[f64], x: &[f32], width_s: f64) -> Vec<f32> {
         .collect()
 }
 
+/// `x` smoothed with a Gaussian kernel of `gaussian_width_s` seconds (`gaussian_smooth`) when
+/// a width is given, else with the five-point Savitzky-Golay filter.
+pub(crate) fn smooth_trace(rt: &[f64], x: &[f32], gaussian_width_s: Option<f64>) -> Vec<f32> {
+    match gaussian_width_s {
+        Some(width) => gaussian_smooth(rt, x, width),
+        None => savitzky_golay5(x),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeakBounds {
     pub apex: usize,
@@ -63,8 +72,42 @@ pub struct PeakBounds {
 }
 
 const HALF_WIDTHS: f32 = 2.0;
-const DEEP_VALLEY: f32 = 0.5;
+
+/// A valley ends a peak when the signal has fallen below this share of the apex and then
+/// rises above `VALLEY_RISE` times its lowest value.
+const VALLEY_DEPTH: f32 = 0.5;
 const VALLEY_RISE: f32 = 1.5;
+
+/// The scan where a walk over `trace` from `apex` in direction `dir` (-1 or 1) ends: the last
+/// one before the edge of the trace, before a scan for which `stop` is true, or before a
+/// valley, the scan at which the signal, having fallen below `VALLEY_DEPTH` of the apex,
+/// rises above `VALLEY_RISE` times its lowest value since the apex.
+pub(crate) fn walk_to_valley(
+    trace: &[f32],
+    apex: usize,
+    dir: isize,
+    mut stop: impl FnMut(usize) -> bool,
+) -> usize {
+    let apex_height = trace[apex];
+    let mut i = apex;
+    let mut lowest = apex_height;
+    loop {
+        let next = i as isize + dir;
+        if next < 0 || next >= trace.len() as isize {
+            return i;
+        }
+        let next = next as usize;
+        if stop(next) {
+            return i;
+        }
+        let v = trace[next];
+        if lowest < VALLEY_DEPTH * apex_height && v > VALLEY_RISE * lowest {
+            return i;
+        }
+        lowest = lowest.min(v);
+        i = next;
+    }
+}
 
 pub fn find_peak(trace: &[f32], anchor: usize, max_climb: usize) -> Option<PeakBounds> {
     let n = trace.len();
@@ -104,21 +147,12 @@ pub fn find_peak(trace: &[f32], anchor: usize, max_climb: usize) -> Option<PeakB
     }
     let extend = |dir: isize| -> usize {
         let limit = (HALF_WIDTHS * half_width(trace, apex, dir)).round() as usize;
-        let mut i = apex;
-        let mut running_min = apex_int;
-        for _ in 0..limit {
-            let next = i as isize + dir;
-            if next < 0 || next >= n as isize {
-                break;
-            }
-            let v = trace[next as usize];
-            if running_min < DEEP_VALLEY * apex_int && v > VALLEY_RISE * running_min {
-                break;
-            }
-            running_min = running_min.min(v);
-            i = next as usize;
-        }
-        i
+        let mut steps = 0usize;
+        walk_to_valley(trace, apex, dir, |_| {
+            let done = steps >= limit;
+            steps += 1;
+            done
+        })
     };
     let left = extend(-1);
     let right = extend(1);

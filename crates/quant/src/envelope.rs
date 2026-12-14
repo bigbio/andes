@@ -7,20 +7,16 @@
 //! the autocorrelation of those traces, and the detection curve from the isotopes of strong
 //! features, each predicted from the strongest isotope of its scan.
 
+#[cfg(test)]
 use model::mass::ISOTOPE;
 
-use crate::lfq::{FeatureQuant, LfqParams, LfqTarget};
+use crate::lfq::{isotope_traces, FeatureQuant, IsotopeTraces, LfqParams, LfqTarget};
 use crate::ms1::Ms1RunIndex;
-use crate::xic::{cosine, find_peak, gaussian_smooth, integrate, savitzky_golay5, PeakBounds};
+use crate::xic::{cosine, find_peak, integrate, smooth_trace, walk_to_valley, PeakBounds};
 
 /// A feature is integrated this many elution-peak standard deviations to either side of its
 /// apex: the full width at half maximum, which holds 98 % of a Gaussian peak.
 const BOUND_PEAK_SDS: f64 = 2.354_820_045_030_949;
-
-/// A valley ends a peak when the signal has fallen below this share of the apex and then
-/// rises above `VALLEY_RISE` times its lowest value.
-const VALLEY_DEPTH: f32 = 0.5;
-const VALLEY_RISE: f32 = 1.5;
 
 /// The elution width is read where the autocorrelation of a pattern trace falls to this
 /// share of its value at a lag of one grid step.
@@ -130,21 +126,8 @@ fn extract(
     if envelope.is_empty() {
         return None;
     }
-    let z = f64::from(target.charge.max(1));
-    let window = index.scan_window(
-        target.anchor_rt - params.rt_window_s,
-        target.anchor_rt + params.rt_window_s,
-    );
-    if window.is_empty() {
-        return None;
-    }
-    let rt: Vec<f64> = window.clone().map(|i| index.rt(i)).collect();
-    let traces: Vec<Vec<f32>> = (0..envelope.len())
-        .map(|k| {
-            let mz = mono_mz + k as f64 * ISOTOPE / z;
-            index.xic(mz, params.tol.as_da(mz), window.clone())
-        })
-        .collect();
+    let IsotopeTraces { window, rt, traces } =
+        isotope_traces(index, target, mono_mz, envelope.len(), params)?;
     let signal = (0..rt.len())
         .map(|i| pattern_signal(&traces, envelope, i))
         .collect();
@@ -235,37 +218,18 @@ pub struct PeakSearch {
 
 /// The peak around `apex`: to either side as far as `reach_s` seconds, or to a valley before
 /// that: the scan after which the smoothed signal, having fallen below `VALLEY_DEPTH` of
-/// the apex, rises above `VALLEY_RISE` times its lowest value since the apex.
+/// the apex, rises above `VALLEY_RISE` times its lowest value since the apex
+/// (`walk_to_valley`).
 ///
 /// The reach is the same for every feature of a run. Bounds read from the feature's own
 /// profile, as half-widths of its smoothed signal, are narrower for a weak feature, whose
 /// flanks are lost in noise first, and its area then falls faster than its amount.
 fn bounds(rt: &[f64], smooth: &[f32], apex: usize, reach_s: f64) -> PeakBounds {
-    let apex_height = smooth[apex];
-    let extend = |dir: isize| -> usize {
-        let mut i = apex;
-        let mut lowest = apex_height;
-        loop {
-            let next = i as isize + dir;
-            if next < 0 || next >= rt.len() as isize {
-                return i;
-            }
-            let next = next as usize;
-            if (rt[next] - rt[apex]).abs() > reach_s {
-                return i;
-            }
-            let v = smooth[next];
-            if lowest < VALLEY_DEPTH * apex_height && v > VALLEY_RISE * lowest {
-                return i;
-            }
-            lowest = lowest.min(v);
-            i = next;
-        }
-    };
+    let beyond = |next: usize| (rt[next] - rt[apex]).abs() > reach_s;
     PeakBounds {
         apex,
-        left: extend(-1),
-        right: extend(1),
+        left: walk_to_valley(smooth, apex, -1, beyond),
+        right: walk_to_valley(smooth, apex, 1, beyond),
     }
 }
 
@@ -330,6 +294,13 @@ impl Detection {
     }
 }
 
+/// Adds the counts of `other` to those of `counts`, bin by bin.
+fn add_counts(counts: &mut [u32], other: &[u32]) {
+    for (a, b) in counts.iter_mut().zip(other) {
+        *a += b;
+    }
+}
+
 /// Isotope intensities predicted near the detection limit, recorded or missed, counted on a
 /// grid of `DETECTION_STEP_LIMITS` over the predicted intensity in detection limits.
 #[derive(Debug, Clone, PartialEq)]
@@ -354,11 +325,13 @@ impl DetectionCounts {
     /// predicts each other isotope through the envelope, which needs no model of the elution
     /// peak, and the scan has recorded that isotope or not.
     pub fn count(&mut self, index: &Ms1RunIndex, target: &LfqTarget, params: &LfqParams) {
-        let Some(Extraction { first, traces, .. }) = extract(index, target, target.mono_mz, params)
+        let envelope = &target.envelope;
+        let Some(IsotopeTraces { window, traces, .. }) =
+            isotope_traces(index, target, target.mono_mz, envelope.len(), params)
         else {
             return;
         };
-        let envelope = &target.envelope;
+        let first = window.start;
         let Some((top, &top_share)) = envelope
             .iter()
             .enumerate()
@@ -391,12 +364,8 @@ impl DetectionCounts {
     }
 
     pub fn merge(&mut self, other: &Self) {
-        for (a, b) in self.recorded.iter_mut().zip(&other.recorded) {
-            *a += b;
-        }
-        for (a, b) in self.missed.iter_mut().zip(&other.missed) {
-            *a += b;
-        }
+        add_counts(&mut self.recorded, &other.recorded);
+        add_counts(&mut self.missed, &other.missed);
     }
 
     /// The detection curve of greatest likelihood on the grid; `None` with fewer than
@@ -466,11 +435,48 @@ impl DetectionCounts {
     }
 }
 
-/// The area of one isotope trace over `peak`: the amplitude of a Gaussian of standard
-/// deviation `sd_s` at the apex, times its area within the bounds, fitted so that a scan
-/// without a centroid counts as a value that `detection` would not have recorded rather than
-/// as zero (a censored, or Tobit, fit). A recorded scan counts by its deviation from the
-/// Gaussian, with the noise of an intensity at the detection threshold of the scan.
+/// The Gaussian of a peak, from which the area of each of its isotope traces is fitted.
+struct PeakProfile {
+    /// The last scan of the peak.
+    right: usize,
+    /// The scans of the peak with a detection limit: each scan, the Gaussian there and the limit.
+    scans: Vec<(usize, f64, f64)>,
+    /// The area of the Gaussian within the bounds of the peak.
+    area: f64,
+}
+
+/// The Gaussian of standard deviation `sd_s` at the apex of `peak`, of height one; `None` when
+/// `sd_s` is not positive or the bounds are not within `rt`.
+fn peak_profile(rt: &[f64], limits: &[f64], peak: PeakBounds, sd_s: f64) -> Option<PeakProfile> {
+    if !positive(sd_s) || peak.right >= rt.len() || peak.left > peak.right {
+        return None;
+    }
+    let apex_rt = rt[peak.apex];
+    let scans = (peak.left..=peak.right)
+        .filter(|&i| positive(limits[i]))
+        .map(|i| {
+            let dz = (rt[i] - apex_rt) / sd_s;
+            (i, (-0.5 * dz * dz).exp(), limits[i])
+        })
+        .collect();
+    let span = &rt[peak.left..=peak.right];
+    let gauss: Vec<f32> = span
+        .iter()
+        .map(|&t| {
+            let dz = (t - apex_rt) / sd_s;
+            (-0.5 * dz * dz).exp() as f32
+        })
+        .collect();
+    Some(PeakProfile {
+        right: peak.right,
+        scans,
+        area: integrate(span, &gauss, 0, peak.right - peak.left),
+    })
+}
+
+/// `censored_fit_area` of `trace` over `peak`, with the Gaussian of standard deviation `sd_s`
+/// at its apex.
+#[cfg(test)]
 fn censored_area(
     rt: &[f64],
     trace: &[f32],
@@ -479,31 +485,33 @@ fn censored_area(
     sd_s: f64,
     detection: Detection,
 ) -> f64 {
-    if !positive(sd_s)
-        || !positive(detection.noise)
-        || !positive(detection.threshold)
-        || peak.right >= trace.len()
-        || peak.left > peak.right
+    peak_profile(rt, limits, peak, sd_s).map_or(0.0, |p| censored_fit_area(trace, &p, detection))
+}
+
+/// The area of one isotope trace over a peak: the amplitude of the Gaussian `profile` of the
+/// peak, times its area within the bounds, fitted so that a scan without a centroid counts as
+/// a value that `detection` would not have recorded rather than as zero (a censored, or
+/// Tobit, fit). A recorded scan counts by its deviation from the Gaussian, with the noise of
+/// an intensity at the detection threshold of the scan.
+fn censored_fit_area(trace: &[f32], profile: &PeakProfile, detection: Detection) -> f64 {
+    if !positive(detection.noise) || !positive(detection.threshold) || profile.right >= trace.len()
     {
         return 0.0;
     }
-    let apex_rt = rt[peak.apex];
-    let shape: Vec<(f64, f64, f64)> = (peak.left..=peak.right)
-        .filter(|&i| positive(limits[i]))
-        .map(|i| {
-            let dz = (rt[i] - apex_rt) / sd_s;
-            ((-0.5 * dz * dz).exp(), f64::from(trace[i]), limits[i])
-        })
+    let shape: Vec<(f64, f64, f64)> = profile
+        .scans
+        .iter()
+        .map(|&(i, g, limit)| (g, f64::from(trace[i]), limit))
         .collect();
-    let recorded: Vec<f64> = shape
+    let Some((lo, hi)) = shape
         .iter()
         .filter(|&&(g, y, _)| y > 0.0 && g > 0.0)
         .map(|&(g, y, _)| y / g)
-        .collect();
-    let (Some(lo), Some(hi)) = (
-        recorded.iter().copied().reduce(f64::min),
-        recorded.iter().copied().reduce(f64::max),
-    ) else {
+        .fold(None, |range, r| match range {
+            None => Some((r, r)),
+            Some((lo, hi)) => Some((f64::min(lo, r), f64::max(hi, r))),
+        })
+    else {
         return 0.0;
     };
     let likelihood = |u: f64| -> f64 {
@@ -537,14 +545,7 @@ fn censored_area(
         centre = best.1;
         half = 2.0 * step;
     }
-    let gauss: Vec<f32> = rt
-        .iter()
-        .map(|&t| {
-            let dz = (t - apex_rt) / sd_s;
-            (-0.5 * dz * dz).exp() as f32
-        })
-        .collect();
-    best.1.exp() * integrate(rt, &gauss, peak.left, peak.right)
+    best.1.exp() * profile.area
 }
 
 /// The feature of `target` at `mono_mz` (the target's own m/z, or a shifted one for a decoy).
@@ -556,7 +557,7 @@ fn censored_area(
 /// no duration to integrate and gives no feature. Every isotope of
 /// `target.envelope` is traced; `params.n_isotopes` and
 /// `params.min_mono_share` are not read. `area` is the envelope amplitude, over
-/// `target.isotope_share`, in the censored isotope areas (`censored_area` with
+/// `target.isotope_share`, in the censored isotope areas (`censored_fit_area` with
 /// `search.detection`); `isotope_areas` are the recorded ones (the trace integrated over the
 /// bounds), which `cosine` compares with the envelope, so that the check of the isotope
 /// pattern is of what was recorded and not of the model; `apex_intensity` is the smoothed
@@ -576,18 +577,17 @@ pub fn quantify_envelope(
         traces,
         signal,
     } = extract(index, target, mono_mz, params)?;
-    let smooth = match params.gaussian_width_s {
-        Some(width) => gaussian_smooth(&rt, &signal, width),
-        None => savitzky_golay5(&signal),
-    };
+    let smooth = smooth_trace(&rt, &signal, params.gaussian_width_s);
     let sd = prior_sd_s.max(f64::MIN_POSITIVE);
-    let weighted = |i: usize| {
-        let dz = (rt[i] - target.anchor_rt) / sd;
-        f64::from(smooth[i].max(0.0)) * (-0.5 * dz * dz).exp()
-    };
+    let weighted: Vec<f64> = (0..rt.len())
+        .map(|i| {
+            let dz = (rt[i] - target.anchor_rt) / sd;
+            f64::from(smooth[i].max(0.0)) * (-0.5 * dz * dz).exp()
+        })
+        .collect();
     let start = (0..rt.len())
-        .max_by(|&a, &b| weighted(a).total_cmp(&weighted(b)).then(b.cmp(&a)))
-        .filter(|&i| weighted(i) > 0.0)?;
+        .max_by(|&a, &b| weighted[a].total_cmp(&weighted[b]).then(b.cmp(&a)))
+        .filter(|&i| weighted[i] > 0.0)?;
     let apex = find_peak(&smooth, start, params.max_apex_climb)?.apex;
     let peak = bounds(&rt, &smooth, apex, BOUND_PEAK_SDS * search.peak_sd_s);
     let apex_intensity = smooth[peak.apex];
@@ -597,9 +597,14 @@ pub fn quantify_envelope(
     let limits: Vec<f64> = (0..rt.len())
         .map(|i| f64::from(index.detection_limit(first + i)))
         .collect();
+    let profile = peak_profile(&rt, &limits, peak, search.peak_sd_s);
     let censored: Vec<f64> = traces
         .iter()
-        .map(|t| censored_area(&rt, t, &limits, peak, search.peak_sd_s, search.detection))
+        .map(|t| {
+            profile
+                .as_ref()
+                .map_or(0.0, |p| censored_fit_area(t, p, search.detection))
+        })
         .collect();
     let amplitude = envelope_amplitude(&censored, envelope);
     let isotope_areas: Vec<f64> = traces

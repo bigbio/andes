@@ -70,6 +70,24 @@ impl DiaScanMobility {
     }
 }
 
+/// The peaks of `pairs` with a finite, positive m/z and a finite, non-negative intensity, in
+/// their order, then stably sorted by m/z.
+pub(crate) fn sanitize_peaks(pairs: impl IntoIterator<Item = (f64, f32)>) -> Vec<(f64, f32)> {
+    let mut peaks: Vec<(f64, f32)> = pairs
+        .into_iter()
+        .filter(|&(mz, it)| mz.is_finite() && mz > 0.0 && it.is_finite() && it >= 0.0)
+        .collect();
+    sort_peaks_by_mz(&mut peaks);
+    peaks
+}
+
+/// Stably sorts `peaks` by m/z unless they already are in order.
+pub(crate) fn sort_peaks_by_mz(peaks: &mut [(f64, f32)]) {
+    if peaks.windows(2).any(|w| w[0].0 > w[1].0) {
+        peaks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    }
+}
+
 pub fn open_buf_maybe_gz(
     path: &std::path::Path,
 ) -> std::io::Result<Box<dyn std::io::BufRead + Send>> {
@@ -91,6 +109,23 @@ pub fn open_buf_maybe_gz(
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
+
+    #[test]
+    fn sanitize_peaks_filters_and_sorts() {
+        let pairs = vec![
+            (300.0, 1000.0f32),
+            (f64::NAN, 500.0),
+            (0.0, 100.0),
+            (-5.0, 100.0),
+            (150.0, 2000.0),
+            (400.0, f32::NAN),
+            (450.0, f32::INFINITY),
+            (500.0, -1.0),
+            (250.0, 0.0),
+        ];
+        let out = super::sanitize_peaks(pairs);
+        assert_eq!(out, vec![(150.0, 2000.0), (250.0, 0.0), (300.0, 1000.0)]);
+    }
 
     #[test]
     fn multi_member_gzip_is_read_in_full() {

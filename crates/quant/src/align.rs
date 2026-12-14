@@ -307,16 +307,7 @@ impl Alignment {
                 w[0].1, w[0].0
             ));
         }
-        let mut obs_offsets = vec![0usize; n_precursors + 1];
-        for &(p, ..) in &all {
-            obs_offsets[p as usize + 1] += 1;
-        }
-        for i in 0..n_precursors {
-            obs_offsets[i + 1] += obs_offsets[i];
-        }
-        let n_runs_seen: Vec<u16> = (0..n_precursors)
-            .map(|p| (obs_offsets[p + 1] - obs_offsets[p]).min(u16::MAX as usize) as u16)
-            .collect();
+        let observed = csr(n_precursors, all.into_iter());
         let mut maps = Vec::with_capacity(n_runs);
         let mut residual_sd = Vec::with_capacity(n_runs);
         let mut anchors = Vec::with_capacity(n_runs);
@@ -329,6 +320,31 @@ impl Alignment {
             coverage.push(run.coverage);
             components.push(run.component);
         }
+        Ok(Alignment::assemble(
+            maps,
+            residual_sd,
+            anchors,
+            coverage,
+            components,
+            observed,
+        ))
+    }
+
+    /// The alignment of runs with `maps`, `residual_sd`, `anchors`, `coverage` and
+    /// `components`, and with the observations in `observed`, and its consensus RTs.
+    fn assemble(
+        maps: Vec<Option<RunMap>>,
+        residual_sd: Vec<Option<Vec<(f64, f64)>>>,
+        anchors: Vec<usize>,
+        coverage: Vec<f64>,
+        components: Vec<Option<u32>>,
+        observed: Csr,
+    ) -> Alignment {
+        let (obs_offsets, obs_runs, obs_rts) = observed;
+        let n_precursors = obs_offsets.len() - 1;
+        let n_runs_seen: Vec<u16> = (0..n_precursors)
+            .map(|p| (obs_offsets[p + 1] - obs_offsets[p]).min(u16::MAX as usize) as u16)
+            .collect();
         let mut out = Alignment {
             consensus: vec![f64::NAN; n_precursors],
             maps,
@@ -341,26 +357,21 @@ impl Alignment {
             home: vec![u32::MAX; n_precursors],
             consensus_var: vec![0.0; n_precursors],
             obs_offsets,
-            obs_runs: all.iter().map(|o| o.1).collect(),
-            obs_rts: all.iter().map(|o| o.2).collect(),
+            obs_runs,
+            obs_rts,
         };
         out.fill_consensus();
-        Ok(out)
+        out
     }
 
     fn fill_consensus(&mut self) {
         let mut counts: Vec<(u32, usize)> = Vec::new();
         for p in 0..self.consensus.len() {
-            counts.clear();
-            for i in self.obs_offsets[p]..self.obs_offsets[p + 1] {
-                let Some(c) = self.components[self.obs_runs[i] as usize] else {
-                    continue;
-                };
-                match counts.iter_mut().find(|e| e.0 == c) {
-                    Some(e) => e.1 += 1,
-                    None => counts.push((c, 1)),
-                }
-            }
+            component_counts(
+                &mut counts,
+                &self.components,
+                &self.obs_runs[self.obs_offsets[p]..self.obs_offsets[p + 1]],
+            );
             let Some(&(c, _)) = counts
                 .iter()
                 .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
@@ -403,50 +414,48 @@ impl Alignment {
     }
 
     fn estimate(&self, p: usize, exclude: Option<u16>, component: u32) -> Option<Estimate> {
-        let range = self.obs_offsets[p]..self.obs_offsets[p + 1];
-        let used = || {
-            range
-                .clone()
-                .filter(move |&i| {
-                    let r = self.obs_runs[i];
-                    Some(r) != exclude && self.components[r as usize] == Some(component)
-                })
-                .map(|i| (self.obs_runs[i], self.obs_rts[i]))
-        };
-        let inv: Vec<f64> = used()
-            .map(|(r, rt)| {
+        let pairs: Vec<(u16, f64)> = (self.obs_offsets[p]..self.obs_offsets[p + 1])
+            .filter(|&i| {
+                let r = self.obs_runs[i];
+                Some(r) != exclude && self.components[r as usize] == Some(component)
+            })
+            .map(|i| (self.obs_runs[i], self.obs_rts[i]))
+            .collect();
+        if pairs.is_empty() {
+            return None;
+        }
+        let inv: Vec<f64> = pairs
+            .iter()
+            .map(|&(r, rt)| {
                 self.maps[r as usize]
                     .as_ref()
                     .map_or(f64::NAN, |m| m.invert(rt))
             })
             .collect();
-        if inv.is_empty() {
-            return None;
-        }
         let n = inv.len();
         let mut sorted = inv.clone();
         let t = median_in_place(&mut sorted);
         let nf = n as f64;
-        let var = used()
-            .map(|(r, _)| {
-                let sd = self.sigma_at(r, t)
-                    / self.maps[r as usize]
-                        .as_ref()
-                        .map_or(f64::NAN, |m| m.slope_at(t));
-                sd * sd
-            })
-            .sum::<f64>()
-            / (nf * nf);
+        let res = if n < 2 {
+            Vec::new()
+        } else {
+            loo_residuals(&self.maps, &pairs, &inv)
+        };
+        let (mut sd2, mut e2, mut s2) = (0.0, 0.0, 0.0);
+        for (k, &(r, _)) in pairs.iter().enumerate() {
+            let s = self.sigma_at(r, t);
+            let sd = s / self.maps[r as usize]
+                .as_ref()
+                .map_or(f64::NAN, |m| m.slope_at(t));
+            sd2 += sd * sd;
+            if let Some(&e) = res.get(k) {
+                e2 += e * e;
+                s2 += s * s;
+            }
+        }
+        let var = sd2 / (nf * nf);
         if n < 2 {
             return Some(Estimate { t, tau: 0.0, var });
-        }
-        let pairs: Vec<(u16, f64)> = used().collect();
-        let res = loo_residuals(&self.maps, &pairs, &inv);
-        let (mut e2, mut s2) = (0.0, 0.0);
-        for (&(r, _), &e) in pairs.iter().zip(&res) {
-            let s = self.sigma_at(r, t);
-            e2 += e * e;
-            s2 += s * s;
         }
         let tau2 = (e2 / nf - s2 / nf).max(0.0) * nf / (nf + 3.0);
         Some(Estimate {
@@ -519,32 +528,16 @@ pub fn align(
         .max()
         .map_or(0, |&c| c as usize + 1);
 
-    let mut obs_offsets = vec![0usize; n_precursors + 1];
-    let mut obs_runs = Vec::new();
-    let mut obs_rts = Vec::new();
-    for &(pr, r, rt) in &all {
-        if aligned[r as usize] {
-            obs_offsets[pr as usize + 1] += 1;
-            obs_runs.push(r);
-            obs_rts.push(rt);
-        }
-    }
-    for i in 0..n_precursors {
-        obs_offsets[i + 1] += obs_offsets[i];
-    }
+    let (obs_offsets, obs_runs, obs_rts) = csr(
+        n_precursors,
+        all.iter().copied().filter(|o| aligned[o.1 as usize]),
+    );
     let group = |pr: usize| obs_offsets[pr]..obs_offsets[pr + 1];
 
     let mut anchor_ids: Vec<(usize, u32)> = Vec::new();
     let mut counts: Vec<(u32, usize)> = Vec::new();
     for pr in 0..n_precursors {
-        counts.clear();
-        for i in group(pr) {
-            let c = components[obs_runs[i] as usize].expect("aligned run has a component");
-            match counts.iter_mut().find(|e| e.0 == c) {
-                Some(e) => e.1 += 1,
-                None => counts.push((c, 1)),
-            }
-        }
+        component_counts(&mut counts, &components, &obs_runs[group(pr)]);
         counts.sort_unstable();
         anchor_ids.extend(counts.iter().filter(|e| e.1 >= 2).map(|e| (pr, e.0)));
     }
@@ -630,26 +623,49 @@ pub fn align(
         })
         .collect();
 
-    let n_runs_seen: Vec<u16> = (0..n_precursors)
-        .map(|pr| group(pr).len().min(u16::MAX as usize) as u16)
-        .collect();
-    let mut out = Alignment {
-        consensus: vec![f64::NAN; n_precursors],
+    Alignment::assemble(
         maps,
         residual_sd,
-        tau: vec![0.0; n_precursors],
-        n_runs_seen,
         anchors,
         coverage,
         components,
-        home: vec![u32::MAX; n_precursors],
-        consensus_var: vec![0.0; n_precursors],
-        obs_offsets,
-        obs_runs,
-        obs_rts,
-    };
-    out.fill_consensus();
-    out
+        (obs_offsets, obs_runs, obs_rts),
+    )
+}
+
+/// The observations of each precursor in compressed rows: the offsets of each precursor's
+/// observations, then their runs and RTs.
+type Csr = (Vec<usize>, Vec<u16>, Vec<f64>);
+
+/// The observations `obs`, ordered by precursor, of `n_precursors` precursors, in compressed rows.
+fn csr(n_precursors: usize, obs: impl Iterator<Item = (u32, u16, f64)>) -> Csr {
+    let mut offsets = vec![0usize; n_precursors + 1];
+    let mut runs = Vec::new();
+    let mut rts = Vec::new();
+    for (pr, r, rt) in obs {
+        offsets[pr as usize + 1] += 1;
+        runs.push(r);
+        rts.push(rt);
+    }
+    for i in 0..n_precursors {
+        offsets[i + 1] += offsets[i];
+    }
+    (offsets, runs, rts)
+}
+
+/// Counts, into `counts`, the observations in `runs` per component of their run, in the order
+/// the components are first met; a run without a component is not counted.
+fn component_counts(counts: &mut Vec<(u32, usize)>, components: &[Option<u32>], runs: &[u16]) {
+    counts.clear();
+    for &r in runs {
+        let Some(c) = components[r as usize] else {
+            continue;
+        };
+        match counts.iter_mut().find(|e| e.0 == c) {
+            Some(e) => e.1 += 1,
+            None => counts.push((c, 1)),
+        }
+    }
 }
 
 fn find_components(

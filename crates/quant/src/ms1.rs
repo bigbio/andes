@@ -232,22 +232,7 @@ impl Ms1RunIndex {
     }
 
     pub fn max_in(&self, idx: usize, lo: f64, hi: f64) -> f32 {
-        let s = &self.scans[idx];
-        let peaks = &s.peaks;
-        let start = peaks.partition_point(|&(mz, _)| mz < lo);
-        if !s.mobility.is_empty() {
-            return slice_value(peaks, &s.mobility, start, hi, None).1;
-        }
-        let mut best = 0.0f32;
-        for &(mz, inten) in &peaks[start..] {
-            if mz > hi {
-                break;
-            }
-            if inten > best {
-                best = inten;
-            }
-        }
-        best
+        self.slice_in(idx, lo, hi, None).1
     }
 
     pub fn slice_in(&self, idx: usize, lo: f64, hi: f64, gate: Option<MobilityGate>) -> (f64, f32) {

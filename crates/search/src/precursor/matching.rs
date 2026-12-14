@@ -1,9 +1,10 @@
-use model::mass::{ISOTOPE, PROTON};
+use model::mass::ISOTOPE;
 use model::peptide::Peptide;
 use model::spectrum::Spectrum;
 use model::tolerance::PrecursorTolerance;
 
-use crate::precursor::calibration::adjusted_observed_neutral_mass;
+use crate::params::SearchParams;
+use crate::precursor::calibration::observed_neutral_mass;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MassError {
@@ -24,8 +25,7 @@ pub fn matches_precursor(
         return None;
     }
     let z = charge as f64;
-    let spectrum_neutral_obs =
-        adjusted_observed_neutral_mass(spectrum.precursor_mz * z - z * PROTON, shift_ppm);
+    let spectrum_neutral_obs = observed_neutral_mass(spectrum.precursor_mz, z, shift_ppm);
     let spectrum_neutral = spectrum_neutral_obs - (isotope_offset as f64) * ISOTOPE;
     let peptide_mass = peptide.mass();
     let mass_error_da = peptide_mass - spectrum_neutral;
@@ -71,12 +71,44 @@ pub fn dia_neutral_window(
 ) -> (f64, f64) {
     let z = charge as f64;
     let (lo_mz, hi_mz) = isolation_window_mz(spec, fallback_half_width);
-    let lo = adjusted_observed_neutral_mass(lo_mz * z - z * PROTON, shift_ppm);
-    let hi = adjusted_observed_neutral_mass(hi_mz * z - z * PROTON, shift_ppm);
+    let lo = observed_neutral_mass(lo_mz, z, shift_ppm);
+    let hi = observed_neutral_mass(hi_mz, z, shift_ppm);
     (
         lo - tolerance.left.as_da(lo),
         hi + tolerance.right.as_da(hi),
     )
+}
+
+/// Calls `f(lo, hi)` with each neutral-mass window the precursor of `spec` allows at charge
+/// `z`: under `--dia` the tolerance-widened isolation window ([`dia_neutral_window`]),
+/// otherwise one tolerance window around the observed neutral mass per isotope offset of
+/// `params.isotope_error_range`, in range order.
+pub(crate) fn for_each_precursor_neutral_window(
+    spec: &Spectrum,
+    z: u8,
+    params: &SearchParams,
+    shift_ppm: f64,
+    mut f: impl FnMut(f64, f64),
+) {
+    if params.dia {
+        let (lo, hi) = dia_neutral_window(
+            spec,
+            z,
+            &params.precursor_tolerance,
+            params.chimeric_isolation_halfwidth_da,
+            shift_ppm,
+        );
+        f(lo, hi);
+        return;
+    }
+    let obs = observed_neutral_mass(spec.precursor_mz, z as f64, shift_ppm);
+    for o in params.isotope_error_range.clone() {
+        let c = obs - (o as f64) * ISOTOPE;
+        f(
+            c - params.precursor_tolerance.left.as_da(c),
+            c + params.precursor_tolerance.right.as_da(c),
+        );
+    }
 }
 
 #[allow(
@@ -97,8 +129,8 @@ pub fn matches_isolation_window(
     }
     let z = charge as f64;
     let iso = (isotope_offset as f64) * ISOTOPE;
-    let neutral_lo = adjusted_observed_neutral_mass(lo_mz * z - z * PROTON, shift_ppm) - iso;
-    let neutral_hi = adjusted_observed_neutral_mass(hi_mz * z - z * PROTON, shift_ppm) - iso;
+    let neutral_lo = observed_neutral_mass(lo_mz, z, shift_ppm) - iso;
+    let neutral_hi = observed_neutral_mass(hi_mz, z, shift_ppm) - iso;
     let peptide_mass = peptide.mass();
     let tol_lo = tolerance.left.as_da(neutral_lo);
     let tol_hi = tolerance.right.as_da(neutral_hi);
@@ -124,6 +156,7 @@ pub fn matches_isolation_window(
 mod tests {
     use super::*;
     use model::amino_acid::set::AminoAcidSetBuilder;
+    use model::mass::PROTON;
     use model::tolerance::Tolerance;
 
     fn peptide() -> Peptide {

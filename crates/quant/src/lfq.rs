@@ -2,7 +2,7 @@ use model::mass::ISOTOPE;
 use model::Tolerance;
 
 use crate::ms1::Ms1RunIndex;
-use crate::xic::{cosine, find_peak, gaussian_smooth, integrate, savitzky_golay5};
+use crate::xic::{cosine, find_peak, integrate, smooth_trace};
 
 #[derive(Debug, Clone)]
 pub struct LfqParams {
@@ -75,14 +75,24 @@ pub fn quantify_decoy(
     )
 }
 
-fn quantify_at(
+/// The scans of the extraction window of a target, their retention times, and the traces of
+/// its isotopes over them.
+pub(crate) struct IsotopeTraces {
+    pub window: std::ops::Range<usize>,
+    pub rt: Vec<f64>,
+    pub traces: Vec<Vec<f32>>,
+}
+
+/// The traces of the first `n_isotopes` isotopes of `target` at `mono_mz` over the scans
+/// within `params.rt_window_s` of its anchor; `None` when the window holds no scan.
+pub(crate) fn isotope_traces(
     index: &Ms1RunIndex,
     target: &LfqTarget,
     mono_mz: f64,
+    n_isotopes: usize,
     params: &LfqParams,
-) -> Option<FeatureQuant> {
-    let n_iso = params.n_isotopes.max(1);
-    let z = target.charge.max(1) as f64;
+) -> Option<IsotopeTraces> {
+    let z = f64::from(target.charge.max(1));
     let window = index.scan_window(
         target.anchor_rt - params.rt_window_s,
         target.anchor_rt + params.rt_window_s,
@@ -90,21 +100,29 @@ fn quantify_at(
     if window.is_empty() {
         return None;
     }
-    let anchor_scan = index.nearest_scan(target.anchor_rt)?;
-    let anchor = anchor_scan.clamp(window.start, window.end - 1) - window.start;
     let rt: Vec<f64> = window.clone().map(|i| index.rt(i)).collect();
-
-    let traces: Vec<Vec<f32>> = (0..n_iso)
+    let traces: Vec<Vec<f32>> = (0..n_isotopes)
         .map(|k| {
             let mz = mono_mz + k as f64 * ISOTOPE / z;
             index.xic(mz, params.tol.as_da(mz), window.clone())
         })
         .collect();
+    Some(IsotopeTraces { window, rt, traces })
+}
 
-    let smooth = match params.gaussian_width_s {
-        Some(width) => gaussian_smooth(&rt, &traces[0], width),
-        None => savitzky_golay5(&traces[0]),
-    };
+fn quantify_at(
+    index: &Ms1RunIndex,
+    target: &LfqTarget,
+    mono_mz: f64,
+    params: &LfqParams,
+) -> Option<FeatureQuant> {
+    let n_iso = params.n_isotopes.max(1);
+    let IsotopeTraces { window, rt, traces } =
+        isotope_traces(index, target, mono_mz, n_iso, params)?;
+    let anchor_scan = index.nearest_scan(target.anchor_rt)?;
+    let anchor = anchor_scan.clamp(window.start, window.end - 1) - window.start;
+
+    let smooth = smooth_trace(&rt, &traces[0], params.gaussian_width_s);
     let peak = find_peak(&smooth, anchor, params.max_apex_climb)?;
     let mut apex_intensity = traces[0][peak.apex];
     if apex_intensity <= 0.0 {
@@ -121,16 +139,9 @@ fn quantify_at(
         .iter()
         .map(|t| integrate(&rt, t, peak.left, peak.right))
         .collect();
-    let mut n_found = 0u32;
-    for a in &isotope_areas {
-        if *a > 0.0 {
-            n_found += 1;
-        } else {
-            break;
-        }
-    }
-    let theo: Vec<f64> = target.envelope.iter().copied().take(n_iso).collect();
-    let cos = cosine(&isotope_areas, &theo) as f32;
+    let n_found = isotope_areas.iter().take_while(|a| **a > 0.0).count() as u32;
+    let theo = &target.envelope[..n_iso.min(target.envelope.len())];
+    let cos = cosine(&isotope_areas, theo) as f32;
     let traced: f64 = isotope_areas.iter().sum();
     if let Some(&theo_mono) = theo.first() {
         let theo_total: f64 = theo.iter().sum();

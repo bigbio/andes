@@ -91,12 +91,7 @@ impl SearchIndex {
             }
         }
         let db = build_search_db_for(target, decoy_prefix, strategy, seed, proteases);
-        Self {
-            has_alternative_entries: holds_alternative_entries(&db),
-            db,
-            decoy_prefix: norm,
-            decoy_suffix: decoy_suffix.map(str::to_string),
-        }
+        Self::from_prebuilt(db, decoy_prefix, decoy_suffix)
     }
 
     /// The index of a target + decoy database written by `andes database`: the proteins are
@@ -126,25 +121,6 @@ impl SearchIndex {
         ProteinDb {
             proteins: self.iter_target_proteins().cloned().collect(),
         }
-    }
-
-    pub fn peptide_has_target_match(&self, residues: &[u8]) -> bool {
-        for prot in self.iter_target_proteins() {
-            if Self::contains_subsequence(prot.sequence.as_slice(), residues) {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn contains_subsequence(haystack: &[u8], needle: &[u8]) -> bool {
-        if needle.is_empty() {
-            return true;
-        }
-        if needle.len() > haystack.len() {
-            return false;
-        }
-        haystack.windows(needle.len()).any(|w| w == needle)
     }
 
     pub fn concat(&self, other: &SearchIndex) -> SearchIndex {
@@ -245,24 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn peptide_has_target_match_finds_substring() {
-        let target = ProteinDb {
-            proteins: vec![Protein {
-                accession: "P1".into(),
-                description: "".into(),
-                sequence: b"MABCDEFGHIK".to_vec(),
-                annotation: None,
-            }],
-        };
-        let idx = SearchIndex::from_target_db(&target, "XXX");
-        assert!(
-            idx.peptide_has_target_match(b"BCDEF"),
-            "BCDEF should be found as a substring of the target protein"
-        );
-    }
-
-    #[test]
-    fn peptide_has_target_match_misses_when_only_in_decoy() {
+    fn reverse_strategy_reverses_the_decoy_between_its_terminal_residues() {
         let target = ProteinDb {
             proteins: vec![Protein {
                 accession: "P1".into(),
@@ -279,27 +238,6 @@ mod tests {
             DEFAULT_DECOY_SEED,
         );
         assert_eq!(idx.db.proteins[1].sequence, b"MIHGFEDCBAK");
-        assert!(
-            !idx.peptide_has_target_match(b"IHGFE"),
-            "IHGFE is only in the decoy sequence and should not match any target protein"
-        );
-    }
-
-    #[test]
-    fn peptide_has_target_match_empty_peptide_matches_any_target_protein() {
-        let target = ProteinDb {
-            proteins: vec![Protein {
-                accession: "P1".into(),
-                description: "".into(),
-                sequence: b"MABCDEFGHIK".to_vec(),
-                annotation: None,
-            }],
-        };
-        let idx = SearchIndex::from_target_db(&target, "XXX");
-        assert!(
-            idx.peptide_has_target_match(b""),
-            "empty peptide is trivially a substring of any target protein"
-        );
     }
 
     #[test]

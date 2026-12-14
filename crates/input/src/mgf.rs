@@ -19,7 +19,9 @@ impl<R: BufRead> MgfReader<R> {
         }
     }
 
-    fn next_significant_line(&mut self) -> Result<Option<String>, MgfParseError> {
+    /// Reads up to the next line that is neither blank nor a `#` comment, leaving it in
+    /// `self.buf` (read it trimmed with [`Self::line`]); `false` at end of input.
+    fn next_significant_line(&mut self) -> Result<bool, MgfParseError> {
         loop {
             self.buf.clear();
             let n = self
@@ -30,15 +32,20 @@ impl<R: BufRead> MgfReader<R> {
                     source,
                 })?;
             if n == 0 {
-                return Ok(None);
+                return Ok(false);
             }
             self.line_no += 1;
             let trimmed = self.buf.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            return Ok(Some(trimmed.to_string()));
+            return Ok(true);
         }
+    }
+
+    /// The line [`Self::next_significant_line`] read, trimmed.
+    fn line(&self) -> &str {
+        self.buf.trim()
     }
 }
 
@@ -46,16 +53,16 @@ impl<R: BufRead> Iterator for MgfReader<R> {
     type Item = Result<Spectrum, MgfParseError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let begin_line = match self.next_significant_line() {
-            Ok(None) => return None,
-            Ok(Some(line)) => line,
+        match self.next_significant_line() {
+            Ok(false) => return None,
+            Ok(true) => {}
             Err(e) => return Some(Err(e)),
-        };
+        }
 
-        if begin_line != "BEGIN IONS" {
+        if self.line() != "BEGIN IONS" {
             return Some(Err(MgfParseError::ExpectedBeginIons {
                 line: self.line_no,
-                got: begin_line,
+                got: self.line().to_string(),
             }));
         }
 
@@ -71,26 +78,29 @@ impl<R: BufRead> Iterator for MgfReader<R> {
         let mut peaks: Vec<(f64, f32)> = Vec::new();
 
         loop {
-            let line = match self.next_significant_line() {
-                Ok(None) => {
+            match self.next_significant_line() {
+                Ok(false) => {
                     return Some(Err(MgfParseError::UnterminatedSpectrum {
                         line: begin_line_no,
                     }));
                 }
-                Ok(Some(l)) => l,
+                Ok(true) => {}
                 Err(e) => return Some(Err(e)),
-            };
+            }
+            let line = self.line();
 
             if line == "END IONS" {
                 break;
             }
 
             if let Some(eq) = line.find('=') {
-                let key = line[..eq].to_ascii_uppercase();
-                let value = line[eq + 1..].trim().to_string();
-                match key.as_str() {
-                    "TITLE" => title = value,
-                    "PEPMASS" => match parse_pepmass(&value) {
+                let key = &line[..eq];
+                let value = line[eq + 1..].trim();
+                let is = |name: &str| key.eq_ignore_ascii_case(name);
+                if is("TITLE") {
+                    title = value.to_string();
+                } else if is("PEPMASS") {
+                    match parse_pepmass(value) {
                         Ok((mz, intensity)) => {
                             precursor_mz = Some(mz);
                             precursor_intensity = intensity;
@@ -98,11 +108,12 @@ impl<R: BufRead> Iterator for MgfReader<R> {
                         Err(()) => {
                             return Some(Err(MgfParseError::BadPepmass {
                                 line: self.line_no,
-                                got: value,
+                                got: value.to_string(),
                             }))
                         }
-                    },
-                    "CHARGE" => match parse_charge(&value) {
+                    }
+                } else if is("CHARGE") {
+                    match parse_charge(value) {
                         Ok(z) => {
                             precursor_charge = z
                                 .and_then(|z| model::spectrum::known_precursor_charge(i64::from(z)))
@@ -110,34 +121,31 @@ impl<R: BufRead> Iterator for MgfReader<R> {
                         Err(ChargeError::Malformed) => {
                             return Some(Err(MgfParseError::BadCharge {
                                 line: self.line_no,
-                                got: value,
+                                got: value.to_string(),
                             }))
                         }
                         Err(ChargeError::Negative) => {
                             return Some(Err(MgfParseError::NegativeCharge {
                                 line: self.line_no,
-                                got: value,
+                                got: value.to_string(),
                             }))
                         }
-                    },
-                    "RTINSECONDS" => {
-                        rt_seconds = value.parse().ok();
                     }
-                    "SCANS" => {
-                        scan = value.parse().ok();
-                    }
-                    _ => {}
+                } else if is("RTINSECONDS") {
+                    rt_seconds = value.parse().ok();
+                } else if is("SCANS") {
+                    scan = value.parse().ok();
                 }
                 continue;
             }
 
-            match parse_peak(&line) {
+            match parse_peak(line) {
                 Ok(Some((mz, intensity))) => peaks.push((mz, intensity)),
                 Ok(None) => {}
                 Err(()) => {
                     return Some(Err(MgfParseError::BadPeak {
                         line: self.line_no,
-                        got: line,
+                        got: line.to_string(),
                     }))
                 }
             }
@@ -152,7 +160,7 @@ impl<R: BufRead> Iterator for MgfReader<R> {
             }
         };
 
-        peaks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        crate::sort_peaks_by_mz(&mut peaks);
 
         let scan = scan
             .or_else(|| scan_from_title(&title))
@@ -166,11 +174,7 @@ impl<R: BufRead> Iterator for MgfReader<R> {
             rt_seconds,
             scan,
             peaks,
-            activation_method: None,
-            isolation_lower_offset: None,
-            isolation_upper_offset: None,
-            isolation_target_mz: None,
-            mobility_window: None,
+            ..Default::default()
         }))
     }
 }

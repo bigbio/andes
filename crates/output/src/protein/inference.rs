@@ -98,22 +98,19 @@ struct Side {
     family_group: HashMap<String, usize>,
 }
 
+/// Groups the families of `rows` by parsimony. `rows` holds each peptide once, in ascending
+/// order, with its best score and all its families, as `infer_protein_groups` merges them.
 fn parsimony(rows: Vec<(String, f64, BTreeSet<String>)>) -> Side {
-    let mut best: BTreeMap<String, (f64, BTreeSet<String>)> = BTreeMap::new();
-    for (pep, score, fams) in rows {
-        let e = best
-            .entry(pep)
-            .or_insert_with(|| (f64::NEG_INFINITY, BTreeSet::new()));
-        e.0 = e.0.max(score);
-        e.1.extend(fams);
-    }
-    let peptides: Vec<String> = best.keys().cloned().collect();
-    let scores: Vec<f64> = best.values().map(|v| v.0).collect();
+    debug_assert!(rows.windows(2).all(|w| w[0].0 < w[1].0));
+    let mut peptides: Vec<String> = Vec::with_capacity(rows.len());
+    let mut scores: Vec<f64> = Vec::with_capacity(rows.len());
     let mut fam_peps: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    for (i, (_, fams)) in best.values().enumerate() {
+    for (i, (pep, score, fams)) in rows.into_iter().enumerate() {
         for f in fams {
-            fam_peps.entry(f.clone()).or_default().insert(i);
+            fam_peps.entry(f).or_default().insert(i);
         }
+        peptides.push(pep);
+        scores.push(score);
     }
     let mut by_set: BTreeMap<BTreeSet<usize>, Vec<String>> = BTreeMap::new();
     for (f, s) in fam_peps {
@@ -307,6 +304,27 @@ const PSMS_PER_PASS: usize = 1 << 20;
 /// PSM of a study (tens of millions on a 669-run TMT study).
 const ROWS_PER_PASS: usize = 1 << 16;
 
+/// The family of accession `acc`: the family of its entry's origin, else the entry's accession,
+/// else `acc` itself when the index has no such entry.
+fn family_of<'a>(proteins: &HashMap<&str, &'a Protein>, acc: &'a str) -> &'a str {
+    proteins.get(acc).map_or(acc, |p| {
+        p.origin()
+            .map_or(p.accession.as_str(), |o| o.family.as_ref())
+    })
+}
+
+/// The target accession of decoy accession `acc`: `acc` without the decoy `prefix`, else without
+/// the decoy `suffix`, else `acc` unchanged.
+fn target_accession<'a>(acc: &'a str, prefix: &str, suffix: Option<&str>) -> &'a str {
+    if let Some(t) = acc.strip_prefix(prefix) {
+        return t;
+    }
+    match suffix {
+        Some(s) => acc.strip_suffix(s).unwrap_or(acc),
+        None => acc,
+    }
+}
+
 /// Infers protein groups and their q-values by picked target-decoy competition
 /// [cite:savitski2015_picked_fdr].
 pub fn infer_protein_groups(
@@ -321,25 +339,8 @@ pub fn infer_protein_groups(
         .iter()
         .map(|p| (p.accession.as_str(), p))
         .collect();
-    let family_of = |acc: &str| -> String {
-        proteins.get(acc).map_or_else(
-            || acc.to_string(),
-            |p| {
-                p.origin()
-                    .map_or_else(|| p.accession.clone(), |o| o.family.to_string())
-            },
-        )
-    };
     let prefix = format!("{}_", idx.decoy_prefix);
-    let target_of = |acc: &str| -> String {
-        if let Some(t) = acc.strip_prefix(&prefix) {
-            return t.to_string();
-        }
-        match idx.decoy_suffix.as_deref() {
-            Some(s) => acc.strip_suffix(s).unwrap_or(acc).to_string(),
-            None => acc.to_string(),
-        }
-    };
+    let decoy_suffix = idx.decoy_suffix.as_deref();
     let knockoff = |acc: &str| proteins.get(acc).is_some_and(|p| p.is_knockoff());
     let rows = |map: &HashMap<String, PercolatorPsm>, decoy: bool| {
         let mut best: HashMap<String, (f64, BTreeSet<String>)> = HashMap::new();
@@ -358,9 +359,15 @@ pub fn infer_protein_groups(
                         .split(';')
                         .filter(|a| !a.is_empty())
                         .filter(|a| decoy || !idx.is_decoy_accession(a))
-                        .map(|a| if decoy { target_of(a) } else { a.to_string() })
+                        .map(|a| {
+                            if decoy {
+                                target_accession(a, &prefix, decoy_suffix)
+                            } else {
+                                a
+                            }
+                        })
                         .filter(|a| !knockoff(a))
-                        .map(|a| family_of(&a))
+                        .map(|a| family_of(&proteins, a).to_string())
                         .collect();
                     (!fams.is_empty()).then(|| (peptide_key(&p.peptide), score, fams))
                 })
@@ -412,9 +419,10 @@ pub fn infer_protein_groups(
         (&pep_index, &pep_owner),
         &accepted,
         &|a: &str, g: usize| {
-            !knockoff(a)
-                && !idx.is_decoy_accession(a)
-                && target.groups[g].families.contains(&family_of(a))
+            !knockoff(a) && !idx.is_decoy_accession(a) && {
+                let family = family_of(&proteins, a);
+                target.groups[g].families.iter().any(|f| f == family)
+            }
         },
     );
 

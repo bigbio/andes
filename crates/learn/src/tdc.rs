@@ -171,8 +171,8 @@ impl Selector<'_> {
     fn walk_bucket(
         &self,
         b: usize,
-        mut targets: u64,
-        mut decoys: u64,
+        targets: u64,
+        decoys: u64,
         pass: &impl Fn(f64) -> bool,
     ) -> Option<(u64, f64)> {
         let (mut t, mut d): (Vec<u64>, Vec<u64>) = self
@@ -204,59 +204,26 @@ impl Selector<'_> {
         t.par_sort_unstable();
         d.par_sort_unstable();
         let mut hit = None;
-        let (mut i, mut j) = (t.len(), d.len());
-        while i > 0 || j > 0 {
-            let from_t = j == 0 || (i > 0 && t[i - 1] >= d[j - 1]);
-            let v = if from_t {
-                from_key64(t[i - 1])
-            } else {
-                from_key64(d[j - 1])
-            };
-            if from_t {
-                targets += 1;
-                i -= 1;
-            } else {
-                decoys += 1;
-                j -= 1;
-            }
-            while i > 0 && from_key64(t[i - 1]) == v {
-                targets += 1;
-                i -= 1;
-            }
-            while j > 0 && from_key64(d[j - 1]) == v {
-                decoys += 1;
-                j -= 1;
-            }
-            let f = (decoys as f64 / targets.max(1) as f64).min(1.0);
+        walk_groups(&t, &d, targets, decoys, |targets, v, f| {
             if pass(f) {
                 hit = Some((targets, v));
             }
-        }
+        });
         hit
     }
 }
 
-fn tdc_cut_sorted(
-    scores: &[f64],
-    is_decoy: &[bool],
-    fdr: f64,
-    skip_decoys_plus_one: bool,
-) -> TdcCut {
-    let mut t: Vec<u64> = Vec::new();
-    let mut d: Vec<u64> = Vec::new();
-    for (&s, &dd) in scores.iter().zip(is_decoy) {
-        if dd {
-            d.push(order_key64(s));
-        } else {
-            t.push(order_key64(s));
-        }
-    }
-    radix_sort_u64(&mut t);
-    radix_sort_u64(&mut d);
-    let mut decoys: u64 = if skip_decoys_plus_one { 0 } else { 1 };
-    let mut targets: u64 = 0;
-    let mut below = 0u64;
-    let mut at_most = None;
+/// Walks the target keys `t` and decoy keys `d` (each ascending) merged from the highest score
+/// down, one group of tied scores at a time. After counting a group into `targets` and `decoys`,
+/// calls `group(targets, score, fdr)` with the group's score and the decoy-to-target ratio
+/// capped at 1.
+fn walk_groups(
+    t: &[u64],
+    d: &[u64],
+    mut targets: u64,
+    mut decoys: u64,
+    mut group: impl FnMut(u64, f64, f64),
+) {
     let (mut i, mut j) = (t.len(), d.len());
     while i > 0 || j > 0 {
         let from_t = j == 0 || (i > 0 && t[i - 1] >= d[j - 1]);
@@ -281,13 +248,38 @@ fn tdc_cut_sorted(
             j -= 1;
         }
         let f = (decoys as f64 / targets.max(1) as f64).min(1.0);
+        group(targets, v, f);
+    }
+}
+
+fn tdc_cut_sorted(
+    scores: &[f64],
+    is_decoy: &[bool],
+    fdr: f64,
+    skip_decoys_plus_one: bool,
+) -> TdcCut {
+    let mut t: Vec<u64> = Vec::new();
+    let mut d: Vec<u64> = Vec::new();
+    for (&s, &dd) in scores.iter().zip(is_decoy) {
+        if dd {
+            d.push(order_key64(s));
+        } else {
+            t.push(order_key64(s));
+        }
+    }
+    radix_sort_u64(&mut t);
+    radix_sort_u64(&mut d);
+    let decoys: u64 = if skip_decoys_plus_one { 0 } else { 1 };
+    let mut below = 0u64;
+    let mut at_most = None;
+    walk_groups(&t, &d, 0, decoys, |targets, v, f| {
         if f < fdr {
             below = targets;
         }
         if f <= fdr {
             at_most = Some(v);
         }
-    }
+    });
     TdcCut {
         below: below as usize,
         at_most,
@@ -328,8 +320,7 @@ pub fn mix_max_q(scores: &[f64], is_decoy: &[bool], pi0: f64) -> Vec<f64> {
         return tdc_q(scores, is_decoy, false);
     }
     let n = scores.len();
-    let order = descending_order(scores);
-    let combined: Vec<(f64, bool)> = order.iter().map(|&i| (scores[i], !is_decoy[i])).collect();
+    let (order, combined) = crate::pep::combined_desc(scores, is_decoy);
     let (h_w, h_z) = crate::pep::mix_max_counts(&combined);
     let mut q = vec![0.0f64; n];
     let mut n_z: i64 = 1;

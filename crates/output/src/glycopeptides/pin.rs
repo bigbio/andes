@@ -15,8 +15,9 @@ use glyco::psm::{
 use glyco::hybrid::Source;
 
 use crate::percolator::enzyme::enzyme_features;
-use crate::pin::{psm_feature_values, FeatureFmt};
-use crate::rows::RowContext;
+use crate::pin::{
+    psm_feature_values, spec_stem, write_accessions, write_double, write_feature_value, write_mass,
+};
 use search::glycopeptides::{FullGlycoPsm, GlycoSpectrumResult};
 use search::precursor::monoisotopic::MonoCorrection;
 
@@ -86,9 +87,8 @@ fn write_glyco_psm_row<W: Write>(
     let psm = &hit.psm;
     let key = &hit.glycan_key;
 
-    let ctx = RowContext::new(spec, cand, search_index);
-    let scan = ctx.scan;
-    let spec_id = format!("{}_glyco_{}_{}", ctx.spec_id, scan, row_idx + 1);
+    let stem = spec_stem(spec);
+    let scan = spec.scan.unwrap_or(0);
 
     let label: i32 = if cand.is_decoy { -1 } else { 1 };
 
@@ -108,11 +108,15 @@ fn write_glyco_psm_row<W: Write>(
     let dm = adjusted_exp_mz - theo_mz;
     let absdm = dm.abs();
 
-    write!(writer, "{spec_id}\t{label}\t{scan}\t")?;
+    write!(
+        writer,
+        "{stem}_glyco_{scan}_{}\t{label}\t{scan}\t",
+        row_idx + 1
+    )?;
     write_mass(writer, exp_mass)?;
     writer.write_all(b"\t")?;
     write_mass(writer, calc_mass)?;
-    write!(writer, "\t{}", crate::pin::spec_id_run(&ctx.spec_id))?;
+    write!(writer, "\t{}", crate::pin::spec_id_run(&stem))?;
     if glyco_col_kept("mass") {
         writer.write_all(b"\t")?;
         write_double(writer, mass)?;
@@ -146,11 +150,7 @@ fn write_glyco_psm_row<W: Write>(
             continue;
         }
         writer.write_all(b"\t")?;
-        match fmt {
-            FeatureFmt::Int => write!(writer, "{}", value.round() as i64)?,
-            FeatureFmt::Fixed6 => write!(writer, "{value:.6}")?,
-            FeatureFmt::Double => write_double(writer, value)?,
-        }
+        write_feature_value(writer, value, fmt)?;
     }
 
     let is_glycan_db: u8 = if key.glycan_source == Source::Db {
@@ -232,11 +232,7 @@ fn write_glyco_psm_row<W: Write>(
     };
     write!(writer, "\t{}{}", cand.peptide, glycan_tag)?;
 
-    for &cidx in &psm.candidate_idxs {
-        let cand_for_acc = &candidates[cidx as usize];
-        let accession = crate::rows::resolve_accession(cand_for_acc, search_index);
-        write!(writer, "\t{accession}")?;
-    }
+    write_accessions(writer, &psm.candidate_idxs, candidates, search_index)?;
     writeln!(writer)
 }
 
@@ -457,83 +453,6 @@ pub fn write_glyco_pin_to<W: Write>(
 fn write_double_tab<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
     writer.write_all(b"\t")?;
     write_double(writer, v)
-}
-
-fn write_mass<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
-    if !v.is_finite() || v == 0.0 {
-        return writer.write_all(b"0");
-    }
-    let mut buf = [0u8; 32];
-    let len = {
-        let mut cursor = &mut buf[..];
-        write!(cursor, "{v:.6}")?;
-        32 - cursor.len()
-    };
-    write_trim_fixed(writer, &buf[..len])
-}
-
-fn write_double<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
-    if v.is_nan() || v.is_infinite() || v == 0.0 {
-        return writer.write_all(b"0");
-    }
-    let mut buf = [0u8; 32];
-    let abs = v.abs();
-    if !(1e-4..1e6).contains(&abs) {
-        let len = {
-            let mut cursor = &mut buf[..];
-            write!(cursor, "{v:.5e}")?;
-            32 - cursor.len()
-        };
-        write_trim_scientific(writer, &buf[..len])
-    } else {
-        let digits_before_decimal = abs.log10().floor() as i32 + 1;
-        let decimal_places = (6 - digits_before_decimal).max(0) as usize;
-        let len = {
-            let mut cursor = &mut buf[..];
-            write!(cursor, "{v:.decimal_places$}")?;
-            32 - cursor.len()
-        };
-        write_trim_fixed(writer, &buf[..len])
-    }
-}
-
-fn write_trim_fixed<W: Write>(writer: &mut W, s: &[u8]) -> io::Result<()> {
-    if !s.contains(&b'.') {
-        return writer.write_all(s);
-    }
-    let mut end = s.len();
-    while end > 0 && s[end - 1] == b'0' {
-        end -= 1;
-    }
-    if end > 0 && s[end - 1] == b'.' {
-        end -= 1;
-    }
-    writer.write_all(&s[..end])
-}
-
-fn write_trim_scientific<W: Write>(writer: &mut W, s: &[u8]) -> io::Result<()> {
-    let pos = match s.iter().position(|&b| b == b'e') {
-        Some(p) => p,
-        None => return writer.write_all(s),
-    };
-    let mantissa = &s[..pos];
-    let exp_part = &s[pos + 1..];
-    let mantissa_end = if mantissa.contains(&b'.') {
-        let mut end = mantissa.len();
-        while end > 0 && mantissa[end - 1] == b'0' {
-            end -= 1;
-        }
-        if end > 0 && mantissa[end - 1] == b'.' {
-            end -= 1;
-        }
-        end
-    } else {
-        mantissa.len()
-    };
-    writer.write_all(&mantissa[..mantissa_end])?;
-    let exp_str = std::str::from_utf8(exp_part).unwrap_or("0");
-    let exp_val: i32 = exp_str.parse().unwrap_or(0);
-    write!(writer, "e{exp_val:+03}")
 }
 
 #[cfg(test)]

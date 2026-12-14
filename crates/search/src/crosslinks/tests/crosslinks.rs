@@ -356,7 +356,10 @@ fn a_link_site_only_a_decoy_protein_carries_stays_a_decoy() {
     let p = &t.peptides()[0];
     let n = p.sites.iter().find(|s| s.n_term).unwrap();
     let k = p.sites.iter().find(|s| !s.n_term).unwrap();
-    assert!(p.is_decoy_at(n), "only the decoy protein has the N-terminus");
+    assert!(
+        p.is_decoy_at(n),
+        "only the decoy protein has the N-terminus"
+    );
     assert!(!p.is_decoy_at(k));
     assert!(!p.is_decoy);
     let only_decoy = XlCandidates::from_candidates_with(
@@ -378,6 +381,31 @@ fn a_link_site_only_a_decoy_protein_carries_stays_a_decoy() {
     let p = &both.peptides()[0];
     assert!(p.target_sites.is_none());
     assert!(p.sites.iter().all(|s| !p.is_decoy_at(s)));
+}
+
+#[test]
+fn a_link_on_the_last_residue_is_reported_only_where_the_peptide_ends_the_protein() {
+    let cand = |protein: usize, start: usize, c_term: bool| Candidate {
+        peptide: pep(b"AKLLK"),
+        protein_index: protein,
+        start_offset_in_protein: start,
+        is_decoy: false,
+        is_protein_n_term: false,
+        is_protein_c_term: c_term,
+    };
+    let t = XlCandidates::from_candidates(
+        vec![cand(0, 20, true), cand(1, 7, false)],
+        &Crosslinker::dsso(),
+    );
+    assert_eq!(t.peptides().len(), 1);
+    let p = &t.peptides()[0];
+    let at = |pos: usize| p.sites.iter().find(|s| s.pos == pos && !s.n_term).unwrap();
+    assert_eq!(
+        p.occurrences_at(at(4)),
+        &[(0, 20)],
+        "K5 links only at P0's C-terminus"
+    );
+    assert_eq!(p.occurrences_at(at(1)), &[(0, 20), (1, 7)]);
 }
 
 #[test]

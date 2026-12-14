@@ -120,10 +120,14 @@ impl XlPeptide {
         }
     }
 
+    /// The occurrences of the peptide where a link at `site` can be: the protein N-terminal ones
+    /// for an N-terminal site, the protein C-terminal ones for a C-terminal site and for a side
+    /// chain on the last residue (a linked lysine blocks cleavage, so it ends a peptide only at a
+    /// protein C-terminus: `xl::sites::link_sites`), every occurrence otherwise.
     pub fn occurrences_at(&self, site: &LinkSite) -> &[(u32, u32)] {
         if site.n_term {
             &self.n_term_occurrences
-        } else if site.c_term {
+        } else if site.c_term || site.pos + 1 == self.peptide.residues.len() {
             &self.c_term_occurrences
         } else {
             &self.occurrences

@@ -16,6 +16,7 @@ use xl::crosslinker::{LinkForm, MAX_STUBS};
 use xl::decoy::PairClass;
 use xl::fdr::ClassCounts;
 use xl::rollup::{as_items, class_fdr, split_q_values, Group, Item, LinkClass};
+use xl::sites::LinkSite;
 
 pub(crate) struct XlRun {
     pub linker: Crosslinker,
@@ -175,16 +176,39 @@ fn features(r: &XlSpectrumResult, c: &Csm, table: &XlCandidates) -> Vec<f64> {
 fn accessions<'a>(
     h: &PeptideHit,
     p: &XlPeptide,
-    occurrences: &[(u32, u32)],
     prepared: &'a PreparedSearch,
 ) -> Vec<(u32, &'a str)> {
-    let found = |pi: u32| prepared.idx.db.proteins.get(pi as usize);
-    accessions_of(
-        occurrences
-            .iter()
-            .filter_map(|&(pi, start)| Some((start, found(pi)?.accession.as_str()))),
-        p.is_decoy_at(&h.site),
+    site_accessions(
+        p,
+        &h.site,
+        |pi| {
+            prepared
+                .idx
+                .db
+                .proteins
+                .get(pi as usize)
+                .map(|pr| pr.accession.as_str())
+        },
         |acc| prepared.idx.is_decoy_accession(acc),
+    )
+}
+
+/// The `(start, accession)` that a match of `p` linked at `site` names in the PIN `Proteins`
+/// column and the residue-pair and protein-pair keys: the occurrences that can carry the link
+/// (`XlPeptide::occurrences_at`), of the site's own kind ([`accessions_of`]). `accession` maps
+/// a protein index to its accession.
+fn site_accessions<'a>(
+    p: &XlPeptide,
+    site: &LinkSite,
+    accession: impl Fn(u32) -> Option<&'a str>,
+    is_decoy_accession: impl Fn(&str) -> bool,
+) -> Vec<(u32, &'a str)> {
+    accessions_of(
+        p.occurrences_at(site)
+            .iter()
+            .filter_map(|&(pi, start)| Some((start, accession(pi)?))),
+        p.is_decoy_at(site),
+        is_decoy_accession,
     )
 }
 
@@ -273,9 +297,9 @@ pub(crate) fn write_xl_pin(
             bare(pb),
             c.beta.site.pos + 1
         ));
-        let prots: Vec<&str> = accessions(&c.alpha, pa, &pa.occurrences, prepared)
+        let prots: Vec<&str> = accessions(&c.alpha, pa, prepared)
             .into_iter()
-            .chain(accessions(&c.beta, pb, &pb.occurrences, prepared))
+            .chain(accessions(&c.beta, pb, prepared))
             .map(|(_, a)| a)
             .collect();
         row.push(prots.join("\t"));
@@ -288,7 +312,7 @@ pub(crate) fn write_xl_pin(
 
 fn rp_side(h: &PeptideHit, table: &XlCandidates, prepared: &PreparedSearch) -> String {
     let p = &table.peptides()[h.pep as usize];
-    let mut v: Vec<String> = accessions(h, p, p.occurrences_at(&h.site), prepared)
+    let mut v: Vec<String> = accessions(h, p, prepared)
         .into_iter()
         .map(|(start, acc)| format!("{acc}:{}", start as usize + h.site.pos + 1))
         .collect();
@@ -299,7 +323,7 @@ fn rp_side(h: &PeptideHit, table: &XlCandidates, prepared: &PreparedSearch) -> S
 
 fn ppi_side(h: &PeptideHit, table: &XlCandidates, prepared: &PreparedSearch) -> String {
     let p = &table.peptides()[h.pep as usize];
-    let mut v: Vec<&str> = accessions(h, p, p.occurrences_at(&h.site), prepared)
+    let mut v: Vec<&str> = accessions(h, p, prepared)
         .into_iter()
         .map(|(_, a)| a)
         .collect();

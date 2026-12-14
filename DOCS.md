@@ -2114,8 +2114,10 @@ title), with `spec_id` (the PIN's), `scan` and `rt_s`. Further columns:
   `q_value`;
 - `formula_c`, `formula_h`, `formula_n`, `formula_o` and `formula_s`;
 - per peptide (`alpha_` and `beta_`): `peptide` (bare), `peptidoform` (with its
-  modifications), the 1-based `site`, `site_kind`, `site_margin`, `proteins` (joined by `;`),
-  `decoy` and `score`;
+  modifications), the 1-based `site`, `site_kind`, `site_margin`, `proteins` (every protein
+  of the peptide, target and decoy, joined by `;`), `decoy` and `score`. The `residue_pair`
+  and `protein_pair` keys and the PIN's `Proteins` column name only the proteins that can carry
+  the link at its site and are of the site's kind (a target protein for a target site);
 - `residue_pair` and `protein_pair` with their q-values (`residue_pair_q`, and
   `protein_pair_q` for inter-protein links).
 

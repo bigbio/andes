@@ -3,7 +3,6 @@
 //! child modules.
 
 mod accumulator;
-mod competition_pass;
 use accumulator::MmapAccumulator;
 pub(crate) mod coisolation;
 mod dedup;
@@ -478,10 +477,6 @@ mod feature_tests;
 #[cfg(test)]
 #[path = "engine/tests/dedup.rs"]
 mod dedup_tests;
-
-#[cfg(test)]
-#[path = "engine/tests/competition.rs"]
-mod competition_tests;
 
 #[derive(Debug, Default, Clone, Copy)]
 struct RefTracker {

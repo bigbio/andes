@@ -84,10 +84,6 @@ pub struct PsmFeatures {
     pub open_loc_margin: f32,
     pub open_delta: f32,
     pub open_used_shift: bool,
-    pub competition_class: u8,
-    pub competition_posterior: f32,
-    pub competition_class_margin: f32,
-    pub competition_evidence: f32,
 }
 
 pub const TAILOR_MIN_CANDIDATES: u32 = 100;

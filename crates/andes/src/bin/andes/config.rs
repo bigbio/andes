@@ -77,7 +77,6 @@ pub struct SearchCfg {
     pub open_search_delta: Option<String>,
     pub open_search_top_k: Option<u32>,
     pub open_search_fdr: Option<String>,
-    pub competitive_scoring: Option<bool>,
     pub optimize: Option<bool>,
     pub optimize_sample: Option<usize>,
 }

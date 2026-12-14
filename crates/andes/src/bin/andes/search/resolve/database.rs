@@ -51,7 +51,6 @@ pub(crate) fn load_search_database(
         &uniprot_opts,
         usize::from(cli.db.graph_max_alterations),
     )?;
-    let is_graph = loaded.format == input::DatabaseFormat::ProteinGraph;
     let target_db = loaded.db;
     if let Some(peff) = &loaded.peff {
         log_claims("PEFF", &peff.claims);
@@ -180,7 +179,6 @@ pub(crate) fn load_search_database(
             proteases,
             decoy_strategy,
             decoy_key: Some(settings.decoy_key),
-            is_graph,
         });
     }
     if decoy_strategy == search::decoy::DecoyStrategy::Mutate
@@ -253,7 +251,6 @@ pub(crate) fn load_search_database(
         proteases,
         decoy_strategy,
         decoy_key,
-        is_graph,
     })
 }
 

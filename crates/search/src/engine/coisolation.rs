@@ -579,7 +579,6 @@ pub(crate) fn search_secondary(
             mass_competition_evidence: f.mass_competition_evidence,
             candidate_rank_entropy: f.candidate_rank_entropy,
             listwise_score_gap: f.listwise_score_gap,
-            competition_margin: 0.0,
         });
         f
     };

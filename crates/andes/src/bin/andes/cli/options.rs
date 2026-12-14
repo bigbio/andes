@@ -278,14 +278,6 @@ pub(crate) struct SearchArgs {
           help_heading = H_SEARCH, value_parser = Listed::new(OPEN_FDR_MODES, parse_open_fdr))]
     pub(crate) open_search_fdr: OpenFdrMode,
 
-    /// Score reference, variant, PTM and open-shift explanations against each other per scan
-    ///
-    /// A pgatk graph database enables this automatically. For other databases this flag
-    /// adds the same per-spectrum competition; the winning explanation contributes a
-    /// class-margin term to RawScore.
-    #[arg(long, hide_short_help = true, help_heading = H_SEARCH)]
-    pub(crate) competitive_scoring: bool,
-
     /// Parameter search: grid precursor tolerance, top-N and charge on a sample, then run
     #[arg(long, hide_short_help = true, help_heading = H_SEARCH)]
     pub(crate) optimize: bool,

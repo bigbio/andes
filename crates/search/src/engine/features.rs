@@ -635,10 +635,6 @@ pub(crate) fn compute_psm_features_with_edge(
         open_loc_margin: 0.0,
         open_delta: 0.0,
         open_used_shift: false,
-        competition_class: 0,
-        competition_posterior: 0.0,
-        competition_class_margin: 0.0,
-        competition_evidence: 0.0,
     }
 }
 

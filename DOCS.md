@@ -84,7 +84,6 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--open-search-delta` (advanced) | Da | `-100..300` | `MIN..MAX in Da, contains 0, width <= 2000` | Mass-offset window for --open-search, as MIN..MAX in Da [default: -100..300] | — |
 | `--open-search-top-k` (advanced) | count | `100` | — | Candidates scored per spectrum under --open-search [default: 100] | — |
 | `--open-search-fdr` (advanced) | — | `global` | `global \| offset` | FDR for --open-search: one q for the run, or conditioned on the offset group (needs --rescore) | — |
-| `--competitive-scoring` (advanced) | — | *(off)* | — | Score reference, variant, PTM and open-shift explanations against each other per scan A pgatk graph database enables this automatically. For other databases this flag adds the same per-spectrum competition; the winning explanation contributes a class-margin term to RawScore. | — |
 | `--optimize` (advanced) | — | *(off)* | — | Parameter search: grid precursor tolerance, top-N and charge on a sample, then run | — |
 | `--max-missed-cleavages` (advanced) | count | `2` | — | Missed cleavages per peptide (not applied to a non-specific digest) --glyco raises the value to 3 unless it is given on the command line or in --config. | `Java -maxMissedCleavages 2` |
 | `--enzyme-specificity` (advanced) | — | `fully` | `non-specific \| semi \| fully` | Peptide ends that must be cleavage sites | `Java -ntt` |
@@ -530,10 +529,9 @@ variant peptides to their canonical protein.
 | `--graph-max-alterations` | 1..8 | `1` | With a graph database, also materialise non-overlapping phased combinations from `carriers.parquet` for each `(sample, phase_set, haplotype)`. Frameshift/stop-gain/stop-loss alterations terminate a haplotype, as in pgatk's `export-fasta`. The search space grows faster than the single-alteration database. |
 
 The graph's `sites.parquet` is schema-v1 reserved and empty; andes logs its row count but
-does not yet map those names to modification masses. A graph database automatically enables
-per-spectrum competition across reference, variant, PTM and open-shift explanations; the
-class margin is folded into the strong `RawScore`. `--competitive-scoring` enables the same
-competition for a FASTA, UniProt XML or annotation database.
+does not yet map those names to modification masses. With `--rescore`, the retained
+explanations of each spectrum are rescored with the MS2/RT features in the PIN, and
+target-decoy competition keeps the best rescored explanation per spectrum.
 
 ### Annotation files (`--annotations`)
 

@@ -4,7 +4,6 @@
 
 pub mod candidates;
 mod chimeric;
-pub mod competition;
 pub mod crosslinks;
 pub mod decoy;
 pub mod dia;

@@ -1119,7 +1119,6 @@ impl<'a> PreparedSearch<'a> {
                 mass_competition_evidence: features.mass_competition_evidence,
                 candidate_rank_entropy: features.candidate_rank_entropy,
                 listwise_score_gap: features.listwise_score_gap,
-                competition_margin: 0.0,
             });
             if let Some(loc) = open_loc {
                 features.open_site = loc.site;
@@ -1142,9 +1141,8 @@ impl<'a> PreparedSearch<'a> {
                 &strong_null_stats,
             );
         });
-        // Complete the features the competition pass reads, then compete over the whole
-        // widened pool. Trimming to top-N before this point would hide the other classes
-        // from the softmax (with top-N 1 every margin would be zero).
+        // Complete the features the PIN and the native rescoring pass read. This runs
+        // before the final trim, so every retained candidate has the full feature set.
         if strong_mode && params.open_search.is_some() {
             queue.update_in_place(|psm| {
                 let strong = psm.features.strong_score;
@@ -1166,14 +1164,8 @@ impl<'a> PreparedSearch<'a> {
                 );
             });
         }
-        if params.competitive_scoring {
-            super::competition_pass::apply(
-                &mut queue,
-                cand_slice,
-                self.idx,
-                &strong_null_stats,
-            );
-        }
+        // The final ranking and dedup happen in the native rescoring pass, where the
+        // MS2/RT features are in the PIN; the search only retains the top-N candidates.
         if strong_mode {
             queue.reorder_by_strong_score();
             queue.trim_to_capacity(params.top_n_psms_per_spectrum);

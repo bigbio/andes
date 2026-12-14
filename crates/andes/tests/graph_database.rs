@@ -337,77 +337,23 @@ fn cli_accepts_a_graph_directory_as_database() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(pin.is_file(), "no PIN written");
+    let text = std::fs::read_to_string(&pin).expect("read PIN");
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap_or("").split('\t').collect();
+    let variant_col = header
+        .iter()
+        .position(|c| *c == "IsVariant")
+        .expect("IsVariant column");
+    let variants: Vec<&str> = lines
+        .filter_map(|line| line.split('\t').nth(variant_col))
+        .collect();
+    assert!(
+        variants.contains(&"1") && variants.contains(&"0"),
+        "the PIN must keep both reference and variant explanations for rescoring"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("Loaded protein graph") || stderr.contains("protein graph"),
         "graph load was not reported:\n{stderr}"
     );
-}
-
-#[test]
-fn graph_competition_prefers_the_variant_explanation() {
-    let (_temp, dir) = graph_dir(1);
-    let (db, _) = load_graph(
-        &dir,
-        GraphLoadOptions {
-            max_alterations: 1,
-            knockoffs: None,
-        },
-    )
-    .expect("load graph");
-    let index = SearchIndex::from_target_db(&db, "XXX_");
-    let aa_set = model::amino_acid::set::AminoAcidSetBuilder::new_standard()
-        .build()
-        .expect("amino acids");
-    let mut params = SearchParams::default_tryptic(aa_set);
-    params.min_length = 5;
-    params.max_length = 20;
-    params.max_missed_cleavages = 0;
-    let candidates: Vec<_> = enumerate_candidates(&index, &params, "XXX_").collect();
-    let find = |text: &str, kind: EntryKind| {
-        candidates
-            .iter()
-            .position(|c| {
-                !c.is_decoy
-                    && peptide_text(&c.peptide) == text
-                    && index.db.proteins[c.protein_index].entry_kind() == kind
-            })
-            .expect("candidate")
-    };
-    let reference = find("MPEPTIDEK", EntryKind::Reference);
-    let variant = find("MAEPTIDEK", EntryKind::Variant);
-
-    let psm = |idx: usize, score: f32| search::PsmMatch {
-        spectrum_idx: 0,
-        candidate_idxs: search::psm::CandidateIdxs::from_vec(vec![idx as u32]),
-        charge_used: 2,
-        mass_error_ppm: 0.0,
-        score,
-        rank_score: score,
-        edge_score: 0,
-        activation_method: None,
-        features: search::PsmFeatures::default(),
-        isotope_offset: 0,
-        precursor_mz_override: None,
-        site_evidence: None,
-        tie_key: search::psm::tie_key_of(&candidates[idx]),
-    };
-    let mut queue = search::TopNQueue::new(10);
-    queue.push(psm(reference, 10.0));
-    queue.push(psm(variant, 20.0));
-    search::competition::apply(&mut queue, &candidates, &index);
-    let (reference_features, variant_features) =
-        queue.iter_psms().fold((None, None), |(r, v), psm| {
-            match psm.primary_candidate_idx() as usize {
-                n if n == reference => (Some(psm.features.clone()), v),
-                n if n == variant => (r, Some(psm.features.clone())),
-                _ => (r, v),
-            }
-        });
-    let reference_features = reference_features.expect("reference features");
-    let variant_features = variant_features.expect("variant features");
-    assert!(variant_features.competition_posterior > reference_features.competition_posterior);
-    assert!(variant_features.competition_class_margin > 0.0);
-    assert!(reference_features.competition_class_margin < 0.0);
-    assert!(variant_features.strong_score > 0.0);
 }

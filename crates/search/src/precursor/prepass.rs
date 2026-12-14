@@ -406,7 +406,6 @@ mod tests {
             require_nxst_sequon: false,
             open_search: None,
             run_activation: None,
-            competitive_scoring: false,
         }
     }
 

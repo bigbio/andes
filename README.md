@@ -290,8 +290,9 @@ variation graph (Parquet tables plus `metadata.json`). Canonical entries are key
 graph's `protein_id`, every alteration becomes a variant entry, and variant peptides are
 attached to that canonical family for inference and reporting. `--graph-max-alterations
 2..8` additionally materialises phased, non-overlapping combinations from the graph's
-carriers. A graph database enables per-spectrum competition between reference, variant,
-PTM and open-shift explanations; the class margin is folded into the strong `RawScore`.
+carriers. With `--rescore`, every retained explanation of a spectrum (reference, variant,
+PTM or open-shift) is scored by the native rescoring engine, which includes the MS2/RT
+features, and target-decoy competition keeps the best rescored explanation per spectrum.
 Details: [`DOCS.md` §1a](DOCS.md#protein-variation-graph-databases).
 
 ```bash

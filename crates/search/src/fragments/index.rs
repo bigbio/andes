@@ -916,8 +916,10 @@ pub fn chunk_split(spectra: &[Spectrum]) -> Option<ChunkSplit> {
 /// count: the index each piece after the first starts at. The number of pieces is capped at
 /// the chunk's span over [`INDEX_SLICE_MIN_DA`]. Cut `j` is at `j * len / pieces`, moved up
 /// as little as needed to start at least [`INDEX_SLICE_MIN_DA`] above the start of the piece
-/// before it, and down to leave the last piece that much of the span; cuts the floor leaves
-/// no room for are dropped. Empty for a span under twice the floor.
+/// before it, and down so that the spectrum before the cut is at least that far below the top
+/// of the chunk (the last piece may be a single spectrum); cuts the floor leaves no room for
+/// are dropped. A chunk spanning at least twice the floor always has a cut, so every piece is
+/// smaller than the chunk it comes from. Empty for a span under twice the floor.
 fn split_points(masses: &[f64], pieces: usize) -> Vec<usize> {
     let (Some(&lo), Some(&hi)) = (masses.first(), masses.last()) else {
         return Vec::new();
@@ -927,9 +929,7 @@ fn split_points(masses: &[f64], pieces: usize) -> Vec<usize> {
         return Vec::new();
     }
     let pieces = pieces.min((span / INDEX_SLICE_MIN_DA) as usize);
-    let last = masses
-        .partition_point(|&m| m <= hi - INDEX_SLICE_MIN_DA)
-        .saturating_sub(1);
+    let last = masses.partition_point(|&m| m <= hi - INDEX_SLICE_MIN_DA);
     let mut cuts: Vec<usize> = Vec::new();
     let mut piece_start = lo;
     for j in 1..pieces {
@@ -1216,8 +1216,7 @@ mod split_tests {
         let masses: Vec<f64> = (0..100).map(|i| 1000.0 + f64::from(i)).collect();
         assert_eq!(split_points(&masses, 2), vec![50]);
         assert_eq!(split_points(&masses, 5), vec![20, 40, 60, 80]);
-        assert!(split_points(&[1000.0, 1020.0], 2).is_empty());
-        assert_eq!(split_points(&[1000.0, 1010.0, 1020.0], 2), vec![1]);
+        assert_eq!(split_points(&[1000.0, 1020.0], 2), vec![1]);
     }
 
     #[test]
@@ -1254,10 +1253,10 @@ mod split_tests {
 
         let mut high_heavy: Vec<f64> = (0..10).map(|i| 1000.0 + f64::from(i) * 10.0).collect();
         high_heavy.extend((0..90).map(|i| 1099.0 + f64::from(i) * 0.01));
-        assert_eq!(split_points(&high_heavy, 2), vec![8]);
+        assert_eq!(split_points(&high_heavy, 2), vec![9]);
         assert!(high_heavy[8] <= high_heavy[99] - INDEX_SLICE_MIN_DA);
-        assert_eq!(split_points(&high_heavy, 3), vec![8]);
-        assert!(split_points(&[1000.0, 1009.0, 1020.0, 1021.0], 2).is_empty());
+        assert_eq!(split_points(&high_heavy, 3), vec![9]);
+        assert_eq!(split_points(&[1000.0, 1009.0, 1020.0, 1021.0], 2), vec![2]);
     }
 
     #[test]

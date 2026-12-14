@@ -32,7 +32,7 @@ use super::{passes, Evidence, Row, Settings};
 
 /// A feature of a row, the channel it was measured in (`Row::channel`) and that channel's
 /// shift in seconds (`Row::shift_s`).
-pub(super) type Placed<'a> = (&'a FeatureQuant, usize, f64);
+type Placed<'a> = (&'a FeatureQuant, usize, f64);
 
 /// Whether two features of one ion in one run are the same peak: the apex of one lies within
 /// the bounds of the other on the time of the first channel, or, for two features of one

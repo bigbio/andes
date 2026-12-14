@@ -94,7 +94,7 @@ pub(super) fn best_csm(
         kind: c.pair.kind,
         iso: c.pair.iso,
         class: PairClass::of(pa.is_decoy_at(&alpha.site), pb.is_decoy_at(&beta.site)),
-        intra: is_intra(prepared, pa, pb),
+        intra: is_intra(prepared, pa, &alpha.site, pb, &beta.site),
         homotypic: pa.bare() == pb.bare()
             || link_sites_adjacent(prepared, pa, &alpha.site, pb, &beta.site),
         precursor_err_ppm: (precursor_mass - theo) / theo * 1e6,

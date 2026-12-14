@@ -845,15 +845,34 @@ fn protein_family<'p>(prepared: &'p PreparedSearch<'_>, pi: u32) -> &'p str {
     }
 }
 
-fn is_intra(prepared: &PreparedSearch<'_>, a: &XlPeptide, b: &XlPeptide) -> bool {
+fn is_intra(
+    prepared: &PreparedSearch<'_>,
+    a: &XlPeptide,
+    site_a: &LinkSite,
+    b: &XlPeptide,
+    site_b: &LinkSite,
+) -> bool {
+    linked_in_one_protein(a, site_a, b, site_b, |p| protein_family(prepared, p))
+}
+
+/// Whether one protein (by `family`, which drops decoy marks) holds both peptides with their
+/// links: a protein where `a` can be linked at `site_a` and `b` at `site_b`
+/// (`XlPeptide::occurrences_at`), not merely one that holds both peptides.
+fn linked_in_one_protein<'a>(
+    a: &XlPeptide,
+    site_a: &LinkSite,
+    b: &XlPeptide,
+    site_b: &LinkSite,
+    family: impl Fn(u32) -> &'a str,
+) -> bool {
     let fam_b: Vec<&str> = b
-        .proteins
+        .occurrences_at(site_b)
         .iter()
-        .map(|&p| protein_family(prepared, p))
+        .map(|&(p, _)| family(p))
         .collect();
-    a.proteins
+    a.occurrences_at(site_a)
         .iter()
-        .any(|&p| fam_b.contains(&protein_family(prepared, p)))
+        .any(|&(p, _)| fam_b.contains(&family(p)))
 }
 
 /// Whether some mapping of the two peptides puts both link sites in one protein (decoy marks

@@ -1969,7 +1969,9 @@ occurrence of the peptide in a target protein carries it (or, when I and L stay 
 occurrence of its I/L twin), and the residue-pair and protein-pair keys name the target
 proteins of a target site and the decoy proteins of a decoy one. A link on the peptide's last
 residue (a lysine) names only the proteins the peptide ends: a linked lysine blocks trypsin, so
-it ends a peptide only at a protein C-terminus. Candidate pairs
+it ends a peptide only at a protein C-terminus. A link is intra-protein when one protein can
+hold both peptides with their links there (a protein N-terminal site only where the peptide
+starts the protein, a last-residue site only where it ends it). Candidate pairs
 of equal pair score are ordered by doublets on both peptides, then the stronger peptide, then
 the isotope offset nearest 0, then a hash of the sequences, so a tie is never settled by
 database order (decoys follow the targets there). The CSM table's `second_pair_score` and

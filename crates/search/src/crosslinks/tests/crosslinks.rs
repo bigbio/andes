@@ -409,6 +409,64 @@ fn a_link_on_the_last_residue_is_reported_only_where_the_peptide_ends_the_protei
 }
 
 #[test]
+fn a_link_is_intra_only_in_a_protein_that_can_hold_both_links() {
+    let names = ["P0", "P1", "P2"];
+    let family = |p: u32| names[p as usize];
+    let cand = |seq: &[u8], protein: usize, start: usize, n_term: bool, c_term: bool| Candidate {
+        peptide: pep(seq),
+        protein_index: protein,
+        start_offset_in_protein: start,
+        is_decoy: false,
+        is_protein_n_term: n_term,
+        is_protein_c_term: c_term,
+    };
+    let x = Crosslinker::dsso();
+    let t = XlCandidates::from_candidates(
+        vec![
+            cand(b"AKLLK", 0, 20, false, true),
+            cand(b"AKLLK", 1, 7, false, false),
+            cand(b"GGKGGR", 1, 30, false, false),
+        ],
+        &x,
+    );
+    let row = |seq: &[u8]| {
+        t.peptides()
+            .iter()
+            .find(|p| bare(p) == seq.to_vec())
+            .unwrap()
+    };
+    let (a, b) = (row(b"AKLLK"), row(b"GGKGGR"));
+    let at =
+        |p: &XlPeptide, pos: usize| *p.sites.iter().find(|s| s.pos == pos && !s.n_term).unwrap();
+    let k_b = at(b, 2);
+    assert!(
+        !linked_in_one_protein(a, &at(a, 4), b, &k_b, family),
+        "K5 of AKLLK links only in P0, which lacks GGKGGR"
+    );
+    assert!(linked_in_one_protein(a, &at(a, 1), b, &k_b, family));
+    let t = XlCandidates::from_candidates(
+        vec![
+            cand(b"MAGR", 0, 0, true, false),
+            cand(b"MAGR", 2, 12, false, false),
+            cand(b"GGKGGR", 2, 30, false, false),
+        ],
+        &x,
+    );
+    let row = |seq: &[u8]| {
+        t.peptides()
+            .iter()
+            .find(|p| bare(p) == seq.to_vec())
+            .unwrap()
+    };
+    let (n, b) = (row(b"MAGR"), row(b"GGKGGR"));
+    let n_site = *n.sites.iter().find(|s| s.n_term).unwrap();
+    assert!(
+        !linked_in_one_protein(n, &n_site, b, &at(b, 2), family),
+        "the N-terminus of MAGR is a protein N-terminus only in P0"
+    );
+}
+
+#[test]
 fn defaults_search_two_missing_isotopes_and_credit_stub_ions() {
     let cfg = XlConfig::new(Crosslinker::dsso());
     assert_eq!(cfg.isotope_offsets, 0..=2);

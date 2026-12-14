@@ -52,13 +52,9 @@ pub(super) struct Scans {
 impl Scans {
     fn number(&mut self, spectrum: &str, exp_mass: f64, stage: &str) -> usize {
         let seen = self.seen.entry(spectrum.to_string()).or_default();
-        let equal = |s: &Seen| {
-            if s.stage == stage {
-                exp_mass == s.mass
-            } else {
-                (exp_mass - s.mass).abs() <= ISOTOPE_SHIFT_TOLERANCE_DA
-            }
-        };
+        let equal = |s: &Seen| exp_mass == s.mass;
+        let close =
+            |s: &Seen| s.stage != stage && (exp_mass - s.mass).abs() <= ISOTOPE_SHIFT_TOLERANCE_DA;
         let moved = |s: &Seen| {
             let shifts = (exp_mass - s.mass) / ISOTOPE;
             let whole = shifts.round();
@@ -68,6 +64,9 @@ impl Scans {
                 && (shifts - whole).abs() * ISOTOPE <= ISOTOPE_SHIFT_TOLERANCE_DA
         };
         if let Some(s) = seen.iter().find(|s| equal(s)) {
+            return s.number;
+        }
+        if let Some(s) = seen.iter().find(|s| close(s)) {
             return s.number;
         }
         if let Some(s) = seen.iter().find(|s| moved(s)) {

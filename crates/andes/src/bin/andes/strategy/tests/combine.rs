@@ -199,6 +199,16 @@ fn masses_a_hundredth_apart_within_one_stage_are_two_precursors() {
 }
 
 #[test]
+fn an_equal_mass_in_another_stage_wins_over_a_nearby_one() {
+    let mut scans = Scans::default();
+    let first = scans.number("r\t7", 1000.0, "main");
+    let second = scans.number("r\t7", 1000.01, "main");
+    assert_eq!(scans.number("r\t7", 1000.01, "widen"), second);
+    assert_eq!(scans.number("r\t7", 1000.0, "widen"), first);
+    assert_eq!(scans.number("r\t7", 1000.005, "open"), first);
+}
+
+#[test]
 fn an_exact_match_wins_over_an_isotope_shifted_one() {
     let mut scans = Scans::default();
     let shifted = scans.number("r\t7", 1001.003355, "main");

@@ -645,6 +645,19 @@ struct Fixture {
     rows: Vec<Row>,
 }
 
+impl Fixture {
+    /// The inputs of the row fit of `lib` from this fixture.
+    fn input<'a>(&'a self, lib: &'a Library) -> RowInputs<'a> {
+        RowInputs {
+            lib,
+            matched: &self.matched,
+            peaks: &self.peaks,
+            groups: &self.groups,
+            rows: &self.rows,
+        }
+    }
+}
+
 fn fixture(lib: &Library, shift_s: f64) -> Fixture {
     let n = lib.matches.len();
     let matched = Matched {
@@ -753,13 +766,7 @@ fn fit_fixture(
     fixture: &Fixture,
     settings: &Settings,
 ) -> Vec<(RowFit, Vec<ChannelValue>)> {
-    let input = RowInputs {
-        lib,
-        matched: &fixture.matched,
-        peaks: &fixture.peaks,
-        groups: &fixture.groups,
-        rows: &fixture.rows,
-    };
+    let input = fixture.input(lib);
     let mut fits = fit_rows_in_run(ms1, 0, &input, settings);
     fits.sort_by_key(|(k, _)| *k);
     assert_eq!(fits.len(), fixture.rows.len());
@@ -899,13 +906,7 @@ fn a_match_identifies_the_channel_of_the_nearest_row_within_its_window() {
         ..fx.groups[0].clone()
     });
     fx.rows.push(second);
-    let input = RowInputs {
-        lib: &lib,
-        matched: &fx.matched,
-        peaks: &fx.peaks,
-        groups: &fx.groups,
-        rows: &fx.rows,
-    };
+    let input = fx.input(&lib);
     let settings = settings(Some(f));
     let found = identifications(&input, 0, &settings, 2);
     assert_eq!(found.len(), 2);
@@ -959,13 +960,7 @@ fn a_match_identifies_the_row_its_feature_was_grouped_into() {
     let mut second = fx.rows[0].clone();
     second.group = 1;
     fx.rows.push(second);
-    let input = RowInputs {
-        lib: &lib,
-        matched: &fx.matched,
-        peaks: &fx.peaks,
-        groups: &fx.groups,
-        rows: &fx.rows,
-    };
+    let input = fx.input(&lib);
     let found = identifications(&input, 0, &settings(Some(f)), 2);
     assert_eq!(found.len(), 2);
     assert_eq!((found[0].row, found[0].t_ref), (0, 100.0));
@@ -979,6 +974,37 @@ fn a_match_identifies_the_row_its_feature_was_grouped_into() {
         found[1].ids,
         vec![Some(ChannelId { best: 1, n_csms: 1 }), None]
     );
+}
+
+/// A match whose feature is a peak of the row's own elution group identifies the row only
+/// within the row's half-window of its apex: a group can hold peaks of one ion and run far
+/// apart, and the row is fitted at one of them. The light match at 160 s, 60 s from the row's
+/// apex at 100 s and outside its window (`ROW_WINDOW_S`), scores higher than the match on the
+/// row's peak but identifies no channel, so it is neither counted nor the channel's best.
+#[test]
+fn a_peak_of_the_rows_group_beyond_its_window_identifies_nothing() {
+    let f = family("BS3", "BS3-d4");
+    let mut lib = library(1, &f, -3.0);
+    let at = |rt: f64, score: f64| Match {
+        rt,
+        score,
+        channel: 0,
+        ..lib.matches[0].clone()
+    };
+    lib.matches = vec![at(100.0, 5.0), at(160.0, 9.0)];
+    let mut fx = fixture(&lib, -3.0);
+    fx.peaks[0].rt = 100.0;
+    fx.peaks[1].rt = 160.0;
+    let input = fx.input(&lib);
+    let found = identifications(&input, 0, &settings(Some(f)), 2);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].row, found[0].t_ref), (0, 100.0));
+    assert_eq!(
+        found[0].ids,
+        vec![Some(ChannelId { best: 0, n_csms: 1 }), None],
+        "only the match on the row's peak identifies its light channel"
+    );
+    assert_eq!(found[0].peaks, vec![Some(0), None]);
 }
 
 /// Replicates of a noisy d4 pair at H:L 1:2 for the error of its ratio.
@@ -1052,13 +1078,7 @@ fn a_row_whose_peak_is_another_groups_identifies_nothing() {
     fx.rows[0].lost_to = Some(1);
     fx.groups.push(fx.groups[0].clone());
     fx.rows.push(owner);
-    let input = RowInputs {
-        lib: &lib,
-        matched: &fx.matched,
-        peaks: &fx.peaks,
-        groups: &fx.groups,
-        rows: &fx.rows,
-    };
+    let input = fx.input(&lib);
     let settings = settings(Some(f));
     let found = identifications(&input, 0, &settings, 2);
     assert_eq!(found.len(), 1, "only the row that keeps the peak");
@@ -1073,13 +1093,10 @@ fn a_row_whose_peak_is_another_groups_identifies_nothing() {
     );
 }
 
-/// A peak of an elution group whose row lost its peak to another group identifies that
-/// group's row only within the row's half-window of its apex: the light peak B at 90 s is on
-/// the owner's light peak A at 80 s, but the heavy peak D of B's group, at 108 s on the light
-/// channel's time, is 28 s from the owner's apex, outside its window (`ROW_WINDOW_S`), and is
-/// then a match like one without a feature, nearest no row within its window.
-#[test]
-fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
+/// Run 0 of the owner row A, whose light match and peak are at 80 s, and of a group of the
+/// same ion whose row lost its peak to A: its light match B and peak at 90 s and its heavy
+/// match D at `heavy_rt`, with D's peak at `heavy_peak_rt` on the light channel's time.
+fn lost_group(heavy_rt: f64, heavy_peak_rt: f64) -> (Family, Library, Fixture) {
     let f = family("BS3", "BS3-d4");
     let mut lib = library(1, &f, -3.0);
     let at = |channel: usize, rt: f64, score: f64| Match {
@@ -1088,9 +1105,10 @@ fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
         channel,
         ..lib.matches[0].clone()
     };
-    lib.matches = vec![at(0, 80.0, 9.0), at(0, 90.0, 5.0), at(1, 105.0, 5.0)];
+    lib.matches = vec![at(0, 80.0, 9.0), at(0, 90.0, 5.0), at(1, heavy_rt, 5.0)];
     let mut fx = fixture(&lib, -3.0);
-    for (p, rt) in fx.peaks.iter_mut().zip([80.0, 90.0, 108.0]) {
+    fx.rows[0].feature = Some(feature_at(80.0));
+    for (p, rt) in fx.peaks.iter_mut().zip([80.0, 90.0, heavy_peak_rt]) {
         p.rt = rt;
     }
     fx.groups[0].members = vec![0];
@@ -1104,13 +1122,18 @@ fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
     lost.group = 1;
     lost.lost_to = Some(0);
     fx.rows.push(lost);
-    let input = RowInputs {
-        lib: &lib,
-        matched: &fx.matched,
-        peaks: &fx.peaks,
-        groups: &fx.groups,
-        rows: &fx.rows,
-    };
+    (f, lib, fx)
+}
+
+/// A peak of an elution group whose row lost its peak to another group identifies that
+/// group's row only within the row's half-window of its apex: the light peak B at 90 s is on
+/// the owner's light peak A at 80 s, but the heavy peak D of B's group, at 108 s on the light
+/// channel's time, is 28 s from the owner's apex, outside its window (`ROW_WINDOW_S`), and
+/// identifies no row.
+#[test]
+fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
+    let (f, lib, fx) = lost_group(105.0, 108.0);
+    let input = fx.input(&lib);
     let found = identifications(&input, 0, &settings(Some(f)), 2);
     assert_eq!(found.len(), 1, "only the row that keeps the peak");
     assert_eq!((found[0].row, found[0].t_ref), (0, 80.0));
@@ -1118,6 +1141,34 @@ fn a_peak_of_a_lost_group_identifies_the_owner_row_only_within_its_window() {
         found[0].ids,
         vec![Some(ChannelId { best: 0, n_csms: 2 }), None],
         "B identifies the owner's light channel; D, 28 s away, nothing"
+    );
+}
+
+/// A peak of an elution group whose row lost its peak to another group identifies that
+/// group's row only when it is that row's peak (`claims::same_peak`), not merely within the
+/// row's half-window: the heavy peak D of B's group lies at 95 s on the light channel's time,
+/// 15 s from the owner's apex at 80 s and within its window (`ROW_WINDOW_S`), but its feature
+/// there, 85 s to 105 s, and the owner's, 70 s to 90 s, hold neither the other's apex, so D
+/// identifies no row, while B, on the owner's peak, identifies its light channel.
+#[test]
+fn a_peak_of_a_lost_group_identifies_the_owner_row_only_on_its_peak() {
+    let (f, lib, fx) = lost_group(92.0, 95.0);
+    assert_eq!(
+        fx.peaks[2].shift,
+        ChannelShift {
+            shift_s: -3.0,
+            level: ShiftLevel::Run
+        },
+        "D is put on the light channel's time at the run's shift"
+    );
+    let input = fx.input(&lib);
+    let found = identifications(&input, 0, &settings(Some(f)), 2);
+    assert_eq!(found.len(), 1, "only the row that keeps the peak");
+    assert_eq!((found[0].row, found[0].t_ref), (0, 80.0));
+    assert_eq!(
+        found[0].ids,
+        vec![Some(ChannelId { best: 0, n_csms: 2 }), None],
+        "B identifies the owner's light channel; D, in its window but off its peak, nothing"
     );
 }
 

@@ -34,6 +34,7 @@ use quant::label::{
 use quant::ms1::Ms1RunIndex;
 use rayon::prelude::*;
 
+use super::claims::same_peak;
 use super::family::Family;
 use super::groups::{gap_s, Group, Peak};
 use super::library::Library;
@@ -554,13 +555,22 @@ pub(super) struct RowInputs<'a> {
 }
 
 /// A row of a run to fit, at the apex of its peak on the first channel's time (`t_ref`), with
-/// the matches that identify each of its channels and, per channel, the largest of those that
-/// are a peak (`peaks_of`), as its index in `RowInputs::peaks`.
+/// the matches that identify each of its channels and, per channel, of those that are a peak
+/// (`peaks_of`) the largest placed at the ion's own shift (`ShiftLevel::Ion`), else the largest,
+/// as its index in `RowInputs::peaks`.
 struct RowIds {
     row: usize,
     t_ref: f64,
     ids: Vec<Option<ChannelId>>,
     peaks: Vec<Option<usize>>,
+}
+
+impl RowIds {
+    /// Whether time `t`, on the first channel's time, lies within the row's half-window of its
+    /// apex (`Spot::window_s`).
+    fn holds(&self, rows: &[Row], t: f64) -> bool {
+        (t - self.t_ref).abs() <= rows[self.row].spot.window_s
+    }
 }
 
 /// The apex of the peak a row stands for, on the time of the first channel (`peaks_of`): of
@@ -595,12 +605,13 @@ fn t_ref(input: &RowInputs<'_>, row: &Row) -> Option<f64> {
 }
 
 /// The row of `found` (by position) each match of run `r` that is a peak (`peaks_of`)
-/// identifies, by match: the row of the peak's elution group with the peak's ion, `None` where
-/// it is not among `found`. Where that row's peak is another elution group's (`Row::lost_to`),
-/// the peak identifies the row of that group with the ion only when it lies within that row's
-/// half-window of its apex, as a match without a feature must (`identifications`); a peak
-/// further away, or without such a row, is left out, so it identifies a row as a match without
-/// a feature does.
+/// identifies, by match: the row of the peak's elution group with the peak's ion, when the
+/// peak lies within the row's half-window of its apex (`RowIds::holds`), as a match without a
+/// feature must (`identifications`); `None` where that row is not among `found` or the peak
+/// lies farther, as a group can hold peaks of one ion and run that far apart. Where that row's
+/// peak is another elution group's (`Row::lost_to`), the peak identifies the row of that group
+/// with the ion only when it is also that row's peak (`on_peak_of`); any other peak of the
+/// group identifies no row.
 fn rows_of_peaks(
     input: &RowInputs<'_>,
     r: usize,
@@ -626,34 +637,48 @@ fn rows_of_peaks(
             if p.run != r {
                 continue;
             }
-            let row = match lost.get(&(g, p.ion)) {
-                Some(&owner) => match slot.get(&(owner, p.ion)) {
-                    Some(&s)
-                        if (p.rt - found[s].t_ref).abs()
-                            <= input.rows[found[s].row].spot.window_s =>
-                    {
-                        Some(s)
-                    }
-                    _ => continue,
-                },
-                None => slot.get(&(g, p.ion)).copied(),
-            };
+            let owner = lost.get(&(g, p.ion)).copied();
+            let row = slot
+                .get(&(owner.unwrap_or(g), p.ion))
+                .copied()
+                .filter(|&s| {
+                    found[s].holds(input.rows, p.rt)
+                        && (owner.is_none() || on_peak_of(input, p, &input.rows[found[s].row]))
+                });
             of_match.entry(p.matched).or_insert(row);
         }
     }
     of_match
 }
 
+/// Whether the feature of peak `p` is the peak of `row`, as the claims on a peak decide it
+/// (`claims::same_peak`): the two features overlap on the first channel's time, `p`'s less the
+/// shift it was placed at (`Peak::shift`) and the row's less its channel's (`Row::shift_s`),
+/// or, for two features of one channel, as measured.
+fn on_peak_of(input: &RowInputs<'_>, p: &Peak, row: &Row) -> bool {
+    let feature = input
+        .matched
+        .features
+        .get(p.matched)
+        .and_then(|(f, _)| f.as_ref());
+    let channel = input.lib.matches.get(p.matched).map(|m| m.channel);
+    match (feature, channel, row.feature.as_ref()) {
+        (Some(f), Some(c), Some(own)) => {
+            same_peak((f, c, p.shift.shift_s), (own, row.channel, row.shift_s))
+        }
+        _ => false,
+    }
+}
+
 /// The identified rows of run `r` that keep their peak, each with the matches that identify
-/// each of its `n` channels. A match that is a peak identifies the channel of the row of its
-/// peak's elution group, or of the group that has that row's peak (`rows_of_peaks`), so a
-/// match counts where its feature was grouped. A match without a feature whose isotope pattern
-/// fits identifies its channel of the ion's row in the run whose apex is nearest its retention
-/// time less its shift (`RunTime::shift`), the time `peaks_of` puts a feature's apex on, when
-/// it lies within that row's half-window. A row whose peak is another elution group's
-/// (`Row::lost_to`) is not among them, so it takes no match from that group. Of the matches
-/// that identify a channel and are a peak, the largest is kept (`RowIds::peaks`), so the
-/// channel is fitted at the shift that peak was grouped at (`row_shifts`).
+/// each of its `n` channels. A match that is a peak identifies the row `rows_of_peaks` gives
+/// it, so it counts where its feature was grouped. A match without a feature whose isotope
+/// pattern fits identifies its channel of the ion's row in the run whose apex is nearest its
+/// retention time less its shift (`RunTime::shift`), the time `peaks_of` puts a feature's apex
+/// on, when it lies within that row's half-window (`RowIds::holds`). A row whose peak is
+/// another elution group's (`Row::lost_to`) is not among them, so it takes no match from that
+/// group. The peaks kept per channel (`RowIds::peaks`) set the shift it is fitted at
+/// (`row_shifts`).
 fn identifications(input: &RowInputs<'_>, r: usize, settings: &Settings, n: usize) -> Vec<RowIds> {
     let time = RunTime::of(input.matched, r);
     let mut by_ion: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -673,6 +698,10 @@ fn identifications(input: &RowInputs<'_>, r: usize, settings: &Settings, n: usiz
         }
     }
     let of_peak = rows_of_peaks(input, r, &out);
+    let rank = |k: usize| {
+        let p = &input.peaks[k];
+        (p.shift.level == ShiftLevel::Ion, p.area)
+    };
     let peak_of: BTreeMap<usize, usize> = input
         .peaks
         .iter()
@@ -698,7 +727,7 @@ fn identifications(input: &RowInputs<'_>, r: usize, settings: &Settings, n: usiz
                                 .total_cmp(&(out[b].t_ref - t).abs())
                         })
                     })
-                    .filter(|&s| (t - out[s].t_ref).abs() <= input.rows[out[s].row].spot.window_s)
+                    .filter(|&s| out[s].holds(input.rows, t))
             }
         };
         let Some(nearest) = nearest else {
@@ -707,7 +736,7 @@ fn identifications(input: &RowInputs<'_>, r: usize, settings: &Settings, n: usiz
         let found = &mut out[nearest];
         if let Some(&k) = peak_of.get(&j) {
             let kept = &mut found.peaks[m.channel];
-            if !kept.is_some_and(|q| input.peaks[q].area >= input.peaks[k].area) {
+            if !kept.is_some_and(|q| rank(q) >= rank(k)) {
                 *kept = Some(k);
             }
         }

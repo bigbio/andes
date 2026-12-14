@@ -2466,13 +2466,13 @@ whose alternative sites are mostly S, T and Y against K. Labelled reagent famili
 on a synthetic end-to-end fixture and on one real dataset, PXD004107 (HSA cross-linked with
 BS3-d0 and BS3-d4 mixed at d0:d4 1:1, 1:2 and 1:4, three runs each): 102 accepted ratios, 83 of
 them site-resolved, with median log2(d4/d0) -0.44, +0.72 and +1.91 against the expected 0, 1
-and 2. Those numbers are from its arm `L`, which used three non-default settings:
-`--model hcd_qexactive_tryp`, a workaround for the model andes selects for its CID spectra with
-FTMS MS2, `--rescore`, and `--xl-fdr 0.1`, since with these settings no residue pair reaches a
-q-value below 2/31 = 0.0645 (2/28 = 0.0714 without `--rescore`;
+and 2. Those numbers are from its arm `L`, which used two non-default settings: `--rescore`
+and `--xl-fdr 0.1`, since with these settings no residue pair reaches a q-value below
+2/31 = 0.0645 (2/28 = 0.0714 without `--rescore`;
 `docs/benchmarks/xl/quant/README.md`, section Labelled reagents; commands in
-`docs/benchmarks/reproduce.md`). The channel status thresholds are those of `--label`, set on
-peptides.
+`docs/benchmarks/reproduce.md`). It ran without `--model`: andes selects `hcd_qexactive_tryp`
+itself for these CID spectra with FTMS MS2 (§4), which earlier runs passed as a workaround.
+The channel status thresholds are those of `--label`, set on peptides.
 With a d4 form, a `--lfq-tol` below about 4 ppm for a 3 kDa cross-link (2.3 ppm at 5 kDa) makes
 the heavy monoisotope and the light M+4 separate traces whose windows overlap; keep the
 default. Runs with several FAIMS

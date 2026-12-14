@@ -8,7 +8,7 @@ use model::protein::ProteinDb;
 use scoring_crate::RankScorer;
 
 use crate::candidates::Candidate;
-use crate::decoy::{build_search_db, whole_sequence_decoy_db, DecoyStrategy};
+use crate::decoy::{whole_sequence_decoy_db, DecoyStrategy};
 use crate::engine::PreparedSearch;
 use crate::psm::TopNQueue;
 use crate::refinement::config::RefineConfig;
@@ -17,40 +17,25 @@ use crate::index::SearchIndex;
 use crate::params::SearchParams;
 use crate::tdc::{confident_target_indices, ScoredLabel};
 
-#[allow(dead_code)]
-pub fn confident_protein_indices(
+/// The best PSM of each non-empty queue as a target/decoy label, in queue order, with the
+/// spectrum (queue) index and the primary candidate index of each label.
+fn best_psm_labels(
     queues: &[TopNQueue],
     candidates: &[Candidate],
-    select_q: f64,
-) -> HashSet<usize> {
+) -> (Vec<ScoredLabel>, Vec<(usize, usize)>) {
     let mut labels: Vec<ScoredLabel> = Vec::new();
-    let mut cand_idx_of: Vec<usize> = Vec::new();
-    for queue in queues {
-        if let Some(best) = queue.peek_top() {
-            let cand_idx = best.primary_candidate_idx() as usize;
+    let mut best: Vec<(usize, usize)> = Vec::new();
+    for (s, queue) in queues.iter().enumerate() {
+        if let Some(top) = queue.peek_top() {
+            let cand_idx = top.primary_candidate_idx() as usize;
             labels.push(ScoredLabel {
-                score: best.rank_score,
+                score: top.rank_score,
                 is_decoy: candidates[cand_idx].is_decoy,
             });
-            cand_idx_of.push(cand_idx);
+            best.push((s, cand_idx));
         }
     }
-
-    confident_target_indices(&labels, select_q)
-        .into_iter()
-        .map(|li| candidates[cand_idx_of[li]].protein_index)
-        .collect()
-}
-
-pub fn confident_base_peptides(
-    queues: &[TopNQueue],
-    candidates: &[Candidate],
-    select_q: f64,
-) -> Vec<Vec<u8>> {
-    confident_base_peptides_with_source(queues, candidates, select_q)
-        .into_iter()
-        .map(|(seq, _)| seq)
-        .collect()
+    (labels, best)
 }
 
 pub fn confident_base_peptides_with_source(
@@ -58,22 +43,10 @@ pub fn confident_base_peptides_with_source(
     candidates: &[Candidate],
     select_q: f64,
 ) -> Vec<(Vec<u8>, usize)> {
-    let mut labels: Vec<ScoredLabel> = Vec::new();
-    let mut cand_idx_of: Vec<usize> = Vec::new();
-    for queue in queues {
-        if let Some(best) = queue.peek_top() {
-            let cand_idx = best.primary_candidate_idx() as usize;
-            labels.push(ScoredLabel {
-                score: best.rank_score,
-                is_decoy: candidates[cand_idx].is_decoy,
-            });
-            cand_idx_of.push(cand_idx);
-        }
-    }
-
+    let (labels, best) = best_psm_labels(queues, candidates);
     let mut seqs: std::collections::HashMap<Vec<u8>, usize> = std::collections::HashMap::new();
     for li in confident_target_indices(&labels, select_q) {
-        let cand = &candidates[cand_idx_of[li]];
+        let cand = &candidates[best[li].1];
         let backbone: Vec<u8> = cand.peptide.residues.iter().map(|aa| aa.residue).collect();
         let pi = cand.protein_index;
         seqs.entry(backbone)
@@ -91,49 +64,13 @@ pub fn unidentified_spectrum_indices(
     candidates: &[Candidate],
     report_q: f64,
 ) -> Vec<usize> {
-    let mut labels: Vec<ScoredLabel> = Vec::new();
-    let mut label_spectrum: Vec<usize> = Vec::new();
-    for (s, queue) in queues.iter().enumerate() {
-        if let Some(best) = queue.peek_top() {
-            let cand_idx = best.primary_candidate_idx() as usize;
-            labels.push(ScoredLabel {
-                score: best.rank_score,
-                is_decoy: candidates[cand_idx].is_decoy,
-            });
-            label_spectrum.push(s);
-        }
-    }
-
+    let (labels, best) = best_psm_labels(queues, candidates);
     let confident = confident_target_indices(&labels, report_q);
-    let identified: HashSet<usize> = confident.iter().map(|&i| label_spectrum[i]).collect();
+    let identified: HashSet<usize> = confident.iter().map(|&i| best[i].0).collect();
 
     (0..queues.len())
         .filter(|s| !identified.contains(s))
         .collect()
-}
-
-#[allow(dead_code)]
-pub fn build_refinement_index(
-    full_target_db: &ProteinDb,
-    confident_target_proteins: &HashSet<usize>,
-    decoy_prefix: &str,
-    decoy_strategy: DecoyStrategy,
-    seed: u64,
-) -> SearchIndex {
-    let keep: HashSet<usize> = confident_target_proteins
-        .iter()
-        .copied()
-        .filter(|&i| i < full_target_db.len())
-        .collect();
-
-    let subset = full_target_db.subset_by_index(&keep);
-    let db = build_search_db(&subset, decoy_prefix, decoy_strategy, seed);
-    SearchIndex {
-        has_alternative_entries: crate::index::holds_alternative_entries(&db),
-        db,
-        decoy_prefix: crate::decoy::normalize_decoy_prefix(decoy_prefix),
-        decoy_suffix: None,
-    }
 }
 
 pub fn build_peptide_anchored_index(
@@ -166,12 +103,7 @@ pub fn build_peptide_anchored_index(
             .collect(),
     };
     let combined = anchored_target_plus_decoy(&minidb, decoy_prefix, decoy_strategy, seed);
-    SearchIndex {
-        has_alternative_entries: crate::index::holds_alternative_entries(&combined),
-        db: combined,
-        decoy_prefix: crate::decoy::normalize_decoy_prefix(decoy_prefix),
-        decoy_suffix: None,
-    }
+    SearchIndex::from_prebuilt(combined, decoy_prefix, None)
 }
 
 fn anchored_target_plus_decoy(
@@ -266,17 +198,10 @@ fn entrapment_anchors(
             continue;
         }
         let mut inner = interior(seq).to_vec();
-        let mut state =
-            (seed ^ 0xE47A_9C1D_5B3F_2E61) ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        if state == 0 {
-            state = 0xD1B5_4A32_D192_ED03;
-        }
-        for j in (1..inner.len()).rev() {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            inner.swap(j, (state % (j as u64 + 1)) as usize);
-        }
+        crate::decoy::shuffle_in_place(
+            &mut inner,
+            (seed ^ 0xE47A_9C1D_5B3F_2E61) ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        );
         let mut ent = Vec::with_capacity(seq.len());
         ent.push(seq[0]);
         ent.extend_from_slice(&inner);
@@ -496,7 +421,7 @@ pub fn run_refinement(
     let pass2_decoys = refine_candidates.iter().filter(|c| c.is_decoy).count();
     let mut isotope_mimics = 0usize;
     let mut compact: Vec<Candidate> = Vec::new();
-    let mut remap: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    let mut remap: Vec<u32> = vec![u32::MAX; refine_candidates.len()];
     let mut out_queues: Vec<TopNQueue> = Vec::with_capacity(unident.len());
     for (local_idx, pass2_queue) in pass2_queues.into_iter().enumerate() {
         let global_idx = unident[local_idx];
@@ -525,15 +450,12 @@ pub fn run_refinement(
             psm.spectrum_idx = global_idx;
             for idx in &mut psm.candidate_idxs {
                 let old = *idx;
-                *idx = match remap.get(&old) {
-                    Some(&n) => n,
-                    None => {
-                        let n = compact.len() as u32;
-                        compact.push(refine_candidates[old as usize].clone());
-                        remap.insert(old, n);
-                        n
-                    }
-                };
+                let slot = &mut remap[old as usize];
+                if *slot == u32::MAX {
+                    *slot = compact.len() as u32;
+                    compact.push(refine_candidates[old as usize].clone());
+                }
+                *idx = *slot;
             }
             tagged.force_push(psm);
         }

@@ -8,6 +8,18 @@ use rayon::prelude::*;
 /// the median decoy, so with fewer than two the scale is not positive and the run fails.
 pub const MIN_FOLD_DECOYS: usize = 2;
 
+const SEPARATION: &str =
+    "Error in the input data: too good separation between target and decoy PSMs.\nTerminating.";
+
+/// Fails, as Percolator does, when the scores separate targets from decoys too well to be
+/// trusted.
+pub(crate) fn check_separation(scores: &[f64], is_decoy: &[bool]) -> Result<(), String> {
+    if too_good_separation(scores, is_decoy) {
+        return Err(SEPARATION.to_string());
+    }
+    Ok(())
+}
+
 pub fn normalize_fold_scores(scores: &[f64], is_decoy: &[bool], fdr: f64) -> (f64, f64) {
     if scores.is_empty() {
         return (0.0, 0.0);
@@ -56,12 +68,7 @@ fn fold_scale(
     }
     let s: Vec<f64> = rows.iter().map(|&i| scores[i]).collect();
     let d: Vec<bool> = rows.iter().map(|&i| is_decoy[i]).collect();
-    if too_good_separation(&s, &d) {
-        return Err(
-            "Error in the input data: too good separation between target and decoy PSMs.\nTerminating."
-                .to_string(),
-        );
-    }
+    check_separation(&s, &d)?;
     let (sub, scale) = normalize_fold_scores(&s, &d, fdr);
     if scale <= 0.0 {
         return Err(format!(

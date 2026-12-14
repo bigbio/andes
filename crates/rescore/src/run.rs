@@ -1,10 +1,10 @@
 use crate::args::{parse, Args};
-use crate::cv::{make_room, train, CvConfig};
+use crate::cv::{make_room, train, train_mask, CvConfig};
 use crate::direction::init_directions;
 use crate::folds::folds_by_spectrum;
-use crate::merge::merge_folds;
+use crate::merge::{check_separation, merge_folds};
 use crate::normalize::{score, stdv, Norm};
-use crate::pep::{estimate_pi0, pep_from_q, too_good_separation};
+use crate::pep::{estimate_pi0, pep_from_q};
 use crate::pin::{read_pin, MemLimit, Pin};
 use crate::scores::{mix_max_q, psm_order, tdc_q, tdc_winners};
 use crate::write::{write_ordered, write_weights, Results};
@@ -13,8 +13,6 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::FOLDS;
-const SEPARATION: &str =
-    "Error in the input data: too good separation between target and decoy PSMs.\nTerminating.";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -37,13 +35,6 @@ fn concatenated_search(pin: &Pin) -> bool {
         }
     }
     true
-}
-
-fn check_separation(scores: &[f64], is_decoy: &[bool]) -> Result<(), String> {
-    if too_good_separation(scores, is_decoy) {
-        return Err(SEPARATION.to_string());
-    }
-    Ok(())
 }
 
 pub fn run(args: &[String], limit: MemLimit) -> Result<(), String> {
@@ -226,8 +217,7 @@ fn static_scores(pin: &Pin, a: &Args, is_decoy: &[bool]) -> Result<Vec<f64>, Str
     let test: Vec<Vec<RowId>> = (0..FOLDS)
         .map(|f| (0..n as RowId).filter(|&i| fold[i as usize] as usize == f).collect())
         .collect();
-    let all_sets = (1u8 << FOLDS) - 1;
-    let mask: Vec<u8> = fold.iter().map(|&f| all_sets & !(1u8 << f)).collect();
+    let mask = train_mask(&fold);
     let path = a.init_weights.as_deref().unwrap_or(Path::new(""));
     let w: Vec<Vec<f64>> = match read_init_weights(path, &pin.feature_names)? {
         Some(ww) => vec![ww; FOLDS],

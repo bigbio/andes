@@ -15,14 +15,15 @@ use model::mass::{ISOTOPE, PROTON};
 use model::spectrum::Spectrum;
 use model::tolerance::{PrecursorTolerance, Tolerance};
 use search::candidates::Candidate;
-use search::psm::{PsmMatch, TopNQueue};
+use search::psm::TopNQueue;
 use search::index::SearchIndex;
 use search::params::SearchParams;
 
+use crate::features::{list_type as list_of, prim_list as primitive_list_builder, struct_list};
 use crate::percolator::PercolatorPsm;
 use crate::pin::{
-    exp_mass_text, feature_value_type, format_feature_value, format_spec_id, psm_feature_values,
-    spec_id_run,
+    emitted_spec_id, emitted_spec_ids, exp_mass_text, feature_value_type, psm_feature_values,
+    spec_id_run, write_feature_value,
 };
 use crate::quantities::ModRecord;
 use crate::rows::{emitted_rows, resolve_accession};
@@ -151,7 +152,7 @@ fn write_parquet_batches(
 ) -> std::io::Result<()> {
     let schema_with_meta = Arc::new(Schema::new_with_metadata(
         schema.fields().clone(),
-        qpx_metadata(file_type),
+        qpx_metadata(file_type, QPX_VERSION),
     ));
     let props = WriterProperties::builder().build();
     crate::atomic::write_atomic(path, |path| {
@@ -170,10 +171,15 @@ fn write_parquet_batches(
     })
 }
 
-fn qpx_metadata(file_type: &str) -> std::collections::HashMap<String, String> {
+/// The QPX footer metadata every andes Parquet file carries: version, creator, file type,
+/// creation date and a fresh UUID.
+pub(crate) fn qpx_metadata(
+    file_type: &str,
+    version: &str,
+) -> std::collections::HashMap<String, String> {
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let mut m = std::collections::HashMap::new();
-    m.insert("qpx_version".to_string(), QPX_VERSION.to_string());
+    m.insert("qpx_version".to_string(), version.to_string());
     m.insert("creator".to_string(), CREATOR.to_string());
     m.insert("software_provider".to_string(), CREATOR.to_string());
     m.insert("file_type".to_string(), file_type.to_string());
@@ -186,7 +192,7 @@ fn to_io<E: std::fmt::Display>(e: E) -> std::io::Error {
     std::io::Error::other(e.to_string())
 }
 
-pub(crate) fn uuid_v4() -> String {
+fn uuid_v4() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mk = || {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -255,10 +261,6 @@ fn metavalue_fields() -> Fields {
         Field::new("value_type", DataType::Utf8, true),
     ]
     .into()
-}
-
-fn list_of(item: DataType) -> DataType {
-    DataType::List(Arc::new(Field::new("element", item, true)))
 }
 
 fn psms_schema() -> Arc<Schema> {
@@ -387,20 +389,10 @@ fn rescore_rows(
         }
         let spec = &spectra[spec_idx];
         let sorted = queue.clone().into_rank_sorted_vec();
-        let emitted = emitted_rows(spec, &sorted, candidates);
-        let ranks: Vec<u32> = emitted.iter().map(|(r, _)| *r).collect();
-        let psms: Vec<&PsmMatch> = emitted.iter().map(|(_, p)| &**p).collect();
-        let multi_row = psms.len() > 1;
-        let spec_id_str = if spec.title.is_empty() {
-            format!("scan={}", spec.scan.unwrap_or(0))
-        } else {
-            spec.title.clone()
-        };
         let scan_num = spec.scan.unwrap_or(0);
-        for (hit, psm) in psms.iter().enumerate() {
+        for (spec_id, psm) in emitted_spec_ids(spec, &sorted, candidates) {
             let cand = &candidates[psm.primary_candidate_idx() as usize];
             let precursor_mz = psm.precursor_mz_override.unwrap_or(spec.precursor_mz);
-            let spec_id = format_spec_id(&spec_id_str, scan_num, ranks[hit], hit, multi_row);
             let run = spec_id_run(&spec_id).to_string();
             rows.push(RescoreRow {
                 spec_id,
@@ -460,6 +452,8 @@ fn build_psms_batch(
     let mut ion_type_array = primitive_list_builder(StringBuilder::new(), DataType::Utf8);
 
     let mut pep_id_index = row_offset;
+    let mut metavalue_name = String::new();
+    let mut metavalue_text = Vec::new();
 
     for (spec_idx, queue) in queues.iter().enumerate() {
         if queue.is_empty() {
@@ -468,23 +462,17 @@ fn build_psms_batch(
         let spec = &spectra[spec_idx];
         let sorted = queue.clone().into_rank_sorted_vec();
         let rows = emitted_rows(spec, &sorted, candidates);
-        let ranks: Vec<u32> = rows.iter().map(|(r, _)| *r).collect();
-        let psms: Vec<&PsmMatch> = rows.iter().map(|(_, p)| &**p).collect();
-        let multi_row = psms.len() > 1;
-        let spec_id_str = if spec.title.is_empty() {
-            format!("scan={}", spec.scan.unwrap_or(0))
-        } else {
-            spec.title.clone()
-        };
-        for (hit, &psm) in psms.iter().enumerate() {
+        let multi_row = rows.len() > 1;
+        let scan_num = spec.scan.unwrap_or(0);
+        for (hit, (rank, psm)) in rows.iter().enumerate() {
+            let (rank, psm) = (*rank, &**psm);
             let cand = &candidates[psm.primary_candidate_idx() as usize];
             let z = psm.charge_used as f64;
             let precursor_mz = psm.precursor_mz_override.unwrap_or(spec.precursor_mz);
             let calc_mz = cand.peptide.mass() / z + PROTON;
             let adj_observed_mz = precursor_mz - ISOTOPE * (psm.isotope_offset as f64) / z;
-            let scan_num = spec.scan.unwrap_or(0);
 
-            let spec_id = format_spec_id(&spec_id_str, scan_num, ranks[hit], hit, multi_row);
+            let spec_id = emitted_spec_id(spec, rank, hit, multi_row);
             if competed_away.contains(&spec_id) {
                 continue;
             }
@@ -492,14 +480,8 @@ fn build_psms_batch(
 
             sequence.append_value(bare_sequence(cand));
             peptidoform.append_value(peptidoform_string(cand));
-            let localized = ipf.and_then(|m| {
-                m.get(&format_spec_id(&spec_id_str, scan_num, ranks[hit], hit, multi_row))
-            });
-            append_modifications_scored(
-                &mut modifications,
-                cand,
-                localized.map(|l| &l.site_probs),
-            );
+            let localized = ipf.and_then(|m| m.get(&spec_id));
+            append_modifications_scored(&mut modifications, cand, localized.map(|l| &l.site_probs));
             precursor_charge.append_value(psm.charge_used as i32);
             match matched {
                 Some(p) => pep.append_value(p.pep),
@@ -540,10 +522,14 @@ fn build_psms_batch(
             peptide_identification_index.append_value(i32::try_from(pep_id_index).map_err(to_io)?);
             {
                 let mvb = psm_metavalues.values();
-                for (name, value, fmt) in psm_feature_values(psm, ranks[hit]) {
-                    let value_str = format_feature_value(value, fmt);
-                    let prefixed = format!("andes:{name}");
-                    append_metavalue(mvb, &prefixed, &value_str, feature_value_type(fmt));
+                for (name, value, fmt) in psm_feature_values(psm, rank) {
+                    metavalue_name.clear();
+                    metavalue_name.push_str("andes:");
+                    metavalue_name.push_str(name);
+                    metavalue_text.clear();
+                    write_feature_value(&mut metavalue_text, value, fmt)?;
+                    let value_str = std::str::from_utf8(&metavalue_text).map_err(to_io)?;
+                    append_metavalue(mvb, &metavalue_name, value_str, feature_value_type(fmt));
                 }
                 if let Some(l) = localized {
                     append_metavalue(mvb, "andes:ipf_best_sites", &l.best_sites, "string");
@@ -886,24 +872,11 @@ fn append_metavalue(sb: &mut StructBuilder, name: &str, value: &str, value_type:
 }
 
 fn list_struct_builder(fields: Fields) -> ListBuilder<StructBuilder> {
-    let element_field = Arc::new(Field::new(
-        "element",
-        DataType::Struct(fields.clone()),
-        true,
-    ));
     let child_builders: Vec<Box<dyn arrow::array::ArrayBuilder>> = fields
         .iter()
         .map(|f| make_builder_for(f.data_type()))
         .collect();
-    ListBuilder::new(StructBuilder::new(fields, child_builders)).with_field(element_field)
-}
-
-fn primitive_list_builder<T: arrow::array::ArrayBuilder>(
-    values_builder: T,
-    inner: DataType,
-) -> ListBuilder<T> {
-    let element_field = Arc::new(Field::new("element", inner, true));
-    ListBuilder::new(values_builder).with_field(element_field)
+    struct_list(fields, child_builders)
 }
 
 fn make_builder_for(dt: &DataType) -> Box<dyn arrow::array::ArrayBuilder> {
@@ -956,7 +929,7 @@ fn build_proteins_batch(
             for &cidx in &psm.candidate_idxs {
                 let cand = &candidates[cidx as usize];
                 let acc = resolve_accession(cand, search_index);
-                if !seen.insert(acc.clone()) {
+                if seen.contains(&acc) {
                     continue;
                 }
                 accession.append_value(&acc);
@@ -967,6 +940,7 @@ fn build_proteins_batch(
                 description.append_null();
                 is_decoy.append_value(cand.is_decoy);
                 run_identifier.append_value(run_id);
+                seen.insert(acc);
             }
         }
     }
@@ -1031,10 +1005,7 @@ fn build_search_params_batch(
     let schema = Arc::new(Schema::new(fields));
 
     let (prec_tol, prec_ppm) = precursor_tol_scalar(&params.precursor_tolerance);
-    let (frag_tol, frag_ppm) = match fragment_tol {
-        Tolerance::Ppm(v) => (*v, true),
-        Tolerance::Da(v) => (*v, false),
-    };
+    let (frag_tol, frag_ppm) = tol_scalar(fragment_tol);
     let term_spec = match params.num_tolerable_termini {
         2 => "FULL",
         1 => "SEMI",
@@ -1094,13 +1065,17 @@ fn string_list_singleton(values: Vec<String>) -> arrow::array::ListArray {
     b.finish()
 }
 
-fn precursor_tol_scalar(t: &PrecursorTolerance) -> (f64, bool) {
-    let one = |tol: &Tolerance| match tol {
+/// A tolerance as its value and whether it is in ppm (otherwise Da).
+fn tol_scalar(tol: &Tolerance) -> (f64, bool) {
+    match tol {
         Tolerance::Ppm(v) => (*v, true),
         Tolerance::Da(v) => (*v, false),
-    };
-    let (lo, lo_ppm) = one(&t.left);
-    let (hi, hi_ppm) = one(&t.right);
+    }
+}
+
+fn precursor_tol_scalar(t: &PrecursorTolerance) -> (f64, bool) {
+    let (lo, lo_ppm) = tol_scalar(&t.left);
+    let (hi, hi_ppm) = tol_scalar(&t.right);
     if hi >= lo {
         (hi, hi_ppm)
     } else {

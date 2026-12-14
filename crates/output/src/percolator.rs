@@ -182,11 +182,19 @@ pub fn percolator_args_with_threads(extra: &[String], threads: usize) -> Vec<Str
     args
 }
 
+/// Percolator's flag for target-decoy competition before q-values, short form.
+const TDC_FLAG: &str = "-Y";
+
+/// Percolator's flag for target-decoy competition before q-values, long form.
+const TDC_FLAG_LONG: &str = "--post-processing-tdc";
+
+fn is_tdc_flag(arg: &str) -> bool {
+    arg == TDC_FLAG || arg == TDC_FLAG_LONG
+}
+
 fn tdc_flag(extra_args: &[String]) -> Option<String> {
-    let set = extra_args
-        .iter()
-        .any(|a| a == "-Y" || a == "--post-processing-tdc");
-    (!set).then(|| "-Y".to_string())
+    let set = extra_args.iter().any(|a| is_tdc_flag(a));
+    (!set).then(|| TDC_FLAG.to_string())
 }
 
 /// `--seed 42` unless `extra_args` set the seed.
@@ -246,12 +254,7 @@ fn static_pass_args(
         "--init-weights".to_string(),
         weights,
     ]);
-    args.extend(
-        extra_args
-            .iter()
-            .filter(|a| *a != "-Y" && *a != "--post-processing-tdc")
-            .cloned(),
-    );
+    args.extend(extra_args.iter().filter(|a| !is_tdc_flag(a)).cloned());
     args.push(pin);
     args
 }
@@ -262,7 +265,7 @@ fn run_static_pass(
     pass: &ResultPaths,
     weights: &Path,
     extra_args: &[String],
-) -> Result<Invocation, PercolatorError> {
+) -> Invocation {
     let args = static_pass_args(
         pin.to_string_lossy().into_owned(),
         pass.target.to_string_lossy().into_owned(),
@@ -270,7 +273,7 @@ fn run_static_pass(
         weights.to_string_lossy().into_owned(),
         extra_args,
     );
-    Ok(Invocation::of_native(&args, memory))
+    Invocation::of_native(&args, memory)
 }
 pub fn run_percolator_with_decoys(
     memory: &rescore::MemLimit,
@@ -295,7 +298,6 @@ pub fn run_percolator_pooled(
     pin: &Path,
     extra_args: &[String],
 ) -> Result<HashMap<String, PercolatorPsm>, PercolatorError> {
-    let out_dir = pin.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
     let out = result_paths(pin);
     out.clear_stale()?;
 
@@ -308,7 +310,7 @@ pub fn run_percolator_pooled(
     let text = std::fs::read_to_string(&out.target)?;
     let mut targets = parse_psm_results(&text)?;
     if pep_is_degenerate(&targets) {
-        if let Err(e) = repair_pep(memory, pin, &out_dir, &out, extra_args, &mut targets) {
+        if let Err(e) = repair_pep(memory, pin, &out, extra_args, &mut targets) {
             log::warn!("Percolator's PEP is 1 for every accepted PSM and the mix-max re-estimate failed: {e}");
         }
     }
@@ -350,13 +352,13 @@ fn render_q_values(
             continue;
         }
         let (id_col, q_col, prot_col, add) = cols.expect("the header is the first line");
-        let mut fields: Vec<String> = line.split('\t').map(str::to_string).collect();
-        let old = fields.get(q_col).cloned();
+        let mut fields: Vec<&str> = line.split('\t').collect();
+        let old = fields.get(q_col).copied();
         let new = fields
             .get(id_col)
-            .and_then(|id| q.get(id))
+            .and_then(|id| q.get(*id))
             .map(|v| format!("{v:e}"));
-        if let Some(v) = new {
+        if let Some(v) = &new {
             if let Some(f) = fields.get_mut(q_col) {
                 *f = v;
             }
@@ -494,18 +496,13 @@ pub fn apply_per_run_q(
 fn repair_pep(
     memory: &rescore::MemLimit,
     pin: &Path,
-    out_dir: &Path,
     main: &ResultPaths,
     extra_args: &[String],
     targets: &mut HashMap<String, PercolatorPsm>,
 ) -> Result<(), PercolatorError> {
-    let stem = pin
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "andes".to_string());
-    let pass = ResultPaths::new(out_dir, &format!("{stem}.pep"));
+    let pass = pass_paths(pin, ".pep");
     pass.clear_stale()?;
-    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args)?;
+    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args);
     let result = if ran.success && pass.target.exists() {
         std::fs::read_to_string(&pass.target)
             .map_err(PercolatorError::Io)
@@ -545,14 +542,9 @@ pub fn score_all_rows(
     extra_args: &[String],
 ) -> Result<RowScores, PercolatorError> {
     let main = result_paths(pin);
-    let out_dir = pin.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
-    let stem = pin
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "andes".to_string());
-    let pass = ResultPaths::new(&out_dir, &format!("{stem}.rows"));
+    let pass = pass_paths(pin, ".rows");
     pass.clear_stale()?;
-    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args)?;
+    let ran = run_static_pass(memory, pin, &pass, &main.weights, extra_args);
     let scores = |path: &Path| -> Result<HashMap<String, f64>, PercolatorError> {
         let text = std::fs::read_to_string(path).map_err(PercolatorError::Io)?;
         Ok(parse_psm_results(&text)?
@@ -570,12 +562,18 @@ pub fn score_all_rows(
 }
 
 fn result_paths(pin: &Path) -> ResultPaths {
+    pass_paths(pin, "")
+}
+
+/// The result paths of a Percolator pass on `pin`: next to it (in `.` without a parent), named
+/// after its stem (`andes` without one) followed by `pass` (empty for the main run).
+fn pass_paths(pin: &Path, pass: &str) -> ResultPaths {
     let out_dir = pin.parent().unwrap_or_else(|| Path::new("."));
     let stem = pin
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "andes".to_string());
-    ResultPaths::new(out_dir, &stem)
+    ResultPaths::new(out_dir, &format!("{stem}{pass}"))
 }
 
 pub fn decoy_results_path(pin: &Path) -> PathBuf {

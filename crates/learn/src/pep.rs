@@ -19,7 +19,8 @@ impl Lcg {
     }
 }
 
-fn combined_desc(scores: &[f64], is_decoy: &[bool]) -> (Vec<usize>, Vec<(f64, bool)>) {
+/// The descending order of `scores` and, in that order, each score with whether it is a target.
+pub(crate) fn combined_desc(scores: &[f64], is_decoy: &[bool]) -> (Vec<usize>, Vec<(f64, bool)>) {
     let order = descending_order(scores);
     let combined = order.iter().map(|&i| (scores[i], !is_decoy[i])).collect();
     (order, combined)

@@ -609,30 +609,28 @@ impl GbdtPeakModel {
     pub fn predict_logit_batch(&self, rows: &[&[f32]], out: &mut [f32]) {
         self.predict_value_batch(rows, out);
         for o in out.iter_mut() {
-            let raw = *o;
-            let p = if self.apply_sigmoid {
-                1.0 / (1.0 + (-raw).exp())
-            } else {
-                raw
-            };
-            let s = self.isotonic(p).clamp(PROB_EPS, 1.0 - PROB_EPS);
-            *o = (s / (1.0 - s)).ln();
+            *o = logit_of_proba(self.proba_from_raw(*o));
         }
     }
 
     pub fn predict_proba(&self, x: &[f32]) -> f32 {
         let raw: f32 = self.trees.iter().map(|t| t.eval(x)).sum();
+        self.proba_from_raw(raw)
+    }
+
+    pub fn predict_logit(&self, x: &[f32]) -> f32 {
+        logit_of_proba(self.predict_proba(x))
+    }
+
+    /// The calibrated probability of a summed tree value: the sigmoid when the model applies
+    /// one, then the isotonic map.
+    fn proba_from_raw(&self, raw: f32) -> f32 {
         let p = if self.apply_sigmoid {
             1.0 / (1.0 + (-raw).exp())
         } else {
             raw
         };
         self.isotonic(p)
-    }
-
-    pub fn predict_logit(&self, x: &[f32]) -> f32 {
-        let s = self.predict_proba(x).clamp(PROB_EPS, 1.0 - PROB_EPS);
-        (s / (1.0 - s)).ln()
     }
 
     fn isotonic(&self, p: f32) -> f32 {
@@ -663,6 +661,12 @@ impl GbdtPeakModel {
         }
         y0 + (y1 - y0) * (p - x0) / (x1 - x0)
     }
+}
+
+/// The log-odds of a probability clamped to `[PROB_EPS, 1 - PROB_EPS]`.
+fn logit_of_proba(p: f32) -> f32 {
+    let s = p.clamp(PROB_EPS, 1.0 - PROB_EPS);
+    (s / (1.0 - s)).ln()
 }
 
 fn read_i32_vec(c: &mut Cursor<&[u8]>, n: usize) -> Result<Vec<i32>, GbdtError> {

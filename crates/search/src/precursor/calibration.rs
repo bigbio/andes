@@ -49,6 +49,12 @@ pub fn adjusted_observed_neutral_mass(raw_neutral: f64, shift_ppm: f64) -> f64 {
     }
 }
 
+/// The observed neutral mass of a precursor at `mz` with charge `z`, `mz * z - z * PROTON`,
+/// adjusted by the global precursor mass shift ([`adjusted_observed_neutral_mass`]).
+pub fn observed_neutral_mass(mz: f64, z: f64, shift_ppm: f64) -> f64 {
+    adjusted_observed_neutral_mass(mz * z - z * model::mass::PROTON, shift_ppm)
+}
+
 pub mod constants {
     pub const SAMPLING_STRIDE: usize = 10;
     pub const MAX_SAMPLED: usize = 500;

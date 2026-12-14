@@ -96,8 +96,8 @@ impl PreparedSearch<'_> {
         let offset_ppm = self.scorer.fragment_recentre_ppm();
         tops.par_iter()
             .map(|&(spec, idx, z)| {
-                let recentred = super::recentred_spectra(std::slice::from_ref(spec), offset_ppm);
-                let spec = recentred.as_ref().map_or(spec, |v| &v[0]);
+                let recentred = super::recentred_spectrum(spec, offset_ppm);
+                let spec = recentred.as_ref().unwrap_or(spec);
                 let scorer = scorers.for_spec(spec);
                 let tol = scorer.feature_match_tolerance();
                 let is_ppm = matches!(tol, model::tolerance::Tolerance::Ppm(_));

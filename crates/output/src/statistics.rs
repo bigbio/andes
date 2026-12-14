@@ -440,8 +440,8 @@ pub fn psm_facts_of_rows(
 ) -> HashMap<String, PsmFacts> {
     use crate::pin::{emitted_spec_id, precursor_error};
     use crate::qpx::{bare_sequence, peptidoform_string};
-    use model::mass::{ISOTOPE, PROTON};
-    use search::precursor::calibration::adjusted_observed_neutral_mass;
+    use model::mass::ISOTOPE;
+    use search::precursor::calibration::observed_neutral_mass;
 
     let fixed = FixedModSpec::declared(params);
     let declared_mods = params.aa_set.distinct_mods();
@@ -491,8 +491,7 @@ pub fn psm_facts_of_rows(
                 ppm
             } else {
                 let z = f64::from(row.charge);
-                let observed =
-                    adjusted_observed_neutral_mass(precursor_mz * z - z * PROTON, shift_ppm);
+                let observed = observed_neutral_mass(precursor_mz, z, shift_ppm);
                 let dm = (observed - ISOTOPE * f64::from(row.isotope) - cand.peptide.mass()) / z;
                 dm / theo_mz * 1e6
             };

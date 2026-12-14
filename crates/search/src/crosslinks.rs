@@ -375,7 +375,6 @@ impl XlCandidates {
             &sel,
             prepared.idx,
             prepared.params,
-            None,
             &|_: &mut [Candidate]| {},
         );
         let mut rows: Vec<u32> = Vec::new();

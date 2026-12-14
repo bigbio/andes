@@ -414,15 +414,8 @@ pub fn write_pg_parquet(
     features: Option<&HashMap<usize, FeatureCounts>>,
     quant: Option<&ProteinQuant>,
 ) -> std::io::Result<()> {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let mut meta = HashMap::new();
-    meta.insert("qpx_version".to_string(), PG_QPX_VERSION.to_string());
-    meta.insert("file_type".to_string(), "pg_file".to_string());
-    meta.insert("creator".to_string(), "andes".to_string());
-    meta.insert("software_provider".to_string(), "andes".to_string());
-    meta.insert("creation_date".to_string(), now);
+    let mut meta = crate::qpx::qpx_metadata("pg_file", PG_QPX_VERSION);
     meta.insert("compression_format".to_string(), "SNAPPY".to_string());
-    meta.insert("uuid".to_string(), crate::qpx::uuid_v4());
     meta.insert("primary_key".to_string(), "pg_id".to_string());
     meta.insert(
         "identity_composite".to_string(),

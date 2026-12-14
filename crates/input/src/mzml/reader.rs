@@ -289,16 +289,12 @@ impl<R: BufRead> MzMLReader<R> {
             });
         }
 
-        let mut peaks: Vec<(f64, f32)> = mz_vals
-            .into_iter()
-            .zip(int_vals)
-            .map(|(mz, inten)| (mz, inten as f32))
-            .filter(|&(mz, inten)| mz.is_finite() && mz > 0.0 && inten.is_finite() && inten >= 0.0)
-            .collect();
-
-        if !peaks.windows(2).all(|w| w[0].0 <= w[1].0) {
-            peaks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        }
+        let mut peaks = crate::sanitize_peaks(
+            mz_vals
+                .into_iter()
+                .zip(int_vals)
+                .map(|(mz, inten)| (mz, inten as f32)),
+        );
 
         if is_profile {
             log_profile_centroid_once();

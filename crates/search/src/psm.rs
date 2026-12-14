@@ -100,12 +100,12 @@ pub fn tailor_denominator<S: std::hash::BuildHasher>(
     let top_k = (TAILOR_QUANTILE * total as f64).ceil() as u64;
     let top_k = top_k.max(1);
 
-    let mut scores: Vec<i32> = hist.keys().copied().collect();
-    scores.sort_unstable_by(|a, b| b.cmp(a));
+    let mut scores: Vec<(i32, u32)> = hist.iter().map(|(&s, &n)| (s, n)).collect();
+    scores.sort_unstable_by(|a, b| b.0.cmp(&a.0));
     let mut cum: u64 = 0;
     let mut quantile_score: Option<i32> = None;
-    for s in scores {
-        cum += hist[&s] as u64;
+    for (s, n) in scores {
+        cum += n as u64;
         if cum >= top_k {
             quantile_score = Some(s);
             break;
@@ -285,39 +285,39 @@ impl TopNQueue {
         self.heap = BinaryHeap::from(v);
     }
 
-    pub fn fill_post_topn<F: FnMut(&mut PsmMatch)>(&mut self, mut f: F) {
+    /// Drains the PSMs in heap-array order, lets `f` change the drained `Vec`, and pushes what
+    /// it leaves back one by one in `Vec` order.
+    fn drain_apply_repush(&mut self, f: impl FnOnce(&mut Vec<PsmMatch>)) {
         let mut psms: Vec<PsmMatch> = self.heap.drain().map(|Reverse(m)| m).collect();
-        for psm in &mut psms {
-            f(psm);
-        }
+        f(&mut psms);
         for psm in psms {
             self.heap.push(Reverse(psm));
         }
     }
 
+    pub fn fill_post_topn<F: FnMut(&mut PsmMatch)>(&mut self, f: F) {
+        self.drain_apply_repush(|psms| psms.iter_mut().for_each(f));
+    }
+
     pub fn remap_candidate_idxs<F: FnMut(u32) -> u32>(&mut self, mut remap: F) {
-        let mut psms: Vec<PsmMatch> = self.heap.drain().map(|Reverse(m)| m).collect();
-        for psm in &mut psms {
-            for idx in &mut psm.candidate_idxs {
-                *idx = remap(*idx);
+        self.drain_apply_repush(|psms| {
+            for psm in psms {
+                for idx in &mut psm.candidate_idxs {
+                    *idx = remap(*idx);
+                }
             }
-        }
-        for psm in psms {
-            self.heap.push(Reverse(psm));
-        }
+        });
     }
 
     pub fn reorder_by_strong_score(&mut self) {
         let cap = self.capacity as usize;
-        let mut psms: Vec<PsmMatch> = self.heap.drain().map(|Reverse(m)| m).collect();
-        for psm in &mut psms {
-            psm.rank_score = psm.features.strong_score;
-        }
-        psms.sort_by(rank_score_desc);
-        Self::retain_top_with_ties(&mut psms, cap);
-        for psm in psms {
-            self.heap.push(Reverse(psm));
-        }
+        self.drain_apply_repush(|psms| {
+            for psm in psms.iter_mut() {
+                psm.rank_score = psm.features.strong_score;
+            }
+            psms.sort_by(rank_score_desc);
+            Self::retain_top_with_ties(psms, cap);
+        });
     }
 
     fn retain_top_with_ties(psms: &mut Vec<PsmMatch>, cap: usize) {
@@ -328,8 +328,8 @@ impl TopNQueue {
             psms.clear();
             return;
         }
-        let cutoff = psms[cap - 1].clone();
-        psms.retain(|p| p.rank_cmp(&cutoff) != std::cmp::Ordering::Less);
+        let cutoff = score_key(psms[cap - 1].rank_score);
+        psms.retain(|p| score_key(p.rank_score).total_cmp(&cutoff) != std::cmp::Ordering::Less);
     }
 
     pub fn trim_to_capacity(&mut self, cap: u32) {
@@ -337,12 +337,10 @@ impl TopNQueue {
         if self.heap.len() <= cap {
             return;
         }
-        let mut psms: Vec<PsmMatch> = self.heap.drain().map(|Reverse(m)| m).collect();
-        psms.sort_by(rank_score_desc);
-        Self::retain_top_with_ties(&mut psms, cap);
-        for psm in psms {
-            self.heap.push(Reverse(psm));
-        }
+        self.drain_apply_repush(|psms| {
+            psms.sort_by(rank_score_desc);
+            Self::retain_top_with_ties(psms, cap);
+        });
     }
 
     pub fn peek_top(&self) -> Option<&PsmMatch> {

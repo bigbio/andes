@@ -100,7 +100,51 @@ pub fn hydropathy(b: u8) -> f32 {
     }
 }
 
+/// The parts of the fragment features that depend only on the peptide, computed once and
+/// shared by all of its ions ([`extract_frag_features_with`]).
+pub struct FragPeptideContext {
+    n_basic: usize,
+    mod_positions: Vec<usize>,
+}
+
+impl FragPeptideContext {
+    pub fn new(p: &Peptide) -> Self {
+        Self {
+            n_basic: p.residues.iter().filter(|aa| is_basic(aa.residue)).count(),
+            mod_positions: p
+                .residues
+                .iter()
+                .enumerate()
+                .filter(|(_, aa)| aa.mod_.is_some())
+                .map(|(idx, _)| idx)
+                .collect(),
+        }
+    }
+}
+
 pub fn extract_frag_features(
+    p: &Peptide,
+    kind: IonKind,
+    position: u32,
+    precursor_charge: u8,
+    frag_charge: u8,
+    nce: f32,
+) -> [f32; N_FRAG_FEATURES] {
+    extract_frag_features_with(
+        &FragPeptideContext::new(p),
+        p,
+        kind,
+        position,
+        precursor_charge,
+        frag_charge,
+        nce,
+    )
+}
+
+/// [`extract_frag_features`] with the per-peptide parts taken from `ctx`, which must have
+/// been built from `p`.
+pub fn extract_frag_features_with(
+    ctx: &FragPeptideContext,
     p: &Peptide,
     kind: IonKind,
     position: u32,
@@ -133,7 +177,7 @@ pub fn extract_frag_features(
     f[FEAT_CFLANK_MOD] = mod_delta(p, ci);
     f[FEAT_NCE] = nce;
 
-    let n_basic = p.residues.iter().filter(|aa| is_basic(aa.residue)).count();
+    let n_basic = ctx.n_basic;
     f[FEAT_N_BASIC] = n_basic as f32;
     f[FEAT_PROTON_MOBILITY] = n_basic as f32 - precursor_charge as f32;
 
@@ -144,17 +188,15 @@ pub fn extract_frag_features(
     f[FEAT_HYDRO_NFLANK] = hydropathy(nr);
     f[FEAT_HYDRO_CFLANK] = hydropathy(cr);
 
-    let total_mods = p.residues.iter().filter(|aa| aa.mod_.is_some()).count();
+    let total_mods = ctx.mod_positions.len();
     f[FEAT_TOTAL_MODS] = total_mods as f32;
 
     let nearest_mod_dist = if total_mods == 0 {
         n as f32
     } else {
-        p.residues
+        ctx.mod_positions
             .iter()
-            .enumerate()
-            .filter(|(_, aa)| aa.mod_.is_some())
-            .map(|(idx, _)| (idx as isize - ni as isize).unsigned_abs() as f32)
+            .map(|&idx| (idx as isize - ni as isize).unsigned_abs() as f32)
             .fold(f32::MAX, f32::min)
     };
     f[FEAT_NEAREST_MOD_DIST] = nearest_mod_dist;

@@ -158,35 +158,52 @@ pub fn build_base_peptide_index<W: Write>(
     Ok(n)
 }
 
-struct KeyHasher(Sha256);
+/// SHA-256 over a stream of length-prefixed fields: every `u64` as 8 little-endian bytes, every
+/// byte string and `str` as its length (`u64`) followed by its bytes.
+pub(crate) struct KeyHasher(Sha256);
 
 impl KeyHasher {
-    fn u64(&mut self, v: u64) {
+    pub(crate) fn new() -> Self {
+        Self(Sha256::new())
+    }
+
+    pub(crate) fn u64(&mut self, v: u64) {
         self.0.update(v.to_le_bytes());
     }
 
-    fn bytes(&mut self, b: &[u8]) {
+    pub(crate) fn bytes(&mut self, b: &[u8]) {
         self.u64(b.len() as u64);
         self.0.update(b);
     }
 
-    fn str(&mut self, s: &str) {
+    pub(crate) fn str(&mut self, s: &str) {
         self.bytes(s.as_bytes());
     }
 
-    fn finish_hex(self) -> String {
-        use std::fmt::Write;
-        let digest = self.0.finalize();
-        let mut out = String::with_capacity(32);
-        for b in &digest[..16] {
-            let _ = write!(out, "{b:02x}");
-        }
-        out
+    /// The first 16 bytes of the digest, as 32 lowercase hex characters.
+    pub(crate) fn finish_hex(self) -> String {
+        hex(&self.0.finalize()[..16])
+    }
+
+    /// The whole digest, as 64 lowercase hex characters.
+    pub(crate) fn finish_hex_full(self) -> String {
+        hex(&self.0.finalize())
     }
 }
 
+/// `bytes` as lowercase hex, two characters per byte.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes
+        .iter()
+        .fold(String::with_capacity(2 * bytes.len()), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
 pub fn index_cache_path(idx: &SearchIndex, params: &SearchParams, cache_dir: &Path) -> PathBuf {
-    let mut h = KeyHasher(Sha256::new());
+    let mut h = KeyHasher::new();
 
     h.u64(u64::from(INDEX_FORMAT_VERSION));
     h.u64(u64::from(CANDIDATE_SET_REVISION));

@@ -1,15 +1,14 @@
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 
 use crate::candidates::{
     expand_base_record_bounded, for_each_record_form_masses_bounded, record_may_have_forms_in,
-    BaseRecordKey, Candidate, FormWalkTables,
+    Candidate, FormWalkTables,
 };
 use crate::candidates::records::IndexRecord;
-use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
-use model::mass::{H2O, ISOTOPE, PROTON};
+use crate::precursor::calibration::observed_neutral_mass;
+use model::mass::{H2O, PROTON};
 use model::spectrum::Spectrum;
 use model::tolerance::Tolerance;
 
@@ -20,12 +19,14 @@ struct GroupPass1 {
 }
 
 /// The per-thread buffers of [`ChunkFragmentIndex::vote`]: one partition's counts, the
-/// matches in vote order, the same matches grouped by partition, and the partition ends.
+/// matches in vote order, the same matches grouped by partition, the partition ends, and the
+/// peak intensities [`vote_intensity_floor`] selects from.
 struct VoteBuffers {
     counts: Vec<(u16, f32)>,
     pairs: Vec<(u32, f32)>,
     grouped: Vec<(u32, f32)>,
     ends: Vec<usize>,
+    intensities: Vec<f32>,
 }
 
 /// log2 of the form ids per vote partition: a partition's counts (8 bytes per form) fill
@@ -39,6 +40,7 @@ thread_local! {
             pairs: Vec::new(),
             grouped: Vec::new(),
             ends: Vec::new(),
+            intensities: Vec::new(),
         })
     };
 }
@@ -191,10 +193,7 @@ impl ChunkFragmentIndex {
 
         let mut all: Vec<(f64, u32, u32)> = forms_by_group.into_iter().flatten().collect();
         all.par_sort_unstable_by(|a, b| {
-            a.0.partial_cmp(&b.0)
-                .unwrap()
-                .then(a.1.cmp(&b.1))
-                .then(a.2.cmp(&b.2))
+            a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
         });
         let n_forms = all.len();
         let form_record: Vec<u32> = all.par_iter().map(|f| f.1).collect();
@@ -382,48 +381,29 @@ impl ChunkFragmentIndex {
         let shift_ppm = params.precursor_mass_shift_ppm;
         let mut exact: smallvec::SmallVec<[(f64, f64); 16]> = smallvec::SmallVec::new();
         for &z in charges {
-            if params.dia {
-                let (w_lo, w_hi) = crate::precursor::matching::dia_neutral_window(
-                    spec,
-                    z,
-                    &params.precursor_tolerance,
-                    params.chimeric_isolation_halfwidth_da,
-                    shift_ppm,
-                );
-                exact.push((
-                    w_lo - PRECURSOR_GATE_MARGIN_DA,
-                    w_hi + PRECURSOR_GATE_MARGIN_DA,
-                ));
-                continue;
-            }
-            let zf = z as f64;
-            let obs =
-                adjusted_observed_neutral_mass(spec.precursor_mz * zf - zf * PROTON, shift_ppm);
-            for o in params.isotope_error_range.clone() {
-                let c = obs - (o as f64) * ISOTOPE;
-                let (w_lo, w_hi) = (
-                    c - params.precursor_tolerance.left.as_da(c),
-                    c + params.precursor_tolerance.right.as_da(c),
-                );
-                exact.push((
-                    w_lo - PRECURSOR_GATE_MARGIN_DA,
-                    w_hi + PRECURSOR_GATE_MARGIN_DA,
-                ));
-            }
+            crate::precursor::matching::for_each_precursor_neutral_window(
+                spec,
+                z,
+                params,
+                shift_ppm,
+                |w_lo, w_hi| {
+                    exact.push((
+                        w_lo - PRECURSOR_GATE_MARGIN_DA,
+                        w_hi + PRECURSOR_GATE_MARGIN_DA,
+                    ));
+                },
+            );
         }
         if exact.is_empty() {
             return Vec::new();
         }
-        let complement_masses: Vec<f64> = match (params.open_search.is_some(), charges.len()) {
-            (true, 1) => {
-                let z = f64::from(charges[0]);
-                let obs = adjusted_observed_neutral_mass(
-                    spec.precursor_mz * z - z * PROTON,
-                    shift_ppm,
-                );
-                vec![obs]
-            }
-            _ => Vec::new(),
+        let complement_mass: Option<f64> = match (params.open_search.is_some(), charges) {
+            (true, &[z]) => Some(observed_neutral_mass(
+                spec.precursor_mz,
+                f64::from(z),
+                shift_ppm,
+            )),
+            _ => None,
         };
         let ranges = merged_ranges(&exact);
         let mut sel = self.vote(
@@ -432,7 +412,7 @@ impl ChunkFragmentIndex {
             fragment_tol,
             min_matched,
             vote_peaks,
-            &complement_masses,
+            complement_mass.as_slice(),
         );
         match (
             spec.rt_seconds
@@ -522,13 +502,14 @@ impl ChunkFragmentIndex {
                 pairs,
                 grouped,
                 ends,
+                intensities,
             } = &mut *buf;
             let part_len = 1usize << VOTE_PARTITION_BITS;
             if counts.len() < part_len {
                 counts.resize(part_len, (0, 0.0));
             }
             pairs.clear();
-            let floor = vote_intensity_floor(&spec.peaks, vote_peaks);
+            let floor = vote_intensity_floor(&spec.peaks, vote_peaks, intensities);
             let vote = |mz: f64, intensity: f32, pairs: &mut Vec<(u32, f32)>, clip: bool| {
                 let tol_da = fragment_tol.as_da(mz);
                 let b = (mz / self.bin_width) as usize;
@@ -636,7 +617,6 @@ impl ChunkFragmentIndex {
         selected: &[(u32, u16)],
         db: &SearchIndex,
         params: &SearchParams,
-        _cache: Option<&FxHashMap<BaseRecordKey, Vec<Candidate>>>,
         relabel: &dyn Fn(&mut [Candidate]),
     ) -> Vec<Candidate> {
         let mut by_record: Vec<(u32, u32)> = selected
@@ -646,16 +626,10 @@ impl ChunkFragmentIndex {
         by_record.sort_unstable();
         let mut out = Vec::with_capacity(by_record.len());
         let mut ks: Vec<u32> = Vec::new();
-        let mut i = 0;
-        while i < by_record.len() {
-            let r = by_record[i].0;
-            let mut j = i;
-            while j < by_record.len() && by_record[j].0 == r {
-                j += 1;
-            }
+        for group in by_record.chunk_by(|a, b| a.0 == b.0) {
             ks.clear();
-            ks.extend(by_record[i..j].iter().map(|&(_, k)| k));
-            let rec = &self.records[r as usize];
+            ks.extend(group.iter().map(|&(_, k)| k));
+            let rec = &self.records[group[0].0 as usize];
             let mut forms = expand_base_record_bounded(
                 db,
                 params,
@@ -667,7 +641,6 @@ impl ChunkFragmentIndex {
             );
             relabel(&mut forms);
             out.extend(forms);
-            i = j;
         }
         out
     }
@@ -752,11 +725,18 @@ pub fn vote_peaks_for(fragment_tol: Tolerance) -> usize {
     }
 }
 
-pub(crate) fn vote_intensity_floor(peaks: &[(f64, f32)], vote_peaks: usize) -> f32 {
+/// The intensity of the `vote_peaks`-th most intense peak (0 when every peak votes), selected
+/// in `intensities`, a reused buffer whose contents are replaced.
+pub(crate) fn vote_intensity_floor(
+    peaks: &[(f64, f32)],
+    vote_peaks: usize,
+    intensities: &mut Vec<f32>,
+) -> f32 {
     if vote_peaks == 0 || peaks.len() <= vote_peaks {
         return 0.0;
     }
-    let mut intensities: Vec<f32> = peaks.iter().map(|p| p.1).collect();
+    intensities.clear();
+    intensities.extend(peaks.iter().map(|p| p.1));
     let (_, nth, _) = intensities.select_nth_unstable_by(vote_peaks - 1, |a, b| b.total_cmp(a));
     *nth
 }
@@ -838,7 +818,8 @@ impl Ord for Ranked {
 /// The result of `sel.retain(keep)` followed by [`select_top_k_by`]`(sel, top_k, key)`, for a
 /// `key(form, votes)` that is never above `votes`: forms are visited by descending votes and
 /// the visit stops once no later form can enter the top `top_k`, so `keep` and `key` run only
-/// for the forms that could.
+/// for the forms that could. The form ids of `sel` are distinct, as
+/// [`ChunkFragmentIndex::vote`] returns them, so no two forms rank equal.
 pub(crate) fn select_top_k_kept_by(
     sel: &mut Vec<(u32, u16, f32)>,
     top_k: usize,
@@ -869,10 +850,8 @@ pub(crate) fn select_top_k_kept_by(
             best.push(std::cmp::Reverse(r));
         }
     }
-    let mut kept: Vec<Ranked> = best.into_iter().map(|r| r.0).collect();
-    kept.sort_unstable_by(|a, b| b.cmp(a));
     sel.clear();
-    sel.extend(kept.into_iter().map(|r| r.1));
+    sel.extend(best.into_sorted_vec().into_iter().map(|r| r.0 .1));
 }
 
 #[cfg(test)]
@@ -1027,7 +1006,7 @@ mod vote_peaks_tests {
     #[test]
     fn floor_admits_exactly_the_most_intense_peaks() {
         let peaks = vec![(100.0, 5.0), (200.0, 1.0), (300.0, 9.0), (400.0, 3.0)];
-        let floor = vote_intensity_floor(&peaks, 2);
+        let floor = vote_intensity_floor(&peaks, 2, &mut Vec::new());
         let voting: Vec<f64> = peaks.iter().filter(|p| p.1 >= floor).map(|p| p.0).collect();
         assert_eq!(voting, vec![100.0, 300.0]);
     }
@@ -1035,15 +1014,15 @@ mod vote_peaks_tests {
     #[test]
     fn no_cap_or_a_cap_above_the_peak_count_lets_every_peak_vote() {
         let peaks = vec![(100.0, 5.0), (200.0, 1.0)];
-        assert_eq!(vote_intensity_floor(&peaks, 0), 0.0);
-        assert_eq!(vote_intensity_floor(&peaks, 2), 0.0);
-        assert_eq!(vote_intensity_floor(&peaks, 10), 0.0);
+        assert_eq!(vote_intensity_floor(&peaks, 0, &mut Vec::new()), 0.0);
+        assert_eq!(vote_intensity_floor(&peaks, 2, &mut Vec::new()), 0.0);
+        assert_eq!(vote_intensity_floor(&peaks, 10, &mut Vec::new()), 0.0);
     }
 
     #[test]
     fn peaks_tied_at_the_cut_all_vote() {
         let peaks = vec![(100.0, 4.0), (200.0, 2.0), (300.0, 2.0), (400.0, 1.0)];
-        let floor = vote_intensity_floor(&peaks, 2);
+        let floor = vote_intensity_floor(&peaks, 2, &mut Vec::new());
         assert_eq!(peaks.iter().filter(|p| p.1 >= floor).count(), 3);
     }
 }

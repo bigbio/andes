@@ -38,20 +38,28 @@ struct RunCurve {
 
 impl RunCurve {
     fn at(&self, precursor: u32, rt: f64, h: usize) -> Option<f64> {
-        let n = self.z.len();
-        let mut w: Vec<f64> = match self.position.get(&precursor) {
-            Some(&k) => self.z[k.saturating_sub(h)..k]
-                .iter()
-                .chain(&self.z[k + 1..(k + 1 + h).min(n)])
-                .copied()
-                .collect(),
+        match self.position.get(&precursor) {
+            Some(&k) => loo_window_median(&self.z, k, h, &mut Vec::new()),
             None => {
+                let n = self.z.len();
                 let p = self.rt.partition_point(|&x| x < rt);
-                self.z[p.saturating_sub(h)..(p + h).min(n)].to_vec()
+                median(&mut self.z[p.saturating_sub(h)..(p + h).min(n)].to_vec())
             }
-        };
-        median(&mut w)
+        }
     }
+}
+
+/// The median of the up to `h` values of `z` to either side of `z[k]`, without `z[k]` itself,
+/// gathered in `buf`.
+fn loo_window_median(z: &[f64], k: usize, h: usize, buf: &mut Vec<f64>) -> Option<f64> {
+    buf.clear();
+    buf.extend(
+        z[k.saturating_sub(h)..k]
+            .iter()
+            .chain(&z[k + 1..(k + 1 + h).min(z.len())])
+            .copied(),
+    );
+    median(buf)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,6 +140,8 @@ pub fn fit(cells: &[NormCell], n_runs: usize, params: &NormParams) -> RunNormali
     let mut offset: Vec<Vec<f64>> = groups.iter().map(|v| vec![0.0; v.len()]).collect();
     let mut z: Vec<Vec<f64>> = offset.clone();
     let h = params.half_window;
+    let mut zs: Vec<f64> = Vec::new();
+    let mut w: Vec<f64> = Vec::new();
     for _ in 0..params.rounds.max(1) {
         for (gi, v) in groups.iter().enumerate() {
             let level = v
@@ -145,14 +155,10 @@ pub fn fit(cells: &[NormCell], n_runs: usize, params: &NormParams) -> RunNormali
             }
         }
         for o in &order {
-            let zs: Vec<f64> = o.iter().map(|&(g, c)| z[g][c]).collect();
+            zs.clear();
+            zs.extend(o.iter().map(|&(g, c)| z[g][c]));
             for (k, &(g, c)) in o.iter().enumerate() {
-                let mut w: Vec<f64> = zs[k.saturating_sub(h)..k]
-                    .iter()
-                    .chain(&zs[k + 1..(k + 1 + h).min(zs.len())])
-                    .copied()
-                    .collect();
-                offset[g][c] = median(&mut w).unwrap_or(0.0);
+                offset[g][c] = loo_window_median(&zs, k, h, &mut w).unwrap_or(0.0);
             }
         }
     }

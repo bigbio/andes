@@ -350,3 +350,16 @@ fn the_statistics_section_holds_the_levels_then_the_linkers() {
     write_fdr_statistics(&path, &l, &linkers);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), both);
 }
+
+#[test]
+fn a_match_names_the_proteins_of_its_own_kind_and_never_none() {
+    let is_decoy = |a: &str| a.starts_with("rev_");
+    let both = || [(3_u32, "P1"), (0, "rev_P9")].into_iter();
+    assert_eq!(accessions_of(both(), false, is_decoy), vec![(3, "P1")]);
+    assert_eq!(accessions_of(both(), true, is_decoy), vec![(0, "rev_P9")]);
+    let decoys_only = || [(0_u32, "rev_P9")].into_iter();
+    assert_eq!(
+        accessions_of(decoys_only(), false, is_decoy),
+        vec![(0, "rev_P9")]
+    );
+}

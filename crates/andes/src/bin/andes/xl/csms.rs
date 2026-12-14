@@ -132,7 +132,7 @@ fn side(h: &PeptideHit, run: &XlRun, prepared: &PreparedSearch) -> XlCsmSide {
         site_kind: s.site_kind,
         site_margin: h.site_margin.and_then(finite),
         proteins: proteins.join(";"),
-        decoy: p.is_decoy,
+        decoy: p.is_decoy_at(&h.site),
         score: finite(h.score),
     }
 }

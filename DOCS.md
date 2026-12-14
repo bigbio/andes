@@ -327,7 +327,9 @@ shuffle (so segments keep their composition), up to 20 rounds; a non-specific de
 the peptide's window, widened by one residue each round. The search log reports how many decoy
 peptides were redrawn and how many still equal a target; those few (a peptide whose segments
 cannot change) are scored as targets, since the search relabels any decoy candidate equal to a
-target peptide with I and L folded. A non-specific search (`--enzyme nonspecific`, or
+target peptide with I and L folded. A cross-link search keeps the decoy label on a link site
+that no target protein of the peptide carries (a protein N-terminus, or a C-terminal lysine, that
+only the decoy protein has): a match linked there is a decoy hypothesis. A non-specific search (`--enzyme nonspecific`, or
 `--enzyme-specificity non-specific`, as for HLA peptides) has no segments; its decoys permute
 each whole sequence. A semi-specific search uses the segments: its fully specific peptides keep
 their composition.
@@ -1961,7 +1963,11 @@ peptide's score is credited 3 per cleavage-stub ion of it found in the spectrum 
 a stub, at a charge below the precursor's). Precursors are matched at isotope offsets 0 to 2.
 Peptides that differ only by I and L give the same fragments, so they are one candidate, listed
 in the proteins of all of them, and reported by the sequence that sorts first; when a linker end
-reacts with one of I and L and not the other, their link sites differ and they stay apart. Candidate pairs
+reacts with one of I and L and not the other, their link sites differ and they stay apart. A
+candidate is a target or a decoy per link site: a site is a target hypothesis when an
+occurrence of the peptide in a target protein carries it (or, when I and L stay apart, an
+occurrence of its I/L twin), and the residue-pair and protein-pair keys name the target
+proteins of a target site and the decoy proteins of a decoy one. Candidate pairs
 of equal pair score are ordered by doublets on both peptides, then the stronger peptide, then
 the isotope offset nearest 0, then a hash of the sequences, so a tie is never settled by
 database order (decoys follow the targets there). The CSM table's `second_pair_score` and

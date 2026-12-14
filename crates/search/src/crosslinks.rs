@@ -18,6 +18,7 @@ use crate::candidates::Candidate;
 use crate::engine::PreparedSearch;
 use crate::fragments::index::ChunkFragmentIndex;
 
+mod decoy_sites;
 mod evidence;
 mod fragments;
 mod order;
@@ -95,14 +96,28 @@ pub struct XlPeptide {
     pub occurrences: Vec<(u32, u32)>,
     pub n_term_occurrences: Vec<(u32, u32)>,
     pub c_term_occurrences: Vec<(u32, u32)>,
+    /// No link site of the peptide is carried by an occurrence in a target protein
+    /// (`is_decoy_at` for each site).
     pub is_decoy: bool,
     pub sites: Vec<LinkSite>,
     pub sites_end2: Option<Vec<LinkSite>>,
+    /// The link sites carried by an occurrence in a target protein, when the peptide has both
+    /// such sites and sites only decoy proteins carry; `None` when every site is of one kind.
+    pub target_sites: Option<Box<[LinkSite]>>,
 }
 
 impl XlPeptide {
     pub fn bare(&self) -> Vec<u8> {
         self.peptide.residues.iter().map(|aa| aa.residue).collect()
+    }
+
+    /// Whether a match linked at `site` is a decoy hypothesis: no occurrence of the peptide in
+    /// a target protein carries the site (`decoy_sites::settle`).
+    pub fn is_decoy_at(&self, site: &LinkSite) -> bool {
+        match &self.target_sites {
+            Some(t) => !t.contains(site),
+            None => self.is_decoy,
+        }
     }
 
     pub fn occurrences_at(&self, site: &LinkSite) -> &[(u32, u32)] {
@@ -221,7 +236,13 @@ impl XlCandidates {
             }
         };
         let cands = prepared.candidates_where(keep(linker.clone()));
-        let mut table = Self::from_candidates(cands, linker);
+        let idx = prepared.idx;
+        let mut table = Self::from_candidates_with(cands, linker, |c| {
+            idx.db
+                .proteins
+                .get(c.protein_index)
+                .map_or(c.is_decoy, |p| idx.is_decoy_accession(&p.accession))
+        });
         if linker.cleavage.is_none() && !table.peptides.is_empty() {
             let records: Vec<_> = prepared
                 .records_where(keep(linker.clone()))
@@ -260,16 +281,21 @@ impl XlCandidates {
     }
 
     pub fn from_candidates(candidates: Vec<Candidate>, linker: &Crosslinker) -> Self {
+        Self::from_candidates_with(candidates, linker, |c| c.is_decoy)
+    }
+
+    /// The candidate table of `candidates`, where `decoy_protein` tells whether a candidate's
+    /// protein is a decoy. It decides the decoy status of each link site, and is not
+    /// `Candidate::is_decoy` once the search has relabelled a decoy equal to a target.
+    pub fn from_candidates_with(
+        candidates: Vec<Candidate>,
+        linker: &Crosslinker,
+        decoy_protein: impl Fn(&Candidate) -> bool,
+    ) -> Self {
         let hetero = !linker.is_homobifunctional();
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut peptides: Vec<XlPeptide> = Vec::new();
-        let merge = |into: &mut Vec<LinkSite>, from: Vec<LinkSite>| {
-            for s in from {
-                if !into.contains(&s) {
-                    into.push(s);
-                }
-            }
-        };
+        let mut targets: Vec<Vec<LinkSite>> = Vec::new();
         let any_n_term = linker.ends.iter().any(|e| e.peptide_n_term);
         let fold_il = folds_il(linker);
         for c in candidates {
@@ -282,6 +308,12 @@ impl XlCandidates {
                 continue;
             }
             let key = candidate_key(&c.peptide, fold_il);
+            let target = !decoy_protein(&c);
+            let mut carried = Vec::new();
+            if target {
+                decoy_sites::add_sites(&mut carried, &sites);
+                decoy_sites::add_sites(&mut carried, sites_end2.as_deref().unwrap_or(&[]));
+            }
             match by_key.get(&key) {
                 Some(&i) => {
                     let p = &mut peptides[i];
@@ -292,27 +324,31 @@ impl XlCandidates {
                     p.occurrences.push(occ);
                     p.n_term_occurrences.extend(n_occ);
                     p.c_term_occurrences.extend(c_occ);
-                    p.is_decoy &= c.is_decoy;
-                    merge(&mut p.sites, sites);
+                    decoy_sites::add_sites(&mut targets[i], &carried);
+                    decoy_sites::add_sites(&mut p.sites, &sites);
                     if let (Some(into), Some(from)) = (p.sites_end2.as_mut(), sites_end2) {
-                        merge(into, from);
+                        decoy_sites::add_sites(into, &from);
                     }
                 }
                 None => {
-                    by_key.insert(key, peptides.len());
+                    let i = peptides.len();
+                    by_key.insert(key, i);
+                    targets.push(carried);
                     peptides.push(XlPeptide {
                         peptide: c.peptide,
                         proteins: vec![c.protein_index as u32],
                         occurrences: vec![occ],
                         n_term_occurrences: n_occ.into_iter().collect(),
                         c_term_occurrences: c_occ.into_iter().collect(),
-                        is_decoy: c.is_decoy,
+                        is_decoy: !target,
                         sites,
                         sites_end2,
+                        target_sites: None,
                     });
                 }
             }
         }
+        decoy_sites::settle(&mut peptides, targets, fold_il);
         for p in &mut peptides {
             p.proteins.sort_unstable();
             p.proteins.dedup();

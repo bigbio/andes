@@ -171,23 +171,43 @@ fn features(r: &XlSpectrumResult, c: &Csm, table: &XlCandidates) -> Vec<f64> {
     ]
 }
 
-fn accessions<'a>(p: &XlPeptide, prepared: &'a PreparedSearch) -> Vec<(u32, &'a str)> {
-    accessions_of(p, &p.occurrences, prepared)
-}
-
-fn accessions_of<'a>(
+/// The accessions a match of `p` linked as `h` names among `occurrences` (`accessions_of`).
+fn accessions<'a>(
+    h: &PeptideHit,
     p: &XlPeptide,
     occurrences: &[(u32, u32)],
     prepared: &'a PreparedSearch,
 ) -> Vec<(u32, &'a str)> {
-    let idx = prepared.idx;
-    occurrences
+    let found = |pi: u32| prepared.idx.db.proteins.get(pi as usize);
+    accessions_of(
+        occurrences
+            .iter()
+            .filter_map(|&(pi, start)| Some((start, found(pi)?.accession.as_str()))),
+        p.is_decoy_at(&h.site),
+        |acc| prepared.idx.is_decoy_accession(acc),
+    )
+}
+
+/// The `(start, accession)` of `occurrences` that a match of the peptide names: the target
+/// proteins for a target hypothesis, the decoy proteins for a decoy one (`decoy`). When none is
+/// of that kind (a target hypothesis held only by decoy proteins, from the I/L twin of a target:
+/// `XlPeptide::is_decoy_at`), it names them all, so no side of a pair key is empty.
+fn accessions_of<'a>(
+    occurrences: impl Iterator<Item = (u32, &'a str)>,
+    decoy: bool,
+    is_decoy_accession: impl Fn(&str) -> bool,
+) -> Vec<(u32, &'a str)> {
+    let all: Vec<(u32, &str)> = occurrences.collect();
+    let named: Vec<(u32, &str)> = all
         .iter()
-        .filter_map(|&(pi, start)| {
-            let acc = idx.db.proteins.get(pi as usize)?.accession.as_str();
-            (p.is_decoy || !idx.is_decoy_accession(acc)).then_some((start, acc))
-        })
-        .collect()
+        .copied()
+        .filter(|&(_, acc)| is_decoy_accession(acc) == decoy)
+        .collect();
+    if named.is_empty() {
+        all
+    } else {
+        named
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -253,9 +273,9 @@ pub(crate) fn write_xl_pin(
             bare(pb),
             c.beta.site.pos + 1
         ));
-        let prots: Vec<&str> = accessions(pa, prepared)
+        let prots: Vec<&str> = accessions(&c.alpha, pa, &pa.occurrences, prepared)
             .into_iter()
-            .chain(accessions(pb, prepared))
+            .chain(accessions(&c.beta, pb, &pb.occurrences, prepared))
             .map(|(_, a)| a)
             .collect();
         row.push(prots.join("\t"));
@@ -268,7 +288,7 @@ pub(crate) fn write_xl_pin(
 
 fn rp_side(h: &PeptideHit, table: &XlCandidates, prepared: &PreparedSearch) -> String {
     let p = &table.peptides()[h.pep as usize];
-    let mut v: Vec<String> = accessions_of(p, p.occurrences_at(&h.site), prepared)
+    let mut v: Vec<String> = accessions(h, p, p.occurrences_at(&h.site), prepared)
         .into_iter()
         .map(|(start, acc)| format!("{acc}:{}", start as usize + h.site.pos + 1))
         .collect();
@@ -279,7 +299,7 @@ fn rp_side(h: &PeptideHit, table: &XlCandidates, prepared: &PreparedSearch) -> S
 
 fn ppi_side(h: &PeptideHit, table: &XlCandidates, prepared: &PreparedSearch) -> String {
     let p = &table.peptides()[h.pep as usize];
-    let mut v: Vec<&str> = accessions_of(p, p.occurrences_at(&h.site), prepared)
+    let mut v: Vec<&str> = accessions(h, p, p.occurrences_at(&h.site), prepared)
         .into_iter()
         .map(|(_, a)| a)
         .collect();

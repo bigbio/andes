@@ -190,6 +190,29 @@ fn an_isotope_apart_within_one_stage_is_a_co_isolated_precursor() {
 }
 
 #[test]
+fn masses_a_hundredth_apart_within_one_stage_are_two_precursors() {
+    let mut scans = Scans::default();
+    let first = scans.number("r\t7", 1000.0, "main");
+    let second = scans.number("r\t7", 1000.01, "main");
+    assert_ne!(first, second);
+    assert_eq!(scans.number("r\t7", 1000.01, "main"), second);
+}
+
+#[test]
+fn an_exact_match_wins_over_an_isotope_shifted_one() {
+    let mut scans = Scans::default();
+    let shifted = scans.number("r\t7", 1001.003355, "main");
+    let exact = scans.number("r\t7", 1000.0, "open");
+    assert_eq!(exact, shifted);
+    let mut scans = Scans::default();
+    let low = scans.number("r\t7", 1000.0, "main");
+    let high = scans.number("r\t7", 1001.003355, "main");
+    assert_ne!(low, high);
+    assert_eq!(scans.number("r\t7", 1001.003355, "open"), high);
+    assert_eq!(scans.number("r\t7", 1000.0, "open"), low);
+}
+
+#[test]
 fn a_title_ending_in_the_scan_number_is_one_spectrum_per_run_and_scan() {
     assert_eq!(spectrum_of("r/title_12_12_1", "r", "12"), "r\t12");
     assert_eq!(spectrum_of("r/title_12_12_1_0", "r", "12"), "r\t12");

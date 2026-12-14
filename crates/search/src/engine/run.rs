@@ -1142,10 +1142,9 @@ impl<'a> PreparedSearch<'a> {
                 &strong_null_stats,
             );
         });
-        if strong_mode {
-            queue.reorder_by_strong_score();
-            queue.trim_to_capacity(params.top_n_psms_per_spectrum);
-        }
+        // Complete the features the competition pass reads, then compete over the whole
+        // widened pool. Trimming to top-N before this point would hide the other classes
+        // from the softmax (with top-N 1 every margin would be zero).
         if strong_mode && params.open_search.is_some() {
             queue.update_in_place(|psm| {
                 let strong = psm.features.strong_score;
@@ -1176,6 +1175,10 @@ impl<'a> PreparedSearch<'a> {
                 params.top_n_psms_per_spectrum,
                 &strong_null_stats,
             );
+        }
+        if strong_mode {
+            queue.reorder_by_strong_score();
+            queue.trim_to_capacity(params.top_n_psms_per_spectrum);
         }
         if !top_only {
             let psms: Vec<&PsmMatch> = queue.iter_psms().collect();

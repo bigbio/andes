@@ -1171,8 +1171,6 @@ impl<'a> PreparedSearch<'a> {
                 &mut queue,
                 cand_slice,
                 self.idx,
-                strong_mode,
-                params.top_n_psms_per_spectrum,
                 &strong_null_stats,
             );
         }

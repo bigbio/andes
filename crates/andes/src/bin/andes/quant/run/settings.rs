@@ -104,12 +104,20 @@ impl QuantSettings {
         Ok(())
     }
 
+    /// The quantification settings of the run, `None` when no quantification is asked. A DIA run
+    /// whose only quantification flag is `--quant-dir` gets `None` too: its study reads only the
+    /// pass-2 table, PIN and nominees that `--quant-dir` stores, never the per-run PSM, MS1 and
+    /// MS2 tables this collector writes.
     pub(crate) fn from_cli(
         cli: &Cli,
         high_res: bool,
         tmt_level: u8,
     ) -> Result<Option<Self>, String> {
-        if cli.tmt.is_none() && !cli.lfq && cli.quant_dir.is_none() && cli.label.is_none() {
+        if cli.tmt.is_none()
+            && !cli.lfq
+            && cli.label.is_none()
+            && (cli.quant_dir.is_none() || cli.dia)
+        {
             return Ok(None);
         }
         Self::check_args(cli)?;

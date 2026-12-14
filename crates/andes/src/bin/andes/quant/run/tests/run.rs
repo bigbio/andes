@@ -420,6 +420,15 @@ fn tmt_mbr_is_refused_for_ms3_reporters_and_low_resolution_ms2() {
 }
 
 #[test]
+fn dia_quant_dir_alone_builds_no_collector() {
+    let from = |extra: &[&str]| QuantSettings::from_cli(&search_args(extra), true, 2).unwrap();
+    assert!(from(&["--dia", "--quant-dir", "q"]).is_none());
+    assert!(from(&["--quant-dir", "q"]).is_some());
+    assert!(from(&["--dia", "--quant-dir", "q", "--lfq"]).is_some());
+    assert!(from(&["--dia"]).is_none());
+}
+
+#[test]
 fn command_line_checks_need_no_input() {
     let ok = |extra: &[&str]| QuantSettings::check_args(&search_args(extra));
     assert!(ok(&[]).is_ok());

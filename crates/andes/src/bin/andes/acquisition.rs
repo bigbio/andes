@@ -102,7 +102,11 @@ impl Acquisition {
     }
 
     pub(crate) fn predictor_nce(&self) -> Option<f64> {
-        if self.activation != Some(ActivationMethod::HCD) || self.is_tof() {
+        let beam_or_trap = matches!(
+            self.activation,
+            Some(ActivationMethod::HCD | ActivationMethod::CID)
+        );
+        if !beam_or_trap || self.is_tof() {
             return None;
         }
         let nce = self.meta.median_collision_energy()?;
@@ -271,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn predictor_nce_comes_from_an_hcd_run_outside_a_tof() {
+    fn predictor_nce_comes_from_an_hcd_or_cid_run_outside_a_tof() {
         let orbi = Acquisition::resolve(
             Some(ActivationMethod::HCD),
             Some(InstrumentType::OrbitrapAstral),
@@ -315,7 +319,16 @@ mod tests {
             None,
             meta(&[35.0]),
         );
-        assert_eq!(cid.predictor_nce(), None);
+        assert_eq!(cid.predictor_nce(), Some(35.0));
+        let etd = Acquisition::resolve(
+            Some(ActivationMethod::ETD),
+            Some(InstrumentType::LowRes),
+            None,
+            None,
+            None,
+            meta(&[25.0]),
+        );
+        assert_eq!(etd.predictor_nce(), None);
     }
 
     #[test]

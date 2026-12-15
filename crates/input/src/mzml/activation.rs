@@ -53,10 +53,33 @@ pub fn filter_last_reaction_is_pqd(filter: &str) -> bool {
     last_reaction_methods(filter).iter().any(|m| m == "pqd")
 }
 
+/// The normalized collision energy of the last reaction of a Thermo scan filter
+/// (`ITMS + c NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]` gives 35). Thermo filters give
+/// CID and HCD energies as normalized collision energy. None when the last reaction is not a
+/// single `@cid` or `@hcd` activation (electron or supplemental activation, PQD) or names no
+/// positive energy.
+pub fn filter_collision_energy(filter: &str) -> Option<f64> {
+    let reactions = last_reaction(filter);
+    let [(method, energy)] = reactions.as_slice() else {
+        return None;
+    };
+    if !matches!(method.as_str(), "cid" | "hcd") {
+        return None;
+    }
+    energy.filter(|e| e.is_finite() && *e > 0.0)
+}
+
 /// The activation names, in lower case, of the last reaction of a Thermo scan filter: every
 /// `@method` of the trailing `precursor@method...` tokens that share the last precursor; none
 /// when the filter names no MSn stage or no reaction.
 fn last_reaction_methods(filter: &str) -> Vec<String> {
+    last_reaction(filter).into_iter().map(|(m, _)| m).collect()
+}
+
+/// The `(method, energy)` pairs of the last reaction of a Thermo scan filter, as
+/// [`last_reaction_methods`] selects them; the energy is the number after the method name
+/// (`cid35.00` gives 35), None when there is none.
+fn last_reaction(filter: &str) -> Vec<(String, Option<f64>)> {
     let head = filter.split('[').next().unwrap_or("");
     let mut tokens = head.split_whitespace();
     if !tokens.any(|t| {
@@ -77,10 +100,9 @@ fn last_reaction_methods(filter: &str) -> Vec<String> {
         .take_while(|t| precursor(t) == last_precursor)
         .flat_map(|t| t.split('@').skip(1))
         .map(|a| {
-            a.chars()
-                .take_while(char::is_ascii_alphabetic)
-                .collect::<String>()
-                .to_ascii_lowercase()
+            let name: String = a.chars().take_while(char::is_ascii_alphabetic).collect();
+            let energy = a[name.len()..].parse::<f64>().ok();
+            (name.to_ascii_lowercase(), energy)
         })
         .collect()
 }

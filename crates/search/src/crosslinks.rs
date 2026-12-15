@@ -1331,8 +1331,8 @@ fn oracle(
 ) -> OracleResult {
     let linker = &cfg.linker;
     let mut n_pairs = 0;
-    let mut best: Option<(u32, u32, f32, i8)> = None;
-    let mut scored: HashMap<(u32, i8, usize), f32> = HashMap::new();
+    let mut best: Option<(u32, u32, f32, i8, OracleSites)> = None;
+    let mut scored: HashMap<(u32, i8, usize), (f32, Option<LinkSite>)> = HashMap::new();
     let csm_key = result.csm.as_ref().map(|c| {
         let (i, j) = (c.alpha.pep, c.beta.pep);
         ((i.min(j), i.max(j)), c.iso)
@@ -1343,26 +1343,36 @@ fn oracle(
         let pairs = pairs_by_sum(&table.index, target, prec_tol);
         n_pairs += pairs.len();
         for (i, j) in pairs {
-            let mut s = |k: u32, end: usize| -> f32 {
+            let mut s = |k: u32, end: usize| -> (f32, Option<LinkSite>) {
                 *scored.entry((k, iso, end)).or_insert_with(|| {
                     let partner = target - table.index.mass(k);
                     score_peptide(ctx, table, k, partner, linker, mods, end)
-                        .map_or(f32::NEG_INFINITY, |h| h.score)
+                        .map_or((f32::NEG_INFINITY, None), |h| (h.score, Some(h.site)))
                 })
             };
-            let pair = end_assignments(linker)
+            let (pair, sites) = end_assignments(linker)
                 .iter()
-                .map(|&(ea, eb)| s(i, ea).min(s(j, eb)))
-                .fold(f32::NEG_INFINITY, f32::max);
+                .map(|&(ea, eb)| {
+                    let (a, site_a) = s(i, ea);
+                    let (b, site_b) = s(j, eb);
+                    (a.min(b), (site_a, site_b))
+                })
+                .fold((f32::NEG_INFINITY, (None, None)), |acc, x| {
+                    if x.0 > acc.0 {
+                        x
+                    } else {
+                        acc
+                    }
+                });
             if csm_key == Some(((i, j), iso)) {
                 csm_pair = Some((true, pair));
             }
-            if best.is_none_or(|(bi, bj, bs, _)| {
+            if best.is_none_or(|(bi, bj, bs, _, _)| {
                 pair > bs
                     || (pair == bs
                         && row_pair_order_key(table, i, j) > row_pair_order_key(table, bi, bj))
             }) {
-                best = Some((i, j, pair, iso));
+                best = Some((i, j, pair, iso, sites));
             }
         }
     }
@@ -1377,15 +1387,29 @@ fn oracle(
     OracleResult {
         n_pairs,
         csm_pair,
-        best: best.map(|(i, j, s, _)| (i, j, s)),
-        class: best.map(|(i, j, _, _)| {
-            PairClass::of(
-                table.peptides[i as usize].is_decoy,
-                table.peptides[j as usize].is_decoy,
-            )
-        }),
-        doublet_support: best.map_or((false, false), |(i, j, _, _)| (support(i), support(j))),
+        best: best.map(|(i, j, s, _, _)| (i, j, s)),
+        class: best
+            .map(|(i, j, _, _, (site_i, site_j))| oracle_class(table, (i, site_i), (j, site_j))),
+        doublet_support: best.map_or((false, false), |(i, j, _, _, _)| (support(i), support(j))),
     }
+}
+
+/// The link sites of the two peptides of the oracle's best pair, where each one scored best
+/// (`None` for a peptide that did not score).
+type OracleSites = (Option<LinkSite>, Option<LinkSite>);
+
+/// The class of the oracle's best pair at the sites it won at (`XlPeptide::is_decoy_at`), as
+/// the search classifies a CSM; a peptide without a site falls back to `XlPeptide::is_decoy`.
+fn oracle_class(
+    table: &XlCandidates,
+    a: (u32, Option<LinkSite>),
+    b: (u32, Option<LinkSite>),
+) -> PairClass {
+    let decoy = |(k, site): (u32, Option<LinkSite>)| {
+        let p = &table.peptides[k as usize];
+        site.map_or(p.is_decoy, |s| p.is_decoy_at(&s))
+    };
+    PairClass::of(decoy(a), decoy(b))
 }
 
 /// Search every spectrum; `ms3[i]` holds the MS3 scans of spectrum `i` (missing or empty

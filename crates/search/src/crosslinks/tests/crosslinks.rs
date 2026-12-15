@@ -384,6 +384,38 @@ fn a_link_site_only_a_decoy_protein_carries_stays_a_decoy() {
 }
 
 #[test]
+fn the_oracle_classes_its_pair_at_the_sites_it_won_at() {
+    let t = XlCandidates::from_candidates_with(
+        vec![
+            relabelled(b"LAKMR", 1, 7, false, false),
+            relabelled(b"LAKMR", 9, 0, true, false),
+            relabelled(b"GGKGGR", 2, 4, false, false),
+        ],
+        &Crosslinker::dsso(),
+        |c: &Candidate| c.protein_index == 9,
+    );
+    let idx = |seq: &[u8]| t.peptides().iter().position(|p| p.bare() == seq).unwrap() as u32;
+    let (mixed, target) = (idx(b"LAKMR"), idx(b"GGKGGR"));
+    let site = |k: u32, n_term: bool| {
+        t.peptides()[k as usize]
+            .sites
+            .iter()
+            .find(|s| s.n_term == n_term)
+            .copied()
+    };
+    let partner = (target, site(target, false));
+    assert_eq!(
+        oracle_class(&t, (mixed, site(mixed, true)), partner),
+        PairClass::TD,
+        "only the decoy protein starts with LAKMR"
+    );
+    assert_eq!(
+        oracle_class(&t, (mixed, site(mixed, false)), partner),
+        PairClass::TT
+    );
+}
+
+#[test]
 fn a_link_on_the_last_residue_is_reported_only_where_the_peptide_ends_the_protein() {
     let cand = |protein: usize, start: usize, c_term: bool| Candidate {
         peptide: pep(b"AKLLK"),

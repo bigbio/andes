@@ -416,6 +416,31 @@ fn the_oracle_classes_its_pair_at_the_sites_it_won_at() {
 }
 
 #[test]
+fn the_oracle_keeps_a_scored_site_when_its_partner_did_not_score() {
+    let site = |pos: usize| LinkSite {
+        pos,
+        n_term: false,
+        c_term: false,
+    };
+    let inf = f32::NEG_INFINITY;
+    assert_eq!(
+        best_assignment([(inf, (Some(site(2)), None)), (inf, (None, Some(site(4))))].into_iter()),
+        (inf, (Some(site(2)), None)),
+        "an unscored pair keeps the first assignment's scored site"
+    );
+    assert_eq!(
+        best_assignment(
+            [
+                (3.0, (Some(site(2)), Some(site(1)))),
+                (5.0, (Some(site(0)), Some(site(4))))
+            ]
+            .into_iter()
+        ),
+        (5.0, (Some(site(0)), Some(site(4))))
+    );
+}
+
+#[test]
 fn a_link_on_the_last_residue_is_reported_only_where_the_peptide_ends_the_protein() {
     let cand = |protein: usize, start: usize, c_term: bool| Candidate {
         peptide: pep(b"AKLLK"),

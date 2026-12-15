@@ -1350,20 +1350,11 @@ fn oracle(
                         .map_or((f32::NEG_INFINITY, None), |h| (h.score, Some(h.site)))
                 })
             };
-            let (pair, sites) = end_assignments(linker)
-                .iter()
-                .map(|&(ea, eb)| {
-                    let (a, site_a) = s(i, ea);
-                    let (b, site_b) = s(j, eb);
-                    (a.min(b), (site_a, site_b))
-                })
-                .fold((f32::NEG_INFINITY, (None, None)), |acc, x| {
-                    if x.0 > acc.0 {
-                        x
-                    } else {
-                        acc
-                    }
-                });
+            let (pair, sites) = best_assignment(end_assignments(linker).iter().map(|&(ea, eb)| {
+                let (a, site_a) = s(i, ea);
+                let (b, site_b) = s(j, eb);
+                (a.min(b), (site_a, site_b))
+            }));
             if csm_key == Some(((i, j), iso)) {
                 csm_pair = Some((true, pair));
             }
@@ -1397,6 +1388,15 @@ fn oracle(
 /// The link sites of the two peptides of the oracle's best pair, where each one scored best
 /// (`None` for a peptide that did not score).
 type OracleSites = (Option<LinkSite>, Option<LinkSite>);
+
+/// The best of a pair's end assignments, each its pair score (the lower of its two peptides')
+/// and their winning sites: the highest score, the first on a tie. When no assignment scores,
+/// the first is kept with the site of a peptide that did score, so `oracle_class` still sees it.
+fn best_assignment(assignments: impl Iterator<Item = (f32, OracleSites)>) -> (f32, OracleSites) {
+    assignments
+        .reduce(|best, x| if x.0 > best.0 { x } else { best })
+        .unwrap_or((f32::NEG_INFINITY, (None, None)))
+}
 
 /// The class of the oracle's best pair at the sites it won at (`XlPeptide::is_decoy_at`), as
 /// the search classifies a CSM; a peptide without a site falls back to `XlPeptide::is_decoy`.

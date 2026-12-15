@@ -67,7 +67,7 @@ fn peptide_cols(
         (h.site.pos + 1).to_string(),
         site_kind,
         proteins.join(";"),
-        u8::from(p.is_decoy).to_string(),
+        u8::from(p.is_decoy_at(&h.site)).to_string(),
         fmt(h.score),
         linker.form_name(h.form).to_string(),
     ];

@@ -350,3 +350,76 @@ fn the_statistics_section_holds_the_levels_then_the_linkers() {
     write_fdr_statistics(&path, &l, &linkers);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), both);
 }
+
+#[test]
+fn a_match_names_the_proteins_of_its_own_kind_and_never_none() {
+    let is_decoy = |a: &str| a.starts_with("rev_");
+    let both = || [(3_u32, "P1"), (0, "rev_P9")].into_iter();
+    assert_eq!(accessions_of(both(), false, is_decoy), vec![(3, "P1")]);
+    assert_eq!(accessions_of(both(), true, is_decoy), vec![(0, "rev_P9")]);
+    let decoys_only = || [(0_u32, "rev_P9")].into_iter();
+    assert_eq!(
+        accessions_of(decoys_only(), false, is_decoy),
+        vec![(0, "rev_P9")]
+    );
+}
+
+#[test]
+fn a_match_names_only_the_proteins_that_can_carry_its_link() {
+    use model::amino_acid::AminoAcid;
+    use model::peptide::Peptide;
+    use search::candidates::Candidate;
+    let names = ["P0", "P1", "rev_P9", "rev_P10"];
+    let cand = |seq: &[u8], protein: usize, start: usize, n_term: bool, c_term: bool| Candidate {
+        peptide: Peptide::new(
+            seq.iter()
+                .map(|&r| AminoAcid::standard(r).unwrap())
+                .collect(),
+            b'K',
+            b'A',
+        ),
+        protein_index: protein,
+        start_offset_in_protein: start,
+        is_decoy: false,
+        is_protein_n_term: n_term,
+        is_protein_c_term: c_term,
+    };
+    let named = |cands: Vec<Candidate>| {
+        let t = XlCandidates::from_candidates_with(cands, &Crosslinker::dsso(), |c| {
+            names[c.protein_index].starts_with("rev_")
+        });
+        assert_eq!(t.peptides().len(), 1);
+        let p = t.peptides()[0].clone();
+        let at = move |pick: &dyn Fn(&LinkSite) -> bool| -> Vec<(u32, &'static str)> {
+            let site = p.sites.iter().find(|s| pick(s)).unwrap();
+            site_accessions(
+                &p,
+                site,
+                |pi| names.get(pi as usize).copied(),
+                |a| a.starts_with("rev_"),
+            )
+        };
+        at
+    };
+    let lakmr = named(vec![
+        cand(b"LAKMR", 1, 7, false, false),
+        cand(b"LAKMR", 2, 0, true, false),
+        cand(b"LAKMR", 3, 5, false, false),
+    ]);
+    assert_eq!(
+        lakmr(&|s| s.n_term),
+        vec![(0, "rev_P9")],
+        "only rev_P9 starts with the peptide, so only it can hold the N-terminal link"
+    );
+    assert_eq!(lakmr(&|s| !s.n_term), vec![(7, "P1")]);
+    let akllk = named(vec![
+        cand(b"AKLLK", 0, 20, false, true),
+        cand(b"AKLLK", 1, 7, false, false),
+    ]);
+    assert_eq!(
+        akllk(&|s| s.pos == 4),
+        vec![(20, "P0")],
+        "only P0 ends with the peptide, so only it can hold a link at its last lysine"
+    );
+    assert_eq!(akllk(&|s| s.pos == 1), vec![(20, "P0"), (7, "P1")]);
+}

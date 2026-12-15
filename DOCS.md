@@ -691,7 +691,7 @@ the residues each may occupy, plus "the PSM is wrong" (h0):
   charge 1, charge 2 for 3+ precursors, and the `neutral_loss` ions of fragments holding the mod)
   supports the placements that have it with (1 − ion PEP) and the others with the ion PEP;
 - posterior: prior × evidence, normalised over the PSM's hypotheses (PyProphet `apply_bm`; the
-  parity test reproduces PyProphet's own output to 1e-14).
+  parity test in onsite, where the algorithm lives (`onsite_core::ipf`), reproduces PyProphet's own output to 1e-14).
 
 An ion's PEP depends on its peak's intensity quartile (or "no peak") and is learned from the run:
 the likelihood ratio between ions of a confident PSM's placement and ions only other placements

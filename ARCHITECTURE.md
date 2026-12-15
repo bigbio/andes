@@ -39,6 +39,7 @@ Each stage and where it lives:
 | PIN | `crates/output` | `pin.rs` |
 | Rescoring | `crates/rescore`, `crates/learn` | `run.rs`, `svm.rs`; `pep.rs`, `tdc.rs` |
 | Protein inference | `crates/output` | `protein_inference.rs` |
+| Site localization (IPF) | `crates/search`, `crates/output`; the algorithm is in onsite (`onsite_core::ipf`) | `ipf.rs` (andes peptides to onsite), `output/src/ipf.rs` (fit, pooling, `ipf.tsv`) |
 | Quantification | `crates/quant` | `xic.rs`, `lfq.rs`, `envelope.rs`, `isobaric.rs`, `library.rs` |
 | Tables and views | `crates/output` | `qpx.rs`, `pg_parquet.rs`, `quant_out.rs` |
 

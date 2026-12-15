@@ -18,6 +18,7 @@ use crate::candidates::Candidate;
 use crate::engine::PreparedSearch;
 use crate::fragments::index::ChunkFragmentIndex;
 
+mod decoy_sites;
 mod evidence;
 mod fragments;
 mod order;
@@ -95,9 +96,14 @@ pub struct XlPeptide {
     pub occurrences: Vec<(u32, u32)>,
     pub n_term_occurrences: Vec<(u32, u32)>,
     pub c_term_occurrences: Vec<(u32, u32)>,
+    /// No link site of the peptide is carried by an occurrence in a target protein
+    /// (`is_decoy_at` for each site).
     pub is_decoy: bool,
     pub sites: Vec<LinkSite>,
     pub sites_end2: Option<Vec<LinkSite>>,
+    /// The link sites carried by an occurrence in a target protein, when the peptide has both
+    /// such sites and sites only decoy proteins carry; `None` when every site is of one kind.
+    pub target_sites: Option<Box<[LinkSite]>>,
 }
 
 impl XlPeptide {
@@ -105,10 +111,23 @@ impl XlPeptide {
         self.peptide.residues.iter().map(|aa| aa.residue).collect()
     }
 
+    /// Whether a match linked at `site` is a decoy hypothesis: no occurrence of the peptide in
+    /// a target protein carries the site (`decoy_sites::settle`).
+    pub fn is_decoy_at(&self, site: &LinkSite) -> bool {
+        match &self.target_sites {
+            Some(t) => !t.contains(site),
+            None => self.is_decoy,
+        }
+    }
+
+    /// The occurrences of the peptide where a link at `site` can be: the protein N-terminal ones
+    /// for an N-terminal site, the protein C-terminal ones for a C-terminal site and for a side
+    /// chain on the last residue (a linked lysine blocks cleavage, so it ends a peptide only at a
+    /// protein C-terminus: `xl::sites::link_sites`), every occurrence otherwise.
     pub fn occurrences_at(&self, site: &LinkSite) -> &[(u32, u32)] {
         if site.n_term {
             &self.n_term_occurrences
-        } else if site.c_term {
+        } else if site.c_term || site.pos + 1 == self.peptide.residues.len() {
             &self.c_term_occurrences
         } else {
             &self.occurrences
@@ -221,7 +240,13 @@ impl XlCandidates {
             }
         };
         let cands = prepared.candidates_where(keep(linker.clone()));
-        let mut table = Self::from_candidates(cands, linker);
+        let idx = prepared.idx;
+        let mut table = Self::from_candidates_with(cands, linker, |c| {
+            idx.db
+                .proteins
+                .get(c.protein_index)
+                .map_or(c.is_decoy, |p| idx.is_decoy_accession(&p.accession))
+        });
         if linker.cleavage.is_none() && !table.peptides.is_empty() {
             let records: Vec<_> = prepared
                 .records_where(keep(linker.clone()))
@@ -260,16 +285,21 @@ impl XlCandidates {
     }
 
     pub fn from_candidates(candidates: Vec<Candidate>, linker: &Crosslinker) -> Self {
+        Self::from_candidates_with(candidates, linker, |c| c.is_decoy)
+    }
+
+    /// The candidate table of `candidates`, where `decoy_protein` tells whether a candidate's
+    /// protein is a decoy. It decides the decoy status of each link site, and is not
+    /// `Candidate::is_decoy` once the search has relabelled a decoy equal to a target.
+    pub fn from_candidates_with(
+        candidates: Vec<Candidate>,
+        linker: &Crosslinker,
+        decoy_protein: impl Fn(&Candidate) -> bool,
+    ) -> Self {
         let hetero = !linker.is_homobifunctional();
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut peptides: Vec<XlPeptide> = Vec::new();
-        let merge = |into: &mut Vec<LinkSite>, from: Vec<LinkSite>| {
-            for s in from {
-                if !into.contains(&s) {
-                    into.push(s);
-                }
-            }
-        };
+        let mut targets: Vec<Vec<LinkSite>> = Vec::new();
         let any_n_term = linker.ends.iter().any(|e| e.peptide_n_term);
         let fold_il = folds_il(linker);
         for c in candidates {
@@ -282,6 +312,12 @@ impl XlCandidates {
                 continue;
             }
             let key = candidate_key(&c.peptide, fold_il);
+            let target = !decoy_protein(&c);
+            let mut carried = Vec::new();
+            if target {
+                decoy_sites::add_sites(&mut carried, &sites);
+                decoy_sites::add_sites(&mut carried, sites_end2.as_deref().unwrap_or(&[]));
+            }
             match by_key.get(&key) {
                 Some(&i) => {
                     let p = &mut peptides[i];
@@ -292,27 +328,31 @@ impl XlCandidates {
                     p.occurrences.push(occ);
                     p.n_term_occurrences.extend(n_occ);
                     p.c_term_occurrences.extend(c_occ);
-                    p.is_decoy &= c.is_decoy;
-                    merge(&mut p.sites, sites);
+                    decoy_sites::add_sites(&mut targets[i], &carried);
+                    decoy_sites::add_sites(&mut p.sites, &sites);
                     if let (Some(into), Some(from)) = (p.sites_end2.as_mut(), sites_end2) {
-                        merge(into, from);
+                        decoy_sites::add_sites(into, &from);
                     }
                 }
                 None => {
-                    by_key.insert(key, peptides.len());
+                    let i = peptides.len();
+                    by_key.insert(key, i);
+                    targets.push(carried);
                     peptides.push(XlPeptide {
                         peptide: c.peptide,
                         proteins: vec![c.protein_index as u32],
                         occurrences: vec![occ],
                         n_term_occurrences: n_occ.into_iter().collect(),
                         c_term_occurrences: c_occ.into_iter().collect(),
-                        is_decoy: c.is_decoy,
+                        is_decoy: !target,
                         sites,
                         sites_end2,
+                        target_sites: None,
                     });
                 }
             }
         }
+        decoy_sites::settle(&mut peptides, targets, fold_il);
         for p in &mut peptides {
             p.proteins.sort_unstable();
             p.proteins.dedup();
@@ -805,15 +845,34 @@ fn protein_family<'p>(prepared: &'p PreparedSearch<'_>, pi: u32) -> &'p str {
     }
 }
 
-fn is_intra(prepared: &PreparedSearch<'_>, a: &XlPeptide, b: &XlPeptide) -> bool {
+fn is_intra(
+    prepared: &PreparedSearch<'_>,
+    a: &XlPeptide,
+    site_a: &LinkSite,
+    b: &XlPeptide,
+    site_b: &LinkSite,
+) -> bool {
+    linked_in_one_protein(a, site_a, b, site_b, |p| protein_family(prepared, p))
+}
+
+/// Whether one protein (by `family`, which drops decoy marks) holds both peptides with their
+/// links: a protein where `a` can be linked at `site_a` and `b` at `site_b`
+/// (`XlPeptide::occurrences_at`), not merely one that holds both peptides.
+fn linked_in_one_protein<'a>(
+    a: &XlPeptide,
+    site_a: &LinkSite,
+    b: &XlPeptide,
+    site_b: &LinkSite,
+    family: impl Fn(u32) -> &'a str,
+) -> bool {
     let fam_b: Vec<&str> = b
-        .proteins
+        .occurrences_at(site_b)
         .iter()
-        .map(|&p| protein_family(prepared, p))
+        .map(|&(p, _)| family(p))
         .collect();
-    a.proteins
+    a.occurrences_at(site_a)
         .iter()
-        .any(|&p| fam_b.contains(&protein_family(prepared, p)))
+        .any(|&(p, _)| fam_b.contains(&family(p)))
 }
 
 /// Whether some mapping of the two peptides puts both link sites in one protein (decoy marks
@@ -1272,8 +1331,8 @@ fn oracle(
 ) -> OracleResult {
     let linker = &cfg.linker;
     let mut n_pairs = 0;
-    let mut best: Option<(u32, u32, f32, i8)> = None;
-    let mut scored: HashMap<(u32, i8, usize), f32> = HashMap::new();
+    let mut best: Option<(u32, u32, f32, i8, OracleSites)> = None;
+    let mut scored: HashMap<(u32, i8, usize), (f32, Option<LinkSite>)> = HashMap::new();
     let csm_key = result.csm.as_ref().map(|c| {
         let (i, j) = (c.alpha.pep, c.beta.pep);
         ((i.min(j), i.max(j)), c.iso)
@@ -1284,26 +1343,27 @@ fn oracle(
         let pairs = pairs_by_sum(&table.index, target, prec_tol);
         n_pairs += pairs.len();
         for (i, j) in pairs {
-            let mut s = |k: u32, end: usize| -> f32 {
+            let mut s = |k: u32, end: usize| -> (f32, Option<LinkSite>) {
                 *scored.entry((k, iso, end)).or_insert_with(|| {
                     let partner = target - table.index.mass(k);
                     score_peptide(ctx, table, k, partner, linker, mods, end)
-                        .map_or(f32::NEG_INFINITY, |h| h.score)
+                        .map_or((f32::NEG_INFINITY, None), |h| (h.score, Some(h.site)))
                 })
             };
-            let pair = end_assignments(linker)
-                .iter()
-                .map(|&(ea, eb)| s(i, ea).min(s(j, eb)))
-                .fold(f32::NEG_INFINITY, f32::max);
+            let (pair, sites) = best_assignment(end_assignments(linker).iter().map(|&(ea, eb)| {
+                let (a, site_a) = s(i, ea);
+                let (b, site_b) = s(j, eb);
+                (a.min(b), (site_a, site_b))
+            }));
             if csm_key == Some(((i, j), iso)) {
                 csm_pair = Some((true, pair));
             }
-            if best.is_none_or(|(bi, bj, bs, _)| {
+            if best.is_none_or(|(bi, bj, bs, _, _)| {
                 pair > bs
                     || (pair == bs
                         && row_pair_order_key(table, i, j) > row_pair_order_key(table, bi, bj))
             }) {
-                best = Some((i, j, pair, iso));
+                best = Some((i, j, pair, iso, sites));
             }
         }
     }
@@ -1318,15 +1378,38 @@ fn oracle(
     OracleResult {
         n_pairs,
         csm_pair,
-        best: best.map(|(i, j, s, _)| (i, j, s)),
-        class: best.map(|(i, j, _, _)| {
-            PairClass::of(
-                table.peptides[i as usize].is_decoy,
-                table.peptides[j as usize].is_decoy,
-            )
-        }),
-        doublet_support: best.map_or((false, false), |(i, j, _, _)| (support(i), support(j))),
+        best: best.map(|(i, j, s, _, _)| (i, j, s)),
+        class: best
+            .map(|(i, j, _, _, (site_i, site_j))| oracle_class(table, (i, site_i), (j, site_j))),
+        doublet_support: best.map_or((false, false), |(i, j, _, _, _)| (support(i), support(j))),
     }
+}
+
+/// The link sites of the two peptides of the oracle's best pair, where each one scored best
+/// (`None` for a peptide that did not score).
+type OracleSites = (Option<LinkSite>, Option<LinkSite>);
+
+/// The best of a pair's end assignments, each its pair score (the lower of its two peptides')
+/// and their winning sites: the highest score, the first on a tie. When no assignment scores,
+/// the first is kept with the site of a peptide that did score, so `oracle_class` still sees it.
+fn best_assignment(assignments: impl Iterator<Item = (f32, OracleSites)>) -> (f32, OracleSites) {
+    assignments
+        .reduce(|best, x| if x.0 > best.0 { x } else { best })
+        .unwrap_or((f32::NEG_INFINITY, (None, None)))
+}
+
+/// The class of the oracle's best pair at the sites it won at (`XlPeptide::is_decoy_at`), as
+/// the search classifies a CSM; a peptide without a site falls back to `XlPeptide::is_decoy`.
+fn oracle_class(
+    table: &XlCandidates,
+    a: (u32, Option<LinkSite>),
+    b: (u32, Option<LinkSite>),
+) -> PairClass {
+    let decoy = |(k, site): (u32, Option<LinkSite>)| {
+        let p = &table.peptides[k as usize];
+        site.map_or(p.is_decoy, |s| p.is_decoy_at(&s))
+    };
+    PairClass::of(decoy(a), decoy(b))
 }
 
 /// Search every spectrum; `ms3[i]` holds the MS3 scans of spectrum `i` (missing or empty

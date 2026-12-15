@@ -328,6 +328,201 @@ fn a_terminal_site_is_reported_only_where_the_peptide_is_terminal() {
     assert_eq!(p.occurrences_at(k), &[(0, 0), (1, 7)]);
 }
 
+/// One candidate of `seq` in `protein` at `start`, its decoy flag cleared as the search clears it
+/// on a decoy equal to a target.
+fn relabelled(seq: &[u8], protein: usize, start: usize, n_term: bool, c_term: bool) -> Candidate {
+    Candidate {
+        peptide: pep(seq),
+        protein_index: protein,
+        start_offset_in_protein: start,
+        is_decoy: false,
+        is_protein_n_term: n_term,
+        is_protein_c_term: c_term,
+    }
+}
+
+#[test]
+fn a_link_site_only_a_decoy_protein_carries_stays_a_decoy() {
+    let decoy_protein = |c: &Candidate| c.protein_index == 9;
+    let t = XlCandidates::from_candidates_with(
+        vec![
+            relabelled(b"LAKMR", 1, 7, false, false),
+            relabelled(b"LAKMR", 9, 0, true, false),
+        ],
+        &Crosslinker::dsso(),
+        decoy_protein,
+    );
+    assert_eq!(t.peptides().len(), 1);
+    let p = &t.peptides()[0];
+    let n = p.sites.iter().find(|s| s.n_term).unwrap();
+    let k = p.sites.iter().find(|s| !s.n_term).unwrap();
+    assert!(
+        p.is_decoy_at(n),
+        "only the decoy protein has the N-terminus"
+    );
+    assert!(!p.is_decoy_at(k));
+    assert!(!p.is_decoy);
+    let only_decoy = XlCandidates::from_candidates_with(
+        vec![relabelled(b"LAKMR", 9, 0, true, false)],
+        &Crosslinker::dsso(),
+        decoy_protein,
+    );
+    let p = &only_decoy.peptides()[0];
+    assert!(p.is_decoy);
+    assert!(p.sites.iter().all(|s| p.is_decoy_at(s)));
+    let both = XlCandidates::from_candidates_with(
+        vec![
+            relabelled(b"LAKMR", 1, 0, true, false),
+            relabelled(b"LAKMR", 9, 0, true, false),
+        ],
+        &Crosslinker::dsso(),
+        decoy_protein,
+    );
+    let p = &both.peptides()[0];
+    assert!(p.target_sites.is_none());
+    assert!(p.sites.iter().all(|s| !p.is_decoy_at(s)));
+}
+
+#[test]
+fn the_oracle_classes_its_pair_at_the_sites_it_won_at() {
+    let t = XlCandidates::from_candidates_with(
+        vec![
+            relabelled(b"LAKMR", 1, 7, false, false),
+            relabelled(b"LAKMR", 9, 0, true, false),
+            relabelled(b"GGKGGR", 2, 4, false, false),
+        ],
+        &Crosslinker::dsso(),
+        |c: &Candidate| c.protein_index == 9,
+    );
+    let idx = |seq: &[u8]| t.peptides().iter().position(|p| p.bare() == seq).unwrap() as u32;
+    let (mixed, target) = (idx(b"LAKMR"), idx(b"GGKGGR"));
+    let site = |k: u32, n_term: bool| {
+        t.peptides()[k as usize]
+            .sites
+            .iter()
+            .find(|s| s.n_term == n_term)
+            .copied()
+    };
+    let partner = (target, site(target, false));
+    assert_eq!(
+        oracle_class(&t, (mixed, site(mixed, true)), partner),
+        PairClass::TD,
+        "only the decoy protein starts with LAKMR"
+    );
+    assert_eq!(
+        oracle_class(&t, (mixed, site(mixed, false)), partner),
+        PairClass::TT
+    );
+}
+
+#[test]
+fn the_oracle_keeps_a_scored_site_when_its_partner_did_not_score() {
+    let site = |pos: usize| LinkSite {
+        pos,
+        n_term: false,
+        c_term: false,
+    };
+    let inf = f32::NEG_INFINITY;
+    assert_eq!(
+        best_assignment([(inf, (Some(site(2)), None)), (inf, (None, Some(site(4))))].into_iter()),
+        (inf, (Some(site(2)), None)),
+        "an unscored pair keeps the first assignment's scored site"
+    );
+    assert_eq!(
+        best_assignment(
+            [
+                (3.0, (Some(site(2)), Some(site(1)))),
+                (5.0, (Some(site(0)), Some(site(4))))
+            ]
+            .into_iter()
+        ),
+        (5.0, (Some(site(0)), Some(site(4))))
+    );
+}
+
+#[test]
+fn a_link_on_the_last_residue_is_reported_only_where_the_peptide_ends_the_protein() {
+    let cand = |protein: usize, start: usize, c_term: bool| Candidate {
+        peptide: pep(b"AKLLK"),
+        protein_index: protein,
+        start_offset_in_protein: start,
+        is_decoy: false,
+        is_protein_n_term: false,
+        is_protein_c_term: c_term,
+    };
+    let t = XlCandidates::from_candidates(
+        vec![cand(0, 20, true), cand(1, 7, false)],
+        &Crosslinker::dsso(),
+    );
+    assert_eq!(t.peptides().len(), 1);
+    let p = &t.peptides()[0];
+    let at = |pos: usize| p.sites.iter().find(|s| s.pos == pos && !s.n_term).unwrap();
+    assert_eq!(
+        p.occurrences_at(at(4)),
+        &[(0, 20)],
+        "K5 links only at P0's C-terminus"
+    );
+    assert_eq!(p.occurrences_at(at(1)), &[(0, 20), (1, 7)]);
+}
+
+#[test]
+fn a_link_is_intra_only_in_a_protein_that_can_hold_both_links() {
+    let names = ["P0", "P1", "P2"];
+    let family = |p: u32| names[p as usize];
+    let cand = |seq: &[u8], protein: usize, start: usize, n_term: bool, c_term: bool| Candidate {
+        peptide: pep(seq),
+        protein_index: protein,
+        start_offset_in_protein: start,
+        is_decoy: false,
+        is_protein_n_term: n_term,
+        is_protein_c_term: c_term,
+    };
+    let x = Crosslinker::dsso();
+    let t = XlCandidates::from_candidates(
+        vec![
+            cand(b"AKLLK", 0, 20, false, true),
+            cand(b"AKLLK", 1, 7, false, false),
+            cand(b"GGKGGR", 1, 30, false, false),
+        ],
+        &x,
+    );
+    let row = |seq: &[u8]| {
+        t.peptides()
+            .iter()
+            .find(|p| bare(p) == seq.to_vec())
+            .unwrap()
+    };
+    let (a, b) = (row(b"AKLLK"), row(b"GGKGGR"));
+    let at =
+        |p: &XlPeptide, pos: usize| *p.sites.iter().find(|s| s.pos == pos && !s.n_term).unwrap();
+    let k_b = at(b, 2);
+    assert!(
+        !linked_in_one_protein(a, &at(a, 4), b, &k_b, family),
+        "K5 of AKLLK links only in P0, which lacks GGKGGR"
+    );
+    assert!(linked_in_one_protein(a, &at(a, 1), b, &k_b, family));
+    let t = XlCandidates::from_candidates(
+        vec![
+            cand(b"MAGR", 0, 0, true, false),
+            cand(b"MAGR", 2, 12, false, false),
+            cand(b"GGKGGR", 2, 30, false, false),
+        ],
+        &x,
+    );
+    let row = |seq: &[u8]| {
+        t.peptides()
+            .iter()
+            .find(|p| bare(p) == seq.to_vec())
+            .unwrap()
+    };
+    let (n, b) = (row(b"MAGR"), row(b"GGKGGR"));
+    let n_site = *n.sites.iter().find(|s| s.n_term).unwrap();
+    assert!(
+        !linked_in_one_protein(n, &n_site, b, &at(b, 2), family),
+        "the N-terminus of MAGR is a protein N-terminus only in P0"
+    );
+}
+
 #[test]
 fn defaults_search_two_missing_isotopes_and_credit_stub_ions() {
     let cfg = XlConfig::new(Crosslinker::dsso());
@@ -665,8 +860,8 @@ fn i_and_l_stay_apart_when_a_linker_end_reacts_with_only_one_of_them() {
         assert_eq!(t.peptides().len(), 2, "{target:?} and {decoy:?}");
         for p in t.peptides() {
             let seq = bare(p);
-            assert_eq!(p.is_decoy, seq == decoy.to_vec(), "{seq:?}");
-            assert_eq!(p.proteins, vec![u32::from(p.is_decoy)]);
+            let from_decoy = seq == decoy.to_vec();
+            assert_eq!(p.proteins, vec![u32::from(from_decoy)]);
             let mut pos: Vec<usize> = p
                 .sites
                 .iter()
@@ -680,6 +875,15 @@ fn i_and_l_stay_apart_when_a_linker_end_reacts_with_only_one_of_them() {
                 vec![2]
             };
             assert_eq!(pos, want, "{seq:?}");
+            for s in p.sites.iter().filter(|s| !s.n_term) {
+                let twin_has_it = s.pos == 2;
+                assert_eq!(
+                    p.is_decoy_at(s),
+                    from_decoy && !twin_has_it,
+                    "{seq:?} at {}",
+                    s.pos
+                );
+            }
         }
     }
     let pick = candidate_key(&pep(b"AIKR"), folds_il(&kl));

@@ -138,7 +138,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--lfq` | — | *(off)* | — | Label-free MS1 quantification of the identified precursors Isotope chromatograms are extracted around each identified peptidoform's retention time and integrated. Writes <stem>.lfq.parquet and, with --output-parquet, the QPX quantms.feature.parquet. mzML, Thermo .raw and Bruker .d input (a .d's MS1 frames are summed over ion mobility). With --glyco it quantifies intact glycopeptides instead (see --glyco). With --xl it quantifies the cross-linked peptide pairs instead: the elution peaks of the peptide pairs of the cross-link spectrum matches at --xl-fdr, on their whole isotope envelope, into <base>.xl.features.parquet and <base>.xl.residue_pairs.quant.parquet, with the residue-pair quantities also as a matrix in <base>.xl.residue_pairs.quant.tsv (DOCS.md, cross-link quantification). When the linkers of --xl are the forms of one isotope-labelled reagent (BS3; BS3-d4), they are the channels of a labelled reagent family: the identified channels of a cross-link are fitted jointly on its MS1 isotope envelope, with log2 ratios against the lightest form; every declared linker must then be a form of that one reagent. | — |
 | `--label` | — | *(off)* | `preset or one bracket per channel` | MS1 labelled-pair quantification (SILAC, dimethyl): a preset or one bracket per channel Presets: silac2, silac3, dimethyl2, dimethyl3. Channels are brackets in increasing mass order, as OpenMS FeatureFinderMultiplex writes them ([][Lys8,Arg10], [Dimethyl0][Dimethyl4][Dimethyl8]); a label is one of Lys4 Lys6 Lys8 Arg6 Arg10 Leu3 Dimethyl0 Dimethyl4 Dimethyl6 Dimethyl8, or <site>+<mass>[:[chem]<n>C<n>N<n>D] with the label's 13C, 15N and 2H atoms (chem: a chemical label that adds atoms; without atoms: a chemical shift of natural atoms). The labels are searched as variable modifications that every labelable site of a peptide carries alike, and each identified peptide is measured in every channel by one joint fit of their MS1 isotope traces; channels without an identification are matched at their exact position (match between channels), and with --mbr peptides are transferred between runs. Writes <stem>.label.parquet. mzML or .raw with high-resolution MS1; not with --lfq or --tmt. | — |
 | `--mbr` | — | *(off)* | — | Match between runs across two or more inputs (needs --rescore, and --lfq, --tmt or --label) Label-free: after the per-run quantification, builds the precursor library, aligns retention times across runs, measures every library precursor in every run and writes <base>.mbr.parquet and <base>.mbr_validation.parquet (with --output-parquet, quantms.feature.parquet holds these rows instead of the per-run features, without the transfers above the threshold). Uses --quant-dir for the per-run tables, or a temporary directory. With --rescore (Percolator) it gives the same result as `andes quant library`, `extract` and `finalize` on the same files and Percolator results. With --tmt: the reporter ions of unidentified MS2 scans at an identified peptide's m/z and aligned retention time are transferred into the runs that lack it, each with an evidence type and a quantification-quality q-value (`quant_q`) in tmt.parquet and the QPX feature view; high-resolution MS2 reporters only (not SPS-MS3 or ion-trap MS2); identified rows are unchanged. With --glyco --lfq: every accepted glycopeptide is measured in each run that did not identify it, around its predicted apex on a retention-time map fitted to the first input on the glycopeptides both runs identified, and the transfers are scored in their own target/decoy competition. Transferred rows say so in the Evidence column of .glyco.lfq.tsv. Details: DOCS.md §9. With --xl --lfq (no --rescore needed): every charge of an elution group of a cross-linked peptide pair is measured in each run where it has no feature, around the retention time that a joint alignment of the runs predicts. The alignment is fitted on the MS1 features of the linear peptides without a variable modification that were identified in the same spectra, and of the cross-links. Each transfer competes with the stronger of two decoy features (the envelope at a shifted mass, and its own isotope traces read with the envelope's shares reordered); its q-value is `quant_q` in <base>.xl.features.parquet and --quant-transfer-fdr the threshold of an accepted quantity. The competition is held within each sample: without --sdrf each run competes alone, and at 0.05 a run needs about 20 transfers, plus 20 per decoy win among them, above some score; replicate injections of one sample should share an SDRF source name. Transfers between fractions or samples are mostly ions that are absent and are expected to fail; the log names up to 5 runs or samples where no transfer reaches the threshold and counts the rest, and --verbose gives a line for each competition. Not with a labelled reagent family (see --lfq). | — |
-| `--quant-dir` | path | *(off)* | — | Directory of the per-run tables of multi-run quantification For each input: <stem>.ms1.parquet (its MS1 scans, every FAIMS voltage), <stem>.ms2.parquet (its MS2 scans, reduced) and <stem>.quant.parquet (every rank-1 PSM, targets and decoys, unfiltered; with --chimeric also the best PSM of each co-isolated precursor). Input as for --lfq (mzML, .raw or .d); not with MGF or --glyco. | — |
+| `--quant-dir` | path | *(off)* | — | Directory of the per-run tables of multi-run quantification For each input: <stem>.ms1.parquet (its MS1 scans, every FAIMS voltage), <stem>.ms2.parquet (its MS2 scans, reduced) and <stem>.quant.parquet (every rank-1 PSM, targets and decoys, unfiltered; with --chimeric also the best PSM of each co-isolated precursor). Input as for --lfq (mzML, .raw or .d); not with MGF or --glyco. With --dia and no other quantification flag, only the study tables under dia_pass2/ (pass-1 PIN, pass-2 table, nominees) that andes quant extract and finalize read. | — |
 
 ### Rescoring
 
@@ -352,7 +352,9 @@ shuffle (so segments keep their composition), up to 20 rounds; a non-specific de
 the peptide's window, widened by one residue each round. The search log reports how many decoy
 peptides were redrawn and how many still equal a target; those few (a peptide whose segments
 cannot change) are scored as targets, since the search relabels any decoy candidate equal to a
-target peptide with I and L folded. A non-specific search (`--enzyme nonspecific`, or
+target peptide with I and L folded. A cross-link search keeps the decoy label on a link site
+that no target protein of the peptide carries (a protein N-terminus, or a C-terminal lysine, that
+only the decoy protein has): a match linked there is a decoy hypothesis. A non-specific search (`--enzyme nonspecific`, or
 `--enzyme-specificity non-specific`, as for HLA peptides) has no segments; its decoys permute
 each whole sequence. A semi-specific search uses the segments: its fully specific peptides keep
 their composition.
@@ -716,7 +718,7 @@ the residues each may occupy, plus "the PSM is wrong" (h0):
   charge 1, charge 2 for 3+ precursors, and the `neutral_loss` ions of fragments holding the mod)
   supports the placements that have it with (1 − ion PEP) and the others with the ion PEP;
 - posterior: prior × evidence, normalised over the PSM's hypotheses (PyProphet `apply_bm`; the
-  parity test reproduces PyProphet's own output to 1e-14).
+  parity test in onsite, where the algorithm lives (`onsite_core::ipf`), reproduces PyProphet's own output to 1e-14).
 
 An ion's PEP depends on its peak's intensity quartile (or "no peak") and is learned from the run:
 the likelihood ratio between ions of a confident PSM's placement and ions only other placements
@@ -1668,7 +1670,7 @@ See [§7](#7-isobaric-labeling) for the search (label as a fixed mod, TMT model)
 | `--tmt-min-sn` | ≥ 0 | `0` (off) | Quantification gate: PSMs whose summed reporter signal-to-noise is below this fail the gate. Applies only where the reporter scan records noise (Thermo `.raw`, mzML with noise arrays). |
 | `--tmt-unmix` | `auto`\|`off`\|`on` | `auto` | Estimate each MS2 scan's co-isolation interference and write the reporter intensities with it removed (`interference` and an `unmix_` channel block in `tmt.parquet`; `unmixed` in the quantms feature parquet). `on` removes all of the estimate; `auto` scales it by a strength learned per run; `off` writes nothing. `auto` and `on` apply to high-resolution MS2 reporters only; `auto` does nothing without `--tmt`, on low-resolution MS2 or at `--tmt-level 3`, where `on` is refused. |
 | `--lfq` | flag | off | Label-free MS1 quantification of the confident precursors (§10). Writes `<stem>.lfq.parquet`. mzML / `.raw` with high-resolution MS1; the MS2 may be ion-trap. |
-| `--quant-dir` | dir | *(none)* | Per input file writes `<stem>.ms1.parquet` (the run's MS1 scans, every FAIMS voltage), `<stem>.ms2.parquet` (every MS2 scan reduced to its 100 most intense centroids, with its precursor and isolation window) and `<stem>.quant.parquet` (every rank-1 PSM, targets and decoys, no FDR filter; `spec_id` is the PIN SpecId, `search_score` the PIN `RawScore`) for the multi-run quantification stages. Implies MS1 capture; same inputs as `--lfq`. Two inputs with the same stem, or an input without MS1 scans, are an error. Other outputs are unchanged. |
+| `--quant-dir` | dir | *(none)* | Per input file writes `<stem>.ms1.parquet` (the run's MS1 scans, every FAIMS voltage), `<stem>.ms2.parquet` (every MS2 scan reduced to its 100 most intense centroids, with its precursor and isolation window) and `<stem>.quant.parquet` (every rank-1 PSM, targets and decoys, no FDR filter; `spec_id` is the PIN SpecId, `search_score` the PIN `RawScore`) for the multi-run quantification stages. Implies MS1 capture; same inputs as `--lfq`. Two inputs with the same stem, or an input without MS1 scans, are an error. Other outputs are unchanged. With `--dia` and no other quantification flag it writes none of these three tables, only the study tables under `dia_pass2/`. |
 | `--lfq-tol` | tolerance | `10ppm` | MS1 tolerance of the isotope chromatograms, and of the `--mbr` template fit (ppm only there). |
 | `--lfq-rt-window` | seconds | `60` (`120` with `--glyco`) | Half-window around the identifying PSM's retention time. Intact glycopeptides default to a wider window because HILIC anchors often sit off the apex; a value given explicitly applies to both paths. |
 | `--lfq-gaussian-width` | seconds | *(none)* | Experimental Gaussian smoothing width (eight sigma) for peak detection; areas use raw traces. Validate feature-q coverage for the acquisition. Default detection uses five-scan Savitzky–Golay. |
@@ -2170,7 +2172,15 @@ peptide's score is credited 3 per cleavage-stub ion of it found in the spectrum 
 a stub, at a charge below the precursor's). Precursors are matched at isotope offsets 0 to 2.
 Peptides that differ only by I and L give the same fragments, so they are one candidate, listed
 in the proteins of all of them, and reported by the sequence that sorts first; when a linker end
-reacts with one of I and L and not the other, their link sites differ and they stay apart. Candidate pairs
+reacts with one of I and L and not the other, their link sites differ and they stay apart. A
+candidate is a target or a decoy per link site: a site is a target hypothesis when an
+occurrence of the peptide in a target protein carries it (or, when I and L stay apart, an
+occurrence of its I/L twin), and the residue-pair and protein-pair keys name the target
+proteins of a target site and the decoy proteins of a decoy one. A link on the peptide's last
+residue (a lysine) names only the proteins the peptide ends: a linked lysine blocks trypsin, so
+it ends a peptide only at a protein C-terminus. A link is intra-protein when one protein can
+hold both peptides with their links there (a protein N-terminal site only where the peptide
+starts the protein, a last-residue site only where it ends it). Candidate pairs
 of equal pair score are ordered by doublets on both peptides, then the stronger peptide, then
 the isotope offset nearest 0, then a hash of the sequences, so a tie is never settled by
 database order (decoys follow the targets there). The CSM table's `second_pair_score` and
@@ -2313,8 +2323,10 @@ title), with `spec_id` (the PIN's), `scan` and `rt_s`. Further columns:
   `q_value`;
 - `formula_c`, `formula_h`, `formula_n`, `formula_o` and `formula_s`;
 - per peptide (`alpha_` and `beta_`): `peptide` (bare), `peptidoform` (with its
-  modifications), the 1-based `site`, `site_kind`, `site_margin`, `proteins` (joined by `;`),
-  `decoy` and `score`;
+  modifications), the 1-based `site`, `site_kind`, `site_margin`, `proteins` (every protein
+  of the peptide, target and decoy, joined by `;`), `decoy` and `score`. The `residue_pair`
+  and `protein_pair` keys and the PIN's `Proteins` column name only the proteins that can carry
+  the link at its site and are of the site's kind (a target protein for a target site);
 - `residue_pair` and `protein_pair` with their q-values (`residue_pair_q`, and
   `protein_pair_q` for inter-protein links).
 

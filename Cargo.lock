@@ -2061,6 +2061,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "onsite-core"
+version = "0.1.0"
+source = "git+https://github.com/singjc/onsite?rev=8db59d90a98cbf9deb57c47588eb29298f7083e6#8db59d90a98cbf9deb57c47588eb29298f7083e6"
+dependencies = [
+ "log",
+ "rayon",
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "ort"
 version = "2.0.0-rc.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2657,6 +2668,7 @@ dependencies = [
  "log",
  "memmap2",
  "model",
+ "onsite-core",
  "rayon",
  "rustc-hash",
  "scoring",

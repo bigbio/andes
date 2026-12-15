@@ -672,7 +672,9 @@ pub(crate) struct SearchArgs {
     /// <stem>.ms2.parquet (its MS2 scans, reduced) and <stem>.quant.parquet (every rank-1
     /// PSM, targets and decoys, unfiltered; with --chimeric also the best PSM of each
     /// co-isolated precursor). Input as for --lfq (mzML, .raw or .d); not with MGF or
-    /// --glyco.
+    /// --glyco. With --dia and no other quantification flag, only the study tables under
+    /// dia_pass2/ (pass-1 PIN, pass-2 table, nominees) that andes quant extract and finalize
+    /// read.
     #[arg(long, value_name = "DIR", help_heading = H_QUANT)]
     pub(crate) quant_dir: Option<PathBuf>,
 

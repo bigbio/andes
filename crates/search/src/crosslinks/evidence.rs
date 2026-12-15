@@ -61,8 +61,8 @@ pub(super) fn best_csm(
         key: seq_pair(table, o),
         score: o.score,
         class: PairClass::of(
-            table.peptides[o.a.pep as usize].is_decoy,
-            table.peptides[o.b.pep as usize].is_decoy,
+            table.peptides[o.a.pep as usize].is_decoy_at(&o.a.site),
+            table.peptides[o.b.pep as usize].is_decoy_at(&o.b.site),
         ),
     };
     let second_pair = second.map(|o| {
@@ -93,8 +93,8 @@ pub(super) fn best_csm(
         second_pair,
         kind: c.pair.kind,
         iso: c.pair.iso,
-        class: PairClass::of(pa.is_decoy, pb.is_decoy),
-        intra: is_intra(prepared, pa, pb),
+        class: PairClass::of(pa.is_decoy_at(&alpha.site), pb.is_decoy_at(&beta.site)),
+        intra: is_intra(prepared, pa, &alpha.site, pb, &beta.site),
         homotypic: pa.bare() == pb.bare()
             || link_sites_adjacent(prepared, pa, &alpha.site, pb, &beta.site),
         precursor_err_ppm: (precursor_mass - theo) / theo * 1e6,

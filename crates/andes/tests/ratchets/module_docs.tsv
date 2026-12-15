@@ -194,7 +194,6 @@ crates/search/src/fragments/index.rs	1
 crates/search/src/glycopeptides.rs	1
 crates/search/src/glycopeptides/fragments.rs	1
 crates/search/src/index.rs	1
-crates/search/src/ipf.rs	1
 crates/search/src/isomer.rs	1
 crates/search/src/mimics.rs	1
 crates/search/src/open.rs	1

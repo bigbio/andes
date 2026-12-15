@@ -22,6 +22,12 @@
   year: 2015
   journal: Molecular & Cellular Proteomics
   doi: 10.1074/mcp.M114.046995
+- key: zhang2007_idpicker_parsimony
+  authors: Zhang B, Chambers MC, Tabb DL
+  title: Proteomic parsimony through bipartite graph analysis improves accuracy and transparency
+  year: 2007
+  journal: Journal of Proteome Research
+  doi: 10.1021/pr070230d
 - key: wen2025_entrapment
   authors: Wen B, Freestone J, Riffle M, MacCoss MJ, Noble WS, Keich U
   title: Assessment of false discovery rate control in tandem mass spectrometry analysis using entrapment

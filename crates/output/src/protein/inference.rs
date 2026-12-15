@@ -147,33 +147,13 @@ fn parsimony(rows: Vec<(String, f64, BTreeSet<String>)>) -> Side {
     let kept: Vec<usize> = (0..sets.len())
         .filter(|&g| subsumed_by[g].is_none())
         .collect();
-    let best_of = |g: usize| {
-        sets[g]
-            .0
-            .iter()
-            .map(|&p| scores[p])
-            .fold(f64::NEG_INFINITY, f64::max)
-    };
-    let mut owner: HashMap<usize, usize> = HashMap::new();
+    let owner = claim_by_score(&sets, &kept, &scores);
     let mut shared: HashMap<usize, bool> = HashMap::new();
     for (p, gs) in &groups_of_pep {
-        let candidates: Vec<usize> = gs
-            .iter()
-            .copied()
-            .filter(|&g| subsumed_by[g].is_none())
-            .collect();
-        let Some(&win) = candidates.iter().max_by(|&&a, &&b| {
-            sets[a]
-                .0
-                .len()
-                .cmp(&sets[b].0.len())
-                .then(best_of(a).total_cmp(&best_of(b)))
-                .then_with(|| sets[b].1.cmp(&sets[a].1))
-        }) else {
-            continue;
-        };
-        owner.insert(*p, win);
-        shared.insert(*p, candidates.len() > 1);
+        let n = gs.iter().filter(|&&g| subsumed_by[g].is_none()).count();
+        if n > 0 {
+            shared.insert(*p, n > 1);
+        }
     }
     let mut index_of: HashMap<usize, usize> = HashMap::new();
     let mut groups: Vec<SideGroup> = Vec::new();
@@ -203,8 +183,11 @@ fn parsimony(rows: Vec<(String, f64, BTreeSet<String>)>) -> Side {
         if index_of.contains_key(&g) {
             continue;
         }
-        let first = *set.iter().next().expect("non-empty");
-        let host = owner.get(&first).copied().unwrap_or_else(|| root(g));
+        let best = *set
+            .iter()
+            .max_by(|&&x, &&y| scores[x].total_cmp(&scores[y]).then(y.cmp(&x)))
+            .expect("non-empty");
+        let host = owner.get(&best).copied().unwrap_or_else(|| root(g));
         if let Some(&i) = index_of.get(&host) {
             groups[i].subsumed.extend(fams.iter().cloned());
         }
@@ -220,6 +203,90 @@ fn parsimony(rows: Vec<(String, f64, BTreeSet<String>)>) -> Side {
         groups,
         family_group,
     }
+}
+
+/// One peptide set in [`claim_by_score`]: the scores of its peptides no set has claimed yet,
+/// best first, and its families for ties.
+struct Claim<'a> {
+    open: Vec<f64>,
+    group: usize,
+    names: &'a [String],
+}
+
+impl Ord for Claim<'_> {
+    /// Higher for better unclaimed evidence: the best unclaimed score, then the next best and
+    /// so on, then more unclaimed peptides; ties go to the smaller family names.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        for (a, b) in self.open.iter().zip(&other.open) {
+            match a.total_cmp(b) {
+                std::cmp::Ordering::Equal => continue,
+                o => return o,
+            }
+        }
+        self.open
+            .len()
+            .cmp(&other.open.len())
+            .then_with(|| other.names.cmp(self.names))
+            .then_with(|| other.group.cmp(&self.group))
+    }
+}
+
+impl PartialOrd for Claim<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Claim<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == std::cmp::Ordering::Equal
+    }
+}
+
+impl Eq for Claim<'_> {}
+
+/// Score-ordered set cover over the `kept` peptide sets [cite:zhang2007_idpicker_parsimony]:
+/// repeatedly takes the set whose unclaimed peptides score highest ([`Claim`]) and gives it
+/// those peptides. A set whose peptides were all claimed by better sets claims none; the
+/// caller folds it into the set that claimed its best peptide. Returns each peptide's owner.
+fn claim_by_score(
+    sets: &[(BTreeSet<usize>, Vec<String>)],
+    kept: &[usize],
+    scores: &[f64],
+) -> HashMap<usize, usize> {
+    let mut owner: HashMap<usize, usize> = HashMap::new();
+    let open = |g: usize, owner: &HashMap<usize, usize>| -> Vec<f64> {
+        let mut v: Vec<f64> = sets[g]
+            .0
+            .iter()
+            .filter(|p| !owner.contains_key(p))
+            .map(|&p| scores[p])
+            .collect();
+        v.sort_by(|a, b| b.total_cmp(a));
+        v
+    };
+    let mut heap: std::collections::BinaryHeap<Claim> = kept
+        .iter()
+        .map(|&g| Claim {
+            open: open(g, &owner),
+            group: g,
+            names: &sets[g].1,
+        })
+        .collect();
+    while let Some(c) = heap.pop() {
+        let now = open(c.group, &owner);
+        if now.is_empty() {
+            continue;
+        }
+        if now.len() != c.open.len() {
+            heap.push(Claim { open: now, ..c });
+            continue;
+        }
+        for &p in &sets[c.group].0 {
+            owner.entry(p).or_insert(c.group);
+        }
+    }
+    owner
 }
 
 /// What the accepted target PSMs say about each target group: its PSM count, the accepted
@@ -778,6 +845,30 @@ mod tests {
         let inf = infer_protein_groups(&targets, &HashMap::new(), &index(), |id| id != "6");
         let e = &inf.groups[2];
         assert_eq!((e.peptides, e.unique, e.psms, e.score), (0, 0, 0, 0.5));
+    }
+
+    #[test]
+    fn parsimony_folds_a_group_whose_peptides_better_groups_explain() {
+        let targets: HashMap<String, PercolatorPsm> = [
+            psm("1", 5.0, "K.AAAK.R", "A;H1"),
+            psm("2", 4.0, "K.CCCK.R", "A;H2"),
+            psm("3", 4.5, "K.DDDK.R", "H1"),
+            psm("4", 4.8, "K.EEEK.R", "H2"),
+        ]
+        .into_iter()
+        .collect();
+        let inf = infer_protein_groups(&targets, &HashMap::new(), &index(), |_| true);
+        let fams: Vec<&[String]> = inf.groups.iter().map(|g| g.families.as_slice()).collect();
+        assert_eq!(fams, [&["H1".to_string()][..], &["H2".to_string()][..]]);
+        assert_eq!(inf.groups[0].subsumed, vec!["A"]);
+        assert_eq!((inf.groups[0].score, inf.groups[1].score), (5.0, 4.8));
+        let targets: HashMap<String, PercolatorPsm> = targets
+            .into_iter()
+            .chain([psm("5", 0.1, "K.FFFK.R", "A")])
+            .collect();
+        let inf = infer_protein_groups(&targets, &HashMap::new(), &index(), |_| true);
+        let a = inf.groups.iter().find(|g| g.families == ["A"]).expect("A keeps FFFK");
+        assert_eq!((a.peptides, a.score), (1, 0.1));
     }
 
     #[test]

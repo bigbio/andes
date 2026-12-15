@@ -3,6 +3,7 @@ use std::path::Path;
 use model::ProteinDb;
 
 use crate::fasta::{FastaParseError, FastaReader};
+use crate::graph::{self, GraphError, GraphLoadStats};
 use crate::peff::{load_peff, PeffError, PeffLoadStats};
 use crate::uniprot::{load_uniprot_xml, UniProtLoadStats, UniProtOptions, UniProtParseError};
 
@@ -11,10 +12,14 @@ pub enum DatabaseFormat {
     Fasta,
     UniProtXml,
     Peff,
+    ProteinGraph,
 }
 
 impl DatabaseFormat {
     pub fn of_path(path: &Path) -> Self {
+        if graph::is_graph_dir(path) {
+            return Self::ProteinGraph;
+        }
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -37,6 +42,7 @@ pub struct LoadedDatabase {
     pub format: DatabaseFormat,
     pub uniprot: Option<UniProtLoadStats>,
     pub peff: Option<PeffLoadStats>,
+    pub graph: Option<GraphLoadStats>,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -53,23 +59,37 @@ pub enum DatabaseError {
     UniProt(#[from] UniProtParseError),
     #[error(transparent)]
     Peff(#[from] PeffError),
+    #[error(transparent)]
+    Graph(#[from] GraphError),
 }
 
 pub fn load_protein_database(
     path: &Path,
     uniprot: &UniProtOptions,
 ) -> Result<LoadedDatabase, DatabaseError> {
+    load_protein_database_with_graph(path, uniprot, 1)
+}
+
+pub fn load_protein_database_with_graph(
+    path: &Path,
+    uniprot: &UniProtOptions,
+    graph_max_alterations: usize,
+) -> Result<LoadedDatabase, DatabaseError> {
+    let format = DatabaseFormat::of_path(path);
+    if format == DatabaseFormat::ProteinGraph {
+        return graph::load_graph_database(path, uniprot, graph_max_alterations);
+    }
     let reader = crate::open_buf_maybe_gz(path).map_err(|source| DatabaseError::Open {
         path: path.display().to_string(),
         source,
     })?;
-    let format = DatabaseFormat::of_path(path);
     Ok(match format {
         DatabaseFormat::Fasta => LoadedDatabase {
             db: FastaReader::load_all(reader)?,
             format,
             uniprot: None,
             peff: None,
+            graph: None,
         },
         DatabaseFormat::Peff => {
             let (db, stats) = load_peff(reader, uniprot.knockoffs)?;
@@ -78,6 +98,7 @@ pub fn load_protein_database(
                 format,
                 uniprot: None,
                 peff: Some(stats),
+                graph: None,
             }
         }
         DatabaseFormat::UniProtXml => {
@@ -87,8 +108,10 @@ pub fn load_protein_database(
                 format,
                 uniprot: Some(stats),
                 peff: None,
+                graph: None,
             }
         }
+        DatabaseFormat::ProteinGraph => unreachable!("graph databases are loaded above"),
     })
 }
 

@@ -41,6 +41,7 @@ pub struct IoCfg {
     pub uniprot_evidence: Option<String>,
     pub annotations: Option<Vec<PathBuf>>,
     pub knockoffs: Option<usize>,
+    pub graph_max_alterations: Option<u8>,
     pub output_pin: Option<PathBuf>,
     pub output_tsv: Option<PathBuf>,
     pub output_parquet: Option<PathBuf>,
@@ -272,6 +273,11 @@ pub fn apply_db(
     set!("uniprot_chains", uniprot_chains, cfg.io.uniprot_chains);
     set!("annotations", annotations, cfg.io.annotations);
     set!("knockoffs", knockoffs, cfg.io.knockoffs);
+    set!(
+        "graph_max_alterations",
+        graph_max_alterations,
+        cfg.io.graph_max_alterations
+    );
     set_parsed!(
         "uniprot_evidence",
         uniprot_evidence,

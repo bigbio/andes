@@ -5,9 +5,9 @@
 use super::*;
 use crate::candidates::Candidate;
 use crate::chimeric::precursor_isotope_match;
+use crate::params::SearchParams;
 use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use crate::psm::{PsmFeatures, PsmMatch};
-use crate::params::SearchParams;
 use model::amino_acid::set::AminoAcidSet;
 use model::mass::{nominal_from, H2O, ISOTOPE, PROTON};
 use model::peptide::Peptide;

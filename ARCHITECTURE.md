@@ -48,7 +48,7 @@ Each stage and where it lives:
 | Crate | What it owns | What it must not do |
 |---|---|---|
 | `crates/model` | Shared domain types: amino acids, modifications, peptides, proteins, spectra, tolerances, instruments, enzymes, FDR helpers. | Depend on another workspace crate or hold a pipeline stage. |
-| `crates/input` | Reading spectra (mzML, MGF, Thermo raw, timsTOF), protein databases (FASTA, UniProt, PEFF) and acquisition metadata. | Score, search or write result files. |
+| `crates/input` | Reading spectra (mzML, MGF, Thermo raw, timsTOF), protein databases (FASTA, UniProt, PEFF, pgatk protein variation graphs) and acquisition metadata. | Score, search or write result files. |
 | `crates/search` | Candidate peptides, the fragment index, precursor matching, open and chimeric search, decoys, PSM scoring and refinement. | Read files other than through `input`, or write outputs. |
 | `crates/scoring` | Fragment, ion and peak features, the retention-time model, the gradient-boosted tree evaluator. | Train models or perform FDR control. |
 | `crates/onnx-infer` | ONNX inference for the fragment-intensity and retention-time predictors. | Know about PSMs or the pipeline. |
@@ -71,7 +71,7 @@ library crates and binary alike.
 
 1. **Read.** `input` yields `model::Spectrum` values (`crates/model/src/spectrum.rs`), with MS1
    scans linked through `Ms1Link` (`crates/input/src/mzml/reader.rs`), and a `model::ProteinDb`
-   (`crates/model/src/protein.rs`) from `load_protein_database` (`crates/input/src/database.rs`).
+   (`crates/model/src/protein.rs`) from `load_protein_database` (`crates/input/src/database.rs`); a pgatk graph directory is materialised by `crates/input/src/graph.rs`.
 2. **Database.** `search::decoy::build_search_db` adds decoys under a `DecoyStrategy`
    (`crates/search/src/decoy.rs`). `SearchIndex` (`crates/search/src/index.rs`) holds the
    peptides; `ChunkFragmentIndex` (`crates/search/src/fragments/index.rs`) is the fragment index, built

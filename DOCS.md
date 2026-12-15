@@ -102,6 +102,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--uniprot-chains` (advanced) | — | *(off)* | — | UniProt XML: also search each mature chain or peptide whose ends differ from the precursor's A chain is what remains after a signal peptide, propeptide or transit peptide is removed. Only the peptides at the new termini are added; they are protein-terminal there, so protein-terminal modifications apply. Grows the search space. | — |
 | `--uniprot-evidence` (advanced) | — | `experimental` | `experimental \| curated \| any` | UniProt XML: least evidence of a variant, annotated site or chain that is used | — |
 | `--annotations` (advanced) | path | *(off)* | — | Annotation file (<name>.annotations.parquet) of variants, sites and chains; repeatable Claims about the database's reference proteins from any source, one row per claim: sequence edits become variant entries, chains become chain entries and sites are added to the reference, as from a UniProt XML database. Several files are merged by content. Columns: DOCS.md. | — |
+| `--graph-max-alterations` (advanced) | count | `1` | `1..8` | Maximum cis alterations combined per sample haplotype when --database is a pgatk graph A pgatk protein variation graph directory is accepted as --database. 1 searches single alterations only; 2..=8 also materialises non-overlapping phased combinations from carriers.parquet for the same (sample, phase_set, haplotype). | — |
 | `--knockoffs` (advanced) | count | `4` | — | Knockoff entries per single-residue variant, which estimate the variant FDR (0: none) For --uniprot-variants and --annotations variants. A knockoff is the same substitution at another position holding the same residue, in a matched sequence context and at least 10 residues from every known variant: almost certainly absent from the sample, it fits a mass coincidence or an isotope error as well as the real variant. The knockoffs accepted per substitution class estimate how many accepted variant PSMs are false, and with --rescore variant PSMs get a q-value from that estimate too. A variant PSM is accepted only when its variant has a knockoff; knockoff PSMs are never reported. With 0, variant PSMs get the class FDR only. | — |
 
 ### FDR
@@ -514,6 +515,25 @@ sequence, on isoforms not searched, or with no known mass).
 **Validation.** The variant, isoform and chain options grow the search space, which can raise
 identifications and error together. Measure them before relying on them: PSMs at 1% FDR on the standard datasets, plus an
 entrapment FDP.
+
+### Protein variation graph databases
+
+`--database` also accepts a pgatk schema-v1 protein variation graph directory: a
+`metadata.json` plus Parquet tables `proteins`, `alterations`, `origins`, `samples`,
+`carriers` and `sites`. andes keys canonical entries by the graph's unique `protein_id`
+(the `accession` column is not unique), verifies every alteration against the reference
+sequence, and materialises one `Variant` entry per alteration. `EntryOrigin.family` is the
+canonical `protein_id`, so protein inference, the proteoform table and the class FDR attach
+variant peptides to their canonical protein.
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--graph-max-alterations` | 1..8 | `1` | With a graph database, also materialise non-overlapping phased combinations from `carriers.parquet` for each `(sample, phase_set, haplotype)`. Frameshift/stop-gain/stop-loss alterations terminate a haplotype, as in pgatk's `export-fasta`. The search space grows faster than the single-alteration database. |
+
+The graph's `sites.parquet` is schema-v1 reserved and empty; andes logs its row count but
+does not yet map those names to modification masses. With `--rescore`, the retained
+explanations of each spectrum are rescored with the MS2/RT features in the PIN, and
+target-decoy competition keeps the best rescored explanation per spectrum.
 
 ### Annotation files (`--annotations`)
 

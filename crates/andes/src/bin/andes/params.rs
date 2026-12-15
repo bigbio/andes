@@ -161,6 +161,7 @@ pub const PARAMS: &[ParamSpec] = &[
     row("uniprot_evidence", Section::Io, "uniprot_evidence", Unit::None, None, Unset::ClapDefault, None),
     with_example(row("annotations", Section::Io, "annotations", Unit::Path, None, Unset::Off, None), "db.annotations.parquet"),
     row("knockoffs", Section::Io, "knockoffs", Unit::Count, None, Unset::ClapDefault, None),
+    row("graph_max_alterations", Section::Io, "graph_max_alterations", Unit::Count, Some("1..8"), Unset::ClapDefault, None),
     with_example(row("sdrf", Section::Io, "sdrf", Unit::Path, None, Unset::Off, None), "design.sdrf.tsv"),
     with_example(row("spectrum", Section::Io, "spectrum", Unit::Path, None, Unset::Required, Some("Java -s <FILE>")), "sample.mzML"),
     with_example(row("database", Section::Io, "database", Unit::Path, None, Unset::Required, Some("Java -d <FILE>")), "human.fasta"),

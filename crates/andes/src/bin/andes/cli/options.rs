@@ -24,9 +24,9 @@ use super::{
     PROTEOFORM_FDR_FLOOR,
 };
 use crate::cli::parse::{
-    parse_charge_range, parse_isotope_error_range, parse_non_negative,
-    parse_non_negative_f32, parse_open_search_delta, parse_positive_tol, parse_precursor_tol,
-    parse_unit_fraction, parse_xl,
+    parse_charge_range, parse_isotope_error_range, parse_non_negative, parse_non_negative_f32,
+    parse_open_search_delta, parse_positive_tol, parse_precursor_tol, parse_unit_fraction,
+    parse_xl,
 };
 
 /// The protein database options shared by the search, `andes inference` and
@@ -123,6 +123,15 @@ pub(crate) struct DatabaseArgs {
     /// content. Columns: DOCS.md.
     #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = H_DATABASE)]
     pub(crate) annotations: Vec<PathBuf>,
+
+    /// Maximum cis alterations combined per sample haplotype when --database is a pgatk graph
+    ///
+    /// A pgatk protein variation graph directory is accepted as --database. 1 searches
+    /// single alterations only; 2..=8 also materialises non-overlapping phased
+    /// combinations from carriers.parquet for the same (sample, phase_set, haplotype).
+    #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=8),
+          hide_short_help = true, help_heading = H_DATABASE)]
+    pub(crate) graph_max_alterations: u8,
 
     /// Knockoff entries per single-residue variant, which estimate the variant FDR (0: none)
     ///

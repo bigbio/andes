@@ -16,6 +16,7 @@ io:
   # uniprot_evidence: experimental        # --uniprot-evidence (advanced): UniProt XML: least evidence of a variant, annotated site or chain that is used; experimental | curated | any
   # annotations: [db.annotations.parquet] # --annotations (advanced): Annotation file (<name>.annotations.parquet) of variants, sites and chains; repeatable (example)
   # knockoffs: 4                          # --knockoffs (advanced): Knockoff entries per single-residue variant, which estimate the variant FDR (0: none)
+  # graph_max_alterations: 1              # --graph-max-alterations (advanced): Maximum cis alterations combined per sample haplotype when --database is a pgatk graph
   # sdrf: design.sdrf.tsv                 # --sdrf: SDRF-Proteomics file: data files, protease, modifications, tolerance and labels (example)
   spectrum: [sample.mzML]                 # --spectrum: Spectrum file: mzML, MGF, Thermo .raw or Bruker .d; repeat for several runs (example)
   database: human.fasta                   # --database: Protein database: FASTA, or UniProt XML (.xml); either may be gzipped (example)

@@ -45,7 +45,12 @@ pub(crate) fn load_search_database(
         loaded,
         annotations,
         site_knockoffs,
-    } = load_claim_database(database_path, &cli.db.annotations, &uniprot_opts)?;
+    } = load_claim_database(
+        database_path,
+        &cli.db.annotations,
+        &uniprot_opts,
+        usize::from(cli.db.graph_max_alterations),
+    )?;
     let target_db = loaded.db;
     if let Some(peff) = &loaded.peff {
         log_claims("PEFF", &peff.claims);

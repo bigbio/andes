@@ -1010,7 +1010,6 @@ impl<'a> PreparedSearch<'a> {
                 }
             }
         }
-
         let mut merged: Vec<PsmMatch> = per_charge_queues
             .drain()
             .flat_map(|(_charge, mut per_charge)| per_charge.drain_into_vec())
@@ -1120,7 +1119,6 @@ impl<'a> PreparedSearch<'a> {
         queue.fill_post_topn(|psm| {
             psm.features = make_features(psm, !strong_mode && !top_only);
         });
-
         let retained_strong: Vec<f32> =
             queue.iter_psms().map(|p| p.features.strong_score).collect();
         queue.fill_post_topn(|psm| {
@@ -1130,11 +1128,8 @@ impl<'a> PreparedSearch<'a> {
                 &strong_null_stats,
             );
         });
-
-        if strong_mode {
-            queue.reorder_by_strong_score();
-            queue.trim_to_capacity(params.top_n_psms_per_spectrum);
-        }
+        // Complete the features the PIN and the native rescoring pass read. This runs
+        // before the final trim, so every retained candidate has the full feature set.
         if strong_mode && params.open_search.is_some() {
             queue.update_in_place(|psm| {
                 let strong = psm.features.strong_score;
@@ -1156,7 +1151,12 @@ impl<'a> PreparedSearch<'a> {
                 );
             });
         }
-
+        // The final ranking and dedup happen in the native rescoring pass, where the
+        // MS2/RT features are in the PIN; the search only retains the top-N candidates.
+        if strong_mode {
+            queue.reorder_by_strong_score();
+            queue.trim_to_capacity(params.top_n_psms_per_spectrum);
+        }
         if !top_only {
             let psms: Vec<&PsmMatch> = queue.iter_psms().collect();
             let rows: Vec<crate::sites::Row<'_>> = psms
@@ -1195,12 +1195,10 @@ impl<'a> PreparedSearch<'a> {
                 psm.site_evidence = evidence.remove(&key(psm)).flatten();
             });
         }
-
         {
             let mut accum = self.mmap_accum.lock().unwrap();
             queue.remap_candidate_idxs(|local| accum.intern(&mmap_cands[local as usize]));
         }
-
         if params.open_search.is_some() {
             self.open_rescore_attempts
                 .fetch_add(open_attempts, Ordering::Relaxed);

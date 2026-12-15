@@ -539,11 +539,14 @@ fn collect_rates(w: &Window, n: &Nominee, t: &Trace) -> Rates {
 
 /// A peak claimed by a nominee at its best cycle: (cycle spectrum, peak id) -> claimants.
 type PeakKey = (u32, u32);
-/// One window's rows with their features, the rows in its mixture, the mixture's sweeps, the
-/// rows moved to their anchor and to their identification, the rows whose apex moved from the
-/// first highest-presence cycle, and the rows traced again at the calibrated RT.
+/// One row's nominee position, pass-2 columns and quantities: what is kept of its
+/// [`RowFeatures`] once its window is done.
+type KeptRow = (usize, [f32; COLUMNS.len()], RowQuant);
+/// One window's kept rows, the rows in its mixture, the mixture's sweeps, the rows moved to
+/// their anchor and to their identification, the rows whose apex moved from the first
+/// highest-presence cycle, and the rows traced again at the calibrated RT.
 type WindowRows = (
-    Vec<(usize, RowFeatures)>,
+    Vec<KeptRow>,
     usize,
     usize,
     usize,
@@ -1147,8 +1150,10 @@ pub(crate) fn extract(
                     Some(m1) => ms1_into(&mut out, &refs, m1, ms1_sd, &geo),
                     None => ms1_absent(&mut out, ms1_sd, &geo),
                 }
+                let kept: Vec<KeptRow> = out.iter().map(|(k, f)| (*k, f.vals, f.quant)).collect();
+                drop(out);
                 (
-                    out,
+                    kept,
                     mix_rows.len(),
                     sweeps,
                     moved,
@@ -1165,12 +1170,12 @@ pub(crate) fn extract(
             (mixed_rows, sweeps, moved, moved_id) =
                 (mixed_rows + m, sweeps + s, moved + a, moved_id + b);
             (moved_apex, second, rows) = (moved_apex + ma, second + sc, rows + out.len());
-            for (k, f) in out {
+            for (k, vals, q) in out {
                 let row = idx[*k];
-                for (c, v) in cols.iter_mut().zip(&f.vals) {
+                for (c, v) in cols.iter_mut().zip(vals) {
                     c[row] = *v;
                 }
-                quant[row] = f.quant;
+                quant[row] = *q;
             }
         }
         drop(per_win);

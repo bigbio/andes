@@ -2063,7 +2063,7 @@ dependencies = [
 [[package]]
 name = "onsite-core"
 version = "0.1.0"
-source = "git+https://github.com/singjc/onsite?rev=e2dda056fe589c6fdd3c233bc066e826113087e1#e2dda056fe589c6fdd3c233bc066e826113087e1"
+source = "git+https://github.com/singjc/onsite?rev=8db59d90a98cbf9deb57c47588eb29298f7083e6#8db59d90a98cbf9deb57c47588eb29298f7083e6"
 dependencies = [
  "log",
  "rayon",

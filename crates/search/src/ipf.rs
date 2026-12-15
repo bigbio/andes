@@ -10,7 +10,7 @@ use onsite_core::ipf::{IpfMasses, IpfMod, IpfPeptide, IpfResidue, Placements};
 pub use onsite_core::ipf::{
     evidence_posterior, localize, model_fdr, peak_tiers, placement_prior, pool_peak_groups,
     posterior, Evidence, FormSet, GroupCall, GroupMember, IonMatch, IonPepModel, Localization,
-    Posterior, MAX_PLACEMENTS, MIN_PEAK_GROUP_SCANS, SEARCH_SCORE_WEIGHT, TIERS,
+    Posterior, Tier, MAX_PLACEMENTS, MIN_PEAK_GROUP_SCANS, SEARCH_SCORE_WEIGHT, TIERS,
 };
 
 /// The IPF evidence of one PSM, its modifications named by andes [`Modification`]s.
@@ -133,7 +133,7 @@ fn masses(specs: &[IpfMod]) -> IpfMasses<'_> {
 /// ([`onsite_core::ipf::psm_evidence`]). `None` when the peptide has one placement only.
 pub fn psm_evidence(
     peaks: &[(f64, f32)],
-    tiers: &[u8],
+    tiers: &[Tier],
     peptide: &Peptide,
     precursor_charge: u8,
     tol_da: impl Fn(f64) -> f64 + Copy,

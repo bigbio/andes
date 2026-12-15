@@ -127,7 +127,7 @@ pub fn localize_psms(
                                     .collect::<Vec<_>>()
                                     .join(","),
                                 e.form_scores.get(k).copied().unwrap_or(f32::NAN),
-                                ll.forms[k].max(1e-300).ln()
+                                ll.as_ref().map_or(0.0, |p| p.forms[k]).max(1e-300).ln()
                             )
                         })
                         .collect::<Vec<_>>()
@@ -408,7 +408,7 @@ mod tests {
             ions: (0..6)
                 .map(|_| IonMatch {
                     forms: FormSet::from_indices(2, &[1]),
-                    tier: Some(0),
+                    tier: search::ipf::Tier::new(0),
                     coelution: None,
                     height: None,
                 })

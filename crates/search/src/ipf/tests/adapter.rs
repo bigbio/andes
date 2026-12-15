@@ -80,6 +80,7 @@ fn each_placement_is_scored_as_an_andes_peptide() {
     };
     let e = psm_evidence(&[], &[], &input, 2, tol, &[], Some(&score)).unwrap();
     assert_eq!(e.forms.len(), 3);
+    assert_eq!(e.form_scores.len(), e.forms.len());
     for (sites, s) in e.forms.iter().zip(&e.form_scores) {
         assert_eq!(sites.iter().map(|&x| x as f32).sum::<f32>(), *s);
     }

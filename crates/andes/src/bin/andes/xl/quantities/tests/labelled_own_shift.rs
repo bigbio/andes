@@ -426,6 +426,18 @@ impl Beside {
             rows: &self.rows,
         }
     }
+
+    /// The index of the heavy channel's peak.
+    fn heavy_peak(&self) -> usize {
+        let Some(k) = self
+            .peaks
+            .iter()
+            .position(|p| self.lib.matches[p.matched].channel == 1)
+        else {
+            panic!("no heavy peak: {:?}", self.peaks);
+        };
+        k
+    }
 }
 
 /// One link with its light feature at `light_apex(0)` (60 s) and a larger heavy feature
@@ -533,13 +545,7 @@ fn a_heavy_channel_is_fitted_at_the_shift_its_peak_was_grouped_at() {
     let run = heavy_beside_its_own_shift(&f);
     let light = light_apex(0);
     let heavy_apex = light + BESIDE_HEAVY_S;
-    let Some(k) = run
-        .peaks
-        .iter()
-        .position(|p| run.lib.matches[p.matched].channel == 1)
-    else {
-        panic!("no heavy peak: {:?}", run.peaks);
-    };
+    let k = run.heavy_peak();
     let grouped = ChannelShift {
         shift_s: BESIDE_RUN_SHIFT_S,
         level: ShiftLevel::Run,
@@ -574,6 +580,55 @@ fn a_heavy_channel_is_fitted_at_the_shift_its_peak_was_grouped_at() {
     assert!(
         off < (found[0].t_ref + own.shift_s - heavy_apex).abs(),
         "probe {probe} s"
+    );
+}
+
+/// Of two peaks of the heavy channel in a row's elution group, the one placed at the ion's own
+/// shift identifies the channel over a larger one placed at the run's shift, so the channel is
+/// fitted at the ion's own shift: `heavy_beside_its_own_shift` gets a second heavy match at the
+/// light apex plus the ion's own shift, whose peak, of half the first peak's area, is put in the
+/// group at that shift.
+#[test]
+fn a_heavy_peak_at_the_ions_own_shift_identifies_the_channel_over_a_larger_one() {
+    let f = family("BS3", "BS3-d4");
+    let settings = settings(Some(f.clone()));
+    let mut run = heavy_beside_its_own_shift(&f);
+    let light = light_apex(0);
+    let k = run.heavy_peak();
+    let own = ChannelShift {
+        shift_s: BESIDE_OWN_SHIFT_S,
+        level: ShiftLevel::Ion,
+    };
+    let i = run.peaks[k].matched;
+    let j = run.lib.matches.len();
+    let heavy = Match {
+        rt: light + BESIDE_OWN_SHIFT_S,
+        ..run.lib.matches[i].clone()
+    };
+    run.lib.matches.push(heavy);
+    let spot = run.matched.spots[i].clone();
+    run.matched.spots.push(spot);
+    let feature = run.matched.features[i].clone();
+    run.matched.features.push(feature);
+    run.matched.apex_to_limit.push(None);
+    run.matched.apex_to_threshold.push(None);
+    let at_own = run.peaks.len();
+    let smaller = Peak {
+        matched: j,
+        rt: light,
+        shift: own,
+        area: run.peaks[k].area / 2.0,
+        ..run.peaks[k].clone()
+    };
+    run.peaks.push(smaller);
+    run.groups[0].peaks.push(at_own);
+    let input = run.input();
+    let found = identifications(&input, 0, &settings, 2);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].peaks[1], Some(at_own), "{:?}", run.peaks);
+    assert_eq!(
+        row_shifts(&input, &found[0], RunTime::of(&run.matched, 0), 2),
+        vec![None, Some(own)]
     );
 }
 

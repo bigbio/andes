@@ -37,7 +37,10 @@ type Placed<'a> = (&'a FeatureQuant, usize, f64);
 /// Whether two features of one ion in one run are the same peak: the apex of one lies within
 /// the bounds of the other on the time of the first channel, or, for two features of one
 /// channel, as measured.
-fn same_peak((a, a_channel, a_shift): Placed<'_>, (b, b_channel, b_shift): Placed<'_>) -> bool {
+pub(super) fn same_peak(
+    (a, a_channel, a_shift): Placed<'_>,
+    (b, b_channel, b_shift): Placed<'_>,
+) -> bool {
     let within = |x: &FeatureQuant, dx: f64, y: &FeatureQuant, dy: f64| {
         let apex = y.apex_rt - dy;
         x.rt_start - dx <= apex && apex <= x.rt_stop - dx

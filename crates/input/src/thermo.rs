@@ -100,7 +100,7 @@ fn fetch_scan(handle: &RawFileReader, index: usize, cap: Capture) -> Option<Fetc
         .map(|spec| {
             let context = cap
                 .context
-                .then(|| scan_context(&mut trailers, &raw, &spec, cap.noise));
+                .then(|| scan_context(&mut trailers, &raw, &spec, faims, cap.noise));
             (spec, context)
         });
     Some(FetchedScan {
@@ -150,6 +150,7 @@ fn scan_context(
     trailers: &mut ScanTrailers<'_>,
     raw: &RawSpectrum,
     spec: &Spectrum,
+    faims_cv: Option<f32>,
     noise: bool,
 ) -> ScanContext {
     ScanContext {
@@ -158,7 +159,7 @@ fn scan_context(
             .master_scan()
             .map(|scan| with_scan_number(&spec.title, scan)),
         scan_window: scan_window(raw),
-        faims_cv: faims_cv(raw),
+        faims_cv,
         noise: noise
             .then(|| reporter_noise(trailers.handle, trailers.index))
             .flatten(),
@@ -169,11 +170,12 @@ fn scan_context(
 /// The MS3+ scan at `index`, linked to its parent scan by the master scan number.
 fn product_scan(trailers: &mut ScanTrailers<'_>, raw: &RawSpectrum, noise: bool) -> ProductScan {
     let (handle, index) = (trailers.handle, trailers.index);
+    let id = raw.native_id();
     let parent_id = trailers
         .master_scan()
-        .map(|scan| with_scan_number(&raw.native_id(), scan));
+        .map(|scan| with_scan_number(&id, scan));
     ProductScan {
-        id: raw.native_id(),
+        id,
         scan: Some(raw.index() as i32 + 1),
         rt_seconds: Some(raw.time() * 60.0),
         ms_level: raw.ms_level(),
@@ -358,17 +360,10 @@ impl ThermoRawReader {
             .filter_map(|i| self.handle.get(i))
             .map(|raw| Spectrum {
                 title: raw.native_id(),
-                precursor_mz: 0.0,
-                precursor_intensity: None,
-                precursor_charge: None,
                 rt_seconds: Some(raw.time() * 60.0),
                 scan: Some(raw.index() as i32 + 1),
                 peaks: extract_peaks(&raw),
-                activation_method: None,
-                isolation_lower_offset: None,
-                isolation_upper_offset: None,
-                isolation_target_mz: None,
-                mobility_window: None,
+                ..Default::default()
             })
             .collect()
     }
@@ -517,7 +512,7 @@ impl ThermoRawReader {
 fn master_scan_in(trailers: &TrailerValues) -> Option<usize> {
     let value = trailers
         .iter()
-        .find_map(|t| is_master_scan_label(t.label).then(|| t.value.trim().to_string()))?;
+        .find_map(|t| is_master_scan_label(t.label).then(|| t.value.trim()))?;
     value.parse::<usize>().ok().filter(|&scan| scan > 0)
 }
 
@@ -526,14 +521,29 @@ fn isolation_width_trailer(handle: &RawFileReader, index: usize, ms_level: u8) -
 }
 
 fn isolation_width_in(trailers: &TrailerValues, ms_level: u8) -> Option<f64> {
-    let label = format!("MS{ms_level} Isolation Width");
-    let value = trailers.iter().find_map(|t| {
-        (t.label.trim().trim_end_matches(':').trim() == label).then(|| t.value.trim().to_string())
-    })?;
+    let value = trailers
+        .iter()
+        .find_map(|t| is_isolation_width_label(t.label, ms_level).then(|| t.value.trim()))?;
     value
         .parse::<f64>()
         .ok()
         .filter(|w| w.is_finite() && *w > 0.0)
+}
+
+/// `label` is `MS<ms_level> Isolation Width`, `ms_level` in plain decimal, with surrounding
+/// whitespace and trailing colons ignored.
+fn is_isolation_width_label(label: &str, ms_level: u8) -> bool {
+    label
+        .trim()
+        .trim_end_matches(':')
+        .trim()
+        .strip_prefix("MS")
+        .and_then(|rest| rest.strip_suffix(" Isolation Width"))
+        .is_some_and(|n| {
+            n.bytes().all(|b| b.is_ascii_digit())
+                && !(n.len() > 1 && n.starts_with('0'))
+                && n.parse::<u8>() == Ok(ms_level)
+        })
 }
 
 fn full_width_isolation_bounds(lower: f64, upper: f64, full_width: Option<f64>) -> (f64, f64) {
@@ -625,19 +635,7 @@ fn extract_peaks(raw: &RawSpectrum) -> Vec<(f64, f32)> {
     }
     let n = mz.len().min(intensity.len());
 
-    let raw_pairs: Vec<(f64, f32)> = (0..n).map(|i| (mz.get(i), intensity.get(i))).collect();
-    sanitize_thermo_peaks(raw_pairs)
-}
-
-fn sanitize_thermo_peaks(pairs: Vec<(f64, f32)>) -> Vec<(f64, f32)> {
-    let mut peaks: Vec<(f64, f32)> = pairs
-        .into_iter()
-        .filter(|&(m, it)| m.is_finite() && m > 0.0 && it.is_finite() && it >= 0.0)
-        .collect();
-    if peaks.windows(2).any(|w| w[0].0 > w[1].0) {
-        peaks.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    }
-    peaks
+    crate::sanitize_peaks((0..n).map(|i| (mz.get(i), intensity.get(i))))
 }
 
 fn scan_activation(raw: &RawSpectrum) -> Option<ActivationMethod> {
@@ -848,20 +846,30 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_thermo_peaks_filters_and_sorts() {
-        let pairs = vec![
-            (300.0, 1000.0f32),
-            (f64::NAN, 500.0),
-            (0.0, 100.0),
-            (-5.0, 100.0),
-            (150.0, 2000.0),
-            (400.0, f32::NAN),
-            (450.0, f32::INFINITY),
-            (500.0, -1.0),
-            (250.0, 0.0),
+    fn isolation_width_label_matches_only_its_ms_level_written_in_plain_decimal() {
+        let labels = [
+            "MS2 Isolation Width:",
+            " MS2 Isolation Width",
+            "MS3 Isolation Width::",
+            "MS02 Isolation Width:",
+            "MS+2 Isolation Width:",
+            "MS Isolation Width:",
+            "MS 2 Isolation Width:",
+            "MS10 Isolation Width:",
+            "MS2 Isolation Width Offset:",
         ];
-        let out = super::sanitize_thermo_peaks(pairs);
-        assert_eq!(out, vec![(150.0, 2000.0), (250.0, 0.0), (300.0, 1000.0)]);
+        for label in labels {
+            for level in [0u8, 1, 2, 3, 10, 255] {
+                let expected = label.trim().trim_end_matches(':').trim()
+                    == format!("MS{level} Isolation Width");
+                assert_eq!(
+                    is_isolation_width_label(label, level),
+                    expected,
+                    "{label} {level}"
+                );
+            }
+        }
+        assert!(is_isolation_width_label("MS2 Isolation Width:", 2));
     }
 
     #[test]

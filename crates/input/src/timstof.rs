@@ -133,27 +133,22 @@ fn read_tables(dir: &Path, linear_im: TimsImModel) -> Result<TdfTables, rusqlite
     }
     let mz_models = read_tdf_mz_models(&conn);
     let mut precursor_peaks: HashMap<usize, Vec<f64>> = HashMap::new();
-    if !has_table(&conn, "Precursors")? {
-        return Ok(TdfTables {
-            temperatures,
-            precursor_peaks,
-            mz_models,
-            im_models: read_tims_im_models(&conn, linear_im),
-        });
-    }
-    let mut stmt = conn.prepare("SELECT Parent, MonoisotopicMz, LargestPeakMz FROM Precursors")?;
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, Option<i64>>(0)?,
-            r.get::<_, Option<f64>>(1)?,
-            r.get::<_, Option<f64>>(2)?,
-        ))
-    })?;
-    for row in rows {
-        let (parent, mono, largest) = row?;
-        let mz = mono.filter(|m| m.is_finite() && *m > 0.0).or(largest);
-        if let (Some(parent), Some(mz)) = (parent, mz) {
-            precursor_peaks.entry(parent as usize).or_default().push(mz);
+    if has_table(&conn, "Precursors")? {
+        let mut stmt =
+            conn.prepare("SELECT Parent, MonoisotopicMz, LargestPeakMz FROM Precursors")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, Option<i64>>(0)?,
+                r.get::<_, Option<f64>>(1)?,
+                r.get::<_, Option<f64>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (parent, mono, largest) = row?;
+            let mz = mono.filter(|m| m.is_finite() && *m > 0.0).or(largest);
+            if let (Some(parent), Some(mz)) = (parent, mz) {
+                precursor_peaks.entry(parent as usize).or_default().push(mz);
+            }
         }
     }
     Ok(TdfTables {
@@ -718,7 +713,6 @@ fn to_spectrum(
         rt_seconds,
         scan: Some(scan_number),
         peaks,
-        activation_method: None,
         isolation_lower_offset,
         isolation_upper_offset,
         isolation_target_mz: p.dia.then_some(p.mz),
@@ -727,6 +721,7 @@ fn to_spectrum(
             .first()
             .filter(|_| p.dia)
             .map(|s| (s.scan_begin as u32, s.scan_end as u32)),
+        ..Default::default()
     })
 }
 

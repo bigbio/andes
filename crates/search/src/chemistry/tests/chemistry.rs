@@ -53,53 +53,6 @@ fn protein(acc: &str, seq: &[u8]) -> Protein {
     }
 }
 
-#[test]
-fn confident_protein_indices_keeps_targets_above_q_threshold() {
-    let mut candidates: Vec<Candidate> = (0..200).map(|i| cand(i, false)).collect();
-    candidates.push(cand(999, true));
-
-    let mut queues = Vec::new();
-    for i in 0..200 {
-        queues.push(queue_with(vec![psm(i, i as u32, 30.0 - i as f32 * 0.05)]));
-    }
-    queues.push(queue_with(vec![psm(200, 200, 1.0)]));
-
-    let confident = confident_protein_indices(&queues, &candidates, 0.01);
-    assert!(!confident.is_empty());
-    assert!(!confident.contains(&999), "decoy protein must be excluded");
-    assert!(confident.contains(&0));
-}
-
-#[test]
-fn confident_protein_indices_uses_best_psm_per_spectrum() {
-    let candidates = vec![cand(7, false), cand(8, true)];
-    let q = queue_with(vec![psm(0, 0, 50.0), psm(0, 1, 5.0)]);
-    let candidates2 = {
-        let mut c = candidates.clone();
-        c.push(cand(9, false));
-        c
-    };
-    let q2 = queue_with(vec![psm(1, 2, 49.0)]);
-    let confident = confident_protein_indices(&[q, q2], &candidates2, 0.5);
-    assert!(
-        confident.contains(&7),
-        "best PSM (target on protein 7) selected"
-    );
-    assert!(
-        !confident.contains(&8),
-        "the worse decoy PSM must not be selected"
-    );
-}
-
-#[test]
-fn confident_protein_indices_empty_when_all_decoys() {
-    let candidates: Vec<Candidate> = (0..20).map(|i| cand(i, true)).collect();
-    let queues: Vec<TopNQueue> = (0..20)
-        .map(|i| queue_with(vec![psm(i, i as u32, 10.0)]))
-        .collect();
-    assert!(confident_protein_indices(&queues, &candidates, 0.01).is_empty());
-}
-
 fn cand_pep(peptide: Peptide, protein_index: usize, is_decoy: bool) -> Candidate {
     Candidate {
         peptide,
@@ -109,6 +62,17 @@ fn cand_pep(peptide: Peptide, protein_index: usize, is_decoy: bool) -> Candidate
         is_protein_n_term: false,
         is_protein_c_term: false,
     }
+}
+
+fn confident_base_peptides(
+    queues: &[TopNQueue],
+    candidates: &[Candidate],
+    select_q: f64,
+) -> Vec<Vec<u8>> {
+    confident_base_peptides_with_source(queues, candidates, select_q)
+        .into_iter()
+        .map(|(seq, _)| seq)
+        .collect()
 }
 
 fn unmod_peptide(seq: &[u8]) -> Peptide {
@@ -279,38 +243,6 @@ fn unidentified_spectrum_indices_identifies_best_target_in_mixed_queue() {
         unident.is_empty(),
         "both best-target spectra are identified"
     );
-}
-
-#[test]
-fn build_refinement_index_subsets_targets_and_pairs_decoys() {
-    let full_target = ProteinDb {
-        proteins: vec![
-            protein("P0", b"MKWVR"),
-            protein("P1", b"AGCTR"),
-            protein("P2", b"LDESR"),
-        ],
-    };
-    let keep: HashSet<usize> = [0usize, 2].into_iter().collect();
-    let idx = build_refinement_index(&full_target, &keep, "XXX", DecoyStrategy::Reverse, 42);
-
-    assert_eq!(idx.db.len(), 4);
-    assert_eq!(idx.db.proteins[0].accession, "P0");
-    assert_eq!(idx.db.proteins[1].accession, "P2");
-    let needle = crate::decoy::decoy_accession_needle("XXX");
-    assert!(idx.db.proteins[2].accession.starts_with(&needle));
-    assert!(idx.db.proteins[3].accession.starts_with(&needle));
-    assert_eq!(idx.decoy_prefix, "XXX");
-}
-
-#[test]
-fn build_refinement_index_drops_out_of_range_decoy_positions() {
-    let full_target = ProteinDb {
-        proteins: vec![protein("P0", b"MKWVR")],
-    };
-    let keep: HashSet<usize> = [0usize, 5].into_iter().collect();
-    let idx = build_refinement_index(&full_target, &keep, "XXX", DecoyStrategy::Reverse, 42);
-    assert_eq!(idx.db.len(), 2);
-    assert_eq!(idx.db.proteins[0].accession, "P0");
 }
 
 #[test]

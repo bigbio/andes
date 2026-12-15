@@ -1187,14 +1187,20 @@ lies about 4 ppm from the d0 M+4) and writes one row per channel; ratios are not
 This is v1 of labelled cross-link quantification, measured on this one dataset; nothing was
 tuned on these results.
 
-- **Searches.** One search per arm over all nine runs, at 5e711d66 for the published numbers
+- **Searches.** One search per arm over all nine runs, at d12d88c4 for the published numbers
+  of `L`, `Liso` and `N12` (round 7) and at 743d8125 for the search-only arms `L_norescore`,
+  `Liso_norescore` (round 1) and `L_rescore_q01` (round 2)
   ([`xl_quant_label_fischer_andes_run.json`](../../results/xl_quant_label_fischer_andes_run.json),
   commands in [`../../reproduce.md`](../../reproduce.md#cross-link-quantification-commands-harness-tested-on-synthetic-data)).
-  Every arm differs from the defaults in two labelled ways:
-  - **`--model hcd_qexactive_tryp`, a workaround.** On these CID spectra with FTMS MS2 andes
-    selects the ion-trap CID model and identifies almost nothing, a model-routing bug to be
-    fixed separately.
-  - **`--xl-fdr 0.1` instead of 0.01**, because of the negative finding below.
+  Beside `--rescore` (a column of the table below), the arms differ from the defaults in these
+  ways:
+  - **`--model hcd_qexactive_tryp`, a former workaround.** Rounds 1 to 6 passed it, the
+    search-only arms included: before the model routing of #653, andes selected the ion-trap
+    CID model for these CID spectra with FTMS MS2 and identified almost nothing. andes now
+    selects `hcd_qexactive_tryp` itself: in round 6, `L_auto`, `L` without `--model`, wrote
+    output files byte-identical to those of `L`. Round 7 runs without it.
+  - **`--xl-fdr 0.1` instead of 0.01** in `L`, `Liso` and `N12`, because of the negative
+    finding below.
   - `Liso` is a **tuned** arm: it adds `--isotope-error=-1..2` (the cross-link default is
     0..2), chosen after the first round showed monoisotope errors in the data. Offsets that
     reach −4 would alias the d0 and d4 forms and are never used with this family.
@@ -1212,7 +1218,7 @@ tuned on these results.
 | 1 | 743d8125 | `L_norescore` | default | no | 0.01 | 2 | 0 | 8.0 | 15.1 | 12.4 | completed; xl-quant warned nothing to quantify (no residue pair at q <= 0.01) |
 | 1 | 743d8125 | `Liso_norescore` | tuned | no | 0.01 | 2 | 0 | 8.5 | 16.2 | 12.5 | completed (tuned arm); nothing to quantify |
 | 1 | 743d8125 | `N12_r1_stopped` | null control | — | — | — | — | — | — | — | stopped by hand before it produced output (no directory kept) |
-| 2 | 743d8125 | `L_rescore_q01` | default | yes | 0.01 | 2 | 0 | 8.2 | 14.8 | 12.5 | completed; CSM level fine but every intra residue pair has q = 2/31 = 0.0645, so xl-quant warned nothing to quantify; led to --xl-fdr 0.1 in rounds 3 and 4 |
+| 2 | 743d8125 | `L_rescore_q01` | default | yes | 0.01 | 2 | 0 | 8.2 | 14.8 | 12.5 | completed; CSM level fine but every intra residue pair has q = 2/31 = 0.0645, so xl-quant warned nothing to quantify; led to --xl-fdr 0.1 from round 3 on |
 | 3 | 6ac0b497 | `L_r3_t2_oom` | default | yes | 0.1 | 2 | -9 | 14.1 | 20.8 | 13.3 | OOM-killed (SIGKILL) in xl-quant at --threads 2: both linkers' candidate tables stayed allocated through quantification (fixed by 8c37ba0e) |
 | 3 | 6ac0b497 | `L_r3_t1_killed` | default | yes | 0.1 | 1 | -9 | 40.9 | 40.1 | 13.3 | OOM-killed (SIGKILL) in xl-quant at --threads 1 after 2453 s |
 | 3 | 6ac0b497 | `L_r3_t1b_stopped` | default | — | — | — | — | — | — | — | stopped by hand |
@@ -1221,6 +1227,16 @@ tuned on these results.
 | 4 | 5e711d66 | `L` | default | yes | 0.1 | 2 | 0 | 19.0 | 34.8 | 7.6 | completed (exit 0); 307 labelled precursor values, 378 quantified channel values, 102 ratios; DSS-d4 shift -13.76 s pooled (93 links) |
 | 4 | 5e711d66 | `Liso` | tuned | yes | 0.1 | 2 | 0 | 19.3 | 35.7 | 7.7 | completed (exit 0); 313 labelled precursor values, 352 quantified channel values, 92 ratios; DSS-d4 shift -13.96 s pooled (86 links) |
 | 4 | 5e711d66 | `N12` | null control | yes | 0.1 | 2 | 0 | 17.5 | 32.0 | 7.5 | completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant) |
+| 5 | 00d9a54a | `L` | default | yes | 0.1 | 2 | 0 | 29.2 | 49.7 | 7.6 | completed (exit 0); 307 labelled precursor values, 377 quantified channel values, 102 ratios; DSS-d4 shift -13.76 s pooled (93 links) |
+| 5 | 00d9a54a | `Liso` | tuned | yes | 0.1 | 2 | 0 | 29.5 | 55.6 | 7.7 | completed (exit 0); 313 labelled precursor values, 357 quantified channel values, 95 ratios; DSS-d4 shift -14.04 s pooled (85 links) |
+| 5 | 00d9a54a | `N12` | null control | yes | 0.1 | 2 | 0 | 25.3 | 47.4 | 7.6 | completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant) |
+| 6 | 090fe3e4 | `L` | default | yes | 0.1 | 2 | 0 | 23.2 | 38.3 | 7.6 | completed (exit 0); 307 labelled precursor values, 377 quantified channel values, 102 ratios; DSS-d4 shift -13.76 s pooled (93 links) |
+| 6 | 090fe3e4 | `Liso` | tuned | yes | 0.1 | 2 | 0 | 20.7 | 38.6 | 7.6 | completed (exit 0); 313 labelled precursor values, 357 quantified channel values, 95 ratios; DSS-d4 shift -14.04 s pooled (85 links) |
+| 6 | 090fe3e4 | `N12` | null control | yes | 0.1 | 2 | 0 | 21.9 | 40.6 | 7.6 | completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant) |
+| 6 | 090fe3e4 | `L_auto` | default | yes | 0.1 | 2 | 0 | 21.0 | 39.0 | 7.6 | completed (exit 0); model hcd_qexactive_tryp selected from the store for CID with Orbitrap MS2; every output file byte-identical to L |
+| 7 | d12d88c4 | `L` | default | yes | 0.1 | 2 | 0 | 19.9 | 37.3 | 7.6 | completed (exit 0); 307 labelled precursor values, 377 quantified channel values, 102 ratios; DSS-d4 shift -13.76 s pooled (93 links) |
+| 7 | d12d88c4 | `Liso` | tuned | yes | 0.1 | 2 | 0 | 20.3 | 38.2 | 7.5 | completed (exit 0); 313 labelled precursor values, 354 quantified channel values, 93 ratios; DSS-d4 shift -14.04 s pooled (85 links) |
+| 7 | d12d88c4 | `N12` | null control | yes | 0.1 | 2 | 0 | 17.3 | 32.6 | 7.5 | completed (exit 0); 127 precursor values, all on channel 1 (DSS); 0 DSS-d12 channels identified, 0 ratios (null control behaves as expected in quant) |
 <!-- END generated: xl-quant-label-runs -->
 
 ### Negative finding: nothing is quantified at the default `--xl-fdr`
@@ -1258,7 +1274,7 @@ above the floor pass, and the quantification changes little (last row of the che
 - **Entrapment.** No intra match at q ≤ 1 % of the rescored arms involves an *E. coli*
   protein; at 5 %, one of 814 (`L`) and five of 960 (`Liso`). No quantified value does.
 - **Null control.** One DSS-d12 match passes q ≤ 1 %; its residue pair is HSA 93–106, the
-  second most abundant cross-link of `L` (summed quantity), at −18.6 ppm: most likely a
+  third most abundant cross-link of `L` (summed quantity), at −18.6 ppm: most likely a
   spectrum of the d0 or d4 form matched to the d12 form. No d12 channel is identified in the quantification, so no d12 value and no ratio is
   written.
 
@@ -1273,16 +1289,16 @@ The paper's medians are those of its manual reading, XiQ and MaxQuant.
 <!-- BEGIN generated: xl-quant-label-ratios (docs/benchmarks/render.py) -->
 | arm | values | d0:d4 1:1 (expected 0) | d0:d4 1:2 (expected 1) | d0:d4 1:4 (expected 2) | slope on expected | intercept |
 |---|---|---:|---:|---:|---:|---:|
-| `L` | every accepted ratio | -0.44 [-0.63, -0.17] (n 30; replicates -0.44 to -0.27) | +0.72 [+0.52, +1.00] (n 29; replicates +0.61 to +0.79) | +1.91 [+1.78, +2.17] (n 43; replicates +1.79 to +2.19) | 1.17 | -0.44 |
-| `L` | harness: site-resolved precursors | -0.44 [-0.61, -0.27] (n 21; replicates -0.50 to -0.44) | +0.70 [+0.57, +0.98] (n 24; replicates +0.66 to +0.75) | +1.91 [+1.77, +2.15] (n 38; replicates +1.80 to +2.05) | 1.18 | -0.45 |
-| `L` | harness: residue pairs | -0.44 [-0.65, -0.28] (n 16; replicates -0.56 to -0.44) | +0.72 [+0.60, +0.87] (n 19; replicates +0.64 to +0.79) | +1.90 [+1.80, +2.12] (n 26; replicates +1.80 to +2.09) | 1.17 | -0.45 |
-| `L` | residue-pair table, labels on the same number of values | -0.43 [-0.54, -0.27] (n 7; replicates -0.64 to -0.38) | +0.72 [+0.50, +1.02] (n 9; replicates +0.49 to +0.93) | +1.83 [+1.82, +1.99] (n 9; replicates +1.82 to +2.11) | 1.13 | -0.42 |
-| `L` | residue-pair table, every quotient | -0.62 [-1.13, -0.36] (n 16; replicates -0.75 to -0.43) | +1.05 [+0.71, +2.09] (n 20; replicates +0.92 to +2.27) | +2.04 [+1.83, +3.00] (n 27; replicates +1.86 to +2.37) | 1.33 | -0.50 |
-| `Liso` (tuned) | every accepted ratio | -0.44 [-0.65, -0.18] (n 31; replicates -0.44 to -0.27) | +0.73 [+0.52, +0.97] (n 24; replicates +0.64 to +0.77) | +1.89 [+1.73, +2.11] (n 37; replicates +1.79 to +1.96) | 1.17 | -0.44 |
-| `Liso` (tuned) | harness: site-resolved precursors | -0.44 [-0.64, -0.27] (n 21; replicates -0.50 to -0.44) | +0.73 [+0.54, +0.99] (n 22; replicates +0.66 to +0.77) | +1.89 [+1.68, +2.12] (n 35; replicates +1.80 to +2.04) | 1.17 | -0.44 |
-| `Liso` (tuned) | harness: residue pairs | -0.44 [-0.68, -0.29] (n 16; replicates -0.56 to -0.44) | +0.72 [+0.59, +0.94] (n 17; replicates +0.64 to +0.77) | +1.88 [+1.74, +2.08] (n 24; replicates +1.80 to +2.08) | 1.16 | -0.44 |
-| `Liso` (tuned) | residue-pair table, labels on the same number of values | -0.43 [-0.64, -0.16] (n 9; replicates -0.64 to -0.38) | +0.69 [+0.47, +0.77] (n 9; replicates +0.47 to +0.77) | +1.85 [+1.76, +1.99] (n 12; replicates +1.71 to +2.10) | 1.14 | -0.43 |
-| `Liso` (tuned) | residue-pair table, every quotient | -0.61 [-0.75, -0.26] (n 17; replicates -0.75 to -0.43) | +0.77 [+0.51, +1.32] (n 17; replicates +0.49 to +1.18) | +2.21 [+1.86, +3.22] (n 24; replicates +1.88 to +2.94) | 1.41 | -0.62 |
+| `L` | every accepted ratio | -0.44 [-0.63, -0.17] (n 30; replicates -0.44 to -0.27) | +0.72 [+0.52, +1.00] (n 29; replicates +0.61 to +0.79) | +1.91 [+1.77, +2.14] (n 43; replicates +1.79 to +2.09) | 1.17 | -0.44 |
+| `L` | harness: site-resolved precursors | -0.44 [-0.61, -0.27] (n 21; replicates -0.50 to -0.44) | +0.71 [+0.57, +0.98] (n 24; replicates +0.66 to +0.75) | +1.91 [+1.77, +2.15] (n 38; replicates +1.80 to +2.05) | 1.18 | -0.45 |
+| `L` | harness: residue pairs | -0.45 [-0.65, -0.28] (n 16; replicates -0.56 to -0.44) | +0.72 [+0.60, +0.87] (n 19; replicates +0.64 to +0.79) | +1.90 [+1.80, +2.12] (n 26; replicates +1.80 to +2.09) | 1.17 | -0.45 |
+| `L` | residue-pair table, labels on the same number of values | -0.43 [-0.54, -0.28] (n 7; replicates -0.64 to -0.38) | +0.75 [+0.55, +1.06] (n 10; replicates +0.50 to +0.93) | +1.83 [+1.82, +1.99] (n 9; replicates +1.82 to +2.11) | 1.13 | -0.42 |
+| `L` | residue-pair table, every quotient | -0.62 [-1.13, -0.36] (n 16; replicates -0.75 to -0.43) | +1.06 [+0.71, +2.03] (n 20; replicates +0.92 to +2.27) | +2.04 [+1.83, +3.00] (n 27; replicates +1.86 to +2.46) | 1.33 | -0.50 |
+| `Liso` (tuned) | every accepted ratio | -0.44 [-0.65, -0.18] (n 31; replicates -0.44 to -0.27) | +0.72 [+0.52, +0.97] (n 24; replicates +0.64 to +0.77) | +1.89 [+1.73, +2.11] (n 38; replicates +1.79 to +2.00) | 1.17 | -0.44 |
+| `Liso` (tuned) | harness: site-resolved precursors | -0.44 [-0.64, -0.27] (n 21; replicates -0.50 to -0.44) | +0.72 [+0.54, +0.99] (n 22; replicates +0.66 to +0.77) | +1.89 [+1.68, +2.12] (n 35; replicates +1.80 to +2.04) | 1.17 | -0.44 |
+| `Liso` (tuned) | harness: residue pairs | -0.44 [-0.68, -0.29] (n 16; replicates -0.56 to -0.44) | +0.72 [+0.59, +0.94] (n 17; replicates +0.64 to +0.77) | +1.88 [+1.73, +2.08] (n 24; replicates +1.80 to +2.08) | 1.16 | -0.44 |
+| `Liso` (tuned) | residue-pair table, labels on the same number of values | -0.43 [-0.70, -0.22] (n 10; replicates -0.97 to -0.38) | +0.69 [+0.47, +0.77] (n 9; replicates +0.47 to +0.77) | +1.85 [+1.76, +1.98] (n 12; replicates +1.71 to +2.10) | 1.14 | -0.44 |
+| `Liso` (tuned) | residue-pair table, every quotient | -0.62 [-0.97, -0.29] (n 18; replicates -0.75 to -0.43) | +0.77 [+0.51, +1.31] (n 17; replicates +0.49 to +1.18) | +2.21 [+1.86, +3.22] (n 24; replicates +1.88 to +2.94) | 1.42 | -0.63 |
 | paper: manual | published medians | -0.27 | +0.99 | +1.96 | 1.11 | -0.22 |
 | paper: XiQ | published medians | -0.36 | +0.75 | +1.81 | 1.08 | -0.35 |
 | paper: MaxQuant | published medians | -0.74 | +0.15 | +1.19 | 0.96 | -0.77 |
@@ -1295,13 +1311,13 @@ The paper's medians are those of its manual reading, XiQ and MaxQuant.
   1.11), so the offset need not come from the quantifier. andes is close to XiQ at 1:1 and
   1:2 and to the manual reading at 1:4, and far closer to the expected values than MaxQuant.
 - **Precision.** The replicate medians of a level lie within 0.17 (1:1), 0.18 (1:2) and
-  0.40 (1:4) of each other.
+  0.30 (1:4) of each other.
 - **The residue-pair table is not for ratios.** Each label of
   `<base>.xl.residue_pairs.quant.parquet` sums the charges in which that label was identified,
   as DOCS.md says; quotients of those sums spread far wider (slope 1.33). Where both labels
   rest on the same number of values they agree with the feature table.
-- **The tuned arm** finds 19 % more intra matches at 1 %, but fewer ratios (92 against 102)
-  and more heavy channels that are not quantifiable (50 against 30), with the same medians.
+- **The tuned arm** finds 19 % more intra matches at 1 %, but fewer ratios (93 against 102)
+  and more heavy channels that are not quantifiable (49 against 30), with the same medians.
 
 <!-- BEGIN generated: xl-quant-label-per-run (docs/benchmarks/render.py) -->
 | arm | residue pairs | d0:d4 1:1, runs I, II, III | d0:d4 1:2, runs I, II, III | d0:d4 1:4, runs I, II, III | all runs |
@@ -1309,7 +1325,7 @@ The paper's medians are those of its manual reading, XiQ and MaxQuant.
 | `L` | with an accepted value | 12, 16, 14 | 14, 15, 16 | 23, 20, 21 | 29 |
 | `L` | with an accepted ratio | 5, 8, 8 | 8, 7, 8 | 11, 10, 9 | 16 |
 | `Liso` (tuned) | with an accepted value | 12, 16, 14 | 14, 14, 14 | 23, 20, 21 | 29 |
-| `Liso` (tuned) | with an accepted ratio | 5, 8, 9 | 6, 5, 8 | 10, 7, 9 | 15 |
+| `Liso` (tuned) | with an accepted ratio | 5, 8, 9 | 6, 5, 8 | 10, 8, 9 | 15 |
 | paper (Xi, FDR not reported) | unique cross-links | 17, 22, 13 | 18, 18, 21 | 26, 34, 35 | 43 |
 <!-- END generated: xl-quant-label-per-run -->
 
@@ -1324,15 +1340,15 @@ Status of each channel, the ratios written, and the retention-time shift of the 
 <!-- BEGIN generated: xl-quant-label-channels (docs/benchmarks/render.py) -->
 | arm | precursor values (precursor, run) | light: identified / not quantifiable / none | heavy: identified / not quantifiable / none | ratios | heavy shift per run (level) | shift level of identified heavy channels | shift learnt per ion: median [IQR] |
 |---|---:|---|---|---:|---|---|---|
-| `L` | 307 | DSS: 156 / 4 / 147 | DSS-d4: 223 / 30 / 54 | 102 (83 site-resolved) | -13.76 s from 93 links (pooled) | ion 87, pooled 136 | -13.8 s [-16.1, -11.0] |
-| `Liso` | 313 | DSS: 145 / 12 / 156 | DSS-d4: 208 / 50 / 55 | 92 (78 site-resolved) | -13.96 s from 86 links (pooled) | ion 77, pooled 131 | -14.1 s [-17.2, -10.8] |
+| `L` | 307 | DSS: 157 / 4 / 146 | DSS-d4: 222 / 30 / 55 | 102 (83 site-resolved) | -13.76 s from 93 links (pooled) | ion 83, pooled 139 | -14.0 s [-16.1, -11.1] |
+| `Liso` | 313 | DSS: 147 / 11 / 155 | DSS-d4: 209 / 49 / 55 | 93 (78 site-resolved) | -14.04 s from 85 links (pooled) | ion 76, pooled 133 | -14.1 s [-17.1, -10.9] |
 | `N12` | 127 | DSS: 119 / 8 / 0 | DSS-d12: 0 / 0 / 127 | 0 | +0.00 s from 0 links (none) | — | — |
 <!-- END generated: xl-quant-label-channels -->
 
 - **Shift.** No run has the 20 links identified in both channels that a run's own shift
   needs (93 over the nine runs), so the heavy form is placed by the shift pooled over the nine runs,
-  −13.8 s, unless the precursor's own channels give one (`ion`). The per-ion shifts have the
-  same median.
+  −13.8 s, unless the precursor's own channels give one (`ion`). The per-ion shifts have about
+  the same median, −14.0 s.
 - **Identification follows abundance.** The light channel is identified in 73 of 81 rows of
   `L` at 1:1 and 47 of 134 at 1:4, the heavy one in 34 of 81 and 117 of 134; a channel without an
   identification has no value, and a ratio needs both channels identified: 102 of 307 rows in
@@ -1346,23 +1362,23 @@ Status of each channel, the ratios written, and the retention-time shift of the 
 | arm | check | result |
 |---|---|---|
 | `L` | ratio SE: replicate SD over median reported SE (precursors with a ratio in all 3 runs of a level) | median 8.1 [IQR 5.0–10.7], pooled 7.7; 12 precursor-levels, replicate SD median 0.206, SE median 0.033 |
-| `L` | heavy channels not quantifiable | 30 of 253 (light 4 of 160); by level 0: 6 of 40, 1: 12 of 84, 2: 12 of 129; heavy M+0 4.0 ppm from the light M+4 (range 2.2–6.9) |
+| `L` | heavy channels not quantifiable | 30 of 252 (light 4 of 161); by level 0: 6 of 40, 1: 12 of 83, 2: 12 of 129; heavy M+0 4.0 ppm from the light M+4 (range 2.2–6.9) |
 | `L` | light M+3 on the heavy M−1, were it not modelled (heavy channels with both quantities) | 106 channels; above 0.3: 61, of them 4 not quantifiable; at or below: 45, of them 0 |
-| `L` | the same at the design's ratio, every heavy channel | above 0.3: 29 of 131 not quantifiable; at or below: 1 of 122 |
+| `L` | the same at the design's ratio, every heavy channel | above 0.3: 29 of 130 not quantifiable; at or below: 1 of 122 |
 | `L` | elution groups: gap that joins features | 493 s = peak width from SD 9.2 s + 3·√2 × alignment SD 111 s; 58–73 linear anchors per run |
 | `L` | elution groups holding separate peaks of one run | 7 of 48 groups (29 group-runs; matches more than 92 s apart), 1 of them of different sites; 1 group with several site candidates |
-| `L` | cross-link apexes against the reference run, robust line per run | residual robust SD 12, 16, 25, 43, 60, 68, 503, 1089 s (8 runs) |
-| `L` | entrapment among quantified values | 0 of 378 accepted values, 0 of 29 residue pairs with an accepted value |
-| `L` | at a residue-pair q ≤ 0.065 instead of 0.1 | 27 of 29 residue pairs with an accepted value, 374 values, 102 of 102 ratios |
-| `Liso` | ratio SE: replicate SD over median reported SE (precursors with a ratio in all 3 runs of a level) | median 7.0 [IQR 5.0–10.2], pooled 7.8; 9 precursor-levels, replicate SD median 0.204, SE median 0.030 |
-| `Liso` | heavy channels not quantifiable | 50 of 258 (light 12 of 157); by level 0: 9 of 45, 1: 21 of 84, 2: 20 of 129; heavy M+0 4.0 ppm from the light M+4 (range 2.2–6.9) |
-| `Liso` | light M+3 on the heavy M−1, were it not modelled (heavy channels with both quantities) | 102 channels; above 0.3: 66, of them 9 not quantifiable; at or below: 36, of them 0 |
-| `Liso` | the same at the design's ratio, every heavy channel | above 0.3: 45 of 140 not quantifiable; at or below: 5 of 118 |
+| `L` | cross-link apexes against the reference run, robust line per run | residual robust SD 12, 16, 20, 41, 54, 60, 503, 1089 s (8 runs) |
+| `L` | entrapment among quantified values | 0 of 377 accepted values, 0 of 29 residue pairs with an accepted value |
+| `L` | at a residue-pair q ≤ 0.065 instead of 0.1 | 27 of 29 residue pairs with an accepted value, 373 values, 102 of 102 ratios |
+| `Liso` | ratio SE: replicate SD over median reported SE (precursors with a ratio in all 3 runs of a level) | median 7.0 [IQR 5.0–10.1], pooled 7.8; 9 precursor-levels, replicate SD median 0.204, SE median 0.030 |
+| `Liso` | heavy channels not quantifiable | 49 of 258 (light 11 of 158); by level 0: 9 of 46, 1: 21 of 83, 2: 19 of 129; heavy M+0 4.0 ppm from the light M+4 (range 2.2–6.9) |
+| `Liso` | light M+3 on the heavy M−1, were it not modelled (heavy channels with both quantities) | 103 channels; above 0.3: 67, of them 8 not quantifiable; at or below: 36, of them 0 |
+| `Liso` | the same at the design's ratio, every heavy channel | above 0.3: 44 of 140 not quantifiable; at or below: 5 of 118 |
 | `Liso` | elution groups: gap that joins features | 482 s = peak width from SD 9.2 s + 3·√2 × alignment SD 108.6 s; 58–73 linear anchors per run |
 | `Liso` | elution groups holding separate peaks of one run | 7 of 50 groups (34 group-runs; matches more than 92 s apart), 1 of them of different sites; 1 group with several site candidates |
-| `Liso` | cross-link apexes against the reference run, robust line per run | residual robust SD 11, 19, 30, 46, 89, 106, 506, 1018 s (8 runs) |
-| `Liso` | entrapment among quantified values | 0 of 352 accepted values, 0 of 29 residue pairs with an accepted value |
-| `Liso` | at a residue-pair q ≤ 0.065 instead of 0.1 | 28 of 29 residue pairs with an accepted value, 350 values, 92 of 92 ratios |
+| `Liso` | cross-link apexes against the reference run, robust line per run | residual robust SD 11, 21, 22, 49, 89, 105, 528, 1061 s (8 runs) |
+| `Liso` | entrapment among quantified values | 0 of 354 accepted values, 0 of 29 residue pairs with an accepted value |
+| `Liso` | at a residue-pair q ≤ 0.065 instead of 0.1 | 28 of 29 residue pairs with an accepted value, 352 values, 93 of 93 ratios |
 <!-- END generated: xl-quant-label-checks -->
 
 - **The ratio SE is about 8 times too small.** For precursors with a ratio in all three runs
@@ -1375,20 +1391,22 @@ Status of each channel, the ratios written, and the retention-time shift of the 
   the 10 ppm tolerance. 30 heavy channels of `L` are not quantifiable against 4 light ones.
   Were the light envelope not modelled, its M+3 at the design's ratio would put more than 0.3
   of the heavy monoisotope's height on the heavy M−1 (the limit of the M−1 test of `--label`)
-  for 131 heavy channels; 29 of the 30 are among them, and 1 of the other 122. The joint fit
+  for 130 heavy channels; 29 of the 30 are among them, and 1 of the other 122. The joint fit
   subtracts the light channel before that test, so what remains is the misfit of the light
   envelope under the heavy one, on large cross-links (whose M+3 is high) and at low d4
   excess. The status thresholds are those of `--label`, set on peptides; they are not
   re-tuned on this data.
 - **Elution groups join peaks up to 493 s apart.** The gap is the peak width plus 3·√2 times
-  the alignment SD, 111 s, from 58 to 73 linear anchors per run. The cross-link apexes
-  themselves agree far better: against the run with the most of them, a straight line leaves
-  a robust SD of 12 to 68 s in six runs. Three runs (1:1-I, 1:1-III, 1:2-II) are distorted:
-  early cross-links elute as in the others, late ones up to 40 minutes later (HSA 212–351 at
-  9,157, 9,633 and 8,731 s against 7,089 to 7,234 s), which no straight line follows (robust
-  SD 503 and 1,089 s in two of them). With the alignment SD that sets the gap, 7 of 48 groups
+  the alignment SD, 111 s, from 58 to 73 linear anchors per run. In five runs the cross-link
+  apexes themselves agree far better: against the run with the most of them (1:4-III), a
+  straight line leaves a robust SD of 12 to 54 s. Three runs (1:1-I, 1:1-III, 1:2-II) are
+  distorted: early cross-links elute as in the others, late ones up to 46 minutes later (the
+  d4 form of HSA 212–351 at charge 3 at 9,153, 9,606 and 8,717 s against 7,065 to 7,217 s),
+  which no straight line follows (robust SD 503 and 1,089 s in 1:1-I and 1:1-III; in 1:2-II
+  the line follows the early ones, robust SD 60 s, and misses the late ones by up to
+  1,423 s). With the alignment SD that sets the gap, 7 of 48 groups
   hold matches of one run more than 92 s apart (29 group-runs): HSA 212–351 has a second peak
-  about 400 to 800 s after the first in three runs, and the group of HSA 1–12 and 12–4 joins
+  about 400 to 700 s after the first in three runs, and the group of HSA 1–12 and 12–4 joins
   the two site isomers, about 390 s apart, so it is not site-resolved. A group measures one
   peak per ion and run (the largest), so such a group's value in a run can come from either
   peak. Not changed here; the alignment of distorted runs and the gap are for a separate change.
@@ -1495,11 +1513,10 @@ of the filtered views, and transfers that are counted and error-controlled. The
 
 ## Still to do
 
-- **Labelled reagents.** Route CID spectra with FTMS MS2 to a high-resolution model (the
-  `--model` workaround above); a second labelled dataset; a residue-pair FDR that a single
-  protein can pass at 1 % (or the cohort FDR for such designs); an alignment that follows the
-  distorted runs, and a group gap that does not take its width from them; the status of heavy
-  channels under a large light envelope; a calibrated ratio SE.
+- **Labelled reagents.** A second labelled dataset; a residue-pair FDR that a single protein
+  can pass at 1 % (or the cohort FDR for such designs); an alignment that follows the distorted
+  runs, and a group gap that does not take its width from them; the status of heavy channels
+  under a large light envelope; a calibrated ratio SE.
 
 - **Reference workflow runs.** Run xiSEARCH + xiFDR + a current Skyline for `hsa_replicates`
   (its areas are not published) and for the transfer designs, from the raw files. Skyline

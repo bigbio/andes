@@ -640,7 +640,7 @@ fn fragment_index_ranks_the_true_peptide_first_on_exact_spectra() {
         let z = spec.precursor_charge.unwrap() as u8;
         let sel = fi.query(spec, &[z], &params, Tolerance::Da(0.05), 5, 3, 0);
         assert!(!sel.is_empty(), "{}: no votes", spec.title);
-        let mats = fi.materialise(&sel, &idx, &params, None, &|_| {});
+        let mats = fi.materialise(&sel, &idx, &params, &|_| {});
         let picks: Vec<Vec<(u8, i64)>> = mats.iter().map(sig).collect();
         assert!(
             picks.contains(&truth),
@@ -681,7 +681,7 @@ fn fragment_index_prunes_to_the_window_and_still_finds_the_true_peptide() {
         let z = spec.precursor_charge.unwrap() as u8;
         let sel = fi.query(spec, &[z], &params, Tolerance::Da(0.05), 5, 3, 0);
         assert!(!sel.is_empty(), "{}: no votes", spec.title);
-        let mats = fi.materialise(&sel, &idx, &params, None, &|_| {});
+        let mats = fi.materialise(&sel, &idx, &params, &|_| {});
         let seqs: Vec<Vec<u8>> = mats
             .iter()
             .map(|c| c.peptide.residues.iter().map(|a| a.residue).collect())
@@ -743,7 +743,7 @@ fn fragment_index_keeps_a_precursor_match_that_a_form_between_the_windows_outvot
     spec.peaks.extend(peaks_for(&light));
     spec.peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
     let sel = fi.query(&spec, &[2, 3], &params, Tolerance::Da(0.05), 1, 3, 0);
-    let mats = fi.materialise(&sel, &idx, &params, None, &|_| {});
+    let mats = fi.materialise(&sel, &idx, &params, &|_| {});
     let seqs: Vec<Vec<u8>> = mats
         .iter()
         .map(|c| c.peptide.residues.iter().map(|a| a.residue).collect())
@@ -929,7 +929,7 @@ fn fragment_index_open_mass_query_ignores_the_precursor() {
         let mut moved = spec.clone();
         moved.precursor_mz += 600.0 / z as f64;
         let sel = fi.query_mass_range(&moved, 0.0, 5000.0, Tolerance::Da(0.05), 5, 3, 0);
-        let mats = fi.materialise(&sel, &idx, &params, None, &|_| {});
+        let mats = fi.materialise(&sel, &idx, &params, &|_| {});
         let seqs: Vec<Vec<u8>> = mats
             .iter()
             .map(|c| c.peptide.residues.iter().map(|a| a.residue).collect())
@@ -940,7 +940,7 @@ fn fragment_index_open_mass_query_ignores_the_precursor() {
             spec.title
         );
         let windowed = fi.query(&moved, &[z], &params, Tolerance::Da(0.05), 5, 3, 0);
-        let mats = fi.materialise(&windowed, &idx, &params, None, &|_| {});
+        let mats = fi.materialise(&windowed, &idx, &params, &|_| {});
         assert!(mats.iter().all(|c| c
             .peptide
             .residues

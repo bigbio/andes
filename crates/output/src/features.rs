@@ -350,7 +350,7 @@ fn pg_position_list_builder() -> ListBuilder<StructBuilder> {
     )
 }
 
-fn prim_list<T: ArrayBuilder>(values: T, inner: DataType) -> ListBuilder<T> {
+pub(crate) fn prim_list<T: ArrayBuilder>(values: T, inner: DataType) -> ListBuilder<T> {
     ListBuilder::new(values).with_field(Arc::new(Field::new("element", inner, true)))
 }
 
@@ -710,15 +710,8 @@ fn open_feature_writer(
     path: &Path,
     mbr: bool,
 ) -> std::io::Result<(ArrowWriter<std::fs::File>, Arc<Schema>)> {
-    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let mut meta = std::collections::HashMap::new();
-    meta.insert("qpx_version".to_string(), FEATURE_QPX_VERSION.to_string());
-    meta.insert("file_type".to_string(), "feature_file".to_string());
-    meta.insert("creator".to_string(), "andes".to_string());
-    meta.insert("software_provider".to_string(), "andes".to_string());
-    meta.insert("creation_date".to_string(), now);
+    let mut meta = crate::qpx::qpx_metadata("feature_file", FEATURE_QPX_VERSION);
     meta.insert("compression_format".to_string(), "SNAPPY".to_string());
-    meta.insert("uuid".to_string(), crate::qpx::uuid_v4());
     meta.insert("primary_key".to_string(), "feature_id".to_string());
     meta.insert(
         "identity_composite".to_string(),

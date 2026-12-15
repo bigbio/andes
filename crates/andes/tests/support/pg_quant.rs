@@ -85,3 +85,24 @@ pub fn totals(qpx: &Path, gated: bool) -> (f64, f64, usize, Vec<String>) {
     }
     (pg_total, feature_total, quantified, labels)
 }
+
+/// The `quant_weight` score of every row of the QPX feature view, in file order (`None` for a
+/// row without one).
+pub fn quant_weights(qpx: &Path) -> Vec<Option<f64>> {
+    let mut out = Vec::new();
+    for b in batches(&qpx.join("quantms.feature.parquet")) {
+        let scores = col::<ListArray>(&b, "additional_scores");
+        for i in 0..b.num_rows() {
+            let s = scores.value(i);
+            let s = s.as_any().downcast_ref::<StructArray>().unwrap();
+            let names = s.column(0).as_any().downcast_ref::<StringArray>().unwrap();
+            let values = s.column(1).as_any().downcast_ref::<Float64Array>().unwrap();
+            out.push(
+                (0..s.len())
+                    .find(|&k| names.value(k) == "quant_weight")
+                    .map(|k| values.value(k)),
+            );
+        }
+    }
+    out
+}

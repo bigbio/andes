@@ -675,7 +675,6 @@
    "xl": "BS3; BS3-d4",
    "xl_fdr": 0.1,
    "rescore": true,
-   "model": "hcd_qexactive_tryp",
    "compare_xl_fdr": 0.065
   },
   "published": {

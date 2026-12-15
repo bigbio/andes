@@ -3,6 +3,7 @@ use model::reporter::{ITRAQ4, ITRAQ8, TMT10, TMT11, TMT16, TMT18, TMT32, TMT35, 
 use model::scan::NoiseProfile;
 use model::Tolerance;
 
+use crate::ms1::slice_value;
 use crate::nnls::nnls;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,15 +120,6 @@ impl Plex {
         Ok(())
     }
 
-    pub fn label_mass(&self) -> f64 {
-        match self {
-            Plex::Tmt6 | Plex::Tmt10 | Plex::Tmt11 => 229.162932,
-            Plex::Tmt16 | Plex::Tmt18 | Plex::Tmt32 | Plex::Tmt35 => 304.207146,
-            Plex::Itraq4 => 144.102063,
-            Plex::Itraq8 => 304.205360,
-        }
-    }
-
     pub fn correction_columns(&self) -> Option<usize> {
         match self {
             Plex::Tmt6 | Plex::Tmt10 | Plex::Tmt11 | Plex::Itraq4 | Plex::Itraq8 => Some(4),
@@ -222,16 +214,7 @@ pub fn extract_reporters(peaks: &[(f64, f32)], plex: Plex, tol: Tolerance) -> Ve
             let lo = c.mz - half;
             let hi = c.mz + half;
             let start = peaks.partition_point(|&(mz, _)| mz < lo);
-            let mut best = 0.0f32;
-            for &(mz, inten) in &peaks[start..] {
-                if mz > hi {
-                    break;
-                }
-                if inten > best {
-                    best = inten;
-                }
-            }
-            best
+            slice_value(peaks, &[], start, hi, None).1
         })
         .collect()
 }
@@ -251,7 +234,6 @@ pub fn signal_to_noise(values: &[f32], noise: &[f32]) -> Vec<f32> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CorrectionMatrix {
     plex: Plex,
-    n: usize,
     m: Vec<f64>,
 }
 
@@ -336,7 +318,7 @@ impl CorrectionMatrix {
             }
             m[from * n + from] = self_share / 100.0;
         }
-        Ok(Self { plex, n, m })
+        Ok(Self { plex, m })
     }
 
     pub fn check_supported(plex: Plex) -> Result<usize, String> {
@@ -349,14 +331,11 @@ impl CorrectionMatrix {
         })
     }
 
-    pub fn plex(&self) -> Plex {
-        self.plex
-    }
-
     pub fn is_identity(&self) -> bool {
-        (0..self.n).all(|i| {
-            (0..self.n).all(|j| {
-                let v = self.m[i * self.n + j];
+        let n = self.plex.n_channels();
+        (0..n).all(|i| {
+            (0..n).all(|j| {
+                let v = self.m[i * n + j];
                 if i == j {
                     (v - 1.0).abs() < 1e-12
                 } else {
@@ -366,16 +345,13 @@ impl CorrectionMatrix {
         })
     }
 
-    pub fn get(&self, target: usize, source: usize) -> f64 {
-        self.m[target * self.n + source]
-    }
-
     pub fn correct(&self, observed: &[f32]) -> Vec<f32> {
-        if observed.len() != self.n || observed.iter().all(|&v| v <= 0.0) {
+        let n = self.plex.n_channels();
+        if observed.len() != n || observed.iter().all(|&v| v <= 0.0) {
             return observed.to_vec();
         }
         let b: Vec<f64> = observed.iter().map(|&v| v.max(0.0) as f64).collect();
-        let x = nnls(&self.m, self.n, self.n, &b, 6 * self.n + 10);
+        let x = nnls(&self.m, n, n, &b, 6 * n + 10);
         x.into_iter().map(|v| v as f32).collect()
     }
 }
@@ -466,7 +442,6 @@ mod tests {
                 "{d}"
             );
         }
-        assert_eq!(Plex::Tmt35.label_mass(), Plex::Tmt18.label_mass());
     }
 
     #[test]
@@ -595,12 +570,12 @@ mod tests {
                     129:0.0/0.0/5.0/0.0\n130:0.0/0.0/5.0/0.0\n131:0.0/0.0/0.0/0.0\n";
         let m = CorrectionMatrix::parse(Plex::Tmt6, text).unwrap();
         assert!(!m.is_identity());
-        assert!((m.get(0, 0) - 0.95).abs() < 1e-12);
-        assert!((m.get(1, 0) - 0.05).abs() < 1e-12);
-        assert!((m.get(5, 5) - 1.0).abs() < 1e-12);
+        assert!((m.m[0] - 0.95).abs() < 1e-12);
+        assert!((m.m[6] - 0.05).abs() < 1e-12);
+        assert!((m.m[5 * 6 + 5] - 1.0).abs() < 1e-12);
         let truth = [1000.0f32, 2000.0, 500.0, 0.0, 100.0, 300.0];
         let observed: Vec<f32> = (0..6)
-            .map(|t| (0..6).map(|s| m.get(t, s) as f32 * truth[s]).sum())
+            .map(|t| (0..6).map(|s| m.m[t * 6 + s] as f32 * truth[s]).sum())
             .collect();
         let corrected = m.correct(&observed);
         for (c, t) in corrected.iter().zip(truth.iter()) {

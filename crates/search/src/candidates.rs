@@ -9,6 +9,7 @@ use model::amino_acid::AminoAcid;
 use model::enzyme::Enzyme;
 use model::peptide::Peptide;
 use model::protein::{ChainEnds, ModSite, Protein, Substitution, VariantRegion};
+use smallvec::SmallVec;
 
 #[derive(Debug, Clone)]
 pub struct Candidate {
@@ -40,7 +41,7 @@ pub fn enumerate_candidates<'a>(
 }
 
 pub fn candidate_has_nxst_sequon(c: &Candidate) -> bool {
-    let res: Vec<u8> = c.peptide.residues.iter().map(|aa| aa.residue).collect();
+    let res: SmallVec<[u8; 64]> = c.peptide.residues.iter().map(|aa| aa.residue).collect();
     span_has_nxst_sequon(&res, c.peptide.post)
 }
 
@@ -51,7 +52,7 @@ pub fn span_has_nxst_sequon(residues: &[u8], post: u8) -> bool {
 
 pub fn candidate_has_ser_or_thr(c: &Candidate) -> bool {
     use glyco::sequon::has_ser_or_thr;
-    let res: Vec<u8> = c.peptide.residues.iter().map(|aa| aa.residue).collect();
+    let res: SmallVec<[u8; 64]> = c.peptide.residues.iter().map(|aa| aa.residue).collect();
     has_ser_or_thr(&res)
 }
 
@@ -66,14 +67,16 @@ fn enumerate_protein(
     is_decoy: bool,
     params: &SearchParams,
 ) -> Vec<Candidate> {
-    let mut out = enumerate_protein_from_offset(protein, 0, protein_index, is_decoy, params);
+    let met = has_met_cleaved_walk(protein);
+    let mut out = enumerate_protein_from_offset(protein, 0, protein_index, is_decoy, met, params);
 
-    if has_met_cleaved_walk(protein) {
+    if met {
         out.extend(enumerate_protein_from_offset(
             protein,
             1,
             protein_index,
             is_decoy,
+            met,
             params,
         ));
     }
@@ -92,6 +95,7 @@ fn enumerate_protein_from_offset(
     seq_offset: usize,
     protein_index: usize,
     is_decoy: bool,
+    met_cleaved_walk: bool,
     params: &SearchParams,
 ) -> Vec<Candidate> {
     let seq = &protein.sequence;
@@ -116,23 +120,24 @@ fn enumerate_protein_from_offset(
 
     let ntt = params.num_tolerable_termini;
     let n_term_only = seq_offset > 0;
+    let ctx = EmitCtx {
+        sub_seq,
+        seq,
+        seq_offset,
+        protein_index,
+        is_decoy,
+        params,
+        variant: protein.variant_parts(),
+        chain: protein.chain_ends(),
+        protein,
+        met_cleaved_walk,
+        all_standard: sub_seq.iter().all(|&r| AminoAcid::standard(r).is_some()),
+    };
 
     if ntt == 0
         || params.enzyme == Enzyme::NonSpecific
         || params.extra_enzymes.contains(&Enzyme::NonSpecific)
     {
-        let ctx = EmitCtx {
-            sub_seq,
-            seq,
-            seq_offset,
-            protein_index,
-            is_decoy,
-            params,
-            variant: protein.variant_parts(),
-            chain: protein.chain_ends(),
-            protein,
-            met_cleaved_walk: has_met_cleaved_walk(protein),
-        };
         let starts_end = if n_term_only {
             window.1.min(1)
         } else {
@@ -147,21 +152,6 @@ fn enumerate_protein_from_offset(
         ..cleavage_positions.partition_point(|&c| c <= window.1)];
 
     let mut out = Vec::new();
-
-    let cleavage_set: std::collections::HashSet<u32> = cleavage_positions.iter().copied().collect();
-
-    let ctx = EmitCtx {
-        sub_seq,
-        seq,
-        seq_offset,
-        protein_index,
-        is_decoy,
-        params,
-        variant: protein.variant_parts(),
-        chain: protein.chain_ends(),
-        protein,
-        met_cleaved_walk: has_met_cleaved_walk(protein),
-    };
 
     for (i, &start) in anchors.iter().enumerate() {
         if n_term_only && start != 0 {
@@ -191,7 +181,7 @@ fn enumerate_protein_from_offset(
             let c_min = start + params.min_length;
             let c_max = (start + params.max_length).min(n);
             for end in c_min..=c_max {
-                if cleavage_set.contains(&end) {
+                if cleavage_positions.binary_search(&end).is_ok() {
                     continue;
                 }
                 if missed_cleavages_between(&cleavage_positions, start, end)
@@ -210,7 +200,7 @@ fn enumerate_protein_from_offset(
             let s_min = end.saturating_sub(params.max_length);
             let s_max = end - params.min_length;
             for start in s_min..=s_max {
-                if cleavage_set.contains(&start) {
+                if cleavage_positions.binary_search(&start).is_ok() {
                     continue;
                 }
                 if missed_cleavages_between(&cleavage_positions, start, end)
@@ -237,6 +227,8 @@ struct EmitCtx<'a> {
     chain: Option<ChainEnds>,
     protein: &'a Protein,
     met_cleaved_walk: bool,
+    /// Every residue of `sub_seq` is a standard amino acid, so no span needs the check.
+    all_standard: bool,
 }
 
 #[inline]
@@ -255,7 +247,7 @@ fn emit_span(ctx: &EmitCtx<'_>, start: u32, end: u32, out: &mut Vec<Candidate>) 
         return;
     }
     let span = &ctx.sub_seq[start as usize..end as usize];
-    if span.iter().any(|&r| AminoAcid::standard(r).is_none()) {
+    if !ctx.all_standard && span.iter().any(|&r| AminoAcid::standard(r).is_none()) {
         return;
     }
     if ctx.seq_offset == 0 && abs_start == 1 && ctx.met_cleaved_walk {
@@ -402,12 +394,11 @@ impl<'a> SpanSites<'a> {
         else {
             return true;
         };
-        let mass = |a: &AminoAcid| a.mass + a.mod_.map_or(0.0, |m| m.mass_delta);
-        let here = mass(variant);
+        let here = variant_mass(variant);
         let (nt, ct) = position_termini(i, self.len, self.protein_n_term, self.protein_c_term);
         !aa.forms(self.substitutions[k].original, nt, ct)
             .iter()
-            .any(|f| (mass(f) - here).abs() <= model::protein::SITE_MASS_TOLERANCE)
+            .any(|f| (variant_mass(f) - here).abs() <= model::protein::SITE_MASS_TOLERANCE)
     }
 }
 
@@ -695,7 +686,7 @@ fn walk_forms_bounded(
             let Some(next_label) = step_label(pl, pos, j, label) else {
                 continue;
             };
-            let m = variant.mass + variant.mod_.as_ref().map_or(0.0, |md| md.mass_delta);
+            let m = variant_mass(variant);
             let next = sum + m;
             if next + min_rest[pos + 1] + H2O > hi || next + max_rest[pos + 1] + H2O < lo {
                 continue;
@@ -1170,15 +1161,12 @@ pub fn lazy_candidates_for_precursor(
     tol_left_da: f64,
     tol_right_da: f64,
 ) -> Vec<Candidate> {
-    use crate::candidates::records::{flags, IndexRecord};
-
     let offsets = distinct_mod_mass_offsets(params);
 
     let tol_left_milli = (tol_left_da * 1000.0).round() as u64;
     let tol_right_milli = (tol_right_da * 1000.0).round() as u64;
-    let mut seen_records: std::collections::HashSet<(u32, u32, u16, u16)> =
-        std::collections::HashSet::new();
-    let mut base_records: Vec<IndexRecord> = Vec::new();
+    let mut seen_records: rustc_hash::FxHashSet<BaseRecordKey> = rustc_hash::FxHashSet::default();
+    let mut base_records = Vec::new();
     for (_, delta) in offsets.iter() {
         let center = precursor_mass - delta;
         let lo = (center * 1000.0).round() as i64 - tol_left_milli as i64;
@@ -1189,65 +1177,50 @@ pub fn lazy_candidates_for_precursor(
         }
         let hi_milli = (hi + 1) as u64;
         for rec in mi.mass_window(lo_milli, hi_milli) {
-            let key = (rec.protein_index, rec.start_offset, rec.length, rec.flags);
-            if seen_records.insert(key) {
+            if seen_records.insert(base_record_key(&rec)) {
                 base_records.push(rec);
             }
         }
     }
 
-    let mut out: Vec<Candidate> = Vec::new();
-    for rec in &base_records {
-        let protein = &db.db.proteins[rec.protein_index as usize];
-        let seq = &protein.sequence;
-        let abs_start = rec.start_offset as usize;
-        let abs_end = abs_start + rec.length as usize;
-        if abs_end > seq.len() {
-            continue;
-        }
-        let span = &seq[abs_start..abs_end];
-
-        let is_protein_n_term = rec.flags & flags::IS_PROTEIN_N_TERM != 0;
-        let is_protein_c_term = rec.flags & flags::IS_PROTEIN_C_TERM != 0;
-        let is_decoy = rec.flags & flags::IS_DECOY != 0;
-
-        let pre = if abs_start == 0 {
-            b'_'
-        } else {
-            seq[abs_start - 1]
-        };
-        let post = if abs_end == seq.len() {
-            b'-'
-        } else {
-            seq[abs_end]
-        };
-
-        let sites = SpanSites::new(protein, abs_start);
-        let mod_combinations =
-            expand_mod_combinations(span, params, is_protein_n_term, is_protein_c_term, sites);
-        for residues in mod_combinations {
-            let peptide = Peptide::new(residues, pre, post);
-            let err = peptide.mass() - precursor_mass;
+    base_records
+        .iter()
+        .flat_map(|rec| expand_base_record(db, params, rec))
+        .filter(|c| {
+            let err = c.peptide.mass() - precursor_mass;
             let allowed = if err < 0.0 { tol_left_da } else { tol_right_da };
-            if err.abs() <= allowed {
-                out.push(Candidate {
-                    peptide,
-                    protein_index: rec.protein_index as usize,
-                    start_offset_in_protein: abs_start,
-                    is_decoy,
-                    is_protein_n_term,
-                    is_protein_c_term,
-                });
-            }
-        }
-    }
-    out
+            err.abs() <= allowed
+        })
+        .collect()
 }
 
 pub type BaseRecordKey = (u32, u32, u16, u16);
 
 pub fn base_record_key(rec: &crate::candidates::records::IndexRecord) -> BaseRecordKey {
     (rec.protein_index, rec.start_offset, rec.length, rec.flags)
+}
+
+/// The milli-dalton record mass windows of the nominal residue masses `min_nominal..=max_nominal`
+/// (widened by half a nominal unit and one bucket on each side), one per distinct modification
+/// mass offset in offset order; windows wholly below zero are left out.
+fn nominal_milli_windows(
+    params: &SearchParams,
+    min_nominal: i32,
+    max_nominal: i32,
+) -> Vec<(u64, u64)> {
+    use model::mass::{H2O, INTEGER_MASS_SCALER};
+    let scaler = INTEGER_MASS_SCALER as f64;
+    let bucket_da = 1.0 / scaler;
+    let full_lo = (min_nominal as f64 - 0.5) / scaler - bucket_da + H2O;
+    let full_hi = (max_nominal as f64 + 0.5) / scaler + bucket_da + H2O;
+    distinct_mod_mass_offsets(params)
+        .iter()
+        .filter_map(|(_, delta)| {
+            let lo = ((full_lo - delta) * 1000.0).floor() as i64;
+            let hi = ((full_hi - delta) * 1000.0).ceil() as i64;
+            (hi >= 0).then_some((lo.max(0) as u64, hi as u64))
+        })
+        .collect()
 }
 
 pub fn base_records_for_nominal_window(
@@ -1257,33 +1230,16 @@ pub fn base_records_for_nominal_window(
     max_nominal: i32,
 ) -> Vec<(crate::candidates::records::IndexRecord, u32)> {
     use crate::candidates::records::IndexRecord;
-    use model::mass::{H2O, INTEGER_MASS_SCALER};
 
     if min_nominal > max_nominal {
         return Vec::new();
     }
 
-    let offsets = distinct_mod_mass_offsets(params);
-
-    let scaler = INTEGER_MASS_SCALER as f64;
-    let bucket_da = 1.0 / scaler;
-    let residue_lo = (min_nominal as f64 - 0.5) / scaler - bucket_da;
-    let residue_hi = (max_nominal as f64 + 0.5) / scaler + bucket_da;
-    let full_lo = residue_lo + H2O;
-    let full_hi = residue_hi + H2O;
-
     let mut records: rustc_hash::FxHashMap<BaseRecordKey, (IndexRecord, u32)> =
         rustc_hash::FxHashMap::default();
     let mut counts_this_window: rustc_hash::FxHashMap<BaseRecordKey, u32> =
         rustc_hash::FxHashMap::default();
-    for (_, delta) in offsets.iter() {
-        let lo = ((full_lo - delta) * 1000.0).floor() as i64;
-        let hi = ((full_hi - delta) * 1000.0).ceil() as i64;
-        if hi < 0 {
-            continue;
-        }
-        let lo_milli = lo.max(0) as u64;
-        let hi_milli = hi as u64;
+    for (lo_milli, hi_milli) in nominal_milli_windows(params, min_nominal, max_nominal) {
         counts_this_window.clear();
         for rec in mi.mass_window(lo_milli, hi_milli) {
             let key = base_record_key(&rec);
@@ -1308,24 +1264,12 @@ pub fn distinct_base_records_for_nominal_window(
     max_nominal: i32,
     keep: impl Fn(&mut Vec<crate::candidates::records::IndexRecord>) + Sync,
 ) -> Vec<crate::candidates::records::IndexRecord> {
-    use model::mass::{H2O, INTEGER_MASS_SCALER};
     use rayon::prelude::*;
 
     if min_nominal > max_nominal {
         return Vec::new();
     }
-    let scaler = INTEGER_MASS_SCALER as f64;
-    let bucket_da = 1.0 / scaler;
-    let full_lo = (min_nominal as f64 - 0.5) / scaler - bucket_da + H2O;
-    let full_hi = (max_nominal as f64 + 0.5) / scaler + bucket_da + H2O;
-    let windows: Vec<(u64, u64)> = distinct_mod_mass_offsets(params)
-        .iter()
-        .filter_map(|(_, delta)| {
-            let lo = ((full_lo - delta) * 1000.0).floor() as i64;
-            let hi = ((full_hi - delta) * 1000.0).ceil() as i64;
-            (hi >= 0).then_some((lo.max(0) as u64, hi as u64))
-        })
-        .collect();
+    let windows = nominal_milli_windows(params, min_nominal, max_nominal);
     let (Some(span_lo), Some(span_hi)) = (
         windows.iter().map(|w| w.0).min(),
         windows.iter().map(|w| w.1).max(),
@@ -1372,47 +1316,32 @@ pub fn expand_base_record(
     rec: &crate::candidates::records::IndexRecord,
 ) -> Vec<Candidate> {
     use crate::candidates::records::flags;
-
-    let Some(protein) = db.db.proteins.get(rec.protein_index as usize) else {
+    let Some(RecordSpan {
+        span,
+        n_term,
+        c_term,
+        pre,
+        post,
+        sites,
+    }) = record_span(db, rec)
+    else {
         return Vec::new();
     };
-    let seq = &protein.sequence;
-    let abs_start = rec.start_offset as usize;
-    let abs_end = abs_start + rec.length as usize;
-    if abs_end > seq.len() {
-        return Vec::new();
-    }
-    let span = &seq[abs_start..abs_end];
-
-    let is_protein_n_term = rec.flags & flags::IS_PROTEIN_N_TERM != 0;
-    let is_protein_c_term = rec.flags & flags::IS_PROTEIN_C_TERM != 0;
     let is_decoy = rec.flags & flags::IS_DECOY != 0;
-
-    let pre = if abs_start == 0 {
-        b'_'
-    } else {
-        seq[abs_start - 1]
-    };
-    let post = if abs_end == seq.len() {
-        b'-'
-    } else {
-        seq[abs_end]
-    };
-
-    let sites = SpanSites::new(protein, abs_start);
-    expand_mod_combinations(span, params, is_protein_n_term, is_protein_c_term, sites)
+    expand_mod_combinations(span, params, n_term, c_term, sites)
         .into_iter()
         .map(|residues| Candidate {
             peptide: Peptide::new(residues, pre, post),
             protein_index: rec.protein_index as usize,
-            start_offset_in_protein: abs_start,
+            start_offset_in_protein: rec.start_offset as usize,
             is_decoy,
-            is_protein_n_term,
-            is_protein_c_term,
+            is_protein_n_term: n_term,
+            is_protein_c_term: c_term,
         })
         .collect()
 }
 
+#[cfg(test)]
 pub fn lazy_candidates_for_nominal_window(
     mi: &crate::candidates::records::MmapCandidateIndex,
     db: &SearchIndex,

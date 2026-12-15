@@ -1,4 +1,5 @@
 use crate::RowId;
+use learn::codec::RowCodec;
 use learn::matrix::{decode_rows, read_rows, RowData, LANES};
 use rayon::prelude::*;
 use std::borrow::Cow;
@@ -113,6 +114,53 @@ where
         .collect()
 }
 
+/// Feature rows stored encoded, handed to a callback in batches by row id, in the order asked.
+trait EncodedRows: Sync {
+    fn for_rows(&self, ids: &[usize], f: impl FnMut(usize, &[f32]));
+}
+
+/// Encoded rows held in memory.
+struct InMemory<'a>(&'a [u8], &'a RowCodec);
+
+impl EncodedRows for InMemory<'_> {
+    fn for_rows(&self, ids: &[usize], f: impl FnMut(usize, &[f32])) {
+        decode_rows(self.0, self.1, ids, f);
+    }
+}
+
+/// Encoded rows in a spill file.
+struct InFile<'a>(&'a File, &'a RowCodec);
+
+impl EncodedRows for InFile<'_> {
+    fn for_rows(&self, ids: &[usize], f: impl FnMut(usize, &[f32])) {
+        read_rows(self.0, self.1, ids, f);
+    }
+}
+
+/// `pass_ram` over encoded rows: each CHUNK reads the rows of its examples, `row_id(k)` for the
+/// `k`-th, in one batch.
+fn pass_encoded<P, I, B, E, S>(rows: &S, row_id: E, out: &mut [f64], init: I, body: B) -> Vec<P>
+where
+    P: Send,
+    I: Fn() -> P + Sync,
+    B: Fn(&mut P, usize, &[f32], &mut f64) + Sync,
+    E: Fn(usize) -> usize + Sync,
+    S: EncodedRows,
+{
+    out.par_chunks_mut(CHUNK)
+        .enumerate()
+        .map(|(c, outs)| {
+            let mut part = init();
+            let first = c * CHUNK;
+            let ids: Vec<usize> = (first..first + outs.len()).map(&row_id).collect();
+            rows.for_rows(&ids, |j, row| {
+                body(&mut part, first + j, row, &mut outs[j]);
+            });
+            part
+        })
+        .collect()
+}
+
 impl Train<'_> {
     fn len(&self) -> usize {
         self.rows.len()
@@ -146,38 +194,15 @@ impl Train<'_> {
         B: Fn(&mut P, usize, &[f32], &mut f64) + Sync,
         E: Fn(usize) -> usize + Sync,
     {
+        let row_id = |k| self.rows[example(k)] as usize;
         match &self.x.data {
-            RowData::Ram(_) => pass_ram(|k| self.x.row(self.rows[example(k)] as usize), &mut out[..n], init, body),
-            RowData::Coded(data, codec) => out[..n]
-                .par_chunks_mut(CHUNK)
-                .enumerate()
-                .map(|(c, outs)| {
-                    let mut part = init();
-                    let first = c * CHUNK;
-                    let ids: Vec<usize> =
-                        (first..first + outs.len()).map(|k| self.rows[example(k)] as usize).collect();
-                    decode_rows(data, codec, &ids, |j, row| {
-                        body(&mut part, first + j, row, &mut outs[j]);
-                    });
-                    part
-                })
-                .collect(),
+            RowData::Ram(_) => pass_ram(|k| self.x.row(row_id(k)), &mut out[..n], init, body),
+            RowData::Coded(data, codec) => {
+                pass_encoded(&InMemory(data, codec), row_id, &mut out[..n], init, body)
+            }
             RowData::Spill(path, codec) => {
                 let file = File::open(path).expect("open rows spill file");
-                out[..n]
-                    .par_chunks_mut(CHUNK)
-                    .enumerate()
-                    .map(|(c, outs)| {
-                        let mut part = init();
-                        let first = c * CHUNK;
-                        let ids: Vec<usize> =
-                            (first..first + outs.len()).map(|k| self.rows[example(k)] as usize).collect();
-                        read_rows(&file, codec, &ids, |j, row| {
-                            body(&mut part, first + j, row, &mut outs[j]);
-                        });
-                        part
-                    })
-                    .collect()
+                pass_encoded(&InFile(&file, codec), row_id, &mut out[..n], init, body)
             }
         }
     }
@@ -805,18 +830,11 @@ fn mfn_timed(
         nrm = Cow::Borrowed(n0);
     } else if let Some(w0) = start {
         w[..n].copy_from_slice(&w0[..n]);
-        let wv: &[f64] = &w;
-        let parts = t.pass_all(
-            &mut o,
-            || Vec::with_capacity(if screen { CHUNK } else { 0 }),
-            |p, _, row, ok| {
-                *ok = dot_row(row, wv);
-                if screen {
-                    p.push(norm_up(row));
-                }
-            },
-        );
-        nrm = Cow::Owned(parts.concat());
+        let (os, n0) = warm_scores(x, ex, &[w0]);
+        if let Some(o0) = os.into_iter().next() {
+            o = o0;
+        }
+        nrm = Cow::Owned(n0);
     } else if screen {
         nrm = Cow::Owned(
             t.pass_all(

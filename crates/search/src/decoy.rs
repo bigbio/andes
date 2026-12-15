@@ -7,6 +7,7 @@ use model::enzyme::Enzyme;
 use model::hash::{fnv1a64, splitmix64};
 use model::protein::{ModSite, Protein, ProteinAnnotation, ProteinDb, SiteAnchor, VariantRegion};
 
+use crate::candidates::records::{hex, KeyHasher};
 use crate::candidates::{compute_cleavage_positions, has_met_cleaved_walk};
 use crate::params::SearchParams;
 
@@ -93,19 +94,16 @@ impl Proteases {
 /// residues of every entry that carries neither decoy affix, in order. Descriptions are left out;
 /// the decoys do not depend on them.
 pub fn targets_sha256(db: &ProteinDb, prefix: &str, suffix: Option<&str>) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
+    let mut h = KeyHasher::new();
     for p in db
         .proteins
         .iter()
         .filter(|p| !is_decoy_accession_affix(&p.accession, prefix, suffix))
     {
-        h.update((p.accession.len() as u64).to_le_bytes());
-        h.update(p.accession.as_bytes());
-        h.update((p.sequence.len() as u64).to_le_bytes());
-        h.update(&p.sequence);
+        h.str(&p.accession);
+        h.bytes(&p.sequence);
     }
-    hex(&h.finalize())
+    h.finish_hex_full()
 }
 
 /// SHA-256 (hex) of a file's bytes.
@@ -125,14 +123,6 @@ pub fn file_sha256(path: &std::path::Path) -> std::io::Result<String> {
     Ok(hex(&h.finalize()))
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::with_capacity(2 * bytes.len()), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
-
 /// The decoy key: what the decoys of a database depend on and nothing else, the target proteins
 /// (`targets_sha256`), the strategy, the seed, the decoy prefix and suffix, and the digests the
 /// peptide-level check covered (the build digest first). Mods, tolerances, charges and every
@@ -145,24 +135,22 @@ pub fn decoy_key(
     suffix: Option<&str>,
     digests: &[Proteases],
 ) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    let mut put = |s: &str| {
-        h.update((s.len() as u64).to_le_bytes());
-        h.update(s.as_bytes());
-    };
-    put("andes.decoy_key.1");
-    put(targets_sha256);
-    put(strategy.name());
-    put(&seed.to_string());
-    put(&normalize_decoy_prefix(prefix));
-    put(suffix.unwrap_or(""));
+    let mut h = KeyHasher::new();
+    h.str("andes.decoy_key.1");
+    h.str(targets_sha256);
+    h.str(strategy.name());
+    h.str(&seed.to_string());
+    h.str(normalized_decoy_prefix(prefix));
+    h.str(suffix.unwrap_or(""));
     for d in digests {
-        put(&d.enzymes_name());
-        put(d.specificity_name());
-        put(&format!("{}-{}/{}", d.min_length, d.max_length, d.max_missed_cleavages));
+        h.str(&d.enzymes_name());
+        h.str(d.specificity_name());
+        h.str(&format!(
+            "{}-{}/{}",
+            d.min_length, d.max_length, d.max_missed_cleavages
+        ));
     }
-    hex(&h.finalize()[..16])
+    h.finish_hex()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -206,11 +194,6 @@ pub fn decoy_db(
     seed: u64,
     proteases: &Proteases,
 ) -> ProteinDb {
-    if strategy == DecoyStrategy::None {
-        return ProteinDb {
-            proteins: Vec::new(),
-        };
-    }
     checked_decoy_db(target, prefix, strategy, seed, proteases, &[]).decoys
 }
 
@@ -373,7 +356,7 @@ fn mutated_decoys(
                 }
             }
             let decoy = Protein {
-                accession: format!("{}_{}", prefix, p.accession),
+                accession: decoy_accession(prefix, &p.accession),
                 description: p.description.clone(),
                 sequence,
                 annotation: p.annotation.clone(),
@@ -409,6 +392,8 @@ fn segment_mutation(
         return None;
     }
     let mut fallback = None;
+    let identity: Vec<u32> = (0..m as u32).collect();
+    let mut s = seg.to_vec();
     for k in 0..=MAX_REDRAWS {
         let h = segment_seed(seed, seg, lead_met, k);
         let at = open[(h % open.len() as u64) as usize];
@@ -422,10 +407,10 @@ fn segment_mutation(
             continue;
         }
         let r = pool[(splitmix64(h) % pool.len() as u64) as usize];
-        let mut s = seg.to_vec();
         s[at] = r;
-        let identity: Vec<u32> = (0..m as u32).collect();
-        if !targets.collides(&s, &identity, lead_met) {
+        let collides = targets.collides(&s, &identity, lead_met);
+        s[at] = seg[at];
+        if !collides {
             return Some((at, r));
         }
         fallback.get_or_insert((at, r));
@@ -433,8 +418,13 @@ fn segment_mutation(
     fallback
 }
 
+/// The accession of the decoy of the target `accession`: `<prefix>_<accession>`.
+fn decoy_accession(prefix: &str, accession: &str) -> String {
+    format!("{prefix}_{accession}")
+}
+
 fn decoy_protein(p: &Protein, prefix: &str, source: Vec<u32>, proteases: &Proteases) -> Protein {
-    let accession = format!("{}_{}", prefix, p.accession);
+    let accession = decoy_accession(prefix, &p.accession);
     if p.annotation.is_some() {
         return annotated_decoy(p, accession, source, proteases);
     }
@@ -648,7 +638,7 @@ fn segment_seed(seed: u64, seg: &[u8], lead_met: bool, k: u64) -> u64 {
     splitmix64(h ^ splitmix64(seed ^ splitmix64(k.wrapping_mul(2) | u64::from(lead_met))))
 }
 
-fn shuffle_in_place<T>(v: &mut [T], mut state: u64) {
+pub(crate) fn shuffle_in_place<T>(v: &mut [T], mut state: u64) {
     if state == 0 {
         state = 0xD1B5_4A32_D192_ED03;
     }
@@ -684,10 +674,7 @@ fn fit_permutation(target: &Protein, source: &mut [u32], proteases: &Proteases) 
     }
     let chain = target.chain_ends().is_some();
     if chain && !proteases.all().any(|e| e == Enzyme::NonSpecific) {
-        let mut image = vec![0u32; n];
-        for (i, &from) in source.iter().enumerate() {
-            image[from as usize] = i as u32;
-        }
+        let image = inverse_permutation(source);
         for (i, from) in source.iter_mut().enumerate() {
             *from = i as u32;
         }
@@ -736,10 +723,7 @@ pub fn decoy_annotation(target: &Protein, source: &[u32]) -> Option<Arc<ProteinA
     let ann = target.annotation.as_deref()?;
     let n = source.len();
     debug_assert_eq!(n, target.sequence.len());
-    let mut image = vec![0u32; n];
-    for (i, &src) in source.iter().enumerate() {
-        image[src as usize] = i as u32;
-    }
+    let image = inverse_permutation(source);
     let mod_sites: Vec<ModSite> = ann
         .mod_sites
         .iter()
@@ -766,6 +750,16 @@ pub fn decoy_annotation(target: &Protein, source: &[u32]) -> Option<Arc<ProteinA
                     .collect(),
             ),
     ))
+}
+
+/// The inverse of the permutation `source` (target index of each decoy position): the decoy
+/// position of each target index.
+fn inverse_permutation(source: &[u32]) -> Vec<u32> {
+    let mut image = vec![0u32; source.len()];
+    for (i, &from) in source.iter().enumerate() {
+        image[from as usize] = i as u32;
+    }
+    image
 }
 
 fn map_region(v: VariantRegion, image: &[u32]) -> VariantRegion {
@@ -870,24 +864,31 @@ pub fn build_search_db_for(
 }
 
 pub fn normalize_decoy_prefix(prefix: &str) -> String {
-    let trimmed = prefix.trim().trim_end_matches('_');
-    if trimmed.is_empty() {
-        DEFAULT_DECOY_PREFIX.to_string()
-    } else {
-        trimmed.to_string()
-    }
+    normalized_decoy_prefix(prefix).to_string()
 }
 
 pub fn decoy_accession_needle(prefix: &str) -> String {
     format!("{}_", normalize_decoy_prefix(prefix))
 }
 
+/// `prefix` as [`normalize_decoy_prefix`] returns it, without allocating.
+fn normalized_decoy_prefix(prefix: &str) -> &str {
+    let trimmed = prefix.trim().trim_end_matches('_');
+    if trimmed.is_empty() {
+        DEFAULT_DECOY_PREFIX
+    } else {
+        trimmed
+    }
+}
+
 pub fn is_decoy_accession(accession: &str, prefix: &str) -> bool {
-    accession.starts_with(&decoy_accession_needle(prefix))
+    accession
+        .strip_prefix(normalized_decoy_prefix(prefix))
+        .is_some_and(|rest| rest.starts_with('_'))
 }
 
 pub fn is_decoy_accession_affix(accession: &str, prefix: &str, suffix: Option<&str>) -> bool {
-    accession.starts_with(&decoy_accession_needle(prefix))
+    is_decoy_accession(accession, prefix)
         || suffix.is_some_and(|s| !s.is_empty() && accession.ends_with(s))
 }
 

@@ -21,10 +21,12 @@ pub fn predict_frag_raw(
     precursor_charge: u8,
 ) -> Vec<f32> {
     let ions = predict_by_ions(peptide, 1..=2);
+    let ctx = FragPeptideContext::new(peptide);
     let feats: Vec<[f32; crate::features::fragment::N_FRAG_FEATURES]> = ions
         .iter()
         .map(|ion| {
-            extract_frag_features(
+            extract_frag_features_with(
+                &ctx,
                 peptide,
                 ion.kind,
                 ion.position,
@@ -107,7 +109,7 @@ fn predicted_linear_intensity(g: &GbdtPeakModel, feats: &[f32]) -> f64 {
         .exp()
 }
 
-use crate::features::fragment::extract_frag_features;
+use crate::features::fragment::{extract_frag_features_with, FragPeptideContext};
 use crate::gbdt::GbdtPeakModel;
 use crate::features::ion::extract_ion_features;
 use crate::psm::ions::{predict_by_ions, IonKind, PredictedIon};
@@ -151,12 +153,14 @@ pub fn intensity_signal(
     let predicted = predict_by_ions(peptide, 1..=2);
     let mut pred_vec = Vec::with_capacity(predicted.len());
     let mut obs_vec = Vec::with_capacity(predicted.len());
+    let mut ctx: Option<FragPeptideContext> = None;
 
     for (ion_idx, ion) in predicted.iter().enumerate() {
         let pred_intensity = match precomputed.and_then(|p| p.get(ion_idx).copied()) {
             Some(v) => v,
             None => {
-                let feats = extract_frag_features(
+                let feats = extract_frag_features_with(
+                    ctx.get_or_insert_with(|| FragPeptideContext::new(peptide)),
                     peptide,
                     ion.kind,
                     ion.position,
@@ -206,12 +210,14 @@ pub fn frag_llr_battery(
     let mut sum_matched_p = 0.0f64;
     let mut sum_chance_llr = 0.0f64;
     let mut pred_matched: Vec<(f64, bool)> = Vec::with_capacity(predicted.len());
+    let mut ctx: Option<FragPeptideContext> = None;
 
     for (ion_idx, ion) in predicted.iter().enumerate() {
         let p = match precomputed.and_then(|pp| pp.get(ion_idx).copied()) {
             Some(v) => v,
             None => {
-                let feats = extract_frag_features(
+                let feats = extract_frag_features_with(
+                    ctx.get_or_insert_with(|| FragPeptideContext::new(peptide)),
                     peptide,
                     ion.kind,
                     ion.position,

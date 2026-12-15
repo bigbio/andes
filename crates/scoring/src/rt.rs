@@ -26,8 +26,8 @@ pub const N_RT_FEATURES: usize = 31;
 
 const TERMINAL_HYDRO_WEIGHT: f32 = 1.0;
 
-pub fn rt_features(peptide: &Peptide) -> Vec<f32> {
-    let mut f = vec![0.0f32; N_RT_FEATURES];
+pub fn rt_features(peptide: &Peptide) -> [f32; N_RT_FEATURES] {
+    let mut f = [0.0f32; N_RT_FEATURES];
     let residues = &peptide.residues;
     let n = residues.len();
 
@@ -80,14 +80,6 @@ pub struct RtIndexModel {
 }
 
 impl RtIndexModel {
-    pub fn new(coef: Vec<f64>) -> Option<Self> {
-        if coef.len() == N_RT_FEATURES {
-            Some(Self { coef })
-        } else {
-            None
-        }
-    }
-
     pub fn seed() -> Self {
         let mut coef = vec![0.0f64; N_RT_FEATURES];
         for (i, &r) in AA_ORDER.iter().enumerate() {
@@ -106,29 +98,6 @@ impl RtIndexModel {
 
     pub fn predict_peptide(&self, peptide: &Peptide) -> f64 {
         self.predict_index(&rt_features(peptide))
-    }
-
-    pub fn fit(samples: &[(Vec<f32>, f64)]) -> Option<Self> {
-        let p = N_RT_FEATURES;
-        if samples.len() < p {
-            return None;
-        }
-        let mut xtx = vec![vec![0.0f64; p]; p];
-        let mut xty = vec![0.0f64; p];
-        for (feat, y) in samples {
-            if feat.len() != p {
-                return None;
-            }
-            for i in 0..p {
-                let fi = feat[i] as f64;
-                xty[i] += fi * y;
-                for (j, &fj) in feat.iter().enumerate().take(p) {
-                    xtx[i][j] += fi * fj as f64;
-                }
-            }
-        }
-        let coef = solve_linear_system(xtx, xty)?;
-        Some(Self { coef })
     }
 }
 
@@ -160,10 +129,6 @@ pub fn calibrate(anchors: &[(f64, f64)]) -> Option<(f64, f64)> {
     ols_line(&trimmed).or(Some((slope0, intercept0)))
 }
 
-pub fn predicted_rt(index: f64, slope: f64, intercept: f64) -> f64 {
-    (slope * index + intercept) / 60.0
-}
-
 fn ols_line(points: &[(f64, f64)]) -> Option<(f64, f64)> {
     let n = points.len() as f64;
     if n < 2.0 {
@@ -187,45 +152,6 @@ fn ols_line(points: &[(f64, f64)]) -> Option<(f64, f64)> {
         return None;
     }
     Some((slope, intercept))
-}
-
-fn solve_linear_system(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
-    let n = b.len();
-    for col in 0..n {
-        let mut pivot = col;
-        let mut best = a[col][col].abs();
-        for (row, a_row) in a.iter().enumerate().take(n).skip(col + 1) {
-            let v = a_row[col].abs();
-            if v > best {
-                best = v;
-                pivot = row;
-            }
-        }
-        if best < 1e-12 {
-            return None;
-        }
-        a.swap(col, pivot);
-        b.swap(col, pivot);
-
-        for row in (col + 1)..n {
-            let factor = a[row][col] / a[col][col];
-            if factor != 0.0 {
-                for k in col..n {
-                    a[row][k] -= factor * a[col][k];
-                }
-                b[row] -= factor * b[col];
-            }
-        }
-    }
-    let mut x = vec![0.0f64; n];
-    for row in (0..n).rev() {
-        let mut s = b[row];
-        for (k, &xk) in x.iter().enumerate().take(n).skip(row + 1) {
-            s -= a[row][k] * xk;
-        }
-        x[row] = s / a[row][row];
-    }
-    Some(x)
 }
 
 #[cfg(test)]
@@ -313,45 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn fit_recovers_known_coefficients() {
-        let mut truth = vec![0.0f64; N_RT_FEATURES];
-        for (i, c) in truth.iter_mut().enumerate() {
-            *c = 0.1 * (i as f64 + 1.0);
-        }
-        let truth_model = RtIndexModel::new(truth.clone()).unwrap();
-
-        let mut samples = Vec::new();
-        let mut state: u64 = 0x1234_5678;
-        let mut next = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 40) as f32 / 16_777_216.0
-        };
-        for _ in 0..200 {
-            let mut feat = vec![0.0f32; N_RT_FEATURES];
-            for v in feat.iter_mut() {
-                *v = next() * 3.0;
-            }
-            feat[FEAT_BIAS] = 1.0;
-            let y = truth_model.predict_index(&feat);
-            samples.push((feat, y));
-        }
-
-        let fitted = RtIndexModel::fit(&samples).expect("fit should succeed");
-        for (i, (a, b)) in fitted.coef.iter().zip(truth.iter()).enumerate() {
-            assert!((a - b).abs() < 1e-6, "coef[{i}] fitted {a} != truth {b}");
-        }
-    }
-
-    #[test]
-    fn fit_returns_none_when_underdetermined() {
-        let samples: Vec<(Vec<f32>, f64)> =
-            (0..3).map(|_| (vec![1.0f32; N_RT_FEATURES], 1.0)).collect();
-        assert!(RtIndexModel::fit(&samples).is_none());
-    }
-
-    #[test]
     fn calibrate_recovers_known_slope_intercept() {
         let anchors: Vec<(f64, f64)> = (0..50)
             .map(|i| {
@@ -414,11 +301,5 @@ mod tests {
     fn calibrate_all_non_finite_is_none() {
         let anchors: Vec<(f64, f64)> = (0..10).map(|_| (f64::NAN, f64::INFINITY)).collect();
         assert!(calibrate(&anchors).is_none());
-    }
-
-    #[test]
-    fn predicted_rt_converts_seconds_to_minutes() {
-        let rt = predicted_rt(10.0, 50.0, 100.0);
-        assert!((rt - 10.0).abs() < 1e-9, "rt {rt}");
     }
 }

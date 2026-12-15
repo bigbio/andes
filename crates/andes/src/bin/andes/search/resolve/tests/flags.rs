@@ -305,6 +305,22 @@ fn a_labelled_form_of_a_declared_labelled_form_named_by_its_alias_is_refused() {
     );
 }
 
+/// A labelled form that answers to the light reagent's name, here by an alias, is not the
+/// parent of another labelled form of that reagent: both name the light reagent, and the
+/// family is accepted.
+#[test]
+fn a_labelled_form_answering_to_the_light_name_is_no_parent_of_its_sibling() {
+    let mut cli = args(&["--lfq"]);
+    let v: serde_yaml::Value = serde_yaml::from_str(
+        "[{name: MyD4, aliases: [DSS], label_of: DSS, sites: K, \
+           intact: {composition: H(6) 2H(4) C(8) O(2)}}, \
+          {name: MyD8, label_of: DSS, sites: K, intact: {composition: H(2) 2H(8) C(8) O(2)}}]",
+    )
+    .unwrap();
+    cli.xl = Some(crate::config::mods::xl_set(&v).unwrap());
+    accepted_cli(&cli);
+}
+
 #[test]
 fn a_labelled_reagent_family_is_refused_naming_the_flag_to_change() {
     rejected(

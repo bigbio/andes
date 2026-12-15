@@ -1,8 +1,9 @@
 use std::borrow::Cow;
+use std::fmt;
 use std::io::{self, BufWriter, Write};
 
 use crate::percolator::enzyme::enzyme_features;
-use crate::rows::{emitted_rows, RowContext};
+use crate::rows::emitted_rows;
 use model::mass::{ISOTOPE, PROTON};
 use model::spectrum::Spectrum;
 use rayon::prelude::*;
@@ -11,6 +12,34 @@ use search::psm::{PsmMatch, TopNQueue};
 use search::index::SearchIndex;
 use search::params::SearchParams;
 
+/// A PIN SpecId, `<stem>_<scan>_<rank>` with `_<row_idx>` appended when the spectrum emits more
+/// than one row; displayed without building a `String`.
+#[derive(Clone, Copy)]
+struct SpecId<'a> {
+    stem: &'a str,
+    scan: i32,
+    rank: u32,
+    row_idx: usize,
+    multi_row: bool,
+}
+
+impl fmt::Display for SpecId<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            stem,
+            scan,
+            rank,
+            row_idx,
+            multi_row,
+        } = *self;
+        if multi_row {
+            write!(f, "{stem}_{scan}_{rank}_{row_idx}")
+        } else {
+            write!(f, "{stem}_{scan}_{rank}")
+        }
+    }
+}
+
 pub fn format_spec_id(
     spec_id: &str,
     scan: i32,
@@ -18,15 +47,27 @@ pub fn format_spec_id(
     row_idx: usize,
     multi_row: bool,
 ) -> String {
-    if multi_row {
-        format!("{spec_id}_{scan}_{rank}_{row_idx}")
-    } else {
-        format!("{spec_id}_{scan}_{rank}")
+    SpecId {
+        stem: spec_id,
+        scan,
+        rank,
+        row_idx,
+        multi_row,
     }
+    .to_string()
 }
 
 pub fn spec_id_run(spec_id: &str) -> &str {
     spec_id.split_once('/').map_or("", |(run, _)| run)
+}
+
+/// The SpecId stem of a spectrum: its title, or `scan=<scan>` when it has none.
+pub(crate) fn spec_stem(spec: &Spectrum) -> Cow<'_, str> {
+    if spec.title.is_empty() {
+        Cow::Owned(format!("scan={}", spec.scan.unwrap_or(0)))
+    } else {
+        Cow::Borrowed(&spec.title)
+    }
 }
 
 /// The emitted rows of a spectrum in output order, each with its SpecId.
@@ -37,10 +78,21 @@ pub fn emitted_spec_ids<'a>(
 ) -> Vec<(String, Cow<'a, PsmMatch>)> {
     let ranked = emitted_rows(spec, psms_sorted, candidates);
     let multi_row = ranked.len() > 1;
+    let stem = spec_stem(spec);
+    let scan = spec.scan.unwrap_or(0);
     ranked
         .into_iter()
         .enumerate()
-        .map(|(row_idx, (rank, psm))| (emitted_spec_id(spec, rank, row_idx, multi_row), psm))
+        .map(|(row_idx, (rank, psm))| {
+            let id = SpecId {
+                stem: &stem,
+                scan,
+                rank,
+                row_idx,
+                multi_row,
+            };
+            (id.to_string(), psm)
+        })
         .collect()
 }
 
@@ -48,11 +100,21 @@ pub fn emitted_spec_ids<'a>(
 /// spectrum emits more than one row.
 pub fn emitted_spec_id(spec: &Spectrum, rank: u32, row_idx: usize, multi_row: bool) -> String {
     let scan = spec.scan.unwrap_or(0);
-    if spec.title.is_empty() {
-        format_spec_id(&format!("scan={scan}"), scan, rank, row_idx, multi_row)
-    } else {
-        format_spec_id(&spec.title, scan, rank, row_idx, multi_row)
-    }
+    format_spec_id(&spec_stem(spec), scan, rank, row_idx, multi_row)
+}
+
+/// Maps each emitted row of a spectrum's queue, with its SpecId, through `f`.
+fn map_emitted_rows<T>(
+    spec: &Spectrum,
+    queue: &TopNQueue,
+    candidates: &[Candidate],
+    f: impl Fn(String, &PsmMatch) -> T,
+) -> Vec<T> {
+    let psms = queue.clone().into_rank_sorted_vec();
+    emitted_spec_ids(spec, &psms, candidates)
+        .into_iter()
+        .map(|(id, psm)| f(id, &psm))
+        .collect()
 }
 
 pub fn emitted_row_evidence(
@@ -60,11 +122,9 @@ pub fn emitted_row_evidence(
     queue: &TopNQueue,
     candidates: &[Candidate],
 ) -> Vec<(String, i8, Option<Box<search::sites::SiteEvidence>>)> {
-    let psms = queue.clone().into_rank_sorted_vec();
-    emitted_spec_ids(spec, &psms, candidates)
-        .into_iter()
-        .map(|(id, psm)| (id, psm.isotope_offset, psm.site_evidence.clone()))
-        .collect()
+    map_emitted_rows(spec, queue, candidates, |id, psm| {
+        (id, psm.isotope_offset, psm.site_evidence.clone())
+    })
 }
 
 pub fn emitted_row_candidates(
@@ -72,11 +132,9 @@ pub fn emitted_row_candidates(
     queue: &TopNQueue,
     candidates: &[Candidate],
 ) -> Vec<(String, u32, u8)> {
-    let psms = queue.clone().into_rank_sorted_vec();
-    emitted_spec_ids(spec, &psms, candidates)
-        .into_iter()
-        .map(|(id, psm)| (id, psm.primary_candidate_idx(), psm.charge_used))
-        .collect()
+    map_emitted_rows(spec, queue, candidates, |id, psm| {
+        (id, psm.primary_candidate_idx(), psm.charge_used)
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,7 +146,10 @@ pub enum FeatureFmt {
 
 pub type Feature = (&'static str, f64, FeatureFmt);
 
-pub fn psm_feature_values(psm: &PsmMatch, rank: u32) -> Vec<Feature> {
+/// The number of per-PSM feature values, from `RankScore` to `IsotopeErrorNeg`.
+pub const PSM_FEATURE_COUNT: usize = 59;
+
+pub fn psm_feature_values(psm: &PsmMatch, rank: u32) -> [Feature; PSM_FEATURE_COUNT] {
     use FeatureFmt::{Double, Fixed6, Int};
     let f = &psm.features;
     let rank_score = psm.score.round() as i32 as f64;
@@ -97,7 +158,7 @@ pub fn psm_feature_values(psm: &PsmMatch, rank: u32) -> Vec<Feature> {
     } else {
         0.0
     };
-    vec![
+    [
         ("RankScore", rank_score, Int),
         ("isotope_error", psm.isotope_offset as f64, Int),
         ("NumMatchedMainIons", f.num_matched_main_ions as f64, Int),
@@ -304,12 +365,7 @@ pub fn write_pin_to<W: Write>(
 
 /// The SpecId base of a spectrum, `<title>_<scan>` (or `scan=<scan>_<scan>` without a title).
 fn spec_base(spec: &Spectrum) -> String {
-    let scan = spec.scan.unwrap_or(0);
-    if spec.title.is_empty() {
-        format!("scan={scan}_{scan}")
-    } else {
-        format!("{}_{scan}", spec.title)
-    }
+    format!("{}_{}", spec_stem(spec), spec.scan.unwrap_or(0))
 }
 
 /// Fails when two emitting spectra share a SpecId base, naming the base of the first spectrum (in
@@ -463,16 +519,38 @@ fn write_header<W: Write>(
     writeln!(writer, "{}", cols.join("\t"))
 }
 
-pub fn format_feature_value(value: f64, fmt: FeatureFmt) -> String {
+/// Writes one feature value in its PIN text form.
+pub(crate) fn write_feature_value<W: Write>(
+    writer: &mut W,
+    value: f64,
+    fmt: FeatureFmt,
+) -> io::Result<()> {
     match fmt {
-        FeatureFmt::Int => format!("{}", value.round() as i64),
-        FeatureFmt::Fixed6 => format!("{value:.6}"),
-        FeatureFmt::Double => {
-            let mut buf = Vec::with_capacity(16);
-            write_double(&mut buf, value).expect("write_double to Vec is infallible");
-            String::from_utf8(buf).expect("write_double emits ASCII")
+        FeatureFmt::Int => write!(writer, "{}", value.round() as i64),
+        FeatureFmt::Fixed6 => write!(writer, "{value:.6}"),
+        FeatureFmt::Double => write_double(writer, value),
+    }
+}
+
+/// Writes a tab and the accession of each protein of `candidate_idxs`, or `PROT_<index>` for a
+/// protein missing from the index, as `rows::resolve_accession` names it.
+pub(crate) fn write_accessions<W: Write>(
+    writer: &mut W,
+    candidate_idxs: &[u32],
+    candidates: &[Candidate],
+    search_index: &SearchIndex,
+) -> io::Result<()> {
+    for &cidx in candidate_idxs {
+        let idx = candidates[cidx as usize].protein_index;
+        match search_index.protein_at(idx) {
+            Some(prot) => {
+                writer.write_all(b"\t")?;
+                writer.write_all(prot.accession.as_bytes())?;
+            }
+            None => write!(writer, "\tPROT_{idx}")?,
         }
     }
+    Ok(())
 }
 
 pub fn feature_value_type(fmt: FeatureFmt) -> &'static str {
@@ -497,18 +575,23 @@ fn write_spectrum_rows<W: Write>(
 
     let ranked = emitted_rows(spec, &psms, candidates);
     let multi_row = ranked.len() > 1;
+    let stem = spec_stem(spec);
+    let scan = spec.scan.unwrap_or(0);
     for (row_idx, (rank, psm)) in ranked.into_iter().enumerate() {
         let cand = &candidates[psm.primary_candidate_idx() as usize];
-        let ctx = RowContext::new(spec, cand, search_index);
+        let id = SpecId {
+            stem: &stem,
+            scan,
+            rank,
+            row_idx,
+            multi_row,
+        };
         write_psm_row(
             writer,
             spec,
             &psm,
             cand,
-            &ctx,
-            rank,
-            row_idx,
-            multi_row,
+            id,
             min_charge,
             max_charge,
             candidates,
@@ -525,10 +608,7 @@ fn write_psm_row<W: Write>(
     spec: &Spectrum,
     psm: &PsmMatch,
     cand: &Candidate,
-    ctx: &RowContext,
-    rank: u32,
-    row_idx: usize,
-    multi_row: bool,
+    id: SpecId<'_>,
     min_charge: u8,
     max_charge: u8,
     candidates: &[Candidate],
@@ -545,8 +625,6 @@ fn write_psm_row<W: Write>(
 
     let calc_mass = cand.peptide.mass();
 
-    let mass = exp_mass;
-
     let raw_score = psm.score.round() as i32;
 
     let isotope_error: i32 = psm.isotope_offset as i32;
@@ -556,19 +634,12 @@ fn write_psm_row<W: Write>(
     let (dm, _) = precursor_error(precursor_mz, charge, isotope_error, calc_mass);
     let absdm = dm.abs();
 
-    let matched_ion_ratio = psm.features.matched_ion_ratio as f64;
-
-    write!(
-        writer,
-        "{}",
-        format_spec_id(&ctx.spec_id, ctx.scan, rank, row_idx, multi_row)
-    )?;
-    write!(writer, "\t{}\t{}\t", label, ctx.scan)?;
+    write!(writer, "{id}\t{label}\t{}\t", id.scan)?;
     write_mass(writer, exp_mass)?;
     writer.write_all(b"\t")?;
     write_mass(writer, calc_mass)?;
-    write!(writer, "\t{}\t", spec_id_run(&ctx.spec_id))?;
-    write_double(writer, mass)?;
+    write!(writer, "\t{}\t", spec_id_run(id.stem))?;
+    write_double(writer, exp_mass)?;
     write!(writer, "\t{raw_score}")?;
     write!(writer, "\t{isotope_error}\t{peplen}\t")?;
     write_double(writer, dm)?;
@@ -584,17 +655,12 @@ fn write_psm_row<W: Write>(
     let (enz_n, enz_c, enz_int) = enzyme_features(cand, params.enzyme, &params.extra_enzymes);
     write!(writer, "\t{enz_n}\t{enz_c}\t{enz_int}")?;
 
-    let _ = matched_ion_ratio;
-    let features = psm_feature_values(psm, rank);
+    let features = psm_feature_values(psm, id.rank);
     debug_assert_eq!(features[0].0, "RankScore");
     debug_assert_eq!(features[1].0, "isotope_error");
     for &(_name, value, fmt) in &features[2..] {
         writer.write_all(b"\t")?;
-        match fmt {
-            FeatureFmt::Int => write!(writer, "{}", value.round() as i64)?,
-            FeatureFmt::Fixed6 => write!(writer, "{value:.6}")?,
-            FeatureFmt::Double => write_double(writer, value)?,
-        }
+        write_feature_value(writer, value, fmt)?;
     }
 
     if params.open_search.is_some() {
@@ -616,11 +682,7 @@ fn write_psm_row<W: Write>(
     }
 
     write!(writer, "\t{}", cand.peptide)?;
-    for &cidx in &psm.candidate_idxs {
-        let cand_for_acc = &candidates[cidx as usize];
-        let accession = crate::rows::resolve_accession(cand_for_acc, search_index);
-        write!(writer, "\t{accession}")?;
-    }
+    write_accessions(writer, &psm.candidate_idxs, candidates, search_index)?;
     writeln!(writer)
 }
 
@@ -644,7 +706,7 @@ pub(crate) fn exp_mass_text(precursor_mz: f64, charge: u8) -> String {
     String::from_utf8(out).expect("ASCII mass")
 }
 
-fn write_mass<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
+pub(crate) fn write_mass<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
     if !v.is_finite() || v == 0.0 {
         return writer.write_all(b"0");
     }
@@ -657,7 +719,7 @@ fn write_mass<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
     write_trim_fixed(writer, &buf[..len])
 }
 
-fn write_double<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
+pub(crate) fn write_double<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
     if v.is_nan() || v.is_infinite() || v == 0.0 {
         return writer.write_all(b"0");
     }
@@ -683,9 +745,11 @@ fn write_double<W: Write>(writer: &mut W, v: f64) -> io::Result<()> {
     }
 }
 
-fn write_trim_fixed<W: Write>(writer: &mut W, s: &[u8]) -> io::Result<()> {
+/// `s` without the trailing zeros of its fraction, and without the point when no fraction is
+/// left; `s` unchanged when it has no decimal point.
+fn trim_fraction(s: &[u8]) -> &[u8] {
     if !s.contains(&b'.') {
-        return writer.write_all(s);
+        return s;
     }
     let mut end = s.len();
     while end > 0 && s[end - 1] == b'0' {
@@ -694,7 +758,11 @@ fn write_trim_fixed<W: Write>(writer: &mut W, s: &[u8]) -> io::Result<()> {
     if end > 0 && s[end - 1] == b'.' {
         end -= 1;
     }
-    writer.write_all(&s[..end])
+    &s[..end]
+}
+
+fn write_trim_fixed<W: Write>(writer: &mut W, s: &[u8]) -> io::Result<()> {
+    writer.write_all(trim_fraction(s))
 }
 
 fn write_trim_scientific<W: Write>(writer: &mut W, s: &[u8]) -> io::Result<()> {
@@ -705,19 +773,7 @@ fn write_trim_scientific<W: Write>(writer: &mut W, s: &[u8]) -> io::Result<()> {
     let mantissa = &s[..pos];
     let exp_part = &s[pos + 1..];
 
-    let mantissa_end = if mantissa.contains(&b'.') {
-        let mut end = mantissa.len();
-        while end > 0 && mantissa[end - 1] == b'0' {
-            end -= 1;
-        }
-        if end > 0 && mantissa[end - 1] == b'.' {
-            end -= 1;
-        }
-        end
-    } else {
-        mantissa.len()
-    };
-    writer.write_all(&mantissa[..mantissa_end])?;
+    writer.write_all(trim_fraction(mantissa))?;
 
     let exp_str = std::str::from_utf8(exp_part).unwrap_or("0");
     let exp_val: i32 = exp_str.parse().unwrap_or(0);

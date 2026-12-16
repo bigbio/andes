@@ -306,9 +306,9 @@ fn staging_replaces_a_link_to_another_file() {
     );
     std::fs::write(&a, "a").unwrap();
     std::fs::write(&b, "b").unwrap();
-    stage(&a, &at).unwrap();
-    stage(&a, &at).unwrap();
-    stage(&b, &at).unwrap();
+    link(&a, &at).unwrap();
+    link(&a, &at).unwrap();
+    link(&b, &at).unwrap();
     assert_eq!(std::fs::read_to_string(&at).unwrap(), "b");
 }
 

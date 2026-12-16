@@ -250,6 +250,29 @@ pub(crate) enum CohortCommand {
     /// step, writes the marker <root>/.done/search:<run>. A search that is already finished
     /// with the same settings is kept.
     Search(CohortSearchArgs),
+    /// Run one group unit of a plan: rescore, tmt-finalize, library, extract, lfq-finalize, inference or xl-fdr
+    ///
+    /// Checks that the units it needs have finished and left their outputs, runs the unit's
+    /// andes commands with the flags the plan derives (database, enzyme and modifications
+    /// from the group's runs), each one's output in <root>/groups/<group>/logs/<unit>.log,
+    /// and, as its last step, writes the marker <root>/.done/<unit>.
+    Stage(CohortStageArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct CohortStageArgs {
+    /// The cohort's plan.json, written by `andes cohort plan`
+    #[arg(long, value_name = "PLAN_JSON")]
+    pub(crate) plan: PathBuf,
+    /// The unit to run, as the plan's `units` name it, e.g. rescore:tmt or extract:lfq:<run>
+    #[arg(long, value_name = "ID")]
+    pub(crate) unit: String,
+    /// The cohort root the plan's paths are relative to [default: the plan's output_dir]
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+    /// Worker threads of the unit's commands [default: the unit's size in the plan]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub(crate) threads: Option<u32>,
 }
 
 #[derive(clap::Args, Debug)]

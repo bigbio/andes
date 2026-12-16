@@ -48,7 +48,15 @@ fn tmt_chain() {
     assert_eq!(s.run.as_deref(), Some("a"));
     assert_eq!(s.group, "tmt");
     assert!(s.needs.is_empty());
-    assert!(s.outputs.contains(&PathBuf::from("runs/a/a.pin")));
+    assert_eq!(
+        s.outputs,
+        [
+            PathBuf::from("runs/a/a.pin"),
+            PathBuf::from("runs/a/a.tmt.parquet"),
+            PathBuf::from(".done/search:a")
+        ],
+        "the TMT table tmt-finalize reads, the marker last"
+    );
     assert_eq!(
         s.size,
         Size {
@@ -141,6 +149,21 @@ fn lfq_chain() {
     assert!(unit(&p, "search:a")
         .outputs
         .contains(&PathBuf::from("groups/lfq/quant/a.quant.parquet")));
+    assert_eq!(
+        unit(&p, "library:lfq").outputs,
+        [
+            PathBuf::from("groups/lfq/quant/library.parquet"),
+            PathBuf::from("groups/lfq/quant/alignment.parquet"),
+            PathBuf::from(".done/library:lfq")
+        ]
+    );
+    assert_eq!(
+        unit(&p, "extract:lfq:b").outputs,
+        [
+            PathBuf::from("groups/lfq/quant/b.extract.parquet"),
+            PathBuf::from(".done/extract:lfq:b")
+        ]
+    );
 }
 
 #[test]
@@ -153,6 +176,13 @@ fn dda_and_xl_chains() {
     let p = plan(&c, d).unwrap();
     assert_eq!(ids(&p), ["search:a", "rescore:dda", "inference:dda"]);
     assert_eq!(unit(&p, "inference:dda").needs, ["rescore:dda"]);
+    assert_eq!(
+        unit(&p, "inference:dda").outputs,
+        [
+            PathBuf::from("groups/dda/dda.pg.parquet"),
+            PathBuf::from(".done/inference:dda")
+        ]
+    );
 
     let dsso = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
     write(d, "a.sdrf.tsv", &sdrf(&[("a.raw", "10 ppm", dsso)]));
@@ -176,7 +206,7 @@ fn every_unit_has_a_marker() {
         assert!(!p.units.is_empty());
         for u in &p.units {
             let marker = Path::new(".done").join(&u.id);
-            assert!(u.outputs.contains(&marker), "{u:?}");
+            assert_eq!(u.outputs.last(), Some(&marker), "{u:?}");
         }
     }
 }

@@ -5,6 +5,7 @@
 //! writes the plan as JSON. It searches nothing; a job array or the pipeline runs the plan.
 
 pub(crate) mod command;
+pub(crate) mod stage;
 pub(crate) mod units;
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -135,11 +135,15 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
             .position(|x| *x == r.run)
             .ok_or_else(|| format!("group {} does not list its run {}", g.name, r.run))?;
         let mut outputs: Vec<PathBuf> = g.inputs.get(k).cloned().into_iter().collect();
-        if matches!(r.kind, Kind::Lfq | Kind::Label) {
-            let quant = g.dir.join("quant");
-            for t in ["ms1", "ms2", "quant"] {
-                outputs.push(quant.join(format!("{}.{t}.parquet", r.run)));
+        match r.kind {
+            Kind::Lfq | Kind::Label => {
+                let quant = g.dir.join("quant");
+                for t in ["ms1", "ms2", "quant"] {
+                    outputs.push(quant.join(format!("{}.{t}.parquet", r.run)));
+                }
             }
+            Kind::Tmt => outputs.push(r.dir.join(format!("{}.tmt.parquet", r.run))),
+            Kind::Dda | Kind::Xl => {}
         }
         out.push(unit(
             search_id(&r.run),
@@ -166,13 +170,14 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
                 let mut ids = Vec::new();
                 for r in &g.runs {
                     let id = format!("{name}:{}:{r}", g.name);
+                    let table = g.dir.join("quant").join(format!("{r}.extract.parquet"));
                     out.push(unit(
                         id.clone(),
                         kind,
                         &g.name,
                         Some(r),
                         before.clone(),
-                        Vec::new(),
+                        vec![table],
                     ));
                     ids.push(id);
                 }
@@ -285,7 +290,8 @@ fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String>
     Ok(args)
 }
 
-/// The files a group stage writes besides its marker.
+/// The files a group stage writes besides its marker; an extract unit's table is added
+/// where its run is known.
 fn stage_outputs(g: &PlannedGroup, kind: UnitKind) -> Vec<PathBuf> {
     let file = |suffix: &str| g.dir.join(format!("{}{suffix}", g.name));
     match kind {
@@ -308,9 +314,12 @@ fn stage_outputs(g: &PlannedGroup, kind: UnitKind) -> Vec<PathBuf> {
                     .map(move |s| file(&format!(".{p}{s}")))
             })
             .collect(),
-        UnitKind::Search | UnitKind::Library | UnitKind::Extract | UnitKind::Inference => {
-            Vec::new()
-        }
+        UnitKind::Library => [output::library::LIBRARY_FILE, output::library::ALIGNMENT_FILE]
+            .iter()
+            .map(|f| g.dir.join("quant").join(f))
+            .collect(),
+        UnitKind::Inference => vec![file(".pg.parquet")],
+        UnitKind::Search | UnitKind::Extract => Vec::new(),
     }
 }
 

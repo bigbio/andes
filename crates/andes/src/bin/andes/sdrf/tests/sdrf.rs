@@ -690,3 +690,27 @@ fn a_split_family_reaches_the_search_whatever_sets_the_crosslinkers() {
     assert_eq!(run(&[]).sdrf_xl_files, files);
     assert_eq!(run(&["--xl", "DSS; DSS-d4"]).sdrf_xl_files, files);
 }
+
+#[test]
+fn acquisition_method_is_read_by_accession_or_name_and_splits_settings_groups() {
+    let h = &[
+        "source name",
+        "comment[data file]",
+        "Comment[proteomics data acquisition method]",
+    ];
+    let rows: &[&[&str]] = &[
+        &[
+            "s1",
+            "a.raw",
+            "NT=Data-independent acquisition;AC=PRIDE:0000450",
+        ],
+        &["s2", "b.raw", "AC=PRIDE:0000450"],
+        &["s3", "c.raw", "data-dependent acquisition"],
+        &["s4", "d.raw", "not available"],
+    ];
+    let groups = split(&sdrf(h, rows), Path::new(".")).unwrap();
+    let acq: Vec<Option<Acquisition>> = groups.iter().map(|g| g.acquisition).collect();
+    assert_eq!(acq, [Some(Acquisition::Dia), Some(Acquisition::Dda), None]);
+    assert_eq!(groups[0].data_names, ["a.raw", "b.raw"]);
+    assert_eq!(acquisition_of("NT=Selected reaction monitoring").unwrap(), None);
+}

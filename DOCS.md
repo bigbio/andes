@@ -1575,10 +1575,16 @@ shares (database, charge, decoys, FDR).
   `cd sub && andes cohort run cohort.yaml`.
 
 - **Runs.** Each SDRF is read as with `--sdrf`, except that rows which disagree on the
-  protease, modifications, precursor tolerance, dissociation method, label kind or
-  crosslinker are split into settings groups instead of being an error. A run's `args` are the
+  protease, modifications, precursor tolerance, dissociation method, label kind,
+  crosslinker or acquisition method are split into settings groups instead of being an error. A run's `args` are the
   search flags its settings give, with the precedence `cohort.overrides > config section >
   SDRF`; a key the config sets is left out of `args`, so the runner's `--config` applies it.
+  The plan adds to every run `--index-cache-dir` (`cohort.index_cache_dir`, default `index`
+  in the output folder; none when only the config's `search.index_cache_dir` is set) and
+  `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` run
+  `--quant-dir groups/<group>/quant`.
+- **Paths.** A run's `dir`, a group's `dir` and `inputs`, and relative `--quant-dir` and
+  `--index-cache-dir` values in `args` are relative to the plan's `output_dir`.
 - **Files.** Each name in `comment[data file]` is found below `data_dir`, or else a converted
   copy with the same stem (`.mzML`, `.mzML.gz`, `.d`, `.d.zip`, ...); two converted copies
   (`x.mzML` and `x.mgf`) are ambiguous, an error, and a link whose target is missing is not a
@@ -1607,14 +1613,15 @@ shares (database, charge, decoys, FDR).
   not its group, so projects with different settings are pooled. Each group lists the
   stages it runs after the searches: `percolator > inference` (`dda`), then `quant` (`lfq`,
   `label`) or `tmt-quant` (`tmt`); `xl-fdr` for crosslinking.
-- **Checks.** Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
+- **Checks.** An SDRF whose `comment[proteomics data acquisition method]` is data-independent
+  acquisition is an error (analyse DIA projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
   crosslinker accessions, a key given twice in one cell, overrides or exclusions naming a
   project not listed, invalid override values or SDRF precursor tolerances, duplicate run names
   and empty data files (an interrupted download) are errors; every missing data file is listed; an SDRF that splits into several settings groups,
   or that gives no precursor tolerance, is a warning.
 
-On a cluster, a job array can run `andes` once per entry in `runs`: link the entry's `file`
-into its `dir` as `stage_as` (`ln -s <file> <dir>/<stage_as>`, so the spectrum's stem is the
+On a cluster, a job array can run `andes` once per entry in `runs`, in the plan's
+`output_dir`: link the entry's `file` into its `dir` as `stage_as` (`ln -s <file> <dir>/<stage_as>`, so the spectrum's stem is the
 run name), then run `andes --config cohort.yaml --spectrum <dir>/<stage_as> --output-pin
 <dir>/<run>.pin` with the entry's `args`; then each group's stages over its `inputs`
 (for `xl`, once per project: `andes cohort xl-fdr <the project's inputs> --output

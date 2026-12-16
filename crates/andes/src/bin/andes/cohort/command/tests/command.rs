@@ -553,3 +553,61 @@ fn the_cohort_reports_each_named_linker_only_when_two_are_named() {
         "the unnamed CSM counts towards the pooled q-values but towards no linker"
     );
 }
+
+#[test]
+fn the_runner_joins_plan_paths_to_the_cohort_root() {
+    let run = cohort::PlannedRun {
+        run: "A.r1".into(),
+        project: "A".into(),
+        sdrf: PathBuf::from("a.sdrf.tsv"),
+        file: PathBuf::from("r1.raw"),
+        dir: PathBuf::from("runs/A.r1"),
+        stage_as: "A.r1.raw".into(),
+        kind: cohort::Kind::Lfq,
+        group: "lfq".into(),
+        args: [
+            "--lfq",
+            "--quant-dir",
+            "groups/lfq/quant",
+            "--index-cache-dir",
+            "/shared/index",
+            "--predict",
+            "rt,ms2",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect(),
+    };
+    let plan = Plan {
+        cohort: "c".into(),
+        output_dir: PathBuf::from("/root"),
+        runs: vec![run],
+        groups: vec![cohort::PlannedGroup {
+            name: "lfq".into(),
+            kind: cohort::Kind::Lfq,
+            stages: cohort::Kind::Lfq.stages(),
+            projects: vec!["A".into()],
+            runs: vec!["A.r1".into()],
+            dir: PathBuf::from("groups/lfq"),
+            inputs: vec![PathBuf::from("runs/A.r1/A.r1.pin")],
+        }],
+        warnings: Vec::new(),
+    };
+    let p = rooted(plan);
+    assert_eq!(p.runs[0].dir, Path::new("/root/runs/A.r1"));
+    assert_eq!(
+        p.runs[0].args,
+        [
+            "--lfq",
+            "--quant-dir",
+            "/root/groups/lfq/quant",
+            "--index-cache-dir",
+            "/shared/index",
+            "--predict",
+            "rt,ms2"
+        ]
+    );
+    assert_eq!(p.groups[0].dir, Path::new("/root/groups/lfq"));
+    assert_eq!(p.groups[0].inputs, [Path::new("/root/runs/A.r1/A.r1.pin")]);
+    assert_eq!(planned_outputs(&p, &p.runs[0]).len(), 1);
+}

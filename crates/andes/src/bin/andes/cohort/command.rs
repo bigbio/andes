@@ -148,6 +148,37 @@ fn fingerprint(
     ))
 }
 
+/// Flags of a run whose relative path values are relative to the plan's `output_dir`.
+const ROOTED_FLAGS: [&str; 2] = ["--quant-dir", "--index-cache-dir"];
+
+/// The plan with its run and group paths, and the relative values of [`ROOTED_FLAGS`], joined
+/// to its `output_dir`, for a runner that does not work in the cohort root.
+fn rooted(mut plan: Plan) -> Plan {
+    let root = plan.output_dir.clone();
+    for r in &mut plan.runs {
+        r.dir = root.join(&r.dir);
+        let mut k = 0;
+        while k + 1 < r.args.len() {
+            if ROOTED_FLAGS.contains(&r.args[k].as_str()) {
+                let v = PathBuf::from(&r.args[k + 1]);
+                if v.is_relative() {
+                    r.args[k + 1] = root.join(v).display().to_string();
+                }
+                k += 2;
+            } else {
+                k += 1;
+            }
+        }
+    }
+    for g in &mut plan.groups {
+        g.dir = root.join(&g.dir);
+        for p in &mut g.inputs {
+            *p = root.join(&*p);
+        }
+    }
+    plan
+}
+
 /// The outputs the plan's groups read from a run's folder.
 fn planned_outputs<'a>(plan: &'a Plan, r: &cohort::PlannedRun) -> Vec<&'a PathBuf> {
     plan.groups
@@ -265,6 +296,7 @@ fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
     let plan = load_plan(&config)?;
     report(&plan);
     write_plan(&plan, &plan.output_dir.join("plan.json"))?;
+    let plan = rooted(plan);
     let exe = std::env::current_exe()?;
     let cfg = RunConfig::load(&config)?;
     let n = plan.runs.len();

@@ -293,11 +293,17 @@ fn resolve(
     let xl_over = ov.and_then(|o| o.xl.as_ref());
     let mut xl_sdrf = Vec::new();
     let mut ok = true;
-    if s.acquisition == Some(Acquisition::Dia) {
+    let dia = if s.acquisition == Some(Acquisition::Dia) {
+        Some(format!("{} is DIA", part.sdrf.display()))
+    } else if sc.dia == Some(true) {
+        Some("the config sets search.dia".to_string())
+    } else {
+        None
+    };
+    if let Some(why) = dia {
         problems.errors.push(format!(
-            "{p}: {} is DIA (data-independent acquisition); andes cohorts search DDA data, \
-             analyse DIA projects with quantmsdiann or exclude {p}",
-            part.sdrf.display()
+            "{p}: {why} (data-independent acquisition); andes cohorts search DDA data, analyse \
+             DIA projects with quantmsdiann or exclude {p}"
         ));
         ok = false;
     }
@@ -897,15 +903,16 @@ fn part_files(
 }
 
 /// The search flags the plan sets for a run beyond its own settings, written once the run's
-/// group is final: `--quant-dir groups/<group>/quant` for label-free runs, the shared
-/// `--index-cache-dir` (none when the config file sets `search.index_cache_dir` and the cohort
-/// section does not), and `--predict rt,ms2` unless the config file sets `rescoring.predict`.
+/// group is final: `--quant-dir groups/<group>/quant` for label-free and labelled runs, the
+/// shared `--index-cache-dir` (none when the config file sets `search.index_cache_dir` and the
+/// cohort section does not), and `--predict rt,ms2` unless the config file sets
+/// `rescoring.predict`.
 fn plan_flags(r: &mut PlannedRun, cfg: &RunConfig, index_cache: Option<&Path>) {
     let mut push = |flag: &str, v: String| {
         r.args.push(flag.to_string());
         r.args.push(v);
     };
-    if r.kind == Kind::Lfq {
+    if matches!(r.kind, Kind::Lfq | Kind::Label) {
         let quant = Path::new("groups").join(&r.group).join("quant");
         push("--quant-dir", quant.display().to_string());
     }

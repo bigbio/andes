@@ -1581,8 +1581,8 @@ shares (database, charge, decoys, FDR).
   SDRF`; a key the config sets is left out of `args`, so the runner's `--config` applies it.
   The plan adds to every run `--index-cache-dir` (`cohort.index_cache_dir`, default `index`
   in the output folder; none when only the config's `search.index_cache_dir` is set) and
-  `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` run
-  `--quant-dir groups/<group>/quant`.
+  `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` and
+  `label` run `--quant-dir groups/<group>/quant`.
 - **Paths.** A run's `dir`, a group's `dir` and `inputs`, and relative `--quant-dir` and
   `--index-cache-dir` values in `args` are relative to the plan's `output_dir`.
 - **Files.** Each name in `comment[data file]` is found below `data_dir`, or else a converted
@@ -1614,7 +1614,8 @@ shares (database, charge, decoys, FDR).
   stages it runs after the searches: `percolator > inference` (`dda`), then `quant` (`lfq`,
   `label`) or `tmt-quant` (`tmt`); `xl-fdr` for crosslinking.
 - **Checks.** An SDRF whose `comment[proteomics data acquisition method]` is data-independent
-  acquisition is an error (analyse DIA projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
+  acquisition is an error, and so is a config that sets `search.dia: true` (analyse DIA
+  projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
   crosslinker accessions, a key given twice in one cell, overrides or exclusions naming a
   project not listed, invalid override values or SDRF precursor tolerances, duplicate run names
   and empty data files (an interrupted download) are errors; every missing data file is listed; an SDRF that splits into several settings groups,

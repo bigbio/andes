@@ -210,7 +210,7 @@ pub(crate) fn run_stage(
 
 /// [`run_stage`] with the program that runs the commands, so that tests can stub it. The
 /// unit's marker is removed first and written after every command succeeded.
-fn run_with(
+pub(super) fn run_with(
     exe: &Path,
     plan: &Plan,
     plan_file: &Path,
@@ -233,7 +233,7 @@ fn run_with(
         std::fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
     }
     let start = std::time::Instant::now();
-    log::info!(target: "cohort", "stage {}", unit.id);
+    log::debug!(target: "cohort", "stage {}", unit.id);
     let pooled = match unit.kind {
         UnitKind::Rescore => pooled_pin(g, root),
         _ => None,

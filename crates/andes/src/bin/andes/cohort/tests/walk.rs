@@ -1,8 +1,8 @@
 use super::*;
 use crate::cohort::command::write_marker;
+use crate::cohort::plan;
 use crate::cohort::tests::{cfg, sdrf, write};
 use crate::cohort::units::marker;
-use crate::cohort::plan;
 
 /// A DDA cohort of the runs `files` in `d`, planned from a config with a database.
 fn cohort(d: &Path, files: &[&str]) -> Plan {
@@ -47,7 +47,13 @@ fn units_run_after_the_units_they_need() {
     })
     .unwrap();
     assert_eq!(order.len(), p.units.len(), "every unit ran once: {order:?}");
-    assert_eq!(s, Summary { ran: p.units.len(), kept: 0 });
+    assert_eq!(
+        s,
+        Summary {
+            ran: p.units.len(),
+            kept: 0
+        }
+    );
     assert!(order.iter().any(|i| i == "rescore:dda"), "{order:?}");
 }
 
@@ -74,7 +80,13 @@ fn a_second_walk_runs_nothing() {
     assert_eq!(s.ran, p.units.len());
     let mut second = Vec::new();
     let s = walk_again(&p, d, &mut second);
-    assert_eq!(s, Summary { ran: 0, kept: p.units.len() });
+    assert_eq!(
+        s,
+        Summary {
+            ran: 0,
+            kept: p.units.len()
+        }
+    );
     assert!(
         second.iter().all(|i| i.starts_with("search:")),
         "only the searches are asked: {second:?}"
@@ -90,7 +102,11 @@ fn a_rerun_search_reruns_what_needs_it() {
     std::fs::remove_file(d.join(marker("search:A.a"))).unwrap();
     let mut calls = Vec::new();
     let s = walk_again(&p, d, &mut calls);
-    assert_eq!(s.ran, p.units.len() - 1, "all but the other search: {calls:?}");
+    assert_eq!(
+        s.ran,
+        p.units.len() - 1,
+        "all but the other search: {calls:?}"
+    );
     assert_eq!(s.kept, 1);
     assert!(calls.contains(&"rescore:dda".to_string()), "{calls:?}");
 }
@@ -110,7 +126,10 @@ fn a_stage_missing_an_output_runs_again() {
     std::fs::remove_file(d.join(out)).unwrap();
     let mut calls = Vec::new();
     let s = walk_again(&p, d, &mut calls);
-    assert!(s.ran >= 1 && calls.contains(&"rescore:dda".to_string()), "{calls:?}");
+    assert!(
+        s.ran >= 1 && calls.contains(&"rescore:dda".to_string()),
+        "{calls:?}"
+    );
 }
 
 #[test]

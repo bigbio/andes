@@ -597,8 +597,11 @@ fn locate(
 }
 
 /// Resolve a cohort config into a plan. `base` is the directory the config's relative
-/// SDRF paths are read from. Returns the plan, or every error found.
+/// SDRF paths are read from. Returns the plan, or every error found. Every path the plan
+/// records is absolute: a relative `base` is made absolute first, so that the plan does not
+/// depend on the folder `andes` was started in.
 pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
+    let base = &std::path::absolute(base).unwrap_or_else(|_| base.to_path_buf());
     let mut problems = Problems::default();
     let Some(cohort) = &cfg.cohort else {
         problems

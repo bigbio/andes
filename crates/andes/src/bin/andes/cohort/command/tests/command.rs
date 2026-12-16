@@ -578,27 +578,10 @@ fn the_runner_joins_plan_paths_to_the_cohort_root() {
         .map(|s| s.to_string())
         .collect(),
     };
-    let plan = Plan {
-        cohort: "c".into(),
-        output_dir: PathBuf::from("/root"),
-        config: PathBuf::from("/root/c.yaml"),
-        runs: vec![run],
-        groups: vec![cohort::PlannedGroup {
-            name: "lfq".into(),
-            kind: cohort::Kind::Lfq,
-            stages: cohort::Kind::Lfq.stage_names(),
-            projects: vec!["A".into()],
-            runs: vec!["A.r1".into()],
-            dir: PathBuf::from("groups/lfq"),
-            inputs: vec![PathBuf::from("runs/A.r1/A.r1.pin")],
-        }],
-        units: Vec::new(),
-        warnings: Vec::new(),
-    };
-    let p = rooted(plan);
-    assert_eq!(p.runs[0].dir, Path::new("/root/runs/A.r1"));
+    let r = rooted_run(&run, Path::new("/root"));
+    assert_eq!(r.dir, Path::new("/root/runs/A.r1"));
     assert_eq!(
-        p.runs[0].args,
+        r.args,
         [
             "--lfq",
             "--quant-dir",
@@ -609,9 +592,6 @@ fn the_runner_joins_plan_paths_to_the_cohort_root() {
             "rt,ms2"
         ]
     );
-    assert_eq!(p.groups[0].dir, Path::new("/root/groups/lfq"));
-    assert_eq!(p.groups[0].inputs, [Path::new("/root/runs/A.r1/A.r1.pin")]);
-    assert_eq!(planned_outputs(&p, &p.runs[0]).len(), 1);
 }
 
 /// A cohort root with one planned run `A.r1`, a config, and a stub for the search program
@@ -775,8 +755,8 @@ fn a_plan_without_a_config_needs_the_flag() {
 
 #[test]
 fn stage_takes_memory_and_threads_from_its_flags() {
-    use clap::Parser;
     use crate::cohort::units::{Size, Unit, UnitKind};
+    use clap::Parser;
     let mut u = Unit {
         id: "rescore:g".into(),
         kind: UnitKind::Rescore,
@@ -796,17 +776,31 @@ fn stage_takes_memory_and_threads_from_its_flags() {
     assert_eq!((u.size.threads, u.size.memory_gb), (16, 64));
 
     let top = crate::TopCli::try_parse_from([
-        "andes", "cohort", "stage", "--plan", "p.json", "--unit", "rescore:g", "--memory-gb",
+        "andes",
+        "cohort",
+        "stage",
+        "--plan",
+        "p.json",
+        "--unit",
+        "rescore:g",
+        "--memory-gb",
         "96",
     ])
     .unwrap();
-    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Stage(a))) = top.command
-    else {
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Stage(a))) = top.command else {
         panic!("not a cohort stage");
     };
     assert_eq!(a.memory_gb, Some(96));
     assert!(crate::TopCli::try_parse_from([
-        "andes", "cohort", "stage", "--plan", "p", "--unit", "u", "--memory-gb", "0",
+        "andes",
+        "cohort",
+        "stage",
+        "--plan",
+        "p",
+        "--unit",
+        "u",
+        "--memory-gb",
+        "0",
     ])
     .is_err());
 }

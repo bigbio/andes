@@ -7,7 +7,8 @@ use crate::cli::{
     CohortCommand, CohortPlanArgs, CohortRunArgs, CohortSearchArgs, CohortStageArgs,
     CohortXlFdrArgs,
 };
-use crate::cohort::units::Unit;
+use crate::cohort::units::{Unit, UnitKind};
+use crate::cohort::walk::Outcome;
 use crate::cohort::{self, Plan};
 use crate::config::RunConfig;
 use crate::xl::rescoring::{
@@ -29,9 +30,9 @@ pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
 /// The cohort's plan, or every problem logged and an error.
 fn load_plan(config: &Path) -> Result<Plan, Box<dyn Error>> {
     let cfg = RunConfig::load(config)?;
-    let base = config.parent().unwrap_or_else(|| Path::new("."));
     let absolute = std::fs::canonicalize(config)
         .map_err(|e| format!("cannot read {}: {e}", config.display()))?;
+    let base = absolute.parent().unwrap_or_else(|| Path::new("/"));
     match cohort::plan(&cfg, base) {
         Ok(mut p) => {
             p.config = absolute;
@@ -177,22 +178,6 @@ fn rooted_run(run: &cohort::PlannedRun, root: &Path) -> cohort::PlannedRun {
         }
     }
     r
-}
-
-/// The plan with its run and group paths, and the relative values of [`ROOTED_FLAGS`], joined
-/// to its `output_dir`, for a runner that does not work in the cohort root.
-fn rooted(mut plan: Plan) -> Plan {
-    let root = plan.output_dir.clone();
-    for r in &mut plan.runs {
-        *r = rooted_run(r, &root);
-    }
-    for g in &mut plan.groups {
-        g.dir = root.join(&g.dir);
-        for p in &mut g.inputs {
-            *p = root.join(&*p);
-        }
-    }
-    plan
 }
 
 /// The outputs the plan's groups read from a run's folder.
@@ -357,15 +342,20 @@ fn stage(args: CohortStageArgs) -> Result<(), Box<dyn Error>> {
                 plan.units.len()
             )
         })?;
-    if let Some(t) = args.threads {
-        unit.size.threads = t;
-    }
+    with_size(&mut unit, args.threads, args.memory_gb);
     let root = absolute_root(&args.root.unwrap_or_else(|| plan.output_dir.clone()))?;
     cohort::stage::run_stage(&plan, &plan_file, &unit, &root)
 }
 
-/// The unit with the threads and memory the flags give, in place of the plan's.
-fn with_size(_unit: &mut Unit, _threads: Option<u32>, _memory_gb: Option<u32>) {}
+/// The unit's size with the threads and memory the flags give, in place of the plan's.
+fn with_size(unit: &mut Unit, threads: Option<u32>, memory_gb: Option<u32>) {
+    if let Some(t) = threads {
+        unit.size.threads = t;
+    }
+    if let Some(m) = memory_gb {
+        unit.size.memory_gb = m;
+    }
+}
 
 /// A plan written by `andes cohort plan`.
 fn read_plan(path: &Path) -> Result<Plan, Box<dyn Error>> {
@@ -486,7 +476,7 @@ fn search_with(
     }
     cmd.args(&r.args).stdout(log.try_clone()?).stderr(log);
     let start = std::time::Instant::now();
-    log::info!(target: "cohort", "search {}", r.run);
+    log::debug!(target: "cohort", "search {}", r.run);
     let status = cmd
         .status()
         .map_err(|e| format!("{}: cannot start {}: {e}", r.run, exe.display()))?;
@@ -524,91 +514,44 @@ pub(super) fn write_marker(marker: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Plan the cohort, write the plan, and run every unit of it in order: a search per run, then
+/// each group's stages. A unit whose marker and outputs are there, and whose inputs did not
+/// change, is kept.
 fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
     let config = std::fs::canonicalize(&args.config)
         .map_err(|e| format!("cannot read {}: {e}", args.config.display()))?;
     let plan = load_plan(&config)?;
     report(&plan);
-    write_plan(&plan, &plan.output_dir.join("plan.json"))?;
-    let cfg = RunConfig::load(&config)?;
-    let n = plan.runs.len();
-    let mut skipped = 0;
-    let mut searched = 0;
-    for (i, r) in plan.runs.iter().enumerate() {
-        log::info!(target: "cohort", "run {}/{n}: {}", i + 1, r.run);
-        match search_run(&plan, r, &plan.output_dir, &config, args.threads)? {
-            SearchOutcome::Kept => skipped += 1,
-            SearchOutcome::Searched => searched += 1,
+    let plan_file = plan.output_dir.join("plan.json");
+    write_plan(&plan, &plan_file)?;
+    let plan_file = std::fs::canonicalize(&plan_file)
+        .map_err(|e| format!("cannot read {}: {e}", plan_file.display()))?;
+    let root = absolute_root(&plan.output_dir)?;
+    let exe = std::env::current_exe()?;
+    let summary = cohort::walk::walk(&plan, &root, |unit| {
+        if unit.kind != UnitKind::Search {
+            cohort::stage::run_with(&exe, &plan, &plan_file, unit, &root)?;
+            return Ok(Outcome::Ran);
         }
-    }
-    let plan = rooted(plan);
-    if skipped > 0 {
-        log::info!(
-            target: "cohort",
-            "{} of {} runs already searched with the same settings; kept",
-            thousands(skipped),
-            thousands(n)
-        );
-    }
-    if searched > 0 && skipped > 0 {
-        log::info!(
-            target: "cohort",
-            "{} of {} runs searched",
-            thousands(searched),
-            thousands(n)
-        );
-    }
-    let projects: Projects = plan
-        .runs
-        .iter()
-        .map(|r| (r.run.clone(), r.project.clone()))
-        .collect();
-    let mut not_run: Vec<&str> = Vec::new();
-    for g in &plan.groups {
-        for stage in &g.stages {
-            match stage.as_str() {
-                "xl-fdr" => {
-                    std::fs::create_dir_all(&g.dir)
-                        .map_err(|e| format!("cannot create {}: {e}", g.dir.display()))?;
-                    for (project, inputs) in inputs_by_project(&plan, &g.inputs) {
-                        log::info!(
-                            target: "cohort",
-                            "group {}, project {project}: crosslink FDR over {} runs",
-                            g.name,
-                            inputs.len()
-                        );
-                        let run = plan.runs.iter().find(|r| r.project == project);
-                        let db = run.and_then(|r| database_of(r, &cfg, &config));
-                        let decoys = match run {
-                            Some(r) => decoys_of(r, &cfg),
-                            None => DecoyRule::new(None, None),
-                        };
-                        xl_fdr_tables(
-                            &inputs,
-                            &g.dir.join(format!("{}.{project}", g.name)),
-                            &projects,
-                            db.as_deref().map(|d| (d, &decoys)),
-                            crate::cli::default_value::<CohortXlFdrArgs>("rescore_seed").parse()?,
-                        )?;
-                    }
-                }
-                other => {
-                    if !not_run.contains(&other) {
-                        not_run.push(other);
-                    }
-                }
-            }
-        }
-    }
-    if !not_run.is_empty() {
-        log::warn!(
-            target: "cohort",
-            "`andes cohort run` does not yet run the {} stage(s); those groups' runs are searched \
-             and their outputs are in {}",
-            not_run.join(", "),
-            plan.output_dir.join("runs").display()
-        );
-    }
+        let run = plan
+            .runs
+            .iter()
+            .find(|r| Some(&r.run) == unit.run.as_ref())
+            .ok_or_else(|| format!("{}: the plan has no such run", unit.id))?;
+        Ok(
+            match search_with(&exe, &plan, run, &root, &config, args.threads)? {
+                SearchOutcome::Searched => Outcome::Ran,
+                SearchOutcome::Kept => Outcome::Kept,
+            },
+        )
+    })?;
+    log::info!(
+        target: "cohort",
+        "{} units: {} run, {} kept",
+        thousands(summary.ran + summary.kept),
+        thousands(summary.ran),
+        thousands(summary.kept)
+    );
     Ok(())
 }
 

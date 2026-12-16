@@ -63,7 +63,7 @@ pub struct OverrideSearch {
 }
 
 /// The kind of data a run holds; it decides the stages its group runs after the search.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Dda,
@@ -100,12 +100,12 @@ impl Kind {
     }
 
     /// The names of [`Kind::stages`], as the plan lists them.
-    pub fn stage_names(&self) -> Vec<&'static str> {
-        self.stages().iter().map(UnitKind::name).collect()
+    pub fn stage_names(&self) -> Vec<String> {
+        self.stages().iter().map(|k| k.name().to_string()).collect()
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannedRun {
     /// Unique name of the run in the cohort, from the run name template.
     pub run: String,
@@ -128,11 +128,11 @@ pub struct PlannedRun {
     pub args: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct PlannedGroup {
     pub name: String,
     pub kind: Kind,
-    pub stages: Vec<&'static str>,
+    pub stages: Vec<String>,
     pub projects: Vec<String>,
     pub runs: Vec<String>,
     /// The group's output folder, relative to the plan's `output_dir`; its stages write
@@ -143,11 +143,15 @@ pub struct PlannedGroup {
     pub inputs: Vec<PathBuf>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Plan {
     pub cohort: String,
     /// The cohort root, absolute; the run and group paths are relative to it.
     pub output_dir: PathBuf,
+    /// The config the plan was made from, absolute; a unit that runs from the plan reads its
+    /// search settings from it. A plan written before it was recorded has none.
+    #[serde(default)]
+    pub config: PathBuf,
     pub runs: Vec<PlannedRun>,
     pub groups: Vec<PlannedGroup>,
     /// The searches and group stages, in an order that runs each after the units it needs.
@@ -750,6 +754,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
     let mut plan = Plan {
         cohort: cohort_name,
         output_dir,
+        config: PathBuf::new(),
         runs,
         groups,
         units: Vec::new(),

@@ -581,6 +581,7 @@ fn the_runner_joins_plan_paths_to_the_cohort_root() {
     let plan = Plan {
         cohort: "c".into(),
         output_dir: PathBuf::from("/root"),
+        config: PathBuf::from("/root/c.yaml"),
         runs: vec![run],
         groups: vec![cohort::PlannedGroup {
             name: "lfq".into(),
@@ -611,4 +612,163 @@ fn the_runner_joins_plan_paths_to_the_cohort_root() {
     assert_eq!(p.groups[0].dir, Path::new("/root/groups/lfq"));
     assert_eq!(p.groups[0].inputs, [Path::new("/root/runs/A.r1/A.r1.pin")]);
     assert_eq!(planned_outputs(&p, &p.runs[0]).len(), 1);
+}
+
+/// A cohort root with one planned run `A.r1`, a config, and a stub for the search program
+/// that writes the PIN it is asked for, notes each call in `calls` and exits with `code`.
+struct Stub {
+    root: tempfile::TempDir,
+    config: PathBuf,
+    plan: Plan,
+}
+
+impl Stub {
+    fn new() -> Stub {
+        let root = tempfile::tempdir().unwrap();
+        let d = root.path();
+        std::fs::write(d.join("r1.raw"), "spectra").unwrap();
+        let config = d.join("c.yaml");
+        std::fs::write(&config, "search: {threads: 4}\ncohort: {name: one}\n").unwrap();
+        let run = cohort::PlannedRun {
+            run: "A.r1".into(),
+            project: "A".into(),
+            sdrf: d.join("a.sdrf.tsv"),
+            file: d.join("r1.raw"),
+            dir: PathBuf::from("runs/A.r1"),
+            stage_as: "A.r1.raw".into(),
+            kind: cohort::Kind::Tmt,
+            group: "tmt".into(),
+            args: vec!["--predict".into(), "rt,ms2".into()],
+        };
+        let plan = Plan {
+            cohort: "c".into(),
+            output_dir: d.to_path_buf(),
+            config: config.clone(),
+            runs: vec![run],
+            groups: vec![cohort::PlannedGroup {
+                name: "tmt".into(),
+                kind: cohort::Kind::Tmt,
+                stages: cohort::Kind::Tmt.stage_names(),
+                projects: vec!["A".into()],
+                runs: vec!["A.r1".into()],
+                dir: PathBuf::from("groups/tmt"),
+                inputs: vec![PathBuf::from("runs/A.r1/A.r1.pin")],
+            }],
+            units: Vec::new(),
+            warnings: Vec::new(),
+        };
+        Stub { root, config, plan }
+    }
+
+    fn dir(&self) -> &Path {
+        self.root.path()
+    }
+
+    fn marker(&self) -> PathBuf {
+        self.dir().join(".done/search:A.r1")
+    }
+
+    /// A program that writes the PIN and exits with `code`.
+    fn program(&self, name: &str, code: i32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = self.dir().join(name);
+        let script = format!(
+            "#!/bin/sh\necho x >> '{calls}'\nwhile [ $# -gt 0 ]; do\n  \
+             if [ \"$1\" = --output-pin ]; then printf 'pin\\n' > \"$2\"; fi\n  shift\ndone\nexit {code}\n",
+            calls = self.dir().join("calls").display()
+        );
+        std::fs::write(&p, script).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    fn calls(&self) -> usize {
+        std::fs::read_to_string(self.dir().join("calls")).map_or(0, |t| t.lines().count())
+    }
+
+    fn search(&self, exe: &Path) -> Result<SearchOutcome, Box<dyn Error>> {
+        search_with(
+            exe,
+            &self.plan,
+            &self.plan.runs[0],
+            self.dir(),
+            &self.config,
+            None,
+        )
+    }
+}
+
+#[test]
+fn search_writes_marker_last() {
+    let s = Stub::new();
+    let ok = s.program("ok", 0);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    assert!(s.dir().join("runs/A.r1/A.r1.pin").exists());
+    assert!(s.marker().exists());
+    assert!(!s.dir().join(".done/search:A.r1.tmp").exists());
+
+    let s = Stub::new();
+    let bad = s.program("bad", 1);
+    let e = s.search(&bad).unwrap_err().to_string();
+    assert!(e.contains("A.r1"), "{e}");
+    assert!(e.contains("runs/A.r1/andes.log"), "{e}");
+    assert!(
+        s.dir().join("runs/A.r1/A.r1.pin").exists(),
+        "the failed search left its partial PIN"
+    );
+    assert!(!s.marker().exists(), "no marker after a failed search");
+    assert!(!s.dir().join(".done/search:A.r1.tmp").exists());
+}
+
+#[test]
+fn killed_search_is_redone() {
+    let s = Stub::new();
+    let dir = s.dir().join("runs/A.r1");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("A.r1.pin"), "partial").unwrap();
+    let ok = s.program("ok", 0);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    assert_eq!(s.calls(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("A.r1.pin")).unwrap(),
+        "pin\n"
+    );
+    assert!(s.marker().exists());
+}
+
+#[test]
+fn kept_when_unchanged() {
+    let s = Stub::new();
+    let ok = s.program("ok", 0);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Kept);
+    assert_eq!(s.calls(), 1, "a kept search does not run the program");
+    assert!(s.marker().exists());
+
+    std::fs::write(&s.config, "search: {threads: 8}\ncohort: {name: one}\n").unwrap();
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    assert_eq!(s.calls(), 2, "a changed config searches again");
+    assert!(s.marker().exists());
+}
+
+#[test]
+fn a_plan_without_a_config_needs_the_flag() {
+    let s = Stub::new();
+    let mut json = serde_json::to_value(&s.plan).unwrap();
+    json.as_object_mut().unwrap().remove("config");
+    let file = s.dir().join("plan.json");
+    std::fs::write(&file, json.to_string()).unwrap();
+    let args = |config: Option<PathBuf>, run: &str| CohortSearchArgs {
+        plan: file.clone(),
+        run: run.into(),
+        root: None,
+        threads: None,
+        config,
+    };
+    let e = search(args(None, "A.r1")).unwrap_err().to_string();
+    assert!(e.contains("--config"), "{e}");
+    let e = search(args(Some(s.config.clone()), "B.r9"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("B.r9"), "{e}");
 }

@@ -5,12 +5,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Kind, Plan, PlannedGroup, PlannedRun};
 
 /// What a unit does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UnitKind {
     Search,
@@ -24,14 +24,14 @@ pub enum UnitKind {
 }
 
 /// The threads and memory a unit asks for on its first attempt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
     pub threads: u32,
     pub memory_gb: u32,
 }
 
 /// One step of the plan.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Unit {
     pub id: String,
     pub kind: UnitKind,
@@ -42,7 +42,7 @@ pub struct Unit {
     pub size: Size,
     /// The `andes` flags of a group's last stage: the protease its runs share and the union
     /// of their modifications. A pipeline does not read them; the unit runner does.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
 }
 
@@ -102,6 +102,16 @@ const BYTES_PER_GB: f64 = (1u64 << 30) as f64;
 /// The folder, below the plan's `output_dir`, of the markers a finished unit writes.
 const DONE_DIR: &str = ".done";
 
+/// The id of a run's search unit.
+pub fn search_id(run: &str) -> String {
+    format!("search:{run}")
+}
+
+/// A unit's marker, relative to the plan's `output_dir`: the last file the unit writes.
+pub fn marker(id: &str) -> PathBuf {
+    Path::new(DONE_DIR).join(id)
+}
+
 /// The units of a plan: each run's search, then each group's stages in order. A unit needs
 /// the units of the step before it; an extract unit is per run, and the step after it needs
 /// every run's. Each unit's outputs end with its marker `.done/<id>`. Paths are relative to
@@ -132,7 +142,7 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
             }
         }
         out.push(unit(
-            format!("search:{}", r.run),
+            search_id(&r.run),
             UnitKind::Search,
             &g.name,
             Some(&r.run),
@@ -149,7 +159,7 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
                 ));
             }
         }
-        let mut before: Vec<String> = g.runs.iter().map(|r| format!("search:{r}")).collect();
+        let mut before: Vec<String> = g.runs.iter().map(|r| search_id(r)).collect();
         for kind in g.kind.stages() {
             let name = kind.name();
             if kind == UnitKind::Extract {
@@ -205,7 +215,7 @@ fn unit(
     needs: Vec<String>,
     mut outputs: Vec<PathBuf>,
 ) -> Unit {
-    outputs.push(Path::new(DONE_DIR).join(&id));
+    outputs.push(marker(&id));
     Unit {
         id,
         kind,

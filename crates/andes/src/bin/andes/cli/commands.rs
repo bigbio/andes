@@ -244,6 +244,31 @@ pub(crate) enum CohortCommand {
     /// settings, the files they name and its outputs are unchanged, so a rerun searches only
     /// new, failed or changed runs.
     Run(CohortRunArgs),
+    /// Search one run of a plan: the unit a pipeline runs once per run
+    ///
+    /// Searches the run as `andes cohort run` does, in <root>/runs/<run>/, and, as its last
+    /// step, writes the marker <root>/.done/search:<run>. A search that is already finished
+    /// with the same settings is kept.
+    Search(CohortSearchArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct CohortSearchArgs {
+    /// The cohort's plan.json, written by `andes cohort plan`
+    #[arg(long, value_name = "PLAN_JSON")]
+    pub(crate) plan: PathBuf,
+    /// The run to search, as the plan names it
+    #[arg(long, value_name = "RUN")]
+    pub(crate) run: String,
+    /// The cohort root the plan's paths are relative to [default: the plan's output_dir]
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+    /// Worker threads of the search [default: the number of logical CPUs]
+    #[arg(long, value_name = "N")]
+    pub(crate) threads: Option<usize>,
+    /// The config the plan was made from [default: the one the plan records]
+    #[arg(long, value_name = "CONFIG")]
+    pub(crate) config: Option<PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]

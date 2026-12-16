@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use crate::cli::{CohortCommand, CohortPlanArgs, CohortRunArgs, CohortXlFdrArgs};
+use crate::cli::{CohortCommand, CohortPlanArgs, CohortRunArgs, CohortSearchArgs, CohortXlFdrArgs};
 use crate::cohort::{self, Plan};
 use crate::config::RunConfig;
 use crate::xl::rescoring::{
@@ -17,6 +17,7 @@ pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
         CohortCommand::Plan(args) => plan(args),
         CohortCommand::XlFdr(args) => xl_fdr(args),
         CohortCommand::Run(args) => run_cohort(args),
+        CohortCommand::Search(args) => search(args),
     }
 }
 
@@ -290,6 +291,39 @@ fn database_of(r: &cohort::PlannedRun, cfg: &RunConfig, config: &Path) -> Option
     })
 }
 
+/// What `search_run` did with a run.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SearchOutcome {
+    Searched,
+    Kept,
+}
+
+fn search(_args: CohortSearchArgs) -> Result<(), Box<dyn Error>> {
+    Err("not implemented".into())
+}
+
+fn search_run(
+    plan: &Plan,
+    run: &cohort::PlannedRun,
+    root: &Path,
+    config: &Path,
+    threads: Option<usize>,
+) -> Result<SearchOutcome, Box<dyn Error>> {
+    search_with(&std::env::current_exe()?, plan, run, root, config, threads)
+}
+
+/// [`search_run`] with the program that does the search, so that tests can stub it.
+fn search_with(
+    _exe: &Path,
+    _plan: &Plan,
+    _run: &cohort::PlannedRun,
+    _root: &Path,
+    _config: &Path,
+    _threads: Option<usize>,
+) -> Result<SearchOutcome, Box<dyn Error>> {
+    Err("not implemented".into())
+}
+
 fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
     let config = std::fs::canonicalize(&args.config)
         .map_err(|e| format!("cannot read {}: {e}", args.config.display()))?;
@@ -403,7 +437,7 @@ fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
     let mut not_run: Vec<&str> = Vec::new();
     for g in &plan.groups {
         for stage in &g.stages {
-            match *stage {
+            match stage.as_str() {
                 "xl-fdr" => {
                     std::fs::create_dir_all(&g.dir)
                         .map_err(|e| format!("cannot create {}: {e}", g.dir.display()))?;

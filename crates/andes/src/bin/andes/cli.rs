@@ -14,7 +14,7 @@ pub(crate) use crate::cli::parse::{
     parse_unit_fraction, parse_xl,
 };
 pub(crate) use commands::{
-    default_value, CheckDigest, CohortCommand, CohortPlanArgs, CohortRunArgs, CohortXlFdrArgs,
+    default_value, CheckDigest, CohortCommand, CohortPlanArgs, CohortRunArgs, CohortSearchArgs, CohortXlFdrArgs,
     DatabaseCmdArgs, InferenceArgs, ProteinArgs, QuantCommand, QuantExtractArgs, QuantFinalizeArgs,
     QuantLibraryArgs, RescoreArgs,
 };

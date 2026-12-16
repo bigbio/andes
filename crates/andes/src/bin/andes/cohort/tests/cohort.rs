@@ -143,19 +143,16 @@ fn override_replaces_the_sdrf_and_config_keys_win_over_the_sdrf() {
 }
 
 #[test]
-fn other_enzymes_split_the_group_other_linkers_do_not() {
+fn projects_with_other_enzymes_and_linkers_share_the_kind_group() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
     write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", DSSO)]));
     write(d, "b.sdrf.tsv", &sdrf(&[("r2.raw", "10 ppm", DSSO)]));
-    write(d, "c.sdrf.tsv", &sdrf(&[("r3.raw", "10 ppm", DSSO)]));
-    let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n    - {project: C, sdrf: c.sdrf.tsv}\n  overrides:\n    - {project: B, search: {xl: DSBU}}\n    - {project: C, search: {enzyme: lysc}}\n");
+    let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n  overrides:\n    - {project: B, search: {enzyme: lysc, xl: DSBU}}\n");
     let p = plan(&c, d).unwrap();
-    let names: Vec<&str> = p.groups.iter().map(|g| g.name.as_str()).collect();
-    assert_eq!(names, ["xl-1", "xl-2"]);
+    assert_eq!(p.groups.len(), 1);
+    assert_eq!(p.groups[0].name, "xl");
     assert_eq!(p.groups[0].projects, ["A", "B"]);
-    assert_eq!(p.groups[1].projects, ["C"]);
-    assert_eq!(p.groups[1].dir, Path::new("groups/xl-2"));
     assert_ne!(
         p.runs[0].args, p.runs[1].args,
         "each run keeps its own search"

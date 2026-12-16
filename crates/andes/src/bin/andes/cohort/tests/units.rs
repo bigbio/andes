@@ -1,8 +1,7 @@
 use super::*;
-use crate::cohort::tests::{cfg, flag, sdrf, write};
-use crate::cohort::{plan, Kind, PlannedRun};
+use crate::cohort::tests::{cfg, flag, sdrf, write, HEAD};
+use crate::cohort::{plan, Kind};
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 fn two_runs(label: &str) -> (tempfile::TempDir, Plan) {
@@ -210,41 +209,97 @@ fn rescore_memory_follows_the_raw_files() {
     assert_eq!(memory(), 480, "the ceiling");
 }
 
+/// A TMT SDRF of one run per file, trypsin, carbamidomethyl C and one variable modification.
+fn tmt_sdrf(files: &[&str], variable: &str) -> String {
+    let mods = "comment[modification parameters]";
+    let mut s = HEAD.replace(mods, &format!("{mods}\t{mods}"));
+    for f in files {
+        s.push_str(&format!(
+            "\ns\t{f}\tNT=Trypsin;AC=MS:1001251\tNT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed\t\
+             {variable}\t10 ppm\tTMT126\t"
+        ));
+    }
+    s
+}
+
+fn arg<'a>(u: &'a Unit, flag: &str) -> Option<&'a str> {
+    let i = u.args.iter().position(|a| a == flag)?;
+    u.args.get(i + 1).map(String::as_str)
+}
+
 #[test]
-fn mixed_enzymes_split_groups() {
+fn one_tmt_group_takes_the_union_of_the_modifications() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
-    let hla = sdrf(&[("h1.raw", "10 ppm", ""), ("h2.raw", "10 ppm", "")]).replace(
+    let phospho = "NT=Phospho;AC=UNIMOD:21;TA=S,T,Y;MT=Variable";
+    let acetyl = "NT=Acetyl;AC=UNIMOD:1;TA=K;MT=Variable";
+    write(d, "p.sdrf.tsv", &tmt_sdrf(&["p1.raw", "p2.raw"], phospho));
+    write(d, "a.sdrf.tsv", &tmt_sdrf(&["a1.raw"], acetyl));
+    for f in ["p1.raw", "p2.raw", "a1.raw"] {
+        write(d, f, "spectra");
+    }
+    let c = cfg("cohort:\n  sdrfs:\n    - {project: P, sdrf: p.sdrf.tsv}\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+    let p = plan(&c, d).unwrap();
+    let names: Vec<&str> = p.groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["tmt"]);
+    assert_eq!(p.groups[0].projects, ["P", "A"]);
+    assert_ne!(
+        flag(&p.runs[0], "--variable-mods"),
+        flag(&p.runs[2], "--variable-mods"),
+        "each run keeps its own modifications"
+    );
+    let f = unit(&p, "tmt-finalize:tmt");
+    let variable = arg(f, "--variable-mods").unwrap_or_else(|| panic!("{f:?}"));
+    let parts: Vec<&str> = variable.split(", ").collect();
+    assert_eq!(parts.len(), 2, "{variable}");
+    assert!(parts.iter().any(|m| m.contains("Phospho")), "{variable}");
+    assert!(parts.iter().any(|m| m.contains("Acetyl")), "{variable}");
+    let mut sorted = parts.clone();
+    sorted.sort();
+    assert_eq!(parts, sorted, "a deterministic order");
+    let fixed = arg(f, "--fixed-mods").unwrap_or_else(|| panic!("{f:?}"));
+    assert_eq!(fixed.split(", ").count(), 1, "deduplicated: {fixed}");
+    assert_eq!(arg(f, "--enzyme"), flag(&p.runs[0], "--enzyme"));
+    assert!(unit(&p, "search:P.p1").args.is_empty());
+}
+
+#[test]
+fn lfq_projects_with_other_enzymes_are_a_planning_error() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let hla = sdrf(&[("h1.raw", "10 ppm", "")]).replace(
         "NT=Trypsin;AC=MS:1001251",
         "NT=unspecific cleavage;AC=MS:1001956",
     );
     write(d, "hla.sdrf.tsv", &hla);
-    write(
-        d,
-        "lfq.sdrf.tsv",
-        &sdrf(&[("t1.raw", "10 ppm", ""), ("t2.raw", "10 ppm", "")]),
-    );
-    for f in ["h1.raw", "h2.raw", "t1.raw", "t2.raw"] {
-        write(d, f, "spectra");
-    }
+    write(d, "lfq.sdrf.tsv", &sdrf(&[("t1.raw", "10 ppm", "")]));
+    write(d, "h1.raw", "spectra");
+    write(d, "t1.raw", "spectra");
     let c = cfg("cohort:\n  sdrfs:\n    - {project: HLA, sdrf: hla.sdrf.tsv}\n    - {project: T, sdrf: lfq.sdrf.tsv}\n");
+    let e = plan(&c, d).unwrap_err().errors;
+    let m: Vec<&String> = e.iter().filter(|m| m.contains("enzyme")).collect();
+    assert_eq!(m.len(), 1, "{e:?}");
+    for want in ["HLA", "T:", "nonspecific", "trypsin", "lfq"] {
+        assert!(m[0].contains(want), "{want}: {}", m[0]);
+    }
+}
+
+#[test]
+fn lfq_projects_share_the_lfq_group_and_its_quant_dir() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "a.sdrf.tsv", &sdrf(&[("a1.raw", "10 ppm", "")]));
+    write(d, "b.sdrf.tsv", &sdrf(&[("b1.raw", "20 ppm", "")]));
+    write(d, "a1.raw", "spectra");
+    write(d, "b1.raw", "spectra");
+    let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n");
     let p = plan(&c, d).unwrap();
     let names: Vec<&str> = p.groups.iter().map(|g| g.name.as_str()).collect();
-    assert_eq!(names, ["lfq-1", "lfq-2"]);
-    assert_eq!(p.groups[0].projects, ["HLA"]);
-    assert_eq!(p.groups[1].projects, ["T"]);
-    for g in &p.groups {
-        let members: Vec<&PlannedRun> = p.runs.iter().filter(|r| r.group == g.name).collect();
-        assert_eq!(members.len(), 2);
-        let enzymes: BTreeSet<Option<&str>> = members.iter().map(|r| flag(r, "--enzyme")).collect();
-        assert_eq!(enzymes.len(), 1, "{}: {enzymes:?}", g.name);
-        let quant = format!("groups/{}/quant", g.name);
-        for r in &members {
-            assert_eq!(flag(r, "--quant-dir"), Some(quant.as_str()), "{r:?}");
-        }
+    assert_eq!(names, ["lfq"]);
+    for r in &p.runs {
+        assert_eq!(flag(r, "--quant-dir"), Some("groups/lfq/quant"), "{r:?}");
     }
-    assert_eq!(flag(&p.runs[2], "--quant-dir"), Some("groups/lfq-2/quant"));
-    assert!(ids(&p).contains(&"lfq-finalize:lfq-2"), "{:?}", ids(&p));
+    assert!(ids(&p).contains(&"lfq-finalize:lfq"), "{:?}", ids(&p));
 }
 
 #[test]

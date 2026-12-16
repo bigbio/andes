@@ -212,27 +212,13 @@ impl Resolved {
         a
     }
 
-    /// The key of the FDR group: the kind of data and the settings the group's stages must
-    /// share (protease, fixed and variable modifications). Runs that differ only in
-    /// tolerance, crosslinker or instrument are one pooled list with one FDR. The database
-    /// is the config's, one for every run, so it does not split groups.
-    fn group_key(&self) -> GroupKey {
-        GroupKey {
-            kind: self.kind.clone(),
-            enzyme: self.enzyme.clone(),
-            fixed_mods: self.fixed_mods.clone(),
-            variable_mods: self.variable_mods.clone(),
-        }
+    /// The key of the FDR group: the kind of data alone. Runs of one kind are one pooled
+    /// list with one FDR, whatever their modifications, crosslinker or instrument; those only
+    /// set each run's search. The group's last stage reads the union of its runs'
+    /// modifications, and its runs must share one protease (see [`units::units`]).
+    fn group_key(&self) -> Kind {
+        self.kind.clone()
     }
-}
-
-/// What the runs of one FDR group share; see [`Resolved::group_key`].
-#[derive(Debug, Clone, PartialEq)]
-struct GroupKey {
-    kind: Kind,
-    enzyme: Option<String>,
-    fixed_mods: Option<Vec<String>>,
-    variable_mods: Option<Vec<String>>,
 }
 
 /// A modification list as the `--fixed-mods` / `--variable-mods` value; an empty list is the
@@ -661,8 +647,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
     }
 
     let mut runs: Vec<PlannedRun> = Vec::new();
-    let mut keys: Vec<GroupKey> = Vec::new();
-    let mut group_of: Vec<usize> = Vec::new();
+    let mut keys: Vec<(Kind, String)> = Vec::new();
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut owner: BTreeMap<PathBuf, String> = BTreeMap::new();
     for part in &parts {
@@ -686,11 +671,12 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             continue;
         };
         let key = r.group_key();
-        let group = match keys.iter().position(|k| *k == key) {
-            Some(g) => g,
+        let group = match keys.iter().find(|(k, _)| *k == key) {
+            Some((_, g)) => g.clone(),
             None => {
-                keys.push(key);
-                keys.len() - 1
+                let g = key.name().to_string();
+                keys.push((key, g.clone()));
+                g
             }
         };
         let args = r.args();
@@ -742,19 +728,14 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
                 sdrf: part.sdrf.clone(),
                 file: file.clone(),
                 kind: r.kind.clone(),
-                group: String::new(),
+                group: group.clone(),
                 args: args.clone(),
             });
-            group_of.push(group);
         }
     }
 
     if !problems.errors.is_empty() {
         return Err(problems);
-    }
-    let keys = group_names(&keys);
-    for (r, &g) in runs.iter_mut().zip(&group_of) {
-        r.group = keys[g].1.clone();
     }
     let groups = plan_groups(&keys, &runs);
     let index_cache = cohort.index_cache_dir.as_deref().map(abs).or_else(|| {
@@ -784,25 +765,6 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         }
     }
     Ok(plan)
-}
-
-/// Each group's kind and name: the kind's name when the kind has one group, else
-/// `<kind>-<n>`, numbered from 1 in order of first appearance.
-fn group_names(keys: &[GroupKey]) -> Vec<(Kind, String)> {
-    let mut seen: BTreeMap<Kind, usize> = BTreeMap::new();
-    keys.iter()
-        .map(|k| {
-            let total = keys.iter().filter(|o| o.kind == k.kind).count();
-            let n = seen.entry(k.kind.clone()).or_insert(0);
-            *n += 1;
-            let name = if total == 1 {
-                k.kind.name().to_string()
-            } else {
-                format!("{}-{n}", k.kind.name())
-            };
-            (k.kind.clone(), name)
-        })
-        .collect()
 }
 
 /// The error for a project with DIA data, which andes cohorts do not search.

@@ -40,6 +40,10 @@ pub struct Unit {
     pub needs: Vec<String>,
     pub outputs: Vec<PathBuf>,
     pub size: Size,
+    /// The `andes` flags of a group's last stage: the protease its runs share and the union
+    /// of their modifications. A pipeline does not read them; the unit runner does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
 }
 
 impl UnitKind {
@@ -206,6 +210,7 @@ fn unit(
         needs,
         outputs,
         size: kind.size(),
+        args: Vec::new(),
     }
 }
 

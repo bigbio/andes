@@ -293,20 +293,6 @@ fn resolve(
     let xl_over = ov.and_then(|o| o.xl.as_ref());
     let mut xl_sdrf = Vec::new();
     let mut ok = true;
-    let dia = if s.acquisition == Some(Acquisition::Dia) {
-        Some(format!("{} is DIA", part.sdrf.display()))
-    } else if sc.dia == Some(true) {
-        Some("the config sets search.dia".to_string())
-    } else {
-        None
-    };
-    if let Some(why) = dia {
-        problems.errors.push(format!(
-            "{p}: {why} (data-independent acquisition); andes cohorts search DDA data, analyse \
-             DIA projects with quantmsdiann or exclude {p}"
-        ));
-        ok = false;
-    }
     if let Some(t) = &precursor_tol {
         if let Err(e) = crate::parse_precursor_tol(t) {
             problems.errors.push(format!(
@@ -635,6 +621,15 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         .unwrap_or_else(|| base.join(&cohort_name));
 
     let parts = read_parts(cohort, base, &mut problems);
+    if cfg.search.dia == Some(true) {
+        for s in cohort
+            .sdrfs
+            .iter()
+            .filter(|s| !cohort.exclude.contains(&s.project))
+        {
+            problems.errors.push(dia_error(&s.project, "the config sets search.dia"));
+        }
+    }
 
     let mut runs: Vec<PlannedRun> = Vec::new();
     let mut keys: Vec<(Kind, String)> = Vec::new();
@@ -646,6 +641,17 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             .iter()
             .find(|o| o.project == part.project)
             .map(|o| &o.search);
+        if part.settings.acquisition == Some(Acquisition::Dia) {
+            let not_dia = |q: &Part| q.settings.acquisition != Some(Acquisition::Dia);
+            let mixed = parts.iter().any(|q| q.sdrf == part.sdrf && not_dia(q));
+            let why = if mixed {
+                format!("{} has {} DIA rows", part.sdrf.display(), part.settings.rows)
+            } else {
+                format!("{} is DIA", part.sdrf.display())
+            };
+            problems.errors.push(dia_error(&part.project, &why));
+            continue;
+        }
         let Some(r) = resolve(part, ov, cfg, &mut problems) else {
             continue;
         };
@@ -726,6 +732,14 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         groups,
         warnings: problems.warnings,
     })
+}
+
+/// The error for a project with DIA data, which andes cohorts do not search.
+fn dia_error(project: &str, why: &str) -> String {
+    format!(
+        "{project}: {why} (data-independent acquisition); andes cohorts search DDA data, analyse \
+         DIA projects with quantmsdiann or exclude {project}"
+    )
 }
 
 /// The projects `cohort.sdrfs` lists, in order; duplicate projects, and `exclude` or `overrides`

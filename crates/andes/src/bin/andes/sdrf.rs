@@ -37,6 +37,8 @@ pub struct SdrfSettings {
     /// The `comment[proteomics data acquisition method]` of the rows; `None` when the column
     /// is absent or names neither data-dependent nor data-independent acquisition.
     pub acquisition: Option<Acquisition>,
+    /// The number of SDRF rows these settings come from.
+    pub rows: usize,
     /// The cross-linkers each input file's rows declare: the file name the SDRF first gives
     /// for it and the linkers, in the order the files first appear. Files are told apart by
     /// the stem of their path, the key [`apply`] matches `--spectrum` inputs to the SDRF by, so
@@ -282,6 +284,7 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
         dissociation: first.dissociation.as_deref().and_then(dissociation_of),
         xl: linkers,
         acquisition: first.acquisition,
+        rows: rows.len(),
         xl_files,
     })
 }
@@ -701,21 +704,60 @@ fn quant_of(labels: &BTreeSet<String>, mods: &[ModParam]) -> Result<Option<Quant
     }
 }
 
-/// The acquisition an SDRF cell names, by its PRIDE accession, else by its name; `None` for
-/// any other method.
+/// PRIDE accessions of data-independent acquisition (PRIDE:0000450) and its sub-methods:
+/// SWATH MS, MSE, HDMSE, PAcIFIC, all-ion fragmentation, SONAR and diaPASEF.
+const DIA_ACCESSIONS: &[&str] = &[
+    "PRIDE:0000450",
+    "PRIDE:0000447",
+    "PRIDE:0000451",
+    "PRIDE:0000452",
+    "PRIDE:0000453",
+    "PRIDE:0000454",
+    "PRIDE:0000462",
+    "PRIDE:0000650",
+];
+
+/// Names of data-independent acquisition and its sub-methods, lower case.
+const DIA_NAMES: &[&str] = &[
+    "data-independent acquisition",
+    "swath ms",
+    "mse",
+    "hdmse",
+    "pacific",
+    "all-ion fragmentation",
+    "sonar",
+    "diapasef",
+];
+
+/// The acquisition an SDRF cell names, by its PRIDE accession, else by its name: DIA or one of
+/// its sub-methods, a name holding `swath` or `diapasef`, or `dia` as a word; DDA by
+/// `PRIDE:0000627` or its name. `None` for any other method.
 fn acquisition_of(v: &str) -> Result<Option<Acquisition>, String> {
     let kv = key_values(v)?;
-    let by_accession = match kv.get("AC").map(|a| a.to_ascii_uppercase()).as_deref() {
-        Some("PRIDE:0000450") => Some(Acquisition::Dia),
-        Some("PRIDE:0000627") => Some(Acquisition::Dda),
-        _ => None,
+    let accession = kv.get("AC").map(|a| a.to_ascii_uppercase());
+    match accession.as_deref() {
+        Some(a) if DIA_ACCESSIONS.contains(&a) => return Ok(Some(Acquisition::Dia)),
+        Some("PRIDE:0000627") => return Ok(Some(Acquisition::Dda)),
+        _ => {}
+    }
+    let Some(name) = kv.get("NT").map(|n| n.trim().to_ascii_lowercase()) else {
+        return Ok(None);
     };
-    let by_name = match kv.get("NT").map(|n| n.to_ascii_lowercase()).as_deref() {
-        Some("data-independent acquisition") => Some(Acquisition::Dia),
-        Some("data-dependent acquisition") => Some(Acquisition::Dda),
-        _ => None,
-    };
-    Ok(by_accession.or(by_name))
+    let words: Vec<&str> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let dia = DIA_NAMES.contains(&name.as_str())
+        || name.contains("swath")
+        || name.contains("diapasef")
+        || words.contains(&"dia");
+    Ok(if dia {
+        Some(Acquisition::Dia)
+    } else if name == "data-dependent acquisition" || name == "dda" {
+        Some(Acquisition::Dda)
+    } else {
+        None
+    })
 }
 
 fn dissociation_of(v: &str) -> Option<ActivationMethod> {

@@ -1613,9 +1613,10 @@ shares (database, charge, decoys, FDR).
   not its group, so projects with different settings are pooled. Each group lists the
   stages it runs after the searches: `percolator > inference` (`dda`), then `quant` (`lfq`,
   `label`) or `tmt-quant` (`tmt`); `xl-fdr` for crosslinking.
-- **Checks.** An SDRF whose `comment[proteomics data acquisition method]` is data-independent
-  acquisition is an error, and so is a config that sets `search.dia: true` (analyse DIA
-  projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
+- **Checks.** SDRF rows whose `comment[proteomics data acquisition method]` is data-independent
+  acquisition or one of its sub-methods (diaPASEF, SWATH MS, MSE, HDMSE, PAcIFIC, all-ion
+  fragmentation, SONAR) are an error, one per SDRF settings group, and so is a config that
+  sets `search.dia: true`, once per project (analyse DIA projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
   crosslinker accessions, a key given twice in one cell, overrides or exclusions naming a
   project not listed, invalid override values or SDRF precursor tolerances, duplicate run names
   and empty data files (an interrupted download) are errors; every missing data file is listed; an SDRF that splits into several settings groups,

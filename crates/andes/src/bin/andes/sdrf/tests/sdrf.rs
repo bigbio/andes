@@ -714,3 +714,34 @@ fn acquisition_method_is_read_by_accession_or_name_and_splits_settings_groups() 
     assert_eq!(groups[0].data_names, ["a.raw", "b.raw"]);
     assert_eq!(acquisition_of("NT=Selected reaction monitoring").unwrap(), None);
 }
+
+#[test]
+fn dia_sub_methods_are_dia() {
+    let dia = Some(Acquisition::Dia);
+    for v in [
+        "NT=diaPASEF;AC=PRIDE:0000650",
+        "NT=SWATH MS;AC=PRIDE:0000447",
+        "AC=PRIDE:0000451",
+        "AC=PRIDE:0000452",
+        "AC=PRIDE:0000453",
+        "AC=PRIDE:0000454",
+        "AC=PRIDE:0000462",
+        "SWATH-MS",
+        "swath",
+        "dia-PASEF",
+        "DIA",
+        "NT=MSE",
+        "NT=All-ion fragmentation",
+    ] {
+        assert_eq!(acquisition_of(v).unwrap(), dia, "{v}");
+    }
+    for v in [
+        "NT=Parallel reaction monitoring;AC=PRIDE:0000629",
+        "NT=Selected reaction monitoring;AC=PRIDE:0000630",
+        "NT=PRM;AC=PRIDE:0000463",
+        "media",
+    ] {
+        assert_eq!(acquisition_of(v).unwrap(), None, "{v}");
+    }
+    assert_eq!(acquisition_of("DDA").unwrap(), Some(Acquisition::Dda));
+}

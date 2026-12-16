@@ -473,31 +473,72 @@ fn flag<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
     r.args.get(i + 1).map(String::as_str)
 }
 
+/// An SDRF with a `comment[proteomics data acquisition method]` column: one row per
+/// (data file, acquisition method).
+fn sdrf_acquired(rows: &[(&str, &str)]) -> String {
+    let mut s = format!("{HEAD}\tcomment[proteomics data acquisition method]");
+    for (file, method) in rows {
+        s.push_str(&format!(
+            "\ns\t{file}\tNT=Trypsin;AC=MS:1001251\tNT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed\t\
+             10 ppm\tlabel free sample\t\t{method}"
+        ));
+    }
+    s
+}
+
+/// The errors of planning project A from `text`, its spectrum files written beside it.
+fn plan_errors(d: &Path, text: &str, files: &[&str]) -> Vec<String> {
+    write(d, "a.sdrf.tsv", text);
+    for f in files {
+        write(d, f, "spectra");
+    }
+    let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+    plan(&c, d).unwrap_err().errors
+}
+
+fn dia_errors(e: &[String]) -> Vec<&String> {
+    e.iter()
+        .filter(|m| m.starts_with("A:") && m.contains("DIA") && m.contains("quantmsdiann"))
+        .collect()
+}
+
 #[test]
 fn dia_sdrf_is_a_planning_error() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
-    let text = sdrf(&[("r1.raw", "10 ppm", "")])
-        .replacen(
-            "comment[cross-linker]",
-            "comment[cross-linker]\tcomment[proteomics data acquisition method]",
-            1,
-        )
-        .replace(
-            "label free sample\t",
-            "label free sample\t\tNT=Data-independent acquisition;AC=PRIDE:0000450",
-        );
-    write(d, "a.sdrf.tsv", &text);
-    write(d, "r1.raw", "spectra");
-    let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
-    let e = plan(&c, d).unwrap_err().errors;
-    assert_eq!(
-        e.iter()
-            .filter(|m| m.contains("DIA") && m.contains("quantmsdiann"))
-            .count(),
-        1,
-        "{e:?}"
-    );
+    let text = sdrf_acquired(&[(
+        "r1.raw",
+        "NT=Data-independent acquisition;AC=PRIDE:0000450",
+    )]);
+    let e = plan_errors(d, &text, &["r1.raw"]);
+    let dia = dia_errors(&e);
+    assert_eq!(dia.len(), 1, "{e:?}");
+    assert!(dia[0].contains("a.sdrf.tsv is DIA"), "{e:?}");
+}
+
+#[test]
+fn dia_pasef_and_swath_sdrfs_are_a_planning_error() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    for method in ["NT=diaPASEF;AC=PRIDE:0000650", "NT=SWATH MS;AC=PRIDE:0000447", "SWATH-MS"] {
+        let e = plan_errors(d, &sdrf_acquired(&[("r1.raw", method)]), &["r1.raw"]);
+        assert_eq!(dia_errors(&e).len(), 1, "{method}: {e:?}");
+    }
+}
+
+#[test]
+fn a_mixed_sdrf_is_one_error_for_its_dia_rows() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let text = sdrf_acquired(&[
+        ("r1.raw", "NT=Data-dependent acquisition;AC=PRIDE:0000627"),
+        ("r2.raw", "NT=diaPASEF;AC=PRIDE:0000650"),
+        ("r3.raw", "NT=diaPASEF;AC=PRIDE:0000650"),
+    ]);
+    let e = plan_errors(d, &text, &["r1.raw", "r2.raw", "r3.raw"]);
+    let dia = dia_errors(&e);
+    assert_eq!(dia.len(), 1, "{e:?}");
+    assert!(dia[0].contains("a.sdrf.tsv has 2 DIA rows"), "{e:?}");
 }
 
 #[test]
@@ -556,17 +597,16 @@ fn label_runs_get_quant_dir() {
 fn dia_config_is_a_planning_error() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
-    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    write(
+        d,
+        "a.sdrf.tsv",
+        &sdrf(&[("r1.raw", "10 ppm", ""), ("r2.raw", "20 ppm", "")]),
+    );
     write(d, "r1.raw", "spectra");
+    write(d, "r2.raw", "spectra");
     let c = cfg("search: {dia: true}\ncohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
     let e = plan(&c, d).unwrap_err().errors;
-    assert_eq!(
-        e.iter()
-            .filter(|m| m.starts_with("A:") && m.contains("DIA") && m.contains("quantmsdiann"))
-            .count(),
-        1,
-        "{e:?}"
-    );
+    assert_eq!(dia_errors(&e).len(), 1, "one error for a project of two parts: {e:?}");
 }
 
 #[test]

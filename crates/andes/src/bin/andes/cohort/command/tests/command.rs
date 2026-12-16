@@ -591,6 +591,7 @@ fn the_runner_joins_plan_paths_to_the_cohort_root() {
             dir: PathBuf::from("groups/lfq"),
             inputs: vec![PathBuf::from("runs/A.r1/A.r1.pin")],
         }],
+        units: Vec::new(),
         warnings: Vec::new(),
     };
     let p = rooted(plan);

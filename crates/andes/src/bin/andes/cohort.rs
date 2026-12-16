@@ -5,6 +5,7 @@
 //! writes the plan as JSON. It searches nothing; a job array or the pipeline runs the plan.
 
 pub(crate) mod command;
+pub(crate) mod units;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -138,6 +139,8 @@ pub struct Plan {
     pub output_dir: PathBuf,
     pub runs: Vec<PlannedRun>,
     pub groups: Vec<PlannedGroup>,
+    /// The searches and group stages, in an order that runs each after the units it needs.
+    pub units: Vec<units::Unit>,
     pub warnings: Vec<String>,
 }
 
@@ -730,6 +733,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         output_dir,
         runs,
         groups,
+        units: Vec::new(),
         warnings: problems.warnings,
     })
 }

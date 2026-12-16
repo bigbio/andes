@@ -1,10 +1,10 @@
 use super::*;
 
-const HEAD: &str = "source name\tcomment[data file]\tcomment[cleavage agent details]\t\
+pub(super) const HEAD: &str = "source name\tcomment[data file]\tcomment[cleavage agent details]\t\
                     comment[modification parameters]\tcomment[precursor mass tolerance]\t\
                     comment[label]\tcomment[cross-linker]";
 
-fn sdrf(rows: &[(&str, &str, &str)]) -> String {
+pub(super) fn sdrf(rows: &[(&str, &str, &str)]) -> String {
     let mut s = String::from(HEAD);
     for (file, tol, xl) in rows {
         s.push_str(&format!(
@@ -17,13 +17,13 @@ fn sdrf(rows: &[(&str, &str, &str)]) -> String {
 
 const DSSO: &str = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
 
-fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
+pub(super) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let p = dir.join(name);
     std::fs::write(&p, text).unwrap();
     p
 }
 
-fn cfg(yaml: &str) -> RunConfig {
+pub(super) fn cfg(yaml: &str) -> RunConfig {
     RunConfig::from_yaml_str(yaml).unwrap()
 }
 
@@ -143,16 +143,19 @@ fn override_replaces_the_sdrf_and_config_keys_win_over_the_sdrf() {
 }
 
 #[test]
-fn projects_with_other_enzymes_and_linkers_share_the_kind_group() {
+fn other_enzymes_split_the_group_other_linkers_do_not() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
     write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", DSSO)]));
     write(d, "b.sdrf.tsv", &sdrf(&[("r2.raw", "10 ppm", DSSO)]));
-    let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n  overrides:\n    - {project: B, search: {enzyme: lysc, xl: DSBU}}\n");
+    write(d, "c.sdrf.tsv", &sdrf(&[("r3.raw", "10 ppm", DSSO)]));
+    let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n    - {project: C, sdrf: c.sdrf.tsv}\n  overrides:\n    - {project: B, search: {xl: DSBU}}\n    - {project: C, search: {enzyme: lysc}}\n");
     let p = plan(&c, d).unwrap();
-    assert_eq!(p.groups.len(), 1);
-    assert_eq!(p.groups[0].name, "xl");
+    let names: Vec<&str> = p.groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["xl-1", "xl-2"]);
     assert_eq!(p.groups[0].projects, ["A", "B"]);
+    assert_eq!(p.groups[1].projects, ["C"]);
+    assert_eq!(p.groups[1].dir, Path::new("groups/xl-2"));
     assert_ne!(
         p.runs[0].args, p.runs[1].args,
         "each run keeps its own search"
@@ -384,7 +387,7 @@ fn the_config_quant_section_sets_the_kind_of_data() {
 
     let p = plan(&cfg(&format!("quant: {{tmt: tmt10}}\n{sdrfs}")), d).unwrap();
     assert_eq!(p.groups[0].kind, Kind::Tmt);
-    assert_eq!(p.groups[0].stages, ["percolator", "inference", "tmt-quant"]);
+    assert_eq!(p.groups[0].stages, ["rescore", "tmt-finalize"]);
     assert!(
         !p.runs[0].args.iter().any(|a| a == "--lfq" || a == "--tmt"),
         "the runner's --config applies the config: {:?}",
@@ -468,7 +471,7 @@ fn file_names_split_at_the_format_suffix() {
 }
 
 /// The value after `flag` in a run's arguments.
-fn flag<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
+pub(super) fn flag<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
     let i = r.args.iter().position(|a| a == flag)?;
     r.args.get(i + 1).map(String::as_str)
 }
@@ -583,7 +586,10 @@ fn label_runs_get_quant_dir() {
     let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
     let p = plan(&cfg(sdrfs), d).unwrap();
     assert_eq!(p.groups[0].kind, Kind::Label);
-    assert_eq!(p.groups[0].stages, ["percolator", "inference", "quant"]);
+    assert_eq!(
+        p.groups[0].stages,
+        ["rescore", "library", "extract", "lfq-finalize"]
+    );
     assert_eq!(flag(&p.runs[0], "--quant-dir"), Some("groups/label/quant"));
 
     write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));

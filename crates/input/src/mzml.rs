@@ -12,7 +12,7 @@ mod reader;
 #[cfg(feature = "thermo")]
 pub(crate) use activation::log_ethcd_once;
 pub use activation::{
-    ethcd_as_etd_policy, filter_collision_energy, filter_has_supplemental_collision,
+    ethcd_as_etd_policy, filter_cid_collision_energy, filter_has_supplemental_collision,
     filter_last_reaction_is_pqd, init_ethcd_as_etd,
 };
 pub use instrument::{detect_instrument_type, detect_ms2_analysers};

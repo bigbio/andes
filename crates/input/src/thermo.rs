@@ -748,7 +748,9 @@ pub fn sample_ms2_meta<P: AsRef<Path>>(path: P, n: usize) -> Option<crate::Ms2Me
             let ce = p.activation().collision_energy();
             if ce.is_finite() && ce > 0.0 {
                 out.collision_energies.push(ce);
-                out.normalized_collision_energies.push(ce);
+                if scan_activation(&raw) == Some(ActivationMethod::CID) {
+                    out.cid_normalized_collision_energies.push(ce);
+                }
             }
             let w = p.isolation_window();
             let (lo, up) = full_width_isolation_bounds(

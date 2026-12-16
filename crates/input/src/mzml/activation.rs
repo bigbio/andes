@@ -53,17 +53,17 @@ pub fn filter_last_reaction_is_pqd(filter: &str) -> bool {
     last_reaction_methods(filter).iter().any(|m| m == "pqd")
 }
 
-/// The normalized collision energy of the last reaction of a Thermo scan filter
-/// (`ITMS + c NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]` gives 35). Thermo filters give
-/// CID and HCD energies as normalized collision energy. None when the last reaction is not a
-/// single `@cid` or `@hcd` activation (electron or supplemental activation, PQD) or names no
-/// positive energy.
-pub fn filter_collision_energy(filter: &str) -> Option<f64> {
+/// The normalized collision energy of the last reaction of a Thermo scan filter when that
+/// reaction is CID (`ITMS + c NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]` gives 35).
+/// Thermo filters give CID energies as normalized collision energy. None when the last
+/// reaction is not a single `@cid` activation (HCD, electron or supplemental activation, PQD)
+/// or names no positive energy.
+pub fn filter_cid_collision_energy(filter: &str) -> Option<f64> {
     let reactions = last_reaction(filter);
     let [(method, energy)] = reactions.as_slice() else {
         return None;
     };
-    if !matches!(method.as_str(), "cid" | "hcd") {
+    if method != "cid" {
         return None;
     }
     energy.filter(|e| e.is_finite() && *e > 0.0)

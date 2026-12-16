@@ -102,7 +102,8 @@ impl Acquisition {
     }
 
     /// Normalized collision energy for the MS2 model: the run's median energy for HCD, and for
-    /// CID only an energy the file marks as normalized (an absolute energy in eV is not one).
+    /// CID only an energy that CID scans mark as normalized (an absolute energy in eV is not
+    /// one, nor is the energy of an HCD scan in the same run).
     /// None outside HCD and CID, on a TOF analyser, or outside `PREDICTOR_NCE_RANGE`.
     pub(crate) fn predictor_nce(&self) -> Option<f64> {
         if self.is_tof() {
@@ -110,7 +111,7 @@ impl Acquisition {
         }
         let nce = match self.activation {
             Some(ActivationMethod::HCD) => self.meta.median_collision_energy()?,
-            Some(ActivationMethod::CID) => self.meta.median_normalized_collision_energy()?,
+            Some(ActivationMethod::CID) => self.meta.median_cid_normalized_collision_energy()?,
             _ => return None,
         };
         (PREDICTOR_NCE_RANGE.0..=PREDICTOR_NCE_RANGE.1)
@@ -212,7 +213,7 @@ mod tests {
 
     fn normalized(ce: &[f64]) -> input::Ms2MetaSample {
         input::Ms2MetaSample {
-            normalized_collision_energies: ce.to_vec(),
+            cid_normalized_collision_energies: ce.to_vec(),
             ..meta(ce)
         }
     }

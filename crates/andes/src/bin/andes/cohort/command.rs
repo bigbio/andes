@@ -25,8 +25,11 @@ pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
 fn load_plan(config: &Path) -> Result<Plan, Box<dyn Error>> {
     let cfg = RunConfig::load(config)?;
     let base = config.parent().unwrap_or_else(|| Path::new("."));
+    let absolute = std::fs::canonicalize(config)
+        .map_err(|e| format!("cannot read {}: {e}", config.display()))?;
     match cohort::plan(&cfg, base) {
-        Ok(p) => {
+        Ok(mut p) => {
+            p.config = absolute;
             for w in &p.warnings {
                 log::warn!(target: "cohort", "{w}");
             }
@@ -152,24 +155,31 @@ fn fingerprint(
 /// Flags of a run whose relative path values are relative to the plan's `output_dir`.
 const ROOTED_FLAGS: [&str; 2] = ["--quant-dir", "--index-cache-dir"];
 
+/// The run with its folder, and the relative values of [`ROOTED_FLAGS`], joined to `root`.
+fn rooted_run(run: &cohort::PlannedRun, root: &Path) -> cohort::PlannedRun {
+    let mut r = run.clone();
+    r.dir = root.join(&r.dir);
+    let mut k = 0;
+    while k + 1 < r.args.len() {
+        if ROOTED_FLAGS.contains(&r.args[k].as_str()) {
+            let v = PathBuf::from(&r.args[k + 1]);
+            if v.is_relative() {
+                r.args[k + 1] = root.join(v).display().to_string();
+            }
+            k += 2;
+        } else {
+            k += 1;
+        }
+    }
+    r
+}
+
 /// The plan with its run and group paths, and the relative values of [`ROOTED_FLAGS`], joined
 /// to its `output_dir`, for a runner that does not work in the cohort root.
 fn rooted(mut plan: Plan) -> Plan {
     let root = plan.output_dir.clone();
     for r in &mut plan.runs {
-        r.dir = root.join(&r.dir);
-        let mut k = 0;
-        while k + 1 < r.args.len() {
-            if ROOTED_FLAGS.contains(&r.args[k].as_str()) {
-                let v = PathBuf::from(&r.args[k + 1]);
-                if v.is_relative() {
-                    r.args[k + 1] = root.join(v).display().to_string();
-                }
-                k += 2;
-            } else {
-                k += 1;
-            }
-        }
+        *r = rooted_run(r, &root);
     }
     for g in &mut plan.groups {
         g.dir = root.join(&g.dir);
@@ -298,11 +308,46 @@ pub(crate) enum SearchOutcome {
     Kept,
 }
 
-fn search(_args: CohortSearchArgs) -> Result<(), Box<dyn Error>> {
-    Err("not implemented".into())
+/// Search one run of a plan, as `andes cohort search`.
+fn search(args: CohortSearchArgs) -> Result<(), Box<dyn Error>> {
+    let text = std::fs::read_to_string(&args.plan)
+        .map_err(|e| format!("cannot read {}: {e}", args.plan.display()))?;
+    let plan: Plan = serde_json::from_str(&text)
+        .map_err(|e| format!("{}: not a plan: {e}", args.plan.display()))?;
+    let run = plan
+        .runs
+        .iter()
+        .find(|r| r.run == args.run)
+        .ok_or_else(|| {
+            format!(
+                "{}: no run {}; the plan has {} runs",
+                args.plan.display(),
+                args.run,
+                plan.runs.len()
+            )
+        })?;
+    let config = match args.config {
+        Some(c) => c,
+        None if plan.config.as_os_str().is_empty() => {
+            return Err(format!(
+                "{} records no config (it was written by an older andes); give --config",
+                args.plan.display()
+            )
+            .into())
+        }
+        None => plan.config.clone(),
+    };
+    let config = std::fs::canonicalize(&config)
+        .map_err(|e| format!("cannot read {}: {e}", config.display()))?;
+    let root = args.root.unwrap_or_else(|| plan.output_dir.clone());
+    search_run(&plan, run, &root, &config, args.threads)?;
+    Ok(())
 }
 
-fn search_run(
+/// Search a run in its folder below `root`, unless a search with the same settings has
+/// finished. The run's marker is written last, after the search succeeded, so a killed or
+/// failed search leaves none.
+pub(crate) fn search_run(
     plan: &Plan,
     run: &cohort::PlannedRun,
     root: &Path,
@@ -314,14 +359,110 @@ fn search_run(
 
 /// [`search_run`] with the program that does the search, so that tests can stub it.
 fn search_with(
-    _exe: &Path,
-    _plan: &Plan,
-    _run: &cohort::PlannedRun,
-    _root: &Path,
-    _config: &Path,
-    _threads: Option<usize>,
+    exe: &Path,
+    plan: &Plan,
+    run: &cohort::PlannedRun,
+    root: &Path,
+    config: &Path,
+    threads: Option<usize>,
 ) -> Result<SearchOutcome, Box<dyn Error>> {
-    Err("not implemented".into())
+    let r = &rooted_run(run, root);
+    let print = fingerprint(r, &r.args, config)?;
+    let marker = root.join(cohort::units::marker(&cohort::units::search_id(&r.run)));
+    let missing = planned_outputs(plan, run)
+        .into_iter()
+        .map(|p| root.join(p))
+        .find(|p| !p.exists());
+    match std::fs::read_to_string(r.dir.join(DONE)) {
+        Ok(old) if old == print && missing.is_none() => {
+            if !marker.exists() {
+                write_marker(&marker)?;
+            }
+            return Ok(SearchOutcome::Kept);
+        }
+        Ok(old) if old == print => log::info!(
+            target: "cohort",
+            "{}: {} is missing; searching again",
+            r.run,
+            missing.map_or(String::new(), |p| p.display().to_string())
+        ),
+        Ok(_) => log::info!(
+            target: "cohort",
+            "{}: its file, config or search flags changed; searching again",
+            r.run
+        ),
+        Err(_) => {}
+    }
+    for stale in [r.dir.join(DONE), marker.clone()] {
+        match std::fs::remove_file(&stale) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("cannot remove {}: {e}", stale.display()).into())
+            }
+            _ => {}
+        }
+    }
+    std::fs::create_dir_all(&r.dir)
+        .map_err(|e| format!("cannot create {}: {e}", r.dir.display()))?;
+    let staged = r.dir.join(&r.stage_as);
+    stage(&r.file, &staged).map_err(|e| {
+        format!(
+            "cannot stage {} as {}: {e}",
+            r.file.display(),
+            staged.display()
+        )
+    })?;
+    let log_path = r.dir.join("andes.log");
+    let log = std::fs::File::create(&log_path)
+        .map_err(|e| format!("cannot write {}: {e}", log_path.display()))?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.current_dir(config.parent().unwrap_or(config))
+        .arg("--config")
+        .arg(config)
+        .arg("--spectrum")
+        .arg(&staged)
+        .arg("--output-pin")
+        .arg(r.dir.join(format!("{}.pin", r.run)));
+    if let Some(t) = threads {
+        cmd.arg("--threads").arg(t.to_string());
+    }
+    cmd.args(&r.args).stdout(log.try_clone()?).stderr(log);
+    let start = std::time::Instant::now();
+    log::info!(target: "cohort", "search {}", r.run);
+    let status = cmd
+        .status()
+        .map_err(|e| format!("{}: cannot start {}: {e}", r.run, exe.display()))?;
+    if !status.success() {
+        return Err(format!(
+            "{}: the search failed ({status}); see {}",
+            r.run,
+            log_path.display()
+        )
+        .into());
+    }
+    std::fs::write(r.dir.join(DONE), &print)?;
+    write_marker(&marker)?;
+    log::info!(
+        target: "cohort",
+        "search {} done in {:.0} s",
+        r.run,
+        start.elapsed().as_secs_f64()
+    );
+    Ok(SearchOutcome::Searched)
+}
+
+/// Write a unit's marker by writing `<marker>.tmp` and renaming it, so that a marker is
+/// never seen half written.
+fn write_marker(marker: &Path) -> Result<(), Box<dyn Error>> {
+    if let Some(dir) = marker.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    let mut tmp = marker.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, "").map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, marker).map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
+    Ok(())
 }
 
 fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
@@ -330,89 +471,18 @@ fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
     let plan = load_plan(&config)?;
     report(&plan);
     write_plan(&plan, &plan.output_dir.join("plan.json"))?;
-    let plan = rooted(plan);
-    let exe = std::env::current_exe()?;
     let cfg = RunConfig::load(&config)?;
     let n = plan.runs.len();
     let mut skipped = 0;
-    let mut redone = 0;
+    let mut searched = 0;
     for (i, r) in plan.runs.iter().enumerate() {
-        let run_args = r.args.clone();
-        let print = fingerprint(r, &run_args, &config)?;
-        let missing = planned_outputs(&plan, r).into_iter().find(|p| !p.exists());
-        match std::fs::read_to_string(r.dir.join(DONE)) {
-            Ok(old) if old == print && missing.is_none() => {
-                skipped += 1;
-                continue;
-            }
-            Ok(old) if old == print => {
-                redone += 1;
-                log::info!(
-                    target: "cohort",
-                    "{}: {} is missing; searching again",
-                    r.run,
-                    missing.map_or(String::new(), |p| p.display().to_string())
-                );
-                std::fs::remove_file(r.dir.join(DONE))?;
-            }
-            Ok(_) => {
-                redone += 1;
-                log::info!(
-                    target: "cohort",
-                    "{}: its file, config or search flags changed; searching again",
-                    r.run
-                );
-                std::fs::remove_file(r.dir.join(DONE))?;
-            }
-            Err(_) => {}
+        log::info!(target: "cohort", "run {}/{n}: {}", i + 1, r.run);
+        match search_run(&plan, r, &plan.output_dir, &config, args.threads)? {
+            SearchOutcome::Kept => skipped += 1,
+            SearchOutcome::Searched => searched += 1,
         }
-        std::fs::create_dir_all(&r.dir)
-            .map_err(|e| format!("cannot create {}: {e}", r.dir.display()))?;
-        let staged = r.dir.join(&r.stage_as);
-        stage(&r.file, &staged).map_err(|e| {
-            format!(
-                "cannot stage {} as {}: {e}",
-                r.file.display(),
-                staged.display()
-            )
-        })?;
-        let log_path = r.dir.join("andes.log");
-        let log = std::fs::File::create(&log_path)
-            .map_err(|e| format!("cannot write {}: {e}", log_path.display()))?;
-        let mut cmd = std::process::Command::new(&exe);
-        cmd.current_dir(config.parent().unwrap_or(&config))
-            .arg("--config")
-            .arg(&config)
-            .arg("--spectrum")
-            .arg(&staged)
-            .arg("--output-pin")
-            .arg(r.dir.join(format!("{}.pin", r.run)));
-        if let Some(t) = args.threads {
-            cmd.arg("--threads").arg(t.to_string());
-        }
-        cmd.args(&run_args).stdout(log.try_clone()?).stderr(log);
-        let start = std::time::Instant::now();
-        log::info!(target: "cohort", "search {}/{n}: {}", i + 1, r.run);
-        let status = cmd
-            .status()
-            .map_err(|e| format!("{}: cannot start {}: {e}", r.run, exe.display()))?;
-        if !status.success() {
-            return Err(format!(
-                "{}: the search failed ({status}); see {}",
-                r.run,
-                log_path.display()
-            )
-            .into());
-        }
-        std::fs::write(r.dir.join(DONE), &print)?;
-        log::info!(
-            target: "cohort",
-            "search {}/{n}: {} done in {:.0} s",
-            i + 1,
-            r.run,
-            start.elapsed().as_secs_f64()
-        );
     }
+    let plan = rooted(plan);
     if skipped > 0 {
         log::info!(
             target: "cohort",
@@ -421,11 +491,11 @@ fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
             thousands(n)
         );
     }
-    if redone > 0 {
+    if searched > 0 && skipped > 0 {
         log::info!(
             target: "cohort",
-            "{} of {} runs searched again after a change",
-            thousands(redone),
+            "{} of {} runs searched",
+            thousands(searched),
             thousands(n)
         );
     }

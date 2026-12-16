@@ -1125,14 +1125,15 @@ mod tests {
             "project folder wins"
         );
         assert_eq!(file("B.r2").stage_as, "B.r2.d.zip");
-        assert_eq!(file("B.r2").dir, d.join("out/runs/B.r2"));
+        assert_eq!(p.output_dir, d.join("out"));
+        assert_eq!(file("B.r2").dir, Path::new("runs/B.r2"));
         assert_eq!(
             p.groups[0].dir,
-            d.join("out/groups").join(&p.groups[0].name)
+            Path::new("groups").join(&p.groups[0].name)
         );
         assert!(p.groups[0]
             .inputs
-            .contains(&d.join("out/runs/A.r1/A.r1.xl.tsv")));
+            .contains(&PathBuf::from("runs/A.r1/A.r1.xl.tsv")));
 
         std::fs::remove_file(d.join("raw/B/r1.raw")).unwrap();
         write(
@@ -1371,6 +1372,165 @@ mod tests {
         assert_eq!(split_name("run.1.RAW"), ("run.1", ".RAW"));
         assert_eq!(split_name("a.mzML.gz"), ("a", ".mzML.gz"));
         assert_eq!(split_name("noext"), ("noext", ""));
+    }
+
+    /// The value after `flag` in a run's arguments.
+    fn flag<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
+        let i = r.args.iter().position(|a| a == flag)?;
+        r.args.get(i + 1).map(String::as_str)
+    }
+
+    #[test]
+    fn dia_sdrf_is_a_planning_error() {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        let text = sdrf(&[("r1.raw", "10 ppm", "")])
+            .replacen(
+                "comment[cross-linker]",
+                "comment[cross-linker]\tcomment[proteomics data acquisition method]",
+                1,
+            )
+            .replace(
+                "label free sample\t",
+                "label free sample\t\tNT=Data-independent acquisition;AC=PRIDE:0000450",
+            );
+        write(d, "a.sdrf.tsv", &text);
+        write(d, "r1.raw", "spectra");
+        let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+        let e = plan(&c, d).unwrap_err().errors;
+        assert_eq!(
+            e.iter()
+                .filter(|m| m.contains("DIA") && m.contains("quantmsdiann"))
+                .count(),
+            1,
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn lfq_runs_get_quant_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        let rows = [("r1.raw", "10 ppm", ""), ("r2.raw", "10 ppm", "")];
+        write(d, "a.sdrf.tsv", &sdrf(&rows));
+        write(d, "r1.raw", "spectra");
+        write(d, "r2.raw", "spectra");
+        let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+        let p = plan(&c, d).unwrap();
+        assert_eq!(p.groups[0].kind, Kind::Lfq);
+        for r in &p.runs {
+            assert_eq!(flag(r, "--quant-dir"), Some("groups/lfq/quant"), "{r:?}");
+        }
+        write(
+            d,
+            "a.sdrf.tsv",
+            &sdrf(&rows).replace("label free sample", "TMT126"),
+        );
+        let p = plan(&c, d).unwrap();
+        assert_eq!(p.groups[0].kind, Kind::Tmt);
+        for r in &p.runs {
+            assert!(!r.args.iter().any(|a| a == "--quant-dir"), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn searches_share_index_cache() {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        write(
+            d,
+            "a.sdrf.tsv",
+            &sdrf(&[("r1.raw", "10 ppm", ""), ("r2.raw", "10 ppm", DSSO)]),
+        );
+        write(d, "r1.raw", "spectra");
+        write(d, "r2.raw", "spectra");
+        let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+        let p = plan(&cfg(sdrfs), d).unwrap();
+        assert_eq!(p.runs.len(), 2);
+        for r in &p.runs {
+            assert_eq!(flag(r, "--index-cache-dir"), Some("index"), "{r:?}");
+        }
+        let shared = d.join("shared/cache");
+        let yaml = format!("{sdrfs}  index_cache_dir: {}\n", shared.display());
+        let p = plan(&cfg(&yaml), d).unwrap();
+        for r in &p.runs {
+            assert_eq!(
+                flag(r, "--index-cache-dir"),
+                Some(shared.to_str().unwrap()),
+                "{r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn predict_default_rt_ms2() {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+        write(d, "r1.raw", "spectra");
+        let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+        let p = plan(&cfg(sdrfs), d).unwrap();
+        assert_eq!(flag(&p.runs[0], "--predict"), Some("rt,ms2"));
+        let p = plan(&cfg(&format!("rescoring: {{predict: [rt]}}\n{sdrfs}")), d).unwrap();
+        assert!(
+            !p.runs[0].args.iter().any(|a| a == "--predict"),
+            "the runner's --config applies the config: {:?}",
+            p.runs[0].args
+        );
+    }
+
+    #[test]
+    fn paths_are_relative() {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+        write(d, "r1.raw", "spectra");
+        let c = cfg("cohort:\n  name: t\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+        let p = plan(&c, d).unwrap();
+        assert_eq!(p.output_dir, d.join("t"));
+        assert_eq!(p.runs[0].dir, Path::new("runs/A.r1"));
+        assert_eq!(p.groups[0].dir, Path::new("groups/lfq"));
+        assert_eq!(p.groups[0].inputs, [Path::new("runs/A.r1/A.r1.pin")]);
+    }
+
+    #[test]
+    fn data_file_found_twice() {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+        for sub in ["raw/x", "raw/y"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+            write(d, &format!("{sub}/r1.raw"), "spectra");
+        }
+        let yaml = "cohort:\n  data_dir: raw\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+        let e = plan(&cfg(yaml), d).unwrap_err().errors;
+        let x = d.join("raw/x/r1.raw").display().to_string();
+        let y = d.join("raw/y/r1.raw").display().to_string();
+        assert!(
+            e.iter()
+                .any(|m| m.contains("r1.raw:") && m.contains(&x) && m.contains(&y)),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn data_file_missing() {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        write(
+            d,
+            "a.sdrf.tsv",
+            &sdrf(&[("r1.raw", "10 ppm", ""), ("r2.raw", "10 ppm", "")]),
+        );
+        std::fs::create_dir_all(d.join("raw")).unwrap();
+        write(d, "raw/r1.raw", "spectra");
+        let yaml = "cohort:\n  data_dir: raw\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+        let e = plan(&cfg(yaml), d).unwrap_err().errors;
+        assert!(
+            e.iter()
+                .any(|m| m.starts_with("A:") && m.contains("r2.raw: not found")),
+            "{e:?}"
+        );
     }
 
     #[test]

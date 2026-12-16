@@ -15,9 +15,11 @@ use super::units::{marker, search_id, Unit, UnitKind};
 use super::{Plan, PlannedGroup, PlannedRun};
 use crate::config::RunConfig;
 
-/// GB of a rescoring unit's memory kept outside the engine's `--rescore-memory-gb` cap, for
-/// the rest of the process.
-const RESCORE_MEMORY_MARGIN_GB: u32 = 8;
+/// Percent of a rescoring unit's memory given to the engine's `--rescore-memory-gb` cap. The
+/// engine overshoots its cap by a share of it: a cap of 120 GB peaked at 137 GB resident
+/// (+14 %), so a fixed margin never absorbs the overshoot of a retry with more memory, while
+/// three quarters leaves room for it at any size.
+const RESCORE_MEMORY_PERCENT: u32 = 75;
 /// The most threads the rescoring engine's `--num-threads` accepts.
 const RESCORE_MAX_THREADS: u32 = 128;
 /// The SDRF column of a project's modification parameters, which the merged SDRF of a
@@ -93,11 +95,7 @@ pub(crate) fn stage_args(
                         .ok_or_else(|| format!("{}: group {} has no runs", unit.id, g.name))?,
                 ),
             };
-            let memory = unit
-                .size
-                .memory_gb
-                .saturating_sub(RESCORE_MEMORY_MARGIN_GB)
-                .max(1);
+            let memory = (unit.size.memory_gb * RESCORE_MEMORY_PERCENT / 100).max(1);
             let threads = unit.size.threads.min(RESCORE_MAX_THREADS);
             vec![vec![
                 "rescore".into(),

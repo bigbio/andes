@@ -273,8 +273,8 @@ pub(crate) struct CohortStageArgs {
     /// Worker threads of the unit's commands [default: the unit's size in the plan]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub(crate) threads: Option<u32>,
-    /// Memory of the unit in GB [default: the unit's size in the plan]; a rescoring keeps 8 GB of it
-    /// outside its cap. A retry that ran out of memory passes more
+    /// Memory of the unit in GB [default: the unit's size in the plan]; a rescoring caps its engine at
+    /// three quarters of it. A retry that ran out of memory passes more
     #[arg(long, value_name = "GB", value_parser = clap::value_parser!(u32).range(1..))]
     pub(crate) memory_gb: Option<u32>,
 }

@@ -157,6 +157,25 @@ fn tmt_finalize_reads_the_merged_sdrf_and_the_linked_tables() {
 }
 
 #[test]
+fn rescore_cap_is_three_quarters_of_the_unit_memory() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let p = dda(d, &["a.raw"]);
+    let cap = |p: &Plan, gb: u32| {
+        let mut u = unit(p, "rescore:dda").clone();
+        u.size.memory_gb = gb;
+        let cfg = RunConfig::load(&p.config).unwrap();
+        let lines = stage_args(p, &d.join("plan.json"), &u, d, &cfg).unwrap();
+        value(&text(&lines[0]), "--rescore-memory-gb")
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(cap(&p, 158), "118");
+    assert_eq!(cap(&p, 316), "237");
+    assert_eq!(cap(&p, 1), "1");
+}
+
+#[test]
 fn rescore_of_one_run_reads_its_pin_and_of_several_the_pooled_copy() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
@@ -167,7 +186,11 @@ fn rescore_of_one_run_reads_its_pin_and_of_several_the_pooled_copy() {
         l.last().unwrap(),
         &d.join("runs/A.a/A.a.pin").display().to_string()
     );
-    assert_eq!(value(l, "--rescore-memory-gb"), Some("24"), "32 GB less 8");
+    assert_eq!(
+        value(l, "--rescore-memory-gb"),
+        Some("24"),
+        "three quarters of 32 GB"
+    );
     assert_eq!(value(l, "--num-threads"), Some("32"));
     assert!(l.contains(&"-Y".to_string()));
     let two = dda(&d.join("two"), &["a.raw", "b.raw"]);

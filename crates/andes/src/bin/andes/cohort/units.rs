@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::{Kind, Plan, PlannedGroup};
+use super::{Kind, Plan, PlannedGroup, PlannedRun};
 
 /// What a unit does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -178,8 +178,12 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
                 before,
                 stage_outputs(g, kind),
             );
-            if kind == UnitKind::Rescore {
-                u.size.memory_gb = rescore_memory_gb(plan, g);
+            match kind {
+                UnitKind::Rescore => u.size.memory_gb = rescore_memory_gb(plan, g),
+                UnitKind::TmtFinalize | UnitKind::LfqFinalize | UnitKind::Inference => {
+                    u.args = last_stage_args(plan, g)?;
+                }
+                _ => {}
             }
             out.push(u);
             before = vec![id];
@@ -212,6 +216,63 @@ fn unit(
         size: kind.size(),
         args: Vec::new(),
     }
+}
+
+/// The value after `flag` in a run's search flags.
+fn flag_value<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
+    let i = r.args.iter().position(|a| a == flag)?;
+    r.args.get(i + 1).map(String::as_str)
+}
+
+/// The flags of a group's last stage (finalize or inference): its runs' `--enzyme`, which
+/// must be one value since it sets the digestion protein inference reads, and the union of
+/// their `--fixed-mods` and of their `--variable-mods`, each deduplicated and sorted. A flag
+/// no run has is left out (the config sets it). Runs with two enzymes are an error naming
+/// each project's.
+fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
+    let runs: Vec<&PlannedRun> = plan.runs.iter().filter(|r| r.group == g.name).collect();
+    let enzymes: BTreeSet<Option<&str>> = runs.iter().map(|r| flag_value(r, "--enzyme")).collect();
+    let mut args = Vec::new();
+    if enzymes.len() > 1 {
+        let mut by_project: Vec<(&str, Vec<&str>)> = Vec::new();
+        for r in &runs {
+            let e = flag_value(r, "--enzyme").unwrap_or("the config's");
+            match by_project.iter_mut().find(|(p, _)| *p == r.project) {
+                Some((_, es)) if !es.contains(&e) => es.push(e),
+                Some(_) => {}
+                None => by_project.push((&r.project, vec![e])),
+            }
+        }
+        let list: Vec<String> = by_project
+            .iter()
+            .map(|(p, es)| format!("{p}: {}", es.join(", ")))
+            .collect();
+        return Err(format!(
+            "group {}: its runs must share one enzyme, which sets the digestion of its protein \
+             inference, but they use {} ({}); set cohort.overrides search.enzyme or exclude a \
+             project",
+            g.name,
+            enzymes.len(),
+            list.join("; ")
+        ));
+    }
+    if let Some(Some(e)) = enzymes.first() {
+        args.extend(["--enzyme".to_string(), e.to_string()]);
+    }
+    for flag in ["--fixed-mods", "--variable-mods"] {
+        let values: Vec<&str> = runs.iter().filter_map(|r| flag_value(r, flag)).collect();
+        if values.is_empty() {
+            continue;
+        }
+        let union: BTreeSet<&str> = values
+            .iter()
+            .flat_map(|v| v.split(", "))
+            .filter(|m| !m.trim().is_empty())
+            .collect();
+        args.push(flag.to_string());
+        args.push(union.into_iter().collect::<Vec<_>>().join(", "));
+    }
+    Ok(args)
 }
 
 /// The files a group stage writes besides its marker.

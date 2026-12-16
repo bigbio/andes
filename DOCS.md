@@ -1609,20 +1609,24 @@ shares (database, charge, decoys, FDR).
   listed once under its real path, so a link loop ends, and a file reached through a link
   belongs to the project folder it really sits in.
 - **Groups.** A cohort is one integrated analysis: runs share a group, and later one FDR,
-  when they share the kind of data (`dda`, `lfq`, `tmt`, `label`, `xl`), the protease and the
-  fixed and variable modifications, so a group's stages have one set of each. A group is
-  named after its kind, or `<kind>-<n>` (numbered from 1 in order of first appearance) when
-  the kind has several groups. The crosslinker, tolerance and instrument set each run's
-  search, not its group. Each group lists the stages it runs after the searches:
-  `rescore > inference` (`dda`), `rescore > tmt-finalize` (`tmt`),
-  `rescore > library > extract > lfq-finalize` (`lfq`, `label`); `xl-fdr` for crosslinking.
+  when they share the kind of data (`dda`, `lfq`, `tmt`, `label`, `xl`), and the group is
+  named after it. The modifications, crosslinker, tolerance and instrument set each run's
+  search, not its group, so projects with different settings are pooled; the group's last
+  stage (`tmt-finalize`, `lfq-finalize` or `inference`) reads the union of its runs' fixed and
+  of their variable modifications, sorted. The runs of such a group must share one enzyme,
+  which sets the digestion of protein inference: two enzymes in one group are an error naming
+  each project's (set `cohort.overrides` or exclude a project). Each group lists the stages
+  it runs after the searches: `rescore > inference` (`dda`), `rescore > tmt-finalize`
+  (`tmt`), `rescore > library > extract > lfq-finalize` (`lfq`, `label`); `xl-fdr` for
+  crosslinking.
 - **Units.** The plan's `units` list every step for a pipeline to schedule: `search:<run>`
   per run, then per group `rescore:<group>`, `library:<group>`, `extract:<group>:<run>`
   (per run), `tmt-finalize:<group>`, `lfq-finalize:<group>`, `inference:<group>` or
   `xl-fdr:<group>`, in an order where each comes after the units in its `needs`. Each unit
   gives its `kind`, `group`, `run` (searches and extracts), `outputs` relative to
   `output_dir`, ending with the marker `.done/<id>` it writes when it finishes, and the
-  `size` (`threads`, `memory_gb`) of a first attempt. A group's rescoring asks for a quarter
+  `size` (`threads`, `memory_gb`) of a first attempt; a group's last stage also gives the
+  `args` (enzyme, modification union) the unit runner passes. A group's rescoring asks for a quarter
   of the size of its runs' spectrum files (a missing file counts as empty), at least 32 GB
   and at most 480 GB.
 - **Checks.** SDRF rows whose `comment[proteomics data acquisition method]` is data-independent

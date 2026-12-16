@@ -585,7 +585,7 @@ fn the_runner_joins_plan_paths_to_the_cohort_root() {
         groups: vec![cohort::PlannedGroup {
             name: "lfq".into(),
             kind: cohort::Kind::Lfq,
-            stages: cohort::Kind::Lfq.stages(),
+            stages: cohort::Kind::Lfq.stage_names(),
             projects: vec!["A".into()],
             runs: vec!["A.r1".into()],
             dir: PathBuf::from("groups/lfq"),

@@ -1559,7 +1559,8 @@ section lists the SDRFs, the folder with the spectrum files (`data_dir`) and the
 shares (database, charge, decoys, FDR).
 
 - `andes cohort plan cohort.yaml` checks the cohort and writes `<output_dir>/plan.json` (or
-  `--output`): one entry per spectrum file and one per group. It searches nothing. Every
+  `--output`): one entry per spectrum file, one per group and the units that run them. It
+  searches nothing. Every
   problem is reported in one pass, and no plan is written while any remains.
 - `andes cohort run cohort.yaml [--threads N]` plans, searches every run into
   `<output_dir>/runs/<run>/`, then runs each group's stages into
@@ -1597,7 +1598,7 @@ shares (database, charge, decoys, FDR).
 - **Run names.** `cohort.run_name` (default `{project}.{stem}`) gives each spectrum file a
   name unique in the cohort. The file is staged under that name (`stage_as`) in the run's
   folder, so its stem, the PIN `SpecId` prefix, is unique across projects. Two files with one
-  run name are an error, and so is a name that is not a single file name (a project with a
+  run name are an error naming the projects of both, and so is a name that is not a single file name (a project with a
   path separator).
 - **Quantification.** A config `quant` section that sets `tmt`, `lfq` or `label` decides the
   kind of data (`tmt` before `label` before `lfq: true`; `lfq: false` alone is `dda`), as it
@@ -1608,11 +1609,22 @@ shares (database, charge, decoys, FDR).
   listed once under its real path, so a link loop ends, and a file reached through a link
   belongs to the project folder it really sits in.
 - **Groups.** A cohort is one integrated analysis: runs share a group, and later one FDR,
-  when they share the kind of data (`dda`, `lfq`, `tmt`, `label`, `xl`), and the group is
-  named after it. The enzyme, crosslinker, tolerance and instrument set each run's search,
-  not its group, so projects with different settings are pooled. Each group lists the
-  stages it runs after the searches: `percolator > inference` (`dda`), then `quant` (`lfq`,
-  `label`) or `tmt-quant` (`tmt`); `xl-fdr` for crosslinking.
+  when they share the kind of data (`dda`, `lfq`, `tmt`, `label`, `xl`), the protease and the
+  fixed and variable modifications, so a group's stages have one set of each. A group is
+  named after its kind, or `<kind>-<n>` (numbered from 1 in order of first appearance) when
+  the kind has several groups. The crosslinker, tolerance and instrument set each run's
+  search, not its group. Each group lists the stages it runs after the searches:
+  `rescore > inference` (`dda`), `rescore > tmt-finalize` (`tmt`),
+  `rescore > library > extract > lfq-finalize` (`lfq`, `label`); `xl-fdr` for crosslinking.
+- **Units.** The plan's `units` list every step for a pipeline to schedule: `search:<run>`
+  per run, then per group `rescore:<group>`, `library:<group>`, `extract:<group>:<run>`
+  (per run), `tmt-finalize:<group>`, `lfq-finalize:<group>`, `inference:<group>` or
+  `xl-fdr:<group>`, in an order where each comes after the units in its `needs`. Each unit
+  gives its `kind`, `group`, `run` (searches and extracts), `outputs` relative to
+  `output_dir`, ending with the marker `.done/<id>` it writes when it finishes, and the
+  `size` (`threads`, `memory_gb`) of a first attempt. A group's rescoring asks for a quarter
+  of the size of its runs' spectrum files (a missing file counts as empty), at least 32 GB
+  and at most 480 GB.
 - **Checks.** SDRF rows whose `comment[proteomics data acquisition method]` is data-independent
   acquisition or one of its sub-methods (diaPASEF, SWATH MS, MSE, HDMSE, PAcIFIC, all-ion
   fragmentation, SONAR) are an error, one per SDRF settings group, and so is a config that

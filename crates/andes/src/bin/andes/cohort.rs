@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::RunConfig;
 use crate::sdrf::{self, Acquisition, Quant, SdrfSettings};
+use units::UnitKind;
 
 /// Run name template used when the cohort section gives none.
 pub const DEFAULT_RUN_NAME: &str = "{project}.{stem}";
@@ -83,14 +84,24 @@ impl Kind {
         }
     }
 
-    /// The stages a group of this kind runs once all its runs are searched.
-    pub fn stages(&self) -> Vec<&'static str> {
+    /// The units a group of this kind runs once all its runs are searched, in order.
+    pub fn stages(&self) -> Vec<UnitKind> {
         match self {
-            Kind::Dda => vec!["percolator", "inference"],
-            Kind::Lfq | Kind::Label => vec!["percolator", "inference", "quant"],
-            Kind::Tmt => vec!["percolator", "inference", "tmt-quant"],
-            Kind::Xl => vec!["xl-fdr"],
+            Kind::Dda => vec![UnitKind::Rescore, UnitKind::Inference],
+            Kind::Lfq | Kind::Label => vec![
+                UnitKind::Rescore,
+                UnitKind::Library,
+                UnitKind::Extract,
+                UnitKind::LfqFinalize,
+            ],
+            Kind::Tmt => vec![UnitKind::Rescore, UnitKind::TmtFinalize],
+            Kind::Xl => vec![UnitKind::XlFdr],
         }
+    }
+
+    /// The names of [`Kind::stages`], as the plan lists them.
+    pub fn stage_names(&self) -> Vec<&'static str> {
+        self.stages().iter().map(UnitKind::name).collect()
     }
 }
 
@@ -201,12 +212,27 @@ impl Resolved {
         a
     }
 
-    /// The key of the FDR group: the kind of data alone. Runs of one kind are one pooled
-    /// list with one FDR, whatever their enzyme, crosslinker or instrument; those only set
-    /// each run's search.
-    fn group_key(&self) -> Kind {
-        self.kind.clone()
+    /// The key of the FDR group: the kind of data and the settings the group's stages must
+    /// share (protease, fixed and variable modifications). Runs that differ only in
+    /// tolerance, crosslinker or instrument are one pooled list with one FDR. The database
+    /// is the config's, one for every run, so it does not split groups.
+    fn group_key(&self) -> GroupKey {
+        GroupKey {
+            kind: self.kind.clone(),
+            enzyme: self.enzyme.clone(),
+            fixed_mods: self.fixed_mods.clone(),
+            variable_mods: self.variable_mods.clone(),
+        }
     }
+}
+
+/// What the runs of one FDR group share; see [`Resolved::group_key`].
+#[derive(Debug, Clone, PartialEq)]
+struct GroupKey {
+    kind: Kind,
+    enzyme: Option<String>,
+    fixed_mods: Option<Vec<String>>,
+    variable_mods: Option<Vec<String>>,
 }
 
 /// A modification list as the `--fixed-mods` / `--variable-mods` value; an empty list is the
@@ -635,8 +661,9 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
     }
 
     let mut runs: Vec<PlannedRun> = Vec::new();
-    let mut keys: Vec<(Kind, String)> = Vec::new();
-    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut keys: Vec<GroupKey> = Vec::new();
+    let mut group_of: Vec<usize> = Vec::new();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut owner: BTreeMap<PathBuf, String> = BTreeMap::new();
     for part in &parts {
         let ov = cohort
@@ -659,12 +686,11 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             continue;
         };
         let key = r.group_key();
-        let group = match keys.iter().find(|(k, _)| *k == key) {
-            Some((_, g)) => g.clone(),
+        let group = match keys.iter().position(|k| *k == key) {
+            Some(g) => g,
             None => {
-                let g = key.name().to_string();
-                keys.push((key, g.clone()));
-                g
+                keys.push(key);
+                keys.len() - 1
             }
         };
         let args = r.args();
@@ -689,12 +715,19 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             } else {
                 owner.insert(id, run.clone());
             }
-            if !names.insert(run.clone()) {
+            if let Some(first) = names.get(&run) {
+                let whose = if *first == part.project {
+                    format!("of project {first}")
+                } else {
+                    format!("of projects {first} and {}", part.project)
+                };
                 problems.errors.push(format!(
-                    "run name {run} is given to two spectrum files (from {}); make cohort.run_name \
-                     include {{project}} or rename the files",
+                    "run name {run} is given to two spectrum files {whose} (the second from {}); \
+                     make cohort.run_name include {{project}} or rename the files",
                     part.sdrf.display()
                 ));
+            } else {
+                names.insert(run.clone(), part.project.clone());
             }
             let fname = file
                 .file_name()
@@ -709,14 +742,19 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
                 sdrf: part.sdrf.clone(),
                 file: file.clone(),
                 kind: r.kind.clone(),
-                group: group.clone(),
+                group: String::new(),
                 args: args.clone(),
             });
+            group_of.push(group);
         }
     }
 
     if !problems.errors.is_empty() {
         return Err(problems);
+    }
+    let keys = group_names(&keys);
+    for (r, &g) in runs.iter_mut().zip(&group_of) {
+        r.group = keys[g].1.clone();
     }
     let groups = plan_groups(&keys, &runs);
     let index_cache = cohort.index_cache_dir.as_deref().map(abs).or_else(|| {
@@ -728,14 +766,43 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
     for r in &mut runs {
         plan_flags(r, cfg, index_cache.as_deref());
     }
-    Ok(Plan {
+    let mut plan = Plan {
         cohort: cohort_name,
         output_dir,
         runs,
         groups,
         units: Vec::new(),
         warnings: problems.warnings,
-    })
+    };
+    match units::units(&plan) {
+        Ok(u) => plan.units = u,
+        Err(e) => {
+            return Err(Problems {
+                errors: vec![e],
+                warnings: plan.warnings,
+            })
+        }
+    }
+    Ok(plan)
+}
+
+/// Each group's kind and name: the kind's name when the kind has one group, else
+/// `<kind>-<n>`, numbered from 1 in order of first appearance.
+fn group_names(keys: &[GroupKey]) -> Vec<(Kind, String)> {
+    let mut seen: BTreeMap<Kind, usize> = BTreeMap::new();
+    keys.iter()
+        .map(|k| {
+            let total = keys.iter().filter(|o| o.kind == k.kind).count();
+            let n = seen.entry(k.kind.clone()).or_insert(0);
+            *n += 1;
+            let name = if total == 1 {
+                k.kind.name().to_string()
+            } else {
+                format!("{}-{n}", k.kind.name())
+            };
+            (k.kind.clone(), name)
+        })
+        .collect()
 }
 
 /// The error for a project with DIA data, which andes cohorts do not search.
@@ -960,7 +1027,7 @@ fn plan_groups(keys: &[(Kind, String)], runs: &[PlannedRun]) -> Vec<PlannedGroup
             PlannedGroup {
                 name: name.clone(),
                 kind: key.clone(),
-                stages: key.stages(),
+                stages: key.stage_names(),
                 projects,
                 runs: members.iter().map(|r| r.run.clone()).collect(),
                 dir: Path::new("groups").join(name),

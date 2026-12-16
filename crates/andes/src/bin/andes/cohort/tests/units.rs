@@ -16,7 +16,8 @@ fn two_runs(label: &str) -> (tempfile::TempDir, Plan) {
     );
     write(d, "a.raw", "spectra");
     write(d, "b.raw", "spectra");
-    let c = cfg("cohort:\n  run_name: \"{stem}\"\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+    let c =
+        cfg("cohort:\n  run_name: \"{stem}\"\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
     let p = plan(&c, d).unwrap();
     (t, p)
 }
@@ -58,7 +59,11 @@ fn tmt_chain() {
     );
     let r = unit(&p, "rescore:tmt");
     assert_eq!(r.run, None);
-    for f in ["tmt.target.psms.txt", "tmt.decoy.psms.txt", "tmt.weights.txt"] {
+    for f in [
+        "tmt.target.psms.txt",
+        "tmt.decoy.psms.txt",
+        "tmt.weights.txt",
+    ] {
         assert!(
             r.outputs.contains(&Path::new("groups/tmt").join(f)),
             "{:?}",
@@ -152,7 +157,8 @@ fn dda_and_xl_chains() {
 
     let dsso = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
     write(d, "a.sdrf.tsv", &sdrf(&[("a.raw", "10 ppm", dsso)]));
-    let c = cfg("cohort:\n  run_name: \"{stem}\"\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+    let c =
+        cfg("cohort:\n  run_name: \"{stem}\"\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
     let p = plan(&c, d).unwrap();
     assert_eq!(ids(&p), ["search:a", "xl-fdr:xl"]);
     assert_eq!(unit(&p, "xl-fdr:xl").needs, ["search:a"]);
@@ -191,7 +197,11 @@ fn rescore_memory_follows_the_raw_files() {
     };
     let memory = || {
         let u = units(&p).unwrap();
-        u.iter().find(|u| u.id == "rescore:tmt").unwrap().size.memory_gb
+        u.iter()
+            .find(|u| u.id == "rescore:tmt")
+            .unwrap()
+            .size
+            .memory_gb
     };
     grow("a.raw", 150 * gib);
     grow("b.raw", 50 * gib + 1);
@@ -226,8 +236,7 @@ fn mixed_enzymes_split_groups() {
     for g in &p.groups {
         let members: Vec<&PlannedRun> = p.runs.iter().filter(|r| r.group == g.name).collect();
         assert_eq!(members.len(), 2);
-        let enzymes: BTreeSet<Option<&str>> =
-            members.iter().map(|r| flag(r, "--enzyme")).collect();
+        let enzymes: BTreeSet<Option<&str>> = members.iter().map(|r| flag(r, "--enzyme")).collect();
         assert_eq!(enzymes.len(), 1, "{}: {enzymes:?}", g.name);
         let quant = format!("groups/{}/quant", g.name);
         for r in &members {

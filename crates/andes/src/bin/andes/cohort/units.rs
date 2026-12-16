@@ -2,11 +2,12 @@
 //! the units each one needs, the files it writes (its `.done/<id>` marker among them) and the
 //! threads and memory of its first attempt, so a pipeline can schedule the plan unit by unit.
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::Plan;
+use super::{Kind, Plan, PlannedGroup};
 
 /// What a unit does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -41,9 +42,232 @@ pub struct Unit {
     pub size: Size,
 }
 
-/// The units of a plan.
-pub fn units(_plan: &Plan) -> Result<Vec<Unit>, String> {
-    Ok(Vec::new())
+impl UnitKind {
+    /// The unit kind's name in the plan and in unit ids.
+    pub fn name(&self) -> &'static str {
+        match self {
+            UnitKind::Search => "search",
+            UnitKind::Rescore => "rescore",
+            UnitKind::TmtFinalize => "tmt-finalize",
+            UnitKind::Library => "library",
+            UnitKind::Extract => "extract",
+            UnitKind::LfqFinalize => "lfq-finalize",
+            UnitKind::Inference => "inference",
+            UnitKind::XlFdr => "xl-fdr",
+        }
+    }
+
+    /// The threads and memory of a first attempt; rescoring's memory is [`rescore_memory_gb`].
+    fn size(&self) -> Size {
+        let (threads, memory_gb) = match self {
+            UnitKind::Search => (SEARCH_THREADS, SEARCH_MEMORY_GB),
+            UnitKind::Extract => (EXTRACT_THREADS, EXTRACT_MEMORY_GB),
+            UnitKind::Rescore => (RESCORE_THREADS, RESCORE_MIN_MEMORY_GB),
+            UnitKind::Library
+            | UnitKind::TmtFinalize
+            | UnitKind::LfqFinalize
+            | UnitKind::Inference
+            | UnitKind::XlFdr => (GROUP_THREADS, GROUP_MEMORY_GB),
+        };
+        Size { threads, memory_gb }
+    }
+}
+
+/// Threads of a search unit.
+const SEARCH_THREADS: u32 = 16;
+/// Memory of a search unit's first attempt, in GB.
+const SEARCH_MEMORY_GB: u32 = 32;
+/// Threads of an extract unit (one run's quantities).
+const EXTRACT_THREADS: u32 = 8;
+/// Memory of an extract unit's first attempt, in GB.
+const EXTRACT_MEMORY_GB: u32 = 16;
+/// Threads of a group unit other than rescoring: library, finalize, inference, xl-fdr.
+const GROUP_THREADS: u32 = 32;
+/// Memory of such a group unit's first attempt, in GB.
+const GROUP_MEMORY_GB: u32 = 64;
+/// Threads of a group's rescoring.
+const RESCORE_THREADS: u32 = 32;
+/// Memory of a group's rescoring per GB of the group's spectrum files.
+const RESCORE_MEMORY_PER_RAW_GB: f64 = 0.25;
+/// The least memory a group's rescoring asks for, in GB.
+const RESCORE_MIN_MEMORY_GB: u32 = 32;
+/// The most memory a group's rescoring asks for, in GB; the pipeline may grow it on retry.
+const RESCORE_MAX_MEMORY_GB: u32 = 480;
+/// Bytes in a GB of [`Size::memory_gb`] (binary, as schedulers count memory).
+const BYTES_PER_GB: f64 = (1u64 << 30) as f64;
+/// The folder, below the plan's `output_dir`, of the markers a finished unit writes.
+const DONE_DIR: &str = ".done";
+
+/// The units of a plan: each run's search, then each group's stages in order. A unit needs
+/// the units of the step before it; an extract unit is per run, and the step after it needs
+/// every run's. Each unit's outputs end with its marker `.done/<id>`. Paths are relative to
+/// the plan's `output_dir`. A run and its group that do not name each other are an error.
+pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
+    let mut out: Vec<Unit> = Vec::new();
+    for r in &plan.runs {
+        let g = plan
+            .groups
+            .iter()
+            .find(|g| g.name == r.group)
+            .ok_or_else(|| {
+                format!(
+                    "run {} names group {}, which the plan lacks",
+                    r.run, r.group
+                )
+            })?;
+        let k = g
+            .runs
+            .iter()
+            .position(|x| *x == r.run)
+            .ok_or_else(|| format!("group {} does not list its run {}", g.name, r.run))?;
+        let mut outputs: Vec<PathBuf> = g.inputs.get(k).cloned().into_iter().collect();
+        if matches!(r.kind, Kind::Lfq | Kind::Label) {
+            let quant = g.dir.join("quant");
+            for t in ["ms1", "ms2", "quant"] {
+                outputs.push(quant.join(format!("{}.{t}.parquet", r.run)));
+            }
+        }
+        out.push(unit(
+            format!("search:{}", r.run),
+            UnitKind::Search,
+            &g.name,
+            Some(&r.run),
+            Vec::new(),
+            outputs,
+        ));
+    }
+    for g in &plan.groups {
+        for r in &g.runs {
+            if !plan.runs.iter().any(|x| x.run == *r && x.group == g.name) {
+                return Err(format!(
+                    "group {} lists run {r}, which the plan lacks",
+                    g.name
+                ));
+            }
+        }
+        let mut before: Vec<String> = g.runs.iter().map(|r| format!("search:{r}")).collect();
+        for kind in g.kind.stages() {
+            let name = kind.name();
+            if kind == UnitKind::Extract {
+                let mut ids = Vec::new();
+                for r in &g.runs {
+                    let id = format!("{name}:{}:{r}", g.name);
+                    out.push(unit(
+                        id.clone(),
+                        kind,
+                        &g.name,
+                        Some(r),
+                        before.clone(),
+                        Vec::new(),
+                    ));
+                    ids.push(id);
+                }
+                before = ids;
+                continue;
+            }
+            let id = format!("{name}:{}", g.name);
+            let mut u = unit(
+                id.clone(),
+                kind,
+                &g.name,
+                None,
+                before,
+                stage_outputs(g, kind),
+            );
+            if kind == UnitKind::Rescore {
+                u.size.memory_gb = rescore_memory_gb(plan, g);
+            }
+            out.push(u);
+            before = vec![id];
+        }
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    if let Some(u) = out.iter().find(|u| !seen.insert(u.id.as_str())) {
+        return Err(format!("two units have the id {}", u.id));
+    }
+    Ok(out)
+}
+
+/// A unit with the size of its kind and its marker after `outputs`.
+fn unit(
+    id: String,
+    kind: UnitKind,
+    group: &str,
+    run: Option<&String>,
+    needs: Vec<String>,
+    mut outputs: Vec<PathBuf>,
+) -> Unit {
+    outputs.push(Path::new(DONE_DIR).join(&id));
+    Unit {
+        id,
+        kind,
+        group: group.to_string(),
+        run: run.cloned(),
+        needs,
+        outputs,
+        size: kind.size(),
+    }
+}
+
+/// The files a group stage writes besides its marker.
+fn stage_outputs(g: &PlannedGroup, kind: UnitKind) -> Vec<PathBuf> {
+    let file = |suffix: &str| g.dir.join(format!("{}{suffix}", g.name));
+    match kind {
+        UnitKind::Rescore => [".target.psms.txt", ".decoy.psms.txt", ".weights.txt"]
+            .iter()
+            .map(|s| file(s))
+            .collect(),
+        UnitKind::TmtFinalize | UnitKind::LfqFinalize => {
+            ["quantms.feature.parquet", "quantms.pg.parquet"]
+                .iter()
+                .map(|f| g.dir.join("qpx").join(f))
+                .collect()
+        }
+        UnitKind::XlFdr => g
+            .projects
+            .iter()
+            .flat_map(|p| {
+                [".xl.tsv", ".xl.residue_pairs.tsv", ".xl.ppi.tsv"]
+                    .iter()
+                    .map(move |s| file(&format!(".{p}{s}")))
+            })
+            .collect(),
+        UnitKind::Search | UnitKind::Library | UnitKind::Extract | UnitKind::Inference => {
+            Vec::new()
+        }
+    }
+}
+
+/// The memory of a group's rescoring: [`RESCORE_MEMORY_PER_RAW_GB`] of its runs' spectrum
+/// files, rounded up and kept between [`RESCORE_MIN_MEMORY_GB`] and [`RESCORE_MAX_MEMORY_GB`].
+/// A file that cannot be read at plan time counts as empty.
+fn rescore_memory_gb(plan: &Plan, g: &PlannedGroup) -> u32 {
+    let bytes: u64 = plan
+        .runs
+        .iter()
+        .filter(|r| r.group == g.name)
+        .map(|r| size_on_disk(&r.file))
+        .sum();
+    let gb = (bytes as f64 * RESCORE_MEMORY_PER_RAW_GB / BYTES_PER_GB).ceil();
+    gb.clamp(RESCORE_MIN_MEMORY_GB as f64, RESCORE_MAX_MEMORY_GB as f64) as u32
+}
+
+/// The bytes of a file, or of every file below a folder (a Bruker `.d`); 0 when unreadable.
+fn size_on_disk(path: &Path) -> u64 {
+    let Ok(m) = std::fs::metadata(path) else {
+        return 0;
+    };
+    if !m.is_dir() {
+        return m.len();
+    }
+    std::fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|e| size_on_disk(&e.path()))
+                .sum()
+        })
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

@@ -527,6 +527,49 @@ fn lfq_runs_get_quant_dir() {
 }
 
 #[test]
+fn label_runs_get_quant_dir() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let mut text = String::from(HEAD);
+    for label in ["SILAC light", "SILAC heavy"] {
+        text.push_str(&format!(
+            "\ns\tr1.raw\tNT=Trypsin;AC=MS:1001251\t\
+             NT=Label:13C(6);TA=K,R;MT=Variable;PP=Anywhere\t10 ppm\t{label}\t"
+        ));
+    }
+    write(d, "a.sdrf.tsv", &text);
+    write(d, "r1.raw", "spectra");
+    let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+    let p = plan(&cfg(sdrfs), d).unwrap();
+    assert_eq!(p.groups[0].kind, Kind::Label);
+    assert_eq!(p.groups[0].stages, ["percolator", "inference", "quant"]);
+    assert_eq!(flag(&p.runs[0], "--quant-dir"), Some("groups/label/quant"));
+
+    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    let yaml = format!("quant: {{label: \"[][Lys8,Arg10]\"}}\n{sdrfs}");
+    let p = plan(&cfg(&yaml), d).unwrap();
+    assert_eq!(p.groups[0].kind, Kind::Label);
+    assert_eq!(flag(&p.runs[0], "--quant-dir"), Some("groups/label/quant"));
+}
+
+#[test]
+fn dia_config_is_a_planning_error() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    write(d, "r1.raw", "spectra");
+    let c = cfg("search: {dia: true}\ncohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+    let e = plan(&c, d).unwrap_err().errors;
+    assert_eq!(
+        e.iter()
+            .filter(|m| m.starts_with("A:") && m.contains("DIA") && m.contains("quantmsdiann"))
+            .count(),
+        1,
+        "{e:?}"
+    );
+}
+
+#[test]
 fn searches_share_index_cache() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();

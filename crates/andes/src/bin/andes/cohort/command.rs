@@ -295,7 +295,11 @@ pub(super) fn decoys_of(r: &cohort::PlannedRun, cfg: &RunConfig) -> DecoyRule {
 }
 
 /// The database a run searches: its `--database` flag, else the config's.
-pub(super) fn database_of(r: &cohort::PlannedRun, cfg: &RunConfig, config: &Path) -> Option<PathBuf> {
+pub(super) fn database_of(
+    r: &cohort::PlannedRun,
+    cfg: &RunConfig,
+    config: &Path,
+) -> Option<PathBuf> {
     let flag = flag_of(r, "--database").map(PathBuf::from);
     let p = flag.or_else(|| cfg.io.database.clone())?;
     Some(if p.is_absolute() {
@@ -391,10 +395,8 @@ fn plan_config(
 /// The cohort root, created if missing, as an absolute path: a unit's child processes run in
 /// another folder, so a relative root would point elsewhere for them.
 pub(super) fn absolute_root(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
-    std::fs::create_dir_all(root)
-        .map_err(|e| format!("cannot create {}: {e}", root.display()))?;
-    Ok(std::fs::canonicalize(root)
-        .map_err(|e| format!("cannot read {}: {e}", root.display()))?)
+    std::fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
+    Ok(std::fs::canonicalize(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?)
 }
 
 /// Search a run in its folder below `root`, unless a search with the same settings has
@@ -514,8 +516,7 @@ pub(super) fn write_marker(marker: &Path) -> Result<(), Box<dyn Error>> {
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, "").map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, marker)
-        .map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
+    std::fs::rename(&tmp, marker).map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
     Ok(())
 }
 

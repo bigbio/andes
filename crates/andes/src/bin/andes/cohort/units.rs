@@ -314,10 +314,13 @@ fn stage_outputs(g: &PlannedGroup, kind: UnitKind) -> Vec<PathBuf> {
                     .map(move |s| file(&format!(".{p}{s}")))
             })
             .collect(),
-        UnitKind::Library => [output::library::LIBRARY_FILE, output::library::ALIGNMENT_FILE]
-            .iter()
-            .map(|f| g.dir.join("quant").join(f))
-            .collect(),
+        UnitKind::Library => [
+            output::library::LIBRARY_FILE,
+            output::library::ALIGNMENT_FILE,
+        ]
+        .iter()
+        .map(|f| g.dir.join("quant").join(f))
+        .collect(),
         UnitKind::Inference => vec![file(".pg.parquet")],
         UnitKind::Search | UnitKind::Extract => Vec::new(),
     }

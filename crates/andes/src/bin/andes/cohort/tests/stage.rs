@@ -8,6 +8,7 @@ use clap::Parser;
 /// A cohort in `d` from the SDRFs `sdrfs` (project, file name, text), with a database and
 /// the config written to `d/c.yaml`, which the plan records.
 fn planned(d: &Path, extra: &str, sdrfs: &[(&str, &str, String)], raws: &[&str]) -> Plan {
+    std::fs::create_dir_all(d).unwrap();
     write(d, "db.fasta", ">P1\nPEPTIDEK\n");
     for f in raws {
         write(d, f, "spectra");
@@ -35,12 +36,7 @@ fn hla(d: &Path) -> Plan {
              NT=Oxidation;AC=UNIMOD:35;TA=M;MT=Variable\t10 ppm\tlabel free sample\t"
         ));
     }
-    planned(
-        d,
-        "",
-        &[("HLA", "hla.sdrf.tsv", s)],
-        &["h1.raw", "h2.raw"],
-    )
+    planned(d, "", &[("HLA", "hla.sdrf.tsv", s)], &["h1.raw", "h2.raw"])
 }
 
 /// A label-free-off (DDA) project of the runs `files`.
@@ -92,7 +88,11 @@ fn lfq_finalize_carries_enzyme_and_mods() {
     assert_eq!(&l[..2], ["quant", "finalize"]);
     assert_eq!(value(l, "--enzyme"), Some("nonspecific"), "{l:?}");
     assert_eq!(value(l, "--variable-mods"), Some("Oxidation (M)"), "{l:?}");
-    assert_eq!(value(l, "--fixed-mods"), Some("Carbamidomethyl (C)"), "{l:?}");
+    assert_eq!(
+        value(l, "--fixed-mods"),
+        Some("Carbamidomethyl (C)"),
+        "{l:?}"
+    );
     let db = d.join("db.fasta").display().to_string();
     assert_eq!(value(l, "--database"), Some(db.as_str()), "{l:?}");
     let quant = d.join("groups/lfq/quant").display().to_string();
@@ -151,7 +151,9 @@ fn tmt_finalize_reads_the_merged_sdrf_and_the_linked_tables() {
     assert_eq!(value(l, "--quant-dir"), Some(at("tmt_tables").as_str()));
     assert_eq!(value(l, "--psms"), Some(at("tmt.target.psms.txt").as_str()));
     assert_eq!(value(l, "--output-parquet"), Some(at("qpx").as_str()));
-    assert_eq!(value(l, "--enzyme"), Some("trypsin"), "{l:?}");
+    let enzyme = crate::cohort::tests::flag(&p.runs[0], "--enzyme");
+    assert!(enzyme.is_some(), "{:?}", p.runs[0]);
+    assert_eq!(value(l, "--enzyme"), enzyme, "{l:?}");
 }
 
 #[test]
@@ -176,7 +178,12 @@ fn rescore_of_one_run_reads_its_pin_and_of_several_the_pooled_copy() {
     );
     assert_eq!(
         value(l, "--weights"),
-        Some(d.join("groups/dda/dda.weights.txt").display().to_string().as_str())
+        Some(
+            d.join("groups/dda/dda.weights.txt")
+                .display()
+                .to_string()
+                .as_str()
+        )
     );
 }
 
@@ -184,7 +191,11 @@ fn rescore_of_one_run_reads_its_pin_and_of_several_the_pooled_copy() {
 fn pins_concatenate_with_one_header() {
     let t = tempfile::tempdir().unwrap();
     let d = t.path();
-    let a = write(d, "a.pin", "SpecId\tLabel\tScore\na_1\t1\t2.0\na_2\t-1\t0.5\n");
+    let a = write(
+        d,
+        "a.pin",
+        "SpecId\tLabel\tScore\na_1\t1\t2.0\na_2\t-1\t0.5\n",
+    );
     let b = write(d, "b.pin", "SpecId\tLabel\tScore\nb_1\t1\t3.0\n");
     let out = d.join("ab.pin");
     concat_pins(&[a.clone(), b], &out).unwrap();
@@ -268,7 +279,11 @@ fn sdrfs_with_other_modifications_merge() {
     assert!(lines[1].ends_with("\tnot available"), "{}", lines[1]);
     let design = crate::sdrf::parse_isobaric_design(&merged).unwrap();
     let names: Vec<&String> = design.runs.keys().collect();
-    assert_eq!(names, ["A.a1", "B.f01"], "the runs as the TMT tables name them");
+    assert_eq!(
+        names,
+        ["A.a1", "B.f01"],
+        "the runs as the TMT tables name them"
+    );
 }
 
 #[test]
@@ -283,7 +298,16 @@ fn merged_sdrf_keeps_empty_channel() {
         .collect();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0][0], "S1");
-    assert_eq!(&rows[1][..5], ["not available", "not available", "not available", "A.a1.mzML", "TMT135N"]);
+    assert_eq!(
+        &rows[1][..5],
+        [
+            "not available",
+            "not available",
+            "not available",
+            "A.a1.mzML",
+            "TMT135N"
+        ]
+    );
     assert_eq!(rows[2][0], "S2", "input order");
 }
 
@@ -366,7 +390,10 @@ fn stage_marker_only_on_success() {
     assert!(!d.join(".done/rescore:dda.tmp").exists());
     assert!(!pooled.exists());
     let call = std::fs::read_to_string(d.join("calls")).unwrap();
-    assert!(call.lines().last().unwrap().starts_with("rescore "), "{call}");
+    assert!(
+        call.lines().last().unwrap().starts_with("rescore "),
+        "{call}"
+    );
 }
 
 #[test]

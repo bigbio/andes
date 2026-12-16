@@ -1574,6 +1574,21 @@ shares (database, charge, decoys, FDR).
   database, a model, `data_dir`, an SDRF) is read from the config file's folder, and every
   search runs in that folder, so `andes cohort run sub/cohort.yaml` reads the same files as
   `cd sub && andes cohort run cohort.yaml`.
+- `andes cohort stage --plan plan.json --unit <ID> [--root DIR] [--threads N]` runs one
+  group unit of the plan (`rescore:<group>`, `tmt-finalize:<group>`, `library:<group>`,
+  `extract:<group>:<run>`, `lfq-finalize:<group>`, `inference:<group>`, `xl-fdr:<group>`),
+  the unit a pipeline runs once all the units it needs have their marker
+  `<root>/.done/<id>`. It refuses to run while one of them is missing or left a missing or
+  empty output, and names it. The unit's commands get the database of its runs (their
+  `--database`, else the config's), the config the plan was made from, and, for finalize
+  and inference, the group's one `--enzyme` and the union of its runs' `--fixed-mods` and
+  `--variable-mods`. Rescoring over several runs reads their PINs pooled under one header.
+  A TMT group's finalize reads `<group>.sdrf.tsv`, its projects' SDRFs merged (columns by
+  name and occurrence, `not available` where a project lacks one, every row kept, the
+  modification-parameter columns left out, data files named as the runs were staged). Each
+  unit's output goes to `<root>/groups/<group>/logs/<id>.log`; its marker is written last,
+  only when every command succeeded. `--root` (default: the plan's `output_dir`) may be
+  relative; it is made absolute first.
 
 - **Runs.** Each SDRF is read as with `--sdrf`, except that rows which disagree on the
   protease, modifications, precursor tolerance, dissociation method, label kind,

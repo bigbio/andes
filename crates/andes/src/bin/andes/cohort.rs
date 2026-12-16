@@ -7,6 +7,7 @@
 pub(crate) mod command;
 pub(crate) mod stage;
 pub(crate) mod units;
+pub(crate) mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

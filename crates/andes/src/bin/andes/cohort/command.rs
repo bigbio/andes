@@ -7,6 +7,7 @@ use crate::cli::{
     CohortCommand, CohortPlanArgs, CohortRunArgs, CohortSearchArgs, CohortStageArgs,
     CohortXlFdrArgs,
 };
+use crate::cohort::units::Unit;
 use crate::cohort::{self, Plan};
 use crate::config::RunConfig;
 use crate::xl::rescoring::{
@@ -362,6 +363,9 @@ fn stage(args: CohortStageArgs) -> Result<(), Box<dyn Error>> {
     let root = absolute_root(&args.root.unwrap_or_else(|| plan.output_dir.clone()))?;
     cohort::stage::run_stage(&plan, &plan_file, &unit, &root)
 }
+
+/// The unit with the threads and memory the flags give, in place of the plan's.
+fn with_size(_unit: &mut Unit, _threads: Option<u32>, _memory_gb: Option<u32>) {}
 
 /// A plan written by `andes cohort plan`.
 fn read_plan(path: &Path) -> Result<Plan, Box<dyn Error>> {

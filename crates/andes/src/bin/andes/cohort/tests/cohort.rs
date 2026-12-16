@@ -719,3 +719,27 @@ fn run_name_template_is_checked() {
     assert!(check_template("{stem}.{lab}").is_err());
     assert!(check_template("{project}/{stem}").is_err());
 }
+
+#[test]
+fn a_relative_base_gives_a_plan_with_absolute_paths() {
+    let t = tempfile::Builder::new()
+        .prefix("plan-base")
+        .tempdir_in(".")
+        .unwrap();
+    let base = Path::new(".").join(t.path().file_name().unwrap());
+    assert!(base.is_relative());
+    write(&base, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    std::fs::create_dir_all(base.join("raw")).unwrap();
+    write(&base, "raw/r1.raw", "spectra");
+    let yaml = "cohort:\n  name: t\n  data_dir: raw\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+    let p = plan(&cfg(yaml), &base).unwrap_or_else(|e| panic!("{:?}", e.errors));
+    let next_to = plan(
+        &cfg("cohort:\n  name: t\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n"),
+        &base,
+    );
+    assert!(p.output_dir.is_absolute(), "{}", p.output_dir.display());
+    for r in p.runs.iter().chain(next_to.unwrap_or_else(|e| panic!("{:?}", e.errors)).runs.iter()) {
+        assert!(r.sdrf.is_absolute(), "{}", r.sdrf.display());
+        assert!(r.file.is_absolute(), "{}", r.file.display());
+    }
+}

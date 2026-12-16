@@ -772,3 +772,41 @@ fn a_plan_without_a_config_needs_the_flag() {
         .to_string();
     assert!(e.contains("B.r9"), "{e}");
 }
+
+#[test]
+fn stage_takes_memory_and_threads_from_its_flags() {
+    use clap::Parser;
+    use crate::cohort::units::{Size, Unit, UnitKind};
+    let mut u = Unit {
+        id: "rescore:g".into(),
+        kind: UnitKind::Rescore,
+        group: "g".into(),
+        run: None,
+        needs: Vec::new(),
+        outputs: Vec::new(),
+        size: Size {
+            threads: 8,
+            memory_gb: 32,
+        },
+        args: Vec::new(),
+    };
+    with_size(&mut u, None, None);
+    assert_eq!((u.size.threads, u.size.memory_gb), (8, 32));
+    with_size(&mut u, Some(16), Some(64));
+    assert_eq!((u.size.threads, u.size.memory_gb), (16, 64));
+
+    let top = crate::TopCli::try_parse_from([
+        "andes", "cohort", "stage", "--plan", "p.json", "--unit", "rescore:g", "--memory-gb",
+        "96",
+    ])
+    .unwrap();
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Stage(a))) = top.command
+    else {
+        panic!("not a cohort stage");
+    };
+    assert_eq!(a.memory_gb, Some(96));
+    assert!(crate::TopCli::try_parse_from([
+        "andes", "cohort", "stage", "--plan", "p", "--unit", "u", "--memory-gb", "0",
+    ])
+    .is_err());
+}

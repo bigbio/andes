@@ -649,7 +649,7 @@ impl Stub {
     }
 
     fn marker(&self) -> PathBuf {
-        self.dir().join(".done/search:A.r1")
+        self.dir().join(".done/search/A.r1")
     }
 
     /// A program that writes the PIN and exits with `code`.
@@ -690,7 +690,7 @@ fn search_writes_marker_last() {
     assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
     assert!(s.dir().join("runs/A.r1/A.r1.pin").exists());
     assert!(s.marker().exists());
-    assert!(!s.dir().join(".done/search:A.r1.tmp").exists());
+    assert!(!s.dir().join(".done/search/A.r1.tmp").exists());
 
     let s = Stub::new();
     let bad = s.program("bad", 1);
@@ -702,7 +702,7 @@ fn search_writes_marker_last() {
         "the failed search left its partial PIN"
     );
     assert!(!s.marker().exists(), "no marker after a failed search");
-    assert!(!s.dir().join(".done/search:A.r1.tmp").exists());
+    assert!(!s.dir().join(".done/search/A.r1.tmp").exists());
 }
 
 #[test]

@@ -297,7 +297,7 @@ pub(crate) struct CohortStageArgs {
 /// it).
 pub(crate) fn parse_project_file(s: &str) -> Result<(String, PathBuf), String> {
     match s.split_once('=') {
-        Some((project, _)) if project.contains(|c| c == '/' || c == '\'') => Err(format!(
+        Some((project, _)) if project.contains(['/', '\'']) => Err(format!(
             "project `{project}` in `{s}`: a project name may not contain `/` or `'`"
         )),
         Some((project, file)) if !project.is_empty() && !file.is_empty() => {

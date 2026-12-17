@@ -352,6 +352,7 @@ fn searched(p: &Plan, root: &Path, runs: &[&str]) {
     assert!(p.runs.len() >= runs.len());
 }
 
+#[cfg(unix)]
 /// A program that notes each call in `<dir>/calls` and exits with `code`.
 fn program(dir: &Path, code: i32) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -370,6 +371,7 @@ fn calls(dir: &Path) -> usize {
 }
 
 #[test]
+#[cfg(unix)]
 fn short_group_refused() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
@@ -391,6 +393,7 @@ fn short_group_refused() {
 }
 
 #[test]
+#[cfg(unix)]
 fn stage_marker_only_on_success() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();

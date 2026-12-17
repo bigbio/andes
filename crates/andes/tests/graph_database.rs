@@ -10,6 +10,7 @@ use input::graph::{load_graph, GraphLoadOptions};
 use model::{EntryKind, PriorTier};
 use parquet::arrow::ArrowWriter;
 use search::candidates::enumerate_candidates;
+use search::decoy::DecoyStrategy;
 use search::{SearchIndex, SearchParams};
 use tempfile::tempdir;
 
@@ -221,6 +222,42 @@ fn reader_materialises_variants_and_phased_combinations() {
 }
 
 #[test]
+fn graph_search_generates_each_pgatk_decoy_strategy() {
+    let (_temp, dir) = graph_dir(1);
+    let (db, _) = load_graph(
+        &dir,
+        GraphLoadOptions {
+            max_alterations: 2,
+            knockoffs: None,
+        },
+    )
+    .expect("load graph");
+    for strategy in [
+        DecoyStrategy::ProteinReverse,
+        DecoyStrategy::ProteinShuffle,
+        DecoyStrategy::DecoyPyrat,
+        DecoyStrategy::Pgdbdeep,
+    ] {
+        let index = SearchIndex::from_target_db_with_strategy(&db, "DECOY", None, strategy, 42);
+        assert_eq!(
+            index.db.proteins.len(),
+            2 * db.proteins.len(),
+            "{strategy:?} must add one decoy per materialised graph protein"
+        );
+        assert!(
+            index
+                .db
+                .proteins
+                .iter()
+                .filter(|p| index.is_decoy_accession(&p.accession))
+                .count()
+                == db.proteins.len(),
+            "{strategy:?} decoy accessions"
+        );
+    }
+}
+
+#[test]
 fn peptide_generation_keeps_reference_and_variant_peptides() {
     let (_temp, dir) = graph_dir(1);
     let (db, _) = load_graph(
@@ -327,6 +364,8 @@ fn cli_accepts_a_graph_directory_as_database() {
         .arg(&dir)
         .arg("--graph-max-alterations")
         .arg("1")
+        .arg("--decoy-strategy")
+        .arg("protein-reverse")
         .arg("--output-pin")
         .arg(&pin)
         .output()

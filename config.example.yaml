@@ -91,7 +91,7 @@ scoring:
 decoys:
   # prefix: XXX_      # --decoy-prefix (advanced): Accession prefix that marks a decoy, given to the generated decoys
   # suffix: rev       # --decoy-suffix (advanced): Accession suffix that also marks a decoy (e.g. rev for <accession>_rev decoys) (example)
-  # strategy: shuffle # --decoy-strategy: How decoys are generated; shuffle | reverse | sequon | mutate | none
+  # strategy: shuffle # --decoy-strategy: shuffle | reverse | sequon | mutate | protein-reverse | protein-shuffle | decoypyrat | pgdbdeep | none
 
 # ── Modes ───────────────────────────────────────────────────────────────────
 chimeric:

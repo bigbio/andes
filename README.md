@@ -293,6 +293,9 @@ attached to that canonical family for inference and reporting. `--graph-max-alte
 carriers. With `--rescore`, every retained explanation of a spectrum (reference, variant,
 PTM or open-shift) is scored by the native rescoring engine, which includes the MS2/RT
 features, and target-decoy competition keeps the best rescored explanation per spectrum.
+Decoys are generated from the materialised graph proteins; `--decoy-strategy
+protein-reverse|protein-shuffle|decoypyrat|pgdbdeep` selects the four pgatk algorithms
+byte-for-byte, and `--decoy-strategy none` consumes a prebuilt target+decoy FASTA.
 Details: [`DOCS.md` §1a](DOCS.md#protein-variation-graph-databases).
 
 ```bash

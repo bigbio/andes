@@ -14,6 +14,10 @@ input = { path = "../input" }
 memmap2 = "0.9"
 model = { path = "../model" }
 rayon = "1.10"
+rand = "0.8"
+regex = { workspace = true }
+fancy-regex = "0.14"
+indexmap = "2"
 rustc-hash = "2"
 scoring_crate = { path = "../scoring", package = "scoring" }
 serde = { workspace = true }

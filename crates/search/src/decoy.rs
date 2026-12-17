@@ -18,6 +18,7 @@ const MAX_REDRAWS: u64 = 20;
 
 mod collisions;
 pub mod entrapment;
+mod pgatk;
 
 pub use collisions::LengthOverlap;
 
@@ -172,6 +173,10 @@ pub enum DecoyStrategy {
     Reverse,
     Sequon,
     Mutate,
+    ProteinReverse,
+    ProteinShuffle,
+    DecoyPyrat,
+    Pgdbdeep,
     None,
 }
 
@@ -183,6 +188,10 @@ impl DecoyStrategy {
             Self::Reverse => "reverse",
             Self::Sequon => "sequon",
             Self::Mutate => "mutate",
+            Self::ProteinReverse => "protein-reverse",
+            Self::ProteinShuffle => "protein-shuffle",
+            Self::DecoyPyrat => "decoypyrat",
+            Self::Pgdbdeep => "pgdbdeep",
             Self::None => "none",
         }
     }
@@ -193,6 +202,10 @@ impl DecoyStrategy {
             "shuffle" | "shuf" => Some(Self::Shuffle),
             "sequon" => Some(Self::Sequon),
             "mutate" => Some(Self::Mutate),
+            "protein-reverse" | "protein_reverse" => Some(Self::ProteinReverse),
+            "protein-shuffle" | "protein_shuffle" => Some(Self::ProteinShuffle),
+            "decoypyrat" | "decoy-pyrat" => Some(Self::DecoyPyrat),
+            "pgdbdeep" | "pgdb-deep" => Some(Self::Pgdbdeep),
             "none" | "off" => Some(Self::None),
             _ => None,
         }
@@ -289,6 +302,21 @@ fn build_decoys(
     let prefix = normalize_decoy_prefix(prefix);
     let peptides = collisions::TargetPeptides::union(target, digests);
     let built = match strategy {
+        DecoyStrategy::ProteinReverse
+        | DecoyStrategy::ProteinShuffle
+        | DecoyStrategy::DecoyPyrat
+        | DecoyStrategy::Pgdbdeep => {
+            let built = pgatk::build(target, &prefix, strategy, seed, proteases);
+            if !built.no_alternative.is_empty() {
+                log::info!(
+                    target: "database",
+                    "{} decoy peptide(s) had no alternative and were kept or dropped by the \
+                     pgatk strategy",
+                    built.no_alternative.len()
+                );
+            }
+            return (built.proteins, Vec::new(), peptides.len());
+        }
         DecoyStrategy::Mutate => mutated_decoys(target, &prefix, seed, proteases, &peptides),
         _ if proteases.is_non_specific() => {
             whole_sequence_decoys(target, &prefix, strategy, seed, proteases, Some(&peptides))

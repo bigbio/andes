@@ -450,7 +450,7 @@ fn resolve(
             crate::models::DEFAULT_VARIABLE_MODS,
         ),
     };
-    ok.then(|| Resolved {
+    ok.then_some(Resolved {
         kind,
         enzyme,
         precursor_tol,

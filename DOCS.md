@@ -1338,6 +1338,14 @@ held-out score of the pooled cross-validation, so no PSM is scored by a model tr
 and PEP stay those of the pooled run, and the pooled q-value is kept in a `pooled-q-value` column
 before `proteinIds` (readers take columns by header name).
 
+**Precursor charge in the result files.** When the PIN carries one-hot charge columns
+(`charge2`, `charge3`, ... as andes writes them), the result files (`*.target.psms.txt`,
+`*.decoy.psms.txt`, also from `andes rescore`) have a `charge` column right after `filename`
+(or after `PSMId` without one): the `N` of the row's `chargeN` column set to 1. A PIN without
+such columns gives result files without it. The `PSMId` is the PIN `SpecId`,
+`<run>/<title>_<scan>_<rank>`, with `_<row>` appended when the spectrum gave more than one row;
+it holds no charge.
+
 - The decoy count starts at one, as in the pooled run: a run without decoy rows gets `q-value` 1 / (its targets), and a run of one target (the near-empty blank run) gets 1.
 - Result files that cannot be read or rewritten keep the pooled q-values, with a warning; the search goes on.
   A PIN with one run or without a `FileName` column is untouched (byte-identical result files).

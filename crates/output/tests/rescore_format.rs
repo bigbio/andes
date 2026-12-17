@@ -164,6 +164,52 @@ fn results_parse_with_output_crate() {
 }
 
 #[test]
+fn the_charge_of_one_hot_pin_columns_follows_the_file_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin_path = dir.path().join("charged.pin");
+    let pin_text =
+        "SpecId\tLabel\tScanNr\tExpMass\tFileName\tf1\tcharge2\tcharge3\tPeptide\tProteins\n\
+                    r/s=7_7_1\t1\t7\t1000\trun_a.mzML\t1\t0\t1\tK.PEPK.R\tP1\n\
+                    r/s=8_8_1_0\t1\t8\t1001\trun_a.mzML\t0.5\t1\t0\tK.PEPTK.R\tP2\n\
+                    r/s=9_9_1\t-1\t9\t1002\trun_a.mzML\t0\t0\t1\tK.KPEPK.R\tdecoy_P3\n";
+    std::fs::write(&pin_path, pin_text).unwrap();
+    let pin = read_pin(&pin_path, limit(dir.path())).unwrap();
+    let charges: Vec<u8> = pin.meta.iter().map(|m| m.charge).collect();
+    assert_eq!(charges, [3, 2, 3]);
+    let rows: Vec<usize> = (0..pin.meta.len()).collect();
+    let (scores, q, pep) = ([2.0, 1.0, 0.5], [0.01, 0.02, 0.5], [0.01, 0.02, 0.9]);
+    let res = Results {
+        rows: &rows,
+        scores: &scores,
+        q: &q,
+        pep: &pep,
+    };
+    let (t, d) = (dir.path().join("t.psms"), dir.path().join("d.psms"));
+    write_results(&t, &d, &pin.meta, &pin.texts, &pin.file_names, &res).unwrap();
+    let text = std::fs::read_to_string(&t).unwrap();
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next().unwrap(),
+        "PSMId\tfilename\tcharge\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds"
+    );
+    let charge_of: Vec<(&str, &str)> = lines
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f[0], f[2])
+        })
+        .collect();
+    assert_eq!(charge_of, [("r/s=7_7_1", "3"), ("r/s=8_8_1_0", "2")]);
+    let parsed = parse_psm_results(&text).unwrap();
+    assert_eq!(parsed["r/s=8_8_1_0"].peptide, "K.PEPTK.R");
+    let decoys = std::fs::read_to_string(&d).unwrap();
+    assert!(
+        decoys.starts_with("PSMId\tfilename\tcharge\tscore"),
+        "{decoys}"
+    );
+    assert!(decoys.contains("r/s=9_9_1\trun_a.mzML\t3\t"), "{decoys}");
+}
+
+#[test]
 fn andes_argument_vectors_run() {
     let dir = tempfile::tempdir().unwrap();
     let pin = data("svm_ref.pin");

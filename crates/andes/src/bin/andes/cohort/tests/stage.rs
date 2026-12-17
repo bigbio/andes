@@ -384,7 +384,7 @@ fn short_group_refused() {
     assert!(e.contains("A.b"), "{e}");
     assert!(!e.contains("A.a") && !e.contains("A.c"), "{e}");
     assert_eq!(calls(d), 0, "nothing runs");
-    assert!(!d.join(".done/rescore:dda").exists());
+    assert!(!d.join(".done/rescore/dda").exists());
 
     searched(&p, d, &["A.b"]);
     std::fs::write(d.join("runs/A.b/A.b.pin"), "").unwrap();
@@ -400,7 +400,7 @@ fn stage_marker_only_on_success() {
     let p = dda(d, &["a.raw", "b.raw"]);
     searched(&p, d, &["A.a", "A.b"]);
     let u = unit(&p, "rescore:dda");
-    let done = d.join(".done/rescore:dda");
+    let done = d.join(".done/rescore/dda");
     let pooled = d.join("groups/dda/dda.pin.tmp");
     let e = run_with(&program(d, 1), &p, &d.join("plan.json"), u, d)
         .unwrap_err()
@@ -414,7 +414,7 @@ fn stage_marker_only_on_success() {
     run_with(&program(d, 0), &p, &d.join("plan.json"), u, d).unwrap();
     assert_eq!(calls(d), 2, "a rerun runs again");
     assert!(done.exists());
-    assert!(!d.join(".done/rescore:dda.tmp").exists());
+    assert!(!d.join(".done/rescore/dda.tmp").exists());
     assert!(!pooled.exists());
     let call = std::fs::read_to_string(d.join("calls")).unwrap();
     assert!(

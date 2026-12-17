@@ -1,5 +1,5 @@
 //! The work units of a cohort plan: one search per run and the stages of each group, with
-//! the units each one needs, the files it writes (its `.done/<id>` marker among them) and the
+//! the units each one needs, the files it writes (its marker below `.done` among them) and the
 //! threads and memory of its first attempt, so a pipeline can schedule the plan unit by unit.
 
 use std::collections::BTreeSet;
@@ -107,14 +107,16 @@ pub fn search_id(run: &str) -> String {
     format!("search:{run}")
 }
 
-/// A unit's marker, relative to the plan's `output_dir`: the last file the unit writes.
+/// A unit's marker, relative to the plan's `output_dir`: the last file the unit writes. Each
+/// part of the id is a folder level (`search:A.r1` is `.done/search/A.r1`), as `:` cannot be
+/// part of a file name on Windows.
 pub fn marker(id: &str) -> PathBuf {
-    Path::new(DONE_DIR).join(id)
+    id.split(':').fold(PathBuf::from(DONE_DIR), |path, part| path.join(part))
 }
 
 /// The units of a plan: each run's search, then each group's stages in order. A unit needs
 /// the units of the step before it; an extract unit is per run, and the step after it needs
-/// every run's. Each unit's outputs end with its marker `.done/<id>`. Paths are relative to
+/// every run's. Each unit's outputs end with its marker (see [`marker`]). Paths are relative to
 /// the plan's `output_dir`. A run and its group that do not name each other are an error.
 pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
     let mut out: Vec<Unit> = Vec::new();

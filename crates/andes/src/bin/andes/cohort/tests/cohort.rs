@@ -553,7 +553,11 @@ fn lfq_runs_get_quant_dir() {
     let p = plan(&c, d).unwrap();
     assert_eq!(p.groups[0].kind, Kind::Lfq);
     for r in &p.runs {
-        assert_eq!(flag(r, "--quant-dir"), Some("groups/lfq/quant"), "{r:?}");
+        assert_eq!(
+            flag(r, "--quant-dir").map(Path::new),
+            Some(Path::new("groups/lfq/quant")),
+            "{r:?}"
+        );
     }
     write(
         d,
@@ -587,13 +591,19 @@ fn label_runs_get_quant_dir() {
         p.groups[0].stages,
         ["rescore", "library", "extract", "lfq-finalize"]
     );
-    assert_eq!(flag(&p.runs[0], "--quant-dir"), Some("groups/label/quant"));
+    assert_eq!(
+        flag(&p.runs[0], "--quant-dir").map(Path::new),
+        Some(Path::new("groups/label/quant"))
+    );
 
     write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
     let yaml = format!("quant: {{label: \"[][Lys8,Arg10]\"}}\n{sdrfs}");
     let p = plan(&cfg(&yaml), d).unwrap();
     assert_eq!(p.groups[0].kind, Kind::Label);
-    assert_eq!(flag(&p.runs[0], "--quant-dir"), Some("groups/label/quant"));
+    assert_eq!(
+        flag(&p.runs[0], "--quant-dir").map(Path::new),
+        Some(Path::new("groups/label/quant"))
+    );
 }
 
 #[test]

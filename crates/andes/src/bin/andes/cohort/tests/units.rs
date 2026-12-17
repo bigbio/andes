@@ -53,7 +53,7 @@ fn tmt_chain() {
         [
             PathBuf::from("runs/a/a.pin"),
             PathBuf::from("runs/a/a.tmt.parquet"),
-            PathBuf::from(".done/search:a")
+            PathBuf::from(".done/search/a")
         ],
         "the TMT table tmt-finalize reads, the marker last"
     );
@@ -154,14 +154,14 @@ fn lfq_chain() {
         [
             PathBuf::from("groups/lfq/quant/library.parquet"),
             PathBuf::from("groups/lfq/quant/alignment.parquet"),
-            PathBuf::from(".done/library:lfq")
+            PathBuf::from(".done/library/lfq")
         ]
     );
     assert_eq!(
         unit(&p, "extract:lfq:b").outputs,
         [
             PathBuf::from("groups/lfq/quant/b.extract.parquet"),
-            PathBuf::from(".done/extract:lfq:b")
+            PathBuf::from(".done/extract/lfq/b")
         ]
     );
 }
@@ -180,7 +180,7 @@ fn dda_and_xl_chains() {
         unit(&p, "inference:dda").outputs,
         [
             PathBuf::from("groups/dda/dda.pg.parquet"),
-            PathBuf::from(".done/inference:dda")
+            PathBuf::from(".done/inference/dda")
         ]
     );
 
@@ -205,12 +205,16 @@ fn every_unit_has_a_marker() {
         let (_t, p) = two_runs(label);
         assert!(!p.units.is_empty());
         for u in &p.units {
-            let marker = Path::new(".done").join(&u.id);
+            let marker =
+                u.id.split(':')
+                    .fold(PathBuf::from(".done"), |p, s| p.join(s));
             assert_eq!(u.outputs.last(), Some(&marker), "{u:?}");
         }
     }
 }
 
+// Grows sparse raw files of hundreds of GiB, which NTFS allocates in full.
+#[cfg(unix)]
 #[test]
 fn rescore_memory_follows_the_raw_files() {
     let (t, p) = two_runs("TMT126");
@@ -327,7 +331,11 @@ fn lfq_projects_share_the_lfq_group_and_its_quant_dir() {
     let names: Vec<&str> = p.groups.iter().map(|g| g.name.as_str()).collect();
     assert_eq!(names, ["lfq"]);
     for r in &p.runs {
-        assert_eq!(flag(r, "--quant-dir"), Some("groups/lfq/quant"), "{r:?}");
+        assert_eq!(
+            flag(r, "--quant-dir").map(Path::new),
+            Some(Path::new("groups/lfq/quant")),
+            "{r:?}"
+        );
     }
     assert!(ids(&p).contains(&"lfq-finalize:lfq"), "{:?}", ids(&p));
 }

@@ -1603,6 +1603,13 @@ shares (database, charge, decoys, FDR).
   crosslinker or acquisition method are split into settings groups instead of being an error. A run's `args` are the
   search flags its settings give, with the precedence `cohort.overrides > config section >
   SDRF`; a key the config sets is left out of `args`, so the runner's `--config` applies it.
+  A run's `mods` (`fixed`, `variable`) list the modifications it is searched with as
+  `Name (sites)` labels, wherever they are set: an override, the config's
+  `search.fixed_mods` / `search.variable_mods` (a map item as its name, else its mass, and its
+  sites), the SDRF, else the search defaults (`Carbamidomethyl (C)`; `Oxidation (M)`,
+  `Acetyl (Protein N-term)`). Readers of the plan take the modifications from `mods`, never
+  from `args`. A modification list is split at the commas outside parentheses, with or
+  without a space after them, as `--fixed-mods` reads it.
   The plan adds to every run `--index-cache-dir` (`cohort.index_cache_dir`, default `index`
   in the output folder; none when only the config's `search.index_cache_dir` is set) and
   `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` and

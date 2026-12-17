@@ -282,6 +282,7 @@ fn a_run_takes_its_decoys_from_its_flags_else_the_config_else_the_search_default
         kind: cohort::Kind::Xl,
         group: "xl".into(),
         args: args.iter().map(|s| s.to_string()).collect(),
+        mods: Default::default(),
     };
     let mut cfg = RunConfig::default();
     let default = decoys_of(&run(&[]), &cfg);
@@ -328,6 +329,7 @@ fn the_fingerprint_follows_the_search_settings_but_not_the_cohort_section() {
         kind: cohort::Kind::Xl,
         group: "xl".into(),
         args: args.iter().map(|s| s.to_string()).collect(),
+        mods: Default::default(),
     };
     std::fs::write(&config, "search: {threads: 4}\ncohort: {name: one}\n").unwrap();
     let base = fingerprint(
@@ -577,6 +579,7 @@ fn the_runner_joins_plan_paths_to_the_cohort_root() {
         .iter()
         .map(|s| s.to_string())
         .collect(),
+        mods: Default::default(),
     };
     let r = rooted_run(&run, Path::new("/root"));
     assert_eq!(r.dir, Path::new("/root/runs/A.r1"));
@@ -619,6 +622,7 @@ impl Stub {
             kind: cohort::Kind::Tmt,
             group: "tmt".into(),
             args: vec!["--predict".into(), "rt,ms2".into()],
+            mods: Default::default(),
         };
         let plan = Plan {
             cohort: "c".into(),

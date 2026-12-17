@@ -745,3 +745,69 @@ fn a_relative_base_gives_a_plan_with_absolute_paths() {
         assert!(r.file.is_absolute(), "{}", r.file.display());
     }
 }
+
+#[test]
+fn modifications_set_only_in_the_config_are_recorded_in_the_plan() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    write(d, "r1.raw", "spectra");
+    let c = cfg("search:\n  fixed_mods: [\"TMTpro (K)\", {name: TMTpro, sites: N-term}]\n  variable_mods: [\"Oxidation (M)\", \"Phospho (STY)\"]\ncohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+    let p = plan(&c, d).unwrap();
+    let r = &p.runs[0];
+    assert_eq!(r.mods.fixed, ["TMTpro (K)", "TMTpro (N-term)"]);
+    assert_eq!(r.mods.variable, ["Oxidation (M)", "Phospho (STY)"]);
+    assert_eq!(flag(r, "--fixed-mods"), None, "the config applies: {r:?}");
+    assert_eq!(
+        flag(r, "--variable-mods"),
+        None,
+        "the config applies: {r:?}"
+    );
+    let json = serde_json::to_value(&p).unwrap();
+    assert_eq!(
+        json["runs"][0]["mods"]["variable"],
+        serde_json::json!(["Oxidation (M)", "Phospho (STY)"])
+    );
+}
+
+#[test]
+fn modification_lists_split_at_commas_with_or_without_a_space() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    write(d, "b.sdrf.tsv", &sdrf(&[("r2.raw", "10 ppm", "")]));
+    write(d, "r1.raw", "spectra");
+    write(d, "r2.raw", "spectra");
+    let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n  overrides:\n    - {project: A, search: {variable_mods: \"Phospho (STY),Oxidation (M)\"}}\n    - {project: B, search: {variable_mods: \"Oxidation (M)\"}}\n");
+    let p = plan(&c, d).unwrap();
+    assert_eq!(p.runs[0].mods.variable, ["Phospho (STY)", "Oxidation (M)"]);
+    assert_eq!(p.runs[1].mods.variable, ["Oxidation (M)"]);
+    assert_eq!(p.runs[0].mods.fixed.len(), 1, "{:?}", p.runs[0].mods);
+    assert!(p.runs[0].mods.fixed[0].starts_with("Carbamidomethyl"));
+    assert_eq!(
+        flag(&p.runs[0], "--variable-mods"),
+        Some("Phospho (STY), Oxidation (M)")
+    );
+    let finalize = p.units.iter().find(|u| u.id == "lfq-finalize:lfq").unwrap();
+    let i = finalize
+        .args
+        .iter()
+        .position(|a| a == "--variable-mods")
+        .unwrap();
+    assert_eq!(finalize.args[i + 1], "Oxidation (M), Phospho (STY)");
+}
+
+#[test]
+fn a_run_without_modifications_anywhere_records_the_search_defaults() {
+    assert_eq!(
+        effective_mods(&None, None, crate::models::DEFAULT_VARIABLE_MODS),
+        ["Oxidation (M)", "Acetyl (Protein N-term)"]
+    );
+    assert_eq!(
+        effective_mods(&Some(Vec::new()), None, "Oxidation (M)"),
+        Vec::<String>::new(),
+        "an empty list is no modification, not the default"
+    );
+    assert_eq!(mod_items("none"), Vec::<String>::new());
+    assert_eq!(mod_items(" A (K) ,B (STY)"), ["A (K)", "B (STY)"]);
+}

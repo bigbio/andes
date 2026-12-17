@@ -241,7 +241,8 @@ fn flag_value<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
 
 /// The flags of a group's last stage (finalize or inference): its runs' `--enzyme`, which
 /// must be one value since it sets the digestion protein inference reads, and the union of
-/// their `--fixed-mods` and of their `--variable-mods`, each deduplicated and sorted. A flag
+/// their `--fixed-mods` and of their `--variable-mods` (each value split as the flags read
+/// it), each deduplicated and sorted. A flag
 /// no run has is left out (the config sets it). Runs with two enzymes are an error naming
 /// each project's.
 fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
@@ -279,11 +280,7 @@ fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String>
         if values.is_empty() {
             continue;
         }
-        let union: BTreeSet<&str> = values
-            .iter()
-            .flat_map(|v| v.split(", "))
-            .filter(|m| !m.trim().is_empty())
-            .collect();
+        let union: BTreeSet<String> = values.iter().flat_map(|v| super::mod_items(v)).collect();
         args.push(flag.to_string());
         args.push(union.into_iter().collect::<Vec<_>>().join(", "));
     }

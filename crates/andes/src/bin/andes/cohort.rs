@@ -128,6 +128,18 @@ pub struct PlannedRun {
     /// `--config` and the outputs. Relative `--quant-dir` and `--index-cache-dir` values are
     /// relative to the plan's `output_dir`.
     pub args: Vec<String>,
+    /// The modifications the run is searched with, whichever of the overrides, the config
+    /// file, the SDRF or the search defaults sets them.
+    #[serde(default)]
+    pub mods: Mods,
+}
+
+/// A run's fixed and variable modifications, each a `Name (sites)` label as the search
+/// flags and the config file write it (`Carbamidomethyl (C)`, `TMTpro (K)`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Mods {
+    pub fixed: Vec<String>,
+    pub variable: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -185,6 +197,7 @@ struct Resolved {
     variable_mods: Option<Vec<String>>,
     quant_flag: Option<(String, Option<String>)>,
     xl: Vec<String>,
+    mods: Mods,
 }
 
 impl Resolved {
@@ -231,6 +244,32 @@ impl Resolved {
 /// empty string, which those flags read as no modifications.
 fn list(m: &[String]) -> String {
     m.join(", ")
+}
+
+/// The items of a `--fixed-mods` / `--variable-mods` value: split at the commas outside
+/// parentheses and trimmed, as the flags read it; `none` and the empty string are no item. A
+/// value the flags would reject is one item.
+pub(crate) fn mod_items(v: &str) -> Vec<String> {
+    if v.trim().eq_ignore_ascii_case("none") {
+        return Vec::new();
+    }
+    model::modification::spec::split_list(v)
+        .map(|items| items.into_iter().map(str::to_string).collect())
+        .unwrap_or_else(|_| vec![v.trim().to_string()])
+}
+
+/// The modifications a run is searched with: the chosen list (`chosen`, from an override or
+/// the SDRF), else the config file's (`in_config`), else the search default.
+fn effective_mods(
+    chosen: &Option<Vec<String>>,
+    in_config: Option<&Vec<serde_yaml::Value>>,
+    default: &str,
+) -> Vec<String> {
+    match (chosen, in_config) {
+        (Some(m), _) => m.clone(),
+        (None, Some(items)) => crate::config::mods::mod_labels(items),
+        (None, None) => mod_items(default),
+    }
 }
 
 /// The `--xl` spec of an SDRF `comment[cross-linker]` cell: the reagent name and its sites.
@@ -350,15 +389,7 @@ fn resolve(
             crate::cli::default_value::<crate::cli::SearchArgs>("precursor_tol")
         ));
     }
-    let to_list = |v: Option<String>| {
-        v.map(|v| {
-            if v.trim().is_empty() || v.trim().eq_ignore_ascii_case("none") {
-                Vec::new()
-            } else {
-                v.split(", ").map(str::to_string).collect()
-            }
-        })
-    };
+    let to_list = |v: Option<String>| v.map(|v| mod_items(&v));
     let xl: Vec<String> = xl
         .map(|v| v.split("; ").map(str::to_string).collect())
         .unwrap_or_default();
@@ -405,14 +436,29 @@ fn resolve(
             }
         }
     };
+    let fixed_mods = to_list(fixed);
+    let variable_mods = to_list(variable);
+    let mods = Mods {
+        fixed: effective_mods(
+            &fixed_mods,
+            sc.fixed_mods.as_ref(),
+            crate::models::DEFAULT_FIXED_MODS,
+        ),
+        variable: effective_mods(
+            &variable_mods,
+            sc.variable_mods.as_ref(),
+            crate::models::DEFAULT_VARIABLE_MODS,
+        ),
+    };
     ok.then(|| Resolved {
         kind,
         enzyme,
         precursor_tol,
-        fixed_mods: to_list(fixed),
-        variable_mods: to_list(variable),
+        fixed_mods,
+        variable_mods,
         quant_flag,
         xl,
+        mods,
     })
 }
 
@@ -739,6 +785,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
                 kind: r.kind.clone(),
                 group: group.clone(),
                 args: args.clone(),
+                mods: r.mods.clone(),
             });
         }
     }

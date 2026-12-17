@@ -257,6 +257,7 @@ fn two_tmt_sdrfs(d: &Path) -> (Vec<(PathBuf, String)>, Vec<PlannedRun>) {
         kind: Kind::Tmt,
         group: "tmt".into(),
         args: Vec::new(),
+        mods: Default::default(),
     };
     (
         vec![(pa.clone(), a.to_string()), (pb.clone(), b.to_string())],

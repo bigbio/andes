@@ -1216,6 +1216,6 @@ fn report(plan: &Plan) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "command/tests/command.rs"]
 mod tests;

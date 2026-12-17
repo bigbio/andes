@@ -38,7 +38,8 @@ pub(super) fn build(
     let enzyme_name = enzyme_name(proteases);
     let (_, sites) = enzyme_rule(enzyme_name).unwrap_or(("", ""));
     let min_length = proteases.min_length as usize;
-    let max_missed = proteases.max_missed_cleavages as usize;
+    /* pgatk pgdbdeep uses the target digest with zero missed cleavages */
+    let max_missed = 0usize;
     match strategy {
         DecoyStrategy::ProteinReverse => Built {
             proteins: target

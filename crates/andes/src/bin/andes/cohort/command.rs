@@ -116,9 +116,9 @@ fn strings<'a>(v: &'a serde_yaml::Value, out: &mut Vec<&'a str>) {
 /// What a run's search depends on: the spectrum file, the config's sections other than
 /// `cohort`, the run's search flags, and every file those name (a model, the config's
 /// database), each file by path, size and modification time. The database the search reads
-/// (its `--database` flag, else the config's `io.database`) is also recorded by size and
-/// modification time alone, and the path of its flag is left out, so a copy of the same
-/// database staged at another path (a link to it) does not search the run again. A finished
+/// (its `--database` flag, else the config's `io.database`) is recorded by its real path
+/// (links resolved), size and modification time, and the path of its flag is left out, so
+/// a link to the same database staged at another path does not search the run again. A finished
 /// search is kept only while its fingerprint is unchanged, so editing the cohort section to
 /// add a project does not search the other projects again, while replacing the database at
 /// the same path does.
@@ -142,13 +142,13 @@ fn fingerprint(
         .or_else(|| yaml.get("io")?.get("database")?.as_str())
         .map(|d| base.join(d));
     let database = database
-        .and_then(|d| std::fs::metadata(d).ok())
-        .filter(|m| m.is_file())
+        .and_then(|d| std::fs::canonicalize(d).ok())
+        .and_then(|d| Some((std::fs::metadata(&d).ok().filter(|m| m.is_file())?, d)))
         .map_or_else(
             || "-".to_string(),
-            |m| {
+            |(m, d)| {
                 let (l, t) = identity(&m);
-                format!("{l}\t{t}")
+                format!("{}\t{l}\t{t}", d.display())
             },
         );
     let mut named = Vec::new();
@@ -193,13 +193,16 @@ fn without_database(args: &[String]) -> (Option<&str>, Vec<&str>) {
     (database, rest)
 }
 
-/// A database or SDRF given on the command line, `flag` naming it in errors: it must be
-/// readable, and it is made absolute (a link kept, not resolved), since the unit's commands
-/// run in another folder.
+/// A database or SDRF given on the command line, `flag` naming it in errors: it must be a
+/// readable file, and it is made absolute (a link kept, not resolved), since the unit's
+/// commands run in another folder.
 fn given_file(flag: &str, file: &Path) -> Result<PathBuf, String> {
-    std::fs::metadata(file)
-        .and_then(|_| std::path::absolute(file))
-        .map_err(|e| format!("cannot read {flag} {}: {e}", file.display()))
+    let meta = std::fs::metadata(file)
+        .map_err(|e| format!("cannot read {flag} {}: {e}", file.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{flag} {}: not a file", file.display()));
+    }
+    std::path::absolute(file).map_err(|e| format!("cannot read {flag} {}: {e}", file.display()))
 }
 
 /// Make `database` the run's `--database`, in place of the one its flags name.

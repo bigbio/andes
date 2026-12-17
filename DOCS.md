@@ -1576,7 +1576,7 @@ shares (database, charge, decoys, FDR).
   of logical CPUs). A finished search is kept while its spectrum file (path, size,
   modification time), the config's sections other than `cohort`, its search flags, every
   file those name (the database, a model; each by path, size and modification time, the
-  database the search reads also by size and modification time alone) and the
+  database the search reads by its real path, links resolved) and the
   outputs its group reads are unchanged, so a rerun searches only new, failed or changed runs;
   adding a project to the `cohort` section does not search the others again. It runs the `xl-fdr` stage; the other
   stages are not run yet and are named in a warning. A relative path in the config (the
@@ -1616,9 +1616,10 @@ shares (database, charge, decoys, FDR).
   into its task folder); it is linked into the run folder as `stage_as`. `--config` is read as
   for `cohort stage`, and the search runs in its folder. `--database` searches the given
   database in place of the run's `--database` and the config's `io.database`. The search's
-  fingerprint records the database it reads by size and modification time and leaves out
-  the path `--database` gives, so a link to the same database staged elsewhere keeps a
-  finished search. A search that runs again removes the
+  fingerprint records the database it reads by its real path (links resolved), size and
+  modification time, and leaves out the path `--database` gives, so a link to the same
+  database staged elsewhere keeps a finished search, while another file searches again.
+  `--database` and `--sdrf` must name files; a project name may not contain `/` or `'`. A search that runs again removes the
   markers of every unit that needs it, directly or through others, before it starts, so a
   later `andes cohort run` reruns the group's stages instead of keeping their old outputs.
 

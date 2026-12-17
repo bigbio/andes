@@ -750,6 +750,7 @@ fn a_plan_without_a_config_needs_the_flag() {
         threads: None,
         config,
         spectrum: None,
+        database: None,
     };
     let e = search(args(None, "A.r1")).unwrap_err().to_string();
     assert!(e.contains("--config"), "{e}");
@@ -958,7 +959,7 @@ fn stage_and_search_take_a_database_and_stage_takes_an_sdrf_per_project() {
             ("B.v2".to_string(), PathBuf::from("b=c.tsv"))
         ]
     );
-    for bad in ["A", "=a.tsv", "A="] {
+    for bad in ["A", "=a.tsv", "A=", "a/b=x.tsv", "it's=x.tsv"] {
         assert!(
             crate::TopCli::try_parse_from([
                 "andes", "cohort", "stage", "--plan", "p", "--unit", "u", "--sdrf", bad,
@@ -999,6 +1000,58 @@ fn a_given_database_replaces_the_runs_flag() {
     );
     let e = given_file("--database", Path::new("/no/such/db.fasta")).unwrap_err();
     assert!(e.contains("--database") && e.contains("db.fasta"), "{e}");
+    let t = tempfile::tempdir().unwrap();
+    let e = given_file("--sdrf", t.path()).unwrap_err();
+    assert!(e.contains("--sdrf") && e.contains("not a file"), "{e}");
+}
+
+#[test]
+fn two_databases_of_equal_size_and_time_are_two_searches() {
+    let t = tempfile::tempdir().unwrap();
+    let file = t.path().join("r1.raw");
+    std::fs::write(&file, "spectra").unwrap();
+    let config = t.path().join("c.yaml");
+    std::fs::write(&config, "search: {threads: 4}\n").unwrap();
+    let (a, b) = (t.path().join("a.fasta"), t.path().join("b.fasta"));
+    std::fs::write(&a, ">P1\nPEPTIDEK\n").unwrap();
+    std::fs::write(&b, ">P2\nKEDITPEP\n").unwrap();
+    let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for p in [&a, &b] {
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+    }
+    let run = |db: &Path| {
+        let mut r = cohort::PlannedRun {
+            run: "A.r1".into(),
+            project: "A".into(),
+            sdrf: t.path().join("a.sdrf.tsv"),
+            file: file.clone(),
+            dir: t.path().join("runs/A.r1"),
+            stage_as: "A.r1.raw".into(),
+            kind: cohort::Kind::Lfq,
+            group: "lfq".into(),
+            args: Vec::new(),
+            mods: Default::default(),
+        };
+        with_database(&mut r, db);
+        r
+    };
+    let print = |db: &Path| {
+        let r = run(db);
+        fingerprint(&r, &r.args, &config).unwrap()
+    };
+    assert_ne!(
+        print(&a),
+        print(&b),
+        "another file of the same size and time"
+    );
+    let link = t.path().join("link.fasta");
+    std::os::unix::fs::symlink(&a, &link).unwrap();
+    assert_eq!(print(&a), print(&link), "a link to the same file");
 }
 
 /// A program that writes the PIN it is asked for and notes its arguments, one line per call,
@@ -1101,10 +1154,7 @@ fn the_sdrfs_given_replace_the_plans_for_the_group_and_each_project_needs_one() 
     with_sdrfs(
         &mut s.plan,
         "tmt",
-        &[
-            ("A".into(), staged.clone()),
-            ("B".into(), task.join("sdrf")),
-        ],
+        &[("A".into(), staged.clone()), ("B".into(), staged.clone())],
     )
     .unwrap();
     assert_eq!(s.plan.runs[0].sdrf, staged);

@@ -292,9 +292,14 @@ pub(crate) struct CohortStageArgs {
     pub(crate) sdrf: Vec<(String, PathBuf)>,
 }
 
-/// A `PROJECT=FILE` value: the project and its file, neither empty.
+/// A `PROJECT=FILE` value: the project and its file, neither empty. The project names a
+/// file and is quoted by pipelines, so it may hold neither `/` nor `'` (nor `=`, which ends
+/// it).
 pub(crate) fn parse_project_file(s: &str) -> Result<(String, PathBuf), String> {
     match s.split_once('=') {
+        Some((project, _)) if project.contains(|c| c == '/' || c == '\'') => Err(format!(
+            "project `{project}` in `{s}`: a project name may not contain `/` or `'`"
+        )),
         Some((project, file)) if !project.is_empty() && !file.is_empty() => {
             Ok((project.to_string(), PathBuf::from(file)))
         }

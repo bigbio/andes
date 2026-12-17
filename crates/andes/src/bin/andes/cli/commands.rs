@@ -247,7 +247,7 @@ pub(crate) enum CohortCommand {
     /// Search one run of a plan: the unit a pipeline runs once per run
     ///
     /// Searches the run as `andes cohort run` does, in <root>/runs/<run>/, and, as its last
-    /// step, writes the marker <root>/.done/search:<run>. A search that is already finished
+    /// step, writes the marker <root>/.done/search/<run>. A search that is already finished
     /// with the same settings is kept.
     Search(CohortSearchArgs),
     /// Run one group unit of a plan: rescore, tmt-finalize, library, extract, lfq-finalize, inference or xl-fdr

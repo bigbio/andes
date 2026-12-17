@@ -1653,7 +1653,9 @@ shares (database, charge, decoys, FDR).
   named after it. The modifications, crosslinker, tolerance and instrument set each run's
   search, not its group, so projects with different settings are pooled; the group's last
   stage (`tmt-finalize`, `lfq-finalize` or `inference`) reads the union of its runs' fixed and
-  of their variable modifications, sorted. The runs of such a group must share one enzyme,
+  of their variable modifications, sorted; a modification variable in any run is left out of
+  the fixed union (a TMT tag fixed on K in proteome projects and variable in GG or acetyl
+  projects is variable for the group). The runs of such a group must share one enzyme,
   which sets the digestion of protein inference: two enzymes in one group are an error naming
   each project's (set `cohort.overrides` or exclude a project). Each group lists the stages
   it runs after the searches: `rescore > inference` (`dda`), `rescore > tmt-finalize`

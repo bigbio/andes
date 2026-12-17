@@ -355,3 +355,32 @@ fn run_name_collision() {
         m[0]
     );
 }
+
+#[test]
+fn a_modification_variable_in_one_run_is_left_out_of_the_fixed_union() {
+    let (_t, mut p) = two_runs("TMT126");
+    let args = |fixed: &str, variable: &str| -> Vec<String> {
+        ["--fixed-mods", fixed, "--variable-mods", variable]
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    };
+    p.runs[0].args = args(
+        "Carbamidomethyl (C), TMTpro (N-term), TMTpro (K)",
+        "Oxidation (M)",
+    );
+    p.runs[1].args = args(
+        "Carbamidomethyl (C), TMTpro (N-term)",
+        "Oxidation (M), TMTpro (K), GG (K)",
+    );
+    let a = last_stage_args(&p, &p.groups[0]).unwrap();
+    let value = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1].clone();
+    assert_eq!(
+        value("--fixed-mods"),
+        "Carbamidomethyl (C), TMTpro (N-term)"
+    );
+    assert_eq!(
+        value("--variable-mods"),
+        "GG (K), Oxidation (M), TMTpro (K)"
+    );
+}

@@ -242,9 +242,11 @@ fn flag_value<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
 /// The flags of a group's last stage (finalize or inference): its runs' `--enzyme`, which
 /// must be one value since it sets the digestion protein inference reads, and the union of
 /// their `--fixed-mods` and of their `--variable-mods` (each value split as the flags read
-/// it), each deduplicated and sorted. A flag
-/// no run has is left out (the config sets it). Runs with two enzymes are an error naming
-/// each project's.
+/// it), each deduplicated and sorted. A modification that is variable in any run is left out
+/// of the fixed union: one residue cannot carry it both ways, and the runs that searched it
+/// fixed found it on every such residue, which the variable search also allows. A flag no
+/// run has is left out (the config sets it). Runs with two enzymes are an error naming each
+/// project's.
 fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
     let runs: Vec<&PlannedRun> = plan.runs.iter().filter(|r| r.group == g.name).collect();
     let enzymes: BTreeSet<Option<&str>> = runs.iter().map(|r| flag_value(r, "--enzyme")).collect();
@@ -275,14 +277,20 @@ fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String>
     if let Some(Some(e)) = enzymes.first() {
         args.extend(["--enzyme".to_string(), e.to_string()]);
     }
-    for flag in ["--fixed-mods", "--variable-mods"] {
+    let union = |flag: &str| -> Option<BTreeSet<String>> {
         let values: Vec<&str> = runs.iter().filter_map(|r| flag_value(r, flag)).collect();
-        if values.is_empty() {
-            continue;
+        (!values.is_empty()).then(|| values.iter().flat_map(|v| super::mod_items(v)).collect())
+    };
+    let variable = union("--variable-mods");
+    let fixed = union("--fixed-mods").map(|f| match &variable {
+        Some(v) => f.difference(v).cloned().collect(),
+        None => f,
+    });
+    for (flag, mods) in [("--fixed-mods", fixed), ("--variable-mods", variable)] {
+        if let Some(mods) = mods {
+            args.push(flag.to_string());
+            args.push(mods.into_iter().collect::<Vec<_>>().join(", "));
         }
-        let union: BTreeSet<String> = values.iter().flat_map(|v| super::mod_items(v)).collect();
-        args.push(flag.to_string());
-        args.push(union.into_iter().collect::<Vec<_>>().join(", "));
     }
     Ok(args)
 }

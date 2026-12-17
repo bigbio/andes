@@ -657,9 +657,10 @@ impl Stub {
         use std::os::unix::fs::PermissionsExt;
         let p = self.dir().join(name);
         let script = format!(
-            "#!/bin/sh\necho x >> '{calls}'\nwhile [ $# -gt 0 ]; do\n  \
+            "#!/bin/sh\necho x >> '{calls}'\npwd > '{cwd}'\nwhile [ $# -gt 0 ]; do\n  \
              if [ \"$1\" = --output-pin ]; then printf 'pin\\n' > \"$2\"; fi\n  shift\ndone\nexit {code}\n",
-            calls = self.dir().join("calls").display()
+            calls = self.dir().join("calls").display(),
+            cwd = self.dir().join("cwd").display()
         );
         std::fs::write(&p, script).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -748,6 +749,7 @@ fn a_plan_without_a_config_needs_the_flag() {
         root: None,
         threads: None,
         config,
+        spectrum: None,
     };
     let e = search(args(None, "A.r1")).unwrap_err().to_string();
     assert!(e.contains("--config"), "{e}");
@@ -807,4 +809,87 @@ fn stage_takes_memory_and_threads_from_its_flags() {
         "0",
     ])
     .is_err());
+}
+
+#[test]
+fn a_given_spectrum_replaces_the_plan_file_and_the_search_runs_in_the_given_configs_folder() {
+    let s = Stub::new();
+    let task = s.dir().join("task");
+    std::fs::create_dir_all(&task).unwrap();
+    std::fs::write(task.join("A.r1.raw"), "staged spectra").unwrap();
+    std::os::unix::fs::symlink(&s.config, task.join("cohort.yaml")).unwrap();
+    let config = plan_config(
+        &s.plan,
+        &s.dir().join("plan.json"),
+        Some(task.join("cohort.yaml")),
+    )
+    .unwrap();
+    assert_eq!(
+        config,
+        task.join("cohort.yaml"),
+        "a given config keeps its link"
+    );
+    let run = with_spectrum(&s.plan.runs[0], Some(&task.join("A.r1.raw"))).unwrap();
+    assert_eq!(run.file, task.join("A.r1.raw"));
+    let ok = s.program("ok", 0);
+    let outcome = search_with(&ok, &s.plan, &run, s.dir(), &config, None).unwrap();
+    assert_eq!(outcome, SearchOutcome::Searched);
+    let staged = s.dir().join("runs/A.r1/A.r1.raw");
+    assert_eq!(std::fs::read_link(&staged).unwrap(), task.join("A.r1.raw"));
+    let cwd = std::fs::read_to_string(s.dir().join("cwd")).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(cwd.trim()).unwrap(),
+        std::fs::canonicalize(&task).unwrap(),
+        "the search runs in the folder of the config it was given"
+    );
+
+    let e = with_spectrum(&s.plan.runs[0], Some(&task.join("missing.raw")))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("--spectrum") && e.contains("missing.raw"), "{e}");
+    assert_eq!(
+        with_spectrum(&s.plan.runs[0], None).unwrap().file,
+        s.plan.runs[0].file,
+        "without --spectrum the plan's file is searched"
+    );
+}
+
+#[test]
+fn stage_and_search_take_a_config_and_search_a_spectrum() {
+    use clap::Parser;
+    let top = crate::TopCli::try_parse_from([
+        "andes",
+        "cohort",
+        "stage",
+        "--plan",
+        "p.json",
+        "--unit",
+        "rescore:g",
+        "--config",
+        "c.yaml",
+    ])
+    .unwrap();
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Stage(a))) = top.command else {
+        panic!("not a cohort stage");
+    };
+    assert_eq!(a.config, Some(PathBuf::from("c.yaml")));
+    let top = crate::TopCli::try_parse_from([
+        "andes",
+        "cohort",
+        "search",
+        "--plan",
+        "p.json",
+        "--run",
+        "A.r1",
+        "--config",
+        "c.yaml",
+        "--spectrum",
+        "A.r1.raw",
+    ])
+    .unwrap();
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Search(a))) = top.command else {
+        panic!("not a cohort search");
+    };
+    assert_eq!(a.spectrum, Some(PathBuf::from("A.r1.raw")));
+    assert_eq!(a.config, Some(PathBuf::from("c.yaml")));
 }

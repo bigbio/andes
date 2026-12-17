@@ -1596,7 +1596,17 @@ shares (database, charge, decoys, FDR).
   modification-parameter columns left out, data files named as the runs were staged). Each
   unit's output goes to `<root>/groups/<group>/logs/<id>.log`; its marker is written last,
   only when every command succeeded. `--root` (default: the plan's `output_dir`) may be
-  relative; it is made absolute first.
+  relative; it is made absolute first. `--config` gives the config in place of the one the
+  plan records; the unit's commands run in its folder (the link itself, when it is a link,
+  is kept), so a pipeline task that stages the config runs them in its own folder.
+- `andes cohort search --plan plan.json --run <RUN> [--root DIR] [--threads N] [--config
+  CONFIG] [--spectrum FILE]` searches one run of the plan into `<root>/runs/<run>/`, unless
+  its search is unchanged (as in `cohort run`), and writes the marker `<root>/.done/search:<run>`.
+  `--spectrum` searches the given file in place of the plan's `file` (a copy a pipeline staged
+  into its task folder); it is linked into the run folder as `stage_as`. `--config` is read as
+  for `cohort stage`, and the search runs in its folder. A search that runs again removes the
+  markers of every unit that needs it, directly or through others, before it starts, so a
+  later `andes cohort run` reruns the group's stages instead of keeping their old outputs.
 
 - **Runs.** Each SDRF is read as with `--sdrf`, except that rows which disagree on the
   protease, modifications, precursor tolerance, dissociation method, label kind,

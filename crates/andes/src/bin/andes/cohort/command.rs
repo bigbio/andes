@@ -317,16 +317,32 @@ fn search(args: CohortSearchArgs) -> Result<(), Box<dyn Error>> {
                 plan.runs.len()
             )
         })?;
+    let run = with_spectrum(run, args.spectrum.as_deref())?;
     let config = plan_config(&plan, &args.plan, args.config)?;
     let root = absolute_root(&args.root.unwrap_or_else(|| plan.output_dir.clone()))?;
-    search_run(&plan, run, &root, &config, args.threads)?;
+    search_run(&plan, &run, &root, &config, args.threads)?;
     Ok(())
+}
+
+/// The run with `spectrum`, made absolute, as its spectrum file when one is given.
+fn with_spectrum(
+    run: &cohort::PlannedRun,
+    spectrum: Option<&Path>,
+) -> Result<cohort::PlannedRun, Box<dyn Error>> {
+    let mut r = run.clone();
+    if let Some(s) = spectrum {
+        std::fs::metadata(s)
+            .map_err(|e| format!("{}: cannot read --spectrum {}: {e}", run.run, s.display()))?;
+        r.file = std::path::absolute(s)
+            .map_err(|e| format!("{}: cannot read --spectrum {}: {e}", run.run, s.display()))?;
+    }
+    Ok(r)
 }
 
 /// Run one group unit of a plan, as `andes cohort stage`.
 fn stage(args: CohortStageArgs) -> Result<(), Box<dyn Error>> {
     let mut plan = read_plan(&args.plan)?;
-    plan.config = plan_config(&plan, &args.plan, None)?;
+    plan.config = plan_config(&plan, &args.plan, args.config)?;
     let plan_file = std::fs::canonicalize(&args.plan)
         .map_err(|e| format!("cannot read {}: {e}", args.plan.display()))?;
     let mut unit = plan
@@ -364,26 +380,28 @@ fn read_plan(path: &Path) -> Result<Plan, Box<dyn Error>> {
     Ok(serde_json::from_str(&text).map_err(|e| format!("{}: not a plan: {e}", path.display()))?)
 }
 
-/// The config a plan's units read, absolute: `given`, else the one the plan records.
+/// The config a plan's units read, absolute: `given`, else the one the plan records. A given
+/// config keeps its own path, a link not resolved, so that the units run in the folder it
+/// was given in (a pipeline task's own folder, where it was staged).
 fn plan_config(
     plan: &Plan,
     plan_file: &Path,
     given: Option<PathBuf>,
 ) -> Result<PathBuf, Box<dyn Error>> {
-    let config = match given {
-        Some(c) => c,
-        None if plan.config.as_os_str().is_empty() => {
-            return Err(format!(
-                "{} records no config (it was written by an older andes); write the plan \
-                 again with `andes cohort plan`, or give `andes cohort search` its --config",
-                plan_file.display()
-            )
-            .into())
+    match given {
+        Some(c) => {
+            std::fs::metadata(&c).map_err(|e| format!("cannot read {}: {e}", c.display()))?;
+            Ok(std::path::absolute(&c).map_err(|e| format!("cannot read {}: {e}", c.display()))?)
         }
-        None => plan.config.clone(),
-    };
-    Ok(std::fs::canonicalize(&config)
-        .map_err(|e| format!("cannot read {}: {e}", config.display()))?)
+        None if plan.config.as_os_str().is_empty() => Err(format!(
+            "{} records no config (it was written by an older andes); write the plan again \
+             with `andes cohort plan`, or give the command its --config",
+            plan_file.display()
+        )
+        .into()),
+        None => Ok(std::fs::canonicalize(&plan.config)
+            .map_err(|e| format!("cannot read {}: {e}", plan.config.display()))?),
+    }
 }
 
 /// The cohort root, created if missing, as an absolute path: a unit's child processes run in

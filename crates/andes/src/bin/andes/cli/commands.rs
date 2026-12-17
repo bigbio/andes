@@ -277,6 +277,10 @@ pub(crate) struct CohortStageArgs {
     /// three quarters of it. A retry that ran out of memory passes more
     #[arg(long, value_name = "GB", value_parser = clap::value_parser!(u32).range(1..))]
     pub(crate) memory_gb: Option<u32>,
+    /// The config the plan was made from [default: the one the plan records]; the unit's
+    /// commands run in its folder
+    #[arg(long, value_name = "CONFIG")]
+    pub(crate) config: Option<PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -293,9 +297,14 @@ pub(crate) struct CohortSearchArgs {
     /// Worker threads of the search [default: the number of logical CPUs]
     #[arg(long, value_name = "N")]
     pub(crate) threads: Option<usize>,
-    /// The config the plan was made from [default: the one the plan records]
+    /// The config the plan was made from [default: the one the plan records]; the search
+    /// runs in its folder
     #[arg(long, value_name = "CONFIG")]
     pub(crate) config: Option<PathBuf>,
+    /// The run's spectrum file, in place of the `file` the plan records (a copy staged
+    /// where the search runs)
+    #[arg(long, value_name = "FILE")]
+    pub(crate) spectrum: Option<PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]

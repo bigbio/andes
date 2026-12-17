@@ -412,8 +412,10 @@ pub(super) fn absolute_root(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 /// Search a run in its folder below `root`, unless a search with the same settings has
-/// finished. The run's marker is written last, after the search succeeded, so a killed or
-/// failed search leaves none.
+/// finished. Before a search runs, its marker and the markers of every unit that needs it
+/// (directly or through others) are removed; the run's marker is written last, after the
+/// search succeeded, so a killed or failed search leaves none and no stage is kept on its old
+/// outputs.
 pub(crate) fn search_run(
     plan: &Plan,
     run: &cohort::PlannedRun,
@@ -468,6 +470,8 @@ fn search_with(
             _ => {}
         }
     }
+    let id = cohort::units::search_id(&r.run);
+    cohort::walk::remove_dependents(plan, root, &id)?;
     std::fs::create_dir_all(&r.dir)
         .map_err(|e| format!("cannot create {}: {e}", r.dir.display()))?;
     let staged = r.dir.join(&r.stage_as);

@@ -893,3 +893,37 @@ fn stage_and_search_take_a_config_and_search_a_spectrum() {
     assert_eq!(a.spectrum, Some(PathBuf::from("A.r1.raw")));
     assert_eq!(a.config, Some(PathBuf::from("c.yaml")));
 }
+
+#[test]
+fn a_search_that_runs_again_removes_the_markers_of_what_needs_it() {
+    let mut s = Stub::new();
+    s.plan.units = cohort::units::units(&s.plan).unwrap();
+    let ok = s.program("ok", 0);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    let stages: Vec<PathBuf> = s
+        .plan
+        .units
+        .iter()
+        .filter(|u| u.kind != UnitKind::Search)
+        .map(|u| s.dir().join(cohort::units::marker(&u.id)))
+        .collect();
+    assert_eq!(stages.len(), 2, "rescore and tmt-finalize");
+    for m in &stages {
+        write_marker(m).unwrap();
+    }
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Kept);
+    assert!(
+        stages.iter().all(|m| m.exists()),
+        "a kept search removes none"
+    );
+    std::fs::write(&s.config, "search: {threads: 8}\ncohort: {name: one}\n").unwrap();
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    for m in &stages {
+        assert!(
+            !m.exists(),
+            "{} is left after the search ran again",
+            m.display()
+        );
+    }
+    assert!(s.marker().exists());
+}

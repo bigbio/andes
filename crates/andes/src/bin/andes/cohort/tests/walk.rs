@@ -137,6 +137,9 @@ fn a_failed_unit_stops_the_walk() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
     let p = cohort(d, &["a.raw"]);
+    walk_again(&p, d, &mut Vec::new());
+    assert!(d.join(marker("inference:dda")).exists());
+    std::fs::remove_file(d.join(marker("search:A.a"))).unwrap();
     let mut seen: Vec<String> = Vec::new();
     let e = walk(&p, d, |u| {
         seen.push(u.id.clone());
@@ -150,7 +153,34 @@ fn a_failed_unit_stops_the_walk() {
     .to_string();
     assert!(e.contains("rescore:dda"), "{e}");
     assert_eq!(seen.last().map(String::as_str), Some("rescore:dda"));
+    assert!(
+        !seen.iter().any(|i| i == "inference:dda"),
+        "no unit after the failed one ran: {seen:?}"
+    );
     assert!(!d.join(marker("rescore:dda")).exists());
+    assert!(
+        !d.join(marker("inference:dda")).exists(),
+        "the rerun search removed the marker of the unit two steps after it"
+    );
+    let mut calls = Vec::new();
+    walk_again(&p, d, &mut calls);
+    assert!(
+        calls.iter().any(|i| i == "inference:dda"),
+        "the next walk runs it again: {calls:?}"
+    );
+}
+
+#[test]
+fn removing_dependents_reaches_every_unit_after_a_search_and_no_other() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let p = cohort(d, &["a.raw", "b.raw"]);
+    walk_again(&p, d, &mut Vec::new());
+    remove_dependents(&p, d, "search:A.a").unwrap();
+    for u in &p.units {
+        let kept = d.join(marker(&u.id)).exists();
+        assert_eq!(kept, u.id.starts_with("search:"), "{}", u.id);
+    }
 }
 
 #[test]

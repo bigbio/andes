@@ -24,8 +24,9 @@ pub(crate) struct Summary {
 /// Call `exec` for each unit of the plan, each after the units it needs. A unit of a group
 /// stage is kept, and `exec` not called, when its marker and outputs are there and no unit it
 /// needs ran in this walk; every search is passed to `exec`, which decides whether its run is
-/// current. When a unit ran, the markers of the units that need it are removed first, so that
-/// a walk stopped before they ran again does not keep them. The first error stops the walk.
+/// current. When a unit ran, the markers of the units that need it, directly or through
+/// others, are removed, so that a walk stopped before they ran again does not keep them. The
+/// first error stops the walk.
 pub(crate) fn walk(
     plan: &Plan,
     root: &Path,
@@ -40,25 +41,48 @@ pub(crate) fn walk(
         let outcome = if current { Outcome::Kept } else { exec(unit)? };
         match outcome {
             Outcome::Kept => {
-                log::info!(target: "cohort", "kept {}", unit.id);
+                log::debug!(target: "cohort", "kept {}", unit.id);
                 summary.kept += 1;
             }
             Outcome::Ran => {
                 summary.ran += 1;
                 ran.insert(&unit.id);
-                for later in plan.units.iter().filter(|u| u.needs.contains(&unit.id)) {
-                    let done = root.join(marker(&later.id));
-                    match std::fs::remove_file(&done) {
-                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                            return Err(format!("cannot remove {}: {e}", done.display()).into())
-                        }
-                        _ => {}
-                    }
-                }
+                remove_dependents(plan, root, &unit.id)?;
             }
         }
     }
     Ok(summary)
+}
+
+/// Remove the markers of every unit that needs the unit `id`, directly or through other
+/// units, so that none of them is kept on outputs made from an earlier run of `id`.
+pub(crate) fn remove_dependents<'a>(
+    plan: &'a Plan,
+    root: &Path,
+    id: &'a str,
+) -> Result<(), Box<dyn Error>> {
+    let mut todo: Vec<&str> = vec![id];
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    while let Some(current) = todo.pop() {
+        for later in plan
+            .units
+            .iter()
+            .filter(|u| u.needs.iter().any(|n| n == current))
+        {
+            if !seen.insert(later.id.as_str()) {
+                continue;
+            }
+            let done = root.join(marker(&later.id));
+            match std::fs::remove_file(&done) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("cannot remove {}: {e}", done.display()).into())
+                }
+                _ => {}
+            }
+            todo.push(&later.id);
+        }
+    }
+    Ok(())
 }
 
 /// Whether a unit's marker is there and every other output is a non-empty file or a folder.

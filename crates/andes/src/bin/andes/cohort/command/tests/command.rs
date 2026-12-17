@@ -927,3 +927,185 @@ fn a_search_that_runs_again_removes_the_markers_of_what_needs_it() {
     }
     assert!(s.marker().exists());
 }
+
+#[test]
+fn stage_and_search_take_a_database_and_stage_takes_an_sdrf_per_project() {
+    use clap::Parser;
+    let top = crate::TopCli::try_parse_from([
+        "andes",
+        "cohort",
+        "stage",
+        "--plan",
+        "p.json",
+        "--unit",
+        "tmt-finalize:tmt",
+        "--database",
+        "db.fasta",
+        "--sdrf",
+        "A=sdrf/A.sdrf.tsv",
+        "--sdrf",
+        "B.v2=b=c.tsv",
+    ])
+    .unwrap();
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Stage(a))) = top.command else {
+        panic!("not a cohort stage");
+    };
+    assert_eq!(a.database, Some(PathBuf::from("db.fasta")));
+    assert_eq!(
+        a.sdrf,
+        [
+            ("A".to_string(), PathBuf::from("sdrf/A.sdrf.tsv")),
+            ("B.v2".to_string(), PathBuf::from("b=c.tsv"))
+        ]
+    );
+    for bad in ["A", "=a.tsv", "A="] {
+        assert!(
+            crate::TopCli::try_parse_from([
+                "andes", "cohort", "stage", "--plan", "p", "--unit", "u", "--sdrf", bad,
+            ])
+            .is_err(),
+            "{bad}"
+        );
+    }
+    let top = crate::TopCli::try_parse_from([
+        "andes",
+        "cohort",
+        "search",
+        "--plan",
+        "p.json",
+        "--run",
+        "A.r1",
+        "--database",
+        "db.fasta",
+    ])
+    .unwrap();
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Search(a))) = top.command else {
+        panic!("not a cohort search");
+    };
+    assert_eq!(a.database, Some(PathBuf::from("db.fasta")));
+}
+
+#[test]
+fn a_given_database_replaces_the_runs_flag() {
+    let mut r = Stub::new().plan.runs[0].clone();
+    r.args = ["--database", "old.fasta", "--predict", "rt,ms2"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    with_database(&mut r, Path::new("/task/db.fasta"));
+    assert_eq!(
+        r.args,
+        ["--predict", "rt,ms2", "--database", "/task/db.fasta"]
+    );
+    let e = given_file("--database", Path::new("/no/such/db.fasta")).unwrap_err();
+    assert!(e.contains("--database") && e.contains("db.fasta"), "{e}");
+}
+
+/// A program that writes the PIN it is asked for and notes its arguments, one line per call,
+/// in `<dir>/args`.
+fn noting_program(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = dir.join("noting");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> '{args}'\nwhile [ $# -gt 0 ]; do\n  \
+         if [ \"$1\" = --output-pin ]; then printf 'pin\\n' > \"$2\"; fi\n  shift\ndone\nexit 0\n",
+        args = dir.join("args").display()
+    );
+    std::fs::write(&p, script).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+#[test]
+fn a_search_reads_the_given_database_and_a_staged_link_to_the_same_one_is_kept() {
+    let s = Stub::new();
+    std::fs::write(s.dir().join("db.fasta"), ">P1\nPEPTIDEK\n").unwrap();
+    std::fs::write(
+        &s.config,
+        "io: {database: db.fasta}\nsearch: {threads: 4}\ncohort: {name: one}\n",
+    )
+    .unwrap();
+    let exe = noting_program(s.dir());
+    let calls = || {
+        std::fs::read_to_string(s.dir().join("args"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(s.search(&exe).unwrap(), SearchOutcome::Searched);
+
+    let task = s.dir().join("task");
+    std::fs::create_dir_all(&task).unwrap();
+    std::os::unix::fs::symlink(s.dir().join("db.fasta"), task.join("db.fasta")).unwrap();
+    let mut run = s.plan.runs[0].clone();
+    with_database(
+        &mut run,
+        &given_file("--database", &task.join("db.fasta")).unwrap(),
+    );
+    assert_eq!(
+        search_with(&exe, &s.plan, &run, s.dir(), &s.config, None).unwrap(),
+        SearchOutcome::Kept,
+        "a link to the same database at another path is the same search"
+    );
+    assert_eq!(calls().len(), 1);
+
+    std::fs::write(task.join("other.fasta"), ">P2\nPEPTIDEKR\n").unwrap();
+    let mut run = s.plan.runs[0].clone();
+    with_database(
+        &mut run,
+        &given_file("--database", &task.join("other.fasta")).unwrap(),
+    );
+    assert_eq!(
+        search_with(&exe, &s.plan, &run, s.dir(), &s.config, None).unwrap(),
+        SearchOutcome::Searched,
+        "another database searches again"
+    );
+    let last = calls().pop().unwrap();
+    let other = task.join("other.fasta").display().to_string();
+    assert!(
+        last.contains(&format!("--database {other}")),
+        "the search reads the given database: {last}"
+    );
+}
+
+#[test]
+fn the_sdrfs_given_replace_the_plans_for_the_group_and_each_project_needs_one() {
+    let mut s = Stub::new();
+    let task = s.dir().join("task");
+    std::fs::create_dir_all(task.join("sdrf")).unwrap();
+    let staged = task.join("sdrf/A.sdrf.tsv");
+    std::fs::write(&staged, "source name\n").unwrap();
+    let before = s.plan.runs[0].sdrf.clone();
+    with_sdrfs(&mut s.plan, "tmt", &[]).unwrap();
+    assert_eq!(s.plan.runs[0].sdrf, before, "no --sdrf leaves the plan's");
+
+    let e = with_sdrfs(&mut s.plan, "tmt", &[("B".into(), staged.clone())]).unwrap_err();
+    assert!(e.contains("project A") && e.contains("--sdrf"), "{e}");
+    assert_eq!(s.plan.runs[0].sdrf, before, "an error changes nothing");
+    let e = with_sdrfs(
+        &mut s.plan,
+        "tmt",
+        &[("A".into(), staged.clone()), ("A".into(), staged.clone())],
+    )
+    .unwrap_err();
+    assert!(e.contains("twice"), "{e}");
+    let e = with_sdrfs(
+        &mut s.plan,
+        "tmt",
+        &[("A".into(), task.join("missing.tsv"))],
+    )
+    .unwrap_err();
+    assert!(e.contains("missing.tsv"), "{e}");
+
+    with_sdrfs(
+        &mut s.plan,
+        "tmt",
+        &[
+            ("A".into(), staged.clone()),
+            ("B".into(), task.join("sdrf")),
+        ],
+    )
+    .unwrap();
+    assert_eq!(s.plan.runs[0].sdrf, staged);
+}

@@ -435,3 +435,79 @@ fn a_relative_root_is_made_absolute() {
     assert!(abs.is_dir());
     assert_eq!(abs, std::fs::canonicalize(&rel).unwrap());
 }
+
+#[test]
+fn a_given_database_reaches_every_stage_that_reads_one() {
+    use crate::cohort::command::with_database;
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let staged = write(d, "staged.fasta", ">P1\nPEPTIDEK\n");
+    let staged_text = staged.display().to_string();
+    let dsso = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
+    let mut plans = vec![
+        hla(&d.join("hla")),
+        dda(&d.join("dda"), &["a.raw"]),
+        planned(
+            &d.join("xl"),
+            "",
+            &[("X", "x.sdrf.tsv", sdrf(&[("x1.raw", "10 ppm", dsso)]))],
+            &["x1.raw"],
+        ),
+    ];
+    let mut checked = BTreeSet::new();
+    for p in &mut plans {
+        p.runs.iter_mut().for_each(|r| with_database(r, &staged));
+        let ids: Vec<(String, UnitKind)> = p
+            .units
+            .iter()
+            .filter(|u| {
+                matches!(
+                    u.kind,
+                    UnitKind::LfqFinalize | UnitKind::Inference | UnitKind::XlFdr
+                )
+            })
+            .map(|u| (u.id.clone(), u.kind))
+            .collect();
+        for (id, kind) in ids {
+            for l in args_of(p, &id, d) {
+                assert_eq!(value(&l, "--database"), Some(staged_text.as_str()), "{l:?}");
+            }
+            checked.insert(kind.name());
+        }
+    }
+    assert_eq!(checked.len(), 3, "{checked:?}");
+}
+
+#[test]
+fn a_tmt_merge_reads_the_given_sdrf_of_each_project() {
+    use crate::cohort::command::with_sdrfs;
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let tmt = sdrf(&[("t1.raw", "10 ppm", "")]).replace("label free sample", "TMT126");
+    let mut p = planned(d, "", &[("T", "t.sdrf.tsv", tmt.clone())], &["t1.raw"]);
+    std::fs::create_dir_all(d.join("task/sdrf")).unwrap();
+    let staged = write(
+        &d.join("task/sdrf"),
+        "T.sdrf.tsv",
+        &tmt.replace("\ns\t", "\nstaged sample\t"),
+    );
+    std::fs::remove_file(d.join("t.sdrf.tsv")).unwrap();
+    with_sdrfs(&mut p, "tmt", &[("T".into(), staged.clone())]).unwrap();
+    assert!(p.runs.iter().all(|r| r.sdrf == staged));
+    for r in &p.runs {
+        let dir = d.join(&r.dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.tmt.parquet", r.run)), "table").unwrap();
+    }
+    let g = p.groups.iter().find(|g| g.name == "tmt").unwrap();
+    tmt_inputs(&p, g, d).unwrap();
+    let merged = std::fs::read_to_string(d.join("groups/tmt/tmt.sdrf.tsv")).unwrap();
+    assert!(merged.contains("staged sample"), "{merged}");
+    assert!(
+        merged.contains(&p.runs[0].stage_as),
+        "the data file is named as the run was staged: {merged}"
+    );
+
+    let e = with_sdrfs(&mut p, "tmt", &[("U".into(), staged)]).unwrap_err();
+    assert!(e.contains("project T"), "{e}");
+}

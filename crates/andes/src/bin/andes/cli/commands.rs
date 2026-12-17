@@ -281,6 +281,25 @@ pub(crate) struct CohortStageArgs {
     /// commands run in its folder
     #[arg(long, value_name = "CONFIG")]
     pub(crate) config: Option<PathBuf>,
+    /// The protein database of every run, in place of their `--database` and the config's
+    /// `io.database` (a copy staged where the unit runs)
+    #[arg(long, value_name = "FASTA")]
+    pub(crate) database: Option<PathBuf>,
+    /// A project's SDRF, in place of the one the plan records (a copy staged where the unit
+    /// runs); repeat it for each project. Once given, every project of the unit's group needs
+    /// one
+    #[arg(long, value_name = "PROJECT=SDRF", value_parser = parse_project_file)]
+    pub(crate) sdrf: Vec<(String, PathBuf)>,
+}
+
+/// A `PROJECT=FILE` value: the project and its file, neither empty.
+pub(crate) fn parse_project_file(s: &str) -> Result<(String, PathBuf), String> {
+    match s.split_once('=') {
+        Some((project, file)) if !project.is_empty() && !file.is_empty() => {
+            Ok((project.to_string(), PathBuf::from(file)))
+        }
+        _ => Err(format!("expected PROJECT=SDRF, got `{s}`")),
+    }
 }
 
 #[derive(clap::Args, Debug)]
@@ -305,6 +324,10 @@ pub(crate) struct CohortSearchArgs {
     /// where the search runs)
     #[arg(long, value_name = "FILE")]
     pub(crate) spectrum: Option<PathBuf>,
+    /// The protein database, in place of the run's `--database` and the config's
+    /// `io.database` (a copy staged where the search runs)
+    #[arg(long, value_name = "FASTA")]
+    pub(crate) database: Option<PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]

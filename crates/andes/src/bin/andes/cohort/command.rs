@@ -114,10 +114,14 @@ fn strings<'a>(v: &'a serde_yaml::Value, out: &mut Vec<&'a str>) {
 }
 
 /// What a run's search depends on: the spectrum file, the config's sections other than
-/// `cohort`, the run's search flags, and every file those name (the database, a model),
-/// each file by path, size and modification time. A finished search is kept only while its
-/// fingerprint is unchanged, so editing the cohort section to add a project does not search
-/// the other projects again, while replacing the database at the same path does.
+/// `cohort`, the run's search flags, and every file those name (a model, the config's
+/// database), each file by path, size and modification time. The database the search reads
+/// (its `--database` flag, else the config's `io.database`) is also recorded by size and
+/// modification time alone, and the path of its flag is left out, so a copy of the same
+/// database staged at another path (a link to it) does not search the run again. A finished
+/// search is kept only while its fingerprint is unchanged, so editing the cohort section to
+/// add a project does not search the other projects again, while replacing the database at
+/// the same path does.
 fn fingerprint(
     r: &cohort::PlannedRun,
     args: &[String],
@@ -133,9 +137,23 @@ fn fingerprint(
         m.remove("cohort");
     }
     let base = config.parent().unwrap_or_else(|| Path::new("."));
+    let (flag_database, args) = without_database(args);
+    let database = flag_database
+        .or_else(|| yaml.get("io")?.get("database")?.as_str())
+        .map(|d| base.join(d));
+    let database = database
+        .and_then(|d| std::fs::metadata(d).ok())
+        .filter(|m| m.is_file())
+        .map_or_else(
+            || "-".to_string(),
+            |m| {
+                let (l, t) = identity(&m);
+                format!("{l}\t{t}")
+            },
+        );
     let mut named = Vec::new();
     strings(&yaml, &mut named);
-    named.extend(args.iter().map(String::as_str));
+    named.extend(args.iter().copied());
     let mut inputs = std::collections::BTreeSet::new();
     for s in named {
         let p = Path::new(s);
@@ -150,12 +168,88 @@ fn fingerprint(
         }
     }
     Ok(format!(
-        "file\t{}\t{len}\t{mtime}\nargs\t{}\n{}\nconfig\t{}",
+        "file\t{}\t{len}\t{mtime}\nargs\t{}\ndatabase\t{database}\n{}\nconfig\t{}",
         r.file.display(),
         args.join("\u{1f}"),
         inputs.into_iter().collect::<Vec<_>>().join("\n"),
         serde_yaml::to_string(&yaml)?
     ))
+}
+
+/// A run's search flags split into the value of their `--database` and the other flags.
+fn without_database(args: &[String]) -> (Option<&str>, Vec<&str>) {
+    let mut database = None;
+    let mut rest = Vec::with_capacity(args.len());
+    let mut k = 0;
+    while k < args.len() {
+        if args[k] == "--database" && k + 1 < args.len() {
+            database = Some(args[k + 1].as_str());
+            k += 2;
+        } else {
+            rest.push(args[k].as_str());
+            k += 1;
+        }
+    }
+    (database, rest)
+}
+
+/// A database or SDRF given on the command line, `flag` naming it in errors: it must be
+/// readable, and it is made absolute (a link kept, not resolved), since the unit's commands
+/// run in another folder.
+fn given_file(flag: &str, file: &Path) -> Result<PathBuf, String> {
+    std::fs::metadata(file)
+        .and_then(|_| std::path::absolute(file))
+        .map_err(|e| format!("cannot read {flag} {}: {e}", file.display()))
+}
+
+/// Make `database` the run's `--database`, in place of the one its flags name.
+pub(super) fn with_database(r: &mut cohort::PlannedRun, database: &Path) {
+    let (_, rest) = without_database(&r.args);
+    let args: Vec<String> = rest
+        .into_iter()
+        .map(str::to_string)
+        .chain(["--database".to_string(), database.display().to_string()])
+        .collect();
+    r.args = args;
+}
+
+/// Give the runs of `group` the SDRFs `sdrfs` (project, file) in place of the ones the plan
+/// records. Without any, the plan is left as it is; with some, every project of the group
+/// needs one, and a project given twice is an error.
+pub(super) fn with_sdrfs(
+    plan: &mut Plan,
+    group: &str,
+    sdrfs: &[(String, PathBuf)],
+) -> Result<(), String> {
+    if sdrfs.is_empty() {
+        return Ok(());
+    }
+    let mut given = std::collections::BTreeMap::new();
+    for (project, file) in sdrfs {
+        let file = given_file("--sdrf", file)?;
+        if given.insert(project.as_str(), file).is_some() {
+            return Err(format!("--sdrf names project {project} twice"));
+        }
+    }
+    let missing: std::collections::BTreeSet<&str> = plan
+        .runs
+        .iter()
+        .filter(|r| r.group == group && !given.contains_key(r.project.as_str()))
+        .map(|r| r.project.as_str())
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "group {group}: no --sdrf for project {}; once one --sdrf is given, every project \
+             of the group needs one",
+            missing.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    for r in plan.runs.iter_mut().filter(|r| r.group == group) {
+        if let Some(file) = given.get(r.project.as_str()) {
+            r.sdrf = file.clone();
+        }
+    }
+    Ok(())
 }
 
 /// Flags of a run whose relative path values are relative to the plan's `output_dir`.
@@ -317,7 +411,10 @@ fn search(args: CohortSearchArgs) -> Result<(), Box<dyn Error>> {
                 plan.runs.len()
             )
         })?;
-    let run = with_spectrum(run, args.spectrum.as_deref())?;
+    let mut run = with_spectrum(run, args.spectrum.as_deref())?;
+    if let Some(db) = &args.database {
+        with_database(&mut run, &given_file("--database", db)?);
+    }
     let config = plan_config(&plan, &args.plan, args.config)?;
     let root = absolute_root(&args.root.unwrap_or_else(|| plan.output_dir.clone()))?;
     search_run(&plan, &run, &root, &config, args.threads)?;
@@ -343,6 +440,10 @@ fn with_spectrum(
 fn stage(args: CohortStageArgs) -> Result<(), Box<dyn Error>> {
     let mut plan = read_plan(&args.plan)?;
     plan.config = plan_config(&plan, &args.plan, args.config)?;
+    if let Some(db) = &args.database {
+        let db = given_file("--database", db)?;
+        plan.runs.iter_mut().for_each(|r| with_database(r, &db));
+    }
     let plan_file = std::fs::canonicalize(&args.plan)
         .map_err(|e| format!("cannot read {}: {e}", args.plan.display()))?;
     let mut unit = plan
@@ -359,6 +460,7 @@ fn stage(args: CohortStageArgs) -> Result<(), Box<dyn Error>> {
             )
         })?;
     with_size(&mut unit, args.threads, args.memory_gb);
+    with_sdrfs(&mut plan, &unit.group, &args.sdrf)?;
     let root = absolute_root(&args.root.unwrap_or_else(|| plan.output_dir.clone()))?;
     cohort::stage::run_stage(&plan, &plan_file, &unit, &root)
 }

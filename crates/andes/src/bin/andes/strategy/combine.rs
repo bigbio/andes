@@ -22,6 +22,10 @@ pub(super) struct StageRows {
     pub(super) ids: Vec<(String, String)>,
 }
 
+/// The line that opens a combined table, followed by the run's `--psm-fdr`: the estimates in the
+/// table hold up to that cutoff and no further.
+pub(super) const CUTOFF_LINE: &str = "#psm-fdr\t";
+
 /// The most isotope spacings a stage's experimental mass may be moved by (the monoisotopic
 /// correction of the open stage) and still be the precursor of the same spectrum in another stage.
 const MAX_ISOTOPE_SHIFT: f64 = 4.0;
@@ -240,6 +244,7 @@ pub(super) fn write_combined(path: &Path, stages: &[StageRows], fdr: f64) -> Res
     let (kept, _) = arms::combine(&sets, fdr);
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     let mut out = BufWriter::new(std::fs::File::create(path).map_err(cannot)?);
+    writeln!(out, "{CUTOFF_LINE}{fdr}").map_err(cannot)?;
     writeln!(
         out,
         "PSMId\tStage\tLabel\tConflict\tstage-q-value\tq-value\tpeptide\tproteinIds"

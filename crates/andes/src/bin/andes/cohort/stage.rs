@@ -452,6 +452,7 @@ fn check_ready(plan: &Plan, unit: &Unit, root: &Path) -> Result<(), String> {
 /// nothing else.
 fn tmt_inputs(plan: &Plan, g: &PlannedGroup, root: &Path) -> Result<(), String> {
     let dir = root.join(&g.dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let runs = runs_of(plan, g);
     let mut inputs: Vec<(PathBuf, String)> = Vec::new();
     for r in &runs {

@@ -137,6 +137,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
             target: "strategy",
             "the tune sample kept no widen stage; the run is the main stage alone"
         );
+        retire_combined(&combined_path(&main_pin))?;
         return Ok(());
     }
     let scratch = crate::cli::dir_or_output_dir(base.temp_dir.as_deref(), &main_pin);
@@ -444,6 +445,27 @@ fn stage_pin(main_pin: &Path, stage: &str) -> PathBuf {
 /// `<main>.strategy.tsv` next to the main PIN.
 fn combined_path(main_pin: &Path) -> PathBuf {
     main_pin.with_extension("strategy.tsv")
+}
+
+/// Removes the combined table that an earlier run left at `path`, so that a run without widen
+/// stages does not sit next to a table from a different run. Returns whether one was removed.
+fn retire_combined(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {
+            log::warn!(
+                target: "strategy",
+                "removed {}, the combined table of an earlier run; this run has no widen stage",
+                path.display()
+            );
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!(
+            "cannot remove the earlier combined table {}: {e}",
+            path.display()
+        )
+        .into()),
+    }
 }
 
 fn rescore_stage(

@@ -3,12 +3,12 @@
 ## Before writing code
 
 1. Find the existing behaviour first: grep for the function, its callers and its tests.
-   Most andes bugs came from a second code path (DIA, `--refine`, `--chimeric`, out-of-core,
+   Most andes bugs came from a second code path (DIA, the chemistry stage, `--chimeric`, out-of-core,
    per-file model selection) that the change did not reach.
 2. For a bug fix, write the failing test first and watch it fail. The test name states the
    rule in a sentence (`a_terminal_site_is_reported_only_where_the_peptide_is_terminal`).
-3. List every mode the change touches: DDA, `--dia`, `--chimeric`, `--refine`, `--glyco`,
-   `--open`, xl, `--lfq/--tmt`, `train-from-search`. Check each one, or say in the PR which
+3. List every mode the change touches: DDA, `--dia`, `--chimeric`, `--strategy` (open, advanced, chemistry stage), `--glyco`,
+   xl, `--lfq/--tmt`, `train-from-search`. Check each one, or say in the PR which
    were not checked.
 
 ## While writing code

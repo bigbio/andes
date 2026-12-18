@@ -390,7 +390,7 @@ pub(super) fn finish_index_open(
 }
 
 /// The predictors of the run (none for glyco or cross-link searches) and whether the spectra's
-/// peaks are kept after the search for them, refine, DIA or IPF.
+/// peaks are kept after the search for them, the chemistry stage, DIA or IPF.
 pub(super) fn predictors(
     cli: &Cli,
     standalone: bool,
@@ -405,7 +405,7 @@ pub(super) fn predictors(
     if let Some(p) = &predictors {
         log::info!(target: "predict", "{}", p.describe());
     }
-    let keep_peaks = cli.refine
+    let keep_peaks = cli.strategy.chemistry().is_some()
         || cli.dia
         || cli.localize.is_some()
         || predictors.as_ref().is_some_and(|p| p.needs_peaks());

@@ -12,7 +12,7 @@ andes is a peptide database search engine for shotgun proteomics. Spectra (mzML,
 Thermo `.raw`, Bruker timsTOF `.d`) and a FASTA go in; a Percolator-ready `.pin` comes out. The
 scoring model is picked per file from its metadata. Opt-in modes recover co-isolated peptides
 (`--chimeric`), search data-independent acquisition runs (`--dia`), search secondary
-modifications (`--refine`), identify intact N-glycopeptides (`--glyco`) and search cross-linked
+modifications (a `chemistry` stage of `--strategy`), identify intact N-glycopeptides (`--glyco`) and search cross-linked
 peptides (`--xl`). andes can also run Percolator, infer protein groups and quantify (TMT,
 label-free, labelled pairs) in the same run. To our knowledge it is the first proteomics search
 engine designed and built end-to-end with AI coding agents, under human direction.
@@ -97,7 +97,7 @@ recorded run count.
 | ProteoBench Astral | precursors in ≥ 3 runs | 36,675 | 20,283¹ | 39,057¹ | 🟢 well ahead of MaxQuant · 🟡 on par with FragPipe | +81% / 6% fewer |
 | ProteoBench Astral | CV | 0.112 | 0.092¹ | 0.127¹ | 🔴 behind MaxQuant · 🟢 ahead of FragPipe | 1.2x MaxQuant at 55% of andes' depth / 12% lower |
 | Truth designs, 8 sets | precursors quantified, each tool at its own search settings | 10.7k–93.6k | | | 🟢 well ahead on 1 set · 🟢 ahead on 6 · 🟡 on par on 1 | +19% to +51% over the best other tool |
-| PXD009740 / PXD009815 / QE / Astral | precursors quantified, andes at matched search settings (no `--chimeric`, no `--refine`) | 27,226 / 29,600 / 81,987 / 51,798 | 29,293 / 27,459 / 51,609 / 24,745¹ | 25,888 / 28,286 / 71,377 / 46,347¹ | 🟡 on par / 🟡 on par / 🟢 ahead / 🟢 ahead | −7% / +5% / +15% / +12% over the best other tool |
+| PXD009740 / PXD009815 / QE / Astral | precursors quantified, andes at matched search settings (no `--chimeric`, no chemistry stage) | 27,226 / 29,600 / 81,987 / 51,798 | 29,293 / 27,459 / 51,609 / 24,745¹ | 25,888 / 28,286 / 71,377 / 46,347¹ | 🟡 on par / 🟡 on par / 🟢 ahead / 🟢 ahead | −7% / +5% / +15% / +12% over the best other tool |
 | PXD009740 / PXD009815 / QE / Astral | DE true positives | 1,300 / 844 / 1,047 / 685 | 1,304 / 844 / 857 / 650¹ | 1,237 / 849 / 946 / 689¹ | 🟡 on par / 🟡 on par / 🟢 ahead of both / 🟡 on par | QE +22% / +11% |
 | PXD009740 / PXD009815 / QE / Astral | DE false calls, no fold-change cut | 305 / 153 / 110 / 296 | 129 / 92 / 37 / 210¹ | 302 / 301 / 43 / 389¹ | MaxQuant: 🔴 well behind / 🔴 well behind / 🔴 well behind / 🔴 behind · FragPipe: 🟡 on par / 🟢 well ahead / 🔴 well behind / 🟢 ahead | 1.4–3.0x MaxQuant; mostly real small shifts, see note |
 | PXD009740 / PXD009815 / QE | DE false calls at \|log2 FC\| ≥ 0.5 (seed 42) | 167 / 39 / 11 | 74 / 36 / 18¹ | 259 / 102 / 20¹ | MaxQuant: 🔴 well behind / 🟡 on par / 🟢 well ahead · FragPipe: 🟢 well ahead on all three | one andes seed |
@@ -161,7 +161,7 @@ flowchart TD
 3. **Score**: low-res by the generating-function rank score, high-res by the fused strong
    score, plus GBDT fragment-intensity features. High-res searches score only the 100 candidates
    whose fragment ions best match the spectrum.
-4. **Optional passes** `--chimeric`, `--dia`, `--refine`, and the separate `--glyco` and `--xl`
+4. **Optional passes** `--chimeric`, `--dia`, the `chemistry` stage of `--strategy`, and the separate `--glyco` and `--xl`
    pipelines (below).
 5. **Rescore** with Percolator, run by you or by `--rescore` (the in-process native engine).
    andes computes no production FDR of its own,
@@ -431,13 +431,13 @@ different machines. Commands, every tested variant and the remaining gap to DIA-
 `--dia` also reads Bruker diaPASEF `.d` runs. Their FDR is not calibrated yet: q ≤ 0.01 measured a
 5-7% true FDP on an entrapment test (DOCS.md, "DIA").
 
-## Secondary modifications (`--refine`, experimental)
+## Secondary modifications (`chemistry` stage, experimental)
 
-`--refine` searches the spectra pass 1 missed against confident proteins with a fixed tier of
+A strategy with a `chemistry` stage (`--strategy <file>`, see DOCS.md) searches the spectra pass 1 missed against confident proteins with a fixed tier of
 five chemistries (oxidation, deamidation, two pyro-Glu losses, protein N-terminal acetyl). It
 does not discover new modifications and runs on high-resolution data only. On Astral it gives
 40,028 PSMs (+4.3%), but its Pass-2 PSMs (`IsRefinement = 1`) sit at **~2.8% FDP** under a
-merged 1% threshold; threshold them separately for 1% on modified PSMs ([`DOCS.md`](DOCS.md#refine--secondary-chemistry-cascade)).
+merged 1% threshold; threshold them separately for 1% on modified PSMs ([`DOCS.md`](DOCS.md#chemistry-stage--secondary-chemistry-cascade)).
 
 ## Variant calls checked against knockoffs (`--knockoffs`, `--proteoform-fdr`)
 
@@ -571,7 +571,7 @@ andes --spectrum sample.mzML \
 - A glycan database is required: `--glyco-species` (`human`, `mouse`,
   `mouse-large`, `high-mannose`) or your own `.gdb` with `--glyco-glycan-gdb`.
 - Output is only `results.glyco.pin`; `--output-tsv`, `--output-parquet`, `--rescore`,
-  `--refine`, `--psm-fdr` and `--pep` are rejected. Run Percolator on it with `--trainFDR 0.05`.
+  a chemistry stage, `--psm-fdr` and `--pep` are rejected. Run Percolator on it with `--trainFDR 0.05`.
 - Use `--decoy-strategy sequon`; the other generated decoys carry fewer sequons than their targets,
   which makes q-values anti-conservative.
 - Search each fraction separately, concatenate the `.glyco.pin` files (one header) and run

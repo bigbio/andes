@@ -360,7 +360,8 @@ fn run_refine(fragment_index: &str, out: &Path) -> (String, Vec<String>, String)
             "off",
             "--fragment-index",
             fragment_index,
-            "--refine",
+            "--strategy",
+            "test-fixtures/strategies/chemistry.yaml",
             "--psm-fdr",
             "1.0",
         ],
@@ -398,7 +399,7 @@ fn refine_on_the_fragment_index_writes_a_well_formed_pin() {
     let (header, rows, err) = run_refine("auto", &dir.path().join("idx.pin"));
     assert!(
         err.contains("candidate-retrieval: fragment-ion index"),
-        "--refine did not take the fragment-ion index:\n{err}"
+        "the chemistry stage did not take the fragment-ion index:\n{err}"
     );
     assert!(
         refinement_rows(&header, &rows) > 100,

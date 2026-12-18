@@ -24,6 +24,15 @@ io:
   # output_parquet: out.idparquet         # --output-parquet: QPX .idparquet bundle directory (quantms-compatible) (example)
   # temp_dir: tmp                         # --temp-dir (advanced): Directory of the run's temporary files [default: the directory of the outputs] (example)
 
+# ── Strategy ────────────────────────────────────────────────────────────────
+# strategy: standard # --strategy: Search strategy: standard, advanced, open, or a strategy YAML file [default: standard]
+# A preset (standard, advanced, open), a strategy file, or the stages inline (example):
+# strategy:
+#   stages:
+#     - tune
+#     - main
+#     - {kind: chemistry, config: chemistry.yaml}
+
 # ── Search ──────────────────────────────────────────────────────────────────
 search:
   # enzyme: trypsin                     # --enzyme: Protease; a comma list (gluc,trypsin) cleaves at the sites of each one; trypsin | chymotrypsin | lysc | aspn | gluc | lysn | argc | alphalp | nocleavage | nonspecific
@@ -39,11 +48,9 @@ search:
   # precursor_tol: 20ppm                # --precursor-tol: Precursor mass tolerance in ppm or Da, e.g. 20ppm or 0.02da
   # charge: 2..5                        # --charge (advanced): Precursor charges tried when the spectrum records none, as MIN..MAX (or MIN-MAX)
   # isotope_error: 0..1                 # --isotope-error (advanced): Isotope-error offsets tried, as MIN..MAX (or MIN-MAX) [default: -1..2, 0..2 with --glyco or --xl] (example)
-  # open_search: false                  # --open-search (advanced): Open (mass-offset) search: any peptide within --open-search-delta of the precursor
-  # open_search_delta: "-100..300"      # --open-search-delta (advanced): Mass-offset window for --open-search, as MIN..MAX in Da [default: -100..300]
-  # open_search_top_k: 100              # --open-search-top-k (advanced): Candidates scored per spectrum under --open-search [default: 100]
-  # open_search_fdr: global             # --open-search-fdr (advanced): FDR for --open-search: one q for the run, or conditioned on the offset group (needs --rescore); global | offset
-  # optimize: false                     # --optimize (advanced): Parameter search: grid precursor tolerance, top-N and charge on a sample, then run
+  # open_search_delta: "-100..300"      # --open-search-delta (advanced): Mass-offset window for --strategy open, as MIN..MAX in Da [default: -100..300]
+  # open_search_top_k: 100              # --open-search-top-k (advanced): Candidates scored per spectrum under --strategy open [default: 100]
+  # open_search_fdr: global             # --open-search-fdr (advanced): FDR for --strategy open: one q for the run, or conditioned on the offset group (needs --rescore); global | offset
   # max_missed_cleavages: 2             # --max-missed-cleavages (advanced): Missed cleavages per peptide (not applied to a non-specific digest)
   # enzyme_specificity: fully           # --enzyme-specificity (advanced): Peptide ends that must be cleavage sites; non-specific | semi | fully
   # min_length: 6                       # --min-length (advanced): Shortest peptide, in residues
@@ -66,7 +73,6 @@ search:
   #   monolinks: [{name: water, mass: 176.01433}]
   # xl_linear_only: false               # --xl-linear-only (advanced): With --xl: search only linear and monolinked peptides and write their protein groups
   # fragment_index: auto                # --fragment-index (advanced): Candidate retrieval; auto | on | off
-  # fragment_index_slice_da: 80         # --fragment-index-slice-da (advanced): Precursor-mass width of one fragment-index slice, in Da [default: from the memory budget] (example)
   # index_cache_dir: cache              # --index-cache-dir (advanced): Directory of the candidate-index cache [default: the directory of the outputs] (example)
 
 # ── Calibration, model and runtime ──────────────────────────────────────────
@@ -97,10 +103,6 @@ chimeric:
   # enabled: false    # --chimeric: Also search co-isolated peptides: a second PSM per scan from its MS1 isolation window
   # max_coisolated: 4 # --chimeric-max-coisolated (advanced): Most co-isolated peptides searched per scan with --chimeric
   # max_kl: 0.3       # --chimeric-max-kl (advanced): Largest averagine-envelope KL divergence of an accepted co-isolated precursor (--chimeric)
-
-refine:
-  # enabled: false            # --refine: Second pass for further modifications (oxidation, deamidation, ...) over the confident proteins
-  # config: refine_tiers.yaml # --refine-config (advanced): YAML file of the --refine modification tier [default: the built-in tier] (example)
 
 # ── Rescoring and FDR ───────────────────────────────────────────────────────
 rescoring:

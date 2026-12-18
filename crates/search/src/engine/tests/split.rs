@@ -1,0 +1,198 @@
+//! Unit tests of the memory-budget split of a chunk: a chunk whose fragment index does not
+//! fit is searched as pieces by precursor mass, with the PSMs of the unsplit search.
+
+use super::*;
+use crate::params::ScoreMode;
+use model::{AminoAcid, AminoAcidSetBuilder, Protein, ProteinDb};
+use scoring_crate::psm::ions::predict_by_ions;
+
+fn peptide(residues: &[u8]) -> Peptide {
+    let aas: Vec<AminoAcid> = residues
+        .iter()
+        .map(|&r| AminoAcid::standard(r).unwrap())
+        .collect();
+    Peptide::new(aas, b'K', b'K')
+}
+
+fn spectrum(precursor_mz: f64, charge: i32, peptides: &[&Peptide]) -> Spectrum {
+    let mut peaks: Vec<(f64, f32)> = peptides
+        .iter()
+        .flat_map(|p| predict_by_ions(p, 1..=1))
+        .map(|ion| (ion.mz, 100.0_f32))
+        .collect();
+    peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Spectrum {
+        title: "split".into(),
+        precursor_mz,
+        precursor_intensity: None,
+        precursor_charge: Some(charge),
+        rt_seconds: None,
+        scan: None,
+        peaks,
+        activation_method: None,
+        isolation_lower_offset: None,
+        isolation_upper_offset: None,
+        isolation_target_mz: None,
+        mobility_window: None,
+    }
+}
+
+fn precursor_mz(p: &Peptide, charge: i32) -> f64 {
+    (p.mass() + f64::from(charge) * PROTON) / f64::from(charge)
+}
+
+fn database() -> SearchIndex {
+    let db = ProteinDb {
+        proteins: vec![Protein {
+            accession: "P1".into(),
+            description: "".into(),
+            sequence: b"GKDAFLGSFLYEYSRKSAFLWEYSPLLTNNGVRKLVNELTEFAKTVVADESHAGAEK".to_vec(),
+            annotation: None,
+        }],
+    };
+    SearchIndex::from_target_db(&db, "XXX")
+}
+
+fn nothing_fits() -> Option<u64> {
+    Some(0)
+}
+
+type Key = (usize, u8, u32, u32, i32, (String, bool), Vec<(String, bool)>);
+
+fn keys(s: &PreparedSearch, queues: Vec<TopNQueue>) -> Vec<Vec<Key>> {
+    let candidate = |i: u32| (s.candidate_peptide(i).to_string(), s.candidate_is_decoy(i));
+    queues
+        .into_iter()
+        .map(|q| {
+            let mut v: Vec<Key> = q
+                .into_sorted_vec()
+                .iter()
+                .map(|p| {
+                    let mut all: Vec<_> = p.candidate_idxs.iter().map(|&i| candidate(i)).collect();
+                    all.sort_unstable();
+                    (
+                        p.spectrum_idx,
+                        p.charge_used,
+                        p.score.to_bits(),
+                        p.rank_score.to_bits(),
+                        p.edge_score,
+                        candidate(p.primary_candidate_idx()),
+                        all,
+                    )
+                })
+                .collect();
+            v.sort_unstable();
+            v
+        })
+        .collect()
+}
+
+#[test]
+fn a_chunk_that_does_not_fit_is_searched_in_pieces_with_the_same_psms() {
+    let idx = database();
+    let a = peptide(b"LVNELTEFAK");
+    let b = peptide(b"TVVADESHAGAEK");
+    let c = peptide(b"DAFLGSFLYEYSR");
+    let d = peptide(b"SAFLWEYSPLLTNNGVR");
+    let in_mass_order = [
+        spectrum(precursor_mz(&a, 2), 2, &[&a]),
+        spectrum(precursor_mz(&b, 2), 2, &[&b]),
+        spectrum(precursor_mz(&c, 3), 3, &[&c, &d]),
+        spectrum(precursor_mz(&d, 2), 2, &[&d]),
+    ];
+    let shuffled = [
+        in_mass_order[2].clone(),
+        in_mass_order[0].clone(),
+        in_mass_order[3].clone(),
+        in_mass_order[1].clone(),
+    ];
+    for spectra in [&in_mass_order, &shuffled] {
+        for (mode, top_k) in [
+            (ScoreMode::Rank, 1),
+            (ScoreMode::Rank, 100),
+            (ScoreMode::Strong, 1),
+        ] {
+            let aa_set = AminoAcidSetBuilder::new_standard().build().unwrap();
+            let mut params = SearchParams::default_tryptic(aa_set);
+            params.charge_range = 2..=4;
+            params.fragment_index_top_k = top_k;
+            params.score_mode = mode;
+            let scorer = crate::engine::coisolation::tests::tiny_scorer();
+            let mut whole =
+                PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+            whole.set_index_budget(None);
+            let mut pieces =
+                PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+            pieces.set_index_budget(Some(nothing_fits));
+
+            let unsplit = keys(&whole, whole.run_chunk(spectra, 3));
+            let split = keys(&pieces, pieces.run_chunk(spectra, 3));
+
+            assert_eq!(whole.index_splits(), 0);
+            assert_eq!(
+                (pieces.index_splits(), pieces.index_split_pieces()),
+                (1, 4),
+                "four spectra far apart in mass are cut into one spectrum each in one split"
+            );
+            assert!(unsplit.iter().any(|q| !q.is_empty()), "{mode:?} {top_k}");
+            assert_eq!(unsplit, split, "{mode:?} top_k {top_k}");
+            for (i, q) in split.iter().enumerate() {
+                assert!(q.iter().all(|k| k.0 == 3 + i), "spectrum {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chunk_under_twice_the_floor_is_built_whatever_the_budget() {
+    let idx = database();
+    let c = peptide(b"DAFLGSFLYEYSR");
+    let mz = precursor_mz(&c, 3);
+    let width_da = 2.0 * crate::fragments::index::INDEX_SLICE_MIN_DA - 0.5;
+    let spectra = [
+        spectrum(mz, 3, &[&c]),
+        spectrum(mz + width_da / 6.0, 3, &[&c]),
+        spectrum(mz + width_da / 3.0, 3, &[&c]),
+    ];
+    let aa_set = AminoAcidSetBuilder::new_standard().build().unwrap();
+    let mut params = SearchParams::default_tryptic(aa_set);
+    params.fragment_index_top_k = 1;
+    let scorer = crate::engine::coisolation::tests::tiny_scorer();
+    let mut prepared =
+        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+    prepared.set_index_budget(Some(nothing_fits));
+    let queues = prepared.run_chunk(&spectra, 0);
+    assert_eq!(prepared.index_splits(), 0);
+    assert_eq!(prepared.index_split_pieces(), 0);
+    assert_eq!(queues.len(), 3);
+    assert!(!queues[0].is_empty());
+}
+
+#[test]
+fn the_pieces_of_a_split_are_capped_by_the_floor() {
+    let idx = database();
+    let c = peptide(b"DAFLGSFLYEYSR");
+    let mz = precursor_mz(&c, 3);
+    let step_mz = 1.2 * crate::fragments::index::INDEX_SLICE_MIN_DA / 3.0;
+    let spectra: Vec<Spectrum> = (0..4)
+        .map(|i| spectrum(mz + f64::from(i) * step_mz, 3, &[&c]))
+        .collect();
+    let aa_set = AminoAcidSetBuilder::new_standard().build().unwrap();
+    let mut params = SearchParams::default_tryptic(aa_set);
+    params.fragment_index_top_k = 1;
+    let scorer = crate::engine::coisolation::tests::tiny_scorer();
+    let mut whole = PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+    whole.set_index_budget(None);
+    let mut pieces =
+        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+    pieces.set_index_budget(Some(nothing_fits));
+    let unsplit = keys(&whole, whole.run_chunk(&spectra, 0));
+    let split = keys(&pieces, pieces.run_chunk(&spectra, 0));
+    assert_eq!(
+        (pieces.index_splits(), pieces.index_split_pieces()),
+        (1, 3),
+        "a 36 Da chunk holds three pieces of 10 Da, and its 12 Da last piece is not split again"
+    );
+    assert!(!unsplit[0].is_empty());
+    assert_eq!(unsplit, split);
+}

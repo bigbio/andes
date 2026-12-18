@@ -588,7 +588,7 @@ pub(super) fn finish_mono_correction(
     Ok((mono_active, glyco_isotope_override))
 }
 
-/// `--optimize`: tunes the search parameters on a sample of the first file's spectra, rescored with
+/// The `tune` stage: tunes the search parameters on a sample of the first file's spectra, rescored with
 /// the native Percolator in a scratch folder.
 pub(super) fn optimize_on_sample(
     cli: &Cli,
@@ -602,33 +602,34 @@ pub(super) fn optimize_on_sample(
         &std::path::Path,
     ),
     params: &mut SearchParams,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<crate::strategy::Tuned>, Box<dyn std::error::Error>> {
     if cli.glyco {
-        return Err("--optimize is not supported with --glyco".into());
+        return Err("a tune stage is not supported with --glyco".into());
     }
     let sample = crate::spectra::sample_spectra_strided(
         spectrum_path,
         is_mzml,
         is_raw,
         cli.ms_level as u32,
-        cli.optimize_sample,
+        cli.strategy_sample,
     )
     .or_else(|| {
         crate::spectra::sample_spectra(spectrum_path, is_mzml, is_mgf, is_raw, cli.ms_level as u32)
-            .map(|v| v.into_iter().take(cli.optimize_sample).collect())
+            .map(|v| v.into_iter().take(cli.strategy_sample).collect())
     });
-    match sample {
+    let tuned = match sample {
         Some(sample) => {
-            let optimize_dir = super::scratch_tempdir("andes-optimize-", scratch_dir)?;
-            let rescorer = crate::optimize::SampleRescorer {
+            let optimize_dir = super::scratch_tempdir("andes-strategy-", scratch_dir)?;
+            let rescorer = crate::strategy::SampleRescorer {
                 memory: crate::memory::rescore_memory(
                     cli.rescore_memory_gb,
                     optimize_dir.path().to_path_buf(),
                 ),
                 args: output::percolator_args_with_threads(&[], cli.threads),
                 dir: optimize_dir.path().to_path_buf(),
+                span_da: search::fragments::index::INDEX_SLICE_MAX_DA,
             };
-            crate::optimize::optimize_parameters(
+            let tuned = crate::strategy::optimize_parameters(
                 idx,
                 scorer,
                 fragment_tol_da,
@@ -637,18 +638,21 @@ pub(super) fn optimize_on_sample(
                 params,
                 &sample,
                 &rescorer,
+                cli.strategy.arms(),
             );
             let optimize_path = optimize_dir.path().to_path_buf();
             if let Err(e) = optimize_dir.close() {
                 log::warn!(
-                    "optimize: could not remove {}: {e}",
+                    "strategy: could not remove {}: {e}",
                     optimize_path.display()
                 );
             }
+            tuned
         }
         None => {
-            log::warn!("--optimize could not read a sample; keeping the resolved parameters")
+            log::warn!("the tune stage could not read a sample; keeping the resolved parameters");
+            None
         }
-    }
-    Ok(())
+    };
+    Ok(tuned)
 }

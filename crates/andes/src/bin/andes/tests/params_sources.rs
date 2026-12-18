@@ -5,8 +5,8 @@ use clap::{CommandFactory, FromArgMatches};
 use serde_yaml::Value;
 
 use crate::config::{apply, RunConfig};
-use crate::params::sources::{from_command_line, ParamSources, Source};
 use crate::params::render::effective_config;
+use crate::params::sources::{from_command_line, ParamSources, Source};
 use crate::sdrf::{self, SdrfSettings};
 
 fn baseline_matches(extra: &[&str]) -> clap::ArgMatches {
@@ -91,10 +91,14 @@ fn untouched_flag_is_default() {
 /// The YAML text `<section>:\n  <key>: <value>` that would set `id` to its recorded value.
 fn config_text(id: &str, value: &Value) -> Option<String> {
     let p = crate::params::spec(id)?;
-    let mut inner = serde_yaml::Mapping::new();
-    inner.insert(text(p.key), value.clone());
     let mut outer = serde_yaml::Mapping::new();
-    outer.insert(text(p.section.yaml_name()?), Value::Mapping(inner));
+    if p.section.top_level() {
+        outer.insert(text(p.section.yaml_name()?), value.clone());
+    } else {
+        let mut inner = serde_yaml::Mapping::new();
+        inner.insert(text(p.key), value.clone());
+        outer.insert(text(p.section.yaml_name()?), Value::Mapping(inner));
+    }
     serde_yaml::to_string(&Value::Mapping(outer)).ok()
 }
 
@@ -307,7 +311,13 @@ fn first_differences(a: &str, b: &str) -> String {
         .zip(b.lines())
         .filter(|(x, y)| x != y)
         .take(3)
-        .map(|(x, y)| format!("    command line: {}\n    replayed:     {}", x.trim(), y.trim()))
+        .map(|(x, y)| {
+            format!(
+                "    command line: {}\n    replayed:     {}",
+                x.trim(),
+                y.trim()
+            )
+        })
         .collect();
     if differing.is_empty() {
         "    the dumps differ in length".to_string()

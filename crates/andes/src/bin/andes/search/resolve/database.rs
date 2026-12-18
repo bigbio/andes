@@ -97,28 +97,8 @@ pub(crate) fn load_search_database(
     }
 
     let decoy_strategy = cli.decoy_strategy;
-    let proteases = search::decoy::Proteases {
-        primary: search_enzyme,
-        extra: extra_enzymes.clone(),
-        num_tolerable_termini: match cli.enzyme_specificity {
-            EnzymeSpecificity::Fully => 2,
-            EnzymeSpecificity::Semi => 1,
-            EnzymeSpecificity::NonSpecific => 0,
-        },
-        min_length: cli.min_length,
-        max_length: cli.max_length,
-        max_missed_cleavages: max_missed_cleavages(cli),
-    };
-    let prebuilt = crate::database::prebuilt_settings(
-        database_path,
-        &crate::database::SearchDecoys {
-            strategy: decoy_strategy,
-            seed: cli.decoy_seed,
-            prefix: &cli.db.decoy_prefix,
-            suffix: cli.db.decoy_suffix.as_deref(),
-            digest: &proteases,
-        },
-    )?;
+    let proteases = proteases_of(cli, search_enzyme, &extra_enzymes);
+    let prebuilt = prebuilt_of(cli, database_path, &proteases)?;
     if let Some(settings) = prebuilt {
         if cli.add_entrapment {
             return Err(format!(
@@ -176,16 +156,7 @@ pub(crate) fn load_search_database(
             decoy_key: Some(settings.decoy_key),
         });
     }
-    if decoy_strategy == search::decoy::DecoyStrategy::Mutate
-        && (proteases.is_non_specific() || proteases.num_tolerable_termini < 2)
-    {
-        return Err(
-            "--decoy-strategy mutate needs fully specific digestion: a semi- or non-specific \
-             search reads sub-sequences of each decoy segment, and the ones without the changed \
-             residue are also target peptides. Use --decoy-strategy reverse or shuffle."
-                .into(),
-        );
-    }
+    check_mutate(decoy_strategy, &proteases)?;
     if decoy_strategy == search::decoy::DecoyStrategy::Shuffle
         && proteases.is_non_specific()
         && target_db.proteins.iter().any(|p| {
@@ -247,6 +218,79 @@ pub(crate) fn load_search_database(
         decoy_strategy,
         decoy_key,
     })
+}
+
+/// The digest the decoys of the search `cli` are built for.
+fn proteases_of(
+    cli: &Cli,
+    search_enzyme: model::enzyme::Enzyme,
+    extra_enzymes: &[model::enzyme::Enzyme],
+) -> search::decoy::Proteases {
+    search::decoy::Proteases {
+        primary: search_enzyme,
+        extra: extra_enzymes.to_vec(),
+        num_tolerable_termini: match cli.enzyme_specificity {
+            EnzymeSpecificity::Fully => 2,
+            EnzymeSpecificity::Semi => 1,
+            EnzymeSpecificity::NonSpecific => 0,
+        },
+        min_length: cli.min_length,
+        max_length: cli.max_length,
+        max_missed_cleavages: max_missed_cleavages(cli),
+    }
+}
+
+/// The settings of `database_path` when `andes database` wrote it, checked against the decoy
+/// settings and the digest of the search `cli`.
+fn prebuilt_of(
+    cli: &Cli,
+    database_path: &Path,
+    proteases: &search::decoy::Proteases,
+) -> Result<Option<output::decoys::DatabaseSettings>, String> {
+    crate::database::prebuilt_settings(
+        database_path,
+        &crate::database::SearchDecoys {
+            strategy: cli.decoy_strategy,
+            seed: cli.decoy_seed,
+            prefix: &cli.db.decoy_prefix,
+            suffix: cli.db.decoy_suffix.as_deref(),
+            digest: proteases,
+        },
+    )
+}
+
+/// Fails for mutated decoys searched with a semi- or non-specific digest.
+fn check_mutate(
+    decoy_strategy: search::decoy::DecoyStrategy,
+    proteases: &search::decoy::Proteases,
+) -> Result<(), String> {
+    if decoy_strategy == search::decoy::DecoyStrategy::Mutate
+        && (proteases.is_non_specific() || proteases.num_tolerable_termini < 2)
+    {
+        return Err(
+            "--decoy-strategy mutate needs fully specific digestion: a semi- or non-specific \
+             search reads sub-sequences of each decoy segment, and the ones without the changed \
+             residue are also target peptides. Use --decoy-strategy reverse or shuffle."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Checks, without loading the database, that the search `cli` can search `database_path` with
+/// its decoys: a database written by `andes database` was checked for the search's digest and
+/// decoy settings; otherwise mutated decoys need a fully specific digest.
+pub(crate) fn check_decoy_digest(
+    cli: &Cli,
+    database_path: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (search_enzyme, extra_enzymes) = parse_enzymes(&cli.db.enzyme)?;
+    let proteases = proteases_of(cli, search_enzyme, &extra_enzymes);
+    if prebuilt_of(cli, database_path, &proteases)?.is_some() {
+        return Ok(());
+    }
+    check_mutate(cli.decoy_strategy, &proteases)?;
+    Ok(())
 }
 
 /// The target database with one shuffled entrapment protein per target appended under

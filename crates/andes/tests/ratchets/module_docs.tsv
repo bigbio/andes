@@ -12,7 +12,6 @@ crates/andes/src/bin/andes/main.rs	1
 crates/andes/src/bin/andes/memory.rs	1
 crates/andes/src/bin/andes/models.rs	1
 crates/andes/src/bin/andes/monoisotopic.rs	1
-crates/andes/src/bin/andes/optimize.rs	1
 crates/andes/src/bin/andes/quant/mbr.rs	1
 crates/andes/src/bin/andes/quant/run/ms1.rs	1
 crates/andes/src/bin/andes/quant/tmt/mbr.rs	1
@@ -204,8 +203,8 @@ crates/search/src/precursor/matching.rs	1
 crates/search/src/precursor/monoisotopic.rs	1
 crates/search/src/precursor/prepass.rs	1
 crates/search/src/psm.rs	1
-crates/search/src/refinement.rs	1
-crates/search/src/refinement/config.rs	1
+crates/search/src/chemistry.rs	1
+crates/search/src/chemistry/config.rs	1
 crates/search/src/sites.rs	1
 crates/search/src/tdc.rs	1
 crates/xl/src/crosslinker.rs	1

@@ -27,7 +27,7 @@ use crate::candidates::{
     base_record_key, base_records_for_nominal_window, distinct_base_records_for_nominal_window,
     expand_base_record, retain_records_with_forms_in, BaseRecordKey, Candidate, FormWalkTables,
 };
-use crate::fragments::index::ChunkFragmentIndex;
+use crate::fragments::index::{chunk_split, pieces_needed, ChunkFragmentIndex, ChunkSplit};
 use crate::params::{ScoreMode, SearchParams};
 use crate::precursor::calibration::observed_neutral_mass;
 use crate::precursor::matching::{matches_precursor, MassError};
@@ -85,6 +85,9 @@ pub(super) fn chunk_window_records(
             },
         )
 }
+
+/// Bytes in one GiB, the unit of the memory figures in the log.
+const BYTES_PER_GIB: f64 = (1u64 << 30) as f64;
 
 /// What every spectrum of a chunk shares while it is scored: the scorers, the RT source, the
 /// chunk's candidate records or fragment index, and the search parameters.
@@ -542,14 +545,63 @@ impl<'a> PreparedSearch<'a> {
                         }
                         _ => Vec::new(),
                     };
-                    let mut index = ChunkFragmentIndex::build(
-                        recs,
-                        self.idx,
-                        params,
-                        self.scorer.feature_match_tolerance(),
-                        lo,
-                        hi,
-                    );
+                    let tolerance = self.scorer.feature_match_tolerance();
+                    let bounded = self.index_budget.and_then(|budget| {
+                        let split = chunk_split(spectra)?;
+                        Some((budget()?, split))
+                    });
+                    let mut index = match bounded {
+                        Some((budget_bytes, split)) => match ChunkFragmentIndex::build_within(
+                            recs,
+                            self.idx,
+                            params,
+                            tolerance,
+                            lo,
+                            hi,
+                            Some(budget_bytes),
+                        ) {
+                            Ok(index) => index,
+                            Err(too_large) => {
+                                let cuts = split.cuts(pieces_needed(
+                                    too_large.projected_bytes,
+                                    too_large.budget_bytes,
+                                ));
+                                log::debug!(
+                                    target: "fragment-index",
+                                    "chunk window {:.1}-{:.1} Da split in {}: its index needs {:.1} GB, {:.1} GB allowed",
+                                    lo,
+                                    hi,
+                                    cuts.len() + 1,
+                                    too_large.projected_bytes as f64 / BYTES_PER_GIB,
+                                    too_large.budget_bytes as f64 / BYTES_PER_GIB
+                                );
+                                self.index_splits.fetch_add(1, Ordering::Relaxed);
+                                self.index_split_pieces
+                                    .fetch_add(cuts.len() + 1, Ordering::Relaxed);
+                                self.chunk_prep_nanos.fetch_add(
+                                    t_chunk_prep.elapsed().as_nanos() as u64,
+                                    Ordering::Relaxed,
+                                );
+                                return self.run_chunk_pieces(
+                                    spectra,
+                                    &split,
+                                    &cuts,
+                                    spectrum_idx_offset,
+                                    params,
+                                    complete_later,
+                                    top_only,
+                                );
+                            }
+                        },
+                        None => ChunkFragmentIndex::build(
+                            recs,
+                            self.idx,
+                            params,
+                            tolerance,
+                            lo,
+                            hi,
+                        ),
+                    };
                     if let Some(src) = &rt_source {
                         index.enable_rt(src.prior);
                     }
@@ -600,6 +652,60 @@ impl<'a> PreparedSearch<'a> {
             .collect();
 
         queues
+    }
+
+    /// Scores a chunk whose fragment index did not fit the memory budget as the pieces `cuts`
+    /// divides `split.order` into, one after the other so only one piece's index is held at a
+    /// time, and returns the results in the order of `spectra`. Each piece reads the budget
+    /// again and is split further when its own index does not fit. The heap's free pages are
+    /// released before the first piece and after each one.
+    #[allow(clippy::too_many_arguments)]
+    fn run_chunk_pieces(
+        &self,
+        spectra: &[Spectrum],
+        split: &ChunkSplit,
+        cuts: &[usize],
+        spectrum_idx_offset: usize,
+        params: &SearchParams,
+        complete_later: bool,
+        top_only: bool,
+    ) -> Vec<(TopNQueue, Vec<f32>)> {
+        let release = || {
+            if let Some(release) = self.memory_release {
+                release();
+            }
+        };
+        release();
+        let starts = std::iter::once(0).chain(cuts.iter().copied());
+        let ends = cuts.iter().copied().chain(std::iter::once(spectra.len()));
+        if split.is_in_order() {
+            let mut out: Vec<(TopNQueue, Vec<f32>)> = Vec::with_capacity(spectra.len());
+            for (start, end) in starts.zip(ends) {
+                out.extend(self.run_chunk_inner(
+                    &spectra[start..end],
+                    spectrum_idx_offset + start,
+                    params,
+                    complete_later,
+                    top_only,
+                ));
+                release();
+            }
+            return out;
+        }
+        let mut placed: Vec<(usize, (TopNQueue, Vec<f32>))> = Vec::with_capacity(spectra.len());
+        for (start, end) in starts.zip(ends) {
+            let piece = &split.order[start..end];
+            let chunk: Vec<Spectrum> = piece.iter().map(|&i| spectra[i].clone()).collect();
+            let scored = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only);
+            for ((mut queue, pool), &orig) in scored.into_iter().zip(piece) {
+                queue.update_in_place(|psm| psm.spectrum_idx = spectrum_idx_offset + orig);
+                placed.push((orig, (queue, pool)));
+            }
+            drop(chunk);
+            release();
+        }
+        placed.sort_unstable_by_key(|&(orig, _)| orig);
+        placed.into_iter().map(|(_, scored)| scored).collect()
     }
 
     /// Scores one spectrum of a chunk against its candidate windows and fills its top-N queue;
@@ -1255,7 +1361,7 @@ impl BestTwo {
     }
 }
 
-/// The precursor mass error a PSM reports: with `--open-search`, the error at the isotope
+/// The precursor mass error a PSM reports: with `--strategy open`, the error at the isotope
 /// offset its shift was localized at (`open_iso`, else offset 0); otherwise, and as the
 /// fallback, the smallest |ppm|.
 fn chosen_error(iso_errs: &[MassError], open_iso: Option<i8>, open_search: bool) -> MassError {

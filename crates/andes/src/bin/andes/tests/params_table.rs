@@ -108,7 +108,11 @@ fn every_config_key_parses() {
         let Some(section) = p.section.yaml_name() else {
             continue;
         };
-        let yaml = format!("{section}:\n  {}: {}\n", p.key, config_value(arg, p));
+        let yaml = if p.section.top_level() {
+            format!("{section}: {}\n", config_value(arg, p))
+        } else {
+            format!("{section}:\n  {}: {}\n", p.key, config_value(arg, p))
+        };
         if let Err(e) = RunConfig::from_yaml_str(&yaml) {
             failures.push(format!("{}: {e} in {yaml:?}", p.id));
         }

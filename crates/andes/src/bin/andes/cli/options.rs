@@ -139,7 +139,7 @@ pub(crate) struct DatabaseArgs {
     pub(crate) knockoffs: usize,
 }
 
-#[derive(Args, Debug)]
+#[derive(Args, Debug, Clone)]
 #[command(group(
     clap::ArgGroup::new("glycan_db")
         .args(["glyco_glycan_gdb", "glyco_glycan_wurcs", "glyco_species"])
@@ -249,33 +249,25 @@ pub(crate) struct SearchArgs {
           hide_short_help = true, help_heading = H_SEARCH)]
     pub(crate) isotope_error: Option<(i8, i8)>,
 
-    /// Open (mass-offset) search: any peptide within --open-search-delta of the precursor
-    #[arg(long, hide_short_help = true, help_heading = H_SEARCH)]
-    pub(crate) open_search: bool,
-
-    /// Mass-offset window for --open-search, as MIN..MAX in Da [default: -100..300]
+    /// Mass-offset window for --strategy open, as MIN..MAX in Da [default: -100..300]
     #[arg(long, value_name = "MIN..MAX", default_value = "-100..300", allow_hyphen_values = true,
           value_parser = parse_open_search_delta, hide_short_help = true, help_heading = H_SEARCH)]
     pub(crate) open_search_delta: (f64, f64),
 
-    /// Candidates scored per spectrum under --open-search [default: 100]
+    /// Candidates scored per spectrum under --strategy open [default: 100]
     #[arg(long, value_name = "N", default_value = "100", hide_short_help = true,
           help_heading = H_SEARCH)]
     pub(crate) open_search_top_k: u32,
 
-    /// FDR for --open-search: one q for the run, or conditioned on the offset group (needs
+    /// FDR for --strategy open: one q for the run, or conditioned on the offset group (needs
     /// --rescore)
     #[arg(long, value_name = "MODE", default_value = "global", hide_short_help = true,
           help_heading = H_SEARCH, value_parser = Listed::new(OPEN_FDR_MODES, parse_open_fdr))]
     pub(crate) open_search_fdr: OpenFdrMode,
 
-    /// Parameter search: grid precursor tolerance, top-N and charge on a sample, then run
-    #[arg(long, hide_short_help = true, help_heading = H_SEARCH)]
-    pub(crate) optimize: bool,
-
-    /// Spectra the --optimize grid scores [default: 5000]
+    /// Spectra the sample search of a tune stage scores [default: 5000]
     #[arg(long, value_name = "N", default_value = "5000", hide = true)]
-    pub(crate) optimize_sample: usize,
+    pub(crate) strategy_sample: usize,
 
     /// Missed cleavages per peptide (not applied to a non-specific digest)
     ///
@@ -323,7 +315,7 @@ pub(crate) struct SearchArgs {
     ///
     /// It sets the filtered <stem>.q<fdr>.tsv output (target PSMs at q <= this), the PSMs
     /// that quantification measures, the match-between-runs donors and the confident
-    /// anchors of --refine. andes computes q-values only with --rescore; without it,
+    /// anchors of the chemistry stage. andes computes q-values only with --rescore; without it,
     /// setting it warns and writes no filtered output.
     #[arg(long, value_name = "FDR", value_parser = parse_unit_fraction, help_heading = H_FDR)]
     pub(crate) psm_fdr: Option<f64>,
@@ -391,7 +383,7 @@ pub(crate) struct SearchArgs {
     /// window. With --rescore, Percolator runs with --trainFDR 0.05 and again after a per-run
     /// RT refinement. On Orbitrap Astral the fragment tolerance is 7 ppm unless
     /// --fragment-tol-* is set. Needs mzML or .raw with isolation windows and MS1 scans;
-    /// replaces --chimeric and --precursor-cal; not with --open-search, --refine, --glyco or --xl.
+    /// replaces --chimeric and --precursor-cal; not with --strategy open, a chemistry stage, --glyco or --xl.
     #[arg(long, help_heading = H_MODES)]
     pub(crate) dia: bool,
 
@@ -415,11 +407,28 @@ pub(crate) struct SearchArgs {
           help_heading = H_MODES)]
     pub(crate) dia_ms1_tol_ppm: f64,
 
-    /// Second pass for further modifications (oxidation, deamidation, ...) over the confident proteins
+    /// Search strategy: standard, advanced, open, or a strategy YAML file [default: standard]
     ///
-    /// The modifications are a built-in tier, or the tier of --refine-config.
-    #[arg(long, help_heading = H_MODES)]
-    pub(crate) refine: bool,
+    /// Presets are stage lists. `standard` runs the configured search (`main`). `advanced`
+    /// (`tune`, `main`, two `widen`) tunes the precursor tolerance, top-N and charge on a sample of
+    /// the first file, keeps the semi-specific stage when it adds PSMs on it and the
+    /// wider-tolerance stage, searches each stage and combines the stages per scan into
+    /// <pin>.strategy.tsv (needs --output-pin). `open` (`open`) runs the open (mass-offset)
+    /// search: any peptide within --open-search-delta of the precursor. A file lists any
+    /// combination of the stages `tune`, `main` or `open`, `widen` and `chemistry` (the second
+    /// pass for further modifications over the confident proteins); a combination that is not
+    /// validated runs with a warning.
+    #[arg(long, value_name = "PRESET|FILE", default_value = "standard",
+          value_parser = crate::strategy::stages::parse_strategy, help_heading = H_MODES)]
+    pub(crate) strategy: crate::strategy::stages::Strategy,
+
+    /// The search settings of one stage of a strategy, set by the strategy driver (no flag).
+    #[arg(skip)]
+    pub(crate) stage: Option<crate::strategy::StageOverride>,
+
+    /// The run stops after the `tune` stage, set by `andes strategy suggest` (no flag).
+    #[arg(skip)]
+    pub(crate) tune_only: bool,
 
     /// Site localization of variable modifications (`ipf`); needs --rescore
     ///
@@ -571,10 +580,6 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_name = "KL", default_value = "0.3", value_parser = parse_non_negative_f32,
           hide_short_help = true, help_heading = H_MODES)]
     pub(crate) chimeric_max_kl: f32,
-
-    /// YAML file of the --refine modification tier [default: the built-in tier]
-    #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = H_MODES)]
-    pub(crate) refine_config: Option<PathBuf>,
 
     /// Isobaric reporter-ion quantification with this labelling kit
     ///
@@ -764,10 +769,6 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_name = "MODE", default_value = "auto", hide_short_help = true,
           help_heading = H_RUNTIME)]
     pub(crate) fragment_index: FragmentIndexFlag,
-
-    /// Precursor-mass width of one fragment-index slice, in Da [default: from the memory budget]
-    #[arg(long, value_name = "DA", hide_short_help = true, help_heading = H_RUNTIME)]
-    pub(crate) fragment_index_slice_da: Option<f64>,
 
     /// Directory of the candidate-index cache [default: the directory of the outputs]
     ///

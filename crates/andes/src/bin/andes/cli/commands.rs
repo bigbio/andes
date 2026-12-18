@@ -218,6 +218,56 @@ pub(crate) struct ProteinArgs {
     pub(crate) protein_fdr: f64,
 }
 
+/// `andes strategy`: inspect a search strategy.
+#[derive(clap::Subcommand, Debug)]
+pub(crate) enum StrategyCommand {
+    /// Print the stages of a strategy preset or file
+    Show(StrategyShowArgs),
+    /// Choose a strategy on a sample of the first spectrum file and write it, without the search
+    ///
+    /// Runs the tune stage of the strategy given with --strategy (the advanced preset when it
+    /// has none) on its sample and writes the strategy file it chose: the main stage's
+    /// precursor tolerance, charges and top-N, and the stages it kept, with the stages it left
+    /// out as comments. `andes --config <file>` searches with them. The search options follow
+    /// `--`, as for a search.
+    Suggest(StrategySuggestArgs),
+    /// Print what each stage of a past run won, and why the tune stage kept each stage
+    ///
+    /// Reads the combined PSM table <run>.strategy.tsv and, when the run had a tune stage, the
+    /// strategy file it chose (<run>.strategy.yaml).
+    Explain(StrategyExplainArgs),
+}
+
+/// Arguments of `andes strategy suggest`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct StrategySuggestArgs {
+    /// Strategy file to write
+    #[arg(short = 'o', long = "output", value_name = "FILE")]
+    pub(crate) output: std::path::PathBuf,
+    /// The search options, after `--` (--spectrum, --database and the search settings)
+    #[arg(last = true, required = true, value_name = "SEARCH OPTIONS")]
+    pub(crate) search: Vec<String>,
+}
+
+/// Arguments of `andes strategy explain`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct StrategyExplainArgs {
+    /// The combined PSM table of a run, <run>.strategy.tsv
+    #[arg(value_name = "FILE")]
+    pub(crate) table: std::path::PathBuf,
+    /// Combined q-value at or below which a PSM is counted
+    #[arg(long, default_value_t = 0.01, value_name = "Q")]
+    pub(crate) psm_fdr: f64,
+}
+
+/// Arguments of `andes strategy show`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct StrategyShowArgs {
+    /// A preset (standard, advanced, open) or a strategy YAML file
+    #[arg(value_name = "PRESET|FILE")]
+    pub(crate) strategy: String,
+}
+
 /// `andes cohort`: plan, search and run the stages of several projects' SDRFs together.
 #[derive(clap::Subcommand, Debug)]
 pub(crate) enum CohortCommand {

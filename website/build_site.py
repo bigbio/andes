@@ -42,7 +42,7 @@ README_PAGES = {
         [
             "Chimeric / co-isolated peptides (`--chimeric`, experimental)",
             "Data-independent acquisition (`--dia`, experimental)",
-            "Secondary modifications (`--refine`, experimental)",
+            "Secondary modifications (`chemistry` stage, experimental)",
             "Variant calls checked against knockoffs (`--knockoffs`, `--proteoform-fdr`)",
             "Intact N-glycopeptide search (`--glyco`, experimental)",
             "Reading Thermo `.raw` files",

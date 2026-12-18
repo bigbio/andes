@@ -105,6 +105,38 @@ fn printed_config_reproduces_the_run() {
 }
 
 #[test]
+fn print_config_writes_the_strategy() {
+    let spectrum = fixture(SPECTRUM);
+    let database = fixture(DATABASE);
+    let base = [
+        os("--spectrum"),
+        spectrum.as_os_str(),
+        os("--database"),
+        database.as_os_str(),
+    ];
+    let text = printed(&base);
+    assert_eq!(
+        key_line(&text, "strategy").map(|l| l.split('#').next().unwrap_or("").trim()),
+        Some("strategy: standard"),
+        "the default strategy is written as a key:\n{text}"
+    );
+    assert_eq!(parse(&text)["strategy"].as_str(), Some("standard"));
+
+    let chemistry = fixture("test-fixtures/strategies/chemistry.yaml");
+    for value in [os("open"), chemistry.as_os_str()] {
+        let mut set = base.to_vec();
+        set.push(os("--strategy"));
+        set.push(value);
+        let text = printed(&set);
+        assert_eq!(
+            parse(&text)["strategy"].as_str(),
+            value.to_str(),
+            "the strategy is written as given:\n{text}"
+        );
+    }
+}
+
+#[test]
 fn print_config_round_trips_lists_and_mods() {
     let dir = tempfile::tempdir().expect("tempdir");
     let first = fixture(SPECTRUM);
@@ -225,7 +257,7 @@ fn print_config_omits_default_internal_flags() {
         pin.as_os_str(),
     ];
     let text = printed(&base);
-    for key in ["optimize_sample", "max_spectra", "seed"] {
+    for key in ["strategy_sample", "max_spectra", "seed"] {
         assert!(key_line(&text, key).is_none(), "{key} printed:\n{text}");
     }
     assert!(!text.contains("print_config"));

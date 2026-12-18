@@ -686,7 +686,9 @@ fn write_psm_row<W: Write>(
     writeln!(writer)
 }
 
-pub(crate) fn precursor_error(
+/// The precursor m/z error (observed m/z less the isotope offset, minus theoretical) of a
+/// match of `calc_mass` at `charge`, and the theoretical m/z.
+pub fn precursor_error(
     precursor_mz: f64,
     charge: f64,
     isotope_error: i32,

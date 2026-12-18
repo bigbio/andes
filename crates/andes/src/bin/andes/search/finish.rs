@@ -525,7 +525,7 @@ struct Filtered<'a> {
     decoys: &'a HashMap<String, output::PercolatorPsm>,
 }
 
-/// Writes the filtered `<stem>.q<fdr>.tsv` and, under `--open-search`, the offsets; returns the
+/// Writes the filtered `<stem>.q<fdr>.tsv` and, under `--strategy open`, the offsets; returns the
 /// accepted PSMs with the note on their cut, and the open-search summary. Nothing without
 /// rescored PSMs.
 fn write_filtered<'m>(
@@ -559,7 +559,7 @@ fn write_filtered<'m>(
         }
     }
     let mut open_search_summary = None;
-    if cli.open_search {
+    if cli.strategy.open() {
         open_search_summary =
             write_open_offsets(f.output_pin_path, dir, &stem, &accepted, f.decoys);
     }
@@ -821,7 +821,7 @@ pub(super) fn write_pin_and_rescore(
     if cli.dia {
         crate::memory::release_free_memory();
     }
-    if cli.refine {
+    if cli.strategy.chemistry().is_some() {
         if refine_merged {
             log::info!("Refinement PSMs merged into unified PIN (Pass-1 ⊕ Pass-2).");
         } else {
@@ -981,11 +981,11 @@ fn collect_true_charges(
         .collect()
 }
 
-/// The spectra, their PSM queues and the refine output, as the search leaves them.
+/// The spectra, their PSM queues and the chemistry output, as the search leaves them.
 pub(super) type Searched = (
     Vec<Spectrum>,
     Vec<TopNQueue>,
-    Option<search::refinement::RefinementOutput>,
+    Option<search::chemistry::RefinementOutput>,
 );
 
 /// What the steps after the search read.
@@ -1029,7 +1029,7 @@ pub(super) struct PostSearchOwned {
 
 /// The steps between the search and the PIN: the search and routing log, the monoisotopic
 /// correction, the standalone and DIA logs, open-search and cross-link summaries, the glyco pass and
-/// the refine pass. Returns the spectra, their PSM queues and the refine output, or none when
+/// the chemistry pass. Returns the spectra, their PSM queues and the chemistry output, or none when
 /// the run ends there (a bench run or a glyco or cross-link search).
 pub(super) fn post_search(
     inputs: &PostSearch<'_>,
@@ -1140,7 +1140,7 @@ pub(super) fn post_search(
         crate::memory::release_free_memory();
     }
     crate::memory::mark_stage("search");
-    if cli.open_search {
+    if cli.strategy.open() {
         let (attempts, wins) = prepared.open_search_stats();
         log::info!(
             target: "open-search",
@@ -1199,10 +1199,10 @@ pub(super) fn post_search(
         return Ok(None);
     }
 
-    let refine_output = if cli.refine {
-        let base_cfg = match &cli.refine_config {
+    let refine_output = if cli.strategy.chemistry().is_some() {
+        let base_cfg = match cli.strategy.chemistry().flatten() {
             Some(p) => search::RefineConfig::from_yaml_str(&std::fs::read_to_string(p)?)
-                .map_err(|e| format!("parsing --refine-config {}: {e}", p.display()))?,
+                .map_err(|e| format!("parsing the chemistry tier {}: {e}", p.display()))?,
             None => search::RefineConfig::default_tier(),
         };
         let cfg = base_cfg;
@@ -1211,17 +1211,18 @@ pub(super) fn post_search(
 
         let high_res_only = cfg.high_res_only;
         if high_res_only && !high_res {
-            log::warn!("refine is high-res-only and the data is low-res; skipping refinement.");
+            log::warn!("the chemistry tier is high-res-only and the data is low-res; the chemistry stage is skipped.");
             None
         } else {
             let target_db = idx.target_db();
+            let refine_params = super::resolve::chemistry_params(cli, params);
             let t_refine = std::time::Instant::now();
-            let out = search::refinement::run_refinement(
+            let out = search::chemistry::run_refinement(
                 &queues,
                 &spectra,
                 &prepared.candidates,
                 &target_db,
-                params,
+                &refine_params,
                 scorer,
                 &cfg,
                 0.01,

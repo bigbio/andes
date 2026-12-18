@@ -147,6 +147,23 @@ impl<'a> PreparedSearch<'a> {
         }
     }
 
+    /// Replaces the budget read before a chunk's fragment index is built (see
+    /// [`super::init_index_budget`]); `None` builds every chunk whatever its size.
+    pub fn set_index_budget(&mut self, budget: Option<super::IndexBudget>) {
+        self.index_budget = budget;
+    }
+
+    /// Chunks split so far because their fragment index did not fit the budget; a chunk cut
+    /// into several pieces at once counts once.
+    pub fn index_splits(&self) -> usize {
+        self.index_splits.load(Ordering::Relaxed)
+    }
+
+    /// Pieces the chunks counted by [`Self::index_splits`] were cut into.
+    pub fn index_split_pieces(&self) -> usize {
+        self.index_split_pieces.load(Ordering::Relaxed)
+    }
+
     pub fn chunk_prep_seconds(&self) -> f64 {
         self.chunk_prep_nanos.load(Ordering::Relaxed) as f64 * 1e-9
     }

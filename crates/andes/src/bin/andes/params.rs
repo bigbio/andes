@@ -16,11 +16,12 @@ pub(crate) mod sources;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Io,
+    /// The top-level `strategy` key, a single value rather than a mapping of keys.
+    Strategy,
     Search,
     Scoring,
     Decoys,
     Chimeric,
-    Refine,
     Rescoring,
     Glyco,
     Quant,
@@ -32,16 +33,21 @@ impl Section {
     pub fn yaml_name(self) -> Option<&'static str> {
         match self {
             Section::Io => Some("io"),
+            Section::Strategy => Some("strategy"),
             Section::Search => Some("search"),
             Section::Scoring => Some("scoring"),
             Section::Decoys => Some("decoys"),
             Section::Chimeric => Some("chimeric"),
-            Section::Refine => Some("refine"),
             Section::Rescoring => Some("rescoring"),
             Section::Glyco => Some("glyco"),
             Section::Quant => Some("quant"),
             Section::CliOnly => None,
         }
+    }
+
+    /// Whether the section is a single top-level key: its one row's key is the section name.
+    pub fn top_level(self) -> bool {
+        self == Section::Strategy
     }
 }
 
@@ -133,6 +139,14 @@ pub fn spec(id: &str) -> Option<&'static ParamSpec> {
     PARAMS.iter().find(|p| p.id == id)
 }
 
+const STRATEGY_BLOCK: &str = "\
+A preset (standard, advanced, open), a strategy file, or the stages inline (example):
+strategy:
+  stages:
+    - tune
+    - main
+    - {kind: chemistry, config: chemistry.yaml}";
+
 const MODS_BLOCK: &str = "\
 A list item is the command-line string or a map that adds the config-only settings (example):
 variable_mods:
@@ -168,18 +182,17 @@ pub const PARAMS: &[ParamSpec] = &[
     with_example(row("output_tsv", Section::Io, "output_tsv", Unit::Path, None, Unset::Off, Some("Java -outputFormat 1 with output path")), "out.tsv"),
     with_example(row("output_parquet", Section::Io, "output_parquet", Unit::Path, None, Unset::Off, None), "out.idparquet"),
     with_example(row("temp_dir", Section::Io, "temp_dir", Unit::Path, None, Unset::Auto("the directory of the outputs"), None), "tmp"),
+    with_block(row("strategy", Section::Strategy, "strategy", Unit::None, None, Unset::ClapDefault, None), STRATEGY_BLOCK),
     row("enzyme", Section::Search, "enzyme", Unit::None, None, Unset::ClapDefault, Some("Java -e")),
     with_example(row("fixed_mods", Section::Search, "fixed_mods", Unit::None, Some("list of Name (sites)"), Unset::Auto("Carbamidomethyl (C)"), Some("Java -mod <FILE>")), "Carbamidomethyl (C)"),
     with_block(with_example(row("variable_mods", Section::Search, "variable_mods", Unit::None, Some("list of Name (sites)"), Unset::Auto("Oxidation (M), Acetyl (Protein N-term)"), Some("Java -mod <FILE>")), "Oxidation (M)"), MODS_BLOCK),
     row("precursor_tol", Section::Search, "precursor_tol", Unit::PpmOrDa, Some("> 0, VALUE+unit, e.g. 20ppm or 0.02da"), Unset::ClapDefault, Some("Java -t 20ppm")),
     row("charge", Section::Search, "charge", Unit::Charge, Some("MIN..MAX, 1..50, MIN <= MAX"), Unset::ClapDefault, Some("no direct Java flag; set via param file in Java")),
     with_example(row("isotope_error", Section::Search, "isotope_error", Unit::None, Some("MIN..MAX, MIN <= MAX"), Unset::Auto("-1..2, 0..2 with --glyco or --xl"), Some("Java -ti -1,2")), "0..1"),
-    row("open_search", Section::Search, "open_search", Unit::None, None, Unset::Off, None),
     row("open_search_delta", Section::Search, "open_search_delta", Unit::Da, Some("MIN..MAX in Da, contains 0, width <= 2000"), Unset::ClapDefault, None),
     row("open_search_top_k", Section::Search, "open_search_top_k", Unit::Count, None, Unset::ClapDefault, None),
     row("open_search_fdr", Section::Search, "open_search_fdr", Unit::None, None, Unset::ClapDefault, None),
-    row("optimize", Section::Search, "optimize", Unit::None, None, Unset::Off, None),
-    row("optimize_sample", Section::Search, "optimize_sample", Unit::Count, None, Unset::ClapDefault, None),
+    row("strategy_sample", Section::Search, "strategy_sample", Unit::Count, None, Unset::ClapDefault, None),
     row("max_missed_cleavages", Section::Search, "max_missed_cleavages", Unit::Count, None, Unset::ClapDefault, Some("Java -maxMissedCleavages 2")),
     row("enzyme_specificity", Section::Search, "enzyme_specificity", Unit::None, None, Unset::ClapDefault, Some("Java -ntt")),
     row("min_length", Section::Search, "min_length", Unit::Count, None, Unset::ClapDefault, Some("Java -minLength 6")),
@@ -194,7 +207,6 @@ pub const PARAMS: &[ParamSpec] = &[
     with_block(with_example(row("xl", Section::Search, "xl", Unit::None, None, Unset::Off, None), "DSSO (K, Protein N-term)"), XL_BLOCK),
     row("xl_linear_only", Section::Search, "xl_linear_only", Unit::None, None, Unset::Off, None),
     row("fragment_index", Section::Search, "fragment_index", Unit::None, None, Unset::ClapDefault, None),
-    with_example(row("fragment_index_slice_da", Section::Search, "fragment_index_slice_da", Unit::Da, None, Unset::Auto("from the memory budget"), None), "80"),
     with_example(row("index_cache_dir", Section::Search, "index_cache_dir", Unit::Path, None, Unset::Auto("the directory of the outputs"), None), "cache"),
     with_example(row("threads", Section::Scoring, "threads", Unit::Count, None, Unset::Auto("the number of logical CPUs"), Some("Java -thread N")), "8"),
     row("precursor_cal", Section::Scoring, "precursor_cal", Unit::None, None, Unset::ClapDefault, Some("Java -precursorCal auto|on|off")),
@@ -220,8 +232,6 @@ pub const PARAMS: &[ParamSpec] = &[
     row("chimeric", Section::Chimeric, "enabled", Unit::None, None, Unset::Off, None),
     row("chimeric_max_coisolated", Section::Chimeric, "max_coisolated", Unit::Count, None, Unset::ClapDefault, None),
     row("chimeric_max_kl", Section::Chimeric, "max_kl", Unit::Number, Some(">= 0"), Unset::ClapDefault, None),
-    row("refine", Section::Refine, "enabled", Unit::None, None, Unset::Off, None),
-    with_example(row("refine_config", Section::Refine, "config", Unit::Path, None, Unset::Auto("the built-in tier"), None), "refine_tiers.yaml"),
     with_example(row("psm_fdr", Section::Rescoring, "psm_fdr", Unit::Fraction, Some("0..1"), Unset::Auto("0.01"), None), "0.01"),
     with_example(row("protein_fdr", Section::Rescoring, "protein_fdr", Unit::Fraction, Some("0..1"), Unset::Off, None), "0.01"),
     row("rescore", Section::Rescoring, "enabled", Unit::None, None, Unset::Off, None),

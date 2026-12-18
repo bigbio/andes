@@ -9,7 +9,7 @@ flowchart LR
     subgraph PER["For every spectrum"]
         MO["1 · Pick the model<br/>activation, resolution,<br/>isobaric label"] --> RT["2 · Retrieve<br/>fragment ions vote<br/>top 100 candidates"]
         RT --> SC["3 · Score<br/>rank score (low-res)<br/>fused strong score (high-res)<br/>plus GBDT intensity features"]
-        SC --> OP["4 · Optional passes<br/>--chimeric second peptide<br/>--refine secondary mods"]
+        SC --> OP["4 · Optional passes<br/>--chimeric second peptide<br/>chemistry stage: secondary mods"]
     end
     GL["--glyco<br/>sequon-only candidates<br/>and glycan composition"]
     subgraph OUT["Results"]

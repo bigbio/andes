@@ -19,8 +19,10 @@ use crate::acquisition::Acquisition;
 use crate::cli::{Cli, Fragmentation, PrecursorMonoFlag, Protocol, ScoreFlag};
 use crate::spectra::input_format_flags;
 use crate::{arg_present, EXPLICIT_MISSED_CLEAVAGES};
+pub(crate) use checks::check_open_search;
 pub(super) use checks::{check_flag_combinations, resolve_predict_plan};
 use checks::warn_restricted_artefacts;
+pub(crate) use database::check_decoy_digest;
 pub(super) use database::load_search_database;
 use database::{max_missed_cleavages, report_annotated_site_mods};
 pub(super) use inputs::{detect_inputs, prepare_run};
@@ -138,9 +140,7 @@ pub(super) fn resolve_search_params(
     params.precursor_tolerance = PrecursorTolerance::symmetric(cli.precursor_tol);
     let (charge_min, charge_max) = cli.charge;
     params.charge_range = charge_min..=charge_max;
-    let iso_default = if cli.glyco { (0, 2) } else { (-1, 2) };
-    let (iso_min, iso_max) = cli.isotope_error.unwrap_or(iso_default);
-    params.isotope_error_range = iso_min..=iso_max;
+    params.isotope_error_range = closed_isotope_range(cli);
     let has_ms1 = is_mzml || is_raw || is_d || is_wiff;
     let chimeric_active = cli.chimeric && has_ms1;
     if cli.chimeric && !has_ms1 {
@@ -208,6 +208,10 @@ pub(super) fn resolve_search_params(
     }
     let dia_d = cli.dia && cli.spectrum.iter().all(|p| input_format_flags(p).2);
     let vote_filter = peak_filter.filter(|&(w, k)| dia_d && w > 0.0 && k > 0);
+    search::engine::init_index_budget(
+        crate::memory::index_chunk_budget,
+        crate::memory::release_free_memory,
+    );
     scoring_crate::psm::init_scoring_settings(scoring_crate::psm::ScoringSettings {
         peak_filter: if vote_filter.is_some() {
             Some((0.0, 0))
@@ -278,11 +282,14 @@ pub(super) fn resolve_search_params(
     set_candidate_retrieval(cli, param, scorer, standalone, &mut params)?;
 
     warn_glyco_flags(cli, decoy_strategy, spectrum_paths);
-    if params.chimeric && cli.refine {
+    if let Some(w) = cli.strategy.warning() {
+        log::warn!(target: "strategy", "{w}");
+    }
+    if params.chimeric && cli.strategy.chemistry().is_some() {
         log::warn!(target: "search",
-            "--refine + --chimeric do not fully stack in this release — chimeric \
-             already explains many of the spectra refinement would otherwise rescue, so \
-             refinement adds much less on top of chimeric than it does alone. See \
+            "a chemistry stage + --chimeric do not fully stack in this release — chimeric \
+             already explains many of the spectra the chemistry pass would otherwise rescue, so \
+             it adds much less on top of chimeric than it does alone. See \
              docs/benchmarks/README.md for the measured combination."
         );
     }
@@ -300,13 +307,14 @@ pub(super) fn resolve_search_params(
     })
 }
 
-/// `--precursor-mono auto` with `--glyco` or `--open-search`: on when the input has MS1. Logs
+/// `--precursor-mono auto` with `--glyco` or `--strategy open`: on when the input has MS1. Logs
 /// the settings when on and warns when MS1 is missing.
 fn resolve_mono(cli: &Cli, has_ms1: bool, spectrum_path: &std::path::Path) -> (bool, MonoParams) {
-    let mono_active =
-        cli.precursor_mono == PrecursorMonoFlag::Auto && (cli.glyco || cli.open_search) && has_ms1;
+    let mono_active = cli.precursor_mono == PrecursorMonoFlag::Auto
+        && (cli.glyco || cli.strategy.open())
+        && has_ms1;
     if cli.precursor_mono == PrecursorMonoFlag::Auto
-        && (cli.glyco || cli.open_search)
+        && (cli.glyco || cli.strategy.open())
         && !mono_active
     {
         log::warn!(target: "search",
@@ -355,7 +363,7 @@ fn parse_peak_filter(spec: Option<&str>) -> Result<Option<(f64, usize)>, String>
 }
 
 /// The candidate retrieval of the run: the fragment-ion index (with its top-k and the
-/// `--open-search` window) or per-spectrum enumeration, and why.
+/// `--strategy open` window) or per-spectrum enumeration, and why.
 fn set_candidate_retrieval(
     cli: &Cli,
     param: &Param,
@@ -412,7 +420,28 @@ fn set_candidate_retrieval(
     Ok(())
 }
 
-/// `--open-search`: the wide precursor window, its fragment-index shortlist and the settings it
+/// The isotope-error range of a closed search: `--isotope-error`, else 0..=2 for `--glyco` and
+/// -1..=2 otherwise.
+fn closed_isotope_range(cli: &Cli) -> std::ops::RangeInclusive<i8> {
+    let iso_default = if cli.glyco { (0, 2) } else { (-1, 2) };
+    let (iso_min, iso_max) = cli.isotope_error.unwrap_or(iso_default);
+    iso_min..=iso_max
+}
+
+/// The parameters of the chemistry stage's Pass-2 search, which is a closed search over the
+/// modified anchor peptides: after an open search, `params` with the offset window, its
+/// fragment-index shortlist and its isotope range replaced by `--precursor-tol` and the closed
+/// isotope range (precursor calibration stays off, as in the open search); otherwise `params`.
+pub(super) fn chemistry_params(cli: &Cli, params: &SearchParams) -> SearchParams {
+    let mut closed = params.clone();
+    if closed.open_search.take().is_some() {
+        closed.precursor_tolerance = PrecursorTolerance::symmetric(cli.precursor_tol);
+        closed.isotope_error_range = closed_isotope_range(cli);
+    }
+    closed
+}
+
+/// `--strategy open`: the wide precursor window, its fragment-index shortlist and the settings it
 /// overrides (isotope range 0..=2, no precursor calibration). It needs the fragment-ion index.
 fn apply_open_search(
     cli: &Cli,
@@ -421,8 +450,8 @@ fn apply_open_search(
     params: &mut SearchParams,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if cli.open_search_fdr == crate::cli::OpenFdrMode::Offset {
-        if !cli.open_search {
-            return Err("--open-search-fdr offset needs --open-search".into());
+        if !cli.strategy.open() {
+            return Err("--open-search-fdr offset needs --strategy open".into());
         }
         if !cli.rescore {
             return Err(
@@ -432,11 +461,11 @@ fn apply_open_search(
             );
         }
     }
-    if cli.open_search {
+    if cli.strategy.open() {
         if !use_index {
             let why = retrieval_excluded.unwrap_or("it was disabled with --fragment-index off");
             return Err(format!(
-                "--open-search needs the fragment-ion index (it cannot enumerate the wide \
+                "--strategy open needs the fragment-ion index (it cannot enumerate the wide \
                  precursor window): {why}"
             )
             .into());

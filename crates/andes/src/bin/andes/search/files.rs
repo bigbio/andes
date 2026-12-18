@@ -7,7 +7,9 @@ use std::thread;
 
 use input::{Ms1Link, MzMLReader};
 use model::Spectrum;
-use search::fragments::index::{index_chunk_len, index_order_mass, INDEX_CHUNK_SIZE};
+use search::fragments::index::{
+    index_chunk_len, index_order_mass, INDEX_CHUNK_SIZE, INDEX_SLICE_MAX_DA,
+};
 use search::precursor::monoisotopic::{MonoCorrection, MonoParams};
 use search::{PreparedSearch, SearchParams, TopNQueue};
 
@@ -18,7 +20,6 @@ use super::outputs::xl_precursor_snap;
 use super::stream::{spawn_streamed, StreamSettings, StreamedRead, STREAM_CHANNEL_CHUNKS};
 use super::{Ms1Peaks, CHUNK_SIZE};
 use crate::cli::Cli;
-use crate::memory::available_memory_budget;
 use crate::monoisotopic::{correct_chunk, MonoDump, MonoStats};
 use crate::quant::run::{QuantCollector, RunScans};
 use crate::report_search_progress;
@@ -31,17 +32,25 @@ use crate::spectra::{
 #[cfg(feature = "thermo")]
 pub(super) const THERMO_READERS_MAX: usize = 4;
 
-fn index_chunk_span_da(flag: Option<f64>) -> f64 {
-    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-    match flag {
-        Some(d) => d.max(1.0),
-        None => {
-            let budget = available_memory_budget()
-                .map(|b| b.bytes as f64)
-                .unwrap_or(32.0 * GIB);
-            ((budget * 0.6 - 4.0 * GIB) / (0.13 * GIB)).clamp(10.0, 150.0)
-        }
-    }
+/// The split counters of a search (split events, pieces built from them), read before a
+/// file's chunks are searched.
+fn index_split_counts(prepared: &PreparedSearch) -> (usize, usize) {
+    (prepared.index_splits(), prepared.index_split_pieces())
+}
+
+/// Logs how one file's spectra were chunked for the fragment index: the width every chunk
+/// started at, how many chunks were split because their index did not fit the memory budget
+/// and how many pieces those splits built, counted since `before`.
+fn log_index_chunks(n_spectra: usize, prepared: &PreparedSearch, before: (usize, usize)) {
+    let (splits, pieces) = index_split_counts(prepared);
+    log::info!(
+        target: "fragment-index",
+        "{n_spectra} spectra searched by precursor mass in chunks of <= {INDEX_CHUNK_SIZE} \
+         spectra, start width {INDEX_SLICE_MAX_DA:.0} Da, {} chunk splits into {} pieces to \
+         fit the memory budget",
+        splits - before.0,
+        pieces - before.1
+    );
 }
 
 fn is_gzip_path(path: &Path) -> bool {
@@ -73,13 +82,8 @@ fn score_mass_ordered(
     prepared.truncate_materialized(materialized);
     crate::memory::release_free_memory();
     pending.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
-    log::info!(
-        target: "fragment-index",
-        "{} spectra sorted by precursor mass, chunks of <= {} spectra and <= {:.0} Da",
-        pending.len(),
-        INDEX_CHUNK_SIZE,
-        span_da
-    );
+    let n_pending = pending.len();
+    let splits_before = index_split_counts(prepared);
     let mut rest = pending;
     while !rest.is_empty() {
         let take = index_chunk_len(&rest, index_order_mass, span_da);
@@ -98,6 +102,7 @@ fn score_mass_ordered(
         }
         report_search_progress(all_spectra.len(), t_search_start);
     }
+    log_index_chunks(n_pending, prepared, splits_before);
     if prepared.params.dia {
         prepared.set_dia_rt_prior(None);
     }
@@ -708,16 +713,11 @@ fn search_linked<'a>(
         report_search_progress(all_spectra.len(), t_search_start);
     }
     if index_ordered {
-        let span_da = index_chunk_span_da(cli.fragment_index_slice_da);
+        let span_da = INDEX_SLICE_MAX_DA;
         measurer.measure(prepared, pending.iter().map(|e| &e.0), Some(span_da));
         pending.sort_by(|a, b| index_order_mass(&a.0).total_cmp(&index_order_mass(&b.0)));
-        log::info!(
-            target: "fragment-index",
-            "{} spectra sorted by precursor mass, chunks of <= {} spectra and <= {:.0} Da",
-            pending.len(),
-            INDEX_CHUNK_SIZE,
-            span_da
-        );
+        let n_pending = pending.len();
+        let splits_before = index_split_counts(prepared);
         let base = all_spectra.len();
         let mut scored: Vec<Spectrum> = Vec::with_capacity(pending.len());
         let mut queues: Vec<search::psm::TopNQueue> = Vec::with_capacity(pending.len());
@@ -738,6 +738,7 @@ fn search_linked<'a>(
             scored.extend(chunk);
             report_search_progress(base + scored.len(), t_search_start);
         }
+        log_index_chunks(n_pending, prepared, splits_before);
         search::engine::coisolation_pass(
             prepared,
             &scored,
@@ -817,7 +818,7 @@ fn search_indexed<'a>(
     score_mass_ordered(
         prepared,
         spectra,
-        index_chunk_span_da(cli.fragment_index_slice_da),
+        INDEX_SLICE_MAX_DA,
         all_spectra,
         all_queues,
         t_search_start,
@@ -937,7 +938,7 @@ fn search_indexed_ms1<'a>(
     score_mass_ordered(
         prepared,
         spectra,
-        index_chunk_span_da(cli.fragment_index_slice_da),
+        INDEX_SLICE_MAX_DA,
         all_spectra,
         all_queues,
         t_search_start,
@@ -1053,7 +1054,7 @@ fn search_enumerated<'a>(
         } else {
             std::mem::take(&mut run_scans.ms1)
         });
-        let span_da = index_chunk_span_da(cli.fragment_index_slice_da);
+        let span_da = INDEX_SLICE_MAX_DA;
         let ms1_ppm = if file_is_d {
             recalibrate_dia_ms1(prepared, &pending, span_da, DIA_PASEF_MS1_WINDOW_PPM)
         } else {
@@ -1075,7 +1076,7 @@ fn search_enumerated<'a>(
         score_mass_ordered(
             prepared,
             pending,
-            index_chunk_span_da(cli.fragment_index_slice_da),
+            INDEX_SLICE_MAX_DA,
             all_spectra,
             all_queues,
             t_search_start,

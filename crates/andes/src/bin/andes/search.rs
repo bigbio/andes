@@ -37,6 +37,7 @@ use outputs::{
 };
 use rescored::{refine_rescored, RescoredInputs};
 pub(crate) use rescoring::engine_memory;
+pub(crate) use resolve::{check_decoy_digest, check_open_search};
 use resolve::{
     check_flag_combinations, detect_inputs, load_search_database, log_resolved_parameters,
     prepare_run, resolve_scoring_model, resolve_search_params, ResolvedSearch, RunInputs, RunPaths,
@@ -53,10 +54,11 @@ fn scratch_tempdir(prefix: &str, scratch_dir: &Path) -> Result<tempfile::TempDir
         .map_err(|e| crate::cli::scratch_dir_error(scratch_dir, &e))
 }
 
+/// Runs one search; returns what its `tune` stage chose, if it has one.
 pub(crate) fn run(
     cli: Cli,
     sources: crate::params::sources::ParamSources,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<crate::strategy::Tuned>, Box<dyn std::error::Error>> {
     let mut clock = crate::report::StageClock::new();
     clock.stage("inputs");
     let mut cli = setup::prepare_cli(cli)?;
@@ -93,6 +95,7 @@ pub(crate) fn run(
         restricted_site_masses,
         fixed_terminal_mods,
     } = resolve_search_params(&cli, aa, &inputs, &model, &db, standalone)?;
+    apply_stage(&cli, &mut params);
     log_resolved_parameters(&cli, &inputs, &model, &db, &params);
     let SearchDatabase {
         target_db,
@@ -121,14 +124,19 @@ pub(crate) fn run(
     trace.clock.stage("calibration");
     let cache_dir = crate::cli::dir_or_output_dir(cli.index_cache_dir.as_deref(), &report_base);
     let index_path = index_cache_path(&idx, &params, &cache_dir);
-    let file_cal = calibrate_params(
+    let (file_cal, tuned) = calibrate_params(
         &cli,
         (&inputs, &spectrum_path, &scratch_dir),
         (&idx, &model.scorer, fragment_tol_da, &index_path),
+        (&database_path, &cache_dir),
         &mut params,
         (spectrum_paths, ms_level_u32, bench_cap),
     )?;
+    if cli.tune_only {
+        return Ok(tuned);
+    }
 
+    let index_path = index_cache_path(&idx, &params, &cache_dir);
     let file_params = setup::file_params(&params, &file_cal);
     let bench_mode = cli.max_spectra > 0;
     let mut quant = quant_for_run(&cli, &inputs, &model.scorer, &spectrum_path)?;
@@ -211,9 +219,7 @@ pub(crate) fn run(
     prepared.params = &params;
     let file_calibrations = setup::file_calibrations(&file_params, &run_ends);
 
-    trace
-        .clock
-        .stage(if cli.refine { "refine" } else { "post-search" });
+    trace.clock.stage(post_search_stage(&cli));
     let Some((spectra, mut queues, refine_output)) = post_search(
         &PostSearch {
             t_phase,
@@ -252,7 +258,7 @@ pub(crate) fn run(
         &mut prepared,
     )?
     else {
-        return Ok(());
+        return Ok(tuned);
     };
     let t_phase = std::time::Instant::now();
     let (refine_merged, ipf_scoring, pin_candidates, merged_index) = pin_tables(
@@ -294,7 +300,8 @@ pub(crate) fn run(
         pin_candidates,
         pin_index,
         trace,
-    })
+    })?;
+    Ok(tuned)
 }
 
 /// From `pin_tables`: whether refinement candidates were merged, the IPF scoring, the PIN's
@@ -305,6 +312,24 @@ type PinTables<'s> = (
     Vec<search::candidates::Candidate>,
     Option<search::SearchIndex>,
 );
+
+/// Applies the stage's overrides, when the run is one stage of a strategy, to the resolved
+/// parameters.
+fn apply_stage(cli: &Cli, params: &mut search::SearchParams) {
+    if let Some(stage) = &cli.stage {
+        stage.apply(params);
+    }
+}
+
+/// The name of the post-search step in the run report: `chemistry` when the strategy has a
+/// chemistry stage.
+fn post_search_stage(cli: &Cli) -> &'static str {
+    if cli.strategy.chemistry().is_some() {
+        "chemistry"
+    } else {
+        "post-search"
+    }
+}
 
 /// The run report's trace: the stage clock, the input hasher and the parameter sources, with the
 /// scoring model and the decoys of the search.
@@ -329,28 +354,60 @@ fn run_trace(
     }
 }
 
-/// Calibrates the precursor tolerance per file (the prepass), then, with `--optimize`, tunes the
-/// search parameters on a sample of the first file; returns the per-file calibration.
+/// Calibrates the precursor tolerance per file (the prepass), then, with a `tune` stage, tunes
+/// the search parameters on a sample of the first file; returns the per-file calibration and
+/// what the tune stage chose.
 fn calibrate_params(
     cli: &Cli,
     (inputs, spectrum_path, scratch_dir): (&RunInputs, &Path, &Path),
     index: (&search::SearchIndex, &RankScorer, f64, &Path),
+    (database_path, cache_dir): (&Path, &Path),
     params: &mut search::SearchParams,
     files: (&[PathBuf], u32, usize),
-) -> Result<Vec<(f64, model::tolerance::PrecursorTolerance)>, Box<dyn std::error::Error>> {
+) -> Result<CalibratedParams, Box<dyn std::error::Error>> {
     let file_cal = setup::calibration_prepass(cli, index, params, files)?;
-    if cli.optimize {
-        optimize_on_sample(
+    let mut tuned = None;
+    if cli.strategy.tune() {
+        let (idx, scorer, fragment_tol_da, _) = index;
+        let tune_db = tune_database(cli, database_path)?;
+        let tune_idx = tune_db.as_ref().map_or(idx, |d| &d.idx);
+        let tune_index_path = index_cache_path(tune_idx, params, cache_dir);
+        tuned = optimize_on_sample(
             cli,
             spectrum_path,
             (inputs.is_mzml, inputs.is_raw, inputs.is_mgf),
             scratch_dir,
-            index,
+            (tune_idx, scorer, fragment_tol_da, &tune_index_path),
             params,
         )?;
     }
-    Ok(file_cal)
+    Ok((file_cal, tuned))
 }
+
+/// The database the `tune` sample searches when the run adds entrapment proteins: the same
+/// database and decoys without them, so that what the sample chooses does not depend on the
+/// entrapment seed. `None` when the run's own database serves.
+fn tune_database(
+    cli: &Cli,
+    database_path: &Path,
+) -> Result<Option<SearchDatabase>, Box<dyn std::error::Error>> {
+    if !(cli.strategy.tune() && cli.add_entrapment) {
+        return Ok(None);
+    }
+    let mut plain = cli.clone();
+    plain.add_entrapment = false;
+    log::info!(
+        target: "strategy",
+        "the tune sample searches the database without the entrapment proteins"
+    );
+    Ok(Some(load_search_database(&plain, database_path)?))
+}
+
+/// The per-file precursor calibration and what the `tune` stage chose.
+type CalibratedParams = (
+    Vec<(f64, model::tolerance::PrecursorTolerance)>,
+    Option<crate::strategy::Tuned>,
+);
 
 /// The run's quantification collector (label-free, TMT at the level the input supports, or
 /// none), from the flags and the detected input.
@@ -468,7 +525,7 @@ fn search_all_files<'a>(
 /// the merged index). The prepared search is released here.
 fn pin_tables<'s>(
     cli: &Cli,
-    refine_output: Option<search::refinement::RefinementOutput>,
+    refine_output: Option<search::chemistry::RefinementOutput>,
     queues: &mut [search::TopNQueue],
     mut prepared: PreparedSearch<'_>,
     (idx, scorer): (&search::SearchIndex, &'s RankScorer),
@@ -479,7 +536,7 @@ fn pin_tables<'s>(
     let ipf_scoring = cli.localize.is_some().then(|| prepared.ipf_scoring(scorer));
     match refine_output {
         Some(out) => {
-            let merged = search::refinement::merge_into_pass1(
+            let merged = search::chemistry::merge_into_pass1(
                 queues,
                 std::mem::take(&mut prepared.candidates),
                 idx,

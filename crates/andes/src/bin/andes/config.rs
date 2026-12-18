@@ -17,7 +17,8 @@ pub struct RunConfig {
     pub scoring: ScoringCfg,
     pub decoys: DecoysCfg,
     pub chimeric: ChimericCfg,
-    pub refine: RefineCfg,
+    /// A preset name, a strategy file, or the `stages` mapping of a strategy.
+    pub strategy: Option<serde_yaml::Value>,
     pub rescoring: RescoringCfg,
     pub glyco: GlycoCfg,
     #[serde(default)]
@@ -67,17 +68,14 @@ pub struct SearchCfg {
     pub xl_linear_only: Option<bool>,
     pub localize: Option<String>,
     pub fragment_index: Option<String>,
-    pub fragment_index_slice_da: Option<f64>,
     pub index_cache_dir: Option<PathBuf>,
     pub dia: Option<bool>,
     pub dia_mobility_slices: Option<usize>,
     pub dia_ms1_tol_ppm: Option<f64>,
-    pub open_search: Option<bool>,
     pub open_search_delta: Option<String>,
     pub open_search_top_k: Option<u32>,
     pub open_search_fdr: Option<String>,
-    pub optimize: Option<bool>,
-    pub optimize_sample: Option<usize>,
+    pub strategy_sample: Option<usize>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -115,13 +113,6 @@ pub struct ChimericCfg {
     pub enabled: Option<bool>,
     pub max_coisolated: Option<usize>,
     pub max_kl: Option<f32>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RefineCfg {
-    pub enabled: Option<bool>,
-    pub config: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -590,6 +581,10 @@ glyco:
         for old in [
             "rescoring:\n  fdr: 0.01\n",
             "refine:\n  select_psm_fdr: 0.01\n",
+            "refine:\n  enabled: true\n",
+            "search:\n  open_search: true\n",
+            "search:\n  optimize: true\n",
+            "search:\n  optimize_sample: 100\n",
             "quant:\n  mbr_fdr: 0.01\n",
             "quant:\n  mbr_library_fdr: 0.01\n",
             "quant:\n  label_fdr: 0.05\n",
@@ -602,6 +597,15 @@ glyco:
                 "{old} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn the_removed_slice_width_key_is_an_unknown_field() {
+        let e = RunConfig::from_yaml_str("search:\n  fragment_index_slice_da: 80\n").unwrap_err();
+        assert!(
+            e.contains("unknown field `fragment_index_slice_da`"),
+            "{e}"
+        );
     }
 
     #[test]
@@ -931,11 +935,11 @@ glyco:
     #[test]
     fn open_search_keys_apply() {
         let a = applied(
-            "search:\n  open_search: true\n  open_search_delta: \"-50..200\"\n  open_search_top_k: 50\n",
+            "strategy: open\nsearch:\n  open_search_delta: \"-50..200\"\n  open_search_top_k: 50\n",
             &[],
         )
         .unwrap();
-        assert!(a.open_search);
+        assert!(a.strategy.open());
         assert_eq!(a.open_search_delta, (-50.0, 200.0));
         assert_eq!(a.open_search_top_k, 50);
     }
@@ -943,7 +947,7 @@ glyco:
     #[test]
     fn new_keys_apply_and_validate() {
         let a = applied(
-            "search:\n  fragment_index: \"off\"\n  fragment_index_slice_da: 40\n  index_cache_dir: shared/cache\n  \
+            "search:\n  fragment_index: \"off\"\n  index_cache_dir: shared/cache\n  \
              localize: ipf\n\
              scoring:\n  gbdt_max_trees: 0\n  precursor_mono: \"off\"\n  ethcd_activation: etd\n  \
              peak_filter: \"100:20\"\n\
@@ -955,7 +959,6 @@ glyco:
         )
         .unwrap();
         assert_eq!(a.fragment_index, crate::cli::FragmentIndexFlag::Off);
-        assert_eq!(a.fragment_index_slice_da, Some(40.0));
         assert_eq!(a.localize.as_deref(), Some("ipf"));
         assert_eq!(a.index_cache_dir, Some(PathBuf::from("shared/cache")));
         assert_eq!(a.gbdt_max_trees, Some(0));
@@ -979,7 +982,6 @@ glyco:
 
         for bad in [
             "search:\n  fragment_index: sometimes\n",
-            "search:\n  fragment_index_slice_da: 0\n",
             "search:\n  localize: ascore\n",
             "scoring:\n  precursor_mono: maybe\n",
             "quant:\n  lfq_gaussian_width: -1\n",

@@ -8,13 +8,13 @@ use model::protein::ProteinDb;
 use scoring_crate::RankScorer;
 
 use crate::candidates::Candidate;
+use crate::chemistry::config::RefineConfig;
+pub use crate::chemistry::mods::{mod_count_and_class, refinement_aa_set};
 use crate::decoy::{whole_sequence_decoy_db, DecoyStrategy};
 use crate::engine::PreparedSearch;
-use crate::psm::TopNQueue;
-use crate::refinement::config::RefineConfig;
-pub use crate::refinement::mods::{mod_count_and_class, refinement_aa_set};
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
+use crate::psm::TopNQueue;
 use crate::tdc::{confident_target_indices, ScoredLabel};
 
 /// The best PSM of each non-empty queue as a target/decoy label, in queue order, with the
@@ -258,8 +258,8 @@ pub fn run_refinement(
 ) -> Option<RefinementOutput> {
     if !refinement_supported(decoy_strategy) {
         log::warn!(
-            target: "refine",
-            "skipped: --refine needs generated decoys for valid Pass-2 FDR, but \
+            target: "chemistry",
+            "skipped: the chemistry stage needs generated decoys for valid Pass-2 FDR, but \
              --decoy-strategy none was set (a target-only Pass-2 index would bias FDR). \
              Re-run with --decoy-strategy reverse|shuffle to enable refinement."
         );
@@ -267,7 +267,7 @@ pub fn run_refinement(
     }
     if decoy_strategy == DecoyStrategy::Mutate {
         log::info!(
-            target: "refine",
+            target: "chemistry",
             "Pass-2 decoys are reversed: a refinement entry is one peptide, and a one-residue \
              mutant of a short peptide can keep its target sequence"
         );
@@ -303,7 +303,7 @@ pub fn run_refinement(
         let ent_nterm: Vec<bool> = ent_sources.iter().map(|&i| anchor_nterm[i]).collect();
         anchor_nterm.extend(ent_nterm);
         log::info!(
-            target: "refine",
+            target: "chemistry",
             "entrapment: {} shuffled anchors added ({} anchors had no distinct shuffle)",
             ent_seqs.len(),
             base_seqs.len() - ent_seqs.len()
@@ -317,7 +317,7 @@ pub fn run_refinement(
         return None;
     }
 
-    let fmt_mod = |m: &crate::refinement::config::RefineMod| {
+    let fmt_mod = |m: &crate::chemistry::config::RefineMod| {
         format!("{} ({} {:+.3})", m.name, m.residues.join(","), m.delta)
     };
     let active: Vec<String> = cfg
@@ -333,16 +333,16 @@ pub fn run_refinement(
         .map(&fmt_mod)
         .collect();
     log::info!(
-        target: "refine",
+        target: "chemistry",
         "Starting PTM-refinement search over {} confident-protein anchor peptides \
          ({} unidentified spectra, max {} mods/peptide)",
         base_seqs.len(),
         unident.len(),
         cfg.max_mods,
     );
-    log::info!(target: "refine", "discovery mods: {}", active.join(", "));
+    log::info!(target: "chemistry", "discovery mods: {}", active.join(", "));
     if !skipped.is_empty() {
-        log::info!(target: "refine", "skipped (low-res): {}", skipped.join(", "));
+        log::info!(target: "chemistry", "skipped (low-res): {}", skipped.join(", "));
     }
 
     let refine_idx = build_peptide_anchored_index(
@@ -357,8 +357,8 @@ pub fn run_refinement(
     const MAX_REFINE_MODS_PER_PEPTIDE: u32 = 5;
     let capped_max_mods = if cfg.max_mods > MAX_REFINE_MODS_PER_PEPTIDE {
         log::warn!(
-            target: "refine",
-            "--refine-max-mods {} exceeds the safe ceiling {}; clamping (combinatorial blowup guard).",
+            target: "chemistry",
+            "the chemistry tier max_mods {} exceeds the safe ceiling {}; clamping (combinatorial blowup guard).",
             cfg.max_mods, MAX_REFINE_MODS_PER_PEPTIDE
         );
         MAX_REFINE_MODS_PER_PEPTIDE
@@ -369,7 +369,7 @@ pub fn run_refinement(
     refine_params.aa_set = match refinement_aa_set(&base_params.aa_set, cfg, high_res) {
         Ok(set) => set,
         Err(e) => {
-            log::warn!(target: "refine", "--refine could not build the Pass-2 modification set ({e}); skipping refinement for this run.");
+            log::warn!(target: "chemistry", "the chemistry stage could not build the Pass-2 modification set ({e}); skipping it for this run.");
             return None;
         }
     };
@@ -390,9 +390,9 @@ pub fn run_refinement(
             Ok(p) => p,
             Err(e) => {
                 log::warn!(
-                    target: "refine",
-                    "--refine could not build the Pass-2 candidate index ({e}); \
-                     skipping refinement for this run."
+                    target: "chemistry",
+                    "the chemistry stage could not build the Pass-2 candidate index ({e}); \
+                     skipping it for this run."
                 );
                 return None;
             }
@@ -436,11 +436,8 @@ pub fn run_refinement(
                 continue;
             }
             let pep = &refine_candidates[psm.primary_candidate_idx() as usize].peptide;
-            if crate::mimics::fits_better(
-                pep,
-                crate::mimics::mod_shift_da(pep),
-                psm.mass_error_ppm,
-            ) {
+            if crate::mimics::fits_better(pep, crate::mimics::mod_shift_da(pep), psm.mass_error_ppm)
+            {
                 isotope_mimics += 1;
                 continue;
             }
@@ -464,7 +461,7 @@ pub fn run_refinement(
     drop(refine_candidates);
 
     log::debug!(
-        target: "refine",
+        target: "chemistry",
         "anchors={} unident={}/{} pass2_base_peptides={} pass2_candidates_retained={} (targets={} decoys={}) (pruned to {} winners; {} dropped as isotope mimics)",
         base_seqs.len(),
         unident.len(),
@@ -529,5 +526,5 @@ pub fn merge_into_pass1(
 }
 
 #[cfg(test)]
-#[path = "refinement/tests/refinement.rs"]
+#[path = "chemistry/tests/chemistry.rs"]
 mod tests;

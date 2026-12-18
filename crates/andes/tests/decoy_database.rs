@@ -14,6 +14,7 @@ fn root() -> PathBuf {
 
 fn andes(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_andes"))
+        .current_dir(root())
         .args(args)
         .output()
         .expect("run andes")
@@ -108,7 +109,8 @@ fn prebuilt_decoys_search_byte_identical_ecoli_refine() {
             "off",
             "--fragment-index",
             "off",
-            "--refine",
+            "--strategy",
+            "test-fixtures/strategies/chemistry.yaml",
             "--psm-fdr",
             "1.0",
             "--predict",
@@ -176,6 +178,60 @@ fn a_search_with_other_settings_is_refused_naming_them() {
     std::fs::write(&td, ">P1\nPEPTIDEK\n").unwrap();
     let e = refused(&["--decoy-strategy", "reverse"]);
     assert!(e.contains("changed after andes database wrote it"), "{e}");
+}
+
+#[test]
+fn a_widen_stage_is_checked_against_the_decoys_before_the_search() {
+    let root = root();
+    let (spectrum, fasta) = (
+        root.join("test-fixtures/test.mgf.gz"),
+        root.join("test-fixtures/BSA.fasta"),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let td = build(dir.path(), &fasta, &["--decoy-strategy", "reverse"]);
+    let strategy = dir.path().join("semi.yaml");
+    std::fs::write(
+        &strategy,
+        "strategy:\n  stages: [main, {kind: widen, name: semi, digestion: {termini: 1}}]\n",
+    )
+    .unwrap();
+    let pin = dir.path().join("x.pin");
+    let refused = |database: &Path, flags: &[&str]| {
+        let mut args = vec![
+            "--spectrum",
+            s(&spectrum),
+            "--database",
+            s(database),
+            "--output-pin",
+            s(&pin),
+            "--predict",
+            "none",
+        ];
+        args.extend_from_slice(flags);
+        let out = andes(&args);
+        assert!(!out.status.success(), "accepted {flags:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let e = refused(
+        &td,
+        &["--decoy-strategy", "reverse", "--strategy", s(&strategy)],
+    );
+    assert!(
+        e.contains("the widen stage semi cannot search this database")
+            && e.contains("--enzyme-specificity: database fully, search semi"),
+        "{e}"
+    );
+    assert!(!pin.exists(), "refused before the main search");
+    let e = refused(
+        &fasta,
+        &["--decoy-strategy", "mutate", "--strategy", "advanced"],
+    );
+    assert!(
+        e.contains("the widen stage semi cannot search this database")
+            && e.contains("--decoy-strategy mutate needs fully specific digestion"),
+        "{e}"
+    );
+    assert!(!pin.exists(), "refused before the tune and the search");
 }
 
 #[test]

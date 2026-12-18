@@ -112,8 +112,31 @@ fn parse_limit_value(raw: &str) -> Option<u64> {
     Some(bytes)
 }
 
-pub(crate) fn available_memory_budget() -> Option<MemoryBudget> {
-    budget_from(meminfo_available_bytes(), cgroup_memory_limit())
+/// Safety share of the memory free to this process that one chunk's fragment index may
+/// take. The rest is left to what a chunk holds besides its index (the candidates it
+/// materialises, the vote buffers of each thread, the PSM queues), to allocator slack and to
+/// the estimate's error.
+const INDEX_CHUNK_BUDGET_SHARE: f64 = 0.4;
+
+/// The memory one chunk's fragment index may take now, in bytes: the memory free to this
+/// process (the cgroup limit less what the process holds, and `MemAvailable`, whichever is
+/// lower) times [`INDEX_CHUNK_BUDGET_SHARE`]. `None` where neither can be read.
+pub(crate) fn index_chunk_budget() -> Option<u64> {
+    index_chunk_budget_from(
+        meminfo_available_bytes(),
+        cgroup_memory_limit(),
+        process_resident_bytes(),
+    )
+}
+
+fn index_chunk_budget_from(
+    node_available: Option<u64>,
+    cgroup_limit: Option<u64>,
+    resident: Option<u64>,
+) -> Option<u64> {
+    let cgroup_free = cgroup_limit.map(|l| l.saturating_sub(resident.unwrap_or(0)));
+    let free = budget_from(node_available, cgroup_free)?.bytes;
+    Some((free as f64 * INDEX_CHUNK_BUDGET_SHARE) as u64)
 }
 
 /// Returns the free pages of the heap to the system (glibc `malloc_trim`), so memory freed by a
@@ -451,6 +474,29 @@ mod tests {
         assert_eq!(budget.source, MemorySource::NodeAvailable);
 
         assert_eq!(budget_from(None, None), None);
+    }
+
+    #[test]
+    fn the_index_chunk_budget_is_a_share_of_the_memory_free_to_the_process() {
+        let share = |free: u64| Some((free as f64 * INDEX_CHUNK_BUDGET_SHARE) as u64);
+        assert_eq!(
+            index_chunk_budget_from(Some(600 * GIB), Some(64 * GIB), Some(4 * GIB)),
+            share(60 * GIB)
+        );
+        assert_eq!(
+            index_chunk_budget_from(Some(20 * GIB), Some(64 * GIB), Some(4 * GIB)),
+            share(20 * GIB)
+        );
+        assert_eq!(
+            index_chunk_budget_from(Some(16 * GIB), None, Some(4 * GIB)),
+            share(16 * GIB)
+        );
+        assert_eq!(
+            index_chunk_budget_from(None, Some(8 * GIB), Some(9 * GIB)),
+            Some(0)
+        );
+        assert_eq!(index_chunk_budget_from(None, None, Some(GIB)), None);
+        assert!(share(10 * GIB) < Some(5 * GIB) && share(10 * GIB) > Some(3 * GIB));
     }
 
     #[test]

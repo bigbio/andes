@@ -83,7 +83,14 @@ impl ParamSources {
     /// of its section and key in that file.
     pub fn record_config(&mut self, id: &str, written: &Value) {
         let value = spec(id)
-            .and_then(|p| written.get(p.section.yaml_name()?)?.get(p.key))
+            .and_then(|p| {
+                let section = written.get(p.section.yaml_name()?)?;
+                if p.section.top_level() {
+                    Some(section)
+                } else {
+                    section.get(p.key)
+                }
+            })
             .cloned()
             .unwrap_or_default();
         self.record(id, Source::Config, value);
@@ -137,8 +144,11 @@ pub fn from_command_line(m: &clap::ArgMatches) -> ParamSources {
             let typed = |t: &String| typed_text(p.unit, t);
             if matches!(p.id, "fixed_mods" | "variable_mods") {
                 let joined = raw.join(", ");
-                let items = model::modification::spec::split_list(&joined)
-                    .map(|v| v.into_iter().map(|i| Value::from(i.trim())).collect::<Vec<_>>());
+                let items = model::modification::spec::split_list(&joined).map(|v| {
+                    v.into_iter()
+                        .map(|i| Value::from(i.trim()))
+                        .collect::<Vec<_>>()
+                });
                 Value::Sequence(items.unwrap_or_else(|_| raw.iter().map(typed).collect()))
             } else if p.id == "xl" {
                 let items = raw.iter().flat_map(|r| crate::cli::parse::split_xl(r));

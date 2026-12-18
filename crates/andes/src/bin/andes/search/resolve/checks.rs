@@ -12,6 +12,36 @@ pub(crate) fn resolve_predict_plan(cli: &mut Cli) -> Result<(), String> {
     Ok(())
 }
 
+/// The flags the open search is not combined with; `Err` names the first one set.
+pub(crate) fn check_open_search(cli: &Cli) -> Result<(), String> {
+    if cli.glyco {
+        return Err("--strategy open is not supported with --glyco".into());
+    }
+    if cli.chimeric {
+        return Err("--strategy open is not combined with --chimeric".into());
+    }
+    if cli.label.is_some() {
+        return Err("--strategy open is not combined with --label".into());
+    }
+    if cli.tmt.is_some() {
+        return Err("--strategy open is not combined with --tmt".into());
+    }
+    if cli.lfq || cli.mbr {
+        return Err("--strategy open is not combined with --lfq or --mbr".into());
+    }
+    if cli.xl.is_some() {
+        return Err("--strategy open is not combined with --xl".into());
+    }
+    if cli.isotope_error.is_some() {
+        return Err(
+            "--strategy open chooses the isotope offset from the fragments (range 0..=2); \
+             remove --isotope-error"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Rejects flag combinations that cannot work, using the flags alone and the resolved
 /// prediction plan.
 pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
@@ -46,12 +76,12 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         if cli.chimeric {
             return Err("--dia and --chimeric cannot be combined: --dia searches every scan across its whole window".into());
         }
-        if cli.open_search {
-            return Err("--dia and --open-search cannot be combined: a DIA scan has no selected precursor to offset from".into());
+        if cli.strategy.open() {
+            return Err("--dia and --strategy open cannot be combined: a DIA scan has no selected precursor to offset from".into());
         }
-        if cli.refine {
+        if cli.strategy.chemistry().is_some() {
             return Err(
-                "--dia and --refine cannot be combined: the refinement pass has no MS1 gate".into(),
+                "--dia and a chemistry stage cannot be combined: the chemistry pass has no MS1 gate".into(),
             );
         }
         if cli.glyco {
@@ -65,7 +95,7 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         let unsupported = set_flags(&[
             (cli.glyco, "--glyco"),
             (cli.xl.is_some(), "--xl"),
-            (cli.open_search, "--open-search"),
+            (cli.strategy.open(), "--strategy open"),
             (
                 cli.decoy_strategy == search::decoy::DecoyStrategy::None,
                 "--decoy-strategy none",
@@ -92,41 +122,14 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
                 .into(),
         );
     }
-    if cli.open_search {
-        if cli.glyco {
-            return Err("--open-search is not supported with --glyco".into());
-        }
-        if cli.chimeric {
-            return Err("--open-search is not combined with --chimeric".into());
-        }
-        if cli.label.is_some() {
-            return Err("--open-search is not combined with --label".into());
-        }
-        if cli.tmt.is_some() {
-            return Err("--open-search is not combined with --tmt".into());
-        }
-        if cli.lfq || cli.mbr {
-            return Err("--open-search is not combined with --lfq or --mbr".into());
-        }
-        if cli.refine {
-            return Err("--open-search is not combined with --refine".into());
-        }
-        if cli.xl.is_some() {
-            return Err("--open-search is not combined with --xl".into());
-        }
-        if cli.isotope_error.is_some() {
-            return Err(
-                "--open-search chooses the isotope offset from the fragments (range 0..=2); \
-                 remove --isotope-error"
-                    .into(),
-            );
-        }
+    if cli.strategy.open() {
+        check_open_search(cli)?;
     }
     if cli.xl.is_some() {
         let unsupported = set_flags(&[
             (cli.output_tsv.is_some(), "--output-tsv"),
             (cli.output_parquet.is_some(), "--output-parquet"),
-            (cli.refine, "--refine"),
+            (cli.strategy.chemistry().is_some(), "a chemistry stage"),
             (cli.psm_fdr.is_some(), "--psm-fdr"),
             (cli.pep.is_some(), "--pep"),
             (cli.quant_dir.is_some(), "--quant-dir"),
@@ -158,14 +161,14 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
             (cli.output_tsv.is_some(), "--output-tsv"),
             (cli.output_parquet.is_some(), "--output-parquet"),
             (cli.rescore, "--rescore"),
-            (cli.refine, "--refine"),
+            (cli.strategy.chemistry().is_some(), "a chemistry stage"),
             (cli.psm_fdr.is_some(), "--psm-fdr"),
             (cli.pep.is_some(), "--pep"),
         ]);
         if !unsupported.is_empty() {
             return Err(format!(
                 "--glyco does not support: {} (glyco mode writes a standalone \
-                 .glyco.pin and skips the standard PIN/rescore/TSV/Parquet/refine \
+                 .glyco.pin and skips the standard PIN/rescore/TSV/Parquet/chemistry \
                  pipeline; run Percolator on the .glyco.pin separately)",
                 unsupported.join(", ")
             ));
@@ -177,8 +180,19 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
                     .into(),
             );
         }
-        if cli.optimize {
-            return Err("--optimize is not supported with --glyco".into());
+    }
+    for (on, flag) in [
+        (cli.dia, "--dia"),
+        (cli.glyco, "--glyco"),
+        (cli.xl.is_some(), "--xl"),
+    ] {
+        let extra = cli.strategy.extra_stages();
+        if on && !extra.is_empty() {
+            return Err(format!(
+                "{flag} runs the main search alone: strategy {} adds {}",
+                cli.strategy.source,
+                extra.join(", ")
+            ));
         }
     }
     Ok(())

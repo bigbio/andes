@@ -1,4 +1,4 @@
-//! The modification set of the `--refine` pass and the modification count and class of a
+//! The modification set of the chemistry stage and the modification count and class of a
 //! pass-2 PSM: the base set plus the refinement tier's modifications that do not clash with a
 //! fixed modification or repeat one already present.
 
@@ -8,7 +8,7 @@ use model::amino_acid::set::{AminoAcidSet, AminoAcidSetBuilder};
 use model::modification::{ModLocation, Modification, ResidueSpec};
 use model::peptide::Peptide;
 
-use crate::refinement::config::RefineConfig;
+use crate::chemistry::config::RefineConfig;
 
 fn parse_location(loc: &str) -> ModLocation {
     match loc.trim().to_ascii_lowercase().as_str() {

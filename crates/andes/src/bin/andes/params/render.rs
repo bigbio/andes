@@ -45,10 +45,11 @@ const EXAMPLE_TAIL: &str = r##"# Read by `andes cohort plan` and `andes cohort r
 /// The section banners of `config.example.yaml`: the sections a banner covers and its title.
 const BANNERS: &[(&[Section], &str)] = &[
     (&[Section::Io], "Input and output"),
+    (&[Section::Strategy], "Strategy"),
     (&[Section::Search], "Search"),
     (&[Section::Scoring], "Calibration, model and runtime"),
     (&[Section::Decoys], "Decoys"),
-    (&[Section::Chimeric, Section::Refine], "Modes"),
+    (&[Section::Chimeric], "Modes"),
     (&[Section::Rescoring], "Rescoring and FDR"),
     (&[Section::Glyco], "Glycopeptides"),
     (&[Section::Quant], "Quantification"),
@@ -296,6 +297,20 @@ fn write_section(out: &mut String, name: &str, lines: &[Line]) {
     }
 }
 
+/// The lines of a top-level key: no section header, no indent, comment blocks under the line.
+fn write_top_level(out: &mut String, lines: &[Line]) {
+    for l in lines {
+        out.push_str(&format!("{} # {}\n", l.key, l.note));
+        for b in l.block.into_iter().flat_map(str::lines) {
+            if b.is_empty() {
+                out.push_str("#\n");
+            } else {
+                out.push_str(&format!("# {b}\n"));
+            }
+        }
+    }
+}
+
 /// The banner-and-section body of a config file; `line_for` turns one row into its line, or
 /// `None` to leave it out.
 fn write_sections(
@@ -323,7 +338,11 @@ fn write_sections(
                     line_for(arg, p)
                 })
                 .collect();
-            write_section(&mut out, section.yaml_name().unwrap_or_default(), &lines);
+            if section.top_level() {
+                write_top_level(&mut out, &lines);
+            } else {
+                write_section(&mut out, section.yaml_name().unwrap_or_default(), &lines);
+            }
         }
     }
     out
@@ -572,7 +591,8 @@ fn command_line_text(arg: &Arg, value: Option<&Value>) -> String {
 /// The `--print-config` YAML: every config parameter under its section with the value the run
 /// uses (the recorded value, else the clap default) and a comment naming its source. Only a
 /// value some source set is written as a key; a default is commented out, so that replaying the
-/// file keeps every default and its auto-adjustment. A parameter with no value is commented out
+/// file keeps every default and its auto-adjustment; a top-level setting (the strategy) is always
+/// written. A parameter with no value is commented out
 /// with what unset means. Internal parameters appear only when something set them. The
 /// command-line-only settings that were set close the file as comments, since no key holds
 /// them. A setting whose value has no config form is an error: the file would not reproduce the
@@ -596,7 +616,7 @@ pub fn effective_config(sources: &ParamSources) -> Result<String, String> {
             .or_else(|| default_value(arg, p))
             .filter(|_| source == Source::Default || sources.value(p.id).is_some());
         let (key, note) = match value {
-            Some(v) if source == Source::Default => (
+            Some(v) if source == Source::Default && !p.section.top_level() => (
                 format!("# {}: {}", p.key, flow(&v)),
                 source_text(source).to_string(),
             ),

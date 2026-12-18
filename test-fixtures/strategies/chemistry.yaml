@@ -1,0 +1,4 @@
+strategy:
+  stages:
+    - main
+    - chemistry

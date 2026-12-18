@@ -91,7 +91,7 @@ pub(super) fn refine_rescored(
             line.join(", ")
         );
     }
-    if cli.open_search && cli.open_search_fdr == crate::cli::OpenFdrMode::Offset {
+    if cli.strategy.open() && cli.open_search_fdr == crate::cli::OpenFdrMode::Offset {
         apply_offset_group_fdr(cli, output_pin_path, map, rescore_decoy_psms, fdr_threshold);
     }
     let outcome = output::apply_knockoff_fdr(map, pin_index, proteoform_fdr, cli.db.knockoffs > 0);

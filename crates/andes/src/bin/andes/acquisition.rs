@@ -101,11 +101,19 @@ impl Acquisition {
         )
     }
 
+    /// Normalized collision energy for the MS2 model: the run's median energy for HCD, and for
+    /// CID only an energy that CID scans mark as normalized (an absolute energy in eV is not
+    /// one, nor is the energy of an HCD scan in the same run).
+    /// None outside HCD and CID, on a TOF analyser, or outside `PREDICTOR_NCE_RANGE`.
     pub(crate) fn predictor_nce(&self) -> Option<f64> {
-        if self.activation != Some(ActivationMethod::HCD) || self.is_tof() {
+        if self.is_tof() {
             return None;
         }
-        let nce = self.meta.median_collision_energy()?;
+        let nce = match self.activation {
+            Some(ActivationMethod::HCD) => self.meta.median_collision_energy()?,
+            Some(ActivationMethod::CID) => self.meta.median_cid_normalized_collision_energy()?,
+            _ => return None,
+        };
         (PREDICTOR_NCE_RANGE.0..=PREDICTOR_NCE_RANGE.1)
             .contains(&nce)
             .then_some(nce)
@@ -203,6 +211,13 @@ mod tests {
         }
     }
 
+    fn normalized(ce: &[f64]) -> input::Ms2MetaSample {
+        input::Ms2MetaSample {
+            cid_normalized_collision_energies: ce.to_vec(),
+            ..meta(ce)
+        }
+    }
+
     #[test]
     fn metadata_analyzer_decides_the_class_whatever_the_model() {
         let a = Acquisition::resolve(
@@ -271,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn predictor_nce_comes_from_an_hcd_run_outside_a_tof() {
+    fn predictor_nce_comes_from_an_hcd_or_cid_run_outside_a_tof() {
         let orbi = Acquisition::resolve(
             Some(ActivationMethod::HCD),
             Some(InstrumentType::OrbitrapAstral),
@@ -307,15 +322,27 @@ mod tests {
             meta(&[150.0]),
         );
         assert_eq!(odd.predictor_nce(), None);
-        let cid = Acquisition::resolve(
-            Some(ActivationMethod::CID),
+        let cid = |m| {
+            Acquisition::resolve(
+                Some(ActivationMethod::CID),
+                Some(InstrumentType::LowRes),
+                None,
+                None,
+                None,
+                m,
+            )
+        };
+        assert_eq!(cid(normalized(&[35.0])).predictor_nce(), Some(35.0));
+        assert_eq!(cid(meta(&[35.0])).predictor_nce(), None);
+        let etd = Acquisition::resolve(
+            Some(ActivationMethod::ETD),
             Some(InstrumentType::LowRes),
             None,
             None,
             None,
-            meta(&[35.0]),
+            meta(&[25.0]),
         );
-        assert_eq!(cid.predictor_nce(), None);
+        assert_eq!(etd.predictor_nce(), None);
     }
 
     #[test]
@@ -331,6 +358,7 @@ mod tests {
                 collision_energies: vec![28.0, 28.0, 28.0],
                 isolation_widths: vec![1.4, 1.4, 1.4],
                 faims_cvs: vec![-45.0, -65.0],
+                ..Default::default()
             },
         );
         let d = a.describe();

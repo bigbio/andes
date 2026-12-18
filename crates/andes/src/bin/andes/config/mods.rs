@@ -30,6 +30,28 @@ pub fn mod_list(
     Ok(crate::cli::ModList(mods))
 }
 
+/// The `Name (sites)` label of each item of a config modification list: a string as written
+/// (trimmed), a map as its name, else its signed mass, then its sites. An item that is
+/// neither, or a map that does not read, is kept as its YAML text, so that a reader sees it
+/// and rejects it rather than losing it.
+pub(crate) fn mod_labels(items: &[serde_yaml::Value]) -> Vec<String> {
+    let text = |v: &serde_yaml::Value| {
+        serde_yaml::to_string(v)
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            serde_yaml::Value::String(s) => s.trim().to_string(),
+            serde_yaml::Value::Mapping(map) => mod_decl(map)
+                .map(|d| d.label())
+                .unwrap_or_else(|_| text(item)),
+            other => text(other),
+        })
+        .collect()
+}
+
 fn mod_decl(map: &serde_yaml::Mapping) -> Result<model::modification::spec::ModDecl, String> {
     use serde_yaml::Value;
     let text = |key: &str, v: &Value| -> Result<String, String> {

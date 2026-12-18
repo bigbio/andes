@@ -14,13 +14,13 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 type PathGolden = (usize, u64);
 
-const RESCORE_TARGETS: PathGolden = (1652, 0x8ce502673e2ac565);
-const RESCORE_DECOYS: PathGolden = (1696, 0xb5943a0c8ad0d873);
+const RESCORE_TARGETS: PathGolden = (1652, 0xaa7a9e79f4983e8a);
+const RESCORE_DECOYS: PathGolden = (1696, 0x2963f00d9c46f37d);
 const PROTEIN_GROUPS: PathGolden = (1266, 0xe6998cea1bb619ca);
 const QPX_PSMS: PathGolden = (3348, 0x1315923a08d51523);
 
-const RESCORE_TARGETS_BYTES: u64 = 0xfc755961febcf02c;
-const RESCORE_DECOYS_BYTES: u64 = 0xe773213d103872bb;
+const RESCORE_TARGETS_BYTES: u64 = 0x144259a431dd6cef;
+const RESCORE_DECOYS_BYTES: u64 = 0xb5358c0161c4683d;
 const PROTEIN_GROUPS_BYTES: u64 = 0x3e5bc79ed33be9de;
 const QPX_PSMS_BYTES: u64 = 0x43349d62f94a6ce0;
 

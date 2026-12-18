@@ -31,6 +31,7 @@ const EXAMPLE_TAIL: &str = r##"# Read by `andes cohort plan` and `andes cohort r
 #   name: human-xl                 # the default output folder, <name>/ next to this file
 #   data_dir: /data/raw            # spectrum files, any layout; <data_dir>/<project>/ is used when present
 #   output_dir: /data/human-xl     # runs/<run>/, groups/<group>/ and plan.json
+#   index_cache_dir: /data/index   # fragment index cache every search shares [default: <output_dir>/index]
 #   sdrfs:                         # one entry per project; paths relative to this file
 #     - {project: PXD019110, sdrf: PXD019110.sdrf.tsv}
 #     - {project: PXD059766, sdrf: PXD059766.sdrf.tsv}

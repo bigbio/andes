@@ -3,7 +3,12 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use crate::cli::{CohortCommand, CohortPlanArgs, CohortRunArgs, CohortXlFdrArgs};
+use crate::cli::{
+    CohortCommand, CohortPlanArgs, CohortRunArgs, CohortSearchArgs, CohortStageArgs,
+    CohortXlFdrArgs,
+};
+use crate::cohort::units::{Unit, UnitKind};
+use crate::cohort::walk::Outcome;
 use crate::cohort::{self, Plan};
 use crate::config::RunConfig;
 use crate::xl::rescoring::{
@@ -17,15 +22,20 @@ pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
         CohortCommand::Plan(args) => plan(args),
         CohortCommand::XlFdr(args) => xl_fdr(args),
         CohortCommand::Run(args) => run_cohort(args),
+        CohortCommand::Search(args) => search(args),
+        CohortCommand::Stage(args) => stage(args),
     }
 }
 
 /// The cohort's plan, or every problem logged and an error.
 fn load_plan(config: &Path) -> Result<Plan, Box<dyn Error>> {
     let cfg = RunConfig::load(config)?;
-    let base = config.parent().unwrap_or_else(|| Path::new("."));
+    let absolute = std::fs::canonicalize(config)
+        .map_err(|e| format!("cannot read {}: {e}", config.display()))?;
+    let base = absolute.parent().unwrap_or_else(|| Path::new("/"));
     match cohort::plan(&cfg, base) {
-        Ok(p) => {
+        Ok(mut p) => {
+            p.config = absolute;
             for w in &p.warnings {
                 log::warn!(target: "cohort", "{w}");
             }
@@ -62,7 +72,7 @@ fn write_plan(plan: &Plan, out: &Path) -> Result<(), Box<dyn Error>> {
 
 /// Give the spectrum file its run's name inside the run folder, so that the PIN `SpecId`
 /// prefix is the run name. A link left by an earlier plan that points elsewhere is replaced.
-fn stage(file: &Path, at: &Path) -> std::io::Result<()> {
+pub(super) fn link(file: &Path, at: &Path) -> std::io::Result<()> {
     if at.symlink_metadata().is_ok() {
         if std::fs::read_link(at).is_ok_and(|t| t == file) {
             return Ok(());
@@ -104,10 +114,14 @@ fn strings<'a>(v: &'a serde_yaml::Value, out: &mut Vec<&'a str>) {
 }
 
 /// What a run's search depends on: the spectrum file, the config's sections other than
-/// `cohort`, the run's search flags, and every file those name (the database, a model),
-/// each file by path, size and modification time. A finished search is kept only while its
-/// fingerprint is unchanged, so editing the cohort section to add a project does not search
-/// the other projects again, while replacing the database at the same path does.
+/// `cohort`, the run's search flags, and every file those name (a model, the config's
+/// database), each file by path, size and modification time. The database the search reads
+/// (its `--database` flag, else the config's `io.database`) is recorded by its real path
+/// (links resolved), size and modification time, and the path of its flag is left out, so
+/// a link to the same database staged at another path does not search the run again. A finished
+/// search is kept only while its fingerprint is unchanged, so editing the cohort section to
+/// add a project does not search the other projects again, while replacing the database at
+/// the same path does.
 fn fingerprint(
     r: &cohort::PlannedRun,
     args: &[String],
@@ -123,9 +137,23 @@ fn fingerprint(
         m.remove("cohort");
     }
     let base = config.parent().unwrap_or_else(|| Path::new("."));
+    let (flag_database, args) = without_database(args);
+    let database = flag_database
+        .or_else(|| yaml.get("io")?.get("database")?.as_str())
+        .map(|d| base.join(d));
+    let database = database
+        .and_then(|d| std::fs::canonicalize(d).ok())
+        .and_then(|d| Some((std::fs::metadata(&d).ok().filter(|m| m.is_file())?, d)))
+        .map_or_else(
+            || "-".to_string(),
+            |(m, d)| {
+                let (l, t) = identity(&m);
+                format!("{}\t{l}\t{t}", d.display())
+            },
+        );
     let mut named = Vec::new();
     strings(&yaml, &mut named);
-    named.extend(args.iter().map(String::as_str));
+    named.extend(args.iter().copied());
     let mut inputs = std::collections::BTreeSet::new();
     for s in named {
         let p = Path::new(s);
@@ -140,12 +168,113 @@ fn fingerprint(
         }
     }
     Ok(format!(
-        "file\t{}\t{len}\t{mtime}\nargs\t{}\n{}\nconfig\t{}",
+        "file\t{}\t{len}\t{mtime}\nargs\t{}\ndatabase\t{database}\n{}\nconfig\t{}",
         r.file.display(),
         args.join("\u{1f}"),
         inputs.into_iter().collect::<Vec<_>>().join("\n"),
         serde_yaml::to_string(&yaml)?
     ))
+}
+
+/// A run's search flags split into the value of their `--database` and the other flags.
+fn without_database(args: &[String]) -> (Option<&str>, Vec<&str>) {
+    let mut database = None;
+    let mut rest = Vec::with_capacity(args.len());
+    let mut k = 0;
+    while k < args.len() {
+        if args[k] == "--database" && k + 1 < args.len() {
+            database = Some(args[k + 1].as_str());
+            k += 2;
+        } else {
+            rest.push(args[k].as_str());
+            k += 1;
+        }
+    }
+    (database, rest)
+}
+
+/// A database or SDRF given on the command line, `flag` naming it in errors: it must be a
+/// readable file, and it is made absolute (a link kept, not resolved), since the unit's
+/// commands run in another folder.
+fn given_file(flag: &str, file: &Path) -> Result<PathBuf, String> {
+    let meta = std::fs::metadata(file)
+        .map_err(|e| format!("cannot read {flag} {}: {e}", file.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{flag} {}: not a file", file.display()));
+    }
+    std::path::absolute(file).map_err(|e| format!("cannot read {flag} {}: {e}", file.display()))
+}
+
+/// Make `database` the run's `--database`, in place of the one its flags name.
+pub(super) fn with_database(r: &mut cohort::PlannedRun, database: &Path) {
+    let (_, rest) = without_database(&r.args);
+    let args: Vec<String> = rest
+        .into_iter()
+        .map(str::to_string)
+        .chain(["--database".to_string(), database.display().to_string()])
+        .collect();
+    r.args = args;
+}
+
+/// Give the runs of `group` the SDRFs `sdrfs` (project, file) in place of the ones the plan
+/// records. Without any, the plan is left as it is; with some, every project of the group
+/// needs one, and a project given twice is an error.
+pub(super) fn with_sdrfs(
+    plan: &mut Plan,
+    group: &str,
+    sdrfs: &[(String, PathBuf)],
+) -> Result<(), String> {
+    if sdrfs.is_empty() {
+        return Ok(());
+    }
+    let mut given = std::collections::BTreeMap::new();
+    for (project, file) in sdrfs {
+        let file = given_file("--sdrf", file)?;
+        if given.insert(project.as_str(), file).is_some() {
+            return Err(format!("--sdrf names project {project} twice"));
+        }
+    }
+    let missing: std::collections::BTreeSet<&str> = plan
+        .runs
+        .iter()
+        .filter(|r| r.group == group && !given.contains_key(r.project.as_str()))
+        .map(|r| r.project.as_str())
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "group {group}: no --sdrf for project {}; once one --sdrf is given, every project \
+             of the group needs one",
+            missing.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    for r in plan.runs.iter_mut().filter(|r| r.group == group) {
+        if let Some(file) = given.get(r.project.as_str()) {
+            r.sdrf = file.clone();
+        }
+    }
+    Ok(())
+}
+
+/// Flags of a run whose relative path values are relative to the plan's `output_dir`.
+const ROOTED_FLAGS: [&str; 2] = ["--quant-dir", "--index-cache-dir"];
+
+/// The run with its folder, and the relative values of [`ROOTED_FLAGS`], joined to `root`.
+fn rooted_run(run: &cohort::PlannedRun, root: &Path) -> cohort::PlannedRun {
+    let mut r = run.clone();
+    r.dir = root.join(&r.dir);
+    let mut k = 0;
+    while k + 1 < r.args.len() {
+        if ROOTED_FLAGS.contains(&r.args[k].as_str()) {
+            let v = PathBuf::from(&r.args[k + 1]);
+            if v.is_relative() {
+                r.args[k + 1] = root.join(v).display().to_string();
+            }
+            k += 2;
+        } else {
+            k += 1;
+        }
+    }
+    r
 }
 
 /// The outputs the plan's groups read from a run's folder.
@@ -188,7 +317,7 @@ fn projects_of_plan(path: &Path) -> Result<Projects, Box<dyn Error>> {
 }
 
 /// The group's run outputs by project, in plan order.
-fn inputs_by_project(plan: &Plan, inputs: &[PathBuf]) -> Vec<(String, Vec<PathBuf>)> {
+pub(super) fn inputs_by_project(plan: &Plan, inputs: &[PathBuf]) -> Vec<(String, Vec<PathBuf>)> {
     let mut out: Vec<(String, Vec<PathBuf>)> = Vec::new();
     for p in inputs {
         let project = plan
@@ -206,9 +335,9 @@ fn inputs_by_project(plan: &Plan, inputs: &[PathBuf]) -> Vec<(String, Vec<PathBu
 
 /// The decoy accessions of a database the runs searched: the search's `--decoy-prefix` and
 /// `--decoy-suffix`.
-struct DecoyRule {
-    prefix: String,
-    suffix: Option<String>,
+pub(super) struct DecoyRule {
+    pub(super) prefix: String,
+    pub(super) suffix: Option<String>,
 }
 
 impl DecoyRule {
@@ -237,7 +366,7 @@ fn flag_of<'a>(r: &'a cohort::PlannedRun, flag: &str) -> Option<&'a String> {
 
 /// The decoys of the database a run searches: its `--decoy-prefix` and `--decoy-suffix`
 /// flags, else the config's.
-fn decoys_of(r: &cohort::PlannedRun, cfg: &RunConfig) -> DecoyRule {
+pub(super) fn decoys_of(r: &cohort::PlannedRun, cfg: &RunConfig) -> DecoyRule {
     DecoyRule::new(
         flag_of(r, "--decoy-prefix")
             .or(cfg.decoys.prefix.as_ref())
@@ -249,7 +378,11 @@ fn decoys_of(r: &cohort::PlannedRun, cfg: &RunConfig) -> DecoyRule {
 }
 
 /// The database a run searches: its `--database` flag, else the config's.
-fn database_of(r: &cohort::PlannedRun, cfg: &RunConfig, config: &Path) -> Option<PathBuf> {
+pub(super) fn database_of(
+    r: &cohort::PlannedRun,
+    cfg: &RunConfig,
+    config: &Path,
+) -> Option<PathBuf> {
     let flag = flag_of(r, "--database").map(PathBuf::from);
     let p = flag.or_else(|| cfg.io.database.clone())?;
     Some(if p.is_absolute() {
@@ -259,161 +392,293 @@ fn database_of(r: &cohort::PlannedRun, cfg: &RunConfig, config: &Path) -> Option
     })
 }
 
+/// What `search_run` did with a run.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SearchOutcome {
+    Searched,
+    Kept,
+}
+
+/// Search one run of a plan, as `andes cohort search`.
+fn search(args: CohortSearchArgs) -> Result<(), Box<dyn Error>> {
+    let plan = read_plan(&args.plan)?;
+    let run = plan
+        .runs
+        .iter()
+        .find(|r| r.run == args.run)
+        .ok_or_else(|| {
+            format!(
+                "{}: no run {}; the plan has {} runs",
+                args.plan.display(),
+                args.run,
+                plan.runs.len()
+            )
+        })?;
+    let mut run = with_spectrum(run, args.spectrum.as_deref())?;
+    if let Some(db) = &args.database {
+        with_database(&mut run, &given_file("--database", db)?);
+    }
+    let config = plan_config(&plan, &args.plan, args.config)?;
+    let root = absolute_root(&args.root.unwrap_or_else(|| plan.output_dir.clone()))?;
+    search_run(&plan, &run, &root, &config, args.threads)?;
+    Ok(())
+}
+
+/// The run with `spectrum`, made absolute, as its spectrum file when one is given.
+fn with_spectrum(
+    run: &cohort::PlannedRun,
+    spectrum: Option<&Path>,
+) -> Result<cohort::PlannedRun, Box<dyn Error>> {
+    let mut r = run.clone();
+    if let Some(s) = spectrum {
+        std::fs::metadata(s)
+            .map_err(|e| format!("{}: cannot read --spectrum {}: {e}", run.run, s.display()))?;
+        r.file = std::path::absolute(s)
+            .map_err(|e| format!("{}: cannot read --spectrum {}: {e}", run.run, s.display()))?;
+    }
+    Ok(r)
+}
+
+/// Run one group unit of a plan, as `andes cohort stage`.
+fn stage(args: CohortStageArgs) -> Result<(), Box<dyn Error>> {
+    let mut plan = read_plan(&args.plan)?;
+    plan.config = plan_config(&plan, &args.plan, args.config)?;
+    if let Some(db) = &args.database {
+        let db = given_file("--database", db)?;
+        plan.runs.iter_mut().for_each(|r| with_database(r, &db));
+    }
+    let plan_file = std::fs::canonicalize(&args.plan)
+        .map_err(|e| format!("cannot read {}: {e}", args.plan.display()))?;
+    let mut unit = plan
+        .units
+        .iter()
+        .find(|u| u.id == args.unit)
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "{}: no unit {}; the plan has {} units",
+                args.plan.display(),
+                args.unit,
+                plan.units.len()
+            )
+        })?;
+    with_size(&mut unit, args.threads, args.memory_gb);
+    with_sdrfs(&mut plan, &unit.group, &args.sdrf)?;
+    let root = absolute_root(&args.root.unwrap_or_else(|| plan.output_dir.clone()))?;
+    cohort::stage::run_stage(&plan, &plan_file, &unit, &root)
+}
+
+/// The unit's size with the threads and memory the flags give, in place of the plan's.
+fn with_size(unit: &mut Unit, threads: Option<u32>, memory_gb: Option<u32>) {
+    if let Some(t) = threads {
+        unit.size.threads = t;
+    }
+    if let Some(m) = memory_gb {
+        unit.size.memory_gb = m;
+    }
+}
+
+/// A plan written by `andes cohort plan`.
+fn read_plan(path: &Path) -> Result<Plan, Box<dyn Error>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Ok(serde_json::from_str(&text).map_err(|e| format!("{}: not a plan: {e}", path.display()))?)
+}
+
+/// The config a plan's units read, absolute: `given`, else the one the plan records. A given
+/// config keeps its own path, a link not resolved, so that the units run in the folder it
+/// was given in (a pipeline task's own folder, where it was staged).
+fn plan_config(
+    plan: &Plan,
+    plan_file: &Path,
+    given: Option<PathBuf>,
+) -> Result<PathBuf, Box<dyn Error>> {
+    match given {
+        Some(c) => {
+            std::fs::metadata(&c).map_err(|e| format!("cannot read {}: {e}", c.display()))?;
+            Ok(std::path::absolute(&c).map_err(|e| format!("cannot read {}: {e}", c.display()))?)
+        }
+        None if plan.config.as_os_str().is_empty() => Err(format!(
+            "{} records no config (it was written by an older andes); write the plan again \
+             with `andes cohort plan`, or give the command its --config",
+            plan_file.display()
+        )
+        .into()),
+        None => Ok(std::fs::canonicalize(&plan.config)
+            .map_err(|e| format!("cannot read {}: {e}", plan.config.display()))?),
+    }
+}
+
+/// The cohort root, created if missing, as an absolute path: a unit's child processes run in
+/// another folder, so a relative root would point elsewhere for them.
+pub(super) fn absolute_root(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    std::fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
+    Ok(std::fs::canonicalize(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?)
+}
+
+/// Search a run in its folder below `root`, unless a search with the same settings has
+/// finished. Before a search runs, its marker and the markers of every unit that needs it
+/// (directly or through others) are removed; the run's marker is written last, after the
+/// search succeeded, so a killed or failed search leaves none and no stage is kept on its old
+/// outputs.
+pub(crate) fn search_run(
+    plan: &Plan,
+    run: &cohort::PlannedRun,
+    root: &Path,
+    config: &Path,
+    threads: Option<usize>,
+) -> Result<SearchOutcome, Box<dyn Error>> {
+    search_with(&std::env::current_exe()?, plan, run, root, config, threads)
+}
+
+/// [`search_run`] with the program that does the search, so that tests can stub it.
+fn search_with(
+    exe: &Path,
+    plan: &Plan,
+    run: &cohort::PlannedRun,
+    root: &Path,
+    config: &Path,
+    threads: Option<usize>,
+) -> Result<SearchOutcome, Box<dyn Error>> {
+    let r = &rooted_run(run, root);
+    let print = fingerprint(r, &r.args, config)?;
+    let marker = root.join(cohort::units::marker(&cohort::units::search_id(&r.run)));
+    let missing = planned_outputs(plan, run)
+        .into_iter()
+        .map(|p| root.join(p))
+        .find(|p| !p.exists());
+    match std::fs::read_to_string(r.dir.join(DONE)) {
+        Ok(old) if old == print && missing.is_none() => {
+            if !marker.exists() {
+                write_marker(&marker)?;
+            }
+            return Ok(SearchOutcome::Kept);
+        }
+        Ok(old) if old == print => log::info!(
+            target: "cohort",
+            "{}: {} is missing; searching again",
+            r.run,
+            missing.map_or(String::new(), |p| p.display().to_string())
+        ),
+        Ok(_) => log::info!(
+            target: "cohort",
+            "{}: its file, config or search flags changed; searching again",
+            r.run
+        ),
+        Err(_) => {}
+    }
+    for stale in [r.dir.join(DONE), marker.clone()] {
+        match std::fs::remove_file(&stale) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("cannot remove {}: {e}", stale.display()).into())
+            }
+            _ => {}
+        }
+    }
+    let id = cohort::units::search_id(&r.run);
+    cohort::walk::remove_dependents(plan, root, &id)?;
+    std::fs::create_dir_all(&r.dir)
+        .map_err(|e| format!("cannot create {}: {e}", r.dir.display()))?;
+    let staged = r.dir.join(&r.stage_as);
+    link(&r.file, &staged).map_err(|e| {
+        format!(
+            "cannot stage {} as {}: {e}",
+            r.file.display(),
+            staged.display()
+        )
+    })?;
+    let log_path = r.dir.join("andes.log");
+    let log = std::fs::File::create(&log_path)
+        .map_err(|e| format!("cannot write {}: {e}", log_path.display()))?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.current_dir(config.parent().unwrap_or(config))
+        .arg("--config")
+        .arg(config)
+        .arg("--spectrum")
+        .arg(&staged)
+        .arg("--output-pin")
+        .arg(r.dir.join(format!("{}.pin", r.run)));
+    if let Some(t) = threads {
+        cmd.arg("--threads").arg(t.to_string());
+    }
+    cmd.args(&r.args).stdout(log.try_clone()?).stderr(log);
+    let start = std::time::Instant::now();
+    log::debug!(target: "cohort", "search {}", r.run);
+    let status = cmd
+        .status()
+        .map_err(|e| format!("{}: cannot start {}: {e}", r.run, exe.display()))?;
+    if !status.success() {
+        return Err(format!(
+            "{}: the search failed ({status}); see {}",
+            r.run,
+            log_path.display()
+        )
+        .into());
+    }
+    std::fs::write(r.dir.join(DONE), &print)?;
+    write_marker(&marker)?;
+    log::info!(
+        target: "cohort",
+        "search {} done in {:.0} s",
+        r.run,
+        start.elapsed().as_secs_f64()
+    );
+    Ok(SearchOutcome::Searched)
+}
+
+/// Write a unit's marker by writing `<marker>.tmp` and renaming it, so that a marker is
+/// never seen half written.
+pub(super) fn write_marker(marker: &Path) -> Result<(), Box<dyn Error>> {
+    if let Some(dir) = marker.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    let mut tmp = marker.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, "").map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, marker).map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
+    Ok(())
+}
+
+/// Plan the cohort, write the plan, and run every unit of it in order: a search per run, then
+/// each group's stages. A unit whose marker and outputs are there, and whose inputs did not
+/// change, is kept.
 fn run_cohort(args: CohortRunArgs) -> Result<(), Box<dyn Error>> {
     let config = std::fs::canonicalize(&args.config)
         .map_err(|e| format!("cannot read {}: {e}", args.config.display()))?;
     let plan = load_plan(&config)?;
     report(&plan);
-    write_plan(&plan, &plan.output_dir.join("plan.json"))?;
+    let plan_file = plan.output_dir.join("plan.json");
+    write_plan(&plan, &plan_file)?;
+    let plan_file = std::fs::canonicalize(&plan_file)
+        .map_err(|e| format!("cannot read {}: {e}", plan_file.display()))?;
+    let root = absolute_root(&plan.output_dir)?;
     let exe = std::env::current_exe()?;
-    let cfg = RunConfig::load(&config)?;
-    let n = plan.runs.len();
-    let mut skipped = 0;
-    let mut redone = 0;
-    for (i, r) in plan.runs.iter().enumerate() {
-        let run_args = r.args.clone();
-        let print = fingerprint(r, &run_args, &config)?;
-        let missing = planned_outputs(&plan, r).into_iter().find(|p| !p.exists());
-        match std::fs::read_to_string(r.dir.join(DONE)) {
-            Ok(old) if old == print && missing.is_none() => {
-                skipped += 1;
-                continue;
-            }
-            Ok(old) if old == print => {
-                redone += 1;
-                log::info!(
-                    target: "cohort",
-                    "{}: {} is missing; searching again",
-                    r.run,
-                    missing.map_or(String::new(), |p| p.display().to_string())
-                );
-                std::fs::remove_file(r.dir.join(DONE))?;
-            }
-            Ok(_) => {
-                redone += 1;
-                log::info!(
-                    target: "cohort",
-                    "{}: its file, config or search flags changed; searching again",
-                    r.run
-                );
-                std::fs::remove_file(r.dir.join(DONE))?;
-            }
-            Err(_) => {}
+    let summary = cohort::walk::walk(&plan, &root, |unit| {
+        if unit.kind != UnitKind::Search {
+            cohort::stage::run_with(&exe, &plan, &plan_file, unit, &root)?;
+            return Ok(Outcome::Ran);
         }
-        std::fs::create_dir_all(&r.dir)
-            .map_err(|e| format!("cannot create {}: {e}", r.dir.display()))?;
-        let staged = r.dir.join(&r.stage_as);
-        stage(&r.file, &staged).map_err(|e| {
-            format!(
-                "cannot stage {} as {}: {e}",
-                r.file.display(),
-                staged.display()
-            )
-        })?;
-        let log_path = r.dir.join("andes.log");
-        let log = std::fs::File::create(&log_path)
-            .map_err(|e| format!("cannot write {}: {e}", log_path.display()))?;
-        let mut cmd = std::process::Command::new(&exe);
-        cmd.current_dir(config.parent().unwrap_or(&config))
-            .arg("--config")
-            .arg(&config)
-            .arg("--spectrum")
-            .arg(&staged)
-            .arg("--output-pin")
-            .arg(r.dir.join(format!("{}.pin", r.run)));
-        if let Some(t) = args.threads {
-            cmd.arg("--threads").arg(t.to_string());
-        }
-        cmd.args(&run_args).stdout(log.try_clone()?).stderr(log);
-        let start = std::time::Instant::now();
-        log::info!(target: "cohort", "search {}/{n}: {}", i + 1, r.run);
-        let status = cmd
-            .status()
-            .map_err(|e| format!("{}: cannot start {}: {e}", r.run, exe.display()))?;
-        if !status.success() {
-            return Err(format!(
-                "{}: the search failed ({status}); see {}",
-                r.run,
-                log_path.display()
-            )
-            .into());
-        }
-        std::fs::write(r.dir.join(DONE), &print)?;
-        log::info!(
-            target: "cohort",
-            "search {}/{n}: {} done in {:.0} s",
-            i + 1,
-            r.run,
-            start.elapsed().as_secs_f64()
-        );
-    }
-    if skipped > 0 {
-        log::info!(
-            target: "cohort",
-            "{} of {} runs already searched with the same settings; kept",
-            thousands(skipped),
-            thousands(n)
-        );
-    }
-    if redone > 0 {
-        log::info!(
-            target: "cohort",
-            "{} of {} runs searched again after a change",
-            thousands(redone),
-            thousands(n)
-        );
-    }
-    let projects: Projects = plan
-        .runs
-        .iter()
-        .map(|r| (r.run.clone(), r.project.clone()))
-        .collect();
-    let mut not_run: Vec<&str> = Vec::new();
-    for g in &plan.groups {
-        for stage in &g.stages {
-            match *stage {
-                "xl-fdr" => {
-                    std::fs::create_dir_all(&g.dir)
-                        .map_err(|e| format!("cannot create {}: {e}", g.dir.display()))?;
-                    for (project, inputs) in inputs_by_project(&plan, &g.inputs) {
-                        log::info!(
-                            target: "cohort",
-                            "group {}, project {project}: crosslink FDR over {} runs",
-                            g.name,
-                            inputs.len()
-                        );
-                        let run = plan.runs.iter().find(|r| r.project == project);
-                        let db = run.and_then(|r| database_of(r, &cfg, &config));
-                        let decoys = match run {
-                            Some(r) => decoys_of(r, &cfg),
-                            None => DecoyRule::new(None, None),
-                        };
-                        xl_fdr_tables(
-                            &inputs,
-                            &g.dir.join(format!("{}.{project}", g.name)),
-                            &projects,
-                            db.as_deref().map(|d| (d, &decoys)),
-                            crate::cli::default_value::<CohortXlFdrArgs>("rescore_seed").parse()?,
-                        )?;
-                    }
-                }
-                other => {
-                    if !not_run.contains(&other) {
-                        not_run.push(other);
-                    }
-                }
-            }
-        }
-    }
-    if !not_run.is_empty() {
-        log::warn!(
-            target: "cohort",
-            "`andes cohort run` does not yet run the {} stage(s); those groups' runs are searched \
-             and their outputs are in {}",
-            not_run.join(", "),
-            plan.output_dir.join("runs").display()
-        );
-    }
+        let run = plan
+            .runs
+            .iter()
+            .find(|r| Some(&r.run) == unit.run.as_ref())
+            .ok_or_else(|| format!("{}: the plan has no such run", unit.id))?;
+        Ok(
+            match search_with(&exe, &plan, run, &root, &config, args.threads)? {
+                SearchOutcome::Searched => Outcome::Ran,
+                SearchOutcome::Kept => Outcome::Kept,
+            },
+        )
+    })?;
+    log::info!(
+        target: "cohort",
+        "{} units: {} run, {} kept",
+        thousands(summary.ran + summary.kept),
+        thousands(summary.ran),
+        thousands(summary.kept)
+    );
     Ok(())
 }
 
@@ -951,6 +1216,6 @@ fn report(plan: &Plan) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "command/tests/command.rs"]
 mod tests;

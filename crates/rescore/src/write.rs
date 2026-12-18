@@ -22,6 +22,7 @@ struct Lines<'a> {
     file_names: &'a [String],
     rows: &'a [usize],
     cols: [&'a [f64]; 3],
+    with_charge: bool,
 }
 
 impl Lines<'_> {
@@ -35,6 +36,10 @@ impl Lines<'_> {
                     .get(m.file as usize)
                     .map_or("", |s| s.as_str()),
             );
+            line.push('\t');
+        }
+        if self.with_charge {
+            line.push_str(&m.charge.to_string());
             line.push('\t');
         }
         for col in self.cols {
@@ -65,12 +70,16 @@ fn write_one(
     order: &[usize],
     rows: &[usize],
     cols: [&[f64]; 3],
+    with_charge: bool,
 ) -> Result<(), String> {
     let file = File::create(path).map_err(|e| io_err(path, e))?;
     let mut out = BufWriter::with_capacity(1 << 20, file);
     let mut header = String::from("PSMId\t");
     if !file_names.is_empty() {
         header.push_str("filename\t");
+    }
+    if with_charge {
+        header.push_str("charge\t");
     }
     header.push_str("score\tq-value\tposterior_error_prob\tpeptide\tproteinIds\n");
     out.write_all(header.as_bytes())
@@ -80,6 +89,7 @@ fn write_one(
         file_names,
         rows,
         cols,
+        with_charge,
     };
     let spilled = texts.is_spilled();
     let (window_lines, _held) = if spilled {
@@ -165,8 +175,29 @@ pub(crate) fn write_ordered(
 ) -> Result<(), String> {
     let (rows, scores) = (res.rows, res.scores);
     let cols = [scores, res.q, res.pep];
-    write_one(target, 1, meta, texts, file_names, order, rows, cols)?;
-    write_one(decoy, -1, meta, texts, file_names, order, rows, cols)
+    let with_charge = meta.iter().any(|m| m.charge > 0);
+    write_one(
+        target,
+        1,
+        meta,
+        texts,
+        file_names,
+        order,
+        rows,
+        cols,
+        with_charge,
+    )?;
+    write_one(
+        decoy,
+        -1,
+        meta,
+        texts,
+        file_names,
+        order,
+        rows,
+        cols,
+        with_charge,
+    )
 }
 
 pub fn write_weights(

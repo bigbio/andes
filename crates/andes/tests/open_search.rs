@@ -277,14 +277,22 @@ fn widen_stages_are_searched_and_combined() {
         "the stage PIN: {log}"
     );
     let combined = std::fs::read_to_string(tmp.path().join("run.strategy.tsv")).unwrap();
+    let mut lines = combined.lines();
     assert!(
-        combined.starts_with("PSMId\tStage\tLabel\tConflict\tstage-q-value\tq-value"),
+        lines.next().unwrap().starts_with("#psm-fdr\t"),
+        "{combined}"
+    );
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .starts_with("PSMId\tStage\tLabel\tConflict\tstage-q-value\tq-value"),
         "{combined}"
     );
     assert!(
         combined
             .lines()
-            .skip(1)
+            .skip(2)
             .any(|l| l.split('\t').nth(1) == Some("semi")),
         "a scan the semi stage wins: {combined}"
     );

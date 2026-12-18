@@ -11,11 +11,21 @@ const CV_MS_LEVEL: &str = "MS:1000511";
 const CV_ISOLATION_LOWER_OFFSET: &str = "MS:1000828";
 const CV_ISOLATION_UPPER_OFFSET: &str = "MS:1000829";
 const CV_FAIMS_CV: &str = "MS:1001581";
+const CV_FILTER_STRING: &str = "MS:1000512";
+const CV_CID: &str = "MS:1000133";
+const CV_HCD: &str = "MS:1000422";
+const CV_ETD: &str = "MS:1000598";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ms2MetaSample {
     pub n_ms2: usize,
+    /// Collision energy of each sampled MS2 scan that has one: the normalized energy when the
+    /// file marks it as such, else the energy as written (absolute in eV for some sources).
     pub collision_energies: Vec<f64>,
+    /// Normalized collision energy of each sampled CID MS2 scan: mzML `MS:1000138` on a scan
+    /// activated by CID alone, the energy of a Thermo `@cid` scan filter, or the energy of a
+    /// Thermo .raw CID scan. Energies of HCD or other activations are left out.
+    pub cid_normalized_collision_energies: Vec<f64>,
     pub isolation_widths: Vec<f64>,
     pub faims_cvs: Vec<f32>,
 }
@@ -27,6 +37,10 @@ fn median(values: &[f64]) -> Option<f64> {
 impl Ms2MetaSample {
     pub fn median_collision_energy(&self) -> Option<f64> {
         median(&self.collision_energies)
+    }
+
+    pub fn median_cid_normalized_collision_energy(&self) -> Option<f64> {
+        median(&self.cid_normalized_collision_energies)
     }
 
     pub fn collision_energy_range(&self) -> Option<(f64, f64)> {
@@ -62,7 +76,13 @@ impl Ms2MetaSample {
     }
 }
 
-/// cvParam/userParam `(accession, value)` pairs of one mzML `referenceableParamGroup`.
+fn positive(value: Option<f64>) -> Option<f64> {
+    value.filter(|v| v.is_finite() && *v > 0.0)
+}
+
+/// cvParam/userParam `(accession, value)` pairs of one mzML `referenceableParamGroup`. The
+/// value of a scan filter string is its CID energy, as [`crate::mzml::filter_cid_collision_energy`]
+/// reads it.
 type ParamList = Vec<(String, Option<f64>)>;
 
 pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
@@ -79,6 +99,10 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
     let mut in_product = false;
     let mut ms_level: Option<u32> = None;
     let mut ce: Option<f64> = None;
+    let mut nce: Option<f64> = None;
+    let mut filter_nce: Option<f64> = None;
+    let mut cid = false;
+    let mut other_activation = false;
     let mut lower: Option<f64> = None;
     let mut upper: Option<f64> = None;
     let mut faims: Option<f32> = None;
@@ -103,12 +127,16 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                                 for (acc, value) in cvs {
                                     if acc == CV_MS_LEVEL {
                                         ms_level = value.map(|v| v as u32);
-                                    } else if (acc == CV_COLLISION_ENERGY
-                                        || acc == CV_NORMALIZED_COLLISION_ENERGY)
+                                    } else if acc == CV_COLLISION_ENERGY
                                         && in_activation
                                         && ce.is_none()
                                     {
-                                        ce = value.filter(|v| v.is_finite() && *v > 0.0);
+                                        ce = positive(*value);
+                                    } else if acc == CV_NORMALIZED_COLLISION_ENERGY
+                                        && in_activation
+                                        && nce.is_none()
+                                    {
+                                        nce = positive(*value);
                                     } else if acc == CV_ISOLATION_LOWER_OFFSET
                                         && !in_product
                                         && lower.is_none()
@@ -121,6 +149,12 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                                         upper = *value;
                                     } else if acc == CV_FAIMS_CV && faims.is_none() {
                                         faims = value.map(|v| v as f32);
+                                    } else if acc == CV_FILTER_STRING && filter_nce.is_none() {
+                                        filter_nce = *value;
+                                    } else if in_activation && acc == CV_CID {
+                                        cid = true;
+                                    } else if in_activation && (acc == CV_HCD || acc == CV_ETD) {
+                                        other_activation = true;
                                     }
                                 }
                             }
@@ -132,6 +166,10 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                         in_product = false;
                         ms_level = None;
                         ce = None;
+                        nce = None;
+                        filter_nce = None;
+                        cid = false;
+                        other_activation = false;
                         lower = None;
                         upper = None;
                         faims = None;
@@ -140,8 +178,12 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                     b"product" if is_start && in_spectrum => in_product = true,
                     b"cvParam" | b"userParam" if active_group.is_some() => {
                         if let Some(acc) = attr(e, b"accession") {
-                            let value =
-                                attr(e, b"value").and_then(|v| v.trim().parse::<f64>().ok());
+                            let value = if acc == CV_FILTER_STRING {
+                                attr(e, b"value")
+                                    .and_then(|f| crate::mzml::filter_cid_collision_energy(&f))
+                            } else {
+                                attr(e, b"value").and_then(|v| v.trim().parse::<f64>().ok())
+                            };
                             if let Some((_, list)) = active_group.as_mut() {
                                 list.push((acc, value));
                             }
@@ -151,13 +193,21 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                         let Some(acc) = attr(e, b"accession") else {
                             continue;
                         };
+                        if acc == CV_FILTER_STRING {
+                            if filter_nce.is_none() {
+                                filter_nce = attr(e, b"value")
+                                    .and_then(|f| crate::mzml::filter_cid_collision_energy(&f));
+                            }
+                            continue;
+                        }
                         let value = attr(e, b"value").and_then(|v| v.trim().parse::<f64>().ok());
                         match acc.as_str() {
                             CV_MS_LEVEL => ms_level = value.map(|v| v as u32),
-                            CV_COLLISION_ENERGY | CV_NORMALIZED_COLLISION_ENERGY
-                                if in_activation && ce.is_none() =>
-                            {
-                                ce = value.filter(|v| v.is_finite() && *v > 0.0);
+                            CV_COLLISION_ENERGY if in_activation && ce.is_none() => {
+                                ce = positive(value);
+                            }
+                            CV_NORMALIZED_COLLISION_ENERGY if in_activation && nce.is_none() => {
+                                nce = positive(value);
                             }
                             CV_ISOLATION_LOWER_OFFSET if !in_product && lower.is_none() => {
                                 lower = value;
@@ -166,6 +216,8 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                                 upper = value;
                             }
                             CV_FAIMS_CV if faims.is_none() => faims = value.map(|v| v as f32),
+                            CV_CID if in_activation => cid = true,
+                            CV_HCD | CV_ETD if in_activation => other_activation = true,
                             _ => {}
                         }
                     }
@@ -184,8 +236,12 @@ pub fn sample_mzml_ms2_meta<R: BufRead>(reader: R, n: usize) -> Ms2MetaSample {
                     in_spectrum = false;
                     if ms_level == Some(2) {
                         out.n_ms2 += 1;
-                        if let Some(v) = ce {
+                        if let Some(v) = nce.or(ce) {
                             out.collision_energies.push(v);
+                        }
+                        let cid_nce = nce.filter(|_| cid && !other_activation);
+                        if let Some(v) = cid_nce.or(filter_nce) {
+                            out.cid_normalized_collision_energies.push(v);
                         }
                         if let (Some(lo), Some(up)) = (lower, upper) {
                             let w = lo.abs() + up.abs();
@@ -410,6 +466,119 @@ mod tests {
         let s = sample_mzml_ms2_meta(doc.as_bytes(), 1);
         assert_eq!(s.n_ms2, 1);
         assert_eq!(s.collision_energies, vec![27.0]);
+    }
+
+    const CE_EV: &str = concat!(
+        r#"<cvParam cvRef="MS" accession="MS:1000045" name="collision energy" value="45" "#,
+        r#"unitAccession="UO:0000266" unitName="electronvolt"/>"#
+    );
+    const CE_NORMALIZED: &str = concat!(
+        r#"<cvParam cvRef="MS" accession="MS:1000138" name="normalized collision energy" "#,
+        r#"value="35" unitAccession="UO:0000187" unitName="percent"/>"#
+    );
+
+    /// One CID MS2 spectrum with the given scan filter string and activation parameters.
+    fn cid_spectrum(filter: Option<&str>, activation: &str) -> String {
+        let filter = filter
+            .map(|f| {
+                format!(r#"<cvParam accession="MS:1000512" name="filter string" value="{f}"/>"#)
+            })
+            .unwrap_or_default();
+        format!(
+            r#"<spectrum index="0" id="scan=1" defaultArrayLength="0">
+<cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="2"/>
+<scanList count="1"><scan>{filter}</scan></scanList>
+<precursorList count="1"><precursor><activation>
+<cvParam cvRef="MS" accession="MS:1000133" name="collision-induced dissociation" value=""/>
+{activation}
+</activation></precursor></precursorList>
+</spectrum>"#
+        )
+    }
+
+    fn energies(doc: &str) -> (Vec<f64>, Vec<f64>) {
+        let s = sample_mzml_ms2_meta(doc.as_bytes(), 10);
+        (s.collision_energies, s.cid_normalized_collision_energies)
+    }
+
+    #[test]
+    fn a_normalized_collision_energy_is_kept_apart_from_an_absolute_one() {
+        let one = |activation: &str| energies(&mzml(&[cid_spectrum(None, activation)]));
+        assert_eq!(one(CE_NORMALIZED), (vec![35.0], vec![35.0]));
+        assert_eq!(one(CE_EV), (vec![45.0], vec![]));
+        let both = (vec![35.0], vec![35.0]);
+        assert_eq!(one(&format!("{CE_EV}{CE_NORMALIZED}")), both);
+        assert_eq!(one(&format!("{CE_NORMALIZED}{CE_EV}")), both);
+    }
+
+    #[test]
+    fn referenceable_groups_keep_the_kind_of_collision_energy() {
+        let doc = |group: &str| {
+            format!(
+                r#"<?xml version="1.0"?><mzML><referenceableParamGroupList count="1">
+<referenceableParamGroup id="act">{group}</referenceableParamGroup>
+</referenceableParamGroupList><run><spectrumList count="1">{}</spectrumList></run></mzML>"#,
+                cid_spectrum(None, r#"<referenceableParamGroupRef ref="act"/>"#)
+            )
+        };
+        assert_eq!(energies(&doc(CE_EV)), (vec![45.0], vec![]));
+        let both = (vec![35.0], vec![35.0]);
+        assert_eq!(energies(&doc(&format!("{CE_EV}{CE_NORMALIZED}"))), both);
+        assert_eq!(energies(&doc(&format!("{CE_NORMALIZED}{CE_EV}"))), both);
+    }
+
+    #[test]
+    fn a_thermo_filter_gives_the_normalized_energy_of_a_cid_or_hcd_reaction() {
+        let ce = r#"<cvParam accession="MS:1000045" name="collision energy" value="35"/>"#;
+        let with = |filter: &str| energies(&mzml(&[cid_spectrum(Some(filter), ce)]));
+        let cid = "ITMS + c NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]";
+        assert_eq!(with(cid), (vec![35.0], vec![35.0]));
+        let ethcd = "FTMS + p NSI d Full ms2 445.12@etd25.00@hcd30.00 [120.00-2000.00]";
+        assert_eq!(with(ethcd), (vec![35.0], vec![]));
+        let ms3 = "ITMS + c NSI d Full ms3 405.52@hcd25.00 375.51@cid40.00 [99.00-1137.00]";
+        assert_eq!(with(ms3), (vec![35.0], vec![40.0]));
+        let hcd = "FTMS + c NSI d Full ms2 445.12@hcd30.00 [120.00-2000.00]";
+        assert_eq!(with(hcd), (vec![35.0], vec![]));
+    }
+
+    #[test]
+    fn the_cid_energy_pool_leaves_out_hcd_scans_of_a_mixed_run() {
+        let hcd = |activation: &str| {
+            cid_spectrum(None, activation).replace(
+                r#"accession="MS:1000133" name="collision-induced dissociation""#,
+                r#"accession="MS:1000422" name="beam-type collision-induced dissociation""#,
+            )
+        };
+        let doc = mzml(&[
+            cid_spectrum(None, CE_EV),
+            cid_spectrum(None, CE_EV),
+            hcd(CE_NORMALIZED),
+        ]);
+        assert_eq!(energies(&doc), (vec![45.0, 45.0, 35.0], vec![]));
+        let doc = mzml(&[cid_spectrum(None, CE_NORMALIZED), hcd(CE_NORMALIZED)]);
+        assert_eq!(energies(&doc), (vec![35.0, 35.0], vec![35.0]));
+    }
+
+    #[test]
+    fn a_filter_string_in_a_referenced_group_gives_its_cid_energy() {
+        let filter = |f: &str| {
+            format!(r#"<cvParam accession="MS:1000512" name="filter string" value="{f}"/>"#)
+        };
+        let doc = |group: String| {
+            let spectrum = cid_spectrum(None, CE_EV).replace(
+                "<scan></scan>",
+                r#"<scan><referenceableParamGroupRef ref="scan"/></scan>"#,
+            );
+            format!(
+                r#"<?xml version="1.0"?><mzML><referenceableParamGroupList count="1">
+<referenceableParamGroup id="scan">{group}</referenceableParamGroup>
+</referenceableParamGroupList><run><spectrumList count="1">{spectrum}</spectrumList></run></mzML>"#
+            )
+        };
+        let cid = filter("ITMS + c NSI d Full ms2 445.12@cid35.00 [120.00-2000.00]");
+        assert_eq!(energies(&doc(cid)), (vec![45.0], vec![35.0]));
+        let hcd = filter("FTMS + c NSI d Full ms2 445.12@hcd30.00 [120.00-2000.00]");
+        assert_eq!(energies(&doc(hcd)), (vec![45.0], vec![]));
     }
 
     #[test]

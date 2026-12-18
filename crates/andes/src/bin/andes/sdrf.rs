@@ -12,6 +12,13 @@ pub enum Quant {
     Label(String),
 }
 
+/// How the instrument chose the precursors it fragmented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Acquisition {
+    Dda,
+    Dia,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SdrfSettings {
     pub path: PathBuf,
@@ -27,6 +34,11 @@ pub struct SdrfSettings {
     pub quant: Option<Quant>,
     pub dissociation: Option<ActivationMethod>,
     pub xl: Vec<String>,
+    /// The `comment[proteomics data acquisition method]` of the rows; `None` when the column
+    /// is absent or names neither data-dependent nor data-independent acquisition.
+    pub acquisition: Option<Acquisition>,
+    /// The number of SDRF rows these settings come from.
+    pub rows: usize,
     /// The cross-linkers each input file's rows declare: the file name the SDRF first gives
     /// for it and the linkers, in the order the files first appear. Files are told apart by
     /// the stem of their path, the key [`apply`] matches `--spectrum` inputs to the SDRF by, so
@@ -43,6 +55,7 @@ const FRAGMENT_TOL: &str = "comment[fragment mass tolerance]";
 const LABEL: &str = "comment[label]";
 const DISSOCIATION: &str = "comment[dissociation method]";
 const XL: &str = "comment[cross-linker]";
+const ACQUISITION: &str = "comment[proteomics data acquisition method]";
 
 pub fn read(path: &Path) -> Result<SdrfSettings, String> {
     let text = std::fs::read_to_string(path)
@@ -83,7 +96,7 @@ pub fn split(text: &str, dir: &Path) -> Result<Vec<SdrfSettings>, String> {
 type SettingKey = fn(&RowSettings) -> String;
 
 /// The settings every row of one andes run must share: the SDRF column and the row's value.
-const SETTINGS: [(&str, SettingKey); 6] = [
+const SETTINGS: [(&str, SettingKey); 7] = [
     (CLEAVAGE, |r| r.enzymes.join(",")),
     (MODS, |r| {
         let mut m: Vec<String> = r.mods.iter().map(|m| m.key()).collect();
@@ -94,6 +107,11 @@ const SETTINGS: [(&str, SettingKey); 6] = [
     (DISSOCIATION, |r| r.dissociation.clone().unwrap_or_default()),
     (LABEL, |r| r.label.as_deref().map(label_kind).unwrap_or("").to_string()),
     (XL, |r| r.xl.join("; ")),
+    (ACQUISITION, |r| match r.acquisition {
+        Some(Acquisition::Dda) => "dda".into(),
+        Some(Acquisition::Dia) => "dia".into(),
+        None => String::new(),
+    }),
 ];
 
 /// The data rows, and whether the file has any modification column.
@@ -119,7 +137,7 @@ fn parse_rows(text: &str) -> Result<(Vec<RowSettings>, bool), String> {
     let (cleave, mods) = (cols(CLEAVAGE), cols(MODS));
     let (ptol, ftol) = (cols(PRECURSOR_TOL), cols(FRAGMENT_TOL));
     let (label_col, diss) = (cols(LABEL), cols(DISSOCIATION));
-    let xl_col = cols(XL);
+    let (xl_col, acq) = (cols(XL), cols(ACQUISITION));
 
     let mut rows: Vec<RowSettings> = Vec::new();
     for (n, line) in lines.enumerate() {
@@ -171,6 +189,12 @@ fn parse_rows(text: &str) -> Result<(Vec<RowSettings>, bool), String> {
                 .map(|v| nt(&v).map_err(|e| at(format!("`{DISSOCIATION}` {e}"))))
                 .transpose()?,
             xl: xl_col.iter().filter_map(|&i| cell(i)).collect(),
+            acquisition: acq
+                .first()
+                .and_then(|&i| cell(i))
+                .map(|v| acquisition_of(&v).map_err(|e| at(format!("`{ACQUISITION}` {e}"))))
+                .transpose()?
+                .flatten(),
         });
     }
     if rows.is_empty() {
@@ -259,6 +283,8 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
         quant,
         dissociation: first.dissociation.as_deref().and_then(dissociation_of),
         xl: linkers,
+        acquisition: first.acquisition,
+        rows: rows.len(),
         xl_files,
     })
 }
@@ -286,6 +312,7 @@ struct RowSettings {
     label: Option<String>,
     dissociation: Option<String>,
     xl: Vec<String>,
+    acquisition: Option<Acquisition>,
 }
 
 fn agree(
@@ -677,6 +704,62 @@ fn quant_of(labels: &BTreeSet<String>, mods: &[ModParam]) -> Result<Option<Quant
     }
 }
 
+/// PRIDE accessions of data-independent acquisition (PRIDE:0000450) and its sub-methods:
+/// SWATH MS, MSE, HDMSE, PAcIFIC, all-ion fragmentation, SONAR and diaPASEF.
+const DIA_ACCESSIONS: &[&str] = &[
+    "PRIDE:0000450",
+    "PRIDE:0000447",
+    "PRIDE:0000451",
+    "PRIDE:0000452",
+    "PRIDE:0000453",
+    "PRIDE:0000454",
+    "PRIDE:0000462",
+    "PRIDE:0000650",
+];
+
+/// Names of data-independent acquisition and its sub-methods, lower case.
+const DIA_NAMES: &[&str] = &[
+    "data-independent acquisition",
+    "swath ms",
+    "mse",
+    "hdmse",
+    "pacific",
+    "all-ion fragmentation",
+    "sonar",
+    "diapasef",
+];
+
+/// The acquisition an SDRF cell names, by its PRIDE accession, else by its name: DIA or one of
+/// its sub-methods, a name holding `swath` or `diapasef`, or `dia` as a word; DDA by
+/// `PRIDE:0000627` or its name. `None` for any other method.
+fn acquisition_of(v: &str) -> Result<Option<Acquisition>, String> {
+    let kv = key_values(v)?;
+    let accession = kv.get("AC").map(|a| a.to_ascii_uppercase());
+    match accession.as_deref() {
+        Some(a) if DIA_ACCESSIONS.contains(&a) => return Ok(Some(Acquisition::Dia)),
+        Some("PRIDE:0000627") => return Ok(Some(Acquisition::Dda)),
+        _ => {}
+    }
+    let Some(name) = kv.get("NT").map(|n| n.trim().to_ascii_lowercase()) else {
+        return Ok(None);
+    };
+    let words: Vec<&str> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let dia = DIA_NAMES.contains(&name.as_str())
+        || name.contains("swath")
+        || name.contains("diapasef")
+        || words.contains(&"dia");
+    Ok(if dia {
+        Some(Acquisition::Dia)
+    } else if name == "data-dependent acquisition" || name == "dda" {
+        Some(Acquisition::Dda)
+    } else {
+        None
+    })
+}
+
 fn dissociation_of(v: &str) -> Option<ActivationMethod> {
     match v.to_ascii_lowercase().as_str() {
         "hcd"
@@ -976,7 +1059,7 @@ pub fn parse_sources_by_run(text: &str) -> Result<BTreeMap<String, String>, Stri
 }
 
 /// Run name of an SDRF data file, as andes names a run after its spectrum file.
-fn run_name(file: &str) -> String {
+pub(crate) fn run_name(file: &str) -> String {
     let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
     let name = name.strip_suffix(".gz").unwrap_or(name);
     match name.rfind('.') {

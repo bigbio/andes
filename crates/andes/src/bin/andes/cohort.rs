@@ -5,6 +5,9 @@
 //! writes the plan as JSON. It searches nothing; a job array or the pipeline runs the plan.
 
 pub(crate) mod command;
+pub(crate) mod stage;
+pub(crate) mod units;
+pub(crate) mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +15,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::config::RunConfig;
-use crate::sdrf::{self, Quant, SdrfSettings};
+use crate::sdrf::{self, Acquisition, Quant, SdrfSettings};
+use units::UnitKind;
 
 /// Run name template used when the cohort section gives none.
 pub const DEFAULT_RUN_NAME: &str = "{project}.{stem}";
@@ -25,6 +29,9 @@ pub struct CohortCfg {
     pub data_dir: Option<PathBuf>,
     /// Folder for every run's and group's outputs; unset: `<name>/` next to the config.
     pub output_dir: Option<PathBuf>,
+    /// Folder of the fragment index cache every search shares, a relative one read from the
+    /// config's folder; unset: `index` in the output folder.
+    pub index_cache_dir: Option<PathBuf>,
     pub sdrfs: Vec<CohortSdrf>,
     pub run_name: Option<String>,
     pub overrides: Vec<Override>,
@@ -58,7 +65,7 @@ pub struct OverrideSearch {
 }
 
 /// The kind of data a run holds; it decides the stages its group runs after the search.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Dda,
@@ -79,18 +86,28 @@ impl Kind {
         }
     }
 
-    /// The stages a group of this kind runs once all its runs are searched.
-    pub fn stages(&self) -> Vec<&'static str> {
+    /// The units a group of this kind runs once all its runs are searched, in order.
+    pub fn stages(&self) -> Vec<UnitKind> {
         match self {
-            Kind::Dda => vec!["percolator", "inference"],
-            Kind::Lfq | Kind::Label => vec!["percolator", "inference", "quant"],
-            Kind::Tmt => vec!["percolator", "inference", "tmt-quant"],
-            Kind::Xl => vec!["xl-fdr"],
+            Kind::Dda => vec![UnitKind::Rescore, UnitKind::Inference],
+            Kind::Lfq | Kind::Label => vec![
+                UnitKind::Rescore,
+                UnitKind::Library,
+                UnitKind::Extract,
+                UnitKind::LfqFinalize,
+            ],
+            Kind::Tmt => vec![UnitKind::Rescore, UnitKind::TmtFinalize],
+            Kind::Xl => vec![UnitKind::XlFdr],
         }
+    }
+
+    /// The names of [`Kind::stages`], as the plan lists them.
+    pub fn stage_names(&self) -> Vec<String> {
+        self.stages().iter().map(|k| k.name().to_string()).collect()
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlannedRun {
     /// Unique name of the run in the cohort, from the run name template.
     pub run: String,
@@ -99,7 +116,8 @@ pub struct PlannedRun {
     /// The spectrum file: the SDRF's name found under `data_dir` (by its real path, symbolic
     /// links to folders resolved), or next to the SDRF.
     pub file: PathBuf,
-    /// The run's output folder; its search writes `<dir>/<run>.pin` and the tables beside it.
+    /// The run's output folder, relative to the plan's `output_dir`; its search writes
+    /// `<dir>/<run>.pin` and the tables beside it.
     pub dir: PathBuf,
     /// The name to give the spectrum file when it is staged, so that its stem (the PIN
     /// `SpecId` prefix) is the run name.
@@ -107,29 +125,51 @@ pub struct PlannedRun {
     pub kind: Kind,
     pub group: String,
     /// The `andes` search flags that set this run's settings; the runner adds the spectrum,
-    /// `--config` and the outputs.
+    /// `--config` and the outputs. Relative `--quant-dir` and `--index-cache-dir` values are
+    /// relative to the plan's `output_dir`.
     pub args: Vec<String>,
+    /// The modifications the run is searched with, whichever of the overrides, the config
+    /// file, the SDRF or the search defaults sets them.
+    #[serde(default)]
+    pub mods: Mods,
 }
 
-#[derive(Debug, Serialize)]
+/// A run's fixed and variable modifications, each a `Name (sites)` label as the search
+/// flags and the config file write it (`Carbamidomethyl (C)`, `TMTpro (K)`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Mods {
+    pub fixed: Vec<String>,
+    pub variable: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct PlannedGroup {
     pub name: String,
     pub kind: Kind,
-    pub stages: Vec<&'static str>,
+    pub stages: Vec<String>,
     pub projects: Vec<String>,
     pub runs: Vec<String>,
-    /// The group's output folder; its stages write `<dir>/<group>.*`.
+    /// The group's output folder, relative to the plan's `output_dir`; its stages write
+    /// `<dir>/<group>.*`.
     pub dir: PathBuf,
-    /// The run outputs the group's first stage reads, one per run.
+    /// The run outputs the group's first stage reads, one per run, relative to the plan's
+    /// `output_dir`.
     pub inputs: Vec<PathBuf>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Plan {
     pub cohort: String,
+    /// The cohort root, absolute; the run and group paths are relative to it.
     pub output_dir: PathBuf,
+    /// The config the plan was made from, absolute; a unit that runs from the plan reads its
+    /// search settings from it. A plan written before it was recorded has none.
+    #[serde(default)]
+    pub config: PathBuf,
     pub runs: Vec<PlannedRun>,
     pub groups: Vec<PlannedGroup>,
+    /// The searches and group stages, in an order that runs each after the units it needs.
+    pub units: Vec<units::Unit>,
     pub warnings: Vec<String>,
 }
 
@@ -157,6 +197,7 @@ struct Resolved {
     variable_mods: Option<Vec<String>>,
     quant_flag: Option<(String, Option<String>)>,
     xl: Vec<String>,
+    mods: Mods,
 }
 
 impl Resolved {
@@ -191,8 +232,9 @@ impl Resolved {
     }
 
     /// The key of the FDR group: the kind of data alone. Runs of one kind are one pooled
-    /// list with one FDR, whatever their enzyme, crosslinker or instrument; those only set
-    /// each run's search.
+    /// list with one FDR, whatever their modifications, crosslinker or instrument; those only
+    /// set each run's search. The group's last stage reads the union of its runs'
+    /// modifications, and its runs must share one protease (see [`units::units`]).
     fn group_key(&self) -> Kind {
         self.kind.clone()
     }
@@ -202,6 +244,32 @@ impl Resolved {
 /// empty string, which those flags read as no modifications.
 fn list(m: &[String]) -> String {
     m.join(", ")
+}
+
+/// The items of a `--fixed-mods` / `--variable-mods` value: split at the commas outside
+/// parentheses and trimmed, as the flags read it; `none` and the empty string are no item. A
+/// value the flags would reject is one item.
+pub(crate) fn mod_items(v: &str) -> Vec<String> {
+    if v.trim().eq_ignore_ascii_case("none") {
+        return Vec::new();
+    }
+    model::modification::spec::split_list(v)
+        .map(|items| items.into_iter().map(str::to_string).collect())
+        .unwrap_or_else(|_| vec![v.trim().to_string()])
+}
+
+/// The modifications a run is searched with: the chosen list (`chosen`, from an override or
+/// the SDRF), else the config file's (`in_config`), else the search default.
+fn effective_mods(
+    chosen: &Option<Vec<String>>,
+    in_config: Option<&Vec<serde_yaml::Value>>,
+    default: &str,
+) -> Vec<String> {
+    match (chosen, in_config) {
+        (Some(m), _) => m.clone(),
+        (None, Some(items)) => crate::config::mods::mod_labels(items),
+        (None, None) => mod_items(default),
+    }
 }
 
 /// The `--xl` spec of an SDRF `comment[cross-linker]` cell: the reagent name and its sites.
@@ -321,15 +389,7 @@ fn resolve(
             crate::cli::default_value::<crate::cli::SearchArgs>("precursor_tol")
         ));
     }
-    let to_list = |v: Option<String>| {
-        v.map(|v| {
-            if v.trim().is_empty() || v.trim().eq_ignore_ascii_case("none") {
-                Vec::new()
-            } else {
-                v.split(", ").map(str::to_string).collect()
-            }
-        })
-    };
+    let to_list = |v: Option<String>| v.map(|v| mod_items(&v));
     let xl: Vec<String> = xl
         .map(|v| v.split("; ").map(str::to_string).collect())
         .unwrap_or_default();
@@ -376,14 +436,29 @@ fn resolve(
             }
         }
     };
-    ok.then(|| Resolved {
+    let fixed_mods = to_list(fixed);
+    let variable_mods = to_list(variable);
+    let mods = Mods {
+        fixed: effective_mods(
+            &fixed_mods,
+            sc.fixed_mods.as_ref(),
+            crate::models::DEFAULT_FIXED_MODS,
+        ),
+        variable: effective_mods(
+            &variable_mods,
+            sc.variable_mods.as_ref(),
+            crate::models::DEFAULT_VARIABLE_MODS,
+        ),
+    };
+    ok.then_some(Resolved {
         kind,
         enzyme,
         precursor_tol,
-        fixed_mods: to_list(fixed),
-        variable_mods: to_list(variable),
+        fixed_mods,
+        variable_mods,
         quant_flag,
         xl,
+        mods,
     })
 }
 
@@ -568,8 +643,11 @@ fn locate(
 }
 
 /// Resolve a cohort config into a plan. `base` is the directory the config's relative
-/// SDRF paths are read from. Returns the plan, or every error found.
+/// SDRF paths are read from. Returns the plan, or every error found. Every path the plan
+/// records is absolute: a relative `base` is made absolute first, so that the plan does not
+/// depend on the folder `andes` was started in.
 pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
+    let base = &std::path::absolute(base).unwrap_or_else(|_| base.to_path_buf());
     let mut problems = Problems::default();
     let Some(cohort) = &cfg.cohort else {
         problems
@@ -613,10 +691,19 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         .unwrap_or_else(|| base.join(&cohort_name));
 
     let parts = read_parts(cohort, base, &mut problems);
+    if cfg.search.dia == Some(true) {
+        for s in cohort
+            .sdrfs
+            .iter()
+            .filter(|s| !cohort.exclude.contains(&s.project))
+        {
+            problems.errors.push(dia_error(&s.project, "the config sets search.dia"));
+        }
+    }
 
     let mut runs: Vec<PlannedRun> = Vec::new();
     let mut keys: Vec<(Kind, String)> = Vec::new();
-    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut owner: BTreeMap<PathBuf, String> = BTreeMap::new();
     for part in &parts {
         let ov = cohort
@@ -624,6 +711,17 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             .iter()
             .find(|o| o.project == part.project)
             .map(|o| &o.search);
+        if part.settings.acquisition == Some(Acquisition::Dia) {
+            let not_dia = |q: &Part| q.settings.acquisition != Some(Acquisition::Dia);
+            let mixed = parts.iter().any(|q| q.sdrf == part.sdrf && not_dia(q));
+            let why = if mixed {
+                format!("{} has {} DIA rows", part.sdrf.display(), part.settings.rows)
+            } else {
+                format!("{} is DIA", part.sdrf.display())
+            };
+            problems.errors.push(dia_error(&part.project, &why));
+            continue;
+        }
         let Some(r) = resolve(part, ov, cfg, &mut problems) else {
             continue;
         };
@@ -658,12 +756,19 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             } else {
                 owner.insert(id, run.clone());
             }
-            if !names.insert(run.clone()) {
+            if let Some(first) = names.get(&run) {
+                let whose = if *first == part.project {
+                    format!("of project {first}")
+                } else {
+                    format!("of projects {first} and {}", part.project)
+                };
                 problems.errors.push(format!(
-                    "run name {run} is given to two spectrum files (from {}); make cohort.run_name \
-                     include {{project}} or rename the files",
+                    "run name {run} is given to two spectrum files {whose} (the second from {}); \
+                     make cohort.run_name include {{project}} or rename the files",
                     part.sdrf.display()
                 ));
+            } else {
+                names.insert(run.clone(), part.project.clone());
             }
             let fname = file
                 .file_name()
@@ -672,7 +777,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             let (_, ext) = split_name(&fname);
             runs.push(PlannedRun {
                 stage_as: format!("{run}{ext}"),
-                dir: output_dir.join("runs").join(&run),
+                dir: Path::new("runs").join(&run),
                 run,
                 project: part.project.clone(),
                 sdrf: part.sdrf.clone(),
@@ -680,6 +785,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
                 kind: r.kind.clone(),
                 group: group.clone(),
                 args: args.clone(),
+                mods: r.mods.clone(),
             });
         }
     }
@@ -687,14 +793,43 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
     if !problems.errors.is_empty() {
         return Err(problems);
     }
-    let groups = plan_groups(&keys, &runs, &output_dir);
-    Ok(Plan {
+    let groups = plan_groups(&keys, &runs);
+    let index_cache = cohort.index_cache_dir.as_deref().map(abs).or_else(|| {
+        cfg.search
+            .index_cache_dir
+            .is_none()
+            .then(|| PathBuf::from("index"))
+    });
+    for r in &mut runs {
+        plan_flags(r, cfg, index_cache.as_deref());
+    }
+    let mut plan = Plan {
         cohort: cohort_name,
         output_dir,
+        config: PathBuf::new(),
         runs,
         groups,
+        units: Vec::new(),
         warnings: problems.warnings,
-    })
+    };
+    match units::units(&plan) {
+        Ok(u) => plan.units = u,
+        Err(e) => {
+            return Err(Problems {
+                errors: vec![e],
+                warnings: plan.warnings,
+            })
+        }
+    }
+    Ok(plan)
+}
+
+/// The error for a project with DIA data, which andes cohorts do not search.
+fn dia_error(project: &str, why: &str) -> String {
+    format!(
+        "{project}: {why} (data-independent acquisition); andes cohorts search DDA data, analyse \
+         DIA projects with quantmsdiann or exclude {project}"
+    )
 }
 
 /// The projects `cohort.sdrfs` lists, in order; duplicate projects, and `exclude` or `overrides`
@@ -871,12 +1006,30 @@ fn part_files(
     files
 }
 
+/// The search flags the plan sets for a run beyond its own settings, written once the run's
+/// group is final: `--quant-dir groups/<group>/quant` for label-free and labelled runs, the
+/// shared `--index-cache-dir` (none when the config file sets `search.index_cache_dir` and the
+/// cohort section does not), and `--predict rt,ms2` unless the config file sets
+/// `rescoring.predict`.
+fn plan_flags(r: &mut PlannedRun, cfg: &RunConfig, index_cache: Option<&Path>) {
+    let mut push = |flag: &str, v: String| {
+        r.args.push(flag.to_string());
+        r.args.push(v);
+    };
+    if matches!(r.kind, Kind::Lfq | Kind::Label) {
+        let quant = Path::new("groups").join(&r.group).join("quant");
+        push("--quant-dir", quant.display().to_string());
+    }
+    if let Some(d) = index_cache {
+        push("--index-cache-dir", d.display().to_string());
+    }
+    if cfg.rescoring.predict.is_none() {
+        push("--predict", "rt,ms2".to_string());
+    }
+}
+
 /// One group per settings key, with its members' runs, projects and rescoring inputs.
-fn plan_groups(
-    keys: &[(Kind, String)],
-    runs: &[PlannedRun],
-    output_dir: &Path,
-) -> Vec<PlannedGroup> {
+fn plan_groups(keys: &[(Kind, String)], runs: &[PlannedRun]) -> Vec<PlannedGroup> {
     keys.iter()
         .map(|(key, name)| {
             let members: Vec<&PlannedRun> = runs.iter().filter(|r| &r.group == name).collect();
@@ -893,10 +1046,10 @@ fn plan_groups(
             PlannedGroup {
                 name: name.clone(),
                 kind: key.clone(),
-                stages: key.stages(),
+                stages: key.stage_names(),
                 projects,
                 runs: members.iter().map(|r| r.run.clone()).collect(),
-                dir: output_dir.join("groups").join(name),
+                dir: Path::new("groups").join(name),
                 inputs: members.iter().map(|r| input(r)).collect(),
             }
         })
@@ -904,480 +1057,5 @@ fn plan_groups(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HEAD: &str = "source name\tcomment[data file]\tcomment[cleavage agent details]\t\
-                        comment[modification parameters]\tcomment[precursor mass tolerance]\t\
-                        comment[label]\tcomment[cross-linker]";
-
-    fn sdrf(rows: &[(&str, &str, &str)]) -> String {
-        let mut s = String::from(HEAD);
-        for (file, tol, xl) in rows {
-            s.push_str(&format!(
-                "\ns\t{file}\tNT=Trypsin;AC=MS:1001251\tNT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed\t\
-                 {tol}\tlabel free sample\t{xl}"
-            ));
-        }
-        s
-    }
-
-    const DSSO: &str = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
-
-    fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
-        let p = dir.join(name);
-        std::fs::write(&p, text).unwrap();
-        p
-    }
-
-    fn cfg(yaml: &str) -> RunConfig {
-        RunConfig::from_yaml_str(yaml).unwrap()
-    }
-
-    #[test]
-    fn two_projects_share_a_group_and_get_distinct_run_names() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(
-            d,
-            "a.sdrf.tsv",
-            &sdrf(&[("r1.raw", "10 ppm", DSSO), ("r2.raw", "10 ppm", DSSO)]),
-        );
-        std::fs::create_dir_all(d.join("b")).unwrap();
-        write(d, "b/b.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", DSSO)]));
-        write(d, "r1.raw", "spectra");
-        write(d, "r2.raw", "spectra");
-        write(d, "b/r1.raw", "spectra");
-        let c = cfg("cohort:\n  name: t\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b/b.sdrf.tsv}\n");
-        let p = plan(&c, d).unwrap();
-        let names: Vec<&str> = p.runs.iter().map(|r| r.run.as_str()).collect();
-        assert_eq!(names, ["A.r1", "A.r2", "B.r1"]);
-        assert_eq!(p.groups.len(), 1);
-        assert_eq!(p.groups[0].kind, Kind::Xl);
-        assert_eq!(p.groups[0].stages, ["xl-fdr"]);
-        assert_eq!(p.groups[0].projects, ["A", "B"]);
-        assert_eq!(p.runs[0].stage_as, "A.r1.raw");
-        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
-        let a = &p.runs[0].args;
-        let value = |flag: &str| &a[a.iter().position(|x| x == flag).unwrap() + 1];
-        crate::cli::parse_xl(value("--xl")).unwrap();
-        crate::cli::parse_fixed_mods(value("--fixed-mods")).unwrap();
-        assert_eq!(value("--variable-mods"), "", "no variable mods in the SDRF");
-        crate::cli::parse_variable_mods(value("--variable-mods")).unwrap();
-    }
-
-    #[test]
-    fn disagreeing_rows_split_into_settings_groups() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(
-            d,
-            "a.sdrf.tsv",
-            &sdrf(&[("r1.raw", "10 ppm", ""), ("r2.raw", "20 ppm", "")]),
-        );
-        let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
-        let p = plan(&c, d).unwrap();
-        assert_eq!(p.runs.len(), 2);
-        let tol = |r: &PlannedRun| {
-            let i = r.args.iter().position(|a| a == "--precursor-tol").unwrap();
-            r.args[i + 1].clone()
-        };
-        assert_eq!(tol(&p.runs[0]), "10ppm");
-        assert_eq!(tol(&p.runs[1]), "20ppm");
-        assert_eq!(
-            p.groups.len(),
-            1,
-            "precursor tolerance does not split the FDR group"
-        );
-        assert_eq!(p.groups[0].kind, Kind::Lfq);
-        assert!(p.warnings.iter().any(|w| w.contains("2 settings groups")));
-        assert!(sdrf::parse(&std::fs::read_to_string(d.join("a.sdrf.tsv")).unwrap(), d).is_err());
-    }
-
-    #[test]
-    fn every_problem_is_reported_at_once() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(
-            d,
-            "b.sdrf.tsv",
-            &sdrf(&[("r1.raw", "10 ppm", "NT=unknown reagent;AC=XLMOD:99999")]),
-        );
-        let c = cfg("cohort:\n  run_name: \"{stem}\"\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n    - {project: C, sdrf: missing.sdrf.tsv}\n  overrides:\n    - {project: Z, search: {enzyme: trypsin}}\n");
-        let e = plan(&c, d).unwrap_err().errors;
-        assert!(
-            e.iter()
-                .any(|m| m.starts_with("B:") && m.contains("cross-linker")),
-            "{e:?}"
-        );
-        assert!(
-            e.iter()
-                .any(|m| m.starts_with("C:") && m.contains("cannot read")),
-            "{e:?}"
-        );
-        assert!(e.iter().any(|m| m.contains("overrides: Z")), "{e:?}");
-    }
-
-    #[test]
-    fn duplicate_run_names_are_an_error() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(d, "b.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        let c = cfg("cohort:\n  run_name: \"{stem}\"\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n");
-        let e = plan(&c, d).unwrap_err().errors;
-        assert!(e.iter().any(|m| m.contains("run name r1")), "{e:?}");
-    }
-
-    #[test]
-    fn override_replaces_the_sdrf_and_config_keys_win_over_the_sdrf() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "", DSSO)]));
-        let c = cfg("search: {enzyme: lysc}\ncohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n  overrides:\n    - {project: A, search: {precursor_tol: 5ppm, xl: DSBU}}\n");
-        let p = plan(&c, d).unwrap();
-        let a = &p.runs[0].args;
-        assert!(
-            !a.contains(&"--enzyme".to_string()),
-            "config enzyme applies: {a:?}"
-        );
-        let i = a.iter().position(|x| x == "--precursor-tol").unwrap();
-        assert_eq!(a[i + 1], "5ppm");
-        let i = a.iter().position(|x| x == "--xl").unwrap();
-        assert_eq!(a[i + 1], "DSBU");
-        assert_eq!(p.groups[0].name, "xl");
-    }
-
-    #[test]
-    fn projects_with_other_enzymes_and_linkers_share_the_kind_group() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", DSSO)]));
-        write(d, "b.sdrf.tsv", &sdrf(&[("r2.raw", "10 ppm", DSSO)]));
-        let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n  overrides:\n    - {project: B, search: {enzyme: lysc, xl: DSBU}}\n");
-        let p = plan(&c, d).unwrap();
-        assert_eq!(p.groups.len(), 1);
-        assert_eq!(p.groups[0].name, "xl");
-        assert_eq!(p.groups[0].projects, ["A", "B"]);
-        assert_ne!(
-            p.runs[0].args, p.runs[1].args,
-            "each run keeps its own search"
-        );
-    }
-
-    #[test]
-    fn excluded_projects_are_not_planned() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(d, "b.sdrf.tsv", &sdrf(&[("r9.raw", "10 ppm", "")]));
-        let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n  exclude: [B]\n");
-        let p = plan(&c, d).unwrap();
-        assert_eq!(p.runs.len(), 1);
-        assert_eq!(p.runs[0].project, "A");
-    }
-
-    #[test]
-    fn unreadable_data_files_are_a_warning() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(
-            d,
-            "a.sdrf.tsv",
-            &sdrf(&[("r1.zip", "10 ppm", ""), ("r2.d.zip", "10 ppm", "")]),
-        );
-        let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
-        let w = plan(&c, d).unwrap().warnings;
-        assert!(
-            w.iter()
-                .any(|m| m.contains("1 of 2 data files") && m.contains("r1.zip")),
-            "{w:?}"
-        );
-        assert!(readable(Path::new("x.mzML.gz")) && readable(Path::new("x.d")));
-    }
-
-    #[test]
-    fn data_files_are_found_under_data_dir_by_name() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", DSSO)]));
-        write(
-            d,
-            "b.sdrf.tsv",
-            &sdrf(&[("r1.raw", "10 ppm", DSSO), ("r2.d.zip", "10 ppm", DSSO)]),
-        );
-        for sub in ["raw/A", "raw/B", "raw/other"] {
-            std::fs::create_dir_all(d.join(sub)).unwrap();
-        }
-        write(d, "raw/A/r1.mzML", "spectra");
-        write(d, "raw/B/r1.raw", "spectra");
-        write(d, "raw/other/r1.raw", "spectra");
-        write(d, "raw/B/r2.d.zip", "spectra");
-        let yaml = "cohort:\n  name: t\n  data_dir: raw\n  output_dir: out\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n";
-        let p = plan(&cfg(yaml), d).unwrap();
-        let file = |run: &str| p.runs.iter().find(|r| r.run == run).unwrap();
-        assert_eq!(file("A.r1").file, d.join("raw/A/r1.mzML"), "converted copy");
-        assert_eq!(file("A.r1").stage_as, "A.r1.mzML");
-        assert_eq!(
-            file("B.r1").file,
-            d.join("raw/B/r1.raw"),
-            "project folder wins"
-        );
-        assert_eq!(file("B.r2").stage_as, "B.r2.d.zip");
-        assert_eq!(file("B.r2").dir, d.join("out/runs/B.r2"));
-        assert_eq!(
-            p.groups[0].dir,
-            d.join("out/groups").join(&p.groups[0].name)
-        );
-        assert!(p.groups[0]
-            .inputs
-            .contains(&d.join("out/runs/A.r1/A.r1.xl.tsv")));
-
-        std::fs::remove_file(d.join("raw/B/r1.raw")).unwrap();
-        write(
-            d,
-            "b.sdrf.tsv",
-            &sdrf(&[("r1.raw", "10 ppm", DSSO), ("r9.raw", "10 ppm", DSSO)]),
-        );
-        let e = plan(&cfg(yaml), d).unwrap_err().errors;
-        assert!(
-            e.iter()
-                .any(|m| m.contains("B:") && m.contains("2 of 2 data files")),
-            "{e:?}"
-        );
-    }
-
-    #[test]
-    fn data_dir_lookup_takes_the_sdrf_name_and_rejects_ambiguous_or_broken_files() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(
-            d,
-            "a.sdrf.tsv",
-            &sdrf(&[("r1.raw", "10 ppm", DSSO), ("r2.raw", "10 ppm", DSSO)]),
-        );
-        write(d, "r1.mzML", "spectra");
-        std::fs::create_dir_all(d.join("raw/A")).unwrap();
-        write(d, "raw/A/r1.raw", "spectra");
-        write(d, "raw/A/r1.mzML", "spectra");
-        write(d, "raw/A/r2.mzML", "spectra");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(d.join("nowhere.raw"), d.join("raw/A/r2.raw")).unwrap();
-        let yaml = "cohort:\n  name: t\n  data_dir: raw\n  output_dir: out\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
-        let p = plan(&cfg(yaml), d).unwrap();
-        let file = |run: &str| p.runs.iter().find(|r| r.run == run).unwrap().file.clone();
-        assert_eq!(
-            file("A.r1"),
-            d.join("raw/A/r1.raw"),
-            "the SDRF's own name wins"
-        );
-        #[cfg(unix)]
-        assert_eq!(
-            file("A.r2"),
-            d.join("raw/A/r2.mzML"),
-            "a broken link is not a match"
-        );
-        write(d, "raw/A/r2.mgf", "spectra");
-        let e = plan(&cfg(yaml), d).unwrap_err().errors;
-        assert!(
-            e.iter()
-                .any(|m| m.contains("r2.raw: 2 files") && m.contains("match")),
-            "{e:?}"
-        );
-    }
-
-    #[test]
-    fn a_bad_sdrf_tolerance_or_a_path_in_the_run_name_is_a_plan_error() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "-1 ppm", DSSO)]));
-        write(d, "r1.raw", "spectra");
-        let yaml = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
-        let e = plan(&cfg(yaml), d).unwrap_err().errors;
-        assert!(
-            e.iter().any(|m| m.contains("precursor tolerance `-1ppm`")),
-            "{e:?}"
-        );
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", DSSO)]));
-        let yaml = "cohort:\n  sdrfs:\n    - {project: lab/A, sdrf: a.sdrf.tsv}\n";
-        let e = plan(&cfg(yaml), d).unwrap_err().errors;
-        assert!(
-            e.iter().any(|m| m.contains("is not a single file name")),
-            "{e:?}"
-        );
-        assert!(valid_run_name("A.r1") && !valid_run_name("..") && !valid_run_name("a/b"));
-    }
-
-    #[test]
-    fn two_projects_with_the_same_file_name_get_their_own_file_and_run() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(d, "b.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        let yaml = "cohort:\n  data_dir: raw\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n";
-        std::fs::create_dir_all(d.join("raw")).unwrap();
-        write(d, "raw/r1.raw", "spectra");
-        let flat = t.path().join("raw/A");
-        std::fs::create_dir_all(&flat).unwrap();
-        std::fs::create_dir_all(d.join("raw/B")).unwrap();
-        write(d, "raw/A/r1.raw", "spectra");
-        write(d, "raw/B/r1.raw", "spectra");
-        let p = plan(&cfg(yaml), d).unwrap();
-        let a = p.runs.iter().find(|r| r.project == "A").unwrap();
-        let b = p.runs.iter().find(|r| r.project == "B").unwrap();
-        assert_eq!((a.run.as_str(), b.run.as_str()), ("A.r1", "B.r1"));
-        assert_eq!(a.file, d.join("raw/A/r1.raw"));
-        assert_eq!(b.file, d.join("raw/B/r1.raw"));
-        assert_ne!(a.stage_as, b.stage_as);
-
-        std::fs::remove_dir_all(d.join("raw/A")).unwrap();
-        std::fs::remove_dir_all(d.join("raw/B")).unwrap();
-        std::fs::create_dir_all(d.join("raw/x")).unwrap();
-        write(d, "raw/x/r1.raw", "spectra");
-        let e = plan(&cfg(yaml), d).unwrap_err().errors;
-        assert!(e.iter().any(|m| m.contains("2 files under")), "{e:?}");
-    }
-
-    #[test]
-    fn one_spectrum_file_given_to_two_projects_is_an_error() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(d, "b.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(d, "r1.raw", "spectra");
-        let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n");
-        let e = plan(&c, d).unwrap_err().errors;
-        assert!(
-            e.iter()
-                .any(|m| m.contains("spectrum file of both A.r1 and B.r1")),
-            "{e:?}"
-        );
-    }
-
-    #[test]
-    fn a_project_without_a_folder_does_not_take_another_projects_file() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(d, "b.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        std::fs::create_dir_all(d.join("raw/B")).unwrap();
-        write(d, "raw/B/r1.raw", "spectra");
-        let yaml = "cohort:\n  data_dir: raw\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n";
-        let e = plan(&cfg(yaml), d).unwrap_err().errors;
-        assert!(
-            e.iter()
-                .any(|m| m.starts_with("A:") && m.contains("1 of 1 data files")),
-            "{e:?}"
-        );
-        write(d, "raw/r1.raw", "spectra");
-        let p = plan(&cfg(yaml), d).unwrap();
-        let file = |run: &str| p.runs.iter().find(|r| r.run == run).unwrap().file.clone();
-        assert_eq!(file("A.r1"), d.join("raw/r1.raw"));
-        assert_eq!(file("B.r1"), d.join("raw/B/r1.raw"));
-    }
-
-    #[test]
-    fn the_config_quant_section_sets_the_kind_of_data() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(d, "r1.raw", "spectra");
-        let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
-        let p = plan(&cfg(sdrfs), d).unwrap();
-        assert_eq!(p.groups[0].kind, Kind::Lfq, "the SDRF says label free");
-        assert!(p.runs[0].args.contains(&"--lfq".to_string()));
-
-        let p = plan(&cfg(&format!("quant: {{tmt: tmt10}}\n{sdrfs}")), d).unwrap();
-        assert_eq!(p.groups[0].kind, Kind::Tmt);
-        assert_eq!(p.groups[0].stages, ["percolator", "inference", "tmt-quant"]);
-        assert!(
-            !p.runs[0].args.iter().any(|a| a == "--lfq" || a == "--tmt"),
-            "the runner's --config applies the config: {:?}",
-            p.runs[0].args
-        );
-        assert!(
-            p.warnings.iter().any(|w| w.contains("makes its runs tmt")),
-            "{:?}",
-            p.warnings
-        );
-
-        let p = plan(&cfg(&format!("quant: {{lfq: true}}\n{sdrfs}")), d).unwrap();
-        assert_eq!(p.groups[0].kind, Kind::Lfq);
-        assert!(
-            p.warnings.is_empty(),
-            "config and SDRF agree: {:?}",
-            p.warnings
-        );
-        let p = plan(&cfg(&format!("quant: {{lfq: false}}\n{sdrfs}")), d).unwrap();
-        assert_eq!(p.groups[0].kind, Kind::Dda);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn linked_folders_are_followed_once_and_keep_their_project() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        write(d, "b.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-        std::fs::create_dir_all(d.join("store/b")).unwrap();
-        std::fs::create_dir_all(d.join("raw/A")).unwrap();
-        write(d, "raw/A/r1.raw", "spectra");
-        write(d, "store/b/r1.raw", "spectra");
-        std::os::unix::fs::symlink(d.join("store/b"), d.join("raw/B")).unwrap();
-        std::os::unix::fs::symlink(d.join("store/b"), d.join("raw/A/alias")).unwrap();
-        std::os::unix::fs::symlink(d.join("raw"), d.join("raw/loop")).unwrap();
-        let yaml = "cohort:\n  data_dir: raw\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n    - {project: B, sdrf: b.sdrf.tsv}\n";
-        let p = plan(&cfg(yaml), d).unwrap();
-        let file = |run: &str| p.runs.iter().find(|r| r.run == run).unwrap().file.clone();
-        assert_eq!(file("A.r1"), d.join("raw/A/r1.raw"));
-        assert_eq!(file("B.r1"), d.join("store/b/r1.raw"));
-        let index = index_files(&d.join("raw")).unwrap();
-        assert_eq!(index["r1.raw"].len(), 2, "{:?}", index["r1.raw"]);
-    }
-
-    #[test]
-    fn an_empty_data_file_is_an_error() {
-        let t = tempfile::tempdir().unwrap();
-        let d = &std::fs::canonicalize(t.path()).unwrap();
-        write(
-            d,
-            "a.sdrf.tsv",
-            &sdrf(&[("r1.raw", "10 ppm", ""), ("r2.raw", "10 ppm", "")]),
-        );
-        write(d, "r1.raw", "spectra");
-        write(d, "r2.raw", "");
-        let c = cfg("cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
-        let e = plan(&c, d).unwrap_err().errors;
-        assert!(
-            e.iter()
-                .any(|m| m.contains("1 of 2 data files") && m.contains("empty")),
-            "{e:?}"
-        );
-    }
-
-    #[test]
-    fn defaults_come_from_the_flags() {
-        assert_eq!(
-            crate::cli::default_value::<crate::cli::DatabaseArgs>("enzyme"),
-            "trypsin"
-        );
-        assert!(!crate::cli::default_value::<crate::cli::SearchArgs>("precursor_tol").is_empty());
-    }
-
-    #[test]
-    fn file_names_split_at_the_format_suffix() {
-        assert_eq!(split_name("x.d.zip"), ("x", ".d.zip"));
-        assert_eq!(split_name("run.1.RAW"), ("run.1", ".RAW"));
-        assert_eq!(split_name("a.mzML.gz"), ("a", ".mzML.gz"));
-        assert_eq!(split_name("noext"), ("noext", ""));
-    }
-
-    #[test]
-    fn run_name_template_is_checked() {
-        assert!(check_template("{project}.{stem}").is_ok());
-        assert!(check_template("{project}").is_err());
-        assert!(check_template("{stem}.{lab}").is_err());
-        assert!(check_template("{project}/{stem}").is_err());
-    }
-}
+#[path = "cohort/tests/cohort.rs"]
+mod tests;

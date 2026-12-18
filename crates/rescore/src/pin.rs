@@ -42,6 +42,9 @@ pub struct RowMeta {
     pub file: u32,
     pub scan: u64,
     pub exp_mass: f64,
+    /// The precursor charge: the `N` of the PIN's one-hot `chargeN` column set to 1, or 0
+    /// when the PIN has no such columns.
+    pub charge: u8,
     /// Hash of the row's peptide sequence without flanking residues or modifications, with
     /// I and L treated alike; rows that share it share cross-validation folds.
     pub sequence: u32,
@@ -101,13 +104,23 @@ struct Cols {
     peptide: Option<usize>,
     proteins: Option<usize>,
     features: Vec<usize>,
+    /// The one-hot charge columns: the position of each in `features`, with its charge.
+    charges: Vec<(usize, u8)>,
+}
+
+/// The charge of a one-hot PIN charge column, `chargeN` in any case (`Charge2`, `charge3`).
+fn charge_column(name: &str) -> Option<u8> {
+    name.strip_prefix("charge")
+        .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|d| d.parse::<u8>().ok())
 }
 
 fn parse_header(cells: &[&str]) -> Result<(Cols, Vec<String>), String> {
     let mut c = Cols::default();
     let mut names = Vec::new();
     for (i, cell) in cells.iter().enumerate() {
-        match cell.trim().to_ascii_lowercase().as_str() {
+        let name = cell.trim().to_ascii_lowercase();
+        match name.as_str() {
             "specid" => c.spec_id = Some(i),
             "label" => c.label = Some(i),
             "scannr" => c.scan = Some(i),
@@ -117,6 +130,9 @@ fn parse_header(cells: &[&str]) -> Result<(Cols, Vec<String>), String> {
             "peptide" => c.peptide = Some(i),
             "proteins" | "proteinid" | "proteinids" => c.proteins = Some(i),
             _ => {
+                if let Some(z) = charge_column(&name) {
+                    c.charges.push((c.features.len(), z));
+                }
                 c.features.push(i);
                 names.push(cell.trim().to_string());
             }
@@ -293,6 +309,11 @@ fn parse_chunk(
             file: file_idx,
             scan,
             exp_mass,
+            charge: cols
+                .charges
+                .iter()
+                .find(|&&(j, _)| row[j] > 0.5)
+                .map_or(0, |&(_, z)| z),
             sequence: sequence_key(cells[peptide_col]),
         });
         out.feats.extend_from_slice(&row);

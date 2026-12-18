@@ -244,6 +244,67 @@ pub(crate) enum CohortCommand {
     /// settings, the files they name and its outputs are unchanged, so a rerun searches only
     /// new, failed or changed runs.
     Run(CohortRunArgs),
+    /// Search one run of a plan: the unit a pipeline runs once per run
+    ///
+    /// Searches the run as `andes cohort run` does, in <root>/runs/<run>/, and, as its last
+    /// step, writes the marker <root>/.done/search/<run>. A search that is already finished
+    /// with the same settings is kept.
+    Search(CohortSearchArgs),
+    /// Run one group unit of a plan: rescore, tmt-finalize, library, extract, lfq-finalize, inference or xl-fdr
+    ///
+    /// Checks that the units it needs have finished and left their outputs, runs the unit's
+    /// andes commands with the flags the plan derives (database, enzyme and modifications
+    /// from the group's runs), each one's output in <root>/groups/<group>/logs/<unit>.log,
+    /// and, as its last step, writes the marker <root>/.done/<unit>.
+    Stage(CohortStageArgs),
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct CohortStageArgs {
+    /// The cohort's plan.json, written by `andes cohort plan`
+    #[arg(long, value_name = "PLAN_JSON")]
+    pub(crate) plan: PathBuf,
+    /// The unit to run, as the plan's `units` name it, e.g. rescore:tmt or extract:lfq:<run>
+    #[arg(long, value_name = "ID")]
+    pub(crate) unit: String,
+    /// The cohort root the plan's paths are relative to [default: the plan's output_dir]
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+    /// Worker threads of the unit's commands [default: the unit's size in the plan]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub(crate) threads: Option<u32>,
+    /// Memory of the unit in GB [default: the unit's size in the plan]; a rescoring caps its engine at
+    /// three quarters of it. A retry that ran out of memory passes more
+    #[arg(long, value_name = "GB", value_parser = clap::value_parser!(u32).range(1..))]
+    pub(crate) memory_gb: Option<u32>,
+    /// The config the plan was made from [default: the one the plan records]; the unit's
+    /// commands run in its folder
+    #[arg(long, value_name = "CONFIG")]
+    pub(crate) config: Option<PathBuf>,
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct CohortSearchArgs {
+    /// The cohort's plan.json, written by `andes cohort plan`
+    #[arg(long, value_name = "PLAN_JSON")]
+    pub(crate) plan: PathBuf,
+    /// The run to search, as the plan names it
+    #[arg(long, value_name = "RUN")]
+    pub(crate) run: String,
+    /// The cohort root the plan's paths are relative to [default: the plan's output_dir]
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+    /// Worker threads of the search [default: the number of logical CPUs]
+    #[arg(long, value_name = "N")]
+    pub(crate) threads: Option<usize>,
+    /// The config the plan was made from [default: the one the plan records]; the search
+    /// runs in its folder
+    #[arg(long, value_name = "CONFIG")]
+    pub(crate) config: Option<PathBuf>,
+    /// The run's spectrum file, in place of the `file` the plan records (a copy staged
+    /// where the search runs)
+    #[arg(long, value_name = "FILE")]
+    pub(crate) spectrum: Option<PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]

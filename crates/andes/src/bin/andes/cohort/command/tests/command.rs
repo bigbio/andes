@@ -282,6 +282,7 @@ fn a_run_takes_its_decoys_from_its_flags_else_the_config_else_the_search_default
         kind: cohort::Kind::Xl,
         group: "xl".into(),
         args: args.iter().map(|s| s.to_string()).collect(),
+        mods: Default::default(),
     };
     let mut cfg = RunConfig::default();
     let default = decoys_of(&run(&[]), &cfg);
@@ -306,9 +307,9 @@ fn staging_replaces_a_link_to_another_file() {
     );
     std::fs::write(&a, "a").unwrap();
     std::fs::write(&b, "b").unwrap();
-    stage(&a, &at).unwrap();
-    stage(&a, &at).unwrap();
-    stage(&b, &at).unwrap();
+    link(&a, &at).unwrap();
+    link(&a, &at).unwrap();
+    link(&b, &at).unwrap();
     assert_eq!(std::fs::read_to_string(&at).unwrap(), "b");
 }
 
@@ -328,6 +329,7 @@ fn the_fingerprint_follows_the_search_settings_but_not_the_cohort_section() {
         kind: cohort::Kind::Xl,
         group: "xl".into(),
         args: args.iter().map(|s| s.to_string()).collect(),
+        mods: Default::default(),
     };
     std::fs::write(&config, "search: {threads: 4}\ncohort: {name: one}\n").unwrap();
     let base = fingerprint(
@@ -552,4 +554,376 @@ fn the_cohort_reports_each_named_linker_only_when_two_are_named() {
         ],
         "the unnamed CSM counts towards the pooled q-values but towards no linker"
     );
+}
+
+#[test]
+fn the_runner_joins_plan_paths_to_the_cohort_root() {
+    let run = cohort::PlannedRun {
+        run: "A.r1".into(),
+        project: "A".into(),
+        sdrf: PathBuf::from("a.sdrf.tsv"),
+        file: PathBuf::from("r1.raw"),
+        dir: PathBuf::from("runs/A.r1"),
+        stage_as: "A.r1.raw".into(),
+        kind: cohort::Kind::Lfq,
+        group: "lfq".into(),
+        args: [
+            "--lfq",
+            "--quant-dir",
+            "groups/lfq/quant",
+            "--index-cache-dir",
+            "/shared/index",
+            "--predict",
+            "rt,ms2",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect(),
+        mods: Default::default(),
+    };
+    let r = rooted_run(&run, Path::new("/root"));
+    assert_eq!(r.dir, Path::new("/root/runs/A.r1"));
+    assert_eq!(
+        r.args,
+        [
+            "--lfq",
+            "--quant-dir",
+            "/root/groups/lfq/quant",
+            "--index-cache-dir",
+            "/shared/index",
+            "--predict",
+            "rt,ms2"
+        ]
+    );
+}
+
+/// A cohort root with one planned run `A.r1`, a config, and a stub for the search program
+/// that writes the PIN it is asked for, notes each call in `calls` and exits with `code`.
+struct Stub {
+    root: tempfile::TempDir,
+    config: PathBuf,
+    plan: Plan,
+}
+
+impl Stub {
+    fn new() -> Stub {
+        let root = tempfile::tempdir().unwrap();
+        let d = root.path();
+        std::fs::write(d.join("r1.raw"), "spectra").unwrap();
+        let config = d.join("c.yaml");
+        std::fs::write(&config, "search: {threads: 4}\ncohort: {name: one}\n").unwrap();
+        let run = cohort::PlannedRun {
+            run: "A.r1".into(),
+            project: "A".into(),
+            sdrf: d.join("a.sdrf.tsv"),
+            file: d.join("r1.raw"),
+            dir: PathBuf::from("runs/A.r1"),
+            stage_as: "A.r1.raw".into(),
+            kind: cohort::Kind::Tmt,
+            group: "tmt".into(),
+            args: vec!["--predict".into(), "rt,ms2".into()],
+            mods: Default::default(),
+        };
+        let plan = Plan {
+            cohort: "c".into(),
+            output_dir: d.to_path_buf(),
+            config: config.clone(),
+            runs: vec![run],
+            groups: vec![cohort::PlannedGroup {
+                name: "tmt".into(),
+                kind: cohort::Kind::Tmt,
+                stages: cohort::Kind::Tmt.stage_names(),
+                projects: vec!["A".into()],
+                runs: vec!["A.r1".into()],
+                dir: PathBuf::from("groups/tmt"),
+                inputs: vec![PathBuf::from("runs/A.r1/A.r1.pin")],
+            }],
+            units: Vec::new(),
+            warnings: Vec::new(),
+        };
+        Stub { root, config, plan }
+    }
+
+    fn dir(&self) -> &Path {
+        self.root.path()
+    }
+
+    fn marker(&self) -> PathBuf {
+        self.dir().join(".done/search/A.r1")
+    }
+
+    /// A program that writes the PIN and exits with `code`.
+    fn program(&self, name: &str, code: i32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = self.dir().join(name);
+        let script = format!(
+            "#!/bin/sh\necho x >> '{calls}'\npwd > '{cwd}'\nwhile [ $# -gt 0 ]; do\n  \
+             if [ \"$1\" = --output-pin ]; then printf 'pin\\n' > \"$2\"; fi\n  shift\ndone\nexit {code}\n",
+            calls = self.dir().join("calls").display(),
+            cwd = self.dir().join("cwd").display()
+        );
+        std::fs::write(&p, script).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    fn calls(&self) -> usize {
+        std::fs::read_to_string(self.dir().join("calls")).map_or(0, |t| t.lines().count())
+    }
+
+    fn search(&self, exe: &Path) -> Result<SearchOutcome, Box<dyn Error>> {
+        search_with(
+            exe,
+            &self.plan,
+            &self.plan.runs[0],
+            self.dir(),
+            &self.config,
+            None,
+        )
+    }
+}
+
+#[test]
+fn search_writes_marker_last() {
+    let s = Stub::new();
+    let ok = s.program("ok", 0);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    assert!(s.dir().join("runs/A.r1/A.r1.pin").exists());
+    assert!(s.marker().exists());
+    assert!(!s.dir().join(".done/search/A.r1.tmp").exists());
+
+    let s = Stub::new();
+    let bad = s.program("bad", 1);
+    let e = s.search(&bad).unwrap_err().to_string();
+    assert!(e.contains("A.r1"), "{e}");
+    assert!(e.contains("runs/A.r1/andes.log"), "{e}");
+    assert!(
+        s.dir().join("runs/A.r1/A.r1.pin").exists(),
+        "the failed search left its partial PIN"
+    );
+    assert!(!s.marker().exists(), "no marker after a failed search");
+    assert!(!s.dir().join(".done/search/A.r1.tmp").exists());
+}
+
+#[test]
+fn killed_search_is_redone() {
+    let s = Stub::new();
+    let dir = s.dir().join("runs/A.r1");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("A.r1.pin"), "partial").unwrap();
+    let ok = s.program("ok", 0);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    assert_eq!(s.calls(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("A.r1.pin")).unwrap(),
+        "pin\n"
+    );
+    assert!(s.marker().exists());
+}
+
+#[test]
+fn kept_when_unchanged() {
+    let s = Stub::new();
+    let ok = s.program("ok", 0);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Kept);
+    assert_eq!(s.calls(), 1, "a kept search does not run the program");
+    assert!(s.marker().exists());
+
+    std::fs::write(&s.config, "search: {threads: 8}\ncohort: {name: one}\n").unwrap();
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    assert_eq!(s.calls(), 2, "a changed config searches again");
+    assert!(s.marker().exists());
+}
+
+#[test]
+fn a_plan_without_a_config_needs_the_flag() {
+    let s = Stub::new();
+    let mut json = serde_json::to_value(&s.plan).unwrap();
+    json.as_object_mut().unwrap().remove("config");
+    let file = s.dir().join("plan.json");
+    std::fs::write(&file, json.to_string()).unwrap();
+    let args = |config: Option<PathBuf>, run: &str| CohortSearchArgs {
+        plan: file.clone(),
+        run: run.into(),
+        root: None,
+        threads: None,
+        config,
+        spectrum: None,
+    };
+    let e = search(args(None, "A.r1")).unwrap_err().to_string();
+    assert!(e.contains("--config"), "{e}");
+    let e = search(args(Some(s.config.clone()), "B.r9"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("B.r9"), "{e}");
+}
+
+#[test]
+fn stage_takes_memory_and_threads_from_its_flags() {
+    use crate::cohort::units::{Size, Unit, UnitKind};
+    use clap::Parser;
+    let mut u = Unit {
+        id: "rescore:g".into(),
+        kind: UnitKind::Rescore,
+        group: "g".into(),
+        run: None,
+        needs: Vec::new(),
+        outputs: Vec::new(),
+        size: Size {
+            threads: 8,
+            memory_gb: 32,
+        },
+        args: Vec::new(),
+    };
+    with_size(&mut u, None, None);
+    assert_eq!((u.size.threads, u.size.memory_gb), (8, 32));
+    with_size(&mut u, Some(16), Some(64));
+    assert_eq!((u.size.threads, u.size.memory_gb), (16, 64));
+
+    let top = crate::TopCli::try_parse_from([
+        "andes",
+        "cohort",
+        "stage",
+        "--plan",
+        "p.json",
+        "--unit",
+        "rescore:g",
+        "--memory-gb",
+        "96",
+    ])
+    .unwrap();
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Stage(a))) = top.command else {
+        panic!("not a cohort stage");
+    };
+    assert_eq!(a.memory_gb, Some(96));
+    assert!(crate::TopCli::try_parse_from([
+        "andes",
+        "cohort",
+        "stage",
+        "--plan",
+        "p",
+        "--unit",
+        "u",
+        "--memory-gb",
+        "0",
+    ])
+    .is_err());
+}
+
+#[test]
+fn a_given_spectrum_replaces_the_plan_file_and_the_search_runs_in_the_given_configs_folder() {
+    let s = Stub::new();
+    let task = s.dir().join("task");
+    std::fs::create_dir_all(&task).unwrap();
+    std::fs::write(task.join("A.r1.raw"), "staged spectra").unwrap();
+    std::os::unix::fs::symlink(&s.config, task.join("cohort.yaml")).unwrap();
+    let config = plan_config(
+        &s.plan,
+        &s.dir().join("plan.json"),
+        Some(task.join("cohort.yaml")),
+    )
+    .unwrap();
+    assert_eq!(
+        config,
+        task.join("cohort.yaml"),
+        "a given config keeps its link"
+    );
+    let run = with_spectrum(&s.plan.runs[0], Some(&task.join("A.r1.raw"))).unwrap();
+    assert_eq!(run.file, task.join("A.r1.raw"));
+    let ok = s.program("ok", 0);
+    let outcome = search_with(&ok, &s.plan, &run, s.dir(), &config, None).unwrap();
+    assert_eq!(outcome, SearchOutcome::Searched);
+    let staged = s.dir().join("runs/A.r1/A.r1.raw");
+    assert_eq!(std::fs::read_link(&staged).unwrap(), task.join("A.r1.raw"));
+    let cwd = std::fs::read_to_string(s.dir().join("cwd")).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(cwd.trim()).unwrap(),
+        std::fs::canonicalize(&task).unwrap(),
+        "the search runs in the folder of the config it was given"
+    );
+
+    let e = with_spectrum(&s.plan.runs[0], Some(&task.join("missing.raw")))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("--spectrum") && e.contains("missing.raw"), "{e}");
+    assert_eq!(
+        with_spectrum(&s.plan.runs[0], None).unwrap().file,
+        s.plan.runs[0].file,
+        "without --spectrum the plan's file is searched"
+    );
+}
+
+#[test]
+fn stage_and_search_take_a_config_and_search_a_spectrum() {
+    use clap::Parser;
+    let top = crate::TopCli::try_parse_from([
+        "andes",
+        "cohort",
+        "stage",
+        "--plan",
+        "p.json",
+        "--unit",
+        "rescore:g",
+        "--config",
+        "c.yaml",
+    ])
+    .unwrap();
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Stage(a))) = top.command else {
+        panic!("not a cohort stage");
+    };
+    assert_eq!(a.config, Some(PathBuf::from("c.yaml")));
+    let top = crate::TopCli::try_parse_from([
+        "andes",
+        "cohort",
+        "search",
+        "--plan",
+        "p.json",
+        "--run",
+        "A.r1",
+        "--config",
+        "c.yaml",
+        "--spectrum",
+        "A.r1.raw",
+    ])
+    .unwrap();
+    let Some(crate::Command::Cohort(crate::cli::CohortCommand::Search(a))) = top.command else {
+        panic!("not a cohort search");
+    };
+    assert_eq!(a.spectrum, Some(PathBuf::from("A.r1.raw")));
+    assert_eq!(a.config, Some(PathBuf::from("c.yaml")));
+}
+
+#[test]
+fn a_search_that_runs_again_removes_the_markers_of_what_needs_it() {
+    let mut s = Stub::new();
+    s.plan.units = cohort::units::units(&s.plan).unwrap();
+    let ok = s.program("ok", 0);
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    let stages: Vec<PathBuf> = s
+        .plan
+        .units
+        .iter()
+        .filter(|u| u.kind != UnitKind::Search)
+        .map(|u| s.dir().join(cohort::units::marker(&u.id)))
+        .collect();
+    assert_eq!(stages.len(), 2, "rescore and tmt-finalize");
+    for m in &stages {
+        write_marker(m).unwrap();
+    }
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Kept);
+    assert!(
+        stages.iter().all(|m| m.exists()),
+        "a kept search removes none"
+    );
+    std::fs::write(&s.config, "search: {threads: 8}\ncohort: {name: one}\n").unwrap();
+    assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Searched);
+    for m in &stages {
+        assert!(
+            !m.exists(),
+            "{} is left after the search ran again",
+            m.display()
+        );
+    }
+    assert!(s.marker().exists());
 }

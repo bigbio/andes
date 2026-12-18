@@ -1338,6 +1338,14 @@ held-out score of the pooled cross-validation, so no PSM is scored by a model tr
 and PEP stay those of the pooled run, and the pooled q-value is kept in a `pooled-q-value` column
 before `proteinIds` (readers take columns by header name).
 
+**Precursor charge in the result files.** When the PIN carries one-hot charge columns
+(`charge2`, `charge3`, ... as andes writes them), the result files (`*.target.psms.txt`,
+`*.decoy.psms.txt`, also from `andes rescore`) have a `charge` column right after `filename`
+(or after `PSMId` without one): the `N` of the row's `chargeN` column set to 1. A PIN without
+such columns gives result files without it. The `PSMId` is the PIN `SpecId`,
+`<run>/<title>_<scan>_<rank>`, with `_<row>` appended when the spectrum gave more than one row;
+it holds no charge.
+
 - The decoy count starts at one, as in the pooled run: a run without decoy rows gets `q-value` 1 / (its targets), and a run of one target (the near-empty blank run) gets 1.
 - Result files that cannot be read or rewritten keep the pooled q-values, with a warning; the search goes on.
   A PIN with one run or without a `FileName` column is untouched (byte-identical result files).
@@ -1559,7 +1567,8 @@ section lists the SDRFs, the folder with the spectrum files (`data_dir`) and the
 shares (database, charge, decoys, FDR).
 
 - `andes cohort plan cohort.yaml` checks the cohort and writes `<output_dir>/plan.json` (or
-  `--output`): one entry per spectrum file and one per group. It searches nothing. Every
+  `--output`): one entry per spectrum file, one per group and the units that run them. It
+  searches nothing. Every
   problem is reported in one pass, and no plan is written while any remains.
 - `andes cohort run cohort.yaml [--threads N]` plans, searches every run into
   `<output_dir>/runs/<run>/`, then runs each group's stages into
@@ -1573,12 +1582,50 @@ shares (database, charge, decoys, FDR).
   database, a model, `data_dir`, an SDRF) is read from the config file's folder, and every
   search runs in that folder, so `andes cohort run sub/cohort.yaml` reads the same files as
   `cd sub && andes cohort run cohort.yaml`.
+- `andes cohort stage --plan plan.json --unit <ID> [--root DIR] [--threads N]` runs one
+  group unit of the plan (`rescore:<group>`, `tmt-finalize:<group>`, `library:<group>`,
+  `extract:<group>:<run>`, `lfq-finalize:<group>`, `inference:<group>`, `xl-fdr:<group>`),
+  the unit a pipeline runs once all the units it needs have their marker
+  `<root>/.done/<id>`. It refuses to run while one of them is missing or left a missing or
+  empty output, and names it. The unit's commands get the database of its runs (their
+  `--database`, else the config's), the config the plan was made from, and, for finalize
+  and inference, the group's one `--enzyme` and the union of its runs' `--fixed-mods` and
+  `--variable-mods`. Rescoring over several runs reads their PINs pooled under one header.
+  A TMT group's finalize reads `<group>.sdrf.tsv`, its projects' SDRFs merged (columns by
+  name and occurrence, `not available` where a project lacks one, every row kept, the
+  modification-parameter columns left out, data files named as the runs were staged). Each
+  unit's output goes to `<root>/groups/<group>/logs/<id>.log`; its marker is written last,
+  only when every command succeeded. `--root` (default: the plan's `output_dir`) may be
+  relative; it is made absolute first. `--config` gives the config in place of the one the
+  plan records; the unit's commands run in its folder (the link itself, when it is a link,
+  is kept), so a pipeline task that stages the config runs them in its own folder.
+- `andes cohort search --plan plan.json --run <RUN> [--root DIR] [--threads N] [--config
+  CONFIG] [--spectrum FILE]` searches one run of the plan into `<root>/runs/<run>/`, unless
+  its search is unchanged (as in `cohort run`), and writes the marker `<root>/.done/search:<run>`.
+  `--spectrum` searches the given file in place of the plan's `file` (a copy a pipeline staged
+  into its task folder); it is linked into the run folder as `stage_as`. `--config` is read as
+  for `cohort stage`, and the search runs in its folder. A search that runs again removes the
+  markers of every unit that needs it, directly or through others, before it starts, so a
+  later `andes cohort run` reruns the group's stages instead of keeping their old outputs.
 
 - **Runs.** Each SDRF is read as with `--sdrf`, except that rows which disagree on the
-  protease, modifications, precursor tolerance, dissociation method, label kind or
-  crosslinker are split into settings groups instead of being an error. A run's `args` are the
+  protease, modifications, precursor tolerance, dissociation method, label kind,
+  crosslinker or acquisition method are split into settings groups instead of being an error. A run's `args` are the
   search flags its settings give, with the precedence `cohort.overrides > config section >
   SDRF`; a key the config sets is left out of `args`, so the runner's `--config` applies it.
+  A run's `mods` (`fixed`, `variable`) list the modifications it is searched with as
+  `Name (sites)` labels, wherever they are set: an override, the config's
+  `search.fixed_mods` / `search.variable_mods` (a map item as its name, else its mass, and its
+  sites), the SDRF, else the search defaults (`Carbamidomethyl (C)`; `Oxidation (M)`,
+  `Acetyl (Protein N-term)`). Readers of the plan take the modifications from `mods`, never
+  from `args`. A modification list is split at the commas outside parentheses, with or
+  without a space after them, as `--fixed-mods` reads it.
+  The plan adds to every run `--index-cache-dir` (`cohort.index_cache_dir`, default `index`
+  in the output folder; none when only the config's `search.index_cache_dir` is set) and
+  `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` and
+  `label` run `--quant-dir groups/<group>/quant`.
+- **Paths.** A run's `dir`, a group's `dir` and `inputs`, and relative `--quant-dir` and
+  `--index-cache-dir` values in `args` are relative to the plan's `output_dir`.
 - **Files.** Each name in `comment[data file]` is found below `data_dir`, or else a converted
   copy with the same stem (`.mzML`, `.mzML.gz`, `.d`, `.d.zip`, ...); two converted copies
   (`x.mzML` and `x.mgf`) are ambiguous, an error, and a link whose target is missing is not a
@@ -1591,7 +1638,7 @@ shares (database, charge, decoys, FDR).
 - **Run names.** `cohort.run_name` (default `{project}.{stem}`) gives each spectrum file a
   name unique in the cohort. The file is staged under that name (`stage_as`) in the run's
   folder, so its stem, the PIN `SpecId` prefix, is unique across projects. Two files with one
-  run name are an error, and so is a name that is not a single file name (a project with a
+  run name are an error naming the projects of both, and so is a name that is not a single file name (a project with a
   path separator).
 - **Quantification.** A config `quant` section that sets `tmt`, `lfq` or `label` decides the
   kind of data (`tmt` before `label` before `lfq: true`; `lfq: false` alone is `dda`), as it
@@ -1603,18 +1650,38 @@ shares (database, charge, decoys, FDR).
   belongs to the project folder it really sits in.
 - **Groups.** A cohort is one integrated analysis: runs share a group, and later one FDR,
   when they share the kind of data (`dda`, `lfq`, `tmt`, `label`, `xl`), and the group is
-  named after it. The enzyme, crosslinker, tolerance and instrument set each run's search,
-  not its group, so projects with different settings are pooled. Each group lists the
-  stages it runs after the searches: `percolator > inference` (`dda`), then `quant` (`lfq`,
-  `label`) or `tmt-quant` (`tmt`); `xl-fdr` for crosslinking.
-- **Checks.** Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
+  named after it. The modifications, crosslinker, tolerance and instrument set each run's
+  search, not its group, so projects with different settings are pooled; the group's last
+  stage (`tmt-finalize`, `lfq-finalize` or `inference`) reads the union of its runs' fixed and
+  of their variable modifications, sorted; a modification variable in any run is left out of
+  the fixed union (a TMT tag fixed on K in proteome projects and variable in GG or acetyl
+  projects is variable for the group). The runs of such a group must share one enzyme,
+  which sets the digestion of protein inference: two enzymes in one group are an error naming
+  each project's (set `cohort.overrides` or exclude a project). Each group lists the stages
+  it runs after the searches: `rescore > inference` (`dda`), `rescore > tmt-finalize`
+  (`tmt`), `rescore > library > extract > lfq-finalize` (`lfq`, `label`); `xl-fdr` for
+  crosslinking.
+- **Units.** The plan's `units` list every step for a pipeline to schedule: `search:<run>`
+  per run, then per group `rescore:<group>`, `library:<group>`, `extract:<group>:<run>`
+  (per run), `tmt-finalize:<group>`, `lfq-finalize:<group>`, `inference:<group>` or
+  `xl-fdr:<group>`, in an order where each comes after the units in its `needs`. Each unit
+  gives its `kind`, `group`, `run` (searches and extracts), `outputs` relative to
+  `output_dir`, ending with the marker `.done/<id>` it writes when it finishes, and the
+  `size` (`threads`, `memory_gb`) of a first attempt; a group's last stage also gives the
+  `args` (enzyme, modification union) the unit runner passes. A group's rescoring asks for a quarter
+  of the size of its runs' spectrum files (a missing file counts as empty), at least 32 GB
+  and at most 480 GB.
+- **Checks.** SDRF rows whose `comment[proteomics data acquisition method]` is data-independent
+  acquisition or one of its sub-methods (diaPASEF, SWATH MS, MSE, HDMSE, PAcIFIC, all-ion
+  fragmentation, SONAR) are an error, one per SDRF settings group, and so is a config that
+  sets `search.dia: true`, once per project (analyse DIA projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
   crosslinker accessions, a key given twice in one cell, overrides or exclusions naming a
   project not listed, invalid override values or SDRF precursor tolerances, duplicate run names
   and empty data files (an interrupted download) are errors; every missing data file is listed; an SDRF that splits into several settings groups,
   or that gives no precursor tolerance, is a warning.
 
-On a cluster, a job array can run `andes` once per entry in `runs`: link the entry's `file`
-into its `dir` as `stage_as` (`ln -s <file> <dir>/<stage_as>`, so the spectrum's stem is the
+On a cluster, a job array can run `andes` once per entry in `runs`, in the plan's
+`output_dir`: link the entry's `file` into its `dir` as `stage_as` (`ln -s <file> <dir>/<stage_as>`, so the spectrum's stem is the
 run name), then run `andes --config cohort.yaml --spectrum <dir>/<stage_as> --output-pin
 <dir>/<run>.pin` with the entry's `args`; then each group's stages over its `inputs`
 (for `xl`, once per project: `andes cohort xl-fdr <the project's inputs> --output

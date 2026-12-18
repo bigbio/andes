@@ -170,6 +170,7 @@ fn row(file: u32, scan: u64, label: i8, peptide: &str) -> rescore::RowMeta {
         file,
         scan,
         exp_mass: 1000.0,
+        charge: 2,
         sequence: rescore::sequence_key(peptide),
     }
 }

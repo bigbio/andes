@@ -1289,7 +1289,9 @@ after `main` before a widen stage.
   searches with these settings and stages, one decision for every run of a study. A run with a
   `tune` stage writes the same file to `<pin>.strategy.yaml`.
 - `andes strategy explain <pin>.strategy.tsv [--psm-fdr Q]` prints, per stage, the target and
-  decoy PSMs it won at a combined q-value ≤ Q (default 0.01) and its share, then the strategy
+  decoy PSMs it won at a combined q-value ≤ Q and its share. The table opens with a
+  `#psm-fdr` line holding the run's cutoff; Q defaults to it and may not be looser, because the
+  combined q-values of the open stage hold only up to it, then the strategy
   file the run chose when there is one next to the table.
 
 #### Chemistry stage — secondary chemistry cascade

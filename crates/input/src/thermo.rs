@@ -16,7 +16,7 @@ use crate::{Ms1Link, Spectrum};
 
 use filter::ScanFilter;
 use host::Handle;
-use scan::{Analyzer, Dissociation, Failed, RawScan, Trailer};
+use scan::{indices_below, Analyzer, Dissociation, Failed, RawScan, Trailer};
 use scan::{CENTROID, FILTER_TEXT, NOISE, PEAKS_MS1, PEAKS_MSN, TRAILERS};
 
 #[derive(Debug, thiserror::Error)]
@@ -56,6 +56,8 @@ pub struct ThermoRawReader {
     capture_scan_context: bool,
     scan_contexts: Vec<ScanContext>,
     capture_noise: bool,
+    /// The scans read so far that could not be read, with the first reasons.
+    unread: Unread,
 }
 
 /// What a read converts from each scan besides the MS2 spectra.
@@ -138,55 +140,127 @@ fn fetch_scan(raw: &RawScan, cap: Capture) -> FetchedScan {
     }
 }
 
-/// The scans `lo..hi` of the file, read by `handle` one block per managed call; a scan the
-/// shim could not read is left out.
-fn read_range(handle: &Handle, lo: usize, hi: usize, flags: i32) -> Vec<RawScan> {
+/// Reasons kept for the scans a read skipped; the rest are only counted.
+const MAX_UNREAD_REASONS: usize = 10;
+
+/// The scans a read could not read and skipped: how many, and the first reasons.
+#[derive(Default)]
+struct Unread {
+    count: usize,
+    reasons: Vec<String>,
+}
+
+impl Unread {
+    /// Counts `scans` scans skipped for `failed`, reported once per run.
+    fn add(&mut self, scans: usize, failed: &Failed) {
+        report_unread(failed);
+        self.count += scans;
+        if self.reasons.len() < MAX_UNREAD_REASONS {
+            let scan = failed.index + 1;
+            self.reasons.push(format!("scan {scan}: {}", failed.reason));
+        }
+    }
+
+    fn merge(&mut self, other: Unread) {
+        self.count += other.count;
+        let room = MAX_UNREAD_REASONS.saturating_sub(self.reasons.len());
+        self.reasons.extend(other.reasons.into_iter().take(room));
+    }
+
+    /// One debug line for a metadata probe of `path` that skipped scans.
+    fn log_probe(&self, probe: &str, path: &Path) {
+        if self.count > 0 {
+            log::debug!(
+                target: "input",
+                "{probe} of {} skipped {} unreadable Thermo .raw scans",
+                path.display(),
+                self.count
+            );
+        }
+    }
+}
+
+/// The scans `lo..hi` of the file, read by `handle` one block per managed call and converted
+/// block by block, so that only one block of decoded scans is alive at a time; a scan the
+/// shim could not read is left out and counted in `unread`.
+fn fetch_range(
+    handle: &Handle,
+    lo: usize,
+    hi: usize,
+    cap: Capture,
+    unread: &mut Unread,
+) -> Vec<FetchedScan> {
+    let flags = cap.flags();
     let mut out = Vec::with_capacity(hi.saturating_sub(lo));
     let mut at = lo;
     while at < hi {
         let n = READ_BLOCK_SCANS.min(hi - at);
-        out.extend(read_kept(handle, at, n, 1, flags));
+        let block = read_kept(handle, at, n, 1, flags, unread);
+        out.extend(block.iter().map(|raw| fetch_scan(raw, cap)));
         at += n;
     }
     out
 }
 
 /// The scans read at `count` indices from `first`, `stride` apart, without those the shim
-/// could not read.
+/// could not read, which are counted in `unread`.
 fn read_kept(
     handle: &Handle,
     first: usize,
     count: usize,
     stride: usize,
     flags: i32,
+    unread: &mut Unread,
 ) -> Vec<RawScan> {
-    read_block(handle, first, count, stride, flags)
+    read_block(handle, first, count, stride, flags, unread)
         .into_iter()
         .flatten()
         .collect()
 }
 
-/// The scans at `count` indices from `first`, `stride` apart, each none when it could not be
-/// read; reported once per run, each scan with `--verbose`.
+/// The scans at `count` indices from `first`, `stride` apart, one entry per index below the
+/// scan count, none when it could not be read; each such scan is counted in `unread`,
+/// reported once per run, each scan with `--verbose`.
 fn read_block(
     handle: &Handle,
     first: usize,
     count: usize,
     stride: usize,
     flags: i32,
+    unread: &mut Unread,
 ) -> Vec<Option<RawScan>> {
+    let n = indices_below(first, count, stride, handle.len());
     match handle.read(first, count, stride, flags) {
-        Ok(scans) => scans
-            .into_iter()
-            .map(|scan| scan.map_err(|failed| report_unread(&failed)).ok())
-            .collect(),
+        Ok(scans) => {
+            let mut out: Vec<Option<RawScan>> = scans
+                .into_iter()
+                .map(|scan| scan.map_err(|failed| unread.add(1, &failed)).ok())
+                .collect();
+            if out.len() < n {
+                let missing = n - out.len();
+                unread.add(
+                    missing,
+                    &Failed {
+                        index: first,
+                        reason: format!(
+                            "the shim returned {} of {n} scans from this one",
+                            out.len()
+                        ),
+                    },
+                );
+                out.extend((0..missing).map(|_| None));
+            }
+            out
+        }
         Err(e) => {
-            let failed = Failed {
-                index: first,
-                reason: format!("{count} scans from this one not read: {e}"),
-            };
-            report_unread(&failed);
-            Vec::new()
+            unread.add(
+                n,
+                &Failed {
+                    index: first,
+                    reason: format!("{n} scans from this one not read: {e}"),
+                },
+            );
+            (0..n).map(|_| None).collect()
         }
     }
 }
@@ -272,6 +346,7 @@ impl ThermoRawReader {
             capture_scan_context: false,
             scan_contexts: Vec::new(),
             capture_noise: false,
+            unread: Unread::default(),
         })
     }
 
@@ -293,6 +368,22 @@ impl ThermoRawReader {
             }
         }
         self
+    }
+
+    /// The number of readers a read uses: 1, or what `with_parallel_reads` could open.
+    #[doc(hidden)]
+    pub fn active_readers(&self) -> usize {
+        1 + self.helpers.len()
+    }
+
+    /// The number of scans read so far that could not be read and were skipped.
+    pub fn skipped_count(&self) -> usize {
+        self.unread.count
+    }
+
+    /// Why the first skipped scans could not be read, one line each (at most 10).
+    pub fn skipped_errors(&self) -> &[String] {
+        &self.unread.reasons
     }
 
     pub fn with_run_ms1_capture(mut self, capture: bool) -> Self {
@@ -356,30 +447,27 @@ impl ThermoRawReader {
     /// its own thread.
     fn fetch_batch(&mut self, cap: Capture) {
         let lo = self.next;
-        let flags = cap.flags();
         if self.helpers.is_empty() {
             let hi = (lo + READ_BLOCK_SCANS).min(self.len);
             self.next = hi;
-            let scans = read_range(&self.handle, lo, hi, flags);
-            self.fetched
-                .extend(scans.iter().map(|raw| fetch_scan(raw, cap)));
+            let scans = fetch_range(&self.handle, lo, hi, cap, &mut self.unread);
+            self.fetched.extend(scans);
             return;
         }
         let readers: Vec<&Handle> = std::iter::once(&self.handle).chain(&self.helpers).collect();
         let hi = (lo + FETCH_SCANS_PER_READER * readers.len()).min(self.len);
         self.next = hi;
         let per = (hi - lo).div_ceil(readers.len());
-        let parts: Vec<Vec<FetchedScan>> = std::thread::scope(|s| {
+        let parts: Vec<(Vec<FetchedScan>, Unread)> = std::thread::scope(|s| {
             let workers: Vec<_> = readers
                 .iter()
                 .enumerate()
                 .map(|(j, &reader)| {
                     let (a, b) = ((lo + j * per).min(hi), (lo + (j + 1) * per).min(hi));
                     s.spawn(move || {
-                        read_range(reader, a, b, flags)
-                            .iter()
-                            .map(|raw| fetch_scan(raw, cap))
-                            .collect::<Vec<_>>()
+                        let mut unread = Unread::default();
+                        let scans = fetch_range(reader, a, b, cap, &mut unread);
+                        (scans, unread)
                     })
                 })
                 .collect();
@@ -388,8 +476,9 @@ impl ThermoRawReader {
                 .map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
                 .collect()
         });
-        for part in parts {
+        for (part, unread) in parts {
             self.fetched.extend(part);
+            self.unread.merge(unread);
         }
     }
 
@@ -406,12 +495,15 @@ impl ThermoRawReader {
         }
     }
 
+    /// Up to `n` scans of MS level `level`, spread over the run; scans that could not be read
+    /// are skipped and counted in `skipped_count`.
     pub fn sample_level(&mut self, level: u8, n: usize) -> Vec<Spectrum> {
         let stride = (self.len / n.max(1) / 4).max(1);
         let mut kept: Vec<usize> = Vec::new();
         let mut first = 0;
         while first < self.len && kept.len() < n {
-            let block = read_block(&self.handle, first, READ_BLOCK_SCANS, stride, 0);
+            let block =
+                read_block(&self.handle, first, READ_BLOCK_SCANS, stride, 0, &mut self.unread);
             for (k, raw) in block.iter().enumerate() {
                 if kept.len() < n && raw.as_ref().is_some_and(|raw| raw.level == level) {
                     kept.push(first + k * stride);
@@ -420,8 +512,10 @@ impl ThermoRawReader {
             first += READ_BLOCK_SCANS * stride;
         }
         let flags = PEAKS_MS1 | PEAKS_MSN | CENTROID;
-        kept.into_iter()
-            .flat_map(|i| read_kept(&self.handle, i, 1, 1, flags))
+        let mut unread = Unread::default();
+        let sampled = kept
+            .into_iter()
+            .flat_map(|i| read_kept(&self.handle, i, 1, 1, flags, &mut unread))
             .map(|raw| Spectrum {
                 title: raw.native_id(),
                 rt_seconds: Some(raw.time * 60.0),
@@ -429,7 +523,9 @@ impl ThermoRawReader {
                 peaks: extract_peaks(&raw),
                 ..Default::default()
             })
-            .collect()
+            .collect();
+        self.unread.merge(unread);
+        sampled
     }
 
     pub fn len(&self) -> usize {
@@ -562,7 +658,7 @@ impl ThermoRawReader {
                  e.g. TMT SPS-MS3 reporter-quant scans)"
             );
         }
-        (0, Vec::new())
+        (self.unread.count, self.unread.reasons.clone())
     }
 }
 
@@ -723,10 +819,16 @@ fn map_analyzer(a: Analyzer) -> Option<InstrumentType> {
 
 /// Every scan `handle` can read, in order, read with `flags`, a block per managed call, until
 /// `visit` returns false.
-fn for_each_scan(handle: &Handle, flags: i32, mut visit: impl FnMut(&RawScan) -> bool) {
+/// Scans that could not be read are counted in `unread`.
+fn for_each_scan(
+    handle: &Handle,
+    flags: i32,
+    unread: &mut Unread,
+    mut visit: impl FnMut(&RawScan) -> bool,
+) {
     let mut first = 0;
     while first < handle.len() {
-        for raw in read_kept(handle, first, READ_BLOCK_SCANS, 1, flags) {
+        for raw in read_kept(handle, first, READ_BLOCK_SCANS, 1, flags, unread) {
             if !visit(&raw) {
                 return;
             }
@@ -742,7 +844,8 @@ pub fn detect_activation_instrument<P: AsRef<Path>>(path: P, peek_n: usize) -> A
         return AcquisitionMetadata::default();
     };
     let mut tally = Ms2Tally::default();
-    for_each_scan(&handle, 0, |raw| {
+    let mut unread = Unread::default();
+    for_each_scan(&handle, 0, &mut unread, |raw| {
         if tally.scans() >= peek_n {
             return false;
         }
@@ -751,6 +854,7 @@ pub fn detect_activation_instrument<P: AsRef<Path>>(path: P, peek_n: usize) -> A
         }
         true
     });
+    unread.log_probe("the activation probe", path.as_ref());
     warn_mixed_electron_activation(&tally);
     tally.warn_mixed_cid_analysers(path.as_ref());
     AcquisitionMetadata::from_tally(tally)
@@ -773,7 +877,8 @@ fn warn_mixed_electron_activation(tally: &Ms2Tally) {
 pub fn sample_ms2_meta<P: AsRef<Path>>(path: P, n: usize) -> Option<crate::Ms2MetaSample> {
     let handle = Handle::open(path.as_ref()).ok()?;
     let mut out = crate::Ms2MetaSample::default();
-    for_each_scan(&handle, TRAILERS, |raw| {
+    let mut unread = Unread::default();
+    for_each_scan(&handle, TRAILERS, &mut unread, |raw| {
         if out.n_ms2 >= n {
             return false;
         }
@@ -800,19 +905,32 @@ pub fn sample_ms2_meta<P: AsRef<Path>>(path: P, n: usize) -> Option<crate::Ms2Me
         }
         true
     });
+    unread.log_probe("the MS2 metadata sample", path.as_ref());
     Some(out)
+}
+
+/// What `filter_field_mismatches` found in one file.
+#[doc(hidden)]
+pub struct FilterCheck {
+    /// The scans whose filter fields and filter text were compared.
+    pub compared: usize,
+    /// One line per scan where the fields and the text differ.
+    pub mismatches: Vec<String>,
+    /// The scans that could not be read, so were not compared.
+    pub skipped: usize,
 }
 
 /// For checks on real files: reads every scan of the .raw file at `path` together with its
 /// scan filter text, and compares what andes takes from the filter (the MS3 precursor m/z, PQD,
 /// supplemental collisional activation) as read from the filter fields and as parsed from the
-/// text. Returns the number of scans compared and one line per scan where they differ.
+/// text.
 #[doc(hidden)]
-pub fn filter_field_mismatches<P: AsRef<Path>>(path: P) -> std::io::Result<(usize, Vec<String>)> {
+pub fn filter_field_mismatches<P: AsRef<Path>>(path: P) -> std::io::Result<FilterCheck> {
     let handle = Handle::open(path.as_ref())?;
     let mut compared = 0usize;
     let mut mismatches = Vec::new();
-    for_each_scan(&handle, FILTER_TEXT, |raw| {
+    let mut unread = Unread::default();
+    for_each_scan(&handle, FILTER_TEXT, &mut unread, |raw| {
         let Some(text) = raw.filter_text.as_deref() else {
             return true;
         };
@@ -835,7 +953,11 @@ pub fn filter_field_mismatches<P: AsRef<Path>>(path: P) -> std::io::Result<(usiz
         }
         true
     });
-    Ok((compared, mismatches))
+    Ok(FilterCheck {
+        compared,
+        mismatches,
+        skipped: unread.count,
+    })
 }
 
 impl Iterator for ThermoRawReader {
@@ -1084,6 +1206,25 @@ mod tests {
             Some(InstrumentType::OrbitrapAstral)
         );
         assert_eq!(map_analyzer(Analyzer(0)), None);
+    }
+
+    #[test]
+    fn skipped_scans_are_counted_with_the_first_reasons() {
+        let failed = |index: usize| Failed {
+            index,
+            reason: "unreadable".into(),
+        };
+        let mut total = Unread::default();
+        total.add(256, &failed(0));
+        let mut part = Unread::default();
+        for i in 0..MAX_UNREAD_REASONS {
+            part.add(1, &failed(300 + i));
+        }
+        total.merge(part);
+        assert_eq!(total.count, 256 + MAX_UNREAD_REASONS);
+        assert_eq!(total.reasons.len(), MAX_UNREAD_REASONS);
+        assert_eq!(total.reasons[0], "scan 1: unreadable");
+        assert_eq!(total.reasons[1], "scan 301: unreadable");
     }
 
     #[test]

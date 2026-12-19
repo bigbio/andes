@@ -167,7 +167,9 @@ fn parse_streamed(settings: StreamSettings, tx: SyncSender<Vec<Spectrum>>) -> St
                 .with_product_scan_capture(capture_ms3)
                 .with_scan_context_capture(capture_context)
                 .with_noise_capture(capture_noise);
-            let stats = send_chunks(reader.by_ref(), CHUNK_SIZE, remaining_cap, tx);
+            let mut stats = send_chunks(reader.by_ref(), CHUNK_SIZE, remaining_cap, tx);
+            let (skipped, errors) = (reader.skipped_count(), reader.skipped_errors());
+            crate::spectra::add_skipped(&mut stats, skipped, errors);
             let scans = RunScans {
                 ms1: reader.take_run_ms1(),
                 ms3: reader.take_product_scans(),

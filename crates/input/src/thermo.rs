@@ -502,8 +502,14 @@ impl ThermoRawReader {
         let mut kept: Vec<usize> = Vec::new();
         let mut first = 0;
         while first < self.len && kept.len() < n {
-            let block =
-                read_block(&self.handle, first, READ_BLOCK_SCANS, stride, 0, &mut self.unread);
+            let block = read_block(
+                &self.handle,
+                first,
+                READ_BLOCK_SCANS,
+                stride,
+                0,
+                &mut self.unread,
+            );
             for (k, raw) in block.iter().enumerate() {
                 if kept.len() < n && raw.as_ref().is_some_and(|raw| raw.level == level) {
                     kept.push(first + k * stride);

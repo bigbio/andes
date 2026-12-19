@@ -149,7 +149,11 @@ fn link_nethost() {
         }
     } else {
         println!("cargo:rustc-link-lib=static=nethost");
-        let cxx = if rid.starts_with("osx") { "c++" } else { "stdc++" };
+        let cxx = if rid.starts_with("osx") {
+            "c++"
+        } else {
+            "stdc++"
+        };
         println!("cargo:rustc-link-lib=dylib={cxx}");
     }
 }

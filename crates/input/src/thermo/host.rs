@@ -217,16 +217,19 @@ fn hostfxr_path() -> Result<std::ffi::OsString, String> {
     let mut buffer: Vec<PdUChar> = vec![0; 4096];
     for _ in 0..2 {
         let mut size = buffer.len();
-        let status =
-            unsafe { get_hostfxr_path(buffer.as_mut_ptr(), &mut size, std::ptr::null()) };
+        let status = unsafe { get_hostfxr_path(buffer.as_mut_ptr(), &mut size, std::ptr::null()) };
         if status == HOST_API_BUFFER_TOO_SMALL && size > buffer.len() {
             buffer.resize(size, 0);
             continue;
         }
         if status != 0 {
-            return Err(format!("nethost found no .NET runtime (status {status:#x})"));
+            return Err(format!(
+                "nethost found no .NET runtime (status {status:#x})"
+            ));
         }
-        let path = buffer.get(..size).ok_or("nethost returned a path past its buffer")?;
+        let path = buffer
+            .get(..size)
+            .ok_or("nethost returned a path past its buffer")?;
         return PdCStr::from_slice_with_nul(path)
             .map(|p| p.to_os_string())
             .map_err(|e| format!("nethost returned an unterminated path: {e}"));
@@ -426,7 +429,10 @@ mod tests {
         let used = files_dir(temp.path()).expect("folder");
         assert_ne!(used, dir);
         assert!(usable(&used, owner));
-        assert_eq!(std::fs::read(dir.join(FILES[0].0)).expect("read"), b"changed");
+        assert_eq!(
+            std::fs::read(dir.join(FILES[0].0)).expect("read"),
+            b"changed"
+        );
     }
 
     #[test]

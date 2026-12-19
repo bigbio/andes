@@ -16,9 +16,10 @@ byteorder = { workspace = true }
 arrow = "60"
 parquet = "60"
 md-5 = "0.10"
-# Hosts the .NET runtime for the Thermo .raw shim (crates/input/shim); `nethost-download`
-# links the `nethost` library fetched at build time, `net8_0` the hosting API of .NET 8.
-netcorehost = { version = "0.18.0", default-features = false, features = ["nethost", "nethost-download", "net8_0"], optional = true }
+# Hosts the .NET runtime for the Thermo .raw shim (crates/input/shim) through the hosting API
+# of .NET 8 (`net8_0`). hostfxr is located by the static nethost library that build.rs links
+# from the installed .NET SDK, so nothing is downloaded at build time.
+netcorehost = { version = "0.18.0", default-features = false, features = ["net8_0"], optional = true }
 # The folder the shim and Thermo's assemblies are written to when the runtime starts.
 tempfile = { version = "3.10", optional = true }
 timsrust = { version = "0.4.2", default-features = false, features = ["tdf"], optional = true }

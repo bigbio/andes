@@ -1,6 +1,8 @@
 //! Compiles the Thermo .raw shim (`shim/`) with the .NET SDK when the `thermo` feature is on.
 //! The project is copied into `OUT_DIR` and built there, offline, against the RawFileReader
 //! assemblies in `shim/lib`; `src/thermo/host.rs` embeds what lands in `OUT_DIR/shim/bin`.
+//! The static `nethost` library that locates the runtime is linked from the same SDK's apphost
+//! pack (`packs/Microsoft.NETCore.App.Host.<rid>`), so the build fetches nothing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,6 +37,108 @@ fn main() {
     }
 
     build(&src, &bin, &lib);
+    link_nethost();
+}
+
+/// The .NET runtime identifier of the build target, as the SDK's pack folders name it.
+fn target_rid() -> String {
+    let var = |name: &str| std::env::var(name).unwrap_or_default();
+    let (os, arch, env) = (
+        var("CARGO_CFG_TARGET_OS"),
+        var("CARGO_CFG_TARGET_ARCH"),
+        var("CARGO_CFG_TARGET_ENV"),
+    );
+    let os = match (os.as_str(), env.as_str()) {
+        ("linux", "musl") => "linux-musl",
+        ("linux", _) => "linux",
+        ("macos", _) => "osx",
+        ("windows", _) => "win",
+        _ => panic!("the `thermo` feature does not support the target OS {os}"),
+    };
+    let arch = match arch.as_str() {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => panic!("the `thermo` feature does not support the target architecture {arch}"),
+    };
+    format!("{os}-{arch}")
+}
+
+/// The folders of the installed .NET SDKs' roots, from `dotnet --list-sdks`
+/// (`8.0.412 [/usr/share/dotnet/sdk]` gives `/usr/share/dotnet`).
+fn dotnet_roots() -> Vec<PathBuf> {
+    let output = Command::new("dotnet")
+        .arg("--list-sdks")
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_NOLOGO", "1")
+        .output()
+        .unwrap_or_else(|e| {
+            panic!("the `thermo` feature needs the .NET 8 SDK (`dotnet` on PATH): {e}")
+        });
+    let mut roots: Vec<PathBuf> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let start = line.find('[')?;
+            let end = line.rfind(']')?;
+            Path::new(line.get(start + 1..end)?)
+                .parent()
+                .map(Path::to_path_buf)
+        })
+        .collect();
+    roots.dedup();
+    roots
+}
+
+/// A pack version folder name as numbers, for ordering (`8.0.18` before `10.0.8`).
+fn version_key(name: &str) -> Vec<u64> {
+    name.split('-')
+        .next()
+        .unwrap_or("")
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
+/// Links the static `nethost` library of the newest apphost pack of the installed SDKs for the
+/// build target, with the C++ runtime it needs (`src/thermo/host.rs` declares its locator).
+fn link_nethost() {
+    let rid = target_rid();
+    let file = if rid.starts_with("win") {
+        "libnethost.lib"
+    } else {
+        "libnethost.a"
+    };
+    let mut found: Vec<(Vec<u64>, PathBuf)> = Vec::new();
+    for root in dotnet_roots() {
+        let pack = root
+            .join("packs")
+            .join(format!("Microsoft.NETCore.App.Host.{rid}"));
+        let Ok(versions) = std::fs::read_dir(&pack) else {
+            continue;
+        };
+        for version in versions.flatten() {
+            let native = version.path().join("runtimes").join(&rid).join("native");
+            if native.join(file).is_file() {
+                let key = version_key(&version.file_name().to_string_lossy());
+                found.push((key, native));
+            }
+        }
+    }
+    let Some((_, native)) = found.into_iter().max_by(|a, b| a.0.cmp(&b.0)) else {
+        panic!(
+            "the `thermo` feature links {file} from the .NET SDK's \
+             Microsoft.NETCore.App.Host.{rid} pack, and no installed SDK has it"
+        );
+    };
+    println!("cargo:rerun-if-changed={}", native.join(file).display());
+    println!("cargo:rustc-link-search=native={}", native.display());
+    if rid.starts_with("win") {
+        println!("cargo:rustc-link-lib=libnethost");
+        println!("cargo:rustc-link-lib=advapi32");
+    } else {
+        println!("cargo:rustc-link-lib=static=nethost");
+        let cxx = if rid.starts_with("osx") { "c++" } else { "stdc++" };
+        println!("cargo:rustc-link-lib=dylib={cxx}");
+    }
 }
 
 fn build(src: &Path, bin: &Path, lib: &Path) {

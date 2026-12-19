@@ -6,10 +6,9 @@ use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use netcorehost::hostfxr::{AssemblyDelegateLoader, FunctionPtr, ManagedFunctionPtr};
-use netcorehost::nethost;
+use netcorehost::hostfxr::{AssemblyDelegateLoader, FunctionPtr, Hostfxr, ManagedFunctionPtr};
 use netcorehost::pdcstr;
-use netcorehost::pdcstring::{PdCStr, PdCString};
+use netcorehost::pdcstring::{PdCStr, PdCString, PdUChar};
 
 use super::scan::{decode, indices_below, Failed, RawScan};
 
@@ -78,8 +77,9 @@ fn start() -> Result<Shim, String> {
         std::fs::write(files.path().join(name), bytes)
             .map_err(|e| format!("cannot write the Thermo reader assembly {name}: {e}"))?;
     }
-    let hostfxr =
-        nethost::load_hostfxr().map_err(|e| format!("cannot load the .NET host (hostfxr): {e}"))?;
+    let hostfxr = hostfxr_path()
+        .and_then(|path| Hostfxr::load_from_path(path).map_err(|e| e.to_string()))
+        .map_err(|e| format!("cannot load the .NET host (hostfxr): {e}"))?;
     let config = pd_path(&files.path().join("AndesThermo.runtimeconfig.json"))?;
     let context = hostfxr
         .initialize_for_runtime_config(config)
@@ -99,6 +99,43 @@ fn start() -> Result<Shim, String> {
         _loader: loader,
         _files: files,
     })
+}
+
+extern "system" {
+    /// nethost's locator of the hostfxr library (`nethost.h`), from the static nethost library
+    /// that build.rs links from the .NET SDK. `buffer_size` is in characters, the terminating
+    /// nul included; a null `parameters` locates hostfxr as an app started by `dotnet` would.
+    fn get_hostfxr_path(
+        buffer: *mut PdUChar,
+        buffer_size: *mut usize,
+        parameters: *const std::ffi::c_void,
+    ) -> i32;
+}
+
+/// The status nethost returns when the buffer is too small; `buffer_size` then holds the size
+/// it needs.
+const HOST_API_BUFFER_TOO_SMALL: i32 = 0x8000_8098_u32 as i32;
+
+/// The path of the hostfxr library of the installed .NET runtime, as nethost locates it.
+fn hostfxr_path() -> Result<std::ffi::OsString, String> {
+    let mut buffer: Vec<PdUChar> = vec![0; 4096];
+    for _ in 0..2 {
+        let mut size = buffer.len();
+        let status =
+            unsafe { get_hostfxr_path(buffer.as_mut_ptr(), &mut size, std::ptr::null()) };
+        if status == HOST_API_BUFFER_TOO_SMALL && size > buffer.len() {
+            buffer.resize(size, 0);
+            continue;
+        }
+        if status != 0 {
+            return Err(format!("nethost found no .NET runtime (status {status:#x})"));
+        }
+        let path = buffer.get(..size).ok_or("nethost returned a path past its buffer")?;
+        return PdCStr::from_slice_with_nul(path)
+            .map(|p| p.to_os_string())
+            .map_err(|e| format!("nethost returned an unterminated path: {e}"));
+    }
+    Err("nethost kept asking for a larger buffer".to_string())
 }
 
 fn pd_path(path: &Path) -> Result<PdCString, String> {

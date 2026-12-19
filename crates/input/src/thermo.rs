@@ -991,19 +991,26 @@ mod tests {
         assert_eq!(map_dissociation(Dissociation(0)), None);
     }
 
+    fn stages(reactions: &[(f64, filter::Activation, i32)]) -> ScanFilter {
+        ScanFilter {
+            order: filter::Order(2),
+            precision: 4,
+            reactions: reactions
+                .iter()
+                .map(|&(mass, activation, unique)| filter::Reaction {
+                    mass,
+                    activation,
+                    unique,
+                })
+                .collect(),
+        }
+    }
+
     #[test]
     fn an_unknown_dissociation_with_a_pqd_filter_is_pqd() {
-        use filter::{Activation, Reaction};
-        let one = |activation| ScanFilter {
-            msn: true,
-            trailing_activation: false,
-            reactions: vec![Reaction {
-                mz: 445.12,
-                activation,
-                multiple: false,
-            }],
-        };
-        let (pqd, cid) = (one(Activation::PQD), one(Activation::CID));
+        use filter::Activation;
+        let pqd = stages(&[(445.12, Activation::PQD, 0)]);
+        let cid = stages(&[(445.12, Activation::CID, 0)]);
         assert_eq!(
             activation_of(Dissociation::UNKNOWN, &pqd),
             Some(ActivationMethod::PQD)
@@ -1026,23 +1033,11 @@ mod tests {
 
     #[test]
     fn an_electron_dissociation_with_a_supplemental_collision_is_ethcd() {
-        use filter::{Activation, Reaction};
-        let ethcd = ScanFilter {
-            msn: true,
-            trailing_activation: false,
-            reactions: vec![
-                Reaction {
-                    mz: 600.0,
-                    activation: Activation::ETD,
-                    multiple: false,
-                },
-                Reaction {
-                    mz: 600.0,
-                    activation: Activation::HCD,
-                    multiple: true,
-                },
-            ],
-        };
+        use filter::Activation;
+        let ethcd = stages(&[
+            (551.4927978515625, Activation::ETD, 0),
+            (551.4927978515625, Activation::HCD, 1),
+        ]);
         assert_eq!(
             activation_of(Dissociation(4), &ethcd),
             Some(ActivationMethod::EThcD)

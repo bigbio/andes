@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -254,20 +253,55 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// Reaction activation codes: other 0, cid 1, hcd 2, etd 3, ecd 4, netd 5, pqd 6, and 7
-        /// for a reaction with no named activation.
+        /// The documented <c>ActivationType</c> members, coded for the Rust side
+        /// (<c>src/thermo/filter.rs</c>): other 0, then each member below in order from 1.
         /// </summary>
-        static byte ReactionCode(ActivationType activation)
+        static byte ActivationCode(ActivationType activation)
         {
             switch (activation)
             {
                 case ActivationType.CollisionInducedDissociation: return 1;
-                case ActivationType.HigherEnergyCollisionalDissociation: return 2;
-                case ActivationType.ElectronTransferDissociation: return 3;
-                case ActivationType.ElectronCaptureDissociation: return 4;
-                case ActivationType.NegativeElectronTransferDissociation: return 5;
-                case ActivationType.PQD: return 6;
+                case ActivationType.MultiPhotonDissociation: return 2;
+                case ActivationType.ElectronCaptureDissociation: return 3;
+                case ActivationType.PQD: return 4;
+                case ActivationType.ElectronTransferDissociation: return 5;
+                case ActivationType.HigherEnergyCollisionalDissociation: return 6;
                 case ActivationType.Any: return 7;
+                case ActivationType.SAactivation: return 8;
+                case ActivationType.ProtonTransferReaction: return 9;
+                case ActivationType.NegativeElectronTransferDissociation: return 10;
+                case ActivationType.NegativeProtonTransferReaction: return 11;
+                case ActivationType.UltraVioletPhotoDissociation: return 12;
+                case ActivationType.ElectronInducedDissociation: return 13;
+                case ActivationType.ElectronEnergy: return 14;
+                case ActivationType.Infrared: return 15;
+                default: return 0;
+            }
+        }
+
+        /// <summary>
+        /// The documented <c>MSOrderType</c> members, coded for the Rust side: other 0,
+        /// <c>Ms</c> 1, <c>Ms2</c> 2 to <c>Ms10</c> 10, <c>Ng</c> 11, <c>Nl</c> 12, <c>Par</c> 13,
+        /// <c>Any</c> 14.
+        /// </summary>
+        static byte OrderCode(MSOrderType order)
+        {
+            switch (order)
+            {
+                case MSOrderType.Ms: return 1;
+                case MSOrderType.Ms2: return 2;
+                case MSOrderType.Ms3: return 3;
+                case MSOrderType.Ms4: return 4;
+                case MSOrderType.Ms5: return 5;
+                case MSOrderType.Ms6: return 6;
+                case MSOrderType.Ms7: return 7;
+                case MSOrderType.Ms8: return 8;
+                case MSOrderType.Ms9: return 9;
+                case MSOrderType.Ms10: return 10;
+                case MSOrderType.Ng: return 11;
+                case MSOrderType.Nl: return 12;
+                case MSOrderType.Par: return 13;
+                case MSOrderType.Any: return 14;
                 default: return 0;
             }
         }
@@ -359,32 +393,6 @@ namespace AndesThermo
             }
             value = 0;
             return false;
-        }
-
-        static readonly string[] MassFormats = BuildMassFormats();
-
-        static string[] BuildMassFormats()
-        {
-            var formats = new string[16];
-            for (var i = 0; i < formats.Length; i++)
-            {
-                formats[i] = "F" + i.ToString(CultureInfo.InvariantCulture);
-            }
-            return formats;
-        }
-
-        /// <summary>
-        /// A reaction precursor mass as the scan filter text gives it: rounded to the filter's
-        /// mass precision, the number of decimals <c>IScanFilter.ToString</c> writes.
-        /// </summary>
-        static double FilterMass(double mass, int precision)
-        {
-            if (precision < 0 || precision >= MassFormats.Length)
-            {
-                return mass;
-            }
-            var text = mass.ToString(MassFormats[precision], CultureInfo.InvariantCulture);
-            return double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -490,27 +498,21 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// The parts of the scan filter andes reads, as fields: whether the filter text names
-        /// an MSn stage, whether it ends with an <c>mpd@</c> or <c>ecd@</c> token, and the
-        /// reactions it writes, each with its precursor mass at the filter's precision, its
-        /// activation and whether it adds an activation to the reaction before it.
+        /// The scan filter fields andes reads, as the documented members give them: the scan
+        /// power, the mass precision, and per reaction its precursor mass as stored, its
+        /// activation and the index of its unique mass. The Rust side interprets them.
         /// </summary>
         static void WriteFilter(IScanFilter filter, ReadFlags flags, Buffer buffer)
         {
-            int order = (int)filter.MSOrder;
-            var mode = filter.ScanMode;
-            bool quadrupole = mode == ScanModeType.Q1Ms || mode == ScanModeType.Q3Ms;
-            bool printed = !quadrupole && (order >= 2 || order < 0);
-            buffer.Bool(!quadrupole && order >= 2);
-            buffer.Bool(filter.MultiplePhotonDissociation == TriState.On || filter.ElectronCaptureDissociation == TriState.On);
-            int n = printed ? filter.MassCount : 0;
-            int precision = filter.MassPrecision;
+            buffer.Byte(OrderCode(filter.MSOrder));
+            buffer.Int(filter.MassPrecision);
+            int n = filter.MassCount;
             buffer.Int(n);
             for (var i = 0; i < n; i++)
             {
-                buffer.Double(FilterMass(filter.GetMass(i), precision));
-                buffer.Byte(ReactionCode(filter.GetActivation(i)));
-                buffer.Bool(filter.GetIsMultipleActivation(i));
+                buffer.Double(filter.GetMass(i));
+                buffer.Byte(ActivationCode(filter.GetActivation(i)));
+                buffer.Int(filter.IndexToMultipleActivationIndex(i));
             }
             if ((flags & ReadFlags.FilterText) != 0)
             {

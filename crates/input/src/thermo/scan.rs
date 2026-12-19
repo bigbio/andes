@@ -2,7 +2,7 @@
 //! MS level, time, scan window, analyser, FAIMS voltage, precursor, scan filter fields and, when
 //! asked for, the trailer entries andes reads, the peaks and the reporter-region noise.
 
-use super::filter::{Activation, Reaction, ScanFilter};
+use super::filter::{Activation, Order, Reaction, ScanFilter};
 
 /// The peaks of MS1 scans.
 pub(crate) const PEAKS_MS1: i32 = 1;
@@ -308,22 +308,22 @@ fn record(c: &mut Cursor<'_>) -> Result<Result<RawScan, Failed>, Malformed> {
 }
 
 fn scan_filter(c: &mut Cursor<'_>) -> Result<(ScanFilter, Option<String>), Malformed> {
-    let msn = c.flag()?;
-    let trailing_activation = c.flag()?;
-    let n = c.count(10)?;
+    let order = Order(c.u8()?);
+    let precision = c.i32()?;
+    let n = c.count(13)?;
     let mut reactions = Vec::with_capacity(n);
     for _ in 0..n {
         reactions.push(Reaction {
-            mz: c.f64()?,
+            mass: c.f64()?,
             activation: Activation(c.u8()?),
-            multiple: c.flag()?,
+            unique: c.i32()?,
         });
     }
     let text = if c.flag()? { Some(c.text()?) } else { None };
     Ok((
         ScanFilter {
-            msn,
-            trailing_activation,
+            order,
+            precision,
             reactions,
         },
         text,
@@ -372,7 +372,7 @@ mod tests {
             .u8(5);
         w.u8(1).f32(-45.0);
         w.u8(0);
-        w.u8(0).u8(0).i32(0).u8(0);
+        w.u8(1).i32(4).i32(0).u8(0);
         w.i32(-1);
         w.i32(2).f64(400.25).f64(500.5).i32(2).f32(1e5).f32(2e5);
         w.i32(-2);
@@ -395,9 +395,9 @@ mod tests {
             .f64(376.5)
             .u8(1)
             .f64(35.0);
-        w.u8(1).u8(0).i32(2);
-        w.f64(405.5227).u8(1).u8(0);
-        w.f64(375.5128).u8(1).u8(0);
+        w.u8(3).i32(4).i32(2);
+        w.f64(405.5227).u8(1).i32(0);
+        w.f64(375.5128).u8(1).i32(1);
         w.u8(1)
             .text("ITMS + c NSI d Full ms3 405.5227@cid25.00 375.5128@cid35.00");
         w.i32(2)
@@ -427,7 +427,14 @@ mod tests {
         );
         assert_eq!(a.cv, Some(-45.0));
         assert_eq!(a.precursor, None);
-        assert_eq!(a.filter, ScanFilter::default());
+        assert_eq!(
+            a.filter,
+            ScanFilter {
+                order: Order(1),
+                precision: 4,
+                reactions: Vec::new()
+            }
+        );
         assert_eq!((a.trailers.as_ref(), a.noise.as_ref()), (None, None));
         assert_eq!(
             a.peaks,
@@ -452,8 +459,15 @@ mod tests {
             (p.lower, p.target, p.upper, p.energy),
             (374.5, 375.5128, 376.5, 35.0)
         );
-        assert!(b.filter.msn && !b.filter.trailing_activation);
-        assert_eq!(b.filter.reactions.len(), 2);
+        assert_eq!((b.filter.order, b.filter.precision), (Order(3), 4));
+        assert_eq!(
+            b.filter.reactions[1],
+            Reaction {
+                mass: 375.5128,
+                activation: Activation::CID,
+                unique: 1
+            }
+        );
         assert_eq!(b.filter.last_reaction_mz(), Some(375.5128));
         assert!(b.filter_text.as_deref().is_some_and(|t| t.contains("ms3")));
         let trailers = b.trailers.as_ref().expect("trailers were read");

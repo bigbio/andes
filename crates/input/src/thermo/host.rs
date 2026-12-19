@@ -197,13 +197,12 @@ fn start() -> Result<Shim, String> {
     })
 }
 
-/// On MSVC with the dynamic C runtime (Rust's default), the static nethost library from the
-/// SDK is built against the static runtime, so `libcmt` is excluded from the final link and
-/// the two runtimes do not clash.
 #[cfg_attr(
     all(target_env = "msvc", not(target_feature = "crt-static")),
     link(name = "/NODEFAULTLIB:libcmt", kind = "dylib", modifiers = "+verbatim")
 )]
+extern "C" {}
+
 extern "system" {
     /// nethost's locator of the hostfxr library (`nethost.h`), from the static nethost library
     /// that build.rs links from the .NET SDK. `buffer_size` is in characters, the terminating

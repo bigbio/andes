@@ -102,9 +102,10 @@ fn version_key(name: &str) -> Vec<u64> {
 /// build target, with what it needs (`src/thermo/host.rs` declares its locator). On Windows
 /// that is `advapi32` (the registry lookup of the install location; `src/thermo/host.rs`
 /// excludes `libcmt` for the dynamic C runtime); the library is not bundled into the rlib
-/// (`-bundle`), so the final link takes it from the pack folder.
-/// Elsewhere it is the C++ runtime (`libc++` on macOS, `libstdc++` on Linux) that nethost up
-/// to .NET 10 is written against.
+/// (`-bundle`), so the final link takes it from the pack folder. Elsewhere the library is
+/// linked from a copy in `OUT_DIR`, because the pack folder also holds the shared nethost
+/// library, which the macOS linker would take instead. What it needs there is the C++ runtime
+/// (`libc++` on macOS, `libstdc++` on Linux) that nethost up to .NET 10 is written against.
 fn link_nethost() {
     let rid = target_rid();
     let file = if rid.starts_with("win") {
@@ -135,11 +136,16 @@ fn link_nethost() {
         );
     };
     println!("cargo:rerun-if-changed={}", native.join(file).display());
-    println!("cargo:rustc-link-search=native={}", native.display());
     if rid.starts_with("win") {
+        println!("cargo:rustc-link-search=native={}", native.display());
         println!("cargo:rustc-link-lib=static:-bundle=libnethost");
         println!("cargo:rustc-link-lib=advapi32");
     } else {
+        let out_dir = std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR");
+        let out = PathBuf::from(out_dir).join("nethost");
+        std::fs::create_dir_all(&out).expect("create the nethost folder in OUT_DIR");
+        std::fs::copy(native.join(file), out.join(file)).expect("copy libnethost.a to OUT_DIR");
+        println!("cargo:rustc-link-search=native={}", out.display());
         println!("cargo:rustc-link-lib=static=nethost");
         let cxx = if rid.starts_with("osx") {
             "c++"

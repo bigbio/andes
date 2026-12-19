@@ -36,6 +36,13 @@ The `.NET 8` runtime shipped in the release archives is redistributed under the
 MIT License (Microsoft .NET):
   https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
 
+When the license applies: Thermo's RawFileReader license covers only native Thermo
+`.raw` reading. Builds without the `thermo` feature contain no Thermo code, and the
+license does not apply to them. In builds that include it, the license applies when
+you read `.raw` files natively; if you read only mzML, MGF, Bruker `.d` or other
+formats, or convert `.raw` files to mzML with another tool first, you do not use
+RawFileReader.
+
 andes itself and all of its own source code, including the shim, remain under the
 license stated in the repository's LICENSE file. mzML and MGF input do not use
 RawFileReader or .NET in any way.

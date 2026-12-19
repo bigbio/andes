@@ -20,8 +20,9 @@ md-5 = "0.10"
 # of .NET 8 (`net8_0`). hostfxr is located by the static nethost library that build.rs links
 # from the installed .NET SDK, so nothing is downloaded at build time.
 netcorehost = { version = "0.18.0", default-features = false, features = ["net8_0"], optional = true }
-# The folder the shim and Thermo's assemblies are written to when the runtime starts.
-tempfile = { version = "3.10", optional = true }
+# The new folder the shim and Thermo's assemblies are first written to, before it is renamed to
+# the folder of the shim build that later processes reuse (`TempDir::keep` needs 3.20).
+tempfile = { version = "3.20", optional = true }
 timsrust = { version = "0.4.2", default-features = false, features = ["tdf"], optional = true }
 # The `.d` precursor and frame tables (the MS1 m/z calibration) and the
 # parallel MS1 frame decoding; both already in timsrust's dependency tree.

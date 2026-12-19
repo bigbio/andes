@@ -1,9 +1,10 @@
 //! Hosts the .NET runtime once per process and calls the andes Thermo shim through it: open a
 //! .raw file, read a block of scans as one buffer, close the file. The shim and Thermo's
-//! RawFileReader assemblies are embedded in the binary and written to a temporary folder.
+//! RawFileReader assemblies are embedded in the binary and written once to a folder of the
+//! temporary directory named after their contents, which every later process reuses.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use netcorehost::hostfxr::{AssemblyDelegateLoader, FunctionPtr, Hostfxr, ManagedFunctionPtr};
@@ -44,7 +45,7 @@ type ReadFn = extern "system" fn(i64, i32, i32, i32, i32, *mut *mut u8, *mut i64
 type FreeFn = extern "system" fn(*mut u8);
 type CloseFn = extern "system" fn(i64);
 
-/// The shim's entry points, and the folder its files were written to.
+/// The shim's entry points.
 struct Shim {
     open: OpenFn,
     status: StatusFn,
@@ -54,7 +55,6 @@ struct Shim {
     free: FreeFn,
     close: CloseFn,
     _loader: AssemblyDelegateLoader,
-    _files: tempfile::TempDir,
 }
 
 static SHIM: OnceLock<Result<Shim, String>> = OnceLock::new();
@@ -68,23 +68,120 @@ fn shim() -> io::Result<&'static Shim> {
     }
 }
 
-fn start() -> Result<Shim, String> {
-    let files = tempfile::Builder::new()
-        .prefix("andes-thermo-")
-        .tempdir()
-        .map_err(|e| format!("cannot create a folder for the Thermo reader assemblies: {e}"))?;
+/// The 64-bit FNV-1a hash of every embedded file's name, length and bytes: the same for every
+/// binary with the same shim build, and on every platform.
+fn files_key() -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
     for (name, bytes) in FILES {
-        std::fs::write(files.path().join(name), bytes)
+        eat(name.as_bytes());
+        eat(&[0]);
+        eat(&(bytes.len() as u64).to_le_bytes());
+        eat(bytes);
+    }
+    hash
+}
+
+/// The owner a reused folder must have: the user id of a folder this process created, on Unix,
+/// where the temporary directory is shared by all users; on Windows it is per user already.
+#[cfg(unix)]
+fn owner(created: &Path) -> io::Result<Option<u32>> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(Some(std::fs::metadata(created)?.uid()))
+}
+
+#[cfg(not(unix))]
+fn owner(_created: &Path) -> io::Result<Option<u32>> {
+    Ok(None)
+}
+
+/// The name of the folder of this shim build in the temporary directory, with the user id
+/// when there is one.
+fn stable_name(owner: Option<u32>) -> String {
+    match owner {
+        Some(uid) => format!("andes-thermo-{:016x}-{uid}", files_key()),
+        None => format!("andes-thermo-{:016x}", files_key()),
+    }
+}
+
+/// Whether `dir` holds exactly the embedded files and, on Unix, is a real folder of `owner`
+/// that nobody else can write to, so that what the runtime loads from it is what was verified.
+fn usable(dir: &Path, owner: Option<u32>) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if !meta.is_dir() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if owner.is_some_and(|uid| uid != meta.uid()) || meta.mode() & 0o022 != 0 {
+            return false;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = owner;
+    FILES
+        .iter()
+        .all(|(name, bytes)| std::fs::read(dir.join(name)).is_ok_and(|b| b == *bytes))
+}
+
+/// The folder the runtime loads the shim from, in `temp`: the folder of this shim build when
+/// an earlier process left it intact; else the files are written to a new folder of this
+/// process, which is renamed to the build's folder. When another process renamed its own
+/// first, that one is used and this one removed (no process has loaded from it). A folder
+/// that is in the way but not usable is left alone, and this process loads from its own.
+/// Nothing that a running process may have loaded is ever deleted or overwritten.
+fn files_dir(temp: &Path) -> Result<PathBuf, String> {
+    let staging = tempfile::Builder::new()
+        .prefix("andes-thermo-new-")
+        .tempdir_in(temp)
+        .map_err(|e| format!("cannot create a folder for the Thermo reader assemblies: {e}"))?;
+    let owner = owner(staging.path())
+        .map_err(|e| format!("cannot read the Thermo reader assembly folder: {e}"))?;
+    let dir = temp.join(stable_name(owner));
+    if usable(&dir, owner) {
+        return Ok(dir);
+    }
+    for (name, bytes) in FILES {
+        std::fs::write(staging.path().join(name), bytes)
             .map_err(|e| format!("cannot write the Thermo reader assembly {name}: {e}"))?;
     }
+    let staged = staging.keep();
+    match std::fs::rename(&staged, &dir) {
+        Ok(()) => Ok(dir),
+        Err(_) if usable(&dir, owner) => {
+            let _ = std::fs::remove_dir_all(&staged);
+            Ok(dir)
+        }
+        Err(e) => {
+            log::debug!(
+                target: "input",
+                "{} is not usable ({e}); the Thermo reader assemblies load from {}",
+                dir.display(),
+                staged.display()
+            );
+            Ok(staged)
+        }
+    }
+}
+
+fn start() -> Result<Shim, String> {
+    let files = files_dir(&std::env::temp_dir())?;
     let hostfxr = hostfxr_path()
         .and_then(|path| Hostfxr::load_from_path(path).map_err(|e| e.to_string()))
         .map_err(|e| format!("cannot load the .NET host (hostfxr): {e}"))?;
-    let config = pd_path(&files.path().join("AndesThermo.runtimeconfig.json"))?;
+    let config = pd_path(&files.join("AndesThermo.runtimeconfig.json"))?;
     let context = hostfxr
         .initialize_for_runtime_config(config)
         .map_err(|e| format!("cannot start the .NET 8 runtime: {e}"))?;
-    let assembly = pd_path(&files.path().join("AndesThermo.dll"))?;
+    let assembly = pd_path(&files.join("AndesThermo.dll"))?;
     let loader = context
         .get_delegate_loader_for_assembly(assembly)
         .map_err(|e| format!("cannot load the Thermo reader shim: {e}"))?;
@@ -97,7 +194,6 @@ fn start() -> Result<Shim, String> {
         free: function::<FreeFn>(&loader, pdcstr!("Free"))?,
         close: function::<CloseFn>(&loader, pdcstr!("Close"))?,
         _loader: loader,
-        _files: files,
     })
 }
 
@@ -284,7 +380,54 @@ impl Drop for Handle {
 
 #[cfg(test)]
 mod tests {
-    use super::read_result;
+    use super::{files_dir, owner, read_result, stable_name, usable, FILES};
+
+    #[test]
+    fn the_assembly_folder_is_written_once_and_reused_by_later_and_concurrent_starts() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let dirs: Vec<_> = std::thread::scope(|s| {
+            let workers: Vec<_> = (0..8).map(|_| s.spawn(|| files_dir(temp.path()))).collect();
+            workers
+                .into_iter()
+                .map(|w| w.join().expect("thread").expect("folder"))
+                .collect()
+        });
+        let first = &dirs[0];
+        assert!(dirs.iter().all(|d| d == first), "{dirs:?}");
+        assert_eq!(files_dir(temp.path()).expect("folder"), *first);
+        let owner = owner(temp.path()).expect("owner");
+        assert_eq!(*first, temp.path().join(stable_name(owner)));
+        assert!(usable(first, owner));
+        let left: Vec<_> = std::fs::read_dir(temp.path())
+            .expect("list")
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left.len(), 1, "staging folders left behind: {left:?}");
+    }
+
+    #[test]
+    fn a_folder_with_a_changed_file_is_not_reused_or_touched() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let owner = owner(temp.path()).expect("owner");
+        let dir = temp.path().join(stable_name(owner));
+        std::fs::create_dir(&dir).expect("create");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        }
+        for (name, bytes) in FILES {
+            std::fs::write(dir.join(name), bytes).expect("write");
+        }
+        assert!(usable(&dir, owner));
+        std::fs::write(dir.join(FILES[0].0), b"changed").expect("write");
+        assert!(!usable(&dir, owner));
+        let used = files_dir(temp.path()).expect("folder");
+        assert_ne!(used, dir);
+        assert!(usable(&used, owner));
+        assert_eq!(std::fs::read(dir.join(FILES[0].0)).expect("read"), b"changed");
+    }
 
     #[test]
     fn a_failed_read_reports_the_shim_message() {

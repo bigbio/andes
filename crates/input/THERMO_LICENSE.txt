@@ -18,9 +18,9 @@ RawFileReader. Copyright © 2016-2026 by Thermo Fisher Scientific, Inc. All righ
 reserved.
 
 RawFileReader is distributed by Thermo Fisher under **Thermo's own license**
-(reproduced in full below), NOT under andes's open-source license. By building or
-running andes with the `thermo` feature, or by using a release archive that
-includes `.raw` support, you agree to the terms of the RawFileReader license.
+(reproduced in full below), NOT under andes's open-source license. By reading `.raw`
+files natively with andes, you agree to the terms of the RawFileReader license (see
+"When the license applies" below).
 
 Source of the license and of the assemblies:
   https://github.com/thermofisherlsms/RawFileReader

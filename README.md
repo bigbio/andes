@@ -605,12 +605,15 @@ combined with `--glyco` or `--dia`. The reagent syntax, the output files and the
 Pass `--spectrum sample.raw`. Output is identical to the equivalent mzML (checked scan-for-scan
 on a 2.4 GB Orbitrap Astral run). Release archives (macOS x64/arm64, Windows x64, Linux x64)
 bundle a .NET 8 runtime. From source, install the
-[.NET 8 runtime](https://dotnet.microsoft.com/download/dotnet/8.0) and build with rustc ≥ 1.88:
-`RUSTUP_TOOLCHAIN=stable cargo build --release -p andes --features thermo`.
+[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (the build compiles a small
+.NET shim over Thermo's RawFileReader, offline) and build with rustc ≥ 1.88:
+`RUSTUP_TOOLCHAIN=stable cargo build --release -p andes --features thermo`. Running needs only
+the .NET 8 runtime.
 
 andes uses a bundled `dotnet/` next to the binary, else `DOTNET_ROOT` or a system install;
-containers can start from `mcr.microsoft.com/dotnet/runtime:8.0`. RawFileReader is under
-Thermo's license (`crates/input/THERMO_LICENSE.txt`).
+containers can start from `mcr.microsoft.com/dotnet/runtime:8.0`. Thermo's RawFileReader
+assemblies ship in `crates/input/shim/lib/` and are embedded in the binary; they are under
+Thermo's license, which you accept by using `.raw` support (`crates/input/THERMO_LICENSE.txt`).
 
 ## Reading Bruker timsTOF `.d` files
 

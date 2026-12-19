@@ -35,6 +35,10 @@ cfb = { version = "0.14", optional = true }
 [dev-dependencies]
 tempfile = "3.10"
 
+[[example]]
+name = "thermo"
+required-features = ["thermo"]
+
 [features]
 # Native Thermo .raw reading via Thermo's RawFileReader assemblies (shim/lib),
 # through andes's own .NET 8 shim (shim/shim.cs) in a hosted runtime. Optional +

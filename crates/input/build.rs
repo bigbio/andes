@@ -100,10 +100,9 @@ fn version_key(name: &str) -> Vec<u64> {
 
 /// Links the static `nethost` library of the newest apphost pack of the installed SDKs for the
 /// build target, with what it needs (`src/thermo/host.rs` declares its locator). On Windows
-/// that is `advapi32` (the registry lookup of the install location), and, since
-/// `libnethost.lib` is built against the static C runtime, `/NODEFAULTLIB:libcmt` when the
-/// binary uses the dynamic one (Rust's default), so the two C runtimes do not clash; it is
-/// not bundled into the rlib (`-bundle`), so the final link takes it from the pack folder.
+/// that is `advapi32` (the registry lookup of the install location; `src/thermo/host.rs`
+/// excludes `libcmt` for the dynamic C runtime); the library is not bundled into the rlib
+/// (`-bundle`), so the final link takes it from the pack folder.
 /// Elsewhere it is the C++ runtime (`libc++` on macOS, `libstdc++` on Linux) that nethost up
 /// to .NET 10 is written against.
 fn link_nethost() {
@@ -140,13 +139,6 @@ fn link_nethost() {
     if rid.starts_with("win") {
         println!("cargo:rustc-link-lib=static:-bundle=libnethost");
         println!("cargo:rustc-link-lib=advapi32");
-        let crt_static = std::env::var("CARGO_CFG_TARGET_FEATURE")
-            .unwrap_or_default()
-            .split(',')
-            .any(|f| f == "crt-static");
-        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") && !crt_static {
-            println!("cargo:rustc-link-lib=dylib:+verbatim=/NODEFAULTLIB:libcmt");
-        }
     } else {
         println!("cargo:rustc-link-lib=static=nethost");
         let cxx = if rid.starts_with("osx") {

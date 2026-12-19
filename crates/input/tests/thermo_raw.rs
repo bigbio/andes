@@ -79,3 +79,57 @@ fn thermo_raw_chunked_ms1_link_is_consistent() {
     assert!(total_ms2 > 0, "chunked read should emit MS2 spectra");
     assert!(chunks > 0, "chunked read should produce at least one chunk");
 }
+
+#[test]
+fn thermo_raw_filter_fields_answer_as_the_filter_text() {
+    let Some(path) = test_raw_path() else {
+        eprintln!(
+            "skipping thermo_raw_filter_fields_answer_as_the_filter_text: set ANDES_TEST_RAW"
+        );
+        return;
+    };
+    let (compared, mismatches) = input::thermo::filter_field_mismatches(&path).expect("open .raw");
+    assert!(compared > 0, "no scan was compared");
+    assert!(
+        mismatches.is_empty(),
+        "{} of {compared} scans differ:\n{}",
+        mismatches.len(),
+        mismatches
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn thermo_raw_parallel_reads_give_the_scans_of_one_reader() {
+    let Some(path) = test_raw_path() else {
+        eprintln!(
+            "skipping thermo_raw_parallel_reads_give_the_scans_of_one_reader: set ANDES_TEST_RAW"
+        );
+        return;
+    };
+    let summary = |reader: ThermoRawReader| -> Vec<(String, f64, usize, u64)> {
+        reader
+            .map(|s| s.expect("read spectrum"))
+            .map(|s| {
+                let checksum = s
+                    .peaks
+                    .iter()
+                    .map(|&(mz, i)| mz.to_bits() ^ u64::from(i.to_bits()))
+                    .fold(0u64, |a, b| a.wrapping_add(b));
+                (s.title, s.precursor_mz, s.peaks.len(), checksum)
+            })
+            .collect()
+    };
+    let one = summary(ThermoRawReader::open(&path).expect("open .raw"));
+    let four = summary(
+        ThermoRawReader::open(&path)
+            .expect("open .raw")
+            .with_parallel_reads(4),
+    );
+    assert!(!one.is_empty());
+    assert_eq!(one, four);
+}

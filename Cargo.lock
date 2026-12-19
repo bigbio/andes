@@ -969,18 +969,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dotnetrawfilereader-sys"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93e8a6b7baa7128720283bf0667d10297e3d5d78e537ff7cfa07b56a4e89ff2e"
-dependencies = [
- "include_dir",
- "netcorehost",
- "tempfile",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1427,25 +1415,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "include_dir"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "923d117408f1e49d914f1a379a309cffe4f18c05cf4e3d12e613a15fc81bd0dd"
-dependencies = [
- "include_dir_macros",
-]
-
-[[package]]
-name = "include_dir_macros"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7cab85a7ed0bd5f0e76d93846e0147172bed2e2d3f859bcc33a8d9699cad1a75"
-dependencies = [
- "proc-macro2",
- "quote",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1478,13 +1447,13 @@ dependencies = [
  "log",
  "md-5",
  "model",
+ "netcorehost",
  "parquet",
  "quick-xml",
  "rayon",
  "rusqlite",
  "tar",
  "tempfile",
- "thermorawfilereader",
  "thiserror 2.0.18",
  "timsrust",
  "zip 9.4.1",
@@ -2933,18 +2902,6 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "thermorawfilereader"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "515cbeb0de35e3f4dd2b9ab682f37bd613cfde6e38f60d1156986554c695a69c"
-dependencies = [
- "bytemuck",
- "dotnetrawfilereader-sys",
- "flatbuffers",
- "netcorehost",
 ]
 
 [[package]]

@@ -22,8 +22,10 @@ name: Release
 # The Linux archives are built on Ubuntu 22.04 (glibc 2.35), so the binary
 # also runs on distributions older than the newest runner image.
 #
-# Thermo's RawFileReader is redistributed under Thermo's license (see the crate
-# `dotnetrawfilereader-sys`); using the .raw feature constitutes acceptance.
+# Thermo's RawFileReader assemblies (crates/input/shim/lib) are embedded in the
+# thermo binaries and redistributed under Thermo's license, copied in full into
+# THERMO_LICENSE.txt; using the .raw feature constitutes acceptance. Building the
+# thermo targets needs the .NET 8 SDK: build.rs compiles andes's shim over them.
 
 on:
   push:
@@ -87,6 +89,14 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+
+      # The .NET 8 SDK compiles the Thermo shim (crates/input/build.rs); the
+      # runtime bundled further down is what the archive ships.
+      - name: Install .NET 8 SDK
+        if: matrix.thermo
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
 
       - name: Install aarch64-linux cross linker
         if: matrix.linker_pkg != ''

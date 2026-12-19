@@ -74,6 +74,45 @@ jobs:
         # workspace build and test above do not compile it.
         run: cargo test --release -p input -p andes --features andes/sciex
 
+      - name: .NET 8 SDK (thermo feature)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Thermo .raw reader (thermo feature)
+        # The native .raw reader is behind the opt-in `thermo` feature. Selecting `input`
+        # together with `andes/thermo` builds `input` with `thermo`, so its unit tests run
+        # as well as crates/andes/tests/thermo.rs.
+        run: cargo test --release -p input -p andes --features andes/thermo
+
+      - name: Cache the Thermo check file
+        # Keyed on the download URL.
+        id: thermo-raw
+        uses: actions/cache@v4
+        with:
+          path: thermo-check
+          key: thermo-raw-https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/05/PXD022930/20200228_L1_Ag1_5607264_SA_MHCII_IP_JY_40d_24h_rep3.raw
+
+      - name: Download the Thermo check file
+        # A public PRIDE file (PXD022930, Orbitrap Fusion Lumos, 15,932 scans, ~99 MB).
+        if: steps.thermo-raw.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p thermo-check
+          curl -fsSL --retry 5 --retry-delay 10 -o thermo-check/20200228_L1_Ag1_5607264_SA_MHCII_IP_JY_40d_24h_rep3.raw \
+            https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/05/PXD022930/20200228_L1_Ag1_5607264_SA_MHCII_IP_JY_40d_24h_rep3.raw
+
+      - name: Thermo reader on a real .raw
+        # Fails unless the filter fields agree with the filter text, no scan is skipped, four
+        # readers are active and give the spectra of one, and the digest of every MS2 field,
+        # peak and MS1 scan equals the one in test-fixtures/thermo/digests.tsv, so every
+        # platform reads the file identically.
+        shell: bash
+        run: >-
+          cargo run --release -p input --features thermo --example thermo --
+          --digests test-fixtures/thermo/digests.tsv
+          thermo-check/20200228_L1_Ag1_5607264_SA_MHCII_IP_JY_40d_24h_rep3.raw
+
   lint:
     name: Lint (clippy + rustfmt)
     runs-on: ubuntu-latest

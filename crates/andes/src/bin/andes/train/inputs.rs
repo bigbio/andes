@@ -70,15 +70,16 @@ pub(crate) fn load_spectra_for_train(
         Some("raw") => {
             #[cfg(feature = "thermo")]
             {
-                let reader = input::ThermoRawReader::open(path)
+                let mut reader = input::ThermoRawReader::open(path)
                     .map_err(|e| format!("open Thermo .raw {}: {e}", path.display()))?
                     .with_ms_level(Some(2));
-                for item in reader {
+                for item in reader.by_ref() {
                     match item {
                         Ok(s) => spectra.push(s),
                         Err(e) => failed.add(e),
                     }
                 }
+                failed.add_skipped(reader.skipped_count(), reader.skipped_errors());
             }
             #[cfg(not(feature = "thermo"))]
             {

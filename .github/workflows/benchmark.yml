@@ -65,6 +65,7 @@ jobs:
         with:
           shared-key: benchmark
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The .NET 8 SDK compiles the Thermo shim (crates/input/build.rs) and runs it.
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"

@@ -711,26 +711,33 @@ namespace AndesThermo
             return Find(handle)?.Count ?? 0;
         }
 
-        /// <summary>The scan records of <see cref="Reader.ReadScans"/> in native memory; the byte count, or -1 with the error text in <paramref name="output"/>.</summary>
+        /// <summary>
+        /// The scan records of <see cref="Reader.ReadScans"/> in native memory, their byte count in
+        /// <paramref name="length"/>; 0, or -1 with the UTF-8 error text and its byte count there instead.
+        /// </summary>
         [UnmanagedCallersOnly]
-        public static long ReadScans(long handle, int first, int count, int stride, int flags, byte** output)
+        public static int ReadScans(long handle, int first, int count, int stride, int flags, byte** output, long* length)
         {
+            *output = null;
+            *length = 0;
             try
             {
                 var reader = Find(handle) ?? throw new InvalidOperationException("unknown handle");
                 var buffer = reader.ReadScans(first, count, stride, (ReadFlags)flags);
                 *output = buffer.ToNative();
-                return buffer.Length;
+                *length = buffer.Length;
+                return 0;
             }
             catch (Exception e)
             {
                 try
                 {
-                    Native(Encoding.UTF8.GetBytes(e.Message), output);
+                    *length = Native(Encoding.UTF8.GetBytes(e.Message ?? e.GetType().Name), output);
                 }
                 catch
                 {
                     *output = null;
+                    *length = 0;
                 }
                 return -1;
             }

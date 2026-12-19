@@ -40,7 +40,7 @@ type OpenFn = extern "system" fn(*const u8, i32) -> i64;
 type StatusFn = extern "system" fn(i64) -> i32;
 type MessageFn = extern "system" fn(i64, *mut *mut u8) -> i64;
 type CountFn = extern "system" fn(i64) -> i32;
-type ReadFn = extern "system" fn(i64, i32, i32, i32, i32, *mut *mut u8) -> i64;
+type ReadFn = extern "system" fn(i64, i32, i32, i32, i32, *mut *mut u8, *mut i64) -> i32;
 type FreeFn = extern "system" fn(*mut u8);
 type CloseFn = extern "system" fn(i64);
 
@@ -245,27 +245,54 @@ impl Handle {
         let as_i32 =
             |v: usize| i32::try_from(v).map_err(|_| io::Error::other("scan index too large"));
         let mut data = std::ptr::null_mut();
-        let len = (self.shim.read)(
+        let mut len = 0i64;
+        let status = (self.shim.read)(
             self.id,
             as_i32(first)?,
             as_i32(n)?,
             as_i32(stride.max(1))?,
             flags,
             &mut data,
+            &mut len,
         );
-        let bytes = self.shim.take(data, len);
-        if len < 0 {
-            return Err(io::Error::other(format!(
-                "the Thermo reader shim failed to read scans: {}",
-                String::from_utf8_lossy(&bytes)
-            )));
-        }
+        let bytes = read_result(status, self.shim.take(data, len))?;
         decode(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
     }
+}
+
+/// The scan records of a `ReadScans` call that returned `status` with `bytes`, or, for a
+/// nonzero status, the error that carries the shim's message in `bytes`.
+fn read_result(status: i32, bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    if status == 0 {
+        return Ok(bytes);
+    }
+    let message = String::from_utf8_lossy(&bytes);
+    let message = match message.trim() {
+        "" => "no reason given",
+        text => text,
+    };
+    Err(io::Error::other(format!(
+        "the Thermo reader shim failed to read scans: {message}"
+    )))
 }
 
 impl Drop for Handle {
     fn drop(&mut self) {
         (self.shim.close)(self.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_result;
+
+    #[test]
+    fn a_failed_read_reports_the_shim_message() {
+        let e = read_result(-1, b"Scan 17 is corrupt.".to_vec()).unwrap_err();
+        assert!(e.to_string().ends_with(": Scan 17 is corrupt."), "{e}");
+        let e = read_result(-1, Vec::new()).unwrap_err();
+        assert!(e.to_string().ends_with(": no reason given"), "{e}");
+        assert_eq!(read_result(0, vec![1, 2]).unwrap(), vec![1, 2]);
+        assert_eq!(read_result(0, Vec::new()).unwrap(), Vec::<u8>::new());
     }
 }

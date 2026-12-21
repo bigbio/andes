@@ -133,7 +133,7 @@ impl Apexes {
 
     fn iter(&self) -> impl Iterator<Item = usize> + Clone + '_ {
         let last = self.range.end - 1;
-        let tail = ((last - self.range.start) % self.stride != 0).then_some(last);
+        let tail = (!(last - self.range.start).is_multiple_of(self.stride)).then_some(last);
         self.range.clone().step_by(self.stride).chain(tail)
     }
 

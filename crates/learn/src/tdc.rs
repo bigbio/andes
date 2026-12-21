@@ -388,14 +388,14 @@ mod tests {
             let mut scores = Vec::with_capacity(n);
             let mut decoy = Vec::with_capacity(n);
             for _ in 0..n {
-                let d = lcg(&mut st) % 3 == 0;
+                let d = lcg(&mut st).is_multiple_of(3);
                 let u = (lcg(&mut st) % 1_000_000) as f64 / 1_000_000.0;
                 let v = match case {
                     0 => (u * 64.0).round() / 16.0 - if d { 2.5 } else { 0.5 },
                     1 => u * 6.0 - if d { 4.0 } else { 1.0 },
                     _ => {
-                        if lcg(&mut st) % 50 == 0 {
-                            if lcg(&mut st) % 2 == 0 {
+                        if lcg(&mut st).is_multiple_of(50) {
+                            if lcg(&mut st).is_multiple_of(2) {
                                 0.0
                             } else {
                                 -0.0

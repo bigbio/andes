@@ -418,7 +418,7 @@ impl<'a> ScoredSpectrum<'a> {
             .filter(|(_, &rank)| rank != u32::MAX)
             .map(|(&(mz, intensity), &rank)| (rank, mz, intensity))
             .collect();
-        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out.sort_by_key(|a| a.0);
         out
     }
 
@@ -856,10 +856,7 @@ impl<'a> ScoredSpectrum<'a> {
         {
             let mut cache = self.observed_mass_cache.borrow_mut();
             if idx < cache.len() {
-                cache[idx] = match result {
-                    Some(m) => m,
-                    None => f64::INFINITY,
-                };
+                cache[idx] = result.unwrap_or(f64::INFINITY);
             }
         }
 

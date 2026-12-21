@@ -61,7 +61,7 @@ impl Budget {
     pub fn reserve_keeping(&self, bytes: u64, keep: u64) -> bool {
         match self
             .remaining
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |r| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |r| {
                 r.checked_sub(bytes).filter(|&left| left >= keep)
             }) {
             Ok(before) => {
@@ -80,7 +80,7 @@ impl Budget {
         let mut got = 0;
         if let Ok(before) = self
             .remaining
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |r| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |r| {
                 got = r.min(bytes);
                 Some(r - got)
             })

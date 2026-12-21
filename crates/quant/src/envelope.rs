@@ -342,9 +342,9 @@ impl DetectionCounts {
         if !positive(top_share) {
             return;
         }
-        for i in 0..traces[top].len() {
+        for (i, &top_trace) in traces[top].iter().enumerate() {
             let limit = f64::from(index.detection_limit(first + i));
-            let reference = f64::from(traces[top][i]);
+            let reference = f64::from(top_trace);
             if !positive(limit) || reference < REFERENCE_MIN_LIMITS * limit {
                 continue;
             }

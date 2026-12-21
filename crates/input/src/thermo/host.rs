@@ -132,28 +132,52 @@ fn usable(dir: &Path, owner: Option<u32>) -> bool {
         .all(|(name, bytes)| std::fs::read(dir.join(name)).is_ok_and(|b| b == *bytes))
 }
 
-/// Refuses, on Unix, a temporary directory that other users can write to without the sticky
-/// bit: there another user could replace a verified assembly folder before the runtime loads
-/// from it.
+/// The temporary directory with every symbolic link resolved, on Unix, so that the folder
+/// that is checked is the one written to and loaded from.
 #[cfg(unix)]
-fn check_temp(temp: &Path) -> Result<(), String> {
+fn resolved(temp: &Path) -> Result<PathBuf, String> {
+    std::fs::canonicalize(temp)
+        .map_err(|e| format!("cannot resolve the temporary directory {}: {e}", temp.display()))
+}
+
+#[cfg(not(unix))]
+fn resolved(temp: &Path) -> Result<PathBuf, String> {
+    Ok(temp.to_path_buf())
+}
+
+/// Refuses, on Unix, a resolved temporary directory where another user could replace a
+/// verified assembly folder before the runtime loads from it: the directory or one of the
+/// folders above it is writable by other users without the sticky bit, or belongs to a user
+/// other than `owner` and root.
+#[cfg(unix)]
+fn check_temp(temp: &Path, owner: Option<u32>) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
-    let mode = std::fs::metadata(temp)
-        .map_err(|e| format!("cannot read the temporary directory {}: {e}", temp.display()))?
-        .mode();
-    if mode & 0o022 != 0 && mode & 0o1000 == 0 {
-        return Err(format!(
-            "the temporary directory {} is writable by other users and has no sticky bit; \
-             the Thermo reader does not load its assemblies from it. Use a temporary \
-             directory that only you can write to, or one with the sticky bit set",
-            temp.display()
-        ));
+    for dir in temp.ancestors() {
+        let meta = std::fs::symlink_metadata(dir)
+            .map_err(|e| format!("cannot read the folder {}: {e}", dir.display()))?;
+        let mode = meta.mode();
+        let shared = mode & 0o022 != 0 && mode & 0o1000 == 0;
+        let foreign = meta.uid() != 0 && owner.is_some_and(|uid| uid != meta.uid());
+        if shared || foreign {
+            return Err(format!(
+                "{} {}, so another user could replace the Thermo reader assemblies in the \
+                 temporary directory {}; use a temporary directory whose folders only you or \
+                 root can change, or that has the sticky bit",
+                dir.display(),
+                if shared {
+                    "is writable by other users and has no sticky bit"
+                } else {
+                    "belongs to another user"
+                },
+                temp.display()
+            ));
+        }
     }
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn check_temp(_temp: &Path) -> Result<(), String> {
+fn check_temp(_temp: &Path, _owner: Option<u32>) -> Result<(), String> {
     Ok(())
 }
 
@@ -164,13 +188,15 @@ fn check_temp(_temp: &Path) -> Result<(), String> {
 /// that is in the way but not usable is left alone, and this process loads from its own.
 /// Nothing that a running process may have loaded is ever deleted or overwritten.
 fn files_dir(temp: &Path) -> Result<PathBuf, String> {
-    check_temp(temp)?;
+    let temp = resolved(temp)?;
+    let temp = temp.as_path();
     let staging = tempfile::Builder::new()
         .prefix("andes-thermo-new-")
         .tempdir_in(temp)
         .map_err(|e| format!("cannot create a folder for the Thermo reader assemblies: {e}"))?;
     let owner = owner(staging.path())
         .map_err(|e| format!("cannot read the Thermo reader assembly folder: {e}"))?;
+    check_temp(temp, owner)?;
     let dir = temp.join(stable_name(owner));
     if usable(&dir, owner) {
         return Ok(dir);
@@ -415,7 +441,7 @@ impl Drop for Handle {
 
 #[cfg(test)]
 mod tests {
-    use super::{files_dir, owner, read_result, stable_name, usable, FILES};
+    use super::{files_dir, owner, read_result, resolved, stable_name, usable, FILES};
 
     #[test]
     fn the_assembly_folder_is_written_once_and_reused_by_later_and_concurrent_starts() {
@@ -431,7 +457,8 @@ mod tests {
         assert!(dirs.iter().all(|d| d == first), "{dirs:?}");
         assert_eq!(files_dir(temp.path()).expect("folder"), *first);
         let owner = owner(temp.path()).expect("owner");
-        assert_eq!(*first, temp.path().join(stable_name(owner)));
+        let base = resolved(temp.path()).expect("resolve");
+        assert_eq!(*first, base.join(stable_name(owner)));
         assert!(usable(first, owner));
         let left: Vec<_> = std::fs::read_dir(temp.path())
             .expect("list")
@@ -445,7 +472,7 @@ mod tests {
     fn a_folder_with_a_changed_file_is_not_reused_or_touched() {
         let temp = tempfile::tempdir().expect("temp dir");
         let owner = owner(temp.path()).expect("owner");
-        let dir = temp.path().join(stable_name(owner));
+        let dir = resolved(temp.path()).expect("resolve").join(stable_name(owner));
         std::fs::create_dir(&dir).expect("create");
         #[cfg(unix)]
         {
@@ -469,7 +496,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_temporary_directory_others_can_write_needs_the_sticky_bit() {
+    fn a_temporary_directory_and_its_parents_others_can_write_need_the_sticky_bit() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().expect("temp dir");
         let mode = |m| std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(m));
@@ -477,9 +504,17 @@ mod tests {
         let err = files_dir(temp.path()).expect_err("shared without sticky bit");
         assert!(err.contains("no sticky bit"), "{err}");
         assert_eq!(std::fs::read_dir(temp.path()).expect("list").count(), 0);
-        mode(0o1777).expect("mode");
-        assert!(files_dir(temp.path()).is_ok());
+        let inner = temp.path().join("inner");
+        std::fs::create_dir(&inner).expect("create");
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        let err = files_dir(&inner).expect_err("private folder under a shared parent");
+        assert!(err.contains("no sticky bit"), "{err}");
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&inner, &link).expect("symlink");
         mode(0o700).expect("mode");
+        let used = files_dir(&link).expect("folder through a link");
+        assert!(used.starts_with(resolved(&inner).expect("resolve")), "{used:?}");
+        mode(0o1777).expect("mode");
         assert!(files_dir(temp.path()).is_ok());
     }
 

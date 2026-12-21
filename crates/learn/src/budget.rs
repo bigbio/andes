@@ -58,10 +58,14 @@ impl Budget {
         &self.spill_dir
     }
 
+    #[allow(
+        deprecated,
+        reason = "try_update is the new name but is stable only since 1.95, above the 1.89 MSRV"
+    )]
     pub fn reserve_keeping(&self, bytes: u64, keep: u64) -> bool {
         match self
             .remaining
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |r| {
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |r| {
                 r.checked_sub(bytes).filter(|&left| left >= keep)
             }) {
             Ok(before) => {
@@ -76,11 +80,15 @@ impl Budget {
         self.reserve_keeping(bytes, 0)
     }
 
+    #[allow(
+        deprecated,
+        reason = "try_update is the new name but is stable only since 1.95, above the 1.89 MSRV"
+    )]
     pub fn take_up_to(&self, bytes: u64) -> u64 {
         let mut got = 0;
         if let Ok(before) = self
             .remaining
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |r| {
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |r| {
                 got = r.min(bytes);
                 Some(r - got)
             })

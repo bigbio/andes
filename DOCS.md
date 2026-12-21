@@ -61,7 +61,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--print-config` (advanced) (command line only) | path | *(off)* | — | Write the resolved settings as a config file that reproduces the run, then exit FILE, or `-` for stdout. Nothing is searched. Replay with --config FILE. | — |
 | `--sdrf` | path | *(off)* | — | SDRF-Proteomics file: data files, protease, modifications, tolerance and labels Reads `comment[data file]` (looked up next to the SDRF), the cleavage agents, the modification parameters, the precursor mass tolerance and `comment[label]` (label free -> --lfq, TMT / iTRAQ -> --tmt with the smallest plex holding the labels, SILAC and dimethyl -> --label). A value on the command line or in --config wins. Rows must agree on these settings. The fragment tolerance is not applied (andes measures each run's), and the dissociation method is checked against the files. DOCS.md §1b, SDRF input. | — |
 | `--spectrum` | path | *(required)* | — | Spectrum file: mzML, MGF, Thermo .raw or Bruker .d; repeat for several runs The reader follows the file extension. Several files are searched into one PIN. | `Java -s <FILE>` |
-| `--database` | path | *(required)* | — | Protein database: FASTA, or UniProt XML (.xml); either may be gzipped Target sequences only: andes generates the decoys (--decoy-strategy), unless it is the target + decoy FASTA of `andes database`, whose decoys are searched as written. A UniProt XML database searches like the UniProt FASTA and also carries annotated modification sites (used by `restrict_to: annotated` modifications) and the entries of the Database variants options. | `Java -d <FILE>` |
+| `--database` | path | *(required)* | — | Protein database: FASTA (.fa/.fasta), UniProt XML (.xml), PEFF (.peff), or a pgatk protein variation graph directory FASTA and UniProt XML may be gzipped. Target sequences only: andes generates the decoys (--decoy-strategy), unless it is the target + decoy FASTA of `andes database`, whose decoys are searched as written. A UniProt XML database searches like the UniProt FASTA and also carries annotated modification sites (used by `restrict_to: annotated` modifications) and the entries of the Database variants options. A PEFF file and a pgatk schema-v1 protein variation graph directory add their variants/sites through the same annotation pipeline. | `Java -d <FILE>` |
 | `--output-pin` | path | *(required unless --rescore)* | — | Percolator PIN output (required unless --rescore is given) | `Java -o <FILE> (when -outputFormat pin)` |
 | `--output-tsv` | path | *(off)* | — | Tab-separated PSM report | `Java -outputFormat 1 with output path` |
 | `--output-parquet` | path | *(off)* | — | QPX .idparquet bundle directory (quantms-compatible) Writes psms.parquet, proteins.parquet, protein_groups.parquet (empty) and search_params.parquet, and with --tmt, --lfq or --label quantms.feature.parquet. | — |
@@ -102,8 +102,8 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--uniprot-chains` (advanced) | — | *(off)* | — | UniProt XML: also search each mature chain or peptide whose ends differ from the precursor's A chain is what remains after a signal peptide, propeptide or transit peptide is removed. Only the peptides at the new termini are added; they are protein-terminal there, so protein-terminal modifications apply. Grows the search space. | — |
 | `--uniprot-evidence` (advanced) | — | `experimental` | `experimental \| curated \| any` | UniProt XML: least evidence of a variant, annotated site or chain that is used | — |
 | `--annotations` (advanced) | path | *(off)* | — | Annotation file (<name>.annotations.parquet) of variants, sites and chains; repeatable Claims about the database's reference proteins from any source, one row per claim: sequence edits become variant entries, chains become chain entries and sites are added to the reference, as from a UniProt XML database. Several files are merged by content. Columns: DOCS.md. | — |
-| `--graph-max-alterations` (advanced) | count | `1` | `1..8` | Maximum cis alterations combined per sample haplotype when --database is a pgatk graph A pgatk protein variation graph directory is accepted as --database. 1 searches single alterations only; 2..=8 also materialises non-overlapping phased combinations from carriers.parquet for the same (sample, phase_set, haplotype). | — |
-| `--knockoffs` (advanced) | count | `4` | — | Knockoff entries per single-residue variant, which estimate the variant FDR (0: none) For --uniprot-variants and --annotations variants. A knockoff is the same substitution at another position holding the same residue, in a matched sequence context and at least 10 residues from every known variant: almost certainly absent from the sample, it fits a mass coincidence or an isotope error as well as the real variant. The knockoffs accepted per substitution class estimate how many accepted variant PSMs are false, and with --rescore variant PSMs get a q-value from that estimate too. A variant PSM is accepted only when its variant has a knockoff; knockoff PSMs are never reported. With 0, variant PSMs get the class FDR only. | — |
+| `--graph-max-alterations` (advanced) | count | `1` | `1..8` | Maximum cis alterations combined per sample haplotype when --database is a pgatk graph A pgatk protein variation graph directory is accepted as --database. 1 searches single alterations only; 2..=8 also materialises non-overlapping phased combinations from carriers.parquet for the same (sample, phase_set, haplotype), limited to alterations whose combined reference span can fit one peptide (50 residues). Phased combinations, indels, MNVs and frameshifts have no single-residue-substitution knockoffs: under --rescore they are only accepted with --knockoffs 0; with knockoffs enabled their q-value is 1.0. | — |
+| `--knockoffs` (advanced) | count | `4` | — | Knockoff entries per single-residue variant, which estimate the variant FDR (0: none) For --uniprot-variants, --annotations and graph variants. A knockoff is the same substitution at another position holding the same residue, in a matched sequence context and at least 10 residues from every known variant: almost certainly absent from the sample, it fits a mass coincidence or an isotope error as well as the real variant. The knockoffs accepted per substitution class estimate how many accepted variant PSMs are false, and with --rescore variant PSMs get a q-value from that estimate too. A variant PSM is accepted only when its variant has a knockoff; knockoff PSMs are never reported. Phased graph combinations, indels, MNVs and frameshifts have no single-residue knockoffs: with knockoffs enabled they are not accepted under --rescore. With 0, variant PSMs get the class FDR only. | — |
 
 ### FDR
 
@@ -519,19 +519,34 @@ entrapment FDP.
 `--database` also accepts a pgatk schema-v1 protein variation graph directory: a
 `metadata.json` plus Parquet tables `proteins`, `alterations`, `origins`, `samples`,
 `carriers` and `sites`. andes keys canonical entries by the graph's unique `protein_id`
-(the `accession` column is not unique), verifies every alteration against the reference
-sequence, and materialises one `Variant` entry per alteration. `EntryOrigin.family` is the
+(the `accession` column is not unique), verifies every alteration against the raw graph
+sequence, and materialises one `Variant` entry per alteration. Canonical sequences are
+uppercased and trailing `*` stop markers stripped, exactly as `FastaReader` loads a FASTA
+protein, and a non-empty `proteins.sequence_md5` is checked against the raw sequence before
+it is recomputed on the normalized sequence. Alterations containing `*` (`stop_gained`,
+`stop_lost` anchored on the terminal `*`, and `frameshift` ending in `*`) truncate the
+variant protein at the first `*` instead of being dropped. `EntryOrigin.family` is the
 canonical `protein_id`, so protein inference, the proteoform table and the class FDR attach
-variant peptides to their canonical protein.
+variant peptides to their canonical protein. Explicit non-carrier genotypes (`0/0`, `0|0`,
+`./.`, `.|.`, `.`, or an empty genotype) are left out of provenance and phased
+combinations; a carrier row with a missing (`NULL`) genotype is treated as a carrier of
+unknown genotype and gets `PriorTier::Sample`.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--graph-max-alterations` | 1..8 | `1` | With a graph database, also materialise non-overlapping phased combinations from `carriers.parquet` for each `(sample, phase_set, haplotype)`. Frameshift/stop-gain/stop-loss alterations terminate a haplotype, as in pgatk's `export-fasta`. The search space grows faster than the single-alteration database. |
+| `--graph-max-alterations` | 1..8 | `1` | With a graph database, also materialise non-overlapping phased combinations from `carriers.parquet` for each `(sample, phase_set, haplotype)`. Frameshift/stop-gain/stop-loss alterations terminate a haplotype, as in pgatk's `export-fasta`, including a substitution whose `alt_aa` is `*`. Only combinations whose combined reference span is at most 50 residues are kept, and enumeration is capped at 100,000 combinations per haplotype (with a warning when truncated). The search space grows faster than the single-alteration database. |
 
 The graph's `sites.parquet` is schema-v1 reserved and empty; andes logs its row count but
 does not yet map those names to modification masses. With `--rescore`, the retained
 explanations of each spectrum are rescored with the MS2/RT features in the PIN, and
-target-decoy competition keeps the best rescored explanation per spectrum.
+target-decoy competition keeps the best rescored explanation per `(scan, precursor mass)`.
+On charge-unspecified DDA spectra (for example an MGF without a charge), rows at different
+tried charges currently have different `ExpMass` values and therefore do not compete across
+charges. Phased combinations, indels, MNVs and frameshifts have no single-residue-substitution
+knockoffs: with knockoffs enabled (the default `--knockoffs 4`) their q-value is 1.0 under
+`--rescore`; pass `--knockoffs 0` to leave them to the class FDR alone. Single-residue
+substitutions from the graph can receive knockoffs through the same claim pipeline as
+UniProt/annotation variants.
 With a graph database, decoys are generated by andes from the **materialised target
 proteins** (reference entries, single alterations and, with `--graph-max-alterations`,
 phased combinations), not from the graph tables directly. All four pgatk

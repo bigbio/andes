@@ -67,6 +67,9 @@ pub(crate) fn load_search_database(
     if let Some(stats) = &annotations {
         log_claims("Annotations", stats);
     }
+    if let Some(graph) = &loaded.graph {
+        log_claims("Graph", &graph.annotations);
+    }
     if site_knockoffs.knockoffs > 0 {
         log::info!(
             target: "site-claims",
@@ -91,8 +94,14 @@ pub(crate) fn load_search_database(
                 (cli.db.uniprot_chains, "--uniprot-chains"),
             ] {
                 if set {
+                    let kind = match loaded.format {
+                        input::DatabaseFormat::Fasta => "a FASTA database",
+                        input::DatabaseFormat::Peff => "a PEFF database",
+                        input::DatabaseFormat::ProteinGraph => "a pgatk protein graph",
+                        input::DatabaseFormat::UniProtXml => "a UniProt XML database",
+                    };
                     log::warn!(target: "search",
-                        "{flag} needs a UniProt XML database (*.xml[.gz]); {} is FASTA, \
+                        "{flag} needs a UniProt XML database (*.xml[.gz]); {} is {kind}, \
                          so it does nothing.",
                         database_path.display()
                     );

@@ -433,13 +433,27 @@ fn claim_of(row: &Row, reference: &Protein) -> Result<Annotation, &'static str> 
         if rf.as_bytes() != &seq[s..e] {
             return Err("edit ref does not match the reference");
         }
-        if !alt.bytes().all(|c| c.is_ascii_uppercase()) {
+        let alt = alt.as_bytes();
+        if let Some(star) = alt.iter().position(|&b| b == b'*') {
+            if !alt[..star].iter().all(|b| b.is_ascii_uppercase()) {
+                return Err("edit alt is not a residue string");
+            }
+            // A stop codon truncates the variant protein at the first `*`:
+            // replace everything from the edit start with the prefix before it.
+            edits.push(Edit {
+                start: *start,
+                end: seq.len() as u32,
+                alt: alt[..star].to_vec(),
+            });
+            break;
+        }
+        if !alt.iter().all(|b| b.is_ascii_uppercase()) {
             return Err("edit alt is not a residue string");
         }
         edits.push(Edit {
             start: *start,
             end: *end,
-            alt: alt.as_bytes().to_vec(),
+            alt: alt.to_vec(),
         });
     }
     if edits.windows(2).any(|w| w[1].start < w[0].end) {

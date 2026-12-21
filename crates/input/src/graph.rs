@@ -19,6 +19,7 @@ use crate::annotations::{add_claims, sequence_md5, tier_of, AnnotationLoadStats,
 use crate::database::{DatabaseError, DatabaseFormat, LoadedDatabase};
 use crate::uniprot::UniProtOptions;
 
+use tables::is_carrier;
 pub(crate) use tables::{GraphCarrier, GraphOrigin};
 
 /// Options used when materialising a pgatk graph into an andes database.
@@ -50,6 +51,7 @@ pub struct GraphLoadStats {
     pub carriers: usize,
     pub combinations: usize,
     pub identity_alterations: usize,
+    pub missing_protein_skips: usize,
     pub sites: usize,
     pub annotations: AnnotationLoadStats,
 }
@@ -86,6 +88,14 @@ pub enum GraphError {
     UnsupportedSchema { found: u32 },
     #[error("duplicate graph protein_id {0}")]
     DuplicateProtein(String),
+    #[error(
+        "graph protein {protein_id}: sequence_md5 {recorded} does not match the sequence ({computed})"
+    )]
+    SequenceMd5 {
+        protein_id: String,
+        recorded: String,
+        computed: String,
+    },
     #[error(transparent)]
     Annotations(#[from] crate::annotations::AnnotationsError),
 }
@@ -148,7 +158,24 @@ pub fn load_graph(
         if by_id.contains_key(&protein.protein_id) {
             return Err(GraphError::DuplicateProtein(protein.protein_id.clone()));
         }
-        let sequence = protein.sequence.as_bytes().to_vec();
+        if !protein.sequence_md5.trim().is_empty() {
+            let computed = sequence_md5(protein.sequence.as_bytes());
+            if !protein.sequence_md5.trim().eq_ignore_ascii_case(&computed) {
+                return Err(GraphError::SequenceMd5 {
+                    protein_id: protein.protein_id.clone(),
+                    recorded: protein.sequence_md5.clone(),
+                    computed,
+                });
+            }
+        }
+        let mut sequence: Vec<u8> = protein
+            .sequence
+            .bytes()
+            .map(|b| b.to_ascii_uppercase())
+            .collect();
+        while sequence.last() == Some(&b'*') {
+            sequence.pop();
+        }
         let md5 = sequence_md5(&sequence);
         md5s.insert(protein.protein_id.clone(), md5);
         by_id.insert(protein.protein_id.clone(), db.proteins.len());
@@ -163,27 +190,39 @@ pub fn load_graph(
     let origins = tables::origins_by_alteration(&tables.origins);
     let carriers = tables::carriers_by_alteration(&tables.carriers);
     let mut rows = Vec::new();
+    let mut missing_protein_skips = 0usize;
     for alteration in &tables.alterations {
+        let Some(&protein_idx) = by_id.get(&alteration.protein_id) else {
+            if alteration.kind != "identity" {
+                missing_protein_skips += 1;
+            }
+            continue;
+        };
         if alteration.kind == "identity" {
             continue;
         }
         let Some(md5) = md5s.get(&alteration.protein_id) else {
             continue;
         };
+        let raw = tables.proteins[protein_idx].sequence.as_str();
+        let canonical = &db.proteins[protein_idx].sequence;
+        let (start, end, ref_aa, alt_aa) = normalize_graph_edit(
+            raw,
+            canonical,
+            alteration.start,
+            alteration.end,
+            &alteration.ref_aa,
+            &alteration.alt_aa,
+        );
         let (source, tier) = provenance(
-            origins.get(&alteration.alteration_id),
-            carriers.get(&alteration.alteration_id),
+            origins.get(alteration.alteration_id.as_str()),
+            carriers.get(alteration.alteration_id.as_str()),
         );
         rows.push(Row {
             id: alteration.alteration_id.clone(),
             reference: alteration.protein_id.clone(),
             md5: md5.clone(),
-            edits: vec![(
-                alteration.start,
-                alteration.end,
-                alteration.ref_aa.clone(),
-                alteration.alt_aa.clone(),
-            )],
+            edits: vec![(start, end, ref_aa, alt_aa)],
             mods: Vec::new(),
             processing: None,
             source,
@@ -192,11 +231,18 @@ pub fn load_graph(
     }
 
     let combinations = if options.max_alterations >= 2 {
-        combinations::phased_rows(&tables, &md5s, options.max_alterations)?
+        let canonical: HashMap<&str, &[u8]> = tables
+            .proteins
+            .iter()
+            .zip(&db.proteins)
+            .map(|(protein, entry)| (protein.protein_id.as_str(), entry.sequence.as_slice()))
+            .collect();
+        combinations::phased_rows(&tables, &md5s, &canonical, options.max_alterations)?
     } else {
         Vec::new()
     };
     let combination_count = combinations.len();
+    let single_claims = rows.len();
     rows.extend(combinations);
 
     let mut annotations = AnnotationLoadStats::default();
@@ -205,7 +251,6 @@ pub fn load_graph(
         .iter()
         .filter(|alteration| alteration.kind == "identity")
         .count();
-    let mutations = rows.len();
     add_claims(rows, &mut db, options.knockoffs, &mut annotations)?;
 
     let graph = GraphLoadStats {
@@ -217,23 +262,67 @@ pub fn load_graph(
         carriers: tables.carriers.len(),
         combinations: combination_count,
         identity_alterations,
+        missing_protein_skips,
         sites: tables.sites,
         annotations,
     };
     log::info!(
         target: "database",
         "Loaded protein graph: {} proteins, {} alterations, {} origins, {} carriers, \
-         {} phased combinations ({} single claims, {} dropped); {} sites not mapped",
+         {} phased combinations ({} single claims, {} alterations skipped for missing protein); \
+         {} sites not mapped",
         graph.proteins,
         graph.alterations,
         graph.origins,
         graph.carriers,
         graph.combinations,
-        mutations,
-        graph.identity_alterations,
+        single_claims,
+        graph.missing_protein_skips,
         graph.sites
     );
     Ok((db, graph))
+}
+
+/// Map a pgatk graph edit (coordinates on the raw `proteins.parquet` sequence, which can carry
+/// trailing `*` stop markers) onto the normalized andes reference sequence (uppercase, trailing
+/// `*` removed, as `FastaReader` loads a FASTA protein).
+pub(super) fn normalize_graph_edit(
+    raw_sequence: &str,
+    canonical: &[u8],
+    start: u32,
+    end: u32,
+    ref_aa: &str,
+    alt_aa: &str,
+) -> (u32, u32, String, String) {
+    let raw_len = raw_sequence.len();
+    let canonical_len = canonical.len();
+    let s = start as usize;
+    let e = end as usize;
+    let ref_upper = ref_aa.to_ascii_uppercase();
+    let mut alt_upper = alt_aa.to_ascii_uppercase();
+    let raw = raw_sequence.as_bytes();
+    let ref_matches = s <= e
+        && e <= raw_len
+        && raw[s..e].len() == ref_upper.len()
+        && raw[s..e]
+            .iter()
+            .zip(ref_upper.as_bytes())
+            .all(|(a, b)| a.to_ascii_uppercase() == *b);
+    if !ref_matches {
+        // Leave the edit for claim_of to reject with its standard diagnostic.
+        return (start, end, ref_upper, alt_upper);
+    }
+    if let Some(star) = alt_upper.find('*') {
+        // A stop codon truncates the variant protein at its first `*`.
+        alt_upper.truncate(star);
+        let s = s.min(canonical_len);
+        let new_ref = String::from_utf8_lossy(&canonical[s..]).into_owned();
+        return (s as u32, canonical_len as u32, new_ref, alt_upper);
+    }
+    let s = s.min(canonical_len);
+    let e = e.min(canonical_len);
+    let new_ref = String::from_utf8_lossy(&canonical[s..e]).into_owned();
+    (s as u32, e as u32, new_ref, alt_upper)
 }
 
 fn protein_description(protein: &tables::GraphProtein) -> String {
@@ -255,8 +344,8 @@ fn protein_description(protein: &tables::GraphProtein) -> String {
 }
 
 fn provenance(
-    origins: Option<&Vec<GraphOrigin>>,
-    carriers: Option<&Vec<GraphCarrier>>,
+    origins: Option<&Vec<&GraphOrigin>>,
+    carriers: Option<&Vec<&GraphCarrier>>,
 ) -> (String, PriorTier) {
     let mut sources = BTreeSet::new();
     let mut samples = BTreeSet::new();
@@ -276,13 +365,14 @@ fn provenance(
     }
     if let Some(carriers) = carriers {
         for carrier in carriers {
+            if !is_carrier(carrier.genotype.as_deref()) {
+                continue;
+            }
             samples.insert(carrier.sample_id.clone());
-            tier = tier.min(tier_of(
-                carrier.genotype.as_deref().unwrap_or_default(),
-                None,
-                "",
-                "",
-            ));
+            tier = tier.min(match carrier.genotype.as_deref().map(str::trim) {
+                Some(g) if !g.is_empty() => tier_of(g, None, "", ""),
+                _ => PriorTier::Sample,
+            });
         }
     }
     let mut source = if sources.is_empty() {
@@ -317,21 +407,51 @@ mod tests {
     }
 
     #[test]
+    fn normalize_handles_terminal_stop_loss_with_and_without_a_stop() {
+        let raw = b"MPEPTIDEA";
+        for alt in ["Q", "Q*"] {
+            let (start, end, ref_aa, alt_aa) =
+                normalize_graph_edit("MPEPTIDEA*", raw, 9, 10, "*", alt);
+            assert_eq!(
+                (start, end, ref_aa.as_str(), alt_aa.as_str()),
+                (9, 9, "", "Q")
+            );
+        }
+    }
+
+    #[test]
+    fn normalize_truncates_at_the_first_stop_codon() {
+        let raw = b"MPEPTIDEA";
+        let (start, end, ref_aa, alt_aa) = normalize_graph_edit("MPEPTIDEA*", raw, 8, 9, "A", "*");
+        assert_eq!(
+            (start, end, ref_aa.as_str(), alt_aa.as_str()),
+            (8, 9, "A", "")
+        );
+        let (start, end, ref_aa, alt_aa) = normalize_graph_edit("MPEPTIDEA*", raw, 4, 5, "T", "Q*");
+        assert_eq!(
+            (start, end, ref_aa.as_str(), alt_aa.as_str()),
+            (4, 9, "TIDEA", "Q")
+        );
+    }
+
+    #[test]
     fn provenance_keeps_sources_and_samples() {
-        let origins = vec![GraphOrigin {
+        let origins = [GraphOrigin {
             alteration_id: "a".into(),
             source_database: Some("VCF".into()),
             population_af: Some(0.02),
             evidence: None,
             clinical_significance: None,
         }];
-        let carriers = vec![GraphCarrier {
+        let carrier = GraphCarrier {
             alteration_id: "a".into(),
             sample_id: "S1".into(),
             genotype: Some("0/1".into()),
             phase_set: None,
             haplotype: None,
-        }];
+        };
+        let carriers = vec![&carrier];
+        let origins = vec![&origins[0]];
         let (source, tier) = provenance(Some(&origins), Some(&carriers));
         assert!(source.contains("VCF"));
         assert!(source.contains("S1"));

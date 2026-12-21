@@ -288,19 +288,28 @@ andes --spectrum spectra.mzML --database human.fasta \
 **Protein variation graphs.** `--database graph_dir` accepts a pgatk schema-v1 protein
 variation graph (Parquet tables plus `metadata.json`). Canonical entries are keyed by the
 graph's `protein_id`, every alteration becomes a variant entry, and variant peptides are
-attached to that canonical family for inference and reporting. `--graph-max-alterations
-2..8` additionally materialises phased, non-overlapping combinations from the graph's
-carriers. With `--rescore`, every retained explanation of a spectrum (reference, variant,
-PTM or open-shift) is scored by the native rescoring engine, which includes the MS2/RT
-features, and target-decoy competition keeps the best rescored explanation per spectrum.
-Decoys are generated from the materialised graph proteins; `--decoy-strategy
-protein-reverse|protein-shuffle|decoypyrat|pgdbdeep` selects the four pgatk algorithms
-byte-for-byte, and `--decoy-strategy none` consumes a prebuilt target+decoy FASTA.
-Details: [`DOCS.md` §1a](DOCS.md#protein-variation-graph-databases).
+attached to that canonical family for inference and reporting. Canonical sequences are
+uppercased and trailing `*` stop markers stripped, as for FASTA; alterations containing `*`
+(`stop_gained`, `stop_lost`, `frameshift`) truncate the variant at the first `*`.
+`--graph-max-alterations 2..8` additionally materialises phased, non-overlapping
+combinations from the graph's carriers (non-carrier genotypes such as `0/0`, `0|0` and
+`./.` are skipped), bounded to a 50-residue reference span and 100,000 combinations per
+haplotype so distant alterations do not create peptide-spanning artefacts. With
+`--rescore`, every retained explanation of a spectrum (reference, variant, PTM or
+open-shift) is scored by the native rescoring engine, which includes the MS2/RT features,
+and target-decoy competition keeps the best rescored explanation per `(scan, precursor
+mass)`; on spectra without a recorded charge, rows at different tried charges have
+different precursor masses and do not compete. Phased combinations, indels, MNVs and
+frameshifts have no single-residue-substitution knockoffs, so with the default
+`--knockoffs 4` their q-value is 1.0 under `--rescore`; pass `--knockoffs 0` to leave them
+to the class FDR. Decoys are generated from the materialised graph proteins;
+`--decoy-strategy protein-reverse|protein-shuffle|decoypyrat|pgdbdeep` selects the four
+pgatk algorithms byte-for-byte, and `--decoy-strategy none` consumes a prebuilt
+target+decoy FASTA. Details: [`DOCS.md` §1a](DOCS.md#protein-variation-graph-databases).
 
 ```bash
 andes --spectrum spectra.mzML --database graph_dir \
-  --graph-max-alterations 2 --rescore --output-pin out.pin
+  --graph-max-alterations 2 --knockoffs 0 --rescore --output-pin out.pin
 ```
 
 **Site claims (experimental).** Annotated modification sites are checked against knockoff
@@ -470,7 +479,8 @@ same mistakes.
 
 **How it works.**
 1. **Knockoff entries.** Each single-residue variant X→Y of a canonical sequence, from
-   `--uniprot-variants` or `--annotations`, gets up to `--knockoffs` (default 4) knockoff entries. A knockoff is the same
+   `--uniprot-variants`, `--annotations` or a pgatk graph database, gets up to `--knockoffs`
+   (default 4) knockoff entries. A knockoff is the same
    substitution at another position of the same sequence that holds X, where:
    - the next residue matches: the same residue when X is N, Q, K or R or either next residue is
      P or G, otherwise the same residue class;
@@ -568,9 +578,10 @@ reported at `--proteoform-fdr 0.05`.
 
 **Limits.**
 - About 30% of single-residue variants can be given a knockoff, so most variants are not reported.
-- Multi-residue variants, indels, isoform-borne variants, isoforms and mature chains get no
-  knockoffs. Variant-class PSMs of those are not accepted while knockoffs are on; isoform and
-  chain PSMs keep the class FDR.
+- Multi-residue variants, phased protein-graph combinations, MNVs, indels, isoform-borne
+  variants, isoforms and mature chains get no knockoffs. Variant-class PSMs of those are not
+  accepted while knockoffs are on; pass `--knockoffs 0` to leave them to the class FDR alone.
+  Isoform and chain PSMs keep the class FDR.
 - The calibration is measured on one genotyped dataset with low-resolution MS2. Small counts
   make the deamidation- and oxidation-like classes the least certain.
 

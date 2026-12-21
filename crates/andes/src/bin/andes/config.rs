@@ -273,11 +273,17 @@ pub fn apply_db(
     set!("uniprot_chains", uniprot_chains, cfg.io.uniprot_chains);
     set!("annotations", annotations, cfg.io.annotations);
     set!("knockoffs", knockoffs, cfg.io.knockoffs);
-    set!(
-        "graph_max_alterations",
-        graph_max_alterations,
-        cfg.io.graph_max_alterations
-    );
+    if let Some(v) = &cfg.io.graph_max_alterations {
+        if !cli_set(m, "graph_max_alterations") {
+            if !(1..=8).contains(v) {
+                return Err(format!(
+                    "io.graph_max_alterations must be between 1 and 8 (got {v})"
+                ));
+            }
+            db.graph_max_alterations = *v;
+            src.record_config("graph_max_alterations", &cfg.written);
+        }
+    }
     set_parsed!(
         "uniprot_evidence",
         uniprot_evidence,
@@ -608,6 +614,30 @@ glyco:
                 "{old} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn graph_max_alterations_is_validated_from_yaml() {
+        for bad in [0u8, 9u8] {
+            let e = applied(&format!("io:\n  graph_max_alterations: {bad}\n"), &[]).unwrap_err();
+            assert!(
+                e.contains("graph_max_alterations") && e.contains("between 1 and 8"),
+                "bad graph_max_alterations={bad}: {e}"
+            );
+        }
+        for good in [1u8, 8u8] {
+            let a = applied(&format!("io:\n  graph_max_alterations: {good}\n"), &[]).unwrap();
+            assert_eq!(a.db.graph_max_alterations, good);
+        }
+        let a = applied(
+            "io:\n  graph_max_alterations: 0\n",
+            &["--graph-max-alterations", "2"],
+        )
+        .unwrap();
+        assert_eq!(
+            a.db.graph_max_alterations, 2,
+            "the command line wins over YAML"
+        );
     }
 
     #[test]

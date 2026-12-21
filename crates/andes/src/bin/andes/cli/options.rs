@@ -126,23 +126,29 @@ pub(crate) struct DatabaseArgs {
 
     /// Maximum cis alterations combined per sample haplotype when --database is a pgatk graph
     ///
-    /// A pgatk protein variation graph directory is accepted as --database. 1 searches
-    /// single alterations only; 2..=8 also materialises non-overlapping phased
-    /// combinations from carriers.parquet for the same (sample, phase_set, haplotype).
+    /// A pgatk protein variation graph directory is accepted as --database. 1 searches single
+    /// alterations only; 2..=8 also materialises non-overlapping phased combinations from
+    /// carriers.parquet for the same (sample, phase_set, haplotype), limited to alterations
+    /// whose combined reference span can fit one peptide (50 residues). Phased combinations,
+    /// indels, MNVs and frameshifts have no single-residue-substitution knockoffs: under
+    /// --rescore they are only accepted with --knockoffs 0; with knockoffs enabled their
+    /// q-value is 1.0.
     #[arg(long, value_name = "N", default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=8),
           hide_short_help = true, help_heading = H_DATABASE)]
     pub(crate) graph_max_alterations: u8,
 
     /// Knockoff entries per single-residue variant, which estimate the variant FDR (0: none)
     ///
-    /// For --uniprot-variants and --annotations variants. A knockoff is the same
+    /// For --uniprot-variants, --annotations and graph variants. A knockoff is the same
     /// substitution at another position holding the same residue, in a matched sequence
     /// context and at least 10 residues from every known variant: almost certainly absent
     /// from the sample, it fits a mass coincidence or an isotope error as well as the real
     /// variant. The knockoffs accepted per substitution class estimate how many accepted
     /// variant PSMs are false, and with --rescore variant PSMs get a q-value from that
     /// estimate too. A variant PSM is accepted only when its variant has a knockoff;
-    /// knockoff PSMs are never reported. With 0, variant PSMs get the class FDR only.
+    /// knockoff PSMs are never reported. Phased graph combinations, indels, MNVs and
+    /// frameshifts have no single-residue knockoffs: with knockoffs enabled they are not
+    /// accepted under --rescore. With 0, variant PSMs get the class FDR only.
     #[arg(long, value_name = "N", default_value_t = 4, hide_short_help = true,
           help_heading = H_DATABASE)]
     pub(crate) knockoffs: usize,
@@ -196,13 +202,14 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_name = "FILE", help_heading = H_IO)]
     pub(crate) spectrum: Vec<PathBuf>,
 
-    /// Protein database: FASTA, or UniProt XML (.xml); either may be gzipped
+    /// Protein database: FASTA (.fa/.fasta), UniProt XML (.xml), PEFF (.peff), or a pgatk protein variation graph directory
     ///
-    /// Target sequences only: andes generates the decoys (--decoy-strategy), unless it is the
-    /// target + decoy FASTA of `andes database`, whose decoys are searched as written. A UniProt XML
-    /// database searches like the UniProt FASTA and also carries annotated modification
-    /// sites (used by `restrict_to: annotated` modifications) and the entries of the Database
-    /// variants options.
+    /// FASTA and UniProt XML may be gzipped. Target sequences only: andes generates the decoys
+    /// (--decoy-strategy), unless it is the target + decoy FASTA of `andes database`, whose decoys
+    /// are searched as written. A UniProt XML database searches like the UniProt FASTA and also
+    /// carries annotated modification sites (used by `restrict_to: annotated` modifications) and
+    /// the entries of the Database variants options. A PEFF file and a pgatk schema-v1 protein
+    /// variation graph directory add their variants/sites through the same annotation pipeline.
     #[arg(long, value_name = "FILE", help_heading = H_IO)]
     pub(crate) database: Option<PathBuf>,
 

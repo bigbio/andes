@@ -132,6 +132,31 @@ fn usable(dir: &Path, owner: Option<u32>) -> bool {
         .all(|(name, bytes)| std::fs::read(dir.join(name)).is_ok_and(|b| b == *bytes))
 }
 
+/// Refuses, on Unix, a temporary directory that other users can write to without the sticky
+/// bit: there another user could replace a verified assembly folder before the runtime loads
+/// from it.
+#[cfg(unix)]
+fn check_temp(temp: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let mode = std::fs::metadata(temp)
+        .map_err(|e| format!("cannot read the temporary directory {}: {e}", temp.display()))?
+        .mode();
+    if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+        return Err(format!(
+            "the temporary directory {} is writable by other users and has no sticky bit; \
+             the Thermo reader does not load its assemblies from it. Use a temporary \
+             directory that only you can write to, or one with the sticky bit set",
+            temp.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_temp(_temp: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// The folder the runtime loads the shim from, in `temp`: the folder of this shim build when
 /// an earlier process left it intact; else the files are written to a new folder of this
 /// process, which is renamed to the build's folder. When another process renamed its own
@@ -139,6 +164,7 @@ fn usable(dir: &Path, owner: Option<u32>) -> bool {
 /// that is in the way but not usable is left alone, and this process loads from its own.
 /// Nothing that a running process may have loaded is ever deleted or overwritten.
 fn files_dir(temp: &Path) -> Result<PathBuf, String> {
+    check_temp(temp)?;
     let staging = tempfile::Builder::new()
         .prefix("andes-thermo-new-")
         .tempdir_in(temp)
@@ -439,6 +465,22 @@ mod tests {
             std::fs::read(dir.join(FILES[0].0)).expect("read"),
             b"changed"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_directory_others_can_write_needs_the_sticky_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mode = |m| std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(m));
+        mode(0o777).expect("mode");
+        let err = files_dir(temp.path()).expect_err("shared without sticky bit");
+        assert!(err.contains("no sticky bit"), "{err}");
+        assert_eq!(std::fs::read_dir(temp.path()).expect("list").count(), 0);
+        mode(0o1777).expect("mode");
+        assert!(files_dir(temp.path()).is_ok());
+        mode(0o700).expect("mode");
+        assert!(files_dir(temp.path()).is_ok());
     }
 
     #[test]

@@ -57,7 +57,7 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      # thermo deps need rustc >= 1.88, see release.yml.
+      # thermo deps need rustc >= 1.89, see release.yml.
       # The release profile (fat LTO) is kept: thin LTO links 2x faster but measured 1.8x the
       # CPU time on PXD007683, and the page must show the binary that users get.
       - uses: dtolnay/rust-toolchain@stable

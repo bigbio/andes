@@ -1,6 +1,6 @@
 [toolchain]
-# Required >= 1.85 because the resolved `clap_lex` (and other transitive
-# deps) declare `edition = "2024"`, which is only stable from 1.85 onward.
-# 1.88 is the minimum of zip 9 (the archive reader of Bruker .d.zip inputs).
-channel = "1.88.0"
+# Required >= 1.89 for the AVX-512 intrinsics and `#[target_feature(enable = "avx512f")]`
+# (stable from 1.89). Earlier floors: 1.85 for `edition = "2024"` dependencies, 1.88 for
+# zip 9 (the archive reader of Bruker .d.zip inputs).
+channel = "1.99.1"
 components = ["rustfmt", "clippy"]

@@ -3213,7 +3213,7 @@ summary.
 
 ## 5. Building from source
 
-Rust **1.85+** (`rust-toolchain.toml` pins **1.87.0**).
+Rust **1.89+** (`rust-toolchain.toml` pins **1.99.1**).
 
 ```bash
 git clone https://github.com/bigbio/andes
@@ -3225,10 +3225,10 @@ cargo build --release
 **Native vendor formats** are feature-gated:
 
 ```bash
-# Thermo .raw — needs rustc >= 1.88 and, at run time, the .NET 8 runtime (point DOTNET_ROOT
+# Thermo .raw — needs rustc >= 1.89 and, at run time, the .NET 8 runtime (point DOTNET_ROOT
 # at an install that contains shared/Microsoft.NETCore.App, or "One of the dependent
 # libraries is missing" is the error you get).
-RUSTUP_TOOLCHAIN=stable cargo build --release -p andes --features thermo
+cargo build --release -p andes --features thermo
 
 # Bruker timsTOF .d — pure Rust, no vendor runtime
 cargo build --release -p andes --features timstof

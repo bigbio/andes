@@ -238,12 +238,11 @@ fn read_header<R: BufRead>(reader: R) -> Header {
                                 }
                             }
                         }
-                        S::Spectrum => {
-                            if acc == CV_MS_LEVEL {
+                        S::Spectrum
+                            if acc == CV_MS_LEVEL => {
                                 let val = attr_str(e, b"value").unwrap_or_default();
                                 current_spec_is_ms2 = Some(val == "2");
                             }
-                        }
                         _ => {}
                     }
                 }

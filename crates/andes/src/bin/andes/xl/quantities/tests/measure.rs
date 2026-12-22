@@ -164,7 +164,7 @@ fn the_peak_scale_of_a_run_is_the_width_of_its_elution_peaks_and_its_detection_c
         None,
         "too few isotopes near the limit"
     );
-    targets.truncate(0);
+    targets.clear();
     assert_eq!(peak_scale(&ms1, &targets, &settings()), None);
     let without_censoring = run(&[100.0, 300.0]);
     let narrow = [target_of(MONO, CHARGE, &ENVELOPE, 1.0, 97.0)];

@@ -61,7 +61,7 @@ impl Offsets {
 
     fn push(&mut self, end: u64) -> Result<(), String> {
         let i = self.low.len();
-        if i % OFFSET_GROUP_ROWS == 0 {
+        if i.is_multiple_of(OFFSET_GROUP_ROWS) {
             self.base.push(end);
         }
         let low = u32::try_from(end - self.base[i / OFFSET_GROUP_ROWS]).map_err(|_| {

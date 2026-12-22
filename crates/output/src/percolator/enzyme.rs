@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn chymotrypsin_cleaves_after_fwy_l_unless_followed_by_p() {
-        for n in [b'F', b'W', b'Y', b'L'] {
+        for n in *b"FWYL" {
             assert!(is_enzymatic_boundary(n, b'A', Enzyme::Chymotrypsin));
             assert!(!is_enzymatic_boundary(n, b'P', Enzyme::Chymotrypsin));
         }

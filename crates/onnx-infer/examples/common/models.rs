@@ -166,7 +166,7 @@ impl Predictor for AndesMs2 {
                     .model
                     .predict_with(&Self::peptide(f), &self.conditions(*z), &mut scratch)
                     .expect("supports_ms2 checked the encoding");
-                full.chunks_exact(N_ION)
+                full.as_chunks::<N_ION>().0.iter()
                     .flat_map(|site| site[..N_BASE_ION].to_vec())
                     .collect()
             })

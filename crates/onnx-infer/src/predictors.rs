@@ -267,7 +267,7 @@ impl Predictor for NativeMs2 {
                         Error::Inference("andes-ms2 could not encode a peptidoform".into())
                     })?;
                 let mut base = Vec::with_capacity(full.len() / N_ION * N_BASE_ION);
-                for site in full.chunks_exact(N_ION) {
+                for site in full.as_chunks::<N_ION>().0 {
                     base.extend_from_slice(&site[..N_BASE_ION]);
                 }
                 Ok(base)

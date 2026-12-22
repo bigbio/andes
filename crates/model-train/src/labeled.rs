@@ -85,7 +85,7 @@ pub fn bootstrap_labels(
     let mono_q = tdc_q_values(&mut best_psms, |p| p.score, |p| p.is_decoy);
 
     let mut labels: Vec<LabeledMatch> = Vec::new();
-    for (psm, q) in best_psms.into_iter().zip(mono_q.into_iter()) {
+    for (psm, q) in best_psms.into_iter().zip(mono_q) {
         if !psm.is_decoy && q <= train_fdr {
             labels.push(LabeledMatch {
                 spectrum_index: psm.spectrum_index,

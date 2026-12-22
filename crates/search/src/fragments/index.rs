@@ -1104,7 +1104,7 @@ mod select_top_k_tests {
                 .map(|i| (i as u32 * 7 % 1009, (next() % 12) as u16 + 3, (next() % 50) as f32))
                 .collect();
             let pen = |id: u32| -((id % 13) as f64) * 0.75;
-            let keep = |id: u32| id % 5 != 0;
+            let keep = |id: u32| !id.is_multiple_of(5);
             for k in [0usize, 1, 5, 40, 100, 400] {
                 let mut a = base.clone();
                 a.retain(|e| keep(e.0));

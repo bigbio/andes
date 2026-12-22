@@ -812,7 +812,7 @@ fn a_further_digest_is_checked_and_an_empty_list_changes_nothing() {
         };
         assert_eq!(seqs(&alone), seqs(&same.decoys), "{strategy:?}");
         let cohort =
-            checked_decoy_db(&db, "XXX", strategy, DEFAULT_DECOY_SEED, &tryptic, &[lysc.clone()]);
+            checked_decoy_db(&db, "XXX", strategy, DEFAULT_DECOY_SEED, &tryptic, std::slice::from_ref(&lysc));
         let (before, after) = (shared(&alone), shared(&cohort.decoys));
         assert!(after <= before, "{strategy:?}: Lys-C collisions {before} -> {after}");
         total.0 += before;

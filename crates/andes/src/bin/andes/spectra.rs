@@ -738,7 +738,7 @@ fn dominant_activation(peeked: &[(String, Option<ActivationMethod>)]) -> Option<
             .filter(|(&m, _)| m != dominant)
             .map(|(&m, &n)| (m, n))
             .collect();
-        other_pairs.sort_by(|a, b| b.1.cmp(&a.1));
+        other_pairs.sort_by_key(|a| std::cmp::Reverse(a.1));
         let total: usize = counts.values().sum();
         let dominant_count = counts[&dominant];
         log::warn!(

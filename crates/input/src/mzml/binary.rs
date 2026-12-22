@@ -59,7 +59,7 @@ pub(super) fn decode_binary_array(ctx: &BinaryArrayCtx) -> Result<Vec<f64>, MzML
     } else {
         4usize
     };
-    if bytes.len() % elem_bytes != 0 {
+    if !bytes.len().is_multiple_of(elem_bytes) {
         return Err(MzMLParseError::TruncatedBinary {
             decoded_len: bytes.len(),
             elem_bytes,

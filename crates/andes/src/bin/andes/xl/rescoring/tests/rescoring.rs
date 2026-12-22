@@ -113,7 +113,7 @@ fn separable(tables: usize) -> Vec<Csm> {
             link,
             pair: ((i * 7) % 13) as f64,
             good,
-            file: if i % 2 == 0 { "a" } else { "b" },
+            file: if i.is_multiple_of(2) { "a" } else { "b" },
             scan: i % 10,
         })
     };

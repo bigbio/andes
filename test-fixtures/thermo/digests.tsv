@@ -1,0 +1,6 @@
+# Expected digests of the Thermo reader on real .raw files, checked by the `thermo` example
+# (`--digests`): the 64-bit FNV-1a hash of every MS2 spectrum field and peak and every MS1
+# scan, as computed on Linux. CI reads the first file on Linux, macOS and Windows.
+# PXD022930 file: sha256 acc6512e488e05bda44f715ac7b9a1f51c448abf661b421e6f67c1de7004051b,
+# 15,932 scans, 1,439 MS2 spectra.
+20200228_L1_Ag1_5607264_SA_MHCII_IP_JY_40d_24h_rep3.raw	87ee67fbc0e1c7ae

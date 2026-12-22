@@ -14,6 +14,14 @@ pub mod peff;
 pub mod resolution;
 #[cfg(feature = "thermo")]
 pub mod thermo;
+/// The parts of the Thermo reader that need no .NET runtime (the scan buffer decoding and the
+/// scan filter fields), compiled for their unit tests when the `thermo` feature is off.
+#[cfg(all(test, not(feature = "thermo")))]
+#[allow(dead_code, unused_imports)]
+mod thermo {
+    mod filter;
+    mod scan;
+}
 #[cfg(feature = "timstof")]
 pub mod timstof;
 #[cfg(feature = "sciex")]

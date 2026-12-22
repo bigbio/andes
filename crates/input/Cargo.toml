@@ -16,7 +16,13 @@ byteorder = { workspace = true }
 arrow = "60"
 parquet = "60"
 md-5 = "0.10"
-thermorawfilereader = { version = "0.7.0", optional = true }
+# Hosts the .NET runtime for the Thermo .raw shim (crates/input/shim) through the hosting API
+# of .NET 8 (`net8_0`). hostfxr is located by the static nethost library that build.rs links
+# from the installed .NET SDK, so nothing is downloaded at build time.
+netcorehost = { version = "0.18.0", default-features = false, features = ["net8_0"], optional = true }
+# The new folder the shim and Thermo's assemblies are first written to, before it is renamed to
+# the folder of the shim build that later processes reuse (`TempDir::keep` needs 3.20).
+tempfile = { version = "3.20", optional = true }
 timsrust = { version = "0.4.2", default-features = false, features = ["tdf"], optional = true }
 # The `.d` precursor and frame tables (the MS1 m/z calibration) and the
 # parallel MS1 frame decoding; both already in timsrust's dependency tree.
@@ -31,12 +37,16 @@ cfb = { version = "0.14", optional = true }
 [dev-dependencies]
 tempfile = "3.10"
 
+[[example]]
+name = "thermo"
+required-features = ["thermo"]
+
 [features]
-# Native Thermo .raw reading via the official RawFileReader (hosted .NET 8
-# runtime, FlatBuffers). Optional + off-by-default at the crate level; the
-# andes binary turns it on by default. Builds without the .NET SDK
-# (assemblies are vendored); only opening a `.raw` needs the .NET 8 runtime.
-thermo = ["dep:thermorawfilereader"]
+# Native Thermo .raw reading via Thermo's RawFileReader assemblies (shim/lib),
+# through andes's own .NET 8 shim (shim/shim.cs) in a hosted runtime. Optional +
+# off-by-default at the crate level. Building needs the .NET 8 SDK (build.rs
+# compiles the shim offline); opening a `.raw` needs the .NET 8 runtime.
+thermo = ["dep:netcorehost", "dep:tempfile"]
 # Native Bruker timsTOF `.d` reading via the pure-Rust `timsrust` crate (the
 # same reader Sage uses). Optional + off-by-default. NO vendor runtime and NO
 # bundling — a `.d` is read natively (TDF SQLite + binary blob). Default builds

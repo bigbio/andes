@@ -102,8 +102,13 @@ pub(crate) fn add_mzml_skipped<R: std::io::BufRead>(
     stats: &mut ParseStats,
     reader: &MzMLReader<R>,
 ) {
-    stats.error_count += reader.skipped_count();
-    for e in reader.skipped_errors() {
+    add_skipped(stats, reader.skipped_count(), reader.skipped_errors());
+}
+
+/// Adds the `count` spectra a reader skipped on its own, with the first of its `errors`.
+pub(crate) fn add_skipped(stats: &mut ParseStats, count: usize, errors: &[String]) {
+    stats.error_count += count;
+    for e in errors {
         if stats.first_errors.len() < 3 {
             stats.first_errors.push(e.clone());
         }

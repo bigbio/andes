@@ -3,6 +3,8 @@
 *.com
 *.class
 *.dll
+# Thermo's RawFileReader assemblies, vendored for the `thermo` feature
+!crates/input/shim/lib/*.dll
 *.exe
 *.o
 *.so

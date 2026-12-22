@@ -476,6 +476,8 @@ struct RunSpectra {
 fn read_run_spectra(path: &Path, mobility_slices: usize) -> Result<RunSpectra, String> {
     let (is_mzml, is_raw, is_d, _) = crate::spectra::input_format_flags(path);
     let mut errors = 0usize;
+    #[cfg_attr(not(feature = "thermo"), allow(unused_mut))]
+    let mut skipped = 0usize;
     let mut spectra = Vec::new();
     #[cfg_attr(not(feature = "timstof"), allow(unused_mut))]
     let mut scan_k0 = input::DiaScanMobility::default();
@@ -503,6 +505,7 @@ fn read_run_spectra(path: &Path, mobility_slices: usize) -> Result<RunSpectra, S
             for r in reader.by_ref() {
                 take(r.map_err(|e| e.to_string()));
             }
+            skipped = reader.skipped_count();
             reader.take_run_ms1()
         }
         #[cfg(not(feature = "thermo"))]
@@ -559,6 +562,7 @@ fn read_run_spectra(path: &Path, mobility_slices: usize) -> Result<RunSpectra, S
             path.display()
         ));
     };
+    errors += skipped;
     if errors > 0 {
         log::warn!(
             "{}: {errors} spectra could not be read and are left out of the transfer",

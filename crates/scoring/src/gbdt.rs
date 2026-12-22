@@ -252,7 +252,7 @@ impl PerfectNode {
 }
 
 /// Zeros after the last node of [`PerfectTree::thresholds`] and [`PerfectTree::features`], so
-/// that sixteen entries can be read from the first node of any level.
+/// that a level's nodes can be read eight at a time from its first node.
 const LEVEL_PAD: usize = 16;
 
 #[derive(Debug, Clone)]
@@ -364,8 +364,8 @@ mod simd {
     const GROUPS: usize = 4;
 
     /// Levels whose nodes are picked from registers rather than gathered: a level of at most
-    /// sixteen nodes is two eight-lane loads.
-    const REGISTER_LEVELS: u32 = 5;
+    /// 32 nodes is four eight-lane loads.
+    const REGISTER_LEVELS: u32 = 6;
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn add_all(packed: &PackedTrees, rows: &[&[f32]], out: &mut [f32]) {
@@ -460,64 +460,58 @@ mod simd {
             *r = _mm256_add_epi32(_mm256_set1_epi32(row0 as i32), lane);
         }
         for level in 0..depth {
+            let first = (1usize << level) - 1;
             for (g, &(tree, row0)) in chains.iter().enumerate() {
                 if level >= tree.depth {
                     continue;
                 }
-                let thresholds = tree.thresholds.as_ptr();
-                let features = tree.features.as_ptr() as *const i32;
-                let (threshold, feature, v) = if level == 0 {
-                    let f = *features;
-                    let at = (f & !(DEFAULT_LEFT_BIT as i32)) as usize * n_pad + row0;
+                let features = tree.features.as_ptr() as *const f32;
+                let local = _mm256_sub_epi32(idx[g], _mm256_set1_epi32(first as i32));
+                let (threshold, feature) = if level < REGISTER_LEVELS {
                     (
-                        _mm256_set1_ps(*thresholds),
-                        _mm256_set1_epi32(f),
-                        _mm256_loadu_ps(xs.add(at)),
+                        pick(tree.thresholds.as_ptr().add(first), local, first + 1),
+                        _mm256_castps_si256(pick(features.add(first), local, first + 1)),
                     )
                 } else {
-                    let (threshold, feature) = if level < REGISTER_LEVELS {
-                        let first = (1usize << level) - 1;
-                        let local = _mm256_sub_epi32(idx[g], _mm256_set1_epi32(first as i32));
-                        let t_lo = _mm256_permutevar8x32_ps(
-                            _mm256_loadu_ps(thresholds.add(first)),
-                            local,
-                        );
-                        let f_lo = _mm256_permutevar8x32_epi32(
-                            _mm256_loadu_si256(features.add(first) as *const __m256i),
-                            local,
-                        );
-                        if level < 4 {
-                            (t_lo, f_lo)
-                        } else {
-                            let t_hi = _mm256_permutevar8x32_ps(
-                                _mm256_loadu_ps(thresholds.add(first + LANES)),
-                                local,
-                            );
-                            let f_hi = _mm256_permutevar8x32_epi32(
-                                _mm256_loadu_si256(features.add(first + LANES) as *const __m256i),
-                                local,
-                            );
-                            let high = _mm256_castsi256_ps(_mm256_slli_epi32::<28>(local));
-                            (
-                                _mm256_blendv_ps(t_lo, t_hi, high),
-                                _mm256_castps_si256(_mm256_blendv_ps(
-                                    _mm256_castsi256_ps(f_lo),
-                                    _mm256_castsi256_ps(f_hi),
-                                    high,
-                                )),
-                            )
-                        }
-                    } else {
-                        (
-                            _mm256_i32gather_ps::<4>(thresholds, idx[g]),
-                            _mm256_i32gather_epi32::<4>(features, idx[g]),
+                    (
+                        _mm256_i32gather_ps::<4>(tree.thresholds.as_ptr(), idx[g]),
+                        _mm256_i32gather_epi32::<4>(features as *const i32, idx[g]),
+                    )
+                };
+                let column = |node: usize| {
+                    let f = tree.features[node] & !DEFAULT_LEFT_BIT;
+                    xs.add(f as usize * n_pad + row0)
+                };
+                let v = match level {
+                    0 => _mm256_loadu_ps(column(0)),
+                    1 => _mm256_blendv_ps(
+                        _mm256_loadu_ps(column(1)),
+                        _mm256_loadu_ps(column(2)),
+                        bit::<31>(local),
+                    ),
+                    2 => {
+                        let low = bit::<31>(local);
+                        _mm256_blendv_ps(
+                            _mm256_blendv_ps(
+                                _mm256_loadu_ps(column(3)),
+                                _mm256_loadu_ps(column(4)),
+                                low,
+                            ),
+                            _mm256_blendv_ps(
+                                _mm256_loadu_ps(column(5)),
+                                _mm256_loadu_ps(column(6)),
+                                low,
+                            ),
+                            bit::<30>(local),
                         )
-                    };
-                    let at = _mm256_add_epi32(
-                        _mm256_mullo_epi32(_mm256_and_si256(feature, all_but_sign), stride),
-                        row[g],
-                    );
-                    (threshold, feature, _mm256_i32gather_ps::<4>(xs, at))
+                    }
+                    _ => {
+                        let at = _mm256_add_epi32(
+                            _mm256_mullo_epi32(_mm256_and_si256(feature, all_but_sign), stride),
+                            row[g],
+                        );
+                        _mm256_i32gather_ps::<4>(xs, at)
+                    }
                 };
                 let le = _mm256_cmp_ps::<_CMP_LE_OQ>(v, threshold);
                 let nan = _mm256_cmp_ps::<_CMP_UNORD_Q>(v, v);
@@ -537,6 +531,44 @@ mod simd {
             let a = acc.add(row0);
             _mm256_storeu_ps(a, _mm256_add_ps(_mm256_loadu_ps(a), leaf));
         }
+    }
+
+    /// Lane `i` of the result is `level[local[i]]`, for the `count` (1, 2, 4, 8, 16 or 32)
+    /// values of one tree level starting at `level`, of which eight more can be read past the
+    /// last; `local` is below `count` in every lane.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn pick(level: *const f32, local: __m256i, count: usize) -> __m256 {
+        match count {
+            0..=8 => part(level, 0, local),
+            9..=16 => _mm256_blendv_ps(
+                part(level, 0, local),
+                part(level, 1, local),
+                bit::<28>(local),
+            ),
+            _ => {
+                let third = bit::<28>(local);
+                _mm256_blendv_ps(
+                    _mm256_blendv_ps(part(level, 0, local), part(level, 1, local), third),
+                    _mm256_blendv_ps(part(level, 2, local), part(level, 3, local), third),
+                    bit::<27>(local),
+                )
+            }
+        }
+    }
+
+    /// Lane `i` of the result is `level[8 * k + local[i] % 8]`.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn part(level: *const f32, k: usize, local: __m256i) -> __m256 {
+        _mm256_permutevar8x32_ps(_mm256_loadu_ps(level.add(k * LANES)), local)
+    }
+
+    /// Bit `31 - SHIFT` of every lane of `v` moved to the sign, as a blend mask.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn bit<const SHIFT: i32>(v: __m256i) -> __m256 {
+        _mm256_castsi256_ps(_mm256_slli_epi32::<SHIFT>(v))
     }
 }
 

@@ -105,6 +105,21 @@ fn collision_decoy_relabeled_as_target_genuine_decoy_kept() {
 }
 
 #[test]
+fn a_folded_set_answers_for_folded_sequences_whatever_the_order_and_repeats_of_its_spans() {
+    let spans: Vec<&[u8]> = ["PEPTIDEK", "AAK", "PEPTLDEK", "PEPTIDEK", "IIK", "AAK"]
+        .iter()
+        .map(|s| s.as_bytes())
+        .collect();
+    let set = folded_set(spans);
+    for present in ["PEPTLDEK", "AAK", "LLK"] {
+        assert!(set.contains(present.as_bytes()), "{present}");
+    }
+    for absent in ["PEPTIDEK", "IIK", "AK", "PEPTLDE"] {
+        assert!(!set.contains(absent.as_bytes()), "{absent}");
+    }
+}
+
+#[test]
 fn dedup_uses_rank_score_not_pin_score() {
     let pep = seq_peptide(b"PEPTK");
     let cands = vec![cand_with_peptide(pep.clone())];

@@ -7,6 +7,9 @@ pub struct MgfReader<R: BufRead> {
     line_no: usize,
     buf: String,
     spectrum_index: usize,
+    /// Set by an I/O error: the reader returns that error once, then ends, since a stream that
+    /// failed (a truncated gzip member) fails the same way on every later read.
+    failed: bool,
 }
 
 impl<R: BufRead> MgfReader<R> {
@@ -16,6 +19,7 @@ impl<R: BufRead> MgfReader<R> {
             line_no: 0,
             buf: String::new(),
             spectrum_index: 0,
+            failed: false,
         }
     }
 
@@ -24,13 +28,16 @@ impl<R: BufRead> MgfReader<R> {
     fn next_significant_line(&mut self) -> Result<bool, MgfParseError> {
         loop {
             self.buf.clear();
-            let n = self
-                .reader
-                .read_line(&mut self.buf)
-                .map_err(|source| MgfParseError::Io {
-                    line: self.line_no + 1,
-                    source,
-                })?;
+            let n = match self.reader.read_line(&mut self.buf) {
+                Ok(n) => n,
+                Err(source) => {
+                    self.failed = true;
+                    return Err(MgfParseError::Io {
+                        line: self.line_no + 1,
+                        source,
+                    });
+                }
+            };
             if n == 0 {
                 return Ok(false);
             }
@@ -53,6 +60,9 @@ impl<R: BufRead> Iterator for MgfReader<R> {
     type Item = Result<Spectrum, MgfParseError>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.failed {
+            return None;
+        }
         match self.next_significant_line() {
             Ok(false) => return None,
             Ok(true) => {}
@@ -304,6 +314,38 @@ pub enum MgfParseError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stream that gives `ok` bytes, then fails every read, as a truncated gzip member does.
+    struct Truncated {
+        ok: &'static [u8],
+    }
+
+    impl std::io::Read for Truncated {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            if self.ok.is_empty() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "truncated",
+                ));
+            }
+            let n = self.ok.len().min(out.len());
+            out[..n].copy_from_slice(&self.ok[..n]);
+            self.ok = &self.ok[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_stream_that_fails_ends_the_reader_after_one_error() {
+        let stream = Truncated {
+            ok: b"BEGIN IONS\nPEPMASS=500.5\n",
+        };
+        let results: Vec<_> = MgfReader::new(std::io::BufReader::new(stream))
+            .take(5)
+            .collect();
+        assert_eq!(results.len(), 1, "{results:?}");
+        assert!(matches!(results[0], Err(MgfParseError::Io { .. })));
+    }
 
     #[test]
     fn parse_pepmass_with_intensity() {

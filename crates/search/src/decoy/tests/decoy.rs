@@ -564,6 +564,22 @@ fn decoy_strategy_parses_names() {
         DecoyStrategy::from_name("sequon"),
         Some(DecoyStrategy::Sequon)
     );
+    assert_eq!(
+        DecoyStrategy::from_name("protein-reverse"),
+        Some(DecoyStrategy::ProteinReverse)
+    );
+    assert_eq!(
+        DecoyStrategy::from_name("Protein_Shuffle"),
+        Some(DecoyStrategy::ProteinShuffle)
+    );
+    assert_eq!(
+        DecoyStrategy::from_name("decoy-pyrat"),
+        Some(DecoyStrategy::DecoyPyrat)
+    );
+    assert_eq!(
+        DecoyStrategy::from_name("pgdb-deep"),
+        Some(DecoyStrategy::Pgdbdeep)
+    );
     assert_eq!(DecoyStrategy::default(), DecoyStrategy::Shuffle);
 }
 

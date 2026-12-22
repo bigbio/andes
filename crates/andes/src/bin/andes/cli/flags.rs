@@ -257,7 +257,10 @@ pub(crate) fn parse_enum<E: ValueEnum>(
 
 pub(crate) fn parse_decoy_strategy(s: &str) -> Result<DecoyStrategy, String> {
     DecoyStrategy::from_name(s).ok_or_else(|| {
-        format!("unknown --decoy-strategy '{s}' (expected shuffle/reverse/sequon/mutate/none)")
+        format!(
+            "unknown --decoy-strategy '{s}' (expected shuffle/reverse/sequon/mutate/\
+             protein-reverse/protein-shuffle/decoypyrat/pgdbdeep/none)"
+        )
     })
 }
 
@@ -267,6 +270,10 @@ pub(crate) fn decoy_strategy_name(strategy: DecoyStrategy) -> &'static str {
         DecoyStrategy::Reverse => "reverse",
         DecoyStrategy::Sequon => "sequon",
         DecoyStrategy::Mutate => "mutate",
+        DecoyStrategy::ProteinReverse => "protein-reverse",
+        DecoyStrategy::ProteinShuffle => "protein-shuffle",
+        DecoyStrategy::DecoyPyrat => "decoypyrat",
+        DecoyStrategy::Pgdbdeep => "pgdbdeep",
         DecoyStrategy::None => "none",
     }
 }

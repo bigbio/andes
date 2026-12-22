@@ -76,7 +76,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--variable-mods` | — | *(Oxidation (M), Acetyl (Protein N-term))* | `list of Name (sites)` | Variable modifications, a list of Name (sites) [default: Oxidation (M), Acetyl (Protein N-term)] Written as --fixed-mods, e.g. "Oxidation (M), Phospho (STY), Gln->pyro-Glu (N-term Q)"; "" searches none. The list replaces the default, and --max-mods bounds the variable modifications per peptide. The per-modification settings are config-file keys (search.variable_mods). For `andes inference` and `andes quant finalize`, give the search's lists or its --config: PSMs that place a `restrict_to: annotated` modification on a knockoff site count for no protein group, as in the search. | `Java -mod <FILE>` |
 | `--decoy-prefix` (advanced) | — | `XXX_` | — | Accession prefix that marks a decoy, given to the generated decoys | — |
 | `--decoy-suffix` (advanced) | — | *(off)* | — | Accession suffix that also marks a decoy (e.g. rev for <accession>_rev decoys) A protein is a decoy when its accession starts with the --decoy-prefix or ends with this suffix. For a database that holds its decoys, with --decoy-strategy none, so that andes adds none of its own. | — |
-| `--decoy-strategy` | — | `shuffle` | `shuffle \| reverse \| sequon \| mutate \| none` | How decoys are generated Decoys are peptide-level: each segment between two cleavage sites is permuted with its cleavage residues, its cleavage-side terminal residue and an initiator Met in place, so every enzymatic peptide has a decoy of the same composition and C-terminal residue (a non-specific search permutes whole sequences). Every decoy peptide the search enumerates (missed-cleavage joins, semi-specific and non-specific sub-spans included) is checked against the target peptides with I and L folded; one that equals a target is redrawn, and the few that still do are scored as targets. With none and a target-only database the search has no decoys and warns. | — |
+| `--decoy-strategy` | — | `shuffle` | `shuffle \| reverse \| sequon \| mutate \| protein-reverse \| protein-shuffle \| decoypyrat \| pgdbdeep \| none` | How decoys are generated Decoys are peptide-level: each segment between two cleavage sites is permuted with its cleavage residues, its cleavage-side terminal residue and an initiator Met in place, so every enzymatic peptide has a decoy of the same composition and C-terminal residue (a non-specific search permutes whole sequences). Every decoy peptide the search enumerates (missed-cleavage joins, semi-specific and non-specific sub-spans included) is checked against the target peptides with I and L folded; one that equals a target is redrawn, and the few that still do are scored as targets. With none and a target-only database the search has no decoys and warns. The pgatk strategies (protein-reverse, protein-shuffle, decoypyrat, pgdbdeep) generate protein-level decoys instead, byte-compatible with pgatk generate-decoy. | — |
 | `--threads` | count | *(the number of logical CPUs)* | — | Worker threads [default: the number of logical CPUs] | `Java -thread N` |
 | `--charge` (advanced) | charge | `2..5` | `MIN..MAX, 1..50, MIN <= MAX` | Precursor charges tried when the spectrum records none, as MIN..MAX (or MIN-MAX) | `no direct Java flag; set via param file in Java` |
 | `--isotope-error` (advanced) | — | *(-1..2, 0..2 with --glyco or --xl)* | `MIN..MAX, MIN <= MAX` | Isotope-error offsets tried, as MIN..MAX (or MIN-MAX) [default: -1..2, 0..2 with --glyco or --xl] | `Java -ti -1,2` |
@@ -358,6 +358,14 @@ only the decoy protein has): a match linked there is a decoy hypothesis. A non-s
 `--enzyme-specificity non-specific`, as for HLA peptides) has no segments; its decoys permute
 each whole sequence. A semi-specific search uses the segments: its fully specific peptides keep
 their composition.
+
+The four pgatk `generate-decoy` algorithms are also available by name:
+`protein-reverse` reverses each complete target protein, `protein-shuffle` shuffles the residues
+of each complete target protein, `decoypyrat` reverses each protein with cleavage-site
+switching and repairs I/L-folded peptide collisions, and `pgdbdeep` reverses each
+stop-delimited segment with peptide collision repair. Their decoy sequences are byte-identical
+to pgatk on the same target proteins; the other generated strategies (`shuffle`, `reverse`,
+`sequon`, `mutate`) remain andes-native.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|

@@ -152,8 +152,21 @@ struct PackedNode {
 #[derive(Debug, Clone, Default)]
 pub struct PackedTrees {
     trees: Vec<Box<[PackedNode]>>,
-    perfect: Vec<Option<PerfectTree>>,
+    /// The perfect forms of the trees that have one, in tree order.
+    perfect: Vec<PerfectTree>,
+    /// The ensemble in tree order: runs of consecutive trees walked in their perfect form, and
+    /// the trees too deep for one, walked node by node.
+    steps: Vec<Step>,
     n_features: usize,
+}
+
+/// One part of the ensemble, in tree order.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// The perfect trees `perfect[from..to]`.
+    Perfect { from: usize, to: usize },
+    /// The tree `trees[tree]`, which has no perfect form.
+    Nodes { tree: usize },
 }
 
 impl PackedTrees {
@@ -183,7 +196,23 @@ impl PackedTrees {
                     .collect()
             })
             .collect();
-        let perfect = packed.iter().map(|t| PerfectTree::from_packed(t)).collect();
+        let mut perfect = Vec::new();
+        let mut steps = Vec::new();
+        for (tree, nodes) in packed.iter().enumerate() {
+            match PerfectTree::from_packed(nodes) {
+                Some(p) => {
+                    perfect.push(p);
+                    match steps.last_mut() {
+                        Some(Step::Perfect { to, .. }) => *to = perfect.len(),
+                        _ => steps.push(Step::Perfect {
+                            from: perfect.len() - 1,
+                            to: perfect.len(),
+                        }),
+                    }
+                }
+                None => steps.push(Step::Nodes { tree }),
+            }
+        }
         let n_features = packed
             .iter()
             .flat_map(|t| t.iter())
@@ -194,6 +223,7 @@ impl PackedTrees {
         PackedTrees {
             trees: packed,
             perfect,
+            steps,
             n_features,
         }
     }
@@ -221,11 +251,19 @@ impl PerfectNode {
     }
 }
 
+/// Zeros after the last node of [`PerfectTree::thresholds`] and [`PerfectTree::features`], so
+/// that sixteen entries can be read from the first node of any level.
+const LEVEL_PAD: usize = 16;
+
 #[derive(Debug, Clone)]
 struct PerfectTree {
     depth: u32,
     nodes: Box<[PerfectNode]>,
     leaves: Box<[f32]>,
+    /// The thresholds of `nodes`, in order, then [`LEVEL_PAD`] zeros.
+    thresholds: Box<[f32]>,
+    /// The features of `nodes` with their default-left bit, in order, then [`LEVEL_PAD`] zeros.
+    features: Box<[u32]>,
 }
 
 impl PerfectTree {
@@ -277,8 +315,22 @@ impl PerfectTree {
             ]
             .into_boxed_slice(),
             leaves: vec![0.0; 1usize << d].into_boxed_slice(),
+            thresholds: Box::default(),
+            features: Box::default(),
         };
         fill(&mut t, nodes, 0, 0, 0);
+        t.thresholds = t
+            .nodes
+            .iter()
+            .map(|n| n.threshold)
+            .chain(std::iter::repeat_n(0.0, LEVEL_PAD))
+            .collect();
+        t.features = t
+            .nodes
+            .iter()
+            .map(|n| n.feature)
+            .chain(std::iter::repeat_n(0, LEVEL_PAD))
+            .collect();
         Some(t)
     }
 
@@ -304,13 +356,16 @@ impl PerfectTree {
 
 #[cfg(target_arch = "x86_64")]
 mod simd {
-    use super::{eval_packed, PackedTrees, PerfectTree, DEFAULT_LEFT_BIT};
+    use super::{eval_packed, PackedTrees, PerfectTree, Step, DEFAULT_LEFT_BIT};
     use std::arch::x86_64::*;
 
     const BLOCK: usize = 256;
     const LANES: usize = 8;
     const GROUPS: usize = 4;
-    const STEP: usize = LANES * GROUPS;
+
+    /// Levels whose nodes are picked from registers rather than gathered: a level of at most
+    /// sixteen nodes is two eight-lane loads.
+    const REGISTER_LEVELS: u32 = 5;
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn add_all(packed: &PackedTrees, rows: &[&[f32]], out: &mut [f32]) {
@@ -322,6 +377,9 @@ mod simd {
         static TABLE: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
+    /// Adds every tree's leaf to each row's sum, in tree order. The rows of a block are walked
+    /// eight at a time; a walk follows up to [`GROUPS`] (tree, eight rows) chains at once, taken
+    /// in tree order, so a row receives its trees' leaves in the order of the ensemble.
     #[target_feature(enable = "avx2")]
     unsafe fn add_all_with(
         packed: &PackedTrees,
@@ -334,7 +392,7 @@ mod simd {
         for (rows, out) in rows.chunks(BLOCK).zip(out.chunks_mut(BLOCK)) {
             let n = rows.len();
             let n_pad = n.div_ceil(LANES) * LANES;
-            let full = n_pad / STEP * STEP;
+            let groups = n_pad / LANES;
             table.clear();
             table.resize(nf * n_pad, f32::NAN);
             for f in 0..nf {
@@ -344,19 +402,34 @@ mod simd {
                 }
             }
             acc[..n_pad].fill(0.0);
-            for (t, perfect) in packed.trees.iter().zip(&packed.perfect) {
-                match perfect {
-                    Some(p) => {
-                        for row0 in (0..full).step_by(STEP) {
-                            walk::<GROUPS>(p, table.as_ptr(), n_pad as i32, row0, acc.as_mut_ptr());
+            let xs = table.as_ptr();
+            for step in &packed.steps {
+                match *step {
+                    Step::Perfect { from, to } => {
+                        let sums = acc.as_mut_ptr();
+                        let run = &packed.perfect[from..to];
+                        let chain = |c: usize| (&run[c / groups], (c % groups) * LANES);
+                        let chains = run.len() * groups;
+                        let full = chains / GROUPS * GROUPS;
+                        for c0 in (0..full).step_by(GROUPS) {
+                            let walks: [_; GROUPS] = std::array::from_fn(|i| chain(c0 + i));
+                            walk(walks, xs, n_pad, sums);
                         }
-                        for row0 in (full..n_pad).step_by(LANES) {
-                            walk::<1>(p, table.as_ptr(), n_pad as i32, row0, acc.as_mut_ptr());
+                        match chains - full {
+                            1 => walk([chain(full)], xs, n_pad, sums),
+                            2 => walk([chain(full), chain(full + 1)], xs, n_pad, sums),
+                            3 => walk(
+                                [chain(full), chain(full + 1), chain(full + 2)],
+                                xs,
+                                n_pad,
+                                sums,
+                            ),
+                            _ => {}
                         }
                     }
-                    None => {
+                    Step::Nodes { tree } => {
                         for (a, x) in acc.iter_mut().zip(rows) {
-                            *a += eval_packed(t, x);
+                            *a += eval_packed(&packed.trees[tree], x);
                         }
                     }
                 }
@@ -365,34 +438,87 @@ mod simd {
         }
     }
 
+    /// Walks `G` chains, each a perfect tree and the first of the eight rows it takes, over the
+    /// column-major feature table `xs` of `n_pad` rows, then adds each chain's leaves to `acc`,
+    /// chain by chain.
     #[inline]
     #[target_feature(enable = "avx2")]
     unsafe fn walk<const G: usize>(
-        p: &PerfectTree,
+        chains: [(&PerfectTree, usize); G],
         xs: *const f32,
-        n_pad: i32,
-        row0: usize,
+        n_pad: usize,
         acc: *mut f32,
     ) {
-        let nodes = p.nodes.as_ptr() as *const i32;
         let lane = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
         let two = _mm256_set1_epi32(2);
         let all_but_sign = _mm256_set1_epi32(!(DEFAULT_LEFT_BIT as i32));
-        let stride = _mm256_set1_epi32(n_pad);
+        let stride = _mm256_set1_epi32(n_pad as i32);
+        let depth = chains.iter().map(|c| c.0.depth).max().unwrap_or(0);
         let mut idx = [_mm256_setzero_si256(); G];
         let mut row = [_mm256_setzero_si256(); G];
-        for (g, r) in row.iter_mut().enumerate() {
-            *r = _mm256_add_epi32(_mm256_set1_epi32((row0 + LANES * g) as i32), lane);
+        for (r, &(_, row0)) in row.iter_mut().zip(&chains) {
+            *r = _mm256_add_epi32(_mm256_set1_epi32(row0 as i32), lane);
         }
-        for _ in 0..p.depth {
-            for g in 0..G {
-                let threshold = _mm256_i32gather_ps::<8>(nodes as *const f32, idx[g]);
-                let feature = _mm256_i32gather_epi32::<8>(nodes.add(1), idx[g]);
-                let at = _mm256_add_epi32(
-                    _mm256_mullo_epi32(_mm256_and_si256(feature, all_but_sign), stride),
-                    row[g],
-                );
-                let v = _mm256_i32gather_ps::<4>(xs, at);
+        for level in 0..depth {
+            for (g, &(tree, row0)) in chains.iter().enumerate() {
+                if level >= tree.depth {
+                    continue;
+                }
+                let thresholds = tree.thresholds.as_ptr();
+                let features = tree.features.as_ptr() as *const i32;
+                let (threshold, feature, v) = if level == 0 {
+                    let f = *features;
+                    let at = (f & !(DEFAULT_LEFT_BIT as i32)) as usize * n_pad + row0;
+                    (
+                        _mm256_set1_ps(*thresholds),
+                        _mm256_set1_epi32(f),
+                        _mm256_loadu_ps(xs.add(at)),
+                    )
+                } else {
+                    let (threshold, feature) = if level < REGISTER_LEVELS {
+                        let first = (1usize << level) - 1;
+                        let local = _mm256_sub_epi32(idx[g], _mm256_set1_epi32(first as i32));
+                        let t_lo = _mm256_permutevar8x32_ps(
+                            _mm256_loadu_ps(thresholds.add(first)),
+                            local,
+                        );
+                        let f_lo = _mm256_permutevar8x32_epi32(
+                            _mm256_loadu_si256(features.add(first) as *const __m256i),
+                            local,
+                        );
+                        if level < 4 {
+                            (t_lo, f_lo)
+                        } else {
+                            let t_hi = _mm256_permutevar8x32_ps(
+                                _mm256_loadu_ps(thresholds.add(first + LANES)),
+                                local,
+                            );
+                            let f_hi = _mm256_permutevar8x32_epi32(
+                                _mm256_loadu_si256(features.add(first + LANES) as *const __m256i),
+                                local,
+                            );
+                            let high = _mm256_castsi256_ps(_mm256_slli_epi32::<28>(local));
+                            (
+                                _mm256_blendv_ps(t_lo, t_hi, high),
+                                _mm256_castps_si256(_mm256_blendv_ps(
+                                    _mm256_castsi256_ps(f_lo),
+                                    _mm256_castsi256_ps(f_hi),
+                                    high,
+                                )),
+                            )
+                        }
+                    } else {
+                        (
+                            _mm256_i32gather_ps::<4>(thresholds, idx[g]),
+                            _mm256_i32gather_epi32::<4>(features, idx[g]),
+                        )
+                    };
+                    let at = _mm256_add_epi32(
+                        _mm256_mullo_epi32(_mm256_and_si256(feature, all_but_sign), stride),
+                        row[g],
+                    );
+                    (threshold, feature, _mm256_i32gather_ps::<4>(xs, at))
+                };
                 let le = _mm256_cmp_ps::<_CMP_LE_OQ>(v, threshold);
                 let nan = _mm256_cmp_ps::<_CMP_UNORD_Q>(v, v);
                 let nan_left =
@@ -404,10 +530,11 @@ mod simd {
                 );
             }
         }
-        let first_leaf = _mm256_set1_epi32(p.nodes.len() as i32);
-        for (g, &i) in idx.iter().enumerate() {
-            let leaf = _mm256_i32gather_ps::<4>(p.leaves.as_ptr(), _mm256_sub_epi32(i, first_leaf));
-            let a = acc.add(row0 + LANES * g);
+        for (&(tree, row0), &i) in chains.iter().zip(&idx) {
+            let first_leaf = _mm256_set1_epi32(tree.nodes.len() as i32);
+            let leaf =
+                _mm256_i32gather_ps::<4>(tree.leaves.as_ptr(), _mm256_sub_epi32(i, first_leaf));
+            let a = acc.add(row0);
             _mm256_storeu_ps(a, _mm256_add_ps(_mm256_loadu_ps(a), leaf));
         }
     }
@@ -594,12 +721,16 @@ impl GbdtPeakModel {
             unsafe { simd::add_all(packed, rows, out) };
             return;
         }
-        for (t, perfect) in packed.trees.iter().zip(&packed.perfect) {
-            match perfect {
-                Some(p) => p.add_to(rows, out),
-                None => {
+        for step in &packed.steps {
+            match *step {
+                Step::Perfect { from, to } => {
+                    for p in &packed.perfect[from..to] {
+                        p.add_to(rows, out);
+                    }
+                }
+                Step::Nodes { tree } => {
                     for (o, x) in out.iter_mut().zip(rows.iter()) {
-                        *o += eval_packed(t, x);
+                        *o += eval_packed(&packed.trees[tree], x);
                     }
                 }
             }
@@ -885,11 +1016,61 @@ mod tests {
     }
 
     #[test]
+    fn walks_across_trees_of_mixed_depths_keep_the_tree_order_bit_for_bit() {
+        let mut rng = 777u64;
+        let nf = 19;
+        let depths = [0u32, 6, 14, 3, 6, 0, 5, 14, 7, 6, 6, 1, 4, 2, 6, 6, 6, 9];
+        let trees: Vec<Tree> = depths
+            .iter()
+            .map(|&d| random_tree(&mut rng, d, nf))
+            .collect();
+        let m = GbdtPeakModel {
+            packed: Default::default(),
+            n_features: nf as u32,
+            feature_names: indexed_feature_names(nf as u32),
+            apply_sigmoid: false,
+            trees,
+            iso_x: vec![],
+            iso_y: vec![],
+        };
+        let mut next = move || {
+            rng = rng
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (rng >> 33) as f32 / (1u64 << 31) as f32
+        };
+        for n in (1usize..=41).chain([63, 64, 65, 255, 256, 257, 300]) {
+            let rows: Vec<Vec<f32>> = (0..n)
+                .map(|i| {
+                    let len = if i % 13 == 5 { 4 } else { nf as usize };
+                    (0..len)
+                        .map(|_| {
+                            let v = next();
+                            if v < 0.08 {
+                                f32::NAN
+                            } else {
+                                v * 6.0 - 3.0
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let refs: Vec<&[f32]> = rows.iter().map(|r| r.as_slice()).collect();
+            let mut out = vec![0.0f32; n];
+            m.predict_value_batch(&refs, &mut out);
+            for (x, o) in rows.iter().zip(&out) {
+                let want = m.trees.iter().fold(0.0f32, |a, t| a + t.eval(x));
+                assert_eq!(o.to_bits(), want.to_bits(), "n = {n}, row {x:?}");
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "timing"]
     fn timing_of_the_batched_walk() {
         let mut rng = 99u64;
-        let nf = 17;
-        let trees: Vec<Tree> = (0..300).map(|_| random_tree(&mut rng, 6, nf)).collect();
+        let nf = 19;
+        let trees: Vec<Tree> = (0..100).map(|_| random_tree(&mut rng, 6, nf)).collect();
         let m = GbdtPeakModel {
             packed: Default::default(),
             n_features: nf as u32,
@@ -909,25 +1090,17 @@ mod tests {
         let refs: Vec<&[f32]> = rows.iter().map(|r| r.as_slice()).collect();
         let mut out = vec![0.0f32; refs.len()];
         let reps = 20;
-        let t = std::time::Instant::now();
-        for _ in 0..reps {
-            m.predict_value_batch(&refs, &mut out);
-            std::hint::black_box(&out);
-        }
-        let batched = t.elapsed().as_secs_f64() / (reps * refs.len()) as f64 * 1e9;
-        let t = std::time::Instant::now();
-        for _ in 0..reps {
-            let packed = m.packed();
-            out.fill(0.0);
-            for p in packed.perfect.iter().flatten() {
-                p.add_to(&refs, &mut out);
+        for batch in [6usize, 65, 4096] {
+            let t = std::time::Instant::now();
+            for _ in 0..reps {
+                for (r, o) in refs.chunks(batch).zip(out.chunks_mut(batch)) {
+                    m.predict_value_batch(r, o);
+                }
+                std::hint::black_box(&out);
             }
-            std::hint::black_box(&out);
+            let ns = t.elapsed().as_secs_f64() / (reps * refs.len()) as f64 * 1e9;
+            eprintln!("100 trees, depth 6, batches of {batch}: {ns:.0} ns/row");
         }
-        let scalar = t.elapsed().as_secs_f64() / (reps * refs.len()) as f64 * 1e9;
-        eprintln!(
-            "300 trees: batched walk {batched:.0} ns/row, scalar lane walk {scalar:.0} ns/row"
-        );
     }
 
     #[test]

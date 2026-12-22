@@ -255,9 +255,10 @@ pub(crate) struct StrategyExplainArgs {
     /// The combined PSM table of a run, <run>.strategy.tsv
     #[arg(value_name = "FILE")]
     pub(crate) table: std::path::PathBuf,
-    /// Combined q-value at or below which a PSM is counted
-    #[arg(long, default_value_t = 0.01, value_name = "Q")]
-    pub(crate) psm_fdr: f64,
+    /// Combined q-value at or below which a PSM is counted; the run's own cutoff when left out,
+    /// and never looser than it
+    #[arg(long, value_name = "Q")]
+    pub(crate) psm_fdr: Option<f64>,
 }
 
 /// Arguments of `andes strategy show`.

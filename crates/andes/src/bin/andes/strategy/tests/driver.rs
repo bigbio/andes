@@ -102,3 +102,13 @@ fn the_stage_files_sit_next_to_the_main_pin() {
     assert_eq!(stage_pin(main, "semi"), PathBuf::from("/out/run.semi.pin"));
     assert_eq!(combined_path(main), PathBuf::from("/out/run.strategy.tsv"));
 }
+
+#[test]
+fn a_run_without_widen_stages_retires_the_table_of_an_earlier_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let table = combined_path(&dir.path().join("run.pin"));
+    assert!(!retire_combined(&table).unwrap());
+    std::fs::write(&table, "old").unwrap();
+    assert!(retire_combined(&table).unwrap());
+    assert!(!table.exists());
+}

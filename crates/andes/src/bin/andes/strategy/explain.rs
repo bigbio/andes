@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use output::statistics::thousands;
 
+use super::combine::CUTOFF_LINE;
+
 /// The PSMs of one stage in the combined table.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct StageCount {
@@ -25,10 +27,16 @@ pub(crate) fn stage_counts(path: &Path, fdr: f64) -> Result<Vec<(String, StageCo
     let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
     let file = std::fs::File::open(path).map_err(cannot)?;
     let mut lines = std::io::BufReader::new(file).lines();
-    let header = lines
+    let mut header = lines
         .next()
         .ok_or_else(|| format!("{} is empty", path.display()))?
         .map_err(cannot)?;
+    if header.starts_with(CUTOFF_LINE) {
+        header = lines
+            .next()
+            .ok_or_else(|| format!("{} has no header line", path.display()))?
+            .map_err(cannot)?;
+    }
     let column = |name: &str| {
         header.split('\t').position(|c| c == name).ok_or_else(|| {
             format!(
@@ -77,8 +85,41 @@ fn chosen_file(tsv: &Path) -> PathBuf {
     tsv.with_extension("yaml")
 }
 
-/// The lines `andes strategy explain` prints for the combined table `tsv` at `fdr`.
-pub(crate) fn explain(tsv: &Path, fdr: f64) -> Result<Vec<String>, String> {
+/// The `--psm-fdr` the run wrote the combined table `path` at.
+pub(crate) fn run_cutoff(path: &Path) -> Result<f64, String> {
+    let cannot = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(cannot)?;
+    let first = std::io::BufReader::new(file)
+        .lines()
+        .next()
+        .transpose()
+        .map_err(cannot)?
+        .unwrap_or_default();
+    first
+        .strip_prefix(CUTOFF_LINE)
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .ok_or_else(|| {
+            format!(
+                "{} has no {} line: it was not written by this version; rerun the search",
+                path.display(),
+                CUTOFF_LINE.trim_end()
+            )
+        })
+}
+
+/// The lines `andes strategy explain` prints for the combined table `tsv`: at `fdr` when given,
+/// else at the cutoff of the run. A cutoff looser than the run's is refused, because the
+/// combined q-values of the open stage hold only up to it.
+pub(crate) fn explain(tsv: &Path, fdr: Option<f64>) -> Result<Vec<String>, String> {
+    let cutoff = run_cutoff(tsv)?;
+    let fdr = fdr.unwrap_or(cutoff);
+    if fdr > cutoff {
+        return Err(format!(
+            "--psm-fdr {fdr} is looser than the {cutoff} the run wrote {} at; the combined \
+             q-values hold only up to the run's cutoff",
+            tsv.display()
+        ));
+    }
     let counts = stage_counts(tsv, fdr)?;
     let total: usize = counts.iter().map(|(_, c)| c.targets).sum();
     let mut out = vec![

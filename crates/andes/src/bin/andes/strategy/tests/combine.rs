@@ -105,8 +105,9 @@ fn stages_are_joined_per_spectrum_and_combined_with_decoys() {
     let accepted = write_combined(&out, &[main_rows, wide_rows], 1.0).unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[0].starts_with("PSMId\tStage\tLabel\tConflict"));
-    assert!(lines[1].starts_with("r/scan=1_1_1_0\twide\t1\t0"), "{text}");
+    assert_eq!(lines[0], "#psm-fdr\t1");
+    assert!(lines[1].starts_with("PSMId\tStage\tLabel\tConflict"));
+    assert!(lines[2].starts_with("r/scan=1_1_1_0\twide\t1\t0"), "{text}");
     assert!(
         text.contains("r/scan=2_2_1\tmain\t1\t1\t"),
         "a sequence conflict keeps its lowest-q winner, flagged: {text}"

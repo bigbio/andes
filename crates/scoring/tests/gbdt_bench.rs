@@ -16,7 +16,9 @@ fn bench_predict_value_batch() {
     let nf = model.n_features as usize;
     let raw = std::fs::read(format!("{dir}/rows.f32")).expect("rows.f32");
     let rows_flat: Vec<f32> = raw
-        .as_chunks::<4>().0.iter()
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect();
     let n = rows_flat.len() / nf;

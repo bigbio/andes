@@ -27,7 +27,12 @@ const PAR_SORT_MIN: usize = 1 << 15;
 
 pub(crate) fn dot_row(x: &[f32], p: &[f64]) -> f64 {
     let mut acc = [0.0f64; LANES];
-    for (xc, pc) in x.as_chunks::<LANES>().0.iter().zip(p.as_chunks::<LANES>().0) {
+    for (xc, pc) in x
+        .as_chunks::<LANES>()
+        .0
+        .iter()
+        .zip(p.as_chunks::<LANES>().0)
+    {
         for l in 0..LANES {
             acc[l] += f64::from(xc[l]) * pc[l];
         }

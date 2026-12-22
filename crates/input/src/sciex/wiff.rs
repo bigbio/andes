@@ -273,7 +273,13 @@ pub(crate) fn parse_swath_windows(data: &[u8]) -> Result<Vec<(f64, f64)>, String
     }
     let n_windows = usize::from(LittleEndian::read_u16(&data[38..40]));
     let mut out = Vec::with_capacity(n_windows);
-    for (k, rec) in data[40..].as_chunks::<20>().0.iter().take(n_windows).enumerate() {
+    for (k, rec) in data[40..]
+        .as_chunks::<20>()
+        .0
+        .iter()
+        .take(n_windows)
+        .enumerate()
+    {
         let lo = LittleEndian::read_f64(&rec[0..8]);
         let hi = LittleEndian::read_f64(&rec[8..16]);
         if !(lo.is_finite() && hi.is_finite() && hi > lo) {

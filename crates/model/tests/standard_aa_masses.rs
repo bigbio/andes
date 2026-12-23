@@ -47,7 +47,7 @@ fn all_20_match_iupac_compositions() {
 
 #[test]
 fn exotic_residues_absent() {
-    for r in [b'O', b'B', b'Z', b'J', b'X'] {
+    for r in *b"OBZJX" {
         assert!(
             AminoAcid::standard(r).is_none(),
             "exotic residue {} unexpectedly present",

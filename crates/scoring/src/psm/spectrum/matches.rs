@@ -9,10 +9,6 @@ use crate::psm::rank::RankScorer;
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "mirrors the scoring loop's argument bundle"
-)]
-#[allow(
-    clippy::too_many_arguments,
     reason = "private inner matcher for the node-scoring hot path; every argument is an orthogonal, already-resolved input and bundling them would add a struct build per call"
 )]
 pub(super) fn visit_directional_node_ion_matches<F>(

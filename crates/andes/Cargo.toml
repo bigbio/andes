@@ -51,7 +51,7 @@ tract = ["onnx-infer/tract"]
 ort = ["onnx-infer/ort"]
 # Native Thermo .raw input (delegates to the input crate's `thermo` feature).
 # Not enabled by default: turn on for release builds (`--features thermo`) on a
-# toolchain with rustc >= 1.88 and the .NET 8 SDK (it compiles the Thermo shim);
+# toolchain with rustc >= 1.89 and the .NET 8 SDK (it compiles the Thermo shim);
 # opening a `.raw` then needs the .NET 8 runtime. Default builds stay pure-Rust
 # and read mzML/MGF only.
 thermo = ["input/thermo"]

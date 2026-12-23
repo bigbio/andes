@@ -999,7 +999,7 @@ mod tests {
             .build()
             .unwrap();
         let mut deltas = set.fixed_mod_deltas();
-        deltas.sort_by(|a, b| a.0.cmp(&b.0));
+        deltas.sort_by_key(|a| a.0);
         assert_eq!(deltas.len(), 2, "two distinct fixed mods, got {deltas:?}");
         assert_eq!(deltas[0].0, b'C');
         assert!((deltas[0].1 - 57.02146).abs() < 1e-6);

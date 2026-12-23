@@ -283,7 +283,7 @@ impl Conv {
         let half = (self.k / 2) as isize;
         let dil = self.dil as isize;
         let tiled = cout - cout % TILE_O;
-        let aligned = cout % 8 == 0 && (self.w.as_ptr() as usize) % 32 == 0;
+        let aligned = cout.is_multiple_of(8) && (self.w.as_ptr() as usize).is_multiple_of(32);
         let mut p0 = rows.start;
         while p0 < rows.end {
             let np = TILE_P.min(rows.end - p0);
@@ -450,7 +450,10 @@ mod avx {
             return;
         }
         assert!(xs.len() >= R * cin && wk.len() >= (cin - 1) * cout + o0 + TILE_O);
-        assert!(!ALIGNED || (cout % 8 == 0 && (wk.as_ptr() as usize + 4 * o0) % 32 == 0));
+        assert!(
+            !ALIGNED
+                || (cout.is_multiple_of(8) && (wk.as_ptr() as usize + 4 * o0).is_multiple_of(32))
+        );
         let (xp, wp) = (xs.as_ptr(), wk.as_ptr());
         // SAFETY: AVX is enabled for this build (module `cfg`). The asserts above keep every
         // weight row `i * cout + o0 .. + TILE_O` (i < cin) and every input `r * cin + i`
@@ -521,8 +524,10 @@ pub(crate) fn read_tensors(
             .ok_or_else(|| bad("truncated data"))?;
         off += bytes;
         let data = raw
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect();
         t.insert(name, Tensor { dims, data });
     }

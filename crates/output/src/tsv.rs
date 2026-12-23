@@ -488,7 +488,7 @@ mod tests {
         let idx = make_empty_search_index();
 
         let mut buf = Vec::<u8>::new();
-        let cands: Vec<Candidate> = [b'A', b'G', b'S']
+        let cands: Vec<Candidate> = b"AGS"
             .iter()
             .map(|&r| {
                 let mut c = make_candidate(0, false);

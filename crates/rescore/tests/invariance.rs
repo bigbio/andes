@@ -204,7 +204,7 @@ fn spill_path_crosses_block_boundaries() {
     let blocks = rows.div_ceil(block_rows);
     assert!(rows >= 50_000);
     assert!(blocks >= 3, "only {blocks} blocks");
-    assert!(rows % block_rows != 0, "last block is full");
+    assert!(!rows.is_multiple_of(block_rows), "last block is full");
 }
 
 #[test]

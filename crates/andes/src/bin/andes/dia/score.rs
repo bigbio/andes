@@ -963,7 +963,7 @@ mod tests {
     #[test]
     fn learned_score_is_out_of_fold() {
         let n = 3000u64;
-        let target: Vec<bool> = (0..n).map(|i| mix(i) % 2 == 0).collect();
+        let target: Vec<bool> = (0..n).map(|i| mix(i).is_multiple_of(2)).collect();
         let key: Vec<u64> = (0..n).map(|i| mix(i + 77_777)).collect();
         let x: Vec<f32> = (0..n).map(|i| (mix(i + 5_000_000) % 10_000) as f32).collect();
         let r = learned_score(&x, &["noise".to_string()], &target, &key, 7);
@@ -988,7 +988,7 @@ mod tests {
     #[test]
     fn a_small_table_falls_back_without_a_constant_score() {
         let n = 500u64;
-        let target: Vec<bool> = (0..n).map(|i| mix(i) % 2 == 0).collect();
+        let target: Vec<bool> = (0..n).map(|i| mix(i).is_multiple_of(2)).collect();
         let key: Vec<u64> = (0..n).map(|i| mix(i + 77_777)).collect();
         let x: Vec<f32> = (0..n)
             .map(|i| {
@@ -1006,7 +1006,7 @@ mod tests {
     #[test]
     fn a_degenerate_later_round_keeps_the_previous_score() {
         let n = 6000u64;
-        let target: Vec<bool> = (0..n).map(|i| mix(i) % 2 == 0).collect();
+        let target: Vec<bool> = (0..n).map(|i| mix(i).is_multiple_of(2)).collect();
         let strong: Vec<bool> = (0..n as usize)
             .map(|i| target[i] && mix(i as u64 + 9) % 5 < 2)
             .collect();
@@ -1026,7 +1026,7 @@ mod tests {
     #[test]
     fn degenerate_second_round_keeps_first_round_score() {
         let n = 6000u64;
-        let target: Vec<bool> = (0..n).map(|i| mix(i) % 2 == 0).collect();
+        let target: Vec<bool> = (0..n).map(|i| mix(i).is_multiple_of(2)).collect();
         let key: Vec<u64> = (0..n).map(|i| mix(i + 77_777)).collect();
         let x: Vec<f32> = (0..n as usize)
             .map(|i| {

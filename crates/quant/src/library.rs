@@ -1033,7 +1033,7 @@ mod tests {
                 score,
                 q: (next() % 4) as f64 * 0.01,
                 pep: (next() % 5) as f64 * 0.05,
-                is_decoy: precursor % 9 == 0,
+                is_decoy: precursor.is_multiple_of(9),
                 faims_cv: match next() % 4 {
                     0 => None,
                     1 => Some(-0.0),

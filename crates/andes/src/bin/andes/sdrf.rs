@@ -360,6 +360,10 @@ fn value(cell: &str) -> Option<String> {
 /// The `KEY=value` pairs of an SDRF cell. A key given twice is an error: the cell holds two
 /// terms (`NT=Trypsin/P;AC=MS:1001313;NT=Lys-C;AC=MS:1001309`), and each needs its own
 /// repeated column; reading only one of them would search with the wrong settings.
+#[allow(
+    clippy::collapsible_match,
+    reason = "a guard that inserts would hide the side effect; the insert stays in the arm body"
+)]
 fn key_values(v: &str) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();
     for part in v.split(';') {

@@ -189,7 +189,7 @@ mod tests {
         let dsso = Crosslinker::dsso();
         let mut dss = dsso.clone();
         dss.cleavage = None;
-        assert!(applies(&[dsso.clone()]));
+        assert!(applies(std::slice::from_ref(&dsso)));
         assert!(!applies(&[dss.clone()]));
         assert!(applies(&[dss.clone(), dsso]));
         assert!(!applies(&[]));

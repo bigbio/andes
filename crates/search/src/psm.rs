@@ -101,7 +101,7 @@ pub fn tailor_denominator<S: std::hash::BuildHasher>(
     let top_k = top_k.max(1);
 
     let mut scores: Vec<(i32, u32)> = hist.iter().map(|(&s, &n)| (s, n)).collect();
-    scores.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    scores.sort_unstable_by_key(|a| Reverse(a.0));
     let mut cum: u64 = 0;
     let mut quantile_score: Option<i32> = None;
     for (s, n) in scores {

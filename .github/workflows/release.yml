@@ -76,10 +76,9 @@ jobs:
         shell: bash
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      # `--features thermo` pulls deps that require rustc >= 1.88; the repo's
-      # rust-toolchain.toml pins an older channel for the pure-Rust path, so the
-      # thermo targets install + use `stable` (RUSTUP_TOOLCHAIN overrides the
-      # pin at build time). The no-thermo target keeps the repo toolchain.
+      # The thermo targets install + use `stable` (RUSTUP_TOOLCHAIN overrides the
+      # rust-toolchain.toml pin at build time); the no-thermo target keeps the
+      # repo toolchain. Both are at or above the rustc 1.89 the workspace needs.
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

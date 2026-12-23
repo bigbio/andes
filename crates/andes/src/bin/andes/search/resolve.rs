@@ -29,6 +29,17 @@ pub(super) use inputs::{detect_inputs, prepare_run};
 use scorer::{isobaric_peak_filter, retrieval_choice};
 pub(super) use scorer::{resolve_scoring_model, truncate_gbdt};
 
+/// PSMs kept per spectrum when `--top-n` is not given and the MS2 is high resolution. At 10
+/// kept, 0.2-1.9 % of the PSMs accepted at 1 % FDR on high-resolution HCD and timsTOF data came
+/// from rank 3 or lower; keeping 2 changed PSMs at 1 % by +0.7 to -1.2 % and protein groups by
+/// +0.2 to -0.4 %, at an unchanged entrapment FDP, and cut search CPU by 4-31 %.
+pub(super) const TOP_N_HIGH_RES: u32 = 2;
+
+/// PSMs kept per spectrum when `--top-n` is not given and the MS2 is low resolution, and in the
+/// modes that keep the default whatever the resolution. On ion-trap CID 2.4-6.3 % of the PSMs
+/// accepted at 1 % FDR came from rank 3 or lower, and keeping 2 lost 1.4-4.1 % of them.
+pub(super) const TOP_N_LOW_RES: u32 = 10;
+
 /// The temporary directories a run owns. They are removed when this value is dropped, in the
 /// order of the fields.
 pub(super) struct TempDirs {
@@ -95,6 +106,9 @@ pub(super) struct ResolvedSearch {
     pub(super) mono_params: MonoParams,
     pub(super) restricted_site_masses: Vec<f64>,
     pub(super) fixed_terminal_mods: Vec<(model::ModLocation, f64)>,
+    /// PSMs kept per spectrum in the PIN: `--top-n`, else the default of the run's MS2
+    /// resolution and mode. A DIA search keeps more rows while scoring and trims to this.
+    pub(super) top_n: u32,
 }
 
 /// Builds the search parameters from the flags, the input and the chosen model.
@@ -184,10 +198,11 @@ pub(super) fn resolve_search_params(
     params.chimeric_isolation_halfwidth_da = 1.5;
     params.chimeric_max_coisolated = cli.chimeric_max_coisolated;
     params.chimeric_max_kl = cli.chimeric_max_kl;
-    params.top_n_psms_per_spectrum = cli.top_n;
-    if cli.dia && cli.predict_plan.ms2 == Some(crate::cli::Ms2Model::Andes) {
-        params.top_n_psms_per_spectrum = cli.top_n.max(crate::dia::RERANK_POOL);
+    let top_n = resolve_top_n(cli, acquisition.high_res, chimeric_active);
+    if let (false, Some(reason)) = (standalone, top_n.reason) {
+        log::info!(target: "search", "{} PSMs per spectrum ({reason})", top_n.kept);
     }
+    params.top_n_psms_per_spectrum = retained_top_n(cli, top_n.kept);
     params.enzyme = search_enzyme;
     params.extra_enzymes = extra_enzymes.clone();
     params.num_tolerable_termini = proteases.num_tolerable_termini;
@@ -304,7 +319,54 @@ pub(super) fn resolve_search_params(
         mono_params,
         restricted_site_masses,
         fixed_terminal_mods,
+        top_n: top_n.kept,
     })
+}
+
+/// PSMs kept per spectrum and, when `--top-n` was not given, why that default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TopN {
+    pub(super) kept: u32,
+    /// What chose the default; `None` when `--top-n` or the config file set the value.
+    pub(super) reason: Option<&'static str>,
+}
+
+/// The PSMs kept per spectrum: `--top-n` (or the config `search.top_n`) when given; else
+/// [`TOP_N_LOW_RES`] for `--dia`, an active `--chimeric` cascade, `--strategy open` and a
+/// chemistry stage, which keep the lower ranks for their own steps or were not measured with
+/// fewer; else [`TOP_N_HIGH_RES`] or [`TOP_N_LOW_RES`] by the MS2 resolution of the input.
+pub(super) fn resolve_top_n(cli: &Cli, high_res: bool, chimeric_active: bool) -> TopN {
+    if let Some(kept) = cli.top_n {
+        return TopN { kept, reason: None };
+    }
+    let (kept, reason) = if cli.dia {
+        (TOP_N_LOW_RES, "--dia")
+    } else if chimeric_active {
+        (TOP_N_LOW_RES, "--chimeric")
+    } else if cli.strategy.open() {
+        (TOP_N_LOW_RES, "--strategy open")
+    } else if cli.strategy.chemistry().is_some() {
+        (TOP_N_LOW_RES, "chemistry stage")
+    } else if high_res {
+        (TOP_N_HIGH_RES, "high-resolution MS2")
+    } else {
+        (TOP_N_LOW_RES, "low-resolution MS2")
+    };
+    TopN {
+        kept,
+        reason: Some(reason),
+    }
+}
+
+/// The PSMs the search keeps per spectrum while scoring: `top_n`, raised to the DIA re-rank pool
+/// when a DIA search scores its candidates with the andes MS2 model (the PIN is trimmed back to
+/// `top_n` after the re-rank).
+pub(super) fn retained_top_n(cli: &Cli, top_n: u32) -> u32 {
+    if cli.dia && cli.predict_plan.ms2 == Some(crate::cli::Ms2Model::Andes) {
+        top_n.max(crate::dia::RERANK_POOL)
+    } else {
+        top_n
+    }
 }
 
 /// `--precursor-mono auto` with `--glyco` or `--strategy open`: on when the input has MS1. Logs
@@ -716,3 +778,7 @@ mod flag_combination_tests;
 #[cfg(test)]
 #[path = "resolve/tests/pairing.rs"]
 mod acquisition_pairing_tests;
+
+#[cfg(test)]
+#[path = "resolve/tests/topn.rs"]
+mod top_n_tests;

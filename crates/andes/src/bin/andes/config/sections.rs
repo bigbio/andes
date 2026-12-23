@@ -123,7 +123,7 @@ fn apply_search(search: SearchCfg, c: &mut ConfigApply<'_>) -> Result<(), String
     set!(c, "max_length", max_length, search.max_length);
     set!(c, "max_mods", max_mods, search.max_mods);
     set!(c, "min_peaks", min_peaks, search.min_peaks);
-    set!(c, "top_n", top_n, search.top_n);
+    set_opt!(c, "top_n", top_n, search.top_n);
     set!(c, "dia", dia, search.dia);
     set!(
         c,

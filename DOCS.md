@@ -89,7 +89,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--max-length` (advanced) | count | `50` | — | Longest peptide, in residues | `Java -maxLength 40` |
 | `--max-mods` (advanced) | count | `3` | — | Variable modifications per peptide | — |
 | `--min-peaks` (advanced) | count | `10` | — | Fewest peaks of a scored MS2 spectrum; spectra with fewer are skipped | `Java -minNumPeaks 10` |
-| `--top-n` (advanced) | count | `10` | — | PSMs kept per spectrum | `Java -n 10` |
+| `--top-n` (advanced) | count | *(2 with high-resolution MS2, 10 with low-resolution)* | — | PSMs kept per spectrum [default: 2 with high-resolution MS2, 10 with low-resolution] The MS2 resolution is the one detected in the first spectrum file. --dia, --chimeric, --strategy open and a chemistry stage keep 10. | `Java -n 10` |
 
 ### Database variants
 
@@ -2988,6 +2988,7 @@ window. The `Fragment error:` line at the start of each run prints it.
   Final precursor tolerance : Symmetric(10.0 ppm) (calibration: Auto)
   Final fragment tolerance  : 20 ppm (retrieval and model features); 11.4 ppm (PIN match features, measured)
   Node-score bin width      : 0.231 Da (model rank tables, nominal fragment masses)
+  PSMs kept per spectrum    : 2
   Spectra with a match      : 48210
   Rank-1 PSMs (pre-FDR)     : 31204 target, 17006 decoy
   PTM report (rank-1 target PSMs carrying each modification):
@@ -4605,7 +4606,7 @@ here only where the value is a fixed choice rather than a documented option.
 | Variable mods per peptide | 3 | `andes/src/bin/andes/cli/options.rs` | combinatorial candidates | `--max-mods` | No recorded evidence |
 | Precursor charge range | 2..5 | `andes/src/bin/andes/cli/options.rs` | charges tried when the spectrum has none | `--charge` | No recorded evidence |
 | Isotope-error range | -1..2 | `search/src/params.rs:171` | precursor isotope offsets tried | `--isotope-error` | Inherited from the Java engine default (`-ti -1,2`); glyco narrows it to a window learned from MS1 |
-| PSMs kept per spectrum | 10 | `andes/src/bin/andes/cli/options.rs` | rows per spectrum in the PIN | `--top-n` | Inherited default; no recorded evidence |
+| PSMs kept per spectrum | 2 with high-resolution MS2; 10 with low-resolution MS2, `--dia`, `--chimeric`, `--strategy open` and a chemistry stage | `andes/src/bin/andes/search/resolve.rs` | rows per spectrum in the PIN | `--top-n` | Entrapment (peptide-level shuffle), native rescoring, three seeds, 10 vs 2 kept: high-resolution HCD (20 Orbitrap runs; TMTpro proteome and phospho fractions) and timsTOF DDA-PASEF PSMs at 1% FDR +0.7 to -1.2%, protein groups +0.2 to -0.4%, entrapment FDP not higher, search CPU -4 to -31%; ion-trap CID PSMs -1.4 to -4.1%. Accepted PSMs from rank 3 or lower at 10 kept: HCD 0.2-1.2%, timsTOF 1.9%, ion-trap CID 2.4-6.3% |
 | Minimum peaks | 10 | `andes/src/bin/andes/cli/options.rs` | spectra skipped | `--min-peaks` | Inherited default |
 | Precursor tolerance | 20 ppm | `andes/src/bin/andes/cli/options.rs` | candidate window | `--precursor-tol`, `--precursor-cal` | No recorded evidence for 20 |
 | Precursor calibration | off | `andes/src/bin/andes/cli/options.rs` | ppm shift pre-pass | `--precursor-cal` | Pre-pass cost 9-17% of the run on the benchmark sets (see [§1](#calibration-and-runtime)) |

@@ -209,6 +209,8 @@ fn run_rescore(threads: usize, dir: &Path) -> RescoreGoldens {
             "none",
             "--max-missed-cleavages",
             "1",
+            "--top-n",
+            "10",
             "--rescore",
         ])
         .arg("--output-pin")

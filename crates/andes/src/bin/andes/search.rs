@@ -94,6 +94,7 @@ pub(crate) fn run(
         mono_params,
         restricted_site_masses,
         fixed_terminal_mods,
+        top_n,
     } = resolve_search_params(&cli, aa, &inputs, &model, &db, standalone)?;
     apply_stage(&cli, &mut params);
     log_resolved_parameters(&cli, &inputs, &model, &db, &params);
@@ -290,6 +291,7 @@ pub(crate) fn run(
         output_pin_path,
         report_base,
         params,
+        top_n,
         restricted_site_masses,
         fixed_terminal_mods,
         scorer: &model.scorer,

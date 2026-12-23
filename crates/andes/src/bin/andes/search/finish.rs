@@ -753,6 +753,7 @@ pub(super) fn write_pin_and_rescore(
         &scorer.feature_match_tolerance(),
         &scorer.pin_match_tolerance(),
         &scorer.node_score_window(),
+        top_n,
     );
     let has_site_claims = pin_index.iter_target_proteins().any(|p| {
         p.annotation

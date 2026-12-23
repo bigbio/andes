@@ -58,7 +58,19 @@ impl<'a> PreparedSearch<'a> {
             );
         }
         let mut prepared = Self::over_index(idx, params, scorer, fragment_tolerance_da, mmap_index);
-        prepared.open_index = Self::build_open_index(idx, params, scorer, &prepared.mmap_index);
+        let legacy_open = std::env::var_os("ANDES_OPEN_INDEX_LEGACY").is_some();
+        let slicing = params.open_search.is_some()
+            && !legacy_open
+            && super::INDEX_BUDGET.get().is_some()
+            && !super::open_index::full_open_index_fits(
+                &prepared.mmap_index,
+                params,
+                scorer.feature_match_tolerance(),
+                prepared.index_budget,
+            );
+        if !slicing {
+            prepared.open_index = Self::build_open_index(idx, params, scorer, &prepared.mmap_index);
+        }
         Ok(prepared)
     }
 
@@ -71,7 +83,19 @@ impl<'a> PreparedSearch<'a> {
     ) -> std::io::Result<Self> {
         let mmap_index = MmapCandidateIndex::build_in_memory(idx, params, decoy_prefix)?;
         let mut prepared = Self::over_index(idx, params, scorer, fragment_tolerance_da, mmap_index);
-        prepared.open_index = Self::build_open_index(idx, params, scorer, &prepared.mmap_index);
+        let legacy_open = std::env::var_os("ANDES_OPEN_INDEX_LEGACY").is_some();
+        let slicing = params.open_search.is_some()
+            && !legacy_open
+            && super::INDEX_BUDGET.get().is_some()
+            && !super::open_index::full_open_index_fits(
+                &prepared.mmap_index,
+                params,
+                scorer.feature_match_tolerance(),
+                prepared.index_budget,
+            );
+        if !slicing {
+            prepared.open_index = Self::build_open_index(idx, params, scorer, &prepared.mmap_index);
+        }
         Ok(prepared)
     }
 
@@ -152,6 +176,7 @@ impl<'a> PreparedSearch<'a> {
             target_bare_seqs,
             candidate_filter: None,
             open_index: None,
+            open_slice_logged: std::sync::atomic::AtomicBool::new(false),
             per_scan: None,
             form_rt_model: None,
             dia_rt_prior: RwLock::new(None),

@@ -8,6 +8,7 @@ pub(crate) mod coisolation;
 mod dedup;
 mod features;
 mod ms1;
+mod open_index;
 mod prepare;
 mod queries;
 mod run;
@@ -47,6 +48,7 @@ use crate::params::SearchParams;
 use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use crate::psm::{PsmFeatures, PsmMatch, TopNQueue};
 pub use coisolation::*;
+pub use open_index::{OpenFormRef, OpenSpectrumShortlists};
 pub(crate) use dedup::*;
 pub(crate) use features::*;
 pub use slices::*;
@@ -321,6 +323,7 @@ pub struct PreparedSearch<'a> {
     target_bare_seqs: FoldedSet,
     candidate_filter: Option<CandidateFilter>,
     open_index: Option<Box<ChunkFragmentIndex>>,
+    open_slice_logged: std::sync::atomic::AtomicBool,
     per_scan: Option<PerScanScorers>,
     form_rt_model: Option<Arc<crate::dia::FormRtModel>>,
     dia_rt_prior: RwLock<Option<Arc<crate::dia::DiaRtPrior>>>,

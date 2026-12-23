@@ -82,7 +82,11 @@ pub(crate) fn run(
     let db = load_search_database(&cli, &database_path)?;
     clock.stage("model");
 
-    let mut aa = search_aa_set(&cli.db, None)?;
+    let mut aa = if cli.strategy.open() {
+        crate::models::search_aa_set_without_variable_mods(&cli.db, None)?
+    } else {
+        search_aa_set(&cli.db, None)?
+    };
     let inputs = detect_inputs(&cli, &aa)?;
     let model = resolve_scoring_model(&mut cli, &inputs, &mut aa, db.search_enzyme)?;
     let spectrum_paths = &cli.spectrum;

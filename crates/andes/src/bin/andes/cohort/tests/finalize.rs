@@ -193,3 +193,35 @@ fn empty_project_writes_empty_views() {
     };
     assert!(pg.iter().all(featureless), "{pg:?}");
 }
+
+#[test]
+fn the_finalize_config_sets_the_decoy_prefix_below_the_flags() {
+    use clap::CommandFactory;
+    #[derive(clap::Parser)]
+    struct Wrap {
+        #[command(subcommand)]
+        cmd: crate::cli::CohortCommand,
+    }
+    let t = tempfile::tempdir().unwrap();
+    let config = t.path().join("run.yaml");
+    std::fs::write(&config, "decoys:\n  prefix: REV_\n").unwrap();
+    let prefix = |extra: &[&str]| {
+        let mut argv: Vec<String> = [
+            "andes", "finalize", "--plan", "plan.json", "--group", "tmt", "--database",
+            "db.fasta", "--config",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        argv.push(config.display().to_string());
+        argv.extend(extra.iter().map(|s| s.to_string()));
+        let m = Wrap::command().try_get_matches_from(argv).unwrap();
+        let cmd = Wrap::from_arg_matches(&m).unwrap().cmd;
+        match crate::cohort::command::with_config(cmd, &m).unwrap() {
+            crate::cli::CohortCommand::Finalize(a) => a.proteins.db.decoy_prefix,
+            _ => unreachable!("finalize was parsed"),
+        }
+    };
+    assert_eq!(prefix(&[]), "REV_");
+    assert_eq!(prefix(&["--decoy-prefix", "DEC_"]), "DEC_");
+}

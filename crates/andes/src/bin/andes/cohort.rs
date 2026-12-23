@@ -242,6 +242,9 @@ struct Resolved {
     xl: Vec<String>,
     mods: Mods,
     class: class::FractionClass,
+    /// Why the fraction class could not be chosen; an error of `fdr: dataset` only, which
+    /// alone reads the class.
+    class_error: Option<String>,
 }
 
 impl Resolved {
@@ -495,15 +498,11 @@ fn resolve(
             crate::models::DEFAULT_VARIABLE_MODS,
         ),
     };
-    let class = match class::ProjectMods::new(&mods)
+    let (class, class_error) = match class::ProjectMods::new(&mods)
         .and_then(|m| class::class_of(&m, class_over))
     {
-        Ok(c) => c,
-        Err(e) => {
-            problems.errors.push(format!("{p}: {e}"));
-            ok = false;
-            class::FractionClass::Global
-        }
+        Ok(c) => (c, None),
+        Err(e) => (class::FractionClass::Global, Some(format!("{p}: {e}"))),
     };
     ok.then_some(Resolved {
         class,
@@ -515,6 +514,7 @@ fn resolve(
         quant_flag,
         xl,
         mods,
+        class_error,
     })
 }
 
@@ -761,6 +761,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
     let mut keys: Vec<(Kind, String)> = Vec::new();
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut owner: BTreeMap<PathBuf, String> = BTreeMap::new();
+    let mut class_errors: Vec<String> = Vec::new();
     for part in &parts {
         let found = cohort.overrides.iter().find(|o| o.project == part.project);
         let ov = found.map(|o| &o.search);
@@ -779,6 +780,11 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         let Some(r) = resolve(part, ov, class_over, cfg, &mut problems) else {
             continue;
         };
+        if let Some(e) = &r.class_error {
+            if !class_errors.contains(e) {
+                class_errors.push(e.clone());
+            }
+        }
         let key = r.group_key();
         let group = match keys.iter().find(|(k, _)| *k == key) {
             Some((_, g)) => g.clone(),
@@ -853,7 +859,9 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         ));
     }
     if fdr == FdrMode::Dataset {
+        problems.errors.extend(class_errors);
         check_dataset_groups(&keys, &runs, &mut problems);
+        check_project_classes(&runs, &mut problems);
     }
     if !problems.errors.is_empty() {
         return Err(problems);
@@ -915,6 +923,28 @@ fn check_dataset_groups(keys: &[(Kind, String)], runs: &[PlannedRun], problems: 
     }
 }
 
+/// The check of `fdr: dataset` that the runs of a project in a group share one fraction class,
+/// since the project's rescored PSM files are split by that class.
+fn check_project_classes(runs: &[PlannedRun], problems: &mut Problems) {
+    let mut classes: BTreeMap<(&str, &str), Vec<class::FractionClass>> = BTreeMap::new();
+    for r in runs {
+        let c = classes.entry((r.group.as_str(), r.project.as_str())).or_default();
+        if !c.contains(&r.class) {
+            c.push(r.class);
+        }
+    }
+    for ((group, project), c) in classes {
+        if c.len() > 1 {
+            let names: Vec<&str> = c.iter().map(|c| c.name()).collect();
+            problems.errors.push(format!(
+                "{project}: its runs in group {group} have the fraction classes {}; dataset FDR \
+                 needs one class per project: split the SDRF into one project per class",
+                names.join(" and ")
+            ));
+        }
+    }
+}
+
 /// The error for a project with DIA data, which andes cohorts do not search.
 fn dia_error(project: &str, why: &str) -> String {
     format!(
@@ -931,6 +961,13 @@ fn check_projects<'a>(cohort: &'a CohortCfg, problems: &mut Problems) -> Vec<&'a
         if projects.contains(&s.project.as_str()) {
             problems.errors.push(format!(
                 "cohort.sdrfs: project {} is listed twice",
+                s.project
+            ));
+        }
+        if !valid_run_name(&s.project) {
+            problems.errors.push(format!(
+                "cohort.sdrfs: project `{}` is not a single file name; its runs and files are \
+                 named after it, so use a name without a path separator",
                 s.project
             ));
         }

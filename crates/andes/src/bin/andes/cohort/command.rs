@@ -17,6 +17,18 @@ use crate::xl::rescoring::{
 };
 use output::statistics::thousands;
 
+/// `cmd` with the `--config` of `cohort finalize` applied to its protein options, below the
+/// flags given in `m`, the matches of the `cohort` subcommand.
+pub(crate) fn with_config(
+    mut cmd: CohortCommand,
+    m: &clap::ArgMatches,
+) -> Result<CohortCommand, String> {
+    if let (CohortCommand::Finalize(a), Some(f)) = (&mut cmd, m.subcommand_matches("finalize")) {
+        crate::config::apply_protein_config(&mut a.proteins, f)?;
+    }
+    Ok(cmd)
+}
+
 pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
     match cmd {
         CohortCommand::Plan(args) => plan(args),

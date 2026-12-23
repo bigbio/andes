@@ -30,11 +30,15 @@ def normalise_instrument(name: str) -> str:
     return text
 
 
-def family(instrument: str, dissociation: str, analyser: str) -> str:
+ION_TRAP_MS2 = frozenset({"cid", "collision-induced dissociation"})
+
+
+def family(instrument: str, dissociation: str) -> str:
     """Instrument family of one run.
 
-    The ion-trap-MS2 family comes from the run's analyser field, not from the model name,
-    because the same Orbitrap model acquires MS2 in the ion trap or in the Orbitrap.
+    The run table has no analyser column. The ion-trap-MS2 family comes from the run's
+    dissociation method (plain CID, not beam-type CID and not a CID; HCD mix) because the
+    same Orbitrap model acquires MS2 in the ion trap or in the Orbitrap.
     """
     name = normalise_instrument(instrument)
     if "astral" in name:
@@ -45,7 +49,7 @@ def family(instrument: str, dissociation: str, analyser: str) -> str:
         return "sciex tof"
     if "maxis" in name:
         return "bruker maxis"
-    if "ion trap" in str(analyser).lower():
+    if str(dissociation).strip().lower() in ION_TRAP_MS2:
         return "ion-trap-ms2"
     return "orbitrap"
 
@@ -78,7 +82,7 @@ def build_split(runs: pd.DataFrame, exclude: set[str], holdout_families: set[str
     Parameters
     ----------
     runs : DataFrame
-        One row per run with ``dataset``, ``run``, ``instrument``, ``dissociation``, ``analyser``.
+        One row per run with ``dataset``, ``run``, ``instrument``, ``dissociation``.
     exclude : set of str
         Accessions that never enter training or evaluation (benchmarks, reserved sets).
     holdout_families : set of str
@@ -92,7 +96,7 @@ def build_split(runs: pd.DataFrame, exclude: set[str], holdout_families: set[str
     """
     table = runs[~runs["dataset"].isin(exclude)].copy()
     table["family"] = [
-        family(i, d, a) for i, d, a in zip(table["instrument"], table["dissociation"], table["analyser"])
+        family(i, d) for i, d in zip(table["instrument"], table["dissociation"])
     ]
     held = set(table.loc[table["family"].isin(holdout_families), "dataset"])
 
@@ -108,3 +112,11 @@ def build_split(runs: pd.DataFrame, exclude: set[str], holdout_families: set[str
 
     table["role"] = table["dataset"].map(role)
     return table[["dataset", "run", "family", "role"]].reset_index(drop=True)
+
+
+def load_runs(path: Path) -> pd.DataFrame:
+    """Read the corpus session's one-row-per-run table into the columns ``build_split`` expects."""
+    table = pd.read_csv(path, sep="\t", low_memory=False)
+    return table.rename(columns={"run_accession": "run", "dissociation_method": "dissociation"})[
+        ["dataset", "run", "instrument", "dissociation"]
+    ]

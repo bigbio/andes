@@ -5,7 +5,7 @@ import split
 
 
 def runs(rows):
-    return pd.DataFrame(rows, columns=["dataset", "run", "instrument", "dissociation", "analyser"])
+    return pd.DataFrame(rows, columns=["dataset", "run", "instrument", "dissociation"])
 
 
 def test_instrument_spellings_collapse():
@@ -20,25 +20,28 @@ def test_instrument_spellings_collapse():
 
 
 @pytest.mark.parametrize(
-    "instrument,dissociation,analyser,family",
+    "instrument,dissociation,family",
     [
-        ("Orbitrap Astral", "HCD", "orbitrap", "astral"),
-        ("timsTOF Pro 2", "CID", "tof", "timstof"),
-        ("TripleTOF 5600", "CID", "tof", "sciex tof"),
-        ("ZenoTOF 7600", "CID", "tof", "sciex tof"),
-        ("Bruker maXis", "CID", "tof", "bruker maxis"),
-        ("LTQ Orbitrap Velos", "CID", "ion trap", "ion-trap-ms2"),
-        ("LTQ Orbitrap Velos", "HCD", "orbitrap", "orbitrap"),
-        ("Q Exactive HF-X", "HCD", "orbitrap", "orbitrap"),
+        ("Orbitrap Astral", "HCD", "astral"),
+        ("timsTOF Pro 2", "CID", "timstof"),
+        ("TripleTOF 5600", "CID", "sciex tof"),
+        ("ZenoTOF 7600", "CID", "sciex tof"),
+        ("Bruker maXis", "CID", "bruker maxis"),
+        ("LTQ Orbitrap Velos", "CID", "ion-trap-ms2"),
+        ("LTQ Orbitrap Velos", "HCD", "orbitrap"),
+        ("Q Exactive HF-X", "HCD", "orbitrap"),
+        ("Q Exactive", "beam-type collision-induced dissociation", "orbitrap"),
+        ("LTQ Orbitrap Velos", "CID; HCD", "orbitrap"),
+        ("LTQ Orbitrap Velos", "collision-induced dissociation", "ion-trap-ms2"),
     ],
 )
-def test_family_from_instrument_and_acquisition_fields(instrument, dissociation, analyser, family):
-    assert split.family(instrument, dissociation, analyser) == family
+def test_family_from_instrument_and_acquisition_fields(instrument, dissociation, family):
+    assert split.family(instrument, dissociation) == family
 
 
 def test_no_run_in_two_roles_and_no_dataset_split():
     table = runs(
-        [(f"PXD{i:06d}", f"r{j}", "Q Exactive", "HCD", "orbitrap") for i in range(100, 160) for j in range(3)]
+        [(f"PXD{i:06d}", f"r{j}", "Q Exactive", "HCD") for i in range(100, 160) for j in range(3)]
     )
     out = split.build_split(table, exclude=set(), holdout_families={"astral"})
     assert not out.duplicated(["dataset", "run"]).any()
@@ -49,9 +52,9 @@ def test_no_run_in_two_roles_and_no_dataset_split():
 def test_holdout_family_takes_the_whole_dataset():
     table = runs(
         [
-            ("PXD000100", "a", "Orbitrap Astral", "HCD", "orbitrap"),
-            ("PXD000100", "b", "Q Exactive", "HCD", "orbitrap"),
-            ("PXD000101", "a", "Q Exactive", "HCD", "orbitrap"),
+            ("PXD000100", "a", "Orbitrap Astral", "HCD"),
+            ("PXD000100", "b", "Q Exactive", "HCD"),
+            ("PXD000101", "a", "Q Exactive", "HCD"),
         ]
     )
     out = split.build_split(table, exclude=set(), holdout_families={"astral"})
@@ -62,9 +65,9 @@ def test_holdout_family_takes_the_whole_dataset():
 def test_excluded_accessions_absent():
     table = runs(
         [
-            ("PXD070049", "a", "Orbitrap Astral", "HCD", "orbitrap"),
-            ("PXD008055", "a", "Q Exactive", "HCD", "orbitrap"),
-            ("PXD000100", "a", "Q Exactive", "HCD", "orbitrap"),
+            ("PXD070049", "a", "Orbitrap Astral", "HCD"),
+            ("PXD008055", "a", "Q Exactive", "HCD"),
+            ("PXD000100", "a", "Q Exactive", "HCD"),
         ]
     )
     exclude = split.reserved_accessions() | {"PXD070049"}
@@ -75,7 +78,7 @@ def test_excluded_accessions_absent():
 
 def test_roles_do_not_depend_on_row_order_or_a_seed():
     table = runs(
-        [(f"PXD{i:06d}", "r", "Q Exactive", "HCD", "orbitrap") for i in range(100, 200)]
+        [(f"PXD{i:06d}", "r", "Q Exactive", "HCD") for i in range(100, 200)]
     )
     first = split.build_split(table, exclude=set(), holdout_families=set())
     second = split.build_split(table.sample(frac=1, random_state=3), exclude=set(), holdout_families=set())

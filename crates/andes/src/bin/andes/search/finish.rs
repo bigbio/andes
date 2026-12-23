@@ -674,6 +674,8 @@ pub(super) struct PinAndRescore<'a> {
     pub(super) output_pin_path: PathBuf,
     pub(super) report_base: PathBuf,
     pub(super) params: search::SearchParams,
+    /// PSMs kept per spectrum in the PIN, which a DIA re-rank trims each scan to.
+    pub(super) top_n: u32,
     pub(super) restricted_site_masses: Vec<f64>,
     pub(super) fixed_terminal_mods: Vec<(model::modification::ModLocation, f64)>,
     pub(super) scorer: &'a RankScorer,
@@ -711,6 +713,7 @@ pub(super) fn write_pin_and_rescore(
         output_pin_path,
         report_base,
         params,
+        top_n,
         restricted_site_masses,
         fixed_terminal_mods,
         scorer,
@@ -772,7 +775,7 @@ pub(super) fn write_pin_and_rescore(
         "done in {:.2} s",
         t_total.elapsed().as_secs_f64()
     );
-    let pooled = cli.dia && params.top_n_psms_per_spectrum > cli.top_n;
+    let pooled = cli.dia && params.top_n_psms_per_spectrum > top_n;
     let n_dia_ms1: usize = dia_ms1.iter().map(Vec::len).sum();
     let dia_ms1 = if cli.dia {
         crate::dia::ms1_indexes(dia_ms1)
@@ -807,7 +810,7 @@ pub(super) fn write_pin_and_rescore(
     if pooled {
         rerank_dropped = crate::dia::rerank_pin(
             &output_pin_path,
-            cli.top_n as usize,
+            top_n as usize,
             cli.output_parquet.is_some() || quant.is_some(),
         )?;
         crate::memory::release_free_memory();

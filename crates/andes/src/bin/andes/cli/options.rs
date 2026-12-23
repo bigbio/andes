@@ -301,10 +301,12 @@ pub(crate) struct SearchArgs {
           help_heading = H_SEARCH)]
     pub(crate) min_peaks: u32,
 
-    /// PSMs kept per spectrum
-    #[arg(long, value_name = "N", default_value = "10", hide_short_help = true,
-          help_heading = H_SEARCH)]
-    pub(crate) top_n: u32,
+    /// PSMs kept per spectrum [default: 2 with high-resolution MS2, 10 with low-resolution]
+    ///
+    /// The MS2 resolution is the one detected in the first spectrum file. --dia, --chimeric,
+    /// --strategy open and a chemistry stage keep 10.
+    #[arg(long, value_name = "N", hide_short_help = true, help_heading = H_SEARCH)]
+    pub(crate) top_n: Option<u32>,
 
     /// Seed of the decoy shuffles (shuffle, sequon, and the redraw of a segment
     /// whose decoy reads as a target peptide).

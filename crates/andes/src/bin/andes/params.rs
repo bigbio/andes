@@ -199,7 +199,7 @@ pub const PARAMS: &[ParamSpec] = &[
     row("max_length", Section::Search, "max_length", Unit::Count, None, Unset::ClapDefault, Some("Java -maxLength 40")),
     row("max_mods", Section::Search, "max_mods", Unit::Count, None, Unset::ClapDefault, None),
     row("min_peaks", Section::Search, "min_peaks", Unit::Count, None, Unset::ClapDefault, Some("Java -minNumPeaks 10")),
-    row("top_n", Section::Search, "top_n", Unit::Count, None, Unset::ClapDefault, Some("Java -n 10")),
+    with_example(row("top_n", Section::Search, "top_n", Unit::Count, None, Unset::Auto("2 with high-resolution MS2, 10 with low-resolution"), Some("Java -n 10")), "2"),
     row("dia", Section::Search, "dia", Unit::None, None, Unset::Off, None),
     row("dia_mobility_slices", Section::Search, "dia_mobility_slices", Unit::Count, None, Unset::ClapDefault, None),
     row("dia_ms1_tol_ppm", Section::Search, "dia_ms1_tol_ppm", Unit::Ppm, None, Unset::ClapDefault, None),

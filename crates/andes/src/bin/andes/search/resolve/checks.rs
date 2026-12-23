@@ -45,7 +45,7 @@ pub(crate) fn check_open_search(cli: &Cli) -> Result<(), String> {
 /// Rejects flag combinations that cannot work, using the flags alone and the resolved
 /// prediction plan.
 pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
-    if cli.top_n == 0 {
+    if cli.top_n == Some(0) {
         return Err("--top-n must be at least 1".into());
     }
     if cli.dia_mobility_slices == 0 {
@@ -61,7 +61,8 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         let plan = &cli.predict_plan;
         let andes_rt = plan.rt == Some(crate::cli::RtModel::Andes);
         let andes_ms2 = plan.ms2 == Some(crate::cli::Ms2Model::Andes);
-        if !andes_rt || !andes_ms2 || cli.top_n >= crate::dia::RERANK_POOL {
+        let pool_or_more = cli.top_n.is_some_and(|n| n >= crate::dia::RERANK_POOL);
+        if !andes_rt || !andes_ms2 || pool_or_more {
             return Err(format!(
                 "--predict im places DIA pass-2 precursors, which needs --predict rt,ms2 with the \
                  andes models and --top-n below {}",

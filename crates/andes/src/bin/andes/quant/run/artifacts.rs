@@ -255,7 +255,7 @@ pub(super) fn write_feature_outputs(
         let mut runs: Vec<String> = records.iter().map(|r| r.run_file_name.clone()).collect();
         runs.sort();
         runs.dedup();
-        tally.write_pg(pdir, pg, &runs)?;
+        tally.write_pg(pdir, pg, &runs, runs.len() == 1)?;
     }
     Ok(())
 }

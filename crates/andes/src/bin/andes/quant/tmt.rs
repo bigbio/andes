@@ -342,7 +342,6 @@ fn repeated_pooled_id(path: &Path, key: u128) -> String {
 }
 
 /// [`PooledTargets`] of the result files `paths`.
-#[cfg(test)]
 pub(crate) fn pooled_targets(
     paths: &[PathBuf],
     max_q: f64,
@@ -419,6 +418,8 @@ pub(crate) struct StudyCounts {
     pub gate_passed: usize,
     pub grouped: usize,
     pub unique: usize,
+    /// Grouped rows whose group came from a protein accession ([`StudyGroups::accession_fallback`]).
+    pub by_accession: usize,
     /// SpecId prefix (`<spectrum file stem>/`) to the run whose rows carry it.
     pub spec_prefixes: HashMap<String, String>,
 }
@@ -427,7 +428,7 @@ pub(crate) struct StudyCounts {
 /// in the pooled results, its bare sequence, its place among the groups and its group columns.
 struct RowLookup<'g> {
     key: u128,
-    joined: Option<(String, GroupAt<'g>, Option<StudyGroup>)>,
+    joined: Option<(String, GroupAt<'g>, Option<StudyGroup>, bool)>,
 }
 
 /// Joins one run's rows to the pooled results, applies the gate and links the groups. Keys and
@@ -437,6 +438,7 @@ pub(crate) fn study_rows(
     rows: Vec<RunRow>,
     pooled: &mut HashMap<u128, Pooled>,
     groups: &ProteinGroups<'_>,
+    fallback: Option<&Fallback>,
     tally: &mut GroupTally,
     counts: &mut StudyCounts,
 ) -> Result<Vec<TmtStudyRow>, String> {
@@ -448,7 +450,17 @@ pub(crate) fn study_rows(
             let key = psm_key(output::spec_id_run(&r.spec_id), &r.spec_id);
             let joined = at_q.contains_key(&key).then(|| {
                 let (sequence, _) = crate::quant::parse_peptidoform(&r.peptide);
-                let at = groups.inf.group_at(&sequence, groups.max_q);
+                let mut at = groups.inf.group_at(&sequence, groups.max_q);
+                let mut by_accession = false;
+                if let (GroupAt::NoGroup | GroupAt::AboveCut, Some(f)) = (&at, fallback) {
+                    if let Some(group) = f.group_of(groups.inf, &r.proteins) {
+                        at = GroupAt::Group {
+                            group,
+                            unique: false,
+                        };
+                        by_accession = true;
+                    }
+                }
                 let group = match at {
                     GroupAt::Group { group, unique } => Some(StudyGroup {
                         accessions: group.accessions.join(";"),
@@ -458,7 +470,7 @@ pub(crate) fn study_rows(
                     }),
                     GroupAt::NoGroup | GroupAt::AboveCut => None,
                 };
-                (sequence, at, group)
+                (sequence, at, group, by_accession)
             });
             RowLookup { key, joined }
         })
@@ -489,7 +501,7 @@ pub(crate) fn study_rows(
             }
             last = Some((prefix.to_string(), r.filename.clone()));
         }
-        let Some((sequence, at, group)) = l.joined else {
+        let Some((sequence, at, group, by_accession)) = l.joined else {
             counts.not_at_q += 1;
             continue;
         };
@@ -506,6 +518,7 @@ pub(crate) fn study_rows(
         if let Some(g) = &group {
             counts.grouped += 1;
             counts.unique += usize::from(g.unique);
+            counts.by_accession += usize::from(by_accession);
         }
         out.push(TmtStudyRow {
             filename: r.filename,
@@ -559,13 +572,14 @@ pub(crate) fn peptidoform_mz(peptidoform: &str, charge: u8) -> Option<f64> {
     Some((masses.iter().sum::<f64>() + model::mass::H2O) / z + model::mass::PROTON)
 }
 
-/// The QPX feature of a study row in a group; `None` when the m/z cannot be computed.
+/// The QPX feature of a study row, with its group, or without one and the search's proteins;
+/// `None` when the m/z cannot be computed.
 pub(crate) fn feature_record(
     r: &TmtStudyRow,
     plex: Plex,
     feature_id: i64,
 ) -> Option<FeatureRecord> {
-    let g = r.group.as_ref()?;
+    let g = r.group.as_ref();
     let mz = peptidoform_mz(&r.peptide, r.charge)? as f32;
     let (_, modifications) = crate::quant::parse_peptidoform(&r.peptide);
     let labels: Vec<String> = plex
@@ -603,8 +617,9 @@ pub(crate) fn feature_record(
             .collect(),
         additional_intensities: Vec::new(),
         proteins: g
-            .accessions
+            .map_or(r.proteins.as_str(), |g| g.accessions.as_str())
             .split(';')
+            .filter(|a| !a.is_empty())
             .map(|a| (a.to_string(), None, None, None, None))
             .collect(),
         id_run_file_name: Some(r.filename.clone()),
@@ -612,7 +627,7 @@ pub(crate) fn feature_record(
         rt_stop: None,
         psm_ids: Vec::new(),
         mbr: None,
-        group: Some(FeatureGroup {
+        group: g.map(|g| FeatureGroup {
             anchor: g.anchor.clone(),
             unique: g.unique,
             global_q: g.q_value,
@@ -638,6 +653,84 @@ pub(crate) fn finalize(
         );
     }
     let psm_fdr = a.proteins.psm_fdr;
+    let mut pooled_rows = PooledTargets::default();
+    let (inf, _) = crate::inference::infer_from_files_with(
+        database,
+        &a.proteins,
+        &a.psms,
+        &a.decoy_psms,
+        |r| PooledTargets::pick(r, psm_fdr, a.pep),
+        |p, x| pooled_rows.take(p, x),
+    )
+    .map_err(|e| e.to_string())?;
+    let (pooled, read) = pooled_rows.finish()?;
+    study(a, tables, &inf, pooled, read, &StudyGroups::default(), t0)
+}
+
+/// How the rows of a TMT study are linked to protein groups beyond their bare sequence.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct StudyGroups {
+    /// A row whose sequence is in no group at the cut gets the passing group that holds one
+    /// of its proteins (not unique, so it adds nothing to protein quantities).
+    pub accession_fallback: bool,
+    /// Rows in no group are written to the feature view, without a group.
+    pub keep_ungrouped: bool,
+    /// Whether the pg view is run-level; `None`: when the study has one run.
+    pub run_level: Option<bool>,
+}
+
+/// The passing target groups by protein accession (the whole FASTA identifier, as both the
+/// groups and the run tables carry it, so a decoy or entrapment protein never stands for its
+/// target): the group with the lowest q, then the lowest id.
+pub(crate) struct Fallback {
+    by_accession: HashMap<String, usize>,
+}
+
+impl Fallback {
+    pub(crate) fn new(inf: &output::Inference, max_q: f64) -> Fallback {
+        let mut order: Vec<usize> = (0..inf.groups.len())
+            .filter(|&i| !inf.groups[i].is_decoy && inf.groups[i].q_value <= max_q)
+            .collect();
+        order.sort_by(|&x, &y| {
+            let (gx, gy) = (&inf.groups[x], &inf.groups[y]);
+            gx.q_value.total_cmp(&gy.q_value).then(gx.id.cmp(&gy.id))
+        });
+        let mut by_accession = HashMap::new();
+        for i in order {
+            for acc in &inf.groups[i].accessions {
+                by_accession.entry(acc.clone()).or_insert(i);
+            }
+        }
+        Fallback { by_accession }
+    }
+
+    /// The group of a row's `;`-separated proteins.
+    fn group_of<'g>(
+        &self,
+        inf: &'g output::Inference,
+        proteins: &str,
+    ) -> Option<&'g output::protein::inference::ProteinGroup> {
+        proteins
+            .split(';')
+            .filter_map(|p| self.by_accession.get(p.trim()))
+            .map(|&i| &inf.groups[i])
+            .min_by(|a, b| a.q_value.total_cmp(&b.q_value).then(a.id.cmp(&b.id)))
+    }
+}
+
+/// The TMT study step of `quant finalize` against the protein groups `inf`: joins every
+/// run table of `tables` to the pooled target PSMs `pooled` (`read` target PSMs read),
+/// writes the study table and, with `--output-parquet`, the QPX views.
+pub(crate) fn study(
+    a: &crate::cli::QuantFinalizeArgs,
+    tables: &[PathBuf],
+    inf: &output::Inference,
+    pooled: HashMap<u128, Pooled>,
+    read: usize,
+    how: &StudyGroups,
+    t0: std::time::Instant,
+) -> Result<(), String> {
+    let psm_fdr = a.proteins.psm_fdr;
     let design = a
         .sdrf
         .as_deref()
@@ -660,21 +753,10 @@ pub(crate) fn finalize(
              samples"
         );
     }
-    let mut pooled_rows = PooledTargets::default();
-    let (inf, _) = crate::inference::infer_from_files_with(
-        database,
-        &a.proteins,
-        &a.psms,
-        &a.decoy_psms,
-        |r| PooledTargets::pick(r, psm_fdr, a.pep),
-        |p, x| pooled_rows.take(p, x),
-    )
-    .map_err(|e| e.to_string())?;
     let groups = ProteinGroups {
-        inf: &inf,
+        inf,
         max_q: a.proteins.protein_fdr,
     };
-    let (pooled, read) = pooled_rows.finish()?;
     let pooled_at_q = pooled.len();
     log::info!(
         target: "tmt",
@@ -704,6 +786,10 @@ pub(crate) fn finalize(
         pooled,
         writer: None,
         features,
+        how,
+        fallback: how
+            .accession_fallback
+            .then(|| Fallback::new(inf, a.proteins.protein_fdr)),
         tally: GroupTally::default(),
         counts: StudyCounts::default(),
         runs: Vec::new(),
@@ -762,7 +848,8 @@ pub(crate) fn finalize(
             fpath.display(),
             feature_id
         );
-        tally.write_pg(dir, &groups, &runs)?;
+        let run_level = how.run_level.unwrap_or(runs.len() == 1);
+        tally.write_pg(dir, &groups, &runs, run_level)?;
     }
     log_study_summary(&StudySummary {
         n_runs: runs.len(),
@@ -890,6 +977,13 @@ fn log_study_summary(sum: &StudySummary<'_>) {
             sum.counts.unique, sum.tally.no_group, sum.tally.above_cut
         ),
     );
+    if sum.counts.by_accession > 0 {
+        s(
+            "    through a protein accession",
+            sum.counts.by_accession,
+            "sequence in no group; the group of one of its proteins, not unique".into(),
+        );
+    }
     s(
         "target protein groups at --protein-fdr",
         sum.groups_at_fdr,
@@ -991,7 +1085,7 @@ mod tests {
         ];
         let mut tally = GroupTally::default();
         let mut c = StudyCounts::default();
-        let out = study_rows(rows, &mut map, &groups, &mut tally, &mut c).unwrap();
+        let out = study_rows(rows, &mut map, &groups, None, &mut tally, &mut c).unwrap();
         assert_eq!(out.len(), 2, "scan 3 is run b's, scan 4 is not rescored");
         assert_eq!(c.not_at_q, 2);
         assert!(out[0].quant_gate_passed && out[1].quant_gate_passed);
@@ -1021,13 +1115,14 @@ mod tests {
             vec![run_row("a", 1, "PEPTIDEK", true)],
             &mut map,
             &groups,
+            None,
             &mut tally,
             &mut c,
         )
         .unwrap();
         let mut r = run_row("b", 1, "PEPTIDEK", true);
         r.spec_id = "a/scan=2_2_1".into();
-        let e = study_rows(vec![r], &mut map, &groups, &mut tally, &mut c).unwrap_err();
+        let e = study_rows(vec![r], &mut map, &groups, None, &mut tally, &mut c).unwrap_err();
         assert!(e.contains("same prefix `a/`"), "{e}");
     }
 
@@ -1063,12 +1158,105 @@ mod tests {
         ];
         let mut tally = GroupTally::default();
         let mut c = StudyCounts::default();
-        let out = study_rows(rows, &mut map, &groups, &mut tally, &mut c).unwrap();
+        let out = study_rows(rows, &mut map, &groups, None, &mut tally, &mut c).unwrap();
         let g = out[0].group.as_ref().expect("grouped");
         assert_eq!(out[0].sequence, "PEPTIDEK");
         assert_eq!((g.anchor.as_str(), g.unique), ("sp|P1|A", true));
         assert!(out[1].group.is_none());
         assert_eq!((c.grouped, tally.no_group), (1, 1));
+    }
+
+    #[test]
+    fn fallback_groups_rows_through_their_proteins() {
+        let inf = inference(&[("PEPTIDEK", "sp|P1|A"), ("OTHERK", "sp|P2|B")]);
+        let groups = ProteinGroups {
+            inf: &inf,
+            max_q: 0.01,
+        };
+        let fallback = Fallback::new(&inf, 0.01);
+        let mut map = pooled(&[
+            ("a/scan=1_1_1", 0.001, 0.01),
+            ("a/scan=2_2_1", 0.001, 0.01),
+            ("a/scan=3_3_1", 0.001, 0.01),
+        ]);
+        let mut unseen = run_row("a", 2, "UNSEENK", true);
+        unseen.proteins = "XXX_sp|P9|Z;sp|P2|B".into();
+        let mut lonely = run_row("a", 3, "LONELYK", true);
+        lonely.proteins = "sp|P3|C".into();
+        let rows = vec![run_row("a", 1, "PEPTIDEK", true), unseen, lonely];
+        let mut tally = GroupTally::default();
+        let mut c = StudyCounts::default();
+        let out = study_rows(rows, &mut map, &groups, Some(&fallback), &mut tally, &mut c).unwrap();
+        let g0 = out[0].group.as_ref().expect("by sequence");
+        assert_eq!((g0.anchor.as_str(), g0.unique), ("sp|P1|A", true));
+        let g1 = out[1].group.as_ref().expect("by its protein");
+        assert_eq!((g1.anchor.as_str(), g1.unique), ("sp|P2|B", false));
+        assert!(out[2].group.is_none(), "no passing group holds P3");
+        assert_eq!(tally.counts[&1].total, 1);
+        assert_eq!(tally.counts[&1].unique, 0);
+        assert_eq!(tally.no_group, 1);
+        assert_eq!((c.grouped, c.by_accession), (2, 1));
+    }
+
+    #[test]
+    fn a_decoy_protein_does_not_stand_for_its_target_in_the_fallback() {
+        let inf = inference(&[("PEPTIDEK", "sp|P1|A"), ("OTHERK", "sp|P2|B")]);
+        let groups = ProteinGroups {
+            inf: &inf,
+            max_q: 0.01,
+        };
+        let fallback = Fallback::new(&inf, 0.01);
+        let mut map = pooled(&[("a/scan=2_2_1", 0.001, 0.01)]);
+        let mut row = run_row("a", 2, "UNSEENK", true);
+        row.proteins = "XXX_sp|P1|A;sp|P2|B".into();
+        let mut tally = GroupTally::default();
+        let mut c = StudyCounts::default();
+        let out = study_rows(vec![row], &mut map, &groups, Some(&fallback), &mut tally, &mut c).unwrap();
+        let g = out[0].group.as_ref().expect("through sp|P2|B");
+        assert_eq!(g.anchor, "sp|P2|B");
+    }
+
+    #[test]
+    fn without_fallback_a_row_of_an_unseen_sequence_has_no_group() {
+        let inf = inference(&[("OTHERK", "sp|P2|B")]);
+        let groups = ProteinGroups {
+            inf: &inf,
+            max_q: 0.01,
+        };
+        let mut map = pooled(&[("a/scan=2_2_1", 0.001, 0.01)]);
+        let mut unseen = run_row("a", 2, "UNSEENK", true);
+        unseen.proteins = "sp|P2|B".into();
+        let mut tally = GroupTally::default();
+        let mut c = StudyCounts::default();
+        let out = study_rows(vec![unseen], &mut map, &groups, None, &mut tally, &mut c).unwrap();
+        assert!(out[0].group.is_none());
+    }
+
+    #[test]
+    fn a_fallback_group_above_the_cut_is_not_used() {
+        let mut inf = inference(&[("OTHERK", "sp|P2|B")]);
+        inf.groups[0].q_value = 0.5;
+        let f = Fallback::new(&inf, 0.01);
+        assert!(f.group_of(&inf, "sp|P2|B").is_none());
+    }
+
+    #[test]
+    fn an_ungrouped_row_is_a_feature_with_the_searchs_proteins() {
+        let inf = inference(&[("OTHERK", "sp|P2|B")]);
+        let groups = ProteinGroups {
+            inf: &inf,
+            max_q: 0.01,
+        };
+        let mut map = pooled(&[("a/scan=3_3_1", 0.001, 0.01)]);
+        let mut lonely = run_row("a", 3, "GLNWLYK", true);
+        lonely.proteins = "sp|P3|C;sp|P4|D".into();
+        let mut tally = GroupTally::default();
+        let mut c = StudyCounts::default();
+        let out = study_rows(vec![lonely], &mut map, &groups, None, &mut tally, &mut c).unwrap();
+        let f = feature_record(&out[0], Plex::Tmt6, 7).expect("an m/z");
+        assert!(f.group.is_none());
+        let accs: Vec<&str> = f.proteins.iter().map(|p| p.0.as_str()).collect();
+        assert_eq!(accs, ["sp|P3|C", "sp|P4|D"]);
     }
 
     #[test]

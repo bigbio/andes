@@ -86,6 +86,7 @@ pub mod dia;
 pub mod fdr;
 pub mod features;
 pub mod glycopeptides;
+pub mod identity;
 pub mod mbr;
 pub mod protein;
 pub mod versioned;

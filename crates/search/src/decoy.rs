@@ -216,7 +216,8 @@ pub struct CheckedDecoys {
     pub decoys: ProteinDb,
     /// Decoy peptides that equalled a target peptide and were redrawn.
     pub redrawn: usize,
-    /// Decoy peptides that still equal a target peptide after the redraws.
+    /// Decoy peptides that still equal a target peptide (residual collisions; the
+    /// pgatk strategies preserve their sequences and do not redraw).
     pub left: usize,
     /// Distinct target peptides (I and L folded) of all digests together.
     pub target_peptides: usize,
@@ -298,7 +299,19 @@ fn build_decoys(
                     built.no_alternative.len()
                 );
             }
-            return (built.proteins, Vec::new(), peptides.len());
+            // Preserve the pgatk sequences byte-for-byte, but still run the
+            // peptide-level collision check over every digest so the log and
+            // CheckedDecoys.left report residual target overlaps.
+            let repairs: Vec<collisions::Repair> = built
+                .proteins
+                .par_iter()
+                .map(|protein| collisions::Repair {
+                    found: 0,
+                    left: peptides.collisions(protein).len(),
+                    unrepaired: true,
+                })
+                .collect();
+            return (built.proteins, repairs, peptides.len());
         }
         DecoyStrategy::Mutate => mutated_decoys(target, &prefix, seed, proteases, &peptides),
         _ if proteases.is_non_specific() => {

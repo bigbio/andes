@@ -850,6 +850,41 @@ fn a_further_digest_is_checked_and_an_empty_list_changes_nothing() {
 }
 
 #[test]
+fn pgatk_residual_collisions_are_counted_not_reported_as_zero() {
+    let db = make_db(&[("P1", b"ACDEEDCA")]);
+    let tryptic = Proteases::default();
+    let decoys = decoy_db(
+        &db,
+        "XXX",
+        DecoyStrategy::ProteinReverse,
+        DEFAULT_DECOY_SEED,
+        &tryptic,
+    );
+    assert_eq!(decoys.proteins[0].sequence, b"ACDEEDCA");
+    let shared: u64 = peptide_overlap(&db, &decoys, &tryptic)
+        .iter()
+        .map(|row| row.shared_peptides)
+        .sum();
+    assert_eq!(shared, 1, "the palindrome overlaps its target peptide");
+    let checked = checked_decoy_db(
+        &db,
+        "XXX",
+        DecoyStrategy::ProteinReverse,
+        DEFAULT_DECOY_SEED,
+        &tryptic,
+        &[],
+    );
+    assert_eq!(
+        checked.redrawn, 0,
+        "pgatk sequences are preserved, not redrawn"
+    );
+    assert_eq!(
+        checked.left, 1,
+        "the residual target collision must be counted, not reported as zero"
+    );
+}
+
+#[test]
 fn overlap_counts_distinct_peptides_per_length_with_i_and_l_folded() {
     let targets = make_db(&[("T1", b"AAAAAAKLLLLLLKGGGGGGKAAAAAAKGGGGGGGGK")]);
     let decoys = make_db(&[("XXX_T1", b"AAAAAAKIIIIIIKCCCCCCK")]);

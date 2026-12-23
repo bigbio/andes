@@ -24,6 +24,21 @@ pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
         CohortCommand::Run(args) => run_cohort(args),
         CohortCommand::Search(args) => search(args),
         CohortCommand::Stage(args) => stage(args),
+        CohortCommand::Fdr(args) => {
+            let plan = read_plan(&args.plan)?;
+            let root = args.root.clone().unwrap_or_else(|| plan.output_dir.clone());
+            cohort::fdr::cohort_fdr(&plan, &args.group, &root, args.fdr)?;
+            Ok(())
+        }
+        CohortCommand::Finalize(args) => {
+            if let Some(n) = args.threads {
+                let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
+            }
+            let plan = read_plan(&args.plan)?;
+            let root = args.root.clone().unwrap_or_else(|| plan.output_dir.clone());
+            cohort::finalize::finalize(&plan, &root, &args)?;
+            Ok(())
+        }
     }
 }
 

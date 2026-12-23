@@ -392,3 +392,124 @@ fn a_modification_variable_in_one_run_is_left_out_of_the_fixed_union() {
         "GG (K), Oxidation (M), TMTpro (K)"
     );
 }
+
+const GLOBAL: &str = r#"variable_mods: "Oxidation (M)""#;
+const PHOSPHO: &str = r#"variable_mods: "Oxidation (M), Phospho (STY)""#;
+
+fn dataset(projects: &[(&str, &str, &[&str])]) -> (tempfile::TempDir, Plan) {
+    let (t, p) = crate::cohort::tests::tmt_projects(projects, "  fdr: dataset\n");
+    (t, p.unwrap())
+}
+
+fn value<'a>(args: &'a [String], f: &str) -> Option<&'a str> {
+    let i = args.iter().position(|a| a == f)?;
+    args.get(i + 1).map(String::as_str)
+}
+
+#[test]
+fn dataset_tmt_chain() {
+    let (_t, p) = dataset(&[("G", GLOBAL, &["g1.raw", "g2.raw"]), ("P", PHOSPHO, &["p1.raw"])]);
+    assert_eq!(
+        ids(&p),
+        [
+            "search:g1",
+            "search:g2",
+            "search:p1",
+            "rescore:tmt.G",
+            "rescore:tmt.P",
+            "cohort-fdr:tmt",
+            "tmt-finalize:tmt"
+        ]
+    );
+    assert_eq!(unit(&p, "rescore:tmt.G").needs, ["search:g1", "search:g2"]);
+    assert_eq!(unit(&p, "rescore:tmt.P").needs, ["search:p1"]);
+    assert_eq!(unit(&p, "cohort-fdr:tmt").needs, ["rescore:tmt.G", "rescore:tmt.P"]);
+    assert_eq!(unit(&p, "tmt-finalize:tmt").needs, ["cohort-fdr:tmt"]);
+    let has = |id: &str, f: &str| {
+        let u = unit(&p, id);
+        assert!(u.outputs.contains(&PathBuf::from(f)), "{id}: {f} not in {:?}", u.outputs);
+    };
+    for f in ["G.target.psms.txt", "G.decoy.psms.txt", "G.weights.txt"] {
+        has("rescore:tmt.G", &format!("groups/tmt/G/{f}"));
+    }
+    for f in [
+        "groups/tmt/G/G.cohort.target.psms.txt",
+        "groups/tmt/G/G.cohort.decoy.psms.txt",
+        "groups/tmt/P/P.cohort.target.psms.txt",
+        "groups/tmt/P/P.cohort.decoy.psms.txt",
+        "groups/tmt/tmt.cohort.fdr.tsv",
+    ] {
+        has("cohort-fdr:tmt", f);
+    }
+    for f in [
+        "groups/tmt/P/P.tmt.parquet",
+        "groups/tmt/P/qpx/quantms.feature.parquet",
+        "groups/tmt/P/qpx/quantms.pg.parquet",
+        "groups/tmt/G/qpx/quantms.pg.parquet",
+    ] {
+        has("tmt-finalize:tmt", f);
+    }
+    assert_eq!(unit(&p, "rescore:tmt.P").project.as_deref(), Some("P"));
+    assert_eq!(unit(&p, "cohort-fdr:tmt").project, None);
+    assert_eq!(unit(&p, "cohort-fdr:tmt").kind.name(), "cohort-fdr");
+    let json = serde_json::to_value(unit(&p, "cohort-fdr:tmt")).unwrap();
+    assert!(json.get("project").is_none(), "{json}");
+}
+
+#[test]
+fn markers_of_the_two_modes_do_not_collide() {
+    let projects: &[(&str, &str, &[&str])] = &[("G", GLOBAL, &["g1.raw"]), ("P", PHOSPHO, &["p1.raw"])];
+    let (_t, d) = dataset(projects);
+    let (_u, pooled) = crate::cohort::tests::tmt_projects(projects, "");
+    let markers: Vec<PathBuf> = d
+        .units
+        .iter()
+        .chain(pooled.unwrap().units.iter())
+        .map(|u| marker(&u.id))
+        .collect();
+    for a in &markers {
+        for b in &markers {
+            assert!(a == b || !b.starts_with(a), "{} is a folder of {}", a.display(), b.display());
+        }
+    }
+}
+
+#[test]
+fn evidence_mods_turn_conflicting_fixed_labels_variable() {
+    let (_t, p) = dataset(&[
+        ("G1", r#"fixed_mods: "Carbamidomethyl (C), TMTpro (N-term), TMTpro (K)", variable_mods: "Oxidation (M)""#, &["g1.raw"]),
+        ("G2", r#"fixed_mods: "Carbamidomethyl (C), iTRAQ4plex (N-term), iTRAQ4plex (K)", variable_mods: "Oxidation (M)""#, &["g2.raw"]),
+        ("P", r#"fixed_mods: "Carbamidomethyl (C), TMT6plex (K)", variable_mods: "Phospho (STY)""#, &["p1.raw"]),
+    ]);
+    let a = &unit(&p, "tmt-finalize:tmt").args;
+    assert_eq!(a.iter().filter(|x| *x == "--fixed-mods").count(), 1, "{a:?}");
+    assert_eq!(a.iter().filter(|x| *x == "--variable-mods").count(), 1, "{a:?}");
+    let fixed = value(a, "--fixed-mods").unwrap();
+    let variable = value(a, "--variable-mods").unwrap();
+    assert!(!fixed.contains("(K)") && !fixed.contains("(N-term)"), "{fixed}");
+    assert!(fixed.contains("Carbamidomethyl (C)"), "{fixed}");
+    for m in ["TMTpro (K)", "iTRAQ4plex (K)", "TMTpro (N-term)", "iTRAQ4plex (N-term)"] {
+        assert!(variable.contains(m), "{m} not in {variable}");
+    }
+    assert!(!variable.contains("Phospho") && !variable.contains("TMT6plex"), "only global projects: {variable}");
+}
+
+#[cfg(unix)]
+#[test]
+fn dataset_rescore_memory_is_per_project() {
+    let (t, p) = dataset(&[("G", GLOBAL, &["g1.raw", "g2.raw"]), ("P", PHOSPHO, &["p1.raw"])]);
+    let d = std::fs::canonicalize(t.path()).unwrap();
+    let gib: u64 = 1 << 30;
+    for f in ["g1.raw", "g2.raw"] {
+        std::fs::File::options()
+            .write(true)
+            .open(d.join(f))
+            .unwrap()
+            .set_len(300 * gib)
+            .unwrap();
+    }
+    let u = units(&p).unwrap();
+    let mem = |id: &str| u.iter().find(|x| x.id == id).unwrap().size.memory_gb;
+    assert_eq!(mem("rescore:tmt.G"), 150, "0.25 x 600 GiB");
+    assert_eq!(mem("rescore:tmt.P"), 32, "the floor");
+}

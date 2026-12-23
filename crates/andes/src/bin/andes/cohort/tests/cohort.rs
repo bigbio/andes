@@ -821,3 +821,96 @@ fn a_run_without_modifications_anywhere_records_the_search_defaults() {
     assert_eq!(mod_items("none"), Vec::<String>::new());
     assert_eq!(mod_items(" A (K) ,B (STY)"), ["A (K)", "B (STY)"]);
 }
+
+/// A plan of TMT projects, each `(project, search override, spectrum files)` (the override
+/// as YAML inside `search: {..}`, e.g. `variable_mods: "Phospho (STY)"`), with `extra`
+/// appended to the cohort section; the folder lives as long as the returned guard.
+pub(super) fn tmt_projects(
+    projects: &[(&str, &str, &[&str])],
+    extra: &str,
+) -> (tempfile::TempDir, Result<Plan, Problems>) {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let mut yaml = String::from("cohort:\n  run_name: \"{stem}\"\n  sdrfs:\n");
+    let mut overrides = String::from("  overrides:\n");
+    for (p, search, files) in projects {
+        let rows: Vec<(&str, &str, &str)> = files.iter().map(|f| (*f, "10 ppm", "")).collect();
+        let name = format!("{p}.sdrf.tsv");
+        write(d, &name, &sdrf(&rows).replace("label free sample", "TMT126"));
+        for f in *files {
+            write(d, f, "spectra");
+        }
+        yaml.push_str(&format!("    - {{project: {p}, sdrf: {name}}}\n"));
+        overrides.push_str(&format!(
+            "    - {{project: {p}, search: {{{search}}}}}\n"
+        ));
+    }
+    yaml.push_str(&overrides);
+    yaml.push_str(extra);
+    let p = plan(&cfg(&yaml), d);
+    (t, p)
+}
+
+#[test]
+fn dataset_fdr_is_planned_with_its_candidate_pool() {
+    let (_t, p) = tmt_projects(
+        &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"]), ("P", r#"variable_mods: "Phospho (STY)""#, &["p1.raw"])],
+        "  fdr: dataset\n  candidate_fdr: 0.04\n",
+    );
+    let p = p.unwrap();
+    assert_eq!(p.fdr, FdrMode::Dataset);
+    assert_eq!(p.candidate_fdr, 0.04);
+    assert_eq!(p.groups[0].stages, ["rescore", "cohort-fdr", "tmt-finalize"]);
+}
+
+#[test]
+fn pooled_is_the_default_and_unchanged() {
+    let (_t, p) = tmt_projects(
+        &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"]), ("P", r#"variable_mods: "Phospho (STY)""#, &["p1.raw"])],
+        "",
+    );
+    let p = p.unwrap();
+    assert_eq!(p.fdr, FdrMode::Pooled);
+    assert_eq!(p.candidate_fdr, 0.05);
+    assert_eq!(p.groups[0].stages, ["rescore", "tmt-finalize"]);
+}
+
+#[test]
+fn dataset_fdr_needs_a_global_project_and_tmt_groups() {
+    let (_t, p) = tmt_projects(&[("P", r#"variable_mods: "Phospho (STY)""#, &["p1.raw"])], "  fdr: dataset\n");
+    let e = p.unwrap_err();
+    assert!(
+        e.errors
+            .iter()
+            .any(|m| m.contains("needs at least one proteome (global) project") && m.contains("tmt")),
+        "{:?}",
+        e.errors
+    );
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    write(d, "r1.raw", "spectra");
+    let c = cfg("cohort:\n  fdr: dataset\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+    let e = plan(&c, d).unwrap_err();
+    assert!(
+        e.errors.iter().any(|m| m.contains("group lfq") && m.contains("fdr: dataset")),
+        "{:?}",
+        e.errors
+    );
+}
+
+#[test]
+fn candidate_fdr_out_of_range_is_refused() {
+    for v in ["0", "1.5", "-0.1"] {
+        let (_t, p) = tmt_projects(
+            &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"])],
+            &format!("  fdr: dataset\n  candidate_fdr: {v}\n"),
+        );
+        let e = p.unwrap_err();
+        assert!(
+            e.errors.iter().any(|m| m.contains("cohort.candidate_fdr")),
+            "{v}: {:?}",
+            e.errors
+        );
+    }
+}

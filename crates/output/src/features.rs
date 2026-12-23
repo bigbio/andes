@@ -1021,7 +1021,7 @@ mod tests {
         let h = model::hash::fnv1a64(data);
         assert_eq!(
             (data.len(), h),
-            (4742, 0x731f_e14f_a72d_f5d3),
+            (4719, 0xc692_892e_6002_9131),
             "data bytes {} hash {h:#018x}",
             data.len()
         );

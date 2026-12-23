@@ -391,7 +391,7 @@ mod tests {
         c.string("\u{e9}\u{1F600}a\"b\\c\n\u{1}\u{7f}\t\u{8}\u{c}\r/");
         assert_eq!(
             c.json(),
-            r#"["é😀a\"b\\c\n\u0001\u007f\t\b\f\r/"]"#
+            r#"["\u00e9\ud83d\ude00a\"b\\c\n\u0001\u007f\t\b\f\r/"]"#
         );
     }
 

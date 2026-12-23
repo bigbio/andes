@@ -30,3 +30,27 @@ def test_isoleucine_and_leucine_share_a_token():
 def test_vocabulary_has_no_duplicate_tokens():
     lines = vocab.VOCAB.read_text().splitlines()[1:]
     assert len({line.split("\t")[0] for line in lines}) == len(lines) == vocab.size()
+
+
+def test_delta_token_for_an_unlisted_modification_follows_its_residue():
+    assert vocab.tokens("AAAK[UNIMOD:5]") == ["A", "A", "A", "K", "<d+43>"]
+    assert vocab.tokens("[UNIMOD:5]-AAAK") == ["<d+43>", "A", "A", "A", "K"]
+
+
+def test_delta_token_is_not_used_when_the_modification_has_its_own_token():
+    assert vocab.tokens("AAAK[UNIMOD:121]") == ["A", "A", "A", "K[UNIMOD:121]"]
+
+
+@pytest.mark.parametrize("unimod,shift", [(1, 42), (4, 57), (7, 1), (21, 80), (35, 16), (737, 229)])
+def test_shift_is_the_nearest_dalton_of_the_unimod_mass(unimod, shift):
+    assert vocab.deltas()[unimod] == shift
+
+
+def test_shift_outside_the_token_range_is_not_scored():
+    assert vocab.tokenise("AAAK[UNIMOD:50]") is None
+    assert vocab.tokenise("AAAK[UNIMOD:1287]") is None
+
+
+def test_delta_tokens_count_towards_the_token_limit():
+    assert len(vocab.tokenise("A" * 20 + "G[UNIMOD:5]" * 10)) == 40
+    assert vocab.tokenise("A" * 21 + "G[UNIMOD:5]" * 10) is None

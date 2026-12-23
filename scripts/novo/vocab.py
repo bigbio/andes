@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 VOCAB = ROOT / "crates" / "onnx-infer" / "src" / "novo" / "vocab.tsv"
+DELTAS = VOCAB.with_name("deltas.tsv")
 MAX_TOKENS = 40
 PAD, BOS, EOS = 0, 1, 2
 MOD = re.compile(r"\[UNIMOD:(\d+)\]")
@@ -16,6 +17,19 @@ def table(path: Path = VOCAB) -> dict[str, int]:
     """Token string to id, ids following the row order of the vocabulary file."""
     lines = Path(path).read_text().splitlines()[1:]
     return {line.split("\t")[0]: i for i, line in enumerate(lines)}
+
+
+@lru_cache(maxsize=1)
+def deltas(path: Path = DELTAS) -> dict[int, int]:
+    """Unimod id to its integer-dalton shift."""
+    lines = Path(path).read_text().splitlines()[1:]
+    return {int(a): int(b) for a, b in (line.split("\t") for line in lines)}
+
+
+def delta_token(unimod: int) -> int | None:
+    """Id of the delta-mass token of a modification, or None when out of range or unknown."""
+    shift = deltas().get(unimod)
+    return None if shift is None else table().get(f"<d{shift:+d}>")
 
 
 def size() -> int:
@@ -65,8 +79,10 @@ def parse(proforma: str) -> tuple[list[int], list[tuple[str, list[int]]], list[i
 def tokenise(proforma: str) -> list[int] | None:
     """Token ids of a peptidoform, or None when it cannot be scored.
 
-    None means more than 40 tokens, a modification outside the vocabulary, a C-terminal
-    modification, two N-terminal modifications or two modifications on one residue.
+    A modification without its own token becomes a delta-mass token, after its residue (first,
+    for an N-terminal one). None means more than 40 tokens, a modification with no token and no
+    delta-mass token, a C-terminal modification, two N-terminal modifications or two
+    modifications on one residue.
     """
     parsed = parse(proforma)
     if parsed is None:
@@ -77,18 +93,25 @@ def tokenise(proforma: str) -> list[int] | None:
     ids = table()
     out: list[int] = []
     if nterm:
-        token = f"[UNIMOD:{nterm[0]}]-"
-        if token not in ids:
+        known = ids.get(f"[UNIMOD:{nterm[0]}]-")
+        shifted = known if known is not None else delta_token(nterm[0])
+        if shifted is None:
             return None
-        out.append(ids[token])
+        out.append(shifted)
     for residue, mods in residues:
         residue = "L" if residue == "I" else residue
         if len(mods) > 1:
             return None
-        token = f"{residue}[UNIMOD:{mods[0]}]" if mods else residue
-        if token not in ids:
+        if residue not in ids:
             return None
-        out.append(ids[token])
+        known = ids.get(f"{residue}[UNIMOD:{mods[0]}]") if mods else ids[residue]
+        if known is not None:
+            out.append(known)
+            continue
+        shifted = delta_token(mods[0])
+        if shifted is None:
+            return None
+        out.extend([ids[residue], shifted])
     return out if len(out) <= MAX_TOKENS else None
 
 

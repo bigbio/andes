@@ -3,6 +3,10 @@
 //! The vocabulary is the `vocab.tsv` file beside this module; `scripts/novo/vocab.py` reads the
 //! same file, so a token id means the same thing in training and in inference. Ids follow the row
 //! order of the file. Isoleucine is mapped to leucine because the two have the same mass.
+//!
+//! A modification without a token of its own becomes a delta-mass token holding its shift in whole
+//! daltons (`deltas.tsv`, built from `resources/unimod.obo`). The token follows the residue it sits
+//! on, and an N-terminal one comes first. A shift outside the vocabulary's range has no token.
 
 use crate::rt::RtPeptide;
 use std::collections::HashMap;
@@ -15,10 +19,12 @@ pub const BOS: u32 = 1;
 pub const EOS: u32 = 2;
 
 const TABLE: &str = include_str!("vocab.tsv");
+const DELTAS: &str = include_str!("deltas.tsv");
 
 struct Vocab {
     ids: HashMap<&'static str, u32>,
     names: Vec<&'static str>,
+    shifts: HashMap<u32, i32>,
 }
 
 fn vocab() -> &'static Vocab {
@@ -34,7 +40,15 @@ fn vocab() -> &'static Vocab {
             .enumerate()
             .map(|(i, name)| (*name, i as u32))
             .collect();
-        Vocab { ids, names }
+        let shifts = DELTAS
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let (id, shift) = line.split_once('\t')?;
+                Some((id.parse().ok()?, shift.parse().ok()?))
+            })
+            .collect();
+        Vocab { ids, names, shifts }
     })
 }
 
@@ -48,9 +62,15 @@ pub fn token(id: u32) -> Option<&'static str> {
     vocab().names.get(id as usize).copied()
 }
 
+fn delta_token(unimod: u32) -> Option<u32> {
+    let vocab = vocab();
+    let shift = vocab.shifts.get(&unimod)?;
+    vocab.ids.get(format!("<d{shift:+}>").as_str()).copied()
+}
+
 /// Token ids of a peptidoform, or `None` when it cannot be scored: more than [`MAX_TOKENS`]
-/// tokens, a modification outside the vocabulary, a C-terminal modification, two N-terminal
-/// modifications or two modifications on one residue.
+/// tokens, a modification with neither a token nor a delta-mass token, a C-terminal
+/// modification, two N-terminal modifications or two modifications on one residue.
 ///
 /// Modification positions follow [`RtPeptide`]: 0 is the N terminus, 1 to `n` the residues and
 /// `n + 1` the C terminus.
@@ -74,15 +94,19 @@ pub fn tokenise(peptide: &RtPeptide) -> Option<Vec<u32>> {
     }
     let mut out = Vec::with_capacity(len + 1);
     if let Some(id) = nterm {
-        out.push(*ids.get(format!("[UNIMOD:{id}]-").as_str())?);
+        let known = ids.get(format!("[UNIMOD:{id}]-").as_str()).copied();
+        out.push(known.or_else(|| delta_token(id))?);
     }
     for (residue, modification) in peptide.sequence.chars().zip(on_residue) {
         let residue = if residue == 'I' { 'L' } else { residue };
-        let token = match modification {
-            Some(id) => format!("{residue}[UNIMOD:{id}]"),
-            None => residue.to_string(),
-        };
-        out.push(*ids.get(token.as_str())?);
+        let plain = *ids.get(residue.to_string().as_str())?;
+        let known = modification
+            .and_then(|id| ids.get(format!("{residue}[UNIMOD:{id}]").as_str()).copied());
+        match (modification, known) {
+            (None, _) => out.push(plain),
+            (Some(_), Some(token)) => out.push(token),
+            (Some(id), None) => out.extend([plain, delta_token(id)?]),
+        }
     }
     (out.len() <= MAX_TOKENS).then_some(out)
 }
@@ -121,6 +145,28 @@ mod tests {
         let a = RtPeptide::from_proforma("AILK").unwrap();
         let b = RtPeptide::from_proforma("ALLK").unwrap();
         assert_eq!(tokenise(&a), tokenise(&b));
+    }
+
+    #[test]
+    fn an_unlisted_modification_becomes_a_delta_token_after_its_residue() {
+        assert_eq!(
+            tokens("AAAK[UNIMOD:5]"),
+            Some(vec!["A", "A", "A", "K", "<d+43>"])
+        );
+        assert_eq!(
+            tokens("[UNIMOD:5]-AAAK"),
+            Some(vec!["<d+43>", "A", "A", "A", "K"])
+        );
+        assert_eq!(
+            tokens("AAAK[UNIMOD:121]"),
+            Some(vec!["A", "A", "A", "K[UNIMOD:121]"])
+        );
+    }
+
+    #[test]
+    fn a_shift_outside_the_token_range_is_not_scored() {
+        assert_eq!(tokens("AAAK[UNIMOD:50]"), None);
+        assert_eq!(tokens("AAAK[UNIMOD:1287]"), None);
     }
 
     #[test]

@@ -1,0 +1,50 @@
+token	kind	residue	unimod
+<pad>	special		
+<bos>	special		
+<eos>	special		
+A	residue	A	
+C	residue	C	
+D	residue	D	
+E	residue	E	
+F	residue	F	
+G	residue	G	
+H	residue	H	
+K	residue	K	
+L	residue	L	
+M	residue	M	
+N	residue	N	
+P	residue	P	
+Q	residue	Q	
+R	residue	R	
+S	residue	S	
+T	residue	T	
+V	residue	V	
+W	residue	W	
+Y	residue	Y	
+C[UNIMOD:4]	modified	C	4
+M[UNIMOD:35]	modified	M	35
+S[UNIMOD:21]	modified	S	21
+T[UNIMOD:21]	modified	T	21
+Y[UNIMOD:21]	modified	Y	21
+K[UNIMOD:1]	modified	K	1
+K[UNIMOD:121]	modified	K	121
+K[UNIMOD:34]	modified	K	34
+K[UNIMOD:36]	modified	K	36
+K[UNIMOD:37]	modified	K	37
+K[UNIMOD:64]	modified	K	64
+R[UNIMOD:34]	modified	R	34
+N[UNIMOD:7]	modified	N	7
+Q[UNIMOD:7]	modified	Q	7
+K[UNIMOD:737]	modified	K	737
+K[UNIMOD:2016]	modified	K	2016
+K[UNIMOD:214]	modified	K	214
+K[UNIMOD:730]	modified	K	730
+K[UNIMOD:259]	modified	K	259
+R[UNIMOD:267]	modified	R	267
+[UNIMOD:1]-	nterm		1
+[UNIMOD:28]-	nterm		28
+[UNIMOD:27]-	nterm		27
+[UNIMOD:737]-	nterm		737
+[UNIMOD:2016]-	nterm		2016
+[UNIMOD:214]-	nterm		214
+[UNIMOD:730]-	nterm		730

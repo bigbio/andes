@@ -11,10 +11,24 @@ use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
 
+use crate::identity::Composite;
 use crate::quantities::ModRecord;
 
-const FEATURE_QPX_VERSION: &str = "1.1";
 const FEATURE_IDENTITY_COMPOSITE: &str = "run_file_name,peptidoform,charge,rt,scan,observed_mz";
+
+/// The `feature_id` the file stores for a record: the id derived from
+/// `FEATURE_IDENTITY_COMPOSITE` over the values as persisted (`charge` an int16, `rt` and
+/// `observed_mz` float32 widened to 64 bits, `scan` an int32 list in its order).
+pub fn derived_feature_id(r: &FeatureRecord) -> i64 {
+    let mut c = Composite::new();
+    c.string(&r.run_file_name)
+        .string(&r.peptidoform)
+        .int(i64::from(r.charge))
+        .opt_float(r.rt.map(f64::from))
+        .int_list(&r.scan)
+        .float(f64::from(r.observed_mz));
+    c.id()
+}
 
 pub type ProteinPosition = (
     String,
@@ -26,6 +40,8 @@ pub type ProteinPosition = (
 
 #[derive(Debug, Clone, Default)]
 pub struct FeatureRecord {
+    /// A running number the producer gives the record. The file does not store it: the
+    /// file's `feature_id` is `derived_feature_id` of the record.
     pub feature_id: i64,
     pub sequence: String,
     pub peptidoform: String,
@@ -406,7 +422,7 @@ fn build_batch(records: &[FeatureRecord], mbr: bool) -> std::io::Result<RecordBa
     let mut psm_ids = prim_list(Int64Builder::new(), DataType::Int64);
 
     for r in records {
-        feature_id.append_value(r.feature_id);
+        feature_id.append_value(derived_feature_id(r));
         sequence.append_value(&r.sequence);
         peptidoform.append_value(&r.peptidoform);
         append_modifications(&mut modifications, &r.modifications);
@@ -710,22 +726,17 @@ fn open_feature_writer(
     path: &Path,
     mbr: bool,
 ) -> std::io::Result<(ArrowWriter<std::fs::File>, Arc<Schema>)> {
-    let mut meta = crate::qpx::qpx_metadata("feature_file", FEATURE_QPX_VERSION);
-    meta.insert("compression_format".to_string(), "SNAPPY".to_string());
-    meta.insert("primary_key".to_string(), "feature_id".to_string());
-    meta.insert(
-        "identity_composite".to_string(),
-        FEATURE_IDENTITY_COMPOSITE.to_string(),
-    );
+    let meta = crate::qpx::view_metadata("feature_file", "feature_id", FEATURE_IDENTITY_COMPOSITE);
     let fields = if mbr {
         feature_schema_mbr()
     } else {
         feature_schema()
     };
-    let schema = Arc::new(Schema::new_with_metadata(fields.fields().clone(), meta));
     let props = WriterProperties::builder()
         .set_compression(Compression::SNAPPY)
+        .set_key_value_metadata(Some(crate::qpx::footer_key_values(&meta)))
         .build();
+    let schema = Arc::new(Schema::new_with_metadata(fields.fields().clone(), meta));
     let file = std::fs::File::create(path)?;
     let writer = ArrowWriter::try_new(file, schema.clone(), Some(props))
         .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -895,12 +906,100 @@ mod tests {
             md.get("primary_key").map(String::as_str),
             Some("feature_id")
         );
-        assert_eq!(md.get("qpx_version").map(String::as_str), Some("1.1"));
+        assert_eq!(md.get("qpx_version").map(String::as_str), Some("1.4"));
         let mut rows = 0;
         for b in builder.build().unwrap() {
             rows += b.unwrap().num_rows();
         }
         assert_eq!(rows, 2);
+    }
+
+    /// The Parquet key-value footer of a file, the one QPX readers read.
+    fn footer(path: &Path) -> std::collections::HashMap<String, String> {
+        let builder =
+            ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(path).unwrap()).unwrap();
+        builder
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .unwrap()
+            .iter()
+            .map(|kv| (kv.key.clone(), kv.value.clone().unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn the_parquet_footer_declares_the_qpx_1_4_feature_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.parquet");
+        write_feature_parquet(&p, &[record("LFQ")]).unwrap();
+        let kv = footer(&p);
+        assert_eq!(kv["qpx_version"], "1.4");
+        assert_eq!(kv["file_type"], "feature_file");
+        assert_eq!(kv["primary_key"], "feature_id");
+        assert_eq!(kv["identity_composite"], FEATURE_IDENTITY_COMPOSITE);
+        assert_eq!(kv["identity_hash_version"], "1");
+        assert_eq!(kv["identity_source"], "derived");
+        assert!(kv.contains_key("uuid") && kv.contains_key("creation_date"));
+        let builder =
+            ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&p).unwrap()).unwrap();
+        assert_eq!(builder.schema().metadata()["identity_source"], "derived");
+    }
+
+    #[test]
+    fn feature_ids_derive_from_the_persisted_composite() {
+        use arrow::array::{Float32Array, Int16Array, Int32Array, Int64Array, ListArray};
+        use arrow::array::{Array, StringArray};
+        let mut transferred = record("LFQ");
+        transferred.rt = None;
+        transferred.scan = Vec::new();
+        let records = [record("LFQ"), transferred];
+        assert_eq!(derived_feature_id(&records[0]), 2309576318768317102);
+        assert_eq!(derived_feature_id(&records[1]), -1323498003646373698);
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.parquet");
+        write_feature_parquet(&p, &records).unwrap();
+        let kv = footer(&p);
+        let composite: Vec<&str> = kv["identity_composite"].split(',').collect();
+        assert_eq!(
+            composite,
+            ["run_file_name", "peptidoform", "charge", "rt", "scan", "observed_mz"]
+        );
+        let batch = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&p).unwrap())
+            .unwrap()
+            .build()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let col = |n: &str| batch.column_by_name(n).unwrap().clone();
+        let ids = col("feature_id");
+        let ids = ids.as_any().downcast_ref::<Int64Array>().unwrap();
+        let run = col("run_file_name");
+        let run = run.as_any().downcast_ref::<StringArray>().unwrap();
+        let pf = col("peptidoform");
+        let pf = pf.as_any().downcast_ref::<StringArray>().unwrap();
+        let charge = col("charge");
+        let charge = charge.as_any().downcast_ref::<Int16Array>().unwrap();
+        let rt = col("rt");
+        let rt = rt.as_any().downcast_ref::<Float32Array>().unwrap();
+        let scan = col("scan");
+        let scan = scan.as_any().downcast_ref::<ListArray>().unwrap();
+        let mz = col("observed_mz");
+        let mz = mz.as_any().downcast_ref::<Float32Array>().unwrap();
+        for i in 0..batch.num_rows() {
+            let scans = scan.value(i);
+            let scans = scans.as_any().downcast_ref::<Int32Array>().unwrap();
+            let mut c = Composite::new();
+            c.string(run.value(i))
+                .string(pf.value(i))
+                .int(i64::from(charge.value(i)))
+                .opt_float((!rt.is_null(i)).then(|| f64::from(rt.value(i))))
+                .int_list(scans.values())
+                .float(f64::from(mz.value(i)));
+            assert_eq!(ids.value(i), c.id(), "row {i}");
+        }
+        assert_ne!(ids.value(0), ids.value(1));
     }
 
     #[test]
@@ -919,9 +1018,13 @@ mod tests {
         let n = b.len();
         let footer = u32::from_le_bytes(b[n - 8..n - 4].try_into().unwrap()) as usize;
         let data = &b[4..n - 8 - footer];
-        assert_eq!(data.len(), 4742);
         let h = model::hash::fnv1a64(data);
-        assert_eq!(h, 0x731f_e14f_a72d_f5d3, "hash {h:#018x}");
+        assert_eq!(
+            (data.len(), h),
+            (4742, 0x731f_e14f_a72d_f5d3),
+            "data bytes {} hash {h:#018x}",
+            data.len()
+        );
 
         let builder =
             ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&p).unwrap()).unwrap();
@@ -941,6 +1044,8 @@ mod tests {
                 "creator",
                 "file_type",
                 "identity_composite",
+                "identity_hash_version",
+                "identity_source",
                 "primary_key",
                 "qpx_version",
                 "software_provider",
@@ -1042,6 +1147,7 @@ mod tests {
             .map(|i| {
                 let mut r = record("LFQ");
                 r.feature_id = i;
+                r.scan = vec![i as i32];
                 r.psm_ids = vec![i + 10];
                 r
             })
@@ -1066,7 +1172,7 @@ mod tests {
                 .downcast_ref::<ListArray>()
                 .unwrap();
             for i in 0..batch.num_rows() {
-                assert_eq!(ids.value(i), row);
+                assert_eq!(ids.value(i), derived_feature_id(&records[row as usize]));
                 let link = links.value(i);
                 assert_eq!(
                     link.as_any().downcast_ref::<Int64Array>().unwrap().value(0),

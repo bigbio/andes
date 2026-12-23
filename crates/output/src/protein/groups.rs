@@ -12,6 +12,7 @@ use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
 use parquet::file::properties::WriterProperties;
 
+use crate::identity::Composite;
 use crate::features::{
     cv_fields, cv_list_builder, list_type, score_fields, score_list_builder, struct_list,
 };
@@ -26,8 +27,17 @@ pub struct FeatureCounts {
     pub total: usize,
 }
 
-const PG_QPX_VERSION: &str = "1.1";
 const PG_IDENTITY_COMPOSITE: &str = "pg_accessions,grouped_runs,label";
+
+/// The `pg_id` of a row: the id derived from `PG_IDENTITY_COMPOSITE`, with the group's
+/// accessions and runs as sets and a null label on an identification-only row.
+pub fn derived_pg_id(accessions: &[String], grouped_runs: &[String], label: Option<&str>) -> i64 {
+    let mut c = Composite::new();
+    c.string_set(accessions.iter().map(String::as_str))
+        .string_set(grouped_runs.iter().map(String::as_str))
+        .opt_string(label);
+    c.id()
+}
 
 fn peptide_per_protein_fields() -> Fields {
     Fields::from(vec![
@@ -91,15 +101,13 @@ fn additional_intensity_builder() -> ListBuilder<StructBuilder> {
 /// One row of the view: a group with identification evidence only (no unit), or a group's
 /// quantity in one unit and label.
 struct PgRow<'a> {
-    id: i64,
     group: &'a ProteinGroup,
     quant: Option<(&'a QuantUnit, &'a str, LabelQuantity)>,
 }
 
 /// The rows of the view in output order: groups at the cut, targets then decoys; a group with
 /// quantities gets one row per unit (in unit-name order) and label (in channel order), any
-/// other group one identification row. Without quantities the row id is the group id, as
-/// before quantities existed; with them it numbers the rows from 1.
+/// other group one identification row.
 fn pg_rows<'a>(
     groups: &[&'a ProteinGroup],
     units: &'a [QuantUnit],
@@ -111,13 +119,7 @@ fn pg_rows<'a>(
     for &g in groups {
         let cells = quant.map(|q| q.group(&g.lead)).unwrap_or_default();
         if cells.is_empty() {
-            let id = if quant.is_some() {
-                rows.len() as i64 + 1
-            } else {
-                g.id as i64
-            };
             rows.push(PgRow {
-                id,
                 group: g,
                 quant: None,
             });
@@ -129,7 +131,6 @@ fn pg_rows<'a>(
             };
             for (label, value) in units[u].labels.iter().zip(labels) {
                 rows.push(PgRow {
-                    id: rows.len() as i64 + 1,
                     group: g,
                     quant: Some((&units[u], label.as_str(), *value)),
                 });
@@ -228,13 +229,17 @@ fn build_batch(
     let mut additional = additional_intensity_builder();
     for row in rows {
         let g = row.group;
-        pg_id.append_value(row.id);
+        let unit_runs = row.quant.map_or(runs, |(u, _, _)| u.runs.as_slice());
+        pg_id.append_value(derived_pg_id(
+            &g.accessions,
+            unit_runs,
+            row.quant.map(|(_, l, _)| l),
+        ));
         accessions
             .values()
             .extend(g.accessions.iter().map(|a| Some(a.as_str())));
         accessions.append(true);
         anchor.append_value(&g.lead);
-        let unit_runs = row.quant.map_or(runs, |(u, _, _)| u.runs.as_slice());
         grouped_runs
             .values()
             .extend(unit_runs.iter().map(|r| Some(r.as_str())));
@@ -340,7 +345,7 @@ fn build_batch(
             let sb = scores.values();
             sb.field_builder::<StringBuilder>(0)
                 .expect("score_name")
-                .append_value("andes:best_peptide_score");
+                .append_value("andes_best_peptide_score");
             sb.field_builder::<Float64Builder>(1)
                 .expect("score_value")
                 .append_value(g.score);
@@ -363,13 +368,13 @@ fn build_batch(
             };
             if row.quant.is_some() {
                 cv("quantification_method", TOTAL_INTENSITY.to_string());
-                cv("andes:group_id", g.id.to_string());
+                cv("andes_group_id", g.id.to_string());
             }
-            cv("andes:families", g.families.join(";"));
-            cv("andes:psms", g.psms.to_string());
-            cv("andes:razor_peptides", g.razor.to_string());
+            cv("andes_families", g.families.join(";"));
+            cv("andes_psms", g.psms.to_string());
+            cv("andes_razor_peptides", g.razor.to_string());
             if !g.subsumed.is_empty() {
-                cv("andes:subsumed", g.subsumed.join(";"));
+                cv("andes_subsumed", g.subsumed.join(";"));
             }
             cvs.append(true);
         }
@@ -414,13 +419,7 @@ pub fn write_pg_parquet(
     features: Option<&HashMap<usize, FeatureCounts>>,
     quant: Option<&ProteinQuant>,
 ) -> std::io::Result<()> {
-    let mut meta = crate::qpx::qpx_metadata("pg_file", PG_QPX_VERSION);
-    meta.insert("compression_format".to_string(), "SNAPPY".to_string());
-    meta.insert("primary_key".to_string(), "pg_id".to_string());
-    meta.insert(
-        "identity_composite".to_string(),
-        PG_IDENTITY_COMPOSITE.to_string(),
-    );
+    let mut meta = crate::qpx::view_metadata("pg_file", "pg_id", PG_IDENTITY_COMPOSITE);
     if quant.is_some() {
         meta.insert(
             "andes_protein_quant_version".to_string(),
@@ -437,13 +436,14 @@ pub fn write_pg_parquet(
         );
     }
     let units = quant.map(ProteinQuant::units).unwrap_or_default();
+    let props = WriterProperties::builder()
+        .set_compression(Compression::SNAPPY)
+        .set_key_value_metadata(Some(crate::qpx::footer_key_values(&meta)))
+        .build();
     let schema = Arc::new(Schema::new_with_metadata(
         pg_schema().fields().clone(),
         meta,
     ));
-    let props = WriterProperties::builder()
-        .set_compression(Compression::SNAPPY)
-        .build();
     crate::atomic::write_atomic(path, |path| {
         let file = std::fs::File::create(path)?;
         let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(props))
@@ -476,6 +476,45 @@ mod tests {
         StructArray,
     };
     use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+
+    /// The Parquet key-value footer of a file, the one QPX readers read.
+    fn footer(path: &Path) -> HashMap<String, String> {
+        let builder =
+            ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(path).unwrap()).unwrap();
+        builder
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .unwrap()
+            .iter()
+            .map(|kv| (kv.key.clone(), kv.value.clone().unwrap_or_default()))
+            .collect()
+    }
+
+    /// The `pg_id` of every row derived again from the read-back composite columns.
+    fn rederived_ids(batch: &RecordBatch) -> Vec<i64> {
+        let strings = |list: &ListArray, i: usize| -> Vec<String> {
+            let v = list.value(i);
+            let v = v.as_any().downcast_ref::<StringArray>().unwrap();
+            (0..v.len()).map(|j| v.value(j).to_string()).collect()
+        };
+        let col = |n: &str| batch.column(batch.schema().index_of(n).unwrap()).clone();
+        let accessions = col("pg_accessions");
+        let accessions = accessions.as_any().downcast_ref::<ListArray>().unwrap();
+        let runs = col("grouped_runs");
+        let runs = runs.as_any().downcast_ref::<ListArray>().unwrap();
+        let label = col("label");
+        let label = label.as_any().downcast_ref::<StringArray>().unwrap();
+        (0..batch.num_rows())
+            .map(|i| {
+                derived_pg_id(
+                    &strings(accessions, i),
+                    &strings(runs, i),
+                    (!label.is_null(i)).then(|| label.value(i)),
+                )
+            })
+            .collect()
+    }
 
     fn group(id: usize, lead: &str, q: f64, decoy: bool) -> ProteinGroup {
         ProteinGroup {
@@ -521,13 +560,27 @@ mod tests {
         let meta = builder.schema().metadata().clone();
         assert_eq!(meta["file_type"], "pg_file");
         assert_eq!(meta["primary_key"], "pg_id");
+        assert_eq!(meta["qpx_version"], "1.4");
+        let kv = footer(&path);
+        assert_eq!(kv["qpx_version"], "1.4");
+        assert_eq!(kv["file_type"], "pg_file");
+        assert_eq!(kv["primary_key"], "pg_id");
+        assert_eq!(kv["identity_composite"], "pg_accessions,grouped_runs,label");
+        assert_eq!(kv["identity_hash_version"], "1");
+        assert_eq!(kv["identity_source"], "derived");
         let batch = builder.build().unwrap().next().unwrap().unwrap();
         assert_eq!(batch.num_rows(), 3);
         assert_eq!(batch.schema().fields().len(), pg_schema().fields().len());
         let col = |n: &str| batch.column(batch.schema().index_of(n).unwrap()).clone();
         let ids = col("pg_id");
         let ids = ids.as_any().downcast_ref::<Int64Array>().unwrap();
-        assert_eq!(ids.values(), &[1, 2, 3]);
+        assert_eq!(ids.value(0), 8778324496490398245, "[[P1,P1-2],[run_a,run_b],null]");
+        assert_eq!(ids.values().to_vec(), rederived_ids(&batch));
+        let scores = col("additional_scores");
+        let scores = scores.as_any().downcast_ref::<ListArray>().unwrap().value(0);
+        let scores = scores.as_any().downcast_ref::<StructArray>().unwrap();
+        let name = scores.column(0).as_any().downcast_ref::<StringArray>().unwrap();
+        assert_eq!(name.value(0), "andes_best_peptide_score");
         let decoy = col("is_decoy");
         let decoy = decoy.as_any().downcast_ref::<BooleanArray>().unwrap();
         assert!(!decoy.value(0) && decoy.value(2));
@@ -592,9 +645,16 @@ mod tests {
             .unwrap()
             .unwrap();
         let col = |n: &str| batch.column(batch.schema().index_of(n).unwrap()).clone();
+        let anchors = col("anchor_protein");
+        let anchors = anchors.as_any().downcast_ref::<StringArray>().unwrap();
+        assert_eq!(
+            (0..anchors.len()).map(|i| anchors.value(i)).collect::<Vec<_>>(),
+            ["P1", "CONTAMINANT_P7", "XXX_P8"],
+            "groups above q 0.01 are left out"
+        );
         let ids = col("pg_id");
         let ids = ids.as_any().downcast_ref::<Int64Array>().unwrap();
-        assert_eq!(ids.values(), &[1, 2, 4], "groups above q 0.01 are left out");
+        assert_eq!(ids.values().to_vec(), rederived_ids(&batch));
         let con = col("contaminant");
         let con = con.as_any().downcast_ref::<BooleanArray>().unwrap();
         assert_eq!(
@@ -632,7 +692,11 @@ mod tests {
         assert_eq!(batch.num_rows(), 6, "P1: 2 plexes x 2 channels; P2 and the decoy: one row each");
         let col = |n: &str| batch.column(batch.schema().index_of(n).unwrap()).clone();
         let ids = col("pg_id");
-        assert_eq!(ids.as_any().downcast_ref::<Int64Array>().unwrap().values(), &[1, 2, 3, 4, 5, 6]);
+        let ids = ids.as_any().downcast_ref::<Int64Array>().unwrap().values().to_vec();
+        assert_eq!(ids, rederived_ids(&batch));
+        assert_eq!(ids[0], -427954410435311957, "[[P1,P1-2],[p1_f2],TMT126]");
+        let distinct: std::collections::HashSet<i64> = ids.iter().copied().collect();
+        assert_eq!(distinct.len(), 6, "one id per unit, label and group");
         let label = col("label");
         let label = label.as_any().downcast_ref::<StringArray>().unwrap();
         assert_eq!(

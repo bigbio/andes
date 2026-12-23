@@ -91,6 +91,7 @@ pub mod mbr;
 pub mod protein;
 pub mod versioned;
 pub use features::{
-    write_feature_parquet, FeatureGroup, FeatureParquetWriter, FeatureRecord, ProteinPosition,
+    derived_feature_id, write_feature_parquet, FeatureGroup, FeatureParquetWriter, FeatureRecord,
+    ProteinPosition,
 };
 pub use versioned::ReadTable;

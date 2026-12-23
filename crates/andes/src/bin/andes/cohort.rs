@@ -4,7 +4,11 @@
 //! lists, resolves each run's search settings, groups the runs that can share one FDR, and
 //! writes the plan as JSON. It searches nothing; a job array or the pipeline runs the plan.
 
+pub(crate) mod class;
 pub(crate) mod command;
+pub(crate) mod fdr;
+pub(crate) mod finalize;
+pub(crate) mod peptidoform;
 pub(crate) mod stage;
 pub(crate) mod units;
 pub(crate) mod walk;
@@ -36,7 +40,26 @@ pub struct CohortCfg {
     pub run_name: Option<String>,
     pub overrides: Vec<Override>,
     pub exclude: Vec<String>,
+    /// How the FDR of a TMT group is controlled: one pooled rescoring of all its runs
+    /// (`pooled`, the default), or each project rescored on its own and the peptide and
+    /// protein FDR set across projects (`dataset`).
+    pub fdr: Option<FdrMode>,
+    /// In `dataset` mode, the PSM q-value of a project's own rescoring a PSM needs to be a
+    /// candidate for the cohort FDR [default: 0.05].
+    pub candidate_fdr: Option<f64>,
 }
+
+/// How a cohort's TMT groups control their FDR (see [`CohortCfg::fdr`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FdrMode {
+    #[default]
+    Pooled,
+    Dataset,
+}
+
+/// The candidate pool's PSM q-value when `cohort.candidate_fdr` is unset.
+pub const DEFAULT_CANDIDATE_FDR: f64 = 0.05;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +75,10 @@ pub struct Override {
     pub project: String,
     #[serde(default)]
     pub search: OverrideSearch,
+    /// The project's fraction class, in place of the one its modifications give; `ptyr` is
+    /// only chosen here.
+    #[serde(default)]
+    pub class: Option<class::FractionClass>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -86,9 +113,13 @@ impl Kind {
         }
     }
 
-    /// The units a group of this kind runs once all its runs are searched, in order.
-    pub fn stages(&self) -> Vec<UnitKind> {
+    /// The units a group of this kind runs once all its runs are searched, in order; a TMT
+    /// group in `dataset` FDR mode adds the cohort FDR between rescoring and finalize.
+    pub fn stages(&self, fdr: FdrMode) -> Vec<UnitKind> {
         match self {
+            Kind::Tmt if fdr == FdrMode::Dataset => {
+                vec![UnitKind::Rescore, UnitKind::CohortFdr, UnitKind::TmtFinalize]
+            }
             Kind::Dda => vec![UnitKind::Rescore, UnitKind::Inference],
             Kind::Lfq | Kind::Label => vec![
                 UnitKind::Rescore,
@@ -102,8 +133,8 @@ impl Kind {
     }
 
     /// The names of [`Kind::stages`], as the plan lists them.
-    pub fn stage_names(&self) -> Vec<String> {
-        self.stages().iter().map(|k| k.name().to_string()).collect()
+    pub fn stage_names(&self, fdr: FdrMode) -> Vec<String> {
+        self.stages(fdr).iter().map(|k| k.name().to_string()).collect()
     }
 }
 
@@ -132,6 +163,10 @@ pub struct PlannedRun {
     /// file, the SDRF or the search defaults sets them.
     #[serde(default)]
     pub mods: Mods,
+    /// The project's fraction class: proteome (`global`) or the PTM enrichment its variable
+    /// modifications or its override name.
+    #[serde(default)]
+    pub class: class::FractionClass,
 }
 
 /// A run's fixed and variable modifications, each a `Name (sites)` label as the search
@@ -171,6 +206,14 @@ pub struct Plan {
     /// The searches and group stages, in an order that runs each after the units it needs.
     pub units: Vec<units::Unit>,
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub fdr: FdrMode,
+    #[serde(default = "default_candidate_fdr")]
+    pub candidate_fdr: f64,
+}
+
+fn default_candidate_fdr() -> f64 {
+    DEFAULT_CANDIDATE_FDR
 }
 
 /// Every problem found while planning, so that one report lists them all.
@@ -198,6 +241,10 @@ struct Resolved {
     quant_flag: Option<(String, Option<String>)>,
     xl: Vec<String>,
     mods: Mods,
+    class: class::FractionClass,
+    /// Why the fraction class could not be chosen; an error of `fdr: dataset` only, which
+    /// alone reads the class.
+    class_error: Option<String>,
 }
 
 impl Resolved {
@@ -324,6 +371,7 @@ fn choose(over: Option<&String>, in_config: bool, sdrf: Option<String>) -> Optio
 fn resolve(
     part: &Part,
     ov: Option<&OverrideSearch>,
+    class_over: Option<class::FractionClass>,
     cfg: &RunConfig,
     problems: &mut Problems,
 ) -> Option<Resolved> {
@@ -450,7 +498,14 @@ fn resolve(
             crate::models::DEFAULT_VARIABLE_MODS,
         ),
     };
+    let (class, class_error) = match class::ProjectMods::new(&mods)
+        .and_then(|m| class::class_of(&m, class_over))
+    {
+        Ok(c) => (c, None),
+        Err(e) => (class::FractionClass::Global, Some(format!("{p}: {e}"))),
+    };
     ok.then_some(Resolved {
+        class,
         kind,
         enzyme,
         precursor_tol,
@@ -459,6 +514,7 @@ fn resolve(
         quant_flag,
         xl,
         mods,
+        class_error,
     })
 }
 
@@ -705,12 +761,11 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
     let mut keys: Vec<(Kind, String)> = Vec::new();
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     let mut owner: BTreeMap<PathBuf, String> = BTreeMap::new();
+    let mut class_errors: Vec<String> = Vec::new();
     for part in &parts {
-        let ov = cohort
-            .overrides
-            .iter()
-            .find(|o| o.project == part.project)
-            .map(|o| &o.search);
+        let found = cohort.overrides.iter().find(|o| o.project == part.project);
+        let ov = found.map(|o| &o.search);
+        let class_over = found.and_then(|o| o.class);
         if part.settings.acquisition == Some(Acquisition::Dia) {
             let not_dia = |q: &Part| q.settings.acquisition != Some(Acquisition::Dia);
             let mixed = parts.iter().any(|q| q.sdrf == part.sdrf && not_dia(q));
@@ -722,9 +777,14 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             problems.errors.push(dia_error(&part.project, &why));
             continue;
         }
-        let Some(r) = resolve(part, ov, cfg, &mut problems) else {
+        let Some(r) = resolve(part, ov, class_over, cfg, &mut problems) else {
             continue;
         };
+        if let Some(e) = &r.class_error {
+            if !class_errors.contains(e) {
+                class_errors.push(e.clone());
+            }
+        }
         let key = r.group_key();
         let group = match keys.iter().find(|(k, _)| *k == key) {
             Some((_, g)) => g.clone(),
@@ -786,14 +846,27 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
                 group: group.clone(),
                 args: args.clone(),
                 mods: r.mods.clone(),
+                class: r.class,
             });
         }
     }
 
+    let fdr = cohort.fdr.unwrap_or_default();
+    let candidate_fdr = cohort.candidate_fdr.unwrap_or(DEFAULT_CANDIDATE_FDR);
+    if !(candidate_fdr > 0.0 && candidate_fdr <= 1.0) {
+        problems.errors.push(format!(
+            "cohort.candidate_fdr {candidate_fdr} must be above 0 and at most 1"
+        ));
+    }
+    if fdr == FdrMode::Dataset {
+        problems.errors.extend(class_errors);
+        check_dataset_groups(&keys, &runs, &mut problems);
+        check_project_classes(&runs, &mut problems);
+    }
     if !problems.errors.is_empty() {
         return Err(problems);
     }
-    let groups = plan_groups(&keys, &runs);
+    let groups = plan_groups(&keys, &runs, fdr);
     let index_cache = cohort.index_cache_dir.as_deref().map(abs).or_else(|| {
         cfg.search
             .index_cache_dir
@@ -811,6 +884,8 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         groups,
         units: Vec::new(),
         warnings: problems.warnings,
+        fdr,
+        candidate_fdr,
     };
     match units::units(&plan) {
         Ok(u) => plan.units = u,
@@ -822,6 +897,52 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         }
     }
     Ok(plan)
+}
+
+/// The checks of `fdr: dataset`: every group is TMT and has a proteome (global) project,
+/// whose evidence gives the protein groups.
+fn check_dataset_groups(keys: &[(Kind, String)], runs: &[PlannedRun], problems: &mut Problems) {
+    for (kind, name) in keys {
+        if *kind != Kind::Tmt {
+            problems.errors.push(format!(
+                "group {name}: cohort.fdr: dataset supports TMT groups only, not {}; remove \
+                 the key or exclude the group's projects",
+                kind.name()
+            ));
+            continue;
+        }
+        let global = runs
+            .iter()
+            .any(|r| &r.group == name && r.class == class::FractionClass::Global);
+        if !global {
+            problems.errors.push(format!(
+                "group {name}: dataset FDR needs at least one proteome (global) project for \
+                 protein groups"
+            ));
+        }
+    }
+}
+
+/// The check of `fdr: dataset` that the runs of a project in a group share one fraction class,
+/// since the project's rescored PSM files are split by that class.
+fn check_project_classes(runs: &[PlannedRun], problems: &mut Problems) {
+    let mut classes: BTreeMap<(&str, &str), Vec<class::FractionClass>> = BTreeMap::new();
+    for r in runs {
+        let c = classes.entry((r.group.as_str(), r.project.as_str())).or_default();
+        if !c.contains(&r.class) {
+            c.push(r.class);
+        }
+    }
+    for ((group, project), c) in classes {
+        if c.len() > 1 {
+            let names: Vec<&str> = c.iter().map(|c| c.name()).collect();
+            problems.errors.push(format!(
+                "{project}: its runs in group {group} have the fraction classes {}; dataset FDR \
+                 needs one class per project: split the SDRF into one project per class",
+                names.join(" and ")
+            ));
+        }
+    }
 }
 
 /// The error for a project with DIA data, which andes cohorts do not search.
@@ -840,6 +961,13 @@ fn check_projects<'a>(cohort: &'a CohortCfg, problems: &mut Problems) -> Vec<&'a
         if projects.contains(&s.project.as_str()) {
             problems.errors.push(format!(
                 "cohort.sdrfs: project {} is listed twice",
+                s.project
+            ));
+        }
+        if !valid_run_name(&s.project) {
+            problems.errors.push(format!(
+                "cohort.sdrfs: project `{}` is not a single file name; its runs and files are \
+                 named after it, so use a name without a path separator",
                 s.project
             ));
         }
@@ -1029,7 +1157,7 @@ fn plan_flags(r: &mut PlannedRun, cfg: &RunConfig, index_cache: Option<&Path>) {
 }
 
 /// One group per settings key, with its members' runs, projects and rescoring inputs.
-fn plan_groups(keys: &[(Kind, String)], runs: &[PlannedRun]) -> Vec<PlannedGroup> {
+fn plan_groups(keys: &[(Kind, String)], runs: &[PlannedRun], fdr: FdrMode) -> Vec<PlannedGroup> {
     keys.iter()
         .map(|(key, name)| {
             let members: Vec<&PlannedRun> = runs.iter().filter(|r| &r.group == name).collect();
@@ -1046,7 +1174,7 @@ fn plan_groups(keys: &[(Kind, String)], runs: &[PlannedRun]) -> Vec<PlannedGroup
             PlannedGroup {
                 name: name.clone(),
                 kind: key.clone(),
-                stages: key.stage_names(),
+                stages: key.stage_names(fdr),
                 projects,
                 runs: members.iter().map(|r| r.run.clone()).collect(),
                 dir: Path::new("groups").join(name),

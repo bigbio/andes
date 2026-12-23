@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Kind, Plan, PlannedGroup, PlannedRun};
+use super::class::FractionClass;
+use super::{FdrMode, Kind, Plan, PlannedGroup, PlannedRun};
 
 /// What a unit does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +16,7 @@ use super::{Kind, Plan, PlannedGroup, PlannedRun};
 pub enum UnitKind {
     Search,
     Rescore,
+    CohortFdr,
     TmtFinalize,
     Library,
     Extract,
@@ -40,6 +42,9 @@ pub struct Unit {
     pub needs: Vec<String>,
     pub outputs: Vec<PathBuf>,
     pub size: Size,
+    /// The project of a per-project unit (rescoring in `dataset` FDR mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     /// The `andes` flags of a group's last stage: the protease its runs share and the union
     /// of their modifications. A pipeline does not read them; the unit runner does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -52,6 +57,7 @@ impl UnitKind {
         match self {
             UnitKind::Search => "search",
             UnitKind::Rescore => "rescore",
+            UnitKind::CohortFdr => "cohort-fdr",
             UnitKind::TmtFinalize => "tmt-finalize",
             UnitKind::Library => "library",
             UnitKind::Extract => "extract",
@@ -68,6 +74,7 @@ impl UnitKind {
             UnitKind::Extract => (EXTRACT_THREADS, EXTRACT_MEMORY_GB),
             UnitKind::Rescore => (RESCORE_THREADS, RESCORE_MIN_MEMORY_GB),
             UnitKind::Library
+            | UnitKind::CohortFdr
             | UnitKind::TmtFinalize
             | UnitKind::LfqFinalize
             | UnitKind::Inference
@@ -165,8 +172,12 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
                 ));
             }
         }
+        if plan.fdr == FdrMode::Dataset && g.kind == Kind::Tmt {
+            dataset_units(plan, g, &mut out)?;
+            continue;
+        }
         let mut before: Vec<String> = g.runs.iter().map(|r| search_id(r)).collect();
-        for kind in g.kind.stages() {
+        for kind in g.kind.stages(plan.fdr) {
             let name = kind.name();
             if kind == UnitKind::Extract {
                 let mut ids = Vec::new();
@@ -196,7 +207,7 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
                 stage_outputs(g, kind),
             );
             match kind {
-                UnitKind::Rescore => u.size.memory_gb = rescore_memory_gb(plan, g),
+                UnitKind::Rescore => u.size.memory_gb = rescore_memory_gb(plan, g, None),
                 UnitKind::TmtFinalize | UnitKind::LfqFinalize | UnitKind::Inference => {
                     u.args = last_stage_args(plan, g)?;
                 }
@@ -211,6 +222,126 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
         return Err(format!("two units have the id {}", u.id));
     }
     Ok(out)
+}
+
+/// The units of a TMT group in `dataset` FDR mode: one rescoring per project (id
+/// `rescore:<group>.<project>`, its marker a file beside pooled mode's), the cohort FDR over
+/// every project's rescoring, then one finalize that quantifies every project.
+fn dataset_units(plan: &Plan, g: &PlannedGroup, out: &mut Vec<Unit>) -> Result<(), String> {
+    let mut rescores = Vec::new();
+    for p in &g.projects {
+        let runs: Vec<&PlannedRun> = plan
+            .runs
+            .iter()
+            .filter(|r| r.group == g.name && r.project == *p)
+            .collect();
+        let prefix = project_prefix(g, p);
+        let file = |s: &str| PathBuf::from(format!("{}{s}", prefix.display()));
+        let id = format!("{}:{}.{p}", UnitKind::Rescore.name(), g.name);
+        let mut u = unit(
+            id.clone(),
+            UnitKind::Rescore,
+            &g.name,
+            None,
+            runs.iter().map(|r| search_id(&r.run)).collect(),
+            [".target.psms.txt", ".decoy.psms.txt", ".weights.txt"]
+                .iter()
+                .map(|s| file(s))
+                .collect(),
+        );
+        u.size.memory_gb = rescore_memory_gb(plan, g, Some(p));
+        u.project = Some(p.clone());
+        out.push(u);
+        rescores.push(id);
+    }
+    let mut cohort_outputs: Vec<PathBuf> = Vec::new();
+    for p in &g.projects {
+        for s in COHORT_PSM_SUFFIXES {
+            cohort_outputs.push(PathBuf::from(format!("{}{s}", project_prefix(g, p).display())));
+        }
+    }
+    cohort_outputs.push(g.dir.join(format!("{}{COHORT_FDR_SUFFIX}", g.name)));
+    let fdr_id = format!("{}:{}", UnitKind::CohortFdr.name(), g.name);
+    out.push(unit(
+        fdr_id.clone(),
+        UnitKind::CohortFdr,
+        &g.name,
+        None,
+        rescores,
+        cohort_outputs,
+    ));
+    let mut finalize_outputs: Vec<PathBuf> = Vec::new();
+    for p in &g.projects {
+        let dir = g.dir.join(p);
+        finalize_outputs.push(dir.join(format!("{p}.tmt.parquet")));
+        for f in ["quantms.feature.parquet", "quantms.pg.parquet"] {
+            finalize_outputs.push(dir.join("qpx").join(f));
+        }
+    }
+    let mut f = unit(
+        format!("{}:{}", UnitKind::TmtFinalize.name(), g.name),
+        UnitKind::TmtFinalize,
+        &g.name,
+        None,
+        vec![fdr_id],
+        finalize_outputs,
+    );
+    f.args = evidence_args(plan, g)?;
+    out.push(f);
+    Ok(())
+}
+
+/// Suffixes of a project's cohort PSM files after [`project_prefix`].
+pub const COHORT_PSM_SUFFIXES: [&str; 2] = [".cohort.target.psms.txt", ".cohort.decoy.psms.txt"];
+/// Suffix of a group's cohort FDR summary after `<group dir>/<group>`.
+pub const COHORT_FDR_SUFFIX: &str = ".cohort.fdr.tsv";
+
+/// The path prefix of a project's files in a `dataset` FDR group, relative to the plan's
+/// `output_dir`: `groups/<group>/<project>/<project>`.
+pub fn project_prefix(g: &PlannedGroup, project: &str) -> PathBuf {
+    g.dir.join(project).join(project)
+}
+
+/// The flags of a `dataset` FDR group's finalize, which infers the protein groups from its
+/// proteome (global) projects: [`last_stage_args`] over those projects' runs. A fixed
+/// modification that shares its site with a different fixed modification of another of them
+/// (two isobaric labels on K) is moved to the variable list, so one database search allows
+/// both.
+fn evidence_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
+    let runs: Vec<&PlannedRun> = plan
+        .runs
+        .iter()
+        .filter(|r| r.group == g.name && r.class == FractionClass::Global)
+        .collect();
+    let mut args = stage_args_of(&runs, g)?;
+    let site = |m: &str| -> String {
+        m.rsplit_once(" (")
+            .map(|(_, s)| s.trim_end_matches(')').to_string())
+            .unwrap_or_default()
+    };
+    let at = |flag: &str, args: &[String]| args.iter().position(|a| a == flag);
+    let Some(fi) = at("--fixed-mods", &args) else {
+        return Ok(args);
+    };
+    let fixed = super::mod_items(&args[fi + 1]);
+    let (keep, moved): (Vec<String>, Vec<String>) = fixed.iter().cloned().partition(|m| {
+        !fixed.iter().any(|o| o != m && site(o) == site(m))
+    });
+    if moved.is_empty() {
+        return Ok(args);
+    }
+    args[fi + 1] = keep.join(", ");
+    let mut variable: BTreeSet<String> = match at("--variable-mods", &args) {
+        Some(vi) => super::mod_items(&args[vi + 1]).into_iter().collect(),
+        None => BTreeSet::new(),
+    };
+    variable.extend(moved);
+    let joined = variable.into_iter().collect::<Vec<_>>().join(", ");
+    match at("--variable-mods", &args) {
+        Some(vi) => args[vi + 1] = joined,
+        None => args.extend(["--variable-mods".to_string(), joined]),
+    }
+    Ok(args)
 }
 
 /// A unit with the size of its kind and its marker after `outputs`.
@@ -231,6 +362,7 @@ fn unit(
         needs,
         outputs,
         size: kind.size(),
+        project: None,
         args: Vec::new(),
     }
 }
@@ -251,11 +383,16 @@ fn flag_value<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
 /// project's.
 fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
     let runs: Vec<&PlannedRun> = plan.runs.iter().filter(|r| r.group == g.name).collect();
+    stage_args_of(&runs, g)
+}
+
+/// [`last_stage_args`] over `runs` of group `g`.
+fn stage_args_of(runs: &[&PlannedRun], g: &PlannedGroup) -> Result<Vec<String>, String> {
     let enzymes: BTreeSet<Option<&str>> = runs.iter().map(|r| flag_value(r, "--enzyme")).collect();
     let mut args = Vec::new();
     if enzymes.len() > 1 {
         let mut by_project: Vec<(&str, Vec<&str>)> = Vec::new();
-        for r in &runs {
+        for r in runs {
             let e = flag_value(r, "--enzyme").unwrap_or("the config's");
             match by_project.iter_mut().find(|(p, _)| *p == r.project) {
                 Some((_, es)) if !es.contains(&e) => es.push(e),
@@ -329,18 +466,19 @@ fn stage_outputs(g: &PlannedGroup, kind: UnitKind) -> Vec<PathBuf> {
         .map(|f| g.dir.join("quant").join(f))
         .collect(),
         UnitKind::Inference => vec![file(".pg.parquet")],
-        UnitKind::Search | UnitKind::Extract => Vec::new(),
+        UnitKind::Search | UnitKind::Extract | UnitKind::CohortFdr => Vec::new(),
     }
 }
 
-/// The memory of a group's rescoring: [`RESCORE_MEMORY_PER_RAW_GB`] of its runs' spectrum
-/// files, rounded up and kept between [`RESCORE_MIN_MEMORY_GB`] and [`RESCORE_MAX_MEMORY_GB`].
-/// A file that cannot be read at plan time counts as empty.
-fn rescore_memory_gb(plan: &Plan, g: &PlannedGroup) -> u32 {
+/// The memory of a group's rescoring, or of one project's (`project`):
+/// [`RESCORE_MEMORY_PER_RAW_GB`] of its runs' spectrum files, rounded up and kept between
+/// [`RESCORE_MIN_MEMORY_GB`] and [`RESCORE_MAX_MEMORY_GB`]. A file that cannot be read at plan
+/// time counts as empty.
+fn rescore_memory_gb(plan: &Plan, g: &PlannedGroup, project: Option<&String>) -> u32 {
     let bytes: u64 = plan
         .runs
         .iter()
-        .filter(|r| r.group == g.name)
+        .filter(|r| r.group == g.name && project.is_none_or(|p| r.project == *p))
         .map(|r| size_on_disk(&r.file))
         .sum();
     let gb = (bytes as f64 * RESCORE_MEMORY_PER_RAW_GB / BYTES_PER_GB).ceil();

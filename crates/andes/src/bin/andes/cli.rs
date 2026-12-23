@@ -15,7 +15,7 @@ pub(crate) use crate::cli::parse::{
 };
 pub(crate) use commands::{
     default_value, CheckDigest, CohortCommand, CohortPlanArgs, CohortRunArgs, CohortSearchArgs,
-    CohortStageArgs, CohortXlFdrArgs, DatabaseCmdArgs, InferenceArgs, ProteinArgs, QuantCommand,
+    CohortFinalizeArgs, CohortStageArgs, CohortXlFdrArgs, DatabaseCmdArgs, InferenceArgs, ProteinArgs, QuantCommand,
     QuantExtractArgs, QuantFinalizeArgs, QuantLibraryArgs, RescoreArgs, StrategyCommand,
     StrategySuggestArgs,
 };

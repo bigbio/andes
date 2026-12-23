@@ -258,6 +258,7 @@ fn two_tmt_sdrfs(d: &Path) -> (Vec<(PathBuf, String)>, Vec<PlannedRun>) {
         group: "tmt".into(),
         args: Vec::new(),
         mods: Default::default(),
+        class: Default::default(),
     };
     (
         vec![(pa.clone(), a.to_string()), (pb.clone(), b.to_string())],
@@ -503,7 +504,7 @@ fn a_tmt_merge_reads_the_given_sdrf_of_each_project() {
         std::fs::write(dir.join(format!("{}.tmt.parquet", r.run)), "table").unwrap();
     }
     let g = p.groups.iter().find(|g| g.name == "tmt").unwrap();
-    tmt_inputs(&p, g, d).unwrap();
+    tmt_inputs(&runs_of(&p, g), &d.join(&g.dir), &g.name, d).unwrap();
     let merged = std::fs::read_to_string(d.join("groups/tmt/tmt.sdrf.tsv")).unwrap();
     assert!(merged.contains("staged sample"), "{merged}");
     assert!(
@@ -513,4 +514,113 @@ fn a_tmt_merge_reads_the_given_sdrf_of_each_project() {
 
     let e = with_sdrfs(&mut p, "tmt", &[("U".into(), staged)]).unwrap_err();
     assert!(e.contains("project T"), "{e}");
+}
+
+/// A `dataset` FDR TMT cohort in `d`: a global project G (runs G.g1, G.g2) and a phospho
+/// project P (run P.p1).
+fn dataset(d: &Path) -> Plan {
+    std::fs::create_dir_all(d).unwrap();
+    write(d, "db.fasta", ">P1\nPEPTIDEK\n");
+    for f in ["g1.raw", "g2.raw", "p1.raw"] {
+        write(d, f, "spectra");
+    }
+    let g = sdrf(&[("g1.raw", "10 ppm", ""), ("g2.raw", "10 ppm", "")]).replace("label free sample", "TMT126");
+    let mods = "comment[modification parameters]";
+    let p = format!(
+        "{}\ns\tp1.raw\tNT=Trypsin;AC=MS:1001251\tNT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed\t\
+         NT=Phospho;AC=UNIMOD:21;TA=S,T,Y;MT=Variable\t10 ppm\tTMT126\t",
+        HEAD.replace(mods, &format!("{mods}\t{mods}"))
+    );
+    write(d, "g.sdrf.tsv", &g);
+    write(d, "p.sdrf.tsv", &p);
+    let yaml = "io: {database: db.fasta}\ncohort:\n  fdr: dataset\n  sdrfs:\n    \
+                - {project: G, sdrf: g.sdrf.tsv}\n    - {project: P, sdrf: p.sdrf.tsv}\n";
+    let config = write(d, "c.yaml", yaml);
+    let mut plan = plan(&cfg(yaml), d).unwrap_or_else(|e| panic!("{:?}", e.errors));
+    plan.config = config;
+    plan
+}
+
+#[test]
+fn dataset_units_command_lines() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let p = dataset(d);
+    let l = &args_of(&p, "rescore:tmt.P", d)[0];
+    assert!(
+        value(l, "--results-psms").is_some_and(|v| v.ends_with("groups/tmt/P/P.target.psms.txt")),
+        "{l:?}"
+    );
+    let f = &args_of(&p, "cohort-fdr:tmt", d)[0];
+    assert_eq!(&f[..2], ["cohort", "fdr"]);
+    assert_eq!(value(f, "--group"), Some("tmt"));
+    let z = &args_of(&p, "tmt-finalize:tmt", d)[0];
+    assert_eq!(&z[..2], ["cohort", "finalize"]);
+    for flag in ["--fixed-mods", "--variable-mods"] {
+        assert!(z.iter().filter(|a| *a == flag).count() <= 1, "{flag}: {z:?}");
+    }
+    for u in p.units.iter().filter(|u| u.kind != UnitKind::Search) {
+        for l in args_of(&p, &u.id, d) {
+            let argv = std::iter::once("andes".to_string()).chain(l.iter().cloned());
+            let top = crate::TopCli::try_parse_from(argv).unwrap_or_else(|e| panic!("{}: {l:?}: {e}", u.id));
+            assert!(top.command.is_some(), "{}: {l:?}", u.id);
+        }
+    }
+}
+
+#[test]
+fn parallel_rescores_use_their_own_folders() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let p = dataset(d);
+    let g = &args_of(&p, "rescore:tmt.G", d)[0];
+    let q = &args_of(&p, "rescore:tmt.P", d)[0];
+    assert_ne!(value(g, "--temp-dir"), value(q, "--temp-dir"));
+    assert_ne!(g.last(), q.last());
+    assert_eq!(g.last().unwrap(), &d.join("groups/tmt/G/G.pin.tmp").display().to_string());
+    assert_eq!(q.last().unwrap(), &d.join("runs/P.p1/P.p1.pin").display().to_string());
+}
+
+#[test]
+fn per_project_tables_hold_only_that_projects_runs() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let p = dataset(d);
+    for r in &p.runs {
+        let dir = d.join(&r.dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.tmt.parquet", r.run)), "table").unwrap();
+    }
+    let u = unit(&p, "tmt-finalize:tmt");
+    let g = group_of(&p, u).unwrap();
+    prepare(&p, u, g, d, None).unwrap();
+    let names: Vec<String> = std::fs::read_dir(d.join("groups/tmt/P/tmt_tables"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["P.p1.tmt.parquet"]);
+    let s = std::fs::read_to_string(d.join("groups/tmt/P/P.sdrf.tsv")).unwrap();
+    assert_eq!(s.lines().count(), 2, "{s}");
+    assert!(!s.contains("g1") && !s.contains("g2"), "{s}");
+    let n = std::fs::read_dir(d.join("groups/tmt/G/tmt_tables")).unwrap().count();
+    assert_eq!(n, 2);
+}
+
+#[test]
+#[cfg(unix)]
+fn dataset_units_run_and_wait_for_their_needs() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let p = dataset(d);
+    searched(&p, d, &["P.p1"]);
+    std::fs::write(d.join("runs/P.p1/P.p1.tmt.parquet"), "table").unwrap();
+    let u = unit(&p, "rescore:tmt.P");
+    run_with(&program(d, 0), &p, &d.join("plan.json"), u, d).unwrap();
+    assert!(d.join(".done/rescore/tmt.P").exists());
+    let call = std::fs::read_to_string(d.join("calls")).unwrap();
+    assert!(call.contains("runs/P.p1/P.p1.pin") && !call.contains("G.g1"), "{call}");
+    let e = check_ready(&p, unit(&p, "cohort-fdr:tmt"), d).unwrap_err();
+    assert!(e.contains("rescore:tmt.G") && !e.contains("rescore:tmt.P,"), "{e}");
+    let e = check_ready(&p, unit(&p, "rescore:tmt.G"), d).unwrap_err();
+    assert!(e.contains("search:G.g1") && !e.contains("P.p1"), "{e}");
 }

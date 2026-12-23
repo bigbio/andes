@@ -138,7 +138,8 @@ fn push_string(out: &mut String, s: &str) {
 }
 
 /// Appends `v` as Python's `repr` of a float writes it, which is what its `json` module writes:
-/// the shortest digits that read back to `v`, in exponent form when the decimal point falls
+/// the shortest digits that read back to `v` (of two such forms, the closer one, and on a tie
+/// the even one, which is what formatting `v` exactly to that many digits gives), in exponent form when the decimal point falls
 /// more than four places before the first digit or more than sixteen after it, and with a
 /// trailing `.0` when the value is integral. NaN and infinities are written as `json` does.
 fn push_float(out: &mut String, v: f64) {
@@ -150,7 +151,16 @@ fn push_float(out: &mut String, v: f64) {
         out.push_str(if v > 0.0 { "Infinity" } else { "-Infinity" });
         return;
     }
-    let scientific = format!("{v:e}");
+    let shortest = format!("{v:e}");
+    let significant = shortest
+        .split('e')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(char::is_ascii_digit)
+        .count()
+        .max(1);
+    let scientific = format!("{v:.prec$e}", prec = significant - 1);
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((scientific.as_str(), "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
     let (sign, mantissa) = match mantissa.strip_prefix('-') {
@@ -306,6 +316,12 @@ mod tests {
         let mut s = String::new();
         push_float(&mut s, v);
         s
+    }
+
+    #[test]
+    fn a_tie_between_two_shortest_forms_rounds_to_even_as_python_repr() {
+        assert_eq!(float_json(f64::from(524.3277f32)), "524.3276977539062");
+        assert_eq!(float_json(f64::from(3115.346f32)), "3115.345947265625");
     }
 
     #[test]

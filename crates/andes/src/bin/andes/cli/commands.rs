@@ -308,6 +308,66 @@ pub(crate) enum CohortCommand {
     /// from the group's runs), each one's output in <root>/groups/<group>/logs/<unit>.log,
     /// and, as its last step, writes the marker <root>/.done/<unit>.
     Stage(CohortStageArgs),
+    /// Peptide-level FDR of a `dataset` FDR group across its separately rescored projects
+    ///
+    /// Reads each project's rescored PSMs at its own q <= the plan's candidate_fdr, gives
+    /// every peptidoform (isobaric labels left out) a q per fraction class and per subgroup
+    /// (carrying the class modification or not) from target-decoy competition of the best
+    /// PEP across projects, and writes each project's
+    /// groups/<group>/<project>/<project>.cohort.{target,decoy}.psms.txt (score =
+    /// -log10(PEP), q-value = the larger of the PSM's own q and its peptidoform's) and
+    /// groups/<group>/<group>.cohort.fdr.tsv.
+    #[command(hide = true)]
+    Fdr(CohortFdrArgs),
+    /// Finalize every project of a `dataset` FDR group against one protein inference
+    ///
+    /// Infers the protein groups once from the cohort files of the group's proteome (global)
+    /// projects, then writes each project's TMT study table and QPX views under
+    /// groups/<group>/<project>/ against those groups: a row whose sequence is in no group
+    /// takes the passing group of one of its proteins (not unique), and a row in no group is
+    /// kept in the feature view without one.
+    #[command(hide = true)]
+    Finalize(Box<CohortFinalizeArgs>),
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct CohortFinalizeArgs {
+    /// The cohort's plan.json, written by `andes cohort plan`
+    #[arg(long, value_name = "PLAN_JSON")]
+    pub(crate) plan: PathBuf,
+    /// The group, as the plan names it
+    #[arg(long, value_name = "NAME")]
+    pub(crate) group: String,
+    /// The cohort root the plan's paths are relative to [default: the plan's output_dir]
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+    /// The protein database of the search, with its options (as for andes inference)
+    #[arg(long, value_name = "FILE")]
+    pub(crate) database: PathBuf,
+    #[command(flatten)]
+    pub(crate) proteins: ProteinArgs,
+    /// PEP threshold of a quantified PSM, applied with --psm-fdr [default: none]
+    #[arg(long = "pep", value_name = "PEP", value_parser = parse_unit_fraction)]
+    pub(crate) pep: Option<f64>,
+    /// Worker threads [default: the number of logical CPUs]
+    #[arg(long, value_name = "N")]
+    pub(crate) threads: Option<usize>,
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct CohortFdrArgs {
+    /// The cohort's plan.json, written by `andes cohort plan`
+    #[arg(long, value_name = "PLAN_JSON")]
+    pub(crate) plan: PathBuf,
+    /// The group, as the plan names it
+    #[arg(long, value_name = "NAME")]
+    pub(crate) group: String,
+    /// The cohort root the plan's paths are relative to [default: the plan's output_dir]
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+    /// The q-value the summary counts accepted peptidoforms at
+    #[arg(long, value_name = "FDR", default_value = "0.01", value_parser = parse_unit_fraction)]
+    pub(crate) fdr: f64,
 }
 
 #[derive(clap::Args, Debug)]

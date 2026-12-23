@@ -1796,7 +1796,8 @@ shares (database, charge, decoys, FDR).
   `cd sub && andes cohort run cohort.yaml`.
 - `andes cohort stage --plan plan.json --unit <ID> [--root DIR] [--threads N] [--config
   CONFIG] [--database FASTA] [--sdrf PROJECT=SDRF ...]` runs one
-  group unit of the plan (`rescore:<group>`, `tmt-finalize:<group>`, `library:<group>`,
+  group unit of the plan (`rescore:<group>`, `rescore:<group>.<project>`,
+  `cohort-fdr:<group>`, `tmt-finalize:<group>`, `library:<group>`,
   `extract:<group>:<run>`, `lfq-finalize:<group>`, `inference:<group>`, `xl-fdr:<group>`),
   the unit a pipeline runs once all the units it needs have their marker
   `<root>/.done/<id>`. It refuses to run while one of them is missing or left a missing or
@@ -1897,6 +1898,29 @@ shares (database, charge, decoys, FDR).
   `args` (enzyme, modification union) the unit runner passes. A group's rescoring asks for a quarter
   of the size of its runs' spectrum files (a missing file counts as empty), at least 32 GB
   and at most 480 GB.
+- **FDR mode.** `cohort.fdr: pooled` (the default) rescores each group's runs together, as
+  above. `cohort.fdr: dataset`, for `tmt` groups only, rescores each project of the group on
+  its own (`rescore:<group>.<project>`, outputs in `groups/<group>/<project>/`) and keeps its
+  PSMs at their own q <= `cohort.candidate_fdr` (default 0.05, above 0 and at most 1) as
+  candidates, targets and decoys alike. `cohort-fdr:<group>` (`andes cohort fdr`) then gives
+  each candidate peptidoform one q across the projects, per fraction class and per
+  subgroup (carrying the class modification or not): the best PEP of each peptidoform,
+  isobaric labels left out and I read as L, ranked with target-decoy competition, q =
+  (decoys + 1) / targets, made monotone. A project's fraction class is `phospho` (Phospho,
+  Unimod 21, variable on S/T/Y), `acetyl` (Acetyl on K), `ubiquityl` (GlyGly on K) or
+  `global`, from its variable modifications; `ptyr` and any other choice are set with
+  `cohort.overrides` `class`, and two classes in one project are an error. Each project's
+  rows are written again as `<project>.cohort.target.psms.txt` and `.cohort.decoy.psms.txt`
+  with q = the larger of its own q and its peptidoform's and score = -log10(PEP), and
+  `groups/<group>/<group>.cohort.fdr.tsv` counts the target and decoy peptidoforms per
+  subgroup, and those accepted at q <= 0.01. A subgroup with fewer than 100 decoy
+  peptidoforms is a warning. `tmt-finalize:<group>` (`andes cohort finalize`) infers the
+  protein groups once, from the cohort files of the group's `global` projects (a dataset
+  group needs at least one), and writes each project's TMT study and QPX views in
+  `groups/<group>/<project>/` against those groups: a row whose sequence is in no group at the
+  cut takes the passing group of one of its proteins, matched on the whole identifier (not
+  unique, so it adds nothing to protein quantities), a row in no group is kept in the
+  feature view without one, and every project's pg view lists the same groups.
 - **Checks.** SDRF rows whose `comment[proteomics data acquisition method]` is data-independent
   acquisition or one of its sub-methods (diaPASEF, SWATH MS, MSE, HDMSE, PAcIFIC, all-ion
   fragmentation, SONAR) are an error, one per SDRF settings group, and so is a config that

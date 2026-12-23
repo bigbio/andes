@@ -11,8 +11,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::command::{database_of, decoys_of, inputs_by_project, link, write_marker};
-use super::units::{marker, search_id, Unit, UnitKind};
-use super::{Plan, PlannedGroup, PlannedRun};
+use super::units::{marker, project_prefix, search_id, Unit, UnitKind};
+use super::{FdrMode, Plan, PlannedGroup, PlannedRun};
 use crate::config::RunConfig;
 
 /// Percent of a rescoring unit's memory given to the engine's `--rescore-memory-gb` cap. The
@@ -87,13 +87,26 @@ pub(crate) fn stage_args(
             ))
         }
         UnitKind::Rescore => {
-            let pin = match pooled_pin(g, root) {
+            let inputs = rescore_inputs(plan, g, unit);
+            let pin = match pooled_pin(plan, g, unit, root) {
                 Some(p) => p,
                 None => root.join(
-                    g.inputs
+                    inputs
                         .first()
                         .ok_or_else(|| format!("{}: group {} has no runs", unit.id, g.name))?,
                 ),
+            };
+            let (work, out) = match &unit.project {
+                Some(p) => (
+                    dir.join(p),
+                    root.join(project_prefix(g, p)).into_os_string(),
+                ),
+                None => (dir.clone(), base.clone().into_os_string()),
+            };
+            let at = |suffix: &str| {
+                let mut f = out.clone();
+                f.push(suffix);
+                f
             };
             let memory = (unit.size.memory_gb * RESCORE_MEMORY_PERCENT / 100).max(1);
             let threads = unit.size.threads.min(RESCORE_MAX_THREADS);
@@ -102,18 +115,27 @@ pub(crate) fn stage_args(
                 "--rescore-memory-gb".into(),
                 memory.to_string().into(),
                 "--temp-dir".into(),
-                dir.join("tmp").into(),
+                work.join("tmp").into(),
                 "-Y".into(),
                 "--num-threads".into(),
                 threads.to_string().into(),
                 "--results-psms".into(),
-                target.clone().into(),
+                at(".target.psms.txt"),
                 "--decoy-results-psms".into(),
-                decoy.clone().into(),
+                at(".decoy.psms.txt"),
                 "--weights".into(),
-                file(".weights.txt").into(),
+                at(".weights.txt"),
                 pin.into(),
             ]]
+        }
+        UnitKind::TmtFinalize if plan.fdr == FdrMode::Dataset => {
+            let db = group_database(plan, g, &runs, cfg)?;
+            let mut a = cohort_line("finalize", plan_file, g, root);
+            a.extend(["--database".into(), db.into()]);
+            a.extend(["--config".into(), plan.config.clone().into()]);
+            a.extend(unit.args.iter().map(OsString::from));
+            a.extend(["--threads".into(), threads.clone().into()]);
+            vec![a]
         }
         UnitKind::TmtFinalize => {
             let mut a = finalize(dir.join("tmt_tables"))?;
@@ -155,8 +177,36 @@ pub(crate) fn stage_args(
             vec![a]
         }
         UnitKind::XlFdr => xl_fdr_lines(plan, plan_file, g, &runs, root, cfg),
+        UnitKind::CohortFdr => vec![cohort_line("fdr", plan_file, g, root)],
     };
     Ok(lines)
+}
+
+/// `andes cohort <sub> --plan <plan_file> --group <group> --root <root>`.
+fn cohort_line(sub: &str, plan_file: &Path, g: &PlannedGroup, root: &Path) -> Vec<OsString> {
+    vec![
+        "cohort".into(),
+        sub.into(),
+        "--plan".into(),
+        plan_file.into(),
+        "--group".into(),
+        g.name.clone().into(),
+        "--root".into(),
+        root.into(),
+    ]
+}
+
+/// The PINs a rescoring unit reads: its project's, for a unit of one project, else the
+/// group's.
+fn rescore_inputs(plan: &Plan, g: &PlannedGroup, unit: &Unit) -> Vec<PathBuf> {
+    match &unit.project {
+        Some(p) => inputs_by_project(plan, &g.inputs)
+            .into_iter()
+            .filter(|(q, _)| q == p)
+            .flat_map(|(_, pins)| pins)
+            .collect(),
+        None => g.inputs.clone(),
+    }
 }
 
 /// One `andes cohort xl-fdr` per project of an xl group, over its runs' CSM tables, written
@@ -227,13 +277,17 @@ pub(super) fn run_with(
     let lines = stage_args(plan, plan_file, unit, root, &cfg)?;
     let g = group_of(plan, unit)?;
     let dir = root.join(&g.dir);
-    for d in [dir.join("tmp"), dir.join("logs")] {
+    let mut dirs = vec![dir.join("tmp"), dir.join("logs")];
+    if let Some(p) = &unit.project {
+        dirs.push(dir.join(p).join("tmp"));
+    }
+    for d in dirs {
         std::fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
     }
     let start = std::time::Instant::now();
     log::debug!(target: "cohort", "stage {}", unit.id);
     let pooled = match unit.kind {
-        UnitKind::Rescore => pooled_pin(g, root),
+        UnitKind::Rescore => pooled_pin(plan, g, unit, root),
         _ => None,
     };
     let log_path = dir.join("logs").join(format!("{}.log", unit.id));
@@ -271,12 +325,25 @@ fn prepare(
     match unit.kind {
         UnitKind::Rescore => match pooled {
             Some(out) => {
-                let pins: Vec<PathBuf> = g.inputs.iter().map(|p| root.join(p)).collect();
+                let pins: Vec<PathBuf> = rescore_inputs(plan, g, unit)
+                    .iter()
+                    .map(|p| root.join(p))
+                    .collect();
                 concat_pins(&pins, out)
             }
             None => Ok(()),
         },
-        UnitKind::TmtFinalize => tmt_inputs(plan, g, root),
+        UnitKind::TmtFinalize if plan.fdr == FdrMode::Dataset => {
+            for p in &g.projects {
+                let runs: Vec<&PlannedRun> = runs_of(plan, g)
+                    .into_iter()
+                    .filter(|r| r.project == *p)
+                    .collect();
+                tmt_inputs(&runs, &root.join(&g.dir).join(p), p, root)?;
+            }
+            Ok(())
+        }
+        UnitKind::TmtFinalize => tmt_inputs(&runs_of(plan, g), &root.join(&g.dir), &g.name, root),
         _ => Ok(()),
     }
 }
@@ -372,9 +439,13 @@ fn group_database(
         .ok_or_else(|| format!("group {} has no runs", g.name))
 }
 
-/// The PIN a rescoring over several runs reads: their PINs, one header, in the group folder.
-fn pooled_pin(g: &PlannedGroup, root: &Path) -> Option<PathBuf> {
-    (g.inputs.len() > 1).then(|| root.join(&g.dir).join(format!("{}.pin.tmp", g.name)))
+/// The PIN a rescoring over several runs reads: their PINs, one header, in the group folder,
+/// or for a unit of one project in that project's folder.
+fn pooled_pin(plan: &Plan, g: &PlannedGroup, unit: &Unit, root: &Path) -> Option<PathBuf> {
+    (rescore_inputs(plan, g, unit).len() > 1).then(|| match &unit.project {
+        Some(p) => root.join(&g.dir).join(p).join(format!("{p}.pin.tmp")),
+        None => root.join(&g.dir).join(format!("{}.pin.tmp", g.name)),
+    })
 }
 
 /// Whether a unit can run: its group's runs are the plan's, a first stage needs the search of
@@ -395,7 +466,12 @@ fn check_ready(plan: &Plan, unit: &Unit, root: &Path) -> Result<(), String> {
         ));
     }
     if unit.needs.iter().any(|n| n.starts_with("search:")) {
-        let lacking: Vec<&str> = planned
+        let of_unit: Vec<&str> = runs_of(plan, g)
+            .iter()
+            .filter(|r| unit.project.as_ref().is_none_or(|p| r.project == *p))
+            .map(|r| r.run.as_str())
+            .collect();
+        let lacking: Vec<&str> = of_unit
             .iter()
             .filter(|r| !unit.needs.contains(&search_id(r)))
             .copied()
@@ -447,13 +523,13 @@ fn check_ready(plan: &Plan, unit: &Unit, root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A TMT group's finalize inputs: `<group>.sdrf.tsv`, the merge of its projects' SDRFs
-/// ([`merge_sdrfs`]), and `tmt_tables/`, a link to each run's `<run>.tmt.parquet` and
-/// nothing else.
-fn tmt_inputs(plan: &Plan, g: &PlannedGroup, root: &Path) -> Result<(), String> {
-    let dir = root.join(&g.dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let runs = runs_of(plan, g);
+/// The TMT finalize inputs of the runs `runs` in `dir`: `<name>.sdrf.tsv`, the merge of their
+/// projects' SDRFs ([`merge_sdrfs`]), and `tmt_tables/`, a link to
+/// each run's `<run>.tmt.parquet` and nothing else. A pooled group passes all its runs, its
+/// folder and its name; a `dataset` FDR group one project's runs, its folder and its name.
+fn tmt_inputs(runs: &[&PlannedRun], dir: &Path, name: &str, root: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let runs = runs.to_vec();
     let mut inputs: Vec<(PathBuf, String)> = Vec::new();
     for r in &runs {
         if inputs.iter().any(|(p, _)| *p == r.sdrf) {
@@ -464,8 +540,8 @@ fn tmt_inputs(plan: &Plan, g: &PlannedGroup, root: &Path) -> Result<(), String> 
         inputs.push((r.sdrf.clone(), text));
     }
     let merged = merge_sdrfs(&inputs, &runs)?;
-    let out = dir.join(format!("{}.sdrf.tsv", g.name));
-    let tmp = dir.join(format!("{}.sdrf.tsv.tmp", g.name));
+    let out = dir.join(format!("{name}.sdrf.tsv"));
+    let tmp = dir.join(format!("{name}.sdrf.tsv.tmp"));
     std::fs::write(&tmp, merged).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     let tables = dir.join("tmt_tables");

@@ -207,7 +207,19 @@ fn main() -> ExitCode {
             .map_err(Into::into)
             .and_then(|()| run_rescore(*args)),
         Some(Command::Database(args)) => database::run(*args),
-        Some(Command::Cohort(cmd)) => cohort::command::run(cmd),
+        Some(Command::Cohort(cmd)) => {
+            let configured = match matches.subcommand_matches("cohort") {
+                Some(m) => cohort::command::with_config(cmd, m),
+                None => Ok(cmd),
+            };
+            match configured {
+                Ok(cmd) => cohort::command::run(cmd),
+                Err(e) => {
+                    log::error!("{e}");
+                    return ExitCode::from(2);
+                }
+            }
+        }
         Some(Command::Strategy(cmd)) => strategy::run_command(cmd, run_suggest),
         None => {
             let (search, sources) = match resolved_search(top.search, &matches) {

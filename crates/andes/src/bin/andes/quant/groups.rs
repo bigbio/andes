@@ -94,13 +94,14 @@ impl GroupTally {
         dir: &Path,
         pg: &ProteinGroups<'_>,
         runs: &[String],
+        run_level: bool,
     ) -> Result<(), String> {
         let path = dir.join("quantms.pg.parquet");
         output::write_pg_parquet(
             &path,
             pg.inf,
             runs,
-            runs.len() == 1,
+            run_level,
             pg.max_q,
             Some(&self.counts),
             (!self.quant.is_empty()).then_some(&self.quant),

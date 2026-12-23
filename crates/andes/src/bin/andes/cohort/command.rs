@@ -17,6 +17,18 @@ use crate::xl::rescoring::{
 };
 use output::statistics::thousands;
 
+/// `cmd` with the `--config` of `cohort finalize` applied to its protein options, below the
+/// flags given in `m`, the matches of the `cohort` subcommand.
+pub(crate) fn with_config(
+    mut cmd: CohortCommand,
+    m: &clap::ArgMatches,
+) -> Result<CohortCommand, String> {
+    if let (CohortCommand::Finalize(a), Some(f)) = (&mut cmd, m.subcommand_matches("finalize")) {
+        crate::config::apply_protein_config(&mut a.proteins, f)?;
+    }
+    Ok(cmd)
+}
+
 pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
     match cmd {
         CohortCommand::Plan(args) => plan(args),
@@ -24,6 +36,21 @@ pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
         CohortCommand::Run(args) => run_cohort(args),
         CohortCommand::Search(args) => search(args),
         CohortCommand::Stage(args) => stage(args),
+        CohortCommand::Fdr(args) => {
+            let plan = read_plan(&args.plan)?;
+            let root = args.root.clone().unwrap_or_else(|| plan.output_dir.clone());
+            cohort::fdr::cohort_fdr(&plan, &args.group, &root, args.fdr)?;
+            Ok(())
+        }
+        CohortCommand::Finalize(args) => {
+            if let Some(n) = args.threads {
+                let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
+            }
+            let plan = read_plan(&args.plan)?;
+            let root = args.root.clone().unwrap_or_else(|| plan.output_dir.clone());
+            cohort::finalize::finalize(&plan, &root, &args)?;
+            Ok(())
+        }
     }
 }
 

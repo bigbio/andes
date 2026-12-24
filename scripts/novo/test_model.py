@@ -86,3 +86,19 @@ def test_greedy_stops_and_returns_ids():
     mz, inten, pad, mass, charge, _ = batch()
     out = model.greedy(net, mz, inten, pad, mass, charge, steps=5)
     assert out.shape == (3, 5) and out.dtype == torch.long
+
+
+def test_greedy_keeps_within_the_position_table():
+    net = tiny()
+    mz, inten, pad, mass, charge, _ = batch()
+    out = model.greedy(net, mz, inten, pad, mass, charge, steps=TINY.max_tokens + 50)
+    assert out.shape[1] <= TINY.max_tokens + 1
+
+
+def test_decode_accepts_a_full_length_peptide():
+    net = tiny()
+    mz, inten, pad, mass, charge, _ = batch(n=TINY.max_tokens)
+    tokens = torch.randint(3, 25, (3, TINY.max_tokens))
+    with torch.no_grad():
+        got = net(mz, inten, pad, mass, charge, tokens)
+    assert got.shape == (3, TINY.max_tokens + 1, TINY.size)

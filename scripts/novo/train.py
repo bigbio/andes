@@ -34,6 +34,11 @@ def schedule(step: int, total: int, warmup: int) -> float:
     return 0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(done, 1.0)))
 
 
+def warmup(given: int | None, total: int) -> int:
+    """Warmup steps, a sixth of the run unless given, so that a short probe warms up in proportion."""
+    return given if given is not None else max(1, total // 6)
+
+
 @torch.no_grad()
 def evaluate(net: model.Novo, paths: list[Path], size: int, device: str, limit: int | None = None):
     """Teacher-forced token accuracy, greedy peptide recall, and per-spectrum (score, correct) for calibration."""
@@ -53,10 +58,15 @@ def evaluate(net: model.Novo, paths: list[Path], size: int, device: str, limit: 
         ended = out == vocab.EOS
         stop = torch.where(ended.any(1), ended.int().argmax(1), torch.full_like(out[:, 0], steps))
         decoded = out * (torch.arange(steps, device=device)[None] < stop[:, None])
+        width = b["tokens"].shape[1]
+        fit = torch.full((len(stop), width), vocab.PAD, dtype=out.dtype, device=device)
+        shared = min(steps, width)
+        fit[:, :shared] = decoded[:, :shared]
+        at = stop.clamp(max=width)
         mean = model.token_logprobs(
-            net(b["mz"], b["intensity"], b["pad"], b["mass"], b["charge"], decoded), decoded, stop
-        ).sum(1) / (stop + 1)
-        same = (stop == b["lengths"]) & (decoded[:, : b["tokens"].shape[1]] == b["tokens"]).all(1)
+            net(b["mz"], b["intensity"], b["pad"], b["mass"], b["charge"], fit), fit, at
+        ).sum(1) / (at + 1)
+        same = (stop == b["lengths"]) & (fit == b["tokens"]).all(1)
         hits += int(same.sum())
         count += len(stop)
         scores.extend(mean.tolist())
@@ -76,8 +86,16 @@ def train(args: argparse.Namespace) -> dict:
     torch.manual_seed(args.seed)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = model.Config(dim=args.dim, heads=args.heads, ff=args.ff, enc_layers=args.enc, dec_layers=args.dec)
+    cfg = model.Config(
+        dim=args.dim,
+        heads=args.heads,
+        ff=args.ff,
+        enc_layers=args.enc,
+        dec_layers=args.dec,
+        dropout=args.dropout,
+    )
     net = model.Novo(cfg).to(args.device)
+    warm = warmup(args.warmup, args.steps)
     opt = torch.optim.AdamW(net.parameters(), lr=args.lr, weight_decay=args.decay, betas=(0.9, 0.98))
     train_files = shards.files([Path(p) for p in args.train])
     valid_files = shards.files([Path(p) for p in args.valid])
@@ -87,7 +105,7 @@ def train(args: argparse.Namespace) -> dict:
         for b in shards.batches(train_files, args.batch, args.seed + epoch):
             b = {k: v.to(args.device) for k, v in b.items()}
             for g in opt.param_groups:
-                g["lr"] = args.lr * schedule(step, args.steps, args.warmup)
+                g["lr"] = args.lr * schedule(step, args.steps, warm)
             value, right = loss(net, b, args.smoothing)
             opt.zero_grad(set_to_none=True)
             value.backward()
@@ -109,6 +127,7 @@ def train(args: argparse.Namespace) -> dict:
 
 
 def parser() -> argparse.ArgumentParser:
+    d = model.Config()
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--train", nargs="+", required=True, help="shard files or directories, role train")
     p.add_argument("--valid", nargs="+", required=True, help="shard files or directories, role valid")
@@ -117,14 +136,14 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--batch", type=int, default=64)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--lr", type=float, default=5e-4)
-    p.add_argument("--warmup", type=int, default=2000)
+    p.add_argument("--warmup", type=int, default=None, help="warmup steps, a sixth of --steps when unset")
     p.add_argument("--decay", type=float, default=0.01)
     p.add_argument("--clip", type=float, default=1.0)
-    p.add_argument("--smoothing", type=float, default=0.1)
+    p.add_argument("--smoothing", type=float, default=0.01)
+    p.add_argument("--dropout", type=float, default=d.dropout, help="0 suits a single pass over the shards")
     p.add_argument("--log", type=int, default=100)
     p.add_argument("--valid-limit", type=int, default=20000)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
-    d = model.Config()
     p.add_argument("--dim", type=int, default=d.dim)
     p.add_argument("--heads", type=int, default=d.heads)
     p.add_argument("--ff", type=int, default=d.ff)

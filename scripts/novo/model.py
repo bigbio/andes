@@ -25,7 +25,7 @@ class Config:
     ff: int = 1024
     enc_layers: int = 6
     dec_layers: int = 5
-    dropout: float = 0.1
+    dropout: float = 0.0
     max_tokens: int = vocab.MAX_TOKENS
 
 
@@ -182,8 +182,13 @@ def token_logprobs(logp: torch.Tensor, tokens: torch.Tensor, lengths: torch.Tens
 
 @torch.no_grad()
 def greedy(model: Novo, mz, intensity, pad, mass, charge, steps: int | None = None) -> torch.Tensor:
-    """Greedy decoding: the token ids written until every sequence has produced the end token or `steps` is reached."""
-    steps = steps or model.cfg.max_tokens
+    """Greedy decoding: the token ids written until every sequence has produced the end token or `steps` is reached.
+
+    Never writes more than `max_tokens` peptide tokens and the end token, which is what the
+    position table holds; a larger `steps` is capped to that.
+    """
+    cap = model.cfg.max_tokens + 1
+    steps = min(steps or cap, cap)
     memory = model.encode(mz, intensity, pad)
     out = torch.zeros((mz.shape[0], 0), dtype=torch.long, device=mz.device)
     for _ in range(steps):

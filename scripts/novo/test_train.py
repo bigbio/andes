@@ -77,6 +77,48 @@ def test_tiny_model_fits_a_handful_of_spectra(tmp_path):
     assert json.loads((tmp_path / "out" / "metrics.json").read_text())["seed"] == 0
 
 
+def fixed(path, rows=8, n=5, seed=0):
+    """Rows whose token lists all have the same length, so the batch width is known."""
+    rng = np.random.default_rng(seed)
+    out = [
+        {
+            "mz": (rng.random(6) * 1000 + 100).astype("float32").tolist(),
+            "intensity": (rng.random(6) * 100 + 1).astype("float32").tolist(),
+            "precursor_mz": float(rng.random() * 800 + 400),
+            "charge": 2,
+            "tokens": rng.integers(3, 20, n).astype("int32").tolist(),
+        }
+        for _ in range(rows)
+    ]
+    pq.write_table(pa.Table.from_pylist(out), path)
+    return out
+
+
+@pytest.mark.parametrize("width", [2, 5, vocab.MAX_TOKENS + 1])
+def test_evaluate_survives_a_short_or_full_greedy_result(tmp_path, monkeypatch, width):
+    fixed(tmp_path / "t.parquet", rows=8, n=5)
+    paths = shards.files([tmp_path])
+    net = model.Novo(model.Config(dim=32, heads=4, ff=64, enc_layers=1, dec_layers=1, dropout=0.0))
+
+    def fake(net, mz, intensity, pad, mass, charge, steps=None):
+        return torch.full((mz.shape[0], width), vocab.EOS, dtype=torch.long)
+
+    monkeypatch.setattr(model, "greedy", fake)
+    metrics, scores, correct = train.evaluate(net, paths, 4, "cpu")
+    assert metrics["spectra"] == 8
+    assert scores.shape == correct.shape == (8,)
+    assert metrics["peptide_recall"] == 0.0
+
+
+def test_defaults_follow_the_single_pass_recipe():
+    args = train.parser().parse_args(["--train", "a", "--valid", "b", "--out", "c", "--steps", "600000"])
+    assert args.smoothing == 0.01
+    assert args.dropout == 0.0
+    assert train.warmup(args.warmup, args.steps) == 100_000
+    assert train.warmup(7, args.steps) == 7
+    assert train.warmup(None, 3) >= 1
+
+
 def test_loss_ignores_padding():
     torch.manual_seed(0)
     net = model.Novo(model.Config(dim=32, heads=4, ff=64, enc_layers=1, dec_layers=1, dropout=0.0)).eval()

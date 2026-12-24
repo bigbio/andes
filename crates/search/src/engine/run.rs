@@ -142,7 +142,7 @@ fn scored_spec<'a, 's>(
 /// `offset`. When the units belong to distinct spectra (one spectrum's charges fall in
 /// different searches) the spectra are filled in parallel, each in the same order as the
 /// sequential fill; otherwise unit by unit.
-fn merge_units(
+pub(super) fn merge_units(
     got: Vec<(TopNQueue, Vec<f32>)>,
     owners: &[usize],
     merged: &mut [TopNQueue],
@@ -238,129 +238,6 @@ impl<'a> PreparedSearch<'a> {
     ) -> Vec<TopNQueue> {
         debug_assert_eq!(spectra.len(), shortlists.len());
         self.score_chunk_open(spectra, spectrum_idx_offset, params, true, shortlists)
-    }
-
-    fn score_chunk_open(
-        &self,
-        spectra: &[Spectrum],
-        spectrum_idx_offset: usize,
-        params: &SearchParams,
-        top_only: bool,
-        shortlists: &[OpenSpectrumShortlists],
-    ) -> Vec<TopNQueue> {
-        let shifted;
-        let spectra = match recentred_spectra(spectra, self.scorer.fragment_recentre_ppm()) {
-            Some(v) => {
-                shifted = v;
-                &shifted[..]
-            }
-            None => spectra,
-        };
-        let has_charge = |s: &Spectrum| s.precursor_charge.is_some_and(|z| z > 0);
-        if params.fragment_index_top_k == 0
-            || params.charge_range.clone().count() < 2
-            || spectra.iter().all(has_charge)
-        {
-            let queues = self
-                .run_chunk_inner(
-                    spectra,
-                    spectrum_idx_offset,
-                    params,
-                    top_only,
-                    top_only,
-                    Some(shortlists),
-                )
-                .into_iter()
-                .map(|(queue, _pool)| queue)
-                .collect();
-            self.frag_pred_cache.clear();
-            return queues;
-        }
-        let mass = crate::fragments::index::index_order_mass;
-        let (lo, hi) = spectra
-            .iter()
-            .map(mass)
-            .fold((f64::MAX, f64::MIN), |(lo, hi), m| (lo.min(m), hi.max(m)));
-        let span_da = (hi - lo).max(1.0);
-        let mut units: Vec<(usize, Option<i32>)> = Vec::with_capacity(spectra.len());
-        for (i, s) in spectra.iter().enumerate() {
-            if has_charge(s) {
-                units.push((i, None));
-            } else {
-                for z in params.charge_range.clone() {
-                    units.push((i, Some(z as i32)));
-                }
-            }
-        }
-        let unit_mass = |&(i, z): &(usize, Option<i32>)| match z {
-            None => mass(&spectra[i]),
-            Some(z) => {
-                let z = if z > 0 { z } else { 2 };
-                spectra[i].precursor_mz * f64::from(z)
-            }
-        };
-        units.sort_by(|a, b| unit_mass(a).total_cmp(&unit_mass(b)).then(a.0.cmp(&b.0)));
-        let mut merged: Vec<TopNQueue> = (0..spectra.len())
-            .map(|_| TopNQueue::new(params.top_n_psms_per_spectrum))
-            .collect();
-        let mut pools: Vec<Vec<f32>> = vec![Vec::new(); spectra.len()];
-        let complete_later = params.score_mode == ScoreMode::Strong && params.open_search.is_none();
-        let mut start = 0;
-        while start < units.len() {
-            let take =
-                crate::fragments::index::index_chunk_len(&units[start..], unit_mass, span_da);
-            let part = &units[start..start + take];
-            start += take;
-            let owners: Vec<usize> = part.iter().map(|&(i, _)| i).collect();
-            let chunk: Vec<Spectrum> = part
-                .iter()
-                .map(|&(i, z)| {
-                    let mut unit = spectra[i].clone();
-                    if z.is_some() {
-                        unit.precursor_charge = z;
-                    }
-                    unit
-                })
-                .collect();
-            let chunk_shortlists: Vec<OpenSpectrumShortlists> = part
-                .iter()
-                .map(|&(i, z)| {
-                    let key = z.and_then(|z| u8::try_from(z).ok()).or_else(|| {
-                        spectra[i]
-                            .precursor_charge
-                            .and_then(|z| u8::try_from(z).ok())
-                    });
-                    let mut one = OpenSpectrumShortlists::default();
-                    if let Some(key) = key {
-                        if let Some(forms) = shortlists[i].forms_for(key) {
-                            one.push_charge(key, forms.to_vec());
-                        }
-                    }
-                    one
-                })
-                .collect();
-            let got = self.run_chunk_inner(
-                &chunk,
-                0,
-                params,
-                complete_later,
-                top_only,
-                Some(&chunk_shortlists),
-            );
-            merge_units(got, &owners, &mut merged, &mut pools, spectrum_idx_offset);
-        }
-        merged
-            .par_iter_mut()
-            .zip(pools.par_iter())
-            .for_each(|(queue, pool)| {
-                queue.trim_to_capacity(params.top_n_psms_per_spectrum);
-                recalibrate_strong_over_spectrum(queue, pool);
-            });
-        if complete_later && !top_only {
-            self.complete_kept_features(spectra, &mut merged);
-        }
-        self.frag_pred_cache.clear();
-        merged
     }
 
     /// Scores a chunk of spectra; each returned queue holds exactly its PSMs, without the spare
@@ -491,7 +368,7 @@ impl<'a> PreparedSearch<'a> {
     /// (the charge searches of [`Self::score_chunk`] leave the full-pass-only features unset),
     /// so only the kept PSMs pay for them. Peptides are copied out of the candidate store in
     /// batches of spectra to keep the lock short.
-    fn complete_kept_features(&self, spectra: &[Spectrum], queues: &mut [TopNQueue]) {
+    pub(super) fn complete_kept_features(&self, spectra: &[Spectrum], queues: &mut [TopNQueue]) {
         let scorer_set = self.scorer_set(&[]);
         for (specs, batch) in spectra
             .chunks(KEPT_FEATURE_BATCH_SPECTRA)
@@ -630,7 +507,7 @@ impl<'a> PreparedSearch<'a> {
     /// left unset for the caller to complete with [`complete_psm_features`] once it knows which
     /// PSMs it keeps. With `top_only` the site evidence is left unset too (see
     /// [`Self::run_chunk_for_top`]).
-    fn run_chunk_inner(
+    pub(super) fn run_chunk_inner(
         &self,
         spectra: &[Spectrum],
         spectrum_idx_offset: usize,

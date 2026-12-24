@@ -24,7 +24,6 @@ use search::PreparedSearch;
 
 use crate::cli::Cli;
 use crate::glyco::run_glyco;
-use crate::models::search_aa_set;
 use crate::monoisotopic::{MonoDump, MonoStats};
 use calibrate::{finish_mono_correction, optimize_on_sample, FragmentErrorMeasurer};
 use collect::quant_collector;
@@ -82,11 +81,7 @@ pub(crate) fn run(
     let db = load_search_database(&cli, &database_path)?;
     clock.stage("model");
 
-    let mut aa = if cli.strategy.open() {
-        crate::models::search_aa_set_without_variable_mods(&cli.db, None)?
-    } else {
-        search_aa_set(&cli.db, None)?
-    };
+    let mut aa = crate::models::search_aa_set_for_strategy(&cli.db, cli.strategy.open())?;
     let inputs = detect_inputs(&cli, &aa)?;
     let model = resolve_scoring_model(&mut cli, &inputs, &mut aa, db.search_enzyme)?;
     let spectrum_paths = &cli.spectrum;

@@ -80,6 +80,15 @@ pub(crate) fn search_aa_set(
     search_aa_set_with_variable_mods(db, tag, true)
 }
 
+/// The amino-acid set a search strategy needs: the open strategy ignores variable
+/// modifications because it localizes every mass shift as an offset.
+pub(crate) fn search_aa_set_for_strategy(
+    db: &DatabaseArgs,
+    open: bool,
+) -> Result<model::AminoAcidSet, Box<dyn std::error::Error>> {
+    search_aa_set_with_variable_mods(db, None, !open)
+}
+
 /// [`search_aa_set`] without variable modifications: the open search represents every
 /// variable mass shift as a mass offset localized on the peptide, so it needs only the
 /// fixed-modification forms in its fragment index.

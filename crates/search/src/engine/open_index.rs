@@ -13,13 +13,15 @@ use model::mass::PROTON;
 use rayon::prelude::*;
 use smallvec::SmallVec;
 
-use super::PreparedSearch;
+use super::run::merge_units;
+use super::{recalibrate_strong_over_spectrum, recentred_spectra, PreparedSearch};
 use crate::candidates::expand_base_record_bounded;
 use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
 use crate::fragments::index::{
     projected_index_bytes, vote_peaks_for, ChunkFragmentIndex, VOTE_BIN_REF_MZ,
 };
-use crate::params::FRAGMENT_INDEX_MIN_MATCHED;
+use crate::params::{ScoreMode, FRAGMENT_INDEX_MIN_MATCHED};
+use crate::psm::TopNQueue;
 use crate::SearchParams;
 use model::Spectrum;
 
@@ -50,6 +52,9 @@ impl OpenSpectrumShortlists {
     }
 
 }
+
+/// Per-spectrum charge shortlist accumulator used while merging slices.
+type FormAccs = SmallVec<[(u8, Vec<ScoredForm>); 4]>;
 
 struct QueryUnit {
     spectrum: usize,
@@ -114,6 +119,7 @@ fn merge_top_k(acc: &mut Vec<ScoredForm>, mut incoming: Vec<ScoredForm>, top_k: 
 /// index's global form bounds (`global_lo..=global_hi`), in mass order, with their original
 /// mmap record indices. Stops before the record whose addition would exceed `target_bytes`.
 /// Returns `(records, global record indices, next start)`.
+#[allow(clippy::too_many_arguments)]
 fn choose_slice_records(
     mmap: &MmapCandidateIndex,
     idx: &crate::SearchIndex,
@@ -232,8 +238,7 @@ impl PreparedSearch<'_> {
         if spectra.is_empty() || params.open_search.is_none() {
             return out;
         }
-        let mut accs: Vec<SmallVec<[(u8, Vec<ScoredForm>); 4]>> =
-            vec![SmallVec::new(); spectra.len()];
+        let mut accs: Vec<FormAccs> = vec![SmallVec::new(); spectra.len()];
         let mut units: Vec<QueryUnit> = Vec::new();
         for (i, spec) in spectra.iter().enumerate() {
             if spec.peaks.len() < params.min_peaks as usize {
@@ -424,7 +429,7 @@ impl PreparedSearch<'_> {
                 next_start
             };
         }
-        for (slot, per_charge) in out.iter_mut().zip(accs.into_iter()) {
+        for (slot, per_charge) in out.iter_mut().zip(accs) {
             for (z, forms) in per_charge {
                 slot.push_charge(z, forms.into_iter().map(|s| s.form).collect());
             }
@@ -452,7 +457,7 @@ impl PreparedSearch<'_> {
         record_globals: &[u32],
         spectra: &[Spectrum],
         units: &[QueryUnit],
-        accs: &mut [SmallVec<[(u8, Vec<ScoredForm>); 4]>],
+        accs: &mut [FormAccs],
         params: &SearchParams,
         tolerance: model::tolerance::Tolerance,
         top_k: usize,
@@ -555,4 +560,130 @@ impl PreparedSearch<'_> {
         }
         out
     }
+}
+
+impl PreparedSearch<'_> {
+    pub(super) fn score_chunk_open(
+        &self,
+        spectra: &[Spectrum],
+        spectrum_idx_offset: usize,
+        params: &SearchParams,
+        top_only: bool,
+        shortlists: &[OpenSpectrumShortlists],
+    ) -> Vec<TopNQueue> {
+        let shifted;
+        let spectra = match recentred_spectra(spectra, self.scorer.fragment_recentre_ppm()) {
+            Some(v) => {
+                shifted = v;
+                &shifted[..]
+            }
+            None => spectra,
+        };
+        let has_charge = |s: &Spectrum| s.precursor_charge.is_some_and(|z| z > 0);
+        if params.fragment_index_top_k == 0
+            || params.charge_range.clone().count() < 2
+            || spectra.iter().all(has_charge)
+        {
+            let queues = self
+                .run_chunk_inner(
+                    spectra,
+                    spectrum_idx_offset,
+                    params,
+                    top_only,
+                    top_only,
+                    Some(shortlists),
+                )
+                .into_iter()
+                .map(|(queue, _pool)| queue)
+                .collect();
+            self.frag_pred_cache.clear();
+            return queues;
+        }
+        let mass = crate::fragments::index::index_order_mass;
+        let (lo, hi) = spectra
+            .iter()
+            .map(mass)
+            .fold((f64::MAX, f64::MIN), |(lo, hi), m| (lo.min(m), hi.max(m)));
+        let span_da = (hi - lo).max(1.0);
+        let mut units: Vec<(usize, Option<i32>)> = Vec::with_capacity(spectra.len());
+        for (i, s) in spectra.iter().enumerate() {
+            if has_charge(s) {
+                units.push((i, None));
+            } else {
+                for z in params.charge_range.clone() {
+                    units.push((i, Some(z as i32)));
+                }
+            }
+        }
+        let unit_mass = |&(i, z): &(usize, Option<i32>)| match z {
+            None => mass(&spectra[i]),
+            Some(z) => {
+                let z = if z > 0 { z } else { 2 };
+                spectra[i].precursor_mz * f64::from(z)
+            }
+        };
+        units.sort_by(|a, b| unit_mass(a).total_cmp(&unit_mass(b)).then(a.0.cmp(&b.0)));
+        let mut merged: Vec<TopNQueue> = (0..spectra.len())
+            .map(|_| TopNQueue::new(params.top_n_psms_per_spectrum))
+            .collect();
+        let mut pools: Vec<Vec<f32>> = vec![Vec::new(); spectra.len()];
+        let complete_later = params.score_mode == ScoreMode::Strong && params.open_search.is_none();
+        let mut start = 0;
+        while start < units.len() {
+            let take =
+                crate::fragments::index::index_chunk_len(&units[start..], unit_mass, span_da);
+            let part = &units[start..start + take];
+            start += take;
+            let owners: Vec<usize> = part.iter().map(|&(i, _)| i).collect();
+            let chunk: Vec<Spectrum> = part
+                .iter()
+                .map(|&(i, z)| {
+                    let mut unit = spectra[i].clone();
+                    if z.is_some() {
+                        unit.precursor_charge = z;
+                    }
+                    unit
+                })
+                .collect();
+            let chunk_shortlists: Vec<OpenSpectrumShortlists> = part
+                .iter()
+                .map(|&(i, z)| {
+                    let key = z.and_then(|z| u8::try_from(z).ok()).or_else(|| {
+                        spectra[i]
+                            .precursor_charge
+                            .and_then(|z| u8::try_from(z).ok())
+                    });
+                    let mut one = OpenSpectrumShortlists::default();
+                    if let Some(key) = key {
+                        if let Some(forms) = shortlists[i].forms_for(key) {
+                            one.push_charge(key, forms.to_vec());
+                        }
+                    }
+                    one
+                })
+                .collect();
+            let got = self.run_chunk_inner(
+                &chunk,
+                0,
+                params,
+                complete_later,
+                top_only,
+                Some(&chunk_shortlists),
+            );
+            merge_units(got, &owners, &mut merged, &mut pools, spectrum_idx_offset);
+        }
+        merged
+            .par_iter_mut()
+            .zip(pools.par_iter())
+            .for_each(|(queue, pool)| {
+                queue.trim_to_capacity(params.top_n_psms_per_spectrum);
+                recalibrate_strong_over_spectrum(queue, pool);
+            });
+        if complete_later && !top_only {
+            self.complete_kept_features(spectra, &mut merged);
+        }
+        self.frag_pred_cache.clear();
+        merged
+    }
+
 }

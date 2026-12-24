@@ -547,10 +547,8 @@ fn dataset_units_command_lines() {
     let d = &std::fs::canonicalize(t.path()).unwrap();
     let p = dataset(d);
     let l = &args_of(&p, "rescore:tmt.P", d)[0];
-    assert!(
-        value(l, "--results-psms").is_some_and(|v| v.ends_with("groups/tmt/P/P.target.psms.txt")),
-        "{l:?}"
-    );
+    let psms = d.join("groups/tmt/P/P.target.psms.txt").display().to_string();
+    assert_eq!(value(l, "--results-psms"), Some(psms.as_str()), "{l:?}");
     let f = &args_of(&p, "cohort-fdr:tmt", d)[0];
     assert_eq!(&f[..2], ["cohort", "fdr"]);
     assert_eq!(value(f, "--group"), Some("tmt"));

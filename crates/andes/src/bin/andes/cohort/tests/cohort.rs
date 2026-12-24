@@ -15,7 +15,7 @@ pub(super) fn sdrf(rows: &[(&str, &str, &str)]) -> String {
     s
 }
 
-const DSSO: &str = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
+pub(super) const DSSO: &str = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
 
 pub(super) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let p = dir.join(name);
@@ -912,5 +912,59 @@ fn candidate_fdr_out_of_range_is_refused() {
             "{v}: {:?}",
             e.errors
         );
+    }
+}
+
+#[test]
+fn a_psm_fdr_above_the_candidate_pool_is_an_error_of_dataset_fdr() {
+    let planned = |extra: &str| {
+        tmt_projects(
+            &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"])],
+            extra,
+        )
+        .1
+    };
+    let above = "  candidate_fdr: 0.02\nrescoring: {psm_fdr: 0.05}\n";
+    let e = planned(&format!("  fdr: dataset\n{above}"))
+        .unwrap_err()
+        .errors;
+    assert!(
+        e.len() == 1
+            && e[0].contains("rescoring.psm_fdr 0.05")
+            && e[0].contains("cohort.candidate_fdr 0.02"),
+        "{e:?}"
+    );
+    for allowed in [above, "  fdr: dataset\nrescoring: {psm_fdr: 0.05}\n"] {
+        assert!(planned(allowed).is_ok(), "{allowed}");
+    }
+}
+
+#[test]
+fn a_dalton_lfq_tolerance_is_an_error_of_a_cohort_that_transfers_quantities() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    let planned = |quant: &str| {
+        plan(
+            &cfg(&format!(
+                "quant: {{{quant}}}\ncohort:\n  sdrfs:\n    - {{project: A, sdrf: a.sdrf.tsv}}\n"
+            )),
+            d,
+        )
+    };
+    let labelled = r#"label: "[][Lys8,Arg10]", lfq_tol"#;
+    for quant in ["lfq_tol: 0.02da", &format!("{labelled}: 0.02da")] {
+        let e = planned(quant).unwrap_err().errors;
+        assert!(
+            e.len() == 1 && e[0].contains("quant.lfq_tol") && e[0].contains("ppm"),
+            "{quant}: {e:?}"
+        );
+    }
+    for quant in [
+        "lfq_tol: 8ppm",
+        &format!("{labelled}: 8ppm"),
+        "lfq: false, lfq_tol: 0.02da",
+    ] {
+        assert!(planned(quant).is_ok(), "{quant}");
     }
 }

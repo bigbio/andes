@@ -293,7 +293,8 @@ pub(crate) enum CohortCommand {
     /// Each run's outputs go to <output_dir>/runs/<run>/, each group's to
     /// <output_dir>/groups/<group>/. A finished search is kept while its spectrum file, its
     /// settings, the files they name and its outputs are unchanged, so a rerun searches only
-    /// new, failed or changed runs.
+    /// new, failed or changed runs. A finished group stage is kept while its outputs are there
+    /// and its settings, its SDRFs and the files it reads from earlier units are unchanged.
     Run(CohortRunArgs),
     /// Search one run of a plan: the unit a pipeline runs once per run
     ///
@@ -305,8 +306,9 @@ pub(crate) enum CohortCommand {
     ///
     /// Checks that the units it needs have finished and left their outputs, runs the unit's
     /// andes commands with the flags the plan derives (database, enzyme and modifications
-    /// from the group's runs), each one's output in <root>/groups/<group>/logs/<unit>.log,
-    /// and, as its last step, writes the marker <root>/.done/<unit>.
+    /// from the group's runs, FDR and quantification thresholds from the config), each one's
+    /// output in <root>/groups/<group>/logs/<unit>.log, and, as its last step, writes the
+    /// unit's marker below <root>/.done/. The markers of the units that need it are removed.
     Stage(CohortStageArgs),
     /// Peptide-level FDR of a `dataset` FDR group across its separately rescored projects
     ///

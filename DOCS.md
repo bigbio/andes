@@ -1789,8 +1789,16 @@ shares (database, charge, decoys, FDR).
   file those name (the database, a model; each by path, size and modification time, the
   database the search reads by its real path, links resolved) and the
   outputs its group reads are unchanged, so a rerun searches only new, failed or changed runs;
-  adding a project to the `cohort` section does not search the others again. It runs the `xl-fdr` stage; the other
-  stages are not run yet and are named in a warning. A relative path in the config (the
+  adding a project to the `cohort` section does not search the others again. A finished group
+  stage is kept while its outputs are there and its marker, which records what it was made
+  from, matches the plan: its command lines (the enzyme, modifications and thresholds among
+  them), the files the units it needs left it (a search's PIN or CSM table, an earlier stage's
+  outputs; each by size and modification time), `cohort.candidate_fdr` and each run's project,
+  class and modifications for the cohort FDR, and each SDRF (path, size, modification time)
+  for a TMT finalize. The config, the database and the SDRFs are recorded by their real path,
+  links resolved. So excluding a project, correcting a sample in an SDRF or changing
+  `cohort.candidate_fdr` runs again the stages the change reaches, and no search. A relative
+  path in the config (the
   database, a model, `data_dir`, an SDRF) is read from the config file's folder, and every
   search runs in that folder, so `andes cohort run sub/cohort.yaml` reads the same files as
   `cd sub && andes cohort run cohort.yaml`.
@@ -1799,9 +1807,11 @@ shares (database, charge, decoys, FDR).
   group unit of the plan (`rescore:<group>`, `rescore:<group>.<project>`,
   `cohort-fdr:<group>`, `tmt-finalize:<group>`, `library:<group>`,
   `extract:<group>:<run>`, `lfq-finalize:<group>`, `inference:<group>`, `xl-fdr:<group>`),
-  the unit a pipeline runs once all the units it needs have their marker
-  `<root>/.done/<id>`. It refuses to run while one of them is missing or left a missing or
-  empty output, and names it. The unit's commands get the database of its runs (their
+  the unit a pipeline runs once all the units it needs have their marker below
+  `<root>/.done/`, one folder per part of the id (`extract:lfq:A.r1` is
+  `.done/extract/lfq/A.r1`). It refuses to run while one of them is missing or left a missing or
+  empty output, and names it; whether they finished with this plan's runs and settings is
+  checked by `cohort run` only. The unit's commands get the database of its runs (their
   `--database`, else the config's), the config the plan was made from, and, for finalize
   and inference, the group's one `--enzyme` and the union of its runs' `--fixed-mods` and
   `--variable-mods`. Rescoring over several runs reads their PINs pooled under one header.
@@ -1809,7 +1819,9 @@ shares (database, charge, decoys, FDR).
   name and occurrence, `not available` where a project lacks one, every row kept, the
   modification-parameter columns left out, data files named as the runs were staged). Each
   unit's output goes to `<root>/groups/<group>/logs/<id>.log`; its marker is written last,
-  only when every command succeeded. `--root` (default: the plan's `output_dir`) may be
+  only when every command succeeded. A unit that runs again first removes the markers of the
+  units that need it, directly or through others, so `andes cohort run` runs those again too.
+  `--root` (default: the plan's `output_dir`) may be
   relative; it is made absolute first. `--config` gives the config in place of the one the
   plan records; the unit's commands run in its folder (the link itself, when it is a link,
   is kept), so a pipeline task that stages the config runs them in its own folder.
@@ -1823,7 +1835,7 @@ shares (database, charge, decoys, FDR).
   paths are read.
 - `andes cohort search --plan plan.json --run <RUN> [--root DIR] [--threads N] [--config
   CONFIG] [--spectrum FILE] [--database FASTA]` searches one run of the plan into `<root>/runs/<run>/`, unless
-  its search is unchanged (as in `cohort run`), and writes the marker `<root>/.done/search:<run>`.
+  its search is unchanged (as in `cohort run`), and writes the marker `<root>/.done/search/<run>`.
   `--spectrum` searches the given file in place of the plan's `file` (a copy a pipeline staged
   into its task folder); it is linked into the run folder as `stage_as`. `--config` is read as
   for `cohort stage`, and the search runs in its folder. `--database` searches the given
@@ -1893,11 +1905,19 @@ shares (database, charge, decoys, FDR).
   (per run), `tmt-finalize:<group>`, `lfq-finalize:<group>`, `inference:<group>` or
   `xl-fdr:<group>`, in an order where each comes after the units in its `needs`. Each unit
   gives its `kind`, `group`, `run` (searches and extracts), `outputs` relative to
-  `output_dir`, ending with the marker `.done/<id>` it writes when it finishes, and the
+  `output_dir`, ending with the marker it writes when it finishes, and the
   `size` (`threads`, `memory_gb`) of a first attempt; a group's last stage also gives the
   `args` (enzyme, modification union) the unit runner passes. A group's rescoring asks for a quarter
   of the size of its runs' spectrum files (a missing file counts as empty), at least 32 GB
   and at most 480 GB.
+- **Thresholds.** A group stage applies the thresholds the config sets, and its command's
+  default for a key left out: `rescoring.psm_fdr`, `rescoring.proteoform_fdr` and
+  `rescoring.protein_fdr` in `tmt-finalize`, `lfq-finalize` and `inference`;
+  `rescoring.psm_fdr` also in `library` and in the summary of `cohort-fdr`; `rescoring.pep`
+  in `library` and `tmt-finalize`; `quant.mbr_donor_fdr` in `library`; `quant.lfq_tol`, which
+  must be in ppm, in `extract`; `quant.quant_fdr` and `quant.quant_transfer_fdr` in
+  `lfq-finalize`. These keys are outside the `cohort` section, so changing one also searches
+  every run again.
 - **FDR mode.** `cohort.fdr: pooled` (the default) rescores each group's runs together, as
   above. `cohort.fdr: dataset`, for `tmt` groups only, rescores each project of the group on
   its own (`rescore:<group>.<project>`, outputs in `groups/<group>/<project>/`) and keeps its
@@ -1913,7 +1933,7 @@ shares (database, charge, decoys, FDR).
   rows are written again as `<project>.cohort.target.psms.txt` and `.cohort.decoy.psms.txt`
   with q = the larger of its own q and its peptidoform's and score = -log10(PEP), and
   `groups/<group>/<group>.cohort.fdr.tsv` counts the target and decoy peptidoforms per
-  subgroup, and those accepted at q <= 0.01. A subgroup with fewer than 100 decoy
+  subgroup, and those accepted at q <= `rescoring.psm_fdr` (default 0.01). A subgroup with fewer than 100 decoy
   peptidoforms is a warning. `tmt-finalize:<group>` (`andes cohort finalize`) infers the
   protein groups once, from the cohort files of the group's `global` projects (a dataset
   group needs at least one), and writes each project's TMT study and QPX views in
@@ -1926,7 +1946,9 @@ shares (database, charge, decoys, FDR).
   fragmentation, SONAR) are an error, one per SDRF settings group, and so is a config that
   sets `search.dia: true`, once per project (analyse DIA projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
   crosslinker accessions, a key given twice in one cell, overrides or exclusions naming a
-  project not listed, invalid override values or SDRF precursor tolerances, duplicate run names
+  project not listed, invalid override values or SDRF precursor tolerances, a `quant.lfq_tol` in
+  Da with an `lfq` or `label` group, a `rescoring.psm_fdr` above `cohort.candidate_fdr` with
+  `fdr: dataset`, duplicate run names
   and empty data files (an interrupted download) are errors; every missing data file is listed; an SDRF that splits into several settings groups,
   or that gives no precursor tolerance, is a warning.
 

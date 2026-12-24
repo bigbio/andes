@@ -917,7 +917,7 @@ fn a_search_that_runs_again_removes_the_markers_of_what_needs_it() {
         .collect();
     assert_eq!(stages.len(), 2, "rescore and tmt-finalize");
     for m in &stages {
-        write_marker(m).unwrap();
+        write_marker(m, "").unwrap();
     }
     assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Kept);
     assert!(

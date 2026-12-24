@@ -29,6 +29,12 @@ satisfy Apache-2.0 §4's notice requirement:
 
   - pGlyco  (Liu et al., Nat. Commun. 2017;8:15473)
 
+The bundled modification table `resources/unimod.obo` is redistributed from Unimod
+(https://www.unimod.org), the community modification database curated by the HUPO
+Proteomics Standards Initiative. The bundled copy is the release dated 2026-02-17:
+
+  - Unimod  (Creasy & Cottrell, Proteomics 2004;4:1534-1536)
+
 The optional native SCIEX `.wiff`/`.wiff.scan` reader in `crates/input/src/sciex/`
 uses binary container, index, and self-synchronizing block framing documented
 by Sigilweaver's OpenSXRaw project (https://github.com/Sigilweaver/OpenSXRaw),

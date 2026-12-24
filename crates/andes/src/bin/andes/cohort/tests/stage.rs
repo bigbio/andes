@@ -582,15 +582,11 @@ fn searched(p: &Plan, root: &Path, runs: &[&str]) {
 #[cfg(unix)]
 /// A program that notes each call in `<dir>/calls` and exits with `code`.
 fn program(dir: &Path, code: i32) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join(format!("andes{code}"));
     let script = format!(
         "#!/bin/sh\necho \"$@\" >> '{}'\nexit {code}\n",
         dir.join("calls").display()
     );
-    std::fs::write(&p, script).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+    crate::cohort::tests::write_program(dir, &format!("andes{code}"), &script)
 }
 
 fn calls(dir: &Path) -> usize {

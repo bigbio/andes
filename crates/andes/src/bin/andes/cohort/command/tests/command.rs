@@ -660,17 +660,13 @@ impl Stub {
 
     /// A program that writes the PIN and exits with `code`.
     fn program(&self, name: &str, code: i32) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let p = self.dir().join(name);
         let script = format!(
             "#!/bin/sh\necho x >> '{calls}'\npwd > '{cwd}'\nwhile [ $# -gt 0 ]; do\n  \
              if [ \"$1\" = --output-pin ]; then printf 'pin\\n' > \"$2\"; fi\n  shift\ndone\nexit {code}\n",
             calls = self.dir().join("calls").display(),
             cwd = self.dir().join("cwd").display()
         );
-        std::fs::write(&p, script).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
+        cohort::tests::write_program(self.dir(), name, &script)
     }
 
     fn calls(&self) -> usize {
@@ -1065,16 +1061,12 @@ fn two_databases_of_equal_size_and_time_are_two_searches() {
 /// A program that writes the PIN it is asked for and notes its arguments, one line per call,
 /// in `<dir>/args`.
 fn noting_program(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("noting");
     let script = format!(
         "#!/bin/sh\necho \"$@\" >> '{args}'\nwhile [ $# -gt 0 ]; do\n  \
          if [ \"$1\" = --output-pin ]; then printf 'pin\\n' > \"$2\"; fi\n  shift\ndone\nexit 0\n",
         args = dir.join("args").display()
     );
-    std::fs::write(&p, script).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+    cohort::tests::write_program(dir, "noting", &script)
 }
 
 #[test]

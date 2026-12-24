@@ -23,6 +23,35 @@ pub(super) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     p
 }
 
+#[cfg(unix)]
+pub(super) fn write_program(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let p = dir.join(name);
+    let written_by_a_child = std::process::Command::new("/bin/sh")
+        .args(["-c", "printf %s \"$1\" > \"$0\" && chmod 755 \"$0\""])
+        .args([p.as_os_str(), script.as_ref()])
+        .status()
+        .unwrap();
+    assert!(written_by_a_child.success(), "cannot write {}", p.display());
+    p
+}
+
+#[test]
+#[cfg(unix)]
+fn a_program_a_test_wrote_runs_while_other_tests_start_programs() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::thread::scope(|s| {
+        for test in 0..16 {
+            s.spawn(move || {
+                for i in 0..25 {
+                    let p = write_program(d, &format!("{test}-{i}"), "#!/bin/sh\nexit 0\n");
+                    assert!(std::process::Command::new(p).status().unwrap().success());
+                }
+            });
+        }
+    });
+}
+
 pub(super) fn cfg(yaml: &str) -> RunConfig {
     RunConfig::from_yaml_str(yaml).unwrap()
 }

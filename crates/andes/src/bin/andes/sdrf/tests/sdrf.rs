@@ -545,6 +545,31 @@ fn a_technical_replicate_per_channel_keeps_the_fractions_of_a_plex_together() {
 }
 
 #[test]
+fn the_files_of_two_cohort_projects_are_two_plexes() {
+    let h = [
+        "source name",
+        "comment[label]",
+        "comment[fraction identifier]",
+        "comment[data file]",
+        "comment[cohort project]",
+        "comment[cohort project]",
+    ];
+    let rows: [&[&str]; 5] = [
+        &["S1", "TMT126", "1", "A.f1.raw", "not available", "A"],
+        &["S1", "TMT126", "2", "A.f2.raw", "not available", "A"],
+        &["S1", "TMT126", "1", "B.f1.raw", "set 1", "B"],
+        &["S1", "TMT126", "3", "B.f3.raw", "set 1", "B"],
+        &["S1", "TMT126", "4", "B.f4.raw", "set 2", "B"],
+    ];
+    let d = parse_isobaric_design(&sdrf(&h, &rows)).unwrap();
+    let plex = |r: &str| d.runs[r].plex;
+    assert_eq!(
+        ["A.f1", "A.f2", "B.f1", "B.f3", "B.f4"].map(plex),
+        [1, 1, 2, 2, 3]
+    );
+}
+
+#[test]
 fn the_sample_of_a_label_free_run_is_its_source_name() {
     let h = ["source name", "comment[label]", "comment[data file]"];
     let rows: [&[&str]; 4] = [

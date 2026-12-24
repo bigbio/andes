@@ -1817,8 +1817,10 @@ shares (database, charge, decoys, FDR).
   `--variable-mods`. Rescoring over several runs reads their PINs pooled under one header.
   A TMT group's finalize reads `<group>.sdrf.tsv`, its projects' SDRFs merged (columns by
   name and occurrence, `not available` where a project lacks one, every row kept, the
-  modification-parameter columns left out, data files named as the runs were staged). Each
-  unit's output goes to `<root>/groups/<group>/logs/<id>.log`; its marker is written last,
+  modification-parameter columns left out, data files named as the runs were staged). Its
+  last column, `comment[cohort project]`, names each row's project, so two projects that
+  measured the same labelled samples (a proteome and its phosphoproteome) are separate
+  plexes. Each unit's output goes to `<root>/groups/<group>/logs/<id>.log`; its marker is written last,
   only when every command succeeded. A unit that runs again first removes the markers of the
   units that need it, directly or through others, so `andes cohort run` runs those again too.
   `--root` (default: the plan's `output_dir`) may be
@@ -3614,8 +3616,8 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
   results, `--database` and the search's database options) at `--protein-fdr`: `pg_accessions`,
   `anchor_protein`, `unique`, `pg_q_value`, empty when the peptide has no group at the cut.
 * **SDRF design** (`--sdrf`). Runs are matched by data file name. Per row: `plex` (the files
-  whose channels have the same samples and technical replicates, numbered in SDRF order),
-  `fraction`
+  whose channels have the same samples, technical replicates and `comment[cohort project]`,
+  the column `andes cohort` adds, numbered in SDRF order), `fraction`
   (`comment[fraction identifier]`), `instrument` (`comment[instrument]`), and per channel
   `sample_tmt_<ch>` (source name) and `role_tmt_<ch>`: `reference` when
   `characteristics[pooled sample]` is `pooled` or `SN=...` or `characteristics[biological

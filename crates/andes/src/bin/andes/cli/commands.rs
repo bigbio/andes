@@ -768,8 +768,8 @@ pub(crate) struct QuantFinalizeArgs {
     /// The runs are matched by data file name. A channel is a reference when
     /// characteristics[pooled sample] is pooled or SN=..., or characteristics[biological
     /// replicate] is pooled; blank when a characteristics cell, or the last word of the source
-    /// name, is blank or empty. A plex is the files whose channels have the same samples and
-    /// technical replicates.
+    /// name, is blank or empty. A plex is the files whose channels have the same samples,
+    /// technical replicates and comment[cohort project], which `andes cohort` adds.
     #[arg(long, value_name = "FILE", help_heading = H_ISOBARIC)]
     pub(crate) sdrf: Option<PathBuf>,
 

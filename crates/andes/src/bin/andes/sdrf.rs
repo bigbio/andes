@@ -1067,6 +1067,9 @@ pub fn parse_sources_by_run(text: &str) -> Result<BTreeMap<String, String>, Stri
 /// Run name of an SDRF data file, as andes names a run after its spectrum file.
 pub(crate) fn run_name(file: &str) -> String {
     let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    if let Some(run) = crate::spectra::d_archive_run(name) {
+        return run.to_string();
+    }
     let name = name.strip_suffix(".gz").unwrap_or(name);
     match name.rfind('.') {
         Some(i) if i > 0 => name[..i].to_string(),

@@ -491,6 +491,7 @@ fn defaults_come_from_the_flags() {
 #[test]
 fn file_names_split_at_the_format_suffix() {
     assert_eq!(split_name("x.d.zip"), ("x", ".d.zip"));
+    assert_eq!(split_name("x.d.gz"), ("x", ".d.gz"));
     assert_eq!(split_name("run.1.RAW"), ("run.1", ".RAW"));
     assert_eq!(split_name("a.mzML.gz"), ("a", ".mzML.gz"));
     assert_eq!(split_name("noext"), ("noext", ""));

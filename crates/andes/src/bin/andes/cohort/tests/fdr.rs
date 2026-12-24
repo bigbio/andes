@@ -185,6 +185,26 @@ fn cohort_rows_keep_the_pool_and_take_the_larger_q() {
 }
 
 #[test]
+fn the_rows_of_packed_files_are_read_with_their_runs_modifications() {
+    for (files, named) in [
+        (["a.mzML.gz", "b.mzML.gz"], ["a.mzML", "b.mzML"]),
+        (["a.d.zip", "b.d.zip"], ["a", "b"]),
+    ] {
+        let (_t, p) = tmt_projects(&[("G", GLOBAL, &files)], "  fdr: dataset\n");
+        let mut p = p.unwrap();
+        p.runs[1].mods.variable.push("Acetyl (K)".into());
+        let root = tempfile::tempdir().unwrap();
+        let t = vec![
+            row(named[0], 1, 0.001, 1e-6, "PEPMR"),
+            row(named[1], 1, 0.001, 1e-6, "PEPK+42.01057R"),
+        ];
+        let s = run(&p, root.path(), &[("G", t, vec![])], 0.01).unwrap();
+        let found: usize = s.iter().map(|x| x.target_peptidoforms).sum();
+        assert_eq!(found, 2, "{files:?}");
+    }
+}
+
+#[test]
 fn empty_project_writes_header_only_files() {
     let (_t, p) = tmt_projects(&[("G", GLOBAL, &["a.raw"]), ("E", GLOBAL, &["e.raw"])], "  fdr: dataset\n");
     let p = p.unwrap();

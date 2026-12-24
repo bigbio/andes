@@ -570,6 +570,26 @@ fn the_files_of_two_cohort_projects_are_two_plexes() {
 }
 
 #[test]
+fn a_data_file_names_its_run_as_the_run_tables_do() {
+    for file in [
+        "x.raw",
+        "x.mzML",
+        "x.mzML.gz",
+        "x.mgf.gz",
+        "x.d",
+        "x.d.zip",
+        "x.d.tar",
+        "x.d.tar.gz",
+        "x.d.tgz",
+        "x.d.gz",
+        "X/x.D.ZIP",
+    ] {
+        assert_eq!(run_name(file), "x", "{file}");
+    }
+    assert_eq!(run_name("x.1.d.zip"), "x.1");
+}
+
+#[test]
 fn the_sample_of_a_label_free_run_is_its_source_name() {
     let h = ["source name", "comment[label]", "comment[data file]"];
     let rows: [&[&str]; 4] = [

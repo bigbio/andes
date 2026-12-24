@@ -629,7 +629,7 @@ fn index_files(root: &Path) -> Result<BTreeMap<String, Vec<PathBuf>>, String> {
 /// Spectrum formats a file named in an SDRF may have been converted to, tried when the
 /// named file itself is not under `data_dir`.
 const CONVERTED: &[&str] = &[
-    "mzML", "mzML.gz", "raw", "d", "d.zip", "d.tar", "d.tar.gz", "d.tgz", "mgf", "mgf.gz",
+    "mzML", "mzML.gz", "raw", "d", "d.zip", "d.tar", "d.tar.gz", "d.tgz", "d.gz", "mgf", "mgf.gz",
 ];
 
 /// Find the file an SDRF names under `data_dir`: the name itself, else a converted copy

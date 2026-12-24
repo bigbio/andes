@@ -1813,8 +1813,8 @@ shares (database, charge, decoys, FDR).
   empty output, and names it; whether they finished with this plan's runs and settings is
   checked by `cohort run` only. The unit's commands get the database of its runs (their
   `--database`, else the config's), the config the plan was made from, and, for finalize
-  and inference, the group's one `--enzyme` and the union of its runs' `--fixed-mods` and
-  `--variable-mods`. Rescoring over several runs reads their PINs pooled under one header.
+  and inference, the group's one `--enzyme` and its modification lists (see Groups).
+  Rescoring over several runs reads their PINs pooled under one header.
   A TMT group's finalize reads `<group>.sdrf.tsv`, its projects' SDRFs merged (columns by
   name and occurrence, `not available` where a project lacks one, every row kept, the
   modification-parameter columns left out, data files named as the runs were staged). Its
@@ -1894,10 +1894,15 @@ shares (database, charge, decoys, FDR).
   when they share the kind of data (`dda`, `lfq`, `tmt`, `label`, `xl`), and the group is
   named after it. The modifications, crosslinker, tolerance and instrument set each run's
   search, not its group, so projects with different settings are pooled; the group's last
-  stage (`tmt-finalize`, `lfq-finalize` or `inference`) reads the union of its runs' fixed and
-  of their variable modifications, sorted; a modification variable in any run is left out of
-  the fixed union (a TMT tag fixed on K in proteome projects and variable in GG or acetyl
-  projects is variable for the group). The runs of such a group must share one enzyme,
+  stage (`tmt-finalize`, `lfq-finalize` or `inference`) reads the union of its runs' variable
+  modifications and the union of their fixed ones, sorted. A site that a variable
+  modification of that list modifies is left out of the fixed union, whatever the two
+  modifications are (a TMT tag fixed on K in proteome projects and variable in GG or acetyl
+  projects is variable for the group). While any run takes its variable modifications from
+  the config, the stage does too, since only the config restricts a modification to annotated
+  sites (`restrict_to: annotated`); the restriction then holds for every project of the
+  group. A fixed modification that the config gives by mass reaches the stage only when no
+  project has its own fixed list. The runs of such a group must share one enzyme,
   which sets the digestion of protein inference: two enzymes in one group are an error naming
   each project's (set `cohort.overrides` or exclude a project). Each group lists the stages
   it runs after the searches: `rescore > inference` (`dda`), `rescore > tmt-finalize`
@@ -1910,7 +1915,7 @@ shares (database, charge, decoys, FDR).
   gives its `kind`, `group`, `run` (searches and extracts), `outputs` relative to
   `output_dir`, ending with the marker it writes when it finishes, and the
   `size` (`threads`, `memory_gb`) of a first attempt; a group's last stage also gives the
-  `args` (enzyme, modification union) the unit runner passes. A group's rescoring asks for a quarter
+  `args` (enzyme, modifications) the unit runner passes. A group's rescoring asks for a quarter
   of the size of its runs' spectrum files (a missing file counts as empty), at least 32 GB
   and at most 480 GB.
 - **Thresholds.** A group stage applies the thresholds the config sets, and its command's

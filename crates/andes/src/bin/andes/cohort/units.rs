@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use model::modification::{spec, ModLocation, ResidueSpec};
 use serde::{Deserialize, Serialize};
 
 use super::class::FractionClass;
@@ -287,7 +288,7 @@ fn dataset_units(plan: &Plan, g: &PlannedGroup, out: &mut Vec<Unit>) -> Result<(
         vec![fdr_id],
         finalize_outputs,
     );
-    f.args = evidence_args(plan, g)?;
+    f.args = last_stage_args(plan, g)?;
     out.push(f);
     Ok(())
 }
@@ -301,48 +302,6 @@ pub const COHORT_FDR_SUFFIX: &str = ".cohort.fdr.tsv";
 /// `output_dir`: `groups/<group>/<project>/<project>`.
 pub fn project_prefix(g: &PlannedGroup, project: &str) -> PathBuf {
     g.dir.join(project).join(project)
-}
-
-/// The flags of a `dataset` FDR group's finalize, which infers the protein groups from its
-/// proteome (global) projects: [`last_stage_args`] over those projects' runs. A fixed
-/// modification that shares its site with a different fixed modification of another of them
-/// (two isobaric labels on K) is moved to the variable list, so one database search allows
-/// both.
-fn evidence_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
-    let runs: Vec<&PlannedRun> = plan
-        .runs
-        .iter()
-        .filter(|r| r.group == g.name && r.class == FractionClass::Global)
-        .collect();
-    let mut args = stage_args_of(&runs, g)?;
-    let site = |m: &str| -> String {
-        m.rsplit_once(" (")
-            .map(|(_, s)| s.trim_end_matches(')').to_string())
-            .unwrap_or_default()
-    };
-    let at = |flag: &str, args: &[String]| args.iter().position(|a| a == flag);
-    let Some(fi) = at("--fixed-mods", &args) else {
-        return Ok(args);
-    };
-    let fixed = super::mod_items(&args[fi + 1]);
-    let (keep, moved): (Vec<String>, Vec<String>) = fixed.iter().cloned().partition(|m| {
-        !fixed.iter().any(|o| o != m && site(o) == site(m))
-    });
-    if moved.is_empty() {
-        return Ok(args);
-    }
-    args[fi + 1] = keep.join(", ");
-    let mut variable: BTreeSet<String> = match at("--variable-mods", &args) {
-        Some(vi) => super::mod_items(&args[vi + 1]).into_iter().collect(),
-        None => BTreeSet::new(),
-    };
-    variable.extend(moved);
-    let joined = variable.into_iter().collect::<Vec<_>>().join(", ");
-    match at("--variable-mods", &args) {
-        Some(vi) => args[vi + 1] = joined,
-        None => args.extend(["--variable-mods".to_string(), joined]),
-    }
-    Ok(args)
 }
 
 /// A unit with the size of its kind and its marker after `outputs`.
@@ -374,26 +333,31 @@ fn flag_value<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
     r.args.get(i + 1).map(String::as_str)
 }
 
-/// The flags of a group's last stage (finalize or inference): its runs' `--enzyme`, which
-/// must be one value since it sets the digestion protein inference reads, and the union of
-/// their `--fixed-mods` and of their `--variable-mods` (each value split as the flags read
-/// it), each deduplicated and sorted. A modification that is variable in any run is left out
-/// of the fixed union: one residue cannot carry it both ways, and the runs that searched it
-/// fixed found it on every such residue, which the variable search also allows. A flag no
-/// run has is left out (the config sets it). Runs with two enzymes are an error naming each
-/// project's.
-fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
-    let runs: Vec<&PlannedRun> = plan.runs.iter().filter(|r| r.group == g.name).collect();
-    stage_args_of(&runs, g)
+fn evidence_runs<'a>(plan: &'a Plan, g: &PlannedGroup) -> Vec<&'a PlannedRun> {
+    let dataset = plan.fdr == FdrMode::Dataset && g.kind == Kind::Tmt;
+    plan.runs
+        .iter()
+        .filter(|r| r.group == g.name && (!dataset || r.class == FractionClass::Global))
+        .collect()
 }
 
-/// [`last_stage_args`] over `runs` of group `g`.
-fn stage_args_of(runs: &[&PlannedRun], g: &PlannedGroup) -> Result<Vec<String>, String> {
+/// The flags of a group's last stage (finalize or inference), from the runs it infers protein
+/// groups from: all of them, only the proteome (global) projects' in a `dataset` FDR group.
+/// `--enzyme` must be one value, since it sets the digestion protein inference reads; runs with
+/// two are an error naming each project's. `--variable-mods` is the union of the runs' lists
+/// when each has its own, else it is left out, since only the config's list can restrict a
+/// modification to annotated sites. `--fixed-mods` is the union of the fixed modifications the
+/// runs are searched with, less the sites the variable list modifies: one residue cannot carry
+/// a modification both ways. A modification the config gives by mass cannot be written as a
+/// flag: it is left out when some run has its own list, else the whole flag is. Each list is
+/// deduplicated and sorted.
+fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
+    let runs = evidence_runs(plan, g);
     let enzymes: BTreeSet<Option<&str>> = runs.iter().map(|r| flag_value(r, "--enzyme")).collect();
     let mut args = Vec::new();
     if enzymes.len() > 1 {
         let mut by_project: Vec<(&str, Vec<&str>)> = Vec::new();
-        for r in runs {
+        for r in &runs {
             let e = flag_value(r, "--enzyme").unwrap_or("the config's");
             match by_project.iter_mut().find(|(p, _)| *p == r.project) {
                 Some((_, es)) if !es.contains(&e) => es.push(e),
@@ -417,22 +381,47 @@ fn stage_args_of(runs: &[&PlannedRun], g: &PlannedGroup) -> Result<Vec<String>, 
     if let Some(Some(e)) = enzymes.first() {
         args.extend(["--enzyme".to_string(), e.to_string()]);
     }
-    let union = |flag: &str| -> Option<BTreeSet<String>> {
-        let values: Vec<&str> = runs.iter().filter_map(|r| flag_value(r, flag)).collect();
-        (!values.is_empty()).then(|| values.iter().flat_map(|v| super::mod_items(v)).collect())
-    };
-    let variable = union("--variable-mods");
-    let fixed = union("--fixed-mods").map(|f| match &variable {
-        Some(v) => f.difference(v).cloned().collect(),
-        None => f,
-    });
-    for (flag, mods) in [("--fixed-mods", fixed), ("--variable-mods", variable)] {
-        if let Some(mods) = mods {
-            args.push(flag.to_string());
-            args.push(mods.into_iter().collect::<Vec<_>>().join(", "));
+    args.extend(stage_mods(&runs));
+    Ok(args)
+}
+
+fn stage_mods(runs: &[&PlannedRun]) -> Vec<String> {
+    let own = |r: &PlannedRun, flag: &str| flag_value(r, flag).is_some();
+    let all_own = runs.iter().all(|r| own(r, "--variable-mods"));
+    let variable: BTreeSet<&str> = runs
+        .iter()
+        .filter(|r| all_own || !own(r, "--variable-mods"))
+        .flat_map(|r| r.mods.variable.iter().map(String::as_str))
+        .collect();
+    let modified: Vec<_> = variable.iter().flat_map(|m| mod_sites(m)).collect();
+    let mut fixed: BTreeSet<String> = BTreeSet::new();
+    let mut by_name = true;
+    for label in runs.iter().flat_map(|r| &r.mods.fixed) {
+        match spec::parse_mod_list(label, true) {
+            Ok(mods) => fixed.extend(
+                mods.iter()
+                    .filter(|m| !modified.contains(&(m.residue, m.location)))
+                    .map(spec::describe),
+            ),
+            Err(_) => by_name = false,
         }
     }
-    Ok(args)
+    let mut args = Vec::new();
+    if by_name || runs.iter().any(|r| own(r, "--fixed-mods")) {
+        let fixed: Vec<String> = fixed.into_iter().collect();
+        args.extend(["--fixed-mods".to_string(), fixed.join(", ")]);
+    }
+    if all_own {
+        let variable: Vec<&str> = variable.into_iter().collect();
+        args.extend(["--variable-mods".to_string(), variable.join(", ")]);
+    }
+    args
+}
+
+fn mod_sites(label: &str) -> Vec<(ResidueSpec, ModLocation)> {
+    spec::ModDecl::parse(label)
+        .and_then(|d| spec::parse_sites(label, &d.sites))
+        .unwrap_or_default()
 }
 
 /// The files a group stage writes besides its marker; an extract unit's table is added

@@ -666,7 +666,13 @@ mod tests {
         assert!(m.accession.is_empty());
         assert!((m.mono_mass - (308.038_831 + 18.010_565)).abs() < 1e-5);
         let m = monolink(db, "PhoX:tris").unwrap();
-        assert_eq!(m.name, "PhoX:tris");
+        assert_eq!(
+            (m.name.as_str(), m.accession.as_str()),
+            ("Xlink:DSPP[331]", "UNIMOD:2060")
+        );
+        let m = monolink(db, "PhoX:ammonia").unwrap();
+        assert_eq!(m.name, "PhoX:ammonia");
+        assert!(m.accession.is_empty());
         let m = monolink(db, "BS3:water").unwrap();
         assert_eq!(
             (m.name.as_str(), m.accession.as_str()),

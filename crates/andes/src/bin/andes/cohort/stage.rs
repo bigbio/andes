@@ -645,6 +645,12 @@ fn check_ready(plan: &Plan, unit: &Unit, root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+struct ProjectSdrf {
+    project: String,
+    path: PathBuf,
+    text: String,
+}
+
 /// The TMT finalize inputs of the runs `runs` in `dir`: `<name>.sdrf.tsv`, the merge of their
 /// projects' SDRFs ([`merge_sdrfs`]), and `tmt_tables/`, a link to
 /// each run's `<run>.tmt.parquet` and nothing else. A pooled group passes all its runs, its
@@ -652,14 +658,21 @@ fn check_ready(plan: &Plan, unit: &Unit, root: &Path) -> Result<(), String> {
 fn tmt_inputs(runs: &[&PlannedRun], dir: &Path, name: &str, root: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let runs = runs.to_vec();
-    let mut inputs: Vec<(PathBuf, String)> = Vec::new();
+    let mut inputs: Vec<ProjectSdrf> = Vec::new();
     for r in &runs {
-        if inputs.iter().any(|(p, _)| *p == r.sdrf) {
+        if inputs
+            .iter()
+            .any(|i| i.project == r.project && i.path == r.sdrf)
+        {
             continue;
         }
         let text = std::fs::read_to_string(&r.sdrf)
             .map_err(|e| format!("cannot read {}: {e}", r.sdrf.display()))?;
-        inputs.push((r.sdrf.clone(), text));
+        inputs.push(ProjectSdrf {
+            project: r.project.clone(),
+            path: r.sdrf.clone(),
+            text,
+        });
     }
     let merged = merge_sdrfs(&inputs, &runs)?;
     let out = dir.join(format!("{name}.sdrf.tsv"));
@@ -696,21 +709,23 @@ fn tmt_inputs(runs: &[&PlannedRun], dir: &Path, name: &str, root: &Path) -> Resu
     Ok(())
 }
 
-/// The SDRF of a TMT group: the projects' SDRFs `inputs` (path, text) as one table. A column
-/// is keyed by its name (case and surrounding spaces ignored) and its occurrence among the
-/// columns of that name, so repeated columns stay distinct; the columns are in the order
-/// first seen and every `comment[modification parameters]` column is left out (the projects
-/// of one group may carry other modifications). A row keeps its cells, `not available`
-/// where its SDRF lacks the column, and every row is kept in input order, empty channels
-/// included. A data file of one of `runs` (its SDRF and its file's stem) is named as the
-/// run was staged, which is how the TMT tables name their runs.
-fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<String, String> {
+/// The SDRF of a TMT group: the projects' SDRFs `inputs` as one table. A column is keyed by
+/// its name (case and spacing ignored) and its occurrence among the columns of
+/// that name, so repeated columns stay distinct; the columns are in the order first seen and
+/// every `comment[modification parameters]` column is left out (the projects of one group may
+/// carry other modifications). The last column, `comment[cohort project]`, names each row's
+/// project, so that two projects that measured the same labelled samples (a proteome and its
+/// phosphoproteome) are two plexes. A row keeps its cells, `not available` where its SDRF
+/// lacks the column, and every row is kept in input order, empty channels included. A data
+/// file of one of `runs` (its project, its SDRF and its file's stem) is named as the run was
+/// staged, which is how the TMT tables name their runs.
+fn merge_sdrfs(inputs: &[ProjectSdrf], runs: &[&PlannedRun]) -> Result<String, String> {
     let key_of = |header: &str| -> Vec<(String, usize)> {
         let mut seen: BTreeMap<String, usize> = BTreeMap::new();
         header
             .split('\t')
             .map(|h| {
-                let name = h.trim().to_ascii_lowercase();
+                let name = crate::sdrf::norm_header(h);
                 let n = seen.entry(name.clone()).or_insert(0);
                 *n += 1;
                 (name, *n - 1)
@@ -719,11 +734,12 @@ fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<Str
     };
     let mut columns: Vec<(String, usize)> = Vec::new();
     let mut names: Vec<String> = Vec::new();
-    for (path, text) in inputs {
-        let header = text
+    for i in inputs {
+        let header = i
+            .text
             .lines()
             .next()
-            .ok_or_else(|| format!("{}: an empty SDRF", path.display()))?;
+            .ok_or_else(|| format!("{}: an empty SDRF", i.path.display()))?;
         for (key, name) in key_of(header).into_iter().zip(header.split('\t')) {
             if key.0 != MODIFICATION_COLUMN && !columns.contains(&key) {
                 columns.push(key);
@@ -731,9 +747,15 @@ fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<Str
             }
         }
     }
+    names.push(crate::sdrf::COHORT_PROJECT.to_string());
     let mut out = names.join("\t");
     out.push('\n');
-    for (path, text) in inputs {
+    for ProjectSdrf {
+        project,
+        path,
+        text,
+    } in inputs
+    {
         let mut lines = text.lines().filter(|l| !l.trim().is_empty());
         let keys = key_of(lines.next().unwrap_or_default());
         let at: Vec<Option<usize>> = keys
@@ -746,7 +768,7 @@ fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<Str
             .ok_or_else(|| format!("{}: no `{DATA_FILE_COLUMN}` column", path.display()))?;
         let staged: BTreeMap<String, &str> = runs
             .iter()
-            .filter(|r| r.sdrf == *path)
+            .filter(|r| r.project == *project && r.sdrf == *path)
             .filter_map(|r| {
                 let name = r.file.file_name()?.to_string_lossy();
                 Some((crate::sdrf::run_name(&name), r.stage_as.as_str()))
@@ -775,6 +797,7 @@ fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<Str
             ) {
                 row[i] = *s;
             }
+            row.push(project);
             out.push_str(&row.join("\t"));
             out.push('\n');
         }

@@ -12,6 +12,7 @@ use super::class::FractionClass;
 use super::peptidoform::{decompose, ProjectMods};
 use super::units::{project_prefix, COHORT_FDR_SUFFIX, COHORT_PSM_SUFFIXES};
 use super::{Mods, Plan, PlannedGroup};
+use crate::spectra::title_run;
 
 /// The decoy peptidoforms below which a subgroup's q is reported as coarse: q below 1/n is
 /// not resolved.
@@ -198,7 +199,7 @@ fn projects(plan: &Plan, g: &PlannedGroup, root: &Path) -> Result<Vec<Project>, 
                     seen.len() - 1
                 }
             };
-            run_mods.insert(r.run.clone(), i);
+            run_mods.insert(title_run(Path::new(&r.stage_as)).to_string(), i);
         }
         if mods.is_empty() {
             return Err(format!("group {}: project {p} has no runs", g.name));

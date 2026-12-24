@@ -364,33 +364,111 @@ fn run_name_collision() {
     );
 }
 
+fn last_stage_mods(projects: &[(&str, &str)], config: &str) -> (Option<String>, Option<String>) {
+    let files: Vec<String> = projects.iter().map(|(p, _)| format!("{p}.raw")).collect();
+    let files: Vec<[&str; 1]> = files.iter().map(|f| [f.as_str()]).collect();
+    let projects: Vec<(&str, &str, &[&str])> = projects
+        .iter()
+        .zip(&files)
+        .map(|((p, search), f)| (*p, *search, f.as_slice()))
+        .collect();
+    let (_t, p) = crate::cohort::tests::tmt_projects(&projects, config);
+    let p = p.unwrap_or_else(|e| panic!("{:?}", e.errors));
+    let u = unit(&p, "tmt-finalize:tmt");
+    let of = |flag: &str| arg(u, flag).map(str::to_string);
+    (of("--fixed-mods"), of("--variable-mods"))
+}
+
 #[test]
 fn a_modification_variable_in_one_run_is_left_out_of_the_fixed_union() {
-    let (_t, mut p) = two_runs("TMT126");
-    let args = |fixed: &str, variable: &str| -> Vec<String> {
-        ["--fixed-mods", fixed, "--variable-mods", variable]
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
-    };
-    p.runs[0].args = args(
-        "Carbamidomethyl (C), TMTpro (N-term), TMTpro (K)",
-        "Oxidation (M)",
-    );
-    p.runs[1].args = args(
-        "Carbamidomethyl (C), TMTpro (N-term)",
-        "Oxidation (M), TMTpro (K), GG (K)",
-    );
-    let a = last_stage_args(&p, &p.groups[0]).unwrap();
-    let value = |flag: &str| a[a.iter().position(|x| x == flag).unwrap() + 1].clone();
-    assert_eq!(
-        value("--fixed-mods"),
-        "Carbamidomethyl (C), TMTpro (N-term)"
+    let (fixed, variable) = last_stage_mods(
+        &[
+            (
+                "G",
+                r#"fixed_mods: "Carbamidomethyl (C), TMTpro (N-term), TMTpro (K)", variable_mods: "Oxidation (M)""#,
+            ),
+            (
+                "U",
+                r#"fixed_mods: "Carbamidomethyl (C), TMTpro (N-term)", variable_mods: "Oxidation (M), TMTpro (K), GG (K)""#,
+            ),
+        ],
+        "",
     );
     assert_eq!(
-        value("--variable-mods"),
-        "GG (K), Oxidation (M), TMTpro (K)"
+        fixed.as_deref(),
+        Some("Carbamidomethyl (C), TMTpro (N-term)")
     );
+    assert_eq!(
+        variable.as_deref(),
+        Some("GG (K), Oxidation (M), TMTpro (K)")
+    );
+}
+
+#[test]
+fn the_last_stages_modifications_build_when_projects_modify_one_site_differently() {
+    let (fixed, variable) = last_stage_mods(
+        &[
+            (
+                "A",
+                r#"fixed_mods: "Carbamidomethyl (C), Dimethyl (KR)", variable_mods: "Oxidation (M)""#,
+            ),
+            (
+                "B",
+                r#"fixed_mods: "Dimethyl (R)", variable_mods: "Nethylmaleimide (C), Acetyl (K)""#,
+            ),
+        ],
+        "",
+    );
+    let (fixed, variable) = (fixed.unwrap(), variable.unwrap());
+    assert_eq!(
+        fixed, "Dimethyl (R)",
+        "C and K carry a variable modification in B"
+    );
+    model::AminoAcidSetBuilder::new_standard()
+        .add_mods(crate::cli::parse_fixed_mods(&fixed).unwrap().0)
+        .add_mods(crate::cli::parse_variable_mods(&variable).unwrap().0)
+        .build()
+        .unwrap();
+}
+
+#[test]
+fn a_variable_list_the_config_gives_some_runs_is_left_to_the_config() {
+    let config = "search:\n  variable_mods:\n    - \"Oxidation (M)\"\n    \
+                  - {name: Phospho, sites: STY, restrict_to: annotated}\n";
+    let own = r#"variable_mods: "Acetyl (K)""#;
+    let (_, variable) = last_stage_mods(&[("A", ""), ("B", own)], config);
+    assert_eq!(
+        variable, None,
+        "its restrict_to: annotated is only in the config"
+    );
+    let (_, variable) = last_stage_mods(&[("A", own), ("B", own)], config);
+    assert_eq!(
+        variable.as_deref(),
+        Some("Acetyl (K)"),
+        "no run uses the config's list"
+    );
+}
+
+#[test]
+fn a_fixed_list_the_config_gives_some_runs_is_in_the_last_stages_union() {
+    let config = "search:\n  fixed_mods: [\"Carbamidomethyl (C)\", \"TMTpro (N-term)\"]\n";
+    let own = r#"fixed_mods: "Carbamidomethyl (C), iTRAQ4plex (N-term)""#;
+    let (fixed, _) = last_stage_mods(&[("A", ""), ("B", own)], config);
+    assert_eq!(
+        fixed.as_deref(),
+        Some("Carbamidomethyl (C), TMTpro (N-term), iTRAQ4plex (N-term)")
+    );
+}
+
+#[test]
+fn a_fixed_list_with_a_mass_is_left_to_the_config_unless_a_project_has_its_own() {
+    let config = "search:\n  fixed_mods:\n    - \"Carbamidomethyl (C)\"\n    \
+                  - {name: MyTag, mass: 225.155833, sites: N-term}\n";
+    let (fixed, _) = last_stage_mods(&[("A", ""), ("B", "")], config);
+    assert_eq!(fixed, None, "no flag can give the mass");
+    let own = r#"fixed_mods: "Carbamidomethyl (C)""#;
+    let (fixed, _) = last_stage_mods(&[("A", ""), ("B", own)], config);
+    assert_eq!(fixed.as_deref(), Some("Carbamidomethyl (C)"));
 }
 
 const GLOBAL: &str = r#"variable_mods: "Oxidation (M)""#;
@@ -399,11 +477,6 @@ const PHOSPHO: &str = r#"variable_mods: "Oxidation (M), Phospho (STY)""#;
 fn dataset(projects: &[(&str, &str, &[&str])]) -> (tempfile::TempDir, Plan) {
     let (t, p) = crate::cohort::tests::tmt_projects(projects, "  fdr: dataset\n");
     (t, p.unwrap())
-}
-
-fn value<'a>(args: &'a [String], f: &str) -> Option<&'a str> {
-    let i = args.iter().position(|a| a == f)?;
-    args.get(i + 1).map(String::as_str)
 }
 
 #[test]
@@ -475,23 +548,22 @@ fn markers_of_the_two_modes_do_not_collide() {
 }
 
 #[test]
-fn evidence_mods_turn_conflicting_fixed_labels_variable() {
+fn the_evidence_of_dataset_fdr_takes_the_modifications_of_the_proteome_projects() {
     let (_t, p) = dataset(&[
         ("G1", r#"fixed_mods: "Carbamidomethyl (C), TMTpro (N-term), TMTpro (K)", variable_mods: "Oxidation (M)""#, &["g1.raw"]),
         ("G2", r#"fixed_mods: "Carbamidomethyl (C), iTRAQ4plex (N-term), iTRAQ4plex (K)", variable_mods: "Oxidation (M)""#, &["g2.raw"]),
         ("P", r#"fixed_mods: "Carbamidomethyl (C), TMT6plex (K)", variable_mods: "Phospho (STY)""#, &["p1.raw"]),
     ]);
-    let a = &unit(&p, "tmt-finalize:tmt").args;
-    assert_eq!(a.iter().filter(|x| *x == "--fixed-mods").count(), 1, "{a:?}");
-    assert_eq!(a.iter().filter(|x| *x == "--variable-mods").count(), 1, "{a:?}");
-    let fixed = value(a, "--fixed-mods").unwrap();
-    let variable = value(a, "--variable-mods").unwrap();
-    assert!(!fixed.contains("(K)") && !fixed.contains("(N-term)"), "{fixed}");
-    assert!(fixed.contains("Carbamidomethyl (C)"), "{fixed}");
-    for m in ["TMTpro (K)", "iTRAQ4plex (K)", "TMTpro (N-term)", "iTRAQ4plex (N-term)"] {
-        assert!(variable.contains(m), "{m} not in {variable}");
-    }
-    assert!(!variable.contains("Phospho") && !variable.contains("TMT6plex"), "only global projects: {variable}");
+    let u = unit(&p, "tmt-finalize:tmt");
+    assert_eq!(
+        arg(u, "--fixed-mods"),
+        Some(
+            "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term), iTRAQ4plex (K), \
+             iTRAQ4plex (N-term)"
+        ),
+        "two kits label one site in two projects, both fixed"
+    );
+    assert_eq!(arg(u, "--variable-mods"), Some("Oxidation (M)"));
 }
 
 #[cfg(unix)]

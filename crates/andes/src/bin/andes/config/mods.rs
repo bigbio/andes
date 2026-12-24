@@ -31,22 +31,43 @@ pub fn mod_list(
 }
 
 /// The `Name (sites)` label of each item of a config modification list: a string as written
-/// (trimmed), a map as its name, else its signed mass, then its sites. An item that is
-/// neither, or a map that does not read, is kept as its YAML text, so that a reader sees it
-/// and rejects it rather than losing it.
-pub(crate) fn mod_labels(items: &[serde_yaml::Value]) -> Vec<String> {
+/// (trimmed), a map as its name, else its signed mass, then its sites. A map whose mass is more
+/// than `tolerance` Da off the one Unimod gives its name has its mass, since a reader takes the
+/// mass from the name. An item that is neither, or a map that does not read, is kept as its YAML
+/// text, so that a reader sees it and rejects it rather than losing it.
+pub(crate) fn mod_labels(items: &[serde_yaml::Value], tolerance: f64) -> Vec<String> {
+    use model::modification::spec::ModDecl;
     let text = |v: &serde_yaml::Value| {
         serde_yaml::to_string(v)
             .map(|t| t.trim().to_string())
             .unwrap_or_default()
     };
+    let label = |d: ModDecl| {
+        let by_name = ModDecl {
+            mass: None,
+            ..d.clone()
+        };
+        let named = by_name
+            .resolve(false, model::unimod::bundled())
+            .unwrap_or_default();
+        let off = |mass: f64| {
+            named
+                .iter()
+                .any(|m| (m.mass_delta - mass).abs() > tolerance)
+        };
+        if d.mass.is_some_and(off) {
+            ModDecl { name: None, ..d }.label()
+        } else {
+            d.label()
+        }
+    };
     items
         .iter()
         .map(|item| match item {
             serde_yaml::Value::String(s) => s.trim().to_string(),
-            serde_yaml::Value::Mapping(map) => mod_decl(map)
-                .map(|d| d.label())
-                .unwrap_or_else(|_| text(item)),
+            serde_yaml::Value::Mapping(map) => {
+                mod_decl(map).map(label).unwrap_or_else(|_| text(item))
+            }
             other => text(other),
         })
         .collect()

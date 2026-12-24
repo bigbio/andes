@@ -460,7 +460,7 @@ fn pins_concatenate_with_one_header() {
 /// Two TMT SDRFs with other modification parameters and other columns: project A with a
 /// repeated `characteristics[cell type]` column and an empty 135N channel, project B with a
 /// disease column.
-fn two_tmt_sdrfs(d: &Path) -> (Vec<(PathBuf, String)>, Vec<PlannedRun>) {
+fn two_tmt_sdrfs(d: &Path) -> (Vec<ProjectSdrf>, Vec<PlannedRun>) {
     let a = "source name\tcharacteristics[cell type]\tcharacteristics[cell type]\t\
              comment[data file]\tcomment[label]\tcomment[modification parameters]\t\
              comment[modification parameters]\n\
@@ -486,8 +486,13 @@ fn two_tmt_sdrfs(d: &Path) -> (Vec<(PathBuf, String)>, Vec<PlannedRun>) {
         mods: Default::default(),
         class: Default::default(),
     };
+    let input = |project: &str, path: &Path, text: &str| ProjectSdrf {
+        project: project.into(),
+        path: path.to_path_buf(),
+        text: text.into(),
+    };
     (
-        vec![(pa.clone(), a.to_string()), (pb.clone(), b.to_string())],
+        vec![input("A", &pa, a), input("B", &pb, b)],
         vec![
             run("A.a1", "A", &pa, "a1.mzML"),
             run("B.f01", "B", &pb, "f01.raw"),
@@ -510,9 +515,10 @@ fn sdrfs_with_other_modifications_merge() {
             "characteristics[cell type]",
             "comment[data file]",
             "comment[label]",
-            "characteristics[disease]"
+            "characteristics[disease]",
+            "comment[cohort project]"
         ],
-        "columns keyed by (name, occurrence), modification parameters dropped"
+        "columns keyed by (name, occurrence), modification parameters dropped, the project last"
     );
     assert_eq!(lines.len(), 4, "{merged}");
     assert_eq!(
@@ -523,11 +529,12 @@ fn sdrfs_with_other_modifications_merge() {
             "not available",
             "B.f01.mzML",
             "TMT126",
-            "normal"
+            "normal",
+            "B"
         ],
         "an absent column is not available; the data file is the run's staged name"
     );
-    assert!(lines[1].ends_with("\tnot available"), "{}", lines[1]);
+    assert!(lines[1].ends_with("\tnot available\tA"), "{}", lines[1]);
     let design = crate::sdrf::parse_isobaric_design(&merged).unwrap();
     let names: Vec<&String> = design.runs.keys().collect();
     assert_eq!(
@@ -736,6 +743,105 @@ fn a_tmt_merge_reads_the_given_sdrf_of_each_project() {
 
     let e = with_sdrfs(&mut p, "tmt", &[("U".into(), staged)]).unwrap_err();
     assert!(e.contains("project T"), "{e}");
+}
+
+#[test]
+fn a_column_name_spelled_with_spaces_is_the_same_column() {
+    let t = tempfile::tempdir().unwrap();
+    let (mut inputs, runs) = two_tmt_sdrfs(t.path());
+    let runs: Vec<&PlannedRun> = runs.iter().collect();
+    let merged = merge_sdrfs(&inputs, &runs).unwrap();
+    inputs[1].text = inputs[1].text.replace("comment[", "Comment  [ ");
+    assert_eq!(merge_sdrfs(&inputs, &runs).unwrap(), merged);
+}
+
+fn with_tables(p: &Plan, root: &Path) {
+    for r in &p.runs {
+        let dir = root.join(&r.dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.tmt.parquet", r.run)), "table").unwrap();
+    }
+}
+
+fn merged_design(p: &Plan, root: &Path) -> crate::sdrf::IsobaricDesign {
+    with_tables(p, root);
+    let g = &p.groups[0];
+    tmt_inputs(&runs_of(p, g), &root.join(&g.dir), &g.name, root).unwrap();
+    crate::sdrf::isobaric_design(&root.join("groups/tmt/tmt.sdrf.tsv")).unwrap()
+}
+
+fn two_channel_sdrf(file: &str, fractions: &[&str]) -> String {
+    let mut s = format!("{HEAD}\tcomment[fraction identifier]");
+    for f in fractions {
+        for (sample, label) in [("S1", "TMT126"), ("S2", "TMT127N")] {
+            s.push_str(&format!(
+                "\n{sample}\t{file}{f}.raw\tNT=Trypsin;AC=MS:1001251\t\
+                 NT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed\t10 ppm\t{label}\t\t{f}"
+            ));
+        }
+    }
+    s
+}
+
+fn plexes_of_sister_studies(a: [&str; 2], b: [&str; 2]) -> [[u32; 2]; 2] {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let raws: Vec<String> = [("a", a), ("b", b)]
+        .iter()
+        .flat_map(|(file, fractions)| fractions.map(|f| format!("{file}{f}.raw")))
+        .collect();
+    let p = planned(
+        d,
+        "",
+        &[
+            ("A", "a.sdrf.tsv", two_channel_sdrf("a", &a)),
+            ("B", "b.sdrf.tsv", two_channel_sdrf("b", &b)),
+        ],
+        &raws.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let design = merged_design(&p, d);
+    [
+        a.map(|f| design.runs[&format!("A.a{f}")].plex),
+        b.map(|f| design.runs[&format!("B.b{f}")].plex),
+    ]
+}
+
+#[test]
+fn sister_studies_with_the_same_samples_and_fractions_are_two_plexes() {
+    assert_eq!(
+        plexes_of_sister_studies(["1", "2"], ["1", "2"]),
+        [[1, 1], [2, 2]]
+    );
+}
+
+#[test]
+fn sister_studies_with_the_same_samples_and_other_fractions_are_two_plexes() {
+    assert_eq!(
+        plexes_of_sister_studies(["1", "2"], ["3", "4"]),
+        [[1, 1], [2, 2]]
+    );
+}
+
+#[test]
+fn two_projects_of_one_sdrf_each_keep_its_rows() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    for project in ["A", "B"] {
+        std::fs::create_dir_all(d.join("raw").join(project)).unwrap();
+        write(&d.join("raw").join(project), "x1.raw", "spectra");
+    }
+    write(d, "s.sdrf.tsv", &two_channel_sdrf("x", &["1"]));
+    let p = plan(
+        &cfg(
+            "cohort:\n  data_dir: raw\n  sdrfs:\n    - {project: A, sdrf: s.sdrf.tsv}\n    \
+             - {project: B, sdrf: s.sdrf.tsv}\n",
+        ),
+        d,
+    )
+    .unwrap_or_else(|e| panic!("{:?}", e.errors));
+    let design = merged_design(&p, d);
+    let runs: Vec<&String> = design.runs.keys().collect();
+    assert_eq!(runs, ["A.x1", "B.x1"]);
 }
 
 /// A `dataset` FDR TMT cohort in `d`: a global project G (runs G.g1, G.g2) and a phospho

@@ -713,7 +713,7 @@ fn set_flags<'a>(flags: &[(bool, &'a str)]) -> Vec<&'a str> {
         .collect()
 }
 
-fn isobaric_label_of_plex(plex: quant::Plex) -> input::IsobaricLabel {
+pub(crate) fn isobaric_label_of_plex(plex: quant::Plex) -> input::IsobaricLabel {
     match plex {
         quant::Plex::Tmt6 | quant::Plex::Tmt10 | quant::Plex::Tmt11 => input::IsobaricLabel::Tmt,
         quant::Plex::Tmt16 | quant::Plex::Tmt18 | quant::Plex::Tmt32 | quant::Plex::Tmt35 => {

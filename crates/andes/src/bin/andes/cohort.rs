@@ -98,7 +98,6 @@ pub enum Kind {
     Dda,
     Lfq,
     Tmt,
-    Label,
     Xl,
 }
 
@@ -108,7 +107,6 @@ impl Kind {
             Kind::Dda => "dda",
             Kind::Lfq => "lfq",
             Kind::Tmt => "tmt",
-            Kind::Label => "label",
             Kind::Xl => "xl",
         }
     }
@@ -121,7 +119,7 @@ impl Kind {
                 vec![UnitKind::Rescore, UnitKind::CohortFdr, UnitKind::TmtFinalize]
             }
             Kind::Dda => vec![UnitKind::Rescore, UnitKind::Inference],
-            Kind::Lfq | Kind::Label => vec![
+            Kind::Lfq => vec![
                 UnitKind::Rescore,
                 UnitKind::Library,
                 UnitKind::Extract,
@@ -314,9 +312,25 @@ fn effective_mods(
 ) -> Vec<String> {
     match (chosen, in_config) {
         (Some(m), _) => m.clone(),
-        (None, Some(items)) => crate::config::mods::mod_labels(items),
+        (None, Some(items)) => crate::config::mods::mod_labels(items, peptidoform::MASS_MATCH_DA),
         (None, None) => mod_items(default),
     }
+}
+
+fn refuse_label(project: &str, why: &str, problems: &mut Problems) {
+    let e = format!(
+        "{project}: {why} (SILAC or dimethyl); a cohort makes no label ratios. Search the \
+         project by itself with --rescore, or exclude {project}"
+    );
+    if !problems.errors.contains(&e) {
+        problems.errors.push(e);
+    }
+}
+
+fn tag_mods(plex: &str) -> Result<[String; 2], String> {
+    let label = crate::search::isobaric_label_of_plex(crate::cli::parse_plex(plex)?);
+    let (tag, _) = label.tag();
+    Ok([format!("{tag} (K)"), format!("{tag} (N-term)")])
 }
 
 /// The `--xl` spec of an SDRF `comment[cross-linker]` cell: the reagent name and its sites.
@@ -449,24 +463,23 @@ fn resolve(
             let kind = if q.tmt.is_some() {
                 Kind::Tmt
             } else if q.label.is_some() {
-                Kind::Label
+                refuse_label(p, "the config sets quant.label", problems);
+                return None;
             } else if q.lfq == Some(true) {
                 Kind::Lfq
             } else {
                 Kind::Dda
             };
-            let sdrf_kind = match &s.quant {
-                Some(Quant::Lfq) => Kind::Lfq,
-                Some(Quant::Isobaric(_)) => Kind::Tmt,
-                Some(Quant::Label(_)) => Kind::Label,
-                None => Kind::Dda,
-            };
-            if s.quant.is_some() && sdrf_kind != kind {
+            let in_sdrf = s.quant.as_ref().map(|quant| match quant {
+                Quant::Lfq => Kind::Lfq.name(),
+                Quant::Isobaric(_) => Kind::Tmt.name(),
+                Quant::Label(_) => "label",
+            });
+            if let Some(in_sdrf) = in_sdrf.filter(|k| *k != kind.name()) {
                 problems.warnings.push(format!(
-                    "{p}: the config's quant section makes its runs {}, not the {} the label \
-                     column of {} gives",
+                    "{p}: the config's quant section makes its runs {}, not the {in_sdrf} the \
+                     label column of {} gives",
                     kind.name(),
-                    sdrf_kind.name(),
                     part.sdrf.display()
                 ));
             }
@@ -478,7 +491,9 @@ fn resolve(
                     (Kind::Tmt, Some(("--tmt".into(), Some(plex.clone()))))
                 }
                 Some(Quant::Label(spec)) => {
-                    (Kind::Label, Some(("--label".into(), Some(spec.clone()))))
+                    let why = format!("{} has the label channels {spec}", part.sdrf.display());
+                    refuse_label(p, &why, problems);
+                    return None;
                 }
                 None => (Kind::Dda, None),
             }
@@ -486,7 +501,7 @@ fn resolve(
     };
     let fixed_mods = to_list(fixed);
     let variable_mods = to_list(variable);
-    let mods = Mods {
+    let mut mods = Mods {
         fixed: effective_mods(
             &fixed_mods,
             sc.fixed_mods.as_ref(),
@@ -498,6 +513,22 @@ fn resolve(
             crate::models::DEFAULT_VARIABLE_MODS,
         ),
     };
+    let sdrf_plex = quant_flag.as_ref().and_then(|(_, value)| value.as_ref());
+    let plex = cfg
+        .quant
+        .tmt
+        .as_ref()
+        .or(sdrf_plex)
+        .filter(|_| kind == Kind::Tmt);
+    if let (Some(plex), None, None) = (plex, &fixed_mods, &sc.fixed_mods) {
+        match tag_mods(plex) {
+            Ok(tag) => mods.fixed.extend(tag),
+            Err(e) => {
+                problems.errors.push(format!("{p}: {e}"));
+                ok = false;
+            }
+        }
+    }
     let (class, class_error) = match class::ProjectMods::new(&mods)
         .and_then(|m| class::class_of(&m, class_over))
     {
@@ -629,7 +660,7 @@ fn index_files(root: &Path) -> Result<BTreeMap<String, Vec<PathBuf>>, String> {
 /// Spectrum formats a file named in an SDRF may have been converted to, tried when the
 /// named file itself is not under `data_dir`.
 const CONVERTED: &[&str] = &[
-    "mzML", "mzML.gz", "raw", "d", "d.zip", "d.tar", "d.tar.gz", "d.tgz", "mgf", "mgf.gz",
+    "mzML", "mzML.gz", "raw", "d", "d.zip", "d.tar", "d.tar.gz", "d.tgz", "d.gz", "mgf", "mgf.gz",
 ];
 
 /// Find the file an SDRF names under `data_dir`: the name itself, else a converted copy
@@ -864,6 +895,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         check_dataset_groups(&keys, &runs, &mut problems);
         check_project_classes(&runs, &mut problems);
         check_candidate_pool(cfg, candidate_fdr, &mut problems);
+        check_dataset_strategy(cfg, base, &mut problems);
     }
     if !problems.errors.is_empty() {
         return Err(problems);
@@ -905,10 +937,7 @@ fn check_lfq_tol(keys: &[(Kind, String)], cfg: &RunConfig, problems: &mut Proble
     let Some(tol) = &cfg.quant.lfq_tol else {
         return;
     };
-    if !keys
-        .iter()
-        .any(|(k, _)| matches!(k, Kind::Lfq | Kind::Label))
-    {
+    if !keys.iter().any(|(k, _)| *k == Kind::Lfq) {
         return;
     }
     let checked =
@@ -924,6 +953,22 @@ fn check_candidate_pool(cfg: &RunConfig, candidate_fdr: f64, problems: &mut Prob
             "rescoring.psm_fdr {psm_fdr} is above cohort.candidate_fdr {candidate_fdr}, and the \
              cohort FDR keeps no PSM above that; raise candidate_fdr or lower psm_fdr"
         ));
+    }
+}
+
+fn check_dataset_strategy(cfg: &RunConfig, base: &Path, problems: &mut Problems) {
+    let Some(value) = &cfg.strategy else {
+        return;
+    };
+    match crate::config::strategy_of(value.clone(), base) {
+        Ok(s) if s.chemistry().is_some() => problems.errors.push(
+            "the chemistry stage of `strategy` finds further modifications, and cohort.fdr: \
+             dataset only splits peptide masses into the modifications of the plan; leave the \
+             stage out, or set cohort.fdr: pooled"
+                .into(),
+        ),
+        Ok(_) => {}
+        Err(e) => problems.errors.push(e),
     }
 }
 
@@ -1163,7 +1208,7 @@ fn part_files(
 }
 
 /// The search flags the plan sets for a run beyond its own settings, written once the run's
-/// group is final: `--quant-dir groups/<group>/quant` for label-free and labelled runs, the
+/// group is final: `--quant-dir groups/<group>/quant` for label-free runs, the
 /// shared `--index-cache-dir` (none when the config file sets `search.index_cache_dir` and the
 /// cohort section does not), and `--predict rt,ms2` unless the config file sets
 /// `rescoring.predict`.
@@ -1172,7 +1217,7 @@ fn plan_flags(r: &mut PlannedRun, cfg: &RunConfig, index_cache: Option<&Path>) {
         r.args.push(flag.to_string());
         r.args.push(v);
     };
-    if matches!(r.kind, Kind::Lfq | Kind::Label) {
+    if r.kind == Kind::Lfq {
         let quant = Path::new("groups").join(&r.group).join("quant");
         push("--quant-dir", quant.display().to_string());
     }

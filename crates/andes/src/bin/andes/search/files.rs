@@ -25,7 +25,7 @@ use crate::quant::run::{QuantCollector, RunScans};
 use crate::report_search_progress;
 use crate::spectra::{
     input_format_flags, is_wiff_path, merge_parse_stats, prefix_spectrum_titles, require_spectra,
-    send_linked_chunks, title_prefix_for, ParseStats,
+    send_linked_chunks, title_prefix_for, title_run, ParseStats,
 };
 
 /// The most readers a Thermo .raw read uses at once (each on its own thread).
@@ -203,11 +203,7 @@ pub(super) fn search_file<'a>(
     };
 
     let (file_is_mzml, file_is_raw, file_is_d, _file_is_mgf) = input_format_flags(input_path);
-    let file_stem = input_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("spectrum");
-    let title_prefix = title_prefix_for(file_stem);
+    let title_prefix = title_prefix_for(title_run(input_path));
 
     if spectrum_paths.len() > 1 {
         log::info!(

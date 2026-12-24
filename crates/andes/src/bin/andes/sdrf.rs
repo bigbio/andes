@@ -341,7 +341,7 @@ fn agree(
     Ok(())
 }
 
-fn norm_header(h: &str) -> String {
+pub(crate) fn norm_header(h: &str) -> String {
     let h = h.trim().to_ascii_lowercase();
     let h = h.split_whitespace().collect::<Vec<_>>().join(" ");
     h.replace(" [", "[").replace("[ ", "[").replace(" ]", "]")
@@ -955,6 +955,7 @@ pub fn apply(
 const SOURCE_NAME: &str = "source name";
 const FRACTION: &str = "comment[fraction identifier]";
 const TECHNICAL_REPLICATE: &str = "comment[technical replicate]";
+pub(crate) const COHORT_PROJECT: &str = "comment[cohort project]";
 const INSTRUMENT: &str = "comment[instrument]";
 const POOLED_SAMPLE: &str = "characteristics[pooled sample]";
 const BIOLOGICAL_REPLICATE: &str = "characteristics[biological replicate]";
@@ -996,9 +997,10 @@ pub struct ChannelSample {
 /// One run (data file) of an isobaric SDRF.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunDesign {
-    /// The plex (one labelled sample set, 1-based in SDRF order): the files whose channels
-    /// have the same samples and technical replicates (`comment[technical replicate]` may
-    /// differ between the channels of a file, as when it counts a sample's measurements).
+    /// The plex (one labelled sample set, 1-based in SDRF order): the files of one cohort
+    /// project whose channels have the same samples and technical replicates
+    /// (`comment[technical replicate]` may differ between the channels of a file, as when it
+    /// counts a sample's measurements).
     pub plex: u32,
     pub fraction: Option<String>,
     /// The NT= name of `comment[instrument]`.
@@ -1065,6 +1067,9 @@ pub fn parse_sources_by_run(text: &str) -> Result<BTreeMap<String, String>, Stri
 /// Run name of an SDRF data file, as andes names a run after its spectrum file.
 pub(crate) fn run_name(file: &str) -> String {
     let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    if let Some(run) = crate::spectra::d_archive_run(name) {
+        return run.to_string();
+    }
     let name = name.strip_suffix(".gz").unwrap_or(name);
     match name.rfind('.') {
         Some(i) if i > 0 => name[..i].to_string(),
@@ -1076,8 +1081,9 @@ fn is_blank_word(v: &str) -> bool {
     BLANK_VALUES.contains(&v.trim().to_ascii_lowercase().as_str())
 }
 
-/// A plex: per channel its source name and technical replicate.
-type PlexKey = Vec<(String, String, Option<String>)>;
+/// A plex: per channel its source name and the cells that tell plexes of one sample set apart
+/// (technical replicate, cohort projects).
+type PlexKey = Vec<(String, String, Vec<Option<String>>)>;
 
 /// Reads the channel design of an isobaric SDRF (`andes quant finalize --sdrf`).
 pub fn isobaric_design(path: &Path) -> Result<IsobaricDesign, String> {
@@ -1103,7 +1109,12 @@ pub fn parse_isobaric_design(text: &str) -> Result<IsobaricDesign, String> {
     let data_col = first(DATA_FILE).ok_or_else(|| format!("no `{DATA_FILE}` column"))?;
     let label_col = first(LABEL).ok_or_else(|| format!("no `{LABEL}` column"))?;
     let source_col = first(SOURCE_NAME).ok_or_else(|| format!("no `{SOURCE_NAME}` column"))?;
-    let (fraction_col, replicate_col) = (first(FRACTION), first(TECHNICAL_REPLICATE));
+    let fraction_col = first(FRACTION);
+    let projects = (0..header.len()).filter(|&i| header[i] == COHORT_PROJECT);
+    let plex_cols: Vec<usize> = first(TECHNICAL_REPLICATE)
+        .into_iter()
+        .chain(projects)
+        .collect();
     let (instrument_col, pooled_col) = (first(INSTRUMENT), first(POOLED_SAMPLE));
     let bio_col = first(BIOLOGICAL_REPLICATE);
     let characteristics: Vec<usize> = header
@@ -1115,7 +1126,7 @@ pub fn parse_isobaric_design(text: &str) -> Result<IsobaricDesign, String> {
 
     let mut order: Vec<String> = Vec::new();
     let mut runs: BTreeMap<String, RunDesign> = BTreeMap::new();
-    let mut replicates: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
+    let mut plex_cells: BTreeMap<(String, String), Vec<Option<String>>> = BTreeMap::new();
     for (n, line) in lines.enumerate() {
         let row = n + 2;
         let cells: Vec<&str> = line.split('\t').collect();
@@ -1157,7 +1168,7 @@ pub fn parse_isobaric_design(text: &str) -> Result<IsobaricDesign, String> {
         };
         let name = run_name(&file);
         let fraction = fraction_col.and_then(cell);
-        let technical_replicate = replicate_col.and_then(cell);
+        let plex_values = plex_cols.iter().map(|&i| cell(i)).collect();
         let instrument = instrument_col
             .and_then(cell)
             .map(|v| nt(&v).map_err(|e| format!("row {row}: `{INSTRUMENT}` {e}")))
@@ -1177,7 +1188,7 @@ pub fn parse_isobaric_design(text: &str) -> Result<IsobaricDesign, String> {
             ));
         }
         let channel = isobaric_channel(&label);
-        replicates.insert((name.clone(), channel.clone()), technical_replicate);
+        plex_cells.insert((name.clone(), channel.clone()), plex_values);
         let entry = ChannelSample { sample, role };
         if let Some(prev) = run.channels.insert(channel.clone(), entry.clone()) {
             if prev != entry {
@@ -1200,11 +1211,10 @@ pub fn parse_isobaric_design(text: &str) -> Result<IsobaricDesign, String> {
             .channels
             .iter()
             .map(|(c, s)| {
-                let rep = replicates
-                    .get(&(name.clone(), c.clone()))
-                    .cloned()
-                    .flatten();
-                (c.clone(), s.sample.clone(), rep)
+                let cells = plex_cells
+                    .remove(&(name.clone(), c.clone()))
+                    .unwrap_or_default();
+                (c.clone(), s.sample.clone(), cells)
             })
             .collect();
         let next = plex_of.len() as u32 + 1;

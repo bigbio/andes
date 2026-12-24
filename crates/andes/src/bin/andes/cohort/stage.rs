@@ -3,15 +3,17 @@
 //! plan derives from the group's runs, then write the unit's marker.
 //!
 //! A unit runs only when every unit it needs has its marker and left its outputs; its own
-//! marker is removed first and written last, so a failed or killed unit leaves none.
+//! marker is removed before its commands start and written last, so a failed or killed unit
+//! leaves none.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::command::{database_of, decoys_of, inputs_by_project, link, write_marker};
-use super::units::{marker, project_prefix, search_id, Unit, UnitKind};
+use super::command::{database_of, decoys_of, identity, inputs_by_project, link, write_marker};
+use super::units::{marker, project_prefix, search_id, Size, Unit, UnitKind};
+use super::walk::remove_dependents;
 use super::{FdrMode, Plan, PlannedGroup, PlannedRun};
 use crate::config::RunConfig;
 
@@ -34,8 +36,8 @@ const NOT_AVAILABLE: &str = "not available";
 /// The andes command lines of a group unit, in the order they run, with every path joined to
 /// `root`. The database, enzyme and modifications come from the group's runs: the enzyme
 /// and modifications from the unit's last-stage `args`, the database from the runs' search
-/// flags else the config. `plan_file` is the plan's path, which `cohort xl-fdr` reads for
-/// each run's project.
+/// flags else the config. The thresholds are the ones the config sets. `plan_file` is the
+/// plan's path, which `cohort xl-fdr` reads for each run's project.
 pub(crate) fn stage_args(
     plan: &Plan,
     plan_file: &Path,
@@ -79,7 +81,7 @@ pub(crate) fn stage_args(
         ]);
         Ok(a)
     };
-    let lines = match unit.kind {
+    let mut lines = match unit.kind {
         UnitKind::Search => {
             return Err(format!(
                 "{}: a search unit; run it with `andes cohort search`",
@@ -142,18 +144,23 @@ pub(crate) fn stage_args(
             a.extend(["--sdrf".into(), file(".sdrf.tsv").into()]);
             vec![a]
         }
-        UnitKind::Library => vec![vec![
-            "quant".into(),
-            "library".into(),
-            "--quant-dir".into(),
-            quant.clone().into(),
-            "--psms".into(),
-            target.clone().into(),
-            "--decoy-psms".into(),
-            decoy.clone().into(),
-            "--threads".into(),
-            threads.clone().into(),
-        ]],
+        UnitKind::Library => {
+            let mut a: Vec<OsString> = vec![
+                "quant".into(),
+                "library".into(),
+                "--quant-dir".into(),
+                quant.clone().into(),
+                "--psms".into(),
+                target.clone().into(),
+                "--decoy-psms".into(),
+                decoy.clone().into(),
+                "--threads".into(),
+                threads.clone().into(),
+                "--runs".into(),
+            ];
+            a.extend(g.runs.iter().map(OsString::from));
+            vec![a]
+        }
         UnitKind::Extract => {
             let run = unit
                 .run
@@ -179,7 +186,118 @@ pub(crate) fn stage_args(
         UnitKind::XlFdr => xl_fdr_lines(plan, plan_file, g, &runs, root, cfg),
         UnitKind::CohortFdr => vec![cohort_line("fdr", plan_file, g, root)],
     };
+    for l in &mut lines {
+        l.extend(thresholds(unit.kind, cfg));
+    }
     Ok(lines)
+}
+
+fn thresholds(kind: UnitKind, cfg: &RunConfig) -> Vec<OsString> {
+    let (rescoring, quant) = (&cfg.rescoring, &cfg.quant);
+    let number = |v: Option<f64>| v.map(|v| v.to_string());
+    let psm = ("--psm-fdr", number(rescoring.psm_fdr));
+    let pep = ("--pep", number(rescoring.pep));
+    let protein = [
+        psm.clone(),
+        ("--proteoform-fdr", number(rescoring.proteoform_fdr)),
+        ("--protein-fdr", number(rescoring.protein_fdr)),
+    ];
+    let transfers = [
+        ("--quant-fdr", number(quant.quant_fdr)),
+        ("--quant-transfer-fdr", number(quant.quant_transfer_fdr)),
+    ];
+    let flags: Vec<(&str, Option<String>)> = match kind {
+        UnitKind::Search | UnitKind::Rescore | UnitKind::XlFdr => Vec::new(),
+        UnitKind::CohortFdr => vec![("--fdr", number(rescoring.psm_fdr))],
+        UnitKind::Library => vec![psm, pep, ("--mbr-donor-fdr", number(quant.mbr_donor_fdr))],
+        UnitKind::Extract => vec![("--lfq-tol", quant.lfq_tol.clone())],
+        UnitKind::LfqFinalize => protein.into_iter().chain(transfers).collect(),
+        UnitKind::TmtFinalize => protein.into_iter().chain([pep]).collect(),
+        UnitKind::Inference => protein.into(),
+    };
+    flags
+        .into_iter()
+        .filter_map(|(flag, v)| Some([OsString::from(flag), v?.into()]))
+        .flatten()
+        .collect()
+}
+
+pub(super) fn fingerprint(
+    plan: &Plan,
+    unit: &Unit,
+    root: &Path,
+    cfg: &RunConfig,
+) -> Result<String, String> {
+    let g = group_of(plan, unit)?;
+    let mut sized = unit.clone();
+    sized.size = Size {
+        threads: 1,
+        memory_gb: 1,
+    };
+    let lines = stage_args(plan, Path::new("plan.json"), &sized, Path::new(""), cfg)?;
+    let mut out: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            let words: Vec<String> = l.iter().map(|w| real_path(Path::new(w))).collect();
+            format!("args\t{}", words.join("\u{1f}"))
+        })
+        .collect();
+    for file in files_needed(plan, unit) {
+        let state = file_state(&root.join(file))?;
+        out.push(format!("need\t{}\t{state}", file.display()));
+    }
+    match unit.kind {
+        UnitKind::CohortFdr => {
+            out.push(format!("candidate_fdr\t{}", plan.candidate_fdr));
+            out.extend(runs_of(plan, g).iter().map(|r| {
+                let (fixed, variable) = (r.mods.fixed.join(", "), r.mods.variable.join(", "));
+                let class = r.class.name();
+                format!(
+                    "run\t{}\t{}\t{class}\t{fixed}\t{variable}",
+                    r.run, r.project
+                )
+            }));
+        }
+        UnitKind::TmtFinalize => {
+            let runs = runs_of(plan, g);
+            let of_project = |p: &String| runs.iter().find(|r| r.project == *p);
+            for sdrf in g.projects.iter().filter_map(of_project).map(|r| &r.sdrf) {
+                out.push(format!("sdrf\t{}\t{}", real_path(sdrf), file_state(sdrf)?));
+            }
+        }
+        _ => {}
+    }
+    Ok(out.join("\n"))
+}
+
+fn files_needed<'a>(plan: &'a Plan, unit: &'a Unit) -> impl Iterator<Item = &'a PathBuf> {
+    let needed = plan
+        .units
+        .iter()
+        .filter(move |u| unit.needs.contains(&u.id));
+    needed.flat_map(|u| {
+        let read = match u.kind {
+            UnitKind::Search => 1,
+            _ => u.outputs.len().saturating_sub(1),
+        };
+        u.outputs.iter().take(read)
+    })
+}
+
+fn real_path(word: &Path) -> String {
+    let real = if word.is_absolute() {
+        std::fs::canonicalize(word).ok()
+    } else {
+        None
+    };
+    real.as_deref().unwrap_or(word).display().to_string()
+}
+
+fn file_state(file: &Path) -> Result<String, String> {
+    let meta =
+        std::fs::metadata(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let (len, mtime) = identity(&meta);
+    Ok(format!("{len}\t{mtime}"))
 }
 
 /// `andes cohort <sub> --plan <plan_file> --group <group> --root <root>`.
@@ -257,7 +375,9 @@ pub(crate) fn run_stage(
 }
 
 /// [`run_stage`] with the program that runs the commands, so that tests can stub it. The
-/// unit's marker is removed first and written after every command succeeded.
+/// unit's marker, and those of the units that need it, are removed once the unit is found
+/// ready; its own is written after every command succeeded and holds the [`fingerprint`]
+/// taken before they started.
 pub(super) fn run_with(
     exe: &Path,
     plan: &Plan,
@@ -265,6 +385,10 @@ pub(super) fn run_with(
     unit: &Unit,
     root: &Path,
 ) -> Result<(), Box<dyn Error>> {
+    check_ready(plan, unit, root)?;
+    let cfg = RunConfig::load(&plan.config)?;
+    let print = fingerprint(plan, unit, root, &cfg)?;
+    let lines = stage_args(plan, plan_file, unit, root, &cfg)?;
     let done = root.join(marker(&unit.id));
     match std::fs::remove_file(&done) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -272,9 +396,7 @@ pub(super) fn run_with(
         }
         _ => {}
     }
-    check_ready(plan, unit, root)?;
-    let cfg = RunConfig::load(&plan.config)?;
-    let lines = stage_args(plan, plan_file, unit, root, &cfg)?;
+    remove_dependents(plan, root, &unit.id)?;
     let g = group_of(plan, unit)?;
     let dir = root.join(&g.dir);
     let mut dirs = vec![dir.join("tmp"), dir.join("logs")];
@@ -303,7 +425,7 @@ pub(super) fn run_with(
         }
     }
     result?;
-    write_marker(&done)?;
+    write_marker(&done, &print)?;
     log::info!(
         target: "cohort",
         "stage {} done in {:.0} s",

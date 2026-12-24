@@ -123,8 +123,9 @@ pub fn marker(id: &str) -> PathBuf {
 
 /// The units of a plan: each run's search, then each group's stages in order. A unit needs
 /// the units of the step before it; an extract unit is per run, and the step after it needs
-/// every run's. Each unit's outputs end with its marker (see [`marker`]). Paths are relative to
-/// the plan's `output_dir`. A run and its group that do not name each other are an error.
+/// every run's. Each unit's outputs end with its marker (see [`marker`]); a search's begin with
+/// the table its group reads. Paths are relative to the plan's `output_dir`. A run and its group
+/// that do not name each other are an error.
 pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
     let mut out: Vec<Unit> = Vec::new();
     for r in &plan.runs {

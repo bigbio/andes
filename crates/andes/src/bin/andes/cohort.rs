@@ -858,10 +858,12 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             "cohort.candidate_fdr {candidate_fdr} must be above 0 and at most 1"
         ));
     }
+    check_lfq_tol(&keys, cfg, &mut problems);
     if fdr == FdrMode::Dataset {
         problems.errors.extend(class_errors);
         check_dataset_groups(&keys, &runs, &mut problems);
         check_project_classes(&runs, &mut problems);
+        check_candidate_pool(cfg, candidate_fdr, &mut problems);
     }
     if !problems.errors.is_empty() {
         return Err(problems);
@@ -897,6 +899,32 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         }
     }
     Ok(plan)
+}
+
+fn check_lfq_tol(keys: &[(Kind, String)], cfg: &RunConfig, problems: &mut Problems) {
+    let Some(tol) = &cfg.quant.lfq_tol else {
+        return;
+    };
+    if !keys
+        .iter()
+        .any(|(k, _)| matches!(k, Kind::Lfq | Kind::Label))
+    {
+        return;
+    }
+    let checked =
+        crate::parse_precursor_tol(tol).and_then(|t| crate::quant::evidence_params(Some(t)));
+    if let Err(e) = checked {
+        problems.errors.push(format!("quant.lfq_tol `{tol}`: {e}"));
+    }
+}
+
+fn check_candidate_pool(cfg: &RunConfig, candidate_fdr: f64, problems: &mut Problems) {
+    if let Some(psm_fdr) = cfg.rescoring.psm_fdr.filter(|q| *q > candidate_fdr) {
+        problems.errors.push(format!(
+            "rescoring.psm_fdr {psm_fdr} is above cohort.candidate_fdr {candidate_fdr}, and the \
+             cohort FDR keeps no PSM above that; raise candidate_fdr or lower psm_fdr"
+        ));
+    }
 }
 
 /// The checks of `fdr: dataset`: every group is TMT and has a proteome (global) project,

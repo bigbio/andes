@@ -121,7 +121,7 @@ pub(super) fn link(file: &Path, at: &Path) -> std::io::Result<()> {
 const DONE: &str = "search.done";
 
 /// A file's size and modification time (ns since the epoch).
-fn identity(meta: &std::fs::Metadata) -> (u64, u128) {
+pub(super) fn identity(meta: &std::fs::Metadata) -> (u64, u128) {
     let mtime = meta
         .modified()
         .ok()
@@ -577,7 +577,7 @@ fn search_with(
     match std::fs::read_to_string(r.dir.join(DONE)) {
         Ok(old) if old == print && missing.is_none() => {
             if !marker.exists() {
-                write_marker(&marker)?;
+                write_marker(&marker, "")?;
             }
             return Ok(SearchOutcome::Kept);
         }
@@ -643,7 +643,7 @@ fn search_with(
         .into());
     }
     std::fs::write(r.dir.join(DONE), &print)?;
-    write_marker(&marker)?;
+    write_marker(&marker, "")?;
     log::info!(
         target: "cohort",
         "search {} done in {:.0} s",
@@ -653,9 +653,9 @@ fn search_with(
     Ok(SearchOutcome::Searched)
 }
 
-/// Write a unit's marker by writing `<marker>.tmp` and renaming it, so that a marker is
-/// never seen half written.
-pub(super) fn write_marker(marker: &Path) -> Result<(), Box<dyn Error>> {
+/// Write a unit's marker, holding `text`, by writing `<marker>.tmp` and renaming it, so that a
+/// marker is never seen half written.
+pub(super) fn write_marker(marker: &Path, text: &str) -> Result<(), Box<dyn Error>> {
     if let Some(dir) = marker.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
@@ -663,7 +663,7 @@ pub(super) fn write_marker(marker: &Path) -> Result<(), Box<dyn Error>> {
     let mut tmp = marker.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, "").map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, marker).map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
     Ok(())
 }

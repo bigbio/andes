@@ -101,10 +101,7 @@ fn lfq_finalize_carries_enzyme_and_mods() {
     assert_eq!(value(l, "--config"), Some(config.as_str()), "{l:?}");
 }
 
-#[test]
-fn every_command_line_parses() {
-    let t = tempfile::tempdir().unwrap();
-    let d = &std::fs::canonicalize(t.path()).unwrap();
+fn a_plan_of_every_kind(d: &Path) -> Vec<Plan> {
     let mut plans = vec![hla(&d.join("hla"))];
     let tmt = sdrf(&[("t1.raw", "10 ppm", ""), ("t2.raw", "10 ppm", "")])
         .replace("label free sample", "TMT126");
@@ -122,19 +119,248 @@ fn every_command_line_parses() {
         &[("X", "x.sdrf.tsv", sdrf(&[("x1.raw", "10 ppm", dsso)]))],
         &["x1.raw"],
     ));
+    plans.push(dataset(&d.join("dataset")));
+    plans
+}
+
+fn stages(p: &Plan) -> impl Iterator<Item = &Unit> {
+    p.units.iter().filter(|u| u.kind != UnitKind::Search)
+}
+
+fn parsed(id: &str, line: &[String]) -> crate::Command {
+    let argv = std::iter::once("andes".to_string()).chain(line.iter().cloned());
+    crate::TopCli::try_parse_from(argv)
+        .unwrap_or_else(|e| panic!("{id}: {line:?}: {e}"))
+        .command
+        .unwrap_or_else(|| panic!("{id}: {line:?}: no command"))
+}
+
+#[test]
+fn every_command_line_parses() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
     let mut kinds = std::collections::BTreeSet::new();
-    for p in &plans {
-        for u in p.units.iter().filter(|u| u.kind != UnitKind::Search) {
+    for p in &a_plan_of_every_kind(d) {
+        for u in stages(p) {
             kinds.insert(u.kind.name());
             for l in args_of(p, &u.id, d) {
-                let argv = std::iter::once("andes".to_string()).chain(l.iter().cloned());
-                let top = crate::TopCli::try_parse_from(argv)
-                    .unwrap_or_else(|e| panic!("{}: {l:?}: {e}", u.id));
-                assert!(top.command.is_some(), "{}: {l:?}", u.id);
+                parsed(&u.id, &l);
             }
         }
     }
-    assert_eq!(kinds.len(), 7, "every group unit kind: {kinds:?}");
+    assert_eq!(kinds.len(), 8, "every group unit kind: {kinds:?}");
+}
+
+const THRESHOLD_FLAGS: [&str; 9] = [
+    "--psm-fdr",
+    "--proteoform-fdr",
+    "--protein-fdr",
+    "--pep",
+    "--fdr",
+    "--lfq-tol",
+    "--mbr-donor-fdr",
+    "--quant-fdr",
+    "--quant-transfer-fdr",
+];
+
+fn thresholds(p: &Plan, u: &Unit, root: &Path) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    for l in args_of(p, &u.id, root) {
+        parsed(&u.id, &l);
+        for flag in THRESHOLD_FLAGS {
+            out.extend(value(&l, flag).map(|v| (flag, v.to_string())));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_config_thresholds_reach_the_group_stages_that_apply_them_and_no_other() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let yaml = "io: {database: db.fasta}\n\
+                rescoring: {psm_fdr: 0.02, proteoform_fdr: 0.06, protein_fdr: 0.03, pep: 0.2}\n\
+                quant: {lfq_tol: 8ppm, mbr_donor_fdr: 0.05, quant_fdr: 0.04, quant_transfer_fdr: 0.07}\n";
+    for p in &a_plan_of_every_kind(d) {
+        for u in stages(p) {
+            assert!(thresholds(p, u, d).is_empty(), "{}: none is set", u.id);
+        }
+        std::fs::write(&p.config, yaml).unwrap();
+        for u in stages(p) {
+            let expected: &[(&str, &str)] = match u.kind {
+                UnitKind::Search | UnitKind::Rescore | UnitKind::XlFdr => &[],
+                UnitKind::CohortFdr => &[("--fdr", "0.02")],
+                UnitKind::Library => &[
+                    ("--psm-fdr", "0.02"),
+                    ("--pep", "0.2"),
+                    ("--mbr-donor-fdr", "0.05"),
+                ],
+                UnitKind::Extract => &[("--lfq-tol", "8ppm")],
+                UnitKind::LfqFinalize => &[
+                    ("--psm-fdr", "0.02"),
+                    ("--proteoform-fdr", "0.06"),
+                    ("--protein-fdr", "0.03"),
+                    ("--quant-fdr", "0.04"),
+                    ("--quant-transfer-fdr", "0.07"),
+                ],
+                UnitKind::TmtFinalize => &[
+                    ("--psm-fdr", "0.02"),
+                    ("--proteoform-fdr", "0.06"),
+                    ("--protein-fdr", "0.03"),
+                    ("--pep", "0.2"),
+                ],
+                UnitKind::Inference => &[
+                    ("--psm-fdr", "0.02"),
+                    ("--proteoform-fdr", "0.06"),
+                    ("--protein-fdr", "0.03"),
+                ],
+            };
+            let given = thresholds(p, u, d);
+            let given: Vec<(&str, &str)> = given.iter().map(|(f, v)| (*f, v.as_str())).collect();
+            assert_eq!(given, expected, "{}", u.id);
+        }
+    }
+}
+
+#[test]
+fn the_library_leaves_out_the_tables_of_a_run_that_left_the_group() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let p = hla(d);
+    let quant = d.join("groups/lfq/quant");
+    std::fs::create_dir_all(&quant).unwrap();
+    for run in ["HLA.h1", "HLA.h2", "LEFT.x"] {
+        for table in ["quant", "ms1", "ms2"] {
+            write(&quant, &format!("{run}.{table}.parquet"), "table");
+        }
+    }
+    let line = args_of(&p, "library:lfq", d).remove(0);
+    let crate::Command::Quant(crate::cli::QuantCommand::Library(a)) = parsed("library:lfq", &line)
+    else {
+        panic!("not a quant library: {line:?}")
+    };
+    assert_eq!(
+        crate::quant::library_runs(&a.quant_dir, &a.runs).unwrap(),
+        ["HLA.h1", "HLA.h2"]
+    );
+}
+
+/// Every output of every unit of the plan, the markers among them.
+fn finished(p: &Plan, root: &Path) {
+    for o in p.units.iter().flat_map(|u| &u.outputs) {
+        let at = root.join(o);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, "x").unwrap();
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_unit_run_again_removes_the_marker_of_every_unit_after_it_even_when_it_fails() {
+    for (code, own) in [(0, &["library:lfq"][..]), (1, &[])] {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        let p = hla(d);
+        finished(&p, d);
+        let u = unit(&p, "library:lfq");
+        let ran = run_with(&program(d, code), &p, &d.join("plan.json"), u, d);
+        assert_eq!(ran.is_ok(), code == 0, "{ran:?}");
+        let left: Vec<&str> = p
+            .units
+            .iter()
+            .map(|u| u.id.as_str())
+            .filter(|id| d.join(marker(id)).exists())
+            .collect();
+        let before = ["search:HLA.h1", "search:HLA.h2", "rescore:lfq"];
+        assert_eq!(left, [&before[..], own].concat(), "exit code {code}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_unit_that_cannot_run_leaves_every_marker() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let p = dda(d, &["a.raw", "b.raw"]);
+    searched(&p, d, &["A.a"]);
+    for id in ["rescore:dda", "inference:dda"] {
+        let done = d.join(marker(id));
+        std::fs::create_dir_all(done.parent().unwrap()).unwrap();
+        std::fs::write(done, "").unwrap();
+    }
+    for refused in ["search:A.a", "rescore:dda"] {
+        let u = unit(&p, refused);
+        let e = run_with(&program(d, 0), &p, &d.join("plan.json"), u, d).unwrap_err();
+        assert_eq!(calls(d), 0, "{refused}: {e}");
+        for id in ["search:A.a", "rescore:dda", "inference:dda"] {
+            assert!(d.join(marker(id)).exists(), "{refused} removed {id}: {e}");
+        }
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_marker_holds_what_the_unit_was_made_from_but_not_its_threads_or_memory() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    for p in &a_plan_of_every_kind(d) {
+        finished(p, d);
+        let cfg = RunConfig::load(&p.config).unwrap();
+        for u in stages(p) {
+            let mut retried = u.clone();
+            retried.size.threads += 1;
+            retried.size.memory_gb *= 2;
+            assert_eq!(
+                fingerprint(p, u, d, &cfg).unwrap(),
+                fingerprint(p, &retried, d, &cfg).unwrap(),
+                "{}",
+                u.id
+            );
+        }
+    }
+    let p = dda(&d.join("run"), &["a.raw", "b.raw"]);
+    searched(&p, d, &["A.a", "A.b"]);
+    let u = unit(&p, "rescore:dda");
+    run_with(&program(d, 0), &p, &d.join("plan.json"), u, d).unwrap();
+    let made_from = std::fs::read_to_string(d.join(marker(&u.id))).unwrap();
+    let cfg = RunConfig::load(&p.config).unwrap();
+    assert_eq!(made_from, fingerprint(&p, u, d, &cfg).unwrap());
+    for run in ["A.a", "A.b"] {
+        assert!(made_from.contains(run), "{run}: {made_from}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_unit_given_links_to_its_files_leaves_the_marker_of_the_files_they_point_to() {
+    use crate::cohort::command::with_database;
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    for (k, mut p) in a_plan_of_every_kind(d).into_iter().enumerate() {
+        finished(&p, d);
+        let cfg = RunConfig::load(&p.config).unwrap();
+        let markers = |p: &Plan| -> Vec<String> {
+            let texts = stages(p).map(|u| fingerprint(p, u, d, &cfg).unwrap());
+            texts.collect()
+        };
+        let named = markers(&p);
+        let task = d.join(format!("task{k}"));
+        std::fs::create_dir(&task).unwrap();
+        let link = |file: &Path| {
+            let at = task.join(file.file_name().unwrap());
+            if !at.exists() {
+                std::os::unix::fs::symlink(file, &at).unwrap();
+            }
+            at
+        };
+        let database = link(&p.config.with_file_name("db.fasta"));
+        p.config = link(&p.config);
+        for r in &mut p.runs {
+            with_database(r, &database);
+            r.sdrf = link(&r.sdrf);
+        }
+        assert_eq!(markers(&p), named);
+    }
 }
 
 #[test]
@@ -556,13 +782,6 @@ fn dataset_units_command_lines() {
     assert_eq!(&z[..2], ["cohort", "finalize"]);
     for flag in ["--fixed-mods", "--variable-mods"] {
         assert!(z.iter().filter(|a| *a == flag).count() <= 1, "{flag}: {z:?}");
-    }
-    for u in p.units.iter().filter(|u| u.kind != UnitKind::Search) {
-        for l in args_of(&p, &u.id, d) {
-            let argv = std::iter::once("andes".to_string()).chain(l.iter().cloned());
-            let top = crate::TopCli::try_parse_from(argv).unwrap_or_else(|e| panic!("{}: {l:?}: {e}", u.id));
-            assert!(top.command.is_some(), "{}: {l:?}", u.id);
-        }
     }
 }
 

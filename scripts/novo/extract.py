@@ -187,7 +187,7 @@ def main() -> None:
     r.add_argument("--exclude", required=True, type=Path, help="text file, one excluded accession per line")
     r.add_argument("--out", required=True, type=Path)
     r.add_argument("--roles", nargs="+", default=ROLES, choices=ROLES)
-    r.add_argument("--holdout-families", nargs="+", default=["sciex tof", "bruker maxis"])
+    r.add_argument("--holdout-families", nargs="+", default=["sciex tof"])
     r.add_argument("--cap", type=int, default=None, help="at most this many scans per run")
     r.add_argument("--shard", type=int, default=0, help="this task's index")
     r.add_argument("--shards", type=int, default=1, help="number of tasks; datasets are dealt by name hash")

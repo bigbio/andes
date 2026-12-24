@@ -58,9 +58,7 @@ impl<'a> PreparedSearch<'a> {
             );
         }
         let mut prepared = Self::over_index(idx, params, scorer, fragment_tolerance_da, mmap_index);
-        let legacy_open = std::env::var_os("ANDES_OPEN_INDEX_LEGACY").is_some();
         let slicing = params.open_search.is_some()
-            && !legacy_open
             && super::INDEX_BUDGET.get().is_some()
             && !super::open_index::full_open_index_fits(
                 &prepared.mmap_index,
@@ -83,9 +81,7 @@ impl<'a> PreparedSearch<'a> {
     ) -> std::io::Result<Self> {
         let mmap_index = MmapCandidateIndex::build_in_memory(idx, params, decoy_prefix)?;
         let mut prepared = Self::over_index(idx, params, scorer, fragment_tolerance_da, mmap_index);
-        let legacy_open = std::env::var_os("ANDES_OPEN_INDEX_LEGACY").is_some();
         let slicing = params.open_search.is_some()
-            && !legacy_open
             && super::INDEX_BUDGET.get().is_some()
             && !super::open_index::full_open_index_fits(
                 &prepared.mmap_index,

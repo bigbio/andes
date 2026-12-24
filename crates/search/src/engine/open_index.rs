@@ -186,11 +186,7 @@ pub(super) fn full_open_index_fits(
     if total == 0 || total > MAX_SCAN_RECORDS {
         return false;
     }
-    let budget_bytes = std::env::var("ANDES_OPEN_INDEX_BUDGET_MB")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .map(|mb| mb.saturating_mul(1024 * 1024))
-        .or_else(|| budget.and_then(|f| f()));
+    let budget_bytes = budget.and_then(|f| f());
     let Some(budget_bytes) = budget_bytes else {
         return false;
     };
@@ -289,12 +285,7 @@ impl PreparedSearch<'_> {
         let min_matched = FRAGMENT_INDEX_MIN_MATCHED;
         let vote_peaks = vote_peaks_for(tolerance);
         let peaks_scale = super::recentre_scale(self.scorer.fragment_recentre_ppm()).unwrap_or(1.0);
-        let budget = std::env::var("ANDES_OPEN_INDEX_BUDGET_MB")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .map(|mb| mb.saturating_mul(1024 * 1024))
-            .or_else(|| self.index_budget.and_then(|f| f()))
-            .unwrap_or(u64::MAX);
+        let budget = self.index_budget.and_then(|f| f()).unwrap_or(u64::MAX);
         let target = budget;
         log::debug!(
             target: "open-slice",

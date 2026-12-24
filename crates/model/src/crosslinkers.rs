@@ -458,7 +458,34 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 36, "UNIMOD-backed masses checked");
+        assert_eq!(checked, 39, "UNIMOD-backed masses checked");
+    }
+
+    /// PhoX's ammonia monolink is the one part of the table that deliberately disagrees with a
+    /// UNIMOD record. An NHS ester quenched by ammonia gains NH3 over the intact bridge, the
+    /// relation UNIMOD's own DSS, DSSO and BuUrBu records hold to; `Xlink:DSPP[226]` gains one
+    /// hydrogen less. Should UNIMOD correct the record, this test fails and the part can be
+    /// linked like the other three.
+    #[test]
+    fn the_phox_ammonia_monolink_departs_from_unimod_by_one_hydrogen() {
+        let reagent = table()
+            .reagents
+            .iter()
+            .find(|r| r.name == "PhoX")
+            .expect("PhoX reagent");
+        let ammonia = parts(reagent)
+            .find(|p| p.name == "ammonia")
+            .expect("ammonia monolink");
+        assert!(ammonia.unimod.is_none(), "the part must stay unlinked");
+        let intact = mass_of(&reagent.intact);
+        let ours = mass_of(ammonia);
+        assert!((ours - (intact + crate::mass::N + 3.0 * crate::mass::H)).abs() < 2e-5);
+        let record = db()
+            .resolve("Xlink:DSPP[226]")
+            .ok()
+            .flatten()
+            .expect("UNIMOD record");
+        assert!((ours - record.mono_mass - crate::mass::H).abs() < 2e-5);
     }
 
     #[test]
@@ -481,12 +508,9 @@ mod tests {
             ),
             ("Xlink:SMCC[321]", "monolink quenched by an amine reagent"),
             (
-                "Xlink:DSPP[210]",
-                "intact PhoX/DSPP; no reagent defined yet (added in the 2026-02-17 UNIMOD release)",
+                "Xlink:DSPP[226]",
+                "ammonia monolink one hydrogen short of intact + NH3; PhoX keeps the XLMOD composition",
             ),
-            ("Xlink:DSPP[228]", "monolink quenched by water"),
-            ("Xlink:DSPP[226]", "monolink quenched by ammonia"),
-            ("Xlink:DSPP[331]", "monolink quenched by Tris"),
         ];
         let db = db();
         for acc in 1..=3000 {

@@ -147,7 +147,7 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
             .ok_or_else(|| format!("group {} does not list its run {}", g.name, r.run))?;
         let mut outputs: Vec<PathBuf> = g.inputs.get(k).cloned().into_iter().collect();
         match r.kind {
-            Kind::Lfq | Kind::Label => {
+            Kind::Lfq => {
                 let quant = g.dir.join("quant");
                 for t in ["ms1", "ms2", "quant"] {
                     outputs.push(quant.join(format!("{}.{t}.parquet", r.run)));

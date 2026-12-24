@@ -1864,8 +1864,8 @@ shares (database, charge, decoys, FDR).
   without a space after them, as `--fixed-mods` reads it.
   The plan adds to every run `--index-cache-dir` (`cohort.index_cache_dir`, default `index`
   in the output folder; none when only the config's `search.index_cache_dir` is set) and
-  `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` and
-  `label` run `--quant-dir groups/<group>/quant`.
+  `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` run
+  `--quant-dir groups/<group>/quant`.
 - **Paths.** A run's `dir`, a group's `dir` and `inputs`, and relative `--quant-dir` and
   `--index-cache-dir` values in `args` are relative to the plan's `output_dir`.
 - **Files.** Each name in `comment[data file]` is found below `data_dir`, or else a converted
@@ -1882,16 +1882,18 @@ shares (database, charge, decoys, FDR).
   folder, so its stem, the PIN `SpecId` prefix, is unique across projects. Two files with one
   run name are an error naming the projects of both, and so is a name that is not a single file name (a project with a
   path separator).
-- **Quantification.** A config `quant` section that sets `tmt`, `lfq` or `label` decides the
-  kind of data (`tmt` before `label` before `lfq: true`; `lfq: false` alone is `dda`), as it
-  wins over the SDRF in `--sdrf`; the runner's `--config` applies it, so it is not in `args`.
-  A label column it overrules with another kind is a warning. Without it, the label column
-  decides (`--lfq`, `--tmt <plex>` or `--label` in `args`).
+- **Quantification.** A config `quant` section that sets `tmt` or `lfq` decides the kind of
+  data (`tmt` before `lfq: true`; `lfq: false` alone is `dda`), as it wins over the SDRF in
+  `--sdrf`; the runner's `--config` applies it, so it is not in `args`. A label column it
+  overrules with another kind is a warning. Without it, the label column decides (`--lfq` or
+  `--tmt <plex>` in `args`). SILAC and dimethyl channels, in the label column or as
+  `quant.label`, are an error: a cohort makes no label ratios. Search such a project by
+  itself with `--rescore`, or exclude it.
 - **Linked folders.** Symbolic links to folders below `data_dir` are followed; each folder is
   listed once under its real path, so a link loop ends, and a file reached through a link
   belongs to the project folder it really sits in.
 - **Groups.** A cohort is one integrated analysis: runs share a group, and later one FDR,
-  when they share the kind of data (`dda`, `lfq`, `tmt`, `label`, `xl`), and the group is
+  when they share the kind of data (`dda`, `lfq`, `tmt`, `xl`), and the group is
   named after it. The modifications, crosslinker, tolerance and instrument set each run's
   search, not its group, so projects with different settings are pooled; the group's last
   stage (`tmt-finalize`, `lfq-finalize` or `inference`) reads the union of its runs' variable
@@ -1906,7 +1908,7 @@ shares (database, charge, decoys, FDR).
   which sets the digestion of protein inference: two enzymes in one group are an error naming
   each project's (set `cohort.overrides` or exclude a project). Each group lists the stages
   it runs after the searches: `rescore > inference` (`dda`), `rescore > tmt-finalize`
-  (`tmt`), `rescore > library > extract > lfq-finalize` (`lfq`, `label`); `xl-fdr` for
+  (`tmt`), `rescore > library > extract > lfq-finalize` (`lfq`); `xl-fdr` for
   crosslinking.
 - **Units.** The plan's `units` list every step for a pipeline to schedule: `search:<run>`
   per run, then per group `rescore:<group>`, `library:<group>`, `extract:<group>:<run>`
@@ -1957,9 +1959,9 @@ shares (database, charge, decoys, FDR).
   fragmentation, SONAR) are an error, one per SDRF settings group, and so is a config that
   sets `search.dia: true`, once per project (analyse DIA projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
   crosslinker accessions, a key given twice in one cell, overrides or exclusions naming a
-  project not listed, invalid override values or SDRF precursor tolerances, a `quant.lfq_tol` in
-  Da with an `lfq` or `label` group, a `rescoring.psm_fdr` above `cohort.candidate_fdr` or
-  a `chemistry` stage with `fdr: dataset`, duplicate run names
+  project not listed, invalid override values or SDRF precursor tolerances, SILAC or dimethyl
+  channels, a `quant.lfq_tol` in Da with an `lfq` group, a `rescoring.psm_fdr` above
+  `cohort.candidate_fdr` or a `chemistry` stage with `fdr: dataset`, duplicate run names
   and empty data files (an interrupted download) are errors; every missing data file is listed; an SDRF that splits into several settings groups,
   or that gives no precursor tolerance, is a warning.
 

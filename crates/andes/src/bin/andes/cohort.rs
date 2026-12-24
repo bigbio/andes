@@ -98,7 +98,6 @@ pub enum Kind {
     Dda,
     Lfq,
     Tmt,
-    Label,
     Xl,
 }
 
@@ -108,7 +107,6 @@ impl Kind {
             Kind::Dda => "dda",
             Kind::Lfq => "lfq",
             Kind::Tmt => "tmt",
-            Kind::Label => "label",
             Kind::Xl => "xl",
         }
     }
@@ -121,7 +119,7 @@ impl Kind {
                 vec![UnitKind::Rescore, UnitKind::CohortFdr, UnitKind::TmtFinalize]
             }
             Kind::Dda => vec![UnitKind::Rescore, UnitKind::Inference],
-            Kind::Lfq | Kind::Label => vec![
+            Kind::Lfq => vec![
                 UnitKind::Rescore,
                 UnitKind::Library,
                 UnitKind::Extract,
@@ -319,6 +317,16 @@ fn effective_mods(
     }
 }
 
+fn refuse_label(project: &str, why: &str, problems: &mut Problems) {
+    let e = format!(
+        "{project}: {why} (SILAC or dimethyl); a cohort makes no label ratios. Search the \
+         project by itself with --rescore, or exclude {project}"
+    );
+    if !problems.errors.contains(&e) {
+        problems.errors.push(e);
+    }
+}
+
 fn tag_mods(plex: &str) -> Result<[String; 2], String> {
     let label = crate::search::isobaric_label_of_plex(crate::cli::parse_plex(plex)?);
     let (tag, _) = label.tag();
@@ -455,24 +463,23 @@ fn resolve(
             let kind = if q.tmt.is_some() {
                 Kind::Tmt
             } else if q.label.is_some() {
-                Kind::Label
+                refuse_label(p, "the config sets quant.label", problems);
+                return None;
             } else if q.lfq == Some(true) {
                 Kind::Lfq
             } else {
                 Kind::Dda
             };
-            let sdrf_kind = match &s.quant {
-                Some(Quant::Lfq) => Kind::Lfq,
-                Some(Quant::Isobaric(_)) => Kind::Tmt,
-                Some(Quant::Label(_)) => Kind::Label,
-                None => Kind::Dda,
-            };
-            if s.quant.is_some() && sdrf_kind != kind {
+            let in_sdrf = s.quant.as_ref().map(|quant| match quant {
+                Quant::Lfq => Kind::Lfq.name(),
+                Quant::Isobaric(_) => Kind::Tmt.name(),
+                Quant::Label(_) => "label",
+            });
+            if let Some(in_sdrf) = in_sdrf.filter(|k| *k != kind.name()) {
                 problems.warnings.push(format!(
-                    "{p}: the config's quant section makes its runs {}, not the {} the label \
-                     column of {} gives",
+                    "{p}: the config's quant section makes its runs {}, not the {in_sdrf} the \
+                     label column of {} gives",
                     kind.name(),
-                    sdrf_kind.name(),
                     part.sdrf.display()
                 ));
             }
@@ -484,7 +491,9 @@ fn resolve(
                     (Kind::Tmt, Some(("--tmt".into(), Some(plex.clone()))))
                 }
                 Some(Quant::Label(spec)) => {
-                    (Kind::Label, Some(("--label".into(), Some(spec.clone()))))
+                    let why = format!("{} has the label channels {spec}", part.sdrf.display());
+                    refuse_label(p, &why, problems);
+                    return None;
                 }
                 None => (Kind::Dda, None),
             }
@@ -928,10 +937,7 @@ fn check_lfq_tol(keys: &[(Kind, String)], cfg: &RunConfig, problems: &mut Proble
     let Some(tol) = &cfg.quant.lfq_tol else {
         return;
     };
-    if !keys
-        .iter()
-        .any(|(k, _)| matches!(k, Kind::Lfq | Kind::Label))
-    {
+    if !keys.iter().any(|(k, _)| *k == Kind::Lfq) {
         return;
     }
     let checked =
@@ -1202,7 +1208,7 @@ fn part_files(
 }
 
 /// The search flags the plan sets for a run beyond its own settings, written once the run's
-/// group is final: `--quant-dir groups/<group>/quant` for label-free and labelled runs, the
+/// group is final: `--quant-dir groups/<group>/quant` for label-free runs, the
 /// shared `--index-cache-dir` (none when the config file sets `search.index_cache_dir` and the
 /// cohort section does not), and `--predict rt,ms2` unless the config file sets
 /// `rescoring.predict`.
@@ -1211,7 +1217,7 @@ fn plan_flags(r: &mut PlannedRun, cfg: &RunConfig, index_cache: Option<&Path>) {
         r.args.push(flag.to_string());
         r.args.push(v);
     };
-    if matches!(r.kind, Kind::Lfq | Kind::Label) {
+    if r.kind == Kind::Lfq {
         let quant = Path::new("groups").join(&r.group).join("quant");
         push("--quant-dir", quant.display().to_string());
     }

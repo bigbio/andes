@@ -601,38 +601,52 @@ fn lfq_runs_get_quant_dir() {
     }
 }
 
+fn labelled_sdrf(labels: [&str; 2], linker: &str) -> String {
+    let mut s = String::from(HEAD);
+    for (file, tolerance) in [("r1.raw", "10 ppm"), ("r2.raw", "20 ppm")] {
+        for label in labels {
+            s.push_str(&format!(
+                "\ns\t{file}\tNT=Trypsin;AC=MS:1001251\t\
+                 NT=Label:13C(6);TA=K,R;MT=Variable;PP=Anywhere\t{tolerance}\t{label}\t{linker}"
+            ));
+        }
+    }
+    s
+}
+
 #[test]
-fn label_runs_get_quant_dir() {
+fn a_project_with_label_channels_is_a_planning_error() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
-    let mut text = String::from(HEAD);
-    for label in ["SILAC light", "SILAC heavy"] {
-        text.push_str(&format!(
-            "\ns\tr1.raw\tNT=Trypsin;AC=MS:1001251\t\
-             NT=Label:13C(6);TA=K,R;MT=Variable;PP=Anywhere\t10 ppm\t{label}\t"
-        ));
-    }
-    write(d, "a.sdrf.tsv", &text);
     write(d, "r1.raw", "spectra");
-    let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
-    let p = plan(&cfg(sdrfs), d).unwrap();
-    assert_eq!(p.groups[0].kind, Kind::Label);
+    write(d, "r2.raw", "spectra");
+    let planned = |text: &str, quant: &str| {
+        write(d, "a.sdrf.tsv", text);
+        let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+        plan(&cfg(&format!("{quant}{sdrfs}")), d)
+    };
+    let silac = labelled_sdrf(["SILAC light", "SILAC heavy"], "");
+    let dimethyl = labelled_sdrf(["DIMETHYL0", "DIMETHYL4"], "");
+    let label_free = sdrf(&[("r1.raw", "10 ppm", "")]);
+    for (text, quant) in [
+        (&silac, ""),
+        (&dimethyl, ""),
+        (&label_free, "quant: {label: \"[][Lys8,Arg10]\"}\n"),
+    ] {
+        let e = planned(text, quant).unwrap_err().errors;
+        assert_eq!(e.len(), 1, "one error for a project of two parts: {e:?}");
+        assert!(
+            e[0].starts_with("A:") && e[0].contains("label ratios") && e[0].contains("exclude A"),
+            "{e:?}"
+        );
+    }
+    let lfq = planned(&silac, "quant: {lfq: true}\n").unwrap();
+    assert_eq!(lfq.groups[0].kind, Kind::Lfq, "the config asks for it");
+    let xl = planned(&labelled_sdrf(["SILAC light", "SILAC heavy"], DSSO), "").unwrap();
     assert_eq!(
-        p.groups[0].stages,
-        ["rescore", "library", "extract", "lfq-finalize"]
-    );
-    assert_eq!(
-        flag(&p.runs[0], "--quant-dir").map(Path::new),
-        Some(Path::new("groups/label/quant"))
-    );
-
-    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-    let yaml = format!("quant: {{label: \"[][Lys8,Arg10]\"}}\n{sdrfs}");
-    let p = plan(&cfg(&yaml), d).unwrap();
-    assert_eq!(p.groups[0].kind, Kind::Label);
-    assert_eq!(
-        flag(&p.runs[0], "--quant-dir").map(Path::new),
-        Some(Path::new("groups/label/quant"))
+        xl.groups[0].kind,
+        Kind::Xl,
+        "its tables are not label ratios"
     );
 }
 
@@ -982,19 +996,12 @@ fn a_dalton_lfq_tolerance_is_an_error_of_a_cohort_that_transfers_quantities() {
             d,
         )
     };
-    let labelled = r#"label: "[][Lys8,Arg10]", lfq_tol"#;
-    for quant in ["lfq_tol: 0.02da", &format!("{labelled}: 0.02da")] {
-        let e = planned(quant).unwrap_err().errors;
-        assert!(
-            e.len() == 1 && e[0].contains("quant.lfq_tol") && e[0].contains("ppm"),
-            "{quant}: {e:?}"
-        );
-    }
-    for quant in [
-        "lfq_tol: 8ppm",
-        &format!("{labelled}: 8ppm"),
-        "lfq: false, lfq_tol: 0.02da",
-    ] {
+    let e = planned("lfq_tol: 0.02da").unwrap_err().errors;
+    assert!(
+        e.len() == 1 && e[0].contains("quant.lfq_tol") && e[0].contains("ppm"),
+        "{e:?}"
+    );
+    for quant in ["lfq_tol: 8ppm", "lfq: false, lfq_tol: 0.02da"] {
         assert!(planned(quant).is_ok(), "{quant}");
     }
 }

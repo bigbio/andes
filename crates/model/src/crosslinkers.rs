@@ -458,34 +458,48 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 39, "UNIMOD-backed masses checked");
+        assert_eq!(checked, 40, "UNIMOD-backed masses checked");
     }
 
-    /// PhoX's ammonia monolink is the one part of the table that deliberately disagrees with a
-    /// UNIMOD record. An NHS ester quenched by ammonia gains NH3 over the intact bridge, the
-    /// relation UNIMOD's own DSS, DSSO and BuUrBu records hold to; `Xlink:DSPP[226]` gains one
-    /// hydrogen less. Should UNIMOD correct the record, this test fails and the part can be
-    /// linked like the other three.
+    /// A monolink quenched by ammonia gains NH3 over the intact bridge, and one quenched by water
+    /// gains H2O. The bundled `Xlink:DSPP[226]` gains one hydrogen less than NH3, which
+    /// `resources/unimod_corrections.tsv` corrects; this checks the relation holds for PhoX and
+    /// for the reagents UNIMOD already had right, so the correction is read through the same path
+    /// the search uses.
     #[test]
-    fn the_phox_ammonia_monolink_departs_from_unimod_by_one_hydrogen() {
-        let reagent = table()
-            .reagents
-            .iter()
-            .find(|r| r.name == "PhoX")
-            .expect("PhoX reagent");
-        let ammonia = parts(reagent)
-            .find(|p| p.name == "ammonia")
-            .expect("ammonia monolink");
-        assert!(ammonia.unimod.is_none(), "the part must stay unlinked");
-        let intact = mass_of(&reagent.intact);
-        let ours = mass_of(ammonia);
-        assert!((ours - (intact + crate::mass::N + 3.0 * crate::mass::H)).abs() < 2e-5);
-        let record = db()
-            .resolve("Xlink:DSPP[226]")
-            .ok()
-            .flatten()
-            .expect("UNIMOD record");
-        assert!((ours - record.mono_mass - crate::mass::H).abs() < 2e-5);
+    fn quenched_monolinks_gain_water_or_ammonia_over_the_intact_bridge() {
+        use crate::mass::{H, H2O, N};
+        for name in ["PhoX", "DSS", "DSSO", "DSBU"] {
+            let reagent = table()
+                .reagents
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap_or_else(|| panic!("{name} reagent"));
+            let intact = mass_of(&reagent.intact);
+            for part in &reagent.monolinks {
+                let Some(gain) = (match part.name.as_str() {
+                    "water" => Some(H2O),
+                    "ammonia" => Some(N + 3.0 * H),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                assert!(
+                    (mass_of(part) - (intact + gain)).abs() < 2e-5,
+                    "{name} {}: {} vs intact {intact} plus {gain}",
+                    part.name,
+                    mass_of(part)
+                );
+                let record = part.unimod.as_deref().expect("a linked record");
+                let rec = db().resolve(record).ok().flatten().expect(record);
+                assert!(
+                    (rec.mono_mass - mass_of(part)).abs() < 2e-5,
+                    "{name} {}: UNIMOD {record} gives {}",
+                    part.name,
+                    rec.mono_mass
+                );
+            }
+        }
     }
 
     #[test]
@@ -507,10 +521,6 @@ mod tests {
                 "free monolink other than the quenched forms",
             ),
             ("Xlink:SMCC[321]", "monolink quenched by an amine reagent"),
-            (
-                "Xlink:DSPP[226]",
-                "ammonia monolink one hydrogen short of intact + NH3; PhoX keeps the XLMOD composition",
-            ),
         ];
         let db = db();
         for acc in 1..=3000 {
@@ -671,8 +681,11 @@ mod tests {
             ("Xlink:DSPP[331]", "UNIMOD:2060")
         );
         let m = monolink(db, "PhoX:ammonia").unwrap();
-        assert_eq!(m.name, "PhoX:ammonia");
-        assert!(m.accession.is_empty());
+        assert_eq!(
+            (m.name.as_str(), m.accession.as_str()),
+            ("Xlink:DSPP[226]", "UNIMOD:2061")
+        );
+        assert!((m.mono_mass - 226.998_359).abs() < 1e-5);
         let m = monolink(db, "BS3:water").unwrap();
         assert_eq!(
             (m.name.as_str(), m.accession.as_str()),

@@ -13,6 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OBO = ROOT / "resources" / "unimod.obo"
+CORRECTIONS = ROOT / "resources" / "unimod_corrections.tsv"
+ATOMS = {"H": 1.00782503223, "C": 12.0, "N": 14.00307400443, "O": 15.99491461957,
+         "S": 31.9720711744, "P": 30.97376199842, "Si": 27.97692653465}
 NOVO = ROOT / "crates" / "onnx-infer" / "src" / "novo"
 DELTAS = NOVO / "deltas.tsv"
 VOCAB = NOVO / "vocab.tsv"
@@ -41,8 +44,42 @@ def read_obo(path: Path = OBO) -> dict[int, float]:
     return out
 
 
+def composition_mass(text: str) -> float | None:
+    """Monoisotopic mass of a UNIMOD composition, or None when an atom has no mass here."""
+    total = 0.0
+    for token in text.split():
+        symbol, _, count = token.partition("(")
+        if symbol not in ATOMS:
+            return None
+        total += ATOMS[symbol] * (int(count.rstrip(")")) if count else 1)
+    return total
+
+
+def read_corrections(path: Path = CORRECTIONS) -> dict[int, float]:
+    """Unimod id to the mass of the composition andes uses in place of the bundled one."""
+    out: dict[int, float] = {}
+    for line in Path(path).read_text().splitlines():
+        line = line.split("#")[0].strip()
+        fields = line.split("\t")
+        if len(fields) < 2 or not fields[0].startswith("UNIMOD:"):
+            continue
+        mass = composition_mass(fields[1].strip())
+        if mass is not None:
+            out[int(fields[0].removeprefix("UNIMOD:"))] = mass
+    return out
+
+
+def masses() -> dict[int, float]:
+    """The bundled monoisotopic masses with `resources/unimod_corrections.tsv` applied."""
+    table = read_obo()
+    for ident, mass in read_corrections().items():
+        if ident in table:
+            table[ident] = mass
+    return table
+
+
 def deltas_text() -> str:
-    rows = [f"{i}\t{bin_of(m)}" for i, m in sorted(read_obo().items())]
+    rows = [f"{i}\t{bin_of(m)}" for i, m in sorted(masses().items())]
     return "id\tbin\n" + "\n".join(rows) + "\n"
 
 

@@ -6,6 +6,21 @@ def test_committed_table_matches_the_unimod_file():
     assert deltas.DELTAS.read_text() == deltas.deltas_text()
 
 
+def test_corrections_reach_the_delta_bins():
+    """A corrected composition must move the bin, or the models keep the bundled mass."""
+    corrections = deltas.read_corrections()
+    assert corrections, "no corrections read"
+    bundled = deltas.read_obo()
+    applied = deltas.masses()
+    for ident, mass in corrections.items():
+        assert ident in bundled, f"UNIMOD:{ident} is not in the bundled table"
+        assert applied[ident] == mass
+    # UNIMOD:2061 is one hydrogen short upstream, which moves its bin from 226 to 227
+    assert deltas.bin_of(bundled[2061]) == 226
+    assert deltas.bin_of(applied[2061]) == 227
+    assert vocab.deltas()[2061] == 227
+
+
 def test_committed_vocabulary_holds_the_delta_tokens_of_the_range_and_the_fallback():
     lines = deltas.VOCAB.read_text().splitlines()
     got = [line.split("\t")[0] for line in lines if "\tdelta\t" in line]

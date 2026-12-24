@@ -1,0 +1,6 @@
+# Compositions andes uses in place of the ones in resources/unimod.obo, read after it:
+# <UNIMOD accession><TAB><composition><TAB><reason>. The monoisotopic mass is recomputed
+# from the composition given here, so the two cannot disagree. Keep this file short: a row
+# belongs here only when the bundled record contradicts the chemistry and a reference that
+# can be checked, not when andes merely prefers another value.
+UNIMOD:2061	H(6) C(8) N O(5) P	Xlink:DSPP[226], the ammonia-quenched PhoX monolink: an NHS ester quenched by ammonia gains NH3 over the intact bridge, the relation UNIMOD's own DSS, DSSO and BuUrBu monolinks hold to; the record gains one hydrogen less. XLMOD:02258 and Steigenberger et al. 2019, ACS Cent Sci 5:1514.

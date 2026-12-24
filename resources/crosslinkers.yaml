@@ -178,9 +178,9 @@
   intact: {unimod: "Xlink:DSPP[210]", composition: H(3) C(8) O(5) P}
   monolinks:
     - {name: water, unimod: "Xlink:DSPP[228]", composition: H(5) C(8) O(6) P}
-    - {name: ammonia, composition: H(6) C(8) N O(5) P}
+    - {name: ammonia, unimod: "Xlink:DSPP[226]", composition: H(6) C(8) N O(5) P}
     - {name: tris, unimod: "Xlink:DSPP[331]", composition: H(14) C(12) N O(8) P}
-  source: "Steigenberger et al. 2019, ACS Cent Sci 5:1514; XLMOD; UNIMOD (the ammonia monolink keeps the XLMOD composition: UNIMOD:2061 Xlink:DSPP[226] is one hydrogen short of intact + NH3, the relation its own DSS, DSSO and BuUrBu records hold to)"
+  source: "Steigenberger et al. 2019, ACS Cent Sci 5:1514; XLMOD; UNIMOD (the ammonia monolink's composition is corrected in resources/unimod_corrections.tsv)"
 
 - name: DMP
   xlmod: [XLMOD:02139]

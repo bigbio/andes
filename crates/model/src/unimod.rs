@@ -360,6 +360,34 @@ impl UnimodDb {
         self
     }
 
+    /// Replaces the composition of the named records and recomputes their monoisotopic mass from
+    /// it, so a record whose bundled composition contradicts the chemistry can be corrected
+    /// without editing the table andes redistributes. A row naming an accession the table lacks,
+    /// or a composition whose atoms have no mass constant, is skipped;
+    /// `every_correction_applies_to_a_record` fails the build when that happens.
+    pub fn with_corrections(mut self, text: &str) -> Self {
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            let mut fields = line.split('\t');
+            let (Some(accession), Some(composition)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            let accession = accession.trim();
+            let Some(entry) = self.by_accession.get_mut(accession) else {
+                continue;
+            };
+            let Ok(parsed) = Composition::parse(composition.trim()) else {
+                continue;
+            };
+            let Some(mass) = parsed.mono_mass() else {
+                continue;
+            };
+            entry.mono_mass = mass;
+            self.compositions.insert(accession.to_string(), parsed);
+        }
+        self
+    }
+
     pub fn resolve_alias(&self, token: &str) -> Option<&UnimodMod> {
         let t = token.trim();
         self.aliases
@@ -476,6 +504,10 @@ pub fn bundled() -> &'static UnimodDb {
         let db = match std::fs::read_to_string(bundled_path("unimod.obo")) {
             Ok(text) => UnimodDb::parse_obo(&text),
             Err(_) => UnimodDb::default(),
+        };
+        let db = match std::fs::read_to_string(bundled_path("unimod_corrections.tsv")) {
+            Ok(text) => db.with_corrections(&text),
+            Err(_) => db,
         };
         match std::fs::read_to_string(bundled_path("unimod_aliases.tsv")) {
             Ok(text) => db.with_aliases(&text),
@@ -654,6 +686,47 @@ xref: delta_mono_mass "2.0"
         let tag = Composition::parse("H(70) C(42) N(8) O(11) Si S").unwrap();
         assert_eq!(tag.count("Si"), 1);
         assert!((tag.mono_mass().unwrap() - 922.465403).abs() < 1e-5);
+    }
+
+    /// Every row of `unimod_corrections.tsv` must name a record the table holds and carry a
+    /// composition whose mass the constants can compute, or the correction is dropped and the
+    /// bundled value is used again without a word. A refresh that renumbers or withdraws a
+    /// corrected record fails here.
+    #[test]
+    fn every_correction_applies_to_a_record() {
+        let text = std::fs::read_to_string(bundled_path("unimod_corrections.tsv"))
+            .expect("bundled corrections file");
+        let db = bundled();
+        let mut rows = 0;
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            let mut fields = line.split('\t');
+            let (Some(accession), Some(composition), reason) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            rows += 1;
+            let wanted = Composition::parse(composition.trim())
+                .unwrap_or_else(|e| panic!("{accession}: {e}"));
+            let mass = wanted
+                .mono_mass()
+                .unwrap_or_else(|| panic!("{accession}: composition has no mass"));
+            let rec = db
+                .by_accession(accession.trim())
+                .unwrap_or_else(|| panic!("{accession}: no such record"));
+            assert!(
+                (rec.mono_mass - mass).abs() < 1e-9,
+                "{accession}: correction not applied ({} vs {mass})",
+                rec.mono_mass
+            );
+            assert_eq!(db.composition(accession.trim()), Some(&wanted));
+            assert!(
+                reason.is_some_and(|r| !r.trim().is_empty()),
+                "{accession}: a correction needs a reason"
+            );
+        }
+        assert!(rows > 0, "no corrections read");
     }
 
     #[test]

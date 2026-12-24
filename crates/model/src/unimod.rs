@@ -81,10 +81,10 @@ const COMPOSITION_UNITS: [(&str, &[(&str, i32)]); 13] = [
 
 /// Atom symbols of `delta_composition`: the elements and the labelled isotopes (`13C`, `15N`, `2H`,
 /// `18O`) that Unimod writes as separate symbols.
-const COMPOSITION_ATOMS: [&str; 34] = [
+const COMPOSITION_ATOMS: [&str; 35] = [
     "H", "C", "N", "O", "S", "P", "13C", "15N", "2H", "18O", "Na", "K", "Se", "Br", "Cl", "I", "F",
     "Fe", "Mo", "Cu", "B", "Hg", "As", "Li", "Ca", "Ni", "Zn", "Ag", "Mg", "Al", "Au", "Pt", "Co",
-    "Mn",
+    "Mn", "Si",
 ];
 
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
@@ -164,6 +164,7 @@ impl Composition {
                 "18O" => mass::O18,
                 "S" => mass::S,
                 "P" => mass::P,
+                "Si" => mass::SI,
                 _ => return None,
             };
             total += atom * f64::from(n);
@@ -352,8 +353,37 @@ impl UnimodDb {
             };
             let (alias, accession) = (alias.trim(), accession.trim());
             if !alias.is_empty() && self.by_accession.contains_key(accession) {
-                self.aliases.push((alias.to_string(), accession.to_string()));
+                self.aliases
+                    .push((alias.to_string(), accession.to_string()));
             }
+        }
+        self
+    }
+
+    /// Replaces the composition of the named records and recomputes their monoisotopic mass from
+    /// it, so a record whose bundled composition contradicts the chemistry can be corrected
+    /// without editing the table andes redistributes. A row naming an accession the table lacks,
+    /// or a composition whose atoms have no mass constant, is skipped;
+    /// `every_correction_applies_to_a_record` fails the build when that happens.
+    pub fn with_corrections(mut self, text: &str) -> Self {
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            let mut fields = line.split('\t');
+            let (Some(accession), Some(composition)) = (fields.next(), fields.next()) else {
+                continue;
+            };
+            let accession = accession.trim();
+            let Some(entry) = self.by_accession.get_mut(accession) else {
+                continue;
+            };
+            let Ok(parsed) = Composition::parse(composition.trim()) else {
+                continue;
+            };
+            let Some(mass) = parsed.mono_mass() else {
+                continue;
+            };
+            entry.mono_mass = mass;
+            self.compositions.insert(accession.to_string(), parsed);
         }
         self
     }
@@ -474,6 +504,10 @@ pub fn bundled() -> &'static UnimodDb {
         let db = match std::fs::read_to_string(bundled_path("unimod.obo")) {
             Ok(text) => UnimodDb::parse_obo(&text),
             Err(_) => UnimodDb::default(),
+        };
+        let db = match std::fs::read_to_string(bundled_path("unimod_corrections.tsv")) {
+            Ok(text) => db.with_corrections(&text),
+            Err(_) => db,
         };
         match std::fs::read_to_string(bundled_path("unimod_aliases.tsv")) {
             Ok(text) => db.with_aliases(&text),
@@ -625,7 +659,10 @@ xref: delta_mono_mass "2.0"
         let atoms: Vec<_> = g.iter().collect();
         assert_eq!(atoms, vec![("C", 22), ("H", 36), ("N", 2), ("O", 15)]);
         // a count that cancels leaves no entry
-        assert_eq!(Composition::parse("H(2) H(-2) O").unwrap().iter().count(), 1);
+        assert_eq!(
+            Composition::parse("H(2) H(-2) O").unwrap().iter().count(),
+            1
+        );
         assert_eq!(Composition::parse("").unwrap(), Composition::default());
     }
 
@@ -637,6 +674,59 @@ xref: delta_mono_mass "2.0"
         assert!((gg.mono_mass().unwrap() - 114.042927).abs() < 1e-5);
         // an atom without a constant in `mass` gives no mass
         assert_eq!(Composition::parse("H(-1) Na").unwrap().mono_mass(), None);
+    }
+
+    /// Silicon appears in one Unimod term, the DADPS biotin tag (UNIMOD:2052), whose composition
+    /// Unimod gives as `H(70) C(42) N(8) O(11) Si S` against a delta mass of 922.465403 Da. Summed
+    /// from the NIST constants that is
+    /// 70(1.00782503223) + 42(12) + 8(14.00307400443) + 11(15.99491461957) + 27.97692653465
+    /// + 31.9720711744 = 922.4654007 Da.
+    #[test]
+    fn silicon_composition_reproduces_the_dadps_tag_mass() {
+        let tag = Composition::parse("H(70) C(42) N(8) O(11) Si S").unwrap();
+        assert_eq!(tag.count("Si"), 1);
+        assert!((tag.mono_mass().unwrap() - 922.465403).abs() < 1e-5);
+    }
+
+    /// Every row of `unimod_corrections.tsv` must name a record the table holds and carry a
+    /// composition whose mass the constants can compute, or the correction is dropped and the
+    /// bundled value is used again without a word. A refresh that renumbers or withdraws a
+    /// corrected record fails here.
+    #[test]
+    fn every_correction_applies_to_a_record() {
+        let text = std::fs::read_to_string(bundled_path("unimod_corrections.tsv"))
+            .expect("bundled corrections file");
+        let db = bundled();
+        let mut rows = 0;
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            let mut fields = line.split('\t');
+            let (Some(accession), Some(composition), reason) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            rows += 1;
+            let wanted = Composition::parse(composition.trim())
+                .unwrap_or_else(|e| panic!("{accession}: {e}"));
+            let mass = wanted
+                .mono_mass()
+                .unwrap_or_else(|| panic!("{accession}: composition has no mass"));
+            let rec = db
+                .by_accession(accession.trim())
+                .unwrap_or_else(|| panic!("{accession}: no such record"));
+            assert!(
+                (rec.mono_mass - mass).abs() < 1e-9,
+                "{accession}: correction not applied ({} vs {mass})",
+                rec.mono_mass
+            );
+            assert_eq!(db.composition(accession.trim()), Some(&wanted));
+            assert!(
+                reason.is_some_and(|r| !r.trim().is_empty()),
+                "{accession}: a correction needs a reason"
+            );
+        }
+        assert!(rows > 0, "no corrections read");
     }
 
     #[test]
@@ -690,6 +780,9 @@ xref: delta_mono_mass "2.0"
             }
         }
         assert!(checked > 1400, "only {checked} terms checked");
-        assert!(no_constant < 100, "{no_constant} terms have an atom without a constant");
+        assert!(
+            no_constant < 100,
+            "{no_constant} terms have an atom without a constant"
+        );
     }
 }

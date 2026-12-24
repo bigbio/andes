@@ -1,7 +1,10 @@
 //! Applying a run config file to the search arguments: one function per config section,
 //! each key applied unless the command line set it, then range checks on the result.
 
+use std::path::Path;
+
 use super::*;
+use crate::strategy::stages::{parse_strategy_in, Def, Strategy};
 
 pub fn apply(
     mut cfg: RunConfig,
@@ -288,19 +291,23 @@ fn apply_strategy(
     if cli_set(c.m, "strategy") {
         return Ok(());
     }
-    let parsed = match value {
-        serde_yaml::Value::String(s) => crate::strategy::stages::parse_strategy(&s)?,
-        other => {
-            let def: crate::strategy::stages::Def = serde_yaml::from_value(other)
-                .map_err(|e| format!("--config parse error in `strategy`: {e}"))?;
-            let parsed = def.resolve("in --config")?;
-            parsed.check_runnable()?;
-            parsed
-        }
-    };
+    let parsed = strategy_of(value, Path::new(""))?;
     c.src.record_config("strategy", c.written);
     c.args.strategy = parsed;
     Ok(())
+}
+
+pub(crate) fn strategy_of(value: serde_yaml::Value, dir: &Path) -> Result<Strategy, String> {
+    match value {
+        serde_yaml::Value::String(s) => parse_strategy_in(dir, &s),
+        other => {
+            let def: Def = serde_yaml::from_value(other)
+                .map_err(|e| format!("--config parse error in `strategy`: {e}"))?;
+            let parsed = def.resolve("in --config")?;
+            parsed.check_runnable()?;
+            Ok(parsed)
+        }
+    }
 }
 
 /// Applies the config file's rescoring and FDR settings to the search arguments not set on the command line.

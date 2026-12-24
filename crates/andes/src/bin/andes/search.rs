@@ -37,7 +37,7 @@ use outputs::{
 };
 use rescored::{refine_rescored, RescoredInputs};
 pub(crate) use rescoring::engine_memory;
-pub(crate) use resolve::{check_decoy_digest, check_open_search};
+pub(crate) use resolve::{check_decoy_digest, check_open_search, isobaric_label_of_plex};
 use resolve::{
     check_flag_combinations, detect_inputs, load_search_database, log_resolved_parameters,
     prepare_run, resolve_scoring_model, resolve_search_params, ResolvedSearch, RunInputs, RunPaths,

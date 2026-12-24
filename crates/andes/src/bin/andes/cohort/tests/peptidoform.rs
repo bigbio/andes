@@ -2,6 +2,8 @@ use super::*;
 use crate::cohort::class::FractionClass;
 use crate::cohort::Mods;
 
+use model::{AminoAcidSetBuilder, Terminus};
+
 fn mods(fixed: &str, variable: &str) -> ProjectMods {
     let items = |s: &str| crate::cohort::mod_items(s);
     ProjectMods::new(&Mods {
@@ -143,4 +145,65 @@ fn a_mass_with_two_placements_keys_the_residue_modification() {
     assert!(FractionClass::Acetyl.carries(&f));
     let plain = decompose("K.K+346.21771LHEESK+304.20715PDLTAALR.D", &acetyl()).unwrap();
     assert!(!plain.ambiguous);
+}
+
+#[test]
+fn two_fixed_modifications_of_one_residue_are_one_token() {
+    let m = mods("Label:13C(6) (K), TMTpro (K)", "Oxidation (M)");
+    let f = decompose("K.PEPK+310.22728.L", &m).unwrap();
+    assert!(!f.ambiguous);
+    assert_eq!(f.key(), "PEPK[UNIMOD:188]", "6.02013 + 304.20715");
+}
+
+#[test]
+fn a_fixed_protein_terminal_modification_is_only_on_protein_termini() {
+    let m = mods("Acetyl (Protein N-term)", "Oxidation (M)");
+    assert_eq!(
+        decompose("K.M+15.99492PEPR.L", &m).unwrap().key(),
+        "M[UNIMOD:35]PEPR"
+    );
+    assert_eq!(
+        decompose("_.M+58.00548PEPR.L", &m).unwrap().key(),
+        "[UNIMOD:1]-M[UNIMOD:35]PEPR",
+        "42.01057 + 15.99492"
+    );
+}
+
+#[test]
+fn every_modified_residue_of_the_search_is_the_sum_of_its_modifications() {
+    let project = mods(
+        "Carbamidomethyl (C), Label:13C(6) (K), TMTpro (K), TMTpro (N-term), \
+         Acetyl (Protein N-term)",
+        "Oxidation (M), Phospho (STY), Amidated (C-term), Methyl (Protein C-term)",
+    );
+    let set = AminoAcidSetBuilder::new_standard()
+        .add_mods(project.all().to_vec())
+        .build()
+        .unwrap();
+    let mut checked = 0;
+    for &residue in b"ACDEFGHIKLMNPQRSTVWY" {
+        for n in Terminus::ALL {
+            for c in Terminus::ALL {
+                for aa in set.forms(residue, n, c) {
+                    let Some(m) = aa.mod_ else { continue };
+                    let before = if n == Terminus::No { "G" } else { "" };
+                    let after = if c == Terminus::No { "G" } else { "" };
+                    let peptide = format!("{before}{}{:+.5}{after}", residue as char, m.mass_delta);
+                    let form = decompose(&peptide, &project)
+                        .unwrap_or_else(|e| panic!("{n:?} {c:?} {}: {e}", m.name));
+                    let mut found: Vec<String> = form.sites.iter().map(|s| s.id.clone()).collect();
+                    let mut searched: Vec<String> = match set.stack_parts(m) {
+                        Some(parts) => parts.iter().map(|p| mod_id(p)).collect(),
+                        None => vec![mod_id(m)],
+                    };
+                    found.sort();
+                    searched.sort();
+                    assert_eq!(found, searched, "{peptide} {n:?} {c:?}");
+                    assert!(!form.ambiguous, "{peptide} {n:?} {c:?}");
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 200, "{checked}");
 }

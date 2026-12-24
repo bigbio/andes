@@ -1858,7 +1858,8 @@ shares (database, charge, decoys, FDR).
   `Name (sites)` labels, wherever they are set: an override, the config's
   `search.fixed_mods` / `search.variable_mods` (a map item as its name, else its mass, and its
   sites), the SDRF, else the search defaults (`Carbamidomethyl (C)`; `Oxidation (M)`,
-  `Acetyl (Protein N-term)`). Readers of the plan take the modifications from `mods`, never
+  `Acetyl (Protein N-term)`). A `tmt` run without a fixed list also has the tag the search
+  then adds, on K and the peptide N-terminus. Readers of the plan take the modifications from `mods`, never
   from `args`. A modification list is split at the commas outside parentheses, with or
   without a space after them, as `--fixed-mods` reads it.
   The plan adds to every run `--index-cache-dir` (`cohort.index_cache_dir`, default `index`
@@ -1931,7 +1932,10 @@ shares (database, charge, decoys, FDR).
   (decoys + 1) / targets, made monotone. A project's fraction class is `phospho` (Phospho,
   Unimod 21, variable on S/T/Y), `acetyl` (Acetyl on K), `ubiquityl` (GlyGly on K) or
   `global`, from its variable modifications; `ptyr` and any other choice are set with
-  `cohort.overrides` `class`, and two classes in one project are an error. Each project's
+  `cohort.overrides` `class`, and two classes in one project are an error. The peptidoforms
+  are read from the modifications in the plan's `mods`, with their Unimod masses. A
+  modification to which the config gives another mass, or only a mass, is an error in this
+  mode, and so is a `strategy` with a `chemistry` stage, which finds others. Each project's
   rows are written again as `<project>.cohort.target.psms.txt` and `.cohort.decoy.psms.txt`
   with q = the larger of its own q and its peptidoform's and score = -log10(PEP), and
   `groups/<group>/<group>.cohort.fdr.tsv` counts the target and decoy peptidoforms per
@@ -1949,8 +1953,8 @@ shares (database, charge, decoys, FDR).
   sets `search.dia: true`, once per project (analyse DIA projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
   crosslinker accessions, a key given twice in one cell, overrides or exclusions naming a
   project not listed, invalid override values or SDRF precursor tolerances, a `quant.lfq_tol` in
-  Da with an `lfq` or `label` group, a `rescoring.psm_fdr` above `cohort.candidate_fdr` with
-  `fdr: dataset`, duplicate run names
+  Da with an `lfq` or `label` group, a `rescoring.psm_fdr` above `cohort.candidate_fdr` or
+  a `chemistry` stage with `fdr: dataset`, duplicate run names
   and empty data files (an interrupted download) are errors; every missing data file is listed; an SDRF that splits into several settings groups,
   or that gives no precursor tolerance, is a warning.
 

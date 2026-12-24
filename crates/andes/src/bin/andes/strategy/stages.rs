@@ -522,9 +522,13 @@ pub(crate) fn read(path: &Path) -> Result<Strategy, String> {
 
 /// `--strategy`: a preset name or a strategy file this release can run.
 pub(crate) fn parse_strategy(s: &str) -> Result<Strategy, String> {
+    parse_strategy_in(Path::new(""), s)
+}
+
+pub(crate) fn parse_strategy_in(dir: &Path, s: &str) -> Result<Strategy, String> {
     let strategy = match preset(s.trim()) {
         Some(p) => p,
-        None => read(Path::new(s))?,
+        None => read(&dir.join(s))?,
     };
     strategy.check_runnable()?;
     Ok(strategy)

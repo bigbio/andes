@@ -998,3 +998,111 @@ fn a_dalton_lfq_tolerance_is_an_error_of_a_cohort_that_transfers_quantities() {
         assert!(planned(quant).is_ok(), "{quant}");
     }
 }
+
+#[test]
+fn a_tmt_run_without_a_fixed_list_records_the_tag_the_search_adds() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "r1.raw", "spectra");
+    let no_modifications = sdrf(&[("r1.raw", "10 ppm", "")])
+        .replace("label free sample", "TMT126")
+        .replace("\tcomment[modification parameters]", "")
+        .replace("\tNT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed", "");
+    write(d, "a.sdrf.tsv", &no_modifications);
+    let fixed = |config: &str| {
+        let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+        let p = plan(&cfg(&format!("{config}{sdrfs}")), d).unwrap();
+        assert_eq!(flag(&p.runs[0], "--fixed-mods"), None, "the search adds it");
+        p.runs[0].mods.fixed.clone()
+    };
+    let with_tag = |tag: &str| {
+        [
+            "Carbamidomethyl (C)".to_string(),
+            format!("{tag} (K)"),
+            format!("{tag} (N-term)"),
+        ]
+    };
+    assert_eq!(fixed(""), with_tag("TMT6plex"));
+    assert_eq!(fixed("quant: {tmt: tmt16}\n"), with_tag("TMTpro"));
+    assert_eq!(
+        fixed("search: {fixed_mods: [\"Carbamidomethyl (C)\"]}\n"),
+        ["Carbamidomethyl (C)"],
+        "the search adds no tag to a list"
+    );
+}
+
+#[test]
+fn a_chemistry_stage_is_an_error_of_dataset_fdr() {
+    let planned = |extra: &str| {
+        tmt_projects(
+            &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"])],
+            extra,
+        )
+        .1
+    };
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let file = write(d, "s.yaml", "strategy: {stages: [main, chemistry]}\n");
+    let written = "strategy: {stages: [main, chemistry]}\n".to_string();
+    for strategy in [written.clone(), format!("strategy: {}\n", file.display())] {
+        let e = planned(&format!("  fdr: dataset\n{strategy}"))
+            .unwrap_err()
+            .errors;
+        assert!(
+            e.len() == 1 && e[0].contains("chemistry") && e[0].contains("cohort.fdr: dataset"),
+            "{e:?}"
+        );
+    }
+    for allowed in [&written, "  fdr: dataset\nstrategy: advanced\n"] {
+        assert!(planned(allowed).is_ok(), "{allowed}");
+    }
+}
+
+#[test]
+fn a_config_mass_that_is_not_the_names_is_an_error_of_dataset_fdr() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let tmt = sdrf(&[("r1.raw", "10 ppm", "")]).replace("label free sample", "TMT126");
+    write(d, "a.sdrf.tsv", &tmt);
+    write(d, "r1.raw", "spectra");
+    let planned = |fdr: &str, mass: &str| {
+        plan(
+            &cfg(&format!(
+                "search:\n  variable_mods:\n    - {{name: Deamidated, mass: {mass}, sites: NQ}}\n\
+                 cohort:\n  fdr: {fdr}\n  sdrfs:\n    - {{project: A, sdrf: a.sdrf.tsv}}\n"
+            )),
+            d,
+        )
+        .map_err(|e| e.errors)
+    };
+    for (fdr, mass) in [("dataset", "0.984"), ("pooled", "0.98")] {
+        assert!(planned(fdr, mass).is_ok(), "{fdr} {mass}");
+    }
+    let e = planned("dataset", "0.98").unwrap_err();
+    assert!(e.len() == 1 && e[0].contains("+0.98 (NQ)"), "{e:?}");
+}
+
+#[test]
+fn a_strategy_file_is_read_from_the_folder_of_the_config() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let tmt = sdrf(&[("r1.raw", "10 ppm", "")]).replace("label free sample", "TMT126");
+    write(d, "a.sdrf.tsv", &tmt);
+    write(d, "r1.raw", "spectra");
+    write(d, "s.yaml", "strategy: {stages: [main, chemistry]}\n");
+    let planned = |strategy: &str| {
+        plan(
+            &cfg(&format!(
+                "strategy: {strategy}\ncohort:\n  fdr: dataset\n  sdrfs:\n    \
+                 - {{project: A, sdrf: a.sdrf.tsv}}\n"
+            )),
+            d,
+        )
+        .unwrap_err()
+        .errors
+    };
+    let e = planned("s.yaml");
+    assert!(e.len() == 1 && e[0].contains("chemistry"), "{e:?}");
+    let e = planned("missing.yaml");
+    assert!(e.len() == 1 && e[0].contains("missing.yaml"), "{e:?}");
+}

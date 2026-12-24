@@ -7,7 +7,7 @@ use super::Mods;
 
 /// Largest difference between a mass token and the modification masses it is explained by.
 /// Tokens carry 5 decimals, so rounding stays below 1e-5 Da per modification.
-const MASS_MATCH_DA: f64 = 0.001;
+pub(super) const MASS_MATCH_DA: f64 = 0.001;
 
 /// Unimod accessions of the isobaric labels (TMT6/10/11plex, TMTpro, iTRAQ4plex,
 /// iTRAQ8plex), left out of a peptidoform's key.
@@ -121,17 +121,23 @@ pub fn strip_flanks(peptide: &str) -> &str {
 }
 
 /// One explanation of a mass token: its residue, N-terminal and C-terminal modifications.
-type Explanation<'a> = [Option<&'a Modification>; 3];
+type Explanation<'a> = [&'a [&'a Modification]; 3];
 
-/// The candidates for one slot of a residue: none, or one modification. A slot with a fixed
-/// modification is never empty.
-fn slot(mods: &[Modification], fits: impl Fn(&Modification) -> bool) -> Vec<Option<&Modification>> {
-    let fitting: Vec<&Modification> = mods.iter().filter(|m| fits(m)).collect();
-    let mut out: Vec<Option<&Modification>> = Vec::new();
-    if !fitting.iter().any(|m| m.fixed) {
-        out.push(None);
+/// What the search puts on `aa` at a residue or a terminus, `at` being its location, then the
+/// protein's: the fixed modifications of one location together (none when the first has none),
+/// or one variable modification of any of them.
+fn choices<'a>(mods: &'a [Modification], aa: u8, at: &[ModLocation]) -> Vec<Vec<&'a Modification>> {
+    let on = |m: &Modification, l: ModLocation| m.location == l && m.applies_to(aa, l);
+    let mut out: Vec<Vec<&Modification>> = Vec::new();
+    for &l in at {
+        let mut fixed: Vec<&Modification> = mods.iter().filter(|m| m.fixed && on(m, l)).collect();
+        fixed.sort_by_key(|m| mod_id(m));
+        if out.is_empty() || !fixed.is_empty() {
+            out.push(fixed);
+        }
     }
-    out.extend(fitting.into_iter().map(Some));
+    let variable = |m: &&Modification| !m.fixed && at.iter().any(|&l| on(m, l));
+    out.extend(mods.iter().filter(variable).map(|m| vec![m]));
     out
 }
 
@@ -141,10 +147,11 @@ fn mod_id(m: &Modification) -> String {
 
 /// Splits `peptide` (andes result format, `R.AS+79.96633PEK.L`) into its residues and the
 /// project's modifications. Each `+mass` / `-mass` token is the summed mass of the
-/// modifications on the residue before it: at most one on the residue, plus on the first
-/// residue at most one on the N-terminus and on the last at most one on the C-terminus. A
-/// token that no combination explains within [`MASS_MATCH_DA`], or that two combinations
-/// with different modifications explain, is an error naming it and the peptide.
+/// modifications on the residue before it, on the first residue those of the N-terminus and
+/// on the last those of the C-terminus included ([`choices`]). A token that no combination
+/// explains within [`MASS_MATCH_DA`] is an error naming it and the peptide; of two
+/// combinations with different modifications the one with a modification other than a label on
+/// the residue is taken, and the form is marked ambiguous.
 pub fn decompose(peptide: &str, mods: &ProjectMods) -> Result<Form, String> {
     let core = strip_flanks(peptide).as_bytes();
     let mut sequence: Vec<u8> = Vec::with_capacity(core.len());
@@ -187,38 +194,27 @@ pub fn decompose(peptide: &str, mods: &ProjectMods) -> Result<Form, String> {
     let mut ambiguous = false;
     for (pos, mass, text) in tokens {
         let aa = sequence[pos];
-        let residue = slot(all, |m| {
-            m.location == ModLocation::Anywhere && m.applies_to(aa, ModLocation::Anywhere)
-        });
+        let residue = choices(all, aa, &[ModLocation::Anywhere]);
         let nterm = if pos == 0 {
-            slot(all, |m| {
-                matches!(m.location, ModLocation::NTerm | ModLocation::ProtNTerm)
-                    && m.applies_to(aa, m.location)
-            })
+            choices(all, aa, &[ModLocation::NTerm, ModLocation::ProtNTerm])
         } else {
-            vec![None]
+            vec![Vec::new()]
         };
         let cterm = if pos == last {
-            slot(all, |m| {
-                matches!(m.location, ModLocation::CTerm | ModLocation::ProtCTerm)
-                    && m.applies_to(aa, m.location)
-            })
+            choices(all, aa, &[ModLocation::CTerm, ModLocation::ProtCTerm])
         } else {
-            vec![None]
+            vec![Vec::new()]
         };
-        let ids = |c: &[Option<&Modification>; 3]| -> Vec<Option<String>> {
-            c.iter().map(|m| m.map(mod_id)).collect()
-        };
-        let mut explained: Vec<(Vec<Option<String>>, Explanation<'_>)> = Vec::new();
+        let mut explained: Vec<([Vec<String>; 3], Explanation<'_>)> = Vec::new();
         for r in &residue {
             for n in &nterm {
                 for t in &cterm {
-                    let combo = [*r, *n, *t];
-                    let sum: f64 = combo.iter().flatten().map(|m| m.mass_delta).sum();
-                    if (sum - mass).abs() > MASS_MATCH_DA || combo.iter().all(Option::is_none) {
+                    let combo: Explanation<'_> = [r, n, t];
+                    let sum: f64 = combo.concat().iter().map(|m| m.mass_delta).sum();
+                    if (sum - mass).abs() > MASS_MATCH_DA || combo.iter().all(|s| s.is_empty()) {
                         continue;
                     }
-                    let k = ids(&combo);
+                    let k = combo.map(|s| s.iter().map(|m| mod_id(m)).collect());
                     if !explained.iter().any(|(e, _)| *e == k) {
                         explained.push((k, combo));
                     }
@@ -226,7 +222,7 @@ pub fn decompose(peptide: &str, mods: &ProjectMods) -> Result<Form, String> {
             }
         }
         ambiguous |= explained.len() > 1;
-        let residue_first = |c: &[Option<&Modification>; 3]| c[0].is_some_and(|m| !is_label(m));
+        let residue_first = |c: &Explanation<'_>| c[0].iter().any(|m| !is_label(m));
         let found = explained
             .into_iter()
             .min_by(|(ka, a), (kb, b)| residue_first(b).cmp(&residue_first(a)).then_with(|| ka.cmp(kb)))
@@ -237,17 +233,15 @@ pub fn decompose(peptide: &str, mods: &ProjectMods) -> Result<Form, String> {
                 aa as char
             ));
         };
-        for (m, nt, ct) in [(n, true, false), (r, false, false), (t, false, true)] {
-            if let Some(m) = m {
-                sites.push(Site {
-                    position: pos,
-                    residue: aa,
-                    id: mod_id(m),
-                    nterm: nt,
-                    cterm: ct,
-                    label: is_label(m),
-                });
-            }
+        for (stack, nterm, cterm) in [(n, true, false), (r, false, false), (t, false, true)] {
+            sites.extend(stack.iter().map(|m| Site {
+                position: pos,
+                residue: aa,
+                id: mod_id(m),
+                nterm,
+                cterm,
+                label: is_label(m),
+            }));
         }
     }
     Ok(Form {

@@ -9,6 +9,7 @@ VOCAB = ROOT / "crates" / "onnx-infer" / "src" / "novo" / "vocab.tsv"
 DELTAS = VOCAB.with_name("deltas.tsv")
 MAX_TOKENS = 40
 PAD, BOS, EOS = 0, 1, 2
+OTHER = "<dother>"
 MOD = re.compile(r"\[UNIMOD:(\d+)\]")
 
 
@@ -27,9 +28,15 @@ def deltas(path: Path = DELTAS) -> dict[int, int]:
 
 
 def delta_token(unimod: int) -> int | None:
-    """Id of the delta-mass token of a modification, or None when out of range or unknown."""
+    """Id of the delta-mass token of a modification, or None when Unimod does not list it.
+
+    A shift the dense bins do not reach falls back to the shared `<dother>` token.
+    """
     shift = deltas().get(unimod)
-    return None if shift is None else table().get(f"<d{shift:+d}>")
+    if shift is None:
+        return None
+    ids = table()
+    return ids.get(f"<d{shift:+d}>", ids[OTHER])
 
 
 def size() -> int:
@@ -80,9 +87,8 @@ def tokenise(proforma: str) -> list[int] | None:
     """Token ids of a peptidoform, or None when it cannot be scored.
 
     A modification without its own token becomes a delta-mass token, after its residue (first,
-    for an N-terminal one). None means more than 40 tokens, a modification with no token and no
-    delta-mass token, a C-terminal modification, two N-terminal modifications or two
-    modifications on one residue.
+    for an N-terminal one). None means more than 40 tokens, a modification Unimod does not list,
+    a C-terminal modification, two N-terminal modifications or two modifications on one residue.
     """
     parsed = parse(proforma)
     if parsed is None:

@@ -6,7 +6,8 @@
 //!
 //! A modification without a token of its own becomes a delta-mass token holding its shift in whole
 //! daltons (`deltas.tsv`, built from `resources/unimod.obo`). The token follows the residue it sits
-//! on, and an N-terminal one comes first. A shift outside the vocabulary's range has no token.
+//! on, and an N-terminal one comes first. A shift outside the vocabulary's dense range becomes
+//! `<dother>`, one token shared by every such shift, so the peptidoform is still scored.
 
 use crate::rt::RtPeptide;
 use std::collections::HashMap;
@@ -62,15 +63,22 @@ pub fn token(id: u32) -> Option<&'static str> {
     vocab().names.get(id as usize).copied()
 }
 
+/// Token shared by every shift the dense delta bins do not reach.
+const OTHER: &str = "<dother>";
+
 fn delta_token(unimod: u32) -> Option<u32> {
     let vocab = vocab();
     let shift = vocab.shifts.get(&unimod)?;
-    vocab.ids.get(format!("<d{shift:+}>").as_str()).copied()
+    vocab
+        .ids
+        .get(format!("<d{shift:+}>").as_str())
+        .or_else(|| vocab.ids.get(OTHER))
+        .copied()
 }
 
 /// Token ids of a peptidoform, or `None` when it cannot be scored: more than [`MAX_TOKENS`]
-/// tokens, a modification with neither a token nor a delta-mass token, a C-terminal
-/// modification, two N-terminal modifications or two modifications on one residue.
+/// tokens, a modification Unimod does not list, a C-terminal modification, two N-terminal
+/// modifications or two modifications on one residue.
 ///
 /// Modification positions follow [`RtPeptide`]: 0 is the N terminus, 1 to `n` the residues and
 /// `n + 1` the C terminus.
@@ -164,9 +172,32 @@ mod tests {
     }
 
     #[test]
-    fn a_shift_outside_the_token_range_is_not_scored() {
-        assert_eq!(tokens("AAAK[UNIMOD:50]"), None);
-        assert_eq!(tokens("AAAK[UNIMOD:1287]"), None);
+    fn a_shift_outside_the_token_range_falls_back_to_one_token() {
+        for proforma in ["AAAK[UNIMOD:50]", "AAAK[UNIMOD:1287]", "AAAK[UNIMOD:213]"] {
+            assert_eq!(
+                tokens(proforma),
+                Some(vec!["A", "A", "A", "K", OTHER]),
+                "{proforma}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_modification_unimod_does_not_know_is_not_scored() {
+        assert_eq!(tokens("AAAK[UNIMOD:999]"), None);
+        assert_eq!(tokens("AAAK[UNIMOD:999999]"), None);
+    }
+
+    #[test]
+    fn sparse_biological_modifications_keep_their_residue() {
+        for token in ["R[UNIMOD:7]", "P[UNIMOD:35]", "K[UNIMOD:35]"] {
+            let residue = &token[..1];
+            assert_eq!(
+                tokens(&format!("AA{token}")),
+                Some(vec!["A", "A", token]),
+                "{residue}"
+            );
+        }
     }
 
     #[test]

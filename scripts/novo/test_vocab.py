@@ -46,9 +46,20 @@ def test_shift_is_the_nearest_dalton_of_the_unimod_mass(unimod, shift):
     assert vocab.deltas()[unimod] == shift
 
 
-def test_shift_outside_the_token_range_is_not_scored():
-    assert vocab.tokenise("AAAK[UNIMOD:50]") is None
-    assert vocab.tokenise("AAAK[UNIMOD:1287]") is None
+def test_shift_outside_the_token_range_falls_back_to_one_token():
+    assert vocab.tokens("AAAK[UNIMOD:50]") == ["A", "A", "A", "K", "<dother>"]
+    assert vocab.tokens("AAAK[UNIMOD:1287]") == ["A", "A", "A", "K", "<dother>"]
+    assert vocab.tokens("AAAK[UNIMOD:213]") == ["A", "A", "A", "K", "<dother>"]
+
+
+def test_a_modification_unimod_does_not_know_is_not_scored():
+    assert vocab.tokenise("AAAK[UNIMOD:999]") is None
+    assert vocab.tokenise("AAAK[UNIMOD:999999]") is None
+
+
+@pytest.mark.parametrize("token", ["R[UNIMOD:7]", "P[UNIMOD:35]", "K[UNIMOD:35]"])
+def test_sparse_biological_modifications_keep_their_residue(token):
+    assert vocab.tokens(f"AA{token}") == ["A", "A", token]
 
 
 def test_delta_tokens_count_towards_the_token_limit():

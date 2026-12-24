@@ -35,6 +35,9 @@ K[UNIMOD:64]	modified	K	64
 R[UNIMOD:34]	modified	R	34
 N[UNIMOD:7]	modified	N	7
 Q[UNIMOD:7]	modified	Q	7
+R[UNIMOD:7]	modified	R	7
+P[UNIMOD:35]	modified	P	35
+K[UNIMOD:35]	modified	K	35
 K[UNIMOD:737]	modified	K	737
 K[UNIMOD:2016]	modified	K	2016
 K[UNIMOD:214]	modified	K	214
@@ -699,3 +702,4 @@ R[UNIMOD:267]	modified	R	267
 <d+498>	delta		
 <d+499>	delta		
 <d+500>	delta		
+<dother>	delta		

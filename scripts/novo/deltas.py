@@ -3,7 +3,8 @@
 A modification the vocabulary has no token for is written as its residue token followed by
 one delta-mass token holding the shift rounded to the nearest dalton (an N-terminal one goes
 first). The exact mass is left to the scorer, which knows the precursor mass. A shift outside
-the token range has no token, so the peptide is not scored.
+the token range becomes `<dother>`, one token shared by every such shift: the peptide is still
+scored, but the decoder cannot propose a particular shift that far out.
 """
 
 import math
@@ -17,6 +18,7 @@ DELTAS = NOVO / "deltas.tsv"
 VOCAB = NOVO / "vocab.tsv"
 LOW = -150
 HIGH = 500
+OTHER = "<dother>"
 
 
 def bin_of(mass: float) -> int:
@@ -45,7 +47,8 @@ def deltas_text() -> str:
 
 
 def delta_rows() -> list[str]:
-    return [f"{token(s)}\tdelta\t\t" for s in range(LOW, HIGH + 1)]
+    rows = [f"{token(s)}\tdelta\t\t" for s in range(LOW, HIGH + 1)]
+    return rows + [f"{OTHER}\tdelta\t\t"]
 
 
 if __name__ == "__main__":

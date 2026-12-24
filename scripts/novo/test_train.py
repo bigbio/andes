@@ -1,3 +1,4 @@
+import itertools
 import json
 
 import numpy as np
@@ -50,6 +51,29 @@ def test_seeded_order_is_repeatable_and_complete(tmp_path):
     two = [r["precursor_mz"] for r in shards.rows(paths, seed=5, buffer=4)]
     plain = [r["precursor_mz"] for r in shards.rows(paths)]
     assert one == two and sorted(one) == sorted(plain) and len(plain) == 32
+
+
+def test_rows_interleave_across_shards(tmp_path):
+    for f in range(16):
+        rng = np.random.default_rng(f)
+        pq.write_table(
+            pa.Table.from_pylist(
+                [
+                    {
+                        "mz": (rng.random(6) * 1000 + 100).astype("float32").tolist(),
+                        "intensity": (rng.random(6) * 100 + 1).astype("float32").tolist(),
+                        "precursor_mz": float(f * 1000 + i),
+                        "charge": 2,
+                        "tokens": [5, 6, 7],
+                    }
+                    for i in range(16)
+                ]
+            ),
+            tmp_path / f"s{f:02d}.parquet",
+        )
+    paths = shards.files([tmp_path])
+    got = list(itertools.islice(shards.rows(paths, seed=3, buffer=8), 32))
+    assert len({int(r["precursor_mz"]) // 1000 for r in got}) >= 5
 
 
 def test_schedule_warms_up_then_decays():
@@ -119,6 +143,28 @@ def test_defaults_follow_the_single_pass_recipe():
     assert train.warmup(None, 3) >= 1
 
 
+def test_training_resumes_from_its_checkpoint(tmp_path):
+    fixed(tmp_path / "t.parquet", rows=8, n=5)
+
+    def args(steps):
+        return train.parser().parse_args(
+            [
+                "--train", str(tmp_path / "t.parquet"), "--valid", str(tmp_path / "t.parquet"),
+                "--out", str(tmp_path / "out"), "--steps", str(steps), "--batch", "8",
+                "--warmup", "5", "--log", "10", "--checkpoint", "10", "--device", "cpu",
+                "--dim", "32", "--heads", "4", "--ff", "64", "--enc", "1", "--dec", "1",
+            ]
+        )
+
+    first = train.train(args(20))
+    assert first["steps"] == 20
+    saved = torch.load(tmp_path / "out" / "model.pt", map_location="cpu")
+    assert saved["step"] == 20 and "optimizer" in saved
+    again = train.train(args(40))
+    assert again["steps"] == 40
+    assert again["history"][0]["step"] > 20
+
+
 def test_loss_ignores_padding():
     torch.manual_seed(0)
     net = model.Novo(model.Config(dim=32, heads=4, ff=64, enc_layers=1, dec_layers=1, dropout=0.0)).eval()
@@ -130,3 +176,21 @@ def test_loss_ignores_padding():
     a = train.loss(net, shards.collate(rows[:1]), 0.0)[0]
     b = train.loss(net, shards.collate(rows[1:]), 0.0)[0]
     assert float(both) == pytest.approx((float(a) * 4 + float(b) * 2) / 6, rel=1e-4)
+
+
+def test_resume_refuses_a_different_shape(tmp_path):
+    fixed(tmp_path / "t.parquet", rows=8, n=5)
+
+    def args(dim):
+        return train.parser().parse_args(
+            [
+                "--train", str(tmp_path / "t.parquet"), "--valid", str(tmp_path / "t.parquet"),
+                "--out", str(tmp_path / "out"), "--steps", "10", "--batch", "8",
+                "--warmup", "5", "--log", "10", "--checkpoint", "10", "--device", "cpu",
+                "--dim", str(dim), "--heads", "4", "--ff", "64", "--enc", "1", "--dec", "1",
+            ]
+        )
+
+    train.train(args(32))
+    with pytest.raises(SystemExit):
+        train.train(args(64))

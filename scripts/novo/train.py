@@ -34,6 +34,22 @@ def schedule(step: int, total: int, warmup: int) -> float:
     return 0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(done, 1.0)))
 
 
+def save(path: Path, cfg: model.Config, net: model.Novo, opt: torch.optim.Optimizer, step: int, epoch: int) -> None:
+    """Write the checkpoint beside its target and rename it, so a run that dies mid-write leaves the last one intact."""
+    tmp = path.with_suffix(".tmp")
+    torch.save(
+        {
+            "config": cfg.__dict__,
+            "state": net.state_dict(),
+            "optimizer": opt.state_dict(),
+            "step": step,
+            "epoch": epoch,
+        },
+        tmp,
+    )
+    tmp.replace(path)
+
+
 def warmup(given: int | None, total: int) -> int:
     """Warmup steps, a sixth of the run unless given, so that a short probe warms up in proportion."""
     return given if given is not None else max(1, total // 6)
@@ -82,7 +98,12 @@ def evaluate(net: model.Novo, paths: list[Path], size: int, device: str, limit: 
 
 
 def train(args: argparse.Namespace) -> dict:
-    """Run the training loop and write the checkpoint, metrics and held-out scores into `args.out`."""
+    """Run the training loop and write the checkpoint, metrics and held-out scores into `args.out`.
+
+    A checkpoint already in `args.out` is resumed from, so a preempted job continues when it is
+    requeued with the same command. The step and epoch counts carry over; the epoch's rows are read
+    again from its start, so a resumed run repeats at most the part of one epoch it had reached.
+    """
     torch.manual_seed(args.seed)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -100,6 +121,15 @@ def train(args: argparse.Namespace) -> dict:
     train_files = shards.files([Path(p) for p in args.train])
     valid_files = shards.files([Path(p) for p in args.valid])
     step, history, epoch = 0, [], 0
+    saved = out / "model.pt"
+    if saved.exists():
+        held = torch.load(saved, map_location=args.device)
+        if held["config"] != cfg.__dict__:
+            raise SystemExit(f"{saved} holds a model of a different shape; train it into another --out")
+        net.load_state_dict(held["state"])
+        opt.load_state_dict(held["optimizer"])
+        step, epoch = held["step"], held["epoch"]
+        print(f"resuming from step {step} of {args.steps}", flush=True)
     net.train()
     while step < args.steps:
         for b in shards.batches(train_files, args.batch, args.seed + epoch):
@@ -115,11 +145,13 @@ def train(args: argparse.Namespace) -> dict:
             if step % args.log == 0:
                 history.append({"step": step, "loss": float(value), "token_accuracy": float(right)})
                 print(json.dumps(history[-1]), flush=True)
+            if step % args.checkpoint == 0:
+                save(saved, cfg, net, opt, step, epoch)
             if step >= args.steps:
                 break
         epoch += 1
     metrics, scores, correct = evaluate(net, valid_files, args.batch, args.device, args.valid_limit)
-    torch.save({"config": cfg.__dict__, "state": net.state_dict(), "step": step}, out / "model.pt")
+    save(saved, cfg, net, opt, step, epoch)
     np.savez(out / "valid.npz", scores=scores, correct=correct)
     result = {"seed": args.seed, "steps": step, "validation": metrics, "history": history}
     (out / "metrics.json").write_text(json.dumps(result, indent=1))
@@ -142,6 +174,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--smoothing", type=float, default=0.01)
     p.add_argument("--dropout", type=float, default=d.dropout, help="0 suits a single pass over the shards")
     p.add_argument("--log", type=int, default=100)
+    p.add_argument("--checkpoint", type=int, default=1000, help="steps between checkpoints; --out is resumed from one")
     p.add_argument("--valid-limit", type=int, default=20000)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--dim", type=int, default=d.dim)

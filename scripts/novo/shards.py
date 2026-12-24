@@ -21,27 +21,54 @@ def files(roots: list[Path]) -> list[Path]:
     return out
 
 
-def rows(paths: list[Path], seed: int | None = None, buffer: int = 20000) -> Iterator[dict]:
-    """Rows of the shards. With a seed the file order and a shuffle buffer make the order random but repeatable."""
+def reader(path: Path, chunk: int) -> Iterator[dict]:
+    """Rows of one shard, read a chunk at a time."""
+    for group in pq.ParquetFile(path).iter_batches(batch_size=chunk, columns=COLUMNS):
+        yield from group.to_pylist()
+
+
+def rows(
+    paths: list[Path],
+    seed: int | None = None,
+    buffer: int = 20000,
+    readers: int = 64,
+    chunk: int = 512,
+) -> Iterator[dict]:
+    """Rows of the shards, every row once.
+
+    Without a seed the shards are read in order, one after another. With a seed `readers` of them
+    are read at once and each row is drawn from a reader at random, then passed through a shuffle
+    buffer. One shard holds one run, so interleaving is what keeps a batch from being drawn out of
+    a single run and instrument. The order is random but repeatable for a given seed.
+    """
     rng = random.Random(seed)
     paths = list(paths)
-    if seed is not None:
-        rng.shuffle(paths)
+    if seed is None:
+        for path in paths:
+            yield from reader(path, chunk)
+        return
+    rng.shuffle(paths)
+    pending = list(paths)
+    live: list[Iterator[dict]] = []
+    while len(live) < readers and pending:
+        live.append(reader(pending.pop(), chunk))
     pool: list[dict] = []
-    for path in paths:
-        for group in pq.ParquetFile(path).iter_batches(batch_size=4096, columns=COLUMNS):
-            for row in group.to_pylist():
-                if seed is None:
-                    yield row
-                elif len(pool) < buffer:
-                    pool.append(row)
-                else:
-                    k = rng.randrange(buffer)
-                    yield pool[k]
-                    pool[k] = row
-    if seed is not None:
-        rng.shuffle(pool)
-        yield from pool
+    while live:
+        i = rng.randrange(len(live))
+        row = next(live[i], None)
+        if row is None:
+            live.pop(i)
+            if pending:
+                live.append(reader(pending.pop(), chunk))
+            continue
+        if len(pool) < buffer:
+            pool.append(row)
+        else:
+            k = rng.randrange(buffer)
+            yield pool[k]
+            pool[k] = row
+    rng.shuffle(pool)
+    yield from pool
 
 
 def collate(batch: list[dict]) -> dict[str, torch.Tensor]:

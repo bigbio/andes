@@ -9,6 +9,7 @@ use arrow::array::{
 use arrow::datatypes::{DataType, Field, Fields, Schema};
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ArrowWriter;
+use parquet::file::metadata::KeyValue;
 use parquet::file::properties::WriterProperties;
 
 use model::mass::{ISOTOPE, PROTON};
@@ -29,6 +30,8 @@ use crate::quantities::ModRecord;
 use crate::rows::{emitted_rows, resolve_accession};
 
 const QPX_VERSION: &str = "1.0";
+/// Specification version of the QPX views andes writes (feature, pg).
+pub(crate) const QPX_VIEW_VERSION: &str = "1.4";
 const CREATOR: &str = "andes";
 
 pub fn omitted_psm_rows(
@@ -150,11 +153,11 @@ fn write_parquet_batches(
     schema: Arc<Schema>,
     batches: impl IntoIterator<Item = std::io::Result<RecordBatch>>,
 ) -> std::io::Result<()> {
-    let schema_with_meta = Arc::new(Schema::new_with_metadata(
-        schema.fields().clone(),
-        qpx_metadata(file_type, QPX_VERSION),
-    ));
-    let props = WriterProperties::builder().build();
+    let meta = qpx_metadata(file_type, QPX_VERSION);
+    let props = WriterProperties::builder()
+        .set_key_value_metadata(Some(footer_key_values(&meta)))
+        .build();
+    let schema_with_meta = Arc::new(Schema::new_with_metadata(schema.fields().clone(), meta));
     crate::atomic::write_atomic(path, |path| {
         let file = std::fs::File::create(path)?;
         let mut writer =
@@ -186,6 +189,41 @@ pub(crate) fn qpx_metadata(
     m.insert("creation_date".to_string(), now);
     m.insert("uuid".to_string(), uuid_v4());
     m
+}
+
+/// The footer of a QPX view whose writer derives every row id from `composite`: the
+/// `qpx_metadata` keys plus the compression, `primary_key`, `identity_composite`,
+/// `identity_hash_version` and `identity_source` of specification 1.4 (Row Identity).
+pub(crate) fn view_metadata(
+    file_type: &str,
+    primary_key: &str,
+    composite: &str,
+) -> std::collections::HashMap<String, String> {
+    let mut m = qpx_metadata(file_type, QPX_VIEW_VERSION);
+    m.insert("compression_format".to_string(), "snappy".to_string());
+    m.insert("primary_key".to_string(), primary_key.to_string());
+    m.insert("identity_composite".to_string(), composite.to_string());
+    m.insert(
+        "identity_hash_version".to_string(),
+        crate::identity::IDENTITY_HASH_VERSION.to_string(),
+    );
+    m.insert(
+        "identity_source".to_string(),
+        crate::identity::IDENTITY_DERIVED.to_string(),
+    );
+    m
+}
+
+/// The footer metadata as Parquet key-value pairs, sorted by key. QPX readers read the
+/// Parquet footer; the Arrow schema metadata alone is only inside the `ARROW:schema` entry,
+/// so every writer puts the keys in both.
+pub(crate) fn footer_key_values(meta: &HashMap<String, String>) -> Vec<KeyValue> {
+    let mut kv: Vec<KeyValue> = meta
+        .iter()
+        .map(|(k, v)| KeyValue::new(k.clone(), v.clone()))
+        .collect();
+    kv.sort_by(|a, b| a.key.cmp(&b.key));
+    kv
 }
 
 fn to_io<E: std::fmt::Display>(e: E) -> std::io::Error {

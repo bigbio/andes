@@ -470,10 +470,12 @@ pub(crate) struct CohortXlFdrArgs {
     /// table [default: the run name up to its first `.`]
     #[arg(long, value_name = "PLAN_JSON")]
     pub(crate) plan: Option<PathBuf>,
-    /// The database the runs searched; with it, inter-links whose peptide has a near-copy in
-    /// another protein are written as inter_ambiguous without a q-value (never accepted) and
-    /// inter-links are rescored. Without it inter-links are not checked, except that the rows
-    /// a --rescore search wrote as inter_ambiguous keep that class and get no q-value
+    /// The database the runs searched, in any format a search reads; with it, inter-links whose
+    /// peptide has a near-copy in another protein are written as inter_ambiguous without a
+    /// q-value (never accepted) and inter-links are rescored. Variant, isoform and chain
+    /// entries (of a PEFF file, --uniprot-variants and similar options) are not checked.
+    /// Without it inter-links are not checked, except that the rows a --rescore search wrote
+    /// as inter_ambiguous keep that class and get no q-value
     #[arg(long, value_name = "FASTA")]
     pub(crate) database: Option<PathBuf>,
     /// Accession prefix of the decoys in --database, as the search's --decoy-prefix: they

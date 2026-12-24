@@ -81,10 +81,10 @@ const COMPOSITION_UNITS: [(&str, &[(&str, i32)]); 13] = [
 
 /// Atom symbols of `delta_composition`: the elements and the labelled isotopes (`13C`, `15N`, `2H`,
 /// `18O`) that Unimod writes as separate symbols.
-const COMPOSITION_ATOMS: [&str; 34] = [
+const COMPOSITION_ATOMS: [&str; 35] = [
     "H", "C", "N", "O", "S", "P", "13C", "15N", "2H", "18O", "Na", "K", "Se", "Br", "Cl", "I", "F",
     "Fe", "Mo", "Cu", "B", "Hg", "As", "Li", "Ca", "Ni", "Zn", "Ag", "Mg", "Al", "Au", "Pt", "Co",
-    "Mn",
+    "Mn", "Si",
 ];
 
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
@@ -164,6 +164,7 @@ impl Composition {
                 "18O" => mass::O18,
                 "S" => mass::S,
                 "P" => mass::P,
+                "Si" => mass::SI,
                 _ => return None,
             };
             total += atom * f64::from(n);
@@ -352,7 +353,8 @@ impl UnimodDb {
             };
             let (alias, accession) = (alias.trim(), accession.trim());
             if !alias.is_empty() && self.by_accession.contains_key(accession) {
-                self.aliases.push((alias.to_string(), accession.to_string()));
+                self.aliases
+                    .push((alias.to_string(), accession.to_string()));
             }
         }
         self
@@ -625,7 +627,10 @@ xref: delta_mono_mass "2.0"
         let atoms: Vec<_> = g.iter().collect();
         assert_eq!(atoms, vec![("C", 22), ("H", 36), ("N", 2), ("O", 15)]);
         // a count that cancels leaves no entry
-        assert_eq!(Composition::parse("H(2) H(-2) O").unwrap().iter().count(), 1);
+        assert_eq!(
+            Composition::parse("H(2) H(-2) O").unwrap().iter().count(),
+            1
+        );
         assert_eq!(Composition::parse("").unwrap(), Composition::default());
     }
 
@@ -637,6 +642,18 @@ xref: delta_mono_mass "2.0"
         assert!((gg.mono_mass().unwrap() - 114.042927).abs() < 1e-5);
         // an atom without a constant in `mass` gives no mass
         assert_eq!(Composition::parse("H(-1) Na").unwrap().mono_mass(), None);
+    }
+
+    /// Silicon appears in one Unimod term, the DADPS biotin tag (UNIMOD:2052), whose composition
+    /// Unimod gives as `H(70) C(42) N(8) O(11) Si S` against a delta mass of 922.465403 Da. Summed
+    /// from the NIST constants that is
+    /// 70(1.00782503223) + 42(12) + 8(14.00307400443) + 11(15.99491461957) + 27.97692653465
+    /// + 31.9720711744 = 922.4654007 Da.
+    #[test]
+    fn silicon_composition_reproduces_the_dadps_tag_mass() {
+        let tag = Composition::parse("H(70) C(42) N(8) O(11) Si S").unwrap();
+        assert_eq!(tag.count("Si"), 1);
+        assert!((tag.mono_mass().unwrap() - 922.465403).abs() < 1e-5);
     }
 
     #[test]
@@ -690,6 +707,9 @@ xref: delta_mono_mass "2.0"
             }
         }
         assert!(checked > 1400, "only {checked} terms checked");
-        assert!(no_constant < 100, "{no_constant} terms have an atom without a constant");
+        assert!(
+            no_constant < 100,
+            "{no_constant} terms have an atom without a constant"
+        );
     }
 }

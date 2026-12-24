@@ -480,6 +480,13 @@ mod tests {
                 "free monolink other than the quenched forms",
             ),
             ("Xlink:SMCC[321]", "monolink quenched by an amine reagent"),
+            (
+                "Xlink:DSPP[210]",
+                "intact PhoX/DSPP; no reagent defined yet (added in the 2026-02-17 UNIMOD release)",
+            ),
+            ("Xlink:DSPP[228]", "monolink quenched by water"),
+            ("Xlink:DSPP[226]", "monolink quenched by ammonia"),
+            ("Xlink:DSPP[331]", "monolink quenched by Tris"),
         ];
         let db = db();
         for acc in 1..=3000 {

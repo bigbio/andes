@@ -40,6 +40,9 @@ pub const S34: f64 = 33.967867004;
 /// Monoisotopic mass of ³¹P, in Da: 30.97376199842(70), NIST (AME2020).
 pub const P: f64 = 30.97376199842;
 
+/// Monoisotopic mass of ²⁸Si, in Da: 27.97692653465(44), NIST (AME2020).
+pub const SI: f64 = 27.97692653465;
+
 /// Monoisotopic mass of water, in Da.
 pub const H2O: f64 = H * 2.0 + O;
 

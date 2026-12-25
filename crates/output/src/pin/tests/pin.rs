@@ -188,6 +188,7 @@ fn make_params(charge_range: std::ops::RangeInclusive<u8>) -> SearchParams {
         refine_select_psm_fdr: 0.01,
         require_nxst_sequon: false,
         open_search: None,
+        novo: false,
         run_activation: None,
     }
 }
@@ -474,6 +475,46 @@ fn write_pin_is_atomic() {
         .unwrap()
         .starts_with("SpecId\t"));
     assert!(!crate::atomic::partial(&path).exists());
+}
+
+#[test]
+fn the_decoder_columns_are_written_only_for_a_run_it_scored() {
+    let spectra = vec![make_spectrum("Scan 1", 1, 500.0)];
+    let idx = make_empty_search_index();
+    let cands = vec![make_candidate(0, false)];
+    let pin = |novo: bool| {
+        let params = SearchParams {
+            novo,
+            ..make_params(2..=3)
+        };
+        let mut queue = TopNQueue::new(10);
+        let mut psm = make_psm(0, 10.0, 10.0, 0, 2);
+        psm.features.novo_total_gain = 2.5;
+        psm.features.novo_mean_gain = 0.5;
+        psm.features.novo_min_gain = -0.25;
+        psm.features.novo_scored = true;
+        queue.push(psm);
+        let mut buf = Vec::<u8>::new();
+        write_pin_to(&mut buf, &spectra, &[queue], &cands, &params, &idx).unwrap();
+        (parse_header(&buf), parse_rows(&buf))
+    };
+
+    let (without, rows_without) = pin(false);
+    assert!(!without.iter().any(|c| c.starts_with("novo")));
+    assert_eq!(rows_without[0].len(), without.len());
+
+    let (with, rows_with) = pin(true);
+    let at = |name: &str| with.iter().position(|c| c == name).expect(name);
+    assert_eq!(
+        with[at("novoTotalGain")..=at("novoScored")],
+        ["novoTotalGain", "novoMeanGain", "novoMinGain", "novoScored"]
+    );
+    assert!(at("novoScored") < at("Peptide"));
+    assert_eq!(rows_with.len(), 1);
+    assert_eq!(rows_with[0].len(), with.len());
+    assert_eq!(rows_with[0][at("novoTotalGain")], "2.5");
+    assert_eq!(rows_with[0][at("novoMinGain")], "-0.25");
+    assert_eq!(rows_with[0][at("novoScored")], "1");
 }
 
 #[test]

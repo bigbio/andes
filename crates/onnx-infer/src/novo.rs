@@ -61,6 +61,46 @@ pub struct Precursor {
     pub charge: u32,
 }
 
+/// Peaks of one spectrum the decoder is given, the most intense first. `scripts/novo/extract.py`
+/// cuts the training spectra to the same count, so a longer peak list at inference would show the
+/// decoder a spectrum unlike anything it was trained on.
+pub const TOP_PEAKS: usize = 200;
+
+/// The peaks of a spectrum as the decoder was trained to read them: the [`TOP_PEAKS`] most intense,
+/// in m/z order, with each intensity as the square root of its fraction of the base peak. This is
+/// what `scripts/novo/shards.py` does when it builds a training batch; the two must agree.
+pub fn prepare(peaks: &[(f64, f32)]) -> (Vec<f32>, Vec<f32>) {
+    let mut order: Vec<usize> = (0..peaks.len())
+        .filter(|&i| peaks[i].0.is_finite() && peaks[i].1.is_finite() && peaks[i].1 > 0.0)
+        .collect();
+    if order.len() > TOP_PEAKS {
+        order.sort_by(|&a, &b| {
+            peaks[b]
+                .1
+                .partial_cmp(&peaks[a].1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.cmp(&b))
+        });
+        order.truncate(TOP_PEAKS);
+    }
+    order.sort_by(|&a, &b| {
+        peaks[a]
+            .0
+            .partial_cmp(&peaks[b].0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.cmp(&b))
+    });
+    let base = order
+        .iter()
+        .map(|&i| peaks[i].1)
+        .fold(0.0f32, f32::max)
+        .max(f32::MIN_POSITIVE);
+    (
+        order.iter().map(|&i| peaks[i].0 as f32).collect(),
+        order.iter().map(|&i| (peaks[i].1 / base).sqrt()).collect(),
+    )
+}
+
 /// A centroided MS2 spectrum as the decoder reads it: equal-length, non-empty peak arrays.
 #[derive(Clone, Copy, Debug)]
 pub struct Peaks<'a> {
@@ -342,18 +382,17 @@ pub fn reference(panel: &[usize], masses: &[f64], of: usize) -> Option<usize> {
     (panel.len() > 1).then(|| panel[(closest + 1) % panel.len()])
 }
 
-/// The `logp`-style output of a graph, by name when the backend reports one.
+/// The named output of a graph, falling back to the only one a backend that reports no names
+/// returns.
 fn pick(outputs: Vec<NamedTensor>, name: &str) -> Result<NamedTensor> {
-    if let Some(found) = outputs.iter().position(|t| t.name == name) {
-        return Ok(outputs
-            .into_iter()
-            .nth(found)
-            .expect("position is in range"));
+    let mut fallback = None;
+    for tensor in outputs {
+        if tensor.name == name {
+            return Ok(tensor);
+        }
+        fallback.get_or_insert(tensor);
     }
-    outputs
-        .into_iter()
-        .next()
-        .ok_or_else(|| Error::Inference(format!("the graph produced no `{name}` output")))
+    fallback.ok_or_else(|| Error::Inference(format!("the graph produced no `{name}` output")))
 }
 
 #[cfg(test)]
@@ -444,6 +483,34 @@ mod tests {
         for &entry in &panel {
             assert_ne!(reference(&panel, &masses, entry), Some(entry));
         }
+    }
+
+    #[test]
+    fn preparing_peaks_keeps_the_most_intense_in_mass_order() {
+        let peaks: Vec<(f64, f32)> = (0..TOP_PEAKS + 50)
+            .map(|i| (2000.0 - i as f64, i as f32 + 1.0))
+            .collect();
+        let (kept_mz, kept_intensity) = prepare(&peaks);
+        assert_eq!(kept_mz.len(), TOP_PEAKS);
+        assert!(kept_mz.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(kept_intensity.first().copied(), Some(1.0));
+        let weakest = (51.0f32 / (TOP_PEAKS + 50) as f32).sqrt();
+        let got = kept_intensity.last().copied().expect("a weakest peak");
+        assert!((got - weakest).abs() < 1e-6, "{got} should be {weakest}");
+    }
+
+    #[test]
+    fn preparing_peaks_drops_the_ones_the_decoder_cannot_read() {
+        let peaks = [
+            (100.0, 4.0),
+            (f64::NAN, 1.0),
+            (300.0, 0.0),
+            (400.0, f32::NAN),
+        ];
+        let (kept_mz, kept_intensity) = prepare(&peaks);
+        assert_eq!(kept_mz, vec![100.0]);
+        assert_eq!(kept_intensity, vec![1.0]);
+        assert_eq!(prepare(&[]), (Vec::new(), Vec::new()));
     }
 
     #[test]

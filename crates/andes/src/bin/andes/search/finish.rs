@@ -728,6 +728,12 @@ pub(super) fn write_pin_and_rescore(
     trace.clock.stage("PIN");
     output::populate_rt_features_per_run(&spectra, &mut queues, &pin_candidates, &run_ends);
 
+    if params.novo {
+        let model = super::novo::load(&cli).map_err(std::io::Error::other)?;
+        super::novo::populate_per_run(&model, &spectra, &mut queues, &pin_candidates, &run_ends)
+            .map_err(std::io::Error::other)?;
+    }
+
     output::populate_provenance_features(&mut queues, &pin_candidates, &pin_index);
 
     output::write_pin(

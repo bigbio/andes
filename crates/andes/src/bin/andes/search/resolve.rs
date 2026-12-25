@@ -523,6 +523,7 @@ fn apply_open_search(
             );
         }
     }
+    params.novo = cli.predict_plan.novo;
     if cli.strategy.open() {
         if !use_index {
             let why = retrieval_excluded.unwrap_or("it was disabled with --fragment-index off");

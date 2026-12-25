@@ -75,6 +75,8 @@ pub struct SearchParams {
     pub refine_select_psm_fdr: f64,
     pub require_nxst_sequon: bool,
     pub open_search: Option<OpenSearch>,
+    /// Whether the de novo decoder scored this run, which adds its columns to the PIN.
+    pub novo: bool,
     /// The run's resolved activation (`--fragmentation`, else the detected one, else the
     /// default of the analyser class), reported for spectra that record none; `None` reports
     /// the activation of the scoring model.
@@ -113,6 +115,7 @@ impl SearchParams {
             refine_select_psm_fdr: 0.01,
             require_nxst_sequon: false,
             open_search: None,
+            novo: false,
             run_activation: None,
         }
     }

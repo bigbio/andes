@@ -247,7 +247,9 @@ fn a_model_trained_on_another_vocabulary_is_refused() {
         serde_json::to_string(&manifest).expect("write the manifest"),
     )
     .expect("write");
-    let err = NovoModel::load(dir.path(), BackendKind::Tract).expect_err("a refused model");
+    let Err(err) = NovoModel::load(dir.path(), BackendKind::Tract) else {
+        panic!("a model trained on another vocabulary must be refused");
+    };
     assert!(
         err.to_string().contains("token ids would not line up"),
         "{err}"

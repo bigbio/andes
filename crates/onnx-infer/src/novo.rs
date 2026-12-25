@@ -429,6 +429,10 @@ struct Partial {
 /// passes the precursor's by more than the tolerance, and the end token is only taken where the
 /// mass falls within it, so the candidates returned are the ones that explain the precursor. The
 /// search has no randomness: a rerun on the same spectrum returns the same candidates.
+///
+/// Dropping a sequence for being too heavy is only sound because its mass cannot fall again. The
+/// modifications that take mass away (pyro-glutamate from E or Q) are N-terminal, so they can only
+/// be the first token; every token after that adds mass. A vocabulary test holds that invariant.
 pub fn candidates(
     model: &mut NovoModel,
     spectrum: &Encoded,

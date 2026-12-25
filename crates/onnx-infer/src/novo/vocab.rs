@@ -369,7 +369,12 @@ mod tests {
                 !name.starts_with("<d"),
                 "{name} is a delta-mass bin and cannot be held to a precursor tolerance"
             );
-            assert!(e.mass > 0.0, "{name} has no mass");
+            assert!(e.mass.is_finite(), "{name} has no mass");
+            assert!(
+                e.mass > 0.0 || e.n_terminal_only,
+                "{name} does not add mass, and beam search prunes on the mass of a sequence only \
+                 growing after its first token"
+            );
             assert_eq!(e.n_terminal_only, name.ends_with('-'), "{name}");
         }
         let ids: Vec<u32> = set.iter().map(|e| e.id).collect();
@@ -431,6 +436,17 @@ mod tests {
             None,
             "an N-terminal modification cannot follow a residue"
         );
+    }
+
+    #[test]
+    fn a_modification_that_takes_mass_away_carries_a_negative_mass() {
+        for (name, shift) in [("[UNIMOD:27]-", -18.010565), ("[UNIMOD:28]-", -17.026549)] {
+            let mass = mass_of(name);
+            assert!(
+                (mass - shift).abs() < 1e-4,
+                "{name} converts the first residue and loses mass: {mass} against {shift}"
+            );
+        }
     }
 
     #[test]

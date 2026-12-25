@@ -283,16 +283,16 @@ fn one_tmt_group_takes_the_union_of_the_modifications() {
         "each run keeps its own modifications"
     );
     let f = unit(&p, "tmt-finalize:tmt");
-    let variable = arg(f, "--variable-mods").unwrap_or_else(|| panic!("{f:?}"));
-    let parts: Vec<&str> = variable.split(", ").collect();
-    assert_eq!(parts.len(), 2, "{variable}");
-    assert!(parts.iter().any(|m| m.contains("Phospho")), "{variable}");
-    assert!(parts.iter().any(|m| m.contains("Acetyl")), "{variable}");
-    let mut sorted = parts.clone();
-    sorted.sort();
-    assert_eq!(parts, sorted, "a deterministic order");
-    let fixed = arg(f, "--fixed-mods").unwrap_or_else(|| panic!("{f:?}"));
-    assert_eq!(fixed.split(", ").count(), 1, "deduplicated: {fixed}");
+    assert_eq!(
+        arg(f, "--variable-mods"),
+        Some("Acetyl (K), Phospho (STY), TMT6plex (K)"),
+        "a deterministic order"
+    );
+    assert_eq!(
+        arg(f, "--fixed-mods"),
+        Some("Carbamidomethyl (C), TMT6plex (N-term)"),
+        "deduplicated, without the lysine tag that is variable in one project"
+    );
     assert_eq!(arg(f, "--enzyme"), flag(&p.runs[0], "--enzyme"));
     assert!(unit(&p, "search:P.p1").args.is_empty());
 }

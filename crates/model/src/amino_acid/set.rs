@@ -4,7 +4,7 @@ use crate::amino_acid::AminoAcid;
 use crate::enzyme::Enzyme;
 use crate::modification::{ModLocation, Modification, ResidueSpec};
 
-const STANDARD_RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
+pub const STANDARD_RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
 const IMPLAUSIBLE_MASS_THRESHOLD: f64 = 5000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

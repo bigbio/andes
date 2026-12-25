@@ -107,24 +107,24 @@ pub(crate) fn resolve_scoring_model(
         }
         _ => {}
     }
+    let kit = match (param.data_type.protocol, label) {
+        (
+            model::protocol::Protocol::TMT,
+            Some(l @ (input::IsobaricLabel::Tmt | input::IsobaricLabel::TmtPro)),
+        ) => Some(l),
+        (model::protocol::Protocol::TMT, _) => Some(input::IsobaricLabel::Tmt),
+        (
+            model::protocol::Protocol::ITRAQ | model::protocol::Protocol::ITRAQPhospho,
+            Some(l @ (input::IsobaricLabel::Itraq | input::IsobaricLabel::Itraq8)),
+        ) => Some(l),
+        (model::protocol::Protocol::ITRAQ | model::protocol::Protocol::ITRAQPhospho, _) => {
+            Some(input::IsobaricLabel::Itraq)
+        }
+        (_, Some(l)) if cli.tmt.is_some() => Some(l),
+        _ => None,
+    };
     if cli.db.fixed_mods.is_none() {
-        let tag = match (param.data_type.protocol, label) {
-            (
-                model::protocol::Protocol::TMT,
-                Some(l @ (input::IsobaricLabel::Tmt | input::IsobaricLabel::TmtPro)),
-            ) => Some(l.tag()),
-            (model::protocol::Protocol::TMT, _) => Some(input::IsobaricLabel::Tmt.tag()),
-            (
-                model::protocol::Protocol::ITRAQ | model::protocol::Protocol::ITRAQPhospho,
-                Some(l @ (input::IsobaricLabel::Itraq | input::IsobaricLabel::Itraq8)),
-            ) => Some(l.tag()),
-            (model::protocol::Protocol::ITRAQ | model::protocol::Protocol::ITRAQPhospho, _) => {
-                Some(input::IsobaricLabel::Itraq.tag())
-            }
-            (_, Some(l)) if cli.tmt.is_some() => Some(l.tag()),
-            _ => None,
-        };
-        if let Some((name, mass)) = tag {
+        if let Some((name, mass)) = kit.map(|k| k.tag()) {
             *aa = search_aa_set(&cli.db, Some((name, mass)))?;
             log::info!(
                 target: "protocol",
@@ -132,6 +132,16 @@ pub(crate) fn resolve_scoring_model(
                  into the candidate set (no --fixed-mods given)"
             );
         }
+    } else if let Some(items) = kit.and_then(|k| crate::tag::untagged(k, aa.distinct_mods())) {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            log::warn!(
+                target: "protocol",
+                "the peptides are labelled, but the modification lists lack {items}: peptides \
+                 tagged there are not found. Add it to --fixed-mods or --variable-mods, or to the \
+                 SDRF's modification columns"
+            );
+        });
     }
     let mut scorer = RankScorer::new(&param);
     scorer.set_acquisition_high_res(Some(acquisition.high_res));

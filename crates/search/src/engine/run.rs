@@ -115,6 +115,24 @@ struct ChunkMode {
     keep_pools: bool,
 }
 
+impl ChunkMode {
+    /// How many PSMs of a spectrum a search under the strong score returns.
+    fn strong_kept(self, params: &SearchParams) -> u32 {
+        params.top_n_psms_per_spectrum + u32::from(self.keep_pools)
+    }
+
+    /// How many PSMs a queue holds while a spectrum's candidates are scored: at least as many as
+    /// the search returns.
+    fn retention_cap(self, params: &SearchParams) -> u32 {
+        let cap = params.hot_loop_retention_cap();
+        if params.score_mode == ScoreMode::Strong {
+            cap.max(self.strong_kept(params))
+        } else {
+            cap
+        }
+    }
+}
+
 /// The kept PSMs of one scored spectrum, with its candidate pool under `ChunkMode::keep_pools`.
 type ScoredUnit = (TopNQueue, Option<ScorePool>);
 
@@ -775,7 +793,7 @@ impl<'a> PreparedSearch<'a> {
         let aa_set_for_scoring = &self.aa_set_for_scoring;
         let spec_idx = local_idx + spectrum_idx_offset;
         let scorer = scorer_set.for_spec(spec);
-        let retention_cap = params.hot_loop_retention_cap();
+        let retention_cap = chunk.mode.retention_cap(params);
         let queue = TopNQueue::new(retention_cap);
 
         if spec.peaks.len() < params.min_peaks as usize {
@@ -1276,7 +1294,7 @@ impl<'a> PreparedSearch<'a> {
             .then(|| ScorePool::new(best_two, ref_tracker, tailor_hist, tailor_total, &queue));
         if strong_mode {
             queue.reorder_by_strong_score();
-            queue.trim_to_capacity(params.top_n_psms_per_spectrum + u32::from(keep_pools));
+            queue.trim_to_capacity(chunk.mode.strong_kept(params));
         }
         if strong_mode && params.open_search.is_some() {
             queue.update_in_place(|psm| {
@@ -1379,3 +1397,7 @@ fn chosen_error(iso_errs: &[MassError], open_iso: Option<i8>, open_search: bool)
     }
     .unwrap()
 }
+
+#[cfg(test)]
+#[path = "tests/run.rs"]
+mod tests;

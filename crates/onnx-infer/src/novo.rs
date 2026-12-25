@@ -291,6 +291,10 @@ impl NovoModel {
 
     /// The decoder's log-probabilities for `tokens`, flattened from `[1, tokens.len() + 1, vocab]`:
     /// row `i` is the distribution over the token that follows the first `i` of them.
+    ///
+    /// The graph's `charge` input is a row of its charge embedding, not a precursor charge: a
+    /// charge above the manifest's `max_charge` is capped to the table's last row here, because
+    /// the graph does not cap it. The mass comes from the precursor's own charge, uncapped.
     fn decode(
         &mut self,
         spectrum: &Encoded,

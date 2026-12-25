@@ -15,6 +15,19 @@ WAVE_MIN = 0.001
 WAVE_MAX = 10000.0
 
 
+def charge_index(charge: torch.Tensor) -> torch.Tensor:
+    """A precursor charge as a row of the charge embedding, charges above the table sharing its last row.
+
+    The capping happens here and not inside `decode`, so that it stays out of the exported graph:
+    torch writes an integer `clamp` as an ONNX `Clip` whose element type tract will not analyse,
+    which made every decoder fail to load under the default backend. The graph's `charge` input is
+    therefore the embedding row, and each caller maps a precursor charge to it through this
+    function. `onnx_infer::novo` caps it the same way from the manifest's `max_charge`, and a
+    precursor's mass is computed from its true charge, never from the capped one.
+    """
+    return charge.clamp(0, MAX_CHARGE)
+
+
 @dataclass(frozen=True)
 class Config:
     """Model sizes. The defaults give about 28 M parameters."""
@@ -142,9 +155,13 @@ class Novo(nn.Module):
         charge: torch.Tensor,
         tokens: torch.Tensor,
     ) -> torch.Tensor:
-        """Log-probabilities (batch, n + 1, vocab) for the next token after the start token and each of the n peptide tokens."""
+        """Log-probabilities (batch, n + 1, vocab) for the next token after the start token and each of the n peptide tokens.
+
+        `charge` is a row of the charge embedding, which [`charge_index`] builds from a precursor
+        charge; a value above `MAX_CHARGE` is out of range here rather than capped.
+        """
         b, n = tokens.shape
-        prec = (self.mass(mass) + self.charge(charge.clamp(0, MAX_CHARGE))).unsqueeze(1)
+        prec = (self.mass(mass) + self.charge(charge)).unsqueeze(1)
         start = torch.full((b, 1), vocab.BOS, dtype=tokens.dtype, device=tokens.device)
         x = torch.cat([prec, self.tok(torch.cat([start, tokens], 1))], 1)
         x = x + self.pos(torch.arange(n + 2, device=tokens.device))

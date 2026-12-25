@@ -11,8 +11,8 @@
  },
  "vocab_sha256": "ff83be6fc4092c61bd70e23cd32842b200cac97a41ebb1275df76cc3c94bf331",
  "vocab_fnv1a64": 17307843955097668555,
- "encoder_sha256": "191cc7467b5da01d5dc6cd06d199187b5bbd2a4038b56ab6c8ab9ac664290bf2",
- "decoder_sha256": "f1c7152c1a75f7407dc4fac2db28b3a03f80d86ca13f6c230a9cc9b46da08e2a",
+ "encoder_sha256": "12735d15cb1edbfcdd25ee1a9e1ce36dbd9c1bfbde5d45fadc2356a89b9c0386",
+ "decoder_sha256": "e5154eea93e96f0927cf5bf363999e57662fe9c7eb41819e08487dc90158f0d1",
  "max_tokens": 40,
  "max_charge": 10,
  "confidence": [
@@ -25,5 +25,5 @@
    1.0
   ]
  ],
- "fixture_drift": 1.9073486328125e-06
+ "fixture_drift": 9.5367431640625e-07
 }

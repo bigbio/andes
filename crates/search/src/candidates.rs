@@ -829,6 +829,10 @@ pub fn for_each_record_form_masses_bounded(
     );
 }
 
+mod form_metrics;
+
+pub(crate) use form_metrics::record_form_metrics_bounded;
+
 #[allow(clippy::too_many_arguments)]
 pub fn expand_base_record_bounded(
     db: &SearchIndex,

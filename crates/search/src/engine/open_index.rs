@@ -8,17 +8,19 @@
 
 use std::cmp::Ordering;
 
-use model::mass::{H2O, PROTON};
+use model::mass::PROTON;
 use rayon::prelude::*;
 use smallvec::SmallVec;
 
 use super::run::merge_units;
 use super::{recalibrate_strong_over_spectrum, recentred_spectra, PreparedSearch};
 use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
-use crate::candidates::{expand_base_record_bounded, for_each_record_form_masses_bounded};
+use crate::candidates::{
+    expand_base_record_bounded, record_form_metrics_bounded, record_may_have_forms_in,
+};
 use crate::fragments::index::{
-    projected_index_bytes, vote_peaks_for, ChunkFragmentIndex, PRECURSOR_GATE_MARGIN_DA,
-    VOTE_BIN_REF_MZ,
+    prepare_open_query, projected_index_bytes, vote_peaks_for, ChunkFragmentIndex, OpenVoteQuery,
+    PRECURSOR_GATE_MARGIN_DA, VOTE_BIN_REF_MZ,
 };
 use crate::params::{ScoreMode, FRAGMENT_INDEX_MIN_MATCHED};
 use crate::psm::TopNQueue;
@@ -35,6 +37,7 @@ const SLICE_OVERLAP_MARGIN_DA: f64 = 0.01;
 const SLICE_MASS_MARGIN_DA: f64 = 1.0;
 /// Numerical slack when passing exact scanned form masses back as builder bounds.
 const SLICE_FORM_BOUND_SLACK_DA: f64 = 1e-6;
+const OPEN_RELEASE_STRIDE: usize = 8;
 
 fn global_form_bounds(mmap: &MmapCandidateIndex, params: &SearchParams) -> (f64, f64) {
     let total = mmap.len();
@@ -226,83 +229,153 @@ struct FormSlice {
     form_hi: f64,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn choose_slice_records_with_forms(
-    mmap: &MmapCandidateIndex,
-    db: &crate::SearchIndex,
-    params: &SearchParams,
-    tables: &crate::candidates::FormWalkTables,
+const SLICE_METRIC_BATCH: usize = 1 << 16;
+
+#[derive(Clone, Copy)]
+struct SliceRecordMetric {
+    forms: u32,
+    lo: f64,
+    hi: f64,
+}
+
+struct FormSlicePlanner<'a> {
+    mmap: &'a MmapCandidateIndex,
+    db: &'a crate::SearchIndex,
+    params: &'a SearchParams,
+    tables: &'a crate::candidates::FormWalkTables,
     global_lo: f64,
     global_hi: f64,
-    start: usize,
-    target_bytes: u64,
     bin_width: f64,
-) -> FormSlice {
-    let total = mmap.len();
-    let mut records: Vec<IndexRecord> = Vec::new();
-    let mut globals: Vec<u32> = Vec::new();
-    let mut forms = 0u64;
-    let mut entries = 0u64;
-    let mut form_lo = f64::INFINITY;
-    let mut form_hi = f64::NEG_INFINITY;
-    let mut i = start;
-    while i < total {
-        let rec = mmap.record_at(i);
-        let mut rec_forms = 0u64;
-        let mut rec_lo = f64::INFINITY;
-        let mut rec_hi = f64::NEG_INFINITY;
-        for_each_record_form_masses_bounded(
+    target_bytes: u64,
+    active_lo: f64,
+    active_hi: f64,
+    cache_start: usize,
+    cache: Vec<SliceRecordMetric>,
+}
+
+impl<'a> FormSlicePlanner<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        mmap: &'a MmapCandidateIndex,
+        db: &'a crate::SearchIndex,
+        params: &'a SearchParams,
+        tables: &'a crate::candidates::FormWalkTables,
+        global_lo: f64,
+        global_hi: f64,
+        bin_width: f64,
+        target_bytes: u64,
+        active_lo: f64,
+        active_hi: f64,
+    ) -> Self {
+        Self {
+            mmap,
             db,
             params,
             tables,
-            &rec,
             global_lo,
             global_hi,
-            |_, masses| {
-                rec_forms += 1;
-                let mass = masses.iter().sum::<f64>() + H2O;
-                rec_lo = rec_lo.min(mass);
-                rec_hi = rec_hi.max(mass);
-            },
-        );
-        if rec_forms == 0 {
-            i += 1;
-            continue;
+            bin_width,
+            target_bytes,
+            active_lo,
+            active_hi,
+            cache_start: 0,
+            cache: Vec::new(),
         }
-        let ions = 2u64 * u64::from(rec.length.saturating_sub(1));
-        let new_forms = forms + rec_forms;
-        let new_entries = entries + rec_forms * ions;
-        let new_lo = form_lo.min(rec_lo);
-        let new_hi = form_hi.max(rec_hi);
-        let n_bins = if new_hi > 0.0 {
-            ((new_hi + SLICE_FORM_BOUND_SLACK_DA + PROTON + 1.0) / bin_width) as u64 + 2
-        } else {
-            2
-        };
-        let projected = projected_index_bytes(
-            new_forms,
-            new_entries,
-            n_bins.max(2),
-            records.len() as u64 + 1,
-        );
-        if !records.is_empty() && projected > target_bytes {
-            break;
-        }
-        records.push(rec);
-        globals.push(i as u32);
-        forms = new_forms;
-        entries = new_entries;
-        form_lo = new_lo;
-        form_hi = new_hi;
-        i += 1;
     }
-    let next_start = if records.is_empty() { i.max(start) } else { i };
-    FormSlice {
-        records,
-        globals,
-        next_start,
-        form_lo,
-        form_hi,
+
+    fn metric_at(&mut self, i: usize) -> SliceRecordMetric {
+        let cache_end = self.cache_start + self.cache.len();
+        if i < self.cache_start || i >= cache_end {
+            let end = (i + SLICE_METRIC_BATCH).min(self.mmap.len());
+            self.cache = (i..end)
+                .into_par_iter()
+                .map(|idx| {
+                    let rec = self.mmap.record_at(idx);
+                    if !record_may_have_forms_in(
+                        self.db,
+                        self.tables,
+                        &rec,
+                        self.active_lo,
+                        self.active_hi,
+                    ) {
+                        return SliceRecordMetric {
+                            forms: 0,
+                            lo: f64::INFINITY,
+                            hi: f64::NEG_INFINITY,
+                        };
+                    }
+                    let m = record_form_metrics_bounded(
+                        self.db,
+                        self.params,
+                        self.tables,
+                        &rec,
+                        self.global_lo,
+                        self.global_hi,
+                    );
+                    SliceRecordMetric {
+                        forms: m.forms,
+                        lo: m.lo,
+                        hi: m.hi,
+                    }
+                })
+                .collect();
+            self.cache_start = i;
+        }
+        self.cache[i - self.cache_start]
+    }
+
+    fn take_slice(&mut self, start: usize) -> FormSlice {
+        let mut records: Vec<IndexRecord> = Vec::new();
+        let mut globals: Vec<u32> = Vec::new();
+        let mut forms = 0u64;
+        let mut entries = 0u64;
+        let mut form_lo = f64::INFINITY;
+        let mut form_hi = f64::NEG_INFINITY;
+        let mut i = start;
+        let total = self.mmap.len();
+        while i < total {
+            let rec = self.mmap.record_at(i);
+            let m = self.metric_at(i);
+            if m.forms == 0 {
+                i += 1;
+                continue;
+            }
+            let ions = 2u64 * u64::from(rec.length.saturating_sub(1));
+            let new_forms = forms + u64::from(m.forms);
+            let new_entries = entries + u64::from(m.forms) * ions;
+            let new_lo = form_lo.min(m.lo);
+            let new_hi = form_hi.max(m.hi);
+            let n_bins = if new_hi > 0.0 {
+                ((new_hi + SLICE_FORM_BOUND_SLACK_DA + PROTON + 1.0) / self.bin_width) as u64
+                    + 2
+            } else {
+                2
+            };
+            let projected = projected_index_bytes(
+                new_forms,
+                new_entries,
+                n_bins.max(2),
+                records.len() as u64 + 1,
+            );
+            if !records.is_empty() && projected > self.target_bytes {
+                break;
+            }
+            records.push(rec);
+            globals.push(i as u32);
+            forms = new_forms;
+            entries = new_entries;
+            form_lo = new_lo;
+            form_hi = new_hi;
+            i += 1;
+        }
+        let next_start = if records.is_empty() { i.max(start) } else { i };
+        FormSlice {
+            records,
+            globals,
+            next_start,
+            form_lo,
+            form_hi,
+        }
     }
 }
 
@@ -393,26 +466,59 @@ impl PreparedSearch<'_> {
             self.mmap_index.len(),
             target as f64 / (1024.0 * 1024.0)
         );
+        let t_prepare = std::time::Instant::now();
+        let prepared_queries: Vec<Option<OpenVoteQuery>> = units
+            .par_iter()
+            .map(|unit| {
+                prepare_open_query(
+                    &spectra[unit.spectrum],
+                    unit.charge,
+                    params,
+                    tolerance,
+                    vote_peaks,
+                    peaks_scale,
+                )
+            })
+            .collect();
+        let prepare_secs = t_prepare.elapsed().as_secs_f64();
 
         let total = self.mmap_index.len();
         let (global_lo, global_hi) = global_form_bounds(&self.mmap_index, params);
         let tables = crate::candidates::FormWalkTables::new(params);
         let multi_form = open_slice_multi_form(params);
+        let active_lo = units
+            .iter()
+            .map(|u| u.lo)
+            .fold(f64::INFINITY, f64::min)
+            - PRECURSOR_GATE_MARGIN_DA;
+        let active_hi = units
+            .iter()
+            .map(|u| u.hi)
+            .fold(f64::NEG_INFINITY, f64::max)
+            + PRECURSOR_GATE_MARGIN_DA;
+        let mut planner = FormSlicePlanner::new(
+            &self.mmap_index,
+            self.idx,
+            params,
+            &tables,
+            global_lo,
+            global_hi,
+            bin_width,
+            target,
+            active_lo,
+            active_hi,
+        );
+        let mut plan_secs = 0.0f64;
+        let mut build_secs = 0.0f64;
+        let mut query_secs = 0.0f64;
         let mut start = 0usize;
         let mut n_slices = 0usize;
+        let mut slices_since_release = 0usize;
         while start < total {
             let (records, globals, next_start, form_bounds) = if multi_form {
-                let slice = choose_slice_records_with_forms(
-                    &self.mmap_index,
-                    self.idx,
-                    params,
-                    &tables,
-                    global_lo,
-                    global_hi,
-                    start,
-                    target,
-                    bin_width,
-                );
+                let t = std::time::Instant::now();
+                let slice = planner.take_slice(start);
+                plan_secs += t.elapsed().as_secs_f64();
                 (
                     slice.records,
                     slice.globals,
@@ -457,6 +563,7 @@ impl PreparedSearch<'_> {
                 start = next_start;
                 continue;
             }
+            let t_build = std::time::Instant::now();
             let index = if let Some((form_lo, form_hi)) = form_bounds {
                 let index = ChunkFragmentIndex::build(
                     records,
@@ -484,25 +591,34 @@ impl PreparedSearch<'_> {
                     last_mass + SLICE_MASS_MARGIN_DA,
                 )?
             };
+            build_secs += t_build.elapsed().as_secs_f64();
+            let t_query = std::time::Instant::now();
             self.query_open_slice(
                 &index,
                 &globals,
-                spectra,
                 &units,
+                &prepared_queries,
                 &mut accs,
-                params,
                 tolerance,
                 top_k,
                 min_matched,
-                vote_peaks,
-                peaks_scale,
             );
+            query_secs += t_query.elapsed().as_secs_f64();
             n_slices += 1;
             drop(index);
+            slices_since_release += 1;
+            if slices_since_release >= OPEN_RELEASE_STRIDE {
+                if let Some(release) = self.memory_release {
+                    release();
+                }
+                slices_since_release = 0;
+            }
+            start = next_start;
+        }
+        if slices_since_release > 0 {
             if let Some(release) = self.memory_release {
                 release();
             }
-            start = next_start;
         }
         for (slot, per_charge) in out.iter_mut().zip(accs) {
             for (z, forms) in per_charge {
@@ -511,8 +627,12 @@ impl PreparedSearch<'_> {
         }
         log::info!(
             target: "open-search-index",
-            "mass-sliced open index: {n_slices} slices over {total} base records in {:.1} s",
-            t0.elapsed().as_secs_f64()
+            "mass-sliced open index: {n_slices} slices over {total} base records in {:.1} s (plan {:.1} s, prepare {:.1} s, build {:.1} s, query {:.1} s)",
+            t0.elapsed().as_secs_f64(),
+            plan_secs,
+            prepare_secs,
+            build_secs,
+            query_secs
         );
         Ok(out)
     }
@@ -522,39 +642,26 @@ impl PreparedSearch<'_> {
         &self,
         index: &ChunkFragmentIndex,
         record_globals: &[u32],
-        spectra: &[Spectrum],
         units: &[QueryUnit],
+        queries: &[Option<OpenVoteQuery>],
         accs: &mut [FormAccs],
-        params: &SearchParams,
         tolerance: model::tolerance::Tolerance,
         top_k: usize,
         min_matched: u16,
-        vote_peaks: usize,
-        peaks_scale: f64,
     ) {
         let Some((slice_lo, slice_hi)) = index.form_mass_range() else {
             return;
         };
-        let keep = |_| true;
         let queried: Vec<(usize, u8, Vec<ScoredForm>)> = units
             .par_iter()
-            .filter(|unit| {
+            .zip(queries.par_iter())
+            .filter(|(unit, _)| {
                 unit.lo <= slice_hi + PRECURSOR_GATE_MARGIN_DA
                     && unit.hi >= slice_lo - PRECURSOR_GATE_MARGIN_DA
             })
-            .filter_map(|unit| {
-                let ranked = index.query_where_ranked(
-                    &spectra[unit.spectrum],
-                    &[unit.charge],
-                    params,
-                    tolerance,
-                    top_k,
-                    min_matched,
-                    vote_peaks,
-                    &keep,
-                    None,
-                    peaks_scale,
-                );
+            .filter_map(|(unit, query)| {
+                let query = query.as_ref()?;
+                let ranked = index.query_prepared_ranked(query, tolerance, top_k, min_matched);
                 if ranked.is_empty() {
                     return None;
                 }

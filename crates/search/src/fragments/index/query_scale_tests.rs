@@ -122,4 +122,40 @@ fn scaling_peaks_matches_recentring_the_spectrum() {
         assert_eq!(a.1, b.1);
         assert_eq!(a.2.to_bits(), b.2.to_bits());
     }
+    let prepared = match super::prepare_open_query(
+        &spec,
+        2,
+        &params,
+        Tolerance::Ppm(20.0),
+        0,
+        scale,
+    ) {
+        Some(query) => query,
+        None => panic!("open query prepared"),
+    };
+    let ranked = index.query_prepared_ranked(&prepared, Tolerance::Ppm(20.0), 100, 3);
+    assert_eq!(ranked.len(), scaled.len());
+    for (a, b) in ranked.iter().zip(&scaled) {
+        assert_eq!(a.0, b.0);
+        assert_eq!(a.1, b.1);
+        assert_eq!(a.2.to_bits(), b.2.to_bits());
+    }
+    let prepared_one = match super::prepare_open_query(
+        &recentred,
+        2,
+        &params,
+        Tolerance::Ppm(20.0),
+        0,
+        1.0,
+    ) {
+        Some(query) => query,
+        None => panic!("centred open query prepared"),
+    };
+    let ranked_one = index.query_prepared_ranked(&prepared_one, Tolerance::Ppm(20.0), 100, 3);
+    assert_eq!(ranked_one.len(), expected.len());
+    for (a, b) in ranked_one.iter().zip(&expected) {
+        assert_eq!(a.0, b.0);
+        assert_eq!(a.1, b.1);
+        assert_eq!(a.2.to_bits(), b.2.to_bits());
+    }
 }

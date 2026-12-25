@@ -13,6 +13,9 @@ use model::spectrum::Spectrum;
 use model::tolerance::Tolerance;
 
 mod open_fixed;
+mod open_query;
+
+pub(crate) use open_query::{prepare_open_query, OpenVoteQuery};
 
 struct GroupPass1 {
     forms: Vec<(f64, u32, u32)>,

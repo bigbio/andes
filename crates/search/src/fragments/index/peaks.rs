@@ -221,7 +221,9 @@ pub(crate) fn take_votes(
     thresholds: &BlockCounts,
     mut f: impl FnMut(usize, u16),
 ) {
-    let lanes = counts.chunks_exact(SCAN_LANES).zip(thresholds.chunks_exact(SCAN_LANES));
+    let (votes, _) = counts.as_chunks::<SCAN_LANES>();
+    let (least, _) = thresholds.as_chunks::<SCAN_LANES>();
+    let lanes = votes.iter().zip(least);
     for (i, (votes, least)) in lanes.enumerate() {
         let reached = votes.iter().zip(least).fold(false, |any, (v, t)| any | (v >= t));
         if reached {

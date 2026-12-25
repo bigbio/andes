@@ -230,7 +230,7 @@ fn random_spectrum(draw: &mut Draw, i: u64) -> Spectrum {
         .map(|_| (100.0 + draw.below(1_500_000) as f64 / 1000.0, (1 + draw.below(9)) as f32 * 0.1))
         .collect();
     s.peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
-    if i % 7 == 0 {
+    if i.is_multiple_of(7) {
         s.precursor_charge = None;
     }
     s

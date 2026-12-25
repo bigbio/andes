@@ -587,19 +587,19 @@ fn resolve(
             crate::models::DEFAULT_VARIABLE_MODS,
         ),
     };
-    if let Err(e) = &tag {
+    let tag = tag.unwrap_or_else(|e| {
         problems.errors.push(format!("{p}: {e}"));
         ok = false;
-    }
-    for m in tag.iter().flatten() {
-        let (list, searched) = if m.fixed {
-            (&mut fixed_mods, &mut mods.fixed)
-        } else {
-            (&mut variable_mods, &mut mods.variable)
-        };
-        searched.push(spec::describe(m));
+        Vec::new()
+    });
+    for (fixed, list, searched) in [
+        (true, &mut fixed_mods, &mut mods.fixed),
+        (false, &mut variable_mods, &mut mods.variable),
+    ] {
+        let added = crate::tag::items(&tag, fixed);
+        searched.extend(added.iter().cloned());
         if let Some(list) = list {
-            list.push(spec::describe(m));
+            list.extend(added);
         }
     }
     let (class, class_error) = match class::ProjectMods::new(&mods)

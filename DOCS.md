@@ -1779,12 +1779,14 @@ names a TMT or iTRAQ modification, andes adds the tag of the kit to the SDRF's l
 11 channels or fewer look like those of `tmt11`: list `TMTpro` in the SDRF, or give
 `--tmt tmt16`, for such a run. `--label` replaces the labels of the SDRF, and no tag is added.
 The tag is fixed. On a site that a listed variable modification takes it is variable
-(`TMT6plex (K)` beside `Acetyl (K)`), and on a site that a listed fixed modification takes it is
-not added. Lists that name any tag are searched as written, and so is a list from the command
-line or the config; when the lists then have no tag on lysine or on the peptide N-terminus, a
-warning names what they lack. A cross-link search gets that warning but no tag: `--xl` links
-only unmodified lysines, so a fixed tag would leave none to link. List the tag on lysine as
-variable there.
+(`TMT6plex (K)` beside `Acetyl (K)`) and counts towards `--max-mods`, as a listed variable tag
+does. On a site that a listed fixed modification takes it is not added. That holds for single
+N-terminal residues too: a fixed `Gln->pyro-Glu (N-term Q)` leaves glutamine no free amine, and
+the tag added beside it is `TMT6plex (N-term ACDEFGHIKLMNPRSTVWY)`. Lists that name any tag are
+searched as written, and so is a list from the command line or the config; when the lists then
+have no tag on lysine or on the peptide N-terminus, a warning names what they lack. A cross-link
+search gets that warning but no tag: `--xl` links only unmodified lysines, so a fixed tag would
+leave none to link. List the tag on lysine as variable there.
 
 ### Cohorts (`andes cohort plan` / `run`, experimental)
 

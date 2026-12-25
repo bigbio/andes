@@ -889,8 +889,7 @@ pub fn apply(
     }
     let tag = missing_tag(s, args)?;
     let with_tag = |list: &[String], fixed: bool| -> Vec<String> {
-        let added = tag.iter().filter(|m| m.fixed == fixed);
-        let added = added.map(model::modification::spec::describe);
+        let added = crate::tag::items(&tag, fixed);
         list.iter().cloned().chain(added).collect()
     };
     if let Some(f) = &s.fixed_mods {

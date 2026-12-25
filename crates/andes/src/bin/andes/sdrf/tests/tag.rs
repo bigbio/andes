@@ -9,6 +9,17 @@ struct Searched {
     variable: Vec<String>,
     recorded: Option<serde_yaml::Value>,
     warnings: Vec<String>,
+    residues: model::AminoAcidSet,
+}
+
+impl Searched {
+    fn on_n_terminal(&self, residue: u8) -> Vec<&str> {
+        let at = model::ModLocation::NTerm;
+        let forms = self.residues.variants_for(residue, at).iter();
+        forms
+            .map(|aa| aa.mod_.map_or("nothing", |m| m.name.as_str()))
+            .collect()
+    }
 }
 
 fn searched(labels: &[&str], cells: &[&str], flags: &[&str], config: Option<&str>) -> Searched {
@@ -34,7 +45,7 @@ fn searched(labels: &[&str], cells: &[&str], flags: &[&str], config: Option<&str
         crate::config::apply(config, &mut args, &m, &mut sources).unwrap();
     }
     let lines = apply(&settings, &mut args, &m, &mut sources).unwrap();
-    crate::models::search_aa_set(&args.db, None).expect("the lists can be searched together");
+    let residues = crate::models::search_aa_set(&args.db, None);
     let described = |list: &Option<crate::cli::ModList>| {
         let mods = list.iter().flat_map(|l| &l.0);
         mods.map(model::modification::spec::describe).collect()
@@ -48,6 +59,7 @@ fn searched(labels: &[&str], cells: &[&str], flags: &[&str], config: Option<&str
             .filter_map(|l| l.strip_prefix("WARN: "))
             .map(str::to_string)
             .collect(),
+        residues: residues.expect("the lists can be searched together"),
     }
 }
 
@@ -135,11 +147,6 @@ fn the_added_tag_is_variable_where_another_variable_modification_takes_its_site(
     let s = searched(TMT10, &[CARBAMIDOMETHYL, acetyl_n], &[], None);
     assert_eq!(s.fixed, ["Carbamidomethyl (C)", "TMT6plex (K)"]);
     assert_eq!(s.variable, ["Acetyl (N-term)", "TMT6plex (N-term)"]);
-
-    let pyro_glu = "NT=Gln->pyro-Glu;AC=UNIMOD:28;TA=Q;PP=Any N-term;MT=Variable";
-    let s = searched(TMT10, &[pyro_glu], &[], None);
-    assert_eq!(s.fixed, ["TMT6plex (K)", "TMT6plex (N-term)"]);
-    assert_eq!(s.variable, ["Gln->pyro-Glu (N-term Q)"]);
 }
 
 #[test]
@@ -148,6 +155,44 @@ fn an_amine_that_a_fixed_modification_blocks_gets_no_tag() {
     let s = searched(TMT10, &[blocked], &[], None);
     assert_eq!(s.fixed, ["Propionyl (K)", "TMT6plex (N-term)"]);
     assert!(!s.warnings[0].contains("TMT6plex (K)"), "{:?}", s.warnings);
+}
+
+fn pyro_glu(kind: &str) -> String {
+    format!("NT=Gln->pyro-Glu;AC=UNIMOD:28;TA=Q;PP=Any N-term;MT={kind}")
+}
+
+#[test]
+fn a_fixed_modification_of_one_n_terminal_residue_leaves_the_tag_on_the_other_residues() {
+    let s = searched(TMT10, &[&pyro_glu("Fixed")], &[], None);
+    let others = "TMT6plex (N-term ACDEFGHIKLMNPRSTVWY)";
+    let listed = ["Gln->pyro-Glu (N-term Q)", "TMT6plex (K)", others];
+    assert_eq!(s.recorded, serde_yaml::to_value(listed).ok());
+    assert_eq!(s.on_n_terminal(b'Q'), ["Gln->pyro-Glu"]);
+    assert_eq!(s.on_n_terminal(b'A'), ["TMT6plex"]);
+    assert_eq!(s.warnings.len(), 1, "{:?}", s.warnings);
+    assert!(s.warnings[0].contains(others), "{:?}", s.warnings);
+
+    let s = searched(TMT10, &[&pyro_glu("Variable")], &[], None);
+    assert_eq!(s.fixed, ["TMT6plex (K)", "TMT6plex (N-term)"]);
+    assert_eq!(s.variable, ["Gln->pyro-Glu (N-term Q)"]);
+    assert_eq!(s.on_n_terminal(b'Q'), ["TMT6plex", "Gln->pyro-Glu"]);
+    assert_eq!(s.on_n_terminal(b'A'), ["TMT6plex"]);
+}
+
+#[test]
+fn the_tag_on_the_other_residues_is_variable_where_a_variable_modification_takes_them() {
+    let acetyl = "NT=Acetyl;AC=UNIMOD:1;PP=Any N-term;MT=Variable";
+    let s = searched(TMT10, &[&pyro_glu("Fixed"), acetyl], &[], None);
+    assert_eq!(s.fixed, ["Gln->pyro-Glu (N-term Q)", "TMT6plex (K)"]);
+    assert_eq!(s.on_n_terminal(b'Q'), ["Gln->pyro-Glu", "Acetyl"]);
+    assert_eq!(s.on_n_terminal(b'A'), ["nothing", "Acetyl", "TMT6plex"]);
+
+    let pyro_cys = "NT=Pyro-carbamidomethyl;AC=UNIMOD:26;TA=C;PP=Any N-term;MT=Variable";
+    let s = searched(TMT10, &[&pyro_glu("Fixed"), pyro_cys], &[], None);
+    let on_cysteine = ["Pyro-carbamidomethyl (N-term C)", "TMT6plex (N-term C)"];
+    assert_eq!(s.variable, on_cysteine);
+    assert_eq!(s.on_n_terminal(b'Q'), ["Gln->pyro-Glu"]);
+    assert_eq!(s.on_n_terminal(b'A'), ["TMT6plex"]);
 }
 
 #[test]

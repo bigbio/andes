@@ -84,9 +84,19 @@ fn lists_name_the_amines_they_leave_without_a_tag() {
         ),
         (
             "TMT6plex (N-term K)",
-            Some("TMT6plex (K), TMT6plex (N-term)"),
+            Some("TMT6plex (K), TMT6plex (N-term ACDEFGHILMNPQRSTVWY)"),
         ),
+        (
+            "TMT6plex (K), Gln->pyro-Glu (N-term Q)",
+            Some("TMT6plex (N-term ACDEFGHIKLMNPRSTVWY)"),
+        ),
+        ("TMT6plex (K), iodoTMT6plex (C)", Some("TMT6plex (N-term)")),
         ("TMT6plex (K), TMT6plex (N-term)", None),
+        ("TMT6plex (K), TMT6plex (N-term ACDEFGHIKLMNPQRSTVWY)", None),
+        (
+            "Gln->pyro-Glu (N-term Q), TMT6plex (K), TMT6plex (N-term ACDEFGHIKLMNPRSTVWY)",
+            None,
+        ),
         ("TMTpro (K), TMTpro (N-term)", None),
         ("iodoTMT6plex (C)", None),
     ] {

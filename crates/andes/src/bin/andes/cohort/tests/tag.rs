@@ -73,6 +73,31 @@ fn the_planned_tag_is_variable_where_another_variable_modification_takes_its_sit
 }
 
 #[test]
+fn a_fixed_modification_of_one_n_terminal_residue_leaves_the_planned_tag_on_the_others() {
+    let pyro_glu = "Gln->pyro-Glu (N-term Q)";
+    let on_others = "TMT6plex (K), TMT6plex (N-term ACDEFGHIKLMNPRSTVWY)";
+    let on_all = "TMT6plex (K), TMT6plex (N-term)";
+    for (kind, fixed, variable) in [
+        ("Fixed", &*format!("{pyro_glu}, {on_others}"), ""),
+        ("Variable", on_all, pyro_glu),
+    ] {
+        let cell = format!("NT=Gln->pyro-Glu;AC=UNIMOD:28;TA=Q;PP=Any N-term;MT={kind}");
+        let p = planned(&["10 ppm"], &[&cell], "", "");
+        let r = &p.runs[0];
+        assert_eq!(flag(r, "--fixed-mods"), Some(fixed), "{kind}");
+        assert_eq!(flag(r, "--variable-mods"), Some(variable), "{kind}");
+        assert_eq!(
+            (list(&r.mods.fixed), list(&r.mods.variable)),
+            (fixed.into(), variable.into())
+        );
+        let [added] = about_the_tag(&p)[..] else {
+            panic!("one warning: {:?}", p.warnings);
+        };
+        assert!(added.contains("the searches add"), "{added}");
+    }
+}
+
+#[test]
 fn the_planned_tag_is_that_of_the_configs_plex_or_else_of_the_labels() {
     for (config, tag) in [
         ("quant: {tmt: tmt16}\n", "TMTpro"),

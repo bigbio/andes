@@ -21,6 +21,7 @@ mod sdrf;
 mod search;
 mod spectra;
 mod strategy;
+mod tag;
 mod train;
 mod transfers;
 mod xl;

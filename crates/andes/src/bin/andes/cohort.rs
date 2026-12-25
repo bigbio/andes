@@ -16,9 +16,10 @@ pub(crate) mod walk;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use model::modification::{spec, Modification};
 use serde::{Deserialize, Serialize};
 
-use crate::config::RunConfig;
+use crate::config::{RunConfig, SearchCfg};
 use crate::sdrf::{self, Acquisition, Quant, SdrfSettings};
 use units::UnitKind;
 
@@ -327,10 +328,64 @@ fn refuse_label(project: &str, why: &str, problems: &mut Problems) {
     }
 }
 
-fn tag_mods(plex: &str) -> Result<[String; 2], String> {
-    let label = crate::search::isobaric_label_of_plex(crate::cli::parse_plex(plex)?);
-    let (tag, _) = label.tag();
-    Ok([format!("{tag} (K)"), format!("{tag} (N-term)")])
+fn listed_mods(
+    chosen: &Option<Vec<String>>,
+    in_config: Option<&Vec<serde_yaml::Value>>,
+    fixed: bool,
+) -> Result<Vec<Modification>, String> {
+    let key = if fixed {
+        "search.fixed_mods"
+    } else {
+        "search.variable_mods"
+    };
+    match (chosen, in_config) {
+        (Some(items), _) => spec::parse_mod_list(&list(items), fixed).map_err(|e| e.to_string()),
+        (None, Some(items)) => crate::config::mods::mod_list(key, items, fixed).map(|l| l.0),
+        (None, None) => Ok(Vec::new()),
+    }
+}
+
+fn tag_to_add(
+    part: &Part,
+    (kind, label): (&Kind, input::IsobaricLabel),
+    (ov, sc): (Option<&OverrideSearch>, &SearchCfg),
+    (fixed, variable): (&Option<Vec<String>>, &Option<Vec<String>>),
+    problems: &mut Problems,
+) -> Result<Vec<Modification>, String> {
+    let fixed_given = sc.fixed_mods.is_some() || ov.is_some_and(|o| o.fixed_mods.is_some());
+    let variable_given =
+        sc.variable_mods.is_some() || ov.is_some_and(|o| o.variable_mods.is_some());
+    let mut warn = |what: String| {
+        let sheet = part.sdrf.display();
+        let warning = format!(
+            "{}: {sheet}: the peptides are labelled, but {what}",
+            part.project
+        );
+        if !problems.warnings.contains(&warning) {
+            problems.warnings.push(warning);
+        }
+    };
+    let mut mods = listed_mods(fixed, sc.fixed_mods.as_ref(), true)?;
+    mods.extend(listed_mods(variable, sc.variable_mods.as_ref(), false)?);
+    let mut tag = Vec::new();
+    if !fixed_given && *kind != Kind::Xl {
+        tag = crate::tag::missing(label, &mods);
+        tag.retain(|m| m.fixed || !variable_given);
+    }
+    if !tag.is_empty() {
+        warn(format!(
+            "no isobaric tag is listed; the searches add {}. List the tag in the SDRF if the kit \
+             is another one, or set cohort.overrides search.fixed_mods to search without it",
+            crate::tag::by_kind(&tag)
+        ));
+    }
+    if let Some(items) = crate::tag::untagged(label, mods.iter().chain(&tag)) {
+        warn(format!(
+            "the modification lists lack {items}: peptides tagged there are not found. Add it to \
+             the list in use (the SDRF, search.fixed_mods or cohort.overrides)"
+        ));
+    }
+    Ok(tag)
 }
 
 /// The `--xl` spec of an SDRF `comment[cross-linker]` cell: the reagent name and its sites.
@@ -499,8 +554,27 @@ fn resolve(
             }
         }
     };
-    let fixed_mods = to_list(fixed);
-    let variable_mods = to_list(variable);
+    let mut fixed_mods = to_list(fixed);
+    let mut variable_mods = to_list(variable);
+    let labels = match &s.quant {
+        Some(Quant::Isobaric(plex)) => Some(plex),
+        _ => None,
+    };
+    let plex = cfg.quant.tmt.as_ref().or(labels);
+    let label =
+        plex.map(|plex| crate::cli::parse_plex(plex).map(crate::search::isobaric_label_of_plex));
+    let has_fixed_list = fixed_mods.is_some() || sc.fixed_mods.is_some();
+    let tag = label.transpose().and_then(|label| match label {
+        Some(label) if has_fixed_list => tag_to_add(
+            part,
+            (&kind, label),
+            (ov, sc),
+            (&fixed_mods, &variable_mods),
+            problems,
+        ),
+        Some(label) if kind == Kind::Tmt => Ok(crate::tag::on_amines(label)),
+        _ => Ok(Vec::new()),
+    });
     let mut mods = Mods {
         fixed: effective_mods(
             &fixed_mods,
@@ -513,20 +587,19 @@ fn resolve(
             crate::models::DEFAULT_VARIABLE_MODS,
         ),
     };
-    let sdrf_plex = quant_flag.as_ref().and_then(|(_, value)| value.as_ref());
-    let plex = cfg
-        .quant
-        .tmt
-        .as_ref()
-        .or(sdrf_plex)
-        .filter(|_| kind == Kind::Tmt);
-    if let (Some(plex), None, None) = (plex, &fixed_mods, &sc.fixed_mods) {
-        match tag_mods(plex) {
-            Ok(tag) => mods.fixed.extend(tag),
-            Err(e) => {
-                problems.errors.push(format!("{p}: {e}"));
-                ok = false;
-            }
+    let tag = tag.unwrap_or_else(|e| {
+        problems.errors.push(format!("{p}: {e}"));
+        ok = false;
+        Vec::new()
+    });
+    for (fixed, list, searched) in [
+        (true, &mut fixed_mods, &mut mods.fixed),
+        (false, &mut variable_mods, &mut mods.variable),
+    ] {
+        let added = crate::tag::items(&tag, fixed);
+        searched.extend(added.iter().cloned());
+        if let Some(list) = list {
+            list.extend(added);
         }
     }
     let (class, class_error) = match class::ProjectMods::new(&mods)
@@ -1260,3 +1333,7 @@ fn plan_groups(keys: &[(Kind, String)], runs: &[PlannedRun], fdr: FdrMode) -> Ve
 #[cfg(test)]
 #[path = "cohort/tests/cohort.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cohort/tests/tag.rs"]
+mod tag_tests;

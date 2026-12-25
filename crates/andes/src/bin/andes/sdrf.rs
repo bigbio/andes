@@ -1239,3 +1239,7 @@ pub fn parse_isobaric_design(text: &str) -> Result<IsobaricDesign, String> {
 #[cfg(test)]
 #[path = "sdrf/tests/sdrf.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sdrf/tests/tag.rs"]
+mod tag_tests;

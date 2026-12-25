@@ -1260,3 +1260,7 @@ fn plan_groups(keys: &[(Kind, String)], runs: &[PlannedRun], fdr: FdrMode) -> Ve
 #[cfg(test)]
 #[path = "cohort/tests/cohort.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cohort/tests/tag.rs"]
+mod tag_tests;

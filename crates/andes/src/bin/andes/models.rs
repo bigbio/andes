@@ -47,7 +47,7 @@ pub(crate) const DEFAULT_VARIABLE_MODS: &str = "Oxidation (M), Acetyl (Protein N
 
 const TRAINING_VARIABLE_MODS: &str = "Oxidation (M)";
 
-fn builtin_mods(list: &str, fixed: bool) -> Vec<Modification> {
+pub(crate) fn builtin_mods(list: &str, fixed: bool) -> Vec<Modification> {
     model::modification::spec::parse_mod_list(list, fixed)
         .unwrap_or_else(|e| panic!("built-in modification list {list:?}: {e}"))
 }
@@ -583,7 +583,6 @@ pub(crate) fn untrained_route_warning(
 }
 
 pub(crate) fn label_from_mods(aa: &model::AminoAcidSet) -> Option<input::IsobaricLabel> {
-    use input::IsobaricLabel::{Itraq, Itraq8, Tmt, TmtPro};
     let on_label_site = |m: &Modification| {
         matches!(
             (m.residue, m.location),
@@ -594,11 +593,10 @@ pub(crate) fn label_from_mods(aa: &model::AminoAcidSet) -> Option<input::Isobari
                 )
         )
     };
-    [Tmt, TmtPro, Itraq, Itraq8].into_iter().find(|label| {
-        let mass = label.tag().1;
+    crate::tag::KITS.into_iter().find(|&kit| {
         aa.distinct_mods()
             .iter()
-            .any(|m| on_label_site(m) && (m.mass_delta - mass).abs() < 5e-4)
+            .any(|m| on_label_site(m) && crate::tag::has_tag_mass(kit, m))
     })
 }
 

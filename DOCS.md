@@ -1757,7 +1757,7 @@ config file).
 |---|---|
 | `comment[data file]` | `--spectrum`: the files, looked up in the SDRF's directory; `--spectrum` on the command line or in the config replaces them |
 | `comment[cleavage agent details]` (each such column) | `--enzyme`, as a comma list of proteases (`Trypsin` and `Lys-C` -> `trypsin,lysc`) |
-| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD accession (`AC=`) or name (`NT=`), `TA=` residues and `PP=` position give `Name (sites)` (§2). With modification columns the SDRF lists are complete: no column leaves the defaults |
+| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD accession (`AC=`) or name (`NT=`), `TA=` residues and `PP=` position give `Name (sites)` (§2). With modification columns the SDRF lists are complete, but for an isobaric tag they leave out (below): no column leaves the defaults |
 | `comment[precursor mass tolerance]` | `--precursor-tol` (`10 ppm`, `0.02 Da`, `20 mmu`) |
 | `comment[label]` | every row `label free sample`: `--lfq`; TMT / iTRAQ: `--tmt` with the smallest plex holding the labels; SILAC light / medium / heavy: `--label` with the channels from the `Label:` modifications (which then leave the modification lists); DIMETHYL0/4(/8): `--label dimethyl2` (`dimethyl3`). A quantification flag on the command line or in the config replaces it |
 | `comment[dissociation method]` | checked against the activation the files record; a mismatch warns and andes follows the file |
@@ -1769,6 +1769,22 @@ modifications, precursor tolerance, dissociation method and label kind; rows tha
 an error naming the column and two files (split the SDRF by setting). Empty cells,
 `not available` and `not applicable` count as absent. The run prints what it took from the SDRF
 and what the command line or config kept.
+
+**Isobaric tag.** Many TMT and iTRAQ SDRFs give the labels but leave the tag out of the
+modification columns, and a search without the tag finds almost none of the labelled peptides.
+When the labels, or `--tmt`, say that the peptides are labelled and neither modification list
+names a TMT or iTRAQ modification, andes adds the tag of the kit to the SDRF's lists and warns:
+`TMT6plex (K), TMT6plex (N-term)` for `tmt6`, `tmt10` and `tmt11`, and the same sites with
+`TMTpro`, `iTRAQ4plex` or `iTRAQ8plex` for the other kits. The labels of a TMTpro kit used with
+11 channels or fewer look like those of `tmt11`: list `TMTpro` in the SDRF, or give
+`--tmt tmt16`, for such a run. `--label` replaces the labels of the SDRF, and no tag is added.
+The tag is fixed. On a site that a listed variable modification takes it is variable
+(`TMT6plex (K)` beside `Acetyl (K)`), and on a site that a listed fixed modification takes it is
+not added. Lists that name any tag are searched as written, and so is a list from the command
+line or the config; when the lists then have no tag on lysine or on the peptide N-terminus, a
+warning names what they lack. A cross-link search gets that warning but no tag: `--xl` links
+only unmodified lysines, so a fixed tag would leave none to link. List the tag on lysine as
+variable there.
 
 ### Cohorts (`andes cohort plan` / `run`, experimental)
 
@@ -1859,9 +1875,11 @@ shares (database, charge, decoys, FDR).
   `search.fixed_mods` / `search.variable_mods` (a map item as its name, else its mass, and its
   sites), the SDRF, else the search defaults (`Carbamidomethyl (C)`; `Oxidation (M)`,
   `Acetyl (Protein N-term)`). A `tmt` run without a fixed list also has the tag the search
-  then adds, on K and the peptide N-terminus. Readers of the plan take the modifications from `mods`, never
-  from `args`. A modification list is split at the commas outside parentheses, with or
-  without a space after them, as `--fixed-mods` reads it.
+  then adds, on K and the peptide N-terminus. When an SDRF lists modifications but no isobaric
+  tag, the plan adds the tag to the run's lists and `args` as `--sdrf` does, with a warning.
+  Readers of the plan take the modifications from `mods`, never from `args`. A modification list
+  is split at the commas outside parentheses, with or without a space after them, as
+  `--fixed-mods` reads it.
   The plan adds to every run `--index-cache-dir` (`cohort.index_cache_dir`, default `index`
   in the output folder; none when only the config's `search.index_cache_dir` is set) and
   `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` run
@@ -2137,7 +2155,9 @@ andes ... --fixed-mods "Carbamidomethyl (C)" \
   reporter ions) the tag on K and
   the peptide N-terminus. Without `--variable-mods`: Oxidation (M) and Acetyl (Protein N-term).
   A given list replaces its default (a `--variable-mods` list leaves the fixed default, and the
-  tag, in place); `--variable-mods ""` or `variable_mods: []` searches no variable modification.
+  tag, in place), so a `--fixed-mods` list for a labelled run names the tag too, and a warning
+  says when it does not; `--variable-mods ""` or `variable_mods: []` searches no variable
+  modification.
   The built-in defaults carry the masses 57.02146, 15.99491 and 42.010565 Da; the same names
   in a list take the UNIMOD masses (57.021464, 15.994915, 42.010565 Da).
 - **Limit.** `--max-mods` (default 3) bounds the variable modifications per peptide.

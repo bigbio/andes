@@ -10,6 +10,7 @@
   "max_tokens": 40
  },
  "vocab_sha256": "ff83be6fc4092c61bd70e23cd32842b200cac97a41ebb1275df76cc3c94bf331",
+ "vocab_fnv1a64": 17307843955097668555,
  "encoder_sha256": "191cc7467b5da01d5dc6cd06d199187b5bbd2a4038b56ab6c8ab9ac664290bf2",
  "decoder_sha256": "f1c7152c1a75f7407dc4fac2db28b3a03f80d86ca13f6c230a9cc9b46da08e2a",
  "max_tokens": 40,

@@ -255,3 +255,32 @@ fn a_model_trained_on_another_vocabulary_is_refused() {
         "{err}"
     );
 }
+
+#[test]
+fn a_model_trained_against_another_vocabulary_table_is_refused() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let original = std::fs::read_to_string(fixtures().join("manifest.json")).expect("read");
+    let mut manifest: serde_json::Value = serde_json::from_str(&original).expect("parse");
+    let was = manifest["vocab_fnv1a64"].as_u64().expect("a fingerprint");
+    manifest["vocab_fnv1a64"] = serde_json::json!(was ^ 1);
+    for name in [novo::ENCODER_FILE, novo::DECODER_FILE] {
+        std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy a graph");
+    }
+    std::fs::write(
+        dir.path().join(novo::MANIFEST_FILE),
+        serde_json::to_string(&manifest).expect("write the manifest"),
+    )
+    .expect("write");
+    let Err(err) = NovoModel::load(dir.path(), BackendKind::Tract) else {
+        panic!("a model trained against another vocabulary table must be refused");
+    };
+    assert!(
+        err.to_string()
+            .contains("token ids would mean something else"),
+        "{err}"
+    );
+    assert!(
+        NovoModel::load(fixtures(), BackendKind::Tract).is_ok(),
+        "the fixture's own fingerprint must pass"
+    );
+}

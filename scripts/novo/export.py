@@ -50,6 +50,24 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+FNV1A64_OFFSET = 0xCBF29CE484222325
+FNV1A64_PRIME = 0x100000001B3
+MASK64 = (1 << 64) - 1
+
+
+def fingerprint() -> int:
+    """FNV-1a 64 over vocab.tsv then deltas.tsv, the value `novo::vocab::fingerprint` recomputes.
+
+    onnx-infer refuses a model whose manifest does not carry this value, so the decoder can never
+    be scored with token ids from a different table.
+    """
+    h = FNV1A64_OFFSET
+    for path in (vocab.VOCAB, vocab.DELTAS):
+        for b in Path(path).read_bytes():
+            h = ((h ^ b) * FNV1A64_PRIME) & MASK64
+    return h
+
+
 def fixture(cfg: model.Config) -> dict[str, torch.Tensor]:
     """A small deterministic batch used to trace the graphs and to compare them with PyTorch."""
     g = torch.Generator().manual_seed(0)
@@ -99,6 +117,7 @@ def export(net: model.Novo, out: Path, table: list[tuple[float, float]]) -> dict
     manifest = {
         "config": net.cfg.__dict__,
         "vocab_sha256": sha256(vocab.VOCAB),
+        "vocab_fnv1a64": fingerprint(),
         "encoder_sha256": sha256(out / "encoder.onnx"),
         "decoder_sha256": sha256(out / "decoder.onnx"),
         "max_tokens": net.cfg.max_tokens,

@@ -44,6 +44,9 @@ struct ModelShape {
 #[derive(Clone, Debug, Deserialize)]
 pub struct NovoManifest {
     config: ModelShape,
+    /// Fingerprint of the vocabulary tables the model was trained against
+    /// ([`vocab::fingerprint`]).
+    vocab_fnv1a64: u64,
     /// Longest token sequence the position table holds.
     pub max_tokens: usize,
     /// Highest precursor charge the charge embedding holds.
@@ -184,6 +187,15 @@ impl NovoModel {
                 dir.display(),
                 manifest.config.size,
                 vocab::size()
+            )));
+        }
+        if manifest.vocab_fnv1a64 != vocab::fingerprint() {
+            return Err(Error::ManifestInvalid(format!(
+                "the de novo model in {} was trained against another vocabulary (fingerprint {:#x}, \
+                 this build has {:#x}); the token ids would mean something else",
+                dir.display(),
+                manifest.vocab_fnv1a64,
+                vocab::fingerprint()
             )));
         }
         if manifest.max_tokens < vocab::MAX_TOKENS {
@@ -398,6 +410,33 @@ fn pick(outputs: Vec<NamedTensor>, name: &str) -> Result<NamedTensor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vocabulary_fingerprint_is_the_one_the_exporter_writes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures/novo")
+            .join(MANIFEST_FILE);
+        let text = std::fs::read_to_string(&path).expect("the fixture manifest");
+        let manifest: NovoManifest = serde_json::from_str(&text).expect("a readable manifest");
+        assert_eq!(
+            manifest.vocab_fnv1a64,
+            vocab::fingerprint(),
+            "scripts/novo/export.py and novo::vocab::fingerprint disagree; a model exported by \
+             one would be refused by the other"
+        );
+    }
+
+    #[test]
+    fn a_change_to_either_table_changes_the_fingerprint() {
+        let base = model::hash::fnv1a64(b"token\tkind\nA\tresidue\n" as &[u8]);
+        let other = model::hash::fnv1a64(b"token\tkind\nG\tresidue\n" as &[u8]);
+        assert_ne!(base, other);
+        assert_ne!(
+            model::hash::fnv1a64_extend(base, b"1\t57\n" as &[u8]),
+            model::hash::fnv1a64_extend(base, b"1\t58\n" as &[u8]),
+            "the delta table is part of the fingerprint"
+        );
+    }
 
     #[test]
     fn a_run_shorter_than_the_panel_gives_one_entry_per_scan() {

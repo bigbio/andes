@@ -58,6 +58,15 @@ pub fn size() -> usize {
     vocab().names.len()
 }
 
+/// Fingerprint of the two tables a token id depends on, `vocab.tsv` followed by `deltas.tsv`.
+/// `scripts/novo/export.py` writes the same value into a model's manifest, so a decoder trained
+/// against another vocabulary is refused rather than scored with token ids that mean something
+/// else. A token count alone does not catch it: two tables can hold the same number of different
+/// tokens.
+pub fn fingerprint() -> u64 {
+    model::hash::fnv1a64_extend(model::hash::fnv1a64(TABLE.as_bytes()), DELTAS.as_bytes())
+}
+
 /// The token string of an id.
 pub fn token(id: u32) -> Option<&'static str> {
     vocab().names.get(id as usize).copied()

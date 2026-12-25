@@ -1,5 +1,5 @@
 //! Building a `PreparedSearch`: over a memory-mapped or in-memory index, with the open-search
-//! index when it is on.
+//! shortlist path when it is on.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Mutex, RwLock};
@@ -11,7 +11,6 @@ use scoring_crate::psm::RankScorer;
 use super::dedup::*;
 use super::{MmapAccumulator, PreparedSearch};
 use crate::candidates::records::MmapCandidateIndex;
-use crate::fragments::index::ChunkFragmentIndex;
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
 
@@ -57,19 +56,7 @@ impl<'a> PreparedSearch<'a> {
                 index_path.display()
             );
         }
-        let mut prepared = Self::over_index(idx, params, scorer, fragment_tolerance_da, mmap_index);
-        let slicing = params.open_search.is_some()
-            && super::INDEX_BUDGET.get().is_some()
-            && !super::open_index::full_open_index_fits(
-                &prepared.mmap_index,
-                params,
-                scorer.feature_match_tolerance(),
-                prepared.index_budget,
-            );
-        if !slicing {
-            prepared.open_index = Self::build_open_index(idx, params, scorer, &prepared.mmap_index);
-        }
-        Ok(prepared)
+        Ok(Self::over_index(idx, params, scorer, fragment_tolerance_da, mmap_index))
     }
 
     pub fn prepare_in_memory(
@@ -80,60 +67,7 @@ impl<'a> PreparedSearch<'a> {
         decoy_prefix: &str,
     ) -> std::io::Result<Self> {
         let mmap_index = MmapCandidateIndex::build_in_memory(idx, params, decoy_prefix)?;
-        let mut prepared = Self::over_index(idx, params, scorer, fragment_tolerance_da, mmap_index);
-        let slicing = params.open_search.is_some()
-            && super::INDEX_BUDGET.get().is_some()
-            && !super::open_index::full_open_index_fits(
-                &prepared.mmap_index,
-                params,
-                scorer.feature_match_tolerance(),
-                prepared.index_budget,
-            );
-        if !slicing {
-            prepared.open_index = Self::build_open_index(idx, params, scorer, &prepared.mmap_index);
-        }
-        Ok(prepared)
-    }
-
-    fn build_open_index(
-        idx: &SearchIndex,
-        params: &SearchParams,
-        scorer: &RankScorer,
-        mmap_index: &MmapCandidateIndex,
-    ) -> Option<Box<ChunkFragmentIndex>> {
-        params.open_search?;
-        let t = std::time::Instant::now();
-        let records = mmap_index.records();
-        let (lo, hi) = match (records.first(), records.last()) {
-            (Some(a), Some(b)) => (a.mass_milli as f64 / 1000.0, b.mass_milli as f64 / 1000.0),
-            _ => return None,
-        };
-        let max_mod = params
-            .aa_set
-            .distinct_mods()
-            .iter()
-            .filter(|m| !m.fixed)
-            .map(|m| m.mass_delta.max(0.0))
-            .fold(0.0_f64, f64::max);
-        let max_sites = params.max_variable_mods_per_peptide + params.max_label_sites;
-        let hi = hi + max_mod * f64::from(max_sites) + 1.0;
-        let index = ChunkFragmentIndex::build(
-            records,
-            idx,
-            params,
-            scorer.feature_match_tolerance(),
-            lo,
-            hi,
-        );
-        log::info!(
-            target: "open-search-index",
-            "{:.1}-{:.1} Da, {} forms, built in {:.1} s",
-            lo,
-            hi,
-            index.n_forms(),
-            t.elapsed().as_secs_f64()
-        );
-        Some(Box::new(index))
+        Ok(Self::over_index(idx, params, scorer, fragment_tolerance_da, mmap_index))
     }
 
     fn over_index(
@@ -171,8 +105,6 @@ impl<'a> PreparedSearch<'a> {
             dia_mobility_margin: std::sync::RwLock::new(None),
             target_bare_seqs,
             candidate_filter: None,
-            open_index: None,
-            open_slice_logged: std::sync::atomic::AtomicBool::new(false),
             per_scan: None,
             form_rt_model: None,
             dia_rt_prior: RwLock::new(None),

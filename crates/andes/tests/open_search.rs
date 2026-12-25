@@ -119,6 +119,35 @@ fn open_search_reports_the_offset_inside_the_window() {
 }
 
 #[test]
+fn open_search_ignores_variable_mods_with_warnings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (log, _tsv, _pin) = run(
+        tmp.path(),
+        &[
+            "--strategy",
+            "open",
+            "--open-search-delta=-1..1",
+            "--variable-mods",
+            "Oxidation (M)",
+            "--max-mods",
+            "1",
+        ],
+    );
+    assert!(
+        log.contains("--variable-mods is ignored under --strategy open"),
+        "the ignored variable mods are named: {log}"
+    );
+    assert!(
+        log.contains("--max-mods is ignored under --strategy open"),
+        "the ignored max mods are named: {log}"
+    );
+    assert!(
+        log.contains("run: variable mods  : none"),
+        "the open search resolves no variable mods: {log}"
+    );
+}
+
+#[test]
 fn narrow_search_keeps_its_tsv_schema() {
     let tmp = tempfile::tempdir().unwrap();
     let (_log, tsv, pin) = run(tmp.path(), &[]);

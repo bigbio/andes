@@ -864,7 +864,7 @@ fn merged_ranges(ranges: &[(f64, f64)]) -> smallvec::SmallVec<[(f64, f64); 16]> 
     out
 }
 
-const PRECURSOR_GATE_MARGIN_DA: f64 = 1e-6;
+pub(crate) const PRECURSOR_GATE_MARGIN_DA: f64 = 1e-6;
 /// Slack (Da) on the fragment tolerance when choosing the bins a peak votes in: far above the
 /// rounding of the bin arithmetic, far below a bin, so no bin that holds a matching ion is
 /// skipped.

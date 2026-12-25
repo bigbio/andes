@@ -61,6 +61,11 @@ fn is_gzip_path(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
 }
 
+/// Minimum first parser chunk size for building the calibration sample shortlists first.
+const OPEN_SAMPLE_FIRST_MIN_CHUNK: usize = 4000;
+/// Minimum file spectrum count for building the calibration sample shortlists first.
+const OPEN_SAMPLE_FIRST_MIN_SPECTRA: usize = 8000;
+
 #[allow(clippy::too_many_arguments)]
 fn score_mass_ordered(
     prepared: &PreparedSearch,
@@ -72,20 +77,18 @@ fn score_mass_ordered(
     keep_peaks: bool,
     mut quant: Option<&mut QuantCollector>,
     measurer: &mut FragmentErrorMeasurer,
-) {
+) -> Result<(), String> {
     if prepared.params.dia {
         prepared.set_dia_rt_prior(None);
     }
     let open_slicing = prepared.open_shortlists_enabled();
     if open_slicing {
-        // `measure` sorts its sample by index-order mass; doing it first keeps the
-        // precomputed shortlists aligned with the search order without changing the sample.
         pending.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
     }
     let before_tol = prepared.scorer.feature_match_tolerance();
     let before_offset = prepared.scorer.fragment_recentre_ppm();
     let mut open_shortlists: Option<Vec<OpenSpectrumShortlists>> = if open_slicing {
-        Some(prepared.open_shortlists(&pending, prepared.params))
+        Some(prepared.open_shortlists(&pending, prepared.params)?)
     } else {
         None
     };
@@ -95,7 +98,7 @@ fn score_mass_ordered(
         pending.iter(),
         Some(span_da),
         open_shortlists.as_deref(),
-    );
+    )?;
     if prepared.params.dia {
         calibrate_dia_rt(prepared, &pending, span_da);
     }
@@ -106,7 +109,7 @@ fn score_mass_ordered(
     } else if before_tol != prepared.scorer.feature_match_tolerance()
         || before_offset != prepared.scorer.fragment_recentre_ppm()
     {
-        open_shortlists = Some(prepared.open_shortlists(&pending, prepared.params));
+        open_shortlists = Some(prepared.open_shortlists(&pending, prepared.params)?);
     }
     let n_pending = pending.len();
     let splits_before = index_split_counts(prepared);
@@ -139,6 +142,7 @@ fn score_mass_ordered(
     if prepared.params.dia {
         prepared.set_dia_rt_prior(None);
     }
+    Ok(())
 }
 
 /// What every input file of a search shares: the flags, the resolved and per-file parameters,
@@ -616,41 +620,37 @@ fn search_open_sliced(
     keep_peaks: bool,
     standalone: bool,
     t_search_start: std::time::Instant,
-) {
-    // On a large run that is likely to measure a fragment offset, build shortlists for
-    // the measurement sample first, then build the full shortlists once with the
-    // measured recentring. Otherwise build all shortlists once and reuse them if the
-    // measurement leaves the query settings unchanged.
+) -> Result<(), String> {
     let sample_first = measurer.enabled
-        && first_open_chunk.is_some_and(|n| n >= 4000)
-        && pending_open.len() >= 8000;
+        && first_open_chunk.is_some_and(|n| n >= OPEN_SAMPLE_FIRST_MIN_CHUNK)
+        && pending_open.len() >= OPEN_SAMPLE_FIRST_MIN_SPECTRA;
     let mut shortlists = if sample_first {
         let first_len = first_open_chunk.unwrap_or(0);
         let sample = fragment_error_sample(pending_open[..first_len].iter());
-        let sample_shortlists = prepared.open_shortlists(&sample, prepared.params);
+        let sample_shortlists = prepared.open_shortlists(&sample, prepared.params)?;
         measurer.measure(
             prepared,
             sample.iter(),
             None,
             Some(&sample_shortlists),
-        );
-        prepared.open_shortlists(&pending_open, prepared.params)
+        )?;
+        prepared.open_shortlists(&pending_open, prepared.params)?
     } else {
         let before_tol = prepared.scorer.feature_match_tolerance();
         let before_offset = prepared.scorer.fragment_recentre_ppm();
-        let mut shortlists = prepared.open_shortlists(&pending_open, prepared.params);
+        let mut shortlists = prepared.open_shortlists(&pending_open, prepared.params)?;
         if let Some(first_len) = first_open_chunk {
             measurer.measure(
                 prepared,
                 pending_open[..first_len].iter(),
                 None,
                 Some(&shortlists[..first_len]),
-            );
+            )?;
         }
         if before_tol != prepared.scorer.feature_match_tolerance()
             || before_offset != prepared.scorer.fragment_recentre_ppm()
         {
-            shortlists = prepared.open_shortlists(&pending_open, prepared.params);
+            shortlists = prepared.open_shortlists(&pending_open, prepared.params)?;
         }
         shortlists
     };
@@ -675,6 +675,7 @@ fn search_open_sliced(
         }
         report_search_progress(all_spectra.len(), t_search_start);
     }
+    Ok(())
 }
 
 /// Reads a file whose MS1 scans are linked to its MS2 scans (MS1 input, or the cross-link
@@ -809,7 +810,7 @@ fn search_linked<'a>(
             continue;
         }
         let offset = all_spectra.len();
-        measurer.measure(prepared, chunk_spectra.iter(), None, None);
+        measurer.measure(prepared, chunk_spectra.iter(), None, None)?;
         if chimeric_active {
             let mut queues = prepared.run_chunk(&chunk_spectra, offset);
             search::engine::coisolation_pass(
@@ -850,12 +851,12 @@ fn search_linked<'a>(
             keep_peaks,
             standalone,
             t_search_start,
-        );
+        )?;
     }
 
     if index_ordered {
         let span_da = INDEX_SLICE_MAX_DA;
-        measurer.measure(prepared, pending.iter().map(|e| &e.0), Some(span_da), None);
+        measurer.measure(prepared, pending.iter().map(|e| &e.0), Some(span_da), None)?;
         pending.sort_by(|a, b| index_order_mass(&a.0).total_cmp(&index_order_mass(&b.0)));
         let n_pending = pending.len();
         let splits_before = index_split_counts(prepared);
@@ -966,7 +967,7 @@ fn search_indexed<'a>(
         keep_peaks,
         quant.as_mut(),
         measurer,
-    );
+    )?;
     Ok(ParseStats {
         error_count: errors.len(),
         first_errors: errors.into_iter().take(3).collect(),
@@ -1086,7 +1087,7 @@ fn search_indexed_ms1<'a>(
         keep_peaks,
         quant.as_mut(),
         measurer,
-    );
+    )?;
     Ok(Some(ParseStats::default()))
 }
 
@@ -1154,7 +1155,7 @@ fn search_enumerated<'a>(
             continue;
         }
         if !standalone {
-            measurer.measure(prepared, chunk.iter(), None, None);
+            measurer.measure(prepared, chunk.iter(), None, None)?;
             let offset = all_spectra.len();
             let queues = prepared.run_chunk(&chunk, offset);
             all_queues.extend(queues);
@@ -1201,7 +1202,7 @@ fn search_enumerated<'a>(
         } else {
             prepared.set_dia_rt_prior(None);
             let materialized = prepared.materialized_len();
-            measurer.measure(prepared, pending.iter(), Some(span_da), None);
+            measurer.measure(prepared, pending.iter(), Some(span_da), None)?;
             let ppm = recalibrate_dia_ms1(
                 prepared,
                 &pending,
@@ -1224,7 +1225,7 @@ fn search_enumerated<'a>(
             keep_peaks,
             quant.as_mut(),
             measurer,
-        );
+        )?;
     }
     Ok(stats)
 }

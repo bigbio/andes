@@ -6,14 +6,14 @@ use model::mass::{H2O, PROTON};
 use model::tolerance::Tolerance;
 
 use super::{
-    block_count, neutral_mass, ChunkFragmentIndex, ChunkPlan, VOTE_BIN_REF_MZ,
+    block_count, neutral_mass, ChunkFragmentIndex, VOTE_BIN_REF_MZ,
 };
 use crate::candidates::records::IndexRecord;
 use crate::candidates::{for_each_record_form_masses_bounded, FormWalkTables};
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
 
-/// [`by_ions_from_masses`] into a pre-sized slice, returning the number of ions written.
+/// Writes the b/y ions of `masses` into a pre-sized slice, returning the number written.
 fn fill_ions_into(masses: &[f64], out: &mut [f32]) -> usize {
     let n = masses.len();
     if n < 2 {
@@ -42,7 +42,7 @@ impl ChunkFragmentIndex {
     /// fixed-modification form and already pass `mass_lo..=mass_hi`. It skips the second
     /// sequence expansion and ion generation of `ChunkPlan::count`/`fill`, and builds each
     /// bin already ordered by form id, which is the order `sort_bin_by_block` leaves it in.
-    /// Falls back to [`Self::build`] if a record does not have exactly one form.
+    /// Returns an error if a record does not have exactly one fixed-modification form.
     pub(crate) fn build_open_fixed(
         records: Vec<IndexRecord>,
         db: &SearchIndex,
@@ -50,7 +50,7 @@ impl ChunkFragmentIndex {
         fragment_tol: Tolerance,
         mass_lo: f64,
         mass_hi: f64,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let tables = FormWalkTables::new(params);
         let n_forms = records.len();
         let n_tasks = (rayon::current_num_threads() * 4).max(1);
@@ -83,8 +83,9 @@ impl ChunkFragmentIndex {
                 }
             });
         if raw_masses.iter().any(|m| m.is_nan()) {
-            return ChunkPlan::count(records, db, params, fragment_tol, mass_lo, mass_hi)
-                .fill(db, params);
+            return Err(
+                "an open fixed-form slice record did not have exactly one form".to_string(),
+            );
         }
         let mut order: Vec<u32> = (0..n_forms as u32).collect();
         order.par_sort_unstable_by(|&a, &b| {
@@ -119,7 +120,6 @@ impl ChunkFragmentIndex {
                         let fid = f0 + j;
                         let start = offsets[fid] as usize - seg_start;
                         let count = (offsets[fid + 1] - offsets[fid]) as usize;
-                        // SAFETY: every form owns a disjoint range of `raw_mz`.
                         let out = unsafe {
                             std::slice::from_raw_parts_mut(
                                 (base as *mut f32).add(seg_start + start),
@@ -183,8 +183,6 @@ impl ChunkFragmentIndex {
         }
         bin_start[n_bins] = running;
         assert_eq!(running as usize, total_entries);
-        // Group cursors stay relative to their bin, as in `ChunkPlan::fill`; the
-        // absolute offset is the u64 bin start added when writing an entry.
         for b in 0..n_bins {
             let mut pos = 0u32;
             for counts in &mut group_counts {
@@ -207,7 +205,6 @@ impl ChunkFragmentIndex {
                             let b = (mz as f64 / bin_width) as usize;
                             let pos = entry_position(bin_start[b], cursor[b]);
                             cursor[b] += 1;
-                            // SAFETY: every entry writes to its own counted slot.
                             unsafe {
                                 (base as *mut (u32, f32))
                                     .add(pos)
@@ -252,7 +249,7 @@ impl ChunkFragmentIndex {
                     offs[n_blocks] = seg.len() as u32;
                 });
         }
-        ChunkFragmentIndex {
+        Ok(ChunkFragmentIndex {
             records,
             tables,
             mass_lo,
@@ -268,7 +265,7 @@ impl ChunkFragmentIndex {
             block_off,
             form_rt_min: Vec::new(),
             rt_sigma_min: f64::NAN,
-        }
+        })
     }
 }
 
@@ -346,7 +343,8 @@ mod tests {
             tol,
             lo,
             hi,
-        );
+        )
+        .unwrap();
         assert_eq!(generic.form_record, fixed.form_record);
         assert_eq!(generic.form_k, fixed.form_k);
         for (a, b) in generic.form_mass.iter().zip(&fixed.form_mass) {

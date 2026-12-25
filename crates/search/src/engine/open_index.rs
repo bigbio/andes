@@ -1,4 +1,4 @@
-//! Memory-budgeted mass slicing of the open-search fragment index.
+//! Memory-bounded mass slicing of the open-search fragment index.
 //!
 //! The full open index of a large proteome (for example the pangenome database) can take
 //! tens of gigabytes. The open stage only needs a fixed-modification form per base peptide;
@@ -18,12 +18,22 @@ use super::{recalibrate_strong_over_spectrum, recentred_spectra, PreparedSearch}
 use crate::candidates::expand_base_record_bounded;
 use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
 use crate::fragments::index::{
-    projected_index_bytes, vote_peaks_for, ChunkFragmentIndex, VOTE_BIN_REF_MZ,
+    projected_index_bytes, vote_peaks_for, ChunkFragmentIndex, PRECURSOR_GATE_MARGIN_DA,
+    VOTE_BIN_REF_MZ,
 };
 use crate::params::{ScoreMode, FRAGMENT_INDEX_MIN_MATCHED};
 use crate::psm::TopNQueue;
 use crate::SearchParams;
 use model::Spectrum;
+
+/// Target final heap size of one mass slice of the open fragment index.
+const OPEN_SLICE_TARGET_BYTES: u64 = 150 * 1024 * 1024;
+/// Rounded `mass_milli` differs from the exact form mass by at most 0.5 mDa.
+const RECORD_MASS_ROUNDING_DA: f64 = 0.0005;
+/// Margin when checking whether a precursor window overlaps a slice or record range.
+const SLICE_OVERLAP_MARGIN_DA: f64 = 0.01;
+/// Extra form-mass margin around the slice's record mass bounds.
+const SLICE_MASS_MARGIN_DA: f64 = 1.0;
 
 /// One base peptide form selected by the open fragment-index query. `record` is the base
 /// record index in the shared mmap candidate index and `k` the form ordinal in that record.
@@ -137,10 +147,8 @@ fn choose_slice_records(
     let mut i = start;
     while i < total {
         let rec = mmap.record_at(i);
-        // With one fixed-modification form per record, the real form mass differs from the
-        // rounded `mass_milli` by at most 0.5 mDa. Only records whose rounded mass sits at
-        // the lower global bound can fall outside it; every later record passes.
-        let may_be_outside_lower = (rec.mass_milli as f64 / 1000.0) <= global_lo + 0.0005;
+        let may_be_outside_lower =
+            (rec.mass_milli as f64 / 1000.0) <= global_lo + RECORD_MASS_ROUNDING_DA;
         if may_be_outside_lower
             && !crate::candidates::record_may_have_forms_in(
                 idx, tables, &rec, global_lo, global_hi,
@@ -153,7 +161,7 @@ fn choose_slice_records(
         let n = records.len() as u64 + 1;
         let new_entries = entries + ions;
         let last_mass = rec.mass_milli as f64 / 1000.0;
-        let hi = last_mass + 1.0;
+        let hi = last_mass + SLICE_MASS_MARGIN_DA;
         let n_bins = ((hi + PROTON + 1.0) / bin_width) as u64 + 2;
         let projected = projected_index_bytes(n, new_entries, n_bins.max(2), n);
         if !records.is_empty() && projected > target_bytes {
@@ -172,67 +180,35 @@ fn choose_slice_records(
     (records, globals, next)
 }
 
-/// Whether the full open index fits the current memory budget without slicing. Only
-/// database indexes small enough to scan cheaply here can take the full-index path; a
-/// production pangenome database (`149M` records) always uses the sliced path.
-pub(super) fn full_open_index_fits(
-    mmap: &MmapCandidateIndex,
-    params: &SearchParams,
-    tolerance: model::tolerance::Tolerance,
-    budget: Option<super::IndexBudget>,
-) -> bool {
-    const MAX_SCAN_RECORDS: usize = 4_000_000;
-    let total = mmap.len();
-    if total == 0 || total > MAX_SCAN_RECORDS {
-        return false;
-    }
-    let budget_bytes = budget.and_then(|f| f());
-    let Some(budget_bytes) = budget_bytes else {
-        return false;
-    };
-    let mut entries = 0u64;
-    let mut last_mass = 0.0;
-    for i in 0..total {
-        let rec = mmap.record_at(i);
-        entries += 2u64 * u64::from(rec.length.saturating_sub(1));
-        last_mass = rec.mass_milli as f64 / 1000.0;
-    }
-    let max_mod = params
-        .aa_set
-        .distinct_mods()
-        .iter()
-        .filter(|m| !m.fixed)
-        .map(|m| m.mass_delta.max(0.0))
-        .fold(0.0_f64, f64::max);
-    let max_sites = params.max_variable_mods_per_peptide + params.max_label_sites;
-    let hi = last_mass + max_mod * f64::from(max_sites) + 1.0;
-    let bin_width = tolerance.as_da(crate::fragments::index::VOTE_BIN_REF_MZ).max(0.001);
-    let n_bins = ((hi + PROTON + 1.0) / bin_width) as u64 + 2;
-    let projected = projected_index_bytes(total as u64, entries, n_bins.max(2), total as u64);
-    projected <= budget_bytes
-}
-
 impl PreparedSearch<'_> {
-    /// Whether the open search runs on mass-sliced shortlists instead of one full
-    /// `ChunkFragmentIndex`.
+    /// Whether the open search runs on mass-sliced shortlists.
     pub fn open_shortlists_enabled(&self) -> bool {
         self.params.open_search.is_some()
-            && self.open_index.is_none()
-            && self.index_budget.is_some()
     }
 
     /// Computes the open-search shortlist of every `(spectrum, charge)` in `spectra` by
-    /// building the fixed-form open index in memory-budgeted mass slices, one at a time,
-    /// and merging each slice's ranked top-k with the same order the full index uses.
+    /// building the fixed-form open index in mass slices, one at a time, and merging each
+    /// slice's ranked top-k with the same order the full index uses.
     pub fn open_shortlists(
         &self,
         spectra: &[Spectrum],
         params: &SearchParams,
-    ) -> Vec<OpenSpectrumShortlists> {
+    ) -> Result<Vec<OpenSpectrumShortlists>, String> {
+        self.open_shortlists_with_target(spectra, params, OPEN_SLICE_TARGET_BYTES)
+    }
+
+    /// [`Self::open_shortlists`] with an explicit final slice size, for tests that compare
+    /// one slice with several.
+    pub(crate) fn open_shortlists_with_target(
+        &self,
+        spectra: &[Spectrum],
+        params: &SearchParams,
+        target: u64,
+    ) -> Result<Vec<OpenSpectrumShortlists>, String> {
         let t0 = std::time::Instant::now();
         let mut out: Vec<OpenSpectrumShortlists> = vec![Default::default(); spectra.len()];
         if spectra.is_empty() || params.open_search.is_none() {
-            return out;
+            return Ok(out);
         }
         let mut accs: Vec<FormAccs> = vec![SmallVec::new(); spectra.len()];
         let mut units: Vec<QueryUnit> = Vec::new();
@@ -276,7 +252,7 @@ impl PreparedSearch<'_> {
                 "no open precursor windows in {} spectra; no slices built",
                 spectra.len()
             );
-            return out;
+            return Ok(out);
         }
 
         let tolerance = self.scorer.feature_match_tolerance();
@@ -285,14 +261,11 @@ impl PreparedSearch<'_> {
         let min_matched = FRAGMENT_INDEX_MIN_MATCHED;
         let vote_peaks = vote_peaks_for(tolerance);
         let peaks_scale = super::recentre_scale(self.scorer.fragment_recentre_ppm()).unwrap_or(1.0);
-        let budget = self.index_budget.and_then(|f| f()).unwrap_or(u64::MAX);
-        let target = budget;
         log::debug!(
             target: "open-slice",
-            "mass-sliced open index over {} records, budget {:.2} GB, target slice {:.2} GB",
+            "mass-sliced open index over {} records, target slice {:.1} MiB",
             self.mmap_index.len(),
-            budget as f64 / (1u64 << 30) as f64,
-            target as f64 / (1u64 << 30) as f64
+            target as f64 / (1024.0 * 1024.0)
         );
 
         let total = self.mmap_index.len();
@@ -315,12 +288,12 @@ impl PreparedSearch<'_> {
             .fold(0.0_f64, f64::max);
         let max_sites =
             params.max_variable_mods_per_peptide + params.max_label_sites;
-        let global_hi = global_last + max_mod * f64::from(max_sites) + 1.0;
+        let global_hi = global_last + max_mod * f64::from(max_sites) + SLICE_MASS_MARGIN_DA;
         let tables = crate::candidates::FormWalkTables::new(params);
         let mut start = 0usize;
         let mut n_slices = 0usize;
         while start < total {
-            let (records, mut globals, next_start) = choose_slice_records(
+            let (records, globals, next_start) = choose_slice_records(
                 &self.mmap_index,
                 self.idx,
                 &tables,
@@ -339,60 +312,25 @@ impl PreparedSearch<'_> {
             }
             let first_mass = records[0].mass_milli as f64 / 1000.0;
             let last_mass = records[records.len() - 1].mass_milli as f64 / 1000.0;
-            let record_lo = first_mass - 0.01;
-            let record_hi = last_mass + 0.01;
-            if !units
-                .iter()
-                .any(|u| u.lo <= record_hi && u.hi >= record_lo)
-            {
+            let record_lo = first_mass - SLICE_OVERLAP_MARGIN_DA;
+            let record_hi = last_mass + SLICE_OVERLAP_MARGIN_DA;
+            if !units.iter().any(|u| {
+                u.lo <= record_hi + PRECURSOR_GATE_MARGIN_DA
+                    && u.hi >= record_lo - PRECURSOR_GATE_MARGIN_DA
+            }) {
                 start = next_start;
                 continue;
             }
-            // Widen the slice's own form bounds past the rounded record masses: the global
-            // bounds filter above already selected the same records as the full index, so
-            // this keeps `ChunkPlan::count` from dropping any of them.
-            let lo = first_mass - 1.0;
-            let hi = last_mass + 1.0;
-            let mut built = Some(ChunkFragmentIndex::build_open_fixed(
+            let lo = first_mass - SLICE_MASS_MARGIN_DA;
+            let hi = last_mass + SLICE_MASS_MARGIN_DA;
+            let index = ChunkFragmentIndex::build_open_fixed(
                 records,
                 self.idx,
                 params,
                 tolerance,
                 lo,
                 hi,
-            ));
-            let mut halved = false;
-            while built.is_none() && globals.len() > 1 {
-                halved = true;
-                let keep = globals.len() / 2;
-                globals.truncate(keep);
-                let records: Vec<IndexRecord> = globals
-                    .iter()
-                    .map(|&i| self.mmap_index.record_at(i as usize))
-                    .collect();
-                let first = records[0].mass_milli as f64 / 1000.0;
-                let last = records[records.len() - 1].mass_milli as f64 / 1000.0;
-                let lo = first - 1.0;
-                let hi = last + 1.0;
-                built = Some(ChunkFragmentIndex::build_open_fixed(
-                    records,
-                    self.idx,
-                    params,
-                    tolerance,
-                    lo,
-                    hi,
-                ));
-            }
-            let Some(index) = built else {
-                log::warn!(
-                    target: "open-slice",
-                    "a single-record open slice at {} does not fit the {:.2} GB memory budget; skipping it",
-                    start,
-                    budget as f64 / (1u64 << 30) as f64
-                );
-                start = globals.first().map_or(next_start, |&g| g as usize + 1);
-                continue;
-            };
+            )?;
             self.query_open_slice(
                 &index,
                 &globals,
@@ -411,34 +349,19 @@ impl PreparedSearch<'_> {
             if let Some(release) = self.memory_release {
                 release();
             }
-            // The next unprocessed record follows the last record this slice built:
-            // when the projection chose the slice that is also `next_start`; when a build
-            // retry halved it, it is the record after its last retained record.
-            start = if halved {
-                globals.last().map_or(next_start, |&g| g as usize + 1)
-            } else {
-                next_start
-            };
+            start = next_start;
         }
         for (slot, per_charge) in out.iter_mut().zip(accs) {
             for (z, forms) in per_charge {
                 slot.push_charge(z, forms.into_iter().map(|s| s.form).collect());
             }
         }
-        if !self.open_slice_logged.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            log::info!(
-                target: "open-search-index",
-                "mass-sliced open index: {n_slices} slices over {total} base records in {:.1} s",
-                t0.elapsed().as_secs_f64()
-            );
-        } else {
-            log::debug!(
-                target: "open-slice",
-                "mass-sliced open index: {n_slices} slices over {total} base records in {:.1} s",
-                t0.elapsed().as_secs_f64()
-            );
-        }
-        out
+        log::info!(
+            target: "open-search-index",
+            "mass-sliced open index: {n_slices} slices over {total} base records in {:.1} s",
+            t0.elapsed().as_secs_f64()
+        );
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -462,7 +385,10 @@ impl PreparedSearch<'_> {
         let keep = |_| true;
         let queried: Vec<(usize, u8, Vec<ScoredForm>)> = units
             .par_iter()
-            .filter(|unit| unit.lo <= slice_hi && unit.hi >= slice_lo)
+            .filter(|unit| {
+                unit.lo <= slice_hi + PRECURSOR_GATE_MARGIN_DA
+                    && unit.hi >= slice_lo - PRECURSOR_GATE_MARGIN_DA
+            })
             .filter_map(|unit| {
                 let ranked = index.query_where_ranked(
                     &spectra[unit.spectrum],

@@ -547,9 +547,7 @@ impl<'a> PreparedSearch<'a> {
                 .collect();
             windows.sort_unstable();
             windows.dedup();
-            if let Some(open) = self.open_index.as_deref() {
-                (Some(MmapRecordCache::default()), Some(open))
-            } else if params.fragment_index_top_k > 0 {
+            if params.fragment_index_top_k > 0 {
                 owned_index = Some({
                     let shift_ppm = params.precursor_mass_shift_ppm;
                     let (mut lo, mut hi) = (f64::MAX, f64::MIN);

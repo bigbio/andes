@@ -355,9 +355,9 @@ impl FragmentErrorMeasurer {
         spectra: impl Iterator<Item = &'s Spectrum>,
         index_span_da: Option<f64>,
         precomputed_shortlists: Option<&[search::engine::OpenSpectrumShortlists]>,
-    ) {
+    ) -> Result<(), String> {
         if !self.enabled || self.done {
-            return;
+            return Ok(());
         }
         self.done = true;
         let t = std::time::Instant::now();
@@ -378,7 +378,7 @@ impl FragmentErrorMeasurer {
                         .map(|&i| all[i].clone())
                         .collect(),
                 ),
-                None => Some(prepared.open_shortlists(&sample, prepared.params)),
+                None => Some(prepared.open_shortlists(&sample, prepared.params)?),
             }
         } else {
             None
@@ -435,6 +435,7 @@ impl FragmentErrorMeasurer {
                 t.elapsed().as_secs_f64()
             ),
         }
+        Ok(())
     }
 }
 

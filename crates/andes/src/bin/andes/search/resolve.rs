@@ -482,9 +482,21 @@ fn apply_open_search(
         params.isotope_error_range = 0..=2;
         params.fragment_index_top_k = top_k;
         params.precursor_cal_mode = PrecursorCalMode::Off;
-        // Open search represents variable mass shifts as mass offsets localized on the
-        // peptide, so its fragment index needs fixed-modification forms only.
         params.max_variable_mods_per_peptide = 0;
+        if cli.db.variable_mods.is_some() {
+            log::warn!(
+                target: "open-search",
+                "--variable-mods is ignored under --strategy open: variable mass shifts are \
+                 localized as mass offsets"
+            );
+        }
+        if arg_present("--max-mods") {
+            log::warn!(
+                target: "open-search",
+                "--max-mods is ignored under --strategy open: variable modifications are not \
+                 searched"
+            );
+        }
         log::info!(
             target: "open-search",
             "mass-offset window {delta_min:+}..{delta_max:+} Da, {top_k} candidates \

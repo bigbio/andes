@@ -784,7 +784,7 @@ fn open_search_uses_fixed_mods_only() {
         regular.distinct_mods().iter().any(|m| !m.fixed),
         "the regular search keeps variable modifications"
     );
-    let open = crate::models::search_aa_set_without_variable_mods(&cli.db, None).unwrap();
+    let open = crate::models::search_aa_set_for_strategy(&cli.db, cli.strategy.open()).unwrap();
     assert!(
         open.distinct_mods().iter().all(|m| m.fixed),
         "open search must keep fixed modifications only"

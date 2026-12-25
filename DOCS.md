@@ -269,7 +269,8 @@ tolerance: 2,594 / 2,676 / 2,763 / 2,903), and the full Percolator run then had 
 at 1% against 23,053 at the 20 ppm default (+5.2%)**. 50 ppm is the edge of the grid, so the
 optimum may lie beyond it. The staged grid costs ~14 sample searches (2.5 minutes on that file,
 including the full search); with an `open` search stage (`tune`, `open`) the top-N/charge stage
-still runs (about ten sample searches, each preparing the database-wide open index).
+still runs (about ten sample searches), and the sample's open shortlists are built once per
+charge range and reused across the searches.
 
 **Choice within the sampling noise.** A target count on the sample has a binomial standard
 deviation sqrt(n (1 − n / N)) for n targets of N sampled spectra; two settings are within the
@@ -1317,12 +1318,14 @@ mass) is reported. The offset is not enumerated as a modification; it is localis
 from the shifted-fragment evidence below, as a heuristic (see the output table).
 
 The precursor window is wide (hundreds of Da), so per-spectrum enumeration is infeasible
-(~2,000 base peptides per Da on a mammalian database). The search therefore builds a
-**database-wide b/y fragment-ion index** once per run and each spectrum scores the
-`--open-search-top-k` best-voting peptides. The index holds every variable-mod form of every
-base peptide, so it scales with the declared mods: on a mouse-size database with the default
-oxidised-M variable mod it reported ~16 million forms (~7 GB resident, 30 s to build in a
-debug build; release is faster). Declaring fewer variable mods shrinks it proportionally.
+(~2,000 base peptides per Da on a mammalian database). The search therefore builds the
+base peptides' **fixed-modification b/y fragment-ion index in 150 MiB mass slices**, one at a
+time, queries each slice only for spectra whose open precursor window overlaps it, and merges
+the slices' `--open-search-top-k` best-voting shortlists per spectrum. The slice arrays are
+dropped before the next slice, so the memory used by the open index stays bounded instead of
+scaling with the database. Variable modifications are not enumerated into the index: the open
+search replaces them with localized mass offsets (see above), and an explicit `--variable-mods`
+or `--max-mods` is ignored with a warning.
 
 **Shifted-ion shortlist.** For a singly charged b/y pair, `b + y = peptide + 2 H+`, so an
 observed fragment of a peptide that carries an offset has its complement at the **unmodified**

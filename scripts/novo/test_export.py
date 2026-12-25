@@ -29,16 +29,28 @@ def test_export_matches_pytorch_and_writes_manifest(tmp_path):
 def test_decoder_graph_accepts_other_shapes(tmp_path):
     net, _ = build(tmp_path)
     fx = export.fixture(TINY)
+    gx = export.as_graph(fx)
     mz, inten, pad = fx["mz"][:1, :9], fx["intensity"][:1, :9], fx["pad"][:1, :9]
     tokens = fx["tokens"][:1, :3]
     enc = ort.InferenceSession(str(tmp_path / "m" / "encoder.onnx"))
     dec = ort.InferenceSession(str(tmp_path / "m" / "decoder.onnx"))
-    mem = enc.run(None, {"mz": mz.numpy(), "intensity": inten.numpy(), "pad": pad.numpy()})[0]
-    got = dec.run(None, {"memory": mem, "pad": pad.numpy(), "mass": fx["mass"][:1].numpy(),
-                         "charge": fx["charge"][:1].numpy(), "tokens": tokens.numpy()})[0]
+    mem = enc.run(None, {"mz": mz.numpy(), "intensity": inten.numpy(),
+                         "pad": gx["pad"][:1, :9].numpy()})[0]
+    got = dec.run(None, {"memory": mem, "pad": gx["pad"][:1, :9].numpy(),
+                         "mass": gx["mass"][:1].numpy(), "charge": gx["charge"][:1].numpy(),
+                         "tokens": gx["tokens"][:1, :3].numpy()})[0]
     with torch.no_grad():
         want = net(mz, inten, pad, fx["mass"][:1], fx["charge"][:1], tokens).numpy()
     assert got.shape == want.shape and np.abs(got - want).max() < 1e-4
+
+
+def test_every_graph_input_is_float32(tmp_path):
+    """onnx-infer sends float32 tensors only, so an integer input would make a graph unusable."""
+    build(tmp_path)
+    for name in ("encoder.onnx", "decoder.onnx"):
+        session = ort.InferenceSession(str(tmp_path / "m" / name))
+        types = {i.name: i.type for i in session.get_inputs()}
+        assert set(types.values()) == {"tensor(float)"}, (name, types)
 
 
 def test_a_disagreeing_graph_is_refused(tmp_path, monkeypatch):

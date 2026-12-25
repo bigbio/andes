@@ -149,15 +149,10 @@ pub type Feature = (&'static str, f64, FeatureFmt);
 /// The number of per-PSM feature values, from `RankScore` to `IsotopeErrorNeg`.
 pub const PSM_FEATURE_COUNT: usize = 59;
 
-pub fn psm_feature_values(psm: &PsmMatch, rank: u32) -> [Feature; PSM_FEATURE_COUNT] {
+pub fn psm_feature_values(psm: &PsmMatch) -> [Feature; PSM_FEATURE_COUNT] {
     use FeatureFmt::{Double, Fixed6, Int};
     let f = &psm.features;
     let rank_score = psm.score.round() as i32 as f64;
-    let delta_rank_score = if rank == 1 {
-        f.delta_raw_score as f64
-    } else {
-        0.0
-    };
     [
         ("RankScore", rank_score, Int),
         ("isotope_error", psm.isotope_offset as f64, Int),
@@ -194,7 +189,7 @@ pub fn psm_feature_values(psm: &PsmMatch, rank: u32) -> [Feature; PSM_FEATURE_CO
         ("EdgeScore", f.edge_score as f64, Int),
         ("PrecursorIsotopeKL", f.precursor_isotope_kl as f64, Double),
         ("PrecursorSNR", f.precursor_snr as f64, Double),
-        ("DeltaRankScore", delta_rank_score, Double),
+        ("DeltaRankScore", f.delta_raw_score as f64, Double),
         ("TailorScore", f.tailor_score as f64, Double),
         ("PpmGaussianScore", f.ppm_gaussian_score as f64, Double),
         ("NeutralLossIonCount", f.neutral_loss_ion_count as f64, Int),
@@ -655,7 +650,7 @@ fn write_psm_row<W: Write>(
     let (enz_n, enz_c, enz_int) = enzyme_features(cand, params.enzyme, &params.extra_enzymes);
     write!(writer, "\t{enz_n}\t{enz_c}\t{enz_int}")?;
 
-    let features = psm_feature_values(psm, id.rank);
+    let features = psm_feature_values(psm);
     debug_assert_eq!(features[0].0, "RankScore");
     debug_assert_eq!(features[1].0, "isotope_error");
     for &(_name, value, fmt) in &features[2..] {

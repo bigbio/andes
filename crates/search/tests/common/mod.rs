@@ -1,8 +1,18 @@
 #![allow(dead_code)]
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::PathBuf;
 
-use model::{AminoAcidSetBuilder, ModLocation, Modification, ResidueSpec};
+use input::{FastaReader, MgfReader};
+use model::{
+    activation::ActivationMethod, instrument::InstrumentType, protocol::Protocol,
+    AminoAcidSetBuilder, ModLocation, Modification, ResidueSpec, Spectrum, Tolerance, H2O, PROTON,
+};
+use rustc_hash::FxHashMap;
+use scoring_crate::params::{FragmentOffsetFrequency, IonType, Partition, SpecDataType};
+use scoring_crate::{Param, RankScorer};
+use search::SearchIndex;
 
 pub fn fixture(rel: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -46,6 +56,96 @@ pub fn aa_set() -> model::AminoAcidSet {
         .add_variable_mod(ox)
         .build()
         .unwrap()
+}
+
+pub const FRAGMENT_TOLERANCE_DA: f64 = 0.5;
+
+/// A small ion-trap scorer of singly charged b and y ions.
+pub fn ion_trap_scorer() -> RankScorer {
+    let part = Partition {
+        charge: 2,
+        parent_mass: 0.0,
+        seg_num: 0,
+    };
+    let prefix1 = IonType::Prefix {
+        charge: 1,
+        offset_bits: (PROTON as f32).to_bits(),
+        loss_class: 0,
+    };
+    let suffix1 = IonType::Suffix {
+        charge: 1,
+        offset_bits: ((H2O + PROTON) as f32).to_bits(),
+        loss_class: 0,
+    };
+    let mut ion_table = FxHashMap::default();
+    ion_table.insert(prefix1, vec![0.6_f32, 0.3, 0.05, 0.001]);
+    ion_table.insert(suffix1, vec![0.6_f32, 0.3, 0.05, 0.001]);
+    ion_table.insert(IonType::Noise, vec![0.1_f32, 0.2, 0.3, 0.4]);
+    let mut rank_dist_table = FxHashMap::default();
+    rank_dist_table.insert(part, ion_table);
+    let mut frag_off_table = FxHashMap::default();
+    frag_off_table.insert(
+        part,
+        vec![
+            FragmentOffsetFrequency {
+                ion_type: prefix1,
+                frequency: 0.7,
+            },
+            FragmentOffsetFrequency {
+                ion_type: suffix1,
+                frequency: 0.7,
+            },
+        ],
+    );
+    let mut param = Param {
+        version: 10001,
+        data_type: SpecDataType {
+            activation: ActivationMethod::CID,
+            instrument: InstrumentType::LowRes,
+            enzyme: None,
+            protocol: Protocol::Automatic,
+        },
+        mme: Tolerance::Da(FRAGMENT_TOLERANCE_DA),
+        apply_deconvolution: false,
+        deconvolution_error_tolerance: 0.0,
+        charge_hist: vec![(2, 100)],
+        min_charge: 2,
+        max_charge: 2,
+        num_segments: 1,
+        partitions: vec![part],
+        num_precursor_off: 0,
+        precursor_off_map: FxHashMap::default(),
+        frag_off_table,
+        max_rank: 3,
+        rank_dist_table,
+        error_scaling_factor: 0,
+        ion_err_dist_table: FxHashMap::default(),
+        noise_err_dist_table: FxHashMap::default(),
+        ion_existence_table: FxHashMap::default(),
+        partition_ion_types_cache: FxHashMap::default(),
+        gbdt_peak_model: None,
+        frag_intensity_model: None,
+        rich_ion_model: None,
+    };
+    param.rebuild_cache();
+    RankScorer::new(&param)
+}
+
+/// The spectra of `test.mgf.gz` and an index of BSA with its decoys.
+pub fn bsa_inputs() -> (Vec<Spectrum>, SearchIndex) {
+    let target = FastaReader::load_all(BufReader::new(
+        File::open(fixture("test-fixtures/BSA.fasta")).unwrap(),
+    ))
+    .unwrap();
+    let idx = SearchIndex::from_target_db(&target, "XXX");
+    let reader = input::open_buf_maybe_gz(&fixture("test-fixtures/test.mgf.gz")).unwrap();
+    let spectra: Vec<Spectrum> = MgfReader::new(reader).filter_map(|r| r.ok()).collect();
+    assert!(
+        spectra.len() > 1000,
+        "fixture has {} spectra",
+        spectra.len()
+    );
+    (spectra, idx)
 }
 
 pub fn strip_flanking_and_mods(pin_pep: &str) -> String {

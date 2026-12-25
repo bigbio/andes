@@ -560,7 +560,7 @@ fn build_psms_batch(
             peptide_identification_index.append_value(i32::try_from(pep_id_index).map_err(to_io)?);
             {
                 let mvb = psm_metavalues.values();
-                for (name, value, fmt) in psm_feature_values(psm, rank) {
+                for (name, value, fmt) in psm_feature_values(psm) {
                     metavalue_name.clear();
                     metavalue_name.push_str("andes:");
                     metavalue_name.push_str(name);

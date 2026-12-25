@@ -2,19 +2,20 @@
 //! searching its mass window, and the second (co-isolation) pass that adds those matches.
 //! Part of the match engine; `PreparedSearch` runs the pass.
 
+use super::pool::{BestTwo, PoolTerms};
 use super::*;
 use crate::candidates::Candidate;
 use crate::chimeric::precursor_isotope_match;
+use crate::params::SearchParams;
 use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use crate::psm::{PsmFeatures, PsmMatch};
-use crate::params::SearchParams;
 use model::amino_acid::set::AminoAcidSet;
 use model::mass::{nominal_from, H2O, ISOTOPE, PROTON};
 use model::peptide::Peptide;
 use model::spectrum::Spectrum;
 use scoring_crate::psm::{
-    fuse_strong_score, predict_by_ions, psm_edge_score, score_psm, score_psm_float,
-    strong_score_calibrated, OnlineStats, RankScorer, ScoredSpectrum, StrongScoreInputs,
+    predict_by_ions, psm_edge_score, score_psm, score_psm_float, strong_score_calibrated,
+    OnlineStats, RankScorer, ScoredSpectrum,
 };
 /// The isolation window around its target m/z (the precursor m/z when the scan records no
 /// target), and the precursor tolerance in Da.
@@ -451,10 +452,7 @@ pub(crate) fn search_secondary(
 
     let mut tailor_hist: std::collections::HashMap<i32, u32> = std::collections::HashMap::new();
     let mut tailor_total: u32 = 0;
-    let mut best_raw: i32 = i32::MIN;
-    let mut best_pep_key: u64 = 0;
-    let mut have_best = false;
-    let mut second_raw: i32 = i32::MIN;
+    let mut best_two = BestTwo::default();
     let mut strong_null = OnlineStats::default();
     let mut distinct: rustc_hash::FxHashMap<(u64, bool), PsmMatch> =
         rustc_hash::FxHashMap::default();
@@ -478,18 +476,7 @@ pub(crate) fn search_secondary(
             let s = raw_score.round() as i32;
             *tailor_hist.entry(s).or_insert(0) += 1;
             tailor_total += 1;
-            if have_best && mkey == best_pep_key {
-                if s > best_raw {
-                    best_raw = s;
-                }
-            } else if s > best_raw {
-                second_raw = second_raw.max(best_raw);
-                best_raw = s;
-                best_pep_key = mkey;
-                have_best = true;
-            } else {
-                second_raw = second_raw.max(s);
-            }
+            best_two.fold(s, || mkey);
 
             let psm = PsmMatch {
                 spectrum_idx: 0,
@@ -544,16 +531,12 @@ pub(crate) fn search_secondary(
     retained.sort_by(rank_desc_then_idx);
     retained.truncate(params.hot_loop_retention_cap().max(1) as usize);
 
-    let mut retained_scores: Vec<f32> = retained.iter().map(|p| p.score).collect();
-    retained_scores.sort_by(|a, b| b.total_cmp(a));
-    let listwise_score_gap = scoring_crate::psm::listwise_score_gap(&retained_scores);
-    let candidate_rank_entropy = scoring_crate::psm::candidate_rank_entropy(&retained_scores);
-    let tailor_denom = crate::psm::tailor_denominator(&tailor_hist, tailor_total) as f32;
-    let delta_raw_score = if second_raw > i32::MIN {
-        (best_raw - second_raw) as f32
-    } else {
-        0.0
-    };
+    let terms = PoolTerms::new(
+        &best_two,
+        &tailor_hist,
+        tailor_total,
+        retained.iter().map(|p| p.score).collect(),
+    );
 
     let make_features = |psm: &PsmMatch, full: bool| -> PsmFeatures {
         let cand = &candidates[psm.primary_candidate_idx() as usize];
@@ -566,20 +549,10 @@ pub(crate) fn search_secondary(
             full,
             None,
         );
-        f.delta_raw_score = delta_raw_score;
-        f.listwise_score_gap = listwise_score_gap;
-        f.candidate_rank_entropy = candidate_rank_entropy;
-        f.tailor_score = psm.score / tailor_denom;
         let credit = crate::engine::cleavage_credit_for(cand, params.enzyme, aa_set) as f32;
         f.rank_score_float =
             score_psm_float(&res_ss, &cand.peptide, scorer, z, fragment_tolerance_da) + credit;
-        f.strong_score = fuse_strong_score(&StrongScoreInputs {
-            intensity_signal: f.intensity_signal,
-            chance_match_surprise: f.chance_match_surprise,
-            mass_competition_evidence: f.mass_competition_evidence,
-            candidate_rank_entropy: f.candidate_rank_entropy,
-            listwise_score_gap: f.listwise_score_gap,
-        });
+        terms.apply(&mut f, psm.score);
         f
     };
     let retained_strong: Vec<f32> = retained

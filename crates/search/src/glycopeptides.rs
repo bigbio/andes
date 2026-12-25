@@ -66,7 +66,7 @@ fn glyco_candidate_strong_score(
     spec_scorer: &scoring_crate::psm::RankScorer,
     z: u8,
     spectrum_rank_entropy: f32,
-    spectrum_listwise_gap: f32,
+    listwise_gap: f32,
 ) -> (PsmFeatures, f32) {
     let features = compute_psm_features(ss, peptide, spec_scorer, z);
     let strong = fuse_strong_score(&StrongScoreInputs {
@@ -74,7 +74,7 @@ fn glyco_candidate_strong_score(
         chance_match_surprise: features.chance_match_surprise,
         mass_competition_evidence: features.mass_competition_evidence,
         candidate_rank_entropy: spectrum_rank_entropy,
-        listwise_score_gap: spectrum_listwise_gap,
+        listwise_score_gap: listwise_gap,
     });
     (features, strong)
 }

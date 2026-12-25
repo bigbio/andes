@@ -67,6 +67,27 @@ pub fn fingerprint() -> u64 {
     model::hash::fnv1a64_extend(model::hash::fnv1a64(TABLE.as_bytes()), DELTAS.as_bytes())
 }
 
+/// The peptidoform of a token sequence, in ProForma, or `None` when the sequence holds a token a
+/// peptidoform cannot: a special token, a delta-mass bin (which names no particular modification)
+/// or an N-terminal modification anywhere but first.
+///
+/// Token names are already ProForma: a residue is its letter, a modified residue carries its
+/// `[UNIMOD:n]` and an N-terminal modification ends in `-`.
+pub fn proforma(tokens: &[u32]) -> Option<String> {
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for (i, &id) in tokens.iter().enumerate() {
+        let name = token(id)?;
+        if name.starts_with('<') || (name.ends_with('-') && i > 0) {
+            return None;
+        }
+        out.push_str(name);
+    }
+    Some(out)
+}
+
 /// A token beam search may propose, and the mass it adds to the peptidoform.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Emittable {
@@ -362,6 +383,54 @@ mod tests {
         for special in [PAD, BOS, EOS] {
             assert!(!ids.contains(&special), "a special token is not emittable");
         }
+    }
+
+    fn id_of(name: &str) -> u32 {
+        vocab().ids[name]
+    }
+
+    #[test]
+    fn a_candidates_tokens_become_a_peptidoform() {
+        let ids: Vec<u32> = ["A", "C[UNIMOD:4]", "D", "K"]
+            .iter()
+            .map(|n| id_of(n))
+            .collect();
+        assert_eq!(proforma(&ids).as_deref(), Some("AC[UNIMOD:4]DK"));
+        let with_nterm: Vec<u32> = ["[UNIMOD:1]-", "S", "K"].iter().map(|n| id_of(n)).collect();
+        assert_eq!(proforma(&with_nterm).as_deref(), Some("[UNIMOD:1]-SK"));
+        assert_eq!(proforma(&[]), None);
+    }
+
+    #[test]
+    fn a_candidates_peptidoform_tokenises_back_to_the_same_tokens() {
+        for names in [
+            vec!["P", "E", "P", "T", "L", "D", "E", "K"],
+            vec!["M[UNIMOD:35]", "N", "V", "S", "H", "K"],
+            vec!["[UNIMOD:1]-", "A", "C[UNIMOD:4]", "R"],
+        ] {
+            let ids: Vec<u32> = names.iter().map(|n| id_of(n)).collect();
+            let text = proforma(&ids).expect("a peptidoform");
+            let peptide = RtPeptide::from_proforma(&text).expect("a readable peptidoform");
+            assert_eq!(
+                tokenise(&peptide).as_deref(),
+                Some(ids.as_slice()),
+                "{text} does not tokenise back to the tokens it came from"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sequence_holding_a_token_no_peptidoform_can_hold_is_refused() {
+        for name in ["<pad>", "<bos>", "<eos>", "<d+57>", "<dother>"] {
+            let ids = vec![id_of("A"), id_of(name), id_of("K")];
+            assert_eq!(proforma(&ids), None, "{name} is not part of a peptidoform");
+        }
+        let late_nterm = vec![id_of("A"), id_of("[UNIMOD:1]-")];
+        assert_eq!(
+            proforma(&late_nterm),
+            None,
+            "an N-terminal modification cannot follow a residue"
+        );
     }
 
     #[test]

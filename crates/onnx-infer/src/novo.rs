@@ -280,6 +280,23 @@ impl NovoModel {
                 vocab::MAX_TOKENS
             )));
         }
+        let logp = self.decode(spectrum, precursor, tokens)?;
+        let size = vocab::size();
+        let targets = tokens.iter().copied().chain(std::iter::once(vocab::EOS));
+        Ok(targets
+            .enumerate()
+            .map(|(i, token)| logp[i * size + token as usize])
+            .collect())
+    }
+
+    /// The decoder's log-probabilities for `tokens`, flattened from `[1, tokens.len() + 1, vocab]`:
+    /// row `i` is the distribution over the token that follows the first `i` of them.
+    fn decode(
+        &mut self,
+        spectrum: &Encoded,
+        precursor: Precursor,
+        tokens: &[u32],
+    ) -> Result<Vec<f32>> {
         let n = tokens.len();
         let charge = precursor.charge.min(self.manifest.max_charge);
         let as_float: Vec<f32> = tokens.iter().map(|&t| t as f32).collect();
@@ -303,11 +320,36 @@ impl NovoModel {
                 n + 1
             )));
         }
-        let targets = tokens.iter().copied().chain(std::iter::once(vocab::EOS));
-        Ok(targets
-            .enumerate()
-            .map(|(i, token)| logp.data[i * size + token as usize])
-            .collect())
+        Ok(logp.data)
+    }
+
+    /// Distribution over the token that follows `prefix`.
+    ///
+    /// An empty prefix is read from the graph's first row with a one-token filler in place of the
+    /// prefix: that row is the distribution after the start token, and the decoder's causal mask
+    /// keeps it from seeing the filler. Running the graph with no tokens at all would need a
+    /// zero-length axis, which not every ONNX runtime accepts.
+    pub fn next_logprobs(
+        &mut self,
+        spectrum: &Encoded,
+        precursor: Precursor,
+        prefix: &[u32],
+    ) -> Result<Vec<f32>> {
+        if prefix.len() > vocab::MAX_TOKENS {
+            return Err(Error::InvalidArg(format!(
+                "a prefix of {} tokens is longer than the {} the decoder holds",
+                prefix.len(),
+                vocab::MAX_TOKENS
+            )));
+        }
+        let size = vocab::size();
+        let (tokens, row) = if prefix.is_empty() {
+            (&[vocab::EOS][..], 0)
+        } else {
+            (prefix, prefix.len())
+        };
+        let logp = self.decode(spectrum, precursor, tokens)?;
+        Ok(logp[row * size..(row + 1) * size].to_vec())
     }
 }
 
@@ -332,6 +374,130 @@ pub fn score(
         min: own.2 - other.2,
         present: true,
     })
+}
+
+/// How beam search is run. The width is swept at the gate rather than trusted; it is here, not a
+/// flag, because a run has no reason to carry a different one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beam {
+    /// Partial sequences carried from one step to the next, and candidates returned.
+    pub width: usize,
+    /// How far a finished candidate's neutral mass may sit from the precursor's, in daltons.
+    pub mass_tolerance_da: f64,
+}
+
+/// Beam width 5: published de novo decoders use small beams, and the cost is linear in the width
+/// at up to [`vocab::MAX_TOKENS`] steps per scan.
+pub const BEAM_WIDTH: usize = 5;
+
+impl Beam {
+    /// The beam for a run whose precursor tolerance is `mass_tolerance_da` daltons.
+    pub fn new(mass_tolerance_da: f64) -> Self {
+        Beam {
+            width: BEAM_WIDTH,
+            mass_tolerance_da,
+        }
+    }
+}
+
+/// One peptidoform the decoder proposes for a spectrum.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    /// Token ids, in order; [`vocab::proforma`] turns them into a peptidoform.
+    pub tokens: Vec<u32>,
+    /// Log-probability of the tokens and the end token after them.
+    pub total: f32,
+    /// That total over the number of tokens scored. Candidates are ranked by this rather than by
+    /// the total, which a short sequence wins for being short.
+    pub mean: f32,
+    /// Neutral mass of the peptidoform, water included.
+    pub mass_da: f64,
+}
+
+/// A sequence beam search is still extending.
+struct Partial {
+    tokens: Vec<u32>,
+    total: f32,
+    /// Summed residue masses, without water.
+    residues_da: f64,
+}
+
+/// The peptidoforms the decoder proposes for `spectrum`, best first, at most `beam.width` of them.
+///
+/// Every step extends each live sequence by one token from [`vocab::emittable`], so no candidate
+/// holds a delta-mass bin and every candidate's mass is exact. A sequence is dropped once its mass
+/// passes the precursor's by more than the tolerance, and the end token is only taken where the
+/// mass falls within it, so the candidates returned are the ones that explain the precursor. The
+/// search has no randomness: a rerun on the same spectrum returns the same candidates.
+pub fn candidates(
+    model: &mut NovoModel,
+    spectrum: &Encoded,
+    precursor: Precursor,
+    beam: Beam,
+) -> Result<Vec<Candidate>> {
+    let emittable = vocab::emittable().map_err(Error::ManifestInvalid)?;
+    if beam.width == 0 {
+        return Ok(Vec::new());
+    }
+    let ceiling = precursor.mass_da + beam.mass_tolerance_da;
+    let mut live = vec![Partial {
+        tokens: Vec::new(),
+        total: 0.0,
+        residues_da: 0.0,
+    }];
+    let mut done: Vec<Candidate> = Vec::new();
+    for _ in 0..=vocab::MAX_TOKENS {
+        let mut next: Vec<Partial> = Vec::new();
+        for partial in &live {
+            let logp = model.next_logprobs(spectrum, precursor, &partial.tokens)?;
+            let mass = partial.residues_da + model::mass::H2O;
+            if !partial.tokens.is_empty()
+                && (mass - precursor.mass_da).abs() <= beam.mass_tolerance_da
+            {
+                let total = partial.total + logp[vocab::EOS as usize];
+                done.push(Candidate {
+                    tokens: partial.tokens.clone(),
+                    total,
+                    mean: total / (partial.tokens.len() + 1) as f32,
+                    mass_da: mass,
+                });
+            }
+            if partial.tokens.len() >= vocab::MAX_TOKENS {
+                continue;
+            }
+            for token in emittable {
+                if token.n_terminal_only && !partial.tokens.is_empty() {
+                    continue;
+                }
+                let residues_da = partial.residues_da + token.mass;
+                if residues_da + model::mass::H2O > ceiling {
+                    continue;
+                }
+                let mut tokens = partial.tokens.clone();
+                tokens.push(token.id);
+                next.push(Partial {
+                    tokens,
+                    total: partial.total + logp[token.id as usize],
+                    residues_da,
+                });
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        next.sort_by(|a, b| rank(b.total, a.total).then_with(|| a.tokens.cmp(&b.tokens)));
+        next.truncate(beam.width);
+        live = next;
+    }
+    done.sort_by(|a, b| rank(b.mean, a.mean).then_with(|| a.tokens.cmp(&b.tokens)));
+    done.truncate(beam.width);
+    Ok(done)
+}
+
+/// Orders two scores, highest first, with equal and non-comparable scores left to the caller's
+/// tie-break so that a rerun returns the same order.
+fn rank(a: f32, b: f32) -> std::cmp::Ordering {
+    a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
 }
 
 /// Total, mean and smallest per-token log-probability of one pass.

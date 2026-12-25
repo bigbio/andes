@@ -1,9 +1,9 @@
 //! Open-search votes with the index on the spectra instead of the peptides. The peaks of a
 //! block of spectra are sorted by m/z, and the b/y ions of one peptide form at a time are
 //! looked up in them, so the memory follows the spectra and not the database. A form gets the
-//! votes and the summed intensity that [`ChunkFragmentIndex::query_where_ranked`] gives it.
+//! votes and the summed intensity that [`ChunkFragmentIndex::query_where`] gives it.
 //!
-//! [`ChunkFragmentIndex::query_where_ranked`]: super::ChunkFragmentIndex::query_where_ranked
+//! [`ChunkFragmentIndex::query_where`]: super::ChunkFragmentIndex::query_where
 
 use smallvec::SmallVec;
 

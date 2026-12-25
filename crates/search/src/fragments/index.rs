@@ -12,13 +12,7 @@ use model::mass::{H2O, PROTON};
 use model::spectrum::Spectrum;
 use model::tolerance::Tolerance;
 
-mod open_fixed;
-mod open_query;
 mod peaks;
-
-pub(crate) use open_query::{
-    plan_open_query_cache, prepare_open_query, prepared_query_upper_bound, OpenVoteQuery,
-};
 
 pub(crate) use peaks::{
     take_votes, BlockCounts, PeakBlock, PeakQuery, BLOCK_QUERIES, INDEXED_PEAK_BYTES,
@@ -91,7 +85,7 @@ pub struct FormRtSource<'a> {
 const ENTRIES_PER_CELL: usize = 4;
 /// m/z at which one bin is one fragment tolerance wide. Bins are narrower than the tolerance
 /// above it, so a peak reads little more than its own tolerance window of ions.
-pub(crate) const VOTE_BIN_REF_MZ: f64 = 500.0;
+const VOTE_BIN_REF_MZ: f64 = 500.0;
 
 pub(crate) fn by_ions_from_masses(masses: &[f64], out: &mut Vec<f32>) {
     let n = masses.len();
@@ -165,17 +159,6 @@ fn block_count(n_entries: u64, n_bins: u64) -> u64 {
     (n_entries / (n_bins.max(1) * ENTRIES_PER_CELL as u64)).clamp(1, u64::from(u16::MAX))
 }
 
-/// Final heap bytes of a chunk index with `n_forms` forms, `n_entries` ion entries,
-/// `n_bins` bins and `n_records` records (see [`projected_bytes`]).
-pub(crate) fn projected_index_bytes(
-    n_forms: u64,
-    n_entries: u64,
-    n_bins: u64,
-    n_records: u64,
-) -> u64 {
-    projected_bytes(n_forms, n_entries, n_bins, n_records)
-}
-
 impl ChunkFragmentIndex {
     /// Builds the index of the forms of `records` with a mass in `mass_lo..=mass_hi`,
     /// whatever memory it takes.
@@ -214,7 +197,6 @@ impl ChunkFragmentIndex {
         }
         Ok(plan.fill(db, params))
     }
-
 }
 
 impl ChunkPlan {
@@ -498,10 +480,6 @@ impl ChunkFragmentIndex {
         self.form_mass.len()
     }
 
-    pub(crate) fn base_record_count(&self) -> usize {
-        self.records.len()
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn query(
         &self,
@@ -539,40 +517,6 @@ impl ChunkFragmentIndex {
         keep: &dyn Fn(f64) -> bool,
         rt: Option<&FormRtSource<'_>>,
     ) -> Vec<(u32, u16)> {
-        self.query_where_ranked(
-            spec,
-            charges,
-            params,
-            fragment_tol,
-            top_k,
-            min_matched,
-            vote_peaks,
-            keep,
-            rt,
-            1.0,
-        )
-        .into_iter()
-        .map(|(id, v, _)| (id, v))
-        .collect()
-    }
-
-    /// [`Self::query_where`] returning the ranked `(form, votes, matched intensity)`
-    /// triples as they are cut to `top_k`, before their intensities are dropped. The
-    /// observed peak m/z values are multiplied by `peaks_scale` (1.0 for no recentring).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn query_where_ranked(
-        &self,
-        spec: &Spectrum,
-        charges: &[u8],
-        params: &SearchParams,
-        fragment_tol: Tolerance,
-        top_k: usize,
-        min_matched: u16,
-        vote_peaks: usize,
-        keep: &dyn Fn(f64) -> bool,
-        rt: Option<&FormRtSource<'_>>,
-        peaks_scale: f64,
-    ) -> Vec<(u32, u16, f32)> {
         let shift_ppm = params.precursor_mass_shift_ppm;
         let mut exact: smallvec::SmallVec<[(f64, f64); 16]> = smallvec::SmallVec::new();
         for &z in charges {
@@ -608,7 +552,6 @@ impl ChunkFragmentIndex {
             min_matched,
             vote_peaks,
             complement_mass.as_slice(),
-            peaks_scale,
         );
         match (
             spec.rt_seconds
@@ -629,7 +572,7 @@ impl ChunkFragmentIndex {
                 select_top_k(&mut sel, top_k)
             }
         }
-        sel
+        sel.into_iter().map(|(id, v, _)| (id, v)).collect()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -653,7 +596,6 @@ impl ChunkFragmentIndex {
             min_matched,
             vote_peaks,
             &[],
-            1.0,
         );
         select_top_k(&mut sel, top_k);
         sel.into_iter().map(|(id, v, _)| (id, v)).collect()
@@ -663,22 +605,10 @@ impl ChunkFragmentIndex {
         self.form_mass[id as usize]
     }
 
-    /// The base record index of form `id` (an index into this index's `records`).
-    pub(crate) fn form_record_at(&self, id: u32) -> u32 {
-        self.form_record[id as usize]
-    }
-
-    /// The form ordinal among the forms of its base record.
-    pub(crate) fn form_k_at(&self, id: u32) -> u32 {
-        self.form_k[id as usize]
-    }
-
-    /// The smallest and largest form mass (neutral Da) in the index, or `None` when empty.
-    pub(crate) fn form_mass_range(&self) -> Option<(f64, f64)> {
-        match (self.form_mass.first(), self.form_mass.last()) {
-            (Some(&lo), Some(&hi)) => Some((lo, hi)),
-            _ => None,
-        }
+    /// Form `id`'s base record (its position among the records kept) and its ordinal there.
+    #[cfg(test)]
+    pub(crate) fn form_origin(&self, id: u32) -> (u32, u32) {
+        (self.form_record[id as usize], self.form_k[id as usize])
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -693,7 +623,6 @@ impl ChunkFragmentIndex {
         min_matched: u16,
         vote_peaks: usize,
         complement_masses: &[f64],
-        peaks_scale: f64,
     ) -> Vec<(u32, u16, f32)> {
         let block_of = |id: u32| self.block_first_id.partition_point(|&f| f <= id) - 1;
         let spans: smallvec::SmallVec<[(u32, u32, usize, usize); 16]> = mass_ranges
@@ -763,7 +692,6 @@ impl ChunkFragmentIndex {
                 if intensity < floor {
                     continue;
                 }
-                let mz = mz * peaks_scale;
                 vote(mz, intensity, pairs, false);
             }
             for &base in complement_masses {
@@ -771,7 +699,6 @@ impl ChunkFragmentIndex {
                     if intensity < floor {
                         continue;
                     }
-                    let mz = mz * peaks_scale;
                     let q = base + 2.0 * PROTON - mz;
                     if q <= 0.0 {
                         continue;
@@ -878,7 +805,7 @@ fn merged_ranges(ranges: &[(f64, f64)]) -> smallvec::SmallVec<[(f64, f64); 16]> 
     out
 }
 
-pub(crate) const PRECURSOR_GATE_MARGIN_DA: f64 = 1e-6;
+const PRECURSOR_GATE_MARGIN_DA: f64 = 1e-6;
 /// Slack (Da) on the fragment tolerance when choosing the bins a peak votes in: far above the
 /// rounding of the bin arithmetic, far below a bin, so no bin that holds a matching ion is
 /// skipped.
@@ -1413,6 +1340,3 @@ mod vote_peaks_tests {
         assert_eq!(peaks.iter().filter(|p| p.1 >= floor).count(), 3);
     }
 }
-
-#[cfg(test)]
-mod query_scale_tests;

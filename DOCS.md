@@ -1318,13 +1318,13 @@ residual offset is scored as its modification form; any remaining offset is loca
 residue from the shifted-fragment evidence below, as a heuristic (see the output table).
 
 The precursor window is wide (hundreds of Da), so per-spectrum enumeration is infeasible
-(~2,000 base peptides per Da on a mammalian database). The search therefore builds the b/y
-fragment-ion index of the declared peptide forms (fixed modifications folded in and variable
-modifications enumerated) in 150 MiB mass slices, one at a time, queries each slice only for
-spectra whose open precursor window overlaps it, and merges the slices'
-`--open-search-top-k` best-voting shortlists per spectrum. The slice arrays are dropped before
-the next slice, so the memory used by the open index stays bounded instead of scaling with the
-database and its declared variable modifications.
+(~2,000 base peptides per Da on a mammalian database). The search therefore indexes
+the spectra instead of the database: their peaks are sorted by m/z, and every declared peptide
+form (fixed modifications folded in and variable modifications enumerated) is generated once,
+its b/y ions are looked up among the peaks of the spectra whose open precursor window holds its
+mass, and it is dropped. Each spectrum keeps the `--open-search-top-k` best-voting forms. The
+memory follows the spectra (at most 256 MiB of indexed peaks at a time; more spectra take
+further passes over the database) and not the database or its variable modifications.
 
 **Shifted-ion shortlist.** For a singly charged b/y pair, `b + y = peptide + 2 H+`, so an
 observed fragment of a peptide that carries an offset has its complement at the **unmodified**

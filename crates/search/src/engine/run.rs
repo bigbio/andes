@@ -210,7 +210,7 @@ impl<'a> PreparedSearch<'a> {
         self.run_chunk_with_params(spectra, spectrum_idx_offset, self.params)
     }
 
-    /// Scores a chunk of spectra for the open search using precomputed mass-sliced
+    /// Scores a chunk of spectra for the open search using precomputed
     /// shortlists, aligned one per spectrum.
     pub fn run_chunk_open(
         &self,

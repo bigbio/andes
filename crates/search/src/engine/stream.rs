@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use rayon::prelude::*;
 
-use super::open_index::{global_form_bounds, OpenFormRef, OpenSpectrumShortlists, ScoredForm};
+use super::shortlist::{global_form_bounds, OpenFormRef, OpenSpectrumShortlists, ScoredForm};
 use super::PreparedSearch;
 use crate::candidates::{
     for_each_record_form_masses_bounded, record_may_have_forms_in, FormWalkTables,

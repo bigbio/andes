@@ -81,13 +81,13 @@ fn score_mass_ordered(
     if prepared.params.dia {
         prepared.set_dia_rt_prior(None);
     }
-    let open_slicing = prepared.open_shortlists_enabled();
-    if open_slicing {
+    let open_search = prepared.open_shortlists_enabled();
+    if open_search {
         pending.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
     }
     let before_tol = prepared.scorer.feature_match_tolerance();
     let before_offset = prepared.scorer.fragment_recentre_ppm();
-    let mut open_shortlists: Option<Vec<OpenSpectrumShortlists>> = if open_slicing {
+    let mut open_shortlists: Option<Vec<OpenSpectrumShortlists>> = if open_search {
         Some(prepared.open_shortlists(&pending, prepared.params))
     } else {
         None
@@ -104,7 +104,7 @@ fn score_mass_ordered(
     }
     prepared.truncate_materialized(materialized);
     crate::memory::release_free_memory();
-    if !open_slicing {
+    if !open_search {
         pending.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
     } else if before_tol != prepared.scorer.feature_match_tolerance()
         || before_offset != prepared.scorer.fragment_recentre_ppm()
@@ -601,11 +601,10 @@ fn snap_chunk_precursors(chunk_spectra: &mut [Spectrum], chunk_link: &Ms1Link, s
     }
 }
 
-/// Searches all pending spectra of one open-sliced file after its stream has been read: builds
-/// the mass-sliced shortlists, measures fragment error on the calibration sample, and scores
+/// Runs the open search of one file after its stream has been read: finds the shortlists, measures fragment error on the calibration sample, and scores
 /// the spectra in chunks.
 #[allow(clippy::too_many_arguments)]
-fn search_open_sliced(
+fn search_open(
     prepared: &PreparedSearch,
     pending_open: Vec<Spectrum>,
     first_open_chunk: Option<usize>,
@@ -751,7 +750,7 @@ fn search_linked<'a>(
     };
     let parser_handle = thread::spawn(move || parse_linked(read, tx));
 
-    let open_slicing = prepared.open_shortlists_enabled();
+    let open_search = prepared.open_shortlists_enabled();
     let mut file_offset = 0usize;
     let mut ms1_linked = 0usize;
     let mut pending: Vec<(Spectrum, Option<Ms1Peaks>)> = Vec::new();
@@ -775,7 +774,7 @@ fn search_linked<'a>(
             )
             .map_err(|e| format!("write --precursor-mono-dump: {e}"))?;
         }
-        if open_slicing {
+        if open_search {
             if first_open_chunk.is_none() {
                 first_open_chunk = Some(chunk_spectra.len());
             }
@@ -835,8 +834,8 @@ fn search_linked<'a>(
         }
         report_search_progress(all_spectra.len(), t_search_start);
     }
-    if open_slicing {
-        search_open_sliced(
+    if open_search {
+        search_open(
             prepared,
             pending_open,
             first_open_chunk,

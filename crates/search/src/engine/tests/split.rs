@@ -2,7 +2,9 @@
 //! fit is searched as pieces by precursor mass, with the PSMs of the unsplit search.
 
 use super::*;
+use crate::fragments::index::ChunkFragmentIndex;
 use crate::params::ScoreMode;
+use model::tolerance::Tolerance;
 use model::{AminoAcid, AminoAcidSetBuilder, Protein, ProteinDb};
 use scoring_crate::psm::ions::predict_by_ions;
 
@@ -55,10 +57,6 @@ fn database() -> SearchIndex {
 
 fn nothing_fits() -> Option<u64> {
     Some(0)
-}
-
-fn ample_budget() -> Option<u64> {
-    Some(1 << 40)
 }
 
 type Key = (usize, u8, u32, u32, i32, (String, bool), Vec<(String, bool)>);
@@ -201,146 +199,6 @@ fn the_pieces_of_a_split_are_capped_by_the_floor() {
     assert_eq!(unsplit, split);
 }
 
-#[test]
-fn open_shortlists_sliced_and_unsliced_match() {
-    let idx = database();
-    let a = peptide(b"LVNELTEFAK");
-    let b = peptide(b"TVVADESHAGAEK");
-    let c = peptide(b"DAFLGSFLYEYSR");
-    let spectra = [
-        spectrum(precursor_mz(&a, 2), 2, &[&a]),
-        spectrum(precursor_mz(&b, 2), 2, &[&b]),
-        spectrum(precursor_mz(&c, 3), 3, &[&c]),
-    ];
-    let aa_set = AminoAcidSetBuilder::new_standard().build().unwrap();
-    let mut params = SearchParams::default_tryptic(aa_set);
-    let open = crate::params::OpenSearch {
-        delta_min: -100.0,
-        delta_max: 300.0,
-        top_k: 10,
-    };
-    params.precursor_tolerance = open.precursor_tolerance();
-    params.open_search = Some(open);
-    params.isotope_error_range = 0..=2;
-    params.max_variable_mods_per_peptide = 0;
-    params.fragment_index_top_k = 10;
-    params.charge_range = 2..=4;
-    let scorer = crate::engine::coisolation::tests::tiny_scorer();
-    let mut prepared =
-        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
-    prepared.set_index_budget(Some(ample_budget));
-
-    let one = prepared
-        .open_shortlists_with_target(&spectra, &params, u64::MAX)
-        .unwrap();
-    let many = prepared
-        .open_shortlists_with_target(&spectra, &params, 1)
-        .unwrap();
-    let mut no_cache =
-        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
-    no_cache.set_index_budget(Some(nothing_fits));
-    let fallback = no_cache
-        .open_shortlists_with_target(&spectra, &params, 1)
-        .unwrap();
-    for z in 2..=4u8 {
-        for (a, b) in one.iter().zip(&many) {
-            let fa: Vec<OpenFormRef> = a
-                .forms_for(z)
-                .map(|f| f.to_vec())
-                .unwrap_or_default();
-            let fb: Vec<OpenFormRef> = b
-                .forms_for(z)
-                .map(|f| f.to_vec())
-                .unwrap_or_default();
-            assert_eq!(fa, fb, "charge {z}");
-        }
-        for (a, b) in many.iter().zip(&fallback) {
-            let fa: Vec<OpenFormRef> = a
-                .forms_for(z)
-                .map(|f| f.to_vec())
-                .unwrap_or_default();
-            let fb: Vec<OpenFormRef> = b
-                .forms_for(z)
-                .map(|f| f.to_vec())
-                .unwrap_or_default();
-            assert_eq!(fa, fb, "fallback charge {z}");
-        }
-    }
-    assert!(
-        one.iter().any(|s| (2..=4u8).any(|z| s.forms_for(z).is_some_and(|f| !f.is_empty()))),
-        "the open shortlist found candidates"
-    );
-    let one_queues = prepared.run_chunk_open(&spectra, 0, &one, &params);
-    let many_queues = prepared.run_chunk_open(&spectra, 0, &many, &params);
-    assert_eq!(keys(&prepared, one_queues), keys(&prepared, many_queues));
-}
-
-#[test]
-fn open_shortlists_with_variable_mods_sliced_and_unsliced_match() {
-    let idx = database();
-    let a = peptide(b"LVNELTEFAK");
-    let b = peptide(b"TVVADESHAGAEK");
-    let c = peptide(b"DAFLGSFLYEYSR");
-    let spectra = [
-        spectrum(precursor_mz(&a, 2), 2, &[&a]),
-        spectrum(precursor_mz(&b, 2), 2, &[&b]),
-        spectrum(precursor_mz(&c, 3), 3, &[&c]),
-    ];
-    let phospho = model::Modification::new(
-        "Phospho",
-        79.966331,
-        model::ResidueSpec::Specific(b'S'),
-        model::ModLocation::Anywhere,
-        false,
-    );
-    let aa_set = AminoAcidSetBuilder::new_standard()
-        .add_variable_mod(phospho)
-        .build()
-        .unwrap();
-    let mut params = SearchParams::default_tryptic(aa_set);
-    let open = crate::params::OpenSearch {
-        delta_min: -100.0,
-        delta_max: 300.0,
-        top_k: 10,
-    };
-    params.precursor_tolerance = open.precursor_tolerance();
-    params.open_search = Some(open);
-    params.isotope_error_range = 0..=2;
-    params.max_variable_mods_per_peptide = 1;
-    params.fragment_index_top_k = 10;
-    params.charge_range = 2..=4;
-    let scorer = crate::engine::coisolation::tests::tiny_scorer();
-    let prepared =
-        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
-
-    let one = prepared
-        .open_shortlists_with_target(&spectra, &params, u64::MAX)
-        .unwrap();
-    let many = prepared
-        .open_shortlists_with_target(&spectra, &params, 1)
-        .unwrap();
-    for z in 2..=4u8 {
-        for (a, b) in one.iter().zip(&many) {
-            let fa: Vec<OpenFormRef> = a
-                .forms_for(z)
-                .map(|f| f.to_vec())
-                .unwrap_or_default();
-            let fb: Vec<OpenFormRef> = b
-                .forms_for(z)
-                .map(|f| f.to_vec())
-                .unwrap_or_default();
-            assert_eq!(fa, fb, "charge {z}");
-        }
-    }
-    assert!(
-        one.iter().any(|s| (2..=4u8).any(|z| s.forms_for(z).is_some_and(|f| !f.is_empty()))),
-        "the open shortlist found candidates"
-    );
-    let one_queues = prepared.run_chunk_open(&spectra, 0, &one, &params);
-    let many_queues = prepared.run_chunk_open(&spectra, 0, &many, &params);
-    assert_eq!(keys(&prepared, one_queues), keys(&prepared, many_queues));
-}
-
 /// Pseudo-random numbers for the streamed search's test, the same on every run.
 struct Draw(u64);
 
@@ -378,6 +236,31 @@ fn random_spectrum(draw: &mut Draw, i: u64) -> Spectrum {
     s
 }
 
+/// The shortlist of `spectrum` at charge `z` from an index of every form of the database.
+fn indexed_shortlist(
+    index: &ChunkFragmentIndex,
+    records: &[u32],
+    spectrum: &Spectrum,
+    z: u8,
+    params: &SearchParams,
+    tolerance: Tolerance,
+) -> Vec<OpenFormRef> {
+    if spectrum.precursor_charge.is_some_and(|own| own != i32::from(z)) {
+        return Vec::new();
+    }
+    let top_k = params.fragment_index_top_k as usize;
+    let min_matched = crate::params::FRAGMENT_INDEX_MIN_MATCHED;
+    let peaks = crate::fragments::index::vote_peaks_for(tolerance);
+    index
+        .query_where(spectrum, &[z], params, tolerance, top_k, min_matched, peaks, &|_| true, None)
+        .into_iter()
+        .map(|(id, _)| {
+            let (record, k) = index.form_origin(id);
+            OpenFormRef { record: records[record as usize], k }
+        })
+        .collect()
+}
+
 #[test]
 fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_index() {
     let mut draw = Draw(7);
@@ -393,7 +276,13 @@ fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_
         .add_variable_mod(variable("Water loss", -18.010565, model::ResidueSpec::Specific(b'E'), any))
         .build()
         .unwrap();
-    for (aa_set, max_mods, tolerance) in [(plain.clone(), 0, 0.02), (modified, 2, 0.02), (plain, 0, 0.5)] {
+    let cases = [
+        (plain.clone(), 0, Some(Tolerance::Da(0.02)), 0.0),
+        (modified, 2, Some(Tolerance::Ppm(20.0)), 0.0),
+        (plain.clone(), 0, Some(Tolerance::Da(0.5)), 0.0),
+        (plain, 0, None, 8.0),
+    ];
+    for (aa_set, max_mods, tolerance, offset_ppm) in cases {
         let mut params = SearchParams::default_tryptic(aa_set);
         let open = crate::params::OpenSearch { delta_min: -150.0, delta_max: 500.0, top_k: 5 };
         params.precursor_tolerance = open.precursor_tolerance();
@@ -402,10 +291,36 @@ fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_
         params.max_variable_mods_per_peptide = max_mods;
         params.fragment_index_top_k = 5;
         params.charge_range = 2..=4;
-        let scorer = crate::engine::coisolation::tests::tiny_scorer();
+        let mut scorer = crate::engine::coisolation::tests::tiny_scorer();
+        scorer.set_fragment_tol_override(tolerance);
+        if offset_ppm != 0.0 {
+            let error = scoring_crate::psm::FragmentErrorModel::new(offset_ppm, 1.6, 100, 100);
+            scorer.set_fragment_error(Some(error));
+        }
+        assert_eq!(scorer.fragment_recentre_ppm(), offset_ppm);
         let prepared =
-            PreparedSearch::prepare_in_memory(&idx, &params, &scorer, tolerance, "XXX").unwrap();
-        let indexed = prepared.open_shortlists_with_target(&spectra, &params, u64::MAX).unwrap();
+            PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+        let recentred = recentred_spectra(&spectra, offset_ppm).unwrap_or_else(|| spectra.clone());
+        let database = &prepared.mmap_index;
+        let (lo, hi) = crate::engine::shortlist::global_form_bounds(database, &params);
+        let tables = crate::candidates::FormWalkTables::new(&params);
+        let kept: Vec<u32> = (0..database.len() as u32)
+            .filter(|&i| {
+                let record = database.record_at(i as usize);
+                crate::candidates::record_may_have_forms_in(&idx, &tables, &record, lo, hi)
+            })
+            .collect();
+        let votes_within = scorer.feature_match_tolerance();
+        let index =
+            ChunkFragmentIndex::build(database.records(), &idx, &params, votes_within, lo, hi);
+        let indexed: Vec<Vec<Vec<OpenFormRef>>> = recentred
+            .iter()
+            .map(|s| {
+                (2..=4)
+                    .map(|z| indexed_shortlist(&index, &kept, s, z, &params, votes_within))
+                    .collect()
+            })
+            .collect();
         let mut full = 0;
         for bytes in [u64::MAX, 2_000_000, 1] {
             if bytes == 1 && max_mods > 0 {
@@ -415,8 +330,9 @@ fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_
             let streamed = prepared.open_shortlists_within(&spectra[..few], &params, bytes);
             for (i, (a, b)) in streamed.iter().zip(&indexed).enumerate() {
                 for z in 2..=4u8 {
-                    assert_eq!(a.forms_for(z), b.forms_for(z), "spectrum {i}, charge {z}, {bytes} bytes");
-                    full += usize::from(a.forms_for(z).is_some_and(|f| f.len() == 5));
+                    let forms = a.forms_for(z).unwrap_or_default();
+                    assert_eq!(forms, b[z as usize - 2], "spectrum {i}, charge {z}, {bytes} bytes");
+                    full += usize::from(forms.len() == 5);
                 }
             }
         }

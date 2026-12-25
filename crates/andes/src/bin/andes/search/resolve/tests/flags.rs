@@ -770,27 +770,3 @@ fn a_strategy_with_a_widen_stage_runs_it_as_its_own_search() {
     let parsed = Wrap::try_parse_from(["andes", "--strategy", path.to_str().unwrap()]).unwrap();
     assert!(parsed.args.strategy.runs_stages());
 }
-
-#[test]
-fn open_search_uses_fixed_mods_only() {
-    let cli = args(&[
-        "--strategy",
-        "open",
-        "--variable-mods",
-        "Oxidation (M)",
-    ]);
-    let regular = crate::models::search_aa_set(&cli.db, None).unwrap();
-    assert!(
-        regular.distinct_mods().iter().any(|m| !m.fixed),
-        "the regular search keeps variable modifications"
-    );
-    let open = crate::models::search_aa_set_for_strategy(&cli.db, cli.strategy.open()).unwrap();
-    assert!(
-        open.distinct_mods().iter().all(|m| m.fixed),
-        "open search must keep fixed modifications only"
-    );
-    assert!(
-        open.distinct_mods().iter().any(|m| m.fixed),
-        "open search must keep the fixed modifications"
-    );
-}

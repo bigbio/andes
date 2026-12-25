@@ -77,33 +77,6 @@ pub(crate) fn search_aa_set(
     db: &DatabaseArgs,
     tag: Option<(&str, f64)>,
 ) -> Result<model::AminoAcidSet, Box<dyn std::error::Error>> {
-    search_aa_set_with_variable_mods(db, tag, true)
-}
-
-/// The amino-acid set a search strategy needs: the open strategy ignores variable
-/// modifications because it localizes every mass shift as an offset.
-pub(crate) fn search_aa_set_for_strategy(
-    db: &DatabaseArgs,
-    open: bool,
-) -> Result<model::AminoAcidSet, Box<dyn std::error::Error>> {
-    search_aa_set_with_variable_mods(db, None, !open)
-}
-
-/// [`search_aa_set`] without variable modifications: the open search represents every
-/// variable mass shift as a mass offset localized on the peptide, so it needs only the
-/// fixed-modification forms in its fragment index.
-pub(crate) fn search_aa_set_without_variable_mods(
-    db: &DatabaseArgs,
-    tag: Option<(&str, f64)>,
-) -> Result<model::AminoAcidSet, Box<dyn std::error::Error>> {
-    search_aa_set_with_variable_mods(db, tag, false)
-}
-
-fn search_aa_set_with_variable_mods(
-    db: &DatabaseArgs,
-    tag: Option<(&str, f64)>,
-    include_variable_mods: bool,
-) -> Result<model::AminoAcidSet, Box<dyn std::error::Error>> {
     let mut fixed = db
         .fixed_mods
         .as_ref()
@@ -116,13 +89,10 @@ fn search_aa_set_with_variable_mods(
             fixed.push(Modification::new(name, mass, residue, location, true));
         }
     }
-    let variable = if include_variable_mods {
-        db.variable_mods
-            .as_ref()
-            .map_or_else(default_variable_mods, |l| l.0.clone())
-    } else {
-        Vec::new()
-    };
+    let variable = db
+        .variable_mods
+        .as_ref()
+        .map_or_else(default_variable_mods, |l| l.0.clone());
     Ok(AminoAcidSetBuilder::new_standard()
         .add_mods(fixed)
         .add_mods(variable)

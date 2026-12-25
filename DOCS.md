@@ -1310,22 +1310,21 @@ them separately when you need 1% on modified PSMs.
 
 ### Open search — mass-offset discovery (experimental)
 
-`--strategy open` replaces the declared variable modifications with a **mass-offset** match: every
-database base peptide (fixed mods folded in) whose neutral mass lies within
-`--open-search-delta` of the observed precursor is scored, and the offset
-`observed_neutral − peptide_mass` (the modification mass: positive when the modification adds
-mass) is reported. The offset is not enumerated as a modification; it is localised to a residue
-from the shifted-fragment evidence below, as a heuristic (see the output table).
+`--strategy open` scores every database base peptide and declared variable-modification form
+(fixed mods folded in) whose neutral mass lies within `--open-search-delta` of the observed
+precursor, and reports the offset `observed_neutral − peptide_mass` (the modification mass:
+positive when the modification adds mass). A declared modification that matches without a
+residual offset is scored as its modification form; any remaining offset is localised to a
+residue from the shifted-fragment evidence below, as a heuristic (see the output table).
 
 The precursor window is wide (hundreds of Da), so per-spectrum enumeration is infeasible
-(~2,000 base peptides per Da on a mammalian database). The search therefore builds the
-base peptides' **fixed-modification b/y fragment-ion index in 150 MiB mass slices**, one at a
-time, queries each slice only for spectra whose open precursor window overlaps it, and merges
-the slices' `--open-search-top-k` best-voting shortlists per spectrum. The slice arrays are
-dropped before the next slice, so the memory used by the open index stays bounded instead of
-scaling with the database. Variable modifications are not enumerated into the index: the open
-search replaces them with localized mass offsets (see above), and an explicit `--variable-mods`
-or `--max-mods` is ignored with a warning.
+(~2,000 base peptides per Da on a mammalian database). The search therefore builds the b/y
+fragment-ion index of the declared peptide forms (fixed modifications folded in and variable
+modifications enumerated) in 150 MiB mass slices, one at a time, queries each slice only for
+spectra whose open precursor window overlaps it, and merges the slices'
+`--open-search-top-k` best-voting shortlists per spectrum. The slice arrays are dropped before
+the next slice, so the memory used by the open index stays bounded instead of scaling with the
+database and its declared variable modifications.
 
 **Shifted-ion shortlist.** For a singly charged b/y pair, `b + y = peptide + 2 H+`, so an
 observed fragment of a peptide that carries an offset has its complement at the **unmodified**

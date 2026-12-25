@@ -488,6 +488,10 @@ impl ChunkFragmentIndex {
         self.form_mass.len()
     }
 
+    pub(crate) fn base_record_count(&self) -> usize {
+        self.records.len()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn query(
         &self,

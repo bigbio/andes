@@ -252,3 +252,69 @@ fn open_shortlists_sliced_and_unsliced_match() {
     let many_queues = prepared.run_chunk_open(&spectra, 0, &many, &params);
     assert_eq!(keys(&prepared, one_queues), keys(&prepared, many_queues));
 }
+
+#[test]
+fn open_shortlists_with_variable_mods_sliced_and_unsliced_match() {
+    let idx = database();
+    let a = peptide(b"LVNELTEFAK");
+    let b = peptide(b"TVVADESHAGAEK");
+    let c = peptide(b"DAFLGSFLYEYSR");
+    let spectra = [
+        spectrum(precursor_mz(&a, 2), 2, &[&a]),
+        spectrum(precursor_mz(&b, 2), 2, &[&b]),
+        spectrum(precursor_mz(&c, 3), 3, &[&c]),
+    ];
+    let phospho = model::Modification::new(
+        "Phospho",
+        79.966331,
+        model::ResidueSpec::Specific(b'S'),
+        model::ModLocation::Anywhere,
+        false,
+    );
+    let aa_set = AminoAcidSetBuilder::new_standard()
+        .add_variable_mod(phospho)
+        .build()
+        .unwrap();
+    let mut params = SearchParams::default_tryptic(aa_set);
+    let open = crate::params::OpenSearch {
+        delta_min: -100.0,
+        delta_max: 300.0,
+        top_k: 10,
+    };
+    params.precursor_tolerance = open.precursor_tolerance();
+    params.open_search = Some(open);
+    params.isotope_error_range = 0..=2;
+    params.max_variable_mods_per_peptide = 1;
+    params.fragment_index_top_k = 10;
+    params.charge_range = 2..=4;
+    let scorer = crate::engine::coisolation::tests::tiny_scorer();
+    let prepared =
+        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+
+    let one = prepared
+        .open_shortlists_with_target(&spectra, &params, u64::MAX)
+        .unwrap();
+    let many = prepared
+        .open_shortlists_with_target(&spectra, &params, 1)
+        .unwrap();
+    for z in 2..=4u8 {
+        for (a, b) in one.iter().zip(&many) {
+            let fa: Vec<OpenFormRef> = a
+                .forms_for(z)
+                .map(|f| f.to_vec())
+                .unwrap_or_default();
+            let fb: Vec<OpenFormRef> = b
+                .forms_for(z)
+                .map(|f| f.to_vec())
+                .unwrap_or_default();
+            assert_eq!(fa, fb, "charge {z}");
+        }
+    }
+    assert!(
+        one.iter().any(|s| (2..=4u8).any(|z| s.forms_for(z).is_some_and(|f| !f.is_empty()))),
+        "the open shortlist found candidates"
+    );
+    let one_queues = prepared.run_chunk_open(&spectra, 0, &one, &params);
+    let many_queues = prepared.run_chunk_open(&spectra, 0, &many, &params);
+    assert_eq!(keys(&prepared, one_queues), keys(&prepared, many_queues));
+}

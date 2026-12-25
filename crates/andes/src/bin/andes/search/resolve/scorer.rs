@@ -125,11 +125,7 @@ pub(crate) fn resolve_scoring_model(
             _ => None,
         };
         if let Some((name, mass)) = tag {
-            *aa = if cli.strategy.open() {
-                crate::models::search_aa_set_without_variable_mods(&cli.db, Some((name, mass)))?
-            } else {
-                search_aa_set(&cli.db, Some((name, mass)))?
-            };
+            *aa = search_aa_set(&cli.db, Some((name, mass)))?;
             log::info!(
                 target: "protocol",
                 "injected {name} fixed mod (+{mass:.4} on K + peptide N-term) \

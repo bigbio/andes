@@ -1,22 +1,21 @@
 //! Memory-bounded mass slicing of the open-search fragment index.
 //!
 //! The full open index of a large proteome (for example the pangenome database) can take
-//! tens of gigabytes. The open stage only needs a fixed-modification form per base peptide;
-//! this module builds one mass slice of `ChunkFragmentIndex` at a time, queries the spectra
-//! whose open precursor window overlaps that slice, and keeps a bounded top-k shortlist per
-//! (spectrum, charge). The slices are dropped between iterations, so the largest slice is
-//! the memory peak instead of the whole database index.
+//! tens of gigabytes. This module builds one mass slice of `ChunkFragmentIndex` at a time,
+//! queries the spectra whose open precursor window overlaps that slice, and keeps a bounded
+//! top-k shortlist per (spectrum, charge). The slices are dropped between iterations, so the
+//! largest slice is the memory peak instead of the whole database index.
 
 use std::cmp::Ordering;
 
-use model::mass::PROTON;
+use model::mass::{H2O, PROTON};
 use rayon::prelude::*;
 use smallvec::SmallVec;
 
 use super::run::merge_units;
 use super::{recalibrate_strong_over_spectrum, recentred_spectra, PreparedSearch};
-use crate::candidates::expand_base_record_bounded;
 use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
+use crate::candidates::{expand_base_record_bounded, for_each_record_form_masses_bounded};
 use crate::fragments::index::{
     projected_index_bytes, vote_peaks_for, ChunkFragmentIndex, PRECURSOR_GATE_MARGIN_DA,
     VOTE_BIN_REF_MZ,
@@ -34,6 +33,45 @@ const RECORD_MASS_ROUNDING_DA: f64 = 0.0005;
 const SLICE_OVERLAP_MARGIN_DA: f64 = 0.01;
 /// Extra form-mass margin around the slice's record mass bounds.
 const SLICE_MASS_MARGIN_DA: f64 = 1.0;
+/// Numerical slack when passing exact scanned form masses back as builder bounds.
+const SLICE_FORM_BOUND_SLACK_DA: f64 = 1e-6;
+
+fn global_form_bounds(mmap: &MmapCandidateIndex, params: &SearchParams) -> (f64, f64) {
+    let total = mmap.len();
+    let global_lo = if total == 0 {
+        0.0
+    } else {
+        mmap.record_at(0).mass_milli as f64 / 1000.0
+    };
+    let global_last = if total == 0 {
+        0.0
+    } else {
+        mmap.record_at(total - 1).mass_milli as f64 / 1000.0
+    };
+    let max_mod = params
+        .aa_set
+        .distinct_mods()
+        .iter()
+        .filter(|m| !m.fixed)
+        .map(|m| m.mass_delta.max(0.0))
+        .fold(0.0_f64, f64::max);
+    let max_sites = params.max_variable_mods_per_peptide + params.max_label_sites;
+    (
+        global_lo,
+        global_last + max_mod * f64::from(max_sites) + SLICE_MASS_MARGIN_DA,
+    )
+}
+
+fn open_slice_multi_form(params: &SearchParams) -> bool {
+    let variable = params.max_variable_mods_per_peptide > 0
+        && params
+            .aa_set
+            .distinct_mods()
+            .iter()
+            .any(|m| !m.fixed);
+    let labels = params.max_label_sites > 0 && params.aa_set.has_label_channels();
+    variable || labels
+}
 
 /// One base peptide form selected by the open fragment-index query. `record` is the base
 /// record index in the shared mmap candidate index and `k` the form ordinal in that record.
@@ -180,6 +218,94 @@ fn choose_slice_records(
     (records, globals, next)
 }
 
+struct FormSlice {
+    records: Vec<IndexRecord>,
+    globals: Vec<u32>,
+    next_start: usize,
+    form_lo: f64,
+    form_hi: f64,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn choose_slice_records_with_forms(
+    mmap: &MmapCandidateIndex,
+    db: &crate::SearchIndex,
+    params: &SearchParams,
+    tables: &crate::candidates::FormWalkTables,
+    global_lo: f64,
+    global_hi: f64,
+    start: usize,
+    target_bytes: u64,
+    bin_width: f64,
+) -> FormSlice {
+    let total = mmap.len();
+    let mut records: Vec<IndexRecord> = Vec::new();
+    let mut globals: Vec<u32> = Vec::new();
+    let mut forms = 0u64;
+    let mut entries = 0u64;
+    let mut form_lo = f64::INFINITY;
+    let mut form_hi = f64::NEG_INFINITY;
+    let mut i = start;
+    while i < total {
+        let rec = mmap.record_at(i);
+        let mut rec_forms = 0u64;
+        let mut rec_lo = f64::INFINITY;
+        let mut rec_hi = f64::NEG_INFINITY;
+        for_each_record_form_masses_bounded(
+            db,
+            params,
+            tables,
+            &rec,
+            global_lo,
+            global_hi,
+            |_, masses| {
+                rec_forms += 1;
+                let mass = masses.iter().sum::<f64>() + H2O;
+                rec_lo = rec_lo.min(mass);
+                rec_hi = rec_hi.max(mass);
+            },
+        );
+        if rec_forms == 0 {
+            i += 1;
+            continue;
+        }
+        let ions = 2u64 * u64::from(rec.length.saturating_sub(1));
+        let new_forms = forms + rec_forms;
+        let new_entries = entries + rec_forms * ions;
+        let new_lo = form_lo.min(rec_lo);
+        let new_hi = form_hi.max(rec_hi);
+        let n_bins = if new_hi > 0.0 {
+            ((new_hi + SLICE_FORM_BOUND_SLACK_DA + PROTON + 1.0) / bin_width) as u64 + 2
+        } else {
+            2
+        };
+        let projected = projected_index_bytes(
+            new_forms,
+            new_entries,
+            n_bins.max(2),
+            records.len() as u64 + 1,
+        );
+        if !records.is_empty() && projected > target_bytes {
+            break;
+        }
+        records.push(rec);
+        globals.push(i as u32);
+        forms = new_forms;
+        entries = new_entries;
+        form_lo = new_lo;
+        form_hi = new_hi;
+        i += 1;
+    }
+    let next_start = if records.is_empty() { i.max(start) } else { i };
+    FormSlice {
+        records,
+        globals,
+        next_start,
+        form_lo,
+        form_hi,
+    }
+}
+
 impl PreparedSearch<'_> {
     /// Whether the open search runs on mass-sliced shortlists.
     pub fn open_shortlists_enabled(&self) -> bool {
@@ -187,8 +313,8 @@ impl PreparedSearch<'_> {
     }
 
     /// Computes the open-search shortlist of every `(spectrum, charge)` in `spectra` by
-    /// building the fixed-form open index in mass slices, one at a time, and merging each
-    /// slice's ranked top-k with the same order the full index uses.
+    /// building the open index in mass slices, one at a time, and merging each slice's
+    /// ranked top-k with the same order the full index uses.
     pub fn open_shortlists(
         &self,
         spectra: &[Spectrum],
@@ -269,40 +395,43 @@ impl PreparedSearch<'_> {
         );
 
         let total = self.mmap_index.len();
-        let global_lo = if total == 0 {
-            0.0
-        } else {
-            self.mmap_index.record_at(0).mass_milli as f64 / 1000.0
-        };
-        let global_last = if total == 0 {
-            0.0
-        } else {
-            self.mmap_index.record_at(total - 1).mass_milli as f64 / 1000.0
-        };
-        let max_mod = params
-            .aa_set
-            .distinct_mods()
-            .iter()
-            .filter(|m| !m.fixed)
-            .map(|m| m.mass_delta.max(0.0))
-            .fold(0.0_f64, f64::max);
-        let max_sites =
-            params.max_variable_mods_per_peptide + params.max_label_sites;
-        let global_hi = global_last + max_mod * f64::from(max_sites) + SLICE_MASS_MARGIN_DA;
+        let (global_lo, global_hi) = global_form_bounds(&self.mmap_index, params);
         let tables = crate::candidates::FormWalkTables::new(params);
+        let multi_form = open_slice_multi_form(params);
         let mut start = 0usize;
         let mut n_slices = 0usize;
         while start < total {
-            let (records, globals, next_start) = choose_slice_records(
-                &self.mmap_index,
-                self.idx,
-                &tables,
-                global_lo,
-                global_hi,
-                start,
-                target,
-                bin_width,
-            );
+            let (records, globals, next_start, form_bounds) = if multi_form {
+                let slice = choose_slice_records_with_forms(
+                    &self.mmap_index,
+                    self.idx,
+                    params,
+                    &tables,
+                    global_lo,
+                    global_hi,
+                    start,
+                    target,
+                    bin_width,
+                );
+                (
+                    slice.records,
+                    slice.globals,
+                    slice.next_start,
+                    Some((slice.form_lo, slice.form_hi)),
+                )
+            } else {
+                let (records, globals, next_start) = choose_slice_records(
+                    &self.mmap_index,
+                    self.idx,
+                    &tables,
+                    global_lo,
+                    global_hi,
+                    start,
+                    target,
+                    bin_width,
+                );
+                (records, globals, next_start, None)
+            };
             if records.is_empty() {
                 if next_start <= start {
                     break;
@@ -310,27 +439,51 @@ impl PreparedSearch<'_> {
                 start = next_start;
                 continue;
             }
-            let first_mass = records[0].mass_milli as f64 / 1000.0;
-            let last_mass = records[records.len() - 1].mass_milli as f64 / 1000.0;
-            let record_lo = first_mass - SLICE_OVERLAP_MARGIN_DA;
-            let record_hi = last_mass + SLICE_OVERLAP_MARGIN_DA;
+            let (overlap_lo, overlap_hi) = match form_bounds {
+                Some((lo, hi)) => (lo, hi),
+                None => {
+                    let first_mass = records[0].mass_milli as f64 / 1000.0;
+                    let last_mass = records[records.len() - 1].mass_milli as f64 / 1000.0;
+                    (
+                        first_mass - SLICE_OVERLAP_MARGIN_DA,
+                        last_mass + SLICE_OVERLAP_MARGIN_DA,
+                    )
+                }
+            };
             if !units.iter().any(|u| {
-                u.lo <= record_hi + PRECURSOR_GATE_MARGIN_DA
-                    && u.hi >= record_lo - PRECURSOR_GATE_MARGIN_DA
+                u.lo <= overlap_hi + PRECURSOR_GATE_MARGIN_DA
+                    && u.hi >= overlap_lo - PRECURSOR_GATE_MARGIN_DA
             }) {
                 start = next_start;
                 continue;
             }
-            let lo = first_mass - SLICE_MASS_MARGIN_DA;
-            let hi = last_mass + SLICE_MASS_MARGIN_DA;
-            let index = ChunkFragmentIndex::build_open_fixed(
-                records,
-                self.idx,
-                params,
-                tolerance,
-                lo,
-                hi,
-            )?;
+            let index = if let Some((form_lo, form_hi)) = form_bounds {
+                let index = ChunkFragmentIndex::build(
+                    records,
+                    self.idx,
+                    params,
+                    tolerance,
+                    form_lo - SLICE_FORM_BOUND_SLACK_DA,
+                    form_hi + SLICE_FORM_BOUND_SLACK_DA,
+                );
+                if index.base_record_count() != globals.len() {
+                    return Err(
+                        "open-search slice dropped base records during enumeration".to_string(),
+                    );
+                }
+                index
+            } else {
+                let first_mass = records[0].mass_milli as f64 / 1000.0;
+                let last_mass = records[records.len() - 1].mass_milli as f64 / 1000.0;
+                ChunkFragmentIndex::build_open_fixed(
+                    records,
+                    self.idx,
+                    params,
+                    tolerance,
+                    first_mass - SLICE_MASS_MARGIN_DA,
+                    last_mass + SLICE_MASS_MARGIN_DA,
+                )?
+            };
             self.query_open_slice(
                 &index,
                 &globals,
@@ -453,9 +606,7 @@ impl PreparedSearch<'_> {
         let (mass_lo, mass_hi) = if total == 0 {
             (0.0, 0.0)
         } else {
-            let lo = self.mmap_index.record_at(0).mass_milli as f64 / 1000.0;
-            let hi = self.mmap_index.record_at(total - 1).mass_milli as f64 / 1000.0 + 1.0;
-            (lo, hi)
+            global_form_bounds(&self.mmap_index, params)
         };
         let mut out = Vec::with_capacity(refs.len());
         let mut i = 0usize;

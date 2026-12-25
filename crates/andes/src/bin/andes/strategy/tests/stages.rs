@@ -257,7 +257,7 @@ fn widen_stage_names_are_unique_file_names() {
         file("strategy:\n  stages: [main, {kind: widen, name: a/b, digestion: {termini: 1}}]\n")
             .unwrap_err();
     assert!(err.contains("part of a file name"), "{err}");
-    for taken in ["main", "open"] {
+    for taken in ["main", "open", "novo"] {
         let err = file(&format!(
             "strategy:\n  stages: [main, {{kind: widen, name: {taken}, digestion: {{termini: 1}}}}]\n"
         ))
@@ -270,4 +270,66 @@ fn widen_stage_names_are_unique_file_names() {
     )
     .unwrap();
     assert_eq!(ok.widen_names(), vec!["widen1", "widen2"]);
+}
+
+#[test]
+fn a_novo_stage_is_read_but_not_executed_in_this_release() {
+    let s = file("strategy:\n  stages: [main, novo]\n").unwrap();
+    assert_eq!(s.stages, vec![Stage::Main, Stage::Novo { config: None }]);
+    assert_eq!(s.extra_stages(), vec!["novo"]);
+    let lines = s.describe();
+    assert!(lines[2].contains("de novo decoder"), "{lines:?}");
+    let err = s.check_runnable().unwrap_err();
+    assert!(
+        err.contains("not executed in this release") && err.contains("--predict novo"),
+        "{err}"
+    );
+
+    let with_config =
+        file("strategy:\n  stages: [main, {kind: novo, config: beam.yaml}]\n").unwrap();
+    assert_eq!(
+        with_config.stages[1],
+        Stage::Novo {
+            config: Some(PathBuf::from("beam.yaml"))
+        }
+    );
+    assert!(with_config.describe()[2].contains("beam.yaml"));
+}
+
+#[test]
+fn no_preset_has_a_novo_stage() {
+    for p in PRESETS {
+        let preset = preset(p).unwrap();
+        assert!(
+            !preset
+                .stages
+                .iter()
+                .any(|s| matches!(s, Stage::Novo { .. })),
+            "the {p} preset enables novo before the gate decided it"
+        );
+        assert!(preset.check_runnable().is_ok(), "{p}");
+    }
+}
+
+#[test]
+fn a_novo_stage_takes_only_a_config() {
+    for extra in [
+        "name: late",
+        "digestion: {termini: 1}",
+        "precursor_tol: 50ppm",
+    ] {
+        let err = file(&format!(
+            "strategy:\n  stages: [main, {{kind: novo, {extra}}}]\n"
+        ))
+        .unwrap_err();
+        assert!(err.contains("a novo stage takes only `config`"), "{err}");
+    }
+    let err = file("strategy:\n  stages: [main, novo, novo]\n").unwrap_err();
+    assert!(err.contains("at most one `novo` stage"), "{err}");
+}
+
+#[test]
+fn an_unknown_stage_kind_names_novo_among_the_kinds() {
+    let err = file("strategy:\n  stages: [main, denovo]\n").unwrap_err();
+    assert!(err.contains("chemistry or novo"), "{err}");
 }

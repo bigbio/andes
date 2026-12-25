@@ -328,6 +328,7 @@ fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_
             }
             let few = if bytes == 1 { 40 } else { spectra.len() };
             let streamed = prepared.open_shortlists_within(&spectra[..few], &params, bytes);
+            assert_eq!(streamed.len(), few);
             for (i, (a, b)) in streamed.iter().zip(&indexed).enumerate() {
                 for z in 2..=4u8 {
                     let forms = a.forms_for(z).unwrap_or_default();

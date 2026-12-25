@@ -266,11 +266,11 @@ impl PreparedSearch<'_> {
                                 mass,
                                 ions: at..batch.ions.len(),
                             });
+                            if batch.forms.len() >= BATCH_FORMS {
+                                batch.search(&blocks, &lists, top_k);
+                            }
                         },
                     );
-                    if batch.forms.len() >= BATCH_FORMS {
-                        batch.search(&blocks, &lists, top_k);
-                    }
                 }
                 batch.search(&blocks, &lists, top_k);
                 forms.fetch_add(streamed, Relaxed);

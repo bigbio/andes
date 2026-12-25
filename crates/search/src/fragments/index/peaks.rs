@@ -18,8 +18,9 @@ use model::tolerance::Tolerance;
 
 /// Queries per block: their vote counts (2 bytes each) stay in the L1 data cache.
 pub(crate) const BLOCK_QUERIES: usize = 1024;
-/// Bytes one indexed peak takes in a [`PeakBlock`].
-pub(crate) const INDEXED_PEAK_BYTES: u64 = 14;
+/// Bytes one indexed peak takes in a [`PeakBlock`], with its share of the m/z bins: a block
+/// has at most as many bins as peaks.
+pub(crate) const INDEXED_PEAK_BYTES: u64 = 18;
 const SCAN_LANES: usize = 64;
 
 /// The votes of one form for each query of a block.
@@ -145,7 +146,9 @@ impl<'a> PeakBlock<'a> {
             }
         }
         entries.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        let bins_per_da = 1.0 / fragment_tol.as_da(VOTE_BIN_REF_MZ).max(0.001);
+        let largest = entries.iter().map(|e| e.1).fold(1.0, f32::max);
+        let bins_per_da = (1.0 / fragment_tol.as_da(VOTE_BIN_REF_MZ).max(0.001))
+            .min(entries.len() as f64 / f64::from(largest));
         let bin = |mz: f32| (f64::from(mz) * bins_per_da) as usize;
         let n_bins = entries.last().map_or(0, |e| bin(e.1) + 1);
         let mut bin_start = Vec::with_capacity(n_bins);

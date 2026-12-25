@@ -113,9 +113,10 @@ impl Batch {
 
 /// The largest mass (Da) that modifications add to and take from a record's own mass.
 fn mass_shifts(params: &SearchParams) -> (f64, f64) {
+    let mods = params.aa_set.distinct_mods();
     let largest = |fixed: bool, sign: f64| {
-        let mods = params.aa_set.distinct_mods().iter();
-        mods.filter(|m| m.fixed == fixed)
+        mods.iter()
+            .filter(|m| m.fixed == fixed)
             .map(|m| (sign * m.mass_delta).max(0.0))
             .fold(0.0, f64::max)
     };

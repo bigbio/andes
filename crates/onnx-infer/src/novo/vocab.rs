@@ -67,6 +67,102 @@ pub fn fingerprint() -> u64 {
     model::hash::fnv1a64_extend(model::hash::fnv1a64(TABLE.as_bytes()), DELTAS.as_bytes())
 }
 
+/// A token beam search may propose, and the mass it adds to the peptidoform.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Emittable {
+    pub id: u32,
+    /// Monoisotopic mass the token adds, in daltons.
+    pub mass: f64,
+    /// An N-terminal modification, which only the first token of a peptidoform may be: that is
+    /// the only place [`tokenise`] writes one, so it is the only place the decoder was trained
+    /// to read one.
+    pub n_terminal_only: bool,
+}
+
+/// Monoisotopic mass of an elemental composition as `standard_composition` gives it.
+fn composition_mass((c, h, n, o, s): (u32, u32, u32, u32, u32)) -> f64 {
+    use model::mass;
+    f64::from(c) * mass::C
+        + f64::from(h) * mass::H
+        + f64::from(n) * mass::N
+        + f64::from(o) * mass::O
+        + f64::from(s) * mass::S
+}
+
+/// Monoisotopic mass of a Unimod modification, or an error naming the accession the bundled
+/// table does not hold. A missing `resources/unimod.obo` leaves that table empty, so this fails
+/// rather than letting a modification contribute nothing to a candidate's mass.
+fn unimod_mass(accession: u32) -> Result<f64, String> {
+    match model::unimod::resolve(&format!("UNIMOD:{accession}")) {
+        Ok(Some(m)) => Ok(m.mono_mass),
+        _ => Err(format!(
+            "the de novo vocabulary names UNIMOD:{accession}, which the bundled Unimod table \
+             does not hold; resources/unimod.obo is missing or does not match this vocabulary"
+        )),
+    }
+}
+
+/// The tokens beam search may propose, in id order: the unmodified residues, the modified
+/// residues and the N-terminal modifications the vocabulary names, each with its exact mass.
+///
+/// Delta-mass tokens are left out. Their mass is a whole-dalton bin, so a candidate holding one
+/// could not be held to a precursor tolerance, and the bin names no modification that could be
+/// reported. They stay in the vocabulary for scoring a peptidoform that is already known, where
+/// the exact mass comes from the peptidoform rather than from the token.
+pub fn emittable() -> Result<&'static [Emittable], String> {
+    static SET: OnceLock<Result<Vec<Emittable>, String>> = OnceLock::new();
+    SET.get_or_init(build_emittable)
+        .as_deref()
+        .map_err(Clone::clone)
+}
+
+fn build_emittable() -> Result<Vec<Emittable>, String> {
+    let mut out = Vec::new();
+    for (i, line) in TABLE.lines().skip(1).enumerate() {
+        let mut fields = line.split('\t');
+        let (Some(_token), Some(kind), Some(residue), Some(unimod)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err(format!(
+                "row {} of the de novo vocabulary has fewer than four fields",
+                i + 2
+            ));
+        };
+        let accession = || {
+            unimod.trim().parse::<u32>().map_err(|_| {
+                format!(
+                    "row {} of the de novo vocabulary is a {kind} token with no Unimod accession",
+                    i + 2
+                )
+            })
+        };
+        let residue_mass = || {
+            let byte = residue.trim().as_bytes().first().copied().unwrap_or(0);
+            model::amino_acid::standard_composition(byte)
+                .map(composition_mass)
+                .ok_or_else(|| {
+                    format!(
+                        "row {} of the de novo vocabulary names the residue `{residue}`, which is \
+                         not one of the twenty",
+                        i + 2
+                    )
+                })
+        };
+        let (mass, n_terminal_only) = match kind {
+            "residue" => (residue_mass()?, false),
+            "modified" => (residue_mass()? + unimod_mass(accession()?)?, false),
+            "nterm" => (unimod_mass(accession()?)?, true),
+            _ => continue,
+        };
+        out.push(Emittable {
+            id: i as u32,
+            mass,
+            n_terminal_only,
+        });
+    }
+    Ok(out)
+}
+
 /// The token string of an id.
 pub fn token(id: u32) -> Option<&'static str> {
     vocab().names.get(id as usize).copied()
@@ -212,5 +308,70 @@ mod tests {
     #[test]
     fn vocabulary_has_no_duplicate_tokens() {
         assert_eq!(vocab().ids.len(), size());
+    }
+
+    fn mass_of(name: &str) -> f64 {
+        let id = vocab().ids[name];
+        emittable()
+            .expect("the emittable set")
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap_or_else(|| panic!("{name} is not emittable"))
+            .mass
+    }
+
+    #[test]
+    fn an_emittable_token_carries_its_monoisotopic_residue_mass() {
+        assert!((mass_of("G") - 57.021463735).abs() < 1e-6, "glycine");
+        assert!((mass_of("W") - 186.079312952).abs() < 1e-6, "tryptophan");
+        assert!(
+            (mass_of("C[UNIMOD:4]") - mass_of("C") - 57.021464).abs() < 1e-4,
+            "carbamidomethyl adds its Unimod mass to cysteine"
+        );
+        assert!(
+            (mass_of("M[UNIMOD:35]") - mass_of("M") - 15.994915).abs() < 1e-4,
+            "oxidation adds one oxygen to methionine"
+        );
+        assert!(
+            (mass_of("[UNIMOD:1]-") - 42.010565).abs() < 1e-4,
+            "an N-terminal acetyl carries the modification's mass alone"
+        );
+    }
+
+    #[test]
+    fn only_residue_and_modified_tokens_are_emittable() {
+        let set = emittable().expect("the emittable set");
+        assert_eq!(set.len(), 49, "19 residues, 23 modified and 7 N-terminal");
+        for e in set {
+            let name = token(e.id).expect("a named token");
+            assert!(
+                !name.starts_with("<d"),
+                "{name} is a delta-mass bin and cannot be held to a precursor tolerance"
+            );
+            assert!(e.mass > 0.0, "{name} has no mass");
+            assert_eq!(e.n_terminal_only, name.ends_with('-'), "{name}");
+        }
+        let ids: Vec<u32> = set.iter().map(|e| e.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(
+            ids, sorted,
+            "the set is in id order and holds no token twice"
+        );
+        for special in [PAD, BOS, EOS] {
+            assert!(!ids.contains(&special), "a special token is not emittable");
+        }
+    }
+
+    #[test]
+    fn every_emittable_token_can_start_a_peptidoform_except_the_n_terminal_ones() {
+        let set = emittable().expect("the emittable set");
+        let n_terminal = set.iter().filter(|e| e.n_terminal_only).count();
+        assert_eq!(n_terminal, 7);
+        assert!(
+            set.iter().filter(|e| !e.n_terminal_only).count() == 42,
+            "the residues and modified residues stay available at every position"
+        );
     }
 }

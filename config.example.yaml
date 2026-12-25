@@ -57,7 +57,7 @@ search:
   # max_length: 50                      # --max-length (advanced): Longest peptide, in residues
   # max_mods: 3                         # --max-mods (advanced): Variable modifications per peptide
   # min_peaks: 10                       # --min-peaks (advanced): Fewest peaks of a scored MS2 spectrum; spectra with fewer are skipped
-  # top_n: 10                           # --top-n (advanced): PSMs kept per spectrum
+  # top_n: 2                            # --top-n (advanced): PSMs kept per spectrum [default: 2 with high-resolution MS2, 10 with low-resolution] (example)
   # dia: false                          # --dia: Data-independent acquisition: search every MS2 scan across its isolation window
   # dia_mobility_slices: 1              # --dia-mobility-slices (advanced): diaPASEF (.d) only: split each isolation window's mobility range into N slices
   # dia_ms1_tol_ppm: 5                  # --dia-ms1-tol-ppm (advanced): --dia MS1 gate: ppm tolerance for a candidate's monoisotopic peak in the survey scans

@@ -19,6 +19,8 @@ pub struct RunStatistics {
     pub precursor_calibration: String,
     pub fragment_tolerance: String,
     pub node_score_bin: String,
+    /// PSMs kept per spectrum in the PIN (`--top-n` or its resolved default).
+    pub top_n: u32,
     pub spectra_with_match: usize,
     pub target_psms: usize,
     pub decoy_psms: usize,
@@ -57,6 +59,7 @@ impl RunStatistics {
         matching_tolerance: &Tolerance,
         pin_feature_tolerance: &Tolerance,
         node_score_bin: &Tolerance,
+        top_n: u32,
     ) -> Self {
         let mut spectra_with_match = 0usize;
         let mut target_psms = 0usize;
@@ -122,6 +125,7 @@ impl RunStatistics {
             precursor_calibration: format!("{:?}", params.precursor_cal_mode),
             fragment_tolerance: fmt_fragment_tolerance(matching_tolerance, pin_feature_tolerance),
             node_score_bin: fmt_tol(node_score_bin),
+            top_n,
             spectra_with_match,
             target_psms,
             decoy_psms,
@@ -157,6 +161,7 @@ impl RunStatistics {
             "  Node-score bin width      : {} (model rank tables, nominal fragment masses)\n",
             self.node_score_bin
         ));
+        s.push_str(&format!("  PSMs kept per spectrum    : {}\n", self.top_n));
         s.push_str(&format!(
             "  Spectra with a match      : {}\n",
             self.spectra_with_match
@@ -975,7 +980,7 @@ pub fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);

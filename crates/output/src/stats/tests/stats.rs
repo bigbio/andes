@@ -9,6 +9,7 @@ fn statistics_log_is_written_through_a_partial_file() {
         precursor_calibration: "Auto".to_string(),
         fragment_tolerance: "0.02 Da".to_string(),
         node_score_bin: "0.5 Da".to_string(),
+        top_n: 2,
         spectra_with_match: 3,
         target_psms: 2,
         decoy_psms: 1,
@@ -27,6 +28,7 @@ fn render_lists_ptms_desc_and_unmodified() {
         precursor_calibration: "Auto".to_string(),
         fragment_tolerance: "0.5 Da".to_string(),
         node_score_bin: "0.5 Da".to_string(),
+        top_n: 2,
         spectra_with_match: 100,
         target_psms: 60,
         decoy_psms: 40,
@@ -38,6 +40,7 @@ fn render_lists_ptms_desc_and_unmodified() {
     };
     let out = stats.render();
     assert!(out.contains("Final fragment tolerance  : 0.5 Da"));
+    assert!(out.contains("PSMs kept per spectrum    : 2\n"));
     assert!(out.contains("Carbamidomethyl : 30"));
     assert!(out.contains("Oxidation       : 10"));
     assert!(out.contains("(unmodified)    : 25"));
@@ -60,6 +63,7 @@ fn high_res_run_reports_matching_tolerance_apart_from_node_score_bin() {
         &Tolerance::Ppm(20.0),
         &Tolerance::Ppm(9.87654),
         &Tolerance::Da(0.5),
+        10,
     );
     let out = stats.render();
     assert!(out.contains(
@@ -76,6 +80,7 @@ fn high_res_run_reports_matching_tolerance_apart_from_node_score_bin() {
         &Tolerance::Da(0.5),
         &Tolerance::Da(0.5),
         &Tolerance::Da(0.5),
+        10,
     );
     assert!(low
         .render()
@@ -379,6 +384,7 @@ fn rescored_report_replaces_the_pre_fdr_ptm_list_and_appends_the_summary() {
         precursor_calibration: "Auto".to_string(),
         fragment_tolerance: "0.02 Da".to_string(),
         node_score_bin: "0.5 Da".to_string(),
+        top_n: 2,
         spectra_with_match: 3,
         target_psms: 2,
         decoy_psms: 1,

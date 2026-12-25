@@ -441,7 +441,7 @@ mod tests {
             mz: 465.7380,
             is_decoy: i % 2 == 1,
             search_score: 41.0,
-            faims_cv: if i % 2 == 0 { Some(-45.0) } else { None },
+            faims_cv: if i.is_multiple_of(2) { Some(-45.0) } else { None },
             envelope: vec![0.6, 0.3, 0.08, 0.02],
             proteins: "P1;P2".into(),
             isotope_share: 0.9,

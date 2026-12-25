@@ -160,7 +160,7 @@ pub(crate) fn finalize_and_write(
         );
     }
     if let (Some(dir), Some(pg)) = (parquet_dir, groups) {
-        tally.write_pg(dir, pg, &stored.runs)?;
+        tally.write_pg(dir, pg, &stored.runs, stored.runs.len() == 1)?;
     }
     Ok(())
 }

@@ -132,6 +132,7 @@ fn run(args: &[&str], out: &Path) -> (String, Vec<String>, String) {
         .args(args)
         .args(["--predict", "none"])
         .args(["--max-missed-cleavages", "1"])
+        .args(["--top-n", "10"])
         .arg("--output-pin")
         .arg(out)
         .output()

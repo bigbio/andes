@@ -2,7 +2,7 @@
 
 use std::io::Cursor;
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use base64::engine::general_purpose::STANDARD;
 
 use super::*;
 use crate::mzml::{MzMLParseError, MzMLReader};

@@ -274,23 +274,23 @@ fn out_row(precursor: u32, run: u16) -> OutRow {
         run,
         evidence_type: EVIDENCE_CODES[(precursor as usize + run as usize) % 5],
         quantity: Some(precursor as f64 * 1.5),
-        quantity_se: (run % 2 == 0).then_some(f64::NAN),
+        quantity_se: run.is_multiple_of(2).then_some(f64::NAN),
         quantity_normalized: None,
         transfer_q: Some(0.25),
         quant_q: Some(-0.0),
         apex_rt_s: Some(f64::INFINITY),
-        measurement_q: (run % 3 == 0).then_some(0.125),
+        measurement_q: run.is_multiple_of(3).then_some(0.125),
         transfer_pep: None,
         library_q: 1e-3,
         mass_err_ppm: Some(-1.25),
         claim: Claim {
-            claimant: (precursor % 2 == 0).then_some(precursor + 1),
-            dt_s: (precursor % 2 == 0).then_some(-2.5),
-            identified: precursor % 4 == 0,
-            co_apex: precursor % 2 == 0,
+            claimant: precursor.is_multiple_of(2).then_some(precursor + 1),
+            dt_s: precursor.is_multiple_of(2).then_some(-2.5),
+            identified: precursor.is_multiple_of(4),
+            co_apex: precursor.is_multiple_of(2),
             n: 2,
             n_co_apex: 1,
-            n_identified_co_apex: u16::from(precursor % 4 == 0),
+            n_identified_co_apex: u16::from(precursor.is_multiple_of(4)),
             ..Claim::default()
         },
     }
@@ -304,7 +304,7 @@ fn output_tables_merge_in_precursor_and_run_order() {
     let mut want = Vec::new();
     for run in 0..runs {
         let rows: Vec<OutRow> = (0..7u32)
-            .filter(|p| (p + run as u32) % 3 != 0)
+            .filter(|p| !(p + run as u32).is_multiple_of(3))
             .map(|p| out_row(p * 2 + u32::from(run % 2), run))
             .collect();
         want.extend(rows.iter().copied());

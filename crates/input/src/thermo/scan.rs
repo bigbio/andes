@@ -197,16 +197,20 @@ impl<'a> Cursor<'a> {
     fn f64s(&mut self, n: usize) -> Result<Vec<f64>, Malformed> {
         let bytes = self.take(n * 8)?;
         Ok(bytes
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| f64::from_le_bytes(*c))
             .collect())
     }
 
     fn f32s(&mut self, n: usize) -> Result<Vec<f32>, Malformed> {
         let bytes = self.take(n * 4)?;
         Ok(bytes
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect())
     }
 }

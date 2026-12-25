@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p thermo-check
-          curl -fsSL --retry 5 --retry-delay 10 -o thermo-check/20200228_L1_Ag1_5607264_SA_MHCII_IP_JY_40d_24h_rep3.raw \
+          curl -fsSL --retry 20 --retry-delay 30 --retry-all-errors -o thermo-check/20200228_L1_Ag1_5607264_SA_MHCII_IP_JY_40d_24h_rep3.raw \
             https://ftp.pride.ebi.ac.uk/pride/data/archive/2021/05/PXD022930/20200228_L1_Ag1_5607264_SA_MHCII_IP_JY_40d_24h_rep3.raw
 
       - name: Thermo reader on a real .raw

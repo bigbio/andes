@@ -15,12 +15,41 @@ pub(super) fn sdrf(rows: &[(&str, &str, &str)]) -> String {
     s
 }
 
-const DSSO: &str = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
+pub(super) const DSSO: &str = "NT=DSSO;AC=XLMOD:02126;CL=yes;TA=K,S,T,Y,nterm;MH=54.01;ML=85.98";
 
 pub(super) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let p = dir.join(name);
     std::fs::write(&p, text).unwrap();
     p
+}
+
+#[cfg(unix)]
+pub(super) fn write_program(dir: &Path, name: &str, script: &str) -> PathBuf {
+    let p = dir.join(name);
+    let written_by_a_child = std::process::Command::new("/bin/sh")
+        .args(["-c", "printf %s \"$1\" > \"$0\" && chmod 755 \"$0\""])
+        .args([p.as_os_str(), script.as_ref()])
+        .status()
+        .unwrap();
+    assert!(written_by_a_child.success(), "cannot write {}", p.display());
+    p
+}
+
+#[test]
+#[cfg(unix)]
+fn a_program_a_test_wrote_runs_while_other_tests_start_programs() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::thread::scope(|s| {
+        for test in 0..16 {
+            s.spawn(move || {
+                for i in 0..25 {
+                    let p = write_program(d, &format!("{test}-{i}"), "#!/bin/sh\nexit 0\n");
+                    assert!(std::process::Command::new(p).status().unwrap().success());
+                }
+            });
+        }
+    });
 }
 
 pub(super) fn cfg(yaml: &str) -> RunConfig {
@@ -462,6 +491,7 @@ fn defaults_come_from_the_flags() {
 #[test]
 fn file_names_split_at_the_format_suffix() {
     assert_eq!(split_name("x.d.zip"), ("x", ".d.zip"));
+    assert_eq!(split_name("x.d.gz"), ("x", ".d.gz"));
     assert_eq!(split_name("run.1.RAW"), ("run.1", ".RAW"));
     assert_eq!(split_name("a.mzML.gz"), ("a", ".mzML.gz"));
     assert_eq!(split_name("noext"), ("noext", ""));
@@ -571,38 +601,52 @@ fn lfq_runs_get_quant_dir() {
     }
 }
 
+fn labelled_sdrf(labels: [&str; 2], linker: &str) -> String {
+    let mut s = String::from(HEAD);
+    for (file, tolerance) in [("r1.raw", "10 ppm"), ("r2.raw", "20 ppm")] {
+        for label in labels {
+            s.push_str(&format!(
+                "\ns\t{file}\tNT=Trypsin;AC=MS:1001251\t\
+                 NT=Label:13C(6);TA=K,R;MT=Variable;PP=Anywhere\t{tolerance}\t{label}\t{linker}"
+            ));
+        }
+    }
+    s
+}
+
 #[test]
-fn label_runs_get_quant_dir() {
+fn a_project_with_label_channels_is_a_planning_error() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
-    let mut text = String::from(HEAD);
-    for label in ["SILAC light", "SILAC heavy"] {
-        text.push_str(&format!(
-            "\ns\tr1.raw\tNT=Trypsin;AC=MS:1001251\t\
-             NT=Label:13C(6);TA=K,R;MT=Variable;PP=Anywhere\t10 ppm\t{label}\t"
-        ));
-    }
-    write(d, "a.sdrf.tsv", &text);
     write(d, "r1.raw", "spectra");
-    let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
-    let p = plan(&cfg(sdrfs), d).unwrap();
-    assert_eq!(p.groups[0].kind, Kind::Label);
+    write(d, "r2.raw", "spectra");
+    let planned = |text: &str, quant: &str| {
+        write(d, "a.sdrf.tsv", text);
+        let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+        plan(&cfg(&format!("{quant}{sdrfs}")), d)
+    };
+    let silac = labelled_sdrf(["SILAC light", "SILAC heavy"], "");
+    let dimethyl = labelled_sdrf(["DIMETHYL0", "DIMETHYL4"], "");
+    let label_free = sdrf(&[("r1.raw", "10 ppm", "")]);
+    for (text, quant) in [
+        (&silac, ""),
+        (&dimethyl, ""),
+        (&label_free, "quant: {label: \"[][Lys8,Arg10]\"}\n"),
+    ] {
+        let e = planned(text, quant).unwrap_err().errors;
+        assert_eq!(e.len(), 1, "one error for a project of two parts: {e:?}");
+        assert!(
+            e[0].starts_with("A:") && e[0].contains("label ratios") && e[0].contains("exclude A"),
+            "{e:?}"
+        );
+    }
+    let lfq = planned(&silac, "quant: {lfq: true}\n").unwrap();
+    assert_eq!(lfq.groups[0].kind, Kind::Lfq, "the config asks for it");
+    let xl = planned(&labelled_sdrf(["SILAC light", "SILAC heavy"], DSSO), "").unwrap();
     assert_eq!(
-        p.groups[0].stages,
-        ["rescore", "library", "extract", "lfq-finalize"]
-    );
-    assert_eq!(
-        flag(&p.runs[0], "--quant-dir").map(Path::new),
-        Some(Path::new("groups/label/quant"))
-    );
-
-    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
-    let yaml = format!("quant: {{label: \"[][Lys8,Arg10]\"}}\n{sdrfs}");
-    let p = plan(&cfg(&yaml), d).unwrap();
-    assert_eq!(p.groups[0].kind, Kind::Label);
-    assert_eq!(
-        flag(&p.runs[0], "--quant-dir").map(Path::new),
-        Some(Path::new("groups/label/quant"))
+        xl.groups[0].kind,
+        Kind::Xl,
+        "its tables are not label ratios"
     );
 }
 
@@ -820,4 +864,252 @@ fn a_run_without_modifications_anywhere_records_the_search_defaults() {
     );
     assert_eq!(mod_items("none"), Vec::<String>::new());
     assert_eq!(mod_items(" A (K) ,B (STY)"), ["A (K)", "B (STY)"]);
+}
+
+/// A plan of TMT projects, each `(project, search override, spectrum files)` (the override
+/// as YAML inside `search: {..}`, e.g. `variable_mods: "Phospho (STY)"`), with `extra`
+/// appended to the cohort section; the folder lives as long as the returned guard.
+pub(super) fn tmt_projects(
+    projects: &[(&str, &str, &[&str])],
+    extra: &str,
+) -> (tempfile::TempDir, Result<Plan, Problems>) {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let mut yaml = String::from("cohort:\n  run_name: \"{stem}\"\n  sdrfs:\n");
+    let mut overrides = String::from("  overrides:\n");
+    for (p, search, files) in projects {
+        let rows: Vec<(&str, &str, &str)> = files.iter().map(|f| (*f, "10 ppm", "")).collect();
+        let name = format!("{p}.sdrf.tsv");
+        write(d, &name, &sdrf(&rows).replace("label free sample", "TMT126"));
+        for f in *files {
+            write(d, f, "spectra");
+        }
+        yaml.push_str(&format!("    - {{project: {p}, sdrf: {name}}}\n"));
+        overrides.push_str(&format!(
+            "    - {{project: {p}, search: {{{search}}}}}\n"
+        ));
+    }
+    yaml.push_str(&overrides);
+    yaml.push_str(extra);
+    let p = plan(&cfg(&yaml), d);
+    (t, p)
+}
+
+#[test]
+fn dataset_fdr_is_planned_with_its_candidate_pool() {
+    let (_t, p) = tmt_projects(
+        &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"]), ("P", r#"variable_mods: "Phospho (STY)""#, &["p1.raw"])],
+        "  fdr: dataset\n  candidate_fdr: 0.04\n",
+    );
+    let p = p.unwrap();
+    assert_eq!(p.fdr, FdrMode::Dataset);
+    assert_eq!(p.candidate_fdr, 0.04);
+    assert_eq!(p.groups[0].stages, ["rescore", "cohort-fdr", "tmt-finalize"]);
+}
+
+#[test]
+fn pooled_is_the_default_and_unchanged() {
+    let (_t, p) = tmt_projects(
+        &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"]), ("P", r#"variable_mods: "Phospho (STY)""#, &["p1.raw"])],
+        "",
+    );
+    let p = p.unwrap();
+    assert_eq!(p.fdr, FdrMode::Pooled);
+    assert_eq!(p.candidate_fdr, 0.05);
+    assert_eq!(p.groups[0].stages, ["rescore", "tmt-finalize"]);
+}
+
+#[test]
+fn dataset_fdr_needs_a_global_project_and_tmt_groups() {
+    let (_t, p) = tmt_projects(&[("P", r#"variable_mods: "Phospho (STY)""#, &["p1.raw"])], "  fdr: dataset\n");
+    let e = p.unwrap_err();
+    assert!(
+        e.errors
+            .iter()
+            .any(|m| m.contains("needs at least one proteome (global) project") && m.contains("tmt")),
+        "{:?}",
+        e.errors
+    );
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    write(d, "r1.raw", "spectra");
+    let c = cfg("cohort:\n  fdr: dataset\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n");
+    let e = plan(&c, d).unwrap_err();
+    assert!(
+        e.errors.iter().any(|m| m.contains("group lfq") && m.contains("fdr: dataset")),
+        "{:?}",
+        e.errors
+    );
+}
+
+#[test]
+fn candidate_fdr_out_of_range_is_refused() {
+    for v in ["0", "1.5", "-0.1"] {
+        let (_t, p) = tmt_projects(
+            &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"])],
+            &format!("  fdr: dataset\n  candidate_fdr: {v}\n"),
+        );
+        let e = p.unwrap_err();
+        assert!(
+            e.errors.iter().any(|m| m.contains("cohort.candidate_fdr")),
+            "{v}: {:?}",
+            e.errors
+        );
+    }
+}
+
+#[test]
+fn a_psm_fdr_above_the_candidate_pool_is_an_error_of_dataset_fdr() {
+    let planned = |extra: &str| {
+        tmt_projects(
+            &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"])],
+            extra,
+        )
+        .1
+    };
+    let above = "  candidate_fdr: 0.02\nrescoring: {psm_fdr: 0.05}\n";
+    let e = planned(&format!("  fdr: dataset\n{above}"))
+        .unwrap_err()
+        .errors;
+    assert!(
+        e.len() == 1
+            && e[0].contains("rescoring.psm_fdr 0.05")
+            && e[0].contains("cohort.candidate_fdr 0.02"),
+        "{e:?}"
+    );
+    for allowed in [above, "  fdr: dataset\nrescoring: {psm_fdr: 0.05}\n"] {
+        assert!(planned(allowed).is_ok(), "{allowed}");
+    }
+}
+
+#[test]
+fn a_dalton_lfq_tolerance_is_an_error_of_a_cohort_that_transfers_quantities() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "a.sdrf.tsv", &sdrf(&[("r1.raw", "10 ppm", "")]));
+    let planned = |quant: &str| {
+        plan(
+            &cfg(&format!(
+                "quant: {{{quant}}}\ncohort:\n  sdrfs:\n    - {{project: A, sdrf: a.sdrf.tsv}}\n"
+            )),
+            d,
+        )
+    };
+    let e = planned("lfq_tol: 0.02da").unwrap_err().errors;
+    assert!(
+        e.len() == 1 && e[0].contains("quant.lfq_tol") && e[0].contains("ppm"),
+        "{e:?}"
+    );
+    for quant in ["lfq_tol: 8ppm", "lfq: false, lfq_tol: 0.02da"] {
+        assert!(planned(quant).is_ok(), "{quant}");
+    }
+}
+
+#[test]
+fn a_tmt_run_without_a_fixed_list_records_the_tag_the_search_adds() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    write(d, "r1.raw", "spectra");
+    let no_modifications = sdrf(&[("r1.raw", "10 ppm", "")])
+        .replace("label free sample", "TMT126")
+        .replace("\tcomment[modification parameters]", "")
+        .replace("\tNT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed", "");
+    write(d, "a.sdrf.tsv", &no_modifications);
+    let fixed = |config: &str| {
+        let sdrfs = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+        let p = plan(&cfg(&format!("{config}{sdrfs}")), d).unwrap();
+        assert_eq!(flag(&p.runs[0], "--fixed-mods"), None, "the search adds it");
+        p.runs[0].mods.fixed.clone()
+    };
+    let with_tag = |tag: &str| {
+        [
+            "Carbamidomethyl (C)".to_string(),
+            format!("{tag} (K)"),
+            format!("{tag} (N-term)"),
+        ]
+    };
+    assert_eq!(fixed(""), with_tag("TMT6plex"));
+    assert_eq!(fixed("quant: {tmt: tmt16}\n"), with_tag("TMTpro"));
+    assert_eq!(
+        fixed("search: {fixed_mods: [\"Carbamidomethyl (C)\"]}\n"),
+        ["Carbamidomethyl (C)"],
+        "the search adds no tag to a list"
+    );
+}
+
+#[test]
+fn a_chemistry_stage_is_an_error_of_dataset_fdr() {
+    let planned = |extra: &str| {
+        tmt_projects(
+            &[("G", r#"variable_mods: "Oxidation (M)""#, &["g1.raw"])],
+            extra,
+        )
+        .1
+    };
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let file = write(d, "s.yaml", "strategy: {stages: [main, chemistry]}\n");
+    let written = "strategy: {stages: [main, chemistry]}\n".to_string();
+    for strategy in [written.clone(), format!("strategy: {}\n", file.display())] {
+        let e = planned(&format!("  fdr: dataset\n{strategy}"))
+            .unwrap_err()
+            .errors;
+        assert!(
+            e.len() == 1 && e[0].contains("chemistry") && e[0].contains("cohort.fdr: dataset"),
+            "{e:?}"
+        );
+    }
+    for allowed in [&written, "  fdr: dataset\nstrategy: advanced\n"] {
+        assert!(planned(allowed).is_ok(), "{allowed}");
+    }
+}
+
+#[test]
+fn a_config_mass_that_is_not_the_names_is_an_error_of_dataset_fdr() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let tmt = sdrf(&[("r1.raw", "10 ppm", "")]).replace("label free sample", "TMT126");
+    write(d, "a.sdrf.tsv", &tmt);
+    write(d, "r1.raw", "spectra");
+    let planned = |fdr: &str, mass: &str| {
+        plan(
+            &cfg(&format!(
+                "search:\n  variable_mods:\n    - {{name: Deamidated, mass: {mass}, sites: NQ}}\n\
+                 cohort:\n  fdr: {fdr}\n  sdrfs:\n    - {{project: A, sdrf: a.sdrf.tsv}}\n"
+            )),
+            d,
+        )
+        .map_err(|e| e.errors)
+    };
+    for (fdr, mass) in [("dataset", "0.984"), ("pooled", "0.98")] {
+        assert!(planned(fdr, mass).is_ok(), "{fdr} {mass}");
+    }
+    let e = planned("dataset", "0.98").unwrap_err();
+    assert!(e.len() == 1 && e[0].contains("+0.98 (NQ)"), "{e:?}");
+}
+
+#[test]
+fn a_strategy_file_is_read_from_the_folder_of_the_config() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let tmt = sdrf(&[("r1.raw", "10 ppm", "")]).replace("label free sample", "TMT126");
+    write(d, "a.sdrf.tsv", &tmt);
+    write(d, "r1.raw", "spectra");
+    write(d, "s.yaml", "strategy: {stages: [main, chemistry]}\n");
+    let planned = |strategy: &str| {
+        plan(
+            &cfg(&format!(
+                "strategy: {strategy}\ncohort:\n  fdr: dataset\n  sdrfs:\n    \
+                 - {{project: A, sdrf: a.sdrf.tsv}}\n"
+            )),
+            d,
+        )
+        .unwrap_err()
+        .errors
+    };
+    let e = planned("s.yaml");
+    assert!(e.len() == 1 && e[0].contains("chemistry"), "{e:?}");
+    let e = planned("missing.yaml");
+    assert!(e.len() == 1 && e[0].contains("missing.yaml"), "{e:?}");
 }

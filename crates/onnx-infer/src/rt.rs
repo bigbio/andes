@@ -279,17 +279,42 @@ impl Conv {
     /// `rows.len()` rows of `y`. Each output sums its bias, then the taps in order, then the
     /// input channels in order, whatever rows are asked for.
     pub(crate) fn apply_rows(&self, x: &[f32], n: usize, rows: Range<usize>, y: &mut [f32]) {
+        #[cfg(target_arch = "x86_64")]
+        if zmm::detected() {
+            // SAFETY: the CPU supports AVX-512F, as just detected.
+            unsafe { zmm::apply_rows(self, x, n, rows, y) };
+            return;
+        }
+        // SAFETY: `Ymm` has no CPU requirement beyond the build's own target features.
+        unsafe { self.tiles::<TILE_P, Ymm>(x, n, rows, y) }
+    }
+
+    /// [`Self::apply_rows`] in tiles of `TP` rows × [`TILE_O`] channels, each tap added by
+    /// `K`. The sums do not depend on `TP` or `K`: bias, then the taps in order, then the input
+    /// channels in order.
+    ///
+    /// # Safety
+    ///
+    /// The CPU must support what `K` requires (see [`Tap::run`]).
+    #[inline(always)]
+    unsafe fn tiles<const TP: usize, K: Tap>(
+        &self,
+        x: &[f32],
+        n: usize,
+        rows: Range<usize>,
+        y: &mut [f32],
+    ) {
         let (cin, cout) = (self.cin, self.cout);
         let half = (self.k / 2) as isize;
         let dil = self.dil as isize;
         let tiled = cout - cout % TILE_O;
-        let aligned = cout % 8 == 0 && (self.w.as_ptr() as usize) % 32 == 0;
+        let aligned = cout.is_multiple_of(8) && (self.w.as_ptr() as usize).is_multiple_of(32);
         let mut p0 = rows.start;
         while p0 < rows.end {
-            let np = TILE_P.min(rows.end - p0);
+            let np = TP.min(rows.end - p0);
             let y0 = p0 - rows.start;
             for o0 in (0..tiled).step_by(TILE_O) {
-                let mut acc = [[0.0f32; TILE_O]; TILE_P];
+                let mut acc = [[0.0f32; TILE_O]; TP];
                 for a in acc.iter_mut().take(np) {
                     a.copy_from_slice(&self.b[o0..o0 + TILE_O]);
                 }
@@ -303,7 +328,8 @@ impl Conv {
                     let q0 = ((p0 + lo) as isize + off) as usize;
                     let xs = &x[q0 * cin..(q0 + hi - lo) * cin];
                     let wk = &self.w[kk * cin * cout..(kk + 1) * cin * cout];
-                    tap_rows(&mut acc[lo..hi], xs, wk, (cin, cout, o0), aligned);
+                    // SAFETY: the caller guarantees what `K` requires.
+                    unsafe { K::run(&mut acc[lo..hi], xs, wk, (cin, cout, o0), aligned) };
                 }
                 for (r, a) in acc.iter().take(np).enumerate() {
                     y[(y0 + r) * cout + o0..][..TILE_O].copy_from_slice(a);
@@ -341,6 +367,38 @@ const TILE_O: usize = 16;
 /// `(cin, cout, o0)` of a tap: the input width, the output width and the first output channel
 /// of the tile.
 type TapShape = (usize, usize, usize);
+
+/// A kernel that adds one tap to a tile of rows, as [`tap_rows`] does.
+trait Tap {
+    /// Adds the tap `wk` over the input rows `xs` to `acc`, one row of `acc` per input row.
+    ///
+    /// # Safety
+    ///
+    /// The CPU must support the target features the implementation names.
+    unsafe fn run(
+        acc: &mut [[f32; TILE_O]],
+        xs: &[f32],
+        wk: &[f32],
+        shape: TapShape,
+        aligned: bool,
+    );
+}
+
+/// The tap of the build's own target features: AVX where the build enables it, else portable.
+struct Ymm;
+
+impl Tap for Ymm {
+    #[inline(always)]
+    unsafe fn run(
+        acc: &mut [[f32; TILE_O]],
+        xs: &[f32],
+        wk: &[f32],
+        shape: TapShape,
+        aligned: bool,
+    ) {
+        tap_rows(acc, xs, wk, shape, aligned)
+    }
+}
 
 fn tap_rows(acc: &mut [[f32; TILE_O]], xs: &[f32], wk: &[f32], shape: TapShape, aligned: bool) {
     #[cfg(all(target_arch = "x86_64", target_feature = "avx"))]
@@ -450,7 +508,10 @@ mod avx {
             return;
         }
         assert!(xs.len() >= R * cin && wk.len() >= (cin - 1) * cout + o0 + TILE_O);
-        assert!(!ALIGNED || (cout % 8 == 0 && (wk.as_ptr() as usize + 4 * o0) % 32 == 0));
+        assert!(
+            !ALIGNED
+                || (cout.is_multiple_of(8) && (wk.as_ptr() as usize + 4 * o0).is_multiple_of(32))
+        );
         let (xp, wp) = (xs.as_ptr(), wk.as_ptr());
         // SAFETY: AVX is enabled for this build (module `cfg`). The asserts above keep every
         // weight row `i * cout + o0 .. + TILE_O` (i < cin) and every input `r * cin + i`
@@ -470,6 +531,99 @@ mod avx {
             }
             for (row, ar) in acc.iter_mut().zip(a) {
                 store(row, ar);
+            }
+        }
+    }
+}
+
+/// The AVX-512 convolution, chosen at run time: one 16-channel zmm accumulator per row and
+/// [`zmm::TILE_P`] rows per tile, with the sums of [`tap`] in the same order (a separate multiply
+/// and add per term, no FMA).
+#[cfg(target_arch = "x86_64")]
+mod zmm {
+    use super::{Conv, Tap, TapShape, TILE_O};
+    use std::arch::x86_64::{
+        _mm512_add_ps, _mm512_loadu_ps, _mm512_mul_ps, _mm512_set1_ps, _mm512_setzero_ps,
+        _mm512_storeu_ps,
+    };
+    use std::ops::Range;
+
+    /// Rows per tile: 16 row accumulators, the weight row and the broadcast input stay within
+    /// the 32 zmm registers.
+    pub(super) const TILE_P: usize = 16;
+
+    const _: () = assert!(TILE_O == 16, "the AVX-512 tap holds 16 channels per row");
+
+    /// Whether this CPU runs the AVX-512 convolution. Windows builds keep the AVX path.
+    pub(super) fn detected() -> bool {
+        cfg!(not(windows)) && std::arch::is_x86_feature_detected!("avx512f")
+    }
+
+    /// [`Conv::apply_rows`] with the AVX-512 tap.
+    #[target_feature(enable = "avx512f")]
+    pub(super) fn apply_rows(conv: &Conv, x: &[f32], n: usize, rows: Range<usize>, y: &mut [f32]) {
+        // SAFETY: AVX-512F is enabled in this function, which is all `Zmm` requires.
+        unsafe { conv.tiles::<TILE_P, Zmm>(x, n, rows, y) }
+    }
+
+    struct Zmm;
+
+    impl Tap for Zmm {
+        #[inline(always)]
+        unsafe fn run(acc: &mut [[f32; TILE_O]], xs: &[f32], wk: &[f32], shape: TapShape, _: bool) {
+            // SAFETY: the caller guarantees AVX-512F (`Tap::run`).
+            unsafe { tap_rows(acc, xs, wk, shape) }
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    fn tap_rows(acc: &mut [[f32; TILE_O]], xs: &[f32], wk: &[f32], shape: TapShape) {
+        macro_rules! by_rows {
+            ($($r:literal)*) => {
+                match acc.len() {
+                    $($r => rows::<$r>(acc, xs, wk, shape),)*
+                    _ => unreachable!("tile holds at most TILE_P rows"),
+                }
+            };
+        }
+        by_rows!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+    }
+
+    /// The AVX-512 form of [`super::tap`] over `R` rows, with the same sums in the same order.
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    fn rows<const R: usize>(
+        acc: &mut [[f32; TILE_O]],
+        xs: &[f32],
+        wk: &[f32],
+        (cin, cout, o0): TapShape,
+    ) {
+        let Some(acc) = acc.first_chunk_mut::<R>() else {
+            unreachable!("the caller passes R rows")
+        };
+        if cin == 0 {
+            return;
+        }
+        assert!(xs.len() >= R * cin && wk.len() >= (cin - 1) * cout + o0 + TILE_O);
+        let (xp, wp) = (xs.as_ptr(), wk.as_ptr());
+        // SAFETY: AVX-512F is enabled in this function. The assert above keeps every weight
+        // row `i * cout + o0 .. + TILE_O` (i < cin) and every input `r * cin + i` (r < R) in
+        // bounds, and each accumulator row is 16 `f32`, one unaligned zmm load and store.
+        unsafe {
+            let mut a = [_mm512_setzero_ps(); R];
+            for (ar, row) in a.iter_mut().zip(acc.iter()) {
+                *ar = _mm512_loadu_ps(row.as_ptr());
+            }
+            for i in 0..cin {
+                let w = _mm512_loadu_ps(wp.add(i * cout + o0));
+                for (r, ar) in a.iter_mut().enumerate() {
+                    let b = _mm512_set1_ps(*xp.add(r * cin + i));
+                    *ar = _mm512_add_ps(*ar, _mm512_mul_ps(w, b));
+                }
+            }
+            for (row, ar) in acc.iter_mut().zip(a) {
+                _mm512_storeu_ps(row.as_mut_ptr(), ar);
             }
         }
     }
@@ -521,8 +675,10 @@ pub(crate) fn read_tensors(
             .ok_or_else(|| bad("truncated data"))?;
         off += bytes;
         let data = raw
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect();
         t.insert(name, Tensor { dims, data });
     }
@@ -954,6 +1110,74 @@ mod tests {
             assert_eq!(w.as_ptr() as usize % 32, 0);
             assert_eq!(w.len(), len);
             assert!(w.iter().enumerate().all(|(i, &v)| v == i as f32));
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx512_conv_matches_the_avx_conv_bitwise() {
+        if !zmm::detected() {
+            return;
+        }
+        let mut state = 0xbb67_ae85_84ca_a73bu64;
+        let mut count = 0usize;
+        let mut rnd = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            count += 1;
+            match count % 53 {
+                7 => -0.0,
+                19 => 0.0,
+                31 => 1e-30,
+                43 => 3e37,
+                _ => ((state >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0,
+            }
+        };
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for &(k, cin, cout, dil) in &[
+            (1, 40, 96, 1),
+            (3, 96, 96, 8),
+            (2, 96, 96, 1),
+            (3, 64, 64, 4),
+            (1, 96, 12, 1),
+            (3, 8, 40, 2),
+            (5, 7, 33, 3),
+            (3, 1, 17, 1),
+            (2, 17, 47, 5),
+        ] {
+            let conv = Conv {
+                k,
+                cin,
+                cout,
+                dil,
+                w: (0..k * cin * cout).map(|_| rnd()).collect(),
+                b: (0..cout).map(|_| rnd()).collect(),
+            };
+            for n in 1..=40 {
+                let x: Vec<f32> = (0..n * cin).map(|_| rnd()).collect();
+                for (lo, hi) in [
+                    (0, n),
+                    (n.min(2), n),
+                    (n / 3, n - n / 4),
+                    (n - 1, n),
+                    (n / 2, n / 2 + 1),
+                ] {
+                    let mut want = vec![f32::NAN; (hi - lo) * cout];
+                    let mut got = vec![f32::NAN; (hi - lo) * cout];
+                    // SAFETY: `Ymm` needs only the build's target features; AVX-512F was
+                    // detected above.
+                    unsafe {
+                        conv.tiles::<TILE_P, Ymm>(&x, n, lo..hi, &mut want);
+                        zmm::apply_rows(&conv, &x, n, lo..hi, &mut got);
+                    }
+                    assert_eq!(
+                        bits(&got),
+                        bits(&want),
+                        "k{k} cin{cin} cout{cout} dil{dil} n{n} {lo}..{hi}"
+                    );
+                }
+            }
         }
     }
 

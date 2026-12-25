@@ -17,6 +17,18 @@ use crate::xl::rescoring::{
 };
 use output::statistics::thousands;
 
+/// `cmd` with the `--config` of `cohort finalize` applied to its protein options, below the
+/// flags given in `m`, the matches of the `cohort` subcommand.
+pub(crate) fn with_config(
+    mut cmd: CohortCommand,
+    m: &clap::ArgMatches,
+) -> Result<CohortCommand, String> {
+    if let (CohortCommand::Finalize(a), Some(f)) = (&mut cmd, m.subcommand_matches("finalize")) {
+        crate::config::apply_protein_config(&mut a.proteins, f)?;
+    }
+    Ok(cmd)
+}
+
 pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
     match cmd {
         CohortCommand::Plan(args) => plan(args),
@@ -24,6 +36,21 @@ pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
         CohortCommand::Run(args) => run_cohort(args),
         CohortCommand::Search(args) => search(args),
         CohortCommand::Stage(args) => stage(args),
+        CohortCommand::Fdr(args) => {
+            let plan = read_plan(&args.plan)?;
+            let root = args.root.clone().unwrap_or_else(|| plan.output_dir.clone());
+            cohort::fdr::cohort_fdr(&plan, &args.group, &root, args.fdr)?;
+            Ok(())
+        }
+        CohortCommand::Finalize(args) => {
+            if let Some(n) = args.threads {
+                let _ = rayon::ThreadPoolBuilder::new().num_threads(n).build_global();
+            }
+            let plan = read_plan(&args.plan)?;
+            let root = args.root.clone().unwrap_or_else(|| plan.output_dir.clone());
+            cohort::finalize::finalize(&plan, &root, &args)?;
+            Ok(())
+        }
     }
 }
 
@@ -94,7 +121,7 @@ pub(super) fn link(file: &Path, at: &Path) -> std::io::Result<()> {
 const DONE: &str = "search.done";
 
 /// A file's size and modification time (ns since the epoch).
-fn identity(meta: &std::fs::Metadata) -> (u64, u128) {
+pub(super) fn identity(meta: &std::fs::Metadata) -> (u64, u128) {
     let mtime = meta
         .modified()
         .ok()
@@ -550,7 +577,7 @@ fn search_with(
     match std::fs::read_to_string(r.dir.join(DONE)) {
         Ok(old) if old == print && missing.is_none() => {
             if !marker.exists() {
-                write_marker(&marker)?;
+                write_marker(&marker, "")?;
             }
             return Ok(SearchOutcome::Kept);
         }
@@ -616,7 +643,7 @@ fn search_with(
         .into());
     }
     std::fs::write(r.dir.join(DONE), &print)?;
-    write_marker(&marker)?;
+    write_marker(&marker, "")?;
     log::info!(
         target: "cohort",
         "search {} done in {:.0} s",
@@ -626,9 +653,9 @@ fn search_with(
     Ok(SearchOutcome::Searched)
 }
 
-/// Write a unit's marker by writing `<marker>.tmp` and renaming it, so that a marker is
-/// never seen half written.
-pub(super) fn write_marker(marker: &Path) -> Result<(), Box<dyn Error>> {
+/// Write a unit's marker, holding `text`, by writing `<marker>.tmp` and renaming it, so that a
+/// marker is never seen half written.
+pub(super) fn write_marker(marker: &Path, text: &str) -> Result<(), Box<dyn Error>> {
     if let Some(dir) = marker.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
@@ -636,7 +663,7 @@ pub(super) fn write_marker(marker: &Path) -> Result<(), Box<dyn Error>> {
     let mut tmp = marker.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, "").map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, marker).map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
     Ok(())
 }

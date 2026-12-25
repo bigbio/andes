@@ -570,6 +570,10 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
         b.swap(col, pivot);
         for row in col + 1..n {
             let f = a[row][col] / a[col][col];
+            #[allow(
+                clippy::needless_range_loop,
+                reason = "rows row and col of one matrix: an iterator over a[row] cannot also read a[col]"
+            )]
             for k in col..n {
                 a[row][k] -= f * a[col][k];
             }

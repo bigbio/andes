@@ -1,6 +1,7 @@
 pub(crate) mod mods;
 mod sections;
 pub use sections::apply;
+pub(crate) use sections::strategy_of;
 
 use std::path::PathBuf;
 

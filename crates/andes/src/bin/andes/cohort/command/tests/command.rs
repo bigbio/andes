@@ -283,6 +283,7 @@ fn a_run_takes_its_decoys_from_its_flags_else_the_config_else_the_search_default
         group: "xl".into(),
         args: args.iter().map(|s| s.to_string()).collect(),
         mods: Default::default(),
+        class: Default::default(),
     };
     let mut cfg = RunConfig::default();
     let default = decoys_of(&run(&[]), &cfg);
@@ -330,6 +331,7 @@ fn the_fingerprint_follows_the_search_settings_but_not_the_cohort_section() {
         group: "xl".into(),
         args: args.iter().map(|s| s.to_string()).collect(),
         mods: Default::default(),
+        class: Default::default(),
     };
     std::fs::write(&config, "search: {threads: 4}\ncohort: {name: one}\n").unwrap();
     let base = fingerprint(
@@ -580,6 +582,7 @@ fn the_runner_joins_plan_paths_to_the_cohort_root() {
         .map(|s| s.to_string())
         .collect(),
         mods: Default::default(),
+        class: Default::default(),
     };
     let r = rooted_run(&run, Path::new("/root"));
     assert_eq!(r.dir, Path::new("/root/runs/A.r1"));
@@ -623,6 +626,7 @@ impl Stub {
             group: "tmt".into(),
             args: vec!["--predict".into(), "rt,ms2".into()],
             mods: Default::default(),
+            class: Default::default(),
         };
         let plan = Plan {
             cohort: "c".into(),
@@ -632,7 +636,7 @@ impl Stub {
             groups: vec![cohort::PlannedGroup {
                 name: "tmt".into(),
                 kind: cohort::Kind::Tmt,
-                stages: cohort::Kind::Tmt.stage_names(),
+                stages: cohort::Kind::Tmt.stage_names(cohort::FdrMode::Pooled),
                 projects: vec!["A".into()],
                 runs: vec!["A.r1".into()],
                 dir: PathBuf::from("groups/tmt"),
@@ -640,6 +644,8 @@ impl Stub {
             }],
             units: Vec::new(),
             warnings: Vec::new(),
+            fdr: Default::default(),
+            candidate_fdr: cohort::DEFAULT_CANDIDATE_FDR,
         };
         Stub { root, config, plan }
     }
@@ -654,17 +660,13 @@ impl Stub {
 
     /// A program that writes the PIN and exits with `code`.
     fn program(&self, name: &str, code: i32) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-        let p = self.dir().join(name);
         let script = format!(
             "#!/bin/sh\necho x >> '{calls}'\npwd > '{cwd}'\nwhile [ $# -gt 0 ]; do\n  \
              if [ \"$1\" = --output-pin ]; then printf 'pin\\n' > \"$2\"; fi\n  shift\ndone\nexit {code}\n",
             calls = self.dir().join("calls").display(),
             cwd = self.dir().join("cwd").display()
         );
-        std::fs::write(&p, script).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
+        cohort::tests::write_program(self.dir(), name, &script)
     }
 
     fn calls(&self) -> usize {
@@ -769,6 +771,7 @@ fn stage_takes_memory_and_threads_from_its_flags() {
         kind: UnitKind::Rescore,
         group: "g".into(),
         run: None,
+        project: None,
         needs: Vec::new(),
         outputs: Vec::new(),
         size: Size {
@@ -910,7 +913,7 @@ fn a_search_that_runs_again_removes_the_markers_of_what_needs_it() {
         .collect();
     assert_eq!(stages.len(), 2, "rescore and tmt-finalize");
     for m in &stages {
-        write_marker(m).unwrap();
+        write_marker(m, "").unwrap();
     }
     assert_eq!(s.search(&ok).unwrap(), SearchOutcome::Kept);
     assert!(
@@ -1036,6 +1039,7 @@ fn two_databases_of_equal_size_and_time_are_two_searches() {
             group: "lfq".into(),
             args: Vec::new(),
             mods: Default::default(),
+            class: Default::default(),
         };
         with_database(&mut r, db);
         r
@@ -1057,16 +1061,12 @@ fn two_databases_of_equal_size_and_time_are_two_searches() {
 /// A program that writes the PIN it is asked for and notes its arguments, one line per call,
 /// in `<dir>/args`.
 fn noting_program(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let p = dir.join("noting");
     let script = format!(
         "#!/bin/sh\necho \"$@\" >> '{args}'\nwhile [ $# -gt 0 ]; do\n  \
          if [ \"$1\" = --output-pin ]; then printf 'pin\\n' > \"$2\"; fi\n  shift\ndone\nexit 0\n",
         args = dir.join("args").display()
     );
-    std::fs::write(&p, script).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    p
+    cohort::tests::write_program(dir, "noting", &script)
 }
 
 #[test]

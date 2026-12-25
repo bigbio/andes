@@ -150,18 +150,24 @@ impl FoldedSet {
     }
 }
 
+/// The set of `spans` with I folded to L. A span may repeat; each sequence is stored once.
 pub(super) fn folded_set(spans: Vec<&[u8]>) -> FoldedSet {
     let n_shards = 1usize << FOLDED_SET_SHARD_BITS;
-    let buckets: Vec<Vec<Box<[u8]>>> = spans
+    let fold = |folded: &mut Vec<u8>, span: &[u8]| {
+        folded.clear();
+        folded.extend(span.iter().map(|&r| fold_isoleucine(r)));
+    };
+    let buckets: Vec<Vec<&[u8]>> = spans
         .par_iter()
         .fold(
-            || vec![Vec::new(); n_shards],
-            |mut buckets, s| {
-                let folded: Box<[u8]> = s.iter().map(|&r| fold_isoleucine(r)).collect();
-                buckets[folded_shard(&folded)].push(folded);
-                buckets
+            || (vec![Vec::new(); n_shards], Vec::new()),
+            |(mut buckets, mut folded), &span| {
+                fold(&mut folded, span);
+                buckets[folded_shard(&folded)].push(span);
+                (buckets, folded)
             },
         )
+        .map(|(buckets, _)| buckets)
         .reduce(
             || vec![Vec::new(); n_shards],
             |mut a, b| {
@@ -175,7 +181,13 @@ pub(super) fn folded_set(spans: Vec<&[u8]>) -> FoldedSet {
         .into_par_iter()
         .map(|bucket| {
             let mut set = FxHashSet::with_capacity_and_hasher(bucket.len(), Default::default());
-            set.extend(bucket);
+            let mut folded = Vec::new();
+            for span in bucket {
+                fold(&mut folded, span);
+                if !set.contains(folded.as_slice()) {
+                    set.insert(Box::<[u8]>::from(folded.as_slice()));
+                }
+            }
             set
         })
         .collect();
@@ -195,7 +207,7 @@ pub(super) fn relabel_collision_decoys_with(candidates: &mut [Candidate], target
 
 pub(super) fn build_target_bare_seqs(mi: &MmapCandidateIndex, db: &SearchIndex) -> FoldedSet {
     use crate::candidates::records::flags as rec_flags;
-    let mut spans: Vec<&[u8]> = (0..mi.len())
+    let spans: Vec<&[u8]> = (0..mi.len())
         .into_par_iter()
         .filter_map(|i| {
             let rec = mi.record_at(i);
@@ -207,8 +219,6 @@ pub(super) fn build_target_bare_seqs(mi: &MmapCandidateIndex, db: &SearchIndex) 
             seq.get(start..start + rec.length as usize)
         })
         .collect();
-    spans.par_sort_unstable();
-    spans.dedup();
     folded_set(spans)
 }
 
@@ -219,7 +229,7 @@ pub(super) fn build_target_bare_seqs_where(
     keep: &CandidateFilter,
 ) -> FoldedSet {
     use crate::candidates::records::flags as rec_flags;
-    let mut spans: Vec<&[u8]> = (0..mi.len())
+    let spans: Vec<&[u8]> = (0..mi.len())
         .into_par_iter()
         .filter_map(|i| {
             let rec = mi.record_at(i);
@@ -235,8 +245,6 @@ pub(super) fn build_target_bare_seqs_where(
                 .then_some(span)
         })
         .collect();
-    spans.par_sort_unstable();
-    spans.dedup();
     folded_set(spans)
 }
 

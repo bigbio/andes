@@ -36,7 +36,10 @@ pub fn predict_frag_raw(
             )
         })
         .collect();
-    predict_frag_values_memo(frag_model, &feats)
+    let rows: Vec<&[f32]> = feats.iter().map(|f| f.as_slice()).collect();
+    let mut raw = vec![0.0f32; rows.len()];
+    frag_model.predict_value_batch(&rows, &mut raw);
+    raw
 }
 
 /// Linear intensities from the raw values of [`predict_frag_raw`].
@@ -50,52 +53,6 @@ pub fn frag_intensities_from_raw(raw: &[f32]) -> Vec<f64> {
             v.clamp(-LOG_INTENSITY_CLAMP, LOG_INTENSITY_CLAMP).exp()
         })
         .collect()
-}
-
-type FragRowKey = [u32; crate::features::fragment::N_FRAG_FEATURES];
-
-const FRAG_MEMO_CAP: usize = 1 << 17;
-
-thread_local! {
-    static FRAG_MEMO: std::cell::RefCell<(usize, rustc_hash::FxHashMap<FragRowKey, f32>)> =
-        std::cell::RefCell::new((0, rustc_hash::FxHashMap::default()));
-}
-
-fn predict_frag_values_memo(
-    frag_model: &GbdtPeakModel,
-    feats: &[[f32; crate::features::fragment::N_FRAG_FEATURES]],
-) -> Vec<f32> {
-    let model_id = frag_model.trees.as_ptr() as usize ^ frag_model.trees.len().rotate_left(48);
-    let key =
-        |f: &[f32; crate::features::fragment::N_FRAG_FEATURES]| -> FragRowKey { f.map(f32::to_bits) };
-    FRAG_MEMO.with(|cell| {
-        let mut memo = cell.borrow_mut();
-        if memo.0 != model_id {
-            memo.0 = model_id;
-            memo.1.clear();
-        }
-        let mut out = vec![0.0f32; feats.len()];
-        let mut miss_idx: Vec<usize> = Vec::new();
-        for (i, f) in feats.iter().enumerate() {
-            match memo.1.get(&key(f)) {
-                Some(&v) => out[i] = v,
-                None => miss_idx.push(i),
-            }
-        }
-        if !miss_idx.is_empty() {
-            let rows: Vec<&[f32]> = miss_idx.iter().map(|&i| feats[i].as_slice()).collect();
-            let mut raw = vec![0.0f32; rows.len()];
-            frag_model.predict_value_batch(&rows, &mut raw);
-            if memo.1.len() + miss_idx.len() > FRAG_MEMO_CAP {
-                memo.1.clear();
-            }
-            for (&i, &v) in miss_idx.iter().zip(&raw) {
-                out[i] = v;
-                memo.1.insert(key(&feats[i]), v);
-            }
-        }
-        out
-    })
 }
 
 #[inline]

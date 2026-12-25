@@ -15,8 +15,8 @@ use quant::isobaric::Plex;
 use rayon::prelude::*;
 
 use super::{
-    feature_record, read_run_table, run_design, study_meta, study_rows, Pooled, RunRow, RunTable,
-    StudyCounts,
+    feature_record, read_run_table, run_design, study_meta, study_rows, Fallback, Pooled, RunRow,
+    RunTable, StudyCounts, StudyGroups,
 };
 use crate::quant::{GroupTally, ProteinGroups};
 use crate::sdrf::IsobaricDesign;
@@ -41,6 +41,8 @@ pub(super) struct StudyJoin<'a> {
     pub pooled: HashMap<u128, Pooled>,
     pub writer: Option<(TmtStudyWriter, TmtStudyLayout, String)>,
     pub features: Option<(FeatureParquetWriter, PathBuf)>,
+    pub how: &'a StudyGroups,
+    pub fallback: Option<Fallback>,
     pub tally: GroupTally,
     pub counts: StudyCounts,
     pub runs: Vec<String>,
@@ -222,6 +224,7 @@ impl StudyJoin<'_> {
             rows,
             &mut self.pooled,
             self.groups,
+            self.fallback.as_ref(),
             &mut self.tally,
             &mut self.counts,
         )?;
@@ -280,7 +283,7 @@ impl StudyJoin<'_> {
     ) -> Result<Vec<FeatureRecord>, String> {
         let built: Vec<Option<FeatureRecord>> = rows
             .par_iter()
-            .filter(|r| r.group.is_some())
+            .filter(|r| r.group.is_some() || self.how.keep_ungrouped)
             .map(|r| feature_record(r, plex, 0))
             .collect();
         let mut recs = Vec::with_capacity(built.len());

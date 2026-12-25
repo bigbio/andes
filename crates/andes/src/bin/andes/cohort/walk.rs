@@ -4,8 +4,10 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::Path;
 
+use super::stage::fingerprint;
 use super::units::{marker, Unit, UnitKind};
 use super::Plan;
+use crate::config::RunConfig;
 
 /// What happened to a unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,22 +24,24 @@ pub(crate) struct Summary {
 }
 
 /// Call `exec` for each unit of the plan, each after the units it needs. A unit of a group
-/// stage is kept, and `exec` not called, when its marker and outputs are there and no unit it
-/// needs ran in this walk; every search is passed to `exec`, which decides whether its run is
-/// current. When a unit ran, the markers of the units that need it, directly or through
-/// others, are removed, so that a walk stopped before they ran again does not keep them. The
-/// first error stops the walk.
+/// stage is kept, and `exec` not called, when its marker holds its [`fingerprint`] in this
+/// plan, its outputs are there and no unit it needs ran in this walk; every search is passed
+/// to `exec`, which decides whether its run is current. When a unit ran, the markers of the
+/// units that need it, directly or through others, are removed, so that a walk stopped before
+/// they ran again does not keep them. The first error stops the walk.
 pub(crate) fn walk(
     plan: &Plan,
     root: &Path,
     mut exec: impl FnMut(&Unit) -> Result<Outcome, Box<dyn Error>>,
 ) -> Result<Summary, Box<dyn Error>> {
+    let cfg = RunConfig::load(&plan.config)?;
     let mut summary = Summary::default();
     let mut ran: BTreeSet<&str> = BTreeSet::new();
     for unit in order(&plan.units)? {
         let current = unit.kind != UnitKind::Search
             && !unit.needs.iter().any(|n| ran.contains(n.as_str()))
-            && finished(unit, root);
+            && finished(unit, root)
+            && unchanged(plan, unit, root, &cfg)?;
         let outcome = if current { Outcome::Kept } else { exec(unit)? };
         match outcome {
             Outcome::Kept => {
@@ -94,6 +98,26 @@ fn finished(unit: &Unit, root: &Path) -> bool {
             .iter()
             .filter(|o| **o != mark)
             .all(|o| std::fs::metadata(root.join(o)).is_ok_and(|m| m.is_dir() || m.len() > 0))
+}
+
+fn unchanged(
+    plan: &Plan,
+    unit: &Unit,
+    root: &Path,
+    cfg: &RunConfig,
+) -> Result<bool, Box<dyn Error>> {
+    let done = root.join(marker(&unit.id));
+    let made_from = std::fs::read_to_string(&done)
+        .map_err(|e| format!("cannot read {}: {e}", done.display()))?;
+    let same = made_from == fingerprint(plan, unit, root, cfg)?;
+    if !same {
+        log::info!(
+            target: "cohort",
+            "{}: its marker does not match the plan's inputs and settings; running it again",
+            unit.id
+        );
+    }
+    Ok(same)
 }
 
 /// The units, each after the units it needs, otherwise in plan order.

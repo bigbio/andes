@@ -47,34 +47,25 @@ fn substitutions(a: &[u8], b: &[u8]) -> usize {
     a.iter().zip(b).filter(|(x, y)| x != y).count()
 }
 
-/// For each of `peptides` (folded), the accessions of the proteins of the FASTA file `db`
-/// holding a near-copy of it, as [`near_copies_in`]. The records are read one at a time, in
-/// file order; a record without an accession, or one `is_decoy` marks by its accession (the
-/// search's `--decoy-prefix` and `--decoy-suffix`), holds no copy.
+/// For each of `peptides` (folded), the accessions of the proteins of the database `db`, read as
+/// a search reads it, holding a near-copy of it, as [`near_copies_in`]. A protein `is_decoy`
+/// marks by its accession (the search's `--decoy-prefix` and `--decoy-suffix`) holds no copy, nor
+/// does a variant or chain entry of a PEFF file, which repeats its protein.
 pub(crate) fn near_copies(
     db: &Path,
     peptides: &[Vec<u8>],
     cap: usize,
     is_decoy: impl Fn(&str) -> bool,
 ) -> Result<Vec<Vec<String>>, String> {
-    let text =
-        std::fs::read_to_string(db).map_err(|e| format!("cannot read {}: {e}", db.display()))?;
-    let mut lines = text.lines().peekable();
-    let records = std::iter::from_fn(move || {
-        while let Some(line) = lines.next() {
-            let Some(h) = line.strip_prefix('>') else {
-                continue;
-            };
-            let mut seq = Vec::new();
-            while let Some(l) = lines.next_if(|l| !l.starts_with('>')) {
-                seq.extend_from_slice(l.trim().as_bytes());
-            }
-            return Some((h.split_whitespace().next().unwrap_or(""), seq));
-        }
-        None
-    });
+    let loaded = input::load_protein_database(db, &input::UniProtOptions::default())
+        .map_err(|e| format!("{}: {e}", db.display()))?;
+    let targets = loaded
+        .db
+        .proteins
+        .iter()
+        .filter(|p| p.entry_kind() == model::EntryKind::Reference && !is_decoy(&p.accession));
     Ok(near_copies_in(
-        records.filter(|(a, _)| !a.is_empty() && !is_decoy(a)),
+        targets.map(|p| (&p.accession, &p.sequence)),
         peptides,
         cap,
     ))
@@ -197,19 +188,10 @@ mod tests {
     fn a_fasta_gives_the_copies_of_its_records_held_in_memory_in_file_order() {
         let t = tempfile::tempdir().unwrap();
         let db = t.path().join("db.fasta");
-        std::fs::write(
-            &db,
-            "AKTLDEAGHSKR\n>\nAKTLDEAGHSKR\n>P1 one\nMKTLDEA\nGHSKR\n>P2 two\nAKTIDEAGNSKR\n",
-        )
-        .unwrap();
+        std::fs::write(&db, ">P1 one\nMKTLDEA\nGHSKR\n>P2 two\nAKTIDEAGNSKR\n").unwrap();
         let peptides = [b"TLDEAGHSK".to_vec()];
         let hits = near_copies(&db, &peptides, 8, |_| false).unwrap();
-        assert_eq!(
-            hits[0],
-            ["P1", "P2"],
-            "a line before the first header and a record without an accession add nothing; a \
-             copy across a line break is found"
-        );
+        assert_eq!(hits[0], ["P1", "P2"], "a copy across a line break is found");
         let in_memory = [
             ("P1", b"MKTLDEAGHSKR".as_slice()),
             ("P2", b"AKTIDEAGNSKR".as_slice()),
@@ -219,6 +201,59 @@ mod tests {
             near_copies(&db, &peptides, 1, |_| false).unwrap()[0],
             ["P1"]
         );
+    }
+
+    #[test]
+    fn every_database_format_a_search_reads_gives_the_same_copies() {
+        let t = tempfile::tempdir().unwrap();
+        let fasta =
+            ">sp|P00001|ONE_HUMAN One\nMKTLDEAGHSKR\n>sp|P00002|TWO_HUMAN Two\nAKTIDEAGNSKR\n";
+        let peff = ">sp|P00001|ONE_HUMAN \\PName=One \\VariantSimple=(2|R) \
+                    \\Processed=(3|12|PEFF:0001022|mature protein)\nMKTLDEAGHSKR\n\
+                    >sp|P00002|TWO_HUMAN \\PName=Two\nAKTIDEAGNSKR\n";
+        let gz = |text: &str| {
+            let mut w = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            std::io::Write::write_all(&mut w, text.as_bytes()).unwrap();
+            w.finish().unwrap()
+        };
+        let xml = [
+            ("P00001", "ONE_HUMAN", "MKTLDEAGHSKR"),
+            ("P00002", "TWO_HUMAN", "AKTIDEAGNSKR"),
+        ]
+        .map(|(accession, name, sequence)| {
+            format!(
+                "<entry dataset=\"Swiss-Prot\"><accession>{accession}</accession>\
+                     <name>{name}</name><sequence length=\"12\">{sequence}</sequence></entry>"
+            )
+        })
+        .concat();
+        let xml = format!("<uniprot>{xml}</uniprot>");
+        let databases = [
+            ("db.fasta", fasta.into()),
+            ("db.fasta.gz", gz(fasta)),
+            ("db.xml", xml.clone().into_bytes()),
+            ("db.xml.gz", gz(&xml)),
+            ("db.peff", peff.into()),
+        ];
+        for (name, bytes) in databases {
+            let db = t.path().join(name);
+            std::fs::write(&db, bytes).unwrap();
+            let hits = near_copies(&db, &[b"TLDEAGHSK".to_vec()], 8, |_| false).unwrap();
+            assert_eq!(
+                hits,
+                [["sp|P00001|ONE_HUMAN", "sp|P00002|TWO_HUMAN"]],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_the_search_refuses_is_an_error_naming_the_database() {
+        let t = tempfile::tempdir().unwrap();
+        let db = t.path().join("db.fasta");
+        std::fs::write(&db, "AKTLDEAGHSKR\n>P1 one\nMKTLDEAGHSKR\n").unwrap();
+        let e = near_copies(&db, &[b"TLDEAGHSK".to_vec()], 8, |_| false).unwrap_err();
+        assert!(e.contains("db.fasta"), "{e}");
     }
 
     #[test]

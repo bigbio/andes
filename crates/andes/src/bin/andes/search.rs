@@ -37,7 +37,7 @@ use outputs::{
 };
 use rescored::{refine_rescored, RescoredInputs};
 pub(crate) use rescoring::engine_memory;
-pub(crate) use resolve::{check_decoy_digest, check_open_search};
+pub(crate) use resolve::{check_decoy_digest, check_open_search, isobaric_label_of_plex};
 use resolve::{
     check_flag_combinations, detect_inputs, load_search_database, log_resolved_parameters,
     prepare_run, resolve_scoring_model, resolve_search_params, ResolvedSearch, RunInputs, RunPaths,
@@ -94,6 +94,7 @@ pub(crate) fn run(
         mono_params,
         restricted_site_masses,
         fixed_terminal_mods,
+        top_n,
     } = resolve_search_params(&cli, aa, &inputs, &model, &db, standalone)?;
     apply_stage(&cli, &mut params);
     log_resolved_parameters(&cli, &inputs, &model, &db, &params);
@@ -290,6 +291,7 @@ pub(crate) fn run(
         output_pin_path,
         report_base,
         params,
+        top_n,
         restricted_site_masses,
         fixed_terminal_mods,
         scorer: &model.scorer,

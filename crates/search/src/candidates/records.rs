@@ -402,7 +402,7 @@ impl MmapCandidateIndex {
             ));
         }
         let data_len = byte_len - INDEX_HEADER_SIZE;
-        if data_len % INDEX_RECORD_SIZE != 0 {
+        if !data_len.is_multiple_of(INDEX_RECORD_SIZE) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("index payload {data_len} is not a multiple of {INDEX_RECORD_SIZE} bytes"),
@@ -604,11 +604,10 @@ mod tests {
             "payload is not a multiple of {INDEX_RECORD_SIZE} bytes"
         );
         payload
-            .chunks_exact(INDEX_RECORD_SIZE)
-            .map(|chunk| {
-                let arr: &[u8; INDEX_RECORD_SIZE] = chunk.try_into().unwrap();
-                IndexRecord::from_bytes(arr)
-            })
+            .as_chunks::<INDEX_RECORD_SIZE>()
+            .0
+            .iter()
+            .map(IndexRecord::from_bytes)
             .collect()
     }
 

@@ -89,7 +89,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--max-length` (advanced) | count | `50` | — | Longest peptide, in residues | `Java -maxLength 40` |
 | `--max-mods` (advanced) | count | `3` | — | Variable modifications per peptide | — |
 | `--min-peaks` (advanced) | count | `10` | — | Fewest peaks of a scored MS2 spectrum; spectra with fewer are skipped | `Java -minNumPeaks 10` |
-| `--top-n` (advanced) | count | `10` | — | PSMs kept per spectrum | `Java -n 10` |
+| `--top-n` (advanced) | count | *(2 with high-resolution MS2, 10 with low-resolution)* | — | PSMs kept per spectrum [default: 2 with high-resolution MS2, 10 with low-resolution] The MS2 resolution is the one detected in the first spectrum file. --dia, --chimeric, --strategy open and a chemistry stage keep 10. | `Java -n 10` |
 
 ### Database variants
 
@@ -1791,26 +1791,41 @@ shares (database, charge, decoys, FDR).
   file those name (the database, a model; each by path, size and modification time, the
   database the search reads by its real path, links resolved) and the
   outputs its group reads are unchanged, so a rerun searches only new, failed or changed runs;
-  adding a project to the `cohort` section does not search the others again. It runs the `xl-fdr` stage; the other
-  stages are not run yet and are named in a warning. A relative path in the config (the
+  adding a project to the `cohort` section does not search the others again. A finished group
+  stage is kept while its outputs are there and its marker, which records what it was made
+  from, matches the plan: its command lines (the enzyme, modifications and thresholds among
+  them), the files the units it needs left it (a search's PIN or CSM table, an earlier stage's
+  outputs; each by size and modification time), `cohort.candidate_fdr` and each run's project,
+  class and modifications for the cohort FDR, and each SDRF (path, size, modification time)
+  for a TMT finalize. The config, the database and the SDRFs are recorded by their real path,
+  links resolved. So excluding a project, correcting a sample in an SDRF or changing
+  `cohort.candidate_fdr` runs again the stages the change reaches, and no search. A relative
+  path in the config (the
   database, a model, `data_dir`, an SDRF) is read from the config file's folder, and every
   search runs in that folder, so `andes cohort run sub/cohort.yaml` reads the same files as
   `cd sub && andes cohort run cohort.yaml`.
 - `andes cohort stage --plan plan.json --unit <ID> [--root DIR] [--threads N] [--config
   CONFIG] [--database FASTA] [--sdrf PROJECT=SDRF ...]` runs one
-  group unit of the plan (`rescore:<group>`, `tmt-finalize:<group>`, `library:<group>`,
+  group unit of the plan (`rescore:<group>`, `rescore:<group>.<project>`,
+  `cohort-fdr:<group>`, `tmt-finalize:<group>`, `library:<group>`,
   `extract:<group>:<run>`, `lfq-finalize:<group>`, `inference:<group>`, `xl-fdr:<group>`),
-  the unit a pipeline runs once all the units it needs have their marker
-  `<root>/.done/<id>`. It refuses to run while one of them is missing or left a missing or
-  empty output, and names it. The unit's commands get the database of its runs (their
+  the unit a pipeline runs once all the units it needs have their marker below
+  `<root>/.done/`, one folder per part of the id (`extract:lfq:A.r1` is
+  `.done/extract/lfq/A.r1`). It refuses to run while one of them is missing or left a missing or
+  empty output, and names it; whether they finished with this plan's runs and settings is
+  checked by `cohort run` only. The unit's commands get the database of its runs (their
   `--database`, else the config's), the config the plan was made from, and, for finalize
-  and inference, the group's one `--enzyme` and the union of its runs' `--fixed-mods` and
-  `--variable-mods`. Rescoring over several runs reads their PINs pooled under one header.
+  and inference, the group's one `--enzyme` and its modification lists (see Groups).
+  Rescoring over several runs reads their PINs pooled under one header.
   A TMT group's finalize reads `<group>.sdrf.tsv`, its projects' SDRFs merged (columns by
   name and occurrence, `not available` where a project lacks one, every row kept, the
-  modification-parameter columns left out, data files named as the runs were staged). Each
-  unit's output goes to `<root>/groups/<group>/logs/<id>.log`; its marker is written last,
-  only when every command succeeded. `--root` (default: the plan's `output_dir`) may be
+  modification-parameter columns left out, data files named as the runs were staged). Its
+  last column, `comment[cohort project]`, names each row's project, so two projects that
+  measured the same labelled samples (a proteome and its phosphoproteome) are separate
+  plexes. Each unit's output goes to `<root>/groups/<group>/logs/<id>.log`; its marker is written last,
+  only when every command succeeded. A unit that runs again first removes the markers of the
+  units that need it, directly or through others, so `andes cohort run` runs those again too.
+  `--root` (default: the plan's `output_dir`) may be
   relative; it is made absolute first. `--config` gives the config in place of the one the
   plan records; the unit's commands run in its folder (the link itself, when it is a link,
   is kept), so a pipeline task that stages the config runs them in its own folder.
@@ -1824,7 +1839,7 @@ shares (database, charge, decoys, FDR).
   paths are read.
 - `andes cohort search --plan plan.json --run <RUN> [--root DIR] [--threads N] [--config
   CONFIG] [--spectrum FILE] [--database FASTA]` searches one run of the plan into `<root>/runs/<run>/`, unless
-  its search is unchanged (as in `cohort run`), and writes the marker `<root>/.done/search:<run>`.
+  its search is unchanged (as in `cohort run`), and writes the marker `<root>/.done/search/<run>`.
   `--spectrum` searches the given file in place of the plan's `file` (a copy a pipeline staged
   into its task folder); it is linked into the run folder as `stage_as`. `--config` is read as
   for `cohort stage`, and the search runs in its folder. `--database` searches the given
@@ -1845,13 +1860,14 @@ shares (database, charge, decoys, FDR).
   `Name (sites)` labels, wherever they are set: an override, the config's
   `search.fixed_mods` / `search.variable_mods` (a map item as its name, else its mass, and its
   sites), the SDRF, else the search defaults (`Carbamidomethyl (C)`; `Oxidation (M)`,
-  `Acetyl (Protein N-term)`). Readers of the plan take the modifications from `mods`, never
+  `Acetyl (Protein N-term)`). A `tmt` run without a fixed list also has the tag the search
+  then adds, on K and the peptide N-terminus. Readers of the plan take the modifications from `mods`, never
   from `args`. A modification list is split at the commas outside parentheses, with or
   without a space after them, as `--fixed-mods` reads it.
   The plan adds to every run `--index-cache-dir` (`cohort.index_cache_dir`, default `index`
   in the output folder; none when only the config's `search.index_cache_dir` is set) and
-  `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` and
-  `label` run `--quant-dir groups/<group>/quant`.
+  `--predict rt,ms2` (none when the config sets `rescoring.predict`), and to every `lfq` run
+  `--quant-dir groups/<group>/quant`.
 - **Paths.** A run's `dir`, a group's `dir` and `inputs`, and relative `--quant-dir` and
   `--index-cache-dir` values in `args` are relative to the plan's `output_dir`.
 - **Files.** Each name in `comment[data file]` is found below `data_dir`, or else a converted
@@ -1868,43 +1884,86 @@ shares (database, charge, decoys, FDR).
   folder, so its stem, the PIN `SpecId` prefix, is unique across projects. Two files with one
   run name are an error naming the projects of both, and so is a name that is not a single file name (a project with a
   path separator).
-- **Quantification.** A config `quant` section that sets `tmt`, `lfq` or `label` decides the
-  kind of data (`tmt` before `label` before `lfq: true`; `lfq: false` alone is `dda`), as it
-  wins over the SDRF in `--sdrf`; the runner's `--config` applies it, so it is not in `args`.
-  A label column it overrules with another kind is a warning. Without it, the label column
-  decides (`--lfq`, `--tmt <plex>` or `--label` in `args`).
+- **Quantification.** A config `quant` section that sets `tmt` or `lfq` decides the kind of
+  data (`tmt` before `lfq: true`; `lfq: false` alone is `dda`), as it wins over the SDRF in
+  `--sdrf`; the runner's `--config` applies it, so it is not in `args`. A label column it
+  overrules with another kind is a warning. Without it, the label column decides (`--lfq` or
+  `--tmt <plex>` in `args`). SILAC and dimethyl channels, in the label column or as
+  `quant.label`, are an error: a cohort makes no label ratios. Search such a project by
+  itself with `--rescore`, or exclude it.
 - **Linked folders.** Symbolic links to folders below `data_dir` are followed; each folder is
   listed once under its real path, so a link loop ends, and a file reached through a link
   belongs to the project folder it really sits in.
 - **Groups.** A cohort is one integrated analysis: runs share a group, and later one FDR,
-  when they share the kind of data (`dda`, `lfq`, `tmt`, `label`, `xl`), and the group is
+  when they share the kind of data (`dda`, `lfq`, `tmt`, `xl`), and the group is
   named after it. The modifications, crosslinker, tolerance and instrument set each run's
   search, not its group, so projects with different settings are pooled; the group's last
-  stage (`tmt-finalize`, `lfq-finalize` or `inference`) reads the union of its runs' fixed and
-  of their variable modifications, sorted; a modification variable in any run is left out of
-  the fixed union (a TMT tag fixed on K in proteome projects and variable in GG or acetyl
-  projects is variable for the group). The runs of such a group must share one enzyme,
+  stage (`tmt-finalize`, `lfq-finalize` or `inference`) reads the union of its runs' variable
+  modifications and the union of their fixed ones, sorted. A site that a variable
+  modification of that list modifies is left out of the fixed union, whatever the two
+  modifications are (a TMT tag fixed on K in proteome projects and variable in GG or acetyl
+  projects is variable for the group). While any run takes its variable modifications from
+  the config, the stage does too, since only the config restricts a modification to annotated
+  sites (`restrict_to: annotated`); the restriction then holds for every project of the
+  group. A fixed modification that the config gives by mass reaches the stage only when no
+  project has its own fixed list. The runs of such a group must share one enzyme,
   which sets the digestion of protein inference: two enzymes in one group are an error naming
   each project's (set `cohort.overrides` or exclude a project). Each group lists the stages
   it runs after the searches: `rescore > inference` (`dda`), `rescore > tmt-finalize`
-  (`tmt`), `rescore > library > extract > lfq-finalize` (`lfq`, `label`); `xl-fdr` for
+  (`tmt`), `rescore > library > extract > lfq-finalize` (`lfq`); `xl-fdr` for
   crosslinking.
 - **Units.** The plan's `units` list every step for a pipeline to schedule: `search:<run>`
   per run, then per group `rescore:<group>`, `library:<group>`, `extract:<group>:<run>`
   (per run), `tmt-finalize:<group>`, `lfq-finalize:<group>`, `inference:<group>` or
   `xl-fdr:<group>`, in an order where each comes after the units in its `needs`. Each unit
   gives its `kind`, `group`, `run` (searches and extracts), `outputs` relative to
-  `output_dir`, ending with the marker `.done/<id>` it writes when it finishes, and the
+  `output_dir`, ending with the marker it writes when it finishes, and the
   `size` (`threads`, `memory_gb`) of a first attempt; a group's last stage also gives the
-  `args` (enzyme, modification union) the unit runner passes. A group's rescoring asks for a quarter
+  `args` (enzyme, modifications) the unit runner passes. A group's rescoring asks for a quarter
   of the size of its runs' spectrum files (a missing file counts as empty), at least 32 GB
   and at most 480 GB.
+- **Thresholds.** A group stage applies the thresholds the config sets, and its command's
+  default for a key left out: `rescoring.psm_fdr`, `rescoring.proteoform_fdr` and
+  `rescoring.protein_fdr` in `tmt-finalize`, `lfq-finalize` and `inference`;
+  `rescoring.psm_fdr` also in `library` and in the summary of `cohort-fdr`; `rescoring.pep`
+  in `library` and `tmt-finalize`; `quant.mbr_donor_fdr` in `library`; `quant.lfq_tol`, which
+  must be in ppm, in `extract`; `quant.quant_fdr` and `quant.quant_transfer_fdr` in
+  `lfq-finalize`. These keys are outside the `cohort` section, so changing one also searches
+  every run again.
+- **FDR mode.** `cohort.fdr: pooled` (the default) rescores each group's runs together, as
+  above. `cohort.fdr: dataset`, for `tmt` groups only, rescores each project of the group on
+  its own (`rescore:<group>.<project>`, outputs in `groups/<group>/<project>/`) and keeps its
+  PSMs at their own q <= `cohort.candidate_fdr` (default 0.05, above 0 and at most 1) as
+  candidates, targets and decoys alike. `cohort-fdr:<group>` (`andes cohort fdr`) then gives
+  each candidate peptidoform one q across the projects, per fraction class and per
+  subgroup (carrying the class modification or not): the best PEP of each peptidoform,
+  isobaric labels left out and I read as L, ranked with target-decoy competition, q =
+  (decoys + 1) / targets, made monotone. A project's fraction class is `phospho` (Phospho,
+  Unimod 21, variable on S/T/Y), `acetyl` (Acetyl on K), `ubiquityl` (GlyGly on K) or
+  `global`, from its variable modifications; `ptyr` and any other choice are set with
+  `cohort.overrides` `class`, and two classes in one project are an error. The peptidoforms
+  are read from the modifications in the plan's `mods`, with their Unimod masses. A
+  modification to which the config gives another mass, or only a mass, is an error in this
+  mode, and so is a `strategy` with a `chemistry` stage, which finds others. Each project's
+  rows are written again as `<project>.cohort.target.psms.txt` and `.cohort.decoy.psms.txt`
+  with q = the larger of its own q and its peptidoform's and score = -log10(PEP), and
+  `groups/<group>/<group>.cohort.fdr.tsv` counts the target and decoy peptidoforms per
+  subgroup, and those accepted at q <= `rescoring.psm_fdr` (default 0.01). A subgroup with fewer than 100 decoy
+  peptidoforms is a warning. `tmt-finalize:<group>` (`andes cohort finalize`) infers the
+  protein groups once, from the cohort files of the group's `global` projects (a dataset
+  group needs at least one), and writes each project's TMT study and QPX views in
+  `groups/<group>/<project>/` against those groups: a row whose sequence is in no group at the
+  cut takes the passing group of one of its proteins, matched on the whole identifier (not
+  unique, so it adds nothing to protein quantities), a row in no group is kept in the
+  feature view without one, and every project's pg view lists the same groups.
 - **Checks.** SDRF rows whose `comment[proteomics data acquisition method]` is data-independent
   acquisition or one of its sub-methods (diaPASEF, SWATH MS, MSE, HDMSE, PAcIFIC, all-ion
   fragmentation, SONAR) are an error, one per SDRF settings group, and so is a config that
   sets `search.dia: true`, once per project (analyse DIA projects with quantmsdiann). Unreadable SDRFs, rows with too few fields, unknown proteases, modifications or
   crosslinker accessions, a key given twice in one cell, overrides or exclusions naming a
-  project not listed, invalid override values or SDRF precursor tolerances, duplicate run names
+  project not listed, invalid override values or SDRF precursor tolerances, SILAC or dimethyl
+  channels, a `quant.lfq_tol` in Da with an `lfq` group, a `rescoring.psm_fdr` above
+  `cohort.candidate_fdr` or a `chemistry` stage with `fdr: dataset`, duplicate run names
   and empty data files (an interrupted download) are errors; every missing data file is listed; an SDRF that splits into several settings groups,
   or that gives no precursor tolerance, is a warning.
 
@@ -1940,7 +1999,11 @@ were searched with `--rescore`; its link classes, and so its q-values, are only 
 `--database`. A `--rescore` search also writes `inter_ambiguous` for its near-copy
 inter-links, split against that search's own proteins. With `--database` the stage reads these rows as `inter` and makes
 its own split from the database, so a CSM lands in the same class however its run was
-searched. Without `--database` it cannot check near-copies: the rows a `--rescore` search wrote
+searched. It reads the database in every format a search reads (FASTA, PEFF or UniProt XML,
+gzipped or not), but does not check the variant, isoform and chain entries that a PEFF file,
+`--uniprot-variants`, `--uniprot-isoforms`, `--uniprot-chains` or `--annotations` add to a
+search.
+Without `--database` it cannot check near-copies: the rows a `--rescore` search wrote
 as `inter_ambiguous` keep that class, as in that search's own output, and the inter-links of
 runs searched without `--rescore` stay `inter`, unchecked; the log says how many rows kept the
 search's flag. As in a search, the decoy proteins of `--database` hold no near-copy: those its
@@ -2966,6 +3029,7 @@ window. The `Fragment error:` line at the start of each run prints it.
   Final precursor tolerance : Symmetric(10.0 ppm) (calibration: Auto)
   Final fragment tolerance  : 20 ppm (retrieval and model features); 11.4 ppm (PIN match features, measured)
   Node-score bin width      : 0.231 Da (model rank tables, nominal fragment masses)
+  PSMs kept per spectrum    : 2
   Spectra with a match      : 48210
   Rank-1 PSMs (pre-FDR)     : 31204 target, 17006 decoy
   PTM report (rank-1 target PSMs carrying each modification):
@@ -3059,7 +3123,7 @@ major version marks an incompatible layout, a new minor version only adds column
 | `<stem>.label_proteins.tsv` (`--label`) | one per (protein group, run, channel other than the reference) with at least 2 peptide ratios | `protein_group lead filename channel channel_name log2_ratio log2_ratio_normalized ratio_count inferred_ratio_count`: the median of the peptides' log-ratios, each the median of its evidence (charges, channel rows) in `label.parquet`, as MaxQuant computes protein ratios; `log2_ratio_normalized` from the normalised evidence (`NA` below 2 peptides); `inferred_ratio_count` counts the peptides whose channel is only matched or transferred in the run. The group is the protein group at `--protein-fdr` when protein inference ran, else the peptide's accessions |
 | `<stem>.mbr.parquet` (`--mbr`, `andes quant finalize -o <stem>`) | one per (precursor, run) identified in or transferred into the run, every evidence type | `precursor_key run evidence_type quantity quantity_se quantity_normalized transfer_q quant_q apex_rt_s library_q claimed_by claim_dt_s claim_identified claim_co_apex claim_n_co_apex claim_n_identified_co_apex measurement_q transfer_pep` (the six `claim` columns: same-run claims on a transfer row, §10; null for identified rows); `quantity_normalized` is `quantity` with the run's level and RT-local offset removed (§10, null when the run is not normalised); `evidence_type` is `identified` (the run has a target PSM of the precursor at PSM q ≤ `--psm-fdr` and, with `--pep`, PEP ≤ `--pep`), `transfer_ms2` (transfer q ≤ `--quant-transfer-fdr`, and an MS2 scan of the run matches the precursor's library spectrum: at least 4 fragments at a spectral angle of at least 0.6), `transfer_ms1` (transfer q ≤ `--quant-transfer-fdr`, without that MS2 support), `shared_feature` (transfer q ≤ `--quant-transfer-fdr`, but the shipped classifier takes the row's MS1 feature for another compound's, or a co-eluting identified ion's isotope peak is at least as high as the row's own on one of its used traces, §10; quantity kept, in this table only) or `below_threshold` (quantity kept, as censored; in this table only); `quant_q` is the quality q-value of the row's MS1 feature against its decoys (the identified-row estimate for identified rows; for an accepted transfer the larger of `transfer_q` and `measurement_q`, §10; `transfer_q` for a transfer below the threshold); `measurement_q` is, for an accepted transfer (`transfer_ms2`, `transfer_ms1`, `shared_feature`), the running mean of its probability of a wrong measurement (§10), null for every other row; `transfer_pep` is, for a transfer row (accepted or not), its posterior error probability at its transfer score (§10), null for identified rows; `transfer_q`, `quant_q`, `measurement_q`, `transfer_pep` and `library_q` are internal quant-quality values, not identification FDR; text columns are strings, the others float64, null for missing values, including the quantity of a row whose MS1 fit found no signal (its intensity list in the feature parquet is empty). Precursors that fail the library entry gate have no rows |
 | `<stem>.mbr_validation.parquet` | one | counts are uint64, thresholds and rates float64 (null when undefined): pseudo-transfer validation (identified pairs re-measured as transfers: acceptance rate `pseudo_acceptance_*`, wrong-peak rate; a later group of columns holds the pairs with a wrong measurement, a wrong peak or a fitted quantity more than a factor of 2 from the identified one, the peak alone where either fit has no positive quantity: `wrong_measurement`, `wrong_measurement_rate`, and among the accepted pairs `accepted_wrong_measurement_*`, `accepted_wrong_measurement_rate_*`) and accepted transfer counts for the pooled and per-decoy-family estimates, at q ≤ 0.01 (`_q01`) and at `--quant-transfer-fdr` (`_at_threshold`); then the identified-row threshold (`quant_feature_threshold`, always null) and the identified rows: all, with a `quant_q`, at `quant_q` ≤ 0.01, and `identified_below_threshold`; then the MS2 evidence of the transfer rows: per hypothesis (`ms2_target_*`, `ms2_mass_decoy_*`, `ms2_rt_decoy_*`) and for the pseudo-transfers (`ms2_pseudo_*`) the rows with MS2 evidence (`_rows`) and those an MS2 scan supports (`_supported`), and the accepted transfers reported as `transfer_ms2`; then, at q ≤ 0.01 and at `--quant-transfer-fdr`, the transfers the wrong-peak decoys alone would accept (`accepted_wrong_peak_only_*`) and the accepted decoy transfers per family (`accepted_mass_decoys_*`, `accepted_rt_decoys_*`, `accepted_identity_decoys_*`); then the target and identity-decoy library entries, the decoy transfers with a q-value per family, and the transfer targets not transferred because their entry's best donor PSM is above q 0.001 (`donor_gated`; counts the extracted rows only, so 0 when extract skipped those pairs, the default); last, at q ≤ 0.01 and at `--quant-transfer-fdr`, the share of false transfers among the accepted ones that each decoy family estimates (`mass_shift_error_*`, `rt_shift_error_*`: the family's accepted decoys divided by its scored decoys per scored transfer candidate, over the accepted transfers) |
-| `<dir>/quantms.feature.parquet` | one per feature (LFQ) or quantified PSM (isobaric) | the QPX feature view (`intensities` as `[{label, intensity}]` with `LFQ` or `TMT126`-style labels; `additional_intensities` with the raw/apex/isotope values; purity, cosine, q-values in `additional_scores`; `psm_ids` pointing at `psms.parquet` rows) |
+| `<dir>/quantms.feature.parquet` | one per feature (LFQ) or quantified PSM (isobaric) | the QPX feature view (`intensities` as `[{label, intensity}]` with `LFQ` or `TMT126`-style labels; `additional_intensities` with the raw/apex/isotope values; purity, cosine, q-values in `additional_scores`; `psm_ids` pointing at `psms.parquet` rows; QPX 1.4 footer with `feature_id` derived from `run_file_name, peptidoform, charge, rt, scan, observed_mz`, `identity_source` `derived`) |
 
 With `--mbr` (or `andes quant finalize --output-parquet <dir>`), `quantms.feature.parquet` holds
 one row per `identified`, `transfer_ms2` or `transfer_ms1` row of `<stem>.mbr.parquet` instead of the per-run
@@ -3215,7 +3279,7 @@ summary.
 
 ## 5. Building from source
 
-Rust **1.85+** (`rust-toolchain.toml` pins **1.87.0**).
+Rust **1.89+** (`rust-toolchain.toml` pins **1.99.1**).
 
 ```bash
 git clone https://github.com/bigbio/andes
@@ -3227,10 +3291,10 @@ cargo build --release
 **Native vendor formats** are feature-gated:
 
 ```bash
-# Thermo .raw — needs rustc >= 1.88 and, at run time, the .NET 8 runtime (point DOTNET_ROOT
+# Thermo .raw — needs rustc >= 1.89 and, at run time, the .NET 8 runtime (point DOTNET_ROOT
 # at an install that contains shared/Microsoft.NETCore.App, or "One of the dependent
 # libraries is missing" is the error you get).
-RUSTUP_TOOLCHAIN=stable cargo build --release -p andes --features thermo
+cargo build --release -p andes --features thermo
 
 # Bruker timsTOF .d — pure Rust, no vendor runtime
 cargo build --release -p andes --features timstof
@@ -3569,8 +3633,8 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
   results, `--database` and the search's database options) at `--protein-fdr`: `pg_accessions`,
   `anchor_protein`, `unique`, `pg_q_value`, empty when the peptide has no group at the cut.
 * **SDRF design** (`--sdrf`). Runs are matched by data file name. Per row: `plex` (the files
-  whose channels have the same samples and technical replicates, numbered in SDRF order),
-  `fraction`
+  whose channels have the same samples, technical replicates and `comment[cohort project]`,
+  the column `andes cohort` adds, numbered in SDRF order), `fraction`
   (`comment[fraction identifier]`), `instrument` (`comment[instrument]`), and per channel
   `sample_tmt_<ch>` (source name) and `role_tmt_<ch>`: `reference` when
   `characteristics[pooled sample]` is `pooled` or `SN=...` or `characteristics[biological
@@ -3676,7 +3740,7 @@ protein groups once over every run's PSMs, then:
   decoy groups at the cut, and `feature_counts` (features of the group's unique peptides, and
   all). `contaminant` is true for groups whose lead is a contaminant entry, so only groups that no target entry
   explains ([protein groups](#protein-groups-and-protein-fdr)); decoy groups follow the same rule.
-- **Default protein quantities** (QPX 1.1 flattened rows, footer `andes_protein_quant_version`
+- **Default protein quantities** (QPX 1.4 flattened rows, footer `andes_protein_quant_version`
   1.0). A group with quantified features has one row per quantification unit and label: the unit
   is a run with label `LFQ` (label-free), a run with one row per label (`--label` pairs), or a plex
   with one row per reporter channel, reference channels included (TMT study); `grouped_runs` lists
@@ -3691,9 +3755,10 @@ protein groups once over every run's PSMs, then:
   Values are the feature intensities as written: not normalised, not divided by the reference
   channels (label-free: the feature quantity, transfers included; TMT: the run tables' reporter
   intensities, raw or impurity-corrected as searched). `cv_params` gives `quantification_method`
-  `total_intensity` and `andes:group_id`. A group without a quantified feature keeps one
-  identification row (`label` and `intensity` null, `grouped_runs` every run). Rows are numbered
-  from 1 (`pg_id`); without quantities `pg_id` is the group id. Better protein quantities
+  `total_intensity` and `andes_group_id`. A group without a quantified feature keeps one
+  identification row (`label` and `intensity` null, `grouped_runs` every run). `pg_id` is
+  derived from `pg_accessions`, `grouped_runs` and `label` as QPX 1.4 specifies (footer
+  `identity_source` `derived`), so it is not a row number. Better protein quantities
   (reference ratios, normalisation, summarisation) are downstream, in mokume.
 - Each row of `quantms.feature.parquet` carries its peptide's group: `pg_accessions` (the group's
   accessions), `anchor_protein` (its lead), `unique` (false for a peptide another group also
@@ -4583,7 +4648,7 @@ here only where the value is a fixed choice rather than a documented option.
 | Variable mods per peptide | 3 | `andes/src/bin/andes/cli/options.rs` | combinatorial candidates | `--max-mods` | No recorded evidence |
 | Precursor charge range | 2..5 | `andes/src/bin/andes/cli/options.rs` | charges tried when the spectrum has none | `--charge` | No recorded evidence |
 | Isotope-error range | -1..2 | `search/src/params.rs:171` | precursor isotope offsets tried | `--isotope-error` | Inherited from the Java engine default (`-ti -1,2`); glyco narrows it to a window learned from MS1 |
-| PSMs kept per spectrum | 10 | `andes/src/bin/andes/cli/options.rs` | rows per spectrum in the PIN | `--top-n` | Inherited default; no recorded evidence |
+| PSMs kept per spectrum | 2 with high-resolution MS2; 10 with low-resolution MS2, `--dia`, `--chimeric`, `--strategy open` and a chemistry stage | `andes/src/bin/andes/search/resolve.rs` | rows per spectrum in the PIN | `--top-n` | Entrapment (peptide-level shuffle), native rescoring, three seeds, 10 vs 2 kept: high-resolution HCD (20 Orbitrap runs; TMTpro proteome and phospho fractions) and timsTOF DDA-PASEF PSMs at 1% FDR +0.7 to -1.2%, protein groups +0.2 to -0.4%, entrapment FDP not higher, search CPU -4 to -31%; ion-trap CID PSMs -1.4 to -4.1%. Accepted PSMs from rank 3 or lower at 10 kept: HCD 0.2-1.2%, timsTOF 1.9%, ion-trap CID 2.4-6.3% |
 | Minimum peaks | 10 | `andes/src/bin/andes/cli/options.rs` | spectra skipped | `--min-peaks` | Inherited default |
 | Precursor tolerance | 20 ppm | `andes/src/bin/andes/cli/options.rs` | candidate window | `--precursor-tol`, `--precursor-cal` | No recorded evidence for 20 |
 | Precursor calibration | off | `andes/src/bin/andes/cli/options.rs` | ppm shift pre-pass | `--precursor-cal` | Pre-pass cost 9-17% of the run on the benchmark sets (see [§1](#calibration-and-runtime)) |

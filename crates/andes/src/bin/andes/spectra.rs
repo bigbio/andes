@@ -39,14 +39,27 @@ pub(crate) fn spectrum_ext_lower(path: &std::path::Path) -> Option<String> {
         .map(|e| e.to_ascii_lowercase())
 }
 
-pub(crate) fn is_d_archive(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
+pub(crate) fn d_archive_run(name: &str) -> Option<&str> {
     let lower = name.to_ascii_lowercase();
     [".d.zip", ".d.tar", ".d.tar.gz", ".d.tgz", ".d.gz"]
         .iter()
-        .any(|s| lower.len() > s.len() && lower.ends_with(s))
+        .find_map(|s| lower.strip_suffix(s))
+        .and_then(|run| name.get(..run.len()))
+        .filter(|run| !run.is_empty())
+}
+
+pub(crate) fn is_d_archive(path: &Path) -> bool {
+    archive_run(path).is_some()
+}
+
+fn archive_run(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str().and_then(d_archive_run)
+}
+
+pub(crate) fn title_run(path: &Path) -> &str {
+    archive_run(path)
+        .or_else(|| path.file_stem()?.to_str())
+        .unwrap_or("spectrum")
 }
 
 pub(crate) fn is_wiff_path(path: &Path) -> bool {
@@ -738,7 +751,7 @@ fn dominant_activation(peeked: &[(String, Option<ActivationMethod>)]) -> Option<
             .filter(|(&m, _)| m != dominant)
             .map(|(&m, &n)| (m, n))
             .collect();
-        other_pairs.sort_by(|a, b| b.1.cmp(&a.1));
+        other_pairs.sort_by_key(|a| std::cmp::Reverse(a.1));
         let total: usize = counts.values().sum();
         let dominant_count = counts[&dominant];
         log::warn!(

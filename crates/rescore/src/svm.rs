@@ -27,7 +27,12 @@ const PAR_SORT_MIN: usize = 1 << 15;
 
 pub(crate) fn dot_row(x: &[f32], p: &[f64]) -> f64 {
     let mut acc = [0.0f64; LANES];
-    for (xc, pc) in x.chunks_exact(LANES).zip(p.chunks_exact(LANES)) {
+    for (xc, pc) in x
+        .as_chunks::<LANES>()
+        .0
+        .iter()
+        .zip(p.as_chunks::<LANES>().0)
+    {
         for l in 0..LANES {
             acc[l] += f64::from(xc[l]) * pc[l];
         }
@@ -37,7 +42,12 @@ pub(crate) fn dot_row(x: &[f32], p: &[f64]) -> f64 {
 
 pub(crate) fn axpy_row(a: f64, x: &[f32], r: &mut [f64]) {
     if a != 0.0 {
-        for (rc, xc) in r.chunks_exact_mut(LANES).zip(x.chunks_exact(LANES)) {
+        for (rc, xc) in r
+            .as_chunks_mut::<LANES>()
+            .0
+            .iter_mut()
+            .zip(x.as_chunks::<LANES>().0)
+        {
             for l in 0..LANES {
                 rc[l] += a * f64::from(xc[l]);
             }

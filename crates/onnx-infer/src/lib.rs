@@ -12,6 +12,7 @@ pub mod ccs;
 pub mod deeplc;
 pub mod ms2;
 pub mod ms2pip;
+pub mod novo;
 pub mod peptdeep;
 pub mod peptide;
 pub mod predictors;

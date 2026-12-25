@@ -140,7 +140,7 @@ impl RowCodec {
             *o = (raw[j] - lo) as u8;
         }
         let at = self.coded.len();
-        for (c, &j) in out[at..].chunks_exact_mut(4).zip(&self.plain) {
+        for (c, &j) in out[at..].as_chunks_mut::<4>().0.iter_mut().zip(&self.plain) {
             c.copy_from_slice(&normed[j].to_le_bytes());
         }
     }
@@ -151,7 +151,7 @@ impl RowCodec {
             row[j] = t[usize::from(b)];
         }
         let at = self.coded.len();
-        for (c, &j) in bytes[at..].chunks_exact(4).zip(&self.plain) {
+        for (c, &j) in bytes[at..].as_chunks::<4>().0.iter().zip(&self.plain) {
             row[j] = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
         }
     }

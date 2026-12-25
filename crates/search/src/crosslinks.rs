@@ -1042,7 +1042,6 @@ fn summarize_doublets(peaks: &[(f64, f32)], z: u8, cfg: &XlConfig) -> DoubletSum
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn search_spectrum(
     spec_idx: usize,
     spec: &Spectrum,

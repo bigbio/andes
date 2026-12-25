@@ -490,7 +490,7 @@ impl<'a> PreparedSearch<'a> {
                 }
             }
         }
-        tagged.sort_by(|a, b| (a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)));
+        tagged.sort_by_key(|a| (a.0, a.1, a.2, a.3));
         let mut mmap_cands: Vec<Candidate> = tagged.into_iter().map(|t| t.4).collect();
 
         relabel_collision_decoys_with(&mut mmap_cands, &self.target_bare_seqs);

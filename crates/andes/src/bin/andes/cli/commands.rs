@@ -293,7 +293,8 @@ pub(crate) enum CohortCommand {
     /// Each run's outputs go to <output_dir>/runs/<run>/, each group's to
     /// <output_dir>/groups/<group>/. A finished search is kept while its spectrum file, its
     /// settings, the files they name and its outputs are unchanged, so a rerun searches only
-    /// new, failed or changed runs.
+    /// new, failed or changed runs. A finished group stage is kept while its outputs are there
+    /// and its settings, its SDRFs and the files it reads from earlier units are unchanged.
     Run(CohortRunArgs),
     /// Search one run of a plan: the unit a pipeline runs once per run
     ///
@@ -305,9 +306,70 @@ pub(crate) enum CohortCommand {
     ///
     /// Checks that the units it needs have finished and left their outputs, runs the unit's
     /// andes commands with the flags the plan derives (database, enzyme and modifications
-    /// from the group's runs), each one's output in <root>/groups/<group>/logs/<unit>.log,
-    /// and, as its last step, writes the marker <root>/.done/<unit>.
+    /// from the group's runs, FDR and quantification thresholds from the config), each one's
+    /// output in <root>/groups/<group>/logs/<unit>.log, and, as its last step, writes the
+    /// unit's marker below <root>/.done/. The markers of the units that need it are removed.
     Stage(CohortStageArgs),
+    /// Peptide-level FDR of a `dataset` FDR group across its separately rescored projects
+    ///
+    /// Reads each project's rescored PSMs at its own q <= the plan's candidate_fdr, gives
+    /// every peptidoform (isobaric labels left out) a q per fraction class and per subgroup
+    /// (carrying the class modification or not) from target-decoy competition of the best
+    /// PEP across projects, and writes each project's
+    /// groups/<group>/<project>/<project>.cohort.{target,decoy}.psms.txt (score =
+    /// -log10(PEP), q-value = the larger of the PSM's own q and its peptidoform's) and
+    /// groups/<group>/<group>.cohort.fdr.tsv.
+    #[command(hide = true)]
+    Fdr(CohortFdrArgs),
+    /// Finalize every project of a `dataset` FDR group against one protein inference
+    ///
+    /// Infers the protein groups once from the cohort files of the group's proteome (global)
+    /// projects, then writes each project's TMT study table and QPX views under
+    /// groups/<group>/<project>/ against those groups: a row whose sequence is in no group
+    /// takes the passing group of one of its proteins (not unique), and a row in no group is
+    /// kept in the feature view without one.
+    #[command(hide = true)]
+    Finalize(Box<CohortFinalizeArgs>),
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct CohortFinalizeArgs {
+    /// The cohort's plan.json, written by `andes cohort plan`
+    #[arg(long, value_name = "PLAN_JSON")]
+    pub(crate) plan: PathBuf,
+    /// The group, as the plan names it
+    #[arg(long, value_name = "NAME")]
+    pub(crate) group: String,
+    /// The cohort root the plan's paths are relative to [default: the plan's output_dir]
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+    /// The protein database of the search, with its options (as for andes inference)
+    #[arg(long, value_name = "FILE")]
+    pub(crate) database: PathBuf,
+    #[command(flatten)]
+    pub(crate) proteins: ProteinArgs,
+    /// PEP threshold of a quantified PSM, applied with --psm-fdr [default: none]
+    #[arg(long = "pep", value_name = "PEP", value_parser = parse_unit_fraction)]
+    pub(crate) pep: Option<f64>,
+    /// Worker threads [default: the number of logical CPUs]
+    #[arg(long, value_name = "N")]
+    pub(crate) threads: Option<usize>,
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct CohortFdrArgs {
+    /// The cohort's plan.json, written by `andes cohort plan`
+    #[arg(long, value_name = "PLAN_JSON")]
+    pub(crate) plan: PathBuf,
+    /// The group, as the plan names it
+    #[arg(long, value_name = "NAME")]
+    pub(crate) group: String,
+    /// The cohort root the plan's paths are relative to [default: the plan's output_dir]
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<PathBuf>,
+    /// The q-value the summary counts accepted peptidoforms at
+    #[arg(long, value_name = "FDR", default_value = "0.01", value_parser = parse_unit_fraction)]
+    pub(crate) fdr: f64,
 }
 
 #[derive(clap::Args, Debug)]
@@ -408,10 +470,12 @@ pub(crate) struct CohortXlFdrArgs {
     /// table [default: the run name up to its first `.`]
     #[arg(long, value_name = "PLAN_JSON")]
     pub(crate) plan: Option<PathBuf>,
-    /// The database the runs searched; with it, inter-links whose peptide has a near-copy in
-    /// another protein are written as inter_ambiguous without a q-value (never accepted) and
-    /// inter-links are rescored. Without it inter-links are not checked, except that the rows
-    /// a --rescore search wrote as inter_ambiguous keep that class and get no q-value
+    /// The database the runs searched, in any format a search reads; with it, inter-links whose
+    /// peptide has a near-copy in another protein are written as inter_ambiguous without a
+    /// q-value (never accepted) and inter-links are rescored. Variant, isoform and chain
+    /// entries (of a PEFF file, --uniprot-variants and similar options) are not checked.
+    /// Without it inter-links are not checked, except that the rows a --rescore search wrote
+    /// as inter_ambiguous keep that class and get no q-value
     #[arg(long, value_name = "FASTA")]
     pub(crate) database: Option<PathBuf>,
     /// Accession prefix of the decoys in --database, as the search's --decoy-prefix: they
@@ -706,8 +770,8 @@ pub(crate) struct QuantFinalizeArgs {
     /// The runs are matched by data file name. A channel is a reference when
     /// characteristics[pooled sample] is pooled or SN=..., or characteristics[biological
     /// replicate] is pooled; blank when a characteristics cell, or the last word of the source
-    /// name, is blank or empty. A plex is the files whose channels have the same samples and
-    /// technical replicates.
+    /// name, is blank or empty. A plex is the files whose channels have the same samples,
+    /// technical replicates and comment[cohort project], which `andes cohort` adds.
     #[arg(long, value_name = "FILE", help_heading = H_ISOBARIC)]
     pub(crate) sdrf: Option<PathBuf>,
 

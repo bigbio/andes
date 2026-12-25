@@ -419,8 +419,8 @@ mod tests {
             rt: 10.0 + i as f64 * 0.1234567,
             precursor_mz: 500.0 + i as f64 * 1.000_123_456,
             charge: (i % 4) as u8,
-            isolation: (i % 3 != 0).then_some((500.0 + i as f64, 0.7, 0.65)),
-            faims_cv: (i % 2 == 0).then_some(-45.0),
+            isolation: (!i.is_multiple_of(3)).then_some((500.0 + i as f64, 0.7, 0.65)),
+            faims_cv: i.is_multiple_of(2).then_some(-45.0),
             peaks: (0..(i % 7))
                 .map(|k| (100.0 + k as f32 * 37.123_4, (k * i) as f32 + 0.5))
                 .collect(),

@@ -459,7 +459,7 @@ pub(crate) fn finalize_stream(
             let mut xs = Vec::new();
             let mut precursors = Vec::new();
             for r in rows {
-                if sample_hash(row_unit(r.precursor, r.run), w_seed) % w_stride != 0 {
+                if !sample_hash(row_unit(r.precursor, r.run), w_seed).is_multiple_of(w_stride) {
                     continue;
                 }
                 if let Some((y, x)) = pseudo_example(r, &ctx, &idx) {

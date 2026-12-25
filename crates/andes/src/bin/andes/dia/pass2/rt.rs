@@ -122,6 +122,10 @@ fn solve(mut a: [[f64; RT_TERMS]; RT_TERMS], mut b: [f64; RT_TERMS]) -> Option<[
         b.swap(c, p);
         for r in c + 1..RT_TERMS {
             let f = a[r][c] / a[c][c];
+            #[allow(
+                clippy::needless_range_loop,
+                reason = "rows r and c of one matrix: an iterator over a[r] cannot also read a[c]"
+            )]
             for k in c..RT_TERMS {
                 a[r][k] -= f * a[c][k];
             }

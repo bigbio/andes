@@ -146,7 +146,7 @@ pub(crate) fn parse_idx(data: &[u8]) -> Result<Vec<IdxRecord>, String> {
         .ok_or_else(|| "Idx stream shorter than 32-byte header".to_string())?;
     let n = body.len() / IDX_RECORD_BYTES;
     let mut out = Vec::with_capacity(n);
-    for chunk in body.chunks_exact(IDX_RECORD_BYTES) {
+    for chunk in body.as_chunks::<IDX_RECORD_BYTES>().0 {
         let scan_offset = u64::from(LittleEndian::read_u32(&chunk[0..4]));
         let scan_size = u64::from(LittleEndian::read_u32(&chunk[4..8]));
         let rt_ms = LittleEndian::read_f64(&chunk[8..16]);
@@ -251,7 +251,7 @@ pub(crate) fn parse_tof_calibration(
     let mut scan_cals = Vec::new();
     if let Some(table) = data.get(TOF_HEADER_BYTES..) {
         scan_cals.reserve(table.len() / TOF_RECORD_BYTES);
-        for rec in table.chunks_exact(TOF_RECORD_BYTES) {
+        for rec in table.as_chunks::<TOF_RECORD_BYTES>().0 {
             let a = LittleEndian::read_f64(&rec[0..8]);
             let b = LittleEndian::read_f64(&rec[8..16]);
             scan_cals.push((a, b));
@@ -273,7 +273,13 @@ pub(crate) fn parse_swath_windows(data: &[u8]) -> Result<Vec<(f64, f64)>, String
     }
     let n_windows = usize::from(LittleEndian::read_u16(&data[38..40]));
     let mut out = Vec::with_capacity(n_windows);
-    for (k, rec) in data[40..].chunks_exact(20).take(n_windows).enumerate() {
+    for (k, rec) in data[40..]
+        .as_chunks::<20>()
+        .0
+        .iter()
+        .take(n_windows)
+        .enumerate()
+    {
         let lo = LittleEndian::read_f64(&rec[0..8]);
         let hi = LittleEndian::read_f64(&rec[8..16]);
         if !(lo.is_finite() && hi.is_finite() && hi > lo) {

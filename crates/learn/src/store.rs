@@ -115,7 +115,9 @@ impl Store {
             file.read_exact_at(&mut bytes, (start * self.nfeat * 4) as u64)
                 .expect("read spill file");
             let vals: Vec<f32> = bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect();
             (start, vals)
@@ -151,7 +153,7 @@ impl Columns {
         while left > 0 {
             let len = left.min(BLOCK_BYTES);
             file.read_exact(&mut bytes[..len]).map_err(err)?;
-            for c in bytes[..len].chunks_exact(4) {
+            for c in bytes[..len].as_chunks::<4>().0 {
                 f(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
             }
             left -= len;

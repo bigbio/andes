@@ -1,7 +1,10 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
+
 use super::*;
 use crate::cohort::command::write_marker;
 use crate::cohort::plan;
-use crate::cohort::tests::{cfg, sdrf, write};
+use crate::cohort::tests::{cfg, sdrf, write, DSSO};
 use crate::cohort::units::marker;
 
 /// A DDA cohort of the runs `files` in `d`, planned from a config with a database.
@@ -13,21 +16,36 @@ fn cohort(d: &Path, files: &[&str]) -> Plan {
     for f in files {
         write(d, f, "spectra");
     }
-    let yaml = "io: {database: db.fasta}\nquant: {lfq: false}\ncohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n";
+    planned(d, "io: {database: db.fasta}\nquant: {lfq: false}\ncohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n")
+}
+
+fn planned(d: &Path, yaml: &str) -> Plan {
     let mut p = plan(&cfg(yaml), d).unwrap_or_else(|e| panic!("{:?}", e.errors));
     p.config = write(d, "c.yaml", yaml);
     p
 }
 
+/// Write `file` with one byte and a modification time no earlier call gave.
+fn write_output(file: &Path) {
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
+    let time = UNIX_EPOCH + Duration::from_secs(1 + WRITTEN.fetch_add(1, Ordering::Relaxed));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, "x").unwrap();
+    let f = std::fs::File::options().write(true).open(file).unwrap();
+    f.set_modified(time).unwrap();
+}
+
 /// Write a unit's outputs, its marker last, as a finished unit leaves them.
-fn finish(u: &Unit, root: &Path) {
+fn finish(p: &Plan, u: &Unit, root: &Path) {
     let mark = marker(&u.id);
     for o in u.outputs.iter().filter(|o| **o != mark) {
-        let p = root.join(o);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, "x").unwrap();
+        write_output(&root.join(o));
     }
-    write_marker(&root.join(mark)).unwrap();
+    let print = match u.kind {
+        UnitKind::Search => String::new(),
+        _ => fingerprint(p, u, root, &RunConfig::load(&p.config).unwrap()).unwrap(),
+    };
+    write_marker(&root.join(mark), &print).unwrap();
 }
 
 #[test]
@@ -42,7 +60,7 @@ fn units_run_after_the_units_they_need() {
             assert!(order.contains(n), "{} ran before {n}", u.id);
         }
         order.push(u.id.clone());
-        finish(u, d);
+        finish(&p, u, d);
         Ok(Outcome::Ran)
     })
     .unwrap();
@@ -64,7 +82,7 @@ fn walk_again(p: &Plan, d: &Path, calls: &mut Vec<String>) -> Summary {
         if u.id.starts_with("search:") && d.join(marker(&u.id)).exists() {
             return Ok(Outcome::Kept);
         }
-        finish(u, d);
+        finish(p, u, d);
         Ok(Outcome::Ran)
     })
     .unwrap()
@@ -146,7 +164,7 @@ fn a_failed_unit_stops_the_walk() {
         if u.id == "rescore:dda" {
             return Err("rescore:dda: the command failed".into());
         }
-        finish(u, d);
+        finish(&p, u, d);
         Ok(Outcome::Ran)
     })
     .unwrap_err()
@@ -197,4 +215,153 @@ fn a_need_the_plan_lacks_or_a_cycle_is_an_error() {
     p.units[0].needs.push(last);
     let e = walk(&p, d, |_| Ok(Outcome::Ran)).unwrap_err().to_string();
     assert!(e.contains("cycle"), "{e}");
+}
+
+fn projects(d: &Path, names: &[&str], label: &str, xl: &str) -> String {
+    write(d, "db.fasta", ">P1\nPEPTIDEK\n");
+    let mut yaml = String::new();
+    for n in names {
+        write(d, &format!("{n}.raw"), "spectra");
+        let text = sdrf(&[(&format!("{n}.raw"), "10 ppm", xl)]);
+        write(
+            d,
+            &format!("{n}.sdrf.tsv"),
+            &text.replace("label free sample", label),
+        );
+        yaml.push_str(&format!("    - {{project: {n}, sdrf: {n}.sdrf.tsv}}\n"));
+    }
+    yaml
+}
+
+fn stages_run(p: &Plan, d: &Path) -> Vec<String> {
+    let mut calls = Vec::new();
+    walk_again(p, d, &mut calls);
+    calls.retain(|c| !c.starts_with("search:"));
+    calls
+}
+
+#[test]
+fn excluding_a_project_runs_every_stage_of_its_group_again_and_no_search() {
+    for (quant, label, xl) in [
+        ("lfq: false", "label free sample", ""),
+        ("", "label free sample", ""),
+        ("", "TMT126", ""),
+        ("", "label free sample", DSSO),
+    ] {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        let sdrfs = projects(d, &["A", "B"], label, xl);
+        let both =
+            format!("io: {{database: db.fasta}}\nquant: {{{quant}}}\ncohort:\n  sdrfs:\n{sdrfs}");
+        let first = planned(d, &both);
+        assert_eq!(stages_run(&first, d).len(), first.units.len() - 2);
+        assert_eq!(
+            stages_run(&planned(d, &both), d),
+            [""; 0],
+            "{quant} {label}"
+        );
+        let one = planned(d, &format!("{both}  exclude: [B]\n"));
+        let mut calls = Vec::new();
+        let s = walk_again(&one, d, &mut calls);
+        assert_eq!(
+            s,
+            Summary {
+                ran: one.units.len() - 1,
+                kept: 1
+            },
+            "{quant} {label}: {calls:?}"
+        );
+    }
+}
+
+#[test]
+fn a_new_sample_in_an_sdrf_runs_the_tmt_finalize_again_and_keeps_the_rescoring() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let sdrfs = projects(d, &["A", "B"], "TMT126", "");
+    let yaml = format!("io: {{database: db.fasta}}\ncohort:\n  sdrfs:\n{sdrfs}");
+    stages_run(&planned(d, &yaml), d);
+    let b = d.join("B.sdrf.tsv");
+    let text = std::fs::read_to_string(&b).unwrap();
+    std::fs::write(&b, text.replace("\ns\t", "\npooled reference\t")).unwrap();
+    assert_eq!(stages_run(&planned(d, &yaml), d), ["tmt-finalize:tmt"]);
+}
+
+#[test]
+fn a_dataset_group_runs_again_from_the_first_stage_a_change_reaches() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let sdrfs = projects(d, &["G", "H", "P"], "TMT126", "");
+    let yaml = |candidate: &str, class: &str, end: &str| {
+        format!(
+            "io: {{database: db.fasta}}\ncohort:\n  fdr: dataset\n  candidate_fdr: {candidate}\n  \
+             sdrfs:\n{sdrfs}  overrides:\n    - {{project: P, class: {class}}}\n{end}"
+        )
+    };
+    let base = yaml("0.05", "phospho", "");
+    for (change, changed) in [
+        ("candidate_fdr", yaml("0.1", "phospho", "")),
+        ("class", yaml("0.05", "ptyr", "")),
+        ("exclude", yaml("0.05", "phospho", "  exclude: [H]\n")),
+    ] {
+        stages_run(&planned(d, &base), d);
+        assert_eq!(stages_run(&planned(d, &base), d), [""; 0], "{change}");
+        assert_eq!(
+            stages_run(&planned(d, &changed), d),
+            ["cohort-fdr:tmt", "tmt-finalize:tmt"],
+            "{change}"
+        );
+    }
+}
+
+#[test]
+fn a_stage_runs_again_when_a_file_it_read_was_written_again() {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let sdrfs = projects(d, &["A", "B"], "label free sample", "");
+    let yaml = format!("io: {{database: db.fasta}}\ncohort:\n  sdrfs:\n{sdrfs}");
+    let p = planned(d, &yaml);
+    let every = stages_run(&p, d);
+    assert_eq!(
+        every,
+        [
+            "rescore:lfq",
+            "library:lfq",
+            "extract:lfq:A.A",
+            "extract:lfq:B.B",
+            "lfq-finalize:lfq"
+        ]
+    );
+    for (written_by, again) in [
+        ("search:B.B", &every[..]),
+        ("rescore:lfq", &every[1..]),
+        ("library:lfq", &every[2..]),
+        ("extract:lfq:A.A", &every[4..]),
+        ("lfq-finalize:lfq", &[]),
+    ] {
+        let u = p.units.iter().find(|u| u.id == written_by).unwrap();
+        write_output(&d.join(&u.outputs[0]));
+        assert_eq!(stages_run(&p, d), again, "an output of {written_by}");
+    }
+}
+
+#[test]
+fn searches_run_again_in_the_other_fdr_mode_run_every_stage_of_this_one_again() {
+    for (mode, other) in [("pooled", "dataset"), ("dataset", "pooled")] {
+        let t = tempfile::tempdir().unwrap();
+        let d = &std::fs::canonicalize(t.path()).unwrap();
+        let sdrfs = projects(d, &["A", "B"], "TMT126", "");
+        let in_mode = |fdr: &str| {
+            let yaml =
+                format!("io: {{database: db.fasta}}\ncohort:\n  fdr: {fdr}\n  sdrfs:\n{sdrfs}");
+            planned(d, &yaml)
+        };
+        let every = stages_run(&in_mode(mode), d);
+        assert_eq!(stages_run(&in_mode(mode), d), [""; 0], "{mode}");
+        for search in ["search:A.A", "search:B.B"] {
+            std::fs::remove_file(d.join(marker(search))).unwrap();
+        }
+        stages_run(&in_mode(other), d);
+        assert_eq!(stages_run(&in_mode(mode), d), every, "{mode}");
+    }
 }

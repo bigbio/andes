@@ -201,7 +201,7 @@ cargo build --release
 # Binary: target/release/andes
 ```
 
-Requires Rust 1.88+ (see `rust-toolchain.toml`).
+Requires Rust 1.89+ (see `rust-toolchain.toml`).
 
 ## Quick Start
 
@@ -606,7 +606,7 @@ Pass `--spectrum sample.raw`. Output is identical to the equivalent mzML (checke
 on a 2.4 GB Orbitrap Astral run). Release archives (macOS x64/arm64, Windows x64, Linux x64)
 bundle a .NET 8 runtime. From source, install the
 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (the build compiles a small
-.NET shim over Thermo's RawFileReader, offline) and build with rustc ≥ 1.88:
+.NET shim over Thermo's RawFileReader, offline) and build with rustc ≥ 1.89:
 `RUSTUP_TOOLCHAIN=stable cargo build --release -p andes --features thermo`. Running needs only
 the .NET 8 runtime.
 
@@ -624,7 +624,7 @@ mzML with another tool first, you do not use RawFileReader.
 Pass `--spectrum sample.d` (a directory), or the run as an archive (`sample.d.zip`,
 `sample.d.tar`, `sample.d.tar.gz`, `sample.d.tgz`, `sample.d.gz`), which is unpacked into
 `--temp-dir` for the run. The pure-Rust [`timsrust`](https://crates.io/crates/timsrust)
-reader needs no vendor runtime; build with `--features timstof` (rustc ≥ 1.88):
+reader needs no vendor runtime; build with `--features timstof` (rustc ≥ 1.89):
 
 ```bash
 cargo build --release -p andes --features timstof

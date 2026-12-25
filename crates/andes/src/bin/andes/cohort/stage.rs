@@ -3,16 +3,18 @@
 //! plan derives from the group's runs, then write the unit's marker.
 //!
 //! A unit runs only when every unit it needs has its marker and left its outputs; its own
-//! marker is removed first and written last, so a failed or killed unit leaves none.
+//! marker is removed before its commands start and written last, so a failed or killed unit
+//! leaves none.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::command::{database_of, decoys_of, inputs_by_project, link, write_marker};
-use super::units::{marker, search_id, Unit, UnitKind};
-use super::{Plan, PlannedGroup, PlannedRun};
+use super::command::{database_of, decoys_of, identity, inputs_by_project, link, write_marker};
+use super::units::{marker, project_prefix, search_id, Size, Unit, UnitKind};
+use super::walk::remove_dependents;
+use super::{FdrMode, Plan, PlannedGroup, PlannedRun};
 use crate::config::RunConfig;
 
 /// Percent of a rescoring unit's memory given to the engine's `--rescore-memory-gb` cap. The
@@ -34,8 +36,8 @@ const NOT_AVAILABLE: &str = "not available";
 /// The andes command lines of a group unit, in the order they run, with every path joined to
 /// `root`. The database, enzyme and modifications come from the group's runs: the enzyme
 /// and modifications from the unit's last-stage `args`, the database from the runs' search
-/// flags else the config. `plan_file` is the plan's path, which `cohort xl-fdr` reads for
-/// each run's project.
+/// flags else the config. The thresholds are the ones the config sets. `plan_file` is the
+/// plan's path, which `cohort xl-fdr` reads for each run's project.
 pub(crate) fn stage_args(
     plan: &Plan,
     plan_file: &Path,
@@ -79,7 +81,7 @@ pub(crate) fn stage_args(
         ]);
         Ok(a)
     };
-    let lines = match unit.kind {
+    let mut lines = match unit.kind {
         UnitKind::Search => {
             return Err(format!(
                 "{}: a search unit; run it with `andes cohort search`",
@@ -87,13 +89,26 @@ pub(crate) fn stage_args(
             ))
         }
         UnitKind::Rescore => {
-            let pin = match pooled_pin(g, root) {
+            let inputs = rescore_inputs(plan, g, unit);
+            let pin = match pooled_pin(plan, g, unit, root) {
                 Some(p) => p,
                 None => root.join(
-                    g.inputs
+                    inputs
                         .first()
                         .ok_or_else(|| format!("{}: group {} has no runs", unit.id, g.name))?,
                 ),
+            };
+            let (work, out) = match &unit.project {
+                Some(p) => (
+                    dir.join(p),
+                    root.join(project_prefix(g, p)).into_os_string(),
+                ),
+                None => (dir.clone(), base.clone().into_os_string()),
+            };
+            let at = |suffix: &str| {
+                let mut f = out.clone();
+                f.push(suffix);
+                f
             };
             let memory = (unit.size.memory_gb * RESCORE_MEMORY_PERCENT / 100).max(1);
             let threads = unit.size.threads.min(RESCORE_MAX_THREADS);
@@ -102,36 +117,50 @@ pub(crate) fn stage_args(
                 "--rescore-memory-gb".into(),
                 memory.to_string().into(),
                 "--temp-dir".into(),
-                dir.join("tmp").into(),
+                work.join("tmp").into(),
                 "-Y".into(),
                 "--num-threads".into(),
                 threads.to_string().into(),
                 "--results-psms".into(),
-                target.clone().into(),
+                at(".target.psms.txt"),
                 "--decoy-results-psms".into(),
-                decoy.clone().into(),
+                at(".decoy.psms.txt"),
                 "--weights".into(),
-                file(".weights.txt").into(),
+                at(".weights.txt"),
                 pin.into(),
             ]]
+        }
+        UnitKind::TmtFinalize if plan.fdr == FdrMode::Dataset => {
+            let db = group_database(plan, g, &runs, cfg)?;
+            let mut a = cohort_line("finalize", plan_file, g, root);
+            a.extend(["--database".into(), db.into()]);
+            a.extend(["--config".into(), plan.config.clone().into()]);
+            a.extend(unit.args.iter().map(OsString::from));
+            a.extend(["--threads".into(), threads.clone().into()]);
+            vec![a]
         }
         UnitKind::TmtFinalize => {
             let mut a = finalize(dir.join("tmt_tables"))?;
             a.extend(["--sdrf".into(), file(".sdrf.tsv").into()]);
             vec![a]
         }
-        UnitKind::Library => vec![vec![
-            "quant".into(),
-            "library".into(),
-            "--quant-dir".into(),
-            quant.clone().into(),
-            "--psms".into(),
-            target.clone().into(),
-            "--decoy-psms".into(),
-            decoy.clone().into(),
-            "--threads".into(),
-            threads.clone().into(),
-        ]],
+        UnitKind::Library => {
+            let mut a: Vec<OsString> = vec![
+                "quant".into(),
+                "library".into(),
+                "--quant-dir".into(),
+                quant.clone().into(),
+                "--psms".into(),
+                target.clone().into(),
+                "--decoy-psms".into(),
+                decoy.clone().into(),
+                "--threads".into(),
+                threads.clone().into(),
+                "--runs".into(),
+            ];
+            a.extend(g.runs.iter().map(OsString::from));
+            vec![a]
+        }
         UnitKind::Extract => {
             let run = unit
                 .run
@@ -155,8 +184,147 @@ pub(crate) fn stage_args(
             vec![a]
         }
         UnitKind::XlFdr => xl_fdr_lines(plan, plan_file, g, &runs, root, cfg),
+        UnitKind::CohortFdr => vec![cohort_line("fdr", plan_file, g, root)],
     };
+    for l in &mut lines {
+        l.extend(thresholds(unit.kind, cfg));
+    }
     Ok(lines)
+}
+
+fn thresholds(kind: UnitKind, cfg: &RunConfig) -> Vec<OsString> {
+    let (rescoring, quant) = (&cfg.rescoring, &cfg.quant);
+    let number = |v: Option<f64>| v.map(|v| v.to_string());
+    let psm = ("--psm-fdr", number(rescoring.psm_fdr));
+    let pep = ("--pep", number(rescoring.pep));
+    let protein = [
+        psm.clone(),
+        ("--proteoform-fdr", number(rescoring.proteoform_fdr)),
+        ("--protein-fdr", number(rescoring.protein_fdr)),
+    ];
+    let transfers = [
+        ("--quant-fdr", number(quant.quant_fdr)),
+        ("--quant-transfer-fdr", number(quant.quant_transfer_fdr)),
+    ];
+    let flags: Vec<(&str, Option<String>)> = match kind {
+        UnitKind::Search | UnitKind::Rescore | UnitKind::XlFdr => Vec::new(),
+        UnitKind::CohortFdr => vec![("--fdr", number(rescoring.psm_fdr))],
+        UnitKind::Library => vec![psm, pep, ("--mbr-donor-fdr", number(quant.mbr_donor_fdr))],
+        UnitKind::Extract => vec![("--lfq-tol", quant.lfq_tol.clone())],
+        UnitKind::LfqFinalize => protein.into_iter().chain(transfers).collect(),
+        UnitKind::TmtFinalize => protein.into_iter().chain([pep]).collect(),
+        UnitKind::Inference => protein.into(),
+    };
+    flags
+        .into_iter()
+        .filter_map(|(flag, v)| Some([OsString::from(flag), v?.into()]))
+        .flatten()
+        .collect()
+}
+
+pub(super) fn fingerprint(
+    plan: &Plan,
+    unit: &Unit,
+    root: &Path,
+    cfg: &RunConfig,
+) -> Result<String, String> {
+    let g = group_of(plan, unit)?;
+    let mut sized = unit.clone();
+    sized.size = Size {
+        threads: 1,
+        memory_gb: 1,
+    };
+    let lines = stage_args(plan, Path::new("plan.json"), &sized, Path::new(""), cfg)?;
+    let mut out: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            let words: Vec<String> = l.iter().map(|w| real_path(Path::new(w))).collect();
+            format!("args\t{}", words.join("\u{1f}"))
+        })
+        .collect();
+    for file in files_needed(plan, unit) {
+        let state = file_state(&root.join(file))?;
+        out.push(format!("need\t{}\t{state}", file.display()));
+    }
+    match unit.kind {
+        UnitKind::CohortFdr => {
+            out.push(format!("candidate_fdr\t{}", plan.candidate_fdr));
+            out.extend(runs_of(plan, g).iter().map(|r| {
+                let (fixed, variable) = (r.mods.fixed.join(", "), r.mods.variable.join(", "));
+                let class = r.class.name();
+                format!(
+                    "run\t{}\t{}\t{class}\t{fixed}\t{variable}",
+                    r.run, r.project
+                )
+            }));
+        }
+        UnitKind::TmtFinalize => {
+            let runs = runs_of(plan, g);
+            let of_project = |p: &String| runs.iter().find(|r| r.project == *p);
+            for sdrf in g.projects.iter().filter_map(of_project).map(|r| &r.sdrf) {
+                out.push(format!("sdrf\t{}\t{}", real_path(sdrf), file_state(sdrf)?));
+            }
+        }
+        _ => {}
+    }
+    Ok(out.join("\n"))
+}
+
+fn files_needed<'a>(plan: &'a Plan, unit: &'a Unit) -> impl Iterator<Item = &'a PathBuf> {
+    let needed = plan
+        .units
+        .iter()
+        .filter(move |u| unit.needs.contains(&u.id));
+    needed.flat_map(|u| {
+        let read = match u.kind {
+            UnitKind::Search => 1,
+            _ => u.outputs.len().saturating_sub(1),
+        };
+        u.outputs.iter().take(read)
+    })
+}
+
+fn real_path(word: &Path) -> String {
+    let real = if word.is_absolute() {
+        std::fs::canonicalize(word).ok()
+    } else {
+        None
+    };
+    real.as_deref().unwrap_or(word).display().to_string()
+}
+
+fn file_state(file: &Path) -> Result<String, String> {
+    let meta =
+        std::fs::metadata(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let (len, mtime) = identity(&meta);
+    Ok(format!("{len}\t{mtime}"))
+}
+
+/// `andes cohort <sub> --plan <plan_file> --group <group> --root <root>`.
+fn cohort_line(sub: &str, plan_file: &Path, g: &PlannedGroup, root: &Path) -> Vec<OsString> {
+    vec![
+        "cohort".into(),
+        sub.into(),
+        "--plan".into(),
+        plan_file.into(),
+        "--group".into(),
+        g.name.clone().into(),
+        "--root".into(),
+        root.into(),
+    ]
+}
+
+/// The PINs a rescoring unit reads: its project's, for a unit of one project, else the
+/// group's.
+fn rescore_inputs(plan: &Plan, g: &PlannedGroup, unit: &Unit) -> Vec<PathBuf> {
+    match &unit.project {
+        Some(p) => inputs_by_project(plan, &g.inputs)
+            .into_iter()
+            .filter(|(q, _)| q == p)
+            .flat_map(|(_, pins)| pins)
+            .collect(),
+        None => g.inputs.clone(),
+    }
 }
 
 /// One `andes cohort xl-fdr` per project of an xl group, over its runs' CSM tables, written
@@ -207,7 +375,9 @@ pub(crate) fn run_stage(
 }
 
 /// [`run_stage`] with the program that runs the commands, so that tests can stub it. The
-/// unit's marker is removed first and written after every command succeeded.
+/// unit's marker, and those of the units that need it, are removed once the unit is found
+/// ready; its own is written after every command succeeded and holds the [`fingerprint`]
+/// taken before they started.
 pub(super) fn run_with(
     exe: &Path,
     plan: &Plan,
@@ -215,6 +385,10 @@ pub(super) fn run_with(
     unit: &Unit,
     root: &Path,
 ) -> Result<(), Box<dyn Error>> {
+    check_ready(plan, unit, root)?;
+    let cfg = RunConfig::load(&plan.config)?;
+    let print = fingerprint(plan, unit, root, &cfg)?;
+    let lines = stage_args(plan, plan_file, unit, root, &cfg)?;
     let done = root.join(marker(&unit.id));
     match std::fs::remove_file(&done) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -222,18 +396,20 @@ pub(super) fn run_with(
         }
         _ => {}
     }
-    check_ready(plan, unit, root)?;
-    let cfg = RunConfig::load(&plan.config)?;
-    let lines = stage_args(plan, plan_file, unit, root, &cfg)?;
+    remove_dependents(plan, root, &unit.id)?;
     let g = group_of(plan, unit)?;
     let dir = root.join(&g.dir);
-    for d in [dir.join("tmp"), dir.join("logs")] {
+    let mut dirs = vec![dir.join("tmp"), dir.join("logs")];
+    if let Some(p) = &unit.project {
+        dirs.push(dir.join(p).join("tmp"));
+    }
+    for d in dirs {
         std::fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
     }
     let start = std::time::Instant::now();
     log::debug!(target: "cohort", "stage {}", unit.id);
     let pooled = match unit.kind {
-        UnitKind::Rescore => pooled_pin(g, root),
+        UnitKind::Rescore => pooled_pin(plan, g, unit, root),
         _ => None,
     };
     let log_path = dir.join("logs").join(format!("{}.log", unit.id));
@@ -249,7 +425,7 @@ pub(super) fn run_with(
         }
     }
     result?;
-    write_marker(&done)?;
+    write_marker(&done, &print)?;
     log::info!(
         target: "cohort",
         "stage {} done in {:.0} s",
@@ -271,12 +447,25 @@ fn prepare(
     match unit.kind {
         UnitKind::Rescore => match pooled {
             Some(out) => {
-                let pins: Vec<PathBuf> = g.inputs.iter().map(|p| root.join(p)).collect();
+                let pins: Vec<PathBuf> = rescore_inputs(plan, g, unit)
+                    .iter()
+                    .map(|p| root.join(p))
+                    .collect();
                 concat_pins(&pins, out)
             }
             None => Ok(()),
         },
-        UnitKind::TmtFinalize => tmt_inputs(plan, g, root),
+        UnitKind::TmtFinalize if plan.fdr == FdrMode::Dataset => {
+            for p in &g.projects {
+                let runs: Vec<&PlannedRun> = runs_of(plan, g)
+                    .into_iter()
+                    .filter(|r| r.project == *p)
+                    .collect();
+                tmt_inputs(&runs, &root.join(&g.dir).join(p), p, root)?;
+            }
+            Ok(())
+        }
+        UnitKind::TmtFinalize => tmt_inputs(&runs_of(plan, g), &root.join(&g.dir), &g.name, root),
         _ => Ok(()),
     }
 }
@@ -372,9 +561,13 @@ fn group_database(
         .ok_or_else(|| format!("group {} has no runs", g.name))
 }
 
-/// The PIN a rescoring over several runs reads: their PINs, one header, in the group folder.
-fn pooled_pin(g: &PlannedGroup, root: &Path) -> Option<PathBuf> {
-    (g.inputs.len() > 1).then(|| root.join(&g.dir).join(format!("{}.pin.tmp", g.name)))
+/// The PIN a rescoring over several runs reads: their PINs, one header, in the group folder,
+/// or for a unit of one project in that project's folder.
+fn pooled_pin(plan: &Plan, g: &PlannedGroup, unit: &Unit, root: &Path) -> Option<PathBuf> {
+    (rescore_inputs(plan, g, unit).len() > 1).then(|| match &unit.project {
+        Some(p) => root.join(&g.dir).join(p).join(format!("{p}.pin.tmp")),
+        None => root.join(&g.dir).join(format!("{}.pin.tmp", g.name)),
+    })
 }
 
 /// Whether a unit can run: its group's runs are the plan's, a first stage needs the search of
@@ -395,7 +588,12 @@ fn check_ready(plan: &Plan, unit: &Unit, root: &Path) -> Result<(), String> {
         ));
     }
     if unit.needs.iter().any(|n| n.starts_with("search:")) {
-        let lacking: Vec<&str> = planned
+        let of_unit: Vec<&str> = runs_of(plan, g)
+            .iter()
+            .filter(|r| unit.project.as_ref().is_none_or(|p| r.project == *p))
+            .map(|r| r.run.as_str())
+            .collect();
+        let lacking: Vec<&str> = of_unit
             .iter()
             .filter(|r| !unit.needs.contains(&search_id(r)))
             .copied()
@@ -447,25 +645,38 @@ fn check_ready(plan: &Plan, unit: &Unit, root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// A TMT group's finalize inputs: `<group>.sdrf.tsv`, the merge of its projects' SDRFs
-/// ([`merge_sdrfs`]), and `tmt_tables/`, a link to each run's `<run>.tmt.parquet` and
-/// nothing else.
-fn tmt_inputs(plan: &Plan, g: &PlannedGroup, root: &Path) -> Result<(), String> {
-    let dir = root.join(&g.dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let runs = runs_of(plan, g);
-    let mut inputs: Vec<(PathBuf, String)> = Vec::new();
+struct ProjectSdrf {
+    project: String,
+    path: PathBuf,
+    text: String,
+}
+
+/// The TMT finalize inputs of the runs `runs` in `dir`: `<name>.sdrf.tsv`, the merge of their
+/// projects' SDRFs ([`merge_sdrfs`]), and `tmt_tables/`, a link to
+/// each run's `<run>.tmt.parquet` and nothing else. A pooled group passes all its runs, its
+/// folder and its name; a `dataset` FDR group one project's runs, its folder and its name.
+fn tmt_inputs(runs: &[&PlannedRun], dir: &Path, name: &str, root: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let runs = runs.to_vec();
+    let mut inputs: Vec<ProjectSdrf> = Vec::new();
     for r in &runs {
-        if inputs.iter().any(|(p, _)| *p == r.sdrf) {
+        if inputs
+            .iter()
+            .any(|i| i.project == r.project && i.path == r.sdrf)
+        {
             continue;
         }
         let text = std::fs::read_to_string(&r.sdrf)
             .map_err(|e| format!("cannot read {}: {e}", r.sdrf.display()))?;
-        inputs.push((r.sdrf.clone(), text));
+        inputs.push(ProjectSdrf {
+            project: r.project.clone(),
+            path: r.sdrf.clone(),
+            text,
+        });
     }
     let merged = merge_sdrfs(&inputs, &runs)?;
-    let out = dir.join(format!("{}.sdrf.tsv", g.name));
-    let tmp = dir.join(format!("{}.sdrf.tsv.tmp", g.name));
+    let out = dir.join(format!("{name}.sdrf.tsv"));
+    let tmp = dir.join(format!("{name}.sdrf.tsv.tmp"));
     std::fs::write(&tmp, merged).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     let tables = dir.join("tmt_tables");
@@ -498,21 +709,23 @@ fn tmt_inputs(plan: &Plan, g: &PlannedGroup, root: &Path) -> Result<(), String> 
     Ok(())
 }
 
-/// The SDRF of a TMT group: the projects' SDRFs `inputs` (path, text) as one table. A column
-/// is keyed by its name (case and surrounding spaces ignored) and its occurrence among the
-/// columns of that name, so repeated columns stay distinct; the columns are in the order
-/// first seen and every `comment[modification parameters]` column is left out (the projects
-/// of one group may carry other modifications). A row keeps its cells, `not available`
-/// where its SDRF lacks the column, and every row is kept in input order, empty channels
-/// included. A data file of one of `runs` (its SDRF and its file's stem) is named as the
-/// run was staged, which is how the TMT tables name their runs.
-fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<String, String> {
+/// The SDRF of a TMT group: the projects' SDRFs `inputs` as one table. A column is keyed by
+/// its name (case and spacing ignored) and its occurrence among the columns of
+/// that name, so repeated columns stay distinct; the columns are in the order first seen and
+/// every `comment[modification parameters]` column is left out (the projects of one group may
+/// carry other modifications). The last column, `comment[cohort project]`, names each row's
+/// project, so that two projects that measured the same labelled samples (a proteome and its
+/// phosphoproteome) are two plexes. A row keeps its cells, `not available` where its SDRF
+/// lacks the column, and every row is kept in input order, empty channels included. A data
+/// file of one of `runs` (its project, its SDRF and its file's stem) is named as the run was
+/// staged, which is how the TMT tables name their runs.
+fn merge_sdrfs(inputs: &[ProjectSdrf], runs: &[&PlannedRun]) -> Result<String, String> {
     let key_of = |header: &str| -> Vec<(String, usize)> {
         let mut seen: BTreeMap<String, usize> = BTreeMap::new();
         header
             .split('\t')
             .map(|h| {
-                let name = h.trim().to_ascii_lowercase();
+                let name = crate::sdrf::norm_header(h);
                 let n = seen.entry(name.clone()).or_insert(0);
                 *n += 1;
                 (name, *n - 1)
@@ -521,11 +734,12 @@ fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<Str
     };
     let mut columns: Vec<(String, usize)> = Vec::new();
     let mut names: Vec<String> = Vec::new();
-    for (path, text) in inputs {
-        let header = text
+    for i in inputs {
+        let header = i
+            .text
             .lines()
             .next()
-            .ok_or_else(|| format!("{}: an empty SDRF", path.display()))?;
+            .ok_or_else(|| format!("{}: an empty SDRF", i.path.display()))?;
         for (key, name) in key_of(header).into_iter().zip(header.split('\t')) {
             if key.0 != MODIFICATION_COLUMN && !columns.contains(&key) {
                 columns.push(key);
@@ -533,9 +747,15 @@ fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<Str
             }
         }
     }
+    names.push(crate::sdrf::COHORT_PROJECT.to_string());
     let mut out = names.join("\t");
     out.push('\n');
-    for (path, text) in inputs {
+    for ProjectSdrf {
+        project,
+        path,
+        text,
+    } in inputs
+    {
         let mut lines = text.lines().filter(|l| !l.trim().is_empty());
         let keys = key_of(lines.next().unwrap_or_default());
         let at: Vec<Option<usize>> = keys
@@ -548,7 +768,7 @@ fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<Str
             .ok_or_else(|| format!("{}: no `{DATA_FILE_COLUMN}` column", path.display()))?;
         let staged: BTreeMap<String, &str> = runs
             .iter()
-            .filter(|r| r.sdrf == *path)
+            .filter(|r| r.project == *project && r.sdrf == *path)
             .filter_map(|r| {
                 let name = r.file.file_name()?.to_string_lossy();
                 Some((crate::sdrf::run_name(&name), r.stage_as.as_str()))
@@ -577,6 +797,7 @@ fn merge_sdrfs(inputs: &[(PathBuf, String)], runs: &[&PlannedRun]) -> Result<Str
             ) {
                 row[i] = *s;
             }
+            row.push(project);
             out.push_str(&row.join("\t"));
             out.push('\n');
         }

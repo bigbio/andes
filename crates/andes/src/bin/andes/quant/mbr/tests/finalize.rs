@@ -300,7 +300,7 @@ fn finalize_writes_one_row_per_target_pair_with_evidence_types() {
             assert_ne!(r[3], "NA", "a below-threshold row keeps its quantity");
         }
         if r[2] == "transfer_ms1" {
-            if p % 2 == 0 {
+            if p.is_multiple_of(2) {
                 true_acc += 1;
             } else {
                 false_acc += 1;
@@ -1503,7 +1503,7 @@ fn extract_with_identified_decoys() -> Vec<Vec<ExtractRow>> {
             .enumerate()
         {
             let t0 = apex + 300.0 * k as f64;
-            let e = if (p + k as u32) % 3 == 0 {
+            let e = if (p + k as u32).is_multiple_of(3) {
                 foreign(&mut g, t0)
             } else {
                 evidence(&mut g, false, t0)
@@ -2190,7 +2190,7 @@ fn ms2_evidence_does_not_change_the_transfer_q_values() {
                 .trim_end_matches("/2")
                 .parse()
                 .unwrap();
-            if p % 2 == 0 {
+            if p.is_multiple_of(2) {
                 present += 1;
             } else {
                 absent += 1;

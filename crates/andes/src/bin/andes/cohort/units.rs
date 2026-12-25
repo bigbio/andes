@@ -5,9 +5,11 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use model::modification::{spec, ModLocation, ResidueSpec};
 use serde::{Deserialize, Serialize};
 
-use super::{Kind, Plan, PlannedGroup, PlannedRun};
+use super::class::FractionClass;
+use super::{FdrMode, Kind, Plan, PlannedGroup, PlannedRun};
 
 /// What a unit does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +17,7 @@ use super::{Kind, Plan, PlannedGroup, PlannedRun};
 pub enum UnitKind {
     Search,
     Rescore,
+    CohortFdr,
     TmtFinalize,
     Library,
     Extract,
@@ -40,6 +43,9 @@ pub struct Unit {
     pub needs: Vec<String>,
     pub outputs: Vec<PathBuf>,
     pub size: Size,
+    /// The project of a per-project unit (rescoring in `dataset` FDR mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     /// The `andes` flags of a group's last stage: the protease its runs share and the union
     /// of their modifications. A pipeline does not read them; the unit runner does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -52,6 +58,7 @@ impl UnitKind {
         match self {
             UnitKind::Search => "search",
             UnitKind::Rescore => "rescore",
+            UnitKind::CohortFdr => "cohort-fdr",
             UnitKind::TmtFinalize => "tmt-finalize",
             UnitKind::Library => "library",
             UnitKind::Extract => "extract",
@@ -68,6 +75,7 @@ impl UnitKind {
             UnitKind::Extract => (EXTRACT_THREADS, EXTRACT_MEMORY_GB),
             UnitKind::Rescore => (RESCORE_THREADS, RESCORE_MIN_MEMORY_GB),
             UnitKind::Library
+            | UnitKind::CohortFdr
             | UnitKind::TmtFinalize
             | UnitKind::LfqFinalize
             | UnitKind::Inference
@@ -116,8 +124,9 @@ pub fn marker(id: &str) -> PathBuf {
 
 /// The units of a plan: each run's search, then each group's stages in order. A unit needs
 /// the units of the step before it; an extract unit is per run, and the step after it needs
-/// every run's. Each unit's outputs end with its marker (see [`marker`]). Paths are relative to
-/// the plan's `output_dir`. A run and its group that do not name each other are an error.
+/// every run's. Each unit's outputs end with its marker (see [`marker`]); a search's begin with
+/// the table its group reads. Paths are relative to the plan's `output_dir`. A run and its group
+/// that do not name each other are an error.
 pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
     let mut out: Vec<Unit> = Vec::new();
     for r in &plan.runs {
@@ -138,7 +147,7 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
             .ok_or_else(|| format!("group {} does not list its run {}", g.name, r.run))?;
         let mut outputs: Vec<PathBuf> = g.inputs.get(k).cloned().into_iter().collect();
         match r.kind {
-            Kind::Lfq | Kind::Label => {
+            Kind::Lfq => {
                 let quant = g.dir.join("quant");
                 for t in ["ms1", "ms2", "quant"] {
                     outputs.push(quant.join(format!("{}.{t}.parquet", r.run)));
@@ -165,8 +174,12 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
                 ));
             }
         }
+        if plan.fdr == FdrMode::Dataset && g.kind == Kind::Tmt {
+            dataset_units(plan, g, &mut out)?;
+            continue;
+        }
         let mut before: Vec<String> = g.runs.iter().map(|r| search_id(r)).collect();
-        for kind in g.kind.stages() {
+        for kind in g.kind.stages(plan.fdr) {
             let name = kind.name();
             if kind == UnitKind::Extract {
                 let mut ids = Vec::new();
@@ -196,7 +209,7 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
                 stage_outputs(g, kind),
             );
             match kind {
-                UnitKind::Rescore => u.size.memory_gb = rescore_memory_gb(plan, g),
+                UnitKind::Rescore => u.size.memory_gb = rescore_memory_gb(plan, g, None),
                 UnitKind::TmtFinalize | UnitKind::LfqFinalize | UnitKind::Inference => {
                     u.args = last_stage_args(plan, g)?;
                 }
@@ -211,6 +224,84 @@ pub fn units(plan: &Plan) -> Result<Vec<Unit>, String> {
         return Err(format!("two units have the id {}", u.id));
     }
     Ok(out)
+}
+
+/// The units of a TMT group in `dataset` FDR mode: one rescoring per project (id
+/// `rescore:<group>.<project>`, its marker a file beside pooled mode's), the cohort FDR over
+/// every project's rescoring, then one finalize that quantifies every project.
+fn dataset_units(plan: &Plan, g: &PlannedGroup, out: &mut Vec<Unit>) -> Result<(), String> {
+    let mut rescores = Vec::new();
+    for p in &g.projects {
+        let runs: Vec<&PlannedRun> = plan
+            .runs
+            .iter()
+            .filter(|r| r.group == g.name && r.project == *p)
+            .collect();
+        let prefix = project_prefix(g, p);
+        let file = |s: &str| PathBuf::from(format!("{}{s}", prefix.display()));
+        let id = format!("{}:{}.{p}", UnitKind::Rescore.name(), g.name);
+        let mut u = unit(
+            id.clone(),
+            UnitKind::Rescore,
+            &g.name,
+            None,
+            runs.iter().map(|r| search_id(&r.run)).collect(),
+            [".target.psms.txt", ".decoy.psms.txt", ".weights.txt"]
+                .iter()
+                .map(|s| file(s))
+                .collect(),
+        );
+        u.size.memory_gb = rescore_memory_gb(plan, g, Some(p));
+        u.project = Some(p.clone());
+        out.push(u);
+        rescores.push(id);
+    }
+    let mut cohort_outputs: Vec<PathBuf> = Vec::new();
+    for p in &g.projects {
+        for s in COHORT_PSM_SUFFIXES {
+            cohort_outputs.push(PathBuf::from(format!("{}{s}", project_prefix(g, p).display())));
+        }
+    }
+    cohort_outputs.push(g.dir.join(format!("{}{COHORT_FDR_SUFFIX}", g.name)));
+    let fdr_id = format!("{}:{}", UnitKind::CohortFdr.name(), g.name);
+    out.push(unit(
+        fdr_id.clone(),
+        UnitKind::CohortFdr,
+        &g.name,
+        None,
+        rescores,
+        cohort_outputs,
+    ));
+    let mut finalize_outputs: Vec<PathBuf> = Vec::new();
+    for p in &g.projects {
+        let dir = g.dir.join(p);
+        finalize_outputs.push(dir.join(format!("{p}.tmt.parquet")));
+        for f in ["quantms.feature.parquet", "quantms.pg.parquet"] {
+            finalize_outputs.push(dir.join("qpx").join(f));
+        }
+    }
+    let mut f = unit(
+        format!("{}:{}", UnitKind::TmtFinalize.name(), g.name),
+        UnitKind::TmtFinalize,
+        &g.name,
+        None,
+        vec![fdr_id],
+        finalize_outputs,
+    );
+    f.args = last_stage_args(plan, g)?;
+    out.push(f);
+    Ok(())
+}
+
+/// Suffixes of a project's cohort PSM files after [`project_prefix`].
+pub const COHORT_PSM_SUFFIXES: [&str; 2] = [".cohort.target.psms.txt", ".cohort.decoy.psms.txt"];
+/// Suffix of a group's cohort FDR summary after `<group dir>/<group>`.
+pub const COHORT_FDR_SUFFIX: &str = ".cohort.fdr.tsv";
+
+/// The path prefix of a project's files in a `dataset` FDR group, relative to the plan's
+/// `output_dir`: `groups/<group>/<project>/<project>`.
+pub fn project_prefix(g: &PlannedGroup, project: &str) -> PathBuf {
+    g.dir.join(project).join(project)
 }
 
 /// A unit with the size of its kind and its marker after `outputs`.
@@ -231,6 +322,7 @@ fn unit(
         needs,
         outputs,
         size: kind.size(),
+        project: None,
         args: Vec::new(),
     }
 }
@@ -241,16 +333,26 @@ fn flag_value<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
     r.args.get(i + 1).map(String::as_str)
 }
 
-/// The flags of a group's last stage (finalize or inference): its runs' `--enzyme`, which
-/// must be one value since it sets the digestion protein inference reads, and the union of
-/// their `--fixed-mods` and of their `--variable-mods` (each value split as the flags read
-/// it), each deduplicated and sorted. A modification that is variable in any run is left out
-/// of the fixed union: one residue cannot carry it both ways, and the runs that searched it
-/// fixed found it on every such residue, which the variable search also allows. A flag no
-/// run has is left out (the config sets it). Runs with two enzymes are an error naming each
-/// project's.
+fn evidence_runs<'a>(plan: &'a Plan, g: &PlannedGroup) -> Vec<&'a PlannedRun> {
+    let dataset = plan.fdr == FdrMode::Dataset && g.kind == Kind::Tmt;
+    plan.runs
+        .iter()
+        .filter(|r| r.group == g.name && (!dataset || r.class == FractionClass::Global))
+        .collect()
+}
+
+/// The flags of a group's last stage (finalize or inference), from the runs it infers protein
+/// groups from: all of them, only the proteome (global) projects' in a `dataset` FDR group.
+/// `--enzyme` must be one value, since it sets the digestion protein inference reads; runs with
+/// two are an error naming each project's. `--variable-mods` is the union of the runs' lists
+/// when each has its own, else it is left out, since only the config's list can restrict a
+/// modification to annotated sites. `--fixed-mods` is the union of the fixed modifications the
+/// runs are searched with, less the sites the variable list modifies: one residue cannot carry
+/// a modification both ways. A modification the config gives by mass cannot be written as a
+/// flag: it is left out when some run has its own list, else the whole flag is. Each list is
+/// deduplicated and sorted.
 fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String> {
-    let runs: Vec<&PlannedRun> = plan.runs.iter().filter(|r| r.group == g.name).collect();
+    let runs = evidence_runs(plan, g);
     let enzymes: BTreeSet<Option<&str>> = runs.iter().map(|r| flag_value(r, "--enzyme")).collect();
     let mut args = Vec::new();
     if enzymes.len() > 1 {
@@ -279,22 +381,47 @@ fn last_stage_args(plan: &Plan, g: &PlannedGroup) -> Result<Vec<String>, String>
     if let Some(Some(e)) = enzymes.first() {
         args.extend(["--enzyme".to_string(), e.to_string()]);
     }
-    let union = |flag: &str| -> Option<BTreeSet<String>> {
-        let values: Vec<&str> = runs.iter().filter_map(|r| flag_value(r, flag)).collect();
-        (!values.is_empty()).then(|| values.iter().flat_map(|v| super::mod_items(v)).collect())
-    };
-    let variable = union("--variable-mods");
-    let fixed = union("--fixed-mods").map(|f| match &variable {
-        Some(v) => f.difference(v).cloned().collect(),
-        None => f,
-    });
-    for (flag, mods) in [("--fixed-mods", fixed), ("--variable-mods", variable)] {
-        if let Some(mods) = mods {
-            args.push(flag.to_string());
-            args.push(mods.into_iter().collect::<Vec<_>>().join(", "));
+    args.extend(stage_mods(&runs));
+    Ok(args)
+}
+
+fn stage_mods(runs: &[&PlannedRun]) -> Vec<String> {
+    let own = |r: &PlannedRun, flag: &str| flag_value(r, flag).is_some();
+    let all_own = runs.iter().all(|r| own(r, "--variable-mods"));
+    let variable: BTreeSet<&str> = runs
+        .iter()
+        .filter(|r| all_own || !own(r, "--variable-mods"))
+        .flat_map(|r| r.mods.variable.iter().map(String::as_str))
+        .collect();
+    let modified: Vec<_> = variable.iter().flat_map(|m| mod_sites(m)).collect();
+    let mut fixed: BTreeSet<String> = BTreeSet::new();
+    let mut by_name = true;
+    for label in runs.iter().flat_map(|r| &r.mods.fixed) {
+        match spec::parse_mod_list(label, true) {
+            Ok(mods) => fixed.extend(
+                mods.iter()
+                    .filter(|m| !modified.contains(&(m.residue, m.location)))
+                    .map(spec::describe),
+            ),
+            Err(_) => by_name = false,
         }
     }
-    Ok(args)
+    let mut args = Vec::new();
+    if by_name || runs.iter().any(|r| own(r, "--fixed-mods")) {
+        let fixed: Vec<String> = fixed.into_iter().collect();
+        args.extend(["--fixed-mods".to_string(), fixed.join(", ")]);
+    }
+    if all_own {
+        let variable: Vec<&str> = variable.into_iter().collect();
+        args.extend(["--variable-mods".to_string(), variable.join(", ")]);
+    }
+    args
+}
+
+fn mod_sites(label: &str) -> Vec<(ResidueSpec, ModLocation)> {
+    spec::ModDecl::parse(label)
+        .and_then(|d| spec::parse_sites(label, &d.sites))
+        .unwrap_or_default()
 }
 
 /// The files a group stage writes besides its marker; an extract unit's table is added
@@ -329,18 +456,19 @@ fn stage_outputs(g: &PlannedGroup, kind: UnitKind) -> Vec<PathBuf> {
         .map(|f| g.dir.join("quant").join(f))
         .collect(),
         UnitKind::Inference => vec![file(".pg.parquet")],
-        UnitKind::Search | UnitKind::Extract => Vec::new(),
+        UnitKind::Search | UnitKind::Extract | UnitKind::CohortFdr => Vec::new(),
     }
 }
 
-/// The memory of a group's rescoring: [`RESCORE_MEMORY_PER_RAW_GB`] of its runs' spectrum
-/// files, rounded up and kept between [`RESCORE_MIN_MEMORY_GB`] and [`RESCORE_MAX_MEMORY_GB`].
-/// A file that cannot be read at plan time counts as empty.
-fn rescore_memory_gb(plan: &Plan, g: &PlannedGroup) -> u32 {
+/// The memory of a group's rescoring, or of one project's (`project`):
+/// [`RESCORE_MEMORY_PER_RAW_GB`] of its runs' spectrum files, rounded up and kept between
+/// [`RESCORE_MIN_MEMORY_GB`] and [`RESCORE_MAX_MEMORY_GB`]. A file that cannot be read at plan
+/// time counts as empty.
+fn rescore_memory_gb(plan: &Plan, g: &PlannedGroup, project: Option<&String>) -> u32 {
     let bytes: u64 = plan
         .runs
         .iter()
-        .filter(|r| r.group == g.name)
+        .filter(|r| r.group == g.name && project.is_none_or(|p| r.project == *p))
         .map(|r| size_on_disk(&r.file))
         .sum();
     let gb = (bytes as f64 * RESCORE_MEMORY_PER_RAW_GB / BYTES_PER_GB).ceil();

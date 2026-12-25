@@ -1173,12 +1173,14 @@ mod tests {
                     })
                     .collect();
                 if !decoy {
-                    for c in apex.saturating_sub(9)..(apex + 10).min(n_cyc) {
+                    let lo = apex.saturating_sub(9);
+                    let hi = (apex + 10).min(n_cyc);
+                    for (c, scan) in scans[w].iter_mut().enumerate().take(hi).skip(lo) {
                         let d = c as f64 - apex as f64;
                         let h = 1.0e5 * (1.0 + 0.13 * i as f64) * (-0.5 * (d / 2.7).powi(2)).exp();
                         for (j, &(mz, p)) in ions.iter().enumerate() {
                             let ppm = 1.3 * ((i + j + c) % 5) as f64 - 2.6;
-                            scans[w][c].push((mz * (1.0 + ppm * 1e-6), (h * f64::from(p)) as f32 + 17.3));
+                            scan.push((mz * (1.0 + ppm * 1e-6), (h * f64::from(p)) as f32 + 17.3));
                         }
                     }
                 }

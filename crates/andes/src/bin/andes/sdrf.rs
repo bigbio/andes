@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use model::activation::ActivationMethod;
+use model::modification::Modification;
 
 use crate::params::sources::{ParamSources, Source};
 
@@ -778,6 +779,30 @@ fn dissociation_of(v: &str) -> Option<ActivationMethod> {
     }
 }
 
+fn missing_tag(s: &SdrfSettings, args: &crate::SearchArgs) -> Result<Vec<Modification>, String> {
+    if args.xl.is_some() || !s.xl.is_empty() {
+        return Ok(Vec::new());
+    }
+    let labels = match &s.quant {
+        Some(Quant::Isobaric(plex)) if args.label.is_none() => Some(quant::Plex::parse(plex)?),
+        _ => None,
+    };
+    let given = &args.db;
+    let (Some(plex), None, Some(fixed)) = (args.tmt.or(labels), &given.fixed_mods, &s.fixed_mods)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut mods = crate::cli::parse_fixed_mods(&fixed.join(", "))?.0;
+    mods.extend(match (&given.variable_mods, &s.variable_mods) {
+        (Some(list), _) => list.0.clone(),
+        (None, Some(list)) => crate::cli::parse_variable_mods(&list.join(", "))?.0,
+        (None, None) => Vec::new(),
+    });
+    let mut tag = crate::tag::missing(crate::search::isobaric_label_of_plex(plex), &mods);
+    tag.retain(|m| m.fixed || given.variable_mods.is_none());
+    Ok(tag)
+}
+
 /// Two crosslinker definitions that link the same way: equal once each end's residues are
 /// taken as a set (`TA=K,S` and `TA=S,K`).
 fn same_linker(a: &xl::crosslinker::Crosslinker, b: &xl::crosslinker::Crosslinker) -> bool {
@@ -862,23 +887,38 @@ pub fn apply(
             applied.push(format!("precursor tolerance {t}"));
         }
     }
+    let tag = missing_tag(s, args)?;
+    let with_tag = |list: &[String], fixed: bool| -> Vec<String> {
+        let added = crate::tag::items(&tag, fixed);
+        list.iter().cloned().chain(added).collect()
+    };
     if let Some(f) = &s.fixed_mods {
         if held(src, "fixed_mods") {
             kept.push("fixed_mods");
         } else {
+            let f = with_tag(f, true);
             args.db.fixed_mods = Some(crate::cli::parse_fixed_mods(&f.join(", "))?);
-            src.record_as("fixed_mods", Source::Sdrf, f);
-            applied.push(format!("fixed mods {}", names(f)));
+            src.record_as("fixed_mods", Source::Sdrf, &f);
+            applied.push(format!("fixed mods {}", names(&f)));
         }
     }
     if let Some(v) = &s.variable_mods {
         if held(src, "variable_mods") {
             kept.push("variable_mods");
         } else {
+            let v = with_tag(v, false);
             args.db.variable_mods = Some(crate::cli::parse_variable_mods(&v.join(", "))?);
-            src.record_as("variable_mods", Source::Sdrf, v);
-            applied.push(format!("variable mods {}", names(v)));
+            src.record_as("variable_mods", Source::Sdrf, &v);
+            applied.push(format!("variable mods {}", names(&v)));
         }
+    }
+    if !tag.is_empty() {
+        warnings.push(format!(
+            "WARN: the peptides are labelled, but `{MODS}` lists no isobaric tag; the search adds \
+             {}. List the tag in the SDRF if the kit is another one, or give --fixed-mods to \
+             search without it",
+            crate::tag::by_kind(&tag)
+        ));
     }
     if let Some(q) = &s.quant {
         if ["tmt", "lfq", "label"].iter().any(|&id| held(src, id)) {
@@ -1239,3 +1279,7 @@ pub fn parse_isobaric_design(text: &str) -> Result<IsobaricDesign, String> {
 #[cfg(test)]
 #[path = "sdrf/tests/sdrf.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sdrf/tests/tag.rs"]
+mod tag_tests;

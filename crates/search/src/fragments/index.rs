@@ -15,7 +15,9 @@ use model::tolerance::Tolerance;
 mod open_fixed;
 mod open_query;
 
-pub(crate) use open_query::{prepare_open_query, OpenVoteQuery};
+pub(crate) use open_query::{
+    plan_open_query_cache, prepare_open_query, prepared_query_upper_bound, OpenVoteQuery,
+};
 
 struct GroupPass1 {
     forms: Vec<(f64, u32, u32)>,

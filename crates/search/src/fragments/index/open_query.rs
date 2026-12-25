@@ -29,6 +29,39 @@ pub(crate) struct OpenVoteQuery {
     complement: Vec<VotePeak>,
 }
 
+const QUERY_ALLOCATION_SLACK_BYTES: u64 = 4096;
+
+/// Worst-case bytes one prepared query can retain: the fixed query structure, both filter
+/// capacities (direct and complementary peaks, each at most `spec.peaks.len()` entries), and
+/// allocator/Vec/range slack.
+pub(crate) fn prepared_query_upper_bound(spec: &Spectrum, params: &SearchParams) -> u64 {
+    let peak_bytes = std::mem::size_of::<VotePeak>() as u64;
+    let arrays = (spec.peaks.len() as u64)
+        .saturating_mul(peak_bytes)
+        .saturating_mul(if params.open_search.is_some() { 2 } else { 1 });
+    (std::mem::size_of::<OpenVoteQuery>() as u64)
+        .saturating_add(arrays)
+        .saturating_add(QUERY_ALLOCATION_SLACK_BYTES)
+}
+
+/// Selects a deterministic prefix subset of query units whose worst-case bytes fit
+/// `cache_budget`; units not selected use the on-demand query path.
+pub(crate) fn plan_open_query_cache(
+    estimates: impl Iterator<Item = u64>,
+    cache_budget: u64,
+) -> (Vec<bool>, u64) {
+    let mut mask = Vec::new();
+    let mut used = 0u64;
+    for estimate in estimates {
+        let take = used.saturating_add(estimate) <= cache_budget;
+        if take {
+            used += estimate;
+        }
+        mask.push(take);
+    }
+    (mask, used)
+}
+
 #[inline]
 fn bin_u32(v: usize) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
@@ -82,7 +115,26 @@ pub(crate) fn prepare_open_query(
     let bin_width = fragment_tol.as_da(super::VOTE_BIN_REF_MZ).max(0.001);
     let mut intensities = Vec::new();
     let floor = vote_intensity_floor(&spec.peaks, vote_peaks, &mut intensities);
-    let mut peaks = Vec::with_capacity(spec.peaks.len());
+    let base = params
+        .open_search
+        .is_some()
+        .then(|| observed_neutral_mass(spec.precursor_mz, f64::from(charge), shift_ppm));
+    let mut n_peaks = 0usize;
+    let mut n_complement = 0usize;
+    for &(mz, intensity) in &spec.peaks {
+        if intensity < floor {
+            continue;
+        }
+        n_peaks += 1;
+        if let Some(base) = base {
+            let q = base + 2.0 * PROTON - mz * peaks_scale;
+            if q > 0.0 {
+                n_complement += 1;
+            }
+        }
+    }
+    let mut peaks = Vec::with_capacity(n_peaks);
+    let mut complement = Vec::with_capacity(n_complement);
     for &(mz, intensity) in &spec.peaks {
         if intensity < floor {
             continue;
@@ -93,19 +145,11 @@ pub(crate) fn prepare_open_query(
             fragment_tol,
             bin_width,
         ));
-    }
-    let mut complement = Vec::new();
-    if params.open_search.is_some() {
-        let base = observed_neutral_mass(spec.precursor_mz, f64::from(charge), shift_ppm);
-        for &(mz, intensity) in &spec.peaks {
-            if intensity < floor {
-                continue;
-            }
+        if let Some(base) = base {
             let q = base + 2.0 * PROTON - mz * peaks_scale;
-            if q <= 0.0 {
-                continue;
+            if q > 0.0 {
+                complement.push(vote_peak(q, intensity, fragment_tol, bin_width));
             }
-            complement.push(vote_peak(q, intensity, fragment_tol, bin_width));
         }
     }
     Some(OpenVoteQuery {
@@ -242,5 +286,72 @@ impl ChunkFragmentIndex {
         });
         select_top_k(&mut sel, top_k);
         sel
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::amino_acid::set::AminoAcidSetBuilder;
+
+    fn open_params() -> SearchParams {
+        let aa_set = match AminoAcidSetBuilder::new_standard().build() {
+            Ok(set) => set,
+            Err(e) => panic!("standard amino-acid set: {e}"),
+        };
+        let mut params = SearchParams::default_tryptic(aa_set);
+        params.open_search = Some(crate::params::OpenSearch {
+            delta_min: -100.0,
+            delta_max: 300.0,
+            top_k: 100,
+        });
+        params
+    }
+
+    #[test]
+    fn prepared_query_estimate_covers_allocations_and_cache_is_bounded() {
+        let params = open_params();
+        let spec = Spectrum {
+            title: "large-peaks".into(),
+            precursor_mz: 1000.0,
+            precursor_charge: Some(2),
+            peaks: vec![(500.0, 100.0); 300],
+            ..Default::default()
+        };
+        let upper = prepared_query_upper_bound(&spec, &params);
+        let query = match prepare_open_query(
+            &spec,
+            2,
+            &params,
+            Tolerance::Ppm(20.0),
+            0,
+            1.0,
+        ) {
+            Some(query) => query,
+            None => panic!("query prepared"),
+        };
+        assert_eq!(query.peaks.capacity(), 300);
+        assert_eq!(query.complement.capacity(), 300);
+        let actual = std::mem::size_of::<OpenVoteQuery>() as u64
+            + (query.peaks.capacity() + query.complement.capacity()) as u64
+                * std::mem::size_of::<VotePeak>() as u64;
+        assert!(actual <= upper, "actual {actual} exceeds estimate {upper}");
+        assert!(upper.saturating_mul(200_000) > 2_000_000_000);
+        let budget = 64 * 1024 * 1024u64;
+        let (mask, used) =
+            plan_open_query_cache(std::iter::repeat_n(upper, 200_000), budget);
+        let cached = mask.iter().filter(|&&keep| keep).count();
+        assert_eq!(mask.len(), 200_000);
+        assert!(cached > 0 && cached < 200_000);
+        assert_eq!(used, cached as u64 * upper);
+        assert!(used <= budget);
+        let (empty, zero) = plan_open_query_cache(std::iter::repeat_n(upper, 10), 0);
+        assert!(empty.iter().all(|&keep| !keep));
+        assert_eq!(zero, 0);
+        let (all, total) =
+            plan_open_query_cache(std::iter::repeat_n(upper, 10), u64::MAX);
+        assert!(all.iter().all(|&keep| keep));
+        assert_eq!(total, 10 * upper);
     }
 }

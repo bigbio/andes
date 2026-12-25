@@ -57,6 +57,10 @@ fn nothing_fits() -> Option<u64> {
     Some(0)
 }
 
+fn ample_budget() -> Option<u64> {
+    Some(1 << 40)
+}
+
 type Key = (usize, u8, u32, u32, i32, (String, bool), Vec<(String, bool)>);
 
 fn keys(s: &PreparedSearch, queues: Vec<TopNQueue>) -> Vec<Vec<Key>> {
@@ -222,13 +226,20 @@ fn open_shortlists_sliced_and_unsliced_match() {
     params.fragment_index_top_k = 10;
     params.charge_range = 2..=4;
     let scorer = crate::engine::coisolation::tests::tiny_scorer();
-    let prepared =
+    let mut prepared =
         PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+    prepared.set_index_budget(Some(ample_budget));
 
     let one = prepared
         .open_shortlists_with_target(&spectra, &params, u64::MAX)
         .unwrap();
     let many = prepared
+        .open_shortlists_with_target(&spectra, &params, 1)
+        .unwrap();
+    let mut no_cache =
+        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+    no_cache.set_index_budget(Some(nothing_fits));
+    let fallback = no_cache
         .open_shortlists_with_target(&spectra, &params, 1)
         .unwrap();
     for z in 2..=4u8 {
@@ -242,6 +253,17 @@ fn open_shortlists_sliced_and_unsliced_match() {
                 .map(|f| f.to_vec())
                 .unwrap_or_default();
             assert_eq!(fa, fb, "charge {z}");
+        }
+        for (a, b) in many.iter().zip(&fallback) {
+            let fa: Vec<OpenFormRef> = a
+                .forms_for(z)
+                .map(|f| f.to_vec())
+                .unwrap_or_default();
+            let fb: Vec<OpenFormRef> = b
+                .forms_for(z)
+                .map(|f| f.to_vec())
+                .unwrap_or_default();
+            assert_eq!(fa, fb, "fallback charge {z}");
         }
     }
     assert!(

@@ -19,8 +19,8 @@ use crate::candidates::{
     expand_base_record_bounded, record_form_metrics_bounded, record_may_have_forms_in,
 };
 use crate::fragments::index::{
-    prepare_open_query, projected_index_bytes, vote_peaks_for, ChunkFragmentIndex, OpenVoteQuery,
-    PRECURSOR_GATE_MARGIN_DA, VOTE_BIN_REF_MZ,
+    plan_open_query_cache, prepare_open_query, prepared_query_upper_bound, projected_index_bytes,
+    vote_peaks_for, ChunkFragmentIndex, OpenVoteQuery, PRECURSOR_GATE_MARGIN_DA, VOTE_BIN_REF_MZ,
 };
 use crate::params::{ScoreMode, FRAGMENT_INDEX_MIN_MATCHED};
 use crate::psm::TopNQueue;
@@ -38,6 +38,8 @@ const SLICE_MASS_MARGIN_DA: f64 = 1.0;
 /// Numerical slack when passing exact scanned form masses back as builder bounds.
 const SLICE_FORM_BOUND_SLACK_DA: f64 = 1e-6;
 const OPEN_RELEASE_STRIDE: usize = 8;
+const OPEN_QUERY_CACHE_SHARE: u64 = 8;
+const OPEN_QUERY_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 fn global_form_bounds(mmap: &MmapCandidateIndex, params: &SearchParams) -> (f64, f64) {
     let total = mmap.len();
@@ -396,6 +398,51 @@ impl PreparedSearch<'_> {
         self.open_shortlists_with_target(spectra, params, OPEN_SLICE_TARGET_BYTES)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_open_queries(
+        &self,
+        spectra: &[Spectrum],
+        units: &[QueryUnit],
+        params: &SearchParams,
+        tolerance: model::tolerance::Tolerance,
+        vote_peaks: usize,
+        peaks_scale: f64,
+    ) -> Vec<Option<Box<OpenVoteQuery>>> {
+        let cache_budget = self
+            .index_budget
+            .and_then(|budget| budget())
+            .map(|budget| (budget / OPEN_QUERY_CACHE_SHARE).min(OPEN_QUERY_CACHE_MAX_BYTES))
+            .unwrap_or(0);
+        let slot_bytes = (units.len() as u64)
+            .saturating_mul(std::mem::size_of::<Option<Box<OpenVoteQuery>>>() as u64);
+        let cache_budget = cache_budget.saturating_sub(slot_bytes);
+        let estimates = units
+            .iter()
+            .map(|unit| prepared_query_upper_bound(&spectra[unit.spectrum], params));
+        let (cache_mask, cached_bytes) = plan_open_query_cache(estimates, cache_budget);
+        if cached_bytes == 0 {
+            return Vec::new();
+        }
+        units
+            .par_iter()
+            .enumerate()
+            .map(|(i, unit)| {
+                if !cache_mask[i] {
+                    return None;
+                }
+                prepare_open_query(
+                    &spectra[unit.spectrum],
+                    unit.charge,
+                    params,
+                    tolerance,
+                    vote_peaks,
+                    peaks_scale,
+                )
+                .map(Box::new)
+            })
+            .collect()
+    }
+
     /// [`Self::open_shortlists`] with an explicit final slice size, for tests that compare
     /// one slice with several.
     pub(crate) fn open_shortlists_with_target(
@@ -467,19 +514,8 @@ impl PreparedSearch<'_> {
             target as f64 / (1024.0 * 1024.0)
         );
         let t_prepare = std::time::Instant::now();
-        let prepared_queries: Vec<Option<OpenVoteQuery>> = units
-            .par_iter()
-            .map(|unit| {
-                prepare_open_query(
-                    &spectra[unit.spectrum],
-                    unit.charge,
-                    params,
-                    tolerance,
-                    vote_peaks,
-                    peaks_scale,
-                )
-            })
-            .collect();
+        let prepared_queries =
+            self.prepare_open_queries(spectra, &units, params, tolerance, vote_peaks, peaks_scale);
         let prepare_secs = t_prepare.elapsed().as_secs_f64();
 
         let total = self.mmap_index.len();
@@ -596,12 +632,16 @@ impl PreparedSearch<'_> {
             self.query_open_slice(
                 &index,
                 &globals,
+                spectra,
                 &units,
                 &prepared_queries,
                 &mut accs,
+                params,
                 tolerance,
                 top_k,
                 min_matched,
+                vote_peaks,
+                peaks_scale,
             );
             query_secs += t_query.elapsed().as_secs_f64();
             n_slices += 1;
@@ -642,26 +682,46 @@ impl PreparedSearch<'_> {
         &self,
         index: &ChunkFragmentIndex,
         record_globals: &[u32],
+        spectra: &[Spectrum],
         units: &[QueryUnit],
-        queries: &[Option<OpenVoteQuery>],
+        queries: &[Option<Box<OpenVoteQuery>>],
         accs: &mut [FormAccs],
+        params: &SearchParams,
         tolerance: model::tolerance::Tolerance,
         top_k: usize,
         min_matched: u16,
+        vote_peaks: usize,
+        peaks_scale: f64,
     ) {
         let Some((slice_lo, slice_hi)) = index.form_mass_range() else {
             return;
         };
+        let keep = |_| true;
         let queried: Vec<(usize, u8, Vec<ScoredForm>)> = units
             .par_iter()
-            .zip(queries.par_iter())
-            .filter(|(unit, _)| {
+            .enumerate()
+            .filter(|(_, unit)| {
                 unit.lo <= slice_hi + PRECURSOR_GATE_MARGIN_DA
                     && unit.hi >= slice_lo - PRECURSOR_GATE_MARGIN_DA
             })
-            .filter_map(|(unit, query)| {
-                let query = query.as_ref()?;
-                let ranked = index.query_prepared_ranked(query, tolerance, top_k, min_matched);
+            .filter_map(|(idx, unit)| {
+                let ranked = match queries.get(idx).and_then(|q| q.as_deref()) {
+                    Some(query) => {
+                        index.query_prepared_ranked(query, tolerance, top_k, min_matched)
+                    }
+                    None => index.query_where_ranked(
+                        &spectra[unit.spectrum],
+                        &[unit.charge],
+                        params,
+                        tolerance,
+                        top_k,
+                        min_matched,
+                        vote_peaks,
+                        &keep,
+                        None,
+                        peaks_scale,
+                    ),
+                };
                 if ranked.is_empty() {
                     return None;
                 }

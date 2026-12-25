@@ -417,9 +417,11 @@ pub(crate) struct SearchArgs {
     /// wider-tolerance stage, searches each stage and combines the stages per scan into
     /// <pin>.strategy.tsv (needs --output-pin). `open` (`open`) runs the open (mass-offset)
     /// search: any peptide within --open-search-delta of the precursor. A file lists any
-    /// combination of the stages `tune`, `main` or `open`, `widen` and `chemistry` (the second
-    /// pass for further modifications over the confident proteins); a combination that is not
-    /// validated runs with a warning.
+    /// combination of the stages `tune`, `main` or `open`, `widen`, `chemistry` (the second
+    /// pass for further modifications over the confident proteins) and `novo` (the de novo
+    /// decoder sequences the spectra the other stages leave unexplained and its candidates are
+    /// searched as a database of their own, which needs --predictor-models); a combination that
+    /// is not validated runs with a warning.
     #[arg(long, value_name = "PRESET|FILE", default_value = "standard",
           value_parser = crate::strategy::stages::parse_strategy, help_heading = H_MODES)]
     pub(crate) strategy: crate::strategy::stages::Strategy,

@@ -273,17 +273,19 @@ fn widen_stage_names_are_unique_file_names() {
 }
 
 #[test]
-fn a_novo_stage_is_read_but_not_executed_in_this_release() {
+fn a_novo_stage_runs_after_a_main_stage_and_not_without_one() {
     let s = file("strategy:\n  stages: [main, novo]\n").unwrap();
     assert_eq!(s.stages, vec![Stage::Main, Stage::Novo { config: None }]);
     assert_eq!(s.extra_stages(), vec!["novo"]);
     let lines = s.describe();
     assert!(lines[2].contains("de novo decoder"), "{lines:?}");
-    let err = s.check_runnable().unwrap_err();
-    assert!(
-        err.contains("not executed in this release") && err.contains("--predict novo"),
-        "{err}"
-    );
+    s.check_runnable().unwrap();
+    assert!(s.runs_stages(), "the novo stage is its own search");
+    assert_eq!(s.novo(), Some(None));
+
+    let alone = file("strategy:\n  stages: [open, novo]\n").unwrap();
+    let err = alone.check_runnable().unwrap_err();
+    assert!(err.contains("needs a main stage"), "{err}");
 
     let with_config =
         file("strategy:\n  stages: [main, {kind: novo, config: beam.yaml}]\n").unwrap();

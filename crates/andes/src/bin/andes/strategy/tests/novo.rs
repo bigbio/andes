@@ -1,0 +1,152 @@
+use super::*;
+use crate::strategy::combine::spectrum_of;
+
+fn row(scan: usize, q: f64, is_target: bool) -> ArmRow {
+    ArmRow {
+        scan,
+        q,
+        is_target,
+        peptide: format!("K.PEP{scan}.R"),
+        error_ppm: 0.0,
+        accept_q: 0.0,
+    }
+}
+
+/// A stage whose spectrum keys are `r<scan>`, one per row.
+fn stage(name: &str, rows: Vec<ArmRow>) -> StageRows {
+    StageRows {
+        name: name.to_string(),
+        ids: vec![(String::new(), String::new()); rows.len()],
+        spectra: rows.iter().map(|r| format!("r\t{}", r.scan)).collect(),
+        rows,
+    }
+}
+
+/// Which spectra are sequenced is decided by the estimate the combiner makes over every stage,
+/// not by the q a stage's own rescoring gave a row, so these cases are built large enough for
+/// that estimate to mean something: 100 confident targets, then 50 decoys, then 100 targets the
+/// decoys push past the cutoff.
+#[test]
+fn a_scan_confidently_identified_by_a_database_stage_is_not_sequenced() {
+    let mut rows: Vec<ArmRow> = (0..100).map(|s| row(s, 0.001, true)).collect();
+    rows.extend((100..150).map(|s| row(s, 0.002, false)));
+    rows.extend((150..250).map(|s| row(s, 0.003, true)));
+    let explained = explained(&[stage("main", rows)], 0.01);
+    assert!(
+        explained.contains("r\t0") && explained.contains("r\t99"),
+        "a target the combined estimate accepts is explained"
+    );
+    assert!(
+        !explained.contains("r\t100"),
+        "a decoy winner leaves its spectrum to the decoder"
+    );
+    assert!(
+        !explained.contains("r\t150"),
+        "a target the decoys push past the cutoff leaves its spectrum to the decoder"
+    );
+    assert_eq!(explained.len(), 100);
+}
+
+#[test]
+fn a_spectrum_one_stage_explains_is_not_sequenced_for_another() {
+    let mut main: Vec<ArmRow> = (0..100).map(|s| row(s, 0.001, true)).collect();
+    main.push(row(100, 0.5, true));
+    let widen = vec![row(100, 0.001, true)];
+    let explained = explained(&[stage("main", main), stage("widen1", widen)], 0.01);
+    assert!(
+        explained.contains("r\t100"),
+        "the precursor is accepted in the widen stage, so the spectrum is not sequenced"
+    );
+}
+
+#[test]
+fn a_spectrum_is_matched_to_its_pin_rows_by_the_same_text_the_combiner_builds() {
+    for (title, scan) in [
+        ("run/controllerType=0 scan=71975", 71975),
+        ("r/scan=1", 1),
+        ("title", 12),
+        ("", 7),
+    ] {
+        let spectrum = Spectrum {
+            title: title.to_string(),
+            scan: Some(scan),
+            ..Spectrum::default()
+        };
+        let stem = if title.is_empty() {
+            format!("scan={scan}")
+        } else {
+            title.to_string()
+        };
+        let spec_id = output::pin::format_spec_id(&stem, scan, 1, 0, false);
+        let from_pin = spectrum_of(&spec_id, output::pin::spec_id_run(&stem), &scan.to_string());
+        assert_eq!(
+            output::pin::spectrum_key(&spectrum),
+            from_pin,
+            "the key of {title:?} must be the one the combiner builds from its PIN row"
+        );
+    }
+}
+
+#[test]
+fn a_candidates_modifications_do_not_reach_the_database() {
+    assert_eq!(residues("[UNIMOD:1]-AC[UNIMOD:4]DM[UNIMOD:35]K"), "ACDMK");
+    assert_eq!(residues("PEPTLDE"), "PEPTLDE");
+    assert_eq!(residues(""), "");
+}
+
+#[test]
+fn the_candidate_database_holds_one_entry_per_sequence() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("novo.fasta");
+    let sequences = vec!["PEPTLDEK".to_string(), "ACDMK".to_string()];
+    assert_eq!(write_database(&path, &sequences).unwrap(), 2);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        text,
+        ">sp|novo_0|novo_0 de novo candidate\nPEPTLDEK\n\
+         >sp|novo_1|novo_1 de novo candidate\nACDMK\n"
+    );
+}
+
+#[test]
+fn the_same_sequence_proposed_twice_is_one_entry() {
+    let mut sequenced = Sequenced::default();
+    let mut seen = std::collections::HashSet::new();
+    sequenced.add("PEPTLDEK".to_string(), &mut seen);
+    sequenced.add("ACDMK".to_string(), &mut seen);
+    sequenced.add("PEPTLDEK".to_string(), &mut seen);
+    assert_eq!(sequenced.sequences, ["PEPTLDEK", "ACDMK"]);
+}
+
+#[test]
+fn the_beam_settings_are_the_built_in_ones_without_a_config() {
+    assert_eq!(settings(None).unwrap(), Settings::default());
+    assert_eq!(Settings::default().beam_width, BEAM_WIDTH);
+}
+
+#[test]
+fn a_novo_settings_file_sets_the_beam_width() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("novo.yaml");
+    std::fs::write(&path, "beam_width: 12\n").unwrap();
+    assert_eq!(settings(Some(&path)).unwrap().beam_width, 12);
+}
+
+#[test]
+fn a_beam_that_searches_nothing_and_an_unknown_setting_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let zero = dir.path().join("zero.yaml");
+    std::fs::write(&zero, "beam_width: 0\n").unwrap();
+    assert!(settings(Some(&zero))
+        .unwrap_err()
+        .contains("sequences nothing"));
+
+    let unknown = dir.path().join("unknown.yaml");
+    std::fs::write(&unknown, "beam_width: 5\nbeam_depth: 3\n").unwrap();
+    assert!(settings(Some(&unknown)).is_err());
+
+    let missing = dir.path().join("absent.yaml");
+    assert!(settings(Some(&missing))
+        .unwrap_err()
+        .contains("cannot read"));
+}

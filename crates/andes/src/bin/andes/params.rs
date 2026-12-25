@@ -145,7 +145,8 @@ strategy:
   stages:
     - tune
     - main
-    - {kind: chemistry, config: chemistry.yaml}";
+    - {kind: chemistry, config: chemistry.yaml}
+    - novo";
 
 const MODS_BLOCK: &str = "\
 A list item is the command-line string or a map that adds the config-only settings (example):

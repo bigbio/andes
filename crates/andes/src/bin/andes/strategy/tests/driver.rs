@@ -75,6 +75,7 @@ fn an_auto_tolerance_follows_the_accepted_error() {
     let stages = vec![StageRows {
         name: "main".to_string(),
         ids: vec![(String::new(), String::new()); rows.len()],
+        spectra: vec![String::new(); rows.len()],
         rows,
     }];
     let auto = Widen {

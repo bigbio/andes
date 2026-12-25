@@ -7,7 +7,7 @@ mod collect;
 mod entrapment;
 mod files;
 mod finish;
-mod novo;
+pub(crate) mod novo;
 mod outputs;
 mod rescored;
 mod rescoring;

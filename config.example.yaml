@@ -32,6 +32,7 @@ io:
 #     - tune
 #     - main
 #     - {kind: chemistry, config: chemistry.yaml}
+#     - novo
 
 # ── Search ──────────────────────────────────────────────────────────────────
 search:

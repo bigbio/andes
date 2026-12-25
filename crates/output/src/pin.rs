@@ -70,6 +70,24 @@ pub(crate) fn spec_stem(spec: &Spectrum) -> Cow<'_, str> {
     }
 }
 
+/// The spectrum a PIN row belongs to, built from a [`Spectrum`] rather than from the row: the
+/// FileName and ScanNr columns joined by a tab, or, when the SpecId carries no run (an MGF whose
+/// titles hold no `<run>/`), the SpecId up to and including its scan number.
+///
+/// A reader that groups a PIN by spectrum derives the same string from the columns, so a spectrum
+/// held in memory can be matched to its PIN rows without reading the PIN. The two derivations are
+/// the same text by construction, and a test holds them equal.
+pub fn spectrum_key(spec: &Spectrum) -> String {
+    let stem = spec_stem(spec);
+    let scan = spec.scan.unwrap_or(0);
+    let run = spec_id_run(&stem);
+    if run.is_empty() {
+        format!("{stem}_{scan}")
+    } else {
+        format!("{run}\t{scan}")
+    }
+}
+
 /// The emitted rows of a spectrum in output order, each with its SpecId.
 pub fn emitted_spec_ids<'a>(
     spec: &Spectrum,

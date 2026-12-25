@@ -21,6 +21,7 @@ mod arms;
 mod combine;
 mod driver;
 mod explain;
+mod novo;
 pub(crate) mod stages;
 mod suggest;
 

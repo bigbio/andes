@@ -6,9 +6,9 @@ use input::acquisition::{AcquisitionMetadata, Ms2Tally};
 use input::mzml::detect_ms2_analysers;
 use input::{detect_instrument_type, MgfReader, Ms1Link, MzMLReader};
 use model::scan::Ms1Scan;
+use model::tolerance::PrecursorTolerance;
 use model::{activation::ActivationMethod, InstrumentType, Spectrum, Tolerance};
 use search::precursor::calibration::{constants as cal_constants, sample_every_nth};
-use model::tolerance::PrecursorTolerance;
 use search::{
     apply_shift_for_mode, apply_tightened_precursor_tolerance, learn_calibration_stats,
     CalibrationStats, PrecursorCalMode, PreparedSearch, SearchParams, SpecKey,
@@ -317,7 +317,8 @@ fn d_load_by_index<E>(
     loaded
 }
 
-type SpectrumIter = Box<dyn Iterator<Item = Result<Spectrum, Box<dyn std::error::Error>>>>;
+pub(crate) type SpectrumIter =
+    Box<dyn Iterator<Item = Result<Spectrum, Box<dyn std::error::Error>>>>;
 
 fn open_d_ms2(path: &Path) -> Result<SpectrumIter, Box<dyn std::error::Error>> {
     #[cfg(feature = "timstof")]
@@ -330,6 +331,22 @@ fn open_d_ms2(path: &Path) -> Result<SpectrumIter, Box<dyn std::error::Error>> {
         Err(format!(
             "this andes build has no Bruker .d (timsTOF) support; rebuild with \
              `--features timstof`: {}",
+            path.display()
+        )
+        .into())
+    }
+}
+
+fn open_raw_ms2(path: &Path) -> Result<SpectrumIter, Box<dyn std::error::Error>> {
+    #[cfg(feature = "thermo")]
+    {
+        let reader = input::ThermoRawReader::open(path)?;
+        Ok(Box::new(reader.map(|r| r.map_err(|e| e.into()))))
+    }
+    #[cfg(not(feature = "thermo"))]
+    {
+        Err(format!(
+            "this andes build has no Thermo .raw support; rebuild with `--features thermo`: {}",
             path.display()
         )
         .into())
@@ -362,6 +379,38 @@ pub(crate) fn build_spec_keys_from_metadata(
         &charge_range,
         min_peaks,
     )
+}
+
+/// Every readable spectrum of `path` at `ms_level`, in file order.
+///
+/// Unlike [`load_spectra_by_index`] this holds no spectrum beyond the one being read, so the
+/// `novo` stage can sequence a whole run without loading it. A spectrum that does not parse is
+/// skipped for the formats whose readers already skip them, and ends the iteration for mzML and
+/// MGF, which report the parse error.
+pub(crate) fn stream_spectra(
+    path: &Path,
+    is_mzml: bool,
+    ms_level: u32,
+) -> Result<SpectrumIter, Box<dyn std::error::Error>> {
+    let (_, is_raw, is_d, _) = input_format_flags(path);
+    if is_d {
+        open_d_ms2(path)
+    } else if is_wiff_path(path) {
+        open_wiff_ms2(path)
+    } else if is_raw {
+        open_raw_ms2(path)
+    } else if is_mzml {
+        let reader = MzMLReader::new(input::open_buf_maybe_gz(path)?)
+            .with_ms_level_range(ms_level, ms_level);
+        Ok(Box::new(reader.map(|r| {
+            r.map_err(|e| -> Box<dyn std::error::Error> { format!("mzML parse: {e}").into() })
+        })))
+    } else {
+        let reader = MgfReader::new(input::open_buf_maybe_gz(path)?);
+        Ok(Box::new(reader.map(|r| {
+            r.map_err(|e| -> Box<dyn std::error::Error> { format!("MGF parse: {e}").into() })
+        })))
+    }
 }
 
 pub(crate) fn load_spectra_by_index(
@@ -578,7 +627,9 @@ pub(crate) fn sample_spectra_strided(
             if level >= 3 {
                 return None;
             }
-            let reader = input::ThermoRawReader::open(path).ok()?.with_ms_level(Some(level));
+            let reader = input::ThermoRawReader::open(path)
+                .ok()?
+                .with_ms_level(Some(level));
             let all: Vec<Spectrum> = reader.filter_map(Result::ok).collect();
             return (!all.is_empty()).then(|| strided(all, want));
         }

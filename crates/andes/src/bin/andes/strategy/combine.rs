@@ -20,6 +20,9 @@ pub(super) struct StageRows {
     pub(super) rows: Vec<ArmRow>,
     /// The PSMId and the proteins of each row, in the order of `rows`.
     pub(super) ids: Vec<(String, String)>,
+    /// The spectrum ([`spectrum_of`]) of each row, in the order of `rows`. The `novo` stage reads
+    /// it to tell which spectra the database stages leave unexplained.
+    pub(super) spectra: Vec<String>,
 }
 
 /// The line that opens a combined table, followed by the run's `--psm-fdr`: the estimates in the
@@ -210,6 +213,7 @@ pub(super) fn stage_rows(
     ordered.sort_by(|a, b| a.0.psm_id.cmp(&b.0.psm_id));
     let mut rows = Vec::with_capacity(ordered.len());
     let mut ids = Vec::with_capacity(ordered.len());
+    let mut spectra = Vec::with_capacity(ordered.len());
     for (p, is_target) in ordered {
         let Some(row) = joined.get(&p.psm_id) else {
             return Err(format!(
@@ -227,11 +231,13 @@ pub(super) fn stage_rows(
             accept_q: 0.0,
         });
         ids.push((p.psm_id.clone(), p.proteins.clone()));
+        spectra.push(row.spectrum.clone());
     }
     Ok(StageRows {
         name: name.to_string(),
         rows,
         ids,
+        spectra,
     })
 }
 

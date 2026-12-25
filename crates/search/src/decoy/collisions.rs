@@ -28,8 +28,14 @@ const REPAIR_ROUNDS: u64 = MAX_REDRAWS;
 /// (`found`) and after them (`left`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Repair {
+    /// Collisions found before any redraw. Zero for a strategy that preserves the
+    /// generated decoy sequences without repairing them.
     pub(super) found: usize,
+    /// Collisions still present after the strategy's work.
     pub(super) left: usize,
+    /// The strategy leaves its collisions in place (the pgatk byte-compatible
+    /// strategies), rather than redrawing them.
+    pub(super) unrepaired: bool,
 }
 
 /// Hashes of every target peptide that one or more digests enumerate, I and L folded. The first
@@ -332,7 +338,14 @@ pub(super) fn repair_peptide_level(
         hits = peptides.collisions(&decoy);
     }
     let left = hits.len();
-    (decoy, Repair { found, left })
+    (
+        decoy,
+        Repair {
+            found,
+            left,
+            unrepaired: false,
+        },
+    )
 }
 
 /// Redraws the windows of a whole-sequence decoy (non-specific search) that hold a peptide equal
@@ -373,7 +386,14 @@ pub(super) fn repair_whole_sequence(
         hits = peptides.collisions(&decoy);
     }
     let left = hits.len();
-    (decoy, Repair { found, left })
+    (
+        decoy,
+        Repair {
+            found,
+            left,
+            unrepaired: false,
+        },
+    )
 }
 
 /// Adds a substitution to every peptide of a `mutate` decoy that still equals a target peptide,
@@ -441,7 +461,14 @@ pub(super) fn repair_mutated(
         hits = peptides.collisions(&decoy);
     }
     let left = hits.len();
-    (decoy, Repair { found, left })
+    (
+        decoy,
+        Repair {
+            found,
+            left,
+            unrepaired: false,
+        },
+    )
 }
 
 fn thousands(n: usize) -> String {
@@ -458,9 +485,39 @@ fn thousands(n: usize) -> String {
 
 /// One line with the outcome of the check over all decoy proteins.
 pub(super) fn log_repairs(repairs: &[Repair], target_peptides: usize, secs: f64) {
-    let found: usize = repairs.iter().map(|r| r.found).sum();
-    let left: usize = repairs.iter().map(|r| r.left).sum();
-    let proteins = repairs.iter().filter(|r| r.found > 0).count();
+    let unrepaired: usize = repairs
+        .iter()
+        .filter(|r| r.unrepaired)
+        .map(|r| r.left)
+        .sum();
+    if unrepaired > 0 {
+        let proteins = repairs
+            .iter()
+            .filter(|r| r.unrepaired && r.left > 0)
+            .count();
+        log::info!(target: "database",
+            "decoy check: {} decoy peptides in {} decoy proteins equal a target peptide (I = L); \
+             the pgatk strategy leaves them unrepaired and the search scores them as targets; \
+             {secs:.2} s",
+            thousands(unrepaired),
+            thousands(proteins)
+        );
+        return;
+    }
+    let found: usize = repairs
+        .iter()
+        .filter(|r| !r.unrepaired)
+        .map(|r| r.found)
+        .sum();
+    let left: usize = repairs
+        .iter()
+        .filter(|r| !r.unrepaired)
+        .map(|r| r.left)
+        .sum();
+    let proteins = repairs
+        .iter()
+        .filter(|r| !r.unrepaired && r.found > 0)
+        .count();
     if found == 0 {
         log::info!(target: "database",
             "decoy check: no decoy peptide equals one of the {} target peptides (I = L); {secs:.2} s",

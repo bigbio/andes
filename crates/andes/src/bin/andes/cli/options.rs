@@ -229,7 +229,9 @@ pub(crate) struct SearchArgs {
     /// search enumerates (missed-cleavage joins, semi-specific and non-specific sub-spans
     /// included) is checked against the target peptides with I and L folded; one that
     /// equals a target is redrawn, and the few that still do are scored as targets. With
-    /// none and a target-only database the search has no decoys and warns.
+    /// none and a target-only database the search has no decoys and warns. The pgatk
+    /// strategies (protein-reverse, protein-shuffle, decoypyrat, pgdbdeep) generate
+    /// protein-level decoys instead, byte-compatible with pgatk generate-decoy.
     #[arg(long, value_name = "STRATEGY", default_value = DEFAULT_DECOY_STRATEGY, help_heading = H_SEARCH,
           value_parser = Listed::new(DECOY_STRATEGIES, parse_decoy_strategy))]
     pub(crate) decoy_strategy: DecoyStrategy,

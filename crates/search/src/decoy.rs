@@ -19,6 +19,7 @@ const MAX_REDRAWS: u64 = 20;
 
 mod collisions;
 pub mod entrapment;
+mod pgatk;
 
 pub use collisions::LengthOverlap;
 
@@ -160,6 +161,10 @@ pub enum DecoyStrategy {
     Reverse,
     Sequon,
     Mutate,
+    ProteinReverse,
+    ProteinShuffle,
+    DecoyPyrat,
+    Pgdbdeep,
     None,
 }
 
@@ -171,6 +176,10 @@ impl DecoyStrategy {
             Self::Reverse => "reverse",
             Self::Sequon => "sequon",
             Self::Mutate => "mutate",
+            Self::ProteinReverse => "protein-reverse",
+            Self::ProteinShuffle => "protein-shuffle",
+            Self::DecoyPyrat => "decoypyrat",
+            Self::Pgdbdeep => "pgdbdeep",
             Self::None => "none",
         }
     }
@@ -181,6 +190,10 @@ impl DecoyStrategy {
             "shuffle" | "shuf" => Some(Self::Shuffle),
             "sequon" => Some(Self::Sequon),
             "mutate" => Some(Self::Mutate),
+            "protein-reverse" | "protein_reverse" => Some(Self::ProteinReverse),
+            "protein-shuffle" | "protein_shuffle" => Some(Self::ProteinShuffle),
+            "decoypyrat" | "decoy-pyrat" => Some(Self::DecoyPyrat),
+            "pgdbdeep" | "pgdb-deep" => Some(Self::Pgdbdeep),
             "none" | "off" => Some(Self::None),
             _ => None,
         }
@@ -203,7 +216,8 @@ pub struct CheckedDecoys {
     pub decoys: ProteinDb,
     /// Decoy peptides that equalled a target peptide and were redrawn.
     pub redrawn: usize,
-    /// Decoy peptides that still equal a target peptide after the redraws.
+    /// Decoy peptides that still equal a target peptide (residual collisions; the
+    /// pgatk strategies preserve their sequences and do not redraw).
     pub left: usize,
     /// Distinct target peptides (I and L folded) of all digests together.
     pub target_peptides: usize,
@@ -272,6 +286,33 @@ fn build_decoys(
     let prefix = normalize_decoy_prefix(prefix);
     let peptides = collisions::TargetPeptides::union(target, digests);
     let built = match strategy {
+        DecoyStrategy::ProteinReverse
+        | DecoyStrategy::ProteinShuffle
+        | DecoyStrategy::DecoyPyrat
+        | DecoyStrategy::Pgdbdeep => {
+            let built = pgatk::build(target, &prefix, strategy, seed, proteases);
+            if !built.no_alternative.is_empty() {
+                log::info!(
+                    target: "database",
+                    "{} decoy peptide(s) had no alternative and were kept or dropped by the \
+                     pgatk strategy",
+                    built.no_alternative.len()
+                );
+            }
+            // Preserve the pgatk sequences byte-for-byte, but still run the
+            // peptide-level collision check over every digest so the log and
+            // CheckedDecoys.left report residual target overlaps.
+            let repairs: Vec<collisions::Repair> = built
+                .proteins
+                .par_iter()
+                .map(|protein| collisions::Repair {
+                    found: 0,
+                    left: peptides.collisions(protein).len(),
+                    unrepaired: true,
+                })
+                .collect();
+            return (built.proteins, repairs, peptides.len());
+        }
         DecoyStrategy::Mutate => mutated_decoys(target, &prefix, seed, proteases, &peptides),
         _ if proteases.is_non_specific() => {
             whole_sequence_decoys(target, &prefix, strategy, seed, proteases, Some(&peptides))

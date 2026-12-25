@@ -564,6 +564,22 @@ fn decoy_strategy_parses_names() {
         DecoyStrategy::from_name("sequon"),
         Some(DecoyStrategy::Sequon)
     );
+    assert_eq!(
+        DecoyStrategy::from_name("protein-reverse"),
+        Some(DecoyStrategy::ProteinReverse)
+    );
+    assert_eq!(
+        DecoyStrategy::from_name("Protein_Shuffle"),
+        Some(DecoyStrategy::ProteinShuffle)
+    );
+    assert_eq!(
+        DecoyStrategy::from_name("decoy-pyrat"),
+        Some(DecoyStrategy::DecoyPyrat)
+    );
+    assert_eq!(
+        DecoyStrategy::from_name("pgdb-deep"),
+        Some(DecoyStrategy::Pgdbdeep)
+    );
     assert_eq!(DecoyStrategy::default(), DecoyStrategy::Shuffle);
 }
 
@@ -836,6 +852,41 @@ fn a_further_digest_is_checked_and_an_empty_list_changes_nothing() {
         "the Lys-C check redraws nothing: {} -> {}",
         total.0,
         total.1
+    );
+}
+
+#[test]
+fn pgatk_residual_collisions_are_counted_not_reported_as_zero() {
+    let db = make_db(&[("P1", b"ACDEEDCA")]);
+    let tryptic = Proteases::default();
+    let decoys = decoy_db(
+        &db,
+        "XXX",
+        DecoyStrategy::ProteinReverse,
+        DEFAULT_DECOY_SEED,
+        &tryptic,
+    );
+    assert_eq!(decoys.proteins[0].sequence, b"ACDEEDCA");
+    let shared: u64 = peptide_overlap(&db, &decoys, &tryptic)
+        .iter()
+        .map(|row| row.shared_peptides)
+        .sum();
+    assert_eq!(shared, 1, "the palindrome overlaps its target peptide");
+    let checked = checked_decoy_db(
+        &db,
+        "XXX",
+        DecoyStrategy::ProteinReverse,
+        DEFAULT_DECOY_SEED,
+        &tryptic,
+        &[],
+    );
+    assert_eq!(
+        checked.redrawn, 0,
+        "pgatk sequences are preserved, not redrawn"
+    );
+    assert_eq!(
+        checked.left, 1,
+        "the residual target collision must be counted, not reported as zero"
     );
 }
 

@@ -378,7 +378,7 @@ impl FragmentErrorMeasurer {
                         .map(|&i| all[i].clone())
                         .collect(),
                 ),
-                None => Some(prepared.open_shortlists(&sample, prepared.params)?),
+                None => Some(prepared.open_shortlists(&sample, prepared.params)),
             }
         } else {
             None

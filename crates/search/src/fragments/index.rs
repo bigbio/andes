@@ -14,9 +14,14 @@ use model::tolerance::Tolerance;
 
 mod open_fixed;
 mod open_query;
+mod peaks;
 
 pub(crate) use open_query::{
     plan_open_query_cache, prepare_open_query, prepared_query_upper_bound, OpenVoteQuery,
+};
+
+pub(crate) use peaks::{
+    take_votes, BlockCounts, PeakBlock, PeakQuery, BLOCK_QUERIES, INDEXED_PEAK_BYTES,
 };
 
 struct GroupPass1 {
@@ -88,7 +93,7 @@ const ENTRIES_PER_CELL: usize = 4;
 /// above it, so a peak reads little more than its own tolerance window of ions.
 pub(crate) const VOTE_BIN_REF_MZ: f64 = 500.0;
 
-fn by_ions_from_masses(masses: &[f64], out: &mut Vec<f32>) {
+pub(crate) fn by_ions_from_masses(masses: &[f64], out: &mut Vec<f32>) {
     let n = masses.len();
     if n < 2 {
         return;
@@ -106,7 +111,7 @@ fn by_ions_from_masses(masses: &[f64], out: &mut Vec<f32>) {
 }
 
 #[inline]
-fn neutral_mass(masses: &[f64]) -> f64 {
+pub(crate) fn neutral_mass(masses: &[f64]) -> f64 {
     masses.iter().sum::<f64>() + H2O
 }
 

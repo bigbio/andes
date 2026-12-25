@@ -27,8 +27,6 @@ use crate::psm::TopNQueue;
 use crate::SearchParams;
 use model::Spectrum;
 
-/// Target final heap size of one mass slice of the open fragment index.
-const OPEN_SLICE_TARGET_BYTES: u64 = 150 * 1024 * 1024;
 /// Rounded `mass_milli` differs from the exact form mass by at most 0.5 mDa.
 const RECORD_MASS_ROUNDING_DA: f64 = 0.0005;
 /// Margin when checking whether a precursor window overlaps a slice or record range.
@@ -41,7 +39,7 @@ const OPEN_RELEASE_STRIDE: usize = 8;
 const OPEN_QUERY_CACHE_SHARE: u64 = 8;
 const OPEN_QUERY_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 
-fn global_form_bounds(mmap: &MmapCandidateIndex, params: &SearchParams) -> (f64, f64) {
+pub(super) fn global_form_bounds(mmap: &MmapCandidateIndex, params: &SearchParams) -> (f64, f64) {
     let total = mmap.len();
     let global_lo = if total == 0 {
         0.0
@@ -117,14 +115,29 @@ struct QueryUnit {
 }
 
 #[derive(Clone, Copy)]
-struct ScoredForm {
-    form: OpenFormRef,
-    mass: f64,
-    votes: u16,
-    intensity: f32,
+pub(super) struct ScoredForm {
+    pub(super) form: OpenFormRef,
+    pub(super) mass: f64,
+    pub(super) votes: u16,
+    pub(super) intensity: f32,
 }
 
-impl ScoredForm {
+impl PartialEq for ScoredForm {
+    fn eq(&self, other: &Self) -> bool {
+        Ord::cmp(self, other).is_eq()
+    }
+}
+
+impl Eq for ScoredForm {}
+
+impl PartialOrd for ScoredForm {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(Ord::cmp(self, other))
+    }
+}
+
+/// The better form is the smaller one.
+impl Ord for ScoredForm {
     fn cmp(&self, other: &Self) -> Ordering {
         other
             .votes
@@ -385,17 +398,6 @@ impl PreparedSearch<'_> {
     /// Whether the open search runs on mass-sliced shortlists.
     pub fn open_shortlists_enabled(&self) -> bool {
         self.params.open_search.is_some()
-    }
-
-    /// Computes the open-search shortlist of every `(spectrum, charge)` in `spectra` by
-    /// building the open index in mass slices, one at a time, and merging each slice's
-    /// ranked top-k with the same order the full index uses.
-    pub fn open_shortlists(
-        &self,
-        spectra: &[Spectrum],
-        params: &SearchParams,
-    ) -> Result<Vec<OpenSpectrumShortlists>, String> {
-        self.open_shortlists_with_target(spectra, params, OPEN_SLICE_TARGET_BYTES)
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -334,7 +334,7 @@ fn rescore(
     if params.open_search.is_some() {
         let key = (*params.charge_range.start(), *params.charge_range.end());
         if !open_cache.by_charge.borrow().contains_key(&key) {
-            let shortlists = prepared.open_shortlists(sample, params)?;
+            let shortlists = prepared.open_shortlists(sample, params);
             open_cache.by_charge.borrow_mut().insert(key, shortlists);
         }
         let cache = open_cache.by_charge.borrow();

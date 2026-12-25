@@ -88,7 +88,7 @@ fn score_mass_ordered(
     let before_tol = prepared.scorer.feature_match_tolerance();
     let before_offset = prepared.scorer.fragment_recentre_ppm();
     let mut open_shortlists: Option<Vec<OpenSpectrumShortlists>> = if open_slicing {
-        Some(prepared.open_shortlists(&pending, prepared.params)?)
+        Some(prepared.open_shortlists(&pending, prepared.params))
     } else {
         None
     };
@@ -109,7 +109,7 @@ fn score_mass_ordered(
     } else if before_tol != prepared.scorer.feature_match_tolerance()
         || before_offset != prepared.scorer.fragment_recentre_ppm()
     {
-        open_shortlists = Some(prepared.open_shortlists(&pending, prepared.params)?);
+        open_shortlists = Some(prepared.open_shortlists(&pending, prepared.params));
     }
     let n_pending = pending.len();
     let splits_before = index_split_counts(prepared);
@@ -623,18 +623,18 @@ fn search_open_sliced(
     let mut shortlists = if sample_first {
         let first_len = first_open_chunk.unwrap_or(0);
         let sample = fragment_error_sample(pending_open[..first_len].iter());
-        let sample_shortlists = prepared.open_shortlists(&sample, prepared.params)?;
+        let sample_shortlists = prepared.open_shortlists(&sample, prepared.params);
         measurer.measure(
             prepared,
             sample.iter(),
             None,
             Some(&sample_shortlists),
         )?;
-        prepared.open_shortlists(&pending_open, prepared.params)?
+        prepared.open_shortlists(&pending_open, prepared.params)
     } else {
         let before_tol = prepared.scorer.feature_match_tolerance();
         let before_offset = prepared.scorer.fragment_recentre_ppm();
-        let mut shortlists = prepared.open_shortlists(&pending_open, prepared.params)?;
+        let mut shortlists = prepared.open_shortlists(&pending_open, prepared.params);
         if let Some(first_len) = first_open_chunk {
             measurer.measure(
                 prepared,
@@ -646,7 +646,7 @@ fn search_open_sliced(
         if before_tol != prepared.scorer.feature_match_tolerance()
             || before_offset != prepared.scorer.fragment_recentre_ppm()
         {
-            shortlists = prepared.open_shortlists(&pending_open, prepared.params)?;
+            shortlists = prepared.open_shortlists(&pending_open, prepared.params);
         }
         shortlists
     };

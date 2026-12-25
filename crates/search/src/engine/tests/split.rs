@@ -340,3 +340,86 @@ fn open_shortlists_with_variable_mods_sliced_and_unsliced_match() {
     let many_queues = prepared.run_chunk_open(&spectra, 0, &many, &params);
     assert_eq!(keys(&prepared, one_queues), keys(&prepared, many_queues));
 }
+
+/// Pseudo-random numbers for the streamed search's test, the same on every run.
+struct Draw(u64);
+
+impl Draw {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) % n
+    }
+}
+
+fn random_database(draw: &mut Draw, proteins: usize) -> SearchIndex {
+    let residues = b"AAGGLLLIVSSTTPEEDDKKRRNQFYWMCH";
+    let proteins = (0..proteins)
+        .map(|i| Protein {
+            accession: format!("P{i}"),
+            description: "".into(),
+            sequence: (0..300).map(|_| residues[draw.below(residues.len() as u64) as usize]).collect(),
+            annotation: None,
+        })
+        .collect();
+    SearchIndex::from_target_db(&ProteinDb { proteins }, "XXX")
+}
+
+fn random_spectrum(draw: &mut Draw, i: u64) -> Spectrum {
+    let k = peptide(b"LVNELTEFAK");
+    let charge = 2 + (i % 3) as i32;
+    let mut s = spectrum(350.0 + draw.below(700_000) as f64 / 1000.0, charge, &[&k]);
+    s.peaks = (0..40 + draw.below(260))
+        .map(|_| (100.0 + draw.below(1_500_000) as f64 / 1000.0, (1 + draw.below(9)) as f32 * 0.1))
+        .collect();
+    s.peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if i % 7 == 0 {
+        s.precursor_charge = None;
+    }
+    s
+}
+
+#[test]
+fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_index() {
+    let mut draw = Draw(7);
+    let idx = random_database(&mut draw, 40);
+    let spectra: Vec<Spectrum> = (0..1500).map(|i| random_spectrum(&mut draw, i)).collect();
+    let variable = |name: &str, mass, residue, location| {
+        model::Modification::new(name, mass, residue, location, false)
+    };
+    let any = model::ModLocation::Anywhere;
+    let plain = AminoAcidSetBuilder::new_standard().build().unwrap();
+    let modified = AminoAcidSetBuilder::new_standard()
+        .add_variable_mod(variable("Oxidation", 15.994915, model::ResidueSpec::Specific(b'M'), any))
+        .add_variable_mod(variable("Water loss", -18.010565, model::ResidueSpec::Specific(b'E'), any))
+        .build()
+        .unwrap();
+    for (aa_set, max_mods, tolerance) in [(plain.clone(), 0, 0.02), (modified, 2, 0.02), (plain, 0, 0.5)] {
+        let mut params = SearchParams::default_tryptic(aa_set);
+        let open = crate::params::OpenSearch { delta_min: -150.0, delta_max: 500.0, top_k: 25 };
+        params.precursor_tolerance = open.precursor_tolerance();
+        params.open_search = Some(open);
+        params.isotope_error_range = 0..=2;
+        params.max_variable_mods_per_peptide = max_mods;
+        params.fragment_index_top_k = 25;
+        params.charge_range = 2..=4;
+        let scorer = crate::engine::coisolation::tests::tiny_scorer();
+        let prepared =
+            PreparedSearch::prepare_in_memory(&idx, &params, &scorer, tolerance, "XXX").unwrap();
+        let indexed = prepared.open_shortlists_with_target(&spectra, &params, u64::MAX).unwrap();
+        let mut full = 0;
+        for bytes in [u64::MAX, 2_000_000, 1] {
+            if bytes == 1 && max_mods > 0 {
+                continue;
+            }
+            let few = if bytes == 1 { 40 } else { spectra.len() };
+            let streamed = prepared.open_shortlists_within(&spectra[..few], &params, bytes);
+            for (i, (a, b)) in streamed.iter().zip(&indexed).enumerate() {
+                for z in 2..=4u8 {
+                    assert_eq!(a.forms_for(z), b.forms_for(z), "spectrum {i}, charge {z}, {bytes} bytes");
+                    full += usize::from(a.forms_for(z).is_some_and(|f| f.len() == 25));
+                }
+            }
+        }
+        assert!(full > 1000, "the cut to the best forms is exercised: {full}");
+    }
+}

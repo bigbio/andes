@@ -9,6 +9,7 @@ mod dedup;
 mod features;
 mod ms1;
 mod open_index;
+mod stream;
 mod prepare;
 mod queries;
 mod run;

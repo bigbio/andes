@@ -381,7 +381,7 @@ fn random_spectrum(draw: &mut Draw, i: u64) -> Spectrum {
 #[test]
 fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_index() {
     let mut draw = Draw(7);
-    let idx = random_database(&mut draw, 40);
+    let idx = random_database(&mut draw, 100);
     let spectra: Vec<Spectrum> = (0..1500).map(|i| random_spectrum(&mut draw, i)).collect();
     let variable = |name: &str, mass, residue, location| {
         model::Modification::new(name, mass, residue, location, false)
@@ -395,12 +395,12 @@ fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_
         .unwrap();
     for (aa_set, max_mods, tolerance) in [(plain.clone(), 0, 0.02), (modified, 2, 0.02), (plain, 0, 0.5)] {
         let mut params = SearchParams::default_tryptic(aa_set);
-        let open = crate::params::OpenSearch { delta_min: -150.0, delta_max: 500.0, top_k: 25 };
+        let open = crate::params::OpenSearch { delta_min: -150.0, delta_max: 500.0, top_k: 5 };
         params.precursor_tolerance = open.precursor_tolerance();
         params.open_search = Some(open);
         params.isotope_error_range = 0..=2;
         params.max_variable_mods_per_peptide = max_mods;
-        params.fragment_index_top_k = 25;
+        params.fragment_index_top_k = 5;
         params.charge_range = 2..=4;
         let scorer = crate::engine::coisolation::tests::tiny_scorer();
         let prepared =
@@ -416,7 +416,7 @@ fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_
             for (i, (a, b)) in streamed.iter().zip(&indexed).enumerate() {
                 for z in 2..=4u8 {
                     assert_eq!(a.forms_for(z), b.forms_for(z), "spectrum {i}, charge {z}, {bytes} bytes");
-                    full += usize::from(a.forms_for(z).is_some_and(|f| f.len() == 25));
+                    full += usize::from(a.forms_for(z).is_some_and(|f| f.len() == 5));
                 }
             }
         }

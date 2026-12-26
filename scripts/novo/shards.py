@@ -7,6 +7,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 import torch
 
+import model
 import vocab
 
 PROTON = 1.007276466621
@@ -94,7 +95,7 @@ def collate(batch: list[dict]) -> dict[str, torch.Tensor]:
         "intensity": inten,
         "pad": pad,
         "mass": ((mass - PROTON) * charge).to(torch.float32),
-        "charge": charge,
+        "charge": model.charge_index(charge),
         "tokens": tokens,
         "lengths": torch.tensor([len(r["tokens"]) for r in batch], dtype=torch.long),
     }

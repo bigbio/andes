@@ -8,9 +8,9 @@ use model::mass::{ISOTOPE, PROTON};
 use model::spectrum::Spectrum;
 use rayon::prelude::*;
 use search::candidates::Candidate;
-use search::psm::{PsmMatch, TopNQueue};
 use search::index::SearchIndex;
 use search::params::SearchParams;
+use search::psm::{PsmMatch, TopNQueue};
 
 /// A PIN SpecId, `<stem>_<scan>_<rank>` with `_<row_idx>` appended when the spectrum emits more
 /// than one row; displayed without building a `String`.
@@ -67,6 +67,24 @@ pub(crate) fn spec_stem(spec: &Spectrum) -> Cow<'_, str> {
         Cow::Owned(format!("scan={}", spec.scan.unwrap_or(0)))
     } else {
         Cow::Borrowed(&spec.title)
+    }
+}
+
+/// The spectrum a PIN row belongs to, built from a [`Spectrum`] rather than from the row: the
+/// FileName and ScanNr columns joined by a tab, or, when the SpecId carries no run (an MGF whose
+/// titles hold no `<run>/`), the SpecId up to and including its scan number.
+///
+/// A reader that groups a PIN by spectrum derives the same string from the columns, so a spectrum
+/// held in memory can be matched to its PIN rows without reading the PIN. The two derivations are
+/// the same text by construction, and a test holds them equal.
+pub fn spectrum_key(spec: &Spectrum) -> String {
+    let stem = spec_stem(spec);
+    let scan = spec.scan.unwrap_or(0);
+    let run = spec_id_run(&stem);
+    if run.is_empty() {
+        format!("{stem}_{scan}")
+    } else {
+        format!("{run}\t{scan}")
     }
 }
 
@@ -319,6 +337,7 @@ pub fn write_pin_to<W: Write>(
         min_charge,
         max_charge,
         params.open_search.is_some(),
+        params.novo,
     )?;
 
     let emitting: Vec<usize> = (0..queues.len())
@@ -477,11 +496,17 @@ pub(crate) const PIN_FEATURE_COLUMNS: [&str; 52] = [
     "DeltaRTNorm",
 ];
 
+/// The de novo decoder's columns, written only for a run that the decoder scored. Each gain is a
+/// difference against a mismatched spectrum of the same run, never a plain log-probability: the
+/// name says so, because a plain log-probability carries the target/decoy label on its own.
+pub const NOVO_COLUMNS: [&str; 4] = ["novoTotalGain", "novoMeanGain", "novoMinGain", "novoScored"];
+
 fn write_header<W: Write>(
     writer: &mut W,
     min_charge: u8,
     max_charge: u8,
     open_search: bool,
+    novo: bool,
 ) -> io::Result<()> {
     let mut cols: Vec<String> = PIN_LEAD_COLUMNS.iter().map(|c| c.to_string()).collect();
     for c in min_charge..=max_charge {
@@ -512,10 +537,11 @@ fn write_header<W: Write>(
         ]);
     }
 
-    cols.extend_from_slice(&[
-        "Peptide".to_string(),
-        "Proteins".to_string(),
-    ]);
+    if novo {
+        cols.extend(NOVO_COLUMNS.map(String::from));
+    }
+
+    cols.extend_from_slice(&["Peptide".to_string(), "Proteins".to_string()]);
     writeln!(writer, "{}", cols.join("\t"))
 }
 
@@ -679,6 +705,15 @@ fn write_psm_row<W: Write>(
         write_double(writer, f64::from(f.open_loc_score))?;
         writer.write_all(b"\t")?;
         write_double(writer, f64::from(f.open_loc_margin))?;
+    }
+
+    if params.novo {
+        let f = &psm.features;
+        for gain in [f.novo_total_gain, f.novo_mean_gain, f.novo_min_gain] {
+            writer.write_all(b"\t")?;
+            write_double(writer, f64::from(gain))?;
+        }
+        write!(writer, "\t{}", u8::from(f.novo_scored))?;
     }
 
     write!(writer, "\t{}", cand.peptide)?;

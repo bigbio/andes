@@ -68,6 +68,10 @@ pub(crate) enum Stage {
     /// The second pass over the confident proteins with a further modification tier, read from
     /// `config` or the built-in tier.
     Chemistry { config: Option<PathBuf> },
+    /// The de novo stage: the decoder sequences the scans the database stages leave unexplained
+    /// and its candidates are scored and combined per precursor as their own arm. `config` holds
+    /// the beam settings, or the built-in ones.
+    Novo { config: Option<PathBuf> },
 }
 
 impl Stage {
@@ -78,6 +82,7 @@ impl Stage {
             Stage::Open => "open",
             Stage::Widen(_) => "widen",
             Stage::Chemistry { .. } => "chemistry",
+            Stage::Novo { .. } => "novo",
         }
     }
 }
@@ -129,7 +134,16 @@ impl Strategy {
     /// The `widen` stages run as their own searches after the main one and the combiner merges
     /// the stages' PSMs per scan.
     pub(crate) fn runs_stages(&self) -> bool {
-        self.has("widen") || self.open_after_main()
+        self.has("widen") || self.open_after_main() || self.novo().is_some()
+    }
+
+    /// The novo stage: `Some` with its settings file (`None` for the built-in beam) when the
+    /// strategy has one.
+    pub(crate) fn novo(&self) -> Option<Option<&Path>> {
+        self.stages.iter().find_map(|s| match s {
+            Stage::Novo { config } => Some(config.as_deref()),
+            _ => None,
+        })
     }
 
     /// The chemistry stage: `Some` with its tier file (`None` for the built-in tier) when the
@@ -191,6 +205,16 @@ impl Strategy {
                     "chemistry: second pass over the confident proteins, tier {}",
                     p.display()
                 ),
+                Stage::Novo { config: None } => {
+                    "novo: the de novo decoder sequences the scans the \
+                     database stages leave unexplained, built-in beam settings"
+                        .to_string()
+                }
+                Stage::Novo { config: Some(p) } => format!(
+                    "novo: the de novo decoder sequences the scans the database stages leave \
+                     unexplained, beam settings {}",
+                    p.display()
+                ),
                 Stage::Widen(w) => {
                     let mut parts = Vec::new();
                     if let Some(t) = w.termini {
@@ -224,11 +248,20 @@ impl Strategy {
         out
     }
 
-    /// Fails for a strategy this release cannot run. `widen` stages need `main` as the search
+    /// Fails for a strategy this release cannot run. A `novo` stage is read but not executed: the
+    /// decoder's columns reach a PIN through `--predict novo`, not through a stage of its own.
+    /// `widen` stages need `main` as the search
     /// stage; after a `tune` stage they are the two of the `advanced` preset (semi-specific, then
     /// the data-derived tolerance), which the sample compares. An `open` stage after `main` runs
     /// after every widen stage.
     pub(crate) fn check_runnable(&self) -> Result<(), String> {
+        if self.has("novo") && self.search() != Some(&Stage::Main) {
+            return Err(format!(
+                "strategy {}: the novo stage sequences the spectra the database stages leave \
+                 unexplained, so it needs a main stage to leave them",
+                self.source
+            ));
+        }
         let widen = self.widens();
         if !widen.is_empty() {
             if self.search() != Some(&Stage::Main) {
@@ -405,6 +438,13 @@ fn stage(def: StageDef, source: &str) -> Result<Stage, String> {
             )?;
             Ok(Stage::Chemistry { config: map.config })
         }
+        "novo" => {
+            only(
+                "only `config`",
+                map.name.is_some() || map.digestion.is_some() || map.precursor_tol.is_some(),
+            )?;
+            Ok(Stage::Novo { config: map.config })
+        }
         "widen" => {
             only("no `config`", map.config.is_some())?;
             let (termini, min_length) = map
@@ -437,7 +477,8 @@ fn stage(def: StageDef, source: &str) -> Result<Stage, String> {
             }))
         }
         other => Err(format!(
-            "strategy {source}: unknown stage kind `{other}` (tune, main, open, widen or chemistry)"
+            "strategy {source}: unknown stage kind `{other}` (tune, main, open, widen, chemistry \
+             or novo)"
         )),
     }
 }
@@ -451,7 +492,7 @@ impl Def {
             .map(|d| stage(d, source))
             .collect::<Result<Vec<_>, _>>()?;
         let count = |kind: &str| stages.iter().filter(|s| s.kind() == kind).count();
-        for kind in ["tune", "main", "open", "chemistry"] {
+        for kind in ["tune", "main", "open", "chemistry", "novo"] {
             if count(kind) > 1 {
                 return Err(format!("strategy {source}: at most one `{kind}` stage"));
             }
@@ -484,7 +525,7 @@ impl Def {
                      its PIN under its name, so the names differ"
                 ));
             }
-            if name == "main" || name == "open" {
+            if ["main", "open", "novo"].contains(&name.as_str()) {
                 return Err(format!(
                     "strategy {source}: a widen stage cannot be named `{name}`, the name of another \
                      stage"

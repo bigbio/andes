@@ -54,6 +54,11 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
     if !cli.dia_ms1_tol_ppm.is_finite() || cli.dia_ms1_tol_ppm <= 0.0 {
         return Err("--dia-ms1-tol-ppm must be a positive number".into());
     }
+    if cli.dia && cli.predict_plan.novo {
+        return Err(
+            "--predict novo scores the DDA PIN; the DIA PIN has no column for it yet".into(),
+        );
+    }
     if !cli.dia && cli.predict_plan.im.is_some() {
         return Err("--predict im scores DIA runs: add --dia".into());
     }

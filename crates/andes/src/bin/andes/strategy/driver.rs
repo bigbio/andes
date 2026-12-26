@@ -132,7 +132,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
             .map(|(w, name)| (name, Planned::Widen(w.clone())))
             .collect(),
     };
-    if planned.is_empty() && !base.strategy.open_after_main() {
+    if planned.is_empty() && !base.strategy.open_after_main() && base.strategy.novo().is_none() {
         log::info!(
             target: "strategy",
             "the tune sample kept no widen stage; the run is the main stage alone"
@@ -142,6 +142,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     }
     let scratch = crate::cli::dir_or_output_dir(base.temp_dir.as_deref(), &main_pin);
     crate::cli::ensure_scratch_dir(&scratch)?;
+    let novo_database = scratch.join("novo.fasta");
     let rescorer = Rescorer {
         memory: crate::memory::rescore_memory(base.rescore_memory_gb, scratch),
         args: output::percolator_args_with_threads(&[], base.threads),
@@ -190,6 +191,27 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
             Err(e) => log::warn!(
                 target: "strategy",
                 "stage open is left out: {e}; the run combines the stages that were rescored"
+            ),
+        }
+    }
+    if base.strategy.novo().is_some() {
+        let pin = stage_pin(&main_pin, "novo");
+        match novo_stage(
+            &base,
+            &sources,
+            (&pin, &novo_database),
+            &stages,
+            &rescorer,
+            &mut scans,
+        ) {
+            Ok(Some(rows)) => stages.push(rows),
+            Ok(None) => log::info!(
+                target: "strategy",
+                "stage novo: every spectrum is already explained; the stage adds nothing"
+            ),
+            Err(e) => log::warn!(
+                target: "strategy",
+                "stage novo is left out: {e}; the run combines the stages that were rescored"
             ),
         }
     }
@@ -435,6 +457,75 @@ fn rescore_open(
         }
     }
     Ok(rows)
+}
+
+/// Runs the novo stage: the decoder sequences the spectra `stages` leave unexplained, its
+/// candidates are written as a database and searched like any other stage, and the stage's PIN is
+/// rescored. `Ok(None)` when nothing was left to sequence or the decoder proposed nothing.
+///
+/// The stage searches a database built from the spectra it is searched against. Its decoys are
+/// built from that database by the run's own decoy strategy, so they are the reversals (or
+/// shuffles) of sequences a spectrum already selected, while no spectrum selected them. Whether
+/// the q-values this leaves are honest is a question for the entrapment gate, not for the code.
+fn novo_stage(
+    base: &Cli,
+    sources: &ParamSources,
+    (pin, database): (&Path, &Path),
+    stages: &[StageRows],
+    rescorer: &Rescorer,
+    scans: &mut Scans,
+) -> Result<Option<StageRows>, String> {
+    if base.add_entrapment {
+        return Err(
+            "the novo stage has no entrapment construction: its candidates come from the \
+                    spectra, so no entrapment entry can be hit by a wrong one and the entrapment \
+                    FDP of the combined table would read lower than it is"
+                .to_string(),
+        );
+    }
+    let settings = super::novo::settings(base.strategy.novo().flatten())?;
+    let model = crate::search::novo::load(base)?;
+    let explained = super::novo::explained(stages, base.psm_fdr());
+    let sequencing = super::novo::Sequencing {
+        model: &model,
+        explained: &explained,
+        precursor_tol: base.precursor_tol,
+        settings,
+        ms_level: u32::from(base.ms_level),
+    };
+    let sequenced = super::novo::sequence(&base.spectrum, &sequencing)?;
+    log::info!(
+        target: "strategy",
+        "stage novo: sequenced {} unexplained spectra, {} of them with a candidate; {} distinct \
+         sequences",
+        thousands(sequenced.sequenced),
+        thousands(sequenced.with_candidates),
+        thousands(sequenced.sequences.len())
+    );
+    if sequenced.sequences.is_empty() {
+        return Ok(None);
+    }
+    super::novo::write_database(database, &sequenced.sequences)?;
+    let cli = novo_stage_cli(base, database, pin);
+    crate::search::check_decoy_digest(&cli, database).map_err(|e| {
+        format!("the de novo candidates cannot be searched with this run's decoys: {e}")
+    })?;
+    log::info!(target: "strategy", "stage novo: searching into {}", pin.display());
+    let _ = crate::search::run(cli, sources.clone()).map_err(|e| e.to_string())?;
+    rescore_stage("novo", pin, rescorer, scans)
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+/// The run of the novo stage: the main run's settings searched against the candidate database,
+/// digested non-specifically so that a candidate is searched whole rather than cut at the
+/// enzyme's sites, and with no de novo stage of its own.
+fn novo_stage_cli(base: &Cli, database: &Path, pin: &Path) -> Cli {
+    let mut c = stage_cli(base, StageOverride::default(), pin);
+    c.database = Some(database.to_path_buf());
+    c.enzyme_specificity = EnzymeSpecificity::NonSpecific;
+    c.stage = None;
+    c
 }
 
 /// `<main>.<stage>.pin` next to the main PIN.

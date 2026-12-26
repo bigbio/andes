@@ -417,9 +417,11 @@ pub(crate) struct SearchArgs {
     /// wider-tolerance stage, searches each stage and combines the stages per scan into
     /// <pin>.strategy.tsv (needs --output-pin). `open` (`open`) runs the open (mass-offset)
     /// search: any peptide within --open-search-delta of the precursor. A file lists any
-    /// combination of the stages `tune`, `main` or `open`, `widen` and `chemistry` (the second
-    /// pass for further modifications over the confident proteins); a combination that is not
-    /// validated runs with a warning.
+    /// combination of the stages `tune`, `main` or `open`, `widen`, `chemistry` (the second
+    /// pass for further modifications over the confident proteins) and `novo` (the de novo
+    /// decoder sequences the spectra the other stages leave unexplained and its candidates are
+    /// searched as a database of their own, which needs --predictor-models); a combination that
+    /// is not validated runs with a warning.
     #[arg(long, value_name = "PRESET|FILE", default_value = "standard",
           value_parser = crate::strategy::stages::parse_strategy, help_heading = H_MODES)]
     pub(crate) strategy: crate::strategy::stages::Strategy,
@@ -828,7 +830,11 @@ pub(crate) struct SearchArgs {
     /// each pass-2 precursor's measured 1/K0 from its calibrated prediction (diaPASEF). With
     /// --xl and an MS-cleavable linker, ms2 with the andes model adds to <base>.xl.pin the
     /// andes-ms2 similarity of each peptide's fragments that do not carry the link; the other
-    /// features do not apply.
+    /// features do not apply. novo reads the de novo decoder in the novo/ directory of
+    /// --predictor-models and adds how much more probable the decoder finds each peptidoform
+    /// against its own spectrum than against a mismatched spectrum of the same run; a
+    /// peptidoform of more than 40 tokens, or carrying a modification the decoder does not
+    /// know, gets no value and novoScored 0. DDA only.
     #[arg(long, value_name = "PROPERTIES", value_delimiter = ',', default_value = "rt",
           hide_short_help = true, help_heading = H_PREDICTION)]
     pub(crate) predict: Vec<PredictProperty>,

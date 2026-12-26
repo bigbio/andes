@@ -15,6 +15,19 @@ WAVE_MIN = 0.001
 WAVE_MAX = 10000.0
 
 
+def charge_index(charge: torch.Tensor) -> torch.Tensor:
+    """A precursor charge as a row of the charge embedding, charges above the table sharing its last row.
+
+    The capping happens here and not inside `decode`, so that it stays out of the exported graph:
+    torch writes an integer `clamp` as an ONNX `Clip` whose element type tract will not analyse,
+    which made every decoder fail to load under the default backend. The graph's `charge` input is
+    therefore the embedding row, and each caller maps a precursor charge to it through this
+    function. `onnx_infer::novo` caps it the same way from the manifest's `max_charge`, and a
+    precursor's mass is computed from its true charge, never from the capped one.
+    """
+    return charge.clamp(0, MAX_CHARGE)
+
+
 @dataclass(frozen=True)
 class Config:
     """Model sizes. The defaults give about 28 M parameters."""
@@ -98,9 +111,15 @@ def key_bias(pad: torch.Tensor) -> torch.Tensor:
     return pad[:, None, None, :].to(torch.float32) * NEG
 
 
-def causal_bias(n: int, device: torch.device) -> torch.Tensor:
-    """Additive bias that stops a position from attending to later ones."""
-    return torch.triu(torch.ones(n, n, device=device), 1)[None, None] * NEG
+def causal_table(n: int) -> torch.Tensor:
+    """Additive bias that stops a position from attending to later ones, for every length up to `n`.
+
+    The decoder's token axis is dynamic, so building the mask from it writes ONNX nodes whose
+    shapes are only known at run time, which tract will not translate. A table of the longest
+    sequence the model accepts is a constant in the graph, and a prefix of it is the mask for a
+    shorter one, so the exported graph holds a Slice and no shape arithmetic.
+    """
+    return torch.triu(torch.ones(n, n), 1)[None, None] * NEG
 
 
 class Novo(nn.Module):
@@ -125,6 +144,7 @@ class Novo(nn.Module):
         self.dec = nn.ModuleList([Block(cfg, True) for _ in range(cfg.dec_layers)])
         self.dec_norm = nn.LayerNorm(d)
         self.head = nn.Linear(d, cfg.size)
+        self.register_buffer("causal", causal_table(cfg.max_tokens + 2), persistent=False)
 
     def encode(self, mz: torch.Tensor, intensity: torch.Tensor, pad: torch.Tensor) -> torch.Tensor:
         """Peaks (batch, peaks) with a padding mask to a memory (batch, peaks, dim)."""
@@ -142,13 +162,23 @@ class Novo(nn.Module):
         charge: torch.Tensor,
         tokens: torch.Tensor,
     ) -> torch.Tensor:
-        """Log-probabilities (batch, n + 1, vocab) for the next token after the start token and each of the n peptide tokens."""
+        """Log-probabilities (batch, n + 1, vocab) for the next token after the start token and each of the n peptide tokens.
+
+        `charge` is a row of the charge embedding, which [`charge_index`] builds from a precursor
+        charge; a value above `MAX_CHARGE` is out of range here rather than capped.
+
+        The start-token column is built from `mass`, which holds one value per sequence whatever
+        the token count, and the positions and the causal mask are sliced from tables rather than
+        built per call, so that nothing here turns the batch or token axis into a value: an ONNX
+        graph that computes a shape at run time is one tract will not translate, and this graph is
+        loaded by tract in every default build.
+        """
         b, n = tokens.shape
-        prec = (self.mass(mass) + self.charge(charge.clamp(0, MAX_CHARGE))).unsqueeze(1)
-        start = torch.full((b, 1), vocab.BOS, dtype=tokens.dtype, device=tokens.device)
+        prec = (self.mass(mass) + self.charge(charge)).unsqueeze(1)
+        start = (mass * 0).to(tokens.dtype)[:, None] + vocab.BOS
         x = torch.cat([prec, self.tok(torch.cat([start, tokens], 1))], 1)
-        x = x + self.pos(torch.arange(n + 2, device=tokens.device))
-        self_bias = causal_bias(n + 2, tokens.device)
+        x = x + self.pos.weight[: n + 2]
+        self_bias = self.causal[:, :, : n + 2, : n + 2]
         memory_bias = key_bias(pad)
         for block in self.dec:
             x = block(x, self_bias, memory, memory_bias)

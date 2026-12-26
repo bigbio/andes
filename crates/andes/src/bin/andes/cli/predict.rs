@@ -17,6 +17,9 @@ pub(crate) enum PredictProperty {
     /// Ion-mobility (1/K0) deviation from the predicted CCS (DIA, diaPASEF)
     #[value(name = "im")]
     Im,
+    /// De novo decoder gain over a mismatched spectrum of the same run
+    #[value(name = "novo")]
+    Novo,
     /// No predicted features
     #[value(name = "none")]
     None,
@@ -29,6 +32,7 @@ impl PredictProperty {
             PredictProperty::Rt => "rt",
             PredictProperty::Ms2 => "ms2",
             PredictProperty::Im => "im",
+            PredictProperty::Novo => "novo",
             PredictProperty::None => "none",
         }
     }
@@ -132,7 +136,9 @@ pub(crate) fn parse_predictor(s: &str) -> Result<PredictorChoice, String> {
         ("ms2", "peptdeep") => Ok(PredictorChoice::Ms2(Ms2Model::PeptDeep)),
         ("im", "andes") => Ok(PredictorChoice::Im(ImModel::Andes)),
         ("im", "peptdeep") => Ok(PredictorChoice::Im(ImModel::PeptDeep)),
-        _ => Err(format!("invalid predictor entry `{s}`: the {prop} models are {models}")),
+        _ => Err(format!(
+            "invalid predictor entry `{s}`: the {prop} models are {models}"
+        )),
     }
 }
 
@@ -144,6 +150,9 @@ pub(crate) struct PredictPlan {
     pub(crate) rt: Option<RtModel>,
     pub(crate) ms2: Option<Ms2Model>,
     pub(crate) im: Option<ImModel>,
+    /// Whether the de novo decoder writes its columns. It has one model, read from
+    /// `--predictor-models`, so `--predictor` takes no `novo=` entry.
+    pub(crate) novo: bool,
 }
 
 impl PredictPlan {
@@ -187,10 +196,17 @@ impl PredictPlan {
             Some(PredictorChoice::Im(m)) => m,
             _ => ImModel::Andes,
         });
-        Ok(Self { rt, ms2, im })
+        Ok(Self {
+            rt,
+            ms2,
+            im,
+            novo: wants(PredictProperty::Novo),
+        })
     }
 
-    /// Whether no property is predicted.
+    /// Whether no property of a peptide is predicted. The de novo decoder is not one of them: it
+    /// reads a spectrum rather than predicting a peptide's properties, and the search loads it on
+    /// its own, so a plan holding only `novo` builds no predictor.
     pub(crate) fn is_empty(&self) -> bool {
         self.rt.is_none() && self.ms2.is_none() && self.im.is_none()
     }
@@ -204,10 +220,23 @@ impl PredictPlan {
 
     /// The entries that load a third-party model from --predictor-models, as written.
     pub(crate) fn third_party(&self) -> Vec<&'static str> {
-        let rt = self.rt.filter(|&m| m != RtModel::Andes).map(PredictorChoice::Rt);
-        let ms2 = self.ms2.filter(|&m| m != Ms2Model::Andes).map(PredictorChoice::Ms2);
-        let im = self.im.filter(|&m| m != ImModel::Andes).map(PredictorChoice::Im);
-        [rt, ms2, im].into_iter().flatten().map(PredictorChoice::text).collect()
+        let rt = self
+            .rt
+            .filter(|&m| m != RtModel::Andes)
+            .map(PredictorChoice::Rt);
+        let ms2 = self
+            .ms2
+            .filter(|&m| m != Ms2Model::Andes)
+            .map(PredictorChoice::Ms2);
+        let im = self
+            .im
+            .filter(|&m| m != ImModel::Andes)
+            .map(PredictorChoice::Im);
+        [rt, ms2, im]
+            .into_iter()
+            .flatten()
+            .map(PredictorChoice::text)
+            .collect()
     }
 
     /// The files of --predictor-models that the chosen third-party models read.

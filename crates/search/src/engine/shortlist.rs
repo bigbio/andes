@@ -9,41 +9,14 @@ use smallvec::SmallVec;
 use super::run::merge_units;
 use super::{recalibrate_strong_over_spectrum, recentred_spectra, PreparedSearch};
 use crate::candidates::expand_base_record_bounded;
-use crate::candidates::records::MmapCandidateIndex;
 use crate::params::ScoreMode;
 use crate::psm::TopNQueue;
 use crate::SearchParams;
 use model::Spectrum;
 
-/// Margin (Da) of the largest form mass, for the rounding of the record masses.
-const FORM_MASS_MARGIN_DA: f64 = 1.0;
-
-/// The smallest and largest mass (Da) a form of the database may have.
-pub(super) fn global_form_bounds(mmap: &MmapCandidateIndex, params: &SearchParams) -> (f64, f64) {
-    let total = mmap.len();
-    let global_lo = if total == 0 {
-        0.0
-    } else {
-        mmap.record_at(0).mass_milli as f64 / 1000.0
-    };
-    let global_last = if total == 0 {
-        0.0
-    } else {
-        mmap.record_at(total - 1).mass_milli as f64 / 1000.0
-    };
-    let max_mod = params
-        .aa_set
-        .distinct_mods()
-        .iter()
-        .filter(|m| !m.fixed)
-        .map(|m| m.mass_delta.max(0.0))
-        .fold(0.0_f64, f64::max);
-    let max_sites = params.max_variable_mods_per_peptide + params.max_label_sites;
-    (
-        global_lo,
-        global_last + max_mod * f64::from(max_sites) + FORM_MASS_MARGIN_DA,
-    )
-}
+/// The masses (Da) of all forms. The order of a record's forms counts from the first form in the
+/// mass range, so the shortlist and its candidates must be made with the same range.
+pub(super) const ALL_FORM_MASSES: (f64, f64) = (0.0, f64::INFINITY);
 
 /// One base peptide form selected by the open fragment-index query. `record` is the base
 /// record index in the shared mmap candidate index and `k` the form ordinal in that record.
@@ -130,12 +103,7 @@ impl PreparedSearch<'_> {
         }
         let mut refs: Vec<(u32, u32)> = forms.iter().map(|f| (f.record, f.k)).collect();
         refs.sort_unstable();
-        let total = self.mmap_index.len();
-        let (mass_lo, mass_hi) = if total == 0 {
-            (0.0, 0.0)
-        } else {
-            global_form_bounds(&self.mmap_index, params)
-        };
+        let (mass_lo, mass_hi) = ALL_FORM_MASSES;
         let mut out = Vec::with_capacity(refs.len());
         let mut i = 0usize;
         while i < refs.len() {

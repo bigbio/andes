@@ -14,15 +14,15 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 type PathGolden = (usize, u64);
 
-const RESCORE_TARGETS: PathGolden = (1652, 0xaa7a9e79f4983e8a);
-const RESCORE_DECOYS: PathGolden = (1696, 0x2963f00d9c46f37d);
-const PROTEIN_GROUPS: PathGolden = (1266, 0xe6998cea1bb619ca);
-const QPX_PSMS: PathGolden = (3348, 0x1315923a08d51523);
+const RESCORE_TARGETS: PathGolden = (1683, 0xac8c14f7cf273f42);
+const RESCORE_DECOYS: PathGolden = (1665, 0xf3f398d9a3f7426e);
+const PROTEIN_GROUPS: PathGolden = (1282, 0xb4732d76ac732015);
+const QPX_PSMS: PathGolden = (3348, 0x5d1619b16b662b8e);
 
-const RESCORE_TARGETS_BYTES: u64 = 0x144259a431dd6cef;
-const RESCORE_DECOYS_BYTES: u64 = 0xb5358c0161c4683d;
-const PROTEIN_GROUPS_BYTES: u64 = 0x3e5bc79ed33be9de;
-const QPX_PSMS_BYTES: u64 = 0x43349d62f94a6ce0;
+const RESCORE_TARGETS_BYTES: u64 = 0xe5080fe6d5fd745a;
+const RESCORE_DECOYS_BYTES: u64 = 0x30af39f2406220e1;
+const PROTEIN_GROUPS_BYTES: u64 = 0x9c6be2192364bb25;
+const QPX_PSMS_BYTES: u64 = 0x83b435b3fcdc1d74;
 
 const BYTE_GOLDEN_NAMES: [&str; 4] = [
     "RESCORE_TARGETS_BYTES",

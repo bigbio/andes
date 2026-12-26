@@ -546,14 +546,9 @@ pub(crate) fn search_secondary(
 
     let mut retained_scores: Vec<f32> = retained.iter().map(|p| p.score).collect();
     retained_scores.sort_by(|a, b| b.total_cmp(a));
-    let listwise_score_gap = scoring_crate::psm::listwise_score_gap(&retained_scores);
+    let leads = Leads::new(best_raw, second_raw, &retained_scores);
     let candidate_rank_entropy = scoring_crate::psm::candidate_rank_entropy(&retained_scores);
     let tailor_denom = crate::psm::tailor_denominator(&tailor_hist, tailor_total) as f32;
-    let delta_raw_score = if second_raw > i32::MIN {
-        (best_raw - second_raw) as f32
-    } else {
-        0.0
-    };
 
     let make_features = |psm: &PsmMatch, full: bool| -> PsmFeatures {
         let cand = &candidates[psm.primary_candidate_idx() as usize];
@@ -566,8 +561,8 @@ pub(crate) fn search_secondary(
             full,
             None,
         );
-        f.delta_raw_score = delta_raw_score;
-        f.listwise_score_gap = listwise_score_gap;
+        f.delta_raw_score = leads.raw(psm.score);
+        f.listwise_score_gap = leads.retained(psm.score);
         f.candidate_rank_entropy = candidate_rank_entropy;
         f.tailor_score = psm.score / tailor_denom;
         let credit = crate::engine::cleavage_credit_for(cand, params.enzyme, aa_set) as f32;

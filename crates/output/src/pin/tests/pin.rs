@@ -981,14 +981,14 @@ fn pin_emits_real_num_matched_main_ions_when_features_populated() {
 }
 
 #[test]
-fn pin_emits_delta_raw_score_on_rank1_only() {
+fn pin_writes_each_rows_own_delta_rank_score() {
     let params = make_params(2..=3);
     let spectra = vec![make_spectrum("Scan 1", 1, 500.0)];
 
     let mut psm1 = make_psm(0, 12.0, 12.0, 0, 2);
     psm1.features.delta_raw_score = 7.0;
     let mut psm2 = make_psm(0, 5.0, 5.0, 1, 2);
-    psm2.features.delta_raw_score = 7.0;
+    psm2.features.delta_raw_score = 3.0;
 
     let mut queue = TopNQueue::new(10);
     queue.push(psm1);
@@ -1020,8 +1020,8 @@ fn pin_emits_delta_raw_score_on_rank1_only() {
         "rank-1 DeltaRankScore should be 7.0, got {r1}"
     );
     assert_eq!(
-        r2, 0.0,
-        "rank-2 DeltaRankScore should be gated to 0.0, got {r2}"
+        r2, 3.0,
+        "rank-2 DeltaRankScore should be its own 3.0, got {r2}"
     );
 }
 

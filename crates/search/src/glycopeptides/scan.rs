@@ -124,13 +124,26 @@ pub(super) struct CheapWinner {
 type CheapWinners = FxHashMap<GlycanWinnerKey, CheapWinner>;
 type HyperMemo = std::cell::RefCell<FxHashMap<(usize, usize, u8), (f32, u32)>>;
 
-/// Score spread over a spectrum's accepted winners, copied into every hit's features.
+/// Score spread over a spectrum's accepted winners, from which every hit's features are set.
 #[derive(Clone, Copy)]
 pub(super) struct WinnerSpread {
     tailor_denom: f32,
+    best_score: f32,
     spectrum_listwise_gap: f32,
     spectrum_rank_entropy: f32,
     spectrum_delta_raw: f32,
+}
+
+impl WinnerSpread {
+    /// The `ListwiseScoreGap` and `DeltaRankScore` of a hit of score `score`: its own lead over
+    /// the spectrum's other winners, 0 for a hit another winner outscores.
+    fn leads(&self, score: f32) -> (f32, f32) {
+        if score >= self.best_score {
+            (self.spectrum_listwise_gap, self.spectrum_delta_raw)
+        } else {
+            (0.0, 0.0)
+        }
+    }
 }
 
 pub(super) fn winner_spread(accepted_winners: &[(GlycanWinnerKey, CheapWinner)]) -> WinnerSpread {
@@ -152,6 +165,7 @@ pub(super) fn winner_spread(accepted_winners: &[(GlycanWinnerKey, CheapWinner)])
     };
     WinnerSpread {
         tailor_denom: denom,
+        best_score: scores.first().copied().unwrap_or(f32::NEG_INFINITY),
         spectrum_listwise_gap: listwise_score_gap(&scores),
         spectrum_rank_entropy: candidate_rank_entropy(&scores),
         spectrum_delta_raw: delta_raw,
@@ -653,10 +667,10 @@ impl GlycoScan<'_, '_, '_> {
         let max_frag_charge = self.max_frag_charge;
         let WinnerSpread {
             tailor_denom,
-            spectrum_listwise_gap,
             spectrum_rank_entropy,
-            spectrum_delta_raw,
+            ..
         } = *spread;
+        let (listwise_gap, delta_raw) = spread.leads(w.score);
         let bb_hit = &deduped_backbone[w.bb_hit_idx];
         let bb_residue = bb_hit.backbone_mass;
         let bb_neutral = bb_residue + H2O;
@@ -672,7 +686,7 @@ impl GlycoScan<'_, '_, '_> {
             spec_scorer,
             w.z,
             spectrum_rank_entropy,
-            spectrum_listwise_gap,
+            listwise_gap,
         );
         let rank_float_pep: std::borrow::Cow<'_, model::peptide::Peptide> = if is_etd {
             let gmass = bb_hit
@@ -697,8 +711,8 @@ impl GlycoScan<'_, '_, '_> {
             w.score
         };
         features.candidate_rank_entropy = spectrum_rank_entropy;
-        features.delta_raw_score = spectrum_delta_raw;
-        features.listwise_score_gap = spectrum_listwise_gap;
+        features.delta_raw_score = delta_raw;
+        features.listwise_score_gap = listwise_gap;
         features.strong_score = strong_score;
 
         let mass_error_ppm = if bb_residue > 0.0 {
@@ -797,3 +811,7 @@ impl GlycoScan<'_, '_, '_> {
         FullGlycoPsm { glycan_key, psm }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/scan.rs"]
+mod tests;

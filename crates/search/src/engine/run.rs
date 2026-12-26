@@ -1177,17 +1177,11 @@ impl<'a> PreparedSearch<'a> {
             queue.push(psm);
         }
 
-        let delta_raw_score = if second_raw > i32::MIN {
-            (best_raw - second_raw) as f32
-        } else {
-            0.0
-        };
-
         let tailor_denom = crate::psm::tailor_denominator(&tailor_hist, tailor_total) as f32;
 
         let mut retained_scores: Vec<f32> = queue.iter_psms().map(|p| p.score).collect();
         retained_scores.sort_by(|a, b| b.total_cmp(a));
-        let listwise_score_gap = scoring_crate::psm::listwise_score_gap(&retained_scores);
+        let leads = Leads::new(best_raw, second_raw, &retained_scores);
         let candidate_rank_entropy = scoring_crate::psm::candidate_rank_entropy(&retained_scores);
 
         let strong_mode = params.score_mode == ScoreMode::Strong;
@@ -1245,14 +1239,14 @@ impl<'a> PreparedSearch<'a> {
                 Some(&self.frag_pred_cache),
             );
 
-            features.delta_raw_score = delta_raw_score;
+            features.delta_raw_score = leads.raw(psm.score);
             if track_ref {
                 if let Some(r) = ref_tracker.best_excluding(competitor_key(&cand.peptide)) {
                     features.ref_competitor = 1;
                     features.ref_best_raw = r as f32;
                 }
             }
-            features.listwise_score_gap = listwise_score_gap;
+            features.listwise_score_gap = leads.retained(psm.score);
             features.candidate_rank_entropy = candidate_rank_entropy;
             features.tailor_score = psm.score / tailor_denom;
             let credit = cleavage_credit_for(cand, enz, aa_set_for_scoring) as f32;

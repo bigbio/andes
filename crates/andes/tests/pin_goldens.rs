@@ -153,12 +153,12 @@ fn run(args: &[&str], out: &Path) -> (String, Vec<String>, String) {
 
 type Golden = (usize, u64, Option<&'static str>);
 
-const ECOLI_DEFAULT_MODS: Golden = (75_120, 0xe5ad_5bae_adcf_56e1, None);
-const ECOLI_FIXED_MODS_ONLY: Golden = (77_442, 0x67c6_2829_68b1_1961, None);
-const ECOLI_ONE_VARIABLE_MOD: Golden = (75_631, 0x4f99_eb2a_e7dd_c38d, None);
+const ECOLI_DEFAULT_MODS: Golden = (73_468, 0x6fe6_1fd6_09b9_762b, None);
+const ECOLI_FIXED_MODS_ONLY: Golden = (75_429, 0x7154_00d9_e9c3_c2b3, None);
+const ECOLI_ONE_VARIABLE_MOD: Golden = (73_800, 0x282f_fc8b_afa6_e977, None);
 const ECOLI_PRECURSOR_CAL_AUTO: Golden = (
-    75_120,
-    0xe5ad_5bae_adcf_56e1,
+    73_468,
+    0x6fe6_1fd6_09b9_762b,
     Some("Precursor mass calibration skipped (insufficient confident PSMs: 489 with PSMs, 63 below RawScore floor, 0 failed |residual|>50ppm"),
 );
 

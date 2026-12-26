@@ -142,7 +142,7 @@ fn write_glyco_psm_row<W: Write>(
     let (enz_n, enz_c, enz_int) = enzyme_features(cand, params.enzyme, &params.extra_enzymes);
     write!(writer, "\t{enz_n}\t{enz_c}\t{enz_int}")?;
 
-    let features = psm_feature_values(psm, 1);
+    let features = psm_feature_values(psm);
     debug_assert_eq!(features[0].0, "RankScore");
     debug_assert_eq!(features[1].0, "isotope_error");
     for &(name, value, fmt) in &features[2..] {

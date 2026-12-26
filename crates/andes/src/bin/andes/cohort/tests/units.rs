@@ -566,6 +566,34 @@ fn the_evidence_of_dataset_fdr_takes_the_modifications_of_the_proteome_projects(
     assert_eq!(arg(u, "--variable-mods"), Some("Oxidation (M)"));
 }
 
+#[test]
+fn a_terminal_label_variable_in_one_project_and_fixed_in_another_builds() {
+    let (_t, p) = dataset(&[
+        (
+            "T10",
+            r#"fixed_mods: "Carbamidomethyl (C), TMT6plex (K)", variable_mods: "Oxidation (M), TMT6plex (N-term), Acetyl (Protein N-term), TMT6plex (S)""#,
+            &["t10.raw"],
+        ),
+        (
+            "T16",
+            r#"fixed_mods: "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term)", variable_mods: "Oxidation (M)""#,
+            &["t16.raw"],
+        ),
+    ]);
+    let u = unit(&p, "tmt-finalize:tmt");
+    let fixed = arg(u, "--fixed-mods").unwrap();
+    let variable = arg(u, "--variable-mods").unwrap();
+    assert_eq!(
+        fixed, "Carbamidomethyl (C), TMT6plex (K), TMTpro (K)",
+        "the N-term carries a variable label in T10"
+    );
+    model::AminoAcidSetBuilder::new_standard()
+        .add_mods(crate::cli::parse_fixed_mods(fixed).unwrap().0)
+        .add_mods(crate::cli::parse_variable_mods(variable).unwrap().0)
+        .build()
+        .unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn dataset_rescore_memory_is_per_project() {

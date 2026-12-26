@@ -12,7 +12,9 @@ mod prepare;
 mod queries;
 mod run;
 mod setup;
+mod shortlist;
 mod slices;
+mod stream;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
@@ -41,12 +43,12 @@ use smallvec::{smallvec, SmallVec};
 
 use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
 use crate::candidates::{expand_base_record, BaseRecordKey, Candidate};
-use crate::fragments::index::ChunkFragmentIndex;
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
 use crate::precursor::calibration::adjusted_observed_neutral_mass;
 use crate::psm::{PsmFeatures, PsmMatch, TopNQueue};
 pub use coisolation::*;
+pub use shortlist::{OpenFormRef, OpenSpectrumShortlists};
 pub(crate) use dedup::*;
 pub(crate) use features::*;
 pub use slices::*;
@@ -320,7 +322,6 @@ pub struct PreparedSearch<'a> {
     dia_mobility_margin: RwLock<Option<f32>>,
     target_bare_seqs: FoldedSet,
     candidate_filter: Option<CandidateFilter>,
-    open_index: Option<Box<ChunkFragmentIndex>>,
     per_scan: Option<PerScanScorers>,
     form_rt_model: Option<Arc<crate::dia::FormRtModel>>,
     dia_rt_prior: RwLock<Option<Arc<crate::dia::DiaRtPrior>>>,

@@ -516,7 +516,7 @@ impl MmapCandidateIndex {
         (lo_idx..hi_idx).map(|i| self.record_at(i)).collect()
     }
 
-    fn partition_point<F>(&self, predicate: F) -> usize
+    pub(crate) fn partition_point<F>(&self, predicate: F) -> usize
     where
         F: Fn(u64) -> bool,
     {

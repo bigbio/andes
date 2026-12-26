@@ -20,7 +20,8 @@ use super::features::*;
 use super::{
     charges_to_try, enumeration_pass, mmap_window_key, prefetch_window_candidates,
     recalibrate_strong_over_spectrum, recentred_spectra, windowed_top_k, MmapRecordCache,
-    PreparedSearch, RankScorer, RecordForms, RefTracker, ScorerSet, KEPT_FEATURE_BATCH_SPECTRA,
+    OpenSpectrumShortlists, PreparedSearch, RankScorer, RecordForms, RefTracker, ScorerSet,
+    KEPT_FEATURE_BATCH_SPECTRA,
 };
 use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
 use crate::candidates::{
@@ -97,6 +98,8 @@ struct ChunkScoring<'c> {
     rt_source: &'c Option<crate::fragments::index::FormRtSource<'c>>,
     record_cache: &'c Option<MmapRecordCache>,
     frag_index: Option<&'c ChunkFragmentIndex>,
+    open_shortlists: Option<&'c [OpenSpectrumShortlists]>,
+    open_tables: Option<&'c FormWalkTables>,
     params: &'c SearchParams,
     spectrum_idx_offset: usize,
     complete_later: bool,
@@ -139,7 +142,7 @@ fn scored_spec<'a, 's>(
 /// `offset`. When the units belong to distinct spectra (one spectrum's charges fall in
 /// different searches) the spectra are filled in parallel, each in the same order as the
 /// sequential fill; otherwise unit by unit.
-fn merge_units(
+pub(super) fn merge_units(
     got: Vec<(TopNQueue, Vec<f32>)>,
     owners: &[usize],
     merged: &mut [TopNQueue],
@@ -207,6 +210,36 @@ impl<'a> PreparedSearch<'a> {
         self.run_chunk_with_params(spectra, spectrum_idx_offset, self.params)
     }
 
+    /// Scores a chunk of spectra for the open search using precomputed
+    /// shortlists, aligned one per spectrum.
+    pub fn run_chunk_open(
+        &self,
+        spectra: &[Spectrum],
+        spectrum_idx_offset: usize,
+        shortlists: &[OpenSpectrumShortlists],
+        params: &SearchParams,
+    ) -> Vec<TopNQueue> {
+        debug_assert_eq!(spectra.len(), shortlists.len());
+        let mut queues = self.score_chunk_open(spectra, spectrum_idx_offset, params, false, shortlists);
+        for q in &mut queues {
+            q.shrink_to_fit();
+        }
+        queues
+    }
+
+    /// [`Self::run_chunk_open`] for a caller that reads only each queue's top PSM (the
+    /// calibration sample).
+    pub fn run_chunk_open_for_top(
+        &self,
+        spectra: &[Spectrum],
+        spectrum_idx_offset: usize,
+        shortlists: &[OpenSpectrumShortlists],
+        params: &SearchParams,
+    ) -> Vec<TopNQueue> {
+        debug_assert_eq!(spectra.len(), shortlists.len());
+        self.score_chunk_open(spectra, spectrum_idx_offset, params, true, shortlists)
+    }
+
     /// Scores a chunk of spectra; each returned queue holds exactly its PSMs, without the spare
     /// capacity reserved while scoring (the queues of a whole run are kept until the PIN is
     /// written).
@@ -261,7 +294,7 @@ impl<'a> PreparedSearch<'a> {
             || spectra.iter().all(has_charge)
         {
             let queues = self
-                .run_chunk_inner(spectra, spectrum_idx_offset, params, top_only, top_only)
+                .run_chunk_inner(spectra, spectrum_idx_offset, params, top_only, top_only, None)
                 .into_iter()
                 .map(|(queue, _pool)| queue)
                 .collect();
@@ -314,7 +347,7 @@ impl<'a> PreparedSearch<'a> {
                     unit
                 })
                 .collect();
-            let got = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only);
+            let got = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only, None);
             merge_units(got, &owners, &mut merged, &mut pools, spectrum_idx_offset);
         }
         merged
@@ -335,7 +368,7 @@ impl<'a> PreparedSearch<'a> {
     /// (the charge searches of [`Self::score_chunk`] leave the full-pass-only features unset),
     /// so only the kept PSMs pay for them. Peptides are copied out of the candidate store in
     /// batches of spectra to keep the lock short.
-    fn complete_kept_features(&self, spectra: &[Spectrum], queues: &mut [TopNQueue]) {
+    pub(super) fn complete_kept_features(&self, spectra: &[Spectrum], queues: &mut [TopNQueue]) {
         let scorer_set = self.scorer_set(&[]);
         for (specs, batch) in spectra
             .chunks(KEPT_FEATURE_BATCH_SPECTRA)
@@ -474,13 +507,14 @@ impl<'a> PreparedSearch<'a> {
     /// left unset for the caller to complete with [`complete_psm_features`] once it knows which
     /// PSMs it keeps. With `top_only` the site evidence is left unset too (see
     /// [`Self::run_chunk_for_top`]).
-    fn run_chunk_inner(
+    pub(super) fn run_chunk_inner(
         &self,
         spectra: &[Spectrum],
         spectrum_idx_offset: usize,
         params: &SearchParams,
         complete_later: bool,
         top_only: bool,
+        open_shortlists: Option<&[OpenSpectrumShortlists]>,
     ) -> Vec<(TopNQueue, Vec<f32>)> {
         let scorer_set = self.scorer_set(spectra);
 
@@ -501,7 +535,10 @@ impl<'a> PreparedSearch<'a> {
             _ => None,
         };
         let owned_index: Option<ChunkFragmentIndex>;
-        let (record_cache, frag_index): (Option<MmapRecordCache>, Option<&ChunkFragmentIndex>) = {
+        let (record_cache, frag_index): (Option<MmapRecordCache>, Option<&ChunkFragmentIndex>) =
+            if open_shortlists.is_some() {
+                (None, None)
+            } else {
             let mi = &self.mmap_index;
             let mut windows: Vec<(i32, i32)> = spectra
                 .iter()
@@ -510,9 +547,7 @@ impl<'a> PreparedSearch<'a> {
                 .collect();
             windows.sort_unstable();
             windows.dedup();
-            if let Some(open) = self.open_index.as_deref() {
-                (Some(MmapRecordCache::default()), Some(open))
-            } else if params.fragment_index_top_k > 0 {
+            if params.fragment_index_top_k > 0 {
                 owned_index = Some({
                     let shift_ppm = params.precursor_mass_shift_ppm;
                     let (mut lo, mut hi) = (f64::MAX, f64::MIN);
@@ -635,11 +670,14 @@ impl<'a> PreparedSearch<'a> {
         self.chunk_prep_nanos
             .fetch_add(t_chunk_prep.elapsed().as_nanos() as u64, Ordering::Relaxed);
 
+        let open_tables = open_shortlists.map(|_| FormWalkTables::new(params));
         let chunk = ChunkScoring {
             scorer_set: &scorer_set,
             rt_source: &rt_source,
             record_cache: &record_cache,
             frag_index,
+            open_shortlists,
+            open_tables: open_tables.as_ref(),
             params,
             spectrum_idx_offset,
             complete_later,
@@ -687,6 +725,7 @@ impl<'a> PreparedSearch<'a> {
                     params,
                     complete_later,
                     top_only,
+                    None,
                 ));
                 release();
             }
@@ -696,7 +735,7 @@ impl<'a> PreparedSearch<'a> {
         for (start, end) in starts.zip(ends) {
             let piece = &split.order[start..end];
             let chunk: Vec<Spectrum> = piece.iter().map(|&i| spectra[i].clone()).collect();
-            let scored = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only);
+            let scored = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only, None);
             for ((mut queue, pool), &orig) in scored.into_iter().zip(piece) {
                 queue.update_in_place(|psm| psm.spectrum_idx = spectrum_idx_offset + orig);
                 placed.push((orig, (queue, pool)));
@@ -762,6 +801,7 @@ impl<'a> PreparedSearch<'a> {
         } else {
             None
         };
+        let open_shortlist = chunk.open_shortlists.map(|all| &all[local_idx]);
         let mmap_cands_owned = self.spectrum_candidates(
             chunk,
             spec,
@@ -769,6 +809,7 @@ impl<'a> PreparedSearch<'a> {
             &charges_to_try,
             &dia_windows,
             ms1_gate.as_ref(),
+            open_shortlist,
         );
         let window_cand_indices: Vec<usize> = (0..mmap_cands_owned.len()).collect();
         let mmap_cands: &[Candidate] = &mmap_cands_owned;
@@ -1007,6 +1048,7 @@ impl<'a> PreparedSearch<'a> {
     /// The candidates of one spectrum: from the fragment-ion index (gated by the DIA windows
     /// and the DIA MS1 gate) or the precursor window of the out-of-core index, then the
     /// candidate filter.
+    #[allow(clippy::too_many_arguments)]
     fn spectrum_candidates(
         &self,
         chunk: &ChunkScoring<'_>,
@@ -1015,14 +1057,23 @@ impl<'a> PreparedSearch<'a> {
         charges_to_try: &[u8],
         dia_windows: &DiaWindows,
         ms1_gate: Option<&super::ms1::DiaMs1Gate>,
+        open_shortlist: Option<&OpenSpectrumShortlists>,
     ) -> Vec<Candidate> {
         let ChunkScoring {
             rt_source,
             record_cache,
             frag_index,
+            open_tables,
             params,
             ..
         } = *chunk;
+        if let (Some(shortlist), Some(tables)) = (open_shortlist, open_tables) {
+            let z = charges_to_try
+                .first()
+                .copied()
+                .unwrap_or(*params.charge_range.start());
+            return self.materialize_open_shortlist(shortlist, z, params, tables);
+        }
         let mut mmap_cands_owned: Vec<Candidate> = if let Some(fi) = &frag_index {
             let gate = |mass: f64| {
                 ms1_gate.is_none_or(|g| {

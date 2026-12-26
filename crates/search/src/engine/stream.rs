@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use rayon::prelude::*;
 
-use super::shortlist::{global_form_bounds, OpenFormRef, OpenSpectrumShortlists, ScoredForm};
+use super::shortlist::{OpenFormRef, OpenSpectrumShortlists, ScoredForm, ALL_FORM_MASSES};
 use super::PreparedSearch;
 use crate::candidates::{
     for_each_record_form_masses_bounded, record_may_have_forms_in, FormWalkTables,
@@ -230,7 +230,7 @@ impl PreparedSearch<'_> {
         let mass = |milli: u64| milli as f64 / 1000.0;
         let first = records.partition_point(|m| mass(m) < lo - added);
         let end = records.partition_point(|m| mass(m) <= hi + removed);
-        let (global_lo, global_hi) = global_form_bounds(records, params);
+        let (all_lo, all_hi) = ALL_FORM_MASSES;
         let tables = FormWalkTables::new(params);
         let forms = AtomicU64::new(0);
         (0..end.saturating_sub(first).div_ceil(TASK_RECORDS))
@@ -248,8 +248,8 @@ impl PreparedSearch<'_> {
                         params,
                         &tables,
                         &record,
-                        global_lo,
-                        global_hi,
+                        all_lo,
+                        all_hi,
                         |k, masses| {
                             let mass = neutral_mass(masses);
                             if !(lo..=hi).contains(&mass) {

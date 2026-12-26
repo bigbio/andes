@@ -302,7 +302,8 @@ fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_
             PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
         let recentred = recentred_spectra(&spectra, offset_ppm).unwrap_or_else(|| spectra.clone());
         let database = &prepared.mmap_index;
-        let (lo, hi) = crate::engine::shortlist::global_form_bounds(database, &params);
+        let heaviest = database.record_at(database.len() - 1).mass_milli as f64 / 1000.0;
+        let (lo, hi) = (0.0, heaviest + 100.0);
         let tables = crate::candidates::FormWalkTables::new(&params);
         let kept: Vec<u32> = (0..database.len() as u32)
             .filter(|&i| {
@@ -339,4 +340,58 @@ fn streaming_the_database_past_the_spectra_gives_the_shortlists_of_the_fragment_
         }
         assert!(full > 1000, "the cut to the best forms is exercised: {full}");
     }
+}
+
+/// LVNELTEFAK is 1162.6234 Da (residues 1144.6128 + water 18.0106), and 1144.6128 Da after the
+/// loss of water.
+#[test]
+fn a_form_lighter_than_every_unmodified_peptide_is_shortlisted() {
+    let water_loss = model::Modification::new(
+        "Water loss",
+        -18.010565,
+        model::ResidueSpec::Specific(b'E'),
+        model::ModLocation::Anywhere,
+        false,
+    );
+    let aa_set = AminoAcidSetBuilder::new_standard().add_variable_mod(water_loss).build().unwrap();
+    let mut residues: Vec<AminoAcid> =
+        b"LVNELTEFAK".iter().map(|&r| AminoAcid::standard(r).unwrap()).collect();
+    let lost = aa_set
+        .variants_for(b'E', model::ModLocation::Anywhere)
+        .iter()
+        .find(|aa| aa.mod_.is_some())
+        .cloned()
+        .unwrap();
+    residues[3] = lost;
+    let light = Peptide::new(residues, b'_', b'-');
+    assert!((light.mass() - 1144.6128).abs() < 1e-3, "{}", light.mass());
+
+    let mut params = SearchParams::default_tryptic(aa_set);
+    let open = crate::params::OpenSearch { delta_min: -100.0, delta_max: 300.0, top_k: 5 };
+    params.precursor_tolerance = open.precursor_tolerance();
+    params.open_search = Some(open);
+    params.max_variable_mods_per_peptide = 1;
+    params.fragment_index_top_k = 5;
+    params.charge_range = 2..=2;
+    let protein = Protein {
+        accession: "P1".into(),
+        description: "".into(),
+        sequence: b"LVNELTEFAK".to_vec(),
+        annotation: None,
+    };
+    let idx = SearchIndex::from_target_db(&ProteinDb { proteins: vec![protein] }, "XXX");
+    let mut scorer = crate::engine::coisolation::tests::tiny_scorer();
+    scorer.set_fragment_tol_override(Some(Tolerance::Da(0.02)));
+    let prepared = PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+    assert!(prepared.mmap_index.records().iter().all(|r| r.mass_milli == 1_162_623));
+
+    let spectra = [spectrum(precursor_mz(&light, 2), 2, &[&light])];
+    let shortlists = prepared.open_shortlists(&spectra, &params);
+    let tables = crate::candidates::FormWalkTables::new(&params);
+    let found = prepared.materialize_open_shortlist(&shortlists[0], 2, &params, &tables);
+    assert!(
+        found.iter().any(|c| !c.is_decoy && c.peptide.to_string() == light.to_string()),
+        "{:?}",
+        found.iter().map(|c| c.peptide.to_string()).collect::<Vec<_>>()
+    );
 }

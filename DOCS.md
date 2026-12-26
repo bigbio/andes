@@ -2923,7 +2923,7 @@ the fused strong score Percolator weights most; historically `StrongScore`; it a
 | 34 | `EdgeScore` | int | unbounded | Per-bond edge-score sum (ion-existence + error); additive. |
 | 35 | `PrecursorIsotopeKL` | float | ≥0 | Precursor envelope KL vs averagine. **Always 0.0** (kept for positional consumers). |
 | 36 | `PrecursorSNR` | float | ≥0 | Precursor SNR from the MS1 envelope. **0.0 unless `--chimeric`.** |
-| 37 | `DeltaRankScore` | float | ≥0 | The PSM's own lead: its `RankScore` − the best `RankScore` of another peptide, over all candidates of the spectrum; 0.0 if another candidate scores higher. |
+| 37 | `DeltaRankScore` | float | ≥0 | The PSM's own lead: its `RankScore` − the best `RankScore` of another peptide, over all candidates of the spectrum (without a recorded charge: of the same charge search); 0.0 if one of them scores higher. |
 | 38 | `TailorScore` | float | ≥0 | `RankScore ÷` spectrum's top-1% quantile; cross-spectrum comparability. |
 | 39 | `PpmGaussianScore` | float | ≥0 | `Σ exp(−½(ppm/7)²)` over matched ions. |
 | 40 | `NeutralLossIonCount` | int | ≥0 | Matched b/y ions with −H₂O/−NH₃ partner peaks. |
@@ -2948,7 +2948,7 @@ the fused strong score Percolator weights most; historically `StrongScore`; it a
 | 59 | `ModSiteDetCount` | int | ≥0 | Site-determining (bracketing) ions over all sites. |
 | 60 | `MassCompetitionEvidence` | float | ≥0 | `Σ 1/(1+ambiguity+ρ)`, alternative-mass competition. |
 | 61 | `CandidateRankEntropy` | float | ≥0 | Softmax entropy of the retained top-K scores. |
-| 62 | `ListwiseScoreGap` | float | ≥0 | The PSM's own lead over the next `RankScore` in the retained queue; 0.0 if another retained PSM scores higher. |
+| 62 | `ListwiseScoreGap` | float | ≥0 | The PSM's own lead over the next `RankScore` in the retained queue (without a recorded charge: that of its charge search); 0.0 if one of them scores higher. |
 | 63 | `RawScore` | float | unbounded | **Fused strong score** `signal − null`; the primary feature. |
 | 64 | `RawScoreCal` | float | signed | Per-spectrum z-scored `RawScore`. |
 | 65 | `RankScoreFloat` | float | unbounded | Unrounded `RankScore` (continuous split-sum). |

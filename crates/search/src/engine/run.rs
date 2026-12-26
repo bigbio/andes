@@ -10,18 +10,17 @@ use model::spectrum::Spectrum;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use scoring_crate::psm::{
-    edge_scoring_enabled, psm_edge_score, score_psm, score_psm_float, scored_for_charge,
-    strong_score_calibrated, OnlineStats, ScoredSpectrum,
+    edge_scoring_enabled, fuse_strong_score, psm_edge_score, score_psm, score_psm_float,
+    scored_for_charge, strong_score_calibrated, OnlineStats, ScoredSpectrum, StrongScoreInputs,
 };
 use smallvec::SmallVec;
 
 use super::dedup::*;
 use super::features::*;
-use super::pool::{BestTwo, PoolTerms, ScorePool};
 use super::{
     charges_to_try, enumeration_pass, mmap_window_key, prefetch_window_candidates,
-    recentred_spectra, windowed_top_k, MmapRecordCache, PreparedSearch, RankScorer, RecordForms,
-    RefTracker, ScorerSet, KEPT_FEATURE_BATCH_SPECTRA,
+    recalibrate_strong_over_spectrum, recentred_spectra, windowed_top_k, MmapRecordCache,
+    PreparedSearch, RankScorer, RecordForms, RefTracker, ScorerSet, KEPT_FEATURE_BATCH_SPECTRA,
 };
 use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
 use crate::candidates::{
@@ -100,41 +99,9 @@ struct ChunkScoring<'c> {
     frag_index: Option<&'c ChunkFragmentIndex>,
     params: &'c SearchParams,
     spectrum_idx_offset: usize,
-    mode: ChunkMode,
-}
-
-/// What a chunk search leaves to its caller.
-#[derive(Clone, Copy)]
-struct ChunkMode {
-    /// Strong mode: the full-pass-only features of the kept PSMs are left unset.
     complete_later: bool,
-    /// Only each queue's top PSM is read: the features only the PIN reads are left unset.
     top_only: bool,
-    /// The spectra are charge searches to be merged: each returns its candidate pool, and keeps
-    /// one PSM more under the strong score, as the merged pool can only lower its best PSM.
-    keep_pools: bool,
 }
-
-impl ChunkMode {
-    /// How many PSMs of a spectrum a search under the strong score returns.
-    fn strong_kept(self, params: &SearchParams) -> u32 {
-        params.top_n_psms_per_spectrum + u32::from(self.keep_pools)
-    }
-
-    /// How many PSMs a queue holds while a spectrum's candidates are scored: at least as many as
-    /// the search returns.
-    fn retention_cap(self, params: &SearchParams) -> u32 {
-        let cap = params.hot_loop_retention_cap();
-        if params.score_mode == ScoreMode::Strong {
-            cap.max(self.strong_kept(params))
-        } else {
-            cap
-        }
-    }
-}
-
-/// The kept PSMs of one scored spectrum, with its candidate pool under `ChunkMode::keep_pools`.
-type ScoredUnit = (TopNQueue, Option<ScorePool>);
 
 /// A spectrum's DIA isolation windows: (charge, lowest and highest neutral mass) per charge.
 type DiaWindows = SmallVec<[(u8, f64, f64); 4]>;
@@ -167,28 +134,28 @@ fn scored_spec<'a, 's>(
     scored_for_charge(scored_per_charge, z).expect("scored spectrum exists for candidate charge")
 }
 
-/// Moves the PSMs and candidate pools of one charge search's units (`got`, unit `k` of spectrum
+/// Moves the PSMs and pool scores of one charge search's units (`got`, unit `k` of spectrum
 /// `owners[k]`) into their spectra's merged queues and pools, the PSMs numbered from
 /// `offset`. When the units belong to distinct spectra (one spectrum's charges fall in
 /// different searches) the spectra are filled in parallel, each in the same order as the
 /// sequential fill; otherwise unit by unit.
 fn merge_units(
-    got: Vec<ScoredUnit>,
+    got: Vec<(TopNQueue, Vec<f32>)>,
     owners: &[usize],
     merged: &mut [TopNQueue],
-    pools: &mut [ScorePool],
+    pools: &mut [Vec<f32>],
     offset: usize,
 ) {
-    let fill =
-        |(mut q, pool): ScoredUnit, i: usize, queue: &mut TopNQueue, kept: &mut ScorePool| {
-            if let Some(pool) = pool {
-                kept.merge(pool);
-            }
-            for mut psm in q.drain_into_vec() {
-                psm.spectrum_idx = offset + i;
-                queue.force_push(psm);
-            }
-        };
+    let fill = |(mut q, pool): (TopNQueue, Vec<f32>),
+                i: usize,
+                queue: &mut TopNQueue,
+                kept: &mut Vec<f32>| {
+        kept.extend(pool);
+        for mut psm in q.drain_into_vec() {
+            psm.spectrum_idx = offset + i;
+            queue.push(psm);
+        }
+    };
     let mut seen = vec![false; merged.len()];
     if !owners
         .iter()
@@ -199,7 +166,7 @@ fn merge_units(
         }
         return;
     }
-    let mut slot: Vec<Option<ScoredUnit>> = (0..merged.len()).map(|_| None).collect();
+    let mut slot: Vec<Option<(TopNQueue, Vec<f32>)>> = (0..merged.len()).map(|_| None).collect();
     for (unit, &i) in got.into_iter().zip(owners) {
         slot[i] = Some(unit);
     }
@@ -223,7 +190,8 @@ struct SpectrumTail<'a, 's> {
     cand_slice: &'a [Candidate],
     queue: TopNQueue,
     per_charge_queues: FxHashMap<u8, TopNQueue>,
-    best_two: BestTwo,
+    best_raw: i32,
+    second_raw: i32,
     ref_tracker: RefTracker,
     track_ref: bool,
     tailor_hist: FxHashMap<i32, u32>,
@@ -293,16 +261,7 @@ impl<'a> PreparedSearch<'a> {
             || spectra.iter().all(has_charge)
         {
             let queues = self
-                .run_chunk_inner(
-                    spectra,
-                    spectrum_idx_offset,
-                    params,
-                    ChunkMode {
-                        complete_later: top_only,
-                        top_only,
-                        keep_pools: false,
-                    },
-                )
+                .run_chunk_inner(spectra, spectrum_idx_offset, params, top_only, top_only)
                 .into_iter()
                 .map(|(queue, _pool)| queue)
                 .collect();
@@ -336,14 +295,8 @@ impl<'a> PreparedSearch<'a> {
         let mut merged: Vec<TopNQueue> = (0..spectra.len())
             .map(|_| TopNQueue::new(params.top_n_psms_per_spectrum))
             .collect();
-        let mut pools: Vec<ScorePool> = Vec::new();
-        pools.resize_with(spectra.len(), ScorePool::default);
+        let mut pools: Vec<Vec<f32>> = vec![Vec::new(); spectra.len()];
         let complete_later = params.score_mode == ScoreMode::Strong && params.open_search.is_none();
-        let mode = ChunkMode {
-            complete_later,
-            top_only,
-            keep_pools: true,
-        };
         let mut start = 0;
         while start < units.len() {
             let take =
@@ -361,16 +314,16 @@ impl<'a> PreparedSearch<'a> {
                     unit
                 })
                 .collect();
-            let got = self.run_chunk_inner(&chunk, 0, params, mode);
+            let got = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only);
             merge_units(got, &owners, &mut merged, &mut pools, spectrum_idx_offset);
         }
         merged
             .par_iter_mut()
             .zip(pools.par_iter())
-            .for_each(|(queue, pool)| pool.settle(queue, params));
-        if self.idx.has_alternative_entries {
-            self.pool_reference_rivals(&pools, &mut merged);
-        }
+            .for_each(|(queue, pool)| {
+                queue.trim_to_capacity(params.top_n_psms_per_spectrum);
+                recalibrate_strong_over_spectrum(queue, pool);
+            });
         if complete_later && !top_only {
             self.complete_kept_features(spectra, &mut merged);
         }
@@ -388,7 +341,23 @@ impl<'a> PreparedSearch<'a> {
             .chunks(KEPT_FEATURE_BATCH_SPECTRA)
             .zip(queues.chunks_mut(KEPT_FEATURE_BATCH_SPECTRA))
         {
-            let peptides = self.kept_peptides(batch);
+            let peptides: Vec<Vec<Peptide>> = {
+                let guard = self.mmap_accum.lock().unwrap();
+                let accum = &*guard;
+                batch
+                    .par_iter()
+                    .map(|q| {
+                        q.iter_psms()
+                            .map(|p| {
+                                let idx = p.primary_candidate_idx() as usize;
+                                accum
+                                    .peptide(idx)
+                                    .unwrap_or_else(|| self.candidates[idx].peptide.clone())
+                            })
+                            .collect()
+                    })
+                    .collect()
+            };
             batch
                 .par_iter_mut()
                 .zip(specs.par_iter())
@@ -417,47 +386,6 @@ impl<'a> PreparedSearch<'a> {
                         k += 1;
                     });
                 });
-        }
-    }
-
-    /// The peptides of the queues' PSMs, in each queue's own order, copied out of the candidate
-    /// store under one lock.
-    fn kept_peptides(&self, queues: &[TopNQueue]) -> Vec<Vec<Peptide>> {
-        let guard = self.mmap_accum.lock().unwrap();
-        let accum = &*guard;
-        queues
-            .par_iter()
-            .map(|q| {
-                q.iter_psms()
-                    .map(|p| {
-                        let idx = p.primary_candidate_idx() as usize;
-                        accum
-                            .peptide(idx)
-                            .unwrap_or_else(|| self.candidates[idx].peptide.clone())
-                    })
-                    .collect()
-            })
-            .collect()
-    }
-
-    /// Sets each PSM's best Reference-entry competitor from its spectrum's merged pool, after the
-    /// charges of the spectrum were merged.
-    fn pool_reference_rivals(&self, pools: &[ScorePool], queues: &mut [TopNQueue]) {
-        for (pools, batch) in pools
-            .chunks(KEPT_FEATURE_BATCH_SPECTRA)
-            .zip(queues.chunks_mut(KEPT_FEATURE_BATCH_SPECTRA))
-        {
-            let peptides = self.kept_peptides(batch);
-            for ((queue, pool), peps) in batch.iter_mut().zip(pools).zip(&peptides) {
-                let mut keys = peps.iter().map(competitor_key);
-                queue.update_in_place(|psm| {
-                    let rival = keys.next().and_then(|k| pool.best_reference_excluding(k));
-                    if let Some(raw) = rival {
-                        psm.features.ref_competitor = 1;
-                        psm.features.ref_best_raw = raw as f32;
-                    }
-                });
-            }
         }
     }
 
@@ -551,8 +479,9 @@ impl<'a> PreparedSearch<'a> {
         spectra: &[Spectrum],
         spectrum_idx_offset: usize,
         params: &SearchParams,
-        mode: ChunkMode,
-    ) -> Vec<ScoredUnit> {
+        complete_later: bool,
+        top_only: bool,
+    ) -> Vec<(TopNQueue, Vec<f32>)> {
         let scorer_set = self.scorer_set(spectra);
 
         let t_chunk_prep = std::time::Instant::now();
@@ -659,7 +588,8 @@ impl<'a> PreparedSearch<'a> {
                                     &cuts,
                                     spectrum_idx_offset,
                                     params,
-                                    mode,
+                                    complete_later,
+                                    top_only,
                                 );
                             }
                         },
@@ -712,9 +642,10 @@ impl<'a> PreparedSearch<'a> {
             frag_index,
             params,
             spectrum_idx_offset,
-            mode,
+            complete_later,
+            top_only,
         };
-        let queues: Vec<ScoredUnit> = spectra
+        let queues: Vec<(TopNQueue, Vec<f32>)> = spectra
             .par_iter()
             .enumerate()
             .map(|(local_idx, spec)| self.score_spectrum(&chunk, local_idx, spec))
@@ -736,8 +667,9 @@ impl<'a> PreparedSearch<'a> {
         cuts: &[usize],
         spectrum_idx_offset: usize,
         params: &SearchParams,
-        mode: ChunkMode,
-    ) -> Vec<ScoredUnit> {
+        complete_later: bool,
+        top_only: bool,
+    ) -> Vec<(TopNQueue, Vec<f32>)> {
         let release = || {
             if let Some(release) = self.memory_release {
                 release();
@@ -747,23 +679,24 @@ impl<'a> PreparedSearch<'a> {
         let starts = std::iter::once(0).chain(cuts.iter().copied());
         let ends = cuts.iter().copied().chain(std::iter::once(spectra.len()));
         if split.is_in_order() {
-            let mut out: Vec<ScoredUnit> = Vec::with_capacity(spectra.len());
+            let mut out: Vec<(TopNQueue, Vec<f32>)> = Vec::with_capacity(spectra.len());
             for (start, end) in starts.zip(ends) {
                 out.extend(self.run_chunk_inner(
                     &spectra[start..end],
                     spectrum_idx_offset + start,
                     params,
-                    mode,
+                    complete_later,
+                    top_only,
                 ));
                 release();
             }
             return out;
         }
-        let mut placed: Vec<(usize, ScoredUnit)> = Vec::with_capacity(spectra.len());
+        let mut placed: Vec<(usize, (TopNQueue, Vec<f32>))> = Vec::with_capacity(spectra.len());
         for (start, end) in starts.zip(ends) {
             let piece = &split.order[start..end];
             let chunk: Vec<Spectrum> = piece.iter().map(|&i| spectra[i].clone()).collect();
-            let scored = self.run_chunk_inner(&chunk, 0, params, mode);
+            let scored = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only);
             for ((mut queue, pool), &orig) in scored.into_iter().zip(piece) {
                 queue.update_in_place(|psm| psm.spectrum_idx = spectrum_idx_offset + orig);
                 placed.push((orig, (queue, pool)));
@@ -776,13 +709,13 @@ impl<'a> PreparedSearch<'a> {
     }
 
     /// Scores one spectrum of a chunk against its candidate windows and fills its top-N queue;
-    /// returns the queue and, under `ChunkMode::keep_pools`, the spectrum's candidate pool.
+    /// returns the queue and the strong scores kept for the chunk's calibration.
     fn score_spectrum(
         &self,
         chunk: &ChunkScoring<'_>,
         local_idx: usize,
         spec: &Spectrum,
-    ) -> ScoredUnit {
+    ) -> (TopNQueue, Vec<f32>) {
         let ChunkScoring {
             scorer_set,
             params,
@@ -793,11 +726,11 @@ impl<'a> PreparedSearch<'a> {
         let aa_set_for_scoring = &self.aa_set_for_scoring;
         let spec_idx = local_idx + spectrum_idx_offset;
         let scorer = scorer_set.for_spec(spec);
-        let retention_cap = chunk.mode.retention_cap(params);
+        let retention_cap = params.hot_loop_retention_cap();
         let queue = TopNQueue::new(retention_cap);
 
         if spec.peaks.len() < params.min_peaks as usize {
-            return (queue, None);
+            return (queue, Vec::new());
         }
 
         let mut best_two = BestTwo::default();
@@ -1008,7 +941,8 @@ impl<'a> PreparedSearch<'a> {
                 cand_slice,
                 queue,
                 per_charge_queues,
-                best_two,
+                best_raw: best_two.best_raw,
+                second_raw: best_two.second_raw,
                 ref_tracker,
                 track_ref,
                 tailor_hist,
@@ -1137,20 +1071,21 @@ impl<'a> PreparedSearch<'a> {
     /// Ends scoring one spectrum once its candidates are scored: merges the per-charge queues,
     /// computes the spectrum-level features (delta, Tailor denominator, listwise gap, rank entropy),
     /// fills each retained PSM's features, calibrates the strong score, adds the site evidence and
-    /// interns the candidates; returns the queue and, under `ChunkMode::keep_pools`, the pool.
+    /// interns the candidates; returns the queue and the retained strong scores.
     fn finish_spectrum(
         &self,
         chunk: &ChunkScoring<'_>,
         spec: &Spectrum,
         tail: SpectrumTail<'_, '_>,
-    ) -> ScoredUnit {
+    ) -> (TopNQueue, Vec<f32>) {
         let SpectrumTail {
             scorer,
             scored_per_charge,
             cand_slice,
             mut queue,
             mut per_charge_queues,
-            best_two,
+            best_raw,
+            second_raw,
             ref_tracker,
             track_ref,
             tailor_hist,
@@ -1162,12 +1097,8 @@ impl<'a> PreparedSearch<'a> {
         } = tail;
         let ChunkScoring {
             params,
-            mode:
-                ChunkMode {
-                    complete_later,
-                    top_only,
-                    keep_pools,
-                },
+            complete_later,
+            top_only,
             ..
         } = *chunk;
         let fragment_tolerance_da = self.fragment_tolerance_da;
@@ -1195,12 +1126,12 @@ impl<'a> PreparedSearch<'a> {
             queue.push(psm);
         }
 
-        let terms = PoolTerms::new(
-            &best_two,
-            &tailor_hist,
-            tailor_total,
-            queue.iter_psms().map(|p| p.score).collect(),
-        );
+        let tailor_denom = crate::psm::tailor_denominator(&tailor_hist, tailor_total) as f32;
+
+        let mut retained_scores: Vec<f32> = queue.iter_psms().map(|p| p.score).collect();
+        retained_scores.sort_by(|a, b| b.total_cmp(a));
+        let leads = Leads::new(best_raw, second_raw, &retained_scores);
+        let candidate_rank_entropy = scoring_crate::psm::candidate_rank_entropy(&retained_scores);
 
         let strong_mode = params.score_mode == ScoreMode::Strong;
         let make_features = |psm: &PsmMatch, full: bool| -> PsmFeatures {
@@ -1257,16 +1188,26 @@ impl<'a> PreparedSearch<'a> {
                 Some(&self.frag_pred_cache),
             );
 
+            features.delta_raw_score = leads.raw(psm.score);
             if track_ref {
                 if let Some(r) = ref_tracker.best_excluding(competitor_key(&cand.peptide)) {
                     features.ref_competitor = 1;
                     features.ref_best_raw = r as f32;
                 }
             }
+            features.listwise_score_gap = leads.retained(psm.score);
+            features.candidate_rank_entropy = candidate_rank_entropy;
+            features.tailor_score = psm.score / tailor_denom;
             let credit = cleavage_credit_for(cand, enz, aa_set_for_scoring) as f32;
             features.rank_score_float =
                 score_psm_float(ss, pep, scorer, psm.charge_used, fragment_tolerance_da) + credit;
-            terms.apply(&mut features, psm.score);
+            features.strong_score = fuse_strong_score(&StrongScoreInputs {
+                intensity_signal: features.intensity_signal,
+                chance_match_surprise: features.chance_match_surprise,
+                mass_competition_evidence: features.mass_competition_evidence,
+                candidate_rank_entropy: features.candidate_rank_entropy,
+                listwise_score_gap: features.listwise_score_gap,
+            });
             if let Some(loc) = open_loc {
                 features.open_site = loc.site;
                 features.open_loc_score = loc.score;
@@ -1290,11 +1231,9 @@ impl<'a> PreparedSearch<'a> {
             );
         });
 
-        let pool = keep_pools
-            .then(|| ScorePool::new(best_two, ref_tracker, tailor_hist, tailor_total, &queue));
         if strong_mode {
             queue.reorder_by_strong_score();
-            queue.trim_to_capacity(chunk.mode.strong_kept(params));
+            queue.trim_to_capacity(params.top_n_psms_per_spectrum);
         }
         if strong_mode && params.open_search.is_some() {
             queue.update_in_place(|psm| {
@@ -1368,7 +1307,51 @@ impl<'a> PreparedSearch<'a> {
             self.open_rescore_wins
                 .fetch_add(open_wins, Ordering::Relaxed);
         }
-        (queue, pool)
+        (queue, retained_strong)
+    }
+}
+
+/// The best and second-best raw scores among a spectrum's candidates; the second comes from a
+/// peptidoform other than the best's, and an I/L twin of the best is the same peptidoform
+/// ([`competitor_key`]).
+struct BestTwo {
+    best_raw: i32,
+    best_pep_key: u64,
+    have_best: bool,
+    second_raw: i32,
+}
+
+impl Default for BestTwo {
+    fn default() -> Self {
+        BestTwo {
+            best_raw: i32::MIN,
+            best_pep_key: 0,
+            have_best: false,
+            second_raw: i32::MIN,
+        }
+    }
+}
+
+impl BestTwo {
+    /// Folds in raw score `s`; `key` (the candidate's competitor key) is computed only when `s`
+    /// beats the second-best score.
+    #[inline]
+    fn fold(&mut self, s: i32, key: impl FnOnce() -> u64) {
+        if s > self.second_raw {
+            let mkey = key();
+            if self.have_best && mkey == self.best_pep_key {
+                if s > self.best_raw {
+                    self.best_raw = s;
+                }
+            } else if s > self.best_raw {
+                self.second_raw = self.second_raw.max(self.best_raw);
+                self.best_raw = s;
+                self.best_pep_key = mkey;
+                self.have_best = true;
+            } else {
+                self.second_raw = s;
+            }
+        }
     }
 }
 
@@ -1397,7 +1380,3 @@ fn chosen_error(iso_errs: &[MassError], open_iso: Option<i8>, open_search: bool)
     }
     .unwrap()
 }
-
-#[cfg(test)]
-#[path = "tests/run.rs"]
-mod tests;

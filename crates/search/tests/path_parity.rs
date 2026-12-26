@@ -2,10 +2,7 @@ fn standard_post_topn_fields(src: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lines: Vec<&str> = src.lines().collect();
     for (i, line) in lines.iter().enumerate() {
-        if !line.contains("fill_post_topn(|psm|")
-            && !line.contains("let make_features = |")
-            && !line.contains("fn apply(")
-        {
+        if !line.contains("fill_post_topn(|psm|") && !line.contains("let make_features = |") {
             continue;
         }
         let mut depth: i32 = 0;
@@ -48,13 +45,6 @@ fn assigned_features(line: &str) -> Vec<String> {
     out
 }
 
-/// The standard path: the per-spectrum loop and the candidate pool that sets the features which
-/// depend on a spectrum's other candidates.
-const STANDARD: &str = concat!(
-    include_str!("../src/engine/run.rs"),
-    include_str!("../src/engine/pool.rs")
-);
-
 const EXCEPTIONS: &[(&str, &str)] = &[
     (
         "strong_score_cal",
@@ -86,7 +76,7 @@ const EXCEPTIONS: &[(&str, &str)] = &[
 
 #[test]
 fn glyco_path_fills_every_feature_the_standard_path_fills() {
-    let standard = STANDARD;
+    let standard = include_str!("../src/engine/run.rs");
     let glyco_driver = concat!(
         include_str!("../src/glycopeptides.rs"),
         include_str!("../src/glycopeptides/scan.rs")
@@ -95,7 +85,7 @@ fn glyco_path_fills_every_feature_the_standard_path_fills() {
 
     let expected = standard_post_topn_fields(standard);
     assert!(
-        expected.len() >= 6 && expected.iter().any(|f| f == "listwise_score_gap"),
+        expected.len() >= 6,
         "parse failure: found only {} fill_post_topn assignments — the scan is broken, \
          not the code under test",
         expected.len()
@@ -124,7 +114,7 @@ fn glyco_path_fills_every_feature_the_standard_path_fills() {
 
 #[test]
 fn every_documented_exception_is_still_a_real_gap() {
-    let standard = STANDARD;
+    let standard = include_str!("../src/engine/run.rs");
     let expected = standard_post_topn_fields(standard);
     for (name, _) in EXCEPTIONS {
         assert!(

@@ -749,3 +749,48 @@ fn complementary_ions(
     }
     (longest_complementary_ladder, complementary_ion_balance)
 }
+
+/// The best scores among a spectrum's candidates and their leads over the next one. A lead
+/// belongs to the PSMs that hold the best score: a PSM another candidate outscores has none,
+/// whatever its rank.
+pub(super) struct Leads {
+    best_raw: i32,
+    lead_raw: f32,
+    best_retained: f32,
+    lead_retained: f32,
+}
+
+impl Leads {
+    /// `best_raw` and `second_raw`: the best raw scores of two different peptides (`i32::MIN`: no
+    /// second one); `retained`: the scores of the PSMs the spectrum keeps, best first.
+    pub(super) fn new(best_raw: i32, second_raw: i32, retained: &[f32]) -> Self {
+        Leads {
+            best_raw,
+            lead_raw: if second_raw > i32::MIN {
+                (best_raw - second_raw) as f32
+            } else {
+                0.0
+            },
+            best_retained: retained.first().copied().unwrap_or(f32::INFINITY),
+            lead_retained: scoring_crate::psm::listwise_score_gap(retained),
+        }
+    }
+
+    /// The `DeltaRankScore` of a PSM of score `score`.
+    pub(super) fn raw(&self, score: f32) -> f32 {
+        if score.round() as i32 >= self.best_raw {
+            self.lead_raw
+        } else {
+            0.0
+        }
+    }
+
+    /// The `ListwiseScoreGap` of a PSM of score `score`.
+    pub(super) fn retained(&self, score: f32) -> f32 {
+        if score >= self.best_retained {
+            self.lead_retained
+        } else {
+            0.0
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! `DeltaRankScore`, `ListwiseScoreGap` and the strong score of a PSM hold that PSM's own lead
 //! over the spectrum's other candidates: a PSM another candidate outscores has no lead, whatever
-//! its rank, and a spectrum without a recorded charge is measured over every searched charge.
+//! its rank. A spectrum without a recorded charge is searched once per charge, and the lead is
+//! that within one of these searches.
 mod common;
 use common::*;
 
@@ -112,40 +113,17 @@ fn a_match_ranked_first_by_the_strong_score_keeps_only_its_own_lead() {
 }
 
 #[test]
-fn a_charge_less_spectrum_measures_the_lead_over_every_searched_charge() {
+fn each_charge_search_of_a_charge_less_spectrum_measures_its_own_lead() {
     let (spectra, idx) = bsa_inputs();
-    let spectra = without_charge(spectra);
-    for mode in [ScoreMode::Rank, ScoreMode::Strong] {
-        let found = search(&spectra, &idx, mode, ALL);
-        let mixed = found
-            .iter()
-            .filter(|p| p.iter().any(|q| q.charge_used != p[0].charge_used))
-            .count();
-        assert!(mixed >= 10, "only {mixed} spectra matched at two charges");
-        check_leads(&found);
+    let found = search(&without_charge(spectra), &idx, ScoreMode::Rank, ALL);
+    let mut searches = Vec::new();
+    for psms in found {
+        let mut by_charge = std::collections::BTreeMap::<u8, Vec<PsmMatch>>::new();
+        for p in psms {
+            by_charge.entry(p.charge_used).or_default().push(p);
+        }
+        searches.extend(by_charge.into_values());
     }
-}
-
-#[test]
-fn keeping_fewer_psms_of_a_charge_less_spectrum_keeps_the_best_of_all_charges() {
-    let (spectra, idx) = bsa_inputs();
-    let spectra = without_charge(spectra);
-    let all = search(&spectra, &idx, ScoreMode::Strong, 24);
-    let one = search(&spectra, &idx, ScoreMode::Strong, 1);
-    let key = |p: &PsmMatch| {
-        (
-            p.tie_key,
-            p.charge_used,
-            p.rank_score.to_bits(),
-            p.features.delta_raw_score.to_bits(),
-            p.features.listwise_score_gap.to_bits(),
-            p.features.strong_score_cal.to_bits(),
-        )
-    };
-    let mut compared = 0;
-    for (a, o) in all.iter().zip(&one) {
-        assert_eq!(a.first().map(key), o.first().map(key));
-        compared += usize::from(a.len() > 1);
-    }
-    assert!(compared >= 10, "only {compared} spectra with a choice");
+    let (trailing, _) = check_leads(&searches);
+    assert!(trailing > 100, "only {trailing} runner-ups checked");
 }

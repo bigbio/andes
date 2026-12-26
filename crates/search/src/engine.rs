@@ -8,7 +8,6 @@ pub(crate) mod coisolation;
 mod dedup;
 mod features;
 mod ms1;
-mod pool;
 mod prepare;
 mod queries;
 mod run;
@@ -35,8 +34,8 @@ use scoring_crate::features::sites::{
 use scoring_crate::psm::ions::{predict_by_ions, predict_by_ions_with_losses, IonKind};
 use scoring_crate::psm::{
     frag_llr_battery, fragment_ambiguity, intensity_signal, mass_competition_evidence,
-    predict_frag_intensities, psm_edge_score, rich_ion_llr, score_psm, theoretical_fragment_ions,
-    FragmentIon, MatchedIon, RankScorer, ScoredSpectrum, DENSITY_HW,
+    predict_frag_intensities, psm_edge_score, rich_ion_llr, score_psm, strong_score_calibrated_loo,
+    theoretical_fragment_ions, FragmentIon, MatchedIon, RankScorer, ScoredSpectrum, DENSITY_HW,
 };
 use smallvec::{smallvec, SmallVec};
 
@@ -501,6 +500,19 @@ impl RecordForms {
     }
 }
 
+/// Re-calibrates `strong_score_cal` of every PSM of one spectrum against `pool`, the strong
+/// scores retained over every charge the spectrum was searched with. With fewer than two pooled
+/// scores the per-charge value is kept.
+fn recalibrate_strong_over_spectrum(queue: &mut TopNQueue, pool: &[f32]) {
+    if pool.len() < 2 {
+        return;
+    }
+    queue.update_in_place(|psm| {
+        psm.features.strong_score_cal =
+            strong_score_calibrated_loo(pool, psm.features.strong_score);
+    });
+}
+
 #[cfg(test)]
 #[path = "engine/tests/accumulator.rs"]
 mod accumulator_tests;
@@ -536,7 +548,7 @@ mod dedup_tests;
 #[derive(Debug, Default, Clone, Copy)]
 struct RefTracker {
     best: Option<(i32, u64)>,
-    second: Option<(i32, u64)>,
+    second: Option<i32>,
 }
 
 impl RefTracker {
@@ -546,27 +558,17 @@ impl RefTracker {
             Some((best, best_key)) if key == best_key => {
                 self.best = Some((best.max(score), key));
             }
-            Some(best) if score > best.0 => {
-                self.second = Some(best);
+            Some((best, _)) if score > best => {
+                self.second = Some(self.second.map_or(best, |s| s.max(best)));
                 self.best = Some((score, key));
             }
-            Some(_) if self.second.is_none_or(|(second, _)| score > second) => {
-                self.second = Some((score, key));
-            }
-            Some(_) => {}
-        }
-    }
-
-    /// Folds in the best scores of another part of the spectrum's candidates.
-    fn merge(&mut self, other: &RefTracker) {
-        for (score, key) in other.best.into_iter().chain(other.second) {
-            self.fold(score, key);
+            Some(_) => self.second = Some(self.second.map_or(score, |s| s.max(score))),
         }
     }
 
     fn best_excluding(&self, key: u64) -> Option<i32> {
         match self.best {
-            Some((_, best_key)) if best_key == key => self.second.map(|(second, _)| second),
+            Some((_, best_key)) if best_key == key => self.second,
             Some((best, _)) => Some(best),
             None => None,
         }

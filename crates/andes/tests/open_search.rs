@@ -58,8 +58,8 @@ fn open_search_reports_the_offset_inside_the_window() {
         "the run line names the window: {log}"
     );
     assert!(
-        log.contains("open-search-index:"),
-        "the database-wide index is built: {log}"
+        log.contains("peptide forms against"),
+        "the open search streams the database: {log}"
     );
 
     let mut lines = tsv.lines();
@@ -230,8 +230,8 @@ fn open_with_chemistry_searches_the_chemistry_stage_closed() {
         "the chemistry stage runs: {log}"
     );
     assert!(
-        log.matches("open-search-index:").count() == 1,
-        "only the open stage builds an open-search index: {log}"
+        log.matches("peptide forms against").count() == 1,
+        "only the open stage runs an open search: {log}"
     );
     assert!(
         chemistry_rows(&pin) > 0,

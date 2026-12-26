@@ -354,22 +354,49 @@ impl FragmentErrorMeasurer {
         prepared: &PreparedSearch,
         spectra: impl Iterator<Item = &'s Spectrum>,
         index_span_da: Option<f64>,
-    ) {
+        precomputed_shortlists: Option<&[search::engine::OpenSpectrumShortlists]>,
+    ) -> Result<(), String> {
         if !self.enabled || self.done {
-            return;
+            return Ok(());
         }
         self.done = true;
         let t = std::time::Instant::now();
-        let mut refs: Vec<&Spectrum> = spectra.filter(|s| s.peaks.len() >= 10).collect();
-        refs.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
-        let sample = mid_mass_sample(&refs, search::fragments::error::SAMPLE_SPECTRA);
-        let queues = sample_queues(prepared, &sample, prepared.params, index_span_da);
+        let mut refs: Vec<(usize, &Spectrum)> = spectra
+            .enumerate()
+            .filter(|(_, s)| s.peaks.len() >= 10)
+            .collect();
+        refs.sort_by(|(_, a), (_, b)| index_order_mass(a).total_cmp(&index_order_mass(b)));
+        let n = search::fragments::error::SAMPLE_SPECTRA.min(refs.len());
+        let lo = (refs.len() / 2).saturating_sub(n / 2);
+        let sample: Vec<Spectrum> = refs[lo..lo + n].iter().map(|(_, s)| (*s).clone()).collect();
+        let sample_indices: Vec<usize> = refs[lo..lo + n].iter().map(|&(i, _)| i).collect();
+        let sample_shortlists = if prepared.open_shortlists_enabled() {
+            match precomputed_shortlists {
+                Some(all) => Some(
+                    sample_indices
+                        .iter()
+                        .map(|&i| all[i].clone())
+                        .collect(),
+                ),
+                None => Some(prepared.open_shortlists(&sample, prepared.params)),
+            }
+        } else {
+            None
+        };
+        let queues = sample_queues(
+            prepared,
+            &sample,
+            prepared.params,
+            index_span_da,
+            sample_shortlists.as_deref(),
+        );
         let mut result = search::fragments::error::measure_on_queues(prepared, &sample, &queues);
         if prepared.params.dia
             && prepared.scorer.recentres_fragments()
             && matches!(result, Err(search::fragments::error::NotMeasured::TooFewPsms { .. }))
         {
-            let wide = mid_mass_sample(&refs, DIA_OFFSET_SCAN_SPECTRA);
+            let wide_refs: Vec<&Spectrum> = refs.iter().map(|&(_, s)| s).collect();
+            let wide = mid_mass_sample(&wide_refs, DIA_OFFSET_SCAN_SPECTRA);
             if let Some(m) = measure_dia_offset_scan(prepared, &wide, index_span_da) {
                 result = Ok(m);
             }
@@ -408,7 +435,18 @@ impl FragmentErrorMeasurer {
                 t.elapsed().as_secs_f64()
             ),
         }
+        Ok(())
     }
+}
+
+/// The spectra of one file that fragment-error measurement samples: the middle
+/// `SAMPLE_SPECTRA` by index-order mass among spectra with at least 10 peaks.
+pub(super) fn fragment_error_sample<'s>(
+    spectra: impl Iterator<Item = &'s Spectrum>,
+) -> Vec<Spectrum> {
+    let mut refs: Vec<&Spectrum> = spectra.filter(|s| s.peaks.len() >= 10).collect();
+    refs.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
+    mid_mass_sample(&refs, search::fragments::error::SAMPLE_SPECTRA)
 }
 
 /// The `n` spectra in the middle of `refs` (sorted by index order mass), or all of them.
@@ -425,15 +463,31 @@ fn sample_queues(
     sample: &[Spectrum],
     params: &SearchParams,
     index_span_da: Option<f64>,
+    shortlists: Option<&[search::engine::OpenSpectrumShortlists]>,
 ) -> Vec<TopNQueue> {
     let Some(span_da) = index_span_da else {
-        return prepared.run_chunk_for_top(sample, 0, params);
+        return match shortlists {
+            Some(shortlists) => {
+                prepared.run_chunk_open_for_top(sample, 0, shortlists, params)
+            }
+            None => prepared.run_chunk_for_top(sample, 0, params),
+        };
     };
     let mut queues: Vec<TopNQueue> = Vec::with_capacity(sample.len());
     let mut start = 0;
     while start < sample.len() {
         let take = index_chunk_len(&sample[start..], index_order_mass, span_da);
-        queues.extend(prepared.run_chunk_for_top(&sample[start..start + take], start, params));
+        queues.extend(match shortlists {
+            Some(shortlists) => prepared.run_chunk_open_for_top(
+                &sample[start..start + take],
+                start,
+                &shortlists[start..start + take],
+                params,
+            ),
+            None => {
+                prepared.run_chunk_for_top(&sample[start..start + take], start, params)
+            }
+        });
         start += take;
     }
     queues
@@ -478,7 +532,7 @@ fn measure_dia_offset_scan(
     let mut best: Option<(f64, Measured)> = None;
     for trial in trials {
         prepared.set_fragment_error(Some(trial_fragment_model(trial)));
-        let queues = sample_queues(prepared, sample, &wide, index_span_da);
+        let queues = sample_queues(prepared, sample, &wide, index_span_da, None);
         if let Ok(m) = search::fragments::error::measure_on_queues(prepared, sample, &queues) {
             if best.as_ref().is_none_or(|(_, b)| m.0.psms > b.0.psms) {
                 best = Some((trial, m));

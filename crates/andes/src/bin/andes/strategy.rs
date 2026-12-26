@@ -14,6 +14,7 @@ use output::PercolatorPsm;
 use scoring_crate::RankScorer;
 use search::candidates::records::index_cache_path;
 use search::fragments::index::{index_chunk_len, index_order_mass};
+use search::engine::OpenSpectrumShortlists;
 use search::psm::TopNQueue;
 use search::{PreparedSearch, SearchIndex, SearchParams};
 
@@ -114,6 +115,7 @@ pub(crate) fn optimize_parameters(
     ordered.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
     let sample = ordered.as_slice();
     log::info!("{} spectra sampled from the run", sample.len());
+    let open_cache = OpenShortlistCache::default();
 
     struct Row {
         stage: &'static str,
@@ -140,7 +142,7 @@ pub(crate) fn optimize_parameters(
         for &tol in &TOLERANCES_PPM {
             let mut p = base.clone();
             p.precursor_tolerance = PrecursorTolerance::symmetric(Tolerance::Ppm(tol));
-            let Some(targets) = evaluate(&mut prepared, sample, idx, &p, rescorer) else {
+            let Some(targets) = evaluate(&mut prepared, sample, idx, &p, rescorer, &open_cache) else {
                 continue;
             };
             rows.push(Row {
@@ -183,7 +185,7 @@ pub(crate) fn optimize_parameters(
             let mut p = stage1_params.clone();
             p.top_n_psms_per_spectrum = top_n;
             p.charge_range = range.clone();
-            let Some(targets) = evaluate(&mut prepared, sample, idx, &p, rescorer) else {
+            let Some(targets) = evaluate(&mut prepared, sample, idx, &p, rescorer, &open_cache) else {
                 continue;
             };
             rows.push(Row {
@@ -269,6 +271,7 @@ pub(crate) fn optimize_parameters(
         index_path,
         sample,
         rescorer,
+        open_cache: &open_cache,
         precursors: std::cell::RefCell::default(),
     };
     if arms {
@@ -293,6 +296,12 @@ pub(crate) fn optimize_parameters(
     })
 }
 
+/// Open-search shortlists built for the sample, keyed by the searched charge range.
+#[derive(Default)]
+struct OpenShortlistCache {
+    by_charge: std::cell::RefCell<HashMap<(u8, u8), Vec<OpenSpectrumShortlists>>>,
+}
+
 /// A search of the sample and what it needs to prepare another candidate index.
 struct SampleSearch<'a> {
     idx: &'a SearchIndex,
@@ -302,6 +311,7 @@ struct SampleSearch<'a> {
     index_path: &'a Path,
     sample: &'a [Spectrum],
     rescorer: &'a SampleRescorer,
+    open_cache: &'a OpenShortlistCache,
     /// The number of each precursor of the sample (spectrum index, precursor m/z bits, charge),
     /// shared by every arm.
     precursors: std::cell::RefCell<HashMap<(usize, u64, u8), usize>>,
@@ -318,14 +328,39 @@ fn rescore(
     idx: &SearchIndex,
     params: &SearchParams,
     rescorer: &SampleRescorer,
+    open_cache: &OpenShortlistCache,
 ) -> Result<Rescored, String> {
     let mut queues = Vec::with_capacity(sample.len());
-    let mut start = 0;
-    while start < sample.len() {
-        let rest = &sample[start..];
-        let take = index_chunk_len(rest, index_order_mass, rescorer.span_da);
-        queues.extend(prepared.run_chunk_with_params(&rest[..take], start, params));
-        start += take;
+    if params.open_search.is_some() {
+        let key = (*params.charge_range.start(), *params.charge_range.end());
+        if !open_cache.by_charge.borrow().contains_key(&key) {
+            let shortlists = prepared.open_shortlists(sample, params);
+            open_cache.by_charge.borrow_mut().insert(key, shortlists);
+        }
+        let cache = open_cache.by_charge.borrow();
+        let Some(shortlists) = cache.get(&key) else {
+            return Err("open-search shortlists are missing for the charge range".to_string());
+        };
+        let mut start = 0;
+        while start < sample.len() {
+            let rest = &sample[start..];
+            let take = index_chunk_len(rest, index_order_mass, rescorer.span_da);
+            queues.extend(prepared.run_chunk_open(
+                &rest[..take],
+                start,
+                &shortlists[start..start + take],
+                params,
+            ));
+            start += take;
+        }
+    } else {
+        let mut start = 0;
+        while start < sample.len() {
+            let rest = &sample[start..];
+            let take = index_chunk_len(rest, index_order_mass, rescorer.span_da);
+            queues.extend(prepared.run_chunk_with_params(&rest[..take], start, params));
+            start += take;
+        }
     }
     prepared.sync_materialized_candidates();
     let pin = rescorer.dir.join("sample.pin");
@@ -353,8 +388,10 @@ fn evaluate(
     idx: &SearchIndex,
     params: &SearchParams,
     rescorer: &SampleRescorer,
+    open_cache: &OpenShortlistCache,
 ) -> Option<usize> {
-    let (_, _, targets) = rescore(prepared, sample, idx, params, rescorer).ok()?;
+    let (_, _, targets) =
+        rescore(prepared, sample, idx, params, rescorer, open_cache).ok()?;
     Some(targets.values().filter(|p| p.q_value <= OPTIMIZE_Q).count())
 }
 
@@ -365,8 +402,14 @@ fn arm_rows(
     search: &SampleSearch,
     params: &SearchParams,
 ) -> Result<Vec<arms::ArmRow>, String> {
-    let (queues, pin, targets) =
-        rescore(prepared, search.sample, search.idx, params, search.rescorer)?;
+    let (queues, pin, targets) = rescore(
+        prepared,
+        search.sample,
+        search.idx,
+        params,
+        search.rescorer,
+        search.open_cache,
+    )?;
     let decoy_path = output::decoy_results_path(&pin);
     let text = std::fs::read_to_string(&decoy_path)
         .map_err(|e| format!("cannot read {}: {e}", decoy_path.display()))?;

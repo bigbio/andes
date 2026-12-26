@@ -269,7 +269,8 @@ tolerance: 2,594 / 2,676 / 2,763 / 2,903), and the full Percolator run then had 
 at 1% against 23,053 at the 20 ppm default (+5.2%)**. 50 ppm is the edge of the grid, so the
 optimum may lie beyond it. The staged grid costs ~14 sample searches (2.5 minutes on that file,
 including the full search); with an `open` search stage (`tune`, `open`) the top-N/charge stage
-still runs (about ten sample searches, each preparing the database-wide open index).
+still runs (about ten sample searches), and the sample's open shortlists are built once per
+charge range and reused across the searches.
 
 **Choice within the sampling noise.** A target count on the sample has a binomial standard
 deviation sqrt(n (1 − n / N)) for n targets of N sampled spectra; two settings are within the
@@ -1309,20 +1310,21 @@ them separately when you need 1% on modified PSMs.
 
 ### Open search — mass-offset discovery (experimental)
 
-`--strategy open` replaces the declared variable modifications with a **mass-offset** match: every
-database base peptide (fixed mods folded in) whose neutral mass lies within
-`--open-search-delta` of the observed precursor is scored, and the offset
-`observed_neutral − peptide_mass` (the modification mass: positive when the modification adds
-mass) is reported. The offset is not enumerated as a modification; it is localised to a residue
-from the shifted-fragment evidence below, as a heuristic (see the output table).
+`--strategy open` scores every database base peptide and declared variable-modification form
+(fixed mods folded in) whose neutral mass lies within `--open-search-delta` of the observed
+precursor, and reports the offset `observed_neutral − peptide_mass` (the modification mass:
+positive when the modification adds mass). A declared modification that matches without a
+residual offset is scored as its modification form; any remaining offset is localised to a
+residue from the shifted-fragment evidence below, as a heuristic (see the output table).
 
 The precursor window is wide (hundreds of Da), so per-spectrum enumeration is infeasible
-(~2,000 base peptides per Da on a mammalian database). The search therefore builds a
-**database-wide b/y fragment-ion index** once per run and each spectrum scores the
-`--open-search-top-k` best-voting peptides. The index holds every variable-mod form of every
-base peptide, so it scales with the declared mods: on a mouse-size database with the default
-oxidised-M variable mod it reported ~16 million forms (~7 GB resident, 30 s to build in a
-debug build; release is faster). Declaring fewer variable mods shrinks it proportionally.
+(~2,000 base peptides per Da on a mammalian database). The search therefore indexes
+the spectra instead of the database: their peaks are sorted by m/z, and every declared peptide
+form (fixed modifications folded in and variable modifications enumerated) is generated once,
+its b/y ions are looked up among the peaks of the spectra whose open precursor window holds its
+mass, and it is dropped. Each spectrum keeps the `--open-search-top-k` best-voting forms. The
+memory follows the spectra (at most 256 MiB of indexed peaks at a time; more spectra take
+further passes over the database) and not the database or its variable modifications.
 
 **Shifted-ion shortlist.** For a singly charged b/y pair, `b + y = peptide + 2 H+`, so an
 observed fragment of a peptide that carries an offset has its complement at the **unmodified**

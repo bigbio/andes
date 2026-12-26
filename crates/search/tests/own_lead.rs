@@ -1,7 +1,7 @@
 //! `DeltaRankScore`, `ListwiseScoreGap` and the strong score of a PSM hold that PSM's own lead
 //! over the spectrum's other candidates: a PSM another candidate outscores has no lead, whatever
-//! its rank. A spectrum without a recorded charge is searched once per charge, and the lead is
-//! that within one of these searches.
+//! its rank. With the fragment index, a spectrum without a recorded charge is searched once per
+//! charge, and the lead is that within one of these searches.
 mod common;
 use common::*;
 

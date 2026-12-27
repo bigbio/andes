@@ -8,7 +8,7 @@ use super::filter::{Activation, Order, Reaction, ScanFilter};
 pub(crate) const PEAKS_MS1: i32 = 1;
 /// The peaks of MS2 and higher scans.
 pub(crate) const PEAKS_MSN: i32 = 2;
-/// The `Master Scan Number` and `MS<n> Isolation Width` trailers of MS2 and higher scans.
+/// The `Master Scan Number` trailer of MS2 and higher scans.
 pub(crate) const TRAILERS: i32 = 4;
 /// The centroid masses and noise of MS2 and higher scans.
 pub(crate) const NOISE: i32 = 8;
@@ -35,13 +35,30 @@ pub(crate) struct Analyzer(pub u8);
 /// The precursor of an MSn scan.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Precursor {
+    /// The monoisotopic m/z the instrument assigned, else the isolated m/z.
     pub mz: f64,
     pub charge: i32,
-    pub lower: f64,
+    /// The isolated m/z.
     pub target: f64,
-    pub upper: f64,
+    /// The full isolation width (Th).
+    pub width: f64,
+    /// The centre of the isolation window relative to `target` (Th).
+    pub offset: f64,
     pub dissociation: Dissociation,
     pub energy: f64,
+}
+
+impl Precursor {
+    /// The isolation window as an mzML file states it: the target m/z and the lower and upper
+    /// offsets from it, `width / 2` each, moved by `offset`; none without a target or a width.
+    pub(crate) fn isolation_window(&self) -> Option<(f64, f64, f64)> {
+        let known = |v: f64| v.is_finite() && v > 0.0;
+        if !known(self.target) || !known(self.width) || !self.offset.is_finite() {
+            return None;
+        }
+        let half = 0.5 * self.width;
+        Some((self.target, half - self.offset, half + self.offset))
+    }
 }
 
 /// One trailer entry, its label without the trailing colon.
@@ -246,9 +263,9 @@ fn record(c: &mut Cursor<'_>) -> Result<Result<RawScan, Failed>, Malformed> {
         Some(Precursor {
             mz: c.f64()?,
             charge: c.i32()?,
-            lower: c.f64()?,
             target: c.f64()?,
-            upper: c.f64()?,
+            width: c.f64()?,
+            offset: c.f64()?,
             dissociation: Dissociation(c.u8()?),
             energy: c.f64()?,
         })
@@ -394,9 +411,9 @@ mod tests {
         w.u8(1)
             .f64(375.5128)
             .i32(2)
-            .f64(374.5)
-            .f64(375.5128)
-            .f64(376.5)
+            .f64(376.0144)
+            .f64(2.0)
+            .f64(0.25)
             .u8(1)
             .f64(35.0);
         w.u8(3).i32(4).i32(2);
@@ -460,9 +477,10 @@ mod tests {
             (375.5128, 2, Dissociation(1))
         );
         assert_eq!(
-            (p.lower, p.target, p.upper, p.energy),
-            (374.5, 375.5128, 376.5, 35.0)
+            (p.target, p.width, p.offset, p.energy),
+            (376.0144, 2.0, 0.25, 35.0)
         );
+        assert_eq!(p.isolation_window(), Some((376.0144, 0.75, 1.25)));
         assert_eq!((b.filter.order, b.filter.precision), (Order(3), 4));
         assert_eq!(
             b.filter.reactions[1],

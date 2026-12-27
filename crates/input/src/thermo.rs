@@ -284,13 +284,6 @@ fn master_scan(raw: &RawScan) -> Option<usize> {
     master_scan_in(raw.trailers.as_deref()?)
 }
 
-fn isolation_width(raw: &RawScan, ms_level: u8) -> Option<f64> {
-    if ms_level < 2 {
-        return None;
-    }
-    isolation_width_in(raw.trailers.as_deref()?, ms_level)
-}
-
 fn scan_context(raw: &RawScan, spec: &Spectrum, faims_cv: Option<f32>, noise: bool) -> ScanContext {
     ScanContext {
         id: spec.title.clone(),
@@ -552,14 +545,7 @@ impl ThermoRawReader {
         }
         let precursor_charge = model::spectrum::known_precursor_charge(i64::from(p.charge));
 
-        let (lo, tg) = (p.lower, p.target);
-        let (lo, up) = full_width_isolation_bounds(lo, p.upper, isolation_width(raw, raw.level));
-        let (isolation_lower_offset, isolation_upper_offset, isolation_target_mz) =
-            if tg > 0.0 && up > lo {
-                (Some((tg - lo).abs()), Some((up - tg).abs()), Some(tg))
-            } else {
-                (None, None, None)
-            };
+        let window = p.isolation_window();
 
         Some(Spectrum {
             title: raw.native_id(),
@@ -570,9 +556,9 @@ impl ThermoRawReader {
             scan: Some(scan_number),
             peaks: extract_peaks(raw),
             activation_method: scan_activation(raw),
-            isolation_lower_offset,
-            isolation_upper_offset,
-            isolation_target_mz,
+            isolation_lower_offset: window.map(|w| w.1),
+            isolation_upper_offset: window.map(|w| w.2),
+            isolation_target_mz: window.map(|w| w.0),
             mobility_window: None,
         })
     }
@@ -673,42 +659,6 @@ fn master_scan_in(trailers: &[Trailer]) -> Option<usize> {
         .iter()
         .find_map(|t| is_master_scan_label(&t.label).then(|| t.value.trim()))?;
     value.parse::<usize>().ok().filter(|&scan| scan > 0)
-}
-
-fn isolation_width_in(trailers: &[Trailer], ms_level: u8) -> Option<f64> {
-    let value = trailers
-        .iter()
-        .find_map(|t| is_isolation_width_label(&t.label, ms_level).then(|| t.value.trim()))?;
-    value
-        .parse::<f64>()
-        .ok()
-        .filter(|w| w.is_finite() && *w > 0.0)
-}
-
-/// `label` is `MS<ms_level> Isolation Width`, `ms_level` in plain decimal, with surrounding
-/// whitespace and trailing colons ignored.
-fn is_isolation_width_label(label: &str, ms_level: u8) -> bool {
-    label
-        .trim()
-        .trim_end_matches(':')
-        .trim()
-        .strip_prefix("MS")
-        .and_then(|rest| rest.strip_suffix(" Isolation Width"))
-        .is_some_and(|n| {
-            n.bytes().all(|b| b.is_ascii_digit())
-                && !(n.len() > 1 && n.starts_with('0'))
-                && n.parse::<u8>() == Ok(ms_level)
-        })
-}
-
-fn full_width_isolation_bounds(lower: f64, upper: f64, full_width: Option<f64>) -> (f64, f64) {
-    match full_width {
-        Some(w) if ((upper - lower) - 2.0 * w).abs() <= 1e-6 => {
-            let center = 0.5 * (lower + upper);
-            (center - 0.5 * w, center + 0.5 * w)
-        }
-        _ => (lower, upper),
-    }
 }
 
 fn scan_window(raw: &RawScan) -> Option<(f64, f64)> {
@@ -884,7 +834,7 @@ pub fn sample_ms2_meta<P: AsRef<Path>>(path: P, n: usize) -> Option<crate::Ms2Me
     let handle = Handle::open(path.as_ref()).ok()?;
     let mut out = crate::Ms2MetaSample::default();
     let mut unread = Unread::default();
-    for_each_scan(&handle, TRAILERS, &mut unread, |raw| {
+    for_each_scan(&handle, 0, &mut unread, |raw| {
         if out.n_ms2 >= n {
             return false;
         }
@@ -900,10 +850,8 @@ pub fn sample_ms2_meta<P: AsRef<Path>>(path: P, n: usize) -> Option<crate::Ms2Me
                     out.cid_normalized_collision_energies.push(ce);
                 }
             }
-            let (lo, up) =
-                full_width_isolation_bounds(p.lower, p.upper, isolation_width(raw, raw.level));
-            if up > lo && lo > 0.0 {
-                out.isolation_widths.push(up - lo);
+            if p.isolation_window().is_some() {
+                out.isolation_widths.push(p.width);
             }
         }
         if let Some(cv) = faims_cv(raw) {
@@ -1055,43 +1003,6 @@ mod tests {
             ])),
             None
         );
-        assert_eq!(
-            isolation_width_in(
-                &trailers(&[
-                    ("MS3 Isolation Width", "2.0"),
-                    ("MS2 Isolation Width", "1.6")
-                ]),
-                2
-            ),
-            Some(1.6)
-        );
-    }
-
-    #[test]
-    fn isolation_width_label_matches_only_its_ms_level_written_in_plain_decimal() {
-        let labels = [
-            "MS2 Isolation Width:",
-            " MS2 Isolation Width",
-            "MS3 Isolation Width::",
-            "MS02 Isolation Width:",
-            "MS+2 Isolation Width:",
-            "MS Isolation Width:",
-            "MS 2 Isolation Width:",
-            "MS10 Isolation Width:",
-            "MS2 Isolation Width Offset:",
-        ];
-        for label in labels {
-            for level in [0u8, 1, 2, 3, 10, 255] {
-                let expected = label.trim().trim_end_matches(':').trim()
-                    == format!("MS{level} Isolation Width");
-                assert_eq!(
-                    is_isolation_width_label(label, level),
-                    expected,
-                    "{label} {level}"
-                );
-            }
-        }
-        assert!(is_isolation_width_label("MS2 Isolation Width:", 2));
     }
 
     #[test]
@@ -1180,26 +1091,79 @@ mod tests {
         );
     }
 
+    /// An MS2 scan with monoisotopic m/z `mz`, isolated at `target` in a window `width` wide
+    /// whose centre is `offset` from it.
+    fn ms2_scan(mz: f64, target: f64, width: f64, offset: f64) -> RawScan {
+        RawScan {
+            index: 0,
+            level: 2,
+            time: 1.0,
+            low_mz: 100.0,
+            high_mz: 1500.0,
+            analyzer: Analyzer(5),
+            cv: None,
+            precursor: Some(scan::Precursor {
+                mz,
+                charge: 2,
+                target,
+                width,
+                offset,
+                dissociation: Dissociation(2),
+                energy: 30.0,
+            }),
+            filter: ScanFilter::default(),
+            filter_text: None,
+            trailers: None,
+            peaks: None,
+            noise: None,
+        }
+    }
+
+    /// The isolation target and its lower and upper offsets.
+    fn window(s: &Spectrum) -> [Option<f64>; 3] {
+        [
+            s.isolation_target_mz,
+            s.isolation_lower_offset,
+            s.isolation_upper_offset,
+        ]
+    }
+
     #[test]
-    fn trailer_isolation_width_is_the_full_width() {
-        let (lo, up) = full_width_isolation_bounds(498.4, 501.6, Some(1.6));
-        assert!(
-            (lo - 499.2).abs() < 1e-9 && (up - 500.8).abs() < 1e-9,
-            "{lo} {up}"
-        );
-        let (lo, up) = full_width_isolation_bounds(498.6, 501.8, Some(1.6));
-        assert!(
-            (lo - 499.4).abs() < 1e-9 && (up - 501.0).abs() < 1e-9,
-            "{lo} {up}"
-        );
-        assert_eq!(
-            full_width_isolation_bounds(499.2, 500.8, Some(1.6)),
-            (499.2, 500.8)
-        );
-        assert_eq!(
-            full_width_isolation_bounds(498.4, 501.6, None),
-            (498.4, 501.6)
-        );
+    fn the_isolation_window_is_centred_on_the_isolated_mz_not_the_monoisotopic_one() {
+        let s = ThermoRawReader::convert(&ms2_scan(650.33, 650.83, 0.5, 0.0)).expect("a spectrum");
+        assert_eq!(s.precursor_mz, 650.33);
+        assert_eq!(window(&s), [Some(650.83), Some(0.25), Some(0.25)]);
+
+        let shifted = ThermoRawReader::convert(&ms2_scan(650.33, 650.83, 2.0, 0.5)).unwrap();
+        assert_eq!(window(&shifted), [Some(650.83), Some(0.5), Some(1.5)]);
+    }
+
+    #[test]
+    fn a_scan_without_an_isolated_mz_or_width_has_no_isolation_window() {
+        for (target, width) in [(0.0, 2.0), (f64::NAN, 2.0), (650.83, 0.0), (650.83, -1.0)] {
+            let s = ThermoRawReader::convert(&ms2_scan(650.33, target, width, 0.0)).unwrap();
+            assert_eq!(s.precursor_mz, 650.33);
+            assert_eq!(window(&s), [None; 3], "{target} {width}");
+        }
+    }
+
+    #[test]
+    fn every_one_decimal_isolation_width_stored_in_single_precision_is_the_full_width() {
+        for tenths in 1..=1000 {
+            let written = f64::from(tenths) / 10.0;
+            let stored = written as f32;
+            let s = ThermoRawReader::convert(&ms2_scan(500.0, 500.0, f64::from(stored), 0.0))
+                .expect("a spectrum");
+            let [Some(target), Some(lower), Some(upper)] = window(&s) else {
+                panic!("no isolation window for a width of {written} Th");
+            };
+            assert_eq!(target, 500.0);
+            let rounding = f64::from(stored.next_up() - stored);
+            assert!(
+                (lower + upper - written).abs() <= rounding,
+                "{written} Th read as {lower} + {upper}"
+            );
+        }
     }
 
     #[test]

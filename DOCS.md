@@ -3561,9 +3561,10 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   directions); the isotopes that fall inside the strict isolation window count as envelope. The
   window is centred on the isolation target m/z (mzML `isolation window target m/z`), not on the
   precursor m/z: when the instrument isolated a heavier isotope than the monoisotopic m/z it
-  assigned, the window covers what was actually isolated. Without a recorded target the window
-  is centred on the precursor m/z. The native `.raw` reader reports the window around the
-  monoisotopic m/z, so on `.raw` input the window stays centred there. This is the ladder of OpenMS's precursor
+  assigned, the window covers what was actually isolated. On `.raw` input the
+  target is the isolated m/z of the scan filter, and the window is moved by the filter's isolation
+  offset when it has one.
+  Without a recorded target the window is centred on the precursor m/z. This is the ladder of OpenMS's precursor
   purity without its fuzzy window border and next-scan interpolation, and with ¹³C
   spacing and a two-sided nearest-peak match (stepping by the neutron mass misses the upper
   isotopes). Reported per PSM. Needs the isolation window offsets in the file, and is not

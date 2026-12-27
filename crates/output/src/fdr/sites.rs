@@ -689,9 +689,71 @@ mod tests {
             .collect()
     }
 
+    const LABEL: f64 = 229.162932;
+
+    fn first_residue_rows(
+        name: &str,
+        n: usize,
+        mass: f64,
+        next: char,
+    ) -> Vec<(String, PercolatorPsm)> {
+        (0..n)
+            .map(|i| {
+                let pep = format!("G.S+{mass:.5}PGGGK{next}.G");
+                psm(&format!("{name}{i}"), 100.0 - i as f64, &pep)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_knockoff_placement_on_the_first_residue_is_not_reported_under_a_fixed_n_terminal_mod() {
+        let idx = index();
+        for (label, fixed) in [(0.0, vec![]), (LABEL, vec![(ModLocation::NTerm, LABEL)])] {
+            let mut t: HashMap<_, _> = first_residue_rows("c", 60, PHOSPHO + label, 'C')
+                .into_iter()
+                .chain(first_residue_rows("k", 1, PHOSPHO + label, 'D'))
+                .collect();
+            let out = site_claims(&mut t, &idx, 0.01, 0.05, &[PHOSPHO], None, &fixed);
+            assert_eq!(out.knockoff_rows, HashSet::from(["k0".to_string()]));
+            assert_eq!((t["k0"].q_value, t["k0"].pep), (1.0, 1.0));
+            assert_eq!(t["c0"].q_value, 0.001);
+        }
+    }
+
+    #[test]
+    fn a_first_residue_site_has_its_identity_under_a_fixed_n_terminal_mod() {
+        const ACETYL: f64 = 42.010565;
+        let idx = index();
+        let mut t: HashMap<_, _> = first_residue_rows("p", 20, PHOSPHO + LABEL, 'C')
+            .into_iter()
+            .chain(first_residue_rows("side", 3, ACETYL + LABEL, 'C'))
+            .chain(first_residue_rows("instead", 2, ACETYL, 'C'))
+            .chain(first_residue_rows("bare", 5, LABEL, 'C'))
+            .collect();
+        let post: HashMap<String, f64> = t.keys().map(|k| (k.clone(), 1.0)).collect();
+        let fixed = [(ModLocation::NTerm, LABEL)];
+        let out = site_claims(&mut t, &idx, 0.01, 0.05, &[PHOSPHO], Some(&post), &fixed);
+        assert_eq!(out.rows.len(), 1);
+        let r = &out.rows[0];
+        assert_eq!((r.position, r.psms), (5, 20));
+        assert!((r.identity.unwrap() - 0.8).abs() < 1e-9, "{r:?}");
+        assert!((r.occupancy.unwrap() - 25.0 / 30.0).abs() < 1e-9, "{r:?}");
+        assert_eq!(r.alternatives, "+42.0106:0.20");
+    }
+
+    #[test]
+    fn a_fixed_terminal_mod_alone_is_not_a_site_claim() {
+        let idx = index();
+        let mut t: HashMap<_, _> = first_residue_rows("c", 20, PHOSPHO, 'C')
+            .into_iter()
+            .collect();
+        let fixed = [(ModLocation::NTerm, PHOSPHO)];
+        let out = site_claims(&mut t, &idx, 0.01, 0.05, &[], None, &fixed);
+        assert_eq!((out.rows, out.counts), (vec![], vec![]));
+    }
+
     #[test]
     fn a_claim_on_the_first_residue_matches_under_a_fixed_n_terminal_mod() {
-        const LABEL: f64 = 229.162932;
         let idx = index();
         let rows = || -> HashMap<String, PercolatorPsm> {
             (0..20)

@@ -135,3 +135,85 @@ fn a_peak_group_needs_three_scans() {
     assert!(peak_group_evidence(&[s, s, s], 3, &p, 2, tol, &[], None).is_none());
     assert!(peak_group_evidence(&[s, s, s], 1, &p, 2, tol, &[], None).is_some());
 }
+
+/// `seq` as a TMT search holds it, with the tag fixed on K and on the peptide N-terminus and
+/// `Phospho` on the residues `ph`, and the modifications that search declares.
+fn tagged(seq: &str, ph: &[usize]) -> (Peptide, Vec<&'static Modification>) {
+    let list = |s: &str, fixed| model::modification::spec::parse_mod_list(s, fixed).unwrap();
+    let set = model::AminoAcidSetBuilder::new_standard()
+        .add_mods(list("TMT6plex (K), TMT6plex (N-term)", true))
+        .add_mods(list("Phospho (STY)", false))
+        .build()
+        .unwrap();
+    let last = seq.len() - 1;
+    let residues = seq
+        .bytes()
+        .enumerate()
+        .map(|(i, r)| {
+            let n = model::Terminus::at(i == 0, false);
+            let c = model::Terminus::at(i == last, false);
+            let phospho = |a: &&AminoAcid| a.mod_.is_some_and(|m| m.name.contains("Phospho"));
+            let forms = set.forms(r, n, c);
+            forms
+                .iter()
+                .find(|a| phospho(a) == ph.contains(&i))
+                .unwrap()
+                .clone()
+        })
+        .collect();
+    (Peptide::new(residues, b'K', b'A'), set.distinct_mods())
+}
+
+#[test]
+fn the_first_residue_is_a_site_under_a_fixed_n_terminal_label() {
+    const TMT: f64 = 229.162932;
+    const PHOSPHO: f64 = 79.966331;
+    let serine = AminoAcid::standard(b'S').unwrap().mass;
+    for at in [0, 3, 5] {
+        let free = pep("SAASASK", &[at]);
+        let e = psm_evidence(&[], &[], &free, 2, tol, &[], None).unwrap();
+        assert_eq!(sorted(&e), vec![vec![0], vec![3], vec![5]]);
+
+        let (input, declared) = tagged("SAASASK", &[at]);
+        let first = |p: &Peptide| p.residues[0].mass + p.residues[0].mod_.unwrap().mass_delta;
+        assert!(at != 0 || (first(&input) - serine - TMT - PHOSPHO).abs() < 1e-5);
+        let score = |p: &Peptide| -> f32 {
+            assert!((p.mass() - input.mass()).abs() < 1e-9);
+            p.residues[0].mass as f32 + p.residues[0].mod_.map_or(0.0, |m| m.mass_delta as f32)
+        };
+        let e = psm_evidence(&[], &[], &input, 2, tol, &declared, Some(&score)).unwrap();
+        assert_eq!(sorted(&e), vec![vec![0], vec![3], vec![5]]);
+        assert_eq!(e.forms[e.observed as usize], vec![at as u16]);
+        assert!(e.mods.iter().flatten().all(|m| m.name == "Phospho"));
+        for (sites, &s) in e.forms.iter().zip(&e.form_scores) {
+            let own = if sites[0] == 0 { PHOSPHO } else { 0.0 };
+            assert!(
+                (f64::from(s) - serine - TMT - own).abs() < 1e-3,
+                "{sites:?} {s}"
+            );
+        }
+
+        let h = Hypotheses::new(&input, &declared);
+        for form in &h.placements.forms {
+            let mut b1 = None;
+            onsite_core::ipf::by_ions(form, &masses(&h.specs), 2, |mz, kind, number| {
+                if (kind, number) == (b'b', 1) && b1.is_none() {
+                    b1 = Some(mz);
+                }
+            });
+            let on_first = h.peptide(form, &input).residues[0]
+                .mod_
+                .is_some_and(|m| m.name.contains("Phospho"));
+            let own = if on_first { PHOSPHO } else { 0.0 };
+            assert!((b1.unwrap() - serine - TMT - own - PROTON).abs() < 1e-5);
+        }
+    }
+}
+
+#[test]
+fn a_residue_whose_side_chain_holds_a_fixed_label_is_not_a_site() {
+    let (input, mut declared) = tagged("KSASK", &[1]);
+    declared.push(phospho(b'K'));
+    let e = psm_evidence(&[], &[], &input, 2, tol, &declared, None).unwrap();
+    assert_eq!(sorted(&e), vec![vec![1], vec![3]]);
+}

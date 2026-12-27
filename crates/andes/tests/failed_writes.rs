@@ -86,6 +86,12 @@ fn a_failed_open_search_report_leaves_no_half() {
     let out = search(dir.path(), &["--rescore", "--strategy", "open"]);
     assert!(!out.status.success());
     assert!(!dir.path().join("run.open_offsets.parquet").exists());
+    let err = String::from_utf8_lossy(&out.stderr);
+    let left = dir.path().join("run.open_psms.parquet");
+    assert!(
+        err.contains(&format!("cannot remove {}", left.display())),
+        "the error does not name what is left:\n{err}"
+    );
 }
 
 #[test]

@@ -63,10 +63,16 @@ pub(super) fn write_open_offsets(
     output::offsets::write_peaks_table(&peaks_path, &report)
         .and_then(|()| output::offsets::write_psms_table(&psms_path, &report))
         .map_err(|e| {
-            for half in [&peaks_path, &psms_path] {
-                let _ = std::fs::remove_file(half);
-            }
-            format!("cannot write {e}")
+            let left: Vec<String> = [&peaks_path, &psms_path]
+                .into_iter()
+                .filter_map(|half| match std::fs::remove_file(half) {
+                    Err(r) if r.kind() != std::io::ErrorKind::NotFound => {
+                        Some(format!("; cannot remove {}: {r}", half.display()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            format!("cannot write {e}{}", left.concat())
         })?;
     log::info!(
         target: "output",

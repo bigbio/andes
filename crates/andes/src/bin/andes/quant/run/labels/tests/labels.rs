@@ -1,6 +1,8 @@
 //! Tests of labelled-pair quantification of a run.
 
-use super::fit::{decoy_probes, fit_at_identified_profile, fit_folded, learn_width, probe_of};
+use super::fit::{
+    decoy_probes, fit_at_identified_profile, fit_folded, learn_width, probe_of, seed_of,
+};
 use super::hits::{heavy_proline_delta, labelled, satellite_on_another_channel, ChannelHit, Group};
 use super::proteins::{protein_ratio_tsv, protein_ratios};
 use super::settings::{max_label_sites, search_label_mods};
@@ -161,6 +163,13 @@ fn missing_channel_scores_like_its_decoys_next_to_an_interferer() {
     );
     let (r, _) = log2_ratio(&target.channels[0], &decoy.channels[0]).unwrap();
     assert!(r.abs() < 0.02, "{r}");
+}
+
+#[test]
+fn the_decoy_seed_of_a_group_follows_the_name_of_its_run() {
+    assert_eq!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDEK", "run_a"));
+    assert_ne!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDEK", "run_b"));
+    assert_ne!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDER", "run_a"));
 }
 
 #[test]

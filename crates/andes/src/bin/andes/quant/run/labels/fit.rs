@@ -113,7 +113,7 @@ pub(super) fn learn_width(
 ) -> f64 {
     let dt = ms1.median_scan_spacing().unwrap_or(1.0).max(1e-3);
     let mut order: Vec<&(usize, f64)> = anchors.iter().collect();
-    order.sort_by_key(|(gid, _)| seed_of(&groups[*gid].key, 0));
+    order.sort_by_key(|(gid, _)| seed_of(&groups[*gid].key, ""));
     let sample: Vec<&(usize, f64)> = order.into_iter().take(MAX_WIDTH_FITS).collect();
     let mut params = FitParams {
         tol_ppm: tol,
@@ -239,9 +239,11 @@ pub(super) fn group_score(fit: &GroupFit) -> f64 {
     (2.0 * fit.llr.max(0.0)).sqrt() * best.envelope_cos.max(0.0) * best.coherence.max(0.0)
 }
 
-pub(super) fn seed_of(s: &str, run: usize) -> u64 {
+/// The decoy seed of the group `key` in the run named `run`: the run's name and not its place
+/// among the inputs, so that the decoys do not depend on the order of the files.
+pub(super) fn seed_of(key: &str, run: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in s.bytes().chain((run as u64).to_le_bytes()) {
+    for b in key.bytes().chain(run.bytes()) {
         h ^= b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }

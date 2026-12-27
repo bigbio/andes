@@ -685,7 +685,7 @@ fn fit_run(
                 };
                 let mut decoy_scores = vec![Vec::new(); n_ch];
                 if !missing.is_empty() {
-                    let seed = seed_of(&g.key, run_idx);
+                    let seed = seed_of(&g.key, &run.stem);
                     for dp in decoy_probes(g, &probe, &missing, tol, seed, N_DECOYS) {
                         let df = fit_folded(ms1, g, &dp, fit_params).map(|x| x.0);
                         for &c in &missing {
@@ -1054,7 +1054,7 @@ fn transfer(
                     &probe,
                     &all,
                     fit_params.tol_ppm,
-                    seed_of(&g.key, run_idx),
+                    seed_of(&g.key, &run.stem),
                     N_TRANSFER_DECOYS,
                 )
                 .iter()

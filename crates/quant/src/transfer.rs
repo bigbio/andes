@@ -6,15 +6,17 @@ use model::Tolerance;
 
 pub const DEFAULT_WRONG_LOG2: f64 = 0.5;
 pub const N_SCAN: usize = 9;
-pub const N_XFER: usize = 8;
 pub const MIN_TRAIN_ROWS: usize = 200;
 pub const MIN_CALIBRATION: usize = 200;
 pub const FALLBACK_PPM: f64 = 10.0;
 pub const FALLBACK_RT_K: f64 = 3.0;
 pub const PPM_BOUNDS: (f64, f64) = (1.0, 25.0);
 pub const EMPTY_GAP_LOG10: f64 = 0.7;
-pub const MIN_VALUE_ROWS: usize = 100;
-const VALUE_L2: f64 = 3.0;
+/// The fewest candidates above a cut for which their share is compared with that of the
+/// identified scans.
+pub const MIN_TAIL_ROWS: usize = 200;
+/// The donor model's floor of a donor PEP, before its logarithm.
+const MIN_DONOR_PEP: f64 = 1e-6;
 pub const LEAK_BINS: usize = 5;
 
 pub fn median_finite(v: &[f64]) -> f64 {
@@ -60,10 +62,6 @@ impl PpmWindow {
 
     pub fn contains(&self, ppm: f64) -> bool {
         (ppm - self.centre).abs() <= self.half_width
-    }
-
-    pub fn z(&self, ppm: f64) -> f64 {
-        (ppm - self.centre).abs() / self.half_width
     }
 }
 
@@ -469,21 +467,116 @@ impl Logit {
     }
 }
 
+/// How likely a candidate scan holds the donor's peptide as cleanly as an identified scan does,
+/// from the spectral angle to the donor's library spectrum.
+///
+/// The candidates are read as a mixture of scans that match like identified ones and of others.
+/// The share of the first part is the largest that the candidates' upper tail allows, and the
+/// local ratio of the two densities is monotone in the angle (isotonic).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CleanShare {
+    upper: Vec<f64>,
+    clean: Vec<f64>,
+    /// The share of clean scans among the candidates, an upper bound.
+    pub share: f64,
+}
+
+impl CleanShare {
+    /// `identified`: the angles of identified scans to the library spectrum of another run;
+    /// `candidates`: those of the candidate scans. `None` with fewer than `MIN_TAIL_ROWS` of either.
+    pub fn fit(identified: &[f64], candidates: &[f64]) -> Option<Self> {
+        let sorted = |v: &[f64]| {
+            let mut v = finite_vec(v);
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        let (id, cand) = (sorted(identified), sorted(candidates));
+        if id.len() < MIN_TAIL_ROWS || cand.len() < MIN_TAIL_ROWS {
+            return None;
+        }
+        let (n_id, n_cand) = (id.len() as f64, cand.len() as f64);
+        let mut share = 1.0f64;
+        for &cut in &cand[..=cand.len() - MIN_TAIL_ROWS] {
+            let above = |v: &[f64]| (v.len() - v.partition_point(|&x| x < cut)) as f64;
+            let of_id = above(&id) / n_id;
+            if of_id > 0.0 {
+                share = share.min(above(&cand) / n_cand / of_id);
+            }
+        }
+        let mut blocks: Vec<(f64, f64, f64)> = Vec::new();
+        let (mut i, mut c) = (0, 0);
+        while i < id.len() || c < cand.len() {
+            let x = match (id.get(i), cand.get(c)) {
+                (Some(&a), Some(&b)) => a.min(b),
+                (Some(&a), None) | (None, Some(&a)) => a,
+                (None, None) => break,
+            };
+            let (i0, c0) = (i, c);
+            i += id[i..].partition_point(|&v| v <= x);
+            c += cand[c..].partition_point(|&v| v <= x);
+            blocks.push((x, (i - i0) as f64 / n_id, (c - c0) as f64 / n_cand));
+            while let [.., a, b] = blocks[..] {
+                if a.1 * b.2 < b.1 * a.2 {
+                    break;
+                }
+                blocks.pop();
+                *blocks.last_mut()? = (b.0, a.1 + b.1, a.2 + b.2);
+            }
+        }
+        let clean = |&(_, of_id, of_cand): &(f64, f64, f64)| {
+            if of_cand > 0.0 {
+                (share * of_id / of_cand).min(1.0)
+            } else {
+                1.0
+            }
+        };
+        Some(Self {
+            clean: blocks.iter().map(clean).collect(),
+            upper: blocks.iter().map(|b| b.0).collect(),
+            share,
+        })
+    }
+
+    pub fn of(&self, angle: f64) -> f64 {
+        if angle.is_nan() {
+            return 0.0;
+        }
+        let at = self.upper.partition_point(|&u| u < angle);
+        self.clean[at.min(self.clean.len() - 1)]
+    }
+}
+
+/// The training rows of a [`TransferRisk`].
 #[derive(Debug, Default)]
 pub struct Training {
+    /// Covariates of identified scans, and whether each deviates from its sibling.
     pub floor_x: Vec<Vec<f64>>,
     pub floor_y: Vec<f64>,
-    pub value_x: Vec<Vec<f64>>,
-    pub value_y: Vec<f64>,
-    pub id_x: Vec<Vec<f64>>,
-    pub id_y: Vec<f64>,
+    /// Spectral angles of identified scans to the library spectrum of another run.
+    pub identified: Vec<f64>,
+    /// Spectral angles of the transfer candidates.
+    pub candidates: Vec<f64>,
+    /// The donor PEP of each candidate, and 1 for a decoy donor.
+    pub donor_pep: Vec<f64>,
+    pub donor_y: Vec<f64>,
+}
+
+/// The parts of one transfer's risk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RiskParts {
+    /// The probability that the scan is a clean scan of the donor's peptide.
+    pub clean: f64,
+    /// The probability that the donor's identity is wrong.
+    pub donor: f64,
+    /// The rate of deviating values among identified scans like this one.
+    pub floor: f64,
 }
 
 #[derive(Debug, Clone)]
 pub struct TransferRisk {
     floor: Logit,
-    value: Option<Logit>,
-    identity: Logit,
+    clean: CleanShare,
+    donor: Option<Logit>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -496,10 +589,14 @@ impl std::fmt::Display for RiskError {
         match self {
             RiskError::TooFewRows { model, rows } => write!(
                 f,
-                "the {model} model has too few training rows ({rows}, at least {MIN_TRAIN_ROWS} with both classes needed)"
+                "the {model} model has too few training rows ({rows}, at least {MIN_TRAIN_ROWS} of each kind needed)"
             ),
         }
     }
+}
+
+fn donor_covariate(pep: f64) -> Vec<f64> {
+    vec![pep.max(MIN_DONOR_PEP).log10()]
 }
 
 impl TransferRisk {
@@ -511,108 +608,75 @@ impl TransferRisk {
                 rows: t.floor_y.len(),
             },
         )?;
-        let identity = Logit::fit(&t.id_x, &t.id_y, &ones(t.id_y.len()), 1.0).ok_or(
-            RiskError::TooFewRows {
-                model: "identity-risk",
-                rows: t.id_y.len(),
-            },
-        )?;
-        let (mut vx, mut vy) = (Vec::new(), Vec::new());
-        for (x, y) in t.value_x.iter().zip(&t.value_y) {
-            if identity.predict(x) < 0.5 {
-                vx.push(x.clone());
-                vy.push(*y);
-            }
-        }
-        let value = Logit::fit_min(&vx, &vy, &ones(vy.len()), VALUE_L2, MIN_VALUE_ROWS);
+        let clean = CleanShare::fit(&t.identified, &t.candidates).ok_or(RiskError::TooFewRows {
+            model: "clean-scan",
+            rows: t.identified.len().min(t.candidates.len()),
+        })?;
+        let donor_x: Vec<Vec<f64>> = t.donor_pep.iter().map(|&p| donor_covariate(p)).collect();
+        let donor = Logit::fit(&donor_x, &t.donor_y, &ones(t.donor_y.len()), 1.0);
         Ok(Self {
             floor,
-            value,
-            identity,
+            clean,
+            donor,
         })
     }
 
-    pub fn value_risk(&self, scan: &[f64; N_SCAN], xfer: &[f64; N_XFER]) -> f64 {
-        let mut full = Vec::with_capacity(N_SCAN + N_XFER);
-        full.extend_from_slice(scan);
-        full.extend_from_slice(xfer);
-        match &self.value {
-            Some(v) => v.predict(&full),
-            None => self.floor.predict(scan),
+    /// Whether enough decoy donors were there to learn how the donor PEP maps to wrong donors.
+    pub fn donor_fitted(&self) -> bool {
+        self.donor.is_some()
+    }
+
+    pub fn clean_share(&self) -> f64 {
+        self.clean.share
+    }
+
+    /// The risk of a candidate with the scan covariates `scan`, the spectral `angle` and the
+    /// donor's PEP. Decoy donors stand one to one for wrong ones, so the odds of a decoy are the
+    /// share of wrong donors; without a donor model the PEP is taken as it is.
+    pub fn parts(&self, scan: &[f64; N_SCAN], angle: f64, donor_pep: f64) -> RiskParts {
+        let donor = match &self.donor {
+            Some(m) => {
+                let p = m.predict(&donor_covariate(donor_pep));
+                (p / (1.0 - p)).min(1.0)
+            }
+            None => donor_pep,
+        };
+        RiskParts {
+            clean: self.clean.of(angle),
+            donor,
+            floor: self.floor.predict(scan),
         }
     }
-
-    pub fn value_fitted(&self) -> bool {
-        self.value.is_some()
-    }
-
-    pub fn predict(&self, scan: &[f64; N_SCAN], xfer: &[f64; N_XFER]) -> (f64, f64) {
-        let (p_id, g, f) = self.parts(scan, xfer);
-        (p_id + (1.0 - p_id) * g, f)
-    }
-
-    pub fn parts(&self, scan: &[f64; N_SCAN], xfer: &[f64; N_XFER]) -> (f64, f64, f64) {
-        let mut full = Vec::with_capacity(N_SCAN + N_XFER);
-        full.extend_from_slice(scan);
-        full.extend_from_slice(xfer);
-        let p_h = self.identity.predict(&full).clamp(1e-9, 1.0 - 1e-9);
-        let p_id = (p_h / (1.0 - p_h)).min(1.0);
-        let f = self.floor.predict(scan);
-        let g = self.value.as_ref().map_or(f, |v| v.predict(&full));
-        (p_id, g, f)
-    }
-}
-
-pub fn calibration(pred: &[f64], observed: &[f64], bins: usize) -> Vec<(f64, f64, usize)> {
-    let n = pred.len().min(observed.len());
-    if n == 0 || bins == 0 {
-        return Vec::new();
-    }
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| pred[a].total_cmp(&pred[b]).then(a.cmp(&b)));
-    (0..bins.min(n))
-        .map(|b| {
-            let lo = b * n / bins.min(n);
-            let hi = (b + 1) * n / bins.min(n);
-            let rows = &order[lo..hi];
-            let m = rows.len() as f64;
-            (
-                rows.iter().map(|&i| pred[i]).sum::<f64>() / m,
-                rows.iter().map(|&i| observed[i]).sum::<f64>() / m,
-                rows.len(),
-            )
-        })
-        .collect()
 }
 
 /// One transfer candidate as [`quant_q`] prices it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PricedTransfer {
-    /// The probability that the transferred value is wrong, the ranking score.
-    pub p_wrong: f64,
-    /// The expected error of a right donor: a wrong scan, or a value risk above the noise floor.
+    /// The probability that the scan is not a clean one of the donor's peptide or that the donor
+    /// is wrong, the ranking score.
+    pub risk: f64,
+    /// The probability that the scan is not a clean one of the donor's peptide.
     pub scan_excess: f64,
-    /// The error the donor's own PEP adds to `scan_excess`.
+    /// The error a wrong donor adds to `scan_excess`.
     pub donor_excess: f64,
     /// Whether the donor is a decoy precursor.
     pub identity_decoy: bool,
 }
 
-/// The q-value of each candidate: over the target candidates with a `p_wrong` at most its own,
+/// The q-value of each candidate: over the target candidates with a `risk` at most its own,
 /// the mean scan excess plus the share of wrong donor identities, made monotone. The wrong
 /// donors are the identity decoys among those candidates, counted one to one, or the summed
-/// donor excess where that is larger. Candidates with equal `p_wrong` share one q-value.
+/// donor excess where that is larger. Candidates with equal `risk` share one q-value.
 pub fn quant_q(rows: &[PricedTransfer]) -> Vec<f64> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
-    order.sort_by(|&a, &b| rows[a].p_wrong.total_cmp(&rows[b].p_wrong).then(a.cmp(&b)));
+    order.sort_by(|&a, &b| rows[a].risk.total_cmp(&rows[b].risk).then(a.cmp(&b)));
     let mut steps: Vec<(usize, f64)> = Vec::new();
     let (mut targets, mut decoys) = (0usize, 0usize);
     let (mut scan, mut donor) = (0.0, 0.0);
     let mut start = 0;
     while start < order.len() {
-        let p = rows[order[start]].p_wrong;
-        let end =
-            start + order[start..].partition_point(|&i| rows[i].p_wrong.total_cmp(&p).is_le());
+        let p = rows[order[start]].risk;
+        let end = start + order[start..].partition_point(|&i| rows[i].risk.total_cmp(&p).is_le());
         for &i in &order[start..end] {
             if rows[i].identity_decoy {
                 decoys += 1;
@@ -764,109 +828,101 @@ mod tests {
         assert!((high - 0.5).abs() < 0.05, "{high}");
     }
 
-    fn training(rng: &mut Lcg) -> Training {
+    #[test]
+    fn the_clean_share_is_that_of_candidates_that_match_like_identified_scans() {
+        let mut g = Lcg(11);
+        let good: Vec<f64> = (0..20_000).map(|_| 1.0 - 0.5 * g.next().powi(2)).collect();
+        let mut candidates: Vec<f64> = (0..1_000).map(|_| 1.0 - 0.5 * g.next().powi(2)).collect();
+        candidates.extend((0..3_000).map(|_| 0.7 * g.next()));
+        let m = CleanShare::fit(&good, &candidates).unwrap();
+        assert!((0.2..0.3).contains(&m.share), "{}", m.share);
+        assert_eq!(m.of(0.3), 0.0);
+        assert!(m.of(0.65) < 0.5 && m.of(0.99) > 0.8, "{m:?}");
+        let grid: Vec<f64> = (0..=100).map(|i| m.of(f64::from(i) / 100.0)).collect();
+        assert!(grid.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(m.of(f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn candidates_like_identified_scans_are_all_clean_and_few_rows_give_no_model() {
+        let same = vec![1.0; 300];
+        let m = CleanShare::fit(&same, &same).unwrap();
+        assert_eq!((m.share, m.of(1.0)), (1.0, 1.0));
+        assert!(CleanShare::fit(&same[..100], &same).is_none());
+        assert!(CleanShare::fit(&same, &same[..100]).is_none());
+    }
+
+    #[test]
+    fn candidates_that_never_match_are_not_called_clean() {
+        let mut g = Lcg(5);
+        let good: Vec<f64> = (0..5_000).map(|_| 0.7 + 0.3 * g.next()).collect();
+        let noise: Vec<f64> = (0..5_000).map(|_| 0.4 * g.next()).collect();
+        let m = CleanShare::fit(&good, &noise).unwrap();
+        assert!(noise.iter().all(|&a| m.of(a) < 0.05), "{}", m.share);
+    }
+
+    fn training(decoys: usize) -> Training {
+        let mut g = Lcg(3);
         let mut t = Training::default();
-        for _ in 0..1500 {
-            let q = rng.next();
-            let mut scan = [0.0; N_SCAN];
+        for i in 0..3_000 {
+            let q = g.next();
+            let mut scan = vec![0.0; N_SCAN];
             scan[0] = 3.0 + 2.0 * q;
-            scan[1] = 0.5 + 0.5 * q;
-            scan[5] = q;
-            let wrong = if rng.next() < 0.02 + 0.3 * (1.0 - q) {
-                1.0
+            t.floor_x.push(scan);
+            t.floor_y
+                .push(f64::from(u8::from(g.next() < 0.01 + 0.2 * (1.0 - q))));
+            t.identified.push(1.0 - 0.2 * g.next());
+            t.candidates.push(if i % 2 == 0 {
+                1.0 - 0.2 * g.next()
             } else {
-                0.0
-            };
-            let floor_wrong = if rng.next() < 0.01 + 0.1 * (1.0 - q) {
-                1.0
+                0.6 * g.next()
+            });
+            let decoy = i < decoys;
+            t.donor_pep.push(if decoy {
+                0.05 * g.next()
             } else {
-                0.0
-            };
-            t.floor_x.push(scan.to_vec());
-            t.floor_y.push(floor_wrong);
-            let mut full = scan.to_vec();
-            full.extend([0.8, 0.5, 6.0, 0.5, 3.0, 2.0, 1.0, 2.0]);
-            t.value_x.push(full.clone());
-            t.value_y.push(wrong);
-            t.id_x.push(full);
-            t.id_y.push(0.0);
-            let mut dec = scan.to_vec();
-            dec.extend([0.2 * rng.next(), 0.2, 2.0, 0.5, 3.0, 2.0, 1.0, 2.0]);
-            t.id_x.push(dec);
-            t.id_y.push(1.0);
+                1e-3 * g.next()
+            });
+            t.donor_y.push(f64::from(u8::from(decoy)));
         }
         t
     }
 
     #[test]
-    fn risk_orders_weak_scans_above_strong_ones_and_flags_decoy_like_candidates() {
-        let mut rng = Lcg(3);
-        let t = training(&mut rng);
-        let risk = TransferRisk::fit(&t).unwrap();
-        let strong = {
-            let mut s = [0.0; N_SCAN];
-            s[0] = 5.0;
-            s[1] = 1.0;
-            s[5] = 1.0;
-            s
-        };
-        let weak = {
-            let mut s = strong;
-            s[0] = 3.0;
-            s[1] = 0.5;
-            s[5] = 0.0;
-            s
-        };
-        let x = [0.8, 0.5, 6.0, 0.5, 3.0, 2.0, 1.0, 2.0];
-        let (ps, fs) = risk.predict(&strong, &x);
-        let (pw, fw) = risk.predict(&weak, &x);
-        assert!(pw > ps && fw > fs, "{pw} {ps} {fw} {fs}");
-        let decoy_like = [0.05, 0.2, 2.0, 0.5, 3.0, 2.0, 1.0, 2.0];
-        let (pd, _) = risk.predict(&strong, &decoy_like);
-        assert!(pd > ps);
-        let few = Training {
-            value_x: t.value_x[..20].to_vec(),
-            value_y: t.value_y[..20].to_vec(),
-            ..Training {
-                floor_x: t.floor_x.clone(),
-                floor_y: t.floor_y.clone(),
-                id_x: t.id_x.clone(),
-                id_y: t.id_y.clone(),
-                ..Training::default()
-            }
-        };
-        let fallback = TransferRisk::fit(&few).unwrap();
-        assert!(!fallback.value_fitted());
-        let (_, g, f) = fallback.parts(&strong, &x);
-        assert_eq!(g, f);
+    fn risk_rises_with_a_poor_match_a_doubtful_donor_and_a_weak_scan() {
+        let risk = TransferRisk::fit(&training(200)).unwrap();
+        assert!(risk.donor_fitted());
+        let (mut strong, mut weak) = ([0.0; N_SCAN], [0.0; N_SCAN]);
+        strong[0] = 5.0;
+        weak[0] = 3.0;
+        let best = risk.parts(&strong, 0.95, 1e-5);
+        assert!(best.clean > 0.9 && best.donor < 0.02, "{best:?}");
+        assert!(risk.parts(&strong, 0.3, 1e-5).clean < 0.1);
+        assert!(risk.parts(&strong, 0.95, 0.04).donor > 10.0 * best.donor);
+        assert!(risk.parts(&weak, 0.95, 1e-5).floor > best.floor);
+    }
+
+    #[test]
+    fn without_decoy_donors_the_donor_pep_is_the_risk() {
+        let risk = TransferRisk::fit(&training(0)).unwrap();
+        assert!(!risk.donor_fitted());
+        assert_eq!(risk.parts(&[0.0; N_SCAN], 0.95, 0.03).donor, 0.03);
         let small = Training {
-            floor_x: t.floor_x[..10].to_vec(),
-            floor_y: t.floor_y[..10].to_vec(),
-            ..Training::default()
+            candidates: vec![0.9; 10],
+            ..training(0)
         };
         assert!(matches!(
             TransferRisk::fit(&small),
             Err(RiskError::TooFewRows {
-                model: "noise-floor",
-                ..
+                model: "clean-scan",
+                rows: 10
             })
         ));
     }
 
-    #[test]
-    fn calibration_groups_by_prediction() {
-        let pred = [0.1, 0.9, 0.2, 0.8];
-        let obs = [0.0, 1.0, 0.0, 1.0];
-        let t = calibration(&pred, &obs, 2);
-        assert_eq!(t.len(), 2);
-        assert!((t[0].0 - 0.15).abs() < 1e-12 && t[0].1 == 0.0 && t[0].2 == 2);
-        assert!((t[1].0 - 0.85).abs() < 1e-12 && t[1].1 == 1.0);
-        assert!(calibration(&[], &[], 5).is_empty());
-    }
-
-    fn priced(p_wrong: f64, scan_excess: f64) -> PricedTransfer {
+    fn priced(risk: f64, scan_excess: f64) -> PricedTransfer {
         PricedTransfer {
-            p_wrong,
+            risk,
             scan_excess,
             donor_excess: 0.0,
             identity_decoy: false,
@@ -913,7 +969,7 @@ mod tests {
                 let (is_wrong, identity_decoy) = (i % 129 < 4, (4..8).contains(&(i % 129)));
                 let p = 0.01 * if is_wrong || identity_decoy { u } else { u * u };
                 rows.push(PricedTransfer {
-                    p_wrong: p,
+                    risk: p,
                     scan_excess: 0.0,
                     donor_excess: p,
                     identity_decoy,

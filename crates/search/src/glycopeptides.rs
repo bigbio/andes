@@ -137,6 +137,9 @@ fn order_peptide_first(pf: &mut [(u32, u32)]) {
     });
 }
 
+/// `pep` with the glycan mass `gmass` on residue `gsite`, for scoring. The residue carries the
+/// glycan and any modification it had in its own mass, not as a `Modification`: those are
+/// `'static`, and one is needed per scored candidate.
 fn glyco_aware_peptide(
     pep: &model::peptide::Peptide,
     gsite: usize,
@@ -147,23 +150,8 @@ fn glyco_aware_peptide(
     }
     let mut residues = pep.residues.clone();
     if let Some(res) = residues.get_mut(gsite) {
-        let base = res.mod_.as_ref().map_or(0.0, |m| m.mass_delta);
-        res.mod_ = Some(model::modification::leak_mod(
-            model::modification::Modification {
-                name: "Glycan".to_string(),
-                mass_delta: base + gmass,
-                residue: model::modification::ResidueSpec::Specific(res.residue),
-                location: model::modification::ModLocation::Anywhere,
-                fixed: false,
-                accession: None,
-                neutral_losses: Vec::new(),
-                loss_class: 1,
-                annotated_site_mass: None,
-                blocks_cleavage: false,
-                parts: Vec::new(),
-                diagnostic_ions: Vec::new(),
-            },
-        ));
+        let base = res.mod_.take().map_or(0.0, |m| m.mass_delta);
+        res.mass += base + gmass;
     }
     model::peptide::Peptide::new(residues, pep.pre, pep.post)
 }

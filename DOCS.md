@@ -4310,7 +4310,7 @@ tables of runs without `--mbr` stay 1.0).
   and `spec_id` are the acceptor scan's. The QPX feature parquet gets the `evidence_type`, `transfer_q`
   and `quant_q` columns of the label-free form for every row.
 * **Measured (2026-11-04, human + yeast database with 1:1 peptide-shuffled entrapment, Percolator q ≤ 0.01), before
-  decoy donors were counted in `quant_q`; not measured again since.**
+  decoy donors were counted in `quant_q`; only the donor identities were measured again (end of this item).**
   PXD014750, six hrMS2 acquisitions (three TMT11 plexes, two injections each): 198,649 identified PSMs with
   reporters, 7,841 transfer candidates (+3.9 %), 3,636 at `quant_q` ≤ 0.01 (+1.8 %). Truth: human-only peptides flat,
   yeast-only peptides with the plex yeast profile when their identified PSMs in the other runs show it; wrong =
@@ -4318,6 +4318,8 @@ tables of runs without `--mbr` stay 1.0).
   for identified PSMs at matched species and signal (excess −0.05 points, 95 % CI −0.56 to +0.51, n = 3,267); all candidates
   3.90 % against 3.50 % (+0.40, −0.04 to +0.89). Entrapment share of the candidates 1.7 %, of the accepted ones 1.6 %;
   times 1 + targets/entrapment ≈ 2, about 3.4 % and 3.2 % of the donor identities are wrong.
+  Measured again on the six TMT11 hrMS2 runs of PXD014750 with two shuffled databases, at `quant_q` ≤ 0.01: 4,567 and 4,961
+  transfers with 1.12 % wrong donor identities before the decoy donors, 3,085 and 3,535 with 0.47 % and 0.41 % with them.
   PXD046211 CBIO680 + CBIO681 (8 single-cell runs, 10 empty channels and a carrier in CBIO680): 2,864 candidates, 34 at
   `quant_q` ≤ 0.01. The share of transfers above the identified empty-channel P99 is 2.3 % for all candidates (1.0 % for
   identified rows) and 0 of 33 at `quant_q` ≤ 0.01; the direction of the THP1/U937 ratio of marker precursors is

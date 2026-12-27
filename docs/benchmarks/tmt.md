@@ -89,8 +89,17 @@ excess is the wrong rate of transferred values minus that of the tool's identifi
 species and signal. Only cells with a truth are scored, so denominators differ. MaxQuant and
 SIMSI-Transfer rows are an earlier analysis of the same files with the same truth and threshold.
 Every andes `--mbr` figure of this section is from before `quant_q` counted wrong donor identities by
-decoy donors, and has not been measured again since: that change accepts fewer transfers at
-`quant_q ≤ 0.01`.
+decoy donors. That change accepts fewer transfers at `quant_q ≤ 0.01`. On the six TMT11 hrMS2 runs
+of PXD014750 (human and yeast, no isotope impurity correction, two shuffled entrapment databases,
+one run each), just before and after it:
+
+| Database | Transfers before | Wrong donors before | Transfers after | Wrong donors after |
+|---|---:|---:|---:|---:|
+| shuffle 1 | 4,567 | 1.12% (0.50–1.85) | 3,085 | 0.47% (0.07–1.12) |
+| shuffle 2 | 4,961 | 1.12% (0.62–1.66) | 3,535 | 0.41% (0.12–0.75) |
+
+Wrong donors: entrapment share × (1 + T/E), T/E = 1.050, with a 95% bootstrap interval over
+precursors. The wrong-value rates were not measured again.
 
 | tool | MBR | identified rows | transferred | wrong, transferred | wrong, identified (matched) | excess, points (95% CI) |
 |---|---|---:|---:|---:|---:|---|

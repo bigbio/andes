@@ -1344,8 +1344,9 @@ are in the substitution report.
 
 **Localization-aware scoring.** A candidate is the unmodified backbone, so its plain score sees
 only the b/y ions that do not carry the offset. For every shortlisted candidate with a non-zero
-offset the search tries each isotope offset (`0..=2`) and each residue: it localises the offset,
-rebuilds the peptide with that mass on the winning residue, re-scores it, and keeps the best
+offset the search tries each isotope offset (`0..=2`) and each residue: it localises the offset
+by the b/y ions within the run's fragment tolerance (the one of the PIN features: measured, from
+`--fragment-tol-ppm` or `--fragment-tol-da`, or 0.5 Da for ion-trap MS2), rebuilds the peptide with that mass on the winning residue, re-scores it, and keeps the best
 (offset, residue) and the better of the plain and shifted scores. All per-PSM features are then
 computed on the shifted form, and the winning isotope offset is reported in `isotope_error` and
 subtracted from `DeltaMass`. This is the localization-aware open search of Yu et al., *Nat.
@@ -1400,9 +1401,10 @@ The run summary gives the precursor tolerance as the offset window.
   - With several input files, each run (the PIN's `FileName`) is calibrated on its own zero-offset
     PSMs before the runs are pooled. A run with fewer than 20 such PSMs uses the pooled shift.
   - An offset that localisation refined from the fragment ions keeps its value. The fragments are
-    already recentred. The refinement runs only when the fragment matching window is at most 0.1 Da
-    (the largest correction it may apply); with low-resolution ion-trap MS2 (about 0.5 Da) the
-    offset measured on the precursor is kept.
+    already recentred. The refinement runs only when the fragment matching window, the run's
+    fragment tolerance or 20 ppm of the peptide mass when that is wider, is at most 0.1 Da (the
+    largest correction it may apply); with low-resolution ion-trap MS2 (about 0.5 Da) the offset
+    measured on the precursor is kept.
   - The PIN marks such a row by a `DeltaMass` that differs from
     `ExpMass − isotope_error × 1.003355 − CalcMass` by more than 0.0005 Da.
 - **Peaks.** The calibrated offsets of the accepted target PSMs are grouped into peaks.

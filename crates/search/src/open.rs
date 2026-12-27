@@ -1,6 +1,7 @@
 use model::mass::{H2O, PROTON};
 use model::peptide::Peptide;
 use model::stats::{median_mut, Even};
+use model::tolerance::Tolerance;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Localization {
@@ -12,6 +13,16 @@ pub struct Localization {
 pub const MIN_LOCALIZATION_MARGIN: f32 = 0.02;
 
 pub const MAX_REFINE_DA: f64 = 0.1;
+
+/// Precursor error, as a fraction of the peptide mass (20 ppm), that the ions carrying an offset
+/// share before it is refined.
+const PRECURSOR_ERROR: f64 = 2e-5;
+
+/// The window that matches the ions of a peptide of `mass` to an offset measured on the precursor:
+/// the fragment tolerance at that mass, and at least the precursor's own error.
+pub fn refine_window_da(mass: f64, tolerance: Tolerance) -> f64 {
+    tolerance.as_da(mass).max(PRECURSOR_ERROR * mass)
+}
 
 pub fn shifted_peptide(peptide: &Peptide, site0: usize, delta: f64) -> Peptide {
     let mut residues = peptide.residues.clone();
@@ -103,10 +114,11 @@ pub fn localize_and_refine(
     charge: u8,
     delta: f64,
     coarse_tol: f64,
-    fine_tol: f64,
+    fine_tol: Tolerance,
 ) -> Option<RefinedLocalization> {
     let n = peptide.length();
-    if n < 2 || charge == 0 || !delta.is_finite() || !fine_tol.is_finite() || fine_tol <= 0.0 {
+    let usable = fine_tol.raw_value().is_finite() && fine_tol.raw_value() > 0.0;
+    if n < 2 || charge == 0 || !delta.is_finite() || !usable {
         return None;
     }
     let total: f64 = peaks.iter().map(|&(_, i)| f64::from(i.max(0.0))).sum();
@@ -208,10 +220,11 @@ pub fn localize_offset_sorted(
 
     let mut best = (0usize, 0.0f64);
     let mut second = 0.0f64;
+    let tol = Tolerance::Da(tol_da);
     for site in 0..n {
         generation = generation.wrapping_add(1);
         let s = site_score(
-            &base, site, delta, sorted, tol_da, max_z, &mut used, generation,
+            &base, site, delta, sorted, tol, max_z, &mut used, generation,
         );
         if s > best.1 {
             second = best.1;
@@ -241,7 +254,7 @@ fn site_score(
     site: usize,
     delta: f64,
     peaks: &[(f64, f32)],
-    tol_da: f64,
+    tol: Tolerance,
     max_z: u8,
     used: &mut [u32],
     generation: u32,
@@ -252,6 +265,7 @@ fn site_score(
         if !mz.is_finite() || mz <= 0.0 {
             return;
         }
+        let tol_da = tol.as_da(mz);
         let i = peaks.partition_point(|p| p.0 < mz);
         for j in [i.saturating_sub(1), i] {
             if j >= peaks.len() {
@@ -361,7 +375,8 @@ mod tests {
         let true_delta = 79.96633;
         let inferred = true_delta + 0.025;
         let peaks = sorted_peaks(&spectrum(seq, 4, true_delta));
-        let loc = localize_and_refine(&pep, &peaks, 2, inferred, 0.06, 0.02).expect("localised");
+        let loc = localize_and_refine(&pep, &peaks, 2, inferred, 0.06, Tolerance::Da(0.02))
+            .expect("localised");
         assert_eq!(loc.site, 5);
         assert!(
             (loc.delta - true_delta).abs() < 0.005,
@@ -369,6 +384,33 @@ mod tests {
             loc.delta
         );
         assert!(loc.margin > 0.1, "margin {}", loc.margin);
+    }
+
+    #[test]
+    fn a_ppm_tolerance_scales_with_the_ion() {
+        let seq = "PEPTIDEK";
+        let pep = peptide(seq);
+        let delta = 79.96633;
+        let moved = |ppm: f64| -> Vec<(f64, f32)> {
+            sorted_peaks(&spectrum(seq, 4, delta))
+                .into_iter()
+                .map(|(mz, i)| (mz * (1.0 + ppm * 1e-6), i))
+                .collect()
+        };
+        let score = |ppm: f64| {
+            localize_and_refine(&pep, &moved(ppm), 1, delta, 0.0, Tolerance::Ppm(10.0))
+                .map(|l| l.score)
+        };
+        assert!(score(9.0).expect("inside the tolerance of every ion") > 0.99);
+        assert_eq!(score(11.0), None, "outside the tolerance of every ion");
+    }
+
+    #[test]
+    fn the_refining_window_covers_the_precursor_error() {
+        let window = |tolerance| refine_window_da(1000.0, tolerance);
+        assert!((window(Tolerance::Ppm(10.0)) - 0.02).abs() < 1e-12);
+        assert!((window(Tolerance::Ppm(30.0)) - 0.03).abs() < 1e-12);
+        assert_eq!(window(Tolerance::Da(0.5)), 0.5);
     }
 
     #[test]

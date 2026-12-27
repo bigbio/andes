@@ -424,6 +424,9 @@ impl AminoAcidSetBuilder {
         self
     }
 
+    /// The set, or an error for modifications that conflict, that weigh more than 5000 Da, or that
+    /// leave a residue a negative mass. A residue removed whole weighs zero (`Met-loss` on
+    /// methionine), within the tolerance that two modification masses are compared at.
     pub fn build(self) -> Result<AminoAcidSet, AaSetError> {
         for m in self.fixed_mods.iter().chain(self.variable_mods.iter()) {
             if m.mass_delta.abs() > IMPLAUSIBLE_MASS_THRESHOLD {
@@ -548,6 +551,16 @@ impl AminoAcidSetBuilder {
                                         std_aa.clone().with_mod(m)
                                     }
                                 };
+                                if let Some(m) = aa.mod_ {
+                                    let mass = aa.mass + m.mass_delta;
+                                    if mass < -crate::protein::SITE_MASS_TOLERANCE {
+                                        return Err(AaSetError::NegativeResidueMass {
+                                            name: m.name.clone(),
+                                            residue: r as char,
+                                            mass,
+                                        });
+                                    }
+                                }
                                 let restricted = |a: &AminoAcid| {
                                     a.mod_.is_some_and(|m| m.annotated_site_mass.is_some())
                                 };
@@ -785,6 +798,15 @@ pub enum AaSetError {
     },
     #[error("mod {name:?} mass delta {delta} is implausible (>5000 Da)")]
     ImplausibleMassDelta { name: String, delta: f64 },
+    #[error(
+        "modification {name:?} removes more than residue {residue} weighs (it would leave {mass:.4} \
+         Da); list only the residues it can be on, as in `Met-loss (Protein N-term M)`"
+    )]
+    NegativeResidueMass {
+        name: String,
+        residue: char,
+        mass: f64,
+    },
 }
 
 #[cfg(test)]

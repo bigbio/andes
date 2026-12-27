@@ -825,7 +825,7 @@ the rows of an annotation file. Positions are 1-based and inclusive.
 | `\VariantComplex` | `(start\|end\|seq[\|tag])…` | an edit; an empty `seq` is a deletion |
 | `\ModResUnimod` | `(pos\|UNIMOD:n\|name)…` | a site, with the mass of that UniMod accession |
 | `\ModRes`, `\ModResPsi` | `(pos\|accession\|name)…` | a site, when `name` is in UniProt's modification vocabulary |
-| `\Processed` | `(start\|end[\|accession]\|name)…` | a mature chain; signal peptides, transit peptides, propeptides and initiator Met are left out |
+| `\Processed` | `(start\|end[\|accession]\|name[\|tag])…` | a mature chain; signal peptides, transit peptides, propeptides, initiator Met and spans with an accession but no name are left out |
 
 PEFF keys are always used: the file was written to carry them. Other keys are ignored, as are
 sites with no known mass, which the log counts. `--knockoffs` applies to PEFF variants as to any

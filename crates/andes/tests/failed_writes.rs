@@ -80,6 +80,15 @@ fn an_open_search_table_that_cannot_be_written_fails_the_run() {
 }
 
 #[test]
+fn a_failed_open_search_report_leaves_no_half() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(dir.path().join("run.open_psms.parquet")).expect("block the output");
+    let out = search(dir.path(), &["--rescore", "--strategy", "open"]);
+    assert!(!out.status.success());
+    assert!(!dir.path().join("run.open_offsets.parquet").exists());
+}
+
+#[test]
 fn a_crosslink_statistics_file_that_cannot_be_written_fails_the_run() {
     fails_without("run.statistics.log", &["--xl", "DSSO"]);
 }

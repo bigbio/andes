@@ -172,6 +172,13 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
                 unsupported.join(", ")
             ));
         }
+        if cli.debug_glyco && cli.rescore {
+            return Err(
+                "--debug-glyco and --rescore cannot be combined: the diagnostic PIN holds every \
+                 candidate of a scan, so Percolator's q-values on it would be wrong"
+                    .into(),
+            );
+        }
         if cli.mbr && !cli.lfq {
             return Err(
                 "--glyco --mbr needs --lfq: match-between-runs transfers the identified intact \

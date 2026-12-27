@@ -46,7 +46,8 @@ pub(crate) fn unwritten(path: &Path, e: impl std::fmt::Display) -> String {
     format!("cannot write {}: {e}", path.display())
 }
 
-/// Writes the open-search offset tables; returns their block of the run summary.
+/// Writes the open-search offset tables, both or neither; returns their block of the run
+/// summary.
 pub(super) fn write_open_offsets(
     pin: &Path,
     dir: &Path,
@@ -60,9 +61,13 @@ pub(super) fn write_open_offsets(
     let peaks_path = dir.join(format!("{stem}.open_offsets.parquet"));
     let psms_path = dir.join(format!("{stem}.open_psms.parquet"));
     output::offsets::write_peaks_table(&peaks_path, &report)
-        .map_err(|e| format!("cannot write {e}"))?;
-    output::offsets::write_psms_table(&psms_path, &report)
-        .map_err(|e| format!("cannot write {e}"))?;
+        .and_then(|()| output::offsets::write_psms_table(&psms_path, &report))
+        .map_err(|e| {
+            for half in [&peaks_path, &psms_path] {
+                let _ = std::fs::remove_file(half);
+            }
+            format!("cannot write {e}")
+        })?;
     log::info!(
         target: "output",
         "Wrote open-search report: {} ({} offset peaks) and {} ({} PSMs)",

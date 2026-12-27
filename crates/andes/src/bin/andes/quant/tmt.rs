@@ -356,6 +356,22 @@ pub(crate) fn pooled_targets(
     pooled.finish()
 }
 
+/// The place in `plex` of the channel the SDRF calls `name`. A run whose labels all lack N and C
+/// (`six_plex`) has the TMT6plex reagents, of which 128 and 130 are the C forms: they are found
+/// by their reporter m/z. In other runs a name without N or C is the N form (`131` in a
+/// TMT10plex).
+fn channel_place(plex: Plex, name: &str, six_plex: bool) -> Option<usize> {
+    let channels = plex.channels();
+    let named = |n: &str| channels.iter().position(|c| c.name == n);
+    let same_reagent = || {
+        let six = Plex::Tmt6.channels().iter().find(|c| c.name == name)?;
+        channels.iter().position(|c| c.mz == six.mz)
+    };
+    named(name)
+        .or_else(|| six_plex.then(same_reagent).flatten())
+        .or_else(|| named(&format!("{name}N")))
+}
+
 /// The SDRF columns of one run: the samples of the plex channels in kit order.
 pub(crate) fn run_design(
     design: Option<&IsobaricDesign>,
@@ -376,22 +392,15 @@ pub(crate) fn run_design(
         )
     })?;
     let mut out: Vec<Option<(String, &'static str)>> = vec![None; channels.len()];
+    let six_plex = r.channels.keys().all(|c| !c.ends_with(['N', 'C']));
     for (name, ChannelSample { sample, role }) in &r.channels {
-        let i = channels
-            .iter()
-            .position(|c| c.name == name.as_str())
-            .or_else(|| {
-                channels
-                    .iter()
-                    .position(|c| c.name == format!("{name}N").as_str())
-            })
-            .ok_or_else(|| {
-                format!(
-                    "--sdrf {}: run {run} names channel {name}, which {} does not have",
-                    d.path.display(),
-                    plex.name()
-                )
-            })?;
+        let i = channel_place(plex, name, six_plex).ok_or_else(|| {
+            format!(
+                "--sdrf {}: run {run} names channel {name}, which {} does not have",
+                d.path.display(),
+                plex.name()
+            )
+        })?;
         if out[i].is_some() {
             return Err(format!(
                 "--sdrf {}: run {run} names channel {} twice",

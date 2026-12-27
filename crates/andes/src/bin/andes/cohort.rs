@@ -1048,7 +1048,11 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         candidate_fdr,
     };
     match units::units(&plan) {
-        Ok(u) => plan.units = u,
+        Ok(u) => {
+            plan.units = u;
+            let left_out = units::left_out_mods(&plan);
+            plan.warnings.extend(left_out);
+        }
         Err(e) => {
             return Err(Problems {
                 errors: vec![e],

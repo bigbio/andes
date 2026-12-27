@@ -466,6 +466,40 @@ fn stage_mods(runs: &[&PlannedRun]) -> Vec<String> {
     args
 }
 
+/// The fixed terminal modifications that [`stage_mods`] leaves out of a group's last stage because
+/// the config gives them by mass and some run has a fixed list of its own, one warning per group.
+/// The stage then has nothing to tell a terminal tag from a modification of the first residue.
+pub(super) fn left_out_mods(plan: &Plan) -> Vec<String> {
+    let terminal = |label: &&String| {
+        let by_mass = spec::parse_mod_list(label, true).is_err();
+        let mut sites = mod_sites(label).into_iter();
+        by_mass && sites.any(|(_, at)| at != ModLocation::Anywhere)
+    };
+    let mut warnings = Vec::new();
+    for g in plan.groups.iter().filter(|g| g.kind != Kind::Xl) {
+        let runs = evidence_runs(plan, g);
+        if !runs.iter().any(|r| flag_value(r, "--fixed-mods").is_some()) {
+            continue;
+        }
+        let left_out: BTreeSet<&str> = runs
+            .iter()
+            .flat_map(|r| r.mods.fixed.iter().filter(terminal))
+            .map(String::as_str)
+            .collect();
+        if !left_out.is_empty() {
+            let left_out: Vec<&str> = left_out.into_iter().collect();
+            warnings.push(format!(
+                "group {}: its last stage does not get the fixed {}, which the config gives by \
+                 mass while a project has its own fixed list; an annotated modification on the \
+                 first residue is then not recognised. Give the modification by name",
+                g.name,
+                left_out.join(", ")
+            ));
+        }
+    }
+    warnings
+}
+
 fn mod_sites(label: &str) -> Vec<(ResidueSpec, ModLocation)> {
     spec::ModDecl::parse(label)
         .and_then(|d| spec::parse_sites(label, &d.sites))

@@ -1953,7 +1953,8 @@ shares (database, charge, decoys, FDR).
   group. A fixed modification that the config gives by mass reaches the stage only when no
   project has its own fixed list; without it, the stage does not recognise the knockoff
   placements of a `restrict_to: annotated` mod on the residue that carries it (the first one,
-  for an N-terminal label), and they count as protein evidence. The runs of such a group must
+  for an N-terminal label), and they count as protein evidence; the plan warns and names the
+  modification. The runs of such a group must
   share one enzyme,
   which sets the digestion of protein inference: two enzymes in one group are an error naming
   each project's (set `cohort.overrides` or exclude a project). Each group lists the stages

@@ -1010,6 +1010,57 @@ mod tests {
     }
 
     #[test]
+    fn a_decoy_suffix_pairs_a_family_with_its_decoy_with_or_without_its_separator() {
+        let entry = |acc: &str| model::Protein {
+            accession: acc.into(),
+            description: String::new(),
+            sequence: b"PEPTIDEK".to_vec(),
+            annotation: None,
+        };
+        let db = ProteinDb {
+            proteins: ["A", "B", "C", "A_rev", "B_rev", "C_rev"]
+                .map(entry)
+                .to_vec(),
+        };
+        let targets: HashMap<String, PercolatorPsm> = [
+            psm("a", 5.0, "K.AAAK.R", "A"),
+            psm("b", 4.0, "K.BBBK.R", "B"),
+            psm("c", 1.0, "K.CCCK.R", "C"),
+        ]
+        .into_iter()
+        .collect();
+        let decoys: HashMap<String, PercolatorPsm> = [
+            psm("x", 3.0, "K.XBXK.R", "B_rev"),
+            psm("y", 2.0, "K.XCXK.R", "C_rev"),
+        ]
+        .into_iter()
+        .collect();
+        for suffix in ["_rev", "rev"] {
+            let idx = SearchIndex::from_target_db_with_strategy(
+                &db,
+                "XXX",
+                Some(suffix),
+                search::decoy::DecoyStrategy::None,
+                search::decoy::DEFAULT_DECOY_SEED,
+            );
+            let inf = infer_protein_groups(&targets, &decoys, &idx, |_| true);
+            let q: HashMap<&str, f64> = inf
+                .groups
+                .iter()
+                .map(|g| (g.lead.as_str(), g.q_value))
+                .collect();
+            assert_eq!(q["B"], 0.0, "{suffix}: B wins against B_rev");
+            assert_eq!(q["C"], 1.0, "{suffix}: C loses to C_rev");
+            let won: Vec<&[String]> = inf
+                .decoy_groups
+                .iter()
+                .map(|g| g.families.as_slice())
+                .collect();
+            assert_eq!(won, [["C".to_string()]], "{suffix}");
+        }
+    }
+
+    #[test]
     fn a_target_entry_leads_the_group_it_shares_with_its_contaminant_copy() {
         let p = |acc: &str| model::Protein {
             accession: acc.into(),

@@ -1132,3 +1132,37 @@ fn variant_forms_a_searched_mod_makes_canonical_are_left_out() {
     assert_eq!(forms.len(), variant_forms(&deam, true).len());
     assert_every_path_agrees(&idx, &deam);
 }
+
+#[test]
+fn a_shared_cache_folder_keeps_the_variant_peptides_of_each_modification_set() {
+    use search::candidates::records::index_cache_path;
+    let with_variants = |variants: bool| {
+        let opts = UniProtOptions {
+            variants,
+            ..UniProtOptions::default()
+        };
+        let target = load_uniprot_xml(DEAMIDATION_XML.as_bytes(), &opts)
+            .unwrap()
+            .0;
+        SearchIndex::from_target_db(&target, "XXX")
+    };
+    let idx = with_variants(true);
+    let cache = tempfile::tempdir().unwrap();
+    for deamidation in [true, false] {
+        let p = deamidation_params(deamidation);
+        let path = index_cache_path(&idx, &p, cache.path());
+        let (cached, _) = MmapCandidateIndex::open_or_build(&path, &idx, &p, "XXX").unwrap();
+        let fresh = MmapCandidateIndex::build_in_memory(&idx, &p, "XXX").unwrap();
+        assert_eq!(
+            cached.records(),
+            fresh.records(),
+            "deamidation {deamidation}: the cache holds the peptides of this search"
+        );
+    }
+    let plain = with_variants(false);
+    assert_eq!(
+        index_cache_path(&plain, &deamidation_params(true), cache.path()),
+        index_cache_path(&plain, &deamidation_params(false), cache.path()),
+        "without variants the variable modifications share one cache"
+    );
+}

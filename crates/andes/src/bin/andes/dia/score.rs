@@ -934,6 +934,29 @@ mod tests {
     }
 
     #[test]
+    fn decoys_named_by_a_suffix_share_the_fold_of_their_target() {
+        let t = Pass2Table {
+            decoy: vec![false, false, true, true],
+            proteins: vec![
+                "sp|P1|A_HUMAN".into(),
+                "sp|P2|B_HUMAN".into(),
+                "sp|P1|A_HUMAN_rev".into(),
+                "sp|P2|B_HUMAN_rev;sp|P3|C_HUMAN_rev".into(),
+            ],
+            run: vec![0; 4],
+            seq: vec!["PEPTIDEK".into(); 4],
+            ..Default::default()
+        };
+        let mark = decoy_prefix(&t);
+        let key: Vec<u64> = (0..4)
+            .map(|i| fold_key(&t.seq[i], &t.proteins[i], &mark))
+            .collect();
+        assert_eq!(key[0], key[2]);
+        assert_eq!(key[1], key[3]);
+        assert_ne!(key[0], key[1]);
+    }
+
+    #[test]
     fn tdc_q_counts_decoys_first_at_ties() {
         let q = tdc_q(&[3.0, 2.0, 2.0, 1.0], &[true, true, false, true]);
         let q_ties_decoy_first = tdc_q(&[2.0, 2.0], &[true, false]);

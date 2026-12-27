@@ -417,13 +417,13 @@ pub(crate) fn load_spectra_by_index(
 /// The isobaric label of a run from its spectrum sample at `ms_level`, or else (MS2 searches of
 /// mzML/.raw) from its MS3 sample, which `ms3` gives only when it is needed.
 pub(crate) fn detect_isobaric_in(
-    sample: Option<Vec<Spectrum>>,
+    sample: Option<&[Spectrum]>,
     ms3: impl FnOnce() -> Option<Vec<Spectrum>>,
     ms_level: u32,
     has_ms3: bool,
     high_res: bool,
 ) -> Option<input::IsobaricLabel> {
-    let found = sample.and_then(|sample| input::detect_isobaric(&sample, high_res));
+    let found = sample.and_then(|sample| input::detect_isobaric(sample, high_res));
     if found.is_some() || ms_level != 2 || !has_ms3 {
         return found;
     }

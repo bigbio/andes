@@ -1795,7 +1795,10 @@ names a TMT or iTRAQ modification, andes adds the tag of the kit to the SDRF's l
 `TMT6plex (K), TMT6plex (N-term)` for `tmt6`, `tmt10` and `tmt11`, and the same sites with
 `TMTpro`, `iTRAQ4plex` or `iTRAQ8plex` for the other kits. The labels of a TMTpro kit used with
 11 channels or fewer look like those of `tmt11`: list `TMTpro` in the SDRF, or give
-`--tmt tmt16`, for such a run. When the channels of some files fit a TMT kit and those of others
+`--tmt tmt16`, for such a run. With high-resolution MS2, andes compares how many of the first
+spectra of the first file show the y1 ion of a lysine with the tag of each kit (m/z 376.28 for
+TMT, 451.32 for TMTpro) and warns when they point to the kit it was not given; it does not
+switch. When the channels of some files fit a TMT kit and those of others
 only TMTpro (or iTRAQ4plex and iTRAQ8plex), all files are searched and quantified with the larger
 kit, and a warning names the files of each. `--label` replaces the labels of the SDRF, and no tag is added.
 The tag is fixed. On a site that a listed variable modification takes it is variable

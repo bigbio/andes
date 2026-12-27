@@ -335,7 +335,6 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
             let intact_mass = cand.peptide.mass() + comp.mass;
             let theo_mz = intact_mass / z + PROTON;
             let offset = hit.psm.isotope_offset.max(0) as usize;
-            let mono_mz = theo_mz + offset as f64 * ISOTOPE / z;
             let mut formula = peptide_formula(cand);
             formula.add(Formula::glycan(
                 comp.hex,
@@ -344,7 +343,7 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
                 comp.neuac,
                 comp.neugc,
             ));
-            let envelope = extracted_envelope(&formula.envelope(ENVELOPE_ISOTOPES), offset);
+            let envelope = extracted_envelope(&formula.envelope(ENVELOPE_ISOTOPES));
             let observed_mono_mz = spec.precursor_mz - offset as f64 * ISOTOPE / z;
             let ppm = (theo_mz - observed_mono_mz) / theo_mz * 1e6;
             let residues: Vec<u8> = cand.peptide.residues.iter().map(|aa| aa.residue).collect();
@@ -365,7 +364,7 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
                 proteins: proteins_of(&hit.psm, candidates, index),
                 charge,
                 isotope_offset: hit.psm.isotope_offset,
-                mono_mz,
+                mono_mz: theo_mz,
                 theo_mz,
                 ppm,
                 anchor_rt,

@@ -8,18 +8,17 @@ use glyco::glycan::db::GlycanComp;
 use super::*;
 
 #[test]
-fn the_extracted_envelope_starts_at_the_isotope_offset() {
+fn the_extracted_envelope_starts_at_the_monoisotopic_peak() {
     let full = Formula::averagine(3000.0).envelope(ENVELOPE_ISOTOPES);
-    let mono = extracted_envelope(&full, 0);
-    let m2 = extracted_envelope(&full, 2);
-    assert!(m2[0] > mono[0], "{mono:?} {m2:?}");
-    assert!((m2.iter().sum::<f64>() - 1.0).abs() < 1e-9);
-    assert!(m2.len() <= MAX_ISOTOPES && m2.len() >= MIN_ISOTOPES);
+    let env = extracted_envelope(&full);
+    assert!((env[1] / env[0] - full[1] / full[0]).abs() < 1e-9);
+    assert!((env.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+    assert!(env.len() <= MAX_ISOTOPES && env.len() >= MIN_ISOTOPES);
 }
 
 #[test]
-fn an_offset_past_the_envelope_is_a_single_isotope() {
-    assert_eq!(extracted_envelope(&[0.5, 0.5], 9), vec![1.0]);
+fn an_empty_envelope_is_a_single_isotope() {
+    assert_eq!(extracted_envelope(&[]), vec![1.0]);
 }
 
 #[test]
@@ -27,8 +26,8 @@ fn a_large_glycopeptide_extracts_more_isotopes_than_a_peptide() {
     let peptide = Formula::peptide(b"PEPTIDEK".iter().map(|&r| (r, 0.0)));
     let mut glyco = Formula::peptide(b"IGNTTNA".iter().map(|&r| (r, 0.0)));
     glyco.add(Formula::glycan(8, 2, 0, 0, 0));
-    let a = extracted_envelope(&peptide.envelope(ENVELOPE_ISOTOPES), 0);
-    let b = extracted_envelope(&glyco.envelope(ENVELOPE_ISOTOPES), 0);
+    let a = extracted_envelope(&peptide.envelope(ENVELOPE_ISOTOPES));
+    let b = extracted_envelope(&glyco.envelope(ENVELOPE_ISOTOPES));
     assert!(b.len() >= a.len(), "{} vs {}", a.len(), b.len());
     assert!(b.len() > 4, "a 2 kDa glycopeptide needs more than 4: {b:?}");
 }
@@ -84,7 +83,7 @@ pub(super) fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
         theo_mz: mono_mz,
         ppm: 0.0,
         anchor_rt,
-        envelope: extracted_envelope(&f.envelope(ENVELOPE_ISOTOPES), 0),
+        envelope: extracted_envelope(&f.envelope(ENVELOPE_ISOTOPES)),
         search_s: 0.0,
         donor: None,
     }
@@ -126,21 +125,6 @@ fn measures_a_synthetic_glycopeptide_envelope() {
     let expected = 1e6 * 4.0 * (2.0 * std::f64::consts::PI).sqrt();
     assert!((f.area / expected - 1.0).abs() < 0.03, "{f:?}");
     assert!(m.decoy.is_none(), "{:?}", m.decoy);
-}
-
-#[test]
-fn an_isotope_offset_extracts_the_observed_peak() {
-    let mut t = target(800.0, 2, 97.0);
-    t.mono_mz += ISOTOPE / 2.0;
-    t.isotope_offset = 1;
-    let mut f = Formula::peptide(b"IGNTTNA".iter().map(|&r| (r, 0.0)));
-    f.add(Formula::glycan(8, 2, 0, 0, 0));
-    t.envelope = extracted_envelope(&f.envelope(ENVELOPE_ISOTOPES), 1);
-    let index = synthetic_run(&t);
-    let m = measure_identified(&index, &t, &LfqParams::default());
-    let f = m.feature.as_ref().expect("feature");
-    assert!((f.apex_rt - 100.0).abs() <= 1.0, "{f:?}");
-    assert!(f.cosine > 0.99, "{f:?}");
 }
 
 fn synthetic_run_mono_only(t: &Target) -> quant::ms1::Ms1RunIndex {

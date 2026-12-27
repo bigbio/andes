@@ -10,23 +10,24 @@ use super::{FeatureRow, Settings, Target, ISOTOPE_COVERAGE, MAX_ISOTOPES, MIN_IS
 use crate::glyco::matching;
 use crate::quant::run::RunMs1;
 
-pub(super) fn extracted_envelope(full: &[f64], offset: usize) -> Vec<f64> {
-    let tail = full.get(offset.min(full.len())..).unwrap_or(&[]);
-    if tail.is_empty() {
+/// The isotopes to trace: from the monoisotopic one up to `ISOTOPE_COVERAGE` of the `full`
+/// envelope, scaled to sum to 1.
+pub(super) fn extracted_envelope(full: &[f64]) -> Vec<f64> {
+    if full.is_empty() {
         return vec![1.0];
     }
-    let total: f64 = tail.iter().sum();
-    let mut k = tail.len();
+    let total: f64 = full.iter().sum();
+    let mut k = full.len();
     let mut cum = 0.0;
-    for (i, &v) in tail.iter().enumerate() {
+    for (i, &v) in full.iter().enumerate() {
         cum += v;
         if i + 1 >= MIN_ISOTOPES && cum >= ISOTOPE_COVERAGE * total {
             k = i + 1;
             break;
         }
     }
-    let k = k.clamp(MIN_ISOTOPES, MAX_ISOTOPES).min(tail.len());
-    let mut env: Vec<f64> = tail[..k].to_vec();
+    let k = k.clamp(MIN_ISOTOPES, MAX_ISOTOPES).min(full.len());
+    let mut env: Vec<f64> = full[..k].to_vec();
     let sum: f64 = env.iter().sum();
     if sum > 0.0 {
         for v in &mut env {

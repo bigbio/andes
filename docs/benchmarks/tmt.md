@@ -101,6 +101,13 @@ one run each), just before and after it:
 Wrong donors: entrapment share × (1 + T/E), T/E = 1.050, with a 95% bootstrap interval over
 precursors. The wrong-value rates were not measured again.
 
+Transfers now also have to pass the quantification gate of identified PSMs (purity ≥ 0.7). On the same
+runs that leaves 1,801 (shuffle 1) and 2,114 (shuffle 2) transfers for the protein quantities, where
+2,941 and 3,488 passed without it. The rejected transfers had a median purity of 0.56, and the reporter
+profiles of the yeast ones among them were closer to the human profile than those of the accepted ones.
+Of the accepted transfers, 10% and 8% have no signal in three or more channels, against 4% of the
+identified PSMs; `--tmt-min-sn` removes the weakest.
+
 | tool | MBR | identified rows | transferred | wrong, transferred | wrong, identified (matched) | excess, points (95% CI) |
 |---|---|---:|---:|---:|---:|---|
 | andes `--tmt` | off | 199,730 | 0 | — | 1.96% (all scored rows) | — |

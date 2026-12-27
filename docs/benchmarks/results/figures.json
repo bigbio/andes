@@ -5,53 +5,53 @@
   "rows": [
    {
     "label": "Astral (peptide-level shuffle)",
-    "lo": 0.89,
-    "hi": 1.08
+    "lo": 0.85,
+    "hi": 1
    },
    {
     "label": "Astral (Arabidopsis)",
-    "lo": 0.99,
-    "hi": 1.05
+    "lo": 0.88,
+    "hi": 0.89
    },
    {
     "label": "TMT a05058 (peptide-level)",
-    "lo": 0.67,
-    "hi": 0.76
+    "lo": 0.86,
+    "hi": 0.88
    },
    {
     "label": "TMT a05058 (Arabidopsis)",
-    "lo": 0.83,
-    "hi": 1.05
+    "lo": 0.94,
+    "hi": 1.01
    },
    {
     "label": "UPS1 (peptide-level)",
-    "lo": 0.92,
-    "hi": 0.94
+    "lo": 0.86,
+    "hi": 0.97
    },
    {
     "label": "UPS1 (natural E. coli)",
-    "lo": 1.95,
-    "hi": 2.07
+    "lo": 2.1,
+    "hi": 2.13
    },
    {
     "label": "Phospho (peptide-level)",
-    "lo": 0.8,
-    "hi": 0.99
+    "lo": 0.83,
+    "hi": 1
    },
    {
     "label": "Phospho (Arabidopsis)",
-    "lo": 1.22,
-    "hi": 1.36
+    "lo": 1.02,
+    "hi": 1.06
    },
    {
     "label": "timsTOF plasma (peptide-level)",
-    "lo": 0.79,
-    "hi": 0.9
+    "lo": 0.77,
+    "hi": 0.79
    },
    {
     "label": "timsTOF astrocytes (peptide-level)",
-    "lo": 0.88,
-    "hi": 0.91
+    "lo": 0.93,
+    "hi": 0.99
    }
   ]
  },

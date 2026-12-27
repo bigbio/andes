@@ -66,7 +66,7 @@ For the quick tier search `MouseLiver-Z-T-1` alone, skip pooling and pass `--run
 Inputs: the six runs of a module (QExactive `LFQ_Orbitrap_DDA_Condition_{A,B}_Sample_Alpha_0{1,2,3}.raw`
 of PXD028735, about 21 GB; Astral `LFQ_Astral_DDA_15min_50ng_Condition_{A,B}_REP{1,2,3}.raw` of
 PXD070049, about 15 GB) and `ProteoBenchFASTA_MixedSpecies_HYE.fasta` (31,889 entries). The measured
-runs read peak-picked mzML.
+runs read the vendor `.raw` files.
 
 Run [`reproduce/run_proteobench.sh`](reproduce/run_proteobench.sh) from a scratch directory; it
 writes `q/`, `pb/`, `pb05/` and `custom_input.tsv` to the current directory, and `--module` is `qe`
@@ -74,10 +74,10 @@ or `astral`:
 
 ```bash
 docs/benchmarks/reproduce/run_proteobench.sh qe "$DATA"/ProteoBenchFASTA_MixedSpecies_HYE.fasta \
-      "$DATA"/LFQ_Orbitrap_DDA_Condition_{A,B}_Sample_Alpha_0{1,2,3}.mzML
+      "$DATA"/LFQ_Orbitrap_DDA_Condition_{A,B}_Sample_Alpha_0{1,2,3}.raw
 ```
 
-Per run it searches and rescores (`--rescore`, the native engine; the published scores were measured with the pinned Percolator 3.7.1 image, which andes no longer runs) and writes the run's MS1, MS2 and PSM tables to `q/`; then it builds the library from every run's
+Per run it searches and rescores (`--rescore`, the native engine, as in the published scores) and writes the run's MS1, MS2 and PSM tables to `q/`; then it builds the library from every run's
 Percolator results (one `--psms`/`--decoy-psms` per run), extracts each run and finalizes twice
 (the default `--quant-fdr` is 0.01, plus the 0.05 run in `pb05/`), and writes the ProteoBench
 "Custom" table with `proteobench/andes_to_proteobench.py --column quantity_normalized`. It needs

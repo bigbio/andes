@@ -9,6 +9,9 @@ pub struct MgfReader<R: BufRead> {
     spectrum_index: usize,
     /// The charge of the spectra that give none: the last `CHARGE=` outside a spectrum.
     header_charge: Option<i32>,
+    /// Whether the last `BEGIN IONS` still lacks its `END IONS`: true between spectra after one
+    /// that could not be read, whose remaining lines belong to no other.
+    in_spectrum: bool,
     /// Set by an I/O error: the reader returns that error once, then ends, since a stream that
     /// failed (a truncated gzip member) fails the same way on every later read.
     failed: bool,
@@ -22,6 +25,7 @@ impl<R: BufRead> MgfReader<R> {
             buf: String::new(),
             spectrum_index: 0,
             header_charge: None,
+            in_spectrum: false,
             failed: false,
         }
     }
@@ -60,10 +64,16 @@ impl<R: BufRead> MgfReader<R> {
 
     /// Reads up to the next `BEGIN IONS`; `false` at end of input. Header parameters
     /// (`NAME=value`, as `COM=` or `CHARGE=`) may come before it; any other line is an error.
+    /// The rest of a spectrum that could not be read is skipped.
     fn next_begin_ions(&mut self) -> Result<bool, MgfParseError> {
         while self.next_significant_line()? {
             if self.line() == "BEGIN IONS" {
+                self.in_spectrum = true;
                 return Ok(true);
+            }
+            if self.in_spectrum {
+                self.in_spectrum = self.line() != "END IONS";
+                continue;
             }
             let Some((name, value)) = header_parameter(self.line()) else {
                 return Err(MgfParseError::ExpectedBeginIons {
@@ -116,6 +126,7 @@ impl<R: BufRead> Iterator for MgfReader<R> {
             let line = self.line();
 
             if line == "END IONS" {
+                self.in_spectrum = false;
                 break;
             }
 
@@ -484,6 +495,22 @@ mod tests {
         };
         assert_eq!(charges("CHARGE=2+"), [Some(2), Some(3), None]);
         assert_eq!(charges("CHARGE=2+ and 3+"), [None, Some(3), None]);
+    }
+
+    #[test]
+    fn the_rest_of_an_unreadable_spectrum_is_skipped() {
+        for bad in ["PEPMASS=bad", "CHARGE=x", "not a peak"] {
+            let mgf = format!(
+                "BEGIN IONS\n{bad}\nPEPMASS=400\nCHARGE=2+\n100 1\nEND IONS\n\
+                 BEGIN IONS\nPEPMASS=500.5\n100 1\nEND IONS\n"
+            );
+            let read: Vec<_> = MgfReader::new(std::io::Cursor::new(mgf.as_bytes())).collect();
+            assert_eq!(read.len(), 2, "{bad}: {read:?}");
+            assert!(read[0].is_err(), "{bad}: {read:?}");
+            let next = read[1].as_ref().unwrap();
+            assert_eq!(next.precursor_mz, 500.5, "{bad}");
+            assert_eq!(next.precursor_charge, None, "{bad}");
+        }
     }
 
     #[test]

@@ -118,7 +118,6 @@ struct Settings {
     psm_fdr: f64,
     transfer_fdr: f64,
     core: GlycanCore,
-    debug: bool,
     mbr: bool,
     match_train: Option<PathBuf>,
 }
@@ -136,7 +135,6 @@ impl Settings {
             psm_fdr: cli.psm_fdr(),
             transfer_fdr: cli.coarse_transfer_fdr(),
             core: cli.glyco_core.into(),
-            debug: cli.debug_glyco,
             mbr: cli.mbr,
             match_train: cli.glyco_mbr_match_train.clone(),
         }
@@ -169,7 +167,7 @@ pub(crate) fn run(
             "nothing to quantify: the PIN has no emitted hit with a resolved \
              glycan composition and a precursor retention time"
         );
-        return Ok(());
+        return write_empty_tables(glyco_pin_path, runs, &settings);
     }
     let matched = targets.len();
     let targets = keep_identified(targets, searched.rescored, settings.psm_fdr);
@@ -185,7 +183,7 @@ pub(crate) fn run(
             "nothing to quantify: no glycopeptide is identified at q <= {}",
             settings.psm_fdr
         );
-        return Ok(());
+        return write_empty_tables(glyco_pin_path, runs, &settings);
     }
     let (features, quantified) = measure(&targets, runs, &settings, "identified")?;
     let mut rows = feature_rows(targets, quantified, &settings);
@@ -262,6 +260,17 @@ pub(crate) fn run(
     Ok(())
 }
 
+/// Writes every quantity table without rows, in the place of those of an earlier run.
+fn write_empty_tables(
+    glyco_pin_path: &Path,
+    runs: &[RunMs1<'_>],
+    settings: &Settings,
+) -> Result<(), String> {
+    let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
+    write_feature_table(&output_path(glyco_pin_path, "lfq"), &[], settings)?;
+    write_rollup_tables(glyco_pin_path, &[], &run_names, settings).map(|_| ())
+}
+
 /// The targets whose PSM Percolator accepts at `fdr`, each with its q-value. The others would
 /// be measured on a wrong peptide or glycan, and would align runs and donate transfers.
 fn keep_identified(
@@ -279,11 +288,7 @@ fn keep_identified(
         .collect()
 }
 
-fn build_targets(
-    searched: &Searched<'_>,
-    runs: &[RunMs1<'_>],
-    settings: &Settings,
-) -> Vec<Target> {
+fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settings) -> Vec<Target> {
     let Searched {
         spectra,
         results,
@@ -291,8 +296,6 @@ fn build_targets(
         index,
         ..
     } = *searched;
-    let collapse = !settings.debug;
-    let enumerated_only = !settings.debug;
     let mut out = Vec::new();
     let (mut no_rt, mut no_glycan, mut decoy_rows) = (0usize, 0usize, 0usize);
     for result in results {
@@ -313,7 +316,7 @@ fn build_targets(
             spec.title.clone()
         };
         let scan = spec.scan.unwrap_or(0);
-        for hit_idx in select_emitted_hits(&result.hits, collapse, enumerated_only) {
+        for hit_idx in select_emitted_hits(&result.hits, true, true) {
             let hit = &result.hits[hit_idx];
             let cand_idx = hit.psm.primary_candidate_idx() as usize;
             let Some(cand) = candidates.get(cand_idx) else {

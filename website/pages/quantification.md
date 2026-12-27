@@ -33,7 +33,7 @@ flowchart TD
 Median |ε| is the median absolute error of the measured log-ratio against the known mixture
 ratio (lower is better); the x axis is the number of precursors quantified in at least 3 runs. Each
 point is one leaderboard submission (public snapshot of 2026-07-16); andes is the default
-setting at transfer q 0.01 (2026-11-05, `09e1c00d`).
+setting at transfer q 0.01 (2026-12-27, `42142e22`).
 
 ![Precursors quantified against median ratio error, every submission on two ProteoBench modules](figures/quant_accuracy.svg)
 
@@ -42,7 +42,7 @@ The points of the figure:
 <!-- BEGIN generated: proteobench-plotted (docs/benchmarks/render.py) -->
 | module | submission | precursors in ≥ 3 runs | median \|ε\| | CV |
 |---|---|---:|---:|---:|
-| QExactive (PXD028735) | **andes** | 63,796 | 0.161 | 0.117 |
+| QExactive (PXD028735) | **andes** | 65,197 | 0.161 | 0.112 |
 | | FragPipe 23.0 (most) | 63,701 | 0.200 | 0.156 |
 | | FragPipe 23.0 (lowest ε) | 54,374 | 0.190 | 0.154 |
 | | MaxQuant 1.5.3 | 44,299 | 0.210 | 0.219 |
@@ -52,7 +52,7 @@ The points of the figure:
 | | AlphaPept 0.5.0 | 37,760 | 0.219 | 0.165 |
 | | AlphaPept 0.5.3 | 36,176 | 0.214 | 0.165 |
 | | Sage 0.15.0-beta.2 | 81,933 | 0.388 | 0.393 |
-| Astral (PXD070049) | **andes** | 36,675 | 0.186 | 0.112 |
+| Astral (PXD070049) | **andes** | 37,535 | 0.171 | 0.093 |
 | | FragPipe 23.0 | 39,057 | 0.212 | 0.127 |
 | | FragPipe 22.1 | 29,105 | 0.181 | 0.078 |
 | | MaxQuant 2.6.7 | 20,283 | 0.160 | 0.092 |

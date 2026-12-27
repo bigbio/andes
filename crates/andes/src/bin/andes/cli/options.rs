@@ -213,6 +213,8 @@ pub(crate) struct SearchArgs {
     pub(crate) output_parquet: Option<PathBuf>,
 
     /// Precursor mass tolerance in ppm or Da, e.g. 20ppm or 0.02da
+    ///
+    /// Unset with --glyco, it is 10 ppm of the whole glycopeptide.
     #[arg(long, value_name = "TOL", default_value = "20ppm", value_parser = parse_precursor_tol,
           help_heading = H_SEARCH)]
     pub(crate) precursor_tol: Tolerance,

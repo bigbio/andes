@@ -272,6 +272,11 @@ fn main() -> ExitCode {
     }
 }
 
+/// The precursor tolerance of a glycopeptide search that is given none. A glycopeptide weighs
+/// about twice its peptide, so the default of the other searches would be a window twice as wide
+/// in Da.
+const GLYCO_PRECURSOR_TOL: model::Tolerance = model::Tolerance::Ppm(10.0);
+
 /// The search options of `matches` with the config file and the SDRF they name applied, and
 /// checked; records whether the missed cleavages were given.
 fn resolved_search(
@@ -293,6 +298,9 @@ fn resolved_search(
             Some(w) => log::warn!(target: "sdrf", "{w}"),
             None => log::info!(target: "sdrf", "{l}"),
         });
+    }
+    if search.glyco && sources.source("precursor_tol") == params::sources::Source::Default {
+        search.precursor_tol = GLYCO_PRECURSOR_TOL;
     }
     config::check_resolved(&search).and_then(|()| config::check_xl_settings(&search, &sources))?;
     let _ = EXPLICIT_MISSED_CLEAVAGES.set(missed_cleavages_explicit(
@@ -457,6 +465,29 @@ mod missed_cleavages_explicit_tests {
             false
         ));
         assert!(!missed_cleavages_explicit(None, false));
+    }
+}
+
+#[cfg(test)]
+mod glyco_precursor_tol_tests {
+    use super::{resolved_search, TopCli};
+    use clap::{CommandFactory, FromArgMatches};
+    use model::Tolerance;
+
+    #[test]
+    fn a_glycopeptide_search_without_a_precursor_tolerance_takes_10_ppm() {
+        let tolerance = |args: &[&str]| {
+            let argv = ["andes"].iter().chain(args);
+            let matches = TopCli::command().try_get_matches_from(argv).unwrap();
+            let top = TopCli::from_arg_matches(&matches).unwrap();
+            let (search, _) = resolved_search(top.search, &matches).unwrap();
+            search.precursor_tol
+        };
+        let glyco = ["--glyco", "--glyco-species", "mouse"];
+        assert_eq!(tolerance(&glyco), Tolerance::Ppm(10.0));
+        assert_eq!(tolerance(&[]), Tolerance::Ppm(20.0));
+        let given = [&glyco[..], &["--precursor-tol", "20ppm"]].concat();
+        assert_eq!(tolerance(&given), Tolerance::Ppm(20.0));
     }
 }
 

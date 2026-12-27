@@ -22,7 +22,7 @@ use search::index::SearchIndex;
 use super::rescoring::Rescored;
 use crate::cli::Cli;
 use crate::quant::run::RunMs1;
-use mbr::{build_transfers, dump_match_training, Alignment, TransferCounts};
+use mbr::{build_transfers, dump_match_training, keep_confident_donors, Alignment, TransferCounts};
 use measure::{
     build_match_references, extracted_envelope, measure, measure_transfers, Measurement,
 };
@@ -64,6 +64,8 @@ struct Target {
     evidence: Evidence,
     /// The Percolator q-value of the identifying PSM; `None` for a transfer.
     id_q: Option<f64>,
+    /// The Percolator score of the identifying PSM.
+    id_score: f64,
     window_s: f64,
     search_s: f64,
     donor: Option<usize>,
@@ -217,9 +219,7 @@ pub(crate) fn run(
             .expect("alignment is built for --glyco --mbr");
         let (transfers, counts) = build_transfers(&rows, &run_names, &settings, alignment);
         transfer_counts = counts;
-        let decoy_transfers = transfers.len() - counts.candidates;
-        let mut decoys_at_cut = 0;
-        if counts.candidates > 0 && decoy_transfers == 0 {
+        if counts.candidates > 0 && transfers.len() == counts.candidates {
             log::warn!(
                 target: "glyco-mbr",
                 "no decoy glycopeptide passed q <= {} and could be transferred: the q-values of \
@@ -227,6 +227,17 @@ pub(crate) fn run(
                 settings.psm_fdr
             );
         }
+        let transfers = keep_confident_donors(transfers, &rows, settings.psm_fdr);
+        transfer_counts.candidates = transfers.iter().filter(|t| !t.identity_decoy).count();
+        log::info!(
+            target: "glyco-mbr",
+            "{} of {} transfers have a donor identified at q <= {} among the transfers",
+            transfer_counts.candidates,
+            counts.candidates,
+            settings.psm_fdr
+        );
+        let decoy_transfers = transfers.len() - transfer_counts.candidates;
+        let mut decoys_at_cut = 0;
         if !transfers.is_empty() {
             let refs = build_match_references(&rows, &transfers, runs, &settings)?;
             let (found, measured) = measure_transfers(&transfers, &refs, runs, &settings)?;
@@ -307,9 +318,10 @@ fn keep_identified(targets: Vec<Target>, rescored: &Rescored, fdr: f64) -> Vec<T
             } else {
                 &rescored.targets
             };
-            let q = psms.get(&t.spec_id)?.q_value;
-            t.id_q = Some(q);
-            (q <= fdr).then_some(t)
+            let psm = psms.get(&t.spec_id)?;
+            t.id_q = Some(psm.q_value);
+            t.id_score = psm.score.unwrap_or(f64::NEG_INFINITY);
+            (psm.q_value <= fdr).then_some(t)
         })
         .collect()
 }
@@ -385,6 +397,7 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
                 scan,
                 evidence: Evidence::Identified,
                 id_q: None,
+                id_score: f64::NEG_INFINITY,
                 window_s: settings.params.rt_window_s,
                 search_s: 0.0,
                 donor: None,

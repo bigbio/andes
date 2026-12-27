@@ -130,6 +130,8 @@ struct Study {
     spectra: Vec<Spectrum>,
     results: Vec<GlycoSpectrumResult>,
     psms: Rescored,
+    /// The Percolator score of a candidate's PSMs, 1 where it has none here.
+    scores: HashMap<usize, f64>,
 }
 
 impl Study {
@@ -197,7 +199,8 @@ impl Study {
                 psm: matched,
             }],
         });
-        let (id, accepted) = psm(&format!("{title}_glyco_{scan}_1"), 0.001);
+        let (id, mut accepted) = psm(&format!("{title}_glyco_{scan}_1"), 0.001);
+        accepted.score = Some(self.scores.get(&cand).copied().unwrap_or(1.0));
         if self.candidates[cand].is_decoy {
             self.psms.decoys.insert(id, accepted);
         } else {
@@ -418,7 +421,8 @@ fn a_decoy_twin_is_matched_against_the_donor_peak_as_its_target_is() {
 
 /// The transferred rows of a two-run study in which 50 glycopeptides are identified in both
 /// runs, and 24 targets and `n_decoys` decoys only in the first, though the second has them.
-fn transferred_rows(n_decoys: usize) -> Vec<HashMap<String, String>> {
+/// The PSMs of the targets score 1 and those of the decoys `decoy_score`.
+fn transferred_rows(n_decoys: usize, decoy_score: f64) -> Vec<HashMap<String, String>> {
     const SHARED: usize = 50;
     const TARGETS: usize = SHARED + 24;
     let mut study = Study::default();
@@ -427,6 +431,9 @@ fn transferred_rows(n_decoys: usize) -> Vec<HashMap<String, String>> {
         sequence.extend(vec![b'A'; i % 9]);
         sequence.extend(vec![b'V'; i / 9]);
         study.candidates.push(candidate(&sequence, i >= TARGETS));
+        if i >= TARGETS {
+            study.scores.insert(i, decoy_score);
+        }
     }
     let apex = |i: usize, run: usize| 200.0 + 15.0 * i as f64 + 5.0 * run as f64;
     for run in 0..2 {
@@ -451,16 +458,20 @@ fn transferred_rows(n_decoys: usize) -> Vec<HashMap<String, String>> {
 }
 
 #[test]
-fn transferred_decoys_count_as_wrong_donors_and_are_not_reported() {
+fn a_transfer_needs_a_donor_that_outranks_the_decoys() {
     let accepted =
         |rows: &[HashMap<String, String>]| rows.iter().filter(|r| r["Accepted"] == "1").count();
-    let alone = transferred_rows(0);
+    let alone = transferred_rows(0, 1.0);
     assert_eq!((alone.len(), accepted(&alone)), (24, 24));
-    let with_decoys = transferred_rows(6);
-    assert_eq!((with_decoys.len(), accepted(&with_decoys)), (24, 0));
-    for (a, b) in alone.iter().zip(&with_decoys) {
+    let better_than_decoys = transferred_rows(6, 0.5);
+    assert_eq!(
+        (better_than_decoys.len(), accepted(&better_than_decoys)),
+        (24, 24)
+    );
+    for (a, b) in alone.iter().zip(&better_than_decoys) {
         for column in ["Peptide", "AnchorRT", "ApexRT", "Area"] {
             assert_eq!(a[column], b[column], "{column}");
         }
     }
+    assert!(transferred_rows(6, 1.0).is_empty());
 }

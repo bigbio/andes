@@ -3508,7 +3508,11 @@ retention time is aligned to the first input's by a robust piecewise-linear map 
 300 anchors, mis-pairs trimmed at 3 MAD) fitted on the glycopeptides both runs identified; a
 map is used only when fitted on at least 50 of them with a robust residual of at most 45 s.
 Every accepted glycopeptide is then measured in each run that did not identify it at
-`--psm-fdr`, in a
+`--psm-fdr`, if its own identification holds at `--psm-fdr` among the transfers: the glycopeptides are
+ranked by their best PSM over all runs, and the decoy glycopeptides that would be transferred with
+them count the wrong ones. Without this rule about 6 % of the transfers of five mouse-liver
+runs (PXD005553) are wrong peptides, because the runs share the right identifications and not the wrong
+ones. A transfer is measured in a
 window of three residual sigmas (clamped to 10-60 s) around its predicted apex, and the
 transfers are scored in their own target/decoy competition at `--quant-transfer-fdr`; a
 transfer whose isotope-envelope cosine is below `--lfq-min-cosine` is not accepted. The

@@ -1,6 +1,9 @@
 //! Tests of glycopeptide quantification.
 
-use super::mbr::{build_transfers, fit_rt_map, Alignment, MBR_MIN_ANCHORS, MBR_MIN_WINDOW_S};
+use super::mbr::{
+    build_transfers, fit_rt_map, keep_confident_donors, Alignment, MBR_MIN_ANCHORS,
+    MBR_MIN_WINDOW_S,
+};
 use super::measure::{extracted_envelope, measure_identified};
 use super::tables::{composition_label, output_path, write_rollup_tables};
 use glyco::glycan::db::GlycanComp;
@@ -71,6 +74,7 @@ pub(super) fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
         scan: 1,
         evidence: Evidence::Identified,
         id_q: Some(0.001),
+        id_score: 1.0,
         window_s: 60.0,
         peptide: "K.IGNTTNA.-".into(),
         glycan: "HexNAc2Hex8Fuc0NeuAc0NeuGc0".into(),
@@ -612,6 +616,31 @@ fn decoy_glycopeptides_take_the_steps_of_a_donor_and_align_no_runs() {
     assert_eq!(counts.candidates, transfers.len());
     let decoys = with_transfers.iter().filter(|t| t.identity_decoy).count();
     assert_eq!((decoys, with_transfers.len()), (20, transfers.len() + 20));
+}
+
+#[test]
+fn a_donor_is_ranked_by_the_best_psm_of_its_glycopeptide_in_any_run() {
+    let row = |key: usize, run_idx: usize, id_score: f64, is_decoy: bool| {
+        let mut row = identified_row(key, run_idx, "r", 100.0, 0.01, 10.0);
+        row.target.id_score = id_score;
+        row.target.identity_decoy = is_decoy;
+        row
+    };
+    let mut rows: Vec<FeatureRow> = (0..100).map(|k| row(k, 0, 5.0, false)).collect();
+    rows.push(row(100, 0, 1.0, false));
+    rows.push(row(101, 0, 1.0, false));
+    rows.push(row(200, 0, 2.0, true));
+    rows.push(row(201, 0, 2.0, true));
+    let transfers: Vec<Target> = rows.iter().map(|r| r.target.clone()).collect();
+    let kept = |rows: &[FeatureRow], fdr: f64| {
+        let kept = keep_confident_donors(transfers.clone(), rows, fdr);
+        let decoys = kept.iter().filter(|t| t.identity_decoy).count();
+        (kept.len() - decoys, decoys)
+    };
+    assert_eq!(kept(&rows, 0.01), (100, 0));
+    assert_eq!(kept(&rows, 0.02), (102, 2));
+    rows.push(row(101, 1, 4.0, false));
+    assert_eq!(kept(&rows, 0.01), (101, 0));
 }
 
 #[test]

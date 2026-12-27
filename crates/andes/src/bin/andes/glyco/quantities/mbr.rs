@@ -338,6 +338,43 @@ pub(super) fn build_transfers(
     (transfers, counts)
 }
 
+/// The transfers whose glycopeptide is identified at `fdr` among the transfers. A glycopeptide
+/// ranks by its best PSM over all runs, and the transfers of decoy glycopeptides count the
+/// wrong ones. Runs share the right identifications and not the wrong ones, so the wrong share
+/// of the transfers is several times that of the PSMs that passed the same `fdr`.
+pub(super) fn keep_confident_donors(
+    transfers: Vec<Target>,
+    rows: &[FeatureRow],
+    fdr: f64,
+) -> Vec<Target> {
+    let mut best: HashMap<GlycoKey, f64> = HashMap::new();
+    for row in rows {
+        let score = best
+            .entry(glyco_key(&row.target))
+            .or_insert(f64::NEG_INFINITY);
+        *score = score.max(row.target.id_score);
+    }
+    let mut ranked: Vec<(f64, Target)> = transfers
+        .into_iter()
+        .map(|t| (best.get(&glyco_key(&t)).copied(), t))
+        .map(|(score, t)| (score.unwrap_or(f64::NEG_INFINITY), t))
+        .collect();
+    let mut order: Vec<(f64, bool)> = ranked.iter().map(|(s, t)| (*s, t.identity_decoy)).collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (mut targets, mut decoys) = (0usize, 0usize);
+    let mut cut = f64::INFINITY;
+    for tied in order.chunk_by(|a, b| a.0 == b.0) {
+        let wrong = tied.iter().filter(|(_, is_decoy)| *is_decoy).count();
+        decoys += wrong;
+        targets += tied.len() - wrong;
+        if decoys as f64 <= fdr * targets as f64 {
+            cut = tied[0].0;
+        }
+    }
+    ranked.retain(|(score, _)| *score >= cut);
+    ranked.into_iter().map(|(_, t)| t).collect()
+}
+
 pub(super) fn dump_match_training(
     rows: &[FeatureRow],
     runs: &[RunMs1<'_>],

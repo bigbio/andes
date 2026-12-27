@@ -268,3 +268,17 @@ fn a_planned_name_and_accession_of_two_records_are_a_warning() {
     let p = planned(&["10 ppm"], &[LYSINE_TAG, cell], over, "");
     assert_eq!(warned(&p), 0, "{:?}", p.warnings);
 }
+
+#[test]
+fn a_config_variable_modification_on_the_site_of_the_default_tag_is_a_planning_error() {
+    let config = "search: {variable_mods: [Acetyl (K)]}\n";
+    let planned = try_planned(&["TMT126"], &["10 ppm"], &["not available"], "", config);
+    let problems = planned.unwrap_err();
+    let [error] = &problems.errors[..] else {
+        panic!("one error: {:?}", problems.errors);
+    };
+    assert!(
+        error.starts_with("A: ") && error.contains("Acetyl (K)") && error.contains("TMT6plex (K)"),
+        "{error}"
+    );
+}

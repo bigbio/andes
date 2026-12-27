@@ -418,3 +418,65 @@ fn a_target_that_cannot_be_read_beside_one_that_can_is_a_warning() {
     };
     assert!(warning.contains("Trp"), "{warning}");
 }
+
+#[test]
+fn files_whose_channels_need_two_kits_are_a_warning_that_names_them() {
+    use clap::{CommandFactory, FromArgMatches};
+    let warned = |second: &str| -> Vec<String> {
+        let sheet = format!(
+            "source name\tcomment[data file]\tcomment[label]\n\
+             s\tf1.raw\tTMT126\ns\tf1.raw\tTMT131C\ns\tf2.raw\tTMT126\ns\tf2.raw\t{second}"
+        );
+        let settings = parse(&sheet, Path::new(".")).unwrap();
+        let m = crate::TopCli::command()
+            .try_get_matches_from("andes --spectrum f1.raw --database y --output-pin o".split(' '))
+            .unwrap();
+        let mut args = crate::SearchArgs::from_arg_matches(&m).unwrap();
+        let mut sources = crate::params::sources::from_command_line(&m);
+        let lines = apply(&settings, &mut args, &m, &mut sources).unwrap();
+        lines.into_iter().filter(|l| l.contains("f2.raw")).collect()
+    };
+    let two_kits = warned("TMT134N");
+    let [warning] = &two_kits[..] else {
+        panic!("one warning: {two_kits:?}");
+    };
+    assert!(
+        warning.starts_with("WARN: ")
+            && warning.contains("f1.raw")
+            && warning.contains("TMT6plex")
+            && warning.contains("TMTpro"),
+        "{warning}"
+    );
+    assert_eq!(
+        warned("TMT131"),
+        Vec::<String>::new(),
+        "tmt10 and tmt11 have one tag"
+    );
+}
+
+#[test]
+fn the_tag_a_search_adds_itself_has_its_unimod_accession() {
+    use clap::{CommandFactory, FromArgMatches};
+    let m = crate::TopCli::command()
+        .try_get_matches_from("andes --spectrum x.raw --database y --output-pin o".split(' '))
+        .unwrap();
+    let args = crate::SearchArgs::from_arg_matches(&m).unwrap();
+    for (kit, accession) in [
+        (IsobaricLabel::Tmt, "UNIMOD:737"),
+        (IsobaricLabel::TmtPro, "UNIMOD:2016"),
+        (IsobaricLabel::Itraq, "UNIMOD:214"),
+        (IsobaricLabel::Itraq8, "UNIMOD:730"),
+    ] {
+        let aa = crate::models::search_aa_set(&args.db, Some(kit)).unwrap();
+        let tag: Vec<_> = aa
+            .distinct_mods()
+            .into_iter()
+            .filter(|m| crate::tag::has_tag_mass(kit, m))
+            .collect();
+        assert_eq!(tag.len(), 2, "{kit:?}");
+        for m in tag {
+            assert!(m.fixed);
+            assert_eq!(m.accession.as_deref(), Some(accession), "{kit:?}");
+        }
+    }
+}

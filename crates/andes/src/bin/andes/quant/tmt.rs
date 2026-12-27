@@ -356,6 +356,22 @@ pub(crate) fn pooled_targets(
     pooled.finish()
 }
 
+/// The place in `plex` of the channel the SDRF calls `name`. A run whose labels all lack N and C
+/// (`six_plex`) has the TMT6plex reagents, of which 128 and 130 are the C forms: they are found
+/// by their reporter m/z. In other runs a name without N or C is the N form (`131` in a
+/// TMT10plex).
+fn channel_place(plex: Plex, name: &str, six_plex: bool) -> Option<usize> {
+    let channels = plex.channels();
+    let named = |n: &str| channels.iter().position(|c| c.name == n);
+    let same_reagent = || {
+        let six = Plex::Tmt6.channels().iter().find(|c| c.name == name)?;
+        channels.iter().position(|c| c.mz == six.mz)
+    };
+    named(name)
+        .or_else(|| six_plex.then(same_reagent).flatten())
+        .or_else(|| named(&format!("{name}N")))
+}
+
 /// The SDRF columns of one run: the samples of the plex channels in kit order.
 pub(crate) fn run_design(
     design: Option<&IsobaricDesign>,
@@ -376,22 +392,16 @@ pub(crate) fn run_design(
         )
     })?;
     let mut out: Vec<Option<(String, &'static str)>> = vec![None; channels.len()];
+    let six = Plex::Tmt6.channels();
+    let six_plex = r.channels.keys().all(|c| six.iter().any(|k| k.name == c));
     for (name, ChannelSample { sample, role }) in &r.channels {
-        let i = channels
-            .iter()
-            .position(|c| c.name == name.as_str())
-            .or_else(|| {
-                channels
-                    .iter()
-                    .position(|c| c.name == format!("{name}N").as_str())
-            })
-            .ok_or_else(|| {
-                format!(
-                    "--sdrf {}: run {run} names channel {name}, which {} does not have",
-                    d.path.display(),
-                    plex.name()
-                )
-            })?;
+        let i = channel_place(plex, name, six_plex).ok_or_else(|| {
+            format!(
+                "--sdrf {}: run {run} names channel {name}, which {} does not have",
+                d.path.display(),
+                plex.name()
+            )
+        })?;
         if out[i].is_some() {
             return Err(format!(
                 "--sdrf {}: run {run} names channel {} twice",
@@ -635,6 +645,20 @@ pub(crate) fn feature_record(
     })
 }
 
+/// The protein options with the fixed modifications the runs were searched with when no fixed list
+/// is given: the defaults and the tag of `plex`. Protein inference needs the N-terminal tag to
+/// tell it from an annotated modification on the first residue.
+fn with_tag(given: &crate::cli::ProteinArgs, plex: Plex) -> crate::cli::ProteinArgs {
+    let mut proteins = given.clone();
+    if proteins.db.fixed_mods.is_none() {
+        let kit = crate::search::isobaric_label_of_plex(plex);
+        let mut fixed = crate::models::default_fixed_mods();
+        fixed.extend(crate::tag::on_amines(kit));
+        proteins.db.fixed_mods = Some(crate::cli::ModList(fixed));
+    }
+    proteins
+}
+
 /// `andes quant finalize` on a TMT study (module doc).
 pub(crate) fn finalize(
     a: &crate::cli::QuantFinalizeArgs,
@@ -652,11 +676,13 @@ pub(crate) fn finalize(
                 .into(),
         );
     }
+    let first = tables.first().ok_or("a TMT study needs a run table")?;
+    let proteins = with_tag(&a.proteins, read_run_table(first)?.layout.plex);
     let psm_fdr = a.proteins.psm_fdr;
     let mut pooled_rows = PooledTargets::default();
     let (inf, _) = crate::inference::infer_from_files_with(
         database,
-        &a.proteins,
+        &proteins,
         &a.psms,
         &a.decoy_psms,
         |r| PooledTargets::pick(r, psm_fdr, a.pep),
@@ -1000,6 +1026,28 @@ fn log_study_summary(sum: &StudySummary<'_>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_study_without_a_fixed_list_knows_the_tag_of_its_runs() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            proteins: crate::cli::ProteinArgs,
+        }
+        let terminal = |argv: &[&str]| {
+            let given = <Wrap as clap::Parser>::parse_from(argv).proteins;
+            let db = with_tag(&given, Plex::Tmt11).db;
+            let aa = crate::models::search_aa_set(&db, None).unwrap();
+            aa.fixed_terminal_deltas()
+        };
+        let (_, tag) = input::IsobaricLabel::Tmt.tag();
+        let [(at, mass)] = terminal(&["andes"])[..] else {
+            panic!("one fixed terminal modification");
+        };
+        assert_eq!(at, model::ModLocation::NTerm);
+        assert!((mass - tag).abs() < 1e-3, "{mass}");
+        assert!(terminal(&["andes", "--fixed-mods", "Carbamidomethyl (C)"]).is_empty());
+    }
+
     fn run_row(run: &str, scan: i32, peptide: &str, gate: bool) -> RunRow {
         RunRow {
             filename: run.into(),
@@ -1294,5 +1342,33 @@ mod tests {
         let tag = peptidoform_mz("PEPTIDEK[+229.16293]", 2).unwrap();
         assert!((tag - tmt).abs() < 1e-4);
         assert!(peptidoform_mz("PEPTIDEK[NoSuchMod]", 2).is_none());
+    }
+
+    #[test]
+    fn six_plex_labels_keep_their_reagents_in_a_larger_plex() {
+        let mut sheet = "source name\tcomment[label]\tcomment[data file]".to_string();
+        for c in 126..=131 {
+            sheet.push_str(&format!("\nS{c}\tTMT{c}\tr.raw"));
+        }
+        let d = crate::sdrf::parse_isobaric_design(&sheet).unwrap();
+        let cols = run_design(Some(&d), "r", Plex::Tmt11).unwrap();
+        for c in Plex::Tmt6.channels() {
+            let i = Plex::Tmt11.channels().iter().position(|k| k.mz == c.mz);
+            let sample = (format!("S{}", c.name), "sample");
+            assert_eq!(cols.channels[i.unwrap()], Some(sample), "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn a_channel_that_six_plex_does_not_have_makes_plain_names_the_n_forms() {
+        let sheet = "source name\tcomment[label]\tcomment[data file]\n\
+                     S1\tTMT128\tr.raw\nS2\tTMT132\tr.raw";
+        let d = crate::sdrf::parse_isobaric_design(sheet).unwrap();
+        let cols = run_design(Some(&d), "r", Plex::Tmt16).unwrap();
+        for (name, sample) in [("128N", "S1"), ("132N", "S2")] {
+            let i = Plex::Tmt16.channels().iter().position(|c| c.name == name);
+            let found = &cols.channels[i.unwrap()];
+            assert_eq!(found, &Some((sample.to_string(), "sample")), "{name}");
+        }
     }
 }

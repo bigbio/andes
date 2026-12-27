@@ -1,3 +1,5 @@
+use model::amino_acid::AminoAcid;
+use model::mass::{H2O, PROTON};
 use model::reporter;
 use model::spectrum::Spectrum;
 
@@ -192,6 +194,50 @@ pub fn detect_isobaric(spectra: &[Spectrum], high_res: bool) -> Option<IsobaricL
     } else {
         None
     }
+}
+
+/// The least share of spectra, above chance, that must show the y1 ion of a lysine with the other
+/// kit's tag before that kit is named. A tryptic run has the ion of its own kit in far more.
+const Y1_MIN_SHARE: f64 = 0.05;
+/// The most the given kit's share may be of the other's for the other to be named.
+const Y1_MAX_RATIO: f64 = 0.5;
+
+/// A kit whose tagged lysines the spectra show in place of those of the kit they were given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LikelierKit {
+    pub kit: IsobaricLabel,
+    /// The share of spectra, above chance, with the y1 ion of a lysine that has this kit's tag.
+    pub share: f64,
+    /// The same share for the tag of the given kit.
+    pub given_share: f64,
+}
+
+/// The larger or smaller kit of the same reagent family, when the y1 ions of tagged lysine say that
+/// the spectra are of that kit and not of `given`. The channels alone cannot say it: TMTpro
+/// with 11 channels or fewer has the reporters of TMT11. Meant for high-resolution MS2 spectra of
+/// peptides that end in lysine; other spectra give no answer.
+pub fn likelier_kit(spectra: &[Spectrum], given: IsobaricLabel) -> Option<LikelierKit> {
+    let kit = match given {
+        IsobaricLabel::Tmt => IsobaricLabel::TmtPro,
+        IsobaricLabel::TmtPro => IsobaricLabel::Tmt,
+        IsobaricLabel::Itraq => IsobaricLabel::Itraq8,
+        IsobaricLabel::Itraq8 => IsobaricLabel::Itraq,
+    };
+    let ms2: Vec<&Spectrum> = spectra.iter().filter(|s| !s.peaks.is_empty()).collect();
+    if ms2.len() < MIN_SAMPLE {
+        return None;
+    }
+    let lysine = AminoAcid::standard(b'K')?.mass;
+    let y1_share = |kit: IsobaricLabel| {
+        let y1 = lysine + kit.tag().1 + H2O + PROTON;
+        fraction_above_chance(&ms2, &[y1], 1, HIGH_RES_TOL)
+    };
+    let (share, given_share) = (y1_share(kit), y1_share(given));
+    (share >= Y1_MIN_SHARE && given_share <= Y1_MAX_RATIO * share).then_some(LikelierKit {
+        kit,
+        share,
+        given_share,
+    })
 }
 
 #[cfg(test)]
@@ -415,6 +461,37 @@ mod tests {
     fn sample_too_small_is_none() {
         let run: Vec<Spectrum> = (0..10).map(|_| tmt_spectrum()).collect();
         assert_eq!(detect_isobaric(&run, true), None);
+    }
+
+    #[test]
+    fn the_y1_ions_of_tagged_lysine_tell_tmtpro_from_tmt() {
+        const TMT_Y1: f64 = 376.2757;
+        const TMTPRO_Y1: f64 = 451.3199;
+        let run = |y1: &[(f64, usize)]| -> Vec<Spectrum> {
+            (0..200)
+                .map(|i| {
+                    let mut p = tmt_spectrum().peaks;
+                    let shown = y1.iter().filter(|(_, every)| i % every == 0);
+                    p.extend(shown.map(|(mz, _)| (*mz, 100.0)));
+                    p.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    spec_with(p)
+                })
+                .collect()
+        };
+        let pro = run(&[(TMTPRO_Y1, 2)]);
+        assert_eq!(
+            detect_isobaric(&pro, true),
+            Some(IsobaricLabel::Tmt),
+            "the reporters alone look like TMT"
+        );
+        let found = likelier_kit(&pro, IsobaricLabel::Tmt).unwrap();
+        assert_eq!(found.kit, IsobaricLabel::TmtPro);
+        assert!((found.share - 0.5).abs() < 1e-9 && found.given_share == 0.0);
+        assert_eq!(likelier_kit(&pro, IsobaricLabel::TmtPro), None);
+        let tmt = run(&[(TMT_Y1, 2), (TMTPRO_Y1, 20)]);
+        assert_eq!(likelier_kit(&tmt, IsobaricLabel::Tmt), None);
+        assert_eq!(likelier_kit(&run(&[]), IsobaricLabel::Tmt), None);
+        assert_eq!(likelier_kit(&pro[..10], IsobaricLabel::Tmt), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The glycopeptide quantification tables: per-feature rows and the composition, site and
 //! protein roll-ups.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -154,11 +154,11 @@ struct Glyco {
 }
 
 /// The best accepted feature of each run, peptide, glycan and charge, summed per run, peptide
-/// and glycan.
+/// and glycan. The charge states are summed in order, so that the sum is always the same.
 fn glyco_rollup(rows: &[FeatureRow], settings: &Settings) -> HashMap<GlycoKey, Glyco> {
-    #[derive(PartialEq, Eq, Hash)]
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
     struct Key(String, String, String, u8);
-    let mut best: HashMap<Key, usize> = HashMap::new();
+    let mut best: BTreeMap<Key, usize> = BTreeMap::new();
     for (i, row) in rows.iter().enumerate() {
         if !accepted(row, settings) || row.feature.is_none() {
             continue;

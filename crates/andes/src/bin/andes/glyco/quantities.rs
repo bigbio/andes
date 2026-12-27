@@ -5,7 +5,6 @@ mod mbr;
 mod measure;
 mod tables;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use glyco::glycan::first::GlycanCore;
@@ -20,9 +19,10 @@ use search::candidates::Candidate;
 use search::glycopeptides::GlycoSpectrumResult;
 use search::index::SearchIndex;
 
+use super::rescoring::Rescored;
 use crate::cli::Cli;
 use crate::quant::run::RunMs1;
-use mbr::{build_transfers, dump_match_training, Alignment, TransferCounts};
+use mbr::{build_transfers, dump_match_training, keep_confident_donors, Alignment, TransferCounts};
 use measure::{
     build_match_references, extracted_envelope, measure, measure_transfers, Measurement,
 };
@@ -64,9 +64,14 @@ struct Target {
     evidence: Evidence,
     /// The Percolator q-value of the identifying PSM; `None` for a transfer.
     id_q: Option<f64>,
+    /// The Percolator score of the identifying PSM.
+    id_score: f64,
     window_s: f64,
     search_s: f64,
     donor: Option<usize>,
+    /// A decoy peptide, measured and transferred like a target to stand for a wrong
+    /// identity, and never reported.
+    identity_decoy: bool,
     peptide: String,
     glycan: String,
     topology: String,
@@ -78,6 +83,8 @@ struct Target {
     theo_mz: f64,
     ppm: f64,
     anchor_rt: f64,
+    /// The FAIMS voltage of the identifying spectrum.
+    faims_cv: Option<f32>,
     envelope: Vec<f64>,
 }
 
@@ -109,8 +116,7 @@ pub(crate) struct Searched<'a> {
     pub(crate) results: &'a [GlycoSpectrumResult],
     pub(crate) candidates: &'a [Candidate],
     pub(crate) index: &'a SearchIndex,
-    /// The rescored target PSMs by SpecId.
-    pub(crate) rescored: &'a HashMap<String, output::PercolatorPsm>,
+    pub(crate) rescored: &'a Rescored,
 }
 
 struct Settings {
@@ -161,7 +167,8 @@ pub(crate) fn run(
         settings.transfer_fdr
     );
     let targets = build_targets(searched, runs, &settings);
-    if targets.is_empty() {
+    let matched = targets.iter().filter(|t| !t.identity_decoy).count();
+    if matched == 0 {
         log::warn!(
             target: "glyco-quant",
             "nothing to quantify: the PIN has no emitted hit with a resolved \
@@ -169,8 +176,10 @@ pub(crate) fn run(
         );
         return write_empty_tables(glyco_pin_path, runs, &settings);
     }
-    let matched = targets.len();
-    let targets = keep_identified(targets, searched.rescored, settings.psm_fdr);
+    let (mut targets, mut decoys): (Vec<Target>, Vec<Target>) =
+        keep_identified(targets, searched.rescored, settings.psm_fdr)
+            .into_iter()
+            .partition(|t| !t.identity_decoy);
     log::info!(
         target: "glyco-quant",
         "{} of {matched} glycopeptide spectrum matches are identified at q <= {}",
@@ -185,9 +194,14 @@ pub(crate) fn run(
         );
         return write_empty_tables(glyco_pin_path, runs, &settings);
     }
-    let (features, quantified) = measure(&targets, runs, &settings, "identified")?;
+    let n_targets = targets.len();
+    targets.append(&mut decoys);
+    let (features, mut quantified) = measure(&targets, runs, &settings, "identified")?;
+    let decoys = targets.split_off(n_targets);
+    let quantified_decoys = quantified.split_off(n_targets);
     let mut rows = feature_rows(targets, quantified, &settings);
     assign_qvalues(&mut rows, &settings);
+    rows.extend(feature_rows(decoys, quantified_decoys, &settings));
 
     let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
     let alignment = if (settings.mbr || settings.match_train.is_some()) && runs.len() > 1 {
@@ -205,18 +219,39 @@ pub(crate) fn run(
             .expect("alignment is built for --glyco --mbr");
         let (transfers, counts) = build_transfers(&rows, &run_names, &settings, alignment);
         transfer_counts = counts;
+        if counts.candidates > 0 && transfers.len() == counts.candidates {
+            log::warn!(
+                target: "glyco-mbr",
+                "no decoy glycopeptide passed q <= {} and could be transferred: the q-values of \
+                 the transfers count wrong peaks but no wrong identifications, and may be too low",
+                settings.psm_fdr
+            );
+        }
+        let transfers = keep_confident_donors(transfers, &rows, settings.psm_fdr);
+        transfer_counts.candidates = transfers.iter().filter(|t| !t.identity_decoy).count();
+        log::info!(
+            target: "glyco-mbr",
+            "{} of {} transfers have a donor identified at q <= {} among the transfers",
+            transfer_counts.candidates,
+            counts.candidates,
+            settings.psm_fdr
+        );
+        let decoy_transfers = transfers.len() - transfer_counts.candidates;
+        let mut decoys_at_cut = 0;
         if !transfers.is_empty() {
             let refs = build_match_references(&rows, &transfers, runs, &settings)?;
             let (found, measured) = measure_transfers(&transfers, &refs, runs, &settings)?;
             transfer_counts.measured = found;
             let mut transfer_rows = feature_rows(transfers, measured, &settings);
-            assign_qvalues(&mut transfer_rows, &settings);
+            decoys_at_cut = assign_qvalues(&mut transfer_rows, &settings);
             rows.append(&mut transfer_rows);
         }
+        rows.retain(|r| !r.target.identity_decoy);
         log::info!(
             target: "glyco-mbr",
             "{} run maps ({} anchors); {} transfers attempted, {} measured, \
-             {} accepted",
+             {} accepted; {decoys_at_cut} of {decoy_transfers} transfers of decoy \
+             glycopeptides reach their scores and count as wrong identifications",
             transfer_counts.maps,
             transfer_counts.anchors,
             transfer_counts.candidates,
@@ -271,23 +306,28 @@ fn write_empty_tables(
     write_rollup_tables(glyco_pin_path, &[], &run_names, settings).map(|_| ())
 }
 
-/// The targets whose PSM Percolator accepts at `fdr`, each with its q-value. The others would
-/// be measured on a wrong peptide or glycan, and would align runs and donate transfers.
-fn keep_identified(
-    targets: Vec<Target>,
-    rescored: &HashMap<String, output::PercolatorPsm>,
-    fdr: f64,
-) -> Vec<Target> {
+/// The targets whose PSM Percolator accepts at `fdr`, each with its q-value, and the decoys
+/// that pass the same cut. The other targets would be measured on a wrong peptide or glycan,
+/// and would align runs and donate transfers.
+fn keep_identified(targets: Vec<Target>, rescored: &Rescored, fdr: f64) -> Vec<Target> {
     targets
         .into_iter()
         .filter_map(|mut t| {
-            let q = rescored.get(&t.spec_id)?.q_value;
-            t.id_q = Some(q);
-            (q <= fdr).then_some(t)
+            let psms = if t.identity_decoy {
+                &rescored.decoys
+            } else {
+                &rescored.targets
+            };
+            let psm = psms.get(&t.spec_id)?;
+            t.id_q = Some(psm.q_value);
+            t.id_score = psm.score.unwrap_or(f64::NEG_INFINITY);
+            (psm.q_value <= fdr).then_some(t)
         })
         .collect()
 }
 
+/// The emitted glycopeptide matches as quantification targets, with the decoy ones when
+/// `--mbr` transfers between runs.
 fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settings) -> Vec<Target> {
     let Searched {
         spectra,
@@ -296,6 +336,7 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
         index,
         ..
     } = *searched;
+    let with_decoys = settings.mbr && runs.len() > 1;
     let mut out = Vec::new();
     let (mut no_rt, mut no_glycan, mut decoy_rows) = (0usize, 0usize, 0usize);
     for result in results {
@@ -324,10 +365,12 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
             };
             if cand.is_decoy {
                 decoy_rows += 1;
-                continue;
+                if !with_decoys {
+                    continue;
+                }
             }
             let Some(comp) = hit.glycan_key.glycan.as_ref() else {
-                no_glycan += 1;
+                no_glycan += usize::from(!cand.is_decoy);
                 continue;
             };
             let charge = hit.psm.charge_used.max(1);
@@ -335,7 +378,6 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
             let intact_mass = cand.peptide.mass() + comp.mass;
             let theo_mz = intact_mass / z + PROTON;
             let offset = hit.psm.isotope_offset.max(0) as usize;
-            let mono_mz = theo_mz + offset as f64 * ISOTOPE / z;
             let mut formula = peptide_formula(cand);
             formula.add(Formula::glycan(
                 comp.hex,
@@ -344,7 +386,7 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
                 comp.neuac,
                 comp.neugc,
             ));
-            let envelope = extracted_envelope(&formula.envelope(ENVELOPE_ISOTOPES), offset);
+            let envelope = extracted_envelope(&formula.envelope(ENVELOPE_ISOTOPES));
             let observed_mono_mz = spec.precursor_mz - offset as f64 * ISOTOPE / z;
             let ppm = (theo_mz - observed_mono_mz) / theo_mz * 1e6;
             let residues: Vec<u8> = cand.peptide.residues.iter().map(|aa| aa.residue).collect();
@@ -355,9 +397,11 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
                 scan,
                 evidence: Evidence::Identified,
                 id_q: None,
+                id_score: f64::NEG_INFINITY,
                 window_s: settings.params.rt_window_s,
                 search_s: 0.0,
                 donor: None,
+                identity_decoy: cand.is_decoy,
                 peptide: cand.peptide.to_string(),
                 glycan: composition_label(comp),
                 topology: comp.tree.canonical(),
@@ -365,10 +409,11 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
                 proteins: proteins_of(&hit.psm, candidates, index),
                 charge,
                 isotope_offset: hit.psm.isotope_offset,
-                mono_mz,
+                mono_mz: theo_mz,
                 theo_mz,
                 ppm,
                 anchor_rt,
+                faims_cv: runs[run_idx].faims_cv(&spec.title),
                 envelope,
             });
         }
@@ -391,8 +436,12 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
         log::info!(
             target: "glyco-quant",
             "{decoy_rows} emitted rows are decoy-backbone hits and are not \
-             quantified (the PIN carries them for Percolator; a decoy precursor is not a \
-             glycopeptide)"
+             reported (the PIN carries them for Percolator{})",
+            if with_decoys {
+                "; those at --psm-fdr are transferred to count wrong identifications"
+            } else {
+                ""
+            }
         );
     }
     out
@@ -412,6 +461,19 @@ fn params_of(row: &FeatureRow, settings: &Settings) -> LfqParams {
         rt_window_s: row.target.window_s,
         ..settings.params.clone()
     }
+}
+
+/// The score `feature` competes with: its match score where the match scorer placed it, else
+/// its feature score. `None` without a feature or below `--lfq-min-cosine`, for a target and
+/// its decoy alike.
+fn eligible_score(
+    feature: Option<&FeatureQuant>,
+    match_score: Option<f32>,
+    params: &LfqParams,
+    max_apex: f32,
+) -> Option<f32> {
+    let score = competition_score(feature?, params, max_apex)?;
+    Some(match_score.unwrap_or(score))
 }
 
 fn feature_rows(
@@ -434,13 +496,7 @@ fn feature_rows(
                 rt_window_s: target.window_s,
                 ..settings.params.clone()
             };
-            let score = match (m.match_score, m.decoy_match) {
-                (Some(score), Some(_)) => Some(score),
-                _ => m
-                    .feature
-                    .as_ref()
-                    .and_then(|f| competition_score(f, &params, max_apex)),
-            };
+            let score = eligible_score(m.feature.as_ref(), m.match_score, &params, max_apex);
             FeatureRow {
                 target,
                 feature: m.feature,
@@ -454,7 +510,31 @@ fn feature_rows(
         .collect()
 }
 
-fn assign_qvalues(rows: &mut [FeatureRow], settings: &Settings) {
+/// The pair `row` competes as: its score against that of its twin. A transfer of a decoy
+/// peptide that beats its twin is a wrong identity that would be accepted, so it counts as a
+/// decoy win; one that loses would be rejected and counts as nothing.
+fn competition_pair(row: &FeatureRow, settings: &Settings, max_apex: f32) -> Pair {
+    let twin = eligible_score(
+        row.decoy.as_ref(),
+        row.decoy_match,
+        &params_of(row, settings),
+        max_apex,
+    );
+    if row.target.identity_decoy {
+        return Pair {
+            target: None,
+            decoy: row.score.filter(|&s| twin.is_none_or(|t| s > t)),
+        };
+    }
+    Pair {
+        target: row.score,
+        decoy: twin,
+    }
+}
+
+/// Gives each target of `rows` the q-value of their competition. Returns how many decoy
+/// peptides score at least as high as the lowest accepted target.
+fn assign_qvalues(rows: &mut [FeatureRow], settings: &Settings) -> usize {
     let max_apex = rows
         .iter()
         .flat_map(|r| [r.feature.as_ref(), r.decoy.as_ref()])
@@ -463,18 +543,20 @@ fn assign_qvalues(rows: &mut [FeatureRow], settings: &Settings) {
         .fold(0.0f32, f32::max);
     let pairs: Vec<Pair> = rows
         .iter()
-        .map(|r| Pair {
-            target: r.score,
-            decoy: r.decoy_match.or_else(|| {
-                r.decoy
-                    .as_ref()
-                    .and_then(|f| competition_score(f, &params_of(r, settings), max_apex))
-            }),
-        })
+        .map(|r| competition_pair(r, settings, max_apex))
         .collect();
     for (row, q) in rows.iter_mut().zip(picked_qvalues(&pairs)) {
         row.q = q;
     }
+    let lowest = rows
+        .iter()
+        .filter(|r| !r.target.identity_decoy && accepted(r, settings))
+        .filter_map(|r| r.score)
+        .fold(f32::INFINITY, f32::min);
+    rows.iter()
+        .zip(&pairs)
+        .filter(|(r, p)| r.target.identity_decoy && p.decoy.is_some_and(|s| s >= lowest))
+        .count()
 }
 
 fn accepted(row: &FeatureRow, settings: &Settings) -> bool {
@@ -490,3 +572,7 @@ fn accepted(row: &FeatureRow, settings: &Settings) -> bool {
 #[cfg(test)]
 #[path = "quantities/tests/quantities.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "quantities/tests/study.rs"]
+mod study;

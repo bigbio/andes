@@ -613,3 +613,65 @@ fn dataset_rescore_memory_is_per_project() {
     assert_eq!(mem("rescore:tmt.G"), 150, "0.25 x 600 GiB");
     assert_eq!(mem("rescore:tmt.P"), 32, "the floor");
 }
+
+/// A cohort of the projects P (file `p.raw`) and A (file `a.raw`), each with one channel label.
+fn two_kits(
+    labels: [&str; 2],
+    config: &str,
+    cohort: &str,
+) -> Result<Plan, crate::cohort::Problems> {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let oxidation = "NT=Oxidation;AC=UNIMOD:35;TA=M;MT=Variable";
+    for (file, label) in ["p.raw", "a.raw"].into_iter().zip(labels) {
+        let sheet = tmt_sdrf(&[file], oxidation).replace("TMT126", label);
+        write(d, &format!("{file}.sdrf.tsv"), &sheet);
+        write(d, file, "spectra");
+    }
+    let c = format!(
+        "{config}cohort:\n  sdrfs:\n    - {{project: P, sdrf: p.raw.sdrf.tsv}}\n    \
+         - {{project: A, sdrf: a.raw.sdrf.tsv}}\n{cohort}"
+    );
+    plan(&cfg(&c), d)
+}
+
+#[test]
+fn projects_of_two_kits_in_one_pooled_group_are_a_planning_error_that_names_the_files() {
+    for (labels, plexes, advice) in [
+        (
+            ["TMT127N", "TMT131C"],
+            ["tmt10", "tmt11"],
+            "quant.tmt: tmt11",
+        ),
+        (["TMT127N", "TMT134N"], ["tmt10", "tmt16"], "own cohort"),
+    ] {
+        let e = two_kits(labels, "", "").unwrap_err().errors;
+        let [error] = &e[..] else {
+            panic!("one error: {e:?}");
+        };
+        for want in ["p.raw", "a.raw", plexes[0], plexes[1], advice] {
+            assert!(error.contains(want), "{want}: {error}");
+        }
+    }
+    two_kits(["TMT127N", "TMT131C"], "quant: {tmt: tmt11}\n", "").unwrap();
+    two_kits(["TMT127N", "TMT131C"], "", "  fdr: dataset\n").unwrap();
+}
+
+#[test]
+fn a_fixed_terminal_modification_the_last_stage_does_not_get_is_a_warning() {
+    let config = "search: {fixed_mods: [{mass: 229.162932, sites: N-term}]}\n";
+    let own = "  overrides:\n    - {project: P, search: {fixed_mods: \"TMT6plex (N-term)\"}}\n";
+    let warned = |p: &Plan| {
+        let left_out = |w: &&String| w.contains("+229.162932 (N-term)") && w.contains("tmt");
+        p.warnings.iter().filter(left_out).count()
+    };
+    let p = two_kits(["TMT126", "TMT126"], config, own).unwrap();
+    assert_eq!(warned(&p), 1, "{:?}", p.warnings);
+    let p = two_kits(["TMT126", "TMT126"], config, "").unwrap();
+    assert_eq!(
+        warned(&p),
+        0,
+        "the stage reads the config: {:?}",
+        p.warnings
+    );
+}

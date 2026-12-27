@@ -197,7 +197,7 @@ pub(crate) fn detect_inputs(
     let label: Option<input::IsobaricLabel> = match cli.tmt {
         Some(plex) => Some(isobaric_label_of_plex(plex)),
         None if detect_label => detect_isobaric_in(
-            probes.sample,
+            probes.sample.as_deref(),
             || {
                 probes
                     .ms3_sample
@@ -216,6 +216,14 @@ pub(crate) fn detect_inputs(
             None
         }
     });
+    if let Some(given) = label.filter(|_| ms_level == 2 && acquisition.high_res) {
+        let sample = probes
+            .sample
+            .or_else(|| sample_spectra(&spectrum_path, is_mzml, is_mgf, is_raw, ms_level));
+        if let Some(warning) = other_kit_warning(&sample.unwrap_or_default(), given, aa) {
+            warn_search(&warning);
+        }
+    }
     let route_protocol = routing_protocol(cli.protocol, label);
     Ok(RunInputs {
         is_mzml,
@@ -230,6 +238,30 @@ pub(crate) fn detect_inputs(
         label,
         route_protocol,
     })
+}
+
+/// What to say when the lysines of the `sample` have the tag of another kit than the `given` one and
+/// the modifications of the search (`aa`) do not list that tag.
+fn other_kit_warning(
+    sample: &[model::Spectrum],
+    given: input::IsobaricLabel,
+    aa: &model::AminoAcidSet,
+) -> Option<String> {
+    let found = input::likelier_kit(sample, given)?;
+    let listed = |m: &&model::Modification| crate::tag::has_tag_mass(found.kit, m);
+    if aa.distinct_mods().iter().any(listed) {
+        return None;
+    }
+    let (kit, _) = found.kit.tag();
+    let (given, _) = given.tag();
+    Some(format!(
+        "the run is taken as {given}, but its spectra look like {kit}: {:.1}% of the first {} show \
+         the y1 ion of a lysine with {kit}, {:.1}% that of one with {given}. If {kit} was used, \
+         name its kit with --tmt and list its tag; the search goes on with {given}",
+        100.0 * found.share,
+        sample.len(),
+        100.0 * found.given_share
+    ))
 }
 
 /// The dominant activation of the first input and the MS2 analyser the run is resolved with,

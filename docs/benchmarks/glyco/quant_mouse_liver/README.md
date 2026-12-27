@@ -59,6 +59,25 @@ every feature of the PIN. `--glyco --lfq` now needs `--rescore`: only glycopepti
 `--psm-fdr` are measured, aligned and transferred, so the tables need no join, and
 `.glyco.lfq.tsv` carries the q-value in `IdQValue`.
 
+**The transfer numbers below predate the current transfer q-value.** Transfers now also count wrong
+donor identities, with decoy glycopeptides that are transferred like the targets; the +11 Th twin
+is matched against the donor's peak instead of a reference of its own (§6); and
+`--lfq-min-cosine` applies to transfers. A glycopeptide matched on a higher isotope is measured from
+its monoisotopic peak. On the same five files, before and after these changes (sequon factor 2.12,
+default settings, `--glyco-species mouse`):
+
+| accepted features | before | after |
+|---|---:|---:|
+| identified | 32,974 | 30,373 |
+| transferred | 11,417 | 8,086 |
+| entrapment-estimated FDP, transferred | 6.40% | **0.87%** |
+| matrix fill, identified-only → +MBR | 58.0% → 98.2% | 58.5% → 89.4% |
+| median replicate r, +MBR | 0.886 | 0.883 |
+
+The 8% fewer identified features were matched on a higher isotope and have no monoisotopic peak in the
+survey scans. Where the same ion was also measured at its monoisotopic peak, 90% of them were off by
+more than twofold. The rest of this page has not been measured again.
+
 ## Data and search parameters
 
 | | |
@@ -329,7 +348,7 @@ DOTNET_ROOT=<dotnet-root> \
   --decoy-strategy sequon \
   --glyco --glyco-glycan-gdb <pGlyco-N-Mouse.gdb> \
   --fragmentation HCD --fragment-tol-ppm 20 \
-  --lfq --mbr --threads 112 \
+  --rescore --lfq --mbr --threads 112 \
   --output-pin /tmp/glyco_quant_bench/mouseliver5.glyco.pin
 
 # 2. pooled Percolator (OUT is the directory holding the PIN)

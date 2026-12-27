@@ -1,12 +1,13 @@
 //! Match between runs for glycopeptides: piecewise RT maps between runs, alignment, the
 //! transfers they allow and the optional match-training dump.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
 use model::stats::{median_mad, Even, MAD_TO_SD};
 
+use super::measure::Series;
 use super::{accepted, Evidence, FeatureRow, Settings, Target};
 use crate::glyco::matching;
 use crate::quant::run::RunMs1;
@@ -141,28 +142,36 @@ pub(super) fn fit_rt_map(pairs: &[(f64, f64)]) -> Option<RtMap> {
     map.sigma_s.is_finite().then_some(map)
 }
 
-pub(super) type GlycoKey = (String, String, u8);
+/// Peptide, glycan, charge, and whether the peptide is a decoy.
+pub(super) type GlycoKey = (String, String, u8, bool);
 
 fn glyco_key(t: &Target) -> GlycoKey {
-    (t.peptide.clone(), t.glycan.clone(), t.charge)
+    (
+        t.peptide.clone(),
+        t.glycan.clone(),
+        t.charge,
+        t.identity_decoy,
+    )
 }
 
 pub(super) struct Alignment {
-    pub(super) identified: Vec<std::collections::HashSet<GlycoKey>>,
-    pub(super) donor: Vec<HashMap<GlycoKey, usize>>,
+    pub(super) identified: Vec<HashSet<GlycoKey>>,
+    /// The best row of each glycopeptide by run, in key order: the RT maps depend on the order
+    /// of their anchors.
+    pub(super) donor: Vec<BTreeMap<GlycoKey, usize>>,
     pub(super) maps: Vec<Option<RtMap>>,
     counts: TransferCounts,
 }
 
 impl Alignment {
+    /// Decoy peptides get donors like the targets, but no RT map is fitted on them.
     pub(super) fn build(rows: &[FeatureRow], run_names: &[&str], settings: &Settings) -> Self {
         let mut counts = TransferCounts {
             maps: 1,
             ..TransferCounts::default()
         };
-        let mut identified: Vec<std::collections::HashSet<GlycoKey>> =
-            vec![std::collections::HashSet::new(); run_names.len()];
-        let mut donor: Vec<HashMap<GlycoKey, usize>> = vec![HashMap::new(); run_names.len()];
+        let mut identified: Vec<HashSet<GlycoKey>> = vec![HashSet::new(); run_names.len()];
+        let mut donor: Vec<BTreeMap<GlycoKey, usize>> = vec![BTreeMap::new(); run_names.len()];
         for (i, row) in rows.iter().enumerate() {
             if row.target.evidence != Evidence::Identified {
                 continue;
@@ -186,6 +195,7 @@ impl Alignment {
         for (r, map) in maps.iter_mut().enumerate().skip(1) {
             let pairs: Vec<(f64, f64)> = donor[r]
                 .iter()
+                .filter(|(_, &j)| !rows[j].target.identity_decoy)
                 .filter_map(|(key, &j)| {
                     let other = *donor[0].get(key)?;
                     let rt = rows[j].feature.as_ref()?.apex_rt;
@@ -311,6 +321,7 @@ pub(super) fn build_transfers(
             &a.glycan,
             &a.topology,
             a.charge,
+            a.identity_decoy,
             &a.spec_id,
         )
             .cmp(&(
@@ -319,11 +330,49 @@ pub(super) fn build_transfers(
                 &b.glycan,
                 &b.topology,
                 b.charge,
+                b.identity_decoy,
                 &b.spec_id,
             ))
     });
-    counts.candidates = transfers.len();
+    counts.candidates = transfers.iter().filter(|t| !t.identity_decoy).count();
     (transfers, counts)
+}
+
+/// The transfers whose glycopeptide is identified at `fdr` among the transfers. A glycopeptide
+/// ranks by its best PSM over all runs, and the transfers of decoy glycopeptides count the
+/// wrong ones. Runs share the right identifications and not the wrong ones, so the wrong share
+/// of the transfers is several times that of the PSMs that passed the same `fdr`.
+pub(super) fn keep_confident_donors(
+    transfers: Vec<Target>,
+    rows: &[FeatureRow],
+    fdr: f64,
+) -> Vec<Target> {
+    let mut best: HashMap<GlycoKey, f64> = HashMap::new();
+    for row in rows {
+        let score = best
+            .entry(glyco_key(&row.target))
+            .or_insert(f64::NEG_INFINITY);
+        *score = score.max(row.target.id_score);
+    }
+    let mut ranked: Vec<(f64, Target)> = transfers
+        .into_iter()
+        .map(|t| (best.get(&glyco_key(&t)).copied(), t))
+        .map(|(score, t)| (score.unwrap_or(f64::NEG_INFINITY), t))
+        .collect();
+    let mut order: Vec<(f64, bool)> = ranked.iter().map(|(s, t)| (*s, t.identity_decoy)).collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (mut targets, mut decoys) = (0usize, 0usize);
+    let mut cut = f64::INFINITY;
+    for tied in order.chunk_by(|a, b| a.0 == b.0) {
+        let wrong = tied.iter().filter(|(_, is_decoy)| *is_decoy).count();
+        decoys += wrong;
+        targets += tied.len() - wrong;
+        if decoys as f64 <= fdr * targets as f64 {
+            cut = tied[0].0;
+        }
+    }
+    ranked.retain(|(score, _)| *score >= cut);
+    ranked.into_iter().map(|(_, t)| t).collect()
 }
 
 pub(super) fn dump_match_training(
@@ -349,39 +398,37 @@ pub(super) fn dump_match_training(
         if alignment.maps[d].is_none() || alignment.donor[d].is_empty() {
             continue;
         }
-        let ms1_d = runs[d]
-            .load()
-            .map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
-        let mut refs: Vec<(
-            GlycoKey,
-            usize,
-            matching::Reference,
-            Option<matching::Reference>,
-        )> = Vec::with_capacity(alignment.donor[d].len());
+        let donor_series =
+            Series::load(&runs[d]).map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
+        let mut refs: Vec<(GlycoKey, usize, matching::Reference, matching::Reference)> =
+            Vec::with_capacity(alignment.donor[d].len());
         for (key, &j) in &alignment.donor[d] {
             let row = &rows[j];
             let Some(f) = &row.feature else { continue };
             let t = &row.target;
-            let build = |mono_mz: f64| {
-                matching::Reference::build(
-                    &ms1_d,
-                    mono_mz,
-                    t.charge,
-                    t.envelope.len(),
-                    t.anchor_rt,
-                    t.window_s,
-                    f.rt_start,
-                    f.rt_stop,
-                    settings.params.tol,
-                )
-            };
-            let Some(target) = build(t.mono_mz) else {
+            if t.identity_decoy {
+                continue;
+            }
+            let Some(ms1) = donor_series.at(t.faims_cv) else {
                 continue;
             };
-            let decoy = build(t.mono_mz + settings.params.decoy_mz_shift);
+            let Some(target) = matching::Reference::build(
+                ms1,
+                t.mono_mz,
+                t.charge,
+                t.envelope.len(),
+                f.apex_rt,
+                t.window_s,
+                f.rt_start,
+                f.rt_stop,
+                settings.params.tol,
+            ) else {
+                continue;
+            };
+            let decoy = target.at(t.mono_mz + settings.params.decoy_mz_shift);
             refs.push((key.clone(), j, target, decoy));
         }
-        drop(ms1_d);
+        drop(donor_series);
         for (t_run, run) in runs.iter().enumerate() {
             if t_run == d || alignment.maps[t_run].is_none() {
                 continue;
@@ -393,9 +440,7 @@ pub(super) fn dump_match_training(
             if truth.is_empty() {
                 continue;
             }
-            let ms1 = run
-                .load()
-                .map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
+            let series = Series::load(run).map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
             let (mut pair_pos, mut pair_neg) = (0usize, 0usize);
             for (key, donor_row, reference, decoy) in &refs {
                 let Some(&truth_row) = truth.get(key) else {
@@ -409,9 +454,12 @@ pub(super) fn dump_match_training(
                 let Some((predicted_rt, sigma)) = alignment.predict(d, t_run, df.apex_rt) else {
                     continue;
                 };
+                let Some(ms1) = series.at(donor.target.faims_cv) else {
+                    continue;
+                };
                 let search = (3.0 * sigma).clamp(MBR_MATCH_MIN_SEARCH_S, MBR_MATCH_MAX_SEARCH_S);
                 let Some(candidates) = matching::score_candidates(
-                    &ms1,
+                    ms1,
                     reference,
                     reference.window_start(predicted_rt),
                     search,
@@ -443,19 +491,17 @@ pub(super) fn dump_match_training(
                         pair_neg += 1;
                     }
                 }
-                if let Some(decoy) = decoy {
-                    if let Some(candidates) = matching::score_candidates(
-                        &ms1,
-                        decoy,
-                        decoy.window_start(predicted_rt),
-                        search,
-                        settings.params.tol,
-                    ) {
-                        for m in matching::scored_top(&candidates) {
-                            write_training_row(&mut out, 0, &m, group, d, t_run)
-                                .map_err(|e| format!("{}: {e}", path.display()))?;
-                            pair_neg += 1;
-                        }
+                if let Some(candidates) = matching::score_candidates(
+                    ms1,
+                    decoy,
+                    decoy.window_start(predicted_rt),
+                    search,
+                    settings.params.tol,
+                ) {
+                    for m in matching::scored_top(&candidates) {
+                        write_training_row(&mut out, 0, &m, group, d, t_run)
+                            .map_err(|e| format!("{}: {e}", path.display()))?;
+                        pair_neg += 1;
                     }
                 }
                 pairs += 1;

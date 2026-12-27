@@ -411,7 +411,7 @@ pub(super) fn build(
             sites,
             run,
             rt,
-            voltage: runs[run].voltage_of(spec),
+            voltage: runs[run].faims_cv(&spec.title),
             scan: spec.scan.unwrap_or(0),
             score: search.search_score[row].unwrap_or(f64::NEG_INFINITY),
             site_margin: site_margin_of(csm),

@@ -576,6 +576,10 @@ fn resolve(
             match &s.quant {
                 Some(Quant::Lfq) => (Kind::Lfq, Some(("--lfq".into(), None))),
                 Some(Quant::Isobaric(plex)) => {
+                    if let Some(what) = &s.mixed_kits {
+                        let warning = format!("{p}: {}: {what}", part.sdrf.display());
+                        problems.warnings.push(warning);
+                    }
                     (Kind::Tmt, Some(("--tmt".into(), Some(plex.clone()))))
                 }
                 Some(Quant::Label(spec)) => {
@@ -614,7 +618,13 @@ fn resolve(
             (&fixed_mods, &variable_mods),
             problems,
         ),
-        Some(label) if kind == Kind::Tmt => Ok(crate::tag::on_amines(label)),
+        Some(label) if kind == Kind::Tmt => {
+            let variable = listed_mods(&variable_mods, sc.variable_mods.as_ref(), false)?;
+            match crate::tag::taken_site(label, &variable) {
+                Some(why) => Err(why),
+                None => Ok(crate::tag::on_amines(label)),
+            }
+        }
         _ => Ok(Vec::new()),
     });
     let mut mods = Mods {
@@ -1005,6 +1015,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         ));
     }
     check_lfq_tol(&keys, cfg, &mut problems);
+    problems.errors.extend(units::check_kits(&runs, fdr));
     if fdr == FdrMode::Dataset {
         problems.errors.extend(class_errors);
         check_dataset_groups(&keys, &runs, &mut problems);
@@ -1037,7 +1048,11 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         candidate_fdr,
     };
     match units::units(&plan) {
-        Ok(u) => plan.units = u,
+        Ok(u) => {
+            plan.units = u;
+            let left_out = units::left_out_mods(&plan);
+            plan.warnings.extend(left_out);
+        }
         Err(e) => {
             return Err(Problems {
                 errors: vec![e],

@@ -45,6 +45,8 @@ pub struct SdrfSettings {
     /// Why the label column gives no quantification; `quant` is then `None`. An error unless the
     /// quantification is set elsewhere.
     pub unread_labels: Option<String>,
+    /// The files of each isobaric tag, when the channels of the files need more than one.
+    pub mixed_kits: Option<String>,
     pub dissociation: Option<ActivationMethod>,
     pub xl: Vec<String>,
     /// The `comment[proteomics data acquisition method]` of the rows; `None` when the column
@@ -298,6 +300,10 @@ fn settings_of(rows: &[RowSettings], dir: &Path) -> Result<SdrfSettings, String>
         Ok(quant) => (quant, None),
         Err(why) => (None, Some(why)),
     };
+    let mixed_kits = match &quant {
+        Some(Quant::Isobaric(plex)) => mixed_kits(rows, plex),
+        _ => None,
+    };
     let labelled_by_mods = matches!(
         first.label.as_deref().map(label_kind),
         Some("silac" | "dimethyl")
@@ -339,11 +345,40 @@ fn settings_of(rows: &[RowSettings], dir: &Path) -> Result<SdrfSettings, String>
         mod_notes,
         quant,
         unread_labels,
+        mixed_kits,
         dissociation: first.dissociation.as_deref().and_then(dissociation_of),
         xl: linkers,
         acquisition: first.acquisition,
         rows: rows.len(),
         xl_files,
+    })
+}
+
+/// The files of each isobaric tag, when one tag does not have the channels of every file: all are
+/// searched with that of `plex`, the kit that holds every channel of the sheet.
+fn mixed_kits(rows: &[RowSettings], plex: &str) -> Option<String> {
+    let mut channels: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for r in rows {
+        channels.entry(&r.file).or_default().extend(r.label.clone());
+    }
+    let mut files: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (file, labels) in &channels {
+        if let Ok(Some(Quant::Isobaric(p))) = quant_of(labels, &[]) {
+            let kit = crate::search::isobaric_label_of_plex(quant::Plex::parse(&p).ok()?);
+            files.entry(kit.tag().0).or_default().push(file.to_string());
+        }
+    }
+    let list: Vec<String> = files
+        .iter()
+        .map(|(tag, files)| format!("{tag}: {}", crate::tag::some_of(files)))
+        .collect();
+    (list.len() > 1).then(|| {
+        format!(
+            "the channels of the files in `{LABEL}` are those of different tags ({}), but all \
+             files are searched and quantified as {plex}; if they were labelled with different \
+             kits, split the SDRF by kit",
+            list.join("; ")
+        )
     })
 }
 
@@ -1082,6 +1117,9 @@ pub fn apply(
                 "WARN: {why}; no isobaric tag is added to the modifications the SDRF lists"
             ));
         }
+    }
+    if let Some(what) = s.mixed_kits.as_ref().filter(|_| !quant_held) {
+        warnings.push(format!("WARN: {what}"));
     }
     if let Some(q) = &s.quant {
         if quant_held {

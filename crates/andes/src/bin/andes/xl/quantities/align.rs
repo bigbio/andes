@@ -133,7 +133,7 @@ pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> (Vec<Lin
         let (Some(top), Some(rt)) = (top, spec.rt_seconds) else {
             continue;
         };
-        tops.push((top.key, (rt, run.voltage_of(spec)), top.candidate));
+        tops.push((top.key, (rt, run.faims_cv(&spec.title)), top.candidate));
         labels.push(ScoredLabel {
             score: top.score,
             is_decoy: top.is_decoy,

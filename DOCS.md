@@ -388,7 +388,8 @@ or an XML file with no UniProt entries, is an error.
 
 **Annotated modification sites.** `modified residue`, `lipid moiety-binding region` and
 `glycosylation site` features become sites with the monoisotopic mass of the named modification,
-taken from UniProt's PTM vocabulary (`ptmlist.txt`). Interchain ubiquitin, NEDD8 and ISG15
+taken from UniProt's PTM vocabulary (`ptmlist.txt`); a group with a permanent positive charge,
+such as trimethyl-lysine, has its Unimod mass (+42.04695), without the extra proton. Interchain ubiquitin, NEDD8 and ISG15
 cross-links on K become Gly-Gly sites (+114.0429). A site only matters to a variable mod declared
 `restrict_to: annotated` in the config file ([§2](#2-modifications)). That mod is then placed only on
 residues the protein annotates with a modification of the same mass (±0.005 Da, which keeps

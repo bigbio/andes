@@ -1003,6 +1003,28 @@ mod tests {
     }
 
     #[test]
+    fn two_features_with_one_identity_are_an_error_that_names_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.parquet");
+        let named = |e: std::io::Error| {
+            let e = e.to_string();
+            assert!(e.contains("run run1"), "{e}");
+            assert!(e.contains("PEPTIDEK[UNIMOD:737] charge 2"), "{e}");
+            assert!(e.contains("[1234]"), "{e}");
+        };
+        let mut again = record("LFQ");
+        again.feature_id = 8;
+        named(write_feature_parquet(&p, &[record("LFQ"), again.clone()]).unwrap_err());
+        assert!(!p.exists());
+
+        let mut w = FeatureParquetWriter::new(&p);
+        w.push(vec![record("LFQ")]).unwrap();
+        w.push(vec![again]).unwrap();
+        named(w.finish().unwrap_err());
+        assert!(!p.exists());
+    }
+
+    #[test]
     fn records_without_mbr_columns_write_the_qpx_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("f.parquet");

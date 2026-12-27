@@ -1006,3 +1006,82 @@ fn a_site_that_two_cells_list_is_searched_once() {
     let listed = ["TMT6plex (K)", "TMT6plex (N-term)"].map(String::from);
     assert_eq!(s.fixed_mods, Some(listed.to_vec()));
 }
+
+#[test]
+fn a_position_is_read_in_every_spelling_that_names_one_terminus() {
+    for (position, site) in [
+        ("N-terminus", "N-term"),
+        ("Peptide N-term", "N-term"),
+        ("Any N-terminus", "N-term"),
+        ("C-terminus", "C-term"),
+        ("Peptide C-terminus", "C-term"),
+        ("Protein N-terminus", "Protein N-term"),
+        ("protein n-terminal", "Protein N-term"),
+        ("Protein C-terminus", "Protein C-term"),
+    ] {
+        let listed = lists(&format!("NT=Acetyl;AC=UNIMOD:1;MT=Variable;PP={position}"));
+        assert_eq!(
+            listed.map(|l| l.1),
+            Ok(vec![format!("Acetyl ({site})")]),
+            "{position}"
+        );
+    }
+    for position in ["terminus", "N-term Q", "side chain"] {
+        let e = lists(&format!("NT=Acetyl;AC=UNIMOD:1;MT=Variable;PP={position}")).unwrap_err();
+        assert!(e.contains("unknown PP="), "{position}: {e}");
+    }
+}
+
+/// What [`apply`] logs for the settings `s`, and the sources it records, with the flags `extra`.
+fn applied(s: &SdrfSettings, extra: &[&str]) -> (Vec<String>, ParamSources) {
+    use clap::{CommandFactory, FromArgMatches};
+    let base = [
+        "andes",
+        "--spectrum",
+        "x",
+        "--database",
+        "y",
+        "--output-pin",
+        "o",
+    ];
+    let m = crate::TopCli::command()
+        .try_get_matches_from(base.iter().chain(extra))
+        .unwrap();
+    let mut args = crate::SearchArgs::from_arg_matches(&m).unwrap();
+    let mut sources = crate::params::sources::from_command_line(&m);
+    let lines = apply(s, &mut args, &m, &mut sources).unwrap();
+    (lines, sources)
+}
+
+#[test]
+fn a_dia_acquisition_without_the_dia_flag_is_a_warning() {
+    let s = SdrfSettings {
+        acquisition: Some(Acquisition::Dia),
+        ..Default::default()
+    };
+    let warned = |lines: &[String]| {
+        lines
+            .iter()
+            .any(|l| l.starts_with("WARN: ") && l.contains("--dia"))
+    };
+    assert!(warned(&applied(&s, &[]).0));
+    assert!(!warned(&applied(&s, &["--dia"]).0));
+    let dda = SdrfSettings {
+        acquisition: Some(Acquisition::Dda),
+        ..Default::default()
+    };
+    assert!(!warned(&applied(&dda, &[]).0));
+}
+
+#[test]
+fn printing_a_config_stops_at_a_crosslinker_that_only_the_sdrf_gives() {
+    let s = SdrfSettings {
+        xl: vec!["NT=DSBU;AC=XLMOD:02120;TA=K,nterm".into()],
+        ..Default::default()
+    };
+    let e = crate::params::render::effective_config(&applied(&s, &[]).1).unwrap_err();
+    assert!(e.contains("`xl`") && e.contains("--xl"), "{e}");
+    let (_, sources) = applied(&s, &["--xl", "DSS"]);
+    let text = crate::params::render::effective_config(&sources).unwrap();
+    assert!(text.contains("DSS"), "{text}");
+}

@@ -923,6 +923,32 @@ mod tests {
     }
 
     #[test]
+    fn a_modification_that_removes_more_than_its_residue_weighs_is_an_error_that_names_it() {
+        let build = |list: &str| {
+            AminoAcidSetBuilder::new_standard()
+                .add_mods(spec(list, false))
+                .build()
+        };
+        for (list, residue) in [
+            ("Met-loss (Protein N-term A)", "residue A"),
+            ("Met-loss (S)", "residue S"),
+        ] {
+            let e = build(list).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(
+                e.contains("Met-loss") && e.contains(residue),
+                "{list}: {e:?}"
+            );
+        }
+        for list in [
+            "Met-loss (Protein N-term M)",
+            "Met-loss+Acetyl (Protein N-term M)",
+            "Ammonia-loss (N-term)",
+        ] {
+            assert!(build(list).is_ok(), "{list}");
+        }
+    }
+
+    #[test]
     fn standard_lookup() {
         let set = AminoAcidSetBuilder::new_standard().build().unwrap();
         let g = set.standard(b'G').unwrap();

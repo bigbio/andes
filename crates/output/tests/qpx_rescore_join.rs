@@ -285,9 +285,10 @@ fn qpx_spec_id_matches_pin_and_pep_joins() {
 }
 
 #[test]
-fn batched_psms_preserve_global_indices_order_and_rescore_join() {
+fn the_rows_of_a_spectrum_share_one_identification_index_across_batches() {
     use arrow::array::Int32Array;
-    let (spectra, queues, candidates, idx, params) = run_bsa_search();
+    let (spectra, mut queues, candidates, idx, params) = run_bsa_search();
+    add_runner_up(&mut queues, &candidates);
     let seed = queues.iter().position(|q| !q.is_empty()).unwrap();
     let repeated_spectra: Vec<_> = (0..1025)
         .map(|i| {
@@ -359,6 +360,12 @@ fn batched_psms_preserve_global_indices_order_and_rescore_join() {
             .as_any()
             .downcast_ref::<Int32Array>()
             .unwrap();
+        let scans = batch
+            .column_by_name("scan")
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Int32Array>()
+            .unwrap();
         let peps = batch
             .column_by_name("posterior_error_probability")
             .unwrap()
@@ -366,12 +373,81 @@ fn batched_psms_preserve_global_indices_order_and_rescore_join() {
             .downcast_ref::<Float64Array>()
             .unwrap();
         for i in 0..batch.num_rows() {
-            assert_eq!(indices.value(i), row as i32);
+            assert_eq!(indices.value(i), scans.value(i) - 1);
             assert_eq!(peps.value(i), row as f64 / ids.len() as f64);
             row += 1;
         }
     }
     assert_eq!(row, ids.len());
+    assert!(row > repeated_spectra.len(), "no spectrum has two rows");
+}
+
+#[test]
+fn the_qpx_score_is_the_rank_score_of_the_pin() {
+    use arrow::array::{ListArray, StringArray, StructArray};
+    let (spectra, mut queues, candidates, idx, params) = run_bsa_search();
+    for q in &mut queues {
+        q.update_in_place(|p| p.rank_score = p.score + 7.0);
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let pin = tmp.path().join("score.pin");
+    output::write_pin(&pin, &spectra, &queues, &candidates, &params, &idx).unwrap();
+    let text = std::fs::read_to_string(&pin).unwrap();
+    let mut lines = text.lines().map(|l| l.split('\t').collect::<Vec<_>>());
+    let header = lines.next().unwrap();
+    let at = header.iter().position(|c| *c == "RankScore").unwrap();
+    let expected: Vec<f64> = lines.map(|f| f[at].parse().unwrap()).collect();
+
+    let out = tmp.path().join("score.idparquet");
+    output::write_qpx(
+        &out,
+        &spectra,
+        &queues,
+        &candidates,
+        &params,
+        &idx,
+        &Tolerance::Da(0.5),
+        "test",
+        &["test.mgf".into()],
+        &[spectra.len()],
+        None,
+        None,
+        &std::collections::HashSet::new(),
+        None,
+    )
+    .unwrap();
+    let reader =
+        ParquetRecordBatchReaderBuilder::try_new(File::open(out.join("psms.parquet")).unwrap())
+            .unwrap()
+            .build()
+            .unwrap();
+    let (mut scores, mut additional) = (Vec::new(), Vec::new());
+    for batch in reader {
+        let batch = batch.unwrap();
+        let column = |name: &str| batch.column_by_name(name).unwrap().as_any();
+        let score = column("score").downcast_ref::<Float64Array>().unwrap();
+        let types = column("score_type").downcast_ref::<StringArray>().unwrap();
+        let lists = column("additional_scores")
+            .downcast_ref::<ListArray>()
+            .unwrap();
+        for i in 0..batch.num_rows() {
+            assert_eq!(types.value(i), "andes:RankScore");
+            scores.push(score.value(i));
+            let entries = lists.value(i);
+            let entries = entries.as_any().downcast_ref::<StructArray>().unwrap();
+            let names = entries.column(0).as_any();
+            let names = names.downcast_ref::<StringArray>().unwrap();
+            let values = entries.column(1).as_any();
+            let values = values.downcast_ref::<Float64Array>().unwrap();
+            let k = (0..names.len())
+                .find(|&k| names.value(k) == "RankScore")
+                .unwrap();
+            additional.push(values.value(k));
+        }
+    }
+    assert!(!expected.is_empty());
+    assert_eq!(scores, expected);
+    assert_eq!(additional, expected);
 }
 
 #[test]

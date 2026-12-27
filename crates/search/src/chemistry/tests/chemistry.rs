@@ -1307,3 +1307,56 @@ fn merge_offsets_every_entry_of_multi_candidate_psms() {
         "every candidate_idx entry offset, not just the primary"
     );
 }
+
+/// A shared peptide of three proteins, searched by the chemistry stage with its K oxidised.
+#[test]
+fn a_chemistry_row_names_every_protein_of_its_peptide_with_its_positions() {
+    let target_db = ProteinDb {
+        proteins: vec![
+            protein("P1", b"GGRAGFEDCKSSR"),
+            protein("P2", b"MSTVWYRAGFEDCKAGFEDCK"),
+            protein("P3", b"GGWAGFEDCKSSR"),
+        ],
+    };
+    let index = SearchIndex::from_target_db_with_strategy(
+        &target_db,
+        "XXX",
+        None,
+        DecoyStrategy::Reverse,
+        42,
+    );
+    let named = |seq: &[u8]| -> Vec<(String, usize)> {
+        let out = refine_fixture(
+            &[(b"AGFEDCK", 0)],
+            &target_db,
+            true,
+            fixture_spectrum(seq, true, 0.0),
+        )
+        .expect("refinement emits PSMs");
+        let mut queues = vec![TopNQueue::new(10), TopNQueue::new(10)];
+        let merged = merge_into_pass1(&mut queues, Vec::new(), &index, out);
+        let of = |residues: &[u8]| -> Vec<u8> { residues.to_ascii_uppercase() };
+        let psm = queues[1]
+            .iter_psms()
+            .find(|p| {
+                let c = &merged.candidates[p.primary_candidate_idx() as usize];
+                let own: Vec<u8> = c.peptide.residues.iter().map(|aa| aa.residue).collect();
+                own == of(seq)
+            })
+            .expect("the PSM of the spectrum's peptide")
+            .clone();
+        psm.candidate_idxs
+            .iter()
+            .map(|&i| &merged.candidates[i as usize])
+            .map(|c| {
+                let p = &merged.index.db.proteins[c.protein_index];
+                (p.accession.clone(), c.start_offset_in_protein)
+            })
+            .collect()
+    };
+    let at = |prefix: &str| {
+        [("P1", 3), ("P2", 7), ("P2", 14)].map(|(p, start)| (format!("{prefix}{p}"), start))
+    };
+    assert_eq!(named(b"AGFEDCk"), at(""));
+    assert_eq!(named(b"ACDEFGk"), at("XXX_"));
+}

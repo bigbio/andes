@@ -327,6 +327,22 @@ fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Option<Vec<f64>> {
     Some(x)
 }
 
+/// The penalised negative log-likelihood that [`Logit::fit_min`] minimises; the last of `theta` is
+/// the intercept, which is not penalised.
+fn penalised_loss(z: &[Vec<f64>], y: &[f64], weights: &[f64], theta: &[f64], l2: f64) -> f64 {
+    let (w, b) = theta.split_at(theta.len() - 1);
+    let fit: f64 = z
+        .iter()
+        .zip(y)
+        .zip(weights)
+        .map(|((row, y), weight)| {
+            let eta = b[0] + w.iter().zip(row).map(|(w, v)| w * v).sum::<f64>();
+            weight * (eta.max(0.0) - y * eta + (-eta.abs()).exp().ln_1p())
+        })
+        .sum();
+    fit + 0.5 * l2 * w.iter().map(|w| w * w).sum::<f64>()
+}
+
 impl Logit {
     pub fn fit(x: &[Vec<f64>], y: &[f64], weights: &[f64], l2: f64) -> Option<Self> {
         Self::fit_min(x, y, weights, l2, MIN_TRAIN_ROWS)
@@ -377,6 +393,7 @@ impl Logit {
         let base =
             (y.iter().zip(weights).map(|(a, w)| a * w).sum::<f64>() / wsum).clamp(1e-4, 1.0 - 1e-4);
         theta[d] = (base / (1.0 - base)).ln();
+        let mut loss = penalised_loss(&z, y, weights, &theta, l2);
         for _ in 0..60 {
             let mut grad = vec![0.0; p];
             let mut hess = vec![0.0; p * p];
@@ -410,12 +427,24 @@ impl Logit {
             }
             hess[d * p + d] += 1e-9;
             let step = solve(hess, grad, p)?;
-            let mut max = 0.0f64;
-            for j in 0..p {
-                theta[j] -= step[j];
-                max = max.max(step[j].abs());
-            }
-            if max < 1e-6 {
+            let mut size = 1.0f64;
+            let (next, next_loss) = loop {
+                let next: Vec<f64> = theta.iter().zip(&step).map(|(t, s)| t - size * s).collect();
+                let next_loss = penalised_loss(&z, y, weights, &next, l2);
+                if next_loss <= loss + 1e-9 * loss.abs() {
+                    break (next, next_loss);
+                }
+                size *= 0.5;
+                if size < 1e-9 {
+                    break (theta.clone(), loss);
+                }
+            };
+            let moved = theta
+                .iter()
+                .zip(&next)
+                .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+            (theta, loss) = (next, next_loss);
+            if moved < 1e-6 {
                 break;
             }
         }
@@ -719,6 +748,20 @@ mod tests {
         assert!(Logit::fit(&x[..50], &y[..50], &w[..50], 1.0).is_none());
         let one_class = vec![0.0; x.len()];
         assert!(Logit::fit(&x, &one_class, &w, 1.0).is_none());
+    }
+
+    /// Full Newton steps run away on nearly separated classes: the fit must still reproduce the
+    /// share of positives in each of the two groups.
+    #[test]
+    fn logit_converges_when_the_classes_are_nearly_separated() {
+        let mut x = vec![vec![-4.0]; 717];
+        x.extend(vec![vec![-1.1]; 90]);
+        let mut y = vec![0.0; 762];
+        y.extend(vec![1.0; 45]);
+        let m = Logit::fit(&x, &y, &vec![1.0; x.len()], 1.0).unwrap();
+        let (low, high) = (m.predict(&[-4.0]), m.predict(&[-1.1]));
+        assert!(low > 1e-6 && low < 0.005, "{low}");
+        assert!((high - 0.5).abs() < 0.05, "{high}");
     }
 
     fn training(rng: &mut Lcg) -> Training {

@@ -413,6 +413,19 @@ fn params_of(row: &FeatureRow, settings: &Settings) -> LfqParams {
     }
 }
 
+/// The score `feature` competes with: its match score where the match scorer placed it, else
+/// its feature score. `None` without a feature or below `--lfq-min-cosine`, for a target and
+/// its decoy alike.
+fn eligible_score(
+    feature: Option<&FeatureQuant>,
+    match_score: Option<f32>,
+    params: &LfqParams,
+    max_apex: f32,
+) -> Option<f32> {
+    let score = competition_score(feature?, params, max_apex)?;
+    Some(match_score.unwrap_or(score))
+}
+
 fn feature_rows(
     targets: Vec<Target>,
     quantified: Vec<Measurement>,
@@ -433,13 +446,7 @@ fn feature_rows(
                 rt_window_s: target.window_s,
                 ..settings.params.clone()
             };
-            let score = match (m.match_score, m.decoy_match) {
-                (Some(score), Some(_)) => Some(score),
-                _ => m
-                    .feature
-                    .as_ref()
-                    .and_then(|f| competition_score(f, &params, max_apex)),
-            };
+            let score = eligible_score(m.feature.as_ref(), m.match_score, &params, max_apex);
             FeatureRow {
                 target,
                 feature: m.feature,
@@ -464,11 +471,12 @@ fn assign_qvalues(rows: &mut [FeatureRow], settings: &Settings) {
         .iter()
         .map(|r| Pair {
             target: r.score,
-            decoy: r.decoy_match.or_else(|| {
-                r.decoy
-                    .as_ref()
-                    .and_then(|f| competition_score(f, &params_of(r, settings), max_apex))
-            }),
+            decoy: eligible_score(
+                r.decoy.as_ref(),
+                r.decoy_match,
+                &params_of(r, settings),
+                max_apex,
+            ),
         })
         .collect();
     for (row, q) in rows.iter_mut().zip(picked_qvalues(&pairs)) {

@@ -72,15 +72,15 @@ q ≤ 0.05 (mean). raw01 / raw02.
 | DIA-NN 2.3.2, final (match-between-runs over 3 runs) | 87611 at q ≤ 0.01 | 88047 | | 0.54 / 0.53 % | |
 
 Confirmation on raw03 (not used for any choice): baseline 54350 (54301–54426), q ≤ 0.01 at
-1.05–1.09 % true FDP. All five pool scores as features: 58440 (58346–58557), +4090, higher on 5 of 5
+1.05–1.09 % entrapment-estimated FDP. All five pool scores as features: 58440 (58346–58557), +4090, higher on 5 of 5
 seeds, q ≤ 0.01 at 0.99–1.02 %. Re-ranking by `dia_llr_greedy` on top of that: 58382, +4032 (5/5). DIA-NN
 first pass on raw03: 81598 at 0.79 %.
 
 - **Verdict (experiment arms).** The five pool scores as Percolator features are well ahead of the baseline on all three
-  raws (+7.3 % / +6.9 % / +7.5 %). Error control is unchanged: q ≤ 0.01 stays at or below about 1 % true FDP,
+  raws (+7.3 % / +6.9 % / +7.5 %). Error control is unchanged: q ≤ 0.01 stays at or below about 1 % entrapment-estimated FDP,
   and q ≤ 0.05 at about 4.9 %. The gain is more than ten times the per-seed range of any arm. Dropping `dia_apex_llr`, or also
   re-ranking by `dia_llr_greedy`, gives the same result within seed noise. andes reaches 71 % of DIA-NN's
-  per-run (first-pass) count at a matched true FDP, against 66 % before.
+  per-run (first-pass) count at a matched entrapment-estimated FDP, against 66 % before.
 - **Re-ranking keys alone** move N@FDP_c by −434 to +469, except the greedy key (+1157 / +1207). A key
   helps only when it changes which rows reach the PIN; once the scores are Percolator features, the
   re-ranking key no longer matters.
@@ -103,7 +103,7 @@ run.
 | pool scores + pool 100 | 65055 | 66366 | 65237 | +7642 / +8199 / +7811 (5/5 each) | 0.90-0.95 / 0.89-0.95 / 1.03-1.07 % | 23.8 min | 29.6 GB | 8.9 min, 12.1 GB |
 
 DIA-NN 2.3.2 first pass is 82068 / 83424 / 81598 at q <= 0.01, so andes is at 79 % / 80 % / 80 % of it at a
-matched true FDP of 1 %. On raw03 main's nominal q <= 0.01 is already at 1.04-1.07 % true FDP, and the
+matched entrapment-estimated FDP of 1 %. On raw03 main's nominal q <= 0.01 is already at 1.04-1.07 % entrapment-estimated FDP, and the
 change does not move it. PAIRLIB was not run (its inputs are not on the cluster).
 
 ### Native rescoring against Percolator 3.7.1 (2026-12-03)
@@ -155,7 +155,7 @@ Verdicts:
   The layers add up as follows, each measured on its own and not additive in general: pool scores
   and recentring, learned score (+7 % / +8 %), joint columns (+1.6 % / +1.8 %), RT-aware cut
   (+3.1 % to +3.6 %), cross-run columns (about +5.0k / +4.2k), transfer (+5.5k to +6.3k).
-- **Against DIA-NN at matched true FDP of 1 %:** on par with its first pass (+515 / −55 / +532);
+- **Against DIA-NN at matched entrapment-estimated FDP of 1 %:** on par with its first pass (+515 / −55 / +532);
   behind its second pass (match-between-runs library) by at least 2.4-3.3k, 3-4 %.
 - **Against DIA-NN's own q count:** on par, about 99-100 %.
 - **Found of the DIA-NN precursors that andes never nominated before this work** (8,934 on
@@ -186,7 +186,7 @@ Limits:
 - The RT-aware cut falls back to votes when the RT prediction gives fewer than 50 anchors.
 - The layers other than the full stack were each measured with one seed or one raw in places
   (joint columns, RT-aware cut); the full-stack numbers above use 5 finalize seeds.
-- Behind DIA-NN's second pass at matched true FDP, as stated.
+- Behind DIA-NN's second pass at matched entrapment-estimated FDP, as stated.
 
 User description: [DOCS.md](../../../../DOCS.md), "DIA pass 2, learned score and study mode".
 

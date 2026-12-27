@@ -29,6 +29,9 @@ result files are the ones deposited in PXD031032 and PXD005553.
 | pGlyco2 | `MouseLiver-Z-T-1-FDR.txt` (PXD005553) | TotalFDR ≤ 0.01, target only |
 | MSFragger-Glyco | glyco `psm.tsv`, PXD031032 | Expectation ≤ 0.01, Delta Mass → composition |
 
+No glycan-level error rate exists: the decoys are peptide decoys, so no q-value or FDP
+of andes on this page says whether a glycan composition or glycosite is right.
+
 **Computed before a correction.** `compare_engines.py` read pGlyco2's glycan column as
 `Hex HexNAc Fuc NeuAc NeuGc`; its order is `Hex HexNAc NeuAc NeuGc Fuc`. The pGlyco2 row and
 column of the overlap table, the pGlyco2 shared counts and the reading of pGlyco2 as an outlier

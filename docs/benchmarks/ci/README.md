@@ -8,7 +8,7 @@ JSON line per dataset to `results.jsonl` on the
 | file | what |
 |---|---|
 | `datasets.json` | the datasets: spectra (a `fetch_spectra.sh` set), database, extra andes flags, and `entrapment` / `quant` evaluation |
-| `run_ci.py` | runs andes + Percolator per dataset, records IDs, cost, true FDP and quant ratios |
+| `run_ci.py` | runs andes + Percolator per dataset, records IDs, cost, entrapment-estimated FDP and quant ratios |
 | `test_run_ci.py` | known-answer check of the quantification metrics |
 | `example.jsonl` | two real records (andes `0f630204`, TMT and UPS1, one laptop): the record format, and a file to preview the page with |
 

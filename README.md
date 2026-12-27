@@ -39,11 +39,12 @@ measured).
 
 <sub>**Metric and provenance.** PSMs at Percolator `q ≤ 0.01`, one method for every row (plain
 FASTA, andes `XXX_` decoys, Percolator 3.7.1 `--seed 42 -Y`, 8 threads); seeds 1
-and 2 give andes counts within 0.6% of seed 42. andes uses its defaults (2 missed cleavages); UPS1
+and 2 give andes counts within 0.6% of seed 42. The gains over the other engines are at nominal q,
+not at a matched entrapment-estimated FDP. andes uses its defaults (2 missed cleavages); UPS1
 andes is the range over two entrapment databases × three Percolator seeds. **‡** andes wall times were
 not re-measured: they are from `2051616b` (2026-10-23, 1 missed cleavage) on the 8-core VM Comet ran
 on, and for UPS1 from `2ee76dd6` (2026-11-07) on a cluster node, which does not compare with Comet's. **†** Java MS-GF+ was not re-run; its UPS1 count is from an earlier session. **¹** single run. **Error rates** (entrapment, three Percolator seeds; T/E measured per
-database): andes's nominal 1% is 0.85–1.00% true FDP on Astral (peptide-level shuffled
+database): andes's nominal 1% is 0.85–1.00% entrapment-estimated FDP on Astral (peptide-level shuffled
 entrapment), 0.86–0.88% on TMT a05058, 0.83–1.00% on phospho, and 0.86–0.97% on UPS1 against a
 peptide-level shuffle (2.10–2.13% against the natural *E. coli* entrapment; about half of those hits
 sat on proteins with a close yeast homolog when checked at `2ee76dd6`). timsTOF, high-res TMT,
@@ -68,7 +69,7 @@ UPS1 from another host; Comet 2026-10-06, one run, same rescoring).
 <!-- END generated: engines-cost -->
 
 <sub>Phospho is searched against mouse proteins with a whole-protein shuffled entrapment, the
-database both rows used; Comet's count read 1.77% true FDP on that design, and andes's reads
+database both rows used; Comet's count read 1.77% entrapment-estimated FDP on that design, and andes's reads
 0.83–1.00% on the peptide-level design that replaced it. Comet allowed 1 missed cleavage there; andes
 with 1 gives 38,522–38,600 PSMs. Wall times vary 5–15% between sessions;
 CPU time is steadier.</sub>
@@ -187,6 +188,10 @@ andes-<version>-x86_64-pc-windows-msvc.zip
 
 Each archive holds the binary, the 19-model store in `resources/models/`, and LICENSE/NOTICE/README.
 
+The Linux x64, macOS and Windows archives read Thermo `.raw` and Bruker `.d`; the Linux arm64
+archive reads neither. Options 2 and 3 as written below, and the `Dockerfile`, read mzML and MGF
+only: add `--features "thermo timstof"` to read `.raw` (needs the .NET 8 SDK to build) and `.d`.
+
 **Option 2 — `cargo install`:**
 
 ```bash
@@ -210,13 +215,15 @@ Requires Rust 1.89+ (see `rust-toolchain.toml`).
 andes \
   --spectrum spectra.mzML \
   --database proteins.fasta \
-  --output-pin out.pin
+  --output-pin out.pin \
+  --rescore
 ```
 
 This runs a tryptic search with no configuration: for mzML, `.raw` and `.d` the model is chosen
-from the file metadata, and the precursor tolerance defaults to `20ppm`. Feed `out.pin` to
-Percolator for q-values, or add `--rescore` to run it in the same command
-([In-process rescoring](#common-workflows)):
+from the file metadata, and the precursor tolerance defaults to `20ppm`. `--rescore` adds q-values
+in the same command and writes the accepted PSMs to `<stem>.q0.01.tsv`
+([In-process rescoring](#common-workflows)). Without it andes writes `out.pin` alone, to rescore
+with your own Percolator:
 
 ```bash
 docker run --rm -v $(pwd):/data biocontainers/percolator:v3.7.1_cv1 \
@@ -392,13 +399,13 @@ finds co-isolated precursors in the MS1 isolation window and searches the residu
 a second peptide. The PIN keeps one row per peptide and modification multiset per precursor
 ([`DOCS.md` §3a](DOCS.md#3a-pin-columns)).
 
-On Astral with an entrapment database (Percolator, three seeds), at an equal 1% true FDP, it
+On Astral with an entrapment database (Percolator, three seeds), at an equal 1% entrapment-estimated FDP, it
 gives 93,276–95,167 PSMs against 48,865–49,730 without `--chimeric` (+91%) and 35,652–36,284
 distinct peptide sequences against 30,292–30,740 (+18%), over three shuffle databases (`42142e22`,
-2026-12-27). At nominal q ≤ 0.01 its true FDP is 0.90–1.01%, against 0.85–1.00% without. On earlier
+2026-12-27). At nominal q ≤ 0.01 its entrapment-estimated FDP is 0.90–1.01%, against 0.85–1.00% without. On earlier
 builds, on UPS1 (with entrapment) PSMs at q ≤ 0.01 rose from 15,838 to 17,112 (+8.0%) with
 entrapment hits flat (166 → 167). On phospho it gives 39,470–39,592 PSMs and 15,107–15,156
-peptides, above top-1 (39,404–39,489 / 15,046–15,084). The phospho true FDP at nominal q ≤ 0.01
+peptides, above top-1 (39,404–39,489 / 15,046–15,084). The phospho entrapment-estimated FDP at nominal q ≤ 0.01
 was measured only with one candidate kept per scan in pass 1 (1.18%, against 1.05% without
 `--chimeric`), not with the alternatives kept.
 
@@ -418,7 +425,7 @@ andes-ms2 spectral angle (both z-scored) before the other DIA columns, and adds 
 elution-profile columns that score each candidate's predicted fragments over neighbouring cycles.
 
 On the ProteoBench Astral entrapment set OpenDIA uses (two 15-min, 2 Th window runs), at an
-entrapment true FDP of 1% (precursors, mean of 5 Percolator seeds):
+entrapment-estimated FDP of 1% (precursors, mean of 5 Percolator seeds):
 
 | | raw01 | raw02 | wall time per run |
 |---|---:|---:|---|
@@ -426,12 +433,12 @@ entrapment true FDP of 1% (precursors, mean of 5 Percolator seeds):
 | DIA-NN 2.2, own decoys | 2,067 | 2,301 | 8.8–13.5 min (14 threads) |
 | OpenDIA arm E | 1,694 | 1,628 | |
 
-andes's nominal q ≤ 0.01 measures 1.1% / 0.8% true FDP. The two tools' wall times come from
+andes's nominal q ≤ 0.01 measures 1.1% / 0.8% entrapment-estimated FDP. The two tools' wall times come from
 different machines. Commands, every tested variant and the remaining gap to DIA-NN are in
 [`docs/benchmarks/dia/`](docs/benchmarks/dia/README.md).
 
 `--dia` also reads Bruker diaPASEF `.d` runs. Their FDR is not calibrated yet: q ≤ 0.01 measured a
-5-7% true FDP on an entrapment test (DOCS.md, "DIA").
+5-7% entrapment-estimated FDP on an entrapment test (DOCS.md, "DIA").
 
 ## Secondary modifications (`chemistry` stage, experimental)
 
@@ -534,7 +541,7 @@ an annotation file holding UniProt's 83,472 single-residue variants. In one arm,
 donor carries were given a sample genotype (tier `sample`), as a sample's own variant calls
 would be. In the other, every variant was in one tier. At `--proteoform-fdr 0.05`:
 
-| Setting | Carried variant PSMs (variants) | Donor-absent PSMs (variants) | True FDP, PSMs | True FDP, variants |
+| Setting | Carried variant PSMs (variants) | Donor-absent PSMs (variants) | entrapment-estimated FDP, PSMs | entrapment-estimated FDP, variants |
 |---|---|---|---|---|
 | One tier | 218 (83) | 13 (7) | 5.6% | 7.8% |
 | Tiers split | 329 (122) | 8 (3) | 2.4% | 2.4% |
@@ -586,10 +593,12 @@ andes --spectrum sample.mzML \
   reported as `@N<pos>` only for a single N-X-S/T sequon, otherwise `@N?`.
 
 On one mouse-liver fraction (PXD005553) andes reports 6,992–7,072 glycoPSMs at 1% at
-0.61–1.35% true FDP (three peptide-level entrapment databases × three seeds, 2026-10-23),
+0.61–1.35% entrapment-estimated FDP (three peptide-level entrapment databases × three seeds, 2026-10-23),
 confirming 88.2–88.4% of the depositors' (pGlyco2) and 89.3–89.7% of a reanalysis's
 (MSFragger-Glyco) identifications, in about 6 minutes and 5.6 GB on 8 threads ([`docs/benchmarks/`](docs/benchmarks/identification.md#glyco-mouse-liver-pxd005553)).
 `--glyco-peptide-first` finds ~2% more at ~13x the run time.
+No glycan-level error rate exists: the decoys are peptide decoys, so no q-value or FDP
+here says whether a glycan composition or glycosite is right.
 
 Memory: `--glyco` runs on the out-of-core candidate index and holds in memory only the
 candidates that carry an N-X-S/T sequon (3.2 of 28.0 million on the mouse fraction above), so
@@ -612,7 +621,8 @@ bundle a .NET 8 runtime. From source, install the
 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (the build compiles a small
 .NET shim over Thermo's RawFileReader, offline) and build with rustc ≥ 1.89:
 `RUSTUP_TOOLCHAIN=stable cargo build --release -p andes --features thermo`. Running needs only
-the .NET 8 runtime.
+the .NET 8 runtime and, on Linux, the ICU library (the `libicu` package), which the bundled
+runtime does not include.
 
 andes uses a bundled `dotnet/` next to the binary, else `DOTNET_ROOT` or a system install;
 containers can start from `mcr.microsoft.com/dotnet/runtime:8.0`. Thermo's RawFileReader

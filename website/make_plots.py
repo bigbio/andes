@@ -139,7 +139,7 @@ def main(src, out_dir):
     ax.invert_yaxis()
     ax.set_xlim(0.5, 2.95)
     ax.set_xticks([0.5, 1.0, 1.5, 2.0])
-    ax.set_xlabel("entrapment-estimated true FDP at Percolator q ≤ 0.01 (%)")
+    ax.set_xlabel("entrapment-estimated FDP at Percolator q ≤ 0.01 (%)")
     ax.set_title("Does the nominal 1% hold?", loc="left", fontsize=11, color=INK)
     save(fig, out, "true_fdp.svg")
 
@@ -208,7 +208,7 @@ def main(src, out_dir):
     save(fig, out, "retrieval.svg")
 
     pf = d["protein_fdp"]["rows"]
-    fig = range_plot(pf, "entrapment-estimated true FDP of protein groups (%)", "Protein groups, Astral",
+    fig = range_plot(pf, "entrapment-estimated FDP of protein groups (%)", "Protein groups, Astral",
                      8, ref=None, ticks=[0, 1, 2, 3, 4, 5, 6, 7], figsize=(7, 2.4), label_x=7.2)
     ax = fig.axes[0]
     for x in (1, 5):
@@ -297,7 +297,7 @@ def main(src, out_dir):
     for bar, a, b in zip(bars, o["psms_lo"], o["psms_hi"]):
         ax.annotate(f"{a:,}–{b:,}", (bar.get_x() + bar.get_width() / 2, b), ha="center",
                     xytext=(0, 4), textcoords="offset points", fontsize=8, color=INK)
-    ax.set_ylabel("PSMs at a true FDP of 1%")
+    ax.set_ylabel("PSMs at an entrapment-estimated FDP of 1%")
     ax.set_title("Chimeric mode (Astral)", loc="left", fontsize=11, color=INK)
     ax.margins(y=0.15)
     save(fig, out, "chimeric.svg")
@@ -317,7 +317,7 @@ def main(src, out_dir):
             ax.annotate(f"{v:,}", (bar.get_x() + bar.get_width() / 2, v), ha="center",
                         xytext=(0, 4 if k else 12), textcoords="offset points", fontsize=7, color=INK)
     ax.set_xticks(range(len(g["runs"])), g["runs"])
-    ax.set_ylabel("precursors at a true FDP of 1%")
+    ax.set_ylabel("precursors at an entrapment-estimated FDP of 1%")
     ax.set_title("DIA, ProteoBench Astral (OpenDIA's set)", loc="left", fontsize=11, color=INK)
     ax.legend(frameon=False, fontsize=8, loc="upper left")
     ax.margins(y=0.2)

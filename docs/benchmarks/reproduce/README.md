@@ -20,7 +20,7 @@ than `run.sh`: the deep tier pools the five fractions before Percolator, the qui
 
 - **`build_databases.sh`** builds the three search databases from UniProt's human, yeast and
   E. coli reviewed proteomes, including the UPS1 entrapment database (yeast targets +
-  `ENTRAP_`-tagged E. coli), and **prints the measured `T/E` factor** you need for a true FDP.
+  `ENTRAP_`-tagged E. coli), and **prints the measured `T/E` factor** you need for an entrapment-estimated FDP.
 - **`fetch_spectra.sh`** resolves download URLs through the PRIDE API, skips files already
   present, and prints a sha256 for each.
 - **`run.sh`** searches, rescores through the pinned Percolator container, and prints wall

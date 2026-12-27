@@ -12,7 +12,7 @@ This is the check that must accompany `eval_yield.py`. Yield alone rises wheneve
 candidate space grows, real or not: the full 4034-composition glycan list looked like a
 gain of 59 compositions on yield and turned out to inflate this number 5.4x.
 
-RAW `entrap / (entrap + sample)` UNDERSTATES the true FDP, and badly. False IDs land in
+RAW `entrap / (entrap + sample)` UNDERSTATES the entrapment-estimated FDP, and badly. False IDs land in
 the sample proteome and the entrapment proteome roughly in proportion to how much of the
 searchable space each contributes, so only the entrapment SHARE of the errors is visible:
 

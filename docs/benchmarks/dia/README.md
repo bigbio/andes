@@ -42,7 +42,7 @@ true (entrapment) FDP of 1 %, a ranking measure that does not depend on how q-va
 | DIA-NN 2.2, own decoys | 2361 / 2322 | 0.014 / 0.010 | 0.060 / 0.060 | 2067 / 2301 | 2522 / 2543 |
 | OpenDIA arm E (from its RESULT.md) | 1667 / 1457 | 0.010 / 0.007 | | 1694 / 1628 | 1908 / 1903 |
 
-- **Error control**: at 20 ppm andes's q ≤ 0.01 measured 0.4–0.5 % true FDP (0.7–0.9 % averaged over
+- **Error control**: at 20 ppm andes's q ≤ 0.01 measured 0.4–0.5 % entrapment-estimated FDP (0.7–0.9 % averaged over
   seeds) and q ≤ 0.05 4.2–4.6 %. At 7 ppm with the old mod masses, q ≤ 0.01 averaged 0.4 % on raw01
   and 0.9 % on raw02 (0.6–1.3 %, above 1 % for seed 42). The current build measures 0.3 % / 0.7 %
   (0.1–0.5 % / 0.6–1.0 % per seed) and q ≤ 0.05 4.4 / 4.5 %.
@@ -52,7 +52,7 @@ true (entrapment) FDP of 1 %, a ranking measure that does not depend on how q-va
   raws. Compare features on the mean over seeds, paired by seed and by thread count: the same seed
   with `--num-threads` 7 or 10 gave 1483 or 1559 on one raw01 PIN. Averaging the PSM scores of the
   five seeds before precursor competition gives 1482 / 1682, no steadier than one seed.
-- **Ranking**: at a matched true FDP of 1 %, andes reaches 75 % (raw01) and 72 % (raw02) of DIA-NN
+- **Ranking**: at a matched entrapment-estimated FDP of 1 %, andes reaches 75 % (raw01) and 72 % (raw02) of DIA-NN
   with seed 42, 72 % / 69 % on the seed mean, and 87 % / 79 % with `--trainFDR 0.05`, the
   summed-apex columns, the two-pass RT refinement and 7 ppm fragments, and 88 % / 83 % with per-scan
   re-ranking, and 93 % / 89 % with the summed-spectrum and interference-aware columns; it is above
@@ -73,17 +73,17 @@ true (entrapment) FDP of 1 %, a ranking measure that does not depend on how q-va
   `--dia` on Orbitrap Astral MS2 now uses 7 ppm unless `--fragment-tol-*` is set (other analyzers keep
   20 ppm: only Astral was measured). Matching the
   co-elution and summed-apex columns at 7 or 12 ppm too (they use 20 and 10 ppm) gave 1817 / 1755 and
-  1821 / 1785 with q ≤ 0.01 at 1.0–1.1 % true FDP on raw02; not kept. At 7 ppm, `--trainFDR` 0.02 /
+  1821 / 1785 with q ≤ 0.01 at 1.0–1.1 % entrapment-estimated FDP on raw02; not kept. At 7 ppm, `--trainFDR` 0.02 /
   0.05 / 0.10 give 1726 / 1801 / 1822 on raw01 and 1703 / 1819 / 1824 on raw02 (0.05 kept: 0.10 is
   inside seed noise), and andes-ms2 at NCE 16 gives 1767 / 1811 (not kept). `--charge 2..4` (DIA-NN's
   IDs are 75 % 2+ and 22 % 3+) gives 1751 / 1826, `--top-n 5` 1722 / 1689 and `--top-n 15` 1711 / 1683
-  (q ≤ 0.01 at 1.4 % true FDP on raw02); none kept, the default 10 rows per scan is best.
+  (q ≤ 0.01 at 1.4 % entrapment-estimated FDP on raw02); none kept, the default 10 rows per scan is best.
 - **Percolator training FDR.** A DIA PIN has about ten candidate rows per scan and only ~6.7k PSMs at
   1 %, so Percolator's default `--trainFDR 0.01` trains on few positives. Mean N@FDP_c 1 % over seeds
   1, 2, 3 (10 threads, paired): `--trainFDR` 0.01 / 0.02 / 0.05 / 0.10 give 1449 / 1552 / 1615 / 1633
   on raw01 and 1568 / 1579 / 1609 / 1596 on raw02. Over all 5 seeds 0.05 is higher than the baseline on
   raw01 for 5 of 5 seeds and on raw02 for 3 of 5. Error control is unchanged (q ≤ 0.01 at 0.3–1.3 %
-  true FDP). `--dia --rescore` now passes `--trainFDR 0.05`.
+  entrapment-estimated FDP). `--dia --rescore` now passes `--trainFDR 0.05`.
   `--train-best-positive` is worse (3 seeds: 1403 / 1512).
 - **MS1 gate** (a candidate is scored only when its monoisotopic m/z has a survey peak within 5 ppm in the
   nearest survey scan or one either side): +70 / +82 at N@FDP_c 1 % and 25–42 % less search time. On the
@@ -94,7 +94,7 @@ true (entrapment) FDP of 1 %, a ranking measure that does not depend on how q-va
   `--predict ms2`, `--dia` now keeps 50 rows per scan and, after prediction, trims each scan to
   `--top-n` rows by z(RawScore) + z(`andesms2_spectral_angle`), z-scored over the PIN. Mean of 5
   seeds, N@FDP_c 1 %: 1825 / 1907 against 1800 / 1821, higher for 4 of 5 seeds on raw01 and 5 of 5
-  on raw02, with q ≤ 0.01 at 0.0–0.5 % / 0.4–0.8 % true FDP. Offline variants on the same PINs:
+  on raw02, with q ≤ 0.01 at 0.0–0.5 % / 0.4–0.8 % entrapment-estimated FDP. Offline variants on the same PINs:
   retention pool `STRONG_SCORE_RETENTION_K` 100 (without re-ranking) 1793 / 1836; keep 100, top 10
   by RawScore 1801 / 1861; keep 100, RawScore + angle 1832 / 1867; keep 50, RawScore + angle
   1833 / 1884. Cost: search plus prediction 1.0 → 2.0 min, peak memory 13 → 15 GB per run
@@ -124,7 +124,7 @@ true (entrapment) FDP of 1 %, a ranking measure that does not depend on how q-va
   baseline-corrected projection on that profile (`dia_pf_corr`, `dia_pf_clean`, `dia_proj_angle`),
   which discounts a fragment whose trace is flat background or does not follow the peak. Mean of 5
   seeds, N@FDP_c 1 %: 1928 / 2050 against 1825 / 1907, higher on every seed (+43 to +183 / +121 to
-  +189). q ≤ 0.01 measures 0.9–1.2 % / 0.7–1.0 % true FDP (seed 42 on raw01 at 1.2 %). The first
+  +189). q ≤ 0.01 measures 0.9–1.2 % / 0.7–1.0 % entrapment-estimated FDP (seed 42 on raw01 at 1.2 %). The first
   version, which centred the sum on the row's scan and took the upper middle value as the median of
   an even number of fragments, gave 1948 / 2084. Separately (first version):
   the summed-spectrum pair alone 1872 / 2062, the profile trio alone 1942 / 2040. Per raw file at
@@ -158,7 +158,7 @@ in the PIN 473 vs 309), so `--dia` keeps the auto choice.
 Tested and rejected on the full raws or the slice:
 
 - **MS1 gate width** (N@FDP_c 1 %, raw01 / raw02): 5 ppm ±1 survey scan (kept) 1559 / 1651; nearest
-  survey scan only, 5 ppm, 1490 on raw01; 3 ppm ±1 scan 1618 / 1520, with q ≤ 0.01 at 1.0 / 1.35 % true
+  survey scan only, 5 ppm, 1490 on raw01; 3 ppm ±1 scan 1618 / 1520, with q ≤ 0.01 at 1.0 / 1.35 % entrapment-estimated
   FDP. The raw01 gain of 3 ppm does not hold on raw02 and its q-values are no longer calibrated.
 - **Precursor-level rescoring** (slice): one row per (peptidoform, charge) with its best PSM's features plus
   its number of rows, scans where it ranks first, second-best and top-3 RawScore, and scan span, rescored
@@ -243,7 +243,7 @@ that seed only, and differences below about 100 are inside seed noise, see Resul
   unrefined RT error). Those precursors are already at the right RT; their spectra are what is weak.
   Re-run under `--trainFDR 0.05` on the summed-apex PINs (5 seeds, paired): N@FDP_c
   1 % 1700 / 1722 against 1634 / 1687 (raw01 higher on 5 of 5 seeds, raw02 on 4 of 5), N@FDP_c 2 %
-  1899 / 1853 against 1798 / 1819, q ≤ 0.01 at 0.25 / 0.42 % true FDP. It helps once Percolator
+  1899 / 1853 against 1798 / 1819, q ≤ 0.01 at 0.25 / 0.42 % entrapment-estimated FDP. It helps once Percolator
   trains on enough positives; the seed-42, `--trainFDR 0.01` rejection above was noise. This offline
   model (gradient boosting, anchors from a previous Percolator run) is not yet in andes. Variants
   that andes could compute in one pass, same 5 seeds (N@FDP_c 1 %, raw01 / raw02, against 1634 / 1687):
@@ -255,7 +255,7 @@ that seed only, and differences below about 100 are inside seed noise, see Resul
   200 rounds, out of fold by peptidoform, anchors = first-pass targets at q ≤ 1 %, column
   `dia_rt_refined_err`): run end to end with `andes --dia --rescore`, then Percolator
   re-scored on its PIN for 5 seeds: 1666 / 1747 against 1634 / 1687 (raw01 higher on 5 of 5 seeds,
-  raw02 on 4 of 5), N@FDP_c 2 % 1872 / 1884, q ≤ 0.01 at 0.44 / 0.47 % true FDP. It adds one
+  raw02 on 4 of 5), N@FDP_c 2 % 1872 / 1884, q ≤ 0.01 at 0.44 / 0.47 % entrapment-estimated FDP. It adds one
   Percolator run (3–6 min) and ~8 s of fitting per raw. A boosting refit with a ridge on
   hinge-basis RT (spline) gave 1649 / 1745, a little below.
 - **Shared-scan interference** is not where the errors are. Of the targets at precursor q ≤ 5 % on
@@ -328,7 +328,7 @@ library-free on the same FASTA: 4,940 / 4,931 precursors at about 1.8% / 1.7% FD
 
 Near-variant decoys: each target protein gets a decoy with one random interior substitution per
 tryptic segment of length ≥ 7 (no K, R, P, C, M or I as the new residue, mass change > 1.1 Da).
-With these decoys, nominal q ≤ 0.01 measures 1.7-4.2% FDP_c instead of 6.3-7.0%. At a true FDP_c
+With these decoys, nominal q ≤ 0.01 measures 1.7-4.2% FDP_c instead of 6.3-7.0%. At an entrapment-estimated FDP_c
 of 1%, the yield rises from 35 to 81 precursors (O4) and from 62 to 122 (B18), mean of 3 seeds.
 That count is small and noisy because one entrapment hit near the top of the list ends it.
 
@@ -671,13 +671,13 @@ The full stack (pass 2, learned score, joint columns, RT-aware cut, study mode a
 measured on the PB-Astral-full runs, not on this PAIRLIB set. With three replicate Astral runs as
 one study, andes reaches 84,271 ± 202 / 85,268 ± 102 / 84,609 ± 113 precursors at a true (entrapment)
 FDP of 1 %. DIA-NN 2.3.2 reports 85,127 / 85,238 / 85,158 at its own q ≤ 0.01. Re-run with an uncapped
-report (`--qvalue 0.5`, 2026-11-30), DIA-NN's first pass reaches 83,756 / 85,323 / 84,077 at a true
+report (`--qvalue 0.5`, 2026-11-30), DIA-NN's first pass reaches 83,756 / 85,323 / 84,077 at an entrapment-estimated
 FDP of 1 %, so andes's full stack is on par with it (+515 / −55 / +532). DIA-NN's second pass
 (`--reanalyse`, its empirical library) cannot be read uncapped: a q 0.5 report feeds the library
-and lowers it to 76-78k. The capped run's second pass keeps 87,611 / 88,047 / 87,052 at a true FDP
+and lowers it to 76-78k. The capped run's second pass keeps 87,611 / 88,047 / 87,052 at an entrapment-estimated FDP
 of about 0.5 %, so at 1 % it is at least 2.4-3.3k (3-4 %) ahead of andes; the exact number needs a
 capped library run and an uncapped `--lib` search. Verdicts: on par with DIA-NN's first pass at
-matched true FDP, behind its second pass by at least 3-4 %. Conditions, the
+matched entrapment-estimated FDP, behind its second pass by at least 3-4 %. Conditions, the
 FDP_c table, cost and limits (transferred class 1.28 % on raw01, replicate runs only, diaPASEF
 untested, about 36 GB per run): [pb_full/README.md](pb_full/README.md#full-stack-pass-2-learned-score-study-mode-and-transfer).
 

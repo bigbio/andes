@@ -1,6 +1,8 @@
 # Glyco benchmark harness
 
 The scripts behind every glyco number in this repository. None computes FDR; Percolator does.
+No glycan-level error rate exists: the decoys are peptide decoys, so no q-value or FDP
+behind these numbers says whether a glycan composition or glycosite is right.
 
 ## The scripts
 

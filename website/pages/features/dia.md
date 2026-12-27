@@ -91,9 +91,9 @@ Astral run: about 20 min and 36 GB for the search, 9 min for the extract, and ab
 finalize over three runs.
 
 On three replicate Astral injections (full ProteoBench entrapment FASTA), the whole stack reaches
-84,300 to 85,300 precursors per run at a true FDP of 1 %, against 57,000 to 58,000 for the build before this work. DIA-NN 2.3.2 reports about 85,100 per run at its own q 0.01, and at a matched true
+84,300 to 85,300 precursors per run at an entrapment-estimated FDP of 1 %, against 57,000 to 58,000 for the build before this work. DIA-NN 2.3.2 reports about 85,100 per run at its own q 0.01, and at a matched entrapment-estimated
 FDP andes is at least 4 to 5 % behind it. Limits: replicate runs only, diaPASEF untested with
-pass 2, and one transferred class measured 1.28 % true FDP at q 0.01. Details:
+pass 2, and one transferred class measured 1.28 % entrapment-estimated FDP at q 0.01. Details:
 [benchmark](../benchmarks/dia.md) and the
 [full reference](../reference.md#dia-pass-2-learned-score-and-study-mode).
 
@@ -105,7 +105,7 @@ compressed toward 0. Its CV is 0.164 against 0.150.
 ## What it changes
 
 On the ProteoBench Astral entrapment set (two 15-min, 50 ng runs, 300 windows of 2 Th), andes
-reaches 93% / 89% of DIA-NN's precursors at an entrapment true FDP of 1%, ahead of OpenDIA. See
+reaches 93% / 89% of DIA-NN's precursors at an entrapment-estimated FDP of 1%, ahead of OpenDIA. See
 the [DIA benchmark](../benchmarks/dia.md).
 
 ```bash

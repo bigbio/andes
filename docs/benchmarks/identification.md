@@ -33,7 +33,7 @@ the Comet Astral and TMT runs is not recorded. No verdict changes with either di
 
 ![Wall time, CPU time and peak memory, andes as a percentage of Comet](https://andes.quantms.org/figures/cost_relative.svg)
 
-![Entrapment-estimated true FDP at nominal 1%](https://andes.quantms.org/figures/true_fdp.svg)
+![Entrapment-estimated FDP at nominal 1%](https://andes.quantms.org/figures/true_fdp.svg)
 
 Figures: drawn by the site from `website/benchmarks.json`, which `render.py` writes from
 [`results/`](results/).
@@ -46,11 +46,11 @@ entries); andes `42142e22`, 2026-12-27 (2 missed cleavages); Comet 2025.01, same
 
 | metric | andes | Comet 2025.01 | verdict | note |
 |---|---:|---:|---|---|
-| PSMs at `q ≤ 0.01` | 52,570–52,624 | 31,435¹ | 🟢 well ahead | +67% |
+| PSMs at `q ≤ 0.01` | 52,570–52,624 | 31,435¹ | 🟢 well ahead | +67%, at nominal q |
 | peptides at `q ≤ 0.01` | 31,317–31,340 | — | ⚪ not compared | |
-| true FDP at nominal 1%, peptide-level entrapment (T/E 1.057; 9 database × seed runs) | 0.85–1.00% | — | 🟢 on target | |
-| PSMs / peptides at a true FDP of 1% | 48,865–49,730 / 29,456–30,266 | — | ⚪ not compared | |
-| true FDP, *Arabidopsis* entrapment (T/E 2.181) | 0.88–0.89% (50,900–50,993 PSMs) | — | 🟢 on target | |
+| entrapment-estimated FDP at nominal 1%, peptide-level entrapment (T/E 1.057; 9 database × seed runs) | 0.85–1.00% | — | 🟢 on target | |
+| PSMs / peptides at an entrapment-estimated FDP of 1% | 48,865–49,730 / 29,456–30,266 | — | ⚪ not compared | |
+| entrapment-estimated FDP, *Arabidopsis* entrapment (T/E 2.181) | 0.88–0.89% (50,900–50,993 PSMs) | — | 🟢 on target | |
 | wall time; CPU time; memory | 114–117 s; 569–636 CPU-s; 4.8 GB ‡ | 217 s¹ | 🟢 well ahead | wall 1.9x faster; andes at `2051616b` |
 
 ## TMT-labelled, low-res (PXD007683, run a05058)
@@ -60,10 +60,10 @@ sequences); andes `42142e22`; Comet 2025.01 as above.
 
 | metric | andes | Comet 2025.01 | verdict | note |
 |---|---:|---:|---|---|
-| PSMs at `q ≤ 0.01` | 13,852–13,932 | 10,504¹ | 🟢 ahead | +32% |
+| PSMs at `q ≤ 0.01` | 13,852–13,932 | 10,504¹ | 🟢 ahead | +32%, at nominal q |
 | peptides at `q ≤ 0.01` | 12,224–12,292 | — | ⚪ not compared | |
-| true FDP, peptide-level entrapment (T/E 1.056) | 0.86–0.88% (13,616–13,688 PSMs at 1%) | — | 🟢 on target | |
-| true FDP, *Arabidopsis* entrapment (T/E 1.987) | 0.94–1.01% (13,602–13,731 PSMs at 1%) | — | 🟢 on target | |
+| entrapment-estimated FDP, peptide-level entrapment (T/E 1.056) | 0.86–0.88% (13,616–13,688 PSMs at 1%) | — | 🟢 on target | |
+| entrapment-estimated FDP, *Arabidopsis* entrapment (T/E 1.987) | 0.94–1.01% (13,602–13,731 PSMs at 1%) | — | 🟢 on target | |
 | wall time; CPU time; memory | 40–47 s; 200–216 CPU-s; 1.7 GB ‡ | 77 s; 568 CPU-s; 2.9 GB¹ | 🟢 well ahead | wall 1.6–1.9x faster; andes at `2051616b` |
 
 ## TMT-labelled, high-res (PXD017803, TKO hrMS2)
@@ -74,8 +74,8 @@ peptide-level entrapment (T/E 1.033); andes `42142e22`.
 | metric | andes | other tool | verdict | note |
 |---|---:|---|---|---|
 | PSMs at `q ≤ 0.01` | 6,788–6,862 | — | ⚪ not compared | |
-| true FDP at nominal 1% | 0.60–0.98% | — | 🟢 on target | 20–33 hits |
-| PSMs at a true FDP of 1% | 6,859–6,931 | — | ⚪ not compared | |
+| entrapment-estimated FDP at nominal 1% | 0.60–0.98% | — | 🟢 on target | 20–33 hits |
+| PSMs at an entrapment-estimated FDP of 1% | 6,859–6,931 | — | ⚪ not compared | |
 
 ## Low-res LFQ (PXD001819, UPS1_5000amol_R1)
 
@@ -86,12 +86,12 @@ session and was not re-run.
 
 | metric | andes | Java MS-GF+ | verdict | note |
 |---|---:|---:|---|---|
-| PSMs at `q ≤ 0.01` (shuffle / natural database) | 16,489–16,523 / 16,746–16,807 | 15,904 | 🟡 on par | +4% to +6% |
+| PSMs at `q ≤ 0.01` (shuffle / natural database) | 16,489–16,523 / 16,746–16,807 | 15,904 | 🟡 on par | +4% to +6%, at nominal q |
 | peptides (shuffle / natural) | 4,175–4,214 / 4,245–4,281 | — | ⚪ not compared | |
-| true FDP, peptide-level shuffle (T/E 1.033; 70–79 hits) | 0.86–0.97% | — | 🟢 on target | |
-| PSMs at a true FDP of 1%, shuffle | 16,535–16,631 | — | ⚪ not compared | |
-| true FDP, natural *E. coli* (4,531 `ENTRAP_` proteins, T/E 2.451; 102–104 hits) | 2.10–2.13% | — | ⚪ not compared | context, not a calibration reading (see first bullet) |
-| PSMs at a true FDP of 1%, natural | 14,342–14,643 | — | ⚪ not compared | |
+| entrapment-estimated FDP, peptide-level shuffle (T/E 1.033; 70–79 hits) | 0.86–0.97% | — | 🟢 on target | |
+| PSMs at an entrapment-estimated FDP of 1%, shuffle | 16,535–16,631 | — | ⚪ not compared | |
+| entrapment-estimated FDP, natural *E. coli* (4,531 `ENTRAP_` proteins, T/E 2.451; 102–104 hits) | 2.10–2.13% | — | ⚪ not compared | context, not a calibration reading (see first bullet) |
+| PSMs at an entrapment-estimated FDP of 1%, natural | 14,342–14,643 | — | ⚪ not compared | |
 | natural, hits on conserved proteins removed (49–51 hits), at `2ee76dd6` | 1.01–1.06% (1.07–1.11% with T/E 2.630); 16,505–16,607 PSMs at 1% | — | 🟡 near nominal | crosses 1.1% with T/E 2.630 |
 | andes wall; CPU; memory, at `2ee76dd6` | 13–15 s; 71–79 CPU-s; 1.4 GB | — | ⚪ not compared | |
 | Percolator, each of 3 seeds, at `2ee76dd6` | 38–40 s; about 190–200 CPU-s; 1.2 GB | — | ⚪ not compared | |
@@ -115,10 +115,10 @@ Comet row used; andes `42142e22`, 2 missed cleavages; Comet 2025.01 on mzML, 1 m
 
 | metric | andes | Comet 2025.01 | verdict | note |
 |---|---:|---:|---|---|
-| PSMs at `q ≤ 0.01` | 40,523–40,584 (29,561–29,601 phospho-bearing) | 33,984¹ | 🟢 ahead | +19%; 38,522–38,600 (+13%) with 1 missed cleavage |
+| PSMs at `q ≤ 0.01` | 40,523–40,584 (29,561–29,601 phospho-bearing) | 33,984¹ | 🟢 ahead | +19%, at nominal q; 38,522–38,600 (+13%) with 1 missed cleavage |
 | peptides at `q ≤ 0.01` | 21,372–21,414 | — | ⚪ not compared | |
-| true FDP, 3 peptide-level shuffles (T/E 1.048–1.049) | 0.83–1.00% (40,441–40,599 PSMs at 1%) | 1.77%¹ (whole-protein shuffle) | 🟢 on target | Comet above nominal, on a whole-protein shuffle that can read low |
-| true FDP, *Arabidopsis* entrapment (T/E 1.375) | 1.02–1.06% (40,554–40,665 PSMs at 1%) | — | 🟢 on target | |
+| entrapment-estimated FDP, 3 peptide-level shuffles (T/E 1.048–1.049) | 0.83–1.00% (40,441–40,599 PSMs at 1%) | 1.77%¹ (whole-protein shuffle) | 🟢 on target | Comet above nominal, on a whole-protein shuffle that can read low |
+| entrapment-estimated FDP, *Arabidopsis* entrapment (T/E 1.375) | 1.02–1.06% (40,554–40,665 PSMs at 1%) | — | 🟢 on target | |
 | wall time; CPU time; memory | 337 s; 2,160 CPU-s; 7.9 GB ‡ | 1,096 s; 8,399 CPU-s; 6.0 GB¹ | 🟢 well ahead on time · 🔴 behind on memory | andes at `2051616b` |
 | agreement with depositors' MaxQuant IDs (PEP ≤ 0.01, 23,563 scans) | 82.4% covered, 95.3% same-scan backbone | — | ⚪ not compared | agreement with the depositors' identifications |
 
@@ -136,24 +136,24 @@ internal reversed decoys; both tools on the same six shuffle draws (seeds 1, 11�
 
 | metric (4 runs) | andes | Comet 2025.01 | verdict | note |
 |---|---:|---:|---|---|
-| PSMs at `q ≤ 0.01` | 15.8k–60.1k | 14.1k–50.8k | 🟢 ahead | +12% to +20% |
-| peptide sequences | 3,867–24,721 | 3,396–22,007 | 🟢 ahead | +12% to +14% |
-| PSMs at a true FDP of 1% | 16.1k–60.3k | 14.0k–49.5k | 🟢 ahead | +15% to +24% |
-| true FDP at nominal 1% | 0.77–0.99% | 1.14–1.31% (23 of 24 draws above 1%) | 🟢 on target | Comet above nominal |
+| PSMs at `q ≤ 0.01` | 15.8k–60.1k | 14.1k–50.8k | 🟢 ahead | +12% to +20%, at nominal q |
+| peptide sequences | 3,867–24,721 | 3,396–22,007 | 🟢 ahead | +12% to +14%, at nominal q |
+| PSMs at an entrapment-estimated FDP of 1% | 16.1k–60.3k | 14.0k–49.5k | 🟢 ahead | +15% to +24% |
+| entrapment-estimated FDP at nominal 1% | 0.77–0.99% | 1.14–1.31% (23 of 24 draws above 1%) | 🟢 on target | Comet above nominal |
 | PSMs on the same mzML, at `2ee76dd6` | — | — | 🟡 on par | +8% to +16% (native `.d` adds 1.2–2.6%) |
 | wall time, at `2ee76dd6` | 54–62 s | 159–222 s | 🟢 well ahead | 3x faster |
 | memory, at `2ee76dd6` | 2.3–2.7 GB | 6.0–6.4 GB | 🟢 well ahead | 2.2–2.6x less |
 
 Per-run tables (both tools; andes on one draw and on the natural design): [ADDITIONAL_BENCHMARKS.md](ADDITIONAL_BENCHMARKS.md#timstof-per-run).
 
-- One shuffle draw moves the true FDP: over six draws `..._2403` reads 0.74–1.03% (mean 0.93%, SD
+- One shuffle draw moves the entrapment-estimated FDP: over six draws `..._2403` reads 0.74–1.03% (mean 0.93%, SD
   0.11, 216–302 hits) and `..._2442` 0.79–1.24% (mean 0.99%, SD 0.18, 143–225 hits; three of the six
   draws read above 1%). Draw-to-draw SD for Comet is 0.08–0.21 points. The natural design on `..._2442`
   reads 1.58–1.70%. At `2ee76dd6` it read 1.44–1.54%, and 0.93–1.02% without conserved hits: 14
   conserved groups held 39 of 111 hits (yeast Ssb1/2: 15 PSMs from two peptides). A human sample cannot contain yeast proteins, so these are near-identical human
   peptides assigned to the homolog. The any-protein rule read 9.0–9.7% on the astrocyte runs.
 - The tools build decoys differently (andes permuted, Comet reversed), so part of Comet's excess
-  over nominal may come from its decoys; the depth at a true FDP of 1% does not depend on them.
+  over nominal may come from its decoys; the depth at an entrapment-estimated FDP of 1% does not depend on them.
   Comet was not tuned for PASEF data. Wall times exclude conversion (5–7 min per run) and Percolator.
 - andes cost per run at `2ee76dd6`: 40–52 s, 255–321 CPU-s, 2.1–2.5 GB on the natural database (49–58 s,
   307–371 CPU-s, 2.4–2.8 GB on the shuffle). Per-run q-values (#333) do not change these numbers
@@ -169,10 +169,13 @@ peptide-level shuffled databases × Percolator seeds 42, 1 and 2. Deep tier: all
 pooled before Percolator, five seeds, measured 2026-09-05 at `14818d3e` (older, smaller glycan list,
 mzML), not re-measured.
 
+No glycan-level error rate exists: the decoys are peptide decoys, so no q-value or FDP
+here says whether a glycan composition or glycosite is right.
+
 | metric | andes | reference | verdict | note |
 |---|---:|---|---|---|
 | glycoPSMs at 1% (quick tier) | 6,992–7,072 | — | ⚪ not compared | |
-| true FDP (quick tier) | 0.61–1.35% | — | 🟡 near nominal | 20–45 hits per run, mostly counting noise |
+| entrapment-estimated FDP (quick tier) | 0.61–1.35% | — | 🟡 near nominal | 20–45 hits per run, mostly counting noise |
 | spectra confirmed, quick tier | 88.2–88.4% | pGlyco2 | 🔴 behind | 11.6–11.8% missed |
 | spectra confirmed, quick tier | 89.3–89.7% | MSFragger-Glyco | 🔴 behind | 10.3–10.7% missed |
 | pGlyco2 spectra that lose the per-scan choice, deep tier | about 20% | pGlyco2 | 🔴 behind | about 20% missed |

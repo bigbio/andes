@@ -84,10 +84,11 @@ Install with `cargo install --git https://github.com/bigbio/andes --bin andes`, 
 
 -   **52,570** PSMs on Astral
 
-    Percolator q ≤ 0.01; Comet 2025.01 gives 31,435. On one machine an earlier build took 114–117 s
+    Percolator q ≤ 0.01; Comet 2025.01 gives 31,435 (both at nominal q, not at a matched
+    entrapment-estimated FDP). On one machine an earlier build took 114–117 s
     on 8 threads and 4.8 GB, Comet 217 s and 8.1 GB.
 
--   **0.85–1.00%** true FDP at a nominal 1%
+-   **0.85–1.00%** entrapment-estimated FDP at a nominal 1%
 
     Entrapment-estimated on Astral with a peptide-level shuffle. Error rates are measured on every
     benchmark, not assumed. [Error control](benchmarks/index.md#error-control-does-the-nominal-1-hold)

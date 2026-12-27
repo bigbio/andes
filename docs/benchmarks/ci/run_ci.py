@@ -5,7 +5,7 @@
 
 <data-dir> holds what ../reproduce/fetch_spectra.sh and build_databases.sh write. Datasets are
 the keys of datasets.json (default: all). Each dataset gives one line: commit, IDs (from the run's
-statistics log), cost (wall, CPU, peak RSS of the andes process tree), the true FDP where the
+statistics log), cost (wall, CPU, peak RSS of the andes process tree), the entrapment-estimated FDP where the
 database carries an entrapment, and the precursor ratio accuracy of an --lfq --mbr design. A
 failed run is recorded too (status "failed"), so a regression shows up on the page. The CI page
 (website/pages/ci.md) reads these lines.

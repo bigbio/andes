@@ -13,6 +13,9 @@ This page is a visual summary. Dates, commits, database definitions and every ro
 
 ![PSMs at q ≤ 0.01](../figures/psms.svg)
 
+These counts, and the gains read from them, are at nominal q, not at a matched entrapment-estimated
+FDP.
+
 Java MS-GF+ was measured on UPS1 only, in an earlier session, and not re-run. UPS1 andes used
 entrapment databases (bar at the midpoint of its range). The phospho set is searched against mouse proteins with a whole-protein shuffled
 entrapment, the database both engines used.
@@ -31,9 +34,9 @@ of the reported range. UPS1 is left out: its andes run was on another host.
 
 ## Error control: does the nominal 1% hold?
 
-![True FDP at nominal 1%](../figures/true_fdp.svg)
+![Entrapment-estimated FDP at nominal 1%](../figures/true_fdp.svg)
 
-Each bar spans the entrapment-estimated true FDP over Percolator seeds and database
+Each bar spans the entrapment-estimated FDP over Percolator seeds and database
 realisations (timsTOF: per-run means over six shuffle draws). The peptide-level shuffle is the
 primary design; the foreign (*Arabidopsis*) and natural (*E. coli*, yeast) entrapments are
 cross-checks. On UPS1 the two designs disagree: the natural *E. coli* entrapment reads 2.10–2.13%,
@@ -44,12 +47,12 @@ Read the [method notes](methods.md#method-notes) before comparing across rows.
 
 ![Chimeric mode on Astral](../figures/chimeric.svg)
 
-`--chimeric` reports second and later peptides per spectrum. Counts are at an entrapment true
+`--chimeric` reports second and later peptides per spectrum. Counts are at an entrapment-estimated
 FDP of 1% on Astral.
 
 ![DIA on the ProteoBench Astral set](../figures/dia_astral.svg)
 
-`--dia` on the DIA set and metric OpenDIA uses: precursors at an entrapment true FDP of 1%,
+`--dia` on the DIA set and metric OpenDIA uses: precursors at an entrapment-estimated FDP of 1%,
 andes as the mean of five Percolator seeds. Details on the [DIA benchmark page](dia.md).
 
 ## Also benchmarked

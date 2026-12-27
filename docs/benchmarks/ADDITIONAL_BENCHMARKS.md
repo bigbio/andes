@@ -11,7 +11,7 @@ From [Identification, timsTOF DDA-PASEF](identification.md#timstof-dda-pasef-4-r
 Per run (mean over six draws; andes `42142e22`, its wall time and memory at `2ee76dd6`; peptides are
 distinct sequences):
 
-| run | tool | PSMs | true FDP | PSMs at 1% | peptides | wall | memory |
+| run | tool | PSMs | entrapment-estimated FDP | PSMs at 1% | peptides | wall | memory |
 |---|---|---:|---:|---:|---:|---:|---:|
 | PXD053748 `..._4363` (plasma, 30 min) | andes | 15,800 | 0.77% | 16,119 | 3,918 | 55 s | 2.4 GB |
 | | Comet | 14,143 | 1.14% | 13,964 | 3,493 | 159 s | 6.2 GB |
@@ -23,10 +23,10 @@ distinct sequences):
 | | Comet | 50,814 | 1.31% | 49,517 | 22,007 | 222 s | 6.1 GB |
 
 andes alone, one shuffle draw and the natural yeast design (`42142e22`; 6,067 yeast proteins). "No
-conserved" is the true FDP without hits on yeast proteins with a human homolog at 40% identity over 60%
+conserved" is the entrapment-estimated FDP without hits on yeast proteins with a human homolog at 40% identity over 60%
 length; it was measured at `2ee76dd6` with 6,733 yeast proteins, 907 of them conserved, and not repeated:
 
-| run | shuffle PSMs | shuffle true FDP | shuffle PSMs at 1% | natural PSMs / true FDP / PSMs at 1% | no conserved (`2ee76dd6`) |
+| run | shuffle PSMs | shuffle entrapment-estimated FDP | shuffle PSMs at 1% | natural PSMs / entrapment-estimated FDP / PSMs at 1% | no conserved (`2ee76dd6`) |
 |---|---:|---:|---:|---|---|
 | `..._4363` | 15,733–15,766 | 0.81–0.83% | 16,011–16,086 | 16,344–16,434 / 1.07–1.25% / 16,123–16,259 | 0.80–0.95% |
 | `..._4367` | 18,871–18,925 | 0.69–0.71% | 19,313–19,465 | 19,685–19,784 / 0.86–0.94% / 19,827–19,931 | 0.79–0.86% |

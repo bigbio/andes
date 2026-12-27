@@ -305,7 +305,7 @@ strategy*).
 index out-of-core (cached as `andes-candidx-<hash>.bin` in `--index-cache-dir` (default: the directory of the output files), ~90–250 MB
 on the benchmark databases, reused by later runs on the same database and settings) and retrieves
 the 100 candidates whose singly-charged b/y ions best match each spectrum (at least 3 matched).
-On Astral this gave +22.2% PSMs over full-window enumeration at an equal true FDP of 1.00%; on
+On Astral this gave +22.2% PSMs over full-window enumeration at an equal entrapment-estimated FDP of 1.00%; on
 phospho, 164 s against 5,954 s. Low-res searches use the index too, but
 only the 150 most intense peaks of each spectrum vote: with every peak voting, the 0.5 Da bins let
 noise swamp the count (TMT 12,281 -> 4,368 PSMs at 1%). Capped, the index matches exhaustive
@@ -321,7 +321,8 @@ its choice; `--fragment-index off` scores every candidate in each precursor wind
 No environment variable changes a search result; the binary reads no `ANDES_*` variable.
 Search settings come from command-line flags or the `--config` YAML file; `--quiet` and
 `--verbose` are command-line only. The environment is used only to locate external tools:
-Thermo builds read `DOTNET_ROOT`.
+Thermo builds read `DOTNET_ROOT`. To read `.raw` on Linux, the system also needs the ICU library
+(the `libicu` package), which the .NET runtime loads and the bundled runtime does not include.
 
 ---
 
@@ -850,7 +851,7 @@ precursor).
 On diaPASEF `.d` input, andes reads one spectrum per frame and isolation window. That spectrum sums
 the window's mobility range. The co-elution columns trace each (m/z centre, mobility range) window
 on its own. The FDR is not calibrated yet: on an Arabidopsis entrapment test of two ProteoBench
-low-input runs, q ≤ 0.01 measured a 5-7% true FDP (DIA-NN 2.2: about 1.8%). andes logs a warning
+low-input runs, q ≤ 0.01 measured a 5-7% entrapment-estimated FDP (DIA-NN 2.2: about 1.8%). andes logs a warning
 when `--dia` runs on `.d` input.
 
 | Flag | Type | Default | Description |
@@ -906,27 +907,27 @@ With `--predict ms2`, `--dia` keeps 100 rows per scan in the search, scores ever
 angle), so the scores reach Percolator for the whole pool and the trimmed PIN keeps their columns.
 Use `--rescore` (Percolator) on the PIN, and `--predict rt,ms2` for predicted RT and fragment
 intensities. With `--dia`, `--rescore` passes Percolator `--trainFDR 0.05` (on the Astral
-benchmark +139 / +17 precursors at 1 % true FDP against the default 0.01, error control
+benchmark +139 / +17 precursors at 1 % entrapment-estimated FDP against the default 0.01, error control
 unchanged). With `--dia --rescore` andes then refines RT
 per run: a gradient-boosted model of the andes-rt residual, fitted on the first Percolator pass's
 targets at q ≤ 1 % (at least 300 per run), adds `dia_rt_refined_err` (|observed − refined RT|,
 minutes, out of fold by peptidoform) and Percolator runs a second time (+32 / +60 precursors at
-1 % true FDP on the Astral benchmark). It needs `--predict rt`. On Orbitrap Astral MS2, `--dia`
+1 % entrapment-estimated FDP on the Astral benchmark). It needs `--predict rt`. On Orbitrap Astral MS2, `--dia`
 searches and scores fragments at 7 ppm unless `--fragment-tol-*` is set: the per-run fragment
 error measurement needs 100 confident PSMs, which a DIA sample rarely yields (+135 / +72 precursors
-at 1 % true FDP against 20 ppm on the Astral benchmark). This automatic 7 ppm does not stop the
+at 1 % entrapment-estimated FDP against 20 ppm on the Astral benchmark). This automatic 7 ppm does not stop the
 measurement: when it succeeds, the DIA co-elution columns and pass 2 match fragments at the run's
 measured offset and learned tolerance, while the first pass keeps scoring at 7 ppm; only a
 `--fragment-tol-*` flag turns the measurement off. The PIN is PSM-level; precursor-level FDR
 is the best PSM per (peptidoform, charge) after target-decoy competition, as in
 `docs/benchmarks/dia/eval_dia.py`. Minimum input size: on subsets of Astral raw01 (retention-time
 segments and isolation-window subsets, reversed and mutated decoys) the precursor q-value at 0.01
-was calibrated from about 2,500 precursors upward (true FDP 0.6-1.5 % per run, 1.0-1.1 % pooled
+was calibrated from about 2,500 precursors upward (entrapment-estimated FDP 0.6-1.5 % per run, 1.0-1.1 % pooled
 per input). Below about 2,000 it was optimistic: three 4.5-10 min segments of 1,500-1,900
 precursors gave 1.0-2.4 % (1.7 % pooled), and 6-window subsets of 1,000-1,400 precursors 0-2.3 %
 (1.2 % pooled). Treat the q-values of a run with fewer than about 2,500 precursors at q 0.01 as
 approximate. On the ProteoBench Astral entrapment set, andes reaches 1,800 /
-1,821 precursors at 1 % true FDP against DIA-NN 2.2's 2,067 / 2,301 and OpenDIA's 1,694 / 1,628.
+1,821 precursors at 1 % entrapment-estimated FDP against DIA-NN 2.2's 2,067 / 2,301 and OpenDIA's 1,694 / 1,628.
 Measured results and the gap to DIA-NN: [`docs/benchmarks/dia/`](docs/benchmarks/dia/README.md).
 
 #### DIA pass 2, learned score and study mode
@@ -1016,9 +1017,9 @@ needs `--database` for the protein groups and does not accept `--output-parquet`
 precursors, one row per precursor. With transfer, the q is class-wise: one competition among the
 run's own nominees and one among its transferred nominees. A user who filters at q ≤ 0.01 then gets
 about 1 % false precursors in each class. Under one pooled competition the transferred targets
-measured 2.2–2.7 % true FDP at q 0.01 while the total stayed near 1 %, so the pooled count is only
+measured 2.2–2.7 % entrapment-estimated FDP at q 0.01 while the total stayed near 1 %, so the pooled count is only
 logged. The class-wise q costs about 300–580 precursors per run against the pooled one. On the
-PB-Astral-full benchmark the own class measured 1.04–1.06 % true FDP at q 0.01 and the transferred
+PB-Astral-full benchmark the own class measured 1.04–1.06 % entrapment-estimated FDP at q 0.01 and the transferred
 class 0.90–1.28 %
 ([numbers and limits](docs/benchmarks/dia/pb_full/README.md#full-stack-pass-2-learned-score-study-mode-and-transfer)).
 
@@ -1112,7 +1113,7 @@ Plan memory for the search step by the 36 GB peak.
 - Study-mode memory grows with the number of runs times the union of their nominees: each
   extract step holds its run's own nominees plus every key nominated elsewhere, and finalize
   holds the cross-run keys of all runs (about 24 bytes a precursor per run).
-- The transferred class of one benchmark run measured 1.28 % true FDP at q 0.01 (about 3,000
+- The transferred class of one benchmark run measured 1.28 % entrapment-estimated FDP at q 0.01 (about 3,000
   transferred precursors, noisy); the other two runs measured 0.90 and 0.94 %.
 
 ### Search strategy (`--strategy`)
@@ -1347,7 +1348,8 @@ the truth cases with the correct offset, and 90.1% of the called sites are the s
 residue. The regular-only arm was measured during development on the pre-review code; both arms
 are in the substitution report.
 
-**Localization-aware scoring.** A candidate is the unmodified backbone, so its plain score sees
+**Localization-aware scoring.** A candidate is a peptide form (the peptide with its fixed and
+declared variable modifications) without the offset, so its plain score sees
 only the b/y ions that do not carry the offset. For every shortlisted candidate with a non-zero
 offset the search tries each isotope offset (`0..=2`) and each residue: it localises the offset
 by the b/y ions within the run's fragment tolerance (the one of the PIN features: measured, from
@@ -1355,14 +1357,13 @@ by the b/y ions within the run's fragment tolerance (the one of the PIN features
 (offset, residue) and the better of the plain and shifted scores. All per-PSM features are then
 computed on the shifted form, and the winning isotope offset is reported in `isotope_error` and
 subtracted from `DeltaMass`. This is the localization-aware open search of Yu et al., *Nat.
-Commun.* 2020. Localisation itself is cheap (binary search into the sorted peak list); the full
-re-score is capped at 64 per spectrum.
+Commun.* 2020. Localisation itself is cheap (binary search into the sorted peak list).
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--strategy open` | preset | *(standard)* | Run the mass-offset search. Requires the fragment-ion index (refused with `--fragment-index off`). |
 | `--open-search-delta` | Da, `MIN..MAX` | `-100..300` | Accepted offset window; must contain 0 and be at most 2000 Da wide. |
-| `--open-search-top-k` | integer | `100` | Base peptides scored per spectrum, best fragment votes first. |
+| `--open-search-top-k` | integer | `100` | Peptide forms scored per spectrum, best fragment votes first; several forms of one peptide take several places. |
 
 **Offset-grouped FDR.** `--open-search-fdr offset` conditions the q-value on the offset. The
 groups are the mass-offset report's: the accepted targets (q ≤ the PSM FDR) are calibrated per run
@@ -1373,7 +1374,7 @@ group. Each group is re-estimated by its own target-decoy competition, and a PSM
 q and the log names it `global q`. A PIN whose offsets cannot be read stops the run with an error
 that names it. The correction needs the in-process rescorer (`--rescore`).
 On the peptide-level entrapment benchmark the offset
-stratum moves from 1.27% to 0.72% true FDP while the zero-offset stratum stays at 0.23%, at the
+stratum moves from 1.27% to 0.72% entrapment-estimated FDP while the zero-offset stratum stays at 0.23%, at the
 cost of 6.1% of the accepted PSMs; the default remains `global`.
 
 **Mass-offset report.** With `--rescore`, an open search also writes
@@ -1543,7 +1544,7 @@ finer.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--rescore` | flag | *(off)* | Rescore with Percolator and write rescored, filtered output. Every Percolator pass (the main run, the per-run q-values, the PEP repair and the scores of every PIN row) runs in process with the native rescoring engine (crate `rescore`), which implements the Percolator algorithm (Käll et al., Nat. Methods 2007, [doi:10.1038/nmeth1113](https://doi.org/10.1038/nmeth1113)) and tracks upstream Percolator master (commit a9783ee8, github.com/percolator/percolator, Apache-2.0), and writes result files in Percolator's format; no Percolator binary or Docker is needed. Percolator runs with target-decoy competition (`-Y`: the best PSM of each spectrum competes, and q-values come from the winners), as every andes benchmark was measured, and with `--num-threads` set to `--threads`: about twice as fast as its default of three threads on a 16-core node, with the same result (the PSM count can differ by about 0.2% between thread counts). With `--xl` the same engine rescores the cross-link matches by link class (§Crosslinkers, rescoring). `--rescore-memory-gb` (config `rescoring.memory_gb`) fixes the engine's storage budget in GB. Without it each pass sizes the budget to its PIN: what the PSMs need to stay in memory (feature and text stores, the normalised training rows and a few SVM fits at once), but at most 16 GB and at most the memory free to the process when rescoring starts (the cgroup limit less what andes holds, when the job has one, or `MemAvailable`, whichever is lower, less a margin of 10 % and at least 1 GB); a PIN spills only when it needs more than that, and the log says which budget was chosen and why. A larger budget makes large PINs faster (the cap keeps the footprint low); set it with `--rescore-memory-gb`. The budget is a storage budget, not a cap on process memory: PIN features, PSM texts, the normalised training rows and the score buffers of the grid, the direction check and PIN reading are sized from it, and each spills to `--temp-dir` when the budget left would not cover it (the PIN feature and text stores already once they would take more than half of it), so spilling can start before the budget is used up. Per-PSM metadata (label, file, scan, mass and text offset, about 160 bytes a PSM) is charged to the budget while it lasts but never spills, and the read and spill buffers (a few MiB) stay outside it. Outputs are byte-identical whatever the budget. `andes rescore --temp-dir DIR <Percolator arguments> <PIN>` runs the same engine on a PIN with Percolator's command line (`--rescore-memory-gb` and the automatic budget as above). |
+| `--rescore` | flag | *(off)* | Rescore with Percolator and write rescored, filtered output. Every Percolator pass (the main run, the per-run q-values, the PEP repair and the scores of every PIN row) runs in process with the native rescoring engine (crate `rescore`), which implements the Percolator algorithm (Käll et al., Nat. Methods 2007, [doi:10.1038/nmeth1113](https://doi.org/10.1038/nmeth1113)) and tracks upstream Percolator master (commit a9783ee8, github.com/percolator/percolator, Apache-2.0), and writes result files in Percolator's format; no Percolator binary or Docker is needed. Percolator runs with target-decoy competition (`-Y`: the best PSM of each spectrum competes, and q-values come from the winners), as every andes benchmark was measured, and with `--num-threads` set to `--threads`: about twice as fast as its default of three threads on a 16-core node, with identical output. With `--xl` the same engine rescores the cross-link matches by link class (§Crosslinkers, rescoring). `--rescore-memory-gb` (config `rescoring.memory_gb`) fixes the engine's storage budget in GB. Without it each pass sizes the budget to its PIN: what the PSMs need to stay in memory (feature and text stores, the normalised training rows and a few SVM fits at once), but at most 16 GB and at most the memory free to the process when rescoring starts (the cgroup limit less what andes holds, when the job has one, or `MemAvailable`, whichever is lower, less a margin of 10 % and at least 1 GB); a PIN spills only when it needs more than that, and the log says which budget was chosen and why. A larger budget makes large PINs faster (the cap keeps the footprint low); set it with `--rescore-memory-gb`. The budget is a storage budget, not a cap on process memory: PIN features, PSM texts, the normalised training rows and the score buffers of the grid, the direction check and PIN reading are sized from it, and each spills to `--temp-dir` when the budget left would not cover it (the PIN feature and text stores already once they would take more than half of it), so spilling can start before the budget is used up. Per-PSM metadata (label, file, scan, mass and text offset, about 160 bytes a PSM) is charged to the budget while it lasts but never spills, and the read and spill buffers (a few MiB) stay outside it. Outputs are byte-identical whatever the budget. `andes rescore --temp-dir DIR <Percolator arguments> <PIN>` runs the same engine on a PIN with Percolator's command line (`--rescore-memory-gb` and the automatic budget as above). |
 | `--psm-fdr` | fraction | `0.01` | Identification FDR at PSM level: q-value threshold applied by a rescoring run (filtered TSV, quantification targets, `--mbr` donors), and the confident anchors of the chemistry stage. With UniProt isoform, variant or chain entries, a PSM must also pass it within its class (§1a, provenance). |
 | `--proteoform-fdr` | fraction | max(`--psm-fdr`, 0.05) | *(advanced)* q-value threshold for proteoform claims: variant-class PSMs (every protein a UniProt variant entry) in the filtered TSV, the proteoform table and quantification; every other PSM keeps `--psm-fdr`. |
 | `--protein-fdr` | fraction | *(off)* | Protein-group q-value cutoff: the filtered TSV keeps only PSMs whose peptide counts for a group at or below it, and the proteoform table only families of such groups. `<stem>.protein_groups.tsv` is written either way ([protein groups](#protein-groups-and-protein-fdr)). With `--mbr --output-parquet`, the QPX pg and feature views keep the groups at or below it, 0.01 unless given. |
@@ -1592,9 +1593,12 @@ a protein's evidence. Targets and decoys are treated alike:
 2. families with the same peptides form one group;
 3. a group whose peptides are a strict subset of another group's is subsumed: listed in that
    group's `subsumed` column, not scored;
-4. a peptide still shared between groups counts for the group with the most peptides (razor),
-   ties to the better best score, then the name;
-5. a group scores its best unique or razor peptide.
+4. peptides still shared between groups are assigned by score-ordered set cover
+   [cite:zhang2007_idpicker_parsimony]: the group whose unassigned peptides score highest (the best
+   one, then the next best, then the larger number, then the names) takes all of them, and this is
+   repeated. A group left without a peptide is listed as subsumed by the group that took its best
+   one;
+5. a group scores the best peptide assigned to it, unique or shared (razor).
 
 The protein q-value comes from picked target-decoy competition: each target family competes with
 the decoy of the same family (`<decoy prefix>_<accession>`), and only the better of the two
@@ -1616,13 +1620,13 @@ keep only groups at or below it. The proteoform table's members are then claims 
 accepted protein: each still needs its own specific evidence at its class-aware cutoff.
 
 Measured with entrapment databases (a group is false when every accession in it is an
-entrapment entry; true FDP = entrapment groups / accepted × (1 + target : entrapment proteins)).
+entrapment entry; entrapment-estimated FDP = entrapment groups / accepted × (1 + target : entrapment proteins)).
 This estimate is an upper bound for protein groups: a wrong match to a peptide of a present
 protein joins that protein's group and cannot be a false group, so the real-database share of
 false groups is overstated (about 1.25 times on 33 peptide-shuffle runs, where the decoy-based
 reading is 1.0% at q ≤ 0.01 and 5.2% at 0.05; see docs/benchmarks/methods.md):
 
-| Run | PSMs at 1% | Groups at protein q ≤ 0.01 | True FDP | At q ≤ 0.05 | True FDP |
+| Run | PSMs at 1% | Groups at protein q ≤ 0.01 | Entrapment-estimated FDP | At q ≤ 0.05 | Entrapment-estimated FDP |
 |---|---|---|---|---|---|
 | Astral, whole-protein shuffled entrapment (1 : 1 proteins) | 42,605 | 4,332 | 1.3% | 4,929 | 5.6% |
 | UPS1 in yeast, E. coli entrapment (1.49 : 1) | 16,147 | 852 | 5.0% | 924 | 8.1% |
@@ -2408,8 +2412,8 @@ q-values are computed for `inter` protein pairs only; the `.xl.ppi.tsv` row of a
 class has the q-value `NA`.
 
 **Rescoring (`--rescore`).** With `--xl --rescore` the matches of the search are rescored with
-Percolator, on the native engine of PSMs with `--threads` threads, so the scores can differ
-slightly between thread counts (about 0.2 % for PSMs). It is the model set of
+Percolator, on the native engine of PSMs with `--threads` threads; the scores are identical for
+every thread count. It is the model set of
 `andes cohort xl-fdr`, applied to one search's `<base>.xl.pin`. Each model is an ensemble: the
 engine runs 10 times on the same PIN with consecutive seeds, from 42 (`andes cohort xl-fdr`
 starts at its `--rescore-seed`, 42 by default), and a match's score is the mean of the 10 runs'
@@ -3002,7 +3006,7 @@ does not count these sites. The mismatch is deliberate. Trypsin cleaves K|P and 
 0 there is evidence against the peptide; and in a fully specific search, which is the default,
 the digest's own rule would set `enzN` and `enzC` to 1 on every row. With the digest's rule for
 these three columns, Percolator kept 0.7–1.2% fewer PSMs on the Astral benchmark and 6% fewer at
-a true FDP of 1% on UPS1, whose true FDP also rose 0.17 points (#305).
+an entrapment-estimated FDP of 1% on UPS1, whose entrapment-estimated FDP also rose 0.17 points (#305).
 
 **Predicted features (`--predict`).** After the PIN is written, each requested predictor scores
 every row, targets and decoys alike, and its columns are inserted before `Peptide`
@@ -3339,7 +3343,7 @@ cargo build --release
 ```bash
 # Thermo .raw — needs rustc >= 1.89 and, at run time, the .NET 8 runtime (point DOTNET_ROOT
 # at an install that contains shared/Microsoft.NETCore.App, or "One of the dependent
-# libraries is missing" is the error you get).
+# libraries is missing" is the error you get). On Linux the runtime also needs ICU (libicu).
 cargo build --release -p andes --features thermo
 
 # Bruker timsTOF .d — pure Rust, no vendor runtime
@@ -3429,6 +3433,9 @@ searches **N**-glycopeptides (N-X-S/T sequon backbones, trimannosyl core). With
 glycosite (no sequon), the core is a single reducing-end GalNAc, and the glycan
 database must be an O-glycan `.gdb` (e.g. a published O-glycan database). The
 defaults are validated; `andes --help` lists the tuning options under *Glycopeptides*.
+
+No glycan-level error rate exists: the decoys are peptide decoys, so no q-value or FDP
+in this section says whether a glycan composition or glycosite is right.
 
 `--glyco` raises `--max-missed-cleavages` to at least 3: sequon-bearing tryptic
 peptides often need a third missed cleavage to reach a scoreable length. An explicit
@@ -3836,12 +3843,13 @@ Percolator run per input: the library ranks each precursor by its best score acr
 scores from separately trained Percolator models are not on one scale.
 
 Percolator is the slowest stage of this pipeline on a full-size run (a PIN of about one
-million PSMs). Two settings shorten it; neither is applied by andes, which passes only
-`--seed 42 --only-psms`:
+million PSMs). andes's own `--rescore` runs it in process and passes `-Y`, `--seed 42`,
+`--only-psms`, `--num-threads` from `--threads` and the result file paths. When Percolator is run
+outside andes, two settings shorten it:
 
 * **Threads.** Percolator trains its three cross-validation folds in parallel when it has
   three CPUs (`--num-threads`, default 3); on one CPU the same run takes about 2.5 times as
-  long. Its results depend on the thread count (deterministically: the same count gives the
+  long. The external program's results depend on the thread count (deterministically: the same count gives the
   same output), so keep `--num-threads` fixed when results are compared.
 * **`--subset-max-train 300000`.** Trains the SVM on a random subset of 300,000 PSMs (seeded)
   and scores all of them; about a third of the CPU time. On the ProteoBench HF-X runs it
@@ -4723,7 +4731,7 @@ here only where the value is a fixed choice rather than a documented option.
 | Tightened precursor window | floor 2 ppm, margin 0.5 ppm, 3 sigma, MAD scale 1.4826 | `search/src/precursor/calibration.rs` | post-calibration tolerance | no | No recorded evidence (1.4826 is the Gaussian MAD factor) |
 | Calibration q cutoff | 0.01 | `search/src/precursor/prepass.rs` | PSMs trusted for the precursor residual | no | Standard 1% target-decoy cutoff |
 | Residual rejection | 50 ppm | `search/src/precursor/prepass.rs` | residuals dropped as isotope contamination | no | No recorded evidence |
-| Fragment-index candidates | top 100 by votes, at least 3 matched b/y | `search/src/params.rs` | peptidoforms scored per spectrum | `--fragment-index` (advanced) only chooses the mode | 50-1000 within seed noise on phospho (code comment); +22.2% PSMs over window enumeration on Astral at 1.00% true FDP ([§1](#calibration-and-runtime)) |
+| Fragment-index candidates | top 100 by votes, at least 3 matched b/y | `search/src/params.rs` | peptidoforms scored per spectrum | `--fragment-index` (advanced) only chooses the mode | 50-1000 within seed noise on phospho (code comment); +22.2% PSMs over window enumeration on Astral at 1.00% entrapment-estimated FDP ([§1](#calibration-and-runtime)) |
 | Low-res voting peaks | 150 most intense | `search/src/params.rs` | peaks that vote at a low-resolution fragment tolerance | no | TMT low-res: all peaks 4,368 PSMs at 1%; 50/100/150 peaks 12,285/12,276/12,347 (code comment) |
 | Fragment-index chunk width | starts at 150 Da; a chunk whose index does not fit the memory budget is cut by spectrum count into as many pieces as its projected size needs (each sized to 0.8 of the budget), every piece at least 10 Da wide; a piece that still does not fit is cut again | `search/src/fragments/index.rs` (`INDEX_SLICE_MAX_DA`, `INDEX_SLICE_MIN_DA`, `INDEX_FIT_FACTOR`) | precursor-mass span of one fragment-index chunk of a search | no | PIN byte-identical at 10, 20, 80 and 150 Da on a label-free Q Exactive run; at 5 Da 51,143 of 317,901 rows differ |
 | Index slice width (library) | 80 Da | `search/src/engine/slices.rs` (`INDEX_SLICE_DA`) | precursor-mass span of one slice of the library entry point `match_spectra`; the `andes` searches use the chunk width above | no | Changes which candidates share a vote table; no recorded evidence beyond the pinned value |
@@ -4806,6 +4814,9 @@ here only where the value is a fixed choice rather than a documented option.
 | Mass-error ppm | 10 ppm default | `quant/src/evidence.rs` | centroid match tolerance | `--lfq-tol` and learned m/z window | See [§10](#10-quantification) |
 
 ### Glycopeptide search
+
+Glycopeptide counts below are at a peptide-level q-value or FDP: no glycan-level error rate exists
+(peptide decoys only).
 
 | Constant | Value | Where | Controls | Override | Basis |
 |---|---|---|---|---|---|

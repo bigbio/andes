@@ -528,6 +528,7 @@ fn inter_links_with_a_near_copy_are_moved_to_ambiguous() {
     let n = flag_ambiguous(
         &mut rows,
         |p, cap| Ok(crate::xl::ambiguity::near_copies_in(proteins, p, cap)),
+        |a| a,
         "the test proteins",
         "xl",
     )
@@ -535,6 +536,49 @@ fn inter_links_with_a_near_copy_are_moved_to_ambiguous() {
     assert_eq!(n, 1);
     let links: Vec<LinkClass> = rows.iter().map(|r| r.link).collect();
     assert_eq!(links, [InterAmbiguous, Inter, Intra]);
+}
+
+/// A decoy one substitution from the peptide of P1 it was made from (`--decoy-strategy mutate`)
+/// stays in its class, so the decoys keep counting the errors of the targets left there.
+#[test]
+fn the_target_a_decoy_was_made_from_is_not_another_protein() {
+    let row = |p: &[u8], listed: &str, class| Row {
+        table: 0,
+        spec_id: String::new(),
+        class,
+        link: Inter,
+        pair: 0.0,
+        score: 0.0,
+        source: PAIR_SOURCE,
+        peptides: [p.to_vec(), b"AAAAWWWK".to_vec()],
+        proteins: [vec![listed.to_string()], vec!["P3".to_string()]],
+    };
+    let mut rows = vec![
+        row(b"TLDEAGHSK", "P1", TT),
+        row(b"TLDEAGNSK", "XXX_P1", TD),
+        row(b"GGGGYYFK", "XXX_P4", TD),
+    ];
+    let proteins = [
+        ("P1", b"MKTLDEAGHSKR".as_slice()),
+        ("P3", b"MKAAAAWWWKR".as_slice()),
+        ("P4", b"MKGGGGYYYKR".as_slice()),
+        ("P5", b"MKGGGGYYWKR".as_slice()),
+    ];
+    let n = flag_ambiguous(
+        &mut rows,
+        |p, cap| Ok(crate::xl::ambiguity::near_copies_in(proteins, p, cap)),
+        |a| search::decoy::target_accession(a, "XXX_", None),
+        "the test proteins",
+        "xl",
+    )
+    .unwrap();
+    assert_eq!(n, 1);
+    let links: Vec<LinkClass> = rows.iter().map(|r| r.link).collect();
+    assert_eq!(
+        links,
+        [Inter, Inter, InterAmbiguous],
+        "P5 is another protein with a copy of the decoy of P4"
+    );
 }
 
 #[test]
@@ -566,6 +610,7 @@ fn an_unlisted_near_copy_is_found_when_a_side_lists_more_proteins_than_the_cap()
                 cap,
             ))
         },
+        |a| a,
         "the test proteins",
         "xl",
     )

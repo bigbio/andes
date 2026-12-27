@@ -175,8 +175,34 @@ fn by_ions_and_peak_removal() {
         isolation_target_mz: None,
         mobility_window: None,
     };
-    let kept = without_peaks(&spec, &ions, 0.01);
+    let kept = without_peaks(&spec, &ions, model::Tolerance::Da(0.01));
     assert_eq!(kept.peaks, vec![(500.0, 2.0)]);
+}
+
+/// The two peaks 0.1 Da from an ion of the partner are other ions on a high-resolution scan and
+/// the partner's own on a low-resolution one.
+#[test]
+fn a_partners_peaks_are_removed_within_the_tolerance_of_the_scans() {
+    let spec = Spectrum {
+        title: "t".into(),
+        precursor_mz: 0.0,
+        precursor_intensity: None,
+        precursor_charge: Some(3),
+        rt_seconds: None,
+        scan: None,
+        peaks: vec![(499.9, 1.0), (500.005, 2.0), (500.1, 3.0), (700.0, 4.0)],
+        activation_method: None,
+        isolation_lower_offset: None,
+        isolation_upper_offset: None,
+        isolation_target_mz: None,
+        mobility_window: None,
+    };
+    let kept = |tolerance| without_peaks(&spec, &[500.0], tolerance).peaks;
+    assert_eq!(
+        kept(model::Tolerance::Ppm(20.0)),
+        [(499.9, 1.0), (500.1, 3.0), (700.0, 4.0)]
+    );
+    assert_eq!(kept(model::Tolerance::Da(0.5)), [(700.0, 4.0)]);
 }
 
 #[test]

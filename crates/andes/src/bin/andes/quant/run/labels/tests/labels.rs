@@ -1,8 +1,11 @@
 //! Tests of labelled-pair quantification of a run.
 
-use super::fit::{decoy_probes, fit_at_identified_profile, fit_folded, learn_width, probe_of};
+use super::fit::{
+    decoy_probes, fit_at_identified_profile, fit_folded, fit_identified, learn_width, probe_of,
+    q_at, seed_of,
+};
 use super::hits::{heavy_proline_delta, labelled, satellite_on_another_channel, ChannelHit, Group};
-use super::proteins::{protein_ratio_tsv, protein_ratios};
+use super::proteins::{protein_of, protein_ratio_tsv, protein_ratios};
 use super::settings::{max_label_sites, search_label_mods};
 use quant::label::{ChannelEnvelope, LabelSpec};
 use quant::Ms1RunIndex;
@@ -139,6 +142,22 @@ fn missing_channel_scores_like_its_decoys_next_to_an_interferer() {
     let ((target, _), _) = fit_at_identified_profile(&at_heavy, &g, &probe, &ids, &params).unwrap();
     assert!((target.t0 - 100.0).abs() < 0.5, "apex {}", target.t0);
 
+    let alone = run(900.0);
+    let (undisturbed, _) = fit_folded(&alone, &g, &probe, &params).unwrap();
+    let ((read, _), pinned) = fit_identified(&at_heavy, &g, probe.clone(), &ids, &params).unwrap();
+    let share = |q: f64| q / undisturbed.channels[0].quantity;
+    assert!(
+        (share(read.channels[0].quantity) - 1.0).abs() < 0.02,
+        "the light channel reads {} of its quantity",
+        share(read.channels[0].quantity)
+    );
+    assert!(
+        share(free.channels[0].quantity) < 0.9,
+        "the free fit is pulled away: {}",
+        share(free.channels[0].quantity)
+    );
+    assert!(pinned.pinned);
+
     let at_decoy = run(decoy_mz);
     let (_, pinned) = fit_at_identified_profile(&at_decoy, &g, &probe, &ids, &params).unwrap();
     let dp = decoy_probes(&g, &pinned, &[1], 10.0, 7, 1).remove(0);
@@ -161,6 +180,24 @@ fn missing_channel_scores_like_its_decoys_next_to_an_interferer() {
     );
     let (r, _) = log2_ratio(&target.channels[0], &decoy.channels[0]).unwrap();
     assert!(r.abs() < 0.02, "{r}");
+}
+
+#[test]
+fn the_decoy_seed_of_a_group_follows_the_name_of_its_run() {
+    assert_eq!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDEK", "run_a"));
+    assert_ne!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDEK", "run_b"));
+    assert_ne!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDER", "run_a"));
+}
+
+#[test]
+fn a_transfer_below_every_target_does_not_take_the_lowest_targets_q_value() {
+    let steps = [(9.0, 0.001), (5.0, 0.004), (3.0, 0.01)];
+    assert_eq!(q_at(&steps, 10.0), 0.001);
+    assert_eq!(q_at(&steps, 5.0), 0.004);
+    assert_eq!(q_at(&steps, 4.0), 0.004);
+    assert_eq!(q_at(&steps, 3.0), 0.01);
+    assert_eq!(q_at(&steps, 2.9), 1.0);
+    assert_eq!(q_at(&[], 5.0), 1.0);
 }
 
 #[test]
@@ -396,9 +433,86 @@ fn terminal_mod_leaves_the_residue_label_site() {
     assert!((light.light_mass - heavy.light_mass).abs() < 1e-6);
 }
 
+/// `sequence` at a peptide N-terminus with `modification` on its first residue.
+fn starting_with(sequence: &[u8], modification: model::Modification) -> Candidate {
+    let mut residues: Vec<model::AminoAcid> = sequence
+        .iter()
+        .map(|&r| model::AminoAcid::standard(r).unwrap())
+        .collect();
+    residues[0] = residues[0]
+        .clone()
+        .with_mod(model::modification::leak_mod(modification));
+    Candidate {
+        peptide: model::Peptide::new(residues, b'K', b'A'),
+        protein_index: 0,
+        start_offset_in_protein: 0,
+        is_decoy: false,
+        is_protein_n_term: false,
+        is_protein_c_term: false,
+    }
+}
+
 #[test]
-fn protein_ratio_is_the_median_of_peptide_medians() {
-    let row = |pep: &str, z: u8, v: f64, status: &str| output::LabelRow {
+fn an_n_terminal_label_on_a_side_chain_modified_lysine_is_the_n_terminal_label() {
+    use model::modification::{leak_mod, ModLocation, Modification, ResidueSpec};
+    let spec = LabelSpec::parse("dimethyl2").unwrap();
+    for channel in 0..2 {
+        let label = spec.channels[channel].label_at(Site::NTerm).unwrap();
+        let parts = vec![
+            leak_mod(Modification::new(
+                "Acetyl".to_string(),
+                42.010565,
+                ResidueSpec::Specific(b'K'),
+                ModLocation::Anywhere,
+                false,
+            )),
+            leak_mod(Modification::new(
+                label.name.clone(),
+                label.delta,
+                ResidueSpec::Wildcard,
+                ModLocation::NTerm,
+                false,
+            )),
+        ];
+        let stacked = Modification {
+            parts,
+            ..Modification::new(
+                format!("Acetyl+{}", label.name),
+                42.010565 + label.delta,
+                ResidueSpec::Specific(b'K'),
+                ModLocation::NTerm,
+                false,
+            )
+        };
+        let hit = labelled(&starting_with(b"KPEPTIDER", stacked), &spec)
+            .unwrap_or_else(|| panic!("channel {channel}: no labelled hit"));
+        assert_eq!(hit.channel, channel);
+        assert_eq!(hit.instances, [Site::NTerm]);
+        assert_eq!(hit.key, "K[Acetyl]PEPTIDER");
+    }
+}
+
+#[test]
+fn a_dimethylated_first_arginine_is_not_an_n_terminal_label() {
+    use model::modification::{ModLocation, Modification, ResidueSpec};
+    let spec = LabelSpec::parse("dimethyl2").unwrap();
+    let label = spec.channels[0].label_at(Site::NTerm).unwrap();
+    let on_arginine = Modification::new(
+        label.name.clone(),
+        label.delta,
+        ResidueSpec::Specific(b'R'),
+        ModLocation::Anywhere,
+        false,
+    );
+    assert!(
+        labelled(&starting_with(b"RPEPTIDER", on_arginine), &spec).is_none(),
+        "the peptide's N-terminus carries no label"
+    );
+}
+
+/// The heavy channel of the peptide `pep` of protein P1 at log2 ratio `v`.
+fn ratio_row(pep: &str, z: u8, v: f64, status: &str) -> output::LabelRow {
+    output::LabelRow {
         run: "r".into(),
         peptide: pep.into(),
         sequence: pep.into(),
@@ -433,20 +547,79 @@ fn protein_ratio_is_the_median_of_peptide_medians() {
         log2_ratio_normalized: Some(v - 0.5),
         converted_fraction: None,
         trace_quantity: 0.0,
+    }
+}
+
+#[test]
+fn a_protein_whose_group_fails_the_protein_fdr_has_no_ratio() {
+    let group = |id: usize, lead: &str, q_value: f64| output::protein::inference::ProteinGroup {
+        id,
+        lead: lead.into(),
+        families: vec![lead.into()],
+        accessions: vec![lead.into()],
+        peptides: 2,
+        unique: 2,
+        razor: 0,
+        psms: 2,
+        score: 1.0,
+        q_value,
+        subsumed: Vec::new(),
+        peptides_per_accession: Vec::new(),
+        is_decoy: false,
     };
+    let inf = output::Inference {
+        groups: vec![group(0, "P1", 0.001), group(1, "P2", 0.2)],
+        peptide_group: [("AAK", 0), ("CCK", 0), ("DDK", 1), ("EEK", 1)]
+            .map(|(p, g)| (p.to_string(), g))
+            .into(),
+        ..Default::default()
+    };
+    let groups = crate::quant::ProteinGroups {
+        inf: &inf,
+        max_q: 0.01,
+    };
+    let rows = [
+        ("AAK", "P1"),
+        ("CCK", "P1"),
+        ("DDK", "P2"),
+        ("EEK", "P2"),
+        ("FFK", "P2"),
+        ("GGK", "P2"),
+    ]
+    .map(|(peptide, protein)| output::LabelRow {
+        proteins: vec![protein.to_string()],
+        ..ratio_row(peptide, 2, 1.0, "identified")
+    });
+    let leads = |groups: Option<&crate::quant::ProteinGroups<'_>>| -> Vec<(String, usize)> {
+        protein_ratios(&rows, |s| protein_of(groups, s), 2)
+            .into_iter()
+            .map(|r| (r.lead, r.ratio_count))
+            .collect()
+    };
+    assert_eq!(leads(Some(&groups)), [("P1".to_string(), 2)]);
+    assert_eq!(
+        leads(None),
+        [("P1".to_string(), 2), ("P2".to_string(), 4)],
+        "without inference every peptide counts for its accessions"
+    );
+}
+
+#[test]
+fn protein_ratio_is_the_median_of_peptide_medians() {
+    let row = ratio_row;
     let rows = vec![
         row("A", 2, 0.5, "identified"),
         row("A", 3, 1.5, "identified"),
         row("B", 2, 3.0, "match_channel"),
         row("C", 2, -1.0, "identified"),
     ];
-    let r = protein_ratios(&rows, |_| None, 2);
+    let r = protein_ratios(&rows, |s| protein_of(None, s), 2);
     assert_eq!(r.len(), 1);
     assert_eq!(r[0].ratio_count, 3);
     assert_eq!(r[0].inferred_count, 1);
     assert!((r[0].log2_ratio - 1.0).abs() < 1e-12);
     assert!((r[0].log2_ratio_normalized.unwrap() - 0.5).abs() < 1e-12);
-    assert!(protein_ratios(&rows[3..], |_| None, 2).is_empty());
+    assert!(protein_ratios(&rows[3..], |s| protein_of(None, s), 2).is_empty());
     let tsv = protein_ratio_tsv(&r);
     assert!(tsv
         .lines()

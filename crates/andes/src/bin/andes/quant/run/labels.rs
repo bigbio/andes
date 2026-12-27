@@ -22,14 +22,16 @@ use search::candidates::Candidate;
 
 use super::{faims_groups, group_of, peptidoform_of, Hit, QuantCollector};
 use fit::{
-    decoy_probes, fit_at_identified_profile, fit_folded, group_score, learn_shifts, learn_width,
-    probe_of, seed_of, Fitted, Scales, MIN_NORM_RATIOS, MIN_WIDTH_FITS, MIN_WIDTH_LLR, N_DECOYS,
+    decoy_probes, fit_folded, fit_identified, group_score, learn_shifts, learn_width, probe_of,
+    q_at, seed_of, Fitted, Scales, MIN_NORM_RATIOS, MIN_WIDTH_FITS, MIN_WIDTH_LLR, N_DECOYS,
     N_TRANSFER_DECOYS,
 };
 use hits::{
     heavy_proline_delta, labelled, satellite_on_another_channel, ChannelHit, Group, RunSeries,
 };
-pub(super) use proteins::{protein_ratio_tsv, protein_ratios, MIN_RATIO_COUNT};
+pub(super) use proteins::{
+    protein_of, protein_ratio_tsv, protein_ratios, ProteinOf, MIN_RATIO_COUNT,
+};
 pub(crate) use settings::{max_label_sites, search_label_mods, LabelSettings};
 
 type Metadata = Vec<(String, String)>;
@@ -667,25 +669,10 @@ fn fit_run(
                 let t_hat = best.1.rt - shifts[best.0];
                 let probe = probe_of(g, t_hat, s, w, &shifts);
                 let missing: Vec<usize> = (0..n_ch).filter(|&c| chans[c].is_none()).collect();
-                let ((fit, converted), probe) = if missing.is_empty() {
-                    (fit_folded(ms1, g, &probe, fit_params)?, probe)
-                } else {
-                    let ((mut fit, conv), pinned) =
-                        fit_at_identified_profile(ms1, g, &probe, chans, fit_params)?;
-                    if let Some((free, _)) = fit_folded(ms1, g, &probe, fit_params) {
-                        let hits = chans.iter();
-                        for ((ch, f), hit) in fit.channels.iter_mut().zip(&free.channels).zip(hits)
-                        {
-                            if hit.is_some() {
-                                *ch = f.clone();
-                            }
-                        }
-                    }
-                    ((fit, conv), pinned)
-                };
+                let ((fit, converted), probe) = fit_identified(ms1, g, probe, chans, fit_params)?;
                 let mut decoy_scores = vec![Vec::new(); n_ch];
                 if !missing.is_empty() {
-                    let seed = seed_of(&g.key, run_idx);
+                    let seed = seed_of(&g.key, &run.stem);
                     for dp in decoy_probes(g, &probe, &missing, tol, seed, N_DECOYS) {
                         let df = fit_folded(ms1, g, &dp, fit_params).map(|x| x.0);
                         for &c in &missing {
@@ -1054,7 +1041,7 @@ fn transfer(
                     &probe,
                     &all,
                     fit_params.tol_ppm,
-                    seed_of(&g.key, run_idx),
+                    seed_of(&g.key, &run.stem),
                     N_TRANSFER_DECOYS,
                 )
                 .iter()
@@ -1092,16 +1079,11 @@ fn transfer(
     let q = weighted_qvalues(&scored);
     let mut steps: Vec<(f64, f64)> = target_rows.iter().map(|&r| (scored[r].0, q[r])).collect();
     steps.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let q_at = |score: f64| -> f64 {
-        steps
-            .iter()
-            .take_while(|(s, _)| *s >= score)
-            .last()
-            .or(steps.first())
-            .map_or(1.0, |x| x.1)
-    };
     let accepted_targets = target_rows.iter().filter(|&&r| q[r] <= fdr).count();
-    let accepted_identity = identity_scores.iter().filter(|&&s| q_at(s) <= fdr).count();
+    let accepted_identity = identity_scores
+        .iter()
+        .filter(|&&s| q_at(&steps, s) <= fdr)
+        .count();
     let identity_rate = accepted_identity as f64 / accepted_targets.max(1) as f64;
     let mut kept = Vec::new();
     for (k, mut f) in out.into_iter().enumerate() {

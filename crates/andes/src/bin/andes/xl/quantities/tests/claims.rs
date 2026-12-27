@@ -28,6 +28,7 @@ fn row(group: usize, evidence: Evidence, apex_s: f64, score: f32, off_s: f64) ->
             rt: apex_s - off_s,
             sd_s: 5.0,
             window_s: 40.0,
+            voltage: None,
         },
         scan: 0,
         csm_score: 1.0,

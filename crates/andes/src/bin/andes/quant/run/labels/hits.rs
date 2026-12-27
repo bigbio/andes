@@ -1,6 +1,7 @@
 //! Labelled hits: identified PSMs assigned to a label channel, grouped per peptide and charge,
 //! with the checks for heavy proline and satellites on another channel.
 
+use model::modification::{ModLocation, Modification};
 use quant::label::{ChannelEnvelope, LabelSpec, Site};
 use quant::Ms1RunIndex;
 use search::candidates::Candidate;
@@ -15,6 +16,31 @@ pub(super) struct LabelledHit {
     pub(super) residues: Vec<(u8, f64)>,
 }
 
+/// The modifications `m` of one residue by name, each with where it sits: the components of a
+/// stacked modification, else the names joined in its own, the last of which is at the terminus
+/// of a terminal one.
+fn placed(m: &Modification) -> Vec<(&str, ModLocation)> {
+    if !m.parts.is_empty() {
+        return m
+            .parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.location))
+            .collect();
+    }
+    let mut names: Vec<(&str, ModLocation)> = m
+        .name
+        .split('+')
+        .map(|name| (name, ModLocation::Anywhere))
+        .collect();
+    if let Some(last) = names.last_mut() {
+        last.1 = m.location;
+    }
+    names
+}
+
+/// The channel of an identified peptide under `spec`, from its labels: one on a side chain labels
+/// its residue, one at the N-terminus the N-terminus. `None` when it carries labels of two
+/// channels, or a label at some of its label sites only.
 pub(super) fn labelled(cand: &Candidate, spec: &LabelSpec) -> Option<LabelledHit> {
     let res = &cand.peptide.residues;
     let mut channel: Option<usize> = None;
@@ -32,15 +58,14 @@ pub(super) fn labelled(cand: &Candidate, spec: &LabelSpec) -> Option<LabelledHit
         let mut used: Vec<Site> = Vec::new();
         if let Some(m) = aa.mod_ {
             let mut label_delta = 0.0;
-            let n_parts = m.name.split('+').count();
-            for (k, part) in m.name.split('+').enumerate() {
-                let terminal =
-                    m.location != model::modification::ModLocation::Anywhere && k + 1 == n_parts;
-                let site = [Site::Residue(aa.residue), Site::NTerm]
-                    .into_iter()
-                    .filter(|s| *s != Site::NTerm || i == 0)
-                    .filter(|s| !used.contains(s))
-                    .find(|s| spec.channel_of_label(*s, part).is_some());
+            for (part, location) in placed(m) {
+                let terminal = location != ModLocation::Anywhere;
+                let site = match location {
+                    ModLocation::Anywhere => Some(Site::Residue(aa.residue)),
+                    ModLocation::NTerm | ModLocation::ProtNTerm if i == 0 => Some(Site::NTerm),
+                    _ => None,
+                }
+                .filter(|s| !used.contains(s) && spec.channel_of_label(*s, part).is_some());
                 match site {
                     Some(s) => {
                         let c = spec.channel_of_label(s, part)?;

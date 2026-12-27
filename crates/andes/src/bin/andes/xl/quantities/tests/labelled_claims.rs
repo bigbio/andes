@@ -99,6 +99,7 @@ fn isomers(f: &Family, elutions: &[Elution]) -> (Library, Ms1RunIndex, Matched) 
             score: 1.0,
             site_margin: f64::INFINITY,
             channel: e.channel,
+            voltage: None,
         })
         .collect();
     matches.sort_by(|a, b| a.rt.total_cmp(&b.rt).then(a.scan.cmp(&b.scan)));
@@ -125,6 +126,7 @@ fn isomers(f: &Family, elutions: &[Elution]) -> (Library, Ms1RunIndex, Matched) 
                 rt: m.rt,
                 sd_s: ELUTION_SD_S,
                 window_s: ROW_WINDOW_S,
+                voltage: None,
             })
             .collect(),
         features: lib

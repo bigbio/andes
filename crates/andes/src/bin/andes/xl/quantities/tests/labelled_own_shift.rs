@@ -44,6 +44,7 @@ fn measured_run(
                 rt: m.rt,
                 sd_s: PEAK_SD_S,
                 window_s: ROW_WINDOW_S,
+                voltage: None,
             })
             .collect(),
         features,
@@ -473,6 +474,7 @@ fn heavy_beside_its_own_shift(f: &Family) -> Beside {
                 rt: m.rt,
                 sd_s: scale.sd_s,
                 window_s: ROW_WINDOW_S,
+                voltage: None,
             })
             .collect(),
         features: lib

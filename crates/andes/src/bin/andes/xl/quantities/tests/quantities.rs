@@ -41,6 +41,7 @@ fn spot(evidence: Evidence, ion: usize, run: usize) -> Spot {
         rt: 100.0,
         sd_s: 5.0,
         window_s: 40.0,
+        voltage: None,
     }
 }
 
@@ -168,6 +169,7 @@ fn one_ion() -> (Library, Matched) {
         score,
         site_margin: f64::INFINITY,
         channel: 0,
+        voltage: None,
     };
     let lib = Library {
         pairs: vec![Pair {
@@ -280,6 +282,7 @@ fn three_runs(
                     score: 1.0,
                     site_margin: f64::INFINITY,
                     channel: 0,
+                    voltage: None,
                 })
             })
             .collect(),

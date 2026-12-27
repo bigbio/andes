@@ -38,7 +38,8 @@ use hits::{
     select_hits, select_rank1, sole_protein, Hit,
 };
 pub(crate) use labels::LabelSettings;
-use lfq::{competition_pairs, faims_groups, group_of, lfq_target, max_apex_of, quantify_targets};
+pub(crate) use lfq::faims_groups;
+use lfq::{competition_pairs, group_of, lfq_target, max_apex_of, quantify_targets};
 use ms1::Ms1Cache;
 pub(crate) use scans::{check_unique_stems, check_unique_xl_stems, run_stem};
 use scans::{covers_reporters, isolation_window_record, median_f32, native_id, survey_scan};
@@ -125,17 +126,31 @@ fn quantify_label(
     }
     let ratios = labels::protein_ratios(
         &rows,
-        |seq| {
-            let pg = groups?;
-            match pg.inf.group_at(seq, pg.max_q) {
-                output::protein::inference::GroupAt::Group { group, .. } => {
-                    Some((group.accessions.join(";"), group.lead.clone()))
-                }
-                _ => None,
-            }
-        },
+        |seq| labels::protein_of(groups, seq),
         labels::MIN_RATIO_COUNT,
     );
+    if let Some(pg) = groups {
+        let left_out: HashSet<&str> = rows
+            .iter()
+            .filter(|r| r.log2_ratio.is_some())
+            .filter(|r| {
+                matches!(
+                    labels::protein_of(groups, &r.sequence),
+                    labels::ProteinOf::Neither
+                )
+            })
+            .map(|r| r.peptide.as_str())
+            .collect();
+        if !left_out.is_empty() {
+            log::info!(
+                target: "quant",
+                "{} peptides with a label ratio are in no protein group at protein q<={} and count \
+                 for no protein ratio",
+                left_out.len(),
+                pg.max_q
+            );
+        }
+    }
     let ppath = dir.join(format!("{stem}.label_proteins.tsv"));
     std::fs::write(&ppath, labels::protein_ratio_tsv(&ratios))
         .map_err(|e| format!("write {}: {e}", ppath.display()))?;

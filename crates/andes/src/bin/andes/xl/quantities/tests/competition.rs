@@ -183,6 +183,7 @@ fn transfer(run: usize, q: Option<f64>, measured: bool) -> Row {
             rt: 100.0,
             sd_s: 5.0,
             window_s: 40.0,
+            voltage: None,
         },
         scan: 0,
         csm_score: 0.0,

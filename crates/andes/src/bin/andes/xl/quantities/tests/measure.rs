@@ -50,9 +50,9 @@ fn library() -> Library {
     }
 }
 
-/// A run of 600 s with the ion eluting at each of `apexes`.
-fn run(apexes: &[f64]) -> Ms1RunIndex {
-    let scans = (0..(600.0 / STEP_S) as usize)
+/// The scans of a run of 600 s with the ion eluting at each of `apexes`.
+fn scans(apexes: &[f64]) -> Vec<Ms1Scan> {
+    (0..(600.0 / STEP_S) as usize)
         .map(|i| {
             let rt = i as f64 * STEP_S;
             let g: f64 = apexes
@@ -74,8 +74,12 @@ fn run(apexes: &[f64]) -> Ms1RunIndex {
                 ..Ms1Scan::default()
             }
         })
-        .collect();
-    Ms1RunIndex::new(scans)
+        .collect()
+}
+
+/// A run of `scans(apexes)`.
+fn run(apexes: &[f64]) -> Ms1RunIndex {
+    Ms1RunIndex::new(scans(apexes))
 }
 
 fn spot(evidence: Evidence, ion: usize, run: usize, rt: f64) -> Spot {
@@ -86,6 +90,7 @@ fn spot(evidence: Evidence, ion: usize, run: usize, rt: f64) -> Spot {
         rt,
         sd_s: 0.0,
         window_s: 0.0,
+        voltage: None,
     }
 }
 
@@ -135,9 +140,14 @@ fn censored_run(apexes: &[f64]) -> Ms1RunIndex {
     Ms1RunIndex::new(scans)
 }
 
+/// `targets` of spectra without a FAIMS voltage.
+fn unvoltaged(targets: &[LfqTarget]) -> Vec<(Option<f32>, LfqTarget)> {
+    targets.iter().map(|t| (None, t.clone())).collect()
+}
+
 /// The peak scale of a run from its own matches alone.
 fn peak_scale(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> Option<PeakScale> {
-    run_shape(ms1, targets, settings)?.scale(None)
+    run_shape(ms1, &unvoltaged(targets), settings)?.scale(None)
 }
 
 #[test]
@@ -178,9 +188,10 @@ fn a_run_with_too_few_matches_takes_the_scale_of_all_runs_together() {
         .iter()
         .map(|&a| target_of(MONO, CHARGE, &WIDE, 1.0, a + 3.0))
         .collect();
-    let rich = run_shape(&censored_run(&apexes), &targets, &settings()).expect("shape");
+    let rich =
+        run_shape(&censored_run(&apexes), &unvoltaged(&targets), &settings()).expect("shape");
     let poor_run = censored_run(&apexes[..1]);
-    let poor = run_shape(&poor_run, &targets[..1], &settings()).expect("shape");
+    let poor = run_shape(&poor_run, &unvoltaged(&targets[..1]), &settings()).expect("shape");
     assert!(poor.sd_s.is_some() && poor.counts.fit().is_none());
     assert_eq!(poor.scale(None), None, "too few isotopes near the limit");
     let together = pooled([&rich, &poor].into_iter());
@@ -253,13 +264,14 @@ fn a_transfer_is_looked_for_within_the_prediction_error_and_a_peak_width() {
         run: 2,
         rt: 1234.0,
         sd_s: 4.0,
+        donor: 0,
     };
-    let s = transfer_spot(&t, scale);
+    let s = transfer_spot(&t, None, scale);
     assert_eq!((s.ion, s.run, s.evidence), (7, 2, Evidence::Transferred));
     assert_eq!(s.rt, 1234.0);
     assert!((s.sd_s - 5.0).abs() < 1e-12);
     assert!((s.window_s - (4.0 * 5.0 + 4.0 * 3.0)).abs() < 1e-9);
-    let exact = transfer_spot(&Transfer { sd_s: 0.0, ..t }, scale);
+    let exact = transfer_spot(&Transfer { sd_s: 0.0, ..t }, None, scale);
     assert!(
         (exact.sd_s - 3.0).abs() < 1e-12,
         "the apex of another charge in the run"
@@ -316,10 +328,64 @@ fn a_spot_is_measured_at_its_peak_and_its_decoy_finds_nothing() {
             run: 0,
             rt: 400.0,
             sd_s: 3.0,
+            donor: 0,
         },
+        None,
         SCALE,
     );
     assert_eq!(measure_spot(&ms1, &lib, &far, 0, &s, SCALE), (None, None));
+}
+
+#[test]
+fn a_spot_is_measured_in_the_scans_of_its_faims_voltage() {
+    let interleaved: Vec<Ms1Scan> = scans(&[100.0])
+        .into_iter()
+        .flat_map(|mut scan| {
+            scan.faims_cv = Some(-45.0);
+            let other = Ms1Scan {
+                rt: scan.rt + 0.5 * STEP_S,
+                peaks: (0..40).map(|j| (300.0 + f64::from(j), CUT)).collect(),
+                faims_cv: Some(-60.0),
+                ..Ms1Scan::default()
+            };
+            [scan, other]
+        })
+        .collect();
+    let lib = library();
+    let s = settings();
+    let (sd, window) = match_prior(&s, SCALE);
+    let mut id = spot(Evidence::Identified, 0, 0, 94.0);
+    (id.sd_s, id.window_s, id.voltage) = (sd, window, Some(-45.0));
+    let expected = 1e6 * PEAK_SD_S * (2.0 * std::f64::consts::PI).sqrt() / 0.9;
+
+    let together = Ms1RunIndex::new(interleaved.clone());
+    let area = measure_spot(&together, &lib, &id, 0, &s, SCALE)
+        .0
+        .map_or(0.0, |f| f.area);
+    assert!(
+        area < 0.9 * expected,
+        "the scans of the other voltage hold no signal of the ion: {area} vs {expected}"
+    );
+
+    let split = Voltages::of(Ms1RunIndex::new(interleaved));
+    let feature = measure_spot(&split, &lib, &id, 0, &s, SCALE)
+        .0
+        .expect("feature");
+    assert!((feature.apex_rt - 100.0).abs() <= 1.0, "{feature:?}");
+    assert!(
+        (feature.area - expected).abs() / expected < 0.03,
+        "{} vs {expected}",
+        feature.area
+    );
+
+    id.voltage = Some(-60.0);
+    assert_eq!(measure_spot(&split, &lib, &id, 0, &s, SCALE).0, None);
+    id.voltage = Some(-75.0);
+    assert_eq!(
+        measure_spot(&split, &lib, &id, 0, &s, SCALE),
+        (None, None),
+        "the run has no scans at this voltage"
+    );
 }
 
 #[test]
@@ -420,7 +486,7 @@ fn a_linear_anchor_enters_with_the_apex_of_its_largest_feature() {
     let ms1 = run(&[100.0]);
     let anchor = |rts: &[f64], mono_mz: f64| LinearAnchor {
         key: (1, CHARGE),
-        rts: rts.to_vec(),
+        rts: rts.iter().map(|&rt| (rt, None)).collect(),
         mono_mz,
         charge: CHARGE,
         envelope: ENVELOPE.to_vec(),
@@ -463,7 +529,7 @@ fn a_linear_anchor_matched_on_a_tail_and_at_its_peak_is_anchored_at_the_peak() {
     let ms1 = Ms1RunIndex::new(scans);
     let anchor = LinearAnchor {
         key: (1, CHARGE),
-        rts: vec![703.0, 296.0],
+        rts: vec![(703.0, None), (296.0, None)],
         mono_mz: MONO,
         charge: CHARGE,
         envelope: ENVELOPE.to_vec(),

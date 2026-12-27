@@ -418,7 +418,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
     let z = rt_z_scores(ctx, &ids, &id_pos, r16);
     let (k, k_learned) = learn_rt_multiplier(&z);
 
-    let by_ident = positions_by_ident(&ids, &id_pos);
+    let by_ident = positions_by_ident(&ids, &id_pos, &corrected);
     let tau = ctx.p.wrong_log2 * std::f64::consts::SQRT_2;
     let view = RunScans {
         ctx,
@@ -748,14 +748,19 @@ fn rt_z_scores(ctx: &Ctx<'_>, ids: &[IdRow], id_pos: &[Option<usize>], r16: u16)
     z
 }
 
-/// The distinct scan positions of each identified peptidoform key.
+/// The distinct positions of each identified peptidoform key's scans that have a reporter signal
+/// in `corrected`.
 fn positions_by_ident<'i>(
     ids: &'i [IdRow],
     id_pos: &[Option<usize>],
+    corrected: &[Vec<f32>],
 ) -> HashMap<&'i str, Vec<usize>> {
     let mut by_ident: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, p) in ids.iter().zip(id_pos) {
-        if let Some(p) = p {
+        if let Some(p) = p
+            .as_ref()
+            .filter(|&&p| corrected[p].iter().any(|&x| x > 0.0))
+        {
             let v = by_ident.entry(i.key.as_str()).or_default();
             if !v.contains(p) {
                 v.push(*p);
@@ -1398,6 +1403,24 @@ pub(crate) mod tests {
         assert!(!rows.is_empty());
         let taken = rows.iter().filter(|r| without.contains(&r.spec_key));
         assert_eq!(taken.count(), 0, "of {} transfers", rows.len());
+    }
+
+    #[test]
+    fn a_scan_without_reporters_is_no_reference_for_its_siblings() {
+        let ids: Vec<IdRow> = (0..4)
+            .map(|i| IdRow {
+                key: "PEPTIDEK/2".into(),
+                peptidoform: "PEPTIDEK".into(),
+                charge: 2,
+                mz: 500.0,
+                rt: 100.0 + f64::from(i),
+                spec_id: i.to_string(),
+                score: 1.0,
+            })
+            .collect();
+        let corrected = [vec![1.0; 11], vec![], vec![0.0; 11], vec![2.0; 11]];
+        let positions = positions_by_ident(&ids, &[Some(0), Some(1), Some(2), Some(3)], &corrected);
+        assert_eq!(positions["PEPTIDEK/2"], [0, 3]);
     }
 
     #[test]

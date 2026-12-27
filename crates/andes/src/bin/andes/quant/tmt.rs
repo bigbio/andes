@@ -392,7 +392,8 @@ pub(crate) fn run_design(
         )
     })?;
     let mut out: Vec<Option<(String, &'static str)>> = vec![None; channels.len()];
-    let six_plex = r.channels.keys().all(|c| !c.ends_with(['N', 'C']));
+    let six = Plex::Tmt6.channels();
+    let six_plex = r.channels.keys().all(|c| six.iter().any(|k| k.name == c));
     for (name, ChannelSample { sample, role }) in &r.channels {
         let i = channel_place(plex, name, six_plex).ok_or_else(|| {
             format!(
@@ -1355,6 +1356,19 @@ mod tests {
             let i = Plex::Tmt11.channels().iter().position(|k| k.mz == c.mz);
             let sample = (format!("S{}", c.name), "sample");
             assert_eq!(cols.channels[i.unwrap()], Some(sample), "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn a_channel_that_six_plex_does_not_have_makes_plain_names_the_n_forms() {
+        let sheet = "source name\tcomment[label]\tcomment[data file]\n\
+                     S1\tTMT128\tr.raw\nS2\tTMT132\tr.raw";
+        let d = crate::sdrf::parse_isobaric_design(sheet).unwrap();
+        let cols = run_design(Some(&d), "r", Plex::Tmt16).unwrap();
+        for (name, sample) in [("128N", "S1"), ("132N", "S2")] {
+            let i = Plex::Tmt16.channels().iter().position(|c| c.name == name);
+            let found = &cols.channels[i.unwrap()];
+            assert_eq!(found, &Some((sample.to_string(), "sample")), "{name}");
         }
     }
 }

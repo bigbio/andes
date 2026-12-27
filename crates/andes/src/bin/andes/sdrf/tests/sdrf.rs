@@ -790,3 +790,79 @@ fn dia_sub_methods_are_dia() {
     }
     assert_eq!(acquisition_of("DDA").unwrap(), Some(Acquisition::Dda));
 }
+
+fn with_modification_cells(cells: [&str; 2]) -> String {
+    sdrf(
+        H,
+        &[&["s1", "a.raw", "label free sample", "NT=Trypsin", cells[0], cells[1], "", "", ""]],
+    )
+}
+
+#[test]
+fn unknown_modifications_leave_the_defaults() {
+    for cells in [
+        ["not available", "not available"],
+        ["Not Available", ""],
+        ["", ""],
+        ["not available", "not applicable"],
+    ] {
+        let s = parse(&with_modification_cells(cells), Path::new(".")).unwrap();
+        assert_eq!((s.fixed_mods, s.variable_mods), (None, None), "{cells:?}");
+    }
+}
+
+#[test]
+fn modifications_that_do_not_apply_are_searched_as_none() {
+    for cells in [["not applicable", "not applicable"], ["not applicable", ""]] {
+        let s = parse(&with_modification_cells(cells), Path::new(".")).unwrap();
+        assert_eq!(
+            (s.fixed_mods, s.variable_mods),
+            (Some(vec![]), Some(vec![])),
+            "{cells:?}"
+        );
+    }
+}
+
+#[test]
+fn one_listed_modification_makes_the_lists_complete() {
+    let phospho = "NT=Phospho;TA=S,T,Y;MT=Variable;PP=Anywhere";
+    let s = parse(
+        &with_modification_cells([phospho, "not available"]),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(s.fixed_mods, Some(vec![]));
+    assert_eq!(s.variable_mods, Some(vec!["Phospho (STY)".to_string()]));
+}
+
+#[test]
+fn unknown_modifications_are_a_group_of_their_own_and_warn() {
+    use clap::{CommandFactory, FromArgMatches};
+    let row = |file: &'static str, cell: &'static str| {
+        ["s", file, "label free sample", "NT=Trypsin", cell, "", "", "", ""]
+    };
+    let (unknown, none) = (row("a.raw", "not available"), row("b.raw", "not applicable"));
+    let t = sdrf(H, &[&unknown, &none]);
+    let groups = split(&t, Path::new(".")).unwrap();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].fixed_mods, None);
+    assert_eq!(groups[1].fixed_mods, Some(vec![]));
+    let e = parse(&t, Path::new(".")).unwrap_err();
+    assert!(e.contains("not available") && e.contains("(none)"), "{e}");
+
+    let base = [
+        "andes", "--spectrum", "a.raw", "--database", "y", "--output-pin", "o",
+    ];
+    let lines = |s: &SdrfSettings| {
+        let m = crate::TopCli::command().try_get_matches_from(base).unwrap();
+        let mut a = crate::SearchArgs::from_arg_matches(&m).unwrap();
+        apply(s, &mut a, &m, &mut ParamSources::default()).unwrap()
+    };
+    let warned = |s: &SdrfSettings| {
+        lines(s)
+            .iter()
+            .any(|l| l.starts_with("WARN") && l.contains("default modifications"))
+    };
+    assert!(warned(&groups[0]), "{:?}", lines(&groups[0]));
+    assert!(!warned(&groups[1]), "{:?}", lines(&groups[1]));
+}

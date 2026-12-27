@@ -1759,7 +1759,7 @@ config file).
 |---|---|
 | `comment[data file]` | `--spectrum`: the files, looked up in the SDRF's directory; `--spectrum` on the command line or in the config replaces them |
 | `comment[cleavage agent details]` (each such column) | `--enzyme`, as a comma list of proteases (`Trypsin` and `Lys-C` -> `trypsin,lysc`) |
-| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD accession (`AC=`) or name (`NT=`), `TA=` residues and `PP=` position give `Name (sites)` (§2). With modification columns the SDRF lists are complete, but for an isobaric tag they leave out (below): no column leaves the defaults |
+| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD accession (`AC=`) or name (`NT=`), `TA=` residues and `PP=` position give `Name (sites)` (§2). When the row names a modification, the SDRF lists are complete, but for an isobaric tag they leave out (below). `not applicable` searches without modifications. Without the column, or with only `not available` or empty cells, the defaults stay, the latter with a warning |
 | `comment[precursor mass tolerance]` | `--precursor-tol` (`10 ppm`, `0.02 Da`, `20 mmu`) |
 | `comment[label]` | every row `label free sample`: `--lfq`; TMT / iTRAQ: `--tmt` with the smallest plex holding the labels; SILAC light / medium / heavy: `--label` with the channels from the `Label:` modifications (which then leave the modification lists); DIMETHYL0/4(/8): `--label dimethyl2` (`dimethyl3`). A quantification flag on the command line or in the config replaces it |
 | `comment[dissociation method]` | checked against the activation the files record; a mismatch warns and andes follows the file |
@@ -1769,7 +1769,8 @@ Not applied: `comment[fragment mass tolerance]` (andes measures the fragment err
 columns. One run searches every file with one setting, so the rows must agree on the protease,
 modifications, precursor tolerance, dissociation method and label kind; rows that disagree are
 an error naming the column and two files (split the SDRF by setting). Empty cells,
-`not available` and `not applicable` count as absent. The run prints what it took from the SDRF
+`not available` and `not applicable` count as absent, but for `not applicable` in the modification
+columns (above). The run prints what it took from the SDRF
 and what the command line or config kept.
 
 **Isobaric tag.** Many TMT and iTRAQ SDRFs give the labels but leave the tag out of the

@@ -32,6 +32,8 @@ pub struct SdrfSettings {
     pub fragment_tol: Option<String>,
     pub fixed_mods: Option<Vec<String>>,
     pub variable_mods: Option<Vec<String>>,
+    /// The modification columns are there but name nothing, so the lists above are `None`.
+    pub unknown_mods: bool,
     pub quant: Option<Quant>,
     pub dissociation: Option<ActivationMethod>,
     pub xl: Vec<String>,
@@ -71,8 +73,7 @@ pub fn read(path: &Path) -> Result<SdrfSettings, String> {
 }
 
 pub fn parse(text: &str, dir: &Path) -> Result<SdrfSettings, String> {
-    let (rows, has_mods) = parse_rows(text)?;
-    settings_of(&rows, has_mods, dir)
+    settings_of(&parse_rows(text)?, dir)
 }
 
 /// The SDRF's rows split into groups that agree on every setting andes reads, one
@@ -80,8 +81,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<SdrfSettings, String> {
 /// rows all agree gives one group, the same settings [`parse`] gives.
 pub fn split(text: &str, dir: &Path) -> Result<Vec<SdrfSettings>, String> {
     let mut groups: Vec<(Vec<String>, Vec<RowSettings>)> = Vec::new();
-    let (rows, has_mods) = parse_rows(text)?;
-    for row in rows {
+    for row in parse_rows(text)? {
         let key: Vec<String> = SETTINGS.iter().map(|(_, k)| k(&row)).collect();
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, rows)) => rows.push(row),
@@ -90,7 +90,7 @@ pub fn split(text: &str, dir: &Path) -> Result<Vec<SdrfSettings>, String> {
     }
     groups
         .iter()
-        .map(|(_, rows)| settings_of(rows, has_mods, dir))
+        .map(|(_, rows)| settings_of(rows, dir))
         .collect()
 }
 
@@ -100,6 +100,9 @@ type SettingKey = fn(&RowSettings) -> String;
 const SETTINGS: [(&str, SettingKey); 7] = [
     (CLEAVAGE, |r| r.enzymes.join(",")),
     (MODS, |r| {
+        if r.listed == Listed::Unknown {
+            return NOT_AVAILABLE.to_string();
+        }
         let mut m: Vec<String> = r.mods.iter().map(|m| m.key()).collect();
         m.sort();
         m.join(", ")
@@ -115,8 +118,34 @@ const SETTINGS: [(&str, SettingKey); 7] = [
     }),
 ];
 
-/// The data rows, and whether the file has any modification column.
-fn parse_rows(text: &str) -> Result<(Vec<RowSettings>, bool), String> {
+const NOT_AVAILABLE: &str = "not available";
+const NOT_APPLICABLE: &str = "not applicable";
+
+/// What the modification columns of a row say.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Listed {
+    /// The file has no modification column.
+    NoColumn,
+    /// Every cell is empty or `not available`: the modifications are not known.
+    Unknown,
+    /// At least one modification, or `not applicable` for none.
+    Complete,
+}
+
+impl Listed {
+    fn of(cells: &[&str], any: bool) -> Self {
+        let says = |what: &str| cells.iter().any(|c| c.trim().eq_ignore_ascii_case(what));
+        if cells.is_empty() {
+            Listed::NoColumn
+        } else if any || (says(NOT_APPLICABLE) && !says(NOT_AVAILABLE)) {
+            Listed::Complete
+        } else {
+            Listed::Unknown
+        }
+    }
+}
+
+fn parse_rows(text: &str) -> Result<Vec<RowSettings>, String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header: Vec<String> = lines
         .next()
@@ -169,9 +198,11 @@ fn parse_rows(text: &str) -> Result<(Vec<RowSettings>, bool), String> {
                 row_mods.push(ModParam::parse(&v).map_err(at)?);
             }
         }
+        let mod_cells: Vec<&str> = mods.iter().map(|&i| cells[i]).collect();
         rows.push(RowSettings {
             file,
             enzymes,
+            listed: Listed::of(&mod_cells, !row_mods.is_empty()),
             mods: row_mods,
             precursor_tol: ptol
                 .first()
@@ -201,10 +232,10 @@ fn parse_rows(text: &str) -> Result<(Vec<RowSettings>, bool), String> {
     if rows.is_empty() {
         return Err("no data rows".into());
     }
-    Ok((rows, !mods.is_empty()))
+    Ok(rows)
 }
 
-fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfSettings, String> {
+fn settings_of(rows: &[RowSettings], dir: &Path) -> Result<SdrfSettings, String> {
     for (column, key) in &SETTINGS[..5] {
         agree(rows, column, key)?;
     }
@@ -258,7 +289,7 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
         Some(Quant::Label(_)) => !m.is_label_channel(),
         _ => true,
     };
-    let (fixed_mods, variable_mods) = if !has_mods {
+    let (fixed_mods, variable_mods) = if first.listed != Listed::Complete {
         (None, None)
     } else {
         let list = |fixed: bool| -> Result<Vec<String>, String> {
@@ -281,6 +312,7 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
         fragment_tol: first.fragment_tol.clone(),
         fixed_mods,
         variable_mods,
+        unknown_mods: first.listed == Listed::Unknown,
         quant,
         dissociation: first.dissociation.as_deref().and_then(dissociation_of),
         xl: linkers,
@@ -307,6 +339,7 @@ fn resolve_data_file(dir: &Path, file: &str) -> PathBuf {
 struct RowSettings {
     file: String,
     enzymes: Vec<String>,
+    listed: Listed,
     mods: Vec<ModParam>,
     precursor_tol: Option<String>,
     fragment_tol: Option<String>,
@@ -350,12 +383,10 @@ pub(crate) fn norm_header(h: &str) -> String {
 
 fn value(cell: &str) -> Option<String> {
     let v = cell.trim();
-    let lower = v.to_ascii_lowercase();
-    if v.is_empty() || lower == "not available" || lower == "not applicable" {
-        None
-    } else {
-        Some(v.to_string())
-    }
+    let absent = v.is_empty()
+        || v.eq_ignore_ascii_case(NOT_AVAILABLE)
+        || v.eq_ignore_ascii_case(NOT_APPLICABLE);
+    (!absent).then(|| v.to_string())
 }
 
 /// The `KEY=value` pairs of an SDRF cell. A key given twice is an error: the cell holds two
@@ -910,6 +941,20 @@ pub fn apply(
             args.db.variable_mods = Some(crate::cli::parse_variable_mods(&v.join(", "))?);
             src.record_as("variable_mods", Source::Sdrf, &v);
             applied.push(format!("variable mods {}", names(&v)));
+        }
+    }
+    if s.unknown_mods {
+        let default: Vec<&str> = [("fixed_mods", "fixed"), ("variable_mods", "variable")]
+            .into_iter()
+            .filter_map(|(id, kind)| (!held(src, id)).then_some(kind))
+            .collect();
+        if !default.is_empty() {
+            warnings.push(format!(
+                "WARN: `{MODS}` names no modification (`{NOT_AVAILABLE}` or empty); the search \
+                 uses the default modifications ({}). Write `{NOT_APPLICABLE}` in the SDRF to \
+                 search without modifications",
+                default.join(" and ")
+            ));
         }
     }
     if !tag.is_empty() {

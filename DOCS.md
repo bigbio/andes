@@ -508,7 +508,9 @@ that the member is absent. For a variant, `alternative_explanation` says whether
 weighs the same as deamidation, methylation or oxidation, and whether the canonical counterpart
 peptide (the substitution reverted) was identified: decoys cannot measure that error, so these
 rows are candidates rather than claims. With `--lfq` or `--tmt`, `quantity_<run or channel>` is
-the summed abundance of the member's specific peptides (`NA` where none was measured).
+the summed abundance of the member's specific peptides (`NA` where none was measured). With
+`--lfq --mbr` the table is written before the match between runs, so these quantities hold no
+transferred precursor and differ from those of the label-free tables, which do.
 
 `--decoy-strategy shuffle` is refused for a non-specific search when the database holds isoform
 or mature-chain entries: shuffled whole-sequence decoys do not keep the peptides those entries
@@ -636,7 +638,10 @@ Terminal sites get none.
 A `restrict_to: annotated` mod may also be placed on knockoff sites. A PSM that puts the modification on
 an annotated site supports that site's claim. One that puts it on a knockoff site is a false
 claim. Within each modification × residue × tier, the knockoff PSMs estimate the false claims, as
-for variants, and each site gets a site q-value. A PSM's own q-value is unchanged: a peptide
+for variants, and each claim gets a q-value. The `site_q` of a site is the smallest q-value of the
+PSMs that claim it: the estimated false share of the *PSMs* at least as good as its best one, not of
+the *sites*. Sites with many PSMs count many times in it, so the share of false sites in a list cut
+at `site_q` 0.05 can be above 5%. A PSM's own q-value is unchanged: a peptide
 identification does not depend on which residue carries the modification.
 
 Placements on knockoff sites are never reported for a `restrict_to: annotated` mod, because they exist

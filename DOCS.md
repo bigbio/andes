@@ -2082,7 +2082,8 @@ spectra of all its files are held until the PIN is written).
 `--index-cache-dir`, by default the directory of the output files; the directory is created if
 missing and a directory that cannot be written is an error. The key is a SHA-256 over the
 database content, digestion, fixed modifications and decoy settings, the cache format version
-and the andes version, so it is the same on every node and toolchain and a file written by
+and the andes version (for a database with sequence variants also the variable modifications of
+the residues they replace, which decide the variant peptides that are left out), so it is the same on every node and toolchain and a file written by
 another andes version is never reused. With a node-local directory every task builds its own
 file. Pass the same shared directory to all tasks and the file is built once: tasks that find
 the file missing take `<file>.lock`, one builds, the others wait and open the result. A lock

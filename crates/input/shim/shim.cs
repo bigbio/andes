@@ -459,8 +459,10 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// The precursor of an MSn scan: the monoisotopic m/z, charge and isolation width from
-        /// the trailers, else the m/z and half the isolation width of the scan filter's reaction.
+        /// The precursor of an MSn scan: the monoisotopic m/z (else the isolated one) and charge;
+        /// the isolated m/z of the scan filter's reaction; the full isolation width from the
+        /// trailers, else from that reaction, and the reaction's offset of the window's centre
+        /// from the isolated m/z. The Rust side works out the window.
         /// </summary>
         void WritePrecursor(IRawDataPlus accessor, int scanNumber, short msLevel, IScanFilter filter, Buffer buffer)
         {
@@ -477,12 +479,13 @@ namespace AndesThermo
             GetDoubleTrailerExtraFor(accessor, scanNumber, IsolationLevelKeys[msLevel - 2], out isolationWidth);
             if (isolationWidth == 0.0)
             {
-                isolationWidth = filter.GetIsolationWidth(msLevel - 2) / 2;
+                isolationWidth = filter.GetIsolationWidth(msLevel - 2);
             }
             double isolationOffset = filter.GetIsolationWidthOffset(msLevel - 2);
+            double isolatedMZ = filter.GetMass(msLevel - 2);
             if (monoisotopicMZ == 0.0)
             {
-                monoisotopicMZ = filter.GetMass(msLevel - 2);
+                monoisotopicMZ = isolatedMZ;
             }
             double energy = filter.GetEnergy(msLevel - 2);
             DissociationMap.TryGetValue(filter.GetActivation(msLevel - 2), out byte dissociation);
@@ -490,9 +493,9 @@ namespace AndesThermo
             buffer.Byte(1);
             buffer.Double(monoisotopicMZ);
             buffer.Int(precursorCharge);
-            buffer.Double(monoisotopicMZ + isolationOffset - isolationWidth);
-            buffer.Double(monoisotopicMZ);
-            buffer.Double(monoisotopicMZ + isolationOffset + isolationWidth);
+            buffer.Double(isolatedMZ);
+            buffer.Double(isolationWidth);
+            buffer.Double(isolationOffset);
             buffer.Byte(dissociation);
             buffer.Double(energy);
         }
@@ -526,9 +529,9 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// The trailer entries whose label may be <c>Master Scan Number</c> or
-        /// <c>MS&lt;n&gt; Isolation Width</c>, in file order, each label without its last
-        /// character (the colon); -1 when trailers are not read for the scan.
+        /// The trailer entries whose label may be <c>Master Scan Number</c>, in file order, each
+        /// label without its last character (the colon); -1 when trailers are not read for the
+        /// scan.
         /// </summary>
         static void WriteTrailers(IRawDataPlus accessor, int scanNumber, short level, ReadFlags flags, Buffer buffer)
         {
@@ -543,8 +546,7 @@ namespace AndesThermo
             {
                 var label = trailers.Labels[i] ?? "";
                 var trimmed = label.Length > 0 ? label.Substring(0, label.Length - 1) : label;
-                if (trimmed.Contains("Isolation Width", StringComparison.Ordinal)
-                    || trimmed.Contains("Master Scan Number", StringComparison.OrdinalIgnoreCase))
+                if (trimmed.Contains("Master Scan Number", StringComparison.OrdinalIgnoreCase))
                 {
                     kept.Add((trimmed, trailers.Values[i] ?? ""));
                 }

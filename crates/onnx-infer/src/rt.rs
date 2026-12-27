@@ -663,6 +663,9 @@ pub(crate) fn read_tensors(
         .to_string();
         off += len;
         let nd = u32_at(&mut off)?;
+        if nd > (buf.len() - off) / 4 {
+            return Err(bad(&format!("{nd} dimensions do not fit in the file")));
+        }
         let mut dims = Vec::with_capacity(nd);
         for _ in 0..nd {
             dims.push(u32_at(&mut off)?);

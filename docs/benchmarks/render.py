@@ -104,7 +104,11 @@ def tool_cell(tool, ds, key, unit="", spec=""):
     v = tool["values"].get(ds["id"], {}).get(key)
     if v is None:
         return "—"
-    mark = " ‡" if tool["values"][ds["id"]].get("build", tool.get("build")) != tool.get("build") else ""
+    row = tool["values"][ds["id"]]
+    build = row.get("build", tool.get("build"))
+    if key != "psms":
+        build = row.get("cost_build", tool.get("cost_build", build))
+    mark = " ‡" if build != tool.get("build") else ""
     one = "¹" if tool.get("single_run") else ""
     return f"{fmt(v, spec)}{unit}{one}{mark}"
 
@@ -1393,7 +1397,8 @@ def site_json(data):
                 cost[t["name"]] = vals
         out[name] = cost
     out["wall_note"] = ("Bars: midpoint of a reported range; cost only where both engines ran on the benchmark VM "
-                        "(andes UPS1 was measured on another host and is left out).")
+                        "(andes UPS1 was measured on another host and is left out). "
+                        f"andes cost is from build {andes['cost_build']}, its PSM counts from {andes['build']}.")
     out.update({k: v for k, v in data["figures"].items() if not k.startswith("_")})
     rows = data["opt_in"]["rows"]
     chim = [r for r in rows if "chart" in r]

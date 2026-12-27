@@ -4363,7 +4363,9 @@ log-ratios to the reference channel; protein-level summaries are left to quantms
   variable mod (a protein N-terminal acetyl in place of the N-terminal dimethyl) constrains
   nothing. Labels are counted apart from the other variable mods: `--max-mods` bounds the
   others, and a separate allowance (missed cleavages + 1 for residues the enzyme cleaves after,
-  8 for any other labelled residue, + 1 for the N-terminus) bounds the labels.
+  8 for any other labelled residue, + 1 for the N-terminus) bounds the labels. A variable mod
+  with a label's name on a residue the label does not take (`Dimethyl (R)` with `dimethyl2`) is
+  an ordinary variable mod.
 * **Label groups.** A PSM's group is its peptidoform without the channel labels, at its charge; its
   channel is the one its labels name (the unlabelled channel of SILAC for a peptide without
   labels). Every channel's m/z follows from the sequence: the number of labelled sites of each kind

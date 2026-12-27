@@ -76,6 +76,43 @@ pub mod label_code {
     }
 }
 
+/// A label modification at one of its sites and the code of its channel ([`label_code`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelChannel {
+    pub name: String,
+    pub residue: ResidueSpec,
+    pub location: ModLocation,
+    pub code: u8,
+}
+
+impl LabelChannel {
+    /// The label `m`, at the site `m` names, of channel `code`.
+    pub fn new(m: &Modification, code: u8) -> Self {
+        LabelChannel {
+            name: m.name.clone(),
+            residue: m.residue,
+            location: m.location,
+            code,
+        }
+    }
+
+    /// Whether `m` on `residue` is this label: the same modification at a site the label covers.
+    /// A label of the peptide terminus covers the protein terminus.
+    fn is(&self, m: &Modification, residue: u8) -> bool {
+        let covers = match (self.location, m.location) {
+            (ModLocation::NTerm, ModLocation::ProtNTerm)
+            | (ModLocation::CTerm, ModLocation::ProtCTerm) => true,
+            (a, b) => a == b,
+        };
+        covers
+            && self.name == m.name
+            && match self.residue {
+                ResidueSpec::Specific(r) => r == residue,
+                ResidueSpec::Wildcard => true,
+            }
+    }
+}
+
 #[inline]
 pub fn form_index(residue: u8, n: Terminus, c: Terminus) -> usize {
     residue as usize * 9 + n.rank() * 3 + c.rank()
@@ -99,7 +136,7 @@ pub struct AminoAcidSet {
     neighboring_aa_cleavage_credit: i32,
     neighboring_aa_cleavage_penalty: i32,
     has_label_channels: bool,
-    label_channels: Vec<(String, u8)>,
+    label_channels: Vec<LabelChannel>,
 }
 
 impl AminoAcidSet {
@@ -135,7 +172,7 @@ impl AminoAcidSet {
         (!l.is_empty()).then_some(l.as_slice())
     }
 
-    pub fn label_channels(&self) -> &[(String, u8)] {
+    pub fn label_channels(&self) -> &[LabelChannel] {
         &self.label_channels
     }
 
@@ -327,7 +364,7 @@ impl AminoAcidSet {
 pub struct AminoAcidSetBuilder {
     fixed_mods: Vec<Modification>,
     variable_mods: Vec<Modification>,
-    label_channels: Vec<(String, u8)>,
+    label_channels: Vec<LabelChannel>,
 }
 
 impl AminoAcidSetBuilder {
@@ -361,7 +398,7 @@ impl AminoAcidSetBuilder {
         }
     }
 
-    pub fn with_label_channels(mut self, labels: Vec<(String, u8)>) -> Self {
+    pub fn with_label_channels(mut self, labels: Vec<LabelChannel>) -> Self {
         self.label_channels = labels;
         self
     }
@@ -426,16 +463,13 @@ impl AminoAcidSetBuilder {
             .collect();
 
         let label_channels = self.label_channels.clone();
-        let label_of = |m: &Modification| -> Option<u8> {
-            label_channels
-                .iter()
-                .find(|(name, _)| *name == m.name)
-                .map(|(_, c)| *c)
-        };
         let mut stacked: FxHashMap<(u8, Vec<usize>), &'static Modification> = FxHashMap::default();
         let mut stack_parts: FxHashMap<usize, Vec<&'static Modification>> = FxHashMap::default();
         let mut forms = vec![FormList::default(); FORM_TABLE_LEN];
         for &r in STANDARD_RESIDUES {
+            let label_of = |m: &Modification| -> Option<u8> {
+                label_channels.iter().find(|l| l.is(m, r)).map(|l| l.code)
+            };
             let std_aa = AminoAcid::standard(r).expect("STANDARD_RESIDUES has only valid residues");
             let side = site_choices(r, &fixed_mods, &variable_mods, &[ModLocation::Anywhere]);
             for n in Terminus::ALL {

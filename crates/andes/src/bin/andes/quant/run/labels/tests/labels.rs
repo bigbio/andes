@@ -483,10 +483,13 @@ fn search_mods_name_channels() {
     let d = LabelSpec::parse("dimethyl3").unwrap();
     let (mods, channels) = search_label_mods(&d);
     assert_eq!(mods.len(), 6);
-    assert_eq!(channels.len(), 3);
-    assert_eq!(channels[0], ("Dimethyl".to_string(), 1));
+    let codes: Vec<u8> = channels.iter().map(|c| c.code).collect();
+    assert_eq!(codes, [1, 1, 2, 2, 3, 3]);
+    for (m, c) in mods.iter().zip(&channels) {
+        assert_eq!(*c, model::LabelChannel::new(m, c.code));
+    }
     let s = LabelSpec::parse("silac2").unwrap();
     let (mods, channels) = search_label_mods(&s);
     assert_eq!(mods.len(), 2);
-    assert!(channels.iter().all(|c| c.1 == 2));
+    assert!(channels.iter().all(|c| c.code == 2));
 }

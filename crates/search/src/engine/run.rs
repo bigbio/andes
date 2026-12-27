@@ -829,6 +829,7 @@ impl<'a> PreparedSearch<'a> {
         let open_peaks: Option<Vec<(f64, f32)>> = params
             .open_search
             .map(|_| crate::open::sorted_peaks(&spec.peaks));
+        let match_tol = scorer.pin_match_tolerance();
         let mut open_attempts: usize = 0;
         let mut open_wins: usize = 0;
 
@@ -875,14 +876,14 @@ impl<'a> PreparedSearch<'a> {
                         if delta.abs() <= 0.5 || delta < open.delta_min || delta > open.delta_max {
                             continue;
                         }
-                        let loc_tol = fragment_tolerance_da.max(2e-5 * cand.peptide.mass());
+                        let loc_tol = crate::open::refine_window_da(cand.peptide.mass(), match_tol);
                         let Some(loc) = crate::open::localize_and_refine(
                             &cand.peptide,
                             peaks,
                             z,
                             delta,
                             loc_tol,
-                            fragment_tolerance_da,
+                            match_tol,
                         ) else {
                             continue;
                         };
@@ -1185,6 +1186,7 @@ impl<'a> PreparedSearch<'a> {
         let candidate_rank_entropy = scoring_crate::psm::candidate_rank_entropy(&retained_scores);
 
         let strong_mode = params.score_mode == ScoreMode::Strong;
+        let match_tol = scorer.pin_match_tolerance();
         let make_features = |psm: &PsmMatch, full: bool| -> PsmFeatures {
             let ss = scored_spec_for_charge(psm.charge_used);
             let cand = &cand_slice[psm.primary_candidate_idx() as usize];
@@ -1200,14 +1202,14 @@ impl<'a> PreparedSearch<'a> {
                         - f64::from(psm.isotope_offset) * model::mass::ISOTOPE;
                     let delta = observed - cand.peptide.mass();
                     if delta.abs() > 0.5 {
-                        let loc_tol = fragment_tolerance_da.max(2e-5 * cand.peptide.mass());
+                        let loc_tol = crate::open::refine_window_da(cand.peptide.mass(), match_tol);
                         if let Some(loc) = crate::open::localize_and_refine(
                             &cand.peptide,
                             peaks,
                             psm.charge_used,
                             delta,
                             loc_tol,
-                            fragment_tolerance_da,
+                            match_tol,
                         ) {
                             if loc.best_site != 0 {
                                 if used_shift {

@@ -422,3 +422,101 @@ fn dimethyl_triplex_learns_shifts_and_unmixes_channels() {
         "{good} of {total} groups at a design ratio"
     );
 }
+
+/// A `main` and a semi-specific `widen` stage over the two silac2 runs with `--rescore`, written to
+/// `s.*` in the returned directory; also returns the log.
+fn staged_silac_search() -> (tempfile::TempDir, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let strategy = tmp.path().join("strategy.yaml");
+    std::fs::write(
+        &strategy,
+        "strategy:\n  stages: [main, {kind: widen, name: semi, digestion: {termini: 1, \
+         min_length: 6}}]\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_andes"))
+        .arg("--spectrum")
+        .arg(fixture("test-fixtures/silac_run1.mzML.gz"))
+        .arg("--spectrum")
+        .arg(fixture("test-fixtures/silac_run2.mzML.gz"))
+        .arg("--database")
+        .arg(fixture("test-fixtures/BSA.fasta"))
+        .arg("--strategy")
+        .arg(&strategy)
+        .arg("--output-pin")
+        .arg(tmp.path().join("s.pin"))
+        .args(["--threads", "2", "--label", "silac2", "--rescore"])
+        .output()
+        .expect("run andes");
+    let log = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "andes failed:\n{log}");
+    (tmp, log)
+}
+
+/// The rows of a tab-separated table as maps from column name to cell, `#` lines left out.
+fn table_rows(path: &Path) -> Vec<HashMap<String, String>> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    let header: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    lines
+        .map(|l| {
+            header
+                .iter()
+                .map(|c| c.to_string())
+                .zip(l.split('\t').map(str::to_string))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_widen_stage_searches_the_label_and_writes_no_quantities() {
+    let (tmp, log) = staged_silac_search();
+    assert!(
+        tmp.path().join("s.label.parquet").exists(),
+        "the main stage quantifies: {log}"
+    );
+    let pin = std::fs::read_to_string(tmp.path().join("s.semi.pin")).unwrap();
+    assert!(
+        pin.contains("+8.01420") || pin.contains("[UNIMOD:259]"),
+        "the stage searches the heavy lysine: {log}"
+    );
+    let stray: Vec<String> = std::fs::read_dir(tmp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("s.semi.label"))
+        .collect();
+    assert!(
+        stray.is_empty(),
+        "quantity tables of the widen stage: {stray:?}"
+    );
+}
+
+#[test]
+fn widen_stages_leave_the_per_run_q_values_of_the_main_run() {
+    let (tmp, log) = staged_silac_search();
+    let mut pooled: HashMap<String, f64> = HashMap::new();
+    let mut moved = 0usize;
+    for side in ["target", "decoy"] {
+        let path = tmp.path().join(format!("s.percolator.{side}.psms.txt"));
+        for row in table_rows(&path) {
+            let q = row
+                .get("pooled-q-value")
+                .unwrap_or_else(|| panic!("{} holds pooled q-values only:\n{log}", path.display()));
+            let q: f64 = q.parse().unwrap();
+            moved += usize::from(row["q-value"].parse::<f64>().unwrap() != q);
+            pooled.insert(row["PSMId"].clone(), q);
+        }
+    }
+    assert!(moved > 0, "the q-value column is the per-run one");
+    let combined = table_rows(&tmp.path().join("s.strategy.tsv"));
+    let main: Vec<_> = combined.iter().filter(|r| r["Stage"] == "main").collect();
+    assert!(!main.is_empty(), "{log}");
+    for row in main {
+        let q: f64 = row["stage-q-value"].parse().unwrap();
+        assert!(
+            (q - pooled[&row["PSMId"]]).abs() <= 1e-9,
+            "the stages are combined on pooled q-values: {row:?}"
+        );
+    }
+}

@@ -409,13 +409,17 @@ type CalibratedParams = (
 );
 
 /// The run's quantification collector (label-free, TMT at the level the input supports, or
-/// none), from the flags and the detected input.
+/// none), from the flags and the detected input. None for a widen stage of a strategy, which
+/// searches the label masses of `--tmt` or `--label` and leaves the quantities to the main stage.
 fn quant_for_run(
     cli: &Cli,
     inputs: &RunInputs,
     scorer: &RankScorer,
     spectrum_path: &Path,
 ) -> Result<Option<crate::quant::run::QuantCollector>, Box<dyn std::error::Error>> {
+    if cli.stage.is_some() {
+        return Ok(None);
+    }
     let high_res = inputs.acquisition.high_res;
     let tmt_level =
         setup::tmt_level_for(cli, high_res, spectrum_path, inputs.is_mzml, inputs.is_raw);

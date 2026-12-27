@@ -1,11 +1,13 @@
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use model::amino_acid::set::Terminus;
 use sha2::{Digest, Sha256};
 
 use rayon::prelude::*;
 
-use super::{candidate_has_nxst_sequon, enumerate_protein, Candidate};
+use super::{candidate_has_nxst_sequon, enumerate_protein, variant_mass, Candidate};
 use crate::decoy::is_decoy_accession_affix;
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
@@ -202,6 +204,43 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         })
 }
 
+/// Hashes what decides which peptides of the sequence variants the index holds: the substituted
+/// positions with their original residues, and the masses of the forms the search gives these
+/// residues, because a variant with the mass of such a form (N to D when deamidation is searched)
+/// is left out. Hashes nothing without substitutions.
+fn hash_substitutions(h: &mut KeyHasher, idx: &SearchIndex, params: &SearchParams) {
+    let mut originals: BTreeSet<u8> = BTreeSet::new();
+    for (i, protein) in idx.db.proteins.iter().enumerate() {
+        let substitutions = protein.substitutions();
+        if substitutions.is_empty() {
+            continue;
+        }
+        h.u64(i as u64);
+        h.u64(substitutions.len() as u64);
+        for s in substitutions {
+            h.u64(u64::from(s.position));
+            h.u64(u64::from(s.original));
+            originals.insert(s.original);
+        }
+    }
+    for original in originals {
+        h.u64(u64::from(original));
+        for n in Terminus::ALL {
+            for c in Terminus::ALL {
+                let forms = params.aa_set.forms(original, n, c);
+                let mut masses: Vec<u64> =
+                    forms.iter().map(|f| variant_mass(f).to_bits()).collect();
+                masses.sort_unstable();
+                masses.dedup();
+                h.u64(masses.len() as u64);
+                for mass in masses {
+                    h.u64(mass);
+                }
+            }
+        }
+    }
+}
+
 pub fn index_cache_path(idx: &SearchIndex, params: &SearchParams, cache_dir: &Path) -> PathBuf {
     let mut h = KeyHasher::new();
 
@@ -251,6 +290,7 @@ pub fn index_cache_path(idx: &SearchIndex, params: &SearchParams, cache_dir: &Pa
     h.u64(u64::from(params.max_length));
     h.u64(u64::from(params.num_tolerable_termini));
     h.u64(u64::from(params.require_nxst_sequon));
+    hash_substitutions(&mut h, idx, params);
 
     cache_dir.join(format!("andes-candidx-{}.bin", h.finish_hex()))
 }

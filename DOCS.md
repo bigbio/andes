@@ -332,7 +332,8 @@ Opt-in modes, each switched on by one parent flag.
 ### Decoys & FDR strategy
 
 For a pre-built target+decoy FASTA, use `--decoy-strategy none` with `--decoy-prefix` or
-`--decoy-suffix`.
+`--decoy-suffix`. The suffix may be given with or without its `_` (`_rev` or `rev`): either way
+the decoy `P1_rev` competes with the target `P1` in the protein FDR.
 
 Decoys are peptide-level. Each target protein is cut into the segments between the cleavage
 sites of the search's proteases (`--enzyme`, all of them for a multi-protease digest), and each
@@ -480,7 +481,9 @@ class. All six are Percolator features. With `--rescore`, andes also
 estimates FDR within each class: every PSM gets the class of its most canonical protein
 (`canonical`, else `isoform`, `variant`, `chain` or a `+` combination). Each target gets an
 empirical p-value against every decoy of the run, and Storey q-values are computed within its
-class. Pooling the decoys gives a small class the power of the canonical decoy set, and it is
+class. The null fraction is (p-values above 0.5, plus one) / (half the class's targets), at most
+1, so a class of a few targets with no p-value above 0.5 does not get a null fraction of 0 and
+with it every target accepted. Pooling the decoys gives a small class the power of the canonical decoy set, and it is
 conservative as long as the class's own decoys score no higher than the pool. andes checks this:
 a class whose decoys fall in the pool's top 5% significantly more often than 5%, or that has
 fewer than 20 decoys, uses target-decoy competition inside the class instead,
@@ -1098,8 +1101,9 @@ Plan memory for the search step by the 36 GB peak.
   test only.
 - The RT-aware cut needs a usable RT prediction. On chemistry that andes-rt predicts poorly it
   falls back to the vote rank.
-- The fold key assumes a decoy protein's accession is the decoy prefix plus its target's
-  accession (true for every built-in decoy strategy). The prefix is read from the accessions.
+- The fold key assumes a decoy protein's accession is its target's accession with a decoy prefix
+  (true for every built-in decoy strategy) or a decoy suffix. Which one is read from the
+  accessions.
 - Study-mode memory grows with the number of runs times the union of their nominees: each
   extract step holds its run's own nominees plus every key nominated elsewhere, and finalize
   holds the cross-run keys of all runs (about 24 bytes a precursor per run).
@@ -1158,7 +1162,10 @@ the stage's digest (`--check-digest`), stop the run with an error that names the
 the 99th percentile of |precursor error| of the PSMs the stages so far accept at 1 %, rounded
 up to 5, 10, 20 or 50 ppm and never narrower than the main tolerance; the stage is skipped, with
 the reason in the log, when that is not wider than the tolerance already searched. Every stage's
-PIN is rescored on its own with the native rescorer; a stage whose search or rescoring fails
+PIN is rescored on its own with the native rescorer: the main stage by its own run with
+`--rescore`, whose result files stay as that run wrote them (per-run q-values for several input
+files), and the other stages with pooled q-values. The stages are combined on pooled q-values. A
+stage whose search or rescoring fails
 (no PSMs, too few decoys) is left out with a warning, and the run combines the others. The
 stages are combined per precursor (a spectrum and its experimental mass, as the rescorer's
 target-decoy competition counts them, so the co-isolated precursors of `--chimeric` are
@@ -1337,8 +1344,9 @@ are in the substitution report.
 
 **Localization-aware scoring.** A candidate is the unmodified backbone, so its plain score sees
 only the b/y ions that do not carry the offset. For every shortlisted candidate with a non-zero
-offset the search tries each isotope offset (`0..=2`) and each residue: it localises the offset,
-rebuilds the peptide with that mass on the winning residue, re-scores it, and keeps the best
+offset the search tries each isotope offset (`0..=2`) and each residue: it localises the offset
+by the b/y ions within the run's fragment tolerance (the one of the PIN features: measured, from
+`--fragment-tol-ppm` or `--fragment-tol-da`, or 0.5 Da for ion-trap MS2), rebuilds the peptide with that mass on the winning residue, re-scores it, and keeps the best
 (offset, residue) and the better of the plain and shifted scores. All per-PSM features are then
 computed on the shifted form, and the winning isotope offset is reported in `isotope_error` and
 subtracted from `DeltaMass`. This is the localization-aware open search of Yu et al., *Nat.
@@ -1357,7 +1365,8 @@ and split into peaks with the same precision, gap and valley rules; every target
 assigned to its nearest peak within one precision, and the rest share an "outside every peak"
 group. Each group is re-estimated by its own target-decoy competition, and a PSM keeps
 `max(global q, group q)`. A group with fewer than 20 decoys is not estimated: it keeps the global
-q and the log names it `global q`. The correction needs the in-process rescorer (`--rescore`).
+q and the log names it `global q`. A PIN whose offsets cannot be read stops the run with an error
+that names it. The correction needs the in-process rescorer (`--rescore`).
 On the peptide-level entrapment benchmark the offset
 stratum moves from 1.27% to 0.72% true FDP while the zero-offset stratum stays at 0.23%, at the
 cost of 6.1% of the accepted PSMs; the default remains `global`.
@@ -1393,9 +1402,10 @@ The run summary gives the precursor tolerance as the offset window.
   - With several input files, each run (the PIN's `FileName`) is calibrated on its own zero-offset
     PSMs before the runs are pooled. A run with fewer than 20 such PSMs uses the pooled shift.
   - An offset that localisation refined from the fragment ions keeps its value. The fragments are
-    already recentred. The refinement runs only when the fragment matching window is at most 0.1 Da
-    (the largest correction it may apply); with low-resolution ion-trap MS2 (about 0.5 Da) the
-    offset measured on the precursor is kept.
+    already recentred. The refinement runs only when the fragment matching window, the run's
+    fragment tolerance or 20 ppm of the peptide mass when that is wider, is at most 0.1 Da (the
+    largest correction it may apply); with low-resolution ion-trap MS2 (about 0.5 Da) the offset
+    measured on the precursor is kept.
   - The PIN marks such a row by a `DeltaMass` that differs from
     `ExpMass − isotope_error × 1.003355 − CalcMass` by more than 0.0005 Da.
 - **Peaks.** The calibrated offsets of the accepted target PSMs are grouped into peaks.
@@ -2076,7 +2086,8 @@ spectra of all its files are held until the PIN is written).
 `--index-cache-dir`, by default the directory of the output files; the directory is created if
 missing and a directory that cannot be written is an error. The key is a SHA-256 over the
 database content, digestion, fixed modifications and decoy settings, the cache format version
-and the andes version, so it is the same on every node and toolchain and a file written by
+and the andes version (for a database with sequence variants also the variable modifications of
+the residues they replace, which decide the variant peptides that are left out), so it is the same on every node and toolchain and a file written by
 another andes version is never reused. With a node-local directory every task builds its own
 file. Pass the same shared directory to all tasks and the file is built once: tasks that find
 the file missing take `<file>.lock`, one builds, the others wait and open the result. A lock

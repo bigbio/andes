@@ -58,3 +58,9 @@
   year: 2013
   journal: Journal of Proteomics
   doi: 10.1016/j.jprot.2013.03.005
+- key: storey2004_fdr_conservative
+  authors: Storey JD, Taylor JE, Siegmund D
+  title: 'Strong control, conservative point estimation and simultaneous conservative consistency of false discovery rates: a unified approach'
+  year: 2004
+  journal: Journal of the Royal Statistical Society Series B
+  doi: 10.1111/j.1467-9868.2004.00439.x

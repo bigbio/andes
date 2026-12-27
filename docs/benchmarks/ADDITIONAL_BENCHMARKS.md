@@ -8,28 +8,30 @@ settings and verdicts are those of the matching section.
 
 From [Identification, timsTOF DDA-PASEF](identification.md#timstof-dda-pasef-4-runs).
 
-Per run (mean over six draws):
+Per run (mean over six draws; andes `42142e22`, its wall time and memory at `2ee76dd6`; peptides are
+distinct sequences):
 
 | run | tool | PSMs | true FDP | PSMs at 1% | peptides | wall | memory |
 |---|---|---:|---:|---:|---:|---:|---:|
-| PXD053748 `..._4363` (plasma, 30 min) | andes | 15,642 | 0.79% | 15,880 | 3,910 | 55 s | 2.4 GB |
+| PXD053748 `..._4363` (plasma, 30 min) | andes | 15,800 | 0.77% | 16,119 | 3,918 | 55 s | 2.4 GB |
 | | Comet | 14,143 | 1.14% | 13,964 | 3,493 | 159 s | 6.2 GB |
-| PXD053748 `..._4367` (plasma, 50 min) | andes | 18,916 | 0.90% | 19,133 | 3,865 | 56 s | 2.5 GB |
+| PXD053748 `..._4367` (plasma, 50 min) | andes | 19,071 | 0.79% | 19,448 | 3,867 | 56 s | 2.5 GB |
 | | Comet | 16,139 | 1.15% | 15,865 | 3,396 | 176 s | 6.4 GB |
-| PXD064202 `..._2442` (astrocytes) | andes | 36,092 | 0.88% | 36,279 | 14,682 | 54 s | 2.3 GB |
+| PXD064202 `..._2442` (astrocytes) | andes | 37,159 | 0.99% | 37,173 | 15,101 | 54 s | 2.3 GB |
 | | Comet | 30,848 | 1.31% | 29,957 | 13,248 | 186 s | 6.0 GB |
-| PXD064202 `..._2403` (astrocytes) | andes | 58,578 | 0.91% | 58,828 | 24,146 | 62 s | 2.7 GB |
+| PXD064202 `..._2403` (astrocytes) | andes | 60,119 | 0.93% | 60,303 | 24,721 | 62 s | 2.7 GB |
 | | Comet | 50,814 | 1.31% | 49,517 | 22,007 | 222 s | 6.1 GB |
 
-andes alone, one shuffle draw and the natural yeast design (PSMs / true FDP; "no conserved" removes
-hits on yeast proteins with a human homolog at 40% identity over 60% length, 907 of 6,733):
+andes alone, one shuffle draw and the natural yeast design (`42142e22`; 6,067 yeast proteins). "No
+conserved" is the true FDP without hits on yeast proteins with a human homolog at 40% identity over 60%
+length; it was measured at `2ee76dd6` with 6,733 yeast proteins, 907 of them conserved, and not repeated:
 
-| run | shuffle PSMs | shuffle true FDP | shuffle PSMs at 1% | natural PSMs / true FDP / no conserved / PSMs at 1% |
-|---|---:|---:|---:|---|
-| `..._4363` | 15,411–15,474 | 0.52–0.60% | 15,938–15,952 | 16,062–16,108 / 0.86–1.01% / 0.80–0.95% / 16,076–16,219 |
-| `..._4367` | 18,900–18,957 | 0.82–0.94% | 19,031–19,152 | 19,456–19,507 / 0.91–0.98% / 0.79–0.86% / 19,528–19,576 |
-| `..._2442` | 36,052–36,125 | 0.94–1.01% | 36,047–36,178 | 36,873–36,982 / 1.44–1.54% / 0.93–1.02% / 36,040–36,071 |
-| `..._2403` | 58,814–58,873 | 1.12% | 58,542–58,637 | 59,739–59,761 / 1.17–1.24% / 0.72–0.78% / 59,068–59,260 |
+| run | shuffle PSMs | shuffle true FDP | shuffle PSMs at 1% | natural PSMs / true FDP / PSMs at 1% | no conserved (`2ee76dd6`) |
+|---|---:|---:|---:|---|---|
+| `..._4363` | 15,733–15,766 | 0.81–0.83% | 16,011–16,086 | 16,344–16,434 / 1.07–1.25% / 16,123–16,259 | 0.80–0.95% |
+| `..._4367` | 18,871–18,925 | 0.69–0.71% | 19,313–19,465 | 19,685–19,784 / 0.86–0.94% / 19,827–19,931 | 0.79–0.86% |
+| `..._2442` | 37,091–37,227 | 0.79–0.94% | 37,331–37,397 | 37,901–37,925 / 1.58–1.70% / 36,463–36,666 | 0.93–1.02% |
+| `..._2403` | 60,017–60,082 | 0.94–0.98% | 60,119–60,180 | 61,133–61,259 / 1.23–1.32% / 60,392–60,675 | 0.72–0.78% |
 
 ## ProteoBench
 
@@ -39,30 +41,31 @@ From [Label-free quantification, ProteoBench](lfq.md#proteobench).
 
 
 Setup: "Quant LFQ DDA ion" modules, six runs each: QExactive (PXD028735, Q Exactive HF-X) and
-Astral (PXD070049, 15 min, 50 ng); human/yeast/E. coli at known A:B ratios. andes `09e1c00d`,
-2026-11-05, defaults (`--predict rt`), Percolator 3.7.1 through `--rescore` (seed 42), scored with
+Astral (PXD070049, 15 min, 50 ng); human/yeast/E. coli at known A:B ratios. andes `42142e22`,
+2026-12-27, vendor `.raw`, defaults (`--predict rt`), native `--rescore` (seed 42), scored with
 `proteobench` 0.18.6 ("Custom" format via [`proteobench/andes_to_proteobench.py`](proteobench/)).
 Quantity: `quantity_normalized` (run loading and gradient drift removed) unless a row says raw.
-Cells read precursors ≥ 3 runs / median |ε| / E. coli |ε| / CV.
+Cells read precursors ≥ 3 runs / median |ε| / E. coli |ε| / CV. Rows marked § are from `09e1c00d`
+(2026-11-05, peak-picked mzML, Percolator 3.7.1) and were not repeated.
 
 | view | QExactive | Astral |
 |---|---|---|
-| default: transfer q ≤ 0.01, normalised | 63,796 / 0.161 / 0.263 / 0.117 | 36,675 / 0.186 / 0.252 / 0.112 |
-| raw `quantity` (what quantms receives) | 63,796 / 0.222 / 0.309 / 0.245 | 36,675 / 0.204 / 0.254 / 0.113 |
-| transfer q ≤ 0.05 | 71,299 / 0.175 / 0.441 / 0.132 | 43,286 / 0.205 / 0.349 / 0.127 |
-| identified rows only (no match between runs) | 52,166 / 0.154 / 0.203 / 0.105 | 31,739 / 0.186 / 0.235 / 0.100 |
-| precursors in ≥ 1 run / all 6 runs (default) | 79,492 / 41,370 | 49,012 / 24,393 |
-| by abundance, quartile Q1 (lowest): \|ε\| / E. coli \|ε\| / CV | 0.279 / 0.461 / 0.195 | 0.319 / 0.406 / 0.194 |
-| Q2 | 0.169 / 0.263 / 0.130 | 0.208 / 0.303 / 0.138 |
-| Q3 | 0.136 / 0.205 / 0.105 | 0.161 / 0.212 / 0.103 |
-| Q4 (highest) | 0.122 / 0.183 / 0.077 | 0.122 / 0.197 / 0.060 |
+| default: transfer q ≤ 0.01, normalised | 65,197 / 0.161 / 0.261 / 0.112 | 37,535 / 0.171 / 0.242 / 0.093 |
+| raw `quantity` (what quantms receives) | 65,197 / 0.224 / 0.304 / 0.242 | 37,535 / 0.189 / 0.236 / 0.094 |
+| transfer q ≤ 0.05 | 73,988 / 0.174 / 0.408 / 0.128 | 45,972 / 0.193 / 0.323 / 0.116 |
+| identified rows only (no match between runs) | 53,330 / 0.153 / 0.219 / 0.102 | 32,693 / 0.168 / 0.225 / 0.085 |
+| precursors in ≥ 1 run / all 6 runs (default) | 80,364 / 37,658 | 49,486 / 20,149 |
+| by abundance §, quartile Q1 (lowest): \|ε\| / E. coli \|ε\| / CV | 0.279 / 0.461 / 0.195 | 0.319 / 0.406 / 0.194 |
+| Q2 § | 0.169 / 0.263 / 0.130 | 0.208 / 0.303 / 0.138 |
+| Q3 § | 0.136 / 0.205 / 0.105 | 0.161 / 0.212 / 0.103 |
+| Q4 (highest) § | 0.122 / 0.183 / 0.077 | 0.122 / 0.197 / 0.060 |
 | opt-in `--predict rt,ms2` / andes-ms2 with both AlphaPeptDeep and DeepLC RT (two RT models, which one run can no longer combine): precursors (default on that build) | 67,906 / 68,077 (65,391) | 34,413 / 33,987 (33,876) |
-| CPU-s, six runs: search + Percolator / library / extract / finalize per threshold | 5.8k / 4 / 0.2k / 0.2k | 5.8k / 4 / 30 / 0.1k |
-| wall: search per run / extract per run / finalize | 3–4 min / 6 s / 34 s | 3–4 min / 2 s / 19 s |
-| PSM FDP at `q ≤ 0.01` (entrapment, T/E 1.075) | 0.84–0.85% | — |
-| entrapment-only share of precursors ≥ 3 runs, transfer q 0.01 / 0.05 | 0.20–0.21% / 0.26–0.27% | — |
-| false-donor share of transfers, entrapment / identity-decoy estimate, q 0.01 | 0.22–0.26% / 0.28–0.29% | — |
-| same, transfer q 0.05 | 0.37–0.40% / 0.42–0.47% | — |
+| CPU-s §, six runs: search + Percolator / library / extract / finalize per threshold | 5.8k / 4 / 0.2k / 0.2k | 5.8k / 4 / 30 / 0.1k |
+| wall §: search per run / extract per run / finalize | 3–4 min / 6 s / 34 s | 3–4 min / 2 s / 19 s |
+| PSM FDP at `q ≤ 0.01` § (entrapment, T/E 1.075) | 0.84–0.85% | — |
+| entrapment-only share of precursors ≥ 3 runs §, transfer q 0.01 / 0.05 | 0.20–0.21% / 0.26–0.27% | — |
+| false-donor share of transfers §, entrapment / identity-decoy estimate, q 0.01 | 0.22–0.26% / 0.28–0.29% | — |
+| same §, transfer q 0.05 | 0.37–0.40% / 0.42–0.47% | — |
 
 - The error-control rows were measured on QExactive only, seeds 42, 1 and 2, at `09e1c00d`. The
   decoy estimate was above the measured share in all three seeds at both thresholds; three seeds do
@@ -89,9 +92,9 @@ Native views at the same build: raw `quantity` 63,229 / 0.224 / 0.298 / 0.242 (Q
 
 - Native rescoring reports 0.5-0.7 % fewer precursors in ≥ 3 runs and 1.2 % fewer in all six runs,
   at equal or lower error on both modules. One seed per arm.
-- Precursors in all six runs are lower than the 2026-11-05 table (41,370 / 24,393) with either
-  rescorer, so that drop comes from changes on main since `09e1c00d`, not from the rescoring. The
-  table above keeps the `09e1c00d` values until it is re-run in full.
+- Precursors in all six runs are lower than at `09e1c00d` (2026-11-05: 41,370 / 24,393) with either
+  rescorer, so that drop comes from changes on main since then, not from the rescoring. At `42142e22`
+  they are 37,658 / 20,149, still 9% and 17% below that build.
 
 ### Against the ProteoBench leaderboard
 
@@ -107,10 +110,10 @@ QExactive:
 <!-- BEGIN generated: proteobench-qexactive (docs/benchmarks/render.py) -->
 | tool (submission) | MBR | precursors | median \|ε\| | E. coli \|ε\| | CV | transfer control |
 |---|---|---:|---:|---:|---:|---|
-| andes, default | yes | 63,796 | 0.161 | 0.263 | 0.117 | transfer q ≤ 0.01 |
-| andes, transfer q ≤ 0.05 | yes | 71,299 | 0.175 | 0.441 | 0.132 | transfer q ≤ 0.05 |
-| andes, raw quantity | yes | 63,796 | 0.222 | 0.309 | 0.245 | as default |
-| andes, identified rows only | no | 52,166 | 0.154 | 0.203 | 0.105 | none |
+| andes, default | yes | 65,197 | 0.161 | 0.261 | 0.112 | transfer q ≤ 0.01 |
+| andes, transfer q ≤ 0.05 | yes | 73,988 | 0.174 | 0.408 | 0.128 | transfer q ≤ 0.05 |
+| andes, raw quantity | yes | 65,197 | 0.224 | 0.304 | 0.242 | as default |
+| andes, identified rows only | no | 53,330 | 0.153 | 0.219 | 0.102 | none |
 | FragPipe 23.0, most precursors | yes | 63,701 | 0.200 | 0.306 | 0.156 | IonQuant MBR ion FDR 0.01 |
 | FragPipe 23.0, lowest \|ε\| | yes | 54,374 | 0.190 | 0.257 | 0.154 | as above |
 | MaxQuant 1.5.3.30, most precursors | yes | 44,299 | 0.210 | 0.386 | 0.219 | not checked |
@@ -135,10 +138,10 @@ Astral:
 <!-- BEGIN generated: proteobench-astral (docs/benchmarks/render.py) -->
 | tool (submission) | MBR | precursors | median \|ε\| | E. coli \|ε\| | CV | transfer control |
 |---|---|---:|---:|---:|---:|---|
-| andes, default | yes | 36,675 | 0.186 | 0.252 | 0.112 | transfer q ≤ 0.01 |
-| andes, transfer q ≤ 0.05 | yes | 43,286 | 0.205 | 0.349 | 0.127 | transfer q ≤ 0.05 |
-| andes, raw quantity | yes | 36,675 | 0.204 | 0.254 | 0.113 | as default |
-| andes, identified rows only | no | 31,739 | 0.186 | 0.235 | 0.100 | none |
+| andes, default | yes | 37,535 | 0.171 | 0.242 | 0.093 | transfer q ≤ 0.01 |
+| andes, transfer q ≤ 0.05 | yes | 45,972 | 0.193 | 0.323 | 0.116 | transfer q ≤ 0.05 |
+| andes, raw quantity | yes | 37,535 | 0.189 | 0.236 | 0.094 | as default |
+| andes, identified rows only | no | 32,693 | 0.168 | 0.225 | 0.085 | none |
 | FragPipe 23.0, most precursors | yes | 39,057 | 0.212 | 0.250 | 0.127 | not checked |
 | FragPipe 22.1-build02, lowest \|ε\| | yes | 29,105 | 0.181 | 0.405 | 0.078 | not checked |
 | MaxQuant 2.6.7.0 | yes | 20,283 | 0.160 | 0.158 | 0.092 | within a condition only; not checked |
@@ -149,7 +152,7 @@ Astral:
 | DIA-NN 2.6.0, lowest \|ε\| | yes | 16,363 | 0.123 | 0.168 | 0.079 | as above plus MS1-level q ≤ 0.01 |
 <!-- END generated: proteobench-astral -->
 
-On the precursors andes shares with a submission (default, transfer q 0.01; median |ε| / E. coli |ε|
+On the precursors andes (`09e1c00d`, not repeated) shares with a submission (default, transfer q 0.01; median |ε| / E. coli |ε|
 / CV; QExactive only, Astral per-submission tables could not be retrieved):
 
 | submission | shared | submission | andes raw | andes normalised | only in the submission |

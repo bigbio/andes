@@ -57,7 +57,6 @@ fn settings() -> Settings {
         psm_fdr: 0.01,
         transfer_fdr: 0.05,
         core: GlycanCore::NGlycan,
-        debug: false,
         mbr: false,
         match_train: None,
     }
@@ -504,6 +503,29 @@ fn a_transferred_row_is_counted_and_not_given_a_scan_number() {
     let r1 = q.iter().find(|r| r[0] == "r1").expect("r1 row");
     assert_eq!(r1[6], "1");
     assert_eq!(r1[7], "0");
+}
+
+#[test]
+fn without_an_identification_the_tables_of_an_earlier_run_are_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join("run.glyco.pin");
+    let kinds = [
+        "lfq",
+        "quant",
+        "site",
+        "protein",
+        "matrix",
+        "protein_matrix",
+    ];
+    for kind in kinds {
+        std::fs::write(output_path(&pin, kind), "old\nold\n").unwrap();
+    }
+    write_empty_tables(&pin, &[], &settings()).unwrap();
+    for kind in kinds {
+        let table = read(&output_path(&pin, kind));
+        assert_eq!(table.len(), 1, "{kind}: {table:?}");
+        assert_ne!(table[0][0], "old", "{kind}");
+    }
 }
 
 fn psm(spec_id: &str, q_value: f64) -> (String, output::PercolatorPsm) {

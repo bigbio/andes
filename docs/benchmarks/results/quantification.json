@@ -36,7 +36,7 @@
     "{{pb:QExactive.maxquant_most.precursors}}¹",
     "{{pb:QExactive.fragpipe_most.precursors}}¹",
     "🟢 ahead of MaxQuant · 🟡 on par with FragPipe",
-    "+44% / same"
+    "+47% / +2%"
    ],
    [
     "ProteoBench QE",
@@ -45,7 +45,7 @@
     "{{pb:QExactive.maxquant_most.cv|.3f}}¹",
     "{{pb:QExactive.fragpipe_most.cv|.3f}}¹",
     "🟢 well ahead of MaxQuant · 🟢 ahead of FragPipe",
-    "47% / 25% lower"
+    "49% / 28% lower"
    ],
    [
     "ProteoBench Astral",
@@ -53,8 +53,8 @@
     "{{pb:Astral.andes.eps|.3f}}",
     "{{pb:Astral.maxquant_most.eps|.3f}}¹",
     "{{pb:Astral.fragpipe_most.eps|.3f}}¹",
-    "🔴 behind MaxQuant · 🟢 ahead of FragPipe",
-    "1.16x MaxQuant at 55% of andes' depth / 12% lower"
+    "🟡 on par with MaxQuant · 🟢 ahead of FragPipe",
+    "1.07x MaxQuant at 54% of andes' depth / 19% lower"
    ],
    [
     "ProteoBench Astral",
@@ -63,7 +63,7 @@
     "{{pb:Astral.maxquant_most.precursors}}¹",
     "{{pb:Astral.fragpipe_most.precursors}}¹",
     "🟢 well ahead of MaxQuant · 🟡 on par with FragPipe",
-    "+81% / 6% fewer"
+    "+85% / 4% fewer"
    ],
    [
     "ProteoBench Astral",
@@ -71,8 +71,8 @@
     "{{pb:Astral.andes.cv|.3f}}",
     "{{pb:Astral.maxquant_most.cv|.3f}}¹",
     "{{pb:Astral.fragpipe_most.cv|.3f}}¹",
-    "🔴 behind MaxQuant · 🟢 ahead of FragPipe",
-    "1.2x MaxQuant at 55% of andes' depth / 12% lower"
+    "🟡 on par with MaxQuant · 🟢 ahead of FragPipe",
+    "1% above MaxQuant at 54% of andes' depth / 27% lower"
    ],
    [
     "Truth designs, 8 sets",

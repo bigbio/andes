@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use learn::folds::HashedFolds;
@@ -601,7 +601,8 @@ struct RunScans<'a, 'c> {
 impl RunScans<'_, '_> {
     /// The noise-floor training rows: each identified scan of a precursor identified on two or
     /// more scans, labelled wrong when its reporters deviate from its nearest-RT sibling's by
-    /// more than `tau` or leak into empty channels.
+    /// more than `tau` or leak into empty channels. Precursors come in the order of `ids`: the
+    /// last digits of a fitted model depend on the order of its rows.
     fn floor_rows(
         &self,
         ids: &[IdRow],
@@ -609,14 +610,15 @@ impl RunScans<'_, '_> {
         profile: &RunProfile,
     ) -> Vec<TrainRow> {
         let mut floor = Vec::new();
-        for (key, positions) in by_ident {
-            if positions.len() < 2 {
+        let mut done: HashSet<&str> = HashSet::new();
+        for first in ids {
+            let key = first.key.as_str();
+            let Some(positions) = by_ident.get(key).filter(|p| p.len() > 1) else {
+                continue;
+            };
+            if !done.insert(key) {
                 continue;
             }
-            let first = ids
-                .iter()
-                .find(|i| i.key == *key)
-                .expect("a key of by_ident is in ids");
             let ladder = self.ctx.ladder(&first.peptidoform, first.charge);
             for &b in positions {
                 let a = positions
@@ -776,7 +778,7 @@ fn best_per_scan(cands: Vec<TransferRow>) -> Vec<TransferRow> {
             }
         }
     }
-    let keep: std::collections::HashSet<usize> = winner.values().copied().collect();
+    let keep: HashSet<usize> = winner.values().copied().collect();
     drop(winner);
     cands
         .into_iter()
@@ -1379,7 +1381,7 @@ pub(crate) mod tests {
         let [targets, decoys] = simulated_runs(dir.path());
         let path = artifact(dir.path(), "b", MS2_SUFFIX);
         let mut table = read_ms2_table(&path).unwrap();
-        let mut without = std::collections::HashSet::new();
+        let mut without = HashSet::new();
         for (i, s) in table.scans.iter_mut().enumerate() {
             let raw = &mut s.reporters.as_mut().unwrap().raw;
             match i % 10 {

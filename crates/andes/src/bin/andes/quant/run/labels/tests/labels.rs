@@ -4,7 +4,7 @@ use super::fit::{
     decoy_probes, fit_at_identified_profile, fit_folded, learn_width, probe_of, q_at, seed_of,
 };
 use super::hits::{heavy_proline_delta, labelled, satellite_on_another_channel, ChannelHit, Group};
-use super::proteins::{protein_ratio_tsv, protein_ratios};
+use super::proteins::{protein_of, protein_ratio_tsv, protein_ratios};
 use super::settings::{max_label_sites, search_label_mods};
 use quant::label::{ChannelEnvelope, LabelSpec};
 use quant::Ms1RunIndex;
@@ -493,9 +493,9 @@ fn a_dimethylated_first_arginine_is_not_an_n_terminal_label() {
     );
 }
 
-#[test]
-fn protein_ratio_is_the_median_of_peptide_medians() {
-    let row = |pep: &str, z: u8, v: f64, status: &str| output::LabelRow {
+/// The heavy channel of the peptide `pep` of protein P1 at log2 ratio `v`.
+fn ratio_row(pep: &str, z: u8, v: f64, status: &str) -> output::LabelRow {
+    output::LabelRow {
         run: "r".into(),
         peptide: pep.into(),
         sequence: pep.into(),
@@ -530,20 +530,79 @@ fn protein_ratio_is_the_median_of_peptide_medians() {
         log2_ratio_normalized: Some(v - 0.5),
         converted_fraction: None,
         trace_quantity: 0.0,
+    }
+}
+
+#[test]
+fn a_protein_whose_group_fails_the_protein_fdr_has_no_ratio() {
+    let group = |id: usize, lead: &str, q_value: f64| output::protein::inference::ProteinGroup {
+        id,
+        lead: lead.into(),
+        families: vec![lead.into()],
+        accessions: vec![lead.into()],
+        peptides: 2,
+        unique: 2,
+        razor: 0,
+        psms: 2,
+        score: 1.0,
+        q_value,
+        subsumed: Vec::new(),
+        peptides_per_accession: Vec::new(),
+        is_decoy: false,
     };
+    let inf = output::Inference {
+        groups: vec![group(0, "P1", 0.001), group(1, "P2", 0.2)],
+        peptide_group: [("AAK", 0), ("CCK", 0), ("DDK", 1), ("EEK", 1)]
+            .map(|(p, g)| (p.to_string(), g))
+            .into(),
+        ..Default::default()
+    };
+    let groups = crate::quant::ProteinGroups {
+        inf: &inf,
+        max_q: 0.01,
+    };
+    let rows = [
+        ("AAK", "P1"),
+        ("CCK", "P1"),
+        ("DDK", "P2"),
+        ("EEK", "P2"),
+        ("FFK", "P2"),
+        ("GGK", "P2"),
+    ]
+    .map(|(peptide, protein)| output::LabelRow {
+        proteins: vec![protein.to_string()],
+        ..ratio_row(peptide, 2, 1.0, "identified")
+    });
+    let leads = |groups: Option<&crate::quant::ProteinGroups<'_>>| -> Vec<(String, usize)> {
+        protein_ratios(&rows, |s| protein_of(groups, s), 2)
+            .into_iter()
+            .map(|r| (r.lead, r.ratio_count))
+            .collect()
+    };
+    assert_eq!(leads(Some(&groups)), [("P1".to_string(), 2)]);
+    assert_eq!(
+        leads(None),
+        [("P1".to_string(), 2), ("P2".to_string(), 4)],
+        "without inference every peptide counts for its accessions"
+    );
+}
+
+#[test]
+fn protein_ratio_is_the_median_of_peptide_medians() {
+    let row = ratio_row;
     let rows = vec![
         row("A", 2, 0.5, "identified"),
         row("A", 3, 1.5, "identified"),
         row("B", 2, 3.0, "match_channel"),
         row("C", 2, -1.0, "identified"),
     ];
-    let r = protein_ratios(&rows, |_| None, 2);
+    let r = protein_ratios(&rows, |s| protein_of(None, s), 2);
     assert_eq!(r.len(), 1);
     assert_eq!(r[0].ratio_count, 3);
     assert_eq!(r[0].inferred_count, 1);
     assert!((r[0].log2_ratio - 1.0).abs() < 1e-12);
     assert!((r[0].log2_ratio_normalized.unwrap() - 0.5).abs() < 1e-12);
-    assert!(protein_ratios(&rows[3..], |_| None, 2).is_empty());
+    assert!(protein_ratios(&rows[3..], |s| protein_of(None, s), 2).is_empty());
     let tsv = protein_ratio_tsv(&r);
     assert!(tsv
         .lines()

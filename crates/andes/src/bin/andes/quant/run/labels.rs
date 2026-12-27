@@ -29,7 +29,9 @@ use fit::{
 use hits::{
     heavy_proline_delta, labelled, satellite_on_another_channel, ChannelHit, Group, RunSeries,
 };
-pub(super) use proteins::{protein_ratio_tsv, protein_ratios, MIN_RATIO_COUNT};
+pub(super) use proteins::{
+    protein_of, protein_ratio_tsv, protein_ratios, ProteinOf, MIN_RATIO_COUNT,
+};
 pub(crate) use settings::{max_label_sites, search_label_mods, LabelSettings};
 
 type Metadata = Vec<(String, String)>;

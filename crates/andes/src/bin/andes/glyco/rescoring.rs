@@ -13,10 +13,17 @@ fn accepted_path(pin: &Path, fdr: f64) -> PathBuf {
     pin.with_extension(format!("q{}.tsv", fdr.to_string().replace('.', "p")))
 }
 
+/// The rescored PSMs of a glycopeptide search by SpecId.
+#[derive(Default)]
+pub(crate) struct Rescored {
+    pub(crate) targets: HashMap<String, PercolatorPsm>,
+    pub(crate) decoys: HashMap<String, PercolatorPsm>,
+}
+
 /// Rescores `pin` in process and writes its target PSMs at `--psm-fdr`; returns every rescored
-/// target PSM by SpecId. It trains at 5 %: a glycopeptide search has too few positives at 1 %
+/// PSM. It trains at 5 %: a glycopeptide search has too few positives at 1 %
 /// for a stable fit.
-pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, PercolatorPsm>, String> {
+pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<Rescored, String> {
     let scratch = crate::cli::dir_or_output_dir(cli.temp_dir.as_deref(), pin);
     let memory = crate::search::engine_memory(cli, &scratch).map_err(|e| e.to_string())?;
     log::info!(
@@ -29,6 +36,11 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, Percolato
     let extra = output::percolator_args_with_threads(&args, cli.threads);
     let (targets, _) = output::run_percolator_with_decoys(&memory, pin, &extra)
         .map_err(|e| format!("rescoring {}: {e}", pin.display()))?;
+    let decoy_path = output::decoy_results_path(pin);
+    let decoys = std::fs::read_to_string(&decoy_path)
+        .map_err(|e| format!("{}: {e}", decoy_path.display()))?;
+    let decoys =
+        output::parse_psm_results(&decoys).map_err(|e| format!("{}: {e}", decoy_path.display()))?;
 
     let fdr = cli.psm_fdr();
     let mut accepted: Vec<&PercolatorPsm> = targets.values().filter(|p| p.q_value <= fdr).collect();
@@ -42,7 +54,7 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, Percolato
         path.display(),
         accepted.len()
     );
-    Ok(targets)
+    Ok(Rescored { targets, decoys })
 }
 
 #[cfg(test)]
@@ -83,7 +95,13 @@ mod tests {
             .args;
 
         let rescored = rescore(&cli, &pin).unwrap();
-        assert_eq!(rescored.len(), 600);
+        assert_eq!(rescored.targets.len(), 600);
+        let decoys = &rescored.decoys;
+        assert_eq!(decoys.len(), 300);
+        assert!(decoys
+            .values()
+            .all(|p| p.psm_id[1..].parse::<usize>().is_ok_and(|i| i >= 600)));
+        assert!(decoys.values().filter(|p| p.q_value <= 0.01).count() <= 4);
 
         let table = std::fs::read_to_string(dir.path().join("run.glyco.q0p01.tsv")).unwrap();
         let ids: Vec<usize> = table
@@ -94,10 +112,8 @@ mod tests {
         assert!(ids.iter().all(|&i| i < 600), "a decoy is in the table");
         assert_eq!(ids.iter().filter(|&&i| i < 300).count(), 300);
         assert!(ids.len() <= 304, "{} PSMs at 1 %", ids.len());
-        assert_eq!(
-            ids.len(),
-            rescored.values().filter(|p| p.q_value <= 0.01).count()
-        );
+        let at_cut = rescored.targets.values().filter(|p| p.q_value <= 0.01);
+        assert_eq!(ids.len(), at_cut.count());
     }
 
     #[test]

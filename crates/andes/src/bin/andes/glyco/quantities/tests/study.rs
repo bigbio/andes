@@ -129,7 +129,7 @@ struct Study {
     inputs: Vec<Input>,
     spectra: Vec<Spectrum>,
     results: Vec<GlycoSpectrumResult>,
-    psms: HashMap<String, output::PercolatorPsm>,
+    psms: Rescored,
 }
 
 impl Study {
@@ -198,7 +198,11 @@ impl Study {
             }],
         });
         let (id, accepted) = psm(&format!("{title}_glyco_{scan}_1"), 0.001);
-        self.psms.insert(id, accepted);
+        if self.candidates[cand].is_decoy {
+            self.psms.decoys.insert(id, accepted);
+        } else {
+            self.psms.targets.insert(id, accepted);
+        }
         let input = self.inputs.last_mut().unwrap();
         input.end = self.spectra.len();
         input.contexts.push(ScanContext {
@@ -410,4 +414,53 @@ fn a_decoy_twin_is_matched_against_the_donor_peak_as_its_target_is() {
         (score - twin).abs() < 1e-4,
         "one peak shape scores {score} for the target and {twin} for its decoy"
     );
+}
+
+/// The transferred rows of a two-run study in which 50 glycopeptides are identified in both
+/// runs, and 24 targets and `n_decoys` decoys only in the first, though the second has them.
+fn transferred_rows(n_decoys: usize) -> Vec<HashMap<String, String>> {
+    const SHARED: usize = 50;
+    const TARGETS: usize = SHARED + 24;
+    let mut study = Study::default();
+    for i in 0..TARGETS + n_decoys {
+        let mut sequence = b"NGT".to_vec();
+        sequence.extend(vec![b'A'; i % 9]);
+        sequence.extend(vec![b'V'; i / 9]);
+        study.candidates.push(candidate(&sequence, i >= TARGETS));
+    }
+    let apex = |i: usize, run: usize| 200.0 + 15.0 * i as f64 + 5.0 * run as f64;
+    for run in 0..2 {
+        let ions: Vec<Ion> = study
+            .candidates
+            .iter()
+            .enumerate()
+            .map(|(i, cand)| Ion::of(cand, apex(i, run)))
+            .collect();
+        study.add_run(scans(&ions, 1700));
+        let identified = [study.candidates.len(), SHARED][run];
+        for i in 0..identified {
+            study.identify(i, apex(i, run) - 2.0, 0, None);
+        }
+    }
+    let rows = study.quantify(&["--mbr"]);
+    let identified = |r: &&HashMap<String, String>| r["Evidence"] == "Identified";
+    assert_eq!(rows.iter().filter(identified).count(), SHARED + TARGETS);
+    rows.into_iter()
+        .filter(|r| r["Evidence"] == "Transferred")
+        .collect()
+}
+
+#[test]
+fn transferred_decoys_count_as_wrong_donors_and_are_not_reported() {
+    let accepted =
+        |rows: &[HashMap<String, String>]| rows.iter().filter(|r| r["Accepted"] == "1").count();
+    let alone = transferred_rows(0);
+    assert_eq!((alone.len(), accepted(&alone)), (24, 24));
+    let with_decoys = transferred_rows(6);
+    assert_eq!((with_decoys.len(), accepted(&with_decoys)), (24, 0));
+    for (a, b) in alone.iter().zip(&with_decoys) {
+        for column in ["Peptide", "AnchorRT", "ApexRT", "Area"] {
+            assert_eq!(a[column], b[column], "{column}");
+        }
+    }
 }

@@ -103,6 +103,8 @@ impl Series {
     }
 }
 
+/// Measures every target in its run with `f`. The counts, returned and logged, leave out the
+/// decoy peptides.
 fn measure_with(
     targets: &[Target],
     runs: &[RunMs1<'_>],
@@ -132,16 +134,22 @@ fn measure_with(
             .collect();
         let no_series = by_run[ri]
             .iter()
-            .filter(|&&i| series.at(targets[i].faims_cv).is_none())
+            .filter(|&&i| !targets[i].identity_decoy && series.at(targets[i].faims_cv).is_none())
             .count();
-        let run_found = part.iter().filter(|(_, m)| m.feature.is_some()).count();
+        let run_found = part
+            .iter()
+            .filter(|(i, m)| m.feature.is_some() && !targets[*i].identity_decoy)
+            .count();
         found += run_found;
         log::info!(
             target: "glyco-quant",
             "{phase} {}: {} features in {} targets{}, {:.2}s",
             run.stem,
             run_found,
-            part.len(),
+            by_run[ri]
+                .iter()
+                .filter(|&&i| !targets[i].identity_decoy)
+                .count(),
             if no_series > 0 {
                 format!(
                     " ({no_series} not quantified: the run has no MS1 scans at their FAIMS voltage)"

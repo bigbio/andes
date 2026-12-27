@@ -87,6 +87,7 @@ pub(super) fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
         envelope: extracted_envelope(&f.envelope(ENVELOPE_ISOTOPES)),
         search_s: 0.0,
         donor: None,
+        identity_decoy: false,
     }
 }
 
@@ -553,12 +554,91 @@ fn only_glycopeptides_identified_at_the_psm_fdr_are_quantified() {
         t.id_q = None;
         t
     };
-    let targets = ["good", "at_the_cut", "bad", "not_rescored"].map(named);
-    let rescored: std::collections::HashMap<String, output::PercolatorPsm> =
-        [psm("good", 0.001), psm("at_the_cut", 0.01), psm("bad", 0.02)].into();
-    let kept = keep_identified(targets.into(), &rescored, 0.01);
+    let mut targets = ["good", "at_the_cut", "bad", "not_rescored"]
+        .map(named)
+        .to_vec();
+    for spec_id in ["good_decoy", "bad_decoy"] {
+        let mut decoy = named(spec_id);
+        decoy.identity_decoy = true;
+        targets.push(decoy);
+    }
+    let rescored = Rescored {
+        targets: [
+            psm("good", 0.001),
+            psm("at_the_cut", 0.01),
+            psm("bad", 0.02),
+        ]
+        .into(),
+        decoys: [psm("good_decoy", 0.005), psm("bad_decoy", 0.02)].into(),
+    };
+    let kept = keep_identified(targets, &rescored, 0.01);
     let kept: Vec<_> = kept.iter().map(|t| (t.spec_id.as_str(), t.id_q)).collect();
-    assert_eq!(kept, [("good", Some(0.001)), ("at_the_cut", Some(0.01))]);
+    assert_eq!(
+        kept,
+        [
+            ("good", Some(0.001)),
+            ("at_the_cut", Some(0.01)),
+            ("good_decoy", Some(0.005))
+        ]
+    );
+}
+
+#[test]
+fn decoy_glycopeptides_take_the_steps_of_a_donor_and_align_no_runs() {
+    let study = |n_decoys: usize| {
+        let mut rows = Vec::new();
+        for k in 0..MBR_MIN_ANCHORS + n_decoys {
+            let is_decoy = k >= MBR_MIN_ANCHORS;
+            let rt = 100.0 + 2.0 * k as f64;
+            let shift = if is_decoy { 40.0 } else { 5.0 };
+            for (run_idx, run, rt) in [(0, "r1", rt), (1, "r2", rt + shift)] {
+                let mut anchor = identified_row(k, run_idx, run, rt, 0.01, 10.0);
+                anchor.target.identity_decoy = is_decoy;
+                rows.push(anchor);
+            }
+            let mut donor = identified_row(1000 + k, 0, "r1", rt, 0.01, 10.0);
+            donor.target.identity_decoy = is_decoy;
+            rows.push(donor);
+        }
+        let settings = settings();
+        let alignment = Alignment::build(&rows, &["r1", "r2"], &settings);
+        let (transfers, counts) = build_transfers(&rows, &["r1", "r2"], &settings, &alignment);
+        (alignment.maps, transfers, counts)
+    };
+    let (maps, transfers, counts) = study(0);
+    let (with_maps, with_transfers, with_counts) = study(20);
+    assert_eq!(with_maps, maps);
+    assert_eq!(with_counts, counts);
+    assert_eq!(counts.candidates, transfers.len());
+    let decoys = with_transfers.iter().filter(|t| t.identity_decoy).count();
+    assert_eq!((decoys, with_transfers.len()), (20, transfers.len() + 20));
+}
+
+#[test]
+fn a_transferred_decoy_counts_only_where_it_beats_its_own_twin() {
+    let settings = settings();
+    let lowest_q = |decoy_score: f32| {
+        let mut transfer = target(800.0, 2, 100.0);
+        transfer.evidence = Evidence::Transferred;
+        let mut decoy = transfer.clone();
+        decoy.identity_decoy = true;
+        let measured = |score: f32| Measurement {
+            feature: Some(feature(100.0, 0.99)),
+            decoy: Some(feature(100.0, 0.99)),
+            match_score: Some(score),
+            decoy_match: Some(0.5),
+        };
+        let mut targets = vec![transfer; 100];
+        targets.extend(vec![decoy; 4]);
+        let mut quantified = vec![measured(0.9); 100];
+        quantified.extend(vec![measured(decoy_score); 4]);
+        let mut rows = feature_rows(targets, quantified, &settings);
+        let at_cut = assign_qvalues(&mut rows, &settings);
+        assert!(rows[100..].iter().all(|r| r.q.is_none()));
+        (rows[0].q, at_cut)
+    };
+    assert_eq!(lowest_q(0.95), (Some(0.05), 4));
+    assert_eq!(lowest_q(0.4), (Some(0.01), 0));
 }
 
 #[test]

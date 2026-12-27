@@ -142,10 +142,16 @@ pub(super) fn fit_rt_map(pairs: &[(f64, f64)]) -> Option<RtMap> {
     map.sigma_s.is_finite().then_some(map)
 }
 
-pub(super) type GlycoKey = (String, String, u8);
+/// Peptide, glycan, charge, and whether the peptide is a decoy.
+pub(super) type GlycoKey = (String, String, u8, bool);
 
 fn glyco_key(t: &Target) -> GlycoKey {
-    (t.peptide.clone(), t.glycan.clone(), t.charge)
+    (
+        t.peptide.clone(),
+        t.glycan.clone(),
+        t.charge,
+        t.identity_decoy,
+    )
 }
 
 pub(super) struct Alignment {
@@ -158,6 +164,7 @@ pub(super) struct Alignment {
 }
 
 impl Alignment {
+    /// Decoy peptides get donors like the targets, but no RT map is fitted on them.
     pub(super) fn build(rows: &[FeatureRow], run_names: &[&str], settings: &Settings) -> Self {
         let mut counts = TransferCounts {
             maps: 1,
@@ -188,6 +195,7 @@ impl Alignment {
         for (r, map) in maps.iter_mut().enumerate().skip(1) {
             let pairs: Vec<(f64, f64)> = donor[r]
                 .iter()
+                .filter(|(_, &j)| !rows[j].target.identity_decoy)
                 .filter_map(|(key, &j)| {
                     let other = *donor[0].get(key)?;
                     let rt = rows[j].feature.as_ref()?.apex_rt;
@@ -313,6 +321,7 @@ pub(super) fn build_transfers(
             &a.glycan,
             &a.topology,
             a.charge,
+            a.identity_decoy,
             &a.spec_id,
         )
             .cmp(&(
@@ -321,10 +330,11 @@ pub(super) fn build_transfers(
                 &b.glycan,
                 &b.topology,
                 b.charge,
+                b.identity_decoy,
                 &b.spec_id,
             ))
     });
-    counts.candidates = transfers.len();
+    counts.candidates = transfers.iter().filter(|t| !t.identity_decoy).count();
     (transfers, counts)
 }
 
@@ -359,6 +369,9 @@ pub(super) fn dump_match_training(
             let row = &rows[j];
             let Some(f) = &row.feature else { continue };
             let t = &row.target;
+            if t.identity_decoy {
+                continue;
+            }
             let Some(ms1) = donor_series.at(t.faims_cv) else {
                 continue;
             };

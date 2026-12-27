@@ -130,7 +130,7 @@ pub(crate) fn resolve_scoring_model(
             if let Some(why) = variable.and_then(|v| crate::tag::taken_site(kit, &v.0)) {
                 return Err(why.into());
             }
-            *aa = search_aa_set(&cli.db, Some((name, mass)))?;
+            *aa = search_aa_set(&cli.db, Some(kit))?;
             log::info!(
                 target: "protocol",
                 "injected {name} fixed mod (+{mass:.4} on K + peptide N-term) \

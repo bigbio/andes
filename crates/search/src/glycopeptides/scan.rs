@@ -589,6 +589,14 @@ impl GlycoScan<'_, '_, '_> {
         let gp_iso = GLYCO_GP_ISO_DEFAULT;
         let deduped_backbone = self.deduped_backbone;
         let core_y_counts = self.core_y_counts;
+        let candidates = self.ctx.candidates;
+        let tie_order = |(key, w): &(GlycanWinnerKey, CheapWinner)| {
+            (
+                crate::psm::tie_key_of(&candidates[w.cand_slot]),
+                key.1,
+                key.0,
+            )
+        };
         if features_collapse {
             let fused_of = |e: &(GlycanWinnerKey, CheapWinner)| {
                 let cy = core_y_counts[e.1.bb_hit_idx] as f32;
@@ -607,7 +615,10 @@ impl GlycoScan<'_, '_, '_> {
             let best = accepted_winners
                 .iter()
                 .map(|e| (e, fused_of(e)))
-                .max_by(|(ea, sa), (eb, sb)| sa.total_cmp(sb).then_with(|| eb.0.cmp(&ea.0)))
+                .max_by(|(ea, sa), (eb, sb)| {
+                    sa.total_cmp(sb)
+                        .then_with(|| tie_order(eb).cmp(&tie_order(ea)))
+                })
                 .map(|(e, _)| e);
             match best {
                 Some((gl_key, w)) => {
@@ -618,7 +629,8 @@ impl GlycoScan<'_, '_, '_> {
                             .filter(|e| deduped_backbone[e.1.bb_hit_idx].glycan.is_some())
                             .map(|e| (e, fused_of(e)))
                             .max_by(|(ea, sa), (eb, sb)| {
-                                sa.total_cmp(sb).then_with(|| eb.0.cmp(&ea.0))
+                                sa.total_cmp(sb)
+                                    .then_with(|| tie_order(eb).cmp(&tie_order(ea)))
                             })
                             .map(|(e, _)| vec![(e.0, e.1)])
                             .unwrap_or_default()
@@ -650,7 +662,10 @@ impl GlycoScan<'_, '_, '_> {
                     (s, e)
                 })
                 .collect();
-            scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| (a.1).0.cmp(&(b.1).0)));
+            scored.sort_by(|a, b| {
+                b.0.total_cmp(&a.0)
+                    .then_with(|| tie_order(&a.1).cmp(&tie_order(&b.1)))
+            });
             scored.truncate(max_features);
             scored.into_iter().map(|(_, e)| e).collect()
         }

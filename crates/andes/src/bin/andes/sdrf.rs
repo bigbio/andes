@@ -522,13 +522,11 @@ impl ModParam {
             Some(t) if t == "variable" => false,
             _ => return Err(format!("`{MODS}` `{v}`: MT= must be Fixed or Variable")),
         };
-        let position = match kv.get("PP").map(|s| s.to_ascii_lowercase()).as_deref() {
-            None | Some("anywhere") => sites::ANYWHERE,
-            Some("protein n-term") => sites::PROTEIN_N_TERM,
-            Some("protein c-term") => sites::PROTEIN_C_TERM,
-            Some("any n-term") | Some("n-term") => sites::N_TERM,
-            Some("any c-term") | Some("c-term") => sites::C_TERM,
-            Some(other) => return Err(format!("`{MODS}` `{v}`: unknown PP= `{other}`")),
+        let position = match kv.get("PP") {
+            None => sites::ANYWHERE,
+            Some(pp) => {
+                sites::position(pp).ok_or_else(|| format!("`{MODS}` `{v}`: unknown PP= `{pp}`"))?
+            }
         };
         let targets = kv.get("TA").map_or("", String::as_str);
         let unimod = names.iter().find_map(|n| record(n));
@@ -1133,11 +1131,17 @@ pub fn apply(
                 .collect();
             applied.push(format!("crosslink search --xl {}", names.join("; ")));
             args.xl = Some(crate::cli::XlSet(set));
-            src.record_without_value("xl", Source::Sdrf);
+            src.record_unwritable("xl", Source::Sdrf, "the SDRF gives it; add --xl to name it");
         }
         args.sdrf_xl_files = s.xl_files.clone();
     }
     args.sdrf_dissociation = s.dissociation;
+    if s.acquisition == Some(Acquisition::Dia) && !args.dia {
+        warnings.push(format!(
+            "WARN: `{ACQUISITION}` says data-independent acquisition, but the search is not a DIA \
+             search; add --dia to search the runs as DIA"
+        ));
+    }
     let mut out = vec![format!("SDRF {}: {}", s.path.display(), applied.join("; "))];
     out.extend(warnings);
     if !kept.is_empty() {

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -760,8 +761,34 @@ fn write_feature_chunk(
         .map_err(|e| std::io::Error::other(e.to_string()))
 }
 
+/// Adds the `feature_id` of each record to `ids`, the ids of the file so far. The id is the
+/// file's primary key, so a repeated one is an error that names the feature.
+fn check_new_ids(ids: &mut HashSet<i64>, records: &[FeatureRecord]) -> std::io::Result<()> {
+    match records.iter().find(|r| !ids.insert(derived_feature_id(r))) {
+        None => Ok(()),
+        Some(r) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "two features have the same identity, so the same feature_id: run {}, {} charge \
+                 {}, retention time {}, scans {:?}, observed m/z {}",
+                r.run_file_name,
+                r.peptidoform,
+                r.charge,
+                r.rt.map_or_else(|| "none".to_string(), |t| format!("{t} s")),
+                r.scan,
+                r.observed_mz
+            ),
+        )),
+    }
+}
+
 pub fn write_feature_parquet(path: &Path, records: &[FeatureRecord]) -> std::io::Result<()> {
     let mbr = has_mbr(records);
+    check_new_ids(&mut HashSet::with_capacity(records.len()), records)?;
+    write_records(path, records, mbr)
+}
+
+fn write_records(path: &Path, records: &[FeatureRecord], mbr: bool) -> std::io::Result<()> {
     crate::atomic::write_atomic(path, |path| {
         let (mut writer, schema) = open_feature_writer(path, mbr)?;
         for chunk in records.chunks(FEATURE_CHUNK) {
@@ -779,6 +806,7 @@ pub struct FeatureParquetWriter {
     buf: Vec<FeatureRecord>,
     open: Option<(ArrowWriter<std::fs::File>, Arc<Schema>, bool)>,
     mbr: bool,
+    ids: HashSet<i64>,
 }
 
 impl FeatureParquetWriter {
@@ -788,6 +816,7 @@ impl FeatureParquetWriter {
             buf: Vec::new(),
             open: None,
             mbr: false,
+            ids: HashSet::new(),
         }
     }
 
@@ -809,6 +838,7 @@ impl FeatureParquetWriter {
     }
 
     fn write(&mut self, chunk: &[FeatureRecord]) -> std::io::Result<()> {
+        check_new_ids(&mut self.ids, chunk)?;
         if self.open.is_none() {
             let mbr = self.mbr || has_mbr(chunk);
             let (w, s) = open_feature_writer(&crate::atomic::partial(&self.path), mbr)?;
@@ -888,7 +918,9 @@ mod tests {
     fn writes_the_qpx_feature_schema_and_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("quantms.feature.parquet");
-        write_feature_parquet(&p, &[record("TMT126"), record("TMT126")]).unwrap();
+        let mut second = record("TMT126");
+        second.scan = vec![1235];
+        write_feature_parquet(&p, &[record("TMT126"), second]).unwrap();
         let file = std::fs::File::open(&p).unwrap();
         let builder = ParquetRecordBatchReaderBuilder::try_new(file).unwrap();
         let schema = builder.schema().clone();
@@ -1003,6 +1035,28 @@ mod tests {
     }
 
     #[test]
+    fn two_features_with_one_identity_are_an_error_that_names_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.parquet");
+        let named = |e: std::io::Error| {
+            let e = e.to_string();
+            assert!(e.contains("run run1"), "{e}");
+            assert!(e.contains("PEPTIDEK[UNIMOD:737] charge 2"), "{e}");
+            assert!(e.contains("[1234]"), "{e}");
+        };
+        let mut again = record("LFQ");
+        again.feature_id = 8;
+        named(write_feature_parquet(&p, &[record("LFQ"), again.clone()]).unwrap_err());
+        assert!(!p.exists());
+
+        let mut w = FeatureParquetWriter::new(&p);
+        w.push(vec![record("LFQ")]).unwrap();
+        w.push(vec![again]).unwrap();
+        named(w.finish().unwrap_err());
+        assert!(!p.exists());
+    }
+
+    #[test]
     fn records_without_mbr_columns_write_the_qpx_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("f.parquet");
@@ -1013,7 +1067,7 @@ mod tests {
                 r
             })
             .collect();
-        write_feature_parquet(&p, &records).unwrap();
+        write_records(&p, &records, false).unwrap();
         let b = std::fs::read(&p).unwrap();
         let n = b.len();
         let footer = u32::from_le_bytes(b[n - 8..n - 4].try_into().unwrap()) as usize;
@@ -1068,7 +1122,8 @@ mod tests {
             claimed_by: Some("OTHERK/2".into()),
             claim_co_apex: Some(true),
         });
-        let plain = record("LFQ");
+        let mut plain = record("LFQ");
+        plain.scan = vec![1235];
         write_feature_parquet(&p, &[transferred, plain]).unwrap();
         let builder =
             ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&p).unwrap()).unwrap();

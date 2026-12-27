@@ -6,17 +6,18 @@ use super::*;
 /// Percolator score of each precursor (run, peptide form, charge), with q = (D + 1) / T
 /// and monotone in the score. A row receives the q of the threshold at its own score, so
 /// keeping rows with q <= x keeps the precursors whose best row passes, at precursor FDR x.
+/// Target and decoy rows are given their q alike.
 /// Rows Percolator did not report keep no entry. Returns the precursor counts (targets,
 /// decoys, target precursors at q <= 0.01) and the best `(score, is decoy)` of every precursor,
 /// for comparing the run's precursor-level target-decoy curve at other q-values. A precursor
 /// PIN (one with the `score::PRESENT_COLUMN` column) is keyed by its Peptide string and
 /// charge columns and needs no spectra. With a PSM PIN, [`removed_keys`] drops precursors from
-/// the competition first, by rules estimated from each run; their target rows get q = 1.
+/// the competition first, by rules estimated from each run; their rows get q = 1.
 pub(crate) fn precursor_q(
     pin: &Path,
     spectra: &[Spectrum],
     targets: &mut HashMap<String, output::PercolatorPsm>,
-    decoys: &HashMap<String, output::PercolatorPsm>,
+    decoys: &mut HashMap<String, output::PercolatorPsm>,
 ) -> Result<PrecursorQ, String> {
     let header = {
         use std::io::BufRead;
@@ -52,6 +53,7 @@ pub(crate) fn precursor_q(
     let mut line_of: Vec<usize> = Vec::new();
     type Parsed<'a> = Option<(bool, String, u8, &'a str, f64, &'a str, &'a str, usize)>;
     let targets_ro: &HashMap<String, output::PercolatorPsm> = targets;
+    let decoys_ro: &HashMap<String, output::PercolatorPsm> = decoys;
     crate::dia::blocks::read_blocks(
         pin,
         |_| Ok(()),
@@ -88,7 +90,7 @@ pub(crate) fn precursor_q(
                     };
                     let id = x[c_id];
                     let psm = if decoy {
-                        decoys.get(id)
+                        decoys_ro.get(id)
                     } else {
                         targets_ro.get(id)
                     };
@@ -128,8 +130,9 @@ pub(crate) fn precursor_q(
         None => vec![false; keys.len()],
     };
     for (k, _, decoy, id) in &rows {
-        if removed[*k as usize] && !*decoy {
-            if let Some(p) = targets.get_mut(id) {
+        if removed[*k as usize] {
+            let psms = if *decoy { &mut *decoys } else { &mut *targets };
+            if let Some(p) = psms.get_mut(id) {
                 p.q_value = 1.0;
             }
         }
@@ -151,10 +154,8 @@ pub(crate) fn precursor_q(
     let passing = q.iter().flatten().filter(|p| !p.1 && p.2 <= 0.01).count();
     let curve = q_curve(&q);
     for (_, score, decoy, id) in &rows {
-        if *decoy {
-            continue;
-        }
-        if let Some(p) = targets.get_mut(id) {
+        let psms = if *decoy { &mut *decoys } else { &mut *targets };
+        if let Some(p) = psms.get_mut(id) {
             p.q_value = curve_at(&curve, *score);
         }
     }
@@ -280,7 +281,7 @@ pub(crate) fn classwise_q_values(
     q
 }
 
-/// Replaces the targets' q-values of a precursor PIN by the class-wise q
+/// Replaces the q-values of a precursor PIN's rows by the class-wise q
 /// ([`classwise_q_values`], classes by `class_col` 0 or 1) and counts the target precursors at
 /// q <= 0.01 by class under the pooled q they had and under the class-wise q. Returns
 /// `[[pooled class 0, pooled class 1], [class-wise class 0, class-wise class 1]]`.
@@ -288,7 +289,7 @@ pub(crate) fn precursor_q_by_class(
     pin: &Path,
     class_col: &str,
     targets: &mut HashMap<String, output::PercolatorPsm>,
-    decoys: &HashMap<String, output::PercolatorPsm>,
+    decoys: &mut HashMap<String, output::PercolatorPsm>,
 ) -> Result<[[usize; 2]; 2], String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", pin.display());
     let f = std::fs::File::open(pin).map_err(|e| err(&e))?;
@@ -339,6 +340,9 @@ pub(crate) fn precursor_q_by_class(
     let mut counts = [[0usize; 2]; 2];
     for (i, (_, _, decoy, id)) in rows.iter().enumerate() {
         if *decoy {
+            if let Some(p) = decoys.get_mut(id) {
+                p.q_value = q[i];
+            }
             continue;
         }
         let c = usize::from(class[i]);

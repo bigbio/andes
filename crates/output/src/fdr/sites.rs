@@ -18,6 +18,8 @@ pub struct SiteRow {
     pub tier: &'static str,
     pub psms: usize,
     pub best_psm: String,
+    /// The smallest q-value of the PSMs that claim the site, from a competition of PSMs: the
+    /// estimated false share of the claiming PSMs at least as good, not of the sites.
     pub site_q: f64,
     pub occupancy: Option<f64>,
     pub identity: Option<f64>,

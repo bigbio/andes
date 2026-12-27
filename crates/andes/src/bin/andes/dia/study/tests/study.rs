@@ -572,3 +572,48 @@ fn interference_removed_precursors_round_trip_through_their_metadata_value() {
         .is_empty());
     assert!(decode_removed("run01.mzML\tK.PEPTK.A\tx\n", "t").is_err());
 }
+
+#[test]
+fn the_result_files_of_a_run_hold_its_precursor_level_q_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join("run.pin");
+    let mut text = format!(
+        "SpecId\tLabel\tScanNr\tExpMass\tRawScore\tNoise\tcharge2\t{}\tPeptide\tProteins\n",
+        crate::dia::score::PRESENT_COLUMN
+    );
+    for i in 0..1200u32 {
+        let decoy = i % 2 == 1;
+        let noise = f64::from(i * 7919 % 1009) / 1009.0;
+        let score = if decoy || i % 3 == 0 {
+            noise
+        } else {
+            0.8 + 3.0 * noise
+        };
+        let precursor = if decoy { i } else { i / 8 * 8 };
+        let code: String = (0..5)
+            .map(|k| b"AELSVTGF"[(precursor >> (3 * k)) as usize & 7] as char)
+            .collect();
+        text.push_str(&format!(
+            "s{i}\t{}\t{i}\t1000\t{score}\t{}\t1\t1\tK.{code}{}K.A\t{}P{i}\n",
+            if decoy { -1 } else { 1 },
+            f64::from(i * 31 % 97) / 97.0,
+            if decoy { "W" } else { "Y" },
+            if decoy { "XXX_" } else { "" },
+        ));
+    }
+    std::fs::write(&pin, text).unwrap();
+    let memory = crate::memory::rescore_memory(Some(1), dir.path().to_path_buf());
+    let (targets, decoys) =
+        rescore_run("run", &pin, &memory, &[], false, std::time::Instant::now()).unwrap();
+    assert!(targets.values().any(|p| p.q_value < 1.0));
+    for (path, map) in [
+        (output::target_results_path(&pin), &targets),
+        (output::decoy_results_path(&pin), &decoys),
+    ] {
+        let written = output::parse_psm_results(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(written.len(), map.len());
+        for (id, p) in &written {
+            assert_eq!(p.q_value, map[id].q_value, "{id}");
+        }
+    }
+}

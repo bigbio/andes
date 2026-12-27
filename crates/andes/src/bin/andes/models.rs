@@ -47,6 +47,33 @@ pub(crate) const DEFAULT_VARIABLE_MODS: &str = "Oxidation (M), Acetyl (Protein N
 
 const TRAINING_VARIABLE_MODS: &str = "Oxidation (M)";
 
+/// Whether the bundled UNIMOD table `db` holds every built-in modification: the default lists and
+/// the isobaric tags. An error names the folders looked in. Every command that uses
+/// [`builtin_mods`] checks this first.
+fn check_mod_table(db: &model::unimod::UnimodDb) -> Result<(), String> {
+    let lists = [DEFAULT_FIXED_MODS, DEFAULT_VARIABLE_MODS].map(String::from);
+    let tags = crate::tag::KITS.map(|kit| format!("{} (K)", kit.tag().0));
+    for list in lists.iter().chain(&tags) {
+        model::modification::spec::parse_mod_list_with(list, true, db).map_err(|e| {
+            let looked_in: Vec<String> = resource_roots()
+                .iter()
+                .map(|root| root.display().to_string())
+                .collect();
+            format!(
+                "the built-in modification {e}. The `resources` folder of the andes release must \
+                 be beside the binary; looked in {}",
+                looked_in.join(" and ")
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// [`check_mod_table`] on the bundled table.
+pub(crate) fn check_builtin_mods() -> Result<(), String> {
+    check_mod_table(model::unimod::bundled())
+}
+
 pub(crate) fn builtin_mods(list: &str, fixed: bool) -> Vec<Modification> {
     model::modification::spec::parse_mod_list(list, fixed)
         .unwrap_or_else(|e| panic!("built-in modification list {list:?}: {e}"))
@@ -64,6 +91,7 @@ pub(crate) fn build_aa_set(
     fixed: Option<&ModList>,
     variable: Option<&ModList>,
 ) -> Result<model::AminoAcidSet, Box<dyn std::error::Error>> {
+    check_builtin_mods()?;
     let fixed = fixed.map_or_else(default_fixed_mods, |l| l.0.clone());
     let variable =
         variable.map_or_else(|| builtin_mods(TRAINING_VARIABLE_MODS, false), |l| l.0.clone());
@@ -77,6 +105,7 @@ pub(crate) fn search_aa_set(
     db: &DatabaseArgs,
     tag: Option<(&str, f64)>,
 ) -> Result<model::AminoAcidSet, Box<dyn std::error::Error>> {
+    check_builtin_mods()?;
     let mut fixed = db
         .fixed_mods
         .as_ref()
@@ -237,16 +266,18 @@ pub(crate) fn resolve_metadataless_selection(
     (activation, instrument)
 }
 
-pub(crate) fn bundled_store_path() -> PathBuf {
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            roots.push(dir.join("resources"));
-        }
-    }
-    roots.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources"));
+/// The folders that may hold the bundled files, in the order they are looked in: `resources`
+/// beside the binary, then the one of the source tree.
+fn resource_roots() -> Vec<PathBuf> {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("resources")));
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources");
+    beside.into_iter().chain([source]).collect()
+}
 
-    for root in &roots {
+pub(crate) fn bundled_store_path() -> PathBuf {
+    for root in &resource_roots() {
         let partitioned = root.join("models");
         if partitioned.is_dir() {
             return partitioned;

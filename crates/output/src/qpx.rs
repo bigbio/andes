@@ -24,7 +24,7 @@ use crate::features::{list_type as list_of, prim_list as primitive_list_builder,
 use crate::percolator::PercolatorPsm;
 use crate::pin::{
     emitted_spec_id, emitted_spec_ids, exp_mass_text, feature_value_type, psm_feature_values,
-    spec_id_run, write_feature_value,
+    rank_score, spec_id_run, write_feature_value,
 };
 use crate::quantities::ModRecord;
 use crate::rows::{emitted_rows, resolve_accession};
@@ -33,6 +33,8 @@ const QPX_VERSION: &str = "1.0";
 /// Specification version of the QPX views andes writes (feature, pg).
 pub(crate) const QPX_VIEW_VERSION: &str = "1.4";
 const CREATOR: &str = "andes";
+/// What the `score` column of `psms.parquet` holds: the `RankScore` of the PIN.
+const SCORE_TYPE: &str = "andes:RankScore";
 
 pub fn omitted_psm_rows(
     spectra: &[Spectrum],
@@ -91,7 +93,7 @@ pub fn write_qpx(
 
     let competed_away = omitted_psm_rows(spectra, queues, candidates, rescore, rescore_decoys, excluded)?;
 
-    let mut row_offset = 0usize;
+    let mut first_identification = 0usize;
     let batches = spectra
         .chunks(1024)
         .zip(queues.chunks(1024))
@@ -101,7 +103,7 @@ pub fn write_qpx(
             let reference_files: Vec<&str> = (first..first + spectra.len())
                 .map(|i| primary_ms_run_paths[run_ends.partition_point(|&end| end <= i)].as_str())
                 .collect();
-            let batch = build_psms_batch(
+            build_psms_batch(
                 spectra,
                 queues,
                 candidates,
@@ -110,11 +112,9 @@ pub fn write_qpx(
                 &reference_files,
                 rescore,
                 &competed_away,
-                row_offset,
+                &mut first_identification,
                 ipf,
-            )?;
-            row_offset += batch.num_rows();
-            Ok(batch)
+            )
         });
     write_parquet_batches(
         &out_dir.join("psms.parquet"),
@@ -442,6 +442,9 @@ fn rescore_rows(
     rows
 }
 
+/// The PSM rows of one chunk of spectra. The rows of a spectrum share one
+/// `peptide_identification_index`; `next_identification` is the first free one and moves on by
+/// one for each spectrum with a row.
 #[allow(clippy::too_many_arguments)]
 fn build_psms_batch(
     spectra: &[Spectrum],
@@ -452,7 +455,7 @@ fn build_psms_batch(
     reference_files: &[&str],
     rescore: Option<&HashMap<String, PercolatorPsm>>,
     competed_away: &HashSet<String>,
-    row_offset: usize,
+    next_identification: &mut usize,
     ipf: Option<&HashMap<String, crate::ipf::IpfQpx>>,
 ) -> std::io::Result<RecordBatch> {
     let schema = psms_schema();
@@ -489,7 +492,6 @@ fn build_psms_batch(
     let mut charge_array = primitive_list_builder(Int32Builder::new(), DataType::Int32);
     let mut ion_type_array = primitive_list_builder(StringBuilder::new(), DataType::Utf8);
 
-    let mut pep_id_index = row_offset;
     let mut metavalue_name = String::new();
     let mut metavalue_text = Vec::new();
 
@@ -502,6 +504,8 @@ fn build_psms_batch(
         let rows = emitted_rows(spec, &sorted, candidates);
         let multi_row = rows.len() > 1;
         let scan_num = spec.scan.unwrap_or(0);
+        let identification = i32::try_from(*next_identification).map_err(to_io)?;
+        let mut has_row = false;
         for (hit, (rank, psm)) in rows.iter().enumerate() {
             let (rank, psm) = (*rank, &**psm);
             let cand = &candidates[psm.primary_candidate_idx() as usize];
@@ -553,11 +557,12 @@ fn build_psms_batch(
                 scan_num,
                 reference_files[spec_idx],
             ));
-            score.append_value(psm.score as f64);
-            score_type.append_value("andes:RawScore");
+            score.append_value(rank_score(psm));
+            score_type.append_value(SCORE_TYPE);
             higher_score_better.append_value(true);
             hit_index.append_value(hit as i32);
-            peptide_identification_index.append_value(i32::try_from(pep_id_index).map_err(to_io)?);
+            peptide_identification_index.append_value(identification);
+            has_row = true;
             {
                 let mvb = psm_metavalues.values();
                 for (name, value, fmt) in psm_feature_values(psm) {
@@ -602,9 +607,8 @@ fn build_psms_batch(
             intensity_array.append(has_peaks);
             charge_array.append(false);
             ion_type_array.append(false);
-
-            pep_id_index += 1;
         }
+        *next_identification += usize::from(has_row);
     }
 
     let columns: Vec<ArrayRef> = vec![
@@ -788,7 +792,7 @@ fn append_additional_scores(
 ) {
     let f = &psm.features;
     let entries: [(&str, f64); 9] = [
-        ("RankScore", psm.rank_score as f64),
+        ("RankScore", rank_score(psm)),
         ("RawScore", f.strong_score as f64),
         ("NumMatchedMainIons", f.num_matched_main_ions as f64),
         ("TailorScore", f.tailor_score as f64),
@@ -1075,7 +1079,7 @@ fn build_search_params_batch(
         Arc::new(arrow::array::StringArray::from(vec![env!(
             "CARGO_PKG_VERSION"
         )])),
-        Arc::new(arrow::array::StringArray::from(vec!["andes:RawScore"])),
+        Arc::new(arrow::array::StringArray::from(vec![SCORE_TYPE])),
         Arc::new(arrow::array::BooleanArray::from(vec![true])),
         Arc::new(arrow::array::StringArray::from(vec!["MONOISOTOPIC"])),
         Arc::new(arrow::array::Float64Array::from(vec![prec_tol])),

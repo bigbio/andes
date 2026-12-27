@@ -1,8 +1,11 @@
 //! Checks of the search flags before anything runs: incompatible combinations, MBR arguments,
 //! and warnings for deuterated tags, restricted artefact masses and other risky settings.
 
+use std::path::PathBuf;
+
 use super::set_flags;
 use crate::cli::Cli;
+use crate::spectra::title_run;
 use xl::crosslinker::Crosslinker;
 
 /// Resolves `--predict` and `--predictor` into the run's [`crate::cli::PredictPlan`], once,
@@ -38,6 +41,25 @@ pub(crate) fn check_open_search(cli: &Cli) -> Result<(), String> {
              remove --isotope-error"
                 .into(),
         );
+    }
+    Ok(())
+}
+
+/// Rejects two inputs whose spectra would share their titles' run name ([`title_run`]): files of one
+/// name in different folders, or one file given twice. Their rows could not be told apart in the
+/// PIN.
+pub(super) fn check_run_names(paths: &[PathBuf]) -> Result<(), String> {
+    let mut seen: std::collections::HashMap<&str, &PathBuf> = std::collections::HashMap::new();
+    for path in paths {
+        let run = title_run(path);
+        if let Some(first) = seen.insert(run, path) {
+            return Err(format!(
+                "inputs {} and {} share the run name {run:?}, which names their spectra in every \
+                 output; rename one of the files, or give a file listed twice once",
+                first.display(),
+                path.display()
+            ));
+        }
     }
     Ok(())
 }

@@ -55,23 +55,27 @@ impl ParamSources {
     pub fn record_as<T: serde::Serialize + ?Sized>(&mut self, id: &str, source: Source, v: &T) {
         match serde_yaml::to_value(v) {
             Ok(value) => self.record(id, source, value),
-            Err(e) => {
-                self.record_without_value(id, source);
-                self.unwritable.push(format!("`{id}`: {e}"));
-            }
+            Err(e) => self.record_unwritable(id, source, &e.to_string()),
         }
     }
 
     /// Notes that `id` was set from `source` and that no config form of its value is known.
     /// An id outside the parameter table is a programming error and is ignored in release
     /// builds.
-    pub fn record_without_value(&mut self, id: &str, source: Source) {
+    fn record_without_value(&mut self, id: &str, source: Source) {
         match spec(id) {
             Some(p) => {
                 self.set.insert(p.id, (source, None));
             }
             None => debug_assert!(false, "`{id}` is not a search parameter"),
         }
+    }
+
+    /// Like [`record_without_value`](Self::record_without_value), for a value `--print-config`
+    /// must refuse to leave out: notes it as unwritable, with the reason `why`.
+    pub fn record_unwritable(&mut self, id: &str, source: Source, why: &str) {
+        self.record_without_value(id, source);
+        self.unwritable.push(format!("`{id}`: {why}"));
     }
 
     /// The settings whose value was given but has no config form, each with the reason.
@@ -132,9 +136,11 @@ pub fn from_command_line(m: &clap::ArgMatches) -> ParamSources {
         } else {
             let delimiter = arg.get_value_delimiter();
             let Some(raw) = utf8_values(m, p.id) else {
-                out.record_without_value(p.id, Source::CommandLine);
-                out.unwritable
-                    .push(format!("`{}`: the command-line value is not UTF-8 text", p.id));
+                out.record_unwritable(
+                    p.id,
+                    Source::CommandLine,
+                    "the command-line value is not UTF-8 text",
+                );
                 continue;
             };
             let raw: Vec<String> = match delimiter {

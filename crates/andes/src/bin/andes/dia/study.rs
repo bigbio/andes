@@ -1180,11 +1180,10 @@ fn rescore_run(
         .map_err(|e| format!("Percolator on {}: {e}", pin.display()))?;
     let dpath = output::decoy_results_path(pin);
     let text = std::fs::read_to_string(&dpath).map_err(|e| format!("{}: {e}", dpath.display()))?;
-    let decoys =
+    let mut decoys =
         output::parse_psm_results(&text).map_err(|e| format!("{}: {e}", dpath.display()))?;
     drop(text);
-    let ((nt, nd, n01), _, _, _) =
-        crate::dia::precursor_q(pin, &[], &mut map, &decoys)?;
+    let ((nt, nd, n01), _, _, _) = crate::dia::precursor_q(pin, &[], &mut map, &mut decoys)?;
     log::info!(
         target: "rescore",
         "run {s}: precursor-level q (DIA): {nt} target and {nd} decoy precursors, {n01} at \
@@ -1196,7 +1195,7 @@ fn rescore_run(
             pin,
             crate::dia::pass2::XFER_COLUMN,
             &mut map,
-            &decoys,
+            &mut decoys,
         )?;
         log::info!(
             target: "rescore",
@@ -1208,6 +1207,12 @@ fn rescore_run(
             c[0][1]
         );
     }
+    output::write_result_q_values(pin, &map, &decoys).map_err(|e| {
+        format!(
+            "writing the precursor-level q-values beside {}: {e}",
+            pin.display()
+        )
+    })?;
     Ok((map, decoys))
 }
 

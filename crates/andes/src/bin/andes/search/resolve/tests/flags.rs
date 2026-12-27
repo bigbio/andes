@@ -646,7 +646,7 @@ fn a_labelled_reagent_family_is_refused_for_what_its_envelope_cannot_model() {
 }
 
 #[test]
-fn xl_quantification_rejects_two_inputs_that_share_a_run_name() {
+fn an_xl_search_rejects_two_inputs_that_share_a_run_name() {
     let dir = tempfile::tempdir().unwrap();
     let scratch = dir.path().to_string_lossy().into_owned();
     let pin = dir.path().join("out.pin").to_string_lossy().into_owned();
@@ -677,7 +677,8 @@ fn xl_quantification_rejects_two_inputs_that_share_a_run_name() {
             "{e}"
         );
     }
-    run(&[]).expect("without quantification the search does not name runs by their stem");
+    let e = run(&[]).expect_err("their spectra share their names in the PIN");
+    assert!(e.contains("share the run name \"sample\""), "{e}");
 }
 
 #[test]

@@ -30,6 +30,7 @@ pub(crate) fn with_config(
 }
 
 pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
+    crate::models::check_builtin_mods()?;
     match cmd {
         CohortCommand::Plan(args) => plan(args),
         CohortCommand::XlFdr(args) => xl_fdr(args),

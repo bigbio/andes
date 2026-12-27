@@ -333,6 +333,14 @@ fn a_bad_sdrf_tolerance_or_a_path_in_the_run_name_is_a_plan_error() {
 }
 
 #[test]
+fn a_run_name_that_would_move_its_marker_is_refused() {
+    for name in ["A.10:30", "a:..:b", "A.r\t1", "A.r\n1"] {
+        assert!(!valid_run_name(name), "{name:?}");
+    }
+    assert!(valid_run_name("A.run 1 (2)#x"));
+}
+
+#[test]
 fn two_projects_with_the_same_file_name_get_their_own_file_and_run() {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();

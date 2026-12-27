@@ -494,7 +494,8 @@ q-value, so the filtered TSV, the QPX q-value and quantification accept a PSM on
 both. The run log prints each class's target and decoy counts, method and Storey null fraction.
 A search with a single class, any FASTA search, is unchanged. Chimeric co-isolation rows (Pass 2 of
 `--chimeric`) get `RefCompetitor` and `DeltaRefScore` = 0; the glyco PIN leaves all six out.
-Chemistry-stage (Pass-2) rows keep the provenance of the entry their backbone came from. The TSV adds `ProteinFamily`, `EntryKind` and `FeatureIds` for the named
+Chemistry-stage (Pass-2) rows name every protein that holds their peptide, with its position
+there, as the main search does; a decoy names the decoys of its target's proteins. The TSV adds `ProteinFamily`, `EntryKind` and `FeatureIds` for the named
 protein.
 
 **Proteoform table.** With rescoring and a database that holds isoform, variant or chain entries,
@@ -509,7 +510,9 @@ that the member is absent. For a variant, `alternative_explanation` says whether
 weighs the same as deamidation, methylation or oxidation, and whether the canonical counterpart
 peptide (the substitution reverted) was identified: decoys cannot measure that error, so these
 rows are candidates rather than claims. With `--lfq` or `--tmt`, `quantity_<run or channel>` is
-the summed abundance of the member's specific peptides (`NA` where none was measured).
+the summed abundance of the member's specific peptides (`NA` where none was measured). With
+`--lfq --mbr` the table is written before the match between runs, so these quantities hold no
+transferred precursor and differ from those of the label-free tables, which do.
 
 `--decoy-strategy shuffle` is refused for a non-specific search when the database holds isoform
 or mature-chain entries: shuffled whole-sequence decoys do not keep the peptides those entries
@@ -637,7 +640,10 @@ Terminal sites get none.
 A `restrict_to: annotated` mod may also be placed on knockoff sites. A PSM that puts the modification on
 an annotated site supports that site's claim. One that puts it on a knockoff site is a false
 claim. Within each modification × residue × tier, the knockoff PSMs estimate the false claims, as
-for variants, and each site gets a site q-value. A PSM's own q-value is unchanged: a peptide
+for variants, and each claim gets a q-value. The `site_q` of a site is the smallest q-value of the
+PSMs that claim it: the estimated false share of the *PSMs* at least as good as its best one, not of
+the *sites*. Sites with many PSMs count many times in it, so the share of false sites in a list cut
+at `site_q` 0.05 can be above 5%. A PSM's own q-value is unchanged: a peptide
 identification does not depend on which residue carries the modification.
 
 Placements on knockoff sites are never reported for a `restrict_to: annotated` mod, because they exist
@@ -1766,7 +1772,8 @@ run: replay the file from the same directory. A command-line-only diagnostics fl
 has no key; the file ends with a comment naming it (`# set on the command line, no config key
 (pass again to reproduce): --xl-oracle 5`), a warning names it too, and it must be given again
 with `--config` to reproduce the run. A value with no config form (a path that is not UTF-8
-text) stops `--print-config` with an error.
+text, a crosslinker that only the SDRF gives) stops `--print-config` with an error that names the
+setting; give that crosslinker with `--xl`.
 
 ### SDRF input (`--sdrf`)
 
@@ -1779,10 +1786,11 @@ config file).
 |---|---|
 | `comment[data file]` | `--spectrum`: the files, looked up in the SDRF's directory; `--spectrum` on the command line or in the config replaces them |
 | `comment[cleavage agent details]` (each such column) | `--enzyme`, as a comma list of proteases (`Trypsin` and `Lys-C` -> `trypsin,lysc`) |
-| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD name (`NT=`) or, when UNIMOD does not have it, the accession (`AC=`), with a warning when the two are different records, `TA=` sites and `PP=` position give `Name (sites)` (§2). `TA=` lists one-letter residues, with commas or without (`STY`), and termini: `TA=K,N-term` is lysine anywhere and the N-terminus, which is the protein's with `PP=Protein N-term`, and `TA=N-term,Q` of a modification that UNIMOD has on glutamine only at the N-terminus is `N-term Q`. A modification that removes more than some residues weigh, as `Met-loss` does, is searched on the residues UNIMOD gives for it (methionine) when `TA=` names none. An entry that is neither is an error, or a warning when the cell gives another site. When the row names a modification, the SDRF lists are complete, but for an isobaric tag they leave out (below). `not applicable` searches without modifications. Without the column, or with only `not available` or empty cells, the defaults stay, the latter with a warning |
+| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD name (`NT=`) or, when UNIMOD does not have it, the accession (`AC=`), with a warning when the two are different records, `TA=` sites and `PP=` position give `Name (sites)` (§2). `TA=` lists one-letter residues, with commas or without (`STY`), and termini: `TA=K,N-term` is lysine anywhere and the N-terminus, which is the protein's with `PP=Protein N-term`, and `TA=N-term,Q` of a modification that UNIMOD has on glutamine only at the N-terminus is `N-term Q`. A modification that removes more than some residues weigh, as `Met-loss` does, is searched on the residues UNIMOD gives for it (methionine) when `TA=` names none. An entry that is neither is an error, or a warning when the cell gives another site. `PP=` is `Anywhere` or a terminus, in the SDRF spelling (`Protein N-term`, `Any C-term`) or another that names one (`N-terminus`, `Peptide N-term`, `Protein C-terminus`). When the row names a modification, the SDRF lists are complete, but for an isobaric tag they leave out (below). `not applicable` searches without modifications. Without the column, or with only `not available` or empty cells, the defaults stay, the latter with a warning |
 | `comment[precursor mass tolerance]` | `--precursor-tol` (`10 ppm`, `0.02 Da`, `20 mmu`) |
 | `comment[label]` | every row `label free sample`: `--lfq`; TMT / iTRAQ: `--tmt` with the smallest plex holding the labels; SILAC light / medium / heavy: `--label` with the channels from the `Label:` modifications (which then leave the modification lists); DIMETHYL0/4(/8): `--label dimethyl2` (`dimethyl3`). A quantification flag on the command line or in the config replaces it. Labels that name a kit but no channel (`TMT6PLEX`) need one: give `--tmt` |
 | `comment[dissociation method]` | checked against the activation the files record; a mismatch warns and andes follows the file |
+| `comment[proteomics data acquisition method]` | not applied: when it names data-independent acquisition and `--dia` is not set, a warning says to add `--dia` |
 
 Not applied: `comment[fragment mass tolerance]` (andes measures the fragment error of each run;
 `--fragment-tol-ppm` / `--fragment-tol-da` fix one) and the sample, characteristics and factor
@@ -1890,7 +1898,7 @@ shares (database, charge, decoys, FDR).
   fingerprint records the database it reads by its real path (links resolved), size and
   modification time, and leaves out the path `--database` gives, so a link to the same
   database staged elsewhere keeps a finished search, while another file searches again.
-  `--database` and `--sdrf` must name files; a project name may not contain `/` or `'`. A search that runs again removes the
+  `--database` and `--sdrf` must name files; a project name may not contain `/`, `:` or `'`. A search that runs again removes the
   markers of every unit that needs it, directly or through others, before it starts, so a
   later `andes cohort run` reruns the group's stages instead of keeping their old outputs.
 
@@ -1927,8 +1935,8 @@ shares (database, charge, decoys, FDR).
 - **Run names.** `cohort.run_name` (default `{project}.{stem}`) gives each spectrum file a
   name unique in the cohort. The file is staged under that name (`stage_as`) in the run's
   folder, so its stem, the PIN `SpecId` prefix, is unique across projects. Two files with one
-  run name are an error naming the projects of both, and so is a name that is not a single file name (a project with a
-  path separator).
+  run name are an error naming the projects of both, and so is a name that is not a single file name (one with a path
+  separator, a `:` or a control character).
 - **Quantification.** A config `quant` section that sets `tmt` or `lfq` decides the kind of
   data (`tmt` before `lfq: true`; `lfq: false` alone is `dda`), as it wins over the SDRF in
   `--sdrf`; the runner's `--config` applies it, so it is not in `args`. A label column it
@@ -3136,9 +3144,12 @@ or Parquet twin.
 `protein_groups.parquet`, `search_params.parquet`, and with `--tmt` or `--lfq`
 `quantms.feature.parquet`) matching the OpenMS QPX schema, for
 [quantms](https://github.com/bigbio/quantms). `psms.parquet` carries the peptidoform,
-modifications, charge, m/z, `is_decoy`, scan/rt, proteins, the spectrum arrays, `score`
-(`andes:RawScore`) and the other features in `additional_scores`. PEP and q-value are null
-until rescoring. Each modification lists its sites in the QPX layout: `position` is an int32 (the 1-based residue index, 0 for the peptide N-terminus, length + 1 for the C-terminus) and `amino_acid` the residue, null on a terminus; the feature view uses the same layout. `protein_groups.parquet` is empty (protein groups are in
+modifications, charge, m/z, `is_decoy`, scan/rt, proteins, `score`
+(`andes:RankScore`, the `RankScore` of the PIN) and the other scores in `additional_scores`,
+under their PIN names. The rows of one spectrum share a `peptide_identification_index`. The
+spectrum arrays (`mz_array`, `intensity_array`) are null unless the run keeps the peaks after
+the search: with a chemistry stage, `--dia`, `--localize ipf` or an MS2 predictor. PEP and
+q-value are null until rescoring. Each modification lists its sites in the QPX layout: `position` is an int32 (the 1-based residue index, 0 for the peptide N-terminus, length + 1 for the C-terminus) and `amino_acid` the residue, null on a terminus; the feature view uses the same layout. `protein_groups.parquet` is empty (protein groups are in
 `<stem>.protein_groups.tsv`, [§1](#protein-groups-and-protein-fdr)). With `--rescore`, every target row must join a
 Percolator result, except where target-decoy competition (`-Y`, which andes always passes)
 kept another PSM of its input file, scan and `ExpMass` group: those target rows are left out of the bundle, as

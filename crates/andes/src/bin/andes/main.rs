@@ -278,6 +278,7 @@ fn resolved_search(
     mut search: SearchArgs,
     matches: &clap::ArgMatches,
 ) -> Result<(SearchArgs, params::sources::ParamSources), String> {
+    models::check_builtin_mods()?;
     let mut cfg_missed_cleavages = false;
     let mut sources = params::sources::from_command_line(matches);
     if let Some(cfg_path) = search.config.clone() {

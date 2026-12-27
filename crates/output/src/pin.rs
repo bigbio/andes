@@ -149,12 +149,16 @@ pub type Feature = (&'static str, f64, FeatureFmt);
 /// The number of per-PSM feature values, from `RankScore` to `IsotopeErrorNeg`.
 pub const PSM_FEATURE_COUNT: usize = 59;
 
+/// The `RankScore` every output reports: the rank score without the edge score, rounded.
+pub(crate) fn rank_score(psm: &PsmMatch) -> f64 {
+    f64::from(psm.score.round() as i32)
+}
+
 pub fn psm_feature_values(psm: &PsmMatch) -> [Feature; PSM_FEATURE_COUNT] {
     use FeatureFmt::{Double, Fixed6, Int};
     let f = &psm.features;
-    let rank_score = psm.score.round() as i32 as f64;
     [
-        ("RankScore", rank_score, Int),
+        ("RankScore", rank_score(psm), Int),
         ("isotope_error", psm.isotope_offset as f64, Int),
         ("NumMatchedMainIons", f.num_matched_main_ions as f64, Int),
         ("longest_b", f.longest_b as f64, Int),
@@ -620,7 +624,7 @@ fn write_psm_row<W: Write>(
 
     let calc_mass = cand.peptide.mass();
 
-    let raw_score = psm.score.round() as i32;
+    let rank_score = rank_score(psm);
 
     let isotope_error: i32 = psm.isotope_offset as i32;
 
@@ -635,7 +639,7 @@ fn write_psm_row<W: Write>(
     write_mass(writer, calc_mass)?;
     write!(writer, "\t{}\t", spec_id_run(id.stem))?;
     write_double(writer, exp_mass)?;
-    write!(writer, "\t{raw_score}")?;
+    write!(writer, "\t{rank_score}")?;
     write!(writer, "\t{isotope_error}\t{peplen}\t")?;
     write_double(writer, dm)?;
     writer.write_all(b"\t")?;

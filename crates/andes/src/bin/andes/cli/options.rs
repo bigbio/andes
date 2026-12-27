@@ -1010,9 +1010,10 @@ pub(crate) struct SearchArgs {
     /// WURCS 2.0 glycan database CSV of --glyco (instead of --glyco-species)
     ///
     /// Columns GlycanID, Mass, GlycanComposition and StructureInformation. Each
-    /// StructureInformation is reduced to the five-symbol tree of a .gdb line (anomericity,
-    /// ring and substituents dropped); mass and composition are computed from the tree. Not
-    /// with --glyco-glycan-gdb or --glyco-species.
+    /// StructureInformation is reduced to the five-symbol tree of a .gdb line (anomericity and
+    /// ring dropped); mass and composition are computed from the tree. A residue with another
+    /// mass (pentose, KDN, sulfated, phosphorylated or O-acetylated) stops the run. Not with
+    /// --glyco-glycan-gdb or --glyco-species.
     #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = H_GLYCO)]
     pub(crate) glyco_glycan_wurcs: Option<PathBuf>,
 

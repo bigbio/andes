@@ -167,7 +167,9 @@ impl std::fmt::Display for GdbLoadError {
             GdbLoadError::UnknownWurcsResidue { line, code } => {
                 write!(
                     f,
-                    "glycan WURCS line {line}: unsupported residue code {code:?}"
+                    "glycan WURCS line {line}: unsupported residue or linkage {code:?}: only \
+                     hexose, HexNAc, deoxyhexose, NeuAc and NeuGc without further substituents \
+                     are read"
                 )
             }
             GdbLoadError::UnknownSpecies { species } => {
@@ -448,24 +450,38 @@ fn finish_glycan_list(mut out: Vec<GlycanComp>) -> Result<Vec<GlycanComp>, GdbLo
     Ok(out)
 }
 
+/// The `.gdb` symbol of a WURCS residue, or `None` for a residue whose mass is not that of a
+/// hexose, HexNAc, deoxyhexose, NeuAc or NeuGc: a pentose, heptose, KDN or uronic acid, a second
+/// deoxy position, an anhydro bridge, or any further substituent (sulfate, phosphate, O-acetyl).
 fn classify_wurcs_residue(code: &str) -> Option<u8> {
-    if code.starts_with('A') {
-        return Some(if code.contains("*NCCO") { b'G' } else { b'A' });
-    }
-    if code.contains("*NCC") {
-        return Some(b'N');
-    }
-    if code.contains('*') {
+    let (sugar, rest) = code.split_at(code.find(['-', '_']).unwrap_or(code.len()));
+    let (substituents, rings): (Vec<&str>, Vec<&str>) =
+        rest.split('_').skip(1).partition(|part| part.contains('*'));
+    if rings.len() > 1 {
         return None;
     }
-    let sugar = code.split('-').next().unwrap_or(code);
-    if sugar.contains('m') {
-        return Some(b'F');
+    let substituent = match substituents[..] {
+        [] => None,
+        [one] => Some(one.split_once('*')?.1),
+        _ => return None,
+    };
+    if sugar.starts_with('A') {
+        let nonulosonic = sugar.len() == 9 && sugar.get(2..3) == Some("d") && sugar.ends_with('h');
+        return match substituent {
+            Some("NCC/3=O") if nonulosonic => Some(b'A'),
+            Some("NCCO/3=O") if nonulosonic => Some(b'G'),
+            _ => None,
+        };
     }
-    if sugar.contains('h') {
-        return Some(b'H');
+    if sugar.len() != 6 || sugar.contains('d') {
+        return None;
     }
-    None
+    match (sugar.contains('m'), substituent) {
+        (true, None) => Some(b'F'),
+        (false, None) if sugar.contains('h') => Some(b'H'),
+        (false, Some("NCC/3=O")) if sugar.contains('h') => Some(b'N'),
+        _ => None,
+    }
 }
 
 fn parse_wurcs_link(link: &str) -> Option<(usize, &str, usize, &str)> {
@@ -608,6 +624,12 @@ fn wurcs_to_tree(wurcs: &str, line: usize) -> Result<GlycanTree, GdbLoadError> {
     for link in linkages.split('_') {
         if link.is_empty() {
             continue;
+        }
+        if link.contains('*') {
+            return Err(GdbLoadError::UnknownWurcsResidue {
+                line,
+                code: link.to_string(),
+            });
         }
         let (xi, xp, yi, yq) = parse_wurcs_link(link).ok_or(GdbLoadError::MalformedWurcs {
             line,

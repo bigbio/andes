@@ -551,7 +551,11 @@ impl AminoAcidSetBuilder {
                                 let restricted = |a: &AminoAcid| {
                                     a.mod_.is_some_and(|m| m.annotated_site_mass.is_some())
                                 };
-                                match list.variants.iter().position(|u| *u == aa) {
+                                let same = |i: &usize| {
+                                    list.variants[*i] == aa
+                                        && (!position_labelable || list.labels[*i] == code)
+                                };
+                                match (0..list.variants.len()).find(same) {
                                     None => {
                                         list.variants.push(aa);
                                         list.slots.push(slots);

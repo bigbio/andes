@@ -8,6 +8,11 @@ use search::{enumerate_candidates, SearchIndex, SearchParams};
 /// The modification names of each residue of the distinct forms of GASLER in a dimethyl2 search
 /// with `variable` declared.
 fn forms(variable: &str) -> Vec<Vec<String>> {
+    forms_of(b"GASLER", variable)
+}
+
+/// `forms` of `peptide`, read from a protein that starts with GASLER.
+fn forms_of(peptide: &[u8], variable: &str) -> Vec<Vec<String>> {
     let declared = AminoAcidSetBuilder::new_standard()
         .add_mods(crate::cli::parse_variable_mods(variable).unwrap().0)
         .build()
@@ -21,14 +26,20 @@ fn forms(variable: &str) -> Vec<Vec<String>> {
         proteins: vec![Protein {
             accession: "P1".into(),
             description: String::new(),
-            sequence: b"GASLERAAEFTIDEK".to_vec(),
+            sequence: b"GASLERAAEFKRASLEK".to_vec(),
             annotation: None,
         }],
     };
     let mut out: Vec<Vec<String>> =
         enumerate_candidates(&SearchIndex::from_target_db(&db, "XXX"), &params, "XXX")
             .filter(|c| !c.is_decoy)
-            .filter(|c| c.peptide.residues.iter().map(|a| a.residue).eq(*b"GASLER"))
+            .filter(|c| {
+                c.peptide
+                    .residues
+                    .iter()
+                    .map(|a| a.residue)
+                    .eq(peptide.iter().copied())
+            })
             .map(|c| {
                 let name = |m: &model::Modification| m.name.clone();
                 c.peptide
@@ -64,4 +75,13 @@ fn a_modification_named_as_a_label_on_another_residue_is_not_a_label() {
 fn a_label_also_declared_as_a_modification_stays_a_label() {
     assert_eq!(forms("Dimethyl (N-term)"), forms(""));
     assert_eq!(forms("Dimethyl (Protein N-term)"), forms(""));
+}
+
+#[test]
+fn a_first_arginine_keeps_its_label_beside_a_side_chain_modification_of_that_name() {
+    let forms = forms_of(b"RASLEK", "Dimethyl (R)");
+    for label in ["Dimethyl", "Dimethyl:2H(4)"] {
+        let want = ends(label, label);
+        assert!(forms.contains(&want), "{want:?} not in {forms:?}");
+    }
 }

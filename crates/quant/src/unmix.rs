@@ -352,20 +352,45 @@ pub fn learn_strength(scans: &[ScanInput], eil: &[Option<f64>], profile: &[f64])
 pub struct UnmixRun {
     pub model: Option<InterferenceModel>,
     pub strength: f64,
+    /// The run's mean channel profile, which the interference is removed with.
+    pub background: Vec<f64>,
     pub scans: Vec<Option<Unmixed>>,
 }
 
+impl UnmixRun {
+    /// The unmixed reporters of a scan of the run that the model was not fitted on; `None`
+    /// without a model or an isolation-window record.
+    pub fn unmix(&self, scan: &ScanInput) -> Option<Unmixed> {
+        let interference = self.model.as_ref()?.interference(scan)?;
+        Some(remove(scan, interference, self.strength, &self.background))
+    }
+}
+
+/// The reporters of `scan` less the share `interference` of their sum, times `strength`, spread
+/// over the channels as in the `background` profile.
+fn remove(scan: &ScanInput, interference: f64, strength: f64, background: &[f64]) -> Unmixed {
+    let total = summed(&scan.reporters);
+    let reporters = scan
+        .reporters
+        .iter()
+        .zip(background)
+        .map(|(&v, &p)| ((v as f64) - strength * interference * total * p).max(0.0) as f32)
+        .collect();
+    Unmixed {
+        interference: interference as f32,
+        reporters,
+    }
+}
+
 pub fn unmix_run(scans: &[ScanInput], strength: Strength) -> UnmixRun {
-    let none = |model| UnmixRun {
-        model,
-        strength: 0.0,
-        scans: vec![None; scans.len()],
-    };
-    let Some(model) = InterferenceModel::fit(scans) else {
-        return none(None);
-    };
-    let Some(profile) = background_profile(scans) else {
-        return none(None);
+    let fitted = InterferenceModel::fit(scans).zip(background_profile(scans));
+    let Some((model, profile)) = fitted else {
+        return UnmixRun {
+            model: None,
+            strength: 0.0,
+            background: Vec::new(),
+            scans: vec![None; scans.len()],
+        };
     };
     let eil: Vec<Option<f64>> = scans.iter().map(|s| model.interference(s)).collect();
     let lambda = match strength {
@@ -375,24 +400,12 @@ pub fn unmix_run(scans: &[ScanInput], strength: Strength) -> UnmixRun {
     let out = scans
         .iter()
         .zip(&eil)
-        .map(|(s, eil)| {
-            let eil = (*eil)?;
-            let total = summed(&s.reporters);
-            let reporters = s
-                .reporters
-                .iter()
-                .zip(&profile)
-                .map(|(&v, &p)| ((v as f64) - lambda * eil * total * p).max(0.0) as f32)
-                .collect();
-            Some(Unmixed {
-                interference: eil as f32,
-                reporters,
-            })
-        })
+        .map(|(s, eil)| eil.map(|eil| remove(s, eil, lambda, &profile)))
         .collect();
     UnmixRun {
         model: Some(model),
         strength: lambda,
+        background: profile,
         scans: out,
     }
 }
@@ -512,6 +525,20 @@ mod tests {
             assert!((u.reporters[k] as f64 - expect).abs() < 1e-2, "{k}");
         }
         assert!(u.reporters[1] / u.reporters[0] < 0.25);
+    }
+
+    #[test]
+    fn a_scan_outside_the_fit_is_unmixed_as_one_inside_it() {
+        let scans = synthetic(400);
+        for strength in [Strength::Fixed(1.0), Strength::Learned] {
+            let run = unmix_run(&scans, strength);
+            assert!(run.scans.iter().any(Option::is_some));
+            for (scan, fitted) in scans.iter().zip(&run.scans) {
+                assert_eq!(run.unmix(scan), *fitted);
+            }
+        }
+        let few = unmix_run(&scans[..MIN_FIT_SCANS - 1], Strength::Learned);
+        assert_eq!(few.unmix(&scans[0]), None);
     }
 
     #[test]

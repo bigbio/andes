@@ -1701,7 +1701,7 @@ See [§7](#7-isobaric-labeling) for the search (label as a fixed mod, TMT model)
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--tmt` | enum | *(off)* | Isobaric reporter quantification of the confident PSMs: `tmt6`, `tmt10`, `tmt11`, `tmt16`, `tmt18`, `tmt32`, `tmt35`, `itraq4`, `itraq8`. Writes `<stem>.tmt.parquet` (§3f). |
-| `--tmt-level` | `2\|3` | auto | Reporter scan: the identified MS2, or the SPS-MS3 whose precursor references it (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number` trailer). When not given: `3` if the MS2 is low-resolution, cannot separate the plex's channels and the MS3 scans carry reporters (SPS-MS3), else `2`; the log says when it picks `3`. |
+| `--tmt-level` | `2\|3` | auto | Reporter scan: the identified MS2, or the SPS-MS3 whose precursor references it (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number` trailer). When not given: `3` if the MS2 is low-resolution, cannot separate the plex's channels and the MS3 scans carry reporters (SPS-MS3), else `2`; the log says when it picks `3`. High-resolution MS2 is always read by default: when such a run has reporters in its MS3 scans too, a warning asks for `--tmt-level 3`. |
 | `--tmt-tol` | tolerance | `20ppm` (`10ppm` for `tmt32`/`tmt35`) for high-res MS2 and for `--tmt-level 3`; `0.3da` for ion-trap MS2 | Most intense centroid within this window of each reporter m/z. A window that reaches half the spacing of the kit's closest channels (6.3 mDa for the TMT 10/11/16/18-plex N/C pairs, 2.9 mDa for the TMTpro 32/35-plex deuterated channels, so at most 10.8 ppm) is refused, so ion-trap MS2 cannot quantify those kits at `--tmt-level 2`. |
 | `--tmt-correction` | path | *(none)* | Isotope impurity sheet of the kit lot (§10); corrected intensities by NNLS, raw kept alongside. Refused for `tmt32`/`tmt35`. |
 | `--tmt-min-purity` | 0..1 | `0.7` | Quantification gate (§10): PSMs below this precursor isolation purity fail the gate (`quant_gate_passed` false, `quant_weight` 0 in `tmt.parquet`). `0` turns it off. |
@@ -1808,7 +1808,12 @@ names a TMT or iTRAQ modification, andes adds the tag of the kit to the SDRF's l
 `TMT6plex (K), TMT6plex (N-term)` for `tmt6`, `tmt10` and `tmt11`, and the same sites with
 `TMTpro`, `iTRAQ4plex` or `iTRAQ8plex` for the other kits. The labels of a TMTpro kit used with
 11 channels or fewer look like those of `tmt11`: list `TMTpro` in the SDRF, or give
-`--tmt tmt16`, for such a run. `--label` replaces the labels of the SDRF, and no tag is added.
+`--tmt tmt16`, for such a run. With high-resolution MS2, andes compares how many of the first
+spectra of the first file show the y1 ion of a lysine with the tag of each kit (m/z 376.28 for
+TMT, 451.32 for TMTpro) and warns when they point to the kit it was not given; it does not
+switch. When the channels of some files fit a TMT kit and those of others
+only TMTpro (or iTRAQ4plex and iTRAQ8plex), all files are searched and quantified with the larger
+kit, and a warning names the files of each. `--label` replaces the labels of the SDRF, and no tag is added.
 The tag is fixed. On a site that a listed variable modification takes it is variable
 (`TMT6plex (K)` beside `Acetyl (K)`) and counts towards `--max-mods`, as a listed variable tag
 does. On a site that a listed fixed modification takes it is not added. That holds for single
@@ -1941,7 +1946,10 @@ shares (database, charge, decoys, FDR).
   data (`tmt` before `lfq: true`; `lfq: false` alone is `dda`), as it wins over the SDRF in
   `--sdrf`; the runner's `--config` applies it, so it is not in `args`. A label column it
   overrules with another kind is a warning. Without it, the label column decides (`--lfq` or
-  `--tmt <plex>` in `args`). SILAC and dimethyl channels, in the label column or as
+  `--tmt <plex>` in `args`). The runs of one TMT study (the group, or each project with
+  `fdr: dataset`) are quantified with the channels of one kit: two kits are an error naming the
+  files of each. Kits with one tag (`tmt10` and `tmt11`) go together when `quant.tmt` names the
+  larger one; kits with two tags (TMT and TMTpro) need a cohort each. SILAC and dimethyl channels, in the label column or as
   `quant.label`, are an error: a cohort makes no label ratios. Search such a project by
   itself with `--rescore`, or exclude it.
 - **Linked folders.** Symbolic links to folders below `data_dir` are followed; each folder is
@@ -1961,7 +1969,8 @@ shares (database, charge, decoys, FDR).
   group. A fixed modification that the config gives by mass reaches the stage only when no
   project has its own fixed list; without it, the stage does not recognise the knockoff
   placements of a `restrict_to: annotated` mod on the residue that carries it (the first one,
-  for an N-terminal label), and they count as protein evidence. The runs of such a group must
+  for an N-terminal label), and they count as protein evidence; the plan warns and names the
+  modification. The runs of such a group must
   share one enzyme,
   which sets the digestion of protein inference: two enzymes in one group are an error naming
   each project's (set `cohort.overrides` or exclude a project). Each group lists the stages
@@ -3725,6 +3734,8 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
 * **Protein groups.** The study's groups (the inference of `andes inference` over the same pooled
   results, `--database` and the search's database options) at `--protein-fdr`: `pg_accessions`,
   `anchor_protein`, `unique`, `pg_q_value`, empty when the peptide has no group at the cut.
+  Without a fixed modification list the tag of the run tables' kit is added to the default one,
+  as the search does; `andes inference` reads no run table, so give it the tag in `--fixed-mods`.
 * **SDRF design** (`--sdrf`). Runs are matched by data file name. Per row: `plex` (the files
   whose channels have the same samples, technical replicates and `comment[cohort project]`,
   the column `andes cohort` adds, numbered in SDRF order), `fraction`
@@ -4296,7 +4307,8 @@ per MS2 scan) plus its tables. For large runs pass
 each run's MS1 table under `--temp-dir` until quantification ends. In-process, the stages run
 after every search output is written and the search state is freed, one run's MS1 at a time.
 
-`--mbr` is label-free only and is refused with `--tmt`. With `--mbr --output-parquet`,
+With `--tmt`, `--mbr` transfers reporter ions instead (next section); the rest of this paragraph
+is about `--lfq --mbr`. With `--output-parquet`,
 `quantms.feature.parquet` holds the match-between-runs rows (identified, `transfer_ms2` and `transfer_ms1`)
 and replaces the per-run `--lfq` feature rows, which stay in `<stem>.lfq.parquet`;
 below-threshold transfers and precursors that fail the library
@@ -4332,15 +4344,17 @@ tables of runs without `--mbr` stay 1.0).
 
 * **Candidates.** The donors are the precursors of the label-free library (same entry gate, donor
   PSMs and joint retention-time alignment as `--lfq --mbr`). In a run that lacks a donor, a candidate
-  is an MS2 scan with no identification at q ≤ `--psm-fdr`, the donor's charge (or none
-  recorded), a selected m/z within a window of the donor's theoretical m/z and a retention time in
+  is an MS2 scan with no identification at q ≤ `--psm-fdr`, a scan range that covers every reporter,
+  at least one reporter ion, the donor's charge (or none recorded), a selected m/z within a window of the donor's theoretical m/z and a retention time in
   the aligned window. Both windows are learned per run from its own identified pairs: the m/z window is
   the median error plus three robust standard deviations of the identified scans, the retention
   window three robust standard deviations of the residuals of identified precursors predicted
   without their own run. The candidate whose fragments match the donor's library spectrum best
   (spectral angle) is the transfer; a scan claimed by several donors goes to the best match.
 * **Quantity.** The impurity-corrected reporter vector of the candidate scan (`--tmt-correction`),
-  as for identified PSMs. Transferred rows carry no PSM q-value.
+  as for identified PSMs, with the scan's signal-to-noise and, with `--tmt-unmix`, the
+  interference removed by the model fitted on the run's identified scans. Transferred rows carry no
+  PSM q-value.
 * **Risk and `quant_q`.** Three small ridge logistic models are fitted on the run set itself,
   without the experimental design: an identity model (the best candidate of each attempt against the
   best candidate for the donor's mass-shifted decoy, found with the same breadth: its odds are the
@@ -4359,7 +4373,8 @@ tables of runs without `--mbr` stay 1.0).
   transferred with the same alignment, windows, competition for scans and models as the targets, and each one at least as
   reliable counts as one wrong donor, as in the label-free transfers. The summed donor PEP is used instead where it is larger
   (few decoy donors); a WARN says when no decoy donor gave a candidate. Transfers of decoy donors are never reported. `quant_q` is an internal
-  quant-quality q-value, not an identification FDR. Transfers at `quant_q <= --quant-transfer-fdr` (0.01) pass the
+  quant-quality q-value, not an identification FDR. Transfers at `quant_q <= --quant-transfer-fdr` (0.01) that also meet
+  `--tmt-min-purity` and `--tmt-min-sn` (the purity for the donor's charge) pass the
   quantification gate (`quant_gate_passed` true, `quant_weight` purity² × (1 − `p_wrong`), as an identified row weighs purity² × (1 − PEP)) and enter the QPX feature
   view as `transfer_ms2`; the others stay in `tmt.parquet` with weight 0. With fewer than 100 masked
   siblings in the training folds the noise floor stands in for the value model (a WARN names it); with too few training rows

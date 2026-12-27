@@ -101,22 +101,19 @@ pub(crate) fn build_aa_set(
         .build()?)
 }
 
+/// The residues with the search's modifications, and with the tag of `kit` as a fixed
+/// modification when no fixed list is given.
 pub(crate) fn search_aa_set(
     db: &DatabaseArgs,
-    tag: Option<(&str, f64)>,
+    kit: Option<input::IsobaricLabel>,
 ) -> Result<model::AminoAcidSet, Box<dyn std::error::Error>> {
     check_builtin_mods()?;
     let mut fixed = db
         .fixed_mods
         .as_ref()
         .map_or_else(default_fixed_mods, |l| l.0.clone());
-    if let (Some((name, mass)), None) = (tag, &db.fixed_mods) {
-        for (residue, location) in [
-            (ResidueSpec::Specific(b'K'), ModLocation::Anywhere),
-            (ResidueSpec::Wildcard, ModLocation::NTerm),
-        ] {
-            fixed.push(Modification::new(name, mass, residue, location, true));
-        }
+    if db.fixed_mods.is_none() {
+        fixed.extend(kit.into_iter().flat_map(crate::tag::on_amines));
     }
     let variable = db
         .variable_mods

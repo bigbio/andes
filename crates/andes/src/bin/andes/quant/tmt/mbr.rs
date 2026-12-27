@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use learn::folds::HashedFolds;
@@ -51,7 +51,6 @@ pub(crate) struct TransferRow {
     pub proteins: Vec<String>,
     pub raw: Vec<f32>,
     pub corrected: Vec<f32>,
-    pub purity: Option<f32>,
     pub info: TransferInfo,
     pub accepted: bool,
     scan_features: [f64; N_SCAN],
@@ -215,8 +214,8 @@ fn read_ident(
 
 fn corrected_of(p: &Params<'_>, raw: &[f32]) -> Vec<f32> {
     match p.correction {
-        Some(m) => m.correct(raw),
-        None => raw.to_vec(),
+        Some(m) if !raw.is_empty() => m.correct(raw),
+        _ => raw.to_vec(),
     }
 }
 
@@ -387,18 +386,26 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
     let by_key = index.key_positions();
     let ids = read_ident(ctx.dir, stem, ctx.scores, ctx.p)?;
     let id_pos: Vec<Option<usize>> = ids.iter().map(|i| scan_of(&by_key, &i.spec_id)).collect();
-    let mut free = vec![true; scans.len()];
-    for &p in id_pos.iter().flatten() {
-        free[p] = false;
-    }
     let corrected: Vec<Vec<f32>> = scans
         .par_iter()
         .map(|s| corrected_of(ctx.p, s.reporters.as_ref().map_or(&[][..], |r| &r.raw)))
         .collect();
+    let mut free: Vec<bool> = corrected
+        .iter()
+        .map(|c| c.iter().any(|&v| v > 0.0))
+        .collect();
+    let without_values = free.iter().filter(|f| !**f).count();
+    for &p in id_pos.iter().flatten() {
+        free[p] = false;
+    }
     let mut seen: Vec<usize> = id_pos.iter().flatten().copied().collect();
     seen.sort_unstable();
     seen.dedup();
-    let ident_vectors: Vec<Vec<f32>> = seen.iter().map(|&p| corrected[p].clone()).collect();
+    let ident_vectors: Vec<Vec<f32>> = seen
+        .iter()
+        .map(|&p| corrected[p].clone())
+        .filter(|c| !c.is_empty())
+        .collect();
     let profile = RunProfile::from_identified(&ident_vectors);
     drop(ident_vectors);
 
@@ -411,7 +418,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
     let z = rt_z_scores(ctx, &ids, &id_pos, r16);
     let (k, k_learned) = learn_rt_multiplier(&z);
 
-    let by_ident = positions_by_ident(&ids, &id_pos);
+    let by_ident = positions_by_ident(&ids, &id_pos, &corrected);
     let tau = ctx.p.wrong_log2 * std::f64::consts::SQRT_2;
     let view = RunScans {
         ctx,
@@ -561,9 +568,10 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
     out.counts.identity_decoys = out.cands.iter().filter(|c| c.identity_decoy).count();
     log::info!(
         target: "tmt-mbr",
-        "{stem}: {} identified PSMs on {} scans; precursor window {:+.2} +- {:.2} ppm{}, RT window {:.1} predicted widths (median half-window {:.1} s){}; {} empty channel(s) detected; training rows: floor {}, value {}, identity {}; {} transfer candidates and {} of decoy donors",
+        "{stem}: {} identified PSMs on {} scans; {without_values} of {} scans have no reporter values and take no transfer; precursor window {:+.2} +- {:.2} ppm{}, RT window {:.1} predicted widths (median half-window {:.1} s){}; {} empty channel(s) detected; training rows: floor {}, value {}, identity {}; {} transfer candidates and {} of decoy donors",
         ids.len(),
         seen.len(),
+        scans.len(),
         ppm.centre,
         ppm.half_width,
         if ppm_errors.len() < quant::transfer::MIN_CALIBRATION { " (fallback)" } else { "" },
@@ -593,7 +601,8 @@ struct RunScans<'a, 'c> {
 impl RunScans<'_, '_> {
     /// The noise-floor training rows: each identified scan of a precursor identified on two or
     /// more scans, labelled wrong when its reporters deviate from its nearest-RT sibling's by
-    /// more than `tau` or leak into empty channels.
+    /// more than `tau` or leak into empty channels. Precursors come in the order of `ids`: the
+    /// last digits of a fitted model depend on the order of its rows.
     fn floor_rows(
         &self,
         ids: &[IdRow],
@@ -601,14 +610,15 @@ impl RunScans<'_, '_> {
         profile: &RunProfile,
     ) -> Vec<TrainRow> {
         let mut floor = Vec::new();
-        for (key, positions) in by_ident {
-            if positions.len() < 2 {
+        let mut done: HashSet<&str> = HashSet::new();
+        for first in ids {
+            let key = first.key.as_str();
+            let Some(positions) = by_ident.get(key).filter(|p| p.len() > 1) else {
+                continue;
+            };
+            if !done.insert(key) {
                 continue;
             }
-            let first = ids
-                .iter()
-                .find(|i| i.key == *key)
-                .expect("a key of by_ident is in ids");
             let ladder = self.ctx.ladder(&first.peptidoform, first.charge);
             for &b in positions {
                 let a = positions
@@ -684,7 +694,6 @@ impl RunScans<'_, '_> {
                 .collect(),
             raw: rep.raw.clone(),
             corrected: self.corrected[f.pos].clone(),
-            purity: rep.purity,
             info: TransferInfo {
                 quant_q: 1.0,
                 p_wrong: 1.0,
@@ -739,14 +748,19 @@ fn rt_z_scores(ctx: &Ctx<'_>, ids: &[IdRow], id_pos: &[Option<usize>], r16: u16)
     z
 }
 
-/// The distinct scan positions of each identified peptidoform key.
+/// The distinct positions of each identified peptidoform key's scans that have a reporter signal
+/// in `corrected`.
 fn positions_by_ident<'i>(
     ids: &'i [IdRow],
     id_pos: &[Option<usize>],
+    corrected: &[Vec<f32>],
 ) -> HashMap<&'i str, Vec<usize>> {
     let mut by_ident: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, p) in ids.iter().zip(id_pos) {
-        if let Some(p) = p {
+        if let Some(p) = p
+            .as_ref()
+            .filter(|&&p| corrected[p].iter().any(|&x| x > 0.0))
+        {
             let v = by_ident.entry(i.key.as_str()).or_default();
             if !v.contains(p) {
                 v.push(*p);
@@ -769,7 +783,7 @@ fn best_per_scan(cands: Vec<TransferRow>) -> Vec<TransferRow> {
             }
         }
     }
-    let keep: std::collections::HashSet<usize> = winner.values().copied().collect();
+    let keep: HashSet<usize> = winner.values().copied().collect();
     drop(winner);
     cands
         .into_iter()
@@ -984,7 +998,7 @@ pub(crate) fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1197,7 +1211,7 @@ mod tests {
     /// Writes runs `a` and `b` of `SIMULATED` precursors. Every precursor of run `a` alone has a
     /// free scan with its fragments in run `b`, whether its identity is right, wrong or a decoy,
     /// and scans without its fragments at each mass-shifted decoy m/z.
-    fn simulated_runs(dir: &Path) -> [HashMap<String, output::PercolatorPsm>; 2] {
+    pub(crate) fn simulated_runs(dir: &Path) -> [HashMap<String, output::PercolatorPsm>; 2] {
         use output::quantities::runs::RunPsmRow;
         let tol = Tolerance::Ppm(20.0);
         let up: Vec<f32> = (0..11u8).map(|c| 100.0 + 20.0 * f32::from(c)).collect();
@@ -1350,5 +1364,92 @@ mod tests {
             "{wrong} of {} accepted transfers have a wrong donor identity",
             right + wrong
         );
+    }
+
+    fn params() -> Params<'static> {
+        Params {
+            plex: Plex::Tmt11,
+            correction: None,
+            library_fdr: 0.5,
+            donor_q: 0.01,
+            donor_pep: None,
+            accept_q: 0.01,
+            wrong_log2: 0.5,
+        }
+    }
+
+    /// A tenth of run `b`'s scans have a scan range that misses reporters (no values), and a
+    /// tenth have only zeros.
+    #[test]
+    fn a_scan_without_reporter_values_takes_no_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let [targets, decoys] = simulated_runs(dir.path());
+        let path = artifact(dir.path(), "b", MS2_SUFFIX);
+        let mut table = read_ms2_table(&path).unwrap();
+        let mut without = HashSet::new();
+        for (i, s) in table.scans.iter_mut().enumerate() {
+            let raw = &mut s.reporters.as_mut().unwrap().raw;
+            match i % 10 {
+                0 => raw.clear(),
+                1 => raw.fill(0.0),
+                _ => continue,
+            }
+            without.insert(s.spec_key.clone());
+        }
+        output::ms2::write_ms2_table(&path, &table).unwrap();
+        let make = || crate::quant::rescore_scores(&targets, &decoys, "simulated");
+        let stems = ["a".to_string(), "b".to_string()];
+        let (rows, _) = run(dir.path(), &stems, &make, &params()).unwrap();
+        assert!(!rows.is_empty());
+        let taken = rows.iter().filter(|r| without.contains(&r.spec_key));
+        assert_eq!(taken.count(), 0, "of {} transfers", rows.len());
+    }
+
+    #[test]
+    fn a_scan_without_reporters_is_no_reference_for_its_siblings() {
+        let ids: Vec<IdRow> = (0..4)
+            .map(|i| IdRow {
+                key: "PEPTIDEK/2".into(),
+                peptidoform: "PEPTIDEK".into(),
+                charge: 2,
+                mz: 500.0,
+                rt: 100.0 + f64::from(i),
+                spec_id: i.to_string(),
+                score: 1.0,
+            })
+            .collect();
+        let corrected = [vec![1.0; 11], vec![], vec![0.0; 11], vec![2.0; 11]];
+        let positions = positions_by_ident(&ids, &[Some(0), Some(1), Some(2), Some(3)], &corrected);
+        assert_eq!(positions["PEPTIDEK/2"], [0, 3]);
+    }
+
+    #[test]
+    fn the_training_rows_of_a_run_come_in_one_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let [targets, decoys] = simulated_runs(dir.path());
+        let make = || crate::quant::rescore_scores(&targets, &decoys, "simulated");
+        let stems = ["a".to_string(), "b".to_string()];
+        let loader = ScoreLoader::Merged(Box::new(|_| make()));
+        let stored = build_and_write_library(dir.path(), &stems, loader, 0.5, 0.01, None).unwrap();
+        let scores = make().unwrap();
+        let p = params();
+        let ctx = Ctx {
+            dir: dir.path(),
+            stems: &stems,
+            stored: &stored,
+            scores: &scores,
+            p: &p,
+            mods: HashMap::new(),
+            best_run: HashMap::new(),
+            key_entry: HashMap::new(),
+            min_mz: 132.0,
+        };
+        let units = || -> Vec<u64> {
+            let floor = process_run(&ctx, 0).unwrap().floor;
+            floor.iter().map(|r| r.unit).collect()
+        };
+        let first = units();
+        assert!(first.len() > 100);
+        assert!(first == units(), "the order differs between two readings");
     }
 }

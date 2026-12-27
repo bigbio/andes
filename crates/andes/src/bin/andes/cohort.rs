@@ -664,9 +664,14 @@ fn resolve(
     })
 }
 
-/// Whether a run name can be a folder and file name: one path component, not `.` or `..`.
+/// Whether a run name can be a folder and file name: one path component, not `.` or `..`, without
+/// control characters, and without the `:` that separates the parts of a unit's id
+/// ([`units::marker`]).
 fn valid_run_name(run: &str) -> bool {
-    !run.is_empty() && run != "." && run != ".." && !run.contains(['/', '\\', '\0'])
+    !run.is_empty()
+        && run != "."
+        && run != ".."
+        && !run.contains(|c: char| matches!(c, '/' | '\\' | ':') || c.is_control())
 }
 
 /// The run name for one spectrum file: the template with `{project}` and `{stem}` filled.
@@ -946,8 +951,8 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             let run = run_name(template, &part.project, file);
             if !valid_run_name(&run) {
                 problems.errors.push(format!(
-                    "{}: run name `{run}` is not a single file name; use a project name without \
-                     a path separator",
+                    "{}: run name `{run}` is not a single file name; use a project and a file \
+                     name without a path separator, `:` or control character",
                     part.project
                 ));
                 continue;
@@ -1155,7 +1160,7 @@ fn check_projects<'a>(cohort: &'a CohortCfg, problems: &mut Problems) -> Vec<&'a
         if !valid_run_name(&s.project) {
             problems.errors.push(format!(
                 "cohort.sdrfs: project `{}` is not a single file name; its runs and files are \
-                 named after it, so use a name without a path separator",
+                 named after it, so use a name without a path separator, `:` or control character",
                 s.project
             ));
         }

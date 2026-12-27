@@ -1893,7 +1893,7 @@ shares (database, charge, decoys, FDR).
   fingerprint records the database it reads by its real path (links resolved), size and
   modification time, and leaves out the path `--database` gives, so a link to the same
   database staged elsewhere keeps a finished search, while another file searches again.
-  `--database` and `--sdrf` must name files; a project name may not contain `/` or `'`. A search that runs again removes the
+  `--database` and `--sdrf` must name files; a project name may not contain `/`, `:` or `'`. A search that runs again removes the
   markers of every unit that needs it, directly or through others, before it starts, so a
   later `andes cohort run` reruns the group's stages instead of keeping their old outputs.
 
@@ -1930,8 +1930,8 @@ shares (database, charge, decoys, FDR).
 - **Run names.** `cohort.run_name` (default `{project}.{stem}`) gives each spectrum file a
   name unique in the cohort. The file is staged under that name (`stage_as`) in the run's
   folder, so its stem, the PIN `SpecId` prefix, is unique across projects. Two files with one
-  run name are an error naming the projects of both, and so is a name that is not a single file name (a project with a
-  path separator).
+  run name are an error naming the projects of both, and so is a name that is not a single file name (one with a path
+  separator, a `:` or a control character).
 - **Quantification.** A config `quant` section that sets `tmt` or `lfq` decides the kind of
   data (`tmt` before `lfq: true`; `lfq: false` alone is `dda`), as it wins over the SDRF in
   `--sdrf`; the runner's `--config` applies it, so it is not in `args`. A label column it

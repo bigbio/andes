@@ -1040,11 +1040,11 @@ pub(crate) struct SearchArgs {
     #[arg(long, hide = true)]
     pub(crate) precursor_mono_dump: Option<PathBuf>,
 
-    /// Fragment tolerance in ppm of the glyco matching: oxonium ions, core Y ions, backbone, c/z
+    /// Fragment tolerance in ppm of the glyco matching: oxonium ions, glycan Y ions, c/z
     ///
     /// Unset on low-resolution (ion-trap) MS2, it is 500 ppm (about 0.5 Da at m/z 1000).
-    /// It is separate from --fragment-tol-ppm; the glycan-by-subtraction precursor matching
-    /// uses --precursor-tol.
+    /// It is separate from --fragment-tol-ppm. The precursor (peptide plus glycan) is matched
+    /// with --precursor-tol.
     #[arg(long, value_name = "PPM", default_value_t = 20.0f64, value_parser = parse_positive_tol,
           hide_short_help = true, help_heading = H_GLYCO)]
     pub(crate) glyco_tol_ppm: f64,

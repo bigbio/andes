@@ -1,13 +1,10 @@
 #[test]
 fn glycan_subtraction_uses_the_precursor_tolerance() {
     use model::tolerance::{PrecursorTolerance, Tolerance};
-    let aa = model::AminoAcidSetBuilder::new_standard().build().unwrap();
-    let mut params = crate::params::SearchParams::default_tryptic(aa);
-    params.precursor_tolerance = PrecursorTolerance::symmetric(Tolerance::Ppm(10.0));
-    assert!((super::precursor_window_da(&params, 3000.0) - 0.03).abs() < 1e-12);
-    params.precursor_tolerance =
-        PrecursorTolerance::asymmetric(Tolerance::Ppm(5.0), Tolerance::Da(0.05));
-    assert!((super::precursor_window_da(&params, 3000.0) - 0.05).abs() < 1e-12);
+    let symmetric = PrecursorTolerance::symmetric(Tolerance::Ppm(10.0));
+    assert!((super::precursor_window_da(&symmetric, 3000.0) - 0.03).abs() < 1e-12);
+    let asymmetric = PrecursorTolerance::asymmetric(Tolerance::Ppm(5.0), Tolerance::Da(0.05));
+    assert!((super::precursor_window_da(&asymmetric, 3000.0) - 0.05).abs() < 1e-12);
 }
 
 #[test]

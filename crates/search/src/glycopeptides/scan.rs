@@ -2,6 +2,7 @@
 //! candidate pass and backbone selection, and the full scoring of the retained winners.
 
 use super::*;
+use crate::precursor::calibration::adjusted_observed_neutral_mass;
 
 /// Minimum b/y matches for a peptide-first fragment-index hit.
 const MIN_BY_MATCHES: u32 = 6;
@@ -18,7 +19,6 @@ pub(super) fn retrieve_backbones(
     ox_fired: bool,
     gen_is_etd: bool,
 ) -> Vec<BackboneHit> {
-    let params = ctx.params;
     let candidates = ctx.candidates;
     let frag_index = ctx.frag_index;
     let glycan_sorted = ctx.glycan_sorted;
@@ -34,9 +34,13 @@ pub(super) fn retrieve_backbones(
     );
     let iso_min = *isotope_window.start();
     let iso_max = *isotope_window.end();
+    let (shift_ppm, tolerance) = ctx.precursor_calibration(spec_idx);
+    let observed_residue_mass = |z: u8| {
+        adjusted_observed_neutral_mass((spec.precursor_mz - PROTON) * z as f64, shift_ppm) - H2O
+    };
     let mut all_backbone: Vec<BackboneHit> = Vec::new();
     for &z in charges_to_try {
-        let observed_neutral = (spec.precursor_mz - PROTON) * z as f64 - H2O;
+        let observed_neutral = observed_residue_mass(z);
         for iso in iso_min..=iso_max {
             let precursor_neutral = observed_neutral - iso as f64 * ISOTOPE;
             if precursor_neutral <= 0.0 {
@@ -75,14 +79,14 @@ pub(super) fn retrieve_backbones(
         'pf: for (cand_idx, _n) in pf {
             let pep_residue = candidates[cand_idx as usize].peptide.mass() - H2O;
             for &z in charges_to_try {
-                let observed_neutral = (spec.precursor_mz - PROTON) * z as f64 - H2O;
+                let observed_neutral = observed_residue_mass(z);
                 for iso in iso_min..=iso_max {
                     let precursor_neutral = observed_neutral - iso as f64 * ISOTOPE;
                     let glycan_mass = precursor_neutral - pep_residue;
                     if glycan_mass < min_glycan_floor(ctx.core) {
                         continue;
                     }
-                    let tol = precursor_window_da(params, precursor_neutral).max(0.02);
+                    let tol = precursor_window_da(&tolerance, precursor_neutral + H2O);
                     if let Some(g) =
                         nearest_glycan_mass(glycan_sorted, glycan_list, glycan_mass, tol)
                     {
@@ -407,6 +411,7 @@ impl GlycoScan<'_, '_, '_> {
         let gen_is_etd = self.gen_is_etd;
         let max_frag_charge = self.max_frag_charge;
         let cz_gate_on = self.is_etd;
+        let (_, tolerance) = ctx.precursor_calibration(self.spec_idx);
         let mut cheap_winners: FxHashMap<GlycanWinnerKey, CheapWinner> =
             FxHashMap::with_capacity_and_hasher(1024, Default::default());
 
@@ -429,20 +434,23 @@ impl GlycoScan<'_, '_, '_> {
             let bb_residue = bb_hit.backbone_mass;
             let z = bb_hit.charge;
 
-            let tol_da = (bb_residue * tol_ppm * 1e-6_f64).max(0.01);
+            let precursor_mass = bb_residue + bb_hit.glycan_mass_residual + H2O;
+            let below_da = tolerance.left.as_da(precursor_mass);
+            let above_da = tolerance.right.as_da(precursor_mass);
 
             let ss = match scored_for_charge(phase1_scored, z) {
                 Some(s) => s,
                 None => continue,
             };
 
-            let candidate_slots = backbone_candidates(mass_order, candidates, bb_residue, tol_da);
+            let candidate_slots =
+                backbone_candidates(mass_order, candidates, bb_residue, (below_da, above_da));
 
             for cand_slot in candidate_slots {
                 let cand = &candidates[cand_slot];
                 let cand_residue_mass = cand.peptide.mass() - H2O;
 
-                if (cand_residue_mass - bb_residue).abs() > tol_da {
+                if !(-below_da..=above_da).contains(&(cand_residue_mass - bb_residue)) {
                     continue;
                 }
 

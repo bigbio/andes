@@ -11,7 +11,7 @@ use scoring_crate::psm::ions::predict_by_ions;
 use search::candidates::Candidate;
 use search::glycopeptides::{glyco_search_run, FullGlycoPsm, GlycoCandidates, GlycoConfig};
 use search::psm::tie_key_of;
-use search::{PreparedSearch, SearchIndex, SearchParams};
+use search::{FileCalibration, PreparedSearch, SearchIndex, SearchParams};
 
 const FRAGMENT_TOL_PPM: f64 = 20.0;
 const PEPTIDE: &[u8] = b"NATSVELFDAQK";
@@ -130,6 +130,25 @@ fn the_precursor_tolerance_bounds_the_glycopeptide_mass_error() {
         "40 ppm off is inside a 100 ppm precursor tolerance"
     );
     assert!(!found(120.0, 100.0));
+}
+
+#[test]
+fn each_file_is_searched_with_its_own_precursor_calibration() {
+    let found = |shift_ppm: f64| {
+        let calibration = |end: usize, shift_ppm: f64| FileCalibration {
+            end,
+            shift_ppm,
+            tolerance: PrecursorTolerance::symmetric(Tolerance::Ppm(5.0)),
+        };
+        let cfg = GlycoConfig {
+            calibrations: vec![calibration(1, shift_ppm), calibration(2, -shift_ppm)],
+            ..full_list()
+        };
+        let (_, hits) = search(vec![protein("P1", PEPTIDE)], spectrum(50.0), 100.0, cfg);
+        !hits.is_empty()
+    };
+    assert!(found(50.0), "the calibration removes a 50 ppm offset");
+    assert!(!found(0.0), "50 ppm off is outside the calibrated 5 ppm");
 }
 
 #[test]

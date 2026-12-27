@@ -28,6 +28,7 @@ pub(crate) fn run_glyco(
     idx: &SearchIndex,
     report_base: &Path,
     spectrum_paths: &[PathBuf],
+    calibrations: &[search::FileCalibration],
     acquisition_high_res: bool,
     mono: Option<&[Option<search::precursor::monoisotopic::MonoCorrection>]>,
     isotope_error_override: Option<(std::ops::RangeInclusive<i8>, Vec<bool>)>,
@@ -138,6 +139,7 @@ pub(crate) fn run_glyco(
         full_glycan_db: !cli.glyco_peptide_first,
         debug: cli.debug_glyco,
         hcd_pair: cli.glyco_hcd_pair && spectrum_paths.len() == 1,
+        calibrations: calibrations.to_vec(),
     };
     let t_table = std::time::Instant::now();
     let table =

@@ -7,7 +7,7 @@ use input::acquisition::AcquisitionMetadata;
 use model::{ActivationMethod, InstrumentType};
 
 use super::super::scratch_tempdir;
-use super::checks::{check_mbr_args, deuterated_tag_warning, warn_search};
+use super::checks::{check_mbr_args, check_run_names, deuterated_tag_warning, warn_search};
 use super::{isobaric_label_of_plex, RunInputs, RunPaths, TempDirs};
 use crate::acquisition::Acquisition;
 use crate::cli::{Cli, EthcdActivationFlag, Fragmentation, Protocol};
@@ -51,6 +51,7 @@ pub(crate) fn prepare_run(cli: &mut Cli) -> Result<RunPaths, Box<dyn std::error:
     if cli.xl.is_some() && cli.lfq {
         crate::quant::run::check_unique_xl_stems(&cli.spectrum)?;
     }
+    check_run_names(&cli.spectrum)?;
     QuantSettings::check_args(cli)?;
     if let Some(warning) = deuterated_tag_warning(cli.tmt, cli.precursor_tol) {
         warn_search(&warning);

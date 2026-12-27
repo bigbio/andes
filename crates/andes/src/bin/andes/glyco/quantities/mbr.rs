@@ -1,7 +1,7 @@
 //! Match between runs for glycopeptides: piecewise RT maps between runs, alignment, the
 //! transfers they allow and the optional match-training dump.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -148,8 +148,10 @@ fn glyco_key(t: &Target) -> GlycoKey {
 }
 
 pub(super) struct Alignment {
-    pub(super) identified: Vec<std::collections::HashSet<GlycoKey>>,
-    pub(super) donor: Vec<HashMap<GlycoKey, usize>>,
+    pub(super) identified: Vec<HashSet<GlycoKey>>,
+    /// The best row of each glycopeptide by run, in key order: the RT maps depend on the order
+    /// of their anchors.
+    pub(super) donor: Vec<BTreeMap<GlycoKey, usize>>,
     pub(super) maps: Vec<Option<RtMap>>,
     counts: TransferCounts,
 }
@@ -160,9 +162,8 @@ impl Alignment {
             maps: 1,
             ..TransferCounts::default()
         };
-        let mut identified: Vec<std::collections::HashSet<GlycoKey>> =
-            vec![std::collections::HashSet::new(); run_names.len()];
-        let mut donor: Vec<HashMap<GlycoKey, usize>> = vec![HashMap::new(); run_names.len()];
+        let mut identified: Vec<HashSet<GlycoKey>> = vec![HashSet::new(); run_names.len()];
+        let mut donor: Vec<BTreeMap<GlycoKey, usize>> = vec![BTreeMap::new(); run_names.len()];
         for (i, row) in rows.iter().enumerate() {
             if row.target.evidence != Evidence::Identified {
                 continue;

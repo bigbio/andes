@@ -53,7 +53,9 @@ pub struct RowMeta {
 /// FNV-1a hash of the residue letters of a PIN `Peptide` cell: flanking residues
 /// (`K.PEPTIDE.R`), bracketed or parenthesised modification text and everything that is not
 /// an upper-case residue letter (terminus markers such as `n`, mass deltas) are dropped, and
-/// I is read as L, so every peptidoform of one sequence gets the same key.
+/// I is read as L, so every peptidoform of one sequence gets the same key. The two peptides of a
+/// cross-link cell (`-.LAKER3-VTKIDER12.-`) are hashed in sorted order, so a cross-link has one
+/// key whichever peptide is written first.
 pub fn sequence_key(peptide: &str) -> u32 {
     let p = peptide.trim().as_bytes();
     let core = if p.len() > 4 && p[1] == b'.' && p[p.len() - 2] == b'.' {
@@ -61,20 +63,52 @@ pub fn sequence_key(peptide: &str) -> u32 {
     } else {
         p
     };
+    if let Some((a, b)) = crosslinked(core) {
+        let folded = |s: &[u8]| -> Vec<u8> { s.iter().map(|&c| fold(c)).collect() };
+        let mut pair = [folded(a), folded(b)];
+        pair.sort_unstable();
+        return pair.concat().iter().fold(FNV_OFFSET, |h, &c| hashed(h, c));
+    }
     let mut depth = 0u32;
-    let mut h = 0x811c_9dc5u32;
+    let mut h = FNV_OFFSET;
     for &c in core {
         match c {
             b'[' | b'(' => depth += 1,
             b']' | b')' => depth = depth.saturating_sub(1),
-            _ if depth == 0 && c.is_ascii_uppercase() => {
-                let c = if c == b'I' { b'L' } else { c };
-                h = (h ^ u32::from(c)).wrapping_mul(0x0100_0193);
-            }
+            _ if depth == 0 && c.is_ascii_uppercase() => h = hashed(h, fold(c)),
             _ => {}
         }
     }
     h
+}
+
+const FNV_OFFSET: u32 = 0x811c_9dc5;
+
+/// The FNV-1a hash `h` extended by the byte `c`.
+fn hashed(h: u32, c: u8) -> u32 {
+    (h ^ u32::from(c)).wrapping_mul(0x0100_0193)
+}
+
+/// The residue `c`, with I read as L.
+fn fold(c: u8) -> u8 {
+    if c == b'I' {
+        b'L'
+    } else {
+        c
+    }
+}
+
+/// The residues of the two peptides of a cross-link cell without its flanks, each peptide written
+/// as its bare sequence and its 1-based link site (`LAKER3-VTKIDER12`); `None` for any other cell.
+fn crosslinked(core: &[u8]) -> Option<(&[u8], &[u8])> {
+    let dash = core.iter().position(|&c| c == b'-')?;
+    let residues = |side: &[u8]| -> Option<usize> {
+        let n = side.iter().take_while(|c| c.is_ascii_uppercase()).count();
+        let site = &side[n..];
+        (n > 0 && !site.is_empty() && site.iter().all(u8::is_ascii_digit)).then_some(n)
+    };
+    let (a, b) = (&core[..dash], &core[dash + 1..]);
+    Some((&a[..residues(a)?], &b[..residues(b)?]))
 }
 
 pub struct Pin {

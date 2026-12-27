@@ -561,6 +561,13 @@ fn resolve(
                     part.sdrf.display()
                 ));
             }
+            if let Some(why) = s.unread_labels.as_ref().filter(|_| q.tmt.is_none()) {
+                problems.warnings.push(format!(
+                    "{p}: {}: {why}; the config's quant section makes its runs {}",
+                    part.sdrf.display(),
+                    kind.name()
+                ));
+            }
             (kind, None)
         } else {
             match &s.quant {
@@ -573,7 +580,16 @@ fn resolve(
                     refuse_label(p, &why, problems);
                     return None;
                 }
-                None => (Kind::Dda, None),
+                None => {
+                    if let Some(why) = &s.unread_labels {
+                        let error = format!("{p}: {}: {why}", part.sdrf.display());
+                        if !problems.errors.contains(&error) {
+                            problems.errors.push(error);
+                        }
+                        return None;
+                    }
+                    (Kind::Dda, None)
+                }
             }
         }
     };

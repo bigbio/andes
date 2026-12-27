@@ -41,6 +41,9 @@ pub struct SdrfSettings {
     /// modification is a fixed one.
     pub mod_notes: Vec<(bool, String)>,
     pub quant: Option<Quant>,
+    /// Why the label column gives no quantification; `quant` is then `None`. An error unless the
+    /// quantification is set elsewhere.
+    pub unread_labels: Option<String>,
     pub dissociation: Option<ActivationMethod>,
     pub xl: Vec<String>,
     /// The `comment[proteomics data acquisition method]` of the rows; `None` when the column
@@ -290,11 +293,15 @@ fn settings_of(rows: &[RowSettings], dir: &Path) -> Result<SdrfSettings, String>
         }
     }
     let labels: BTreeSet<String> = rows.iter().filter_map(|r| r.label.clone()).collect();
-    let quant = quant_of(&labels, &first.mods)?;
-    let searched = |m: &&ModParam| match &quant {
-        Some(Quant::Label(_)) => !m.is_label_channel(),
-        _ => true,
+    let (quant, unread_labels) = match quant_of(&labels, &first.mods) {
+        Ok(quant) => (quant, None),
+        Err(why) => (None, Some(why)),
     };
+    let labelled_by_mods = matches!(
+        first.label.as_deref().map(label_kind),
+        Some("silac" | "dimethyl")
+    );
+    let searched = |m: &&ModParam| !labelled_by_mods || !m.is_label_channel();
     let (fixed_mods, variable_mods) = if first.listed != Listed::Complete {
         (None, None)
     } else {
@@ -330,6 +337,7 @@ fn settings_of(rows: &[RowSettings], dir: &Path) -> Result<SdrfSettings, String>
         unknown_mods: first.listed == Listed::Unknown,
         mod_notes,
         quant,
+        unread_labels,
         dissociation: first.dissociation.as_deref().and_then(dissociation_of),
         xl: linkers,
         acquisition: first.acquisition,
@@ -1018,8 +1026,20 @@ pub fn apply(
             crate::tag::by_kind(&tag)
         ));
     }
+    let quant_held = ["tmt", "lfq", "label"].iter().any(|&id| held(src, id));
+    if let Some(why) = &s.unread_labels {
+        if !quant_held {
+            return Err(format!("--sdrf {}: {why}", s.path.display()));
+        }
+        kept.push("quantification");
+        if args.tmt.is_none() && args.label.is_none() {
+            warnings.push(format!(
+                "WARN: {why}; no isobaric tag is added to the modifications the SDRF lists"
+            ));
+        }
+    }
     if let Some(q) = &s.quant {
-        if ["tmt", "lfq", "label"].iter().any(|&id| held(src, id)) {
+        if quant_held {
             kept.push("quantification");
         } else {
             match q {

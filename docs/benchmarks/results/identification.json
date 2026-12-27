@@ -1,7 +1,7 @@
 {
  "_provenance": "Headline identification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md, README.md and website/benchmarks.json; edit here, then run render.py. PSMs at Percolator q <= 0.01, 8 threads.",
  "engines": {
-  "_note": "Engines on one host: andes 2051616b (2026-10-23) and Comet 2025.01 (2026-10-05, phospho 2026-10-06) on the benchmark VM, plain databases (phospho: whole-protein shuffled entrapment), Percolator 3.7.1 --seed 42 -Y. andes UPS1 is the 2ee76dd6 run of 2026-11-07 on a cluster node with an entrapment database (range over two databases and three seeds), so its cost does not compare with Comet's. Java MS-GF+ v20240326: UPS1 count from an earlier session, not re-run; not measured on the other sets. Comet values are one run (one search, Percolator seed 42).",
+  "_note": "PSM counts and cost of the engines: andes 42142e22 (2026-12-27) and Comet 2025.01 (2026-10-05, phospho 2026-10-06), plain databases (phospho: whole-protein shuffled entrapment), Percolator 3.7.1 --seed 42 -Y; andes UPS1 uses entrapment databases (range over two databases and three seeds). andes wall time, CPU time and memory were not re-measured: they are those of cost_build, 2051616b (2026-10-23) on the benchmark VM like Comet's, and for UPS1 2ee76dd6 (2026-11-07) on a cluster node, which does not compare with Comet's. Java MS-GF+ v20240326: UPS1 count from an earlier session, not re-run; not measured on the other sets. Comet values are one run (one search, Percolator seed 42).",
   "datasets": [
    {
     "id": "astral",
@@ -32,12 +32,13 @@
    {
     "id": "andes",
     "name": "andes",
-    "build": "2051616b",
-    "date": "2026-10-23",
+    "build": "42142e22",
+    "date": "2026-12-27",
+    "cost_build": "2051616b",
     "host": "vm",
     "values": {
      "astral": {
-      "psms": 52169,
+      "psms": 52570,
       "wall": [
        114,
        117
@@ -49,7 +50,7 @@
       "mem": 4.8
      },
      "tmt": {
-      "psms": 13516,
+      "psms": 13852,
       "wall": [
        40,
        47
@@ -62,8 +63,8 @@
      },
      "ups1": {
       "psms": [
-       16567,
-       16675
+       16489,
+       16807
       ],
       "wall": [
        13,
@@ -74,12 +75,11 @@
        79
       ],
       "mem": 1.4,
-      "build": "2ee76dd6",
-      "date": "2026-11-07",
+      "cost_build": "2ee76dd6",
       "host": "cluster"
      },
      "phospho": {
-      "psms": 38623,
+      "psms": 40523,
       "wall": 337,
       "cpu": 2160,
       "mem": 7.9
@@ -156,7 +156,7 @@
     "{{engines:andes.astral.psms}}",
     "Comet {{engines:comet.astral.psms}}¹",
     "🟢 well ahead",
-    "+66%"
+    "+67%"
    ],
    [
     "Astral HCD",
@@ -164,12 +164,12 @@
     "{{engines:andes.astral.wall}} s",
     "Comet {{engines:comet.astral.wall}} s¹",
     "🟢 well ahead",
-    "1.9x faster"
+    "1.9x faster; andes at `2051616b`"
    ],
    [
     "Astral HCD",
     "true FDP at 1%",
-    "0.89–1.08%",
+    "0.85–1.00%",
     "—",
     "🟢 on target",
     ""
@@ -177,23 +177,23 @@
    [
     "timsTOF DDA-PASEF, 4 runs",
     "PSMs",
-    "15.6k–58.6k",
+    "15.8k–60.1k",
     "Comet 14.1k–50.8k",
     "🟢 ahead",
-    "+11% to +17% per run"
+    "+12% to +20% per run"
    ],
    [
     "timsTOF DDA-PASEF",
     "PSMs at a true FDP of 1%",
-    "15.9k–58.8k",
+    "16.1k–60.3k",
     "Comet 14.0k–49.5k",
     "🟢 ahead",
-    "+14% to +21% per run"
+    "+15% to +24% per run"
    ],
    [
     "timsTOF DDA-PASEF",
     "true FDP at 1%",
-    "0.79–0.91%",
+    "0.77–0.99%",
     "Comet 1.14–1.31%",
     "🟢 on target",
     "Comet above nominal"
@@ -204,7 +204,7 @@
     "54–62 s",
     "Comet 159–222 s",
     "🟢 well ahead",
-    "3x faster"
+    "3x faster; andes at `2ee76dd6`"
    ],
    [
     "TMT low-res, PXD007683",
@@ -212,15 +212,15 @@
     "{{engines:andes.tmt.psms}}",
     "Comet {{engines:comet.tmt.psms}}¹",
     "🟢 ahead",
-    "+29%"
+    "+32%"
    ],
    [
     "Phospho, PXD007653",
     "PSMs",
-    "38,596–38,629",
+    "40,523–40,584",
     "Comet 33,984¹ (at 1.77% true FDP)",
     "🟢 ahead",
-    "+14%; andes at 0.80–0.99% true FDP"
+    "+19%, +13% with 1 missed cleavage as Comet; andes at 0.83–1.00% true FDP"
    ],
    [
     "Low-res UPS1, PXD001819",
@@ -228,12 +228,12 @@
     "{{engines:andes.ups1.psms}}",
     "Java MS-GF+ {{engines:msgf.ups1.psms}}",
     "🟡 on par",
-    "+4% to +5%"
+    "+4% to +6%"
    ],
    [
     "Low-res UPS1",
     "true FDP at 1%",
-    "0.92–0.94%",
+    "0.86–0.97%",
     "—",
     "🟢 on target",
     ""
@@ -241,7 +241,7 @@
    [
     "TMT high-res, PXD017803",
     "PSMs",
-    "6,628–6,686",
+    "6,788–6,862",
     "—",
     "⚪ not compared",
     "no other tool run"

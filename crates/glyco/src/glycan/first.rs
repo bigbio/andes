@@ -840,6 +840,21 @@ mod tests {
     }
 
     #[test]
+    fn the_bare_peptide_ion_is_no_core_ion_of_a_branched_glycan() {
+        for tree in ["(N(H)(N))", "(N(H(A))(A))"] {
+            let found = retrieved(
+                GlycanCore::OGlycan,
+                o_glycan_diagnostic_ions(),
+                &GlycanComp::from_tree_str(tree).unwrap(),
+                &[NEUAC + PROTON, HEX + HEXNAC + PROTON],
+                &[0.0],
+                0.0,
+            );
+            assert!(found.is_empty(), "{tree}");
+        }
+    }
+
+    #[test]
     fn benchmark_index_construction_and_query() {
         let comps = match std::env::var("ANDES_GLYCO_GDB") {
             Ok(path) => {

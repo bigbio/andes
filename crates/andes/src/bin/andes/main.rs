@@ -489,6 +489,18 @@ mod glyco_precursor_tol_tests {
         let given = [&glyco[..], &["--precursor-tol", "20ppm"]].concat();
         assert_eq!(tolerance(&given), Tolerance::Ppm(20.0));
     }
+
+    #[test]
+    fn the_printed_config_of_a_glycopeptide_search_shows_10_ppm_as_its_default() {
+        let argv = ["andes", "--glyco", "--glyco-species", "mouse"];
+        let matches = TopCli::command().try_get_matches_from(argv).unwrap();
+        let top = TopCli::from_arg_matches(&matches).unwrap();
+        let (_, sources) = resolved_search(top.search, &matches).unwrap();
+        let text = crate::params::render::effective_config(&sources).unwrap();
+        let line = text.lines().find(|l| l.contains("precursor_tol:")).unwrap();
+        assert!(line.trim_start().starts_with("# precursor_tol: 10ppm"), "{line}");
+        assert!(line.ends_with("default"), "{line}");
+    }
 }
 
 #[cfg(test)]

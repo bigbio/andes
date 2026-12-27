@@ -142,6 +142,11 @@ mod tests {
         std::fs::write(&pin, header + "\n").unwrap();
         let table = dir.path().join("run.glyco.q0p01.tsv");
         std::fs::write(&table, "of an earlier run\n").unwrap();
+        let earlier = ["target.psms", "decoy.psms", "weights"]
+            .map(|kind| dir.path().join(format!("run.glyco.percolator.{kind}.txt")));
+        for path in &earlier {
+            std::fs::write(path, "of an earlier run\n").unwrap();
+        }
         let cli = Wrap::try_parse_from(["andes", "--glyco", "--rescore", "--threads", "2"])
             .unwrap_or_else(|e| panic!("{e}"))
             .args;
@@ -151,6 +156,9 @@ mod tests {
         let table = std::fs::read_to_string(&table).unwrap();
         assert_eq!(table.lines().count(), 1, "{table}");
         assert!(table.starts_with("PSMId\t"), "{table}");
+        for path in &earlier {
+            assert!(!path.exists(), "{}", path.display());
+        }
     }
 
     #[test]

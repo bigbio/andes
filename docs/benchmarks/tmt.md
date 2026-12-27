@@ -99,7 +99,35 @@ one run each), just before and after it:
 | shuffle 2 | 4,961 | 1.12% (0.62–1.66) | 3,535 | 0.41% (0.12–0.75) |
 
 Wrong donors: entrapment share × (1 + T/E), T/E = 1.050, with a 95% bootstrap interval over
-precursors. The wrong-value rates were not measured again.
+precursors.
+
+The wrong-value rates were measured again with the settings, impurity sheet, truth and threshold of the
+main table below, at `quant_q ≤ 0.01`, for the version before donor counting and for the current one:
+
+| Database | Version | Transfers | Scored | Wrong, transferred | Wrong, identified (matched) | Excess, points (95% CI) |
+|---|---|---:|---:|---:|---:|---|
+| shuffle 1 | before | 3,434 | 3,186 | 2.48% | 2.51% | −0.03 (−0.55 to +0.50) |
+| shuffle 1 | current | 1,603 | 1,520 | 1.58% | 1.64% | −0.06 (−0.63 to +0.56) |
+| shuffle 2 | before | 4,511 | 4,056 | 2.74% | 2.71% | +0.03 (−0.43 to +0.51) |
+| shuffle 2 | current | 2,893 | 2,683 | 2.09% | 2.17% | −0.09 (−0.60 to +0.46) |
+
+Without the `quant_q` limit the excess is +0.51 (+0.08 to +0.96) and +0.61 (+0.16 to +1.07) points in the
+current version. The number accepted depends strongly on the entrapment database.
+
+**Transferred ratios are compressed, and the wrong-value rate does not show it.** About 97% of the scored
+transfers are human peptides, whose true profile is flat, and yeast peptides are scored only when their
+identified PSMs already follow the yeast profile. Regressing the log2 profile of every yeast transfer on
+the yeast profile of its plex (1 = the typical identified ratio, 0 = flat) gives, at `quant_q ≤ 0.01`:
+
+| Database | Yeast transfers | Slope, transferred | Slope, same peptide identified in other runs | Paired difference (95% CI) |
+|---|---:|---:|---:|---|
+| shuffle 1 | 100 | 0.42 | 0.79 | −0.26 (−0.34 to −0.20) |
+| shuffle 2 | 186 | 0.44 | 0.83 | −0.24 (−0.30 to −0.19) |
+
+Identified yeast PSMs against the same peptide in other runs differ by 0.00 and 0.01. The version before
+donor counting had the same bias (−0.22, shuffle 2), and the purity gate does not remove it (−0.28 and
+−0.22 among the transfers that pass). Values are medians. Transferred values can therefore understate a
+real change between channels.
 
 Transfers now also have to pass the quantification gate of identified PSMs (purity ≥ 0.7). On the same
 runs that leaves 1,801 (shuffle 1) and 2,114 (shuffle 2) transfers for the protein quantities, where

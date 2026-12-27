@@ -7,6 +7,10 @@ pub struct LinkSite {
     pub c_term: bool,
 }
 
+/// The link sites of a peptide of `residues` for one linker `end`, by position. The side chain of
+/// the first residue stands for the terminus it sits on too, as their fragments are the same,
+/// unless it is a secondary site of the end (`LinkEnd::is_secondary`), which scores below the
+/// terminus.
 pub fn link_sites(
     residues: &[u8],
     modified: &[bool],
@@ -32,7 +36,9 @@ pub fn link_sites(
     if (end.peptide_n_term || (end.protein_n_term && is_protein_n_term))
         && n > 0
         && !modified.first().copied().unwrap_or(false)
-        && out.first().is_none_or(|s| s.pos != 0)
+        && out
+            .first()
+            .is_none_or(|s| s.pos != 0 || end.is_secondary(residues[0]))
     {
         out.insert(
             0,

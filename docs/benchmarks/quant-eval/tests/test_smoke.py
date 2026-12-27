@@ -508,7 +508,8 @@ class SuiteParts(unittest.TestCase):
                 board.main(["--results", out])
             self.assertIn("andes main V", buf.getvalue())
             res = gate.run({"syn": {"42": r}}, "cand", "main")
-            self.assertTrue(all(v["pass"] for v in res.values()), res)
+            unmeasured = {"wrong_peak", "ups1_within2x", "matched_depth", "cost"}    # no masked run, UPS set or timing files here
+            self.assertEqual({k for k, v in res.items() if not v["pass"]}, unmeasured, res)
             bad = json.loads(json.dumps(r))
             bad["arms"]["cand"]["ident_rows"] -= 1
             self.assertFalse(gate.run({"syn": {"42": bad}}, "cand", "main")["identified"]["pass"])
@@ -604,7 +605,7 @@ class MaskedTruth(unittest.TestCase):
                 pd.DataFrame({"key": ["a/2", "b/2", "c/2"]}).to_parquet(f"{tmp}/{name}/library.parquet")
                 pd.DataFrame([(i, 0, 0, role, t0, 5.0, llr, 1.0, 0, 0.0) for i, (t0, llr) in enumerate(rows)],
                              columns=cols).to_parquet(f"{tmp}/{name}/r.extract.parquet")
-            pd.DataFrame({"precursor": [0, 1, 2], "run": ["r"] * 3}).to_parquet(f"{tmp}/pairs.parquet")
+            pd.DataFrame({"precursor": ["a/2", "b/2", "c/2"], "run": ["r"] * 3}).to_parquet(f"{tmp}/pairs.parquet")
             pd.DataFrame({"precursor_key": ["a/2", "b/2", "c/2"], "run": ["r"] * 3, "evidence_type": ["transfer"] * 3,
                           "quant_q": [0.001] * 3}).to_parquet(f"{tmp}/fin.parquet")
             lt = masked.labelled_transfers(f"{tmp}/full", f"{tmp}/masked", f"{tmp}/pairs.parquet", f"{tmp}/fin.parquet")

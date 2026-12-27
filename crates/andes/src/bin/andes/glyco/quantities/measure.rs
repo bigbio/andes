@@ -157,7 +157,7 @@ pub(super) fn build_match_references(
                     mono_mz,
                     t.charge,
                     t.envelope.len(),
-                    t.anchor_rt,
+                    f.apex_rt,
                     t.window_s,
                     f.rt_start,
                     f.rt_stop,

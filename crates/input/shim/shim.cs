@@ -45,18 +45,23 @@ namespace AndesThermo
 
         public int Length => length;
 
+        /// <summary>
+        /// Makes room for <paramref name="more"/> bytes, at least doubling the array up to the
+        /// longest one .NET allows; a buffer past that is an error.
+        /// </summary>
         void Reserve(int more)
         {
-            if (length + more <= data.Length)
+            long needed = (long)length + more;
+            if (needed <= data.Length)
             {
                 return;
             }
-            int size = data.Length;
-            while (size < length + more)
+            if (needed > Array.MaxLength)
             {
-                size *= 2;
+                throw new InvalidOperationException($"the scans read at once need more than {Array.MaxLength} bytes");
             }
-            Array.Resize(ref data, size);
+            long size = Math.Min(Math.Max(needed, 2L * data.Length), Array.MaxLength);
+            Array.Resize(ref data, (int)size);
         }
 
         public void Truncate(int to) => length = to;

@@ -88,6 +88,15 @@ impl Reference {
         })
     }
 
+    /// The same donor traces to look for at another m/z: the reference of a decoy twin, which
+    /// has no signal of its own in the donor run.
+    pub(crate) fn at(&self, mono_mz: f64) -> Self {
+        Self {
+            mono_mz,
+            ..self.clone()
+        }
+    }
+
     /// Where the donor's window starts in a run that has its apex at `predicted_apex_rt`.
     pub(crate) fn window_start(&self, predicted_apex_rt: f64) -> f64 {
         predicted_apex_rt - self.apex_offset_s
@@ -549,7 +558,7 @@ mod tests {
         let target = run(150.0);
         let tol = Tolerance::Ppm(10.0);
         let target_ref = reference(&donor, MONO);
-        let decoy_ref = reference(&donor, MONO + 11.0);
+        let decoy_ref = target_ref.at(MONO + 11.0);
         let m_target = best_match(
             &target,
             &target_ref,

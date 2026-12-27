@@ -120,9 +120,10 @@ fn measure_with(
     ))
 }
 
+/// A donor's traces, to be looked for at the m/z of its glycopeptide and of the decoy twin.
 pub(super) struct MatchReferences {
     pub(super) target: matching::Reference,
-    pub(super) decoy: Option<matching::Reference>,
+    pub(super) decoy: matching::Reference,
 }
 
 pub(super) fn build_match_references(
@@ -151,23 +152,20 @@ pub(super) fn build_match_references(
                 continue;
             };
             let t = &row.target;
-            let build = |mono_mz: f64| {
-                matching::Reference::build(
-                    &ms1,
-                    mono_mz,
-                    t.charge,
-                    t.envelope.len(),
-                    f.apex_rt,
-                    t.window_s,
-                    f.rt_start,
-                    f.rt_stop,
-                    settings.params.tol,
-                )
-            };
-            let Some(target) = build(t.mono_mz) else {
+            let Some(target) = matching::Reference::build(
+                &ms1,
+                t.mono_mz,
+                t.charge,
+                t.envelope.len(),
+                f.apex_rt,
+                t.window_s,
+                f.rt_start,
+                f.rt_stop,
+                settings.params.tol,
+            ) else {
                 continue;
             };
-            let decoy = build(t.mono_mz + settings.params.decoy_mz_shift);
+            let decoy = target.at(t.mono_mz + settings.params.decoy_mz_shift);
             refs.insert(id, MatchReferences { target, decoy });
         }
     }
@@ -182,35 +180,13 @@ pub(super) fn measure_transfers(
 ) -> Result<(usize, Vec<Measurement>), String> {
     measure_with(targets, runs, settings, "transferred", |ms1, t, params| {
         let reference = t.donor.and_then(|d| refs.get(&d));
-        let mut anchor = t.anchor_rt;
-        let mut window = t.window_s;
-        let mut decoy_anchor = anchor;
-        let mut decoy_window = window;
-        let mut match_score = None;
-        let mut decoy_match = None;
-        if let Some(r) = reference {
-            let predicted = r.target.window_start(t.anchor_rt);
-            if let Some(m) = matching::best_match(ms1, &r.target, predicted, t.search_s, params.tol)
-            {
-                anchor = 0.5 * (m.start_rt + m.stop_rt);
-                window = m.window_s;
-                match_score = Some(m.score);
-            }
-            if let Some(d) = &r.decoy {
-                let predicted = d.window_start(t.anchor_rt);
-                if let Some(m) = matching::best_match(ms1, d, predicted, t.search_s, params.tol) {
-                    decoy_anchor = 0.5 * (m.start_rt + m.stop_rt);
-                    decoy_window = m.window_s;
-                    decoy_match = Some(m.score);
-                }
-            }
-        }
-        if match_score.is_none() || decoy_match.is_none() {
-            match_score = None;
-            decoy_match = None;
-            anchor = t.anchor_rt;
-            window = t.window_s;
-        }
+        let best = |r: &matching::Reference| {
+            matching::best_match(ms1, r, r.window_start(t.anchor_rt), t.search_s, params.tol)
+        };
+        let matched = reference.and_then(|r| best(&r.target).zip(best(&r.decoy)));
+        let (anchor, window) = matched
+            .as_ref()
+            .map_or((t.anchor_rt, t.window_s), |(m, _)| peak_window(m));
         let lfq = LfqTarget {
             anchor_rt: anchor,
             ..t.lfq_target()
@@ -224,31 +200,33 @@ pub(super) fn measure_transfers(
         if let Some(f) = feature.as_mut() {
             f.area = mono_area(f, &t.envelope);
         }
-        let decoy = if match_score.is_some() {
-            let twin = LfqTarget {
-                mono_mz: t.mono_mz + params.decoy_mz_shift,
-                anchor_rt: decoy_anchor,
-                ..t.lfq_target()
-            };
-            quantify(
-                ms1,
-                &twin,
-                &LfqParams {
-                    n_isotopes: t.envelope.len(),
-                    rt_window_s: decoy_window,
-                    ..params.clone()
-                },
-            )
-        } else {
-            quantify_decoy(ms1, &lfq, &p)
+        let decoy = match &matched {
+            Some((_, twin)) => {
+                let (anchor_rt, rt_window_s) = peak_window(twin);
+                quantify(
+                    ms1,
+                    &LfqTarget {
+                        mono_mz: t.mono_mz + params.decoy_mz_shift,
+                        anchor_rt,
+                        ..t.lfq_target()
+                    },
+                    &LfqParams { rt_window_s, ..p },
+                )
+            }
+            None => quantify_decoy(ms1, &lfq, &p),
         };
         Measurement {
             feature,
             decoy,
-            match_score,
-            decoy_match,
+            match_score: matched.as_ref().map(|(m, _)| m.score),
+            decoy_match: matched.as_ref().map(|(_, m)| m.score),
         }
     })
+}
+
+/// The centre and half-width of the extraction window of a match.
+fn peak_window(m: &matching::Match) -> (f64, f64) {
+    (0.5 * (m.start_rt + m.stop_rt), m.window_s)
 }
 
 fn mono_area(f: &FeatureQuant, envelope: &[f64]) -> f64 {

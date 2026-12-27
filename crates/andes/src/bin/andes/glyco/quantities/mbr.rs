@@ -352,33 +352,26 @@ pub(super) fn dump_match_training(
         let ms1_d = runs[d]
             .load()
             .map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
-        let mut refs: Vec<(
-            GlycoKey,
-            usize,
-            matching::Reference,
-            Option<matching::Reference>,
-        )> = Vec::with_capacity(alignment.donor[d].len());
+        let mut refs: Vec<(GlycoKey, usize, matching::Reference, matching::Reference)> =
+            Vec::with_capacity(alignment.donor[d].len());
         for (key, &j) in &alignment.donor[d] {
             let row = &rows[j];
             let Some(f) = &row.feature else { continue };
             let t = &row.target;
-            let build = |mono_mz: f64| {
-                matching::Reference::build(
-                    &ms1_d,
-                    mono_mz,
-                    t.charge,
-                    t.envelope.len(),
-                    f.apex_rt,
-                    t.window_s,
-                    f.rt_start,
-                    f.rt_stop,
-                    settings.params.tol,
-                )
-            };
-            let Some(target) = build(t.mono_mz) else {
+            let Some(target) = matching::Reference::build(
+                &ms1_d,
+                t.mono_mz,
+                t.charge,
+                t.envelope.len(),
+                f.apex_rt,
+                t.window_s,
+                f.rt_start,
+                f.rt_stop,
+                settings.params.tol,
+            ) else {
                 continue;
             };
-            let decoy = build(t.mono_mz + settings.params.decoy_mz_shift);
+            let decoy = target.at(t.mono_mz + settings.params.decoy_mz_shift);
             refs.push((key.clone(), j, target, decoy));
         }
         drop(ms1_d);
@@ -443,19 +436,17 @@ pub(super) fn dump_match_training(
                         pair_neg += 1;
                     }
                 }
-                if let Some(decoy) = decoy {
-                    if let Some(candidates) = matching::score_candidates(
-                        &ms1,
-                        decoy,
-                        decoy.window_start(predicted_rt),
-                        search,
-                        settings.params.tol,
-                    ) {
-                        for m in matching::scored_top(&candidates) {
-                            write_training_row(&mut out, 0, &m, group, d, t_run)
-                                .map_err(|e| format!("{}: {e}", path.display()))?;
-                            pair_neg += 1;
-                        }
+                if let Some(candidates) = matching::score_candidates(
+                    &ms1,
+                    decoy,
+                    decoy.window_start(predicted_rt),
+                    search,
+                    settings.params.tol,
+                ) {
+                    for m in matching::scored_top(&candidates) {
+                        write_training_row(&mut out, 0, &m, group, d, t_run)
+                            .map_err(|e| format!("{}: {e}", path.display()))?;
+                        pair_neg += 1;
                     }
                 }
                 pairs += 1;

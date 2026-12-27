@@ -640,7 +640,8 @@ identification does not depend on which residue carries the modification.
 
 Placements on knockoff sites are never reported for a `restrict_to: annotated` mod, because they exist
 only for the estimate. For an unrestricted mod, which may sit anywhere anyway, they stay ordinary
-PSMs.
+PSMs. On a terminal residue the modification's own mass is compared, without a fixed terminal
+modification such as a TMT tag.
 
 Some knockoff sites are really modified, because annotation is incomplete, which makes the
 estimate reject some true site claims. It does not err only that way: see the next paragraph. A
@@ -677,7 +678,8 @@ Each accepted site also gets two probabilities:
   on the residue.
 - **`identity`**: given a modification there, the share of the row's one. `identity_alternatives`
   lists the others as `mass:share` (for example `+42.0470:0.29` beside acetyl at 0.71), and
-  `identity_spectra` is the posterior mass placing a modification there, in spectra.
+  `identity_spectra` is the posterior mass placing a modification there, in spectra. A fixed
+  terminal modification alone does not count as a modification of its residue.
 
 The posterior is taken over every row of a spectrum, targets and decoys, so the explanations of
 one spectrum compete. Target-decoy competition keeps one row per spectrum and precursor mass, so
@@ -715,7 +717,10 @@ do not change.
 `--localize ipf` (with `--rescore`) localizes the variable modifications of
 every PSM by inference of peptidoforms, the hierarchical Bayesian model of OpenSWATH/PyProphet IPF
 (Rosenberger et al. 2017). For one PSM the hypotheses are every placement of its variable mods on
-the residues each may occupy, plus "the PSM is wrong" (h0):
+the residues each may occupy, plus "the PSM is wrong" (h0). A fixed terminal modification (a TMT
+tag on the peptide N-terminus) leaves the side chain of its residue free, so the first residue is
+a site too, and its mass stays in every placement; a residue whose side chain holds a fixed
+modification (a tag on K) is not a site:
 - prior: h0 = the PSM's PEP, placement i (1 − PEP) × w_i, where w_i is the normalised
   search-score weight of placement i (see below; PyProphet uses w_i = 1 / number of placements);
 - evidence: each fragment ion that not every placement has (the site-determining ions, b/y at
@@ -1941,7 +1946,10 @@ shares (database, charge, decoys, FDR).
   the config, the stage does too, since only the config restricts a modification to annotated
   sites (`restrict_to: annotated`); the restriction then holds for every project of the
   group. A fixed modification that the config gives by mass reaches the stage only when no
-  project has its own fixed list. The runs of such a group must share one enzyme,
+  project has its own fixed list; without it, the stage does not recognise the knockoff
+  placements of a `restrict_to: annotated` mod on the residue that carries it (the first one,
+  for an N-terminal label), and they count as protein evidence. The runs of such a group must
+  share one enzyme,
   which sets the digestion of protein inference: two enzymes in one group are an error naming
   each project's (set `cohort.overrides` or exclude a project). Each group lists the stages
   it runs after the searches: `rescore > inference` (`dda`), `rescore > tmt-finalize`
@@ -4380,7 +4388,9 @@ log-ratios to the reference channel; protein-level summaries are left to quantms
   variable mod (a protein N-terminal acetyl in place of the N-terminal dimethyl) constrains
   nothing. Labels are counted apart from the other variable mods: `--max-mods` bounds the
   others, and a separate allowance (missed cleavages + 1 for residues the enzyme cleaves after,
-  8 for any other labelled residue, + 1 for the N-terminus) bounds the labels.
+  8 for any other labelled residue, + 1 for the N-terminus) bounds the labels. A variable mod
+  with a label's name on a residue the label does not take (`Dimethyl (R)` with `dimethyl2`) is
+  an ordinary variable mod.
 * **Label groups.** A PSM's group is its peptidoform without the channel labels, at its charge; its
   channel is the one its labels name (the unlabelled channel of SILAC for a peptide without
   labels). Every channel's m/z follows from the sequence: the number of labelled sites of each kind

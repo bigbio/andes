@@ -2,6 +2,7 @@
 //! (`onsite_core::ipf`); this module hands it andes peptides and modifications with the
 //! masses the search used and maps its placements back to andes modifications.
 
+use model::amino_acid::AminoAcid;
 use model::mass::{H2O, PROTON};
 use model::modification::{ModLocation, Modification};
 use model::peptide::Peptide;
@@ -18,6 +19,32 @@ pub type IpfEvidence = onsite_core::ipf::IpfEvidence<&'static Modification>;
 
 fn is_movable(m: &Modification) -> bool {
     !m.fixed && m.location == ModLocation::Anywhere && m.annotated_site_mass.is_none()
+}
+
+/// The mass residue `a` has in every placement and the modification of its side chain. A fixed
+/// terminal modification (a label on the peptide N-terminus) never moves and leaves the side
+/// chain free, so it counts to the mass.
+fn side_chain(a: &AminoAcid) -> (f64, Option<&'static Modification>) {
+    let Some(m) = a.mod_ else {
+        return (a.mass, None);
+    };
+    let single = [m];
+    let parts: &[&'static Modification] = if m.parts.is_empty() {
+        &single
+    } else {
+        &m.parts
+    };
+    let terminal = |p: &Modification| p.fixed && p.location != ModLocation::Anywhere;
+    let fixed_da: f64 = parts
+        .iter()
+        .filter(|p| terminal(p))
+        .map(|p| p.mass_delta)
+        .sum();
+    let mut side = parts.iter().copied().filter(|p| !terminal(p));
+    match (side.next(), side.next()) {
+        (Some(_), Some(_)) => (a.mass, Some(m)),
+        (one, _) => (a.mass + fixed_da, one),
+    }
 }
 
 /// A peptide's placements in onsite's terms, with the andes modification of each index.
@@ -46,10 +73,13 @@ impl Hypotheses {
             residues: peptide
                 .residues
                 .iter()
-                .map(|a| IpfResidue {
-                    residue: a.residue,
-                    mass: a.mass,
-                    modification: a.mod_.map(&mut index),
+                .map(|a| {
+                    let (mass, modification) = side_chain(a);
+                    IpfResidue {
+                        residue: a.residue,
+                        mass,
+                        modification: modification.map(&mut index),
+                    }
                 })
                 .collect(),
         };
@@ -85,7 +115,8 @@ impl Hypotheses {
         }
     }
 
-    /// Placement `form` as an andes peptide like `peptide`.
+    /// Placement `form` as an andes peptide like `peptide`. A residue whose modification differs
+    /// from `peptide`'s has its fixed terminal modification in its mass.
     fn peptide(&self, form: &IpfPeptide, peptide: &Peptide) -> Peptide {
         let residues = peptide
             .residues
@@ -93,7 +124,12 @@ impl Hypotheses {
             .zip(&form.residues)
             .map(|(a, r)| {
                 let mut a = a.clone();
-                a.mod_ = r.modification.map(|k| self.table[k as usize]);
+                let modification = r.modification.map(|k| self.table[k as usize]);
+                let (mass, own) = side_chain(&a);
+                if modification.map(std::ptr::from_ref) != own.map(std::ptr::from_ref) {
+                    a.mass = mass;
+                    a.mod_ = modification;
+                }
                 a
             })
             .collect();

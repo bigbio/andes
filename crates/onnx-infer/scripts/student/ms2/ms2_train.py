@@ -220,7 +220,7 @@ def main():
 
     model = Ms2Cnn(a.emb, a.ch, a.dilations, a.n_heads, a.cond_emb, a.film_hidden).to(dev)
     if a.init:
-        model.load_state_dict(torch.load(os.path.join(a.init, "model.pt"), map_location=dev))
+        model.load_state_dict(torch.load(os.path.join(a.init, "model.pt"), map_location=dev, weights_only=True))
     n_params = sum(p.numel() for p in model.parameters())
     print(f"model params {n_params} config {config_of(model)}", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -264,7 +264,7 @@ def main():
             if v > best:
                 best = v
                 save(step, v)
-    model.load_state_dict(torch.load(os.path.join(a.out, "model.pt"), map_location=dev))
+    model.load_state_dict(torch.load(os.path.join(a.out, "model.pt"), map_location=dev, weights_only=True))
     report = {}
     for name, idx in (("test", test), ("held_out_datasets", held)):
         if len(idx):

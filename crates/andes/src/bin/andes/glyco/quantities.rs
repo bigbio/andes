@@ -5,6 +5,7 @@ mod mbr;
 mod measure;
 mod tables;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use glyco::glycan::first::GlycanCore;
@@ -61,6 +62,8 @@ struct Target {
     spec_id: String,
     scan: i32,
     evidence: Evidence,
+    /// The Percolator q-value of the identifying PSM; `None` for a transfer.
+    id_q: Option<f64>,
     window_s: f64,
     search_s: f64,
     donor: Option<usize>,
@@ -100,8 +103,19 @@ struct FeatureRow {
     decoy_match: Option<f32>,
 }
 
+/// The glycopeptide search whose identifications are quantified.
+pub(crate) struct Searched<'a> {
+    pub(crate) spectra: &'a [Spectrum],
+    pub(crate) results: &'a [GlycoSpectrumResult],
+    pub(crate) candidates: &'a [Candidate],
+    pub(crate) index: &'a SearchIndex,
+    /// The rescored target PSMs by SpecId.
+    pub(crate) rescored: &'a HashMap<String, output::PercolatorPsm>,
+}
+
 struct Settings {
     params: LfqParams,
+    psm_fdr: f64,
     transfer_fdr: f64,
     core: GlycanCore,
     debug: bool,
@@ -119,6 +133,7 @@ impl Settings {
                 min_cosine: cli.lfq_min_cosine as f32,
                 ..LfqParams::default()
             },
+            psm_fdr: cli.psm_fdr(),
             transfer_fdr: cli.coarse_transfer_fdr(),
             core: cli.glyco_core.into(),
             debug: cli.debug_glyco,
@@ -130,10 +145,7 @@ impl Settings {
 
 pub(crate) fn run(
     glyco_pin_path: &Path,
-    spectra: &[Spectrum],
-    results: &[GlycoSpectrumResult],
-    candidates: &[Candidate],
-    index: &SearchIndex,
+    searched: &Searched<'_>,
     runs: &[RunMs1<'_>],
     cli: &Cli,
 ) -> Result<(), String> {
@@ -150,12 +162,28 @@ pub(crate) fn run(
         settings.params.min_cosine,
         settings.transfer_fdr
     );
-    let targets = build_targets(spectra, results, candidates, index, runs, &settings);
+    let targets = build_targets(searched, runs, &settings);
     if targets.is_empty() {
         log::warn!(
             target: "glyco-quant",
             "nothing to quantify: the PIN has no emitted hit with a resolved \
              glycan composition and a precursor retention time"
+        );
+        return Ok(());
+    }
+    let matched = targets.len();
+    let targets = keep_identified(targets, searched.rescored, settings.psm_fdr);
+    log::info!(
+        target: "glyco-quant",
+        "{} of {matched} glycopeptide spectrum matches are identified at q <= {}",
+        targets.len(),
+        settings.psm_fdr
+    );
+    if targets.is_empty() {
+        log::warn!(
+            target: "glyco-quant",
+            "nothing to quantify: no glycopeptide is identified at q <= {}",
+            settings.psm_fdr
         );
         return Ok(());
     }
@@ -218,8 +246,8 @@ pub(crate) fn run(
     };
     log::info!(
         target: "glyco-quant",
-        "quantified {} features from {} targets; {} accepted ({} identified, \
-         quality-gated only; {} transferred at feature q <= {}); {} glycopeptides, {} \
+        "quantified {} features from {} targets; {} accepted ({} identified; \
+         {} transferred at feature q <= {}); {} glycopeptides, {} \
          glycoform-site spectra across {} runs",
         features + transfer_counts.measured,
         rows.len(),
@@ -234,14 +262,35 @@ pub(crate) fn run(
     Ok(())
 }
 
+/// The targets whose PSM Percolator accepts at `fdr`, each with its q-value. The others would
+/// be measured on a wrong peptide or glycan, and would align runs and donate transfers.
+fn keep_identified(
+    targets: Vec<Target>,
+    rescored: &HashMap<String, output::PercolatorPsm>,
+    fdr: f64,
+) -> Vec<Target> {
+    targets
+        .into_iter()
+        .filter_map(|mut t| {
+            let q = rescored.get(&t.spec_id)?.q_value;
+            t.id_q = Some(q);
+            (q <= fdr).then_some(t)
+        })
+        .collect()
+}
+
 fn build_targets(
-    spectra: &[Spectrum],
-    results: &[GlycoSpectrumResult],
-    candidates: &[Candidate],
-    index: &SearchIndex,
+    searched: &Searched<'_>,
     runs: &[RunMs1<'_>],
     settings: &Settings,
 ) -> Vec<Target> {
+    let Searched {
+        spectra,
+        results,
+        candidates,
+        index,
+        ..
+    } = *searched;
     let collapse = !settings.debug;
     let enumerated_only = !settings.debug;
     let mut out = Vec::new();
@@ -302,6 +351,7 @@ fn build_targets(
                 spec_id: format!("{}_glyco_{}_{}", spec_id, scan, hit_idx + 1),
                 scan,
                 evidence: Evidence::Identified,
+                id_q: None,
                 window_s: settings.params.rt_window_s,
                 search_s: 0.0,
                 donor: None,

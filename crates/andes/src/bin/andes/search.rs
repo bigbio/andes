@@ -31,10 +31,8 @@ use collect::quant_collector;
 use files::{FileInputs, FileOutputs};
 pub(crate) use finish::report_files;
 use finish::{post_search, PostSearch, PostSearchOwned};
-pub(crate) use outputs::{load_claim_database, unwritten};
-use outputs::{
-    infer_and_write_groups, write_filtered_tsv, write_open_offsets, write_qpx_bundle, ClaimDatabase,
-};
+pub(crate) use outputs::{load_claim_database, unwritten, write_filtered_tsv};
+use outputs::{infer_and_write_groups, write_open_offsets, write_qpx_bundle, ClaimDatabase};
 use rescored::{refine_rescored, RescoredInputs};
 pub(crate) use rescoring::engine_memory;
 pub(crate) use resolve::{check_decoy_digest, check_open_search, isobaric_label_of_plex};
@@ -239,7 +237,6 @@ pub(crate) fn run(
             bench_mode,
             file_calibrations: &file_calibrations,
             idx: &idx,
-            output_pin_path: &output_pin_path,
             params: &params,
             quant: &quant,
             report_base: &report_base,

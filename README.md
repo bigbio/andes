@@ -570,13 +570,15 @@ andes --spectrum sample.mzML \
 
 - A glycan database is required: `--glyco-species` (`human`, `mouse`,
   `mouse-large`, `high-mannose`) or your own `.gdb` with `--glyco-glycan-gdb`.
-- Output is only `results.glyco.pin`; `--output-tsv`, `--output-parquet`, `--rescore`,
-  a chemistry stage, `--psm-fdr` and `--pep` are rejected. Run Percolator on it with `--trainFDR 0.05`.
+- Output is `results.glyco.pin` and, with `--rescore`, the PSMs at `--psm-fdr` in
+  `results.glyco.q0p01.tsv`. `--output-tsv`, `--output-parquet`, a chemistry stage and `--pep` are
+  rejected. If you run Percolator on the PIN yourself, use `--trainFDR 0.05`.
 - Use `--decoy-strategy sequon`; the other generated decoys carry fewer sequons than their targets,
   which makes q-values anti-conservative.
-- Search each fraction separately, concatenate the `.glyco.pin` files (one header) and run
-  Percolator once: one fraction has too few decoys for a stable 1%.
-- `--lfq` (with `--mbr` for several runs) quantifies the identified glycopeptides; see
+- Rescore the fractions of a sample together: give them all to one command with `--rescore`, or
+  search each separately, concatenate the `.glyco.pin` files (one header) and run Percolator once.
+  One fraction has too few decoys for a stable 1%.
+- `--rescore --lfq` (with `--mbr` for several runs) quantifies the glycopeptides at `--psm-fdr`; see
   [`DOCS.md` §9](DOCS.md#9-glycopeptide-search-experimental--advanced-knobs).
 - HCD/CID and ETD/EThcD/AI-ETD are supported; c/z fragments localize the glycosite. The site is
   reported as `@N<pos>` only for a single N-X-S/T sequon, otherwise `@N?`.

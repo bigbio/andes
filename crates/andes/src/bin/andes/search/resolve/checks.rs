@@ -161,16 +161,14 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         let unsupported = set_flags(&[
             (cli.output_tsv.is_some(), "--output-tsv"),
             (cli.output_parquet.is_some(), "--output-parquet"),
-            (cli.rescore, "--rescore"),
             (cli.strategy.chemistry().is_some(), "a chemistry stage"),
-            (cli.psm_fdr.is_some(), "--psm-fdr"),
             (cli.pep.is_some(), "--pep"),
         ]);
         if !unsupported.is_empty() {
             return Err(format!(
                 "--glyco does not support: {} (glyco mode writes a standalone \
-                 .glyco.pin and skips the standard PIN/rescore/TSV/Parquet/chemistry \
-                 pipeline; run Percolator on the .glyco.pin separately)",
+                 .glyco.pin and, with --rescore, its PSMs at --psm-fdr, instead of the \
+                 standard PIN, TSV and Parquet outputs)",
                 unsupported.join(", ")
             ));
         }
@@ -178,6 +176,13 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
             return Err(
                 "--glyco --mbr needs --lfq: match-between-runs transfers the identified intact \
                  glycopeptides into the other runs"
+                    .into(),
+            );
+        }
+        if cli.lfq && !cli.rescore {
+            return Err(
+                "--glyco --lfq needs --rescore: only glycopeptides identified at --psm-fdr are \
+                 quantified, and Percolator gives their q-values"
                     .into(),
             );
         }

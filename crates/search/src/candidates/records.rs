@@ -15,9 +15,13 @@ use crate::params::SearchParams;
 pub const INDEX_RECORD_SIZE: usize = 20;
 
 const INDEX_MAGIC: &[u8; 8] = b"ANDESCI\x00";
-const INDEX_FORMAT_VERSION: u32 = 1;
+const INDEX_FORMAT_VERSION: u32 = 2;
 const CANDIDATE_SET_REVISION: u32 = 2;
-const INDEX_HEADER_SIZE: usize = INDEX_MAGIC.len() + 4;
+/// Length of an index key: the 32 hex characters of [`index_key`].
+const INDEX_KEY_SIZE: usize = 32;
+/// The header: the magic, the format version (`u32`), the index key and the number of records
+/// (`u64`), little-endian.
+const INDEX_HEADER_SIZE: usize = INDEX_MAGIC.len() + 4 + INDEX_KEY_SIZE + 8;
 
 pub mod flags {
     pub const IS_DECOY: u16 = 1 << 0;
@@ -146,8 +150,10 @@ pub fn build_base_peptide_index<W: Write>(
 
     out.write_all(INDEX_MAGIC)?;
     out.write_all(&INDEX_FORMAT_VERSION.to_le_bytes())?;
+    out.write_all(index_key(idx, params).as_bytes())?;
 
     let n = records.len();
+    out.write_all(&(n as u64).to_le_bytes())?;
     let mut buf = vec![0u8; ENCODE_BLOCK_RECORDS.min(n) * INDEX_RECORD_SIZE];
     for block in records.chunks(ENCODE_BLOCK_RECORDS) {
         let bytes = &mut buf[..block.len() * INDEX_RECORD_SIZE];
@@ -241,7 +247,9 @@ fn hash_substitutions(h: &mut KeyHasher, idx: &SearchIndex, params: &SearchParam
     }
 }
 
-pub fn index_cache_path(idx: &SearchIndex, params: &SearchParams, cache_dir: &Path) -> PathBuf {
+/// The key of the index of `idx` under `params`: a hash of everything that decides its records.
+/// It names the cache file and stands in its header.
+fn index_key(idx: &SearchIndex, params: &SearchParams) -> String {
     let mut h = KeyHasher::new();
 
     h.u64(u64::from(INDEX_FORMAT_VERSION));
@@ -292,7 +300,11 @@ pub fn index_cache_path(idx: &SearchIndex, params: &SearchParams, cache_dir: &Pa
     h.u64(u64::from(params.require_nxst_sequon));
     hash_substitutions(&mut h, idx, params);
 
-    cache_dir.join(format!("andes-candidx-{}.bin", h.finish_hex()))
+    h.finish_hex()
+}
+
+pub fn index_cache_path(idx: &SearchIndex, params: &SearchParams, cache_dir: &Path) -> PathBuf {
+    cache_dir.join(format!("andes-candidx-{}.bin", index_key(idx, params)))
 }
 
 fn cache_write_error(dir: &Path, e: io::Error) -> io::Error {
@@ -381,7 +393,7 @@ impl Drop for BuildLock {
     }
 }
 
-fn wait_for_builder(path: &Path, lock_path: &Path) -> Option<MmapCandidateIndex> {
+fn wait_for_builder(path: &Path, lock_path: &Path, key: &str) -> Option<MmapCandidateIndex> {
     log::info!(
         target: "candidate-index",
         "another process is building {}; waiting for it",
@@ -390,7 +402,7 @@ fn wait_for_builder(path: &Path, lock_path: &Path) -> Option<MmapCandidateIndex>
     let mut seen_mtime = None;
     let mut seen_at = std::time::Instant::now();
     loop {
-        if let Ok(mmap_index) = MmapCandidateIndex::open(path) {
+        if let Ok(mmap_index) = MmapCandidateIndex::open_keyed(path, key) {
             return Some(mmap_index);
         }
         let mtime = match std::fs::metadata(lock_path) {
@@ -421,6 +433,23 @@ pub struct MmapCandidateIndex {
 }
 
 impl MmapCandidateIndex {
+    /// Opens the index at `path` when its header holds `key`.
+    fn open_keyed(path: &Path, key: &str) -> io::Result<Self> {
+        let index = Self::open(path)?;
+        if index.key() != key.as_bytes() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "it is the index of another database or other digestion settings",
+            ));
+        }
+        Ok(index)
+    }
+
+    fn key(&self) -> &[u8] {
+        let start = INDEX_MAGIC.len() + 4;
+        &self.mmap[start..start + INDEX_KEY_SIZE]
+    }
+
     pub fn open(path: &Path) -> io::Result<Self> {
         let file = std::fs::File::open(path)?;
         let byte_len = file.metadata()?.len() as usize;
@@ -452,7 +481,7 @@ impl MmapCandidateIndex {
             ));
         }
         let version = u32::from_le_bytes(
-            mmap[INDEX_MAGIC.len()..INDEX_HEADER_SIZE]
+            mmap[INDEX_MAGIC.len()..INDEX_MAGIC.len() + 4]
                 .try_into()
                 .expect("4 version bytes"),
         );
@@ -470,6 +499,16 @@ impl MmapCandidateIndex {
             ));
         }
         let len = data_len / INDEX_RECORD_SIZE;
+        let recorded = mmap[INDEX_HEADER_SIZE - 8..INDEX_HEADER_SIZE]
+            .iter()
+            .rev()
+            .fold(0u64, |n, &b| (n << 8) | u64::from(b));
+        if recorded != len as u64 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("index holds {len} records, but its header says {recorded}"),
+            ));
+        }
         Ok(Self {
             mmap,
             len,
@@ -500,8 +539,15 @@ impl MmapCandidateIndex {
         params: &SearchParams,
         decoy_prefix: &str,
     ) -> io::Result<(Self, bool)> {
-        if let Ok(mmap_index) = Self::open(path) {
-            return Ok((mmap_index, false));
+        let key = index_key(idx, params);
+        match Self::open_keyed(path, &key) {
+            Ok(mmap_index) => return Ok((mmap_index, false)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!(
+                target: "candidate-index",
+                "the cached candidate index {} cannot be used ({e}); it is built again",
+                path.display()
+            ),
         }
 
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
@@ -511,14 +557,14 @@ impl MmapCandidateIndex {
             match BuildLock::try_acquire(&lock_path) {
                 Ok(Some(lock)) => break lock,
                 Ok(None) => {
-                    if let Some(mmap_index) = wait_for_builder(path, &lock_path) {
+                    if let Some(mmap_index) = wait_for_builder(path, &lock_path, &key) {
                         return Ok((mmap_index, false));
                     }
                 }
                 Err(e) => return Err(cache_write_error(parent, e)),
             }
         };
-        if let Ok(mmap_index) = Self::open(path) {
+        if let Ok(mmap_index) = Self::open_keyed(path, &key) {
             return Ok((mmap_index, false));
         }
         let (tmp_path, file) = partial_file(path).map_err(|e| cache_write_error(parent, e))?;
@@ -532,7 +578,7 @@ impl MmapCandidateIndex {
             return Err(cache_write_error(parent, e));
         }
 
-        let mmap_index = Self::open(path)?;
+        let mmap_index = Self::open_keyed(path, &key)?;
         Ok((mmap_index, true))
     }
 
@@ -1069,7 +1115,7 @@ mod tests {
         let path = index_cache_path(&idx, &params, Path::new("cache"));
         assert_eq!(
             path.file_name().and_then(|n| n.to_str()),
-            Some("andes-candidx-db3e57f5c212f6468961501684c9872b.bin")
+            Some("andes-candidx-818c82223052fc7345891c8af1381185.bin")
         );
     }
 
@@ -1166,5 +1212,49 @@ mod tests {
         assert!(was_built);
         assert!(!mi.is_empty());
         assert!(!lock_path_for(&path).exists());
+    }
+
+    #[test]
+    fn the_index_of_another_database_under_this_name_is_rebuilt() {
+        let params = toy_params();
+        let other = SearchIndex::from_target_db(
+            &ProteinDb {
+                proteins: vec![Protein {
+                    accession: "P2".into(),
+                    description: String::new(),
+                    sequence: b"WMKDALERQPK".to_vec(),
+                    annotation: None,
+                }],
+            },
+            "XXX",
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.bin");
+        MmapCandidateIndex::open_or_build(&path, &make_toy_index(), &params, "XXX").unwrap();
+        let (mi, was_built) =
+            MmapCandidateIndex::open_or_build(&path, &other, &params, "XXX").unwrap();
+        assert!(was_built, "the file holds the peptides of another database");
+        let mut want = base_peptide_records(&other, &params, "XXX");
+        want.sort_by_key(|r| r.mass_milli);
+        assert_eq!(mi.records(), want);
+    }
+
+    #[test]
+    fn a_file_without_the_recorded_number_of_records_is_rejected() {
+        let tmp = build_fixture_index();
+        let whole = std::fs::read(tmp.path()).unwrap();
+        assert!(MmapCandidateIndex::open(tmp.path()).is_ok());
+        std::fs::write(tmp.path(), &whole[..whole.len() - INDEX_RECORD_SIZE]).unwrap();
+        assert!(
+            MmapCandidateIndex::open(tmp.path()).is_err(),
+            "one record short"
+        );
+        let mut longer = whole.clone();
+        longer.extend_from_slice(&whole[whole.len() - INDEX_RECORD_SIZE..]);
+        std::fs::write(tmp.path(), &longer).unwrap();
+        assert!(
+            MmapCandidateIndex::open(tmp.path()).is_err(),
+            "one record more"
+        );
     }
 }

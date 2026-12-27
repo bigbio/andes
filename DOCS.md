@@ -388,7 +388,8 @@ or an XML file with no UniProt entries, is an error.
 
 **Annotated modification sites.** `modified residue`, `lipid moiety-binding region` and
 `glycosylation site` features become sites with the monoisotopic mass of the named modification,
-taken from UniProt's PTM vocabulary (`ptmlist.txt`). Interchain ubiquitin, NEDD8 and ISG15
+taken from UniProt's PTM vocabulary (`ptmlist.txt`); a group with a permanent positive charge,
+such as trimethyl-lysine, has its Unimod mass (+42.04695), without the extra proton. Interchain ubiquitin, NEDD8 and ISG15
 cross-links on K become Gly-Gly sites (+114.0429). A site only matters to a variable mod declared
 `restrict_to: annotated` in the config file ([§2](#2-modifications)). That mod is then placed only on
 residues the protein annotates with a modification of the same mass (±0.005 Da, which keeps
@@ -824,7 +825,7 @@ the rows of an annotation file. Positions are 1-based and inclusive.
 | `\VariantComplex` | `(start\|end\|seq[\|tag])…` | an edit; an empty `seq` is a deletion |
 | `\ModResUnimod` | `(pos\|UNIMOD:n\|name)…` | a site, with the mass of that UniMod accession |
 | `\ModRes`, `\ModResPsi` | `(pos\|accession\|name)…` | a site, when `name` is in UniProt's modification vocabulary |
-| `\Processed` | `(start\|end[\|accession]\|name)…` | a mature chain; signal peptides, transit peptides, propeptides and initiator Met are left out |
+| `\Processed` | `(start\|end[\|accession]\|name[\|tag])…` | a mature chain; signal peptides, transit peptides, propeptides, initiator Met and spans with an accession but no name are left out |
 
 PEFF keys are always used: the file was written to carry them. Other keys are ignored, as are
 sites with no known mass, which the log counts. `--knockoffs` applies to PEFF variants as to any
@@ -2096,7 +2097,8 @@ missing and a directory that cannot be written is an error. The key is a SHA-256
 database content, digestion, fixed modifications and decoy settings, the cache format version
 and the andes version (for a database with sequence variants also the variable modifications of
 the residues they replace, which decide the variant peptides that are left out), so it is the same on every node and toolchain and a file written by
-another andes version is never reused. With a node-local directory every task builds its own
+another andes version is never reused. The file's header repeats the key and the number of records:
+a file that was renamed, cut short or built for another database is reported and built again. With a node-local directory every task builds its own
 file. Pass the same shared directory to all tasks and the file is built once: tasks that find
 the file missing take `<file>.lock`, one builds, the others wait and open the result. A lock
 whose modification time has not changed for 60 s (a builder that died) is taken over. A
@@ -3555,7 +3557,12 @@ searched, then loaded one run at a time for quantification and precursor purity.
 They do not remain in memory while Percolator runs. Scratch space is approximately
 12 bytes per centroid plus scan headers; files are removed when the run exits
 normally or returns an error. `--temp-dir` chooses the scratch directory (default: the
-directory of the output files). A
+directory of the output files). With `.raw` inputs a directory given by `--temp-dir` also gets the
+folder of the Thermo reader assemblies (`andes-thermo-…`, a few MB), which stays there for later
+runs; without the flag it is in the system's temporary directory. Other users must not be able to
+replace that folder: a directory they can write to, or one below such a directory, is not used
+unless it has the sticky bit. The system's temporary directory is then tried, and a run that finds
+no safe one stops with an error. A
 single input run's MS1 scans still need to fit in memory while it is processed.
 
 ### Isobaric reporter ions (`--tmt <plex>`)

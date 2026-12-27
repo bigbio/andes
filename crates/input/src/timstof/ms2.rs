@@ -19,6 +19,8 @@ pub(crate) struct PasefPrecursor {
     pub intensity: Option<f64>,
     pub parent: Option<usize>,
     pub scan_number: Option<f64>,
+    /// The centre of the isolation window, when the file records one.
+    pub isolation_mz: Option<f64>,
     pub isolation_width: f64,
     pub collision_energy: f64,
     pub selections: Vec<Selection>,
@@ -82,13 +84,17 @@ pub(crate) fn mobility_slices(begin: usize, end: usize, n: usize) -> Vec<(usize,
         .collect()
 }
 
+/// One precursor per diaPASEF frame and isolation window, each window's scan range ending at the
+/// last scan of its frame, and the number of (frame, window) pairs left out because the window
+/// has no usable m/z or no scans in the frame.
 pub(crate) fn read_dia_windows(
     conn: &rusqlite::Connection,
-) -> Result<Vec<PasefPrecursor>, rusqlite::Error> {
+) -> Result<(Vec<PasefPrecursor>, usize), rusqlite::Error> {
     if !has_table(conn, "DiaFrameMsMsInfo")? || !has_table(conn, "DiaFrameMsMsWindows")? {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let mut groups: HashMap<i64, Vec<DiaWindow>> = HashMap::new();
+    let mut unusable: HashMap<i64, usize> = HashMap::new();
     let mut stmt = conn.prepare(
         "SELECT WindowGroup, ScanNumBegin, ScanNumEnd, IsolationMz, IsolationWidth, \
          CollisionEnergy FROM DiaFrameMsMsWindows ORDER BY WindowGroup, ScanNumBegin",
@@ -114,16 +120,27 @@ pub(crate) fn read_dia_windows(
                 width.unwrap_or(0.0),
                 energy.unwrap_or(0.0),
             ));
+        } else {
+            *unusable.entry(group).or_default() += 1;
         }
     }
     let mut parent_of: HashMap<i64, usize> = HashMap::new();
-    let mut stmt = conn.prepare("SELECT Id, MsMsType FROM Frames ORDER BY Id")?;
+    let mut scans_of: HashMap<i64, usize> = HashMap::new();
+    let mut stmt = conn.prepare("SELECT Id, MsMsType, NumScans FROM Frames ORDER BY Id")?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, Option<i64>>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+        ))
     })?;
     let mut last_ms1: Option<usize> = None;
     for row in rows {
-        let (id, kind) = row?;
+        let (id, kind, n_scans) = row?;
+        scans_of.insert(
+            id,
+            n_scans.and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
+        );
         if kind == Some(0) {
             last_ms1 = Some(id as usize);
         } else if let Some(p) = last_ms1 {
@@ -131,12 +148,20 @@ pub(crate) fn read_dia_windows(
         }
     }
     let mut out = Vec::new();
+    let mut left_out = 0usize;
     let mut stmt =
         conn.prepare("SELECT Frame, WindowGroup FROM DiaFrameMsMsInfo ORDER BY Frame")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
     for row in rows {
         let (frame, group) = row?;
+        left_out += unusable.get(&group).copied().unwrap_or(0);
+        let n_scans = scans_of.get(&frame).copied().unwrap_or(0);
         for &(begin, end, mz, width, energy) in groups.get(&group).into_iter().flatten() {
+            let end = end.min(n_scans);
+            if begin >= end {
+                left_out += 1;
+                continue;
+            }
             out.push(PasefPrecursor {
                 id: out.len() + 1,
                 mz,
@@ -144,6 +169,7 @@ pub(crate) fn read_dia_windows(
                 intensity: None,
                 parent: parent_of.get(&frame).copied(),
                 scan_number: None,
+                isolation_mz: Some(mz),
                 isolation_width: width,
                 collision_energy: energy,
                 selections: vec![Selection {
@@ -155,7 +181,7 @@ pub(crate) fn read_dia_windows(
             });
         }
     }
-    Ok(out)
+    Ok((out, left_out))
 }
 
 pub(crate) fn slice_dia_windows(precursors: Vec<PasefPrecursor>, n: usize) -> Vec<PasefPrecursor> {
@@ -229,6 +255,7 @@ pub(crate) fn read_pasef_precursors(
                 intensity,
                 parent: parent.map(|p| p as usize),
                 scan_number: scan,
+                isolation_mz: None,
                 isolation_width: 0.0,
                 collision_energy: 0.0,
                 selections: Vec::new(),
@@ -237,8 +264,8 @@ pub(crate) fn read_pasef_precursors(
         );
     }
     let mut stmt = conn.prepare(
-        "SELECT Frame, ScanNumBegin, ScanNumEnd, IsolationWidth, CollisionEnergy, Precursor \
-         FROM PasefFrameMsMsInfo ORDER BY Frame, ScanNumBegin",
+        "SELECT Frame, ScanNumBegin, ScanNumEnd, IsolationWidth, CollisionEnergy, Precursor, \
+         IsolationMz FROM PasefFrameMsMsInfo ORDER BY Frame, ScanNumBegin",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -248,16 +275,18 @@ pub(crate) fn read_pasef_precursors(
             r.get::<_, Option<f64>>(3)?,
             r.get::<_, Option<f64>>(4)?,
             r.get::<_, Option<i64>>(5)?,
+            r.get::<_, Option<f64>>(6)?,
         ))
     })?;
     for row in rows {
-        let (frame, begin, end, width, energy, precursor) = row?;
+        let (frame, begin, end, width, energy, precursor, isolation_mz) = row?;
         let Some(p) = precursor.and_then(|p| by_id.get_mut(&(p as usize))) else {
             continue;
         };
         if begin < 0 || end <= begin {
             continue;
         }
+        p.isolation_mz = isolation_mz.filter(|m| m.is_finite() && *m > 0.0);
         p.isolation_width = width.unwrap_or(0.0);
         p.collision_energy = energy.unwrap_or(0.0);
         p.selections.push(Selection {
@@ -400,9 +429,10 @@ mod tests {
     fn dia_windows_expand_to_one_precursor_per_frame_and_window() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE Frames (Id INTEGER, Time REAL, NumPeaks INTEGER, MsMsType INTEGER);
-             INSERT INTO Frames VALUES (1, 0.1, 10, 0), (2, 0.2, 10, 9), (3, 0.3, 10, 9),
-               (4, 0.4, 10, 0), (5, 0.5, 10, 9);
+            "CREATE TABLE Frames (Id INTEGER, Time REAL, NumPeaks INTEGER, MsMsType INTEGER, \
+               NumScans INTEGER);
+             INSERT INTO Frames VALUES (1, 0.1, 10, 0, 900), (2, 0.2, 10, 9, 900), \
+               (3, 0.3, 10, 9, 900), (4, 0.4, 10, 0, 900), (5, 0.5, 10, 9, 900);
              CREATE TABLE DiaFrameMsMsInfo (Frame INTEGER, WindowGroup INTEGER);
              INSERT INTO DiaFrameMsMsInfo VALUES (2, 1), (3, 2), (5, 1);
              CREATE TABLE DiaFrameMsMsWindows (WindowGroup INTEGER, ScanNumBegin INTEGER, \
@@ -412,7 +442,8 @@ mod tests {
         )
         .unwrap();
         assert!(read_pasef_precursors(&conn).unwrap().is_empty());
-        let w = read_dia_windows(&conn).unwrap();
+        let (w, left_out) = read_dia_windows(&conn).unwrap();
+        assert_eq!(left_out, 0);
         let got: Vec<(usize, f64, Option<usize>, usize)> = w
             .iter()
             .map(|p| {
@@ -468,8 +499,9 @@ mod tests {
     fn slice_dia_windows_splits_only_dia_precursors() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE Frames (Id INTEGER, Time REAL, NumPeaks INTEGER, MsMsType INTEGER);
-             INSERT INTO Frames VALUES (1, 0.1, 10, 0), (2, 0.2, 10, 9);
+            "CREATE TABLE Frames (Id INTEGER, Time REAL, NumPeaks INTEGER, MsMsType INTEGER, \
+               NumScans INTEGER);
+             INSERT INTO Frames VALUES (1, 0.1, 10, 0, 900), (2, 0.2, 10, 9, 900);
              CREATE TABLE DiaFrameMsMsInfo (Frame INTEGER, WindowGroup INTEGER);
              INSERT INTO DiaFrameMsMsInfo VALUES (2, 1);
              CREATE TABLE DiaFrameMsMsWindows (WindowGroup INTEGER, ScanNumBegin INTEGER, \
@@ -478,7 +510,7 @@ mod tests {
                (1, 400, 700, 417.0, 35.0, 25.0);",
         )
         .unwrap();
-        let w = slice_dia_windows(read_dia_windows(&conn).unwrap(), 2);
+        let w = slice_dia_windows(read_dia_windows(&conn).unwrap().0, 2);
         let got: Vec<(usize, f64, usize, usize)> = w
             .iter()
             .map(|p| {
@@ -541,5 +573,36 @@ mod tests {
         assert_eq!(peaks[0].1, 120.0);
         assert_eq!(peaks[1].1, 7.0);
         assert!(peaks[0].0 < peaks[1].0);
+    }
+
+    #[test]
+    fn dia_windows_end_at_the_last_scan_of_their_frame() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Frames (Id INTEGER, Time REAL, NumPeaks INTEGER, MsMsType INTEGER, \
+               NumScans INTEGER);
+             INSERT INTO Frames VALUES (1, 0.1, 10, 0, 900), (2, 0.2, 10, 9, 900), \
+               (3, 0.3, 10, 9, 450);
+             CREATE TABLE DiaFrameMsMsInfo (Frame INTEGER, WindowGroup INTEGER);
+             INSERT INTO DiaFrameMsMsInfo VALUES (2, 1), (3, 1);
+             CREATE TABLE DiaFrameMsMsWindows (WindowGroup INTEGER, ScanNumBegin INTEGER, \
+               ScanNumEnd INTEGER, IsolationMz REAL, IsolationWidth REAL, CollisionEnergy REAL);
+             INSERT INTO DiaFrameMsMsWindows VALUES (1, 100, 300, 417.0, 35.0, 25.0),
+               (1, 500, 4000000000000, 745.0, 45.0, 40.0), (1, 300, 400, NULL, 45.0, 40.0);",
+        )
+        .unwrap();
+        let (windows, left_out) = read_dia_windows(&conn).unwrap();
+        assert_eq!(
+            left_out, 3,
+            "the window without an m/z in both frames, and the one past frame 3"
+        );
+        let got: Vec<(usize, usize, usize)> = windows
+            .iter()
+            .map(|p| {
+                let s = p.selections[0];
+                (s.frame_id, s.scan_begin, s.scan_end)
+            })
+            .collect();
+        assert_eq!(got, vec![(2, 100, 300), (2, 500, 900), (3, 100, 300)]);
     }
 }

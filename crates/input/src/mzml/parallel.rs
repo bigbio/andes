@@ -102,12 +102,33 @@ fn next_spectrum_start(file: &std::fs::File, from: u64) -> std::io::Result<Optio
     }
 }
 
+/// What a parallel read of the spectra of an mzML file gives.
+#[derive(Debug, Default)]
+pub struct SpectraRead {
+    pub spectra: Vec<Spectrum>,
+    /// One line per spectrum that could not be parsed.
+    pub errors: Vec<String>,
+    /// The MS2 and higher scans left out because they have no usable precursor m/z.
+    pub without_precursor: usize,
+}
+
 pub fn read_spectra_parallel(
     path: &std::path::Path,
     ms_level_min: u32,
     ms_level_max: u32,
     threads: usize,
 ) -> std::io::Result<(Vec<Spectrum>, Vec<String>)> {
+    let read = read_spectra_counted(path, ms_level_min, ms_level_max, threads)?;
+    Ok((read.spectra, read.errors))
+}
+
+/// [`read_spectra_parallel`] with the count of the scans that have no usable precursor m/z.
+pub fn read_spectra_counted(
+    path: &std::path::Path,
+    ms_level_min: u32,
+    ms_level_max: u32,
+    threads: usize,
+) -> std::io::Result<SpectraRead> {
     read_spectra_in_pieces(
         path,
         ms_level_min,
@@ -194,11 +215,10 @@ pub(super) fn read_spectra_in_pieces(
     ms_level_max: u32,
     threads: usize,
     piece_bytes_target: u64,
-) -> std::io::Result<(Vec<Spectrum>, Vec<String>)> {
+) -> std::io::Result<SpectraRead> {
     let pieces = spectrum_pieces(path, piece_bytes_target)?;
     let groups = Arc::new(header_param_groups(path)?);
-    type PieceResult = std::io::Result<(Vec<Spectrum>, Vec<String>)>;
-    let parse_piece = |i: usize| -> PieceResult {
+    let parse_piece = |i: usize| -> std::io::Result<SpectraRead> {
         let bytes = piece_bytes(path, &pieces, i)?;
         let mut reader = MzMLReader::new(bytes.as_slice())
             .with_param_groups(Arc::clone(&groups))
@@ -218,16 +238,20 @@ pub(super) fn read_spectra_in_pieces(
             "malformed spectrum skipped".to_string(),
             unlisted,
         ));
-        Ok((spectra, errors))
+        Ok(SpectraRead {
+            spectra,
+            errors,
+            without_precursor: reader.without_precursor(),
+        })
     };
-    let mut spectra = Vec::new();
-    let mut errors = Vec::new();
+    let mut out = SpectraRead::default();
     for r in map_pieces(pieces.len(), threads, parse_piece) {
-        let (s, e) = r?;
-        spectra.extend(s);
-        errors.extend(e);
+        let piece = r?;
+        out.spectra.extend(piece.spectra);
+        out.errors.extend(piece.errors);
+        out.without_precursor += piece.without_precursor;
     }
-    Ok((spectra, errors))
+    Ok(out)
 }
 
 #[derive(Debug, Default)]
@@ -238,6 +262,8 @@ pub struct Ms1LinkedRead {
     pub contexts: Vec<ScanContext>,
     /// The MS3+ scans, when the read captures them.
     pub product_scans: Vec<ProductScan>,
+    /// The MS2 scans left out because they have no usable precursor m/z.
+    pub without_precursor: usize,
 }
 
 /// Reads the MS2 scans of an uncompressed mzML file in parallel pieces, with the run's MS1 scans,
@@ -294,6 +320,7 @@ pub(super) fn read_ms1_linked_in_pieces(
         read.run_ms1 = reader.take_run_ms1();
         read.contexts = reader.take_scan_contexts();
         read.product_scans = reader.take_product_scans();
+        read.without_precursor = reader.without_precursor();
         Ok(Some((read, seen)))
     };
     let mut out = Ms1LinkedRead::default();
@@ -308,6 +335,7 @@ pub(super) fn read_ms1_linked_in_pieces(
         out.run_ms1.extend(piece.run_ms1);
         out.contexts.extend(piece.contexts);
         out.product_scans.extend(piece.product_scans);
+        out.without_precursor += piece.without_precursor;
     }
     // Link in acquisition order across the pieces.
     let mut tracker = crate::ms1::Ms1Tracker::default();

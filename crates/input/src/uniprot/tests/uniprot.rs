@@ -685,3 +685,18 @@ fn knockoff_entries_copy_the_substitution_and_name_the_variant() {
     let (_, stats) = load_uniprot_xml(xml.as_bytes(), &off).unwrap();
     assert_eq!(stats.knockoff_proteins, 0);
 }
+
+#[test]
+fn a_variant_that_ends_past_the_sequence_covers_only_its_residues() {
+    let feature = |location| UniProtFeature {
+        kind: "sequence variant".to_string(),
+        location: Some(location),
+        ..UniProtFeature::default()
+    };
+    let entry = UniProtEntry {
+        sequence: b"MKTAYRQK".to_vec(),
+        features: vec![feature((2, 3)), feature((7, 1_000_000)), feature((20, 30))],
+        ..UniProtEntry::default()
+    };
+    assert_eq!(entry.variant_positions(), [1, 2, 6, 7]);
+}

@@ -49,13 +49,14 @@ pub(crate) fn load_search_database(
     let target_db = loaded.db;
     if let Some(peff) = &loaded.peff {
         log_claims("PEFF", &peff.claims);
-        if peff.sites_without_mass + peff.processing_not_chain > 0 {
+        if peff.sites_without_mass + peff.processing_not_chain + peff.processing_without_name > 0 {
             log::info!(target: "search",
-                "PEFF: {} entries; left out {} sites with no known mass and {} processed spans \
-                 that are not mature chains",
+                "PEFF: {} entries; left out {} sites with no known mass, {} processed spans \
+                 that are not mature chains and {} processed spans without a name",
                 peff.entries,
                 peff.sites_without_mass,
-                peff.processing_not_chain
+                peff.processing_not_chain,
+                peff.processing_without_name
             );
         }
     }

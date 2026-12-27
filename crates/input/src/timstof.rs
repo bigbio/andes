@@ -97,12 +97,41 @@ struct Ms1Frames {
     resolve: bool,
     cursor: usize,
     ready: VecDeque<DecodedMs1>,
+    undecoded: Undecoded,
 }
 
 struct DecodedMs1 {
     id: usize,
     scan: Ms1Scan,
     summed: Option<Vec<(f64, f32)>>,
+    /// Why the frame could not be decoded; its scan then has no peaks.
+    error: Option<String>,
+}
+
+/// The MS1 frames of a run that could not be decoded: how many, and why the first one.
+#[derive(Default)]
+struct Undecoded {
+    frames: usize,
+    first: Option<(usize, String)>,
+}
+
+impl Undecoded {
+    fn add(&mut self, frame: usize, error: String) {
+        self.frames += 1;
+        self.first.get_or_insert((frame, error));
+    }
+
+    /// The warning for the run at `dir` with `total` MS1 frames; `None` when all were decoded.
+    fn warning(&self, dir: &Path, total: usize) -> Option<String> {
+        let (frame, error) = self.first.as_ref()?;
+        Some(format!(
+            "{}: {} of {total} MS1 frames could not be decoded and count as scans without peaks \
+             (first: frame {frame}: {error}); precursors have no MS1 signal there. Copy or export \
+             the run again if the file is damaged",
+            dir.display(),
+            self.frames
+        ))
+    }
 }
 
 struct TdfTables {
@@ -289,6 +318,7 @@ impl Ms1Frames {
             resolve,
             cursor: 0,
             ready: VecDeque::new(),
+            undecoded: Undecoded::default(),
         };
         let base_name = if base.is_tdf() {
             "instrument calibration"
@@ -399,6 +429,7 @@ impl Ms1Frames {
         let decoded: Vec<DecodedMs1> = batch
             .par_iter()
             .map(|&(pos, id)| {
+                let mut error = None;
                 let (rt, peaks, mobility, summed) = match self.frames.get(pos) {
                     Ok(frame) => {
                         let cond = FrameConditions {
@@ -425,15 +456,18 @@ impl Ms1Frames {
                             (frame.rt_in_seconds, summed, Vec::new(), None)
                         }
                     }
-                    Err(_) => (
-                        self.frames
-                            .get_frame_without_coordinates(pos)
-                            .map(|f| f.rt_in_seconds)
-                            .unwrap_or(f64::NAN),
-                        Vec::new(),
-                        Vec::new(),
-                        self.resolve.then(Vec::new),
-                    ),
+                    Err(e) => {
+                        error = Some(e.to_string());
+                        (
+                            self.frames
+                                .get_frame_without_coordinates(pos)
+                                .map(|f| f.rt_in_seconds)
+                                .unwrap_or(f64::NAN),
+                            Vec::new(),
+                            Vec::new(),
+                            self.resolve.then(Vec::new),
+                        )
+                    }
                 };
                 DecodedMs1 {
                     id,
@@ -445,9 +479,15 @@ impl Ms1Frames {
                         mobility,
                     },
                     summed,
+                    error,
                 }
             })
             .collect();
+        for d in &decoded {
+            if let Some(error) = &d.error {
+                self.undecoded.add(d.id, error.clone());
+            }
+        }
         self.ready.extend(decoded);
     }
 
@@ -481,6 +521,7 @@ struct Ms2Source {
     rows: HashMap<usize, FrameRow>,
     models: TdfMzModels,
     precursors: Vec<PasefPrecursor>,
+    without_precursor: usize,
     im: TimsImModels,
 }
 
@@ -529,8 +570,9 @@ impl Ms2Source {
         )
         .map_err(tables_err)?;
         let mut precursors = read_pasef_precursors(&conn).map_err(tables_err)?;
+        let mut without_precursor = precursors.iter().filter(|p| !has_mz(p)).count();
         if precursors.is_empty() {
-            precursors = read_dia_windows(&conn).map_err(tables_err)?;
+            (precursors, without_precursor) = read_dia_windows(&conn).map_err(tables_err)?;
         }
         let rows = read_frame_rows(&conn).map_err(tables_err)?;
         let models = read_tdf_mz_models(&conn);
@@ -549,6 +591,7 @@ impl Ms2Source {
             rows,
             models,
             precursors,
+            without_precursor,
             im,
         })
     }
@@ -684,13 +727,16 @@ impl Ms2Source {
     }
 }
 
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn has_mz(p: &PasefPrecursor) -> bool {
+    p.mz > 0.0
+}
+
 fn to_spectrum(
     p: &PasefPrecursor,
     rt_seconds: Option<f64>,
     peaks: Vec<(f64, f32)>,
 ) -> Option<Spectrum> {
-    if !(p.mz > 0.0) {
+    if !has_mz(p) {
         return None;
     }
     let scan_number = i32::try_from(p.id).ok()?;
@@ -715,7 +761,7 @@ fn to_spectrum(
         peaks,
         isolation_lower_offset,
         isolation_upper_offset,
-        isolation_target_mz: p.dia.then_some(p.mz),
+        isolation_target_mz: p.isolation_mz,
         mobility_window: p
             .selections
             .first()
@@ -852,6 +898,12 @@ impl TimsTofReader {
 
     pub fn is_empty(&self) -> bool {
         self.ms2.precursors.is_empty()
+    }
+
+    /// The number of MS2 spectra of the run that are left out: ddaPASEF precursors without a
+    /// usable m/z, or diaPASEF windows without a usable m/z or scan range.
+    pub fn without_precursor(&self) -> usize {
+        self.ms2.without_precursor
     }
 
     fn ms1_frames(&mut self) -> Result<&mut Ms1Frames, TimsTofParseError> {
@@ -1002,7 +1054,18 @@ impl TimsTofReader {
         if self.capture_run_ms1 {
             self.flush_ms1();
         }
+        self.warn_undecoded_ms1();
         (err_count, first_errors)
+    }
+
+    /// Warns once about the MS1 frames that could not be decoded so far.
+    fn warn_undecoded_ms1(&mut self) {
+        if let Some(ms1) = self.ms1.as_mut() {
+            let undecoded = std::mem::take(&mut ms1.undecoded);
+            if let Some(warning) = undecoded.warning(&self.dir, ms1.ids.len()) {
+                log::warn!(target: "input", "{warning}");
+            }
+        }
     }
 
     fn flush_ms1(&mut self) {
@@ -1052,6 +1115,7 @@ impl Iterator for TimsTofReader {
                 if self.capture_run_ms1 {
                     self.flush_ms1();
                 }
+                self.warn_undecoded_ms1();
                 None
             }
         }
@@ -1096,6 +1160,7 @@ mod tests {
             intensity: Some(5000.0),
             parent: Some(7),
             scan_number: Some(700.0),
+            isolation_mz: None,
             isolation_width: width,
             collision_energy: 28.0,
             selections: vec![Selection {
@@ -1136,7 +1201,11 @@ mod tests {
         assert_eq!(spec.peaks, peaks);
         assert_eq!(spec.isolation_target_mz, None);
         assert_eq!(spec.mobility_window, None);
-        let dia = PasefPrecursor { dia: true, ..p };
+        let dia = PasefPrecursor {
+            dia: true,
+            isolation_mz: Some(654.32),
+            ..p
+        };
         let spec = to_spectrum(&dia, Some(1800.0), Vec::new()).unwrap();
         assert_eq!(spec.isolation_target_mz, Some(654.32));
         assert_eq!(spec.mobility_window, Some((690, 715)));
@@ -1182,5 +1251,46 @@ mod tests {
         assert_eq!(spec.isolation_upper_offset, None);
         let spec = to_spectrum(&precursor(1, 500.0, None, 2.0), None, Vec::new()).unwrap();
         assert_eq!(spec.precursor_charge, None);
+    }
+
+    #[test]
+    fn a_pasef_spectrum_is_isolated_around_the_recorded_isolation_mz() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Precursors (Id INTEGER, LargestPeakMz REAL, AverageMz REAL, \
+               MonoisotopicMz REAL, Charge INTEGER, ScanNumber REAL, Intensity REAL, \
+               Parent INTEGER);
+             INSERT INTO Precursors VALUES (1, 800.9, 800.95, 800.4, 2, 700.5, 1000.0, 1),
+               (2, 600.31, 600.4, 600.3, 2, 650.0, 800.0, 1);
+             CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER, ScanNumBegin INTEGER, \
+               ScanNumEnd INTEGER, IsolationMz REAL, IsolationWidth REAL, \
+               CollisionEnergy REAL, Precursor INTEGER);
+             INSERT INTO PasefFrameMsMsInfo VALUES (2, 690, 715, 800.95, 3.0, 28.0, 1),
+               (2, 640, 665, NULL, 2.0, 28.0, 2);",
+        )
+        .unwrap();
+        let precursors = read_pasef_precursors(&conn).unwrap();
+        let spec = to_spectrum(&precursors[0], None, Vec::new()).unwrap();
+        assert_eq!(spec.precursor_mz, 800.4);
+        assert_eq!(spec.isolation_target_mz, Some(800.95));
+        assert_eq!(spec.isolation_lower_offset, Some(1.5));
+        let spec = to_spectrum(&precursors[1], None, Vec::new()).unwrap();
+        assert_eq!(
+            spec.isolation_target_mz, None,
+            "no isolation m/z in the file"
+        );
+    }
+
+    #[test]
+    fn undecoded_ms1_frames_are_counted_and_the_first_is_named() {
+        let mut undecoded = Undecoded::default();
+        assert_eq!(undecoded.warning(Path::new("run.d"), 10), None);
+        undecoded.add(5, "bad block".into());
+        undecoded.add(9, "short read".into());
+        let warning = undecoded.warning(Path::new("run.d"), 10).unwrap();
+        for part in ["run.d", "2 of 10", "frame 5: bad block"] {
+            assert!(warning.contains(part), "{warning}");
+        }
+        assert!(!warning.contains("short read"), "{warning}");
     }
 }

@@ -16,7 +16,10 @@ pub use activation::{
     filter_last_reaction_is_pqd, init_ethcd_as_etd,
 };
 pub use instrument::{detect_instrument_type, detect_ms2_analysers};
-pub use parallel::{read_ms1_linked_parallel, read_spectra_parallel, Ms1LinkedRead};
+pub use parallel::{
+    read_ms1_linked_parallel, read_spectra_counted, read_spectra_parallel, Ms1LinkedRead,
+    SpectraRead,
+};
 pub use reader::{Ms1Link, MzMLReader, MAX_SKIPPED_ERRORS};
 
 #[derive(Debug, thiserror::Error)]
@@ -44,6 +47,12 @@ pub enum MzMLParseError {
         accession: &'static str,
         name: &'static str,
     },
+
+    #[error(
+        "a compressed binary array holds more than the {declared} values declared for it \
+         (defaultArrayLength or arrayLength)"
+    )]
+    ArrayTooLong { declared: usize },
 
     #[error("truncated binary array: decoded {decoded_len} bytes is not a multiple of the {elem_bytes}-byte element width")]
     TruncatedBinary {

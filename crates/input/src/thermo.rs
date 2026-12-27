@@ -15,6 +15,7 @@ use crate::acquisition::{AcquisitionMetadata, Ms2Tally};
 use crate::{Ms1Link, Spectrum};
 
 use filter::ScanFilter;
+pub use host::set_assembly_dir;
 use host::Handle;
 use scan::{indices_below, Analyzer, Dissociation, Failed, RawScan, Trailer};
 use scan::{CENTROID, FILTER_TEXT, NOISE, PEAKS_MS1, PEAKS_MSN, TRAILERS};

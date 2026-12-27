@@ -24,6 +24,10 @@ use crate::spectra::{
 /// Creates the scratch directory, unpacks archived inputs, validates the quantification
 /// arguments and decides where the PIN goes.
 pub(crate) fn prepare_run(cli: &mut Cli) -> Result<RunPaths, Box<dyn std::error::Error>> {
+    #[cfg(feature = "thermo")]
+    if let Some(dir) = &cli.temp_dir {
+        input::thermo::set_assembly_dir(dir);
+    }
     let scratch_dir = crate::cli::dir_or_output_dir(
         cli.temp_dir.as_deref(),
         &output_base(

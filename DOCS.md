@@ -3544,7 +3544,12 @@ searched, then loaded one run at a time for quantification and precursor purity.
 They do not remain in memory while Percolator runs. Scratch space is approximately
 12 bytes per centroid plus scan headers; files are removed when the run exits
 normally or returns an error. `--temp-dir` chooses the scratch directory (default: the
-directory of the output files). A
+directory of the output files). With `.raw` inputs a directory given by `--temp-dir` also gets the
+folder of the Thermo reader assemblies (`andes-thermo-…`, a few MB), which stays there for later
+runs; without the flag it is in the system's temporary directory. Other users must not be able to
+replace that folder: a directory they can write to, or one below such a directory, is not used
+unless it has the sticky bit. The system's temporary directory is then tried, and a run that finds
+no safe one stops with an error. A
 single input run's MS1 scans still need to fit in memory while it is processed.
 
 ### Isobaric reporter ions (`--tmt <plex>`)

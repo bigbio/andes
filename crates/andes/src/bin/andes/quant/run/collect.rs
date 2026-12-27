@@ -14,8 +14,9 @@ use quant::ms1::Ms1RunIndex;
 use quant::ms2::{Ms2Scan, ScanReporters};
 
 use super::artifacts::{reduced_ms2, write_run_ms2};
+use super::lfq::faims_groups;
 use super::ms1::Ms1Cache;
-use super::scans::{covers_reporters, peptide_ion_current, run_stem, survey_scan};
+use super::scans::{covers_reporters, native_id, peptide_ion_current, run_stem, survey_scan};
 use super::settings::QuantSettings;
 use super::{MS1_MIN_ISOTOPE_PARTNER_FRACTION, MS1_RESOLUTION_CHECK_PPM, PURITY_ISOTOPE_PPM};
 
@@ -256,6 +257,7 @@ impl QuantCollector {
                     stem: &r.stem,
                     span: r.span.clone(),
                     cache,
+                    capture: r,
                 })
             })
             .collect()
@@ -266,11 +268,25 @@ pub(crate) struct RunMs1<'a> {
     pub(crate) stem: &'a str,
     pub(crate) span: Range<usize>,
     cache: &'a Ms1Cache,
+    capture: &'a RunCapture,
 }
 
 impl RunMs1<'_> {
     pub(crate) fn load(&self) -> Result<Ms1RunIndex, String> {
         self.cache.load()
+    }
+
+    /// The MS1 scans of the run, one series per FAIMS voltage when it has several.
+    pub(crate) fn load_series(&self) -> Result<Vec<(Option<f32>, Ms1RunIndex)>, String> {
+        self.load().map(faims_groups)
+    }
+
+    /// The FAIMS voltage of the spectrum `title` of this run.
+    pub(crate) fn faims_cv(&self, title: &str) -> Option<f32> {
+        self.capture
+            .contexts
+            .get(native_id(self.capture, title))
+            .and_then(|c| c.faims_cv)
     }
 }
 

@@ -576,6 +576,10 @@ fn resolve(
             match &s.quant {
                 Some(Quant::Lfq) => (Kind::Lfq, Some(("--lfq".into(), None))),
                 Some(Quant::Isobaric(plex)) => {
+                    if let Some(what) = &s.mixed_kits {
+                        let warning = format!("{p}: {}: {what}", part.sdrf.display());
+                        problems.warnings.push(warning);
+                    }
                     (Kind::Tmt, Some(("--tmt".into(), Some(plex.clone()))))
                 }
                 Some(Quant::Label(spec)) => {

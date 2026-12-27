@@ -1795,7 +1795,9 @@ names a TMT or iTRAQ modification, andes adds the tag of the kit to the SDRF's l
 `TMT6plex (K), TMT6plex (N-term)` for `tmt6`, `tmt10` and `tmt11`, and the same sites with
 `TMTpro`, `iTRAQ4plex` or `iTRAQ8plex` for the other kits. The labels of a TMTpro kit used with
 11 channels or fewer look like those of `tmt11`: list `TMTpro` in the SDRF, or give
-`--tmt tmt16`, for such a run. `--label` replaces the labels of the SDRF, and no tag is added.
+`--tmt tmt16`, for such a run. When the channels of some files fit a TMT kit and those of others
+only TMTpro (or iTRAQ4plex and iTRAQ8plex), all files are searched and quantified with the larger
+kit, and a warning names the files of each. `--label` replaces the labels of the SDRF, and no tag is added.
 The tag is fixed. On a site that a listed variable modification takes it is variable
 (`TMT6plex (K)` beside `Acetyl (K)`) and counts towards `--max-mods`, as a listed variable tag
 does. On a site that a listed fixed modification takes it is not added. That holds for single

@@ -1,7 +1,9 @@
 //! The isobaric tag in a labelled run's modification lists. TMT and iTRAQ reagents bind free
 //! amines, lysine and the peptide N-terminus: [`missing`] is the tag that lists naming none
-//! need, and [`untagged`] names the amines that lists leave without one. A linked lysine has no
-//! free amine, so the lists of a cross-link search are not completed.
+//! need, [`untagged`] names the amines that lists leave without one, [`of_another_kit`] the listed
+//! tags that the kit does not hold, and [`taken_site`] the site of the tag of a search without a
+//! fixed list that a variable modification takes. A linked lysine has no free amine, so the lists
+//! of a cross-link search are not completed.
 
 use input::IsobaricLabel;
 use model::amino_acid::set::STANDARD_RESIDUES;
@@ -49,6 +51,69 @@ pub(crate) fn untagged<'a>(
     left_out.retain(|t| !tags.iter().any(|m| covers(m, t)));
     let items = items(&left_out, true);
     (!items.is_empty()).then(|| items.join(", "))
+}
+
+/// Why the tag of `label` cannot be added as a fixed modification, as a search without a fixed list
+/// does: a modification of the `variable` list is on one of its sites.
+pub(crate) fn taken_site(label: IsobaricLabel, variable: &[Modification]) -> Option<String> {
+    let on = |t: &Modification| -> Vec<&Modification> {
+        let same_site = |m: &&Modification| (m.residue, m.location) == (t.residue, t.location);
+        variable.iter().filter(same_site).collect()
+    };
+    let tag = on_amines(label);
+    let (taken, free): (Vec<_>, Vec<_>) = tag.iter().partition(|t| !on(t).is_empty());
+    let by: Vec<&Modification> = taken.iter().flat_map(|t| on(t)).collect();
+    if by.is_empty() {
+        return None;
+    }
+    let default = crate::models::default_fixed_mods();
+    let fixed: Vec<&Modification> = default.iter().chain(free).collect();
+    let taken = spec::describe_list(&taken).join(", ");
+    Some(format!(
+        "the peptides are labelled and no --fixed-mods is given, so the search adds the tag \
+         {taken} as a fixed modification, but the variable modifications have {} on the same \
+         site. Give both lists: --fixed-mods \"{}\", and {taken} in --variable-mods",
+        spec::describe_list(&by).join(", "),
+        spec::describe_list(&fixed).join(", ")
+    ))
+}
+
+/// What to say when `mods` list a tag that no reagent of the kit `label` has, at a site where they
+/// list none of the kit's.
+///
+/// The channels of the smaller kits are also channels of the larger one, so a TMTpro tag beside
+/// TMT labels and an iTRAQ8plex tag beside iTRAQ4plex labels are of the kit.
+pub(crate) fn of_another_kit(label: IsobaricLabel, mods: &[Modification]) -> Option<String> {
+    let of_kit = |m: &&Modification| kits_of(&m.name).is_some_and(|k| k.contains(&label));
+    let known = mods.iter().filter(|m| kits_of(&m.name).is_some());
+    let (listed, other): (Vec<&Modification>, Vec<&Modification>) = known.partition(of_kit);
+    let other: Vec<&Modification> = other
+        .into_iter()
+        .filter(|t| !listed.iter().any(|m| covers(m, t)))
+        .collect();
+    let (needed, _) = label.tag();
+    (!other.is_empty()).then(|| {
+        format!(
+            "the modification lists name {}, which is not the tag of the channels' kit \
+             ({needed}): peptides that carry {needed} are not found there. List the tag of the kit \
+             that was used",
+            spec::describe_list(&other).join(", ")
+        )
+    })
+}
+
+/// The kits whose labels an amine-reactive tag can stand beside, by its UNIMOD name; `None` for
+/// other modifications and for tags that say nothing about the kit: the heavy booster tags, and
+/// TMT2plex, whose channels 126 and 127 look like those of a TMT6plex.
+fn kits_of(name: &str) -> Option<&'static [IsobaricLabel]> {
+    match name {
+        "TMT6plex" => Some(&[IsobaricLabel::Tmt]),
+        "TMTpro" => Some(&[IsobaricLabel::Tmt, IsobaricLabel::TmtPro]),
+        "TMT" | "TMTpro_zero" => Some(&[]),
+        _ if name.starts_with("iTRAQ4plex") => Some(&[IsobaricLabel::Itraq]),
+        _ if name.starts_with("iTRAQ8plex") => Some(&[IsobaricLabel::Itraq, IsobaricLabel::Itraq8]),
+        _ => None,
+    }
 }
 
 pub(crate) fn items(tag: &[Modification], fixed: bool) -> Vec<String> {

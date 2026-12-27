@@ -367,6 +367,9 @@ fn tag_to_add(
     };
     let mut mods = listed_mods(fixed, sc.fixed_mods.as_ref(), true)?;
     mods.extend(listed_mods(variable, sc.variable_mods.as_ref(), false)?);
+    if let Some(what) = crate::tag::of_another_kit(label, &mods) {
+        warn(what);
+    }
     let mut tag = Vec::new();
     if !fixed_given && *kind != Kind::Xl {
         tag = crate::tag::missing(label, &mods);
@@ -507,6 +510,20 @@ fn resolve(
             part.sdrf.display()
         ));
     }
+    let fixed_given = sc.fixed_mods.is_some() || ov.is_some_and(|o| o.fixed_mods.is_some());
+    let variable_given =
+        sc.variable_mods.is_some() || ov.is_some_and(|o| o.variable_mods.is_some());
+    for (is_fixed, note) in &s.mod_notes {
+        let given = if *is_fixed {
+            fixed_given
+        } else {
+            variable_given
+        };
+        let warning = format!("{p}: {}: {note}", part.sdrf.display());
+        if !given && !problems.warnings.contains(&warning) {
+            problems.warnings.push(warning);
+        }
+    }
     if precursor_tol.is_none() && sc.precursor_tol.is_none() {
         problems.warnings.push(format!(
             "{p}: {} gives no precursor tolerance; its runs use the default {} \
@@ -547,6 +564,13 @@ fn resolve(
                     part.sdrf.display()
                 ));
             }
+            if let Some(why) = s.unread_labels.as_ref().filter(|_| q.tmt.is_none()) {
+                problems.warnings.push(format!(
+                    "{p}: {}: {why}; the config's quant section makes its runs {}",
+                    part.sdrf.display(),
+                    kind.name()
+                ));
+            }
             (kind, None)
         } else {
             match &s.quant {
@@ -559,7 +583,16 @@ fn resolve(
                     refuse_label(p, &why, problems);
                     return None;
                 }
-                None => (Kind::Dda, None),
+                None => {
+                    if let Some(why) = &s.unread_labels {
+                        let error = format!("{p}: {}: {why}", part.sdrf.display());
+                        if !problems.errors.contains(&error) {
+                            problems.errors.push(error);
+                        }
+                        return None;
+                    }
+                    (Kind::Dda, None)
+                }
             }
         }
     };

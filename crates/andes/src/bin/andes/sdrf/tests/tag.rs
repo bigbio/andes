@@ -23,6 +23,15 @@ impl Searched {
 }
 
 fn searched(labels: &[&str], cells: &[&str], flags: &[&str], config: Option<&str>) -> Searched {
+    try_searched(labels, cells, flags, config).unwrap()
+}
+
+fn try_searched(
+    labels: &[&str],
+    cells: &[&str],
+    flags: &[&str],
+    config: Option<&str>,
+) -> Result<Searched, String> {
     use clap::{CommandFactory, FromArgMatches};
     let mut sheet = String::from("source name\tcomment[data file]\tcomment[label]");
     for cell in cells {
@@ -33,7 +42,7 @@ fn searched(labels: &[&str], cells: &[&str], flags: &[&str], config: Option<&str
         sheet.push_str(&format!("\ns{i}\tx.raw\t{label}"));
         cells.iter().for_each(|c| sheet.push_str(&format!("\t{c}")));
     }
-    let settings = parse(&sheet, Path::new(".")).unwrap();
+    let settings = parse(&sheet, Path::new("."))?;
     let search = "andes --spectrum x.raw --database y --output-pin o";
     let m = crate::TopCli::command()
         .try_get_matches_from(search.split(' ').chain(flags.iter().copied()))
@@ -44,13 +53,13 @@ fn searched(labels: &[&str], cells: &[&str], flags: &[&str], config: Option<&str
         let config = crate::config::RunConfig::from_yaml_str(yaml).unwrap();
         crate::config::apply(config, &mut args, &m, &mut sources).unwrap();
     }
-    let lines = apply(&settings, &mut args, &m, &mut sources).unwrap();
+    let lines = apply(&settings, &mut args, &m, &mut sources)?;
     let residues = crate::models::search_aa_set(&args.db, None);
     let described = |list: &Option<crate::cli::ModList>| {
         let mods = list.iter().flat_map(|l| &l.0);
         mods.map(model::modification::spec::describe).collect()
     };
-    Searched {
+    Ok(Searched {
         fixed: described(&args.db.fixed_mods),
         variable: described(&args.db.variable_mods),
         recorded: sources.value("fixed_mods").cloned(),
@@ -60,7 +69,7 @@ fn searched(labels: &[&str], cells: &[&str], flags: &[&str], config: Option<&str
             .map(str::to_string)
             .collect(),
         residues: residues.expect("the lists can be searched together"),
-    }
+    })
 }
 
 #[test]
@@ -266,4 +275,146 @@ fn the_added_tag_is_that_of_the_plex_given_by_the_user_or_else_of_the_labels() {
         None,
     );
     assert_eq!(s.fixed, ["TMT6plex (K)", "TMT6plex (N-term)"]);
+}
+
+#[test]
+fn a_plex_given_by_the_user_replaces_labels_that_name_no_channel() {
+    for label in ["TMT6PLEX", "TMT"] {
+        let e = try_searched(&[label], &[OXIDATION], &[], None).err();
+        assert!(e.is_some_and(|e| e.contains("give --tmt")), "{label}");
+        for (flags, config) in [
+            (&["--tmt", "tmt6"][..], None),
+            (&[], Some("quant: {tmt: tmt6}\n")),
+        ] {
+            let s = searched(&[label], &[OXIDATION], flags, config);
+            assert_eq!(s.fixed, ["TMT6plex (K)", "TMT6plex (N-term)"], "{label}");
+            assert_eq!(s.warnings.len(), 1, "{:?}", s.warnings);
+        }
+    }
+}
+
+#[test]
+fn labels_that_name_no_channel_are_a_warning_when_the_search_does_not_need_the_plex() {
+    let s = searched(&["TMT6PLEX"], &[OXIDATION], &["--lfq"], None);
+    assert_eq!(s.fixed, Vec::<String>::new());
+    let [warning] = &s.warnings[..] else {
+        panic!("one warning: {:?}", s.warnings);
+    };
+    assert!(
+        warning.contains("6PLEX") && warning.contains("no isobaric tag is added"),
+        "{warning}"
+    );
+}
+
+fn on_amines(name: &str) -> [String; 2] {
+    ["TA=K", "PP=Any N-term"].map(|site| format!("NT={name};{site};MT=Fixed"))
+}
+
+#[test]
+fn a_listed_tag_of_another_kit_than_the_channels_is_a_warning_that_names_both() {
+    for (labels, listed, needed) in [
+        (TMT10, "TMT", "TMT6plex"),
+        (&["TMT126", "TMT134N"], "TMT6plex", "TMTpro"),
+        (&["TMT126", "TMT134N"], "TMTpro_zero", "TMTpro"),
+        (&["iTRAQ114", "iTRAQ121"], "iTRAQ4plex", "iTRAQ8plex"),
+        (TMT10, "iTRAQ4plex", "TMT6plex"),
+    ] {
+        let [on_k, on_n] = on_amines(listed);
+        let s = searched(labels, &[&on_k, &on_n], &[], None);
+        let as_written = [format!("{listed} (K)"), format!("{listed} (N-term)")];
+        assert_eq!(s.fixed, as_written, "the sheet is searched as written");
+        let [warning] = &s.warnings[..] else {
+            panic!("{listed}: one warning: {:?}", s.warnings);
+        };
+        assert!(
+            warning.contains(&as_written.join(", ")) && warning.contains(needed),
+            "{warning}"
+        );
+    }
+}
+
+#[test]
+fn a_listed_tag_that_the_channels_allow_is_no_warning() {
+    for (labels, listed) in [
+        (TMT10, "TMT6plex"),
+        (TMT10, "TMTpro"),
+        (&["TMT126", "TMT131C"], "TMTpro"),
+        (&["TMT126", "TMT127"], "TMT2plex"),
+        (&["TMT126", "TMT134N"], "TMTpro"),
+        (&["TMT126", "TMT134N"], "shTMTpro"),
+        (&["iTRAQ114", "iTRAQ117"], "iTRAQ4plex114"),
+        (&["iTRAQ114", "iTRAQ117"], "iTRAQ8plex"),
+        (&["iTRAQ113", "iTRAQ121"], "iTRAQ8plex:13C(6)15N(2)"),
+        (&["label free sample"], "TMT"),
+    ] {
+        let [on_k, on_n] = on_amines(listed);
+        let s = searched(labels, &[&on_k, &on_n], &[], None);
+        assert!(s.warnings.is_empty(), "{listed}: {:?}", s.warnings);
+    }
+    let ([a, b], [c, d]) = (on_amines("TMTpro"), on_amines("TMT6plex"));
+    let variable = [a, b, c, d].map(|cell| cell.replace("Fixed", "Variable"));
+    let cells: Vec<&str> = variable.iter().map(String::as_str).collect();
+    let s = searched(&["TMT126", "TMT134N"], &cells, &[], None);
+    assert!(s.warnings.is_empty(), "both kits: {:?}", s.warnings);
+}
+
+#[test]
+fn a_name_and_an_accession_of_two_records_are_a_warning_that_names_both() {
+    let unlabelled = &["label free sample"];
+    for (cell, searched_as, named) in [
+        (
+            "NT=TMT;AC=UNIMOD:737;TA=K;MT=Fixed",
+            "TMT (K)",
+            ["UNIMOD:739", "UNIMOD:737", "TMT6plex"],
+        ),
+        (
+            "NT=TMT10plex;AC=UNIMOD:2016;TA=K;MT=Fixed",
+            "TMT6plex (K)",
+            ["UNIMOD:737", "UNIMOD:2016", "TMTpro"],
+        ),
+        (
+            "NT=Acetyl;AC=UNIMOD:67;TA=K;MT=Fixed",
+            "Acetyl (K)",
+            ["UNIMOD:67", "Acetyl", "no record"],
+        ),
+    ] {
+        let s = searched(unlabelled, &[cell], &[], None);
+        assert_eq!(s.fixed, [searched_as]);
+        let [warning] = &s.warnings[..] else {
+            panic!("{cell}: one warning: {:?}", s.warnings);
+        };
+        assert!(named.iter().all(|n| warning.contains(n)), "{warning}");
+
+        let given = ["--fixed-mods", "Carbamidomethyl (C)"];
+        let s = searched(unlabelled, &[cell], &given, None);
+        assert!(s.warnings.is_empty(), "not searched: {:?}", s.warnings);
+    }
+}
+
+#[test]
+fn a_synonym_or_another_spelling_of_the_accession_is_no_warning() {
+    for cell in [
+        "NT=TMT10plex;AC=UNIMOD:737;TA=K;MT=Fixed",
+        "NT=GlyGly;AC=UNIMOD:121;TA=K;MT=Fixed",
+        "NT=oxidation;AC=unimod:35;TA=M;MT=Fixed",
+        "NT=Oxidation;AC=UNIMOD: 35;TA=M;MT=Fixed",
+        "NT=Oxidation;AC=UNIMOD:35\";TA=M;MT=Fixed",
+        "NT=Phosphorylation;AC=UNIMOD:21;TA=S;MT=Fixed",
+        "NT=Oxidation;AC=MOD:00425;TA=M;MT=Fixed",
+    ] {
+        let s = searched(&["label free sample"], &[cell], &[], None);
+        assert_eq!(s.fixed.len(), 1, "{cell}");
+        assert!(s.warnings.is_empty(), "{cell}: {:?}", s.warnings);
+    }
+}
+
+#[test]
+fn a_target_that_cannot_be_read_beside_one_that_can_is_a_warning() {
+    let cell = "NT=Oxidation;AC=UNIMOD:35;TA=M,Trp;MT=Variable";
+    let s = searched(&["label free sample"], &[cell], &[], None);
+    assert_eq!(s.variable, ["Oxidation (M)"]);
+    let [warning] = &s.warnings[..] else {
+        panic!("one warning: {:?}", s.warnings);
+    };
+    assert!(warning.contains("Trp"), "{warning}");
 }

@@ -1759,9 +1759,9 @@ config file).
 |---|---|
 | `comment[data file]` | `--spectrum`: the files, looked up in the SDRF's directory; `--spectrum` on the command line or in the config replaces them |
 | `comment[cleavage agent details]` (each such column) | `--enzyme`, as a comma list of proteases (`Trypsin` and `Lys-C` -> `trypsin,lysc`) |
-| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD accession (`AC=`) or name (`NT=`), `TA=` residues and `PP=` position give `Name (sites)` (§2). When the row names a modification, the SDRF lists are complete, but for an isobaric tag they leave out (below). `not applicable` searches without modifications. Without the column, or with only `not available` or empty cells, the defaults stay, the latter with a warning |
+| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD name (`NT=`) or, when UNIMOD does not have it, the accession (`AC=`), with a warning when the two are different records, `TA=` sites and `PP=` position give `Name (sites)` (§2). `TA=` lists one-letter residues, with commas or without (`STY`), and termini: `TA=K,N-term` is lysine anywhere and the N-terminus, which is the protein's with `PP=Protein N-term`, and `TA=N-term,Q` of a modification that UNIMOD has on glutamine only at the N-terminus is `N-term Q`. A modification that removes more than some residues weigh, as `Met-loss` does, is searched on the residues UNIMOD gives for it (methionine) when `TA=` names none. An entry that is neither is an error, or a warning when the cell gives another site. When the row names a modification, the SDRF lists are complete, but for an isobaric tag they leave out (below). `not applicable` searches without modifications. Without the column, or with only `not available` or empty cells, the defaults stay, the latter with a warning |
 | `comment[precursor mass tolerance]` | `--precursor-tol` (`10 ppm`, `0.02 Da`, `20 mmu`) |
-| `comment[label]` | every row `label free sample`: `--lfq`; TMT / iTRAQ: `--tmt` with the smallest plex holding the labels; SILAC light / medium / heavy: `--label` with the channels from the `Label:` modifications (which then leave the modification lists); DIMETHYL0/4(/8): `--label dimethyl2` (`dimethyl3`). A quantification flag on the command line or in the config replaces it |
+| `comment[label]` | every row `label free sample`: `--lfq`; TMT / iTRAQ: `--tmt` with the smallest plex holding the labels; SILAC light / medium / heavy: `--label` with the channels from the `Label:` modifications (which then leave the modification lists); DIMETHYL0/4(/8): `--label dimethyl2` (`dimethyl3`). A quantification flag on the command line or in the config replaces it. Labels that name a kit but no channel (`TMT6PLEX`) need one: give `--tmt` |
 | `comment[dissociation method]` | checked against the activation the files record; a mismatch warns and andes follows the file |
 
 Not applied: `comment[fragment mass tolerance]` (andes measures the fragment error of each run;
@@ -1787,9 +1787,13 @@ does. On a site that a listed fixed modification takes it is not added. That hol
 N-terminal residues too: a fixed `Gln->pyro-Glu (N-term Q)` leaves glutamine no free amine, and
 the tag added beside it is `TMT6plex (N-term ACDEFGHIKLMNPRSTVWY)`. Lists that name any tag are
 searched as written, and so is a list from the command line or the config; when the lists then
-have no tag on lysine or on the peptide N-terminus, a warning names what they lack. A cross-link
-search gets that warning but no tag: `--xl` links only unmodified lysines, so a fixed tag would
-leave none to link. List the tag on lysine as variable there.
+have no tag on lysine or on the peptide N-terminus, a warning names what they lack. A listed tag
+that the channels rule out (`TMT`, the native reagent, or `TMT6plex` with a channel above 131) is a
+warning too; `TMTpro` with 11 channels or fewer is not. A cross-link
+search gets the warning of a missing tag but no tag: `--xl` links only unmodified lysines, so a
+fixed tag would leave none to link. List the tag on lysine as variable there. A search without any
+fixed list adds the tag itself, as fixed; when a variable modification is on lysine or on every
+N-terminal residue, it stops and names the lists to give.
 
 ### Cohorts (`andes cohort plan` / `run`, experimental)
 

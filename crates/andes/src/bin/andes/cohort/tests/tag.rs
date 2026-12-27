@@ -5,6 +5,17 @@ const CARBAMIDOMETHYL: &str = "NT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed";
 const LYSINE_TAG: &str = "NT=TMT6plex;AC=UNIMOD:737;TA=K;MT=Fixed";
 
 fn planned(tolerances: &[&str], cells: &[&str], over: &str, config: &str) -> Plan {
+    let labels = ["TMT126", "TMT127N", "TMT131"];
+    try_planned(&labels, tolerances, cells, over, config).unwrap()
+}
+
+fn try_planned(
+    labels: &[&str],
+    tolerances: &[&str],
+    cells: &[&str],
+    over: &str,
+    config: &str,
+) -> Result<Plan, Problems> {
     let t = tempfile::tempdir().unwrap();
     let d = &std::fs::canonicalize(t.path()).unwrap();
     let mut sheet = String::from("source name\tcomment[data file]\tcomment[label]");
@@ -15,7 +26,7 @@ fn planned(tolerances: &[&str], cells: &[&str], over: &str, config: &str) -> Pla
     for tolerance in tolerances {
         let file = format!("{}.raw", tolerance.replace(' ', "-"));
         write(d, &file, "spectra");
-        for label in ["TMT126", "TMT127N", "TMT131"] {
+        for label in labels {
             let cells = cells.join("\t");
             let row = format!("\ns\t{file}\t{label}\t{tolerance}\tNT=Trypsin\t{cells}");
             sheet.push_str(&row);
@@ -24,7 +35,7 @@ fn planned(tolerances: &[&str], cells: &[&str], over: &str, config: &str) -> Pla
     write(d, "a.sdrf.tsv", &sheet);
     let cohort = "cohort:\n  sdrfs:\n    - {project: A, sdrf: a.sdrf.tsv}\n  overrides:\n";
     let config = format!("{config}{cohort}    - {{project: A, search: {{{over}}}}}\n");
-    plan(&cfg(&config), d).unwrap()
+    plan(&cfg(&config), d)
 }
 
 fn about_the_tag(p: &Plan) -> Vec<&String> {
@@ -212,4 +223,48 @@ fn a_project_whose_modifications_are_not_available_is_planned_with_the_defaults_
     let given = "search: {fixed_mods: [Carbamidomethyl (C)], variable_mods: [Oxidation (M)]}\n";
     let p = planned(&["10 ppm"], &["not available"], "", given);
     assert_eq!(unknown(&p), 0, "{:?}", p.warnings);
+}
+
+#[test]
+fn a_config_plex_replaces_labels_that_name_no_channel() {
+    let labelled = |config| try_planned(&["TMT6PLEX"], &["10 ppm"], &[CARBAMIDOMETHYL], "", config);
+    let p = labelled("quant: {tmt: tmt6}\n").unwrap();
+    assert_eq!(p.runs[0].kind, Kind::Tmt);
+    let fixed = "Carbamidomethyl (C), TMT6plex (K), TMT6plex (N-term)";
+    assert_eq!(list(&p.runs[0].mods.fixed), fixed);
+
+    let problems = labelled("").unwrap_err();
+    let [error] = &problems.errors[..] else {
+        panic!("one error: {:?}", problems.errors);
+    };
+    assert!(
+        error.starts_with("A: ") && error.contains("a.sdrf.tsv") && error.contains("6PLEX"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_planned_sheet_that_lists_the_tag_of_another_kit_is_a_warning() {
+    let native = ["TA=K", "PP=Any N-term"].map(|s| format!("NT=TMT;AC=UNIMOD:739;{s};MT=Fixed"));
+    let p = planned(&["10 ppm", "20 ppm"], &[&native[0], &native[1]], "", "");
+    assert_eq!(p.runs[0].mods.fixed, ["TMT (K)", "TMT (N-term)"]);
+    let [warning] = about_the_tag(&p)[..] else {
+        panic!("one warning: {:?}", p.warnings);
+    };
+    assert!(
+        warning.contains("TMT (K), TMT (N-term)") && warning.contains("TMT6plex"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn a_planned_name_and_accession_of_two_records_are_a_warning() {
+    let cell = "NT=Acetyl;AC=UNIMOD:21;TA=S;MT=Variable";
+    let named = |w: &&String| w.contains("UNIMOD:21");
+    let warned = |p: &Plan| p.warnings.iter().filter(named).count();
+    let p = planned(&["10 ppm", "20 ppm"], &[LYSINE_TAG, cell], "", "");
+    assert_eq!(warned(&p), 1, "{:?}", p.warnings);
+    let over = "variable_mods: \"Oxidation (M)\"";
+    let p = planned(&["10 ppm"], &[LYSINE_TAG, cell], over, "");
+    assert_eq!(warned(&p), 0, "{:?}", p.warnings);
 }

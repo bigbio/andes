@@ -156,9 +156,11 @@ fn inputs_of_different_resolution_classes_stop_the_search() {
 fn inputs_of_the_same_class_are_searched_together() {
     let dir = tempfile::tempdir().expect("tempdir");
     let high = fixture("test-fixtures/orbitrap_lumos_120.mzML.gz");
+    let other = dir.path().join("second_run.mzML.gz");
+    std::fs::copy(&high, &other).expect("copy the run under another name");
     let out = search(
         dir.path(),
-        &[&high, &high],
+        &[&high, &other],
         &fixture("test-fixtures/BSA.fasta"),
         &[],
     );

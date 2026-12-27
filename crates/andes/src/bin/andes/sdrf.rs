@@ -3,8 +3,11 @@ use std::path::{Path, PathBuf};
 
 use model::activation::ActivationMethod;
 use model::modification::Modification;
+use model::unimod::UnimodMod;
 
 use crate::params::sources::{ParamSources, Source};
+
+mod sites;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Quant {
@@ -34,6 +37,9 @@ pub struct SdrfSettings {
     pub variable_mods: Option<Vec<String>>,
     /// The modification columns are there but name nothing, so the lists above are `None`.
     pub unknown_mods: bool,
+    /// What the modification cells say that the lists do not follow, each with whether its
+    /// modification is a fixed one.
+    pub mod_notes: Vec<(bool, String)>,
     pub quant: Option<Quant>,
     pub dissociation: Option<ActivationMethod>,
     pub xl: Vec<String>,
@@ -195,7 +201,7 @@ fn parse_rows(text: &str) -> Result<Vec<RowSettings>, String> {
         let mut row_mods = Vec::new();
         for &i in &mods {
             if let Some(v) = cell(i) {
-                row_mods.push(ModParam::parse(&v).map_err(at)?);
+                row_mods.extend(ModParam::parse(&v).map_err(at)?);
             }
         }
         let mod_cells: Vec<&str> = mods.iter().map(|&i| cells[i]).collect();
@@ -293,16 +299,25 @@ fn settings_of(rows: &[RowSettings], dir: &Path) -> Result<SdrfSettings, String>
         (None, None)
     } else {
         let list = |fixed: bool| -> Result<Vec<String>, String> {
-            first
-                .mods
-                .iter()
-                .filter(searched)
-                .filter(|m| m.fixed == fixed)
-                .map(ModParam::item)
-                .collect()
+            let mut items = Vec::new();
+            for m in first.mods.iter().filter(searched) {
+                let item = m.item()?;
+                if m.fixed == fixed && !items.contains(&item) {
+                    items.push(item);
+                }
+            }
+            Ok(items)
         };
         (Some(list(true)?), Some(list(false)?))
     };
+    let mut mod_notes: Vec<(bool, String)> = Vec::new();
+    for m in rows.iter().flat_map(|r| &r.mods) {
+        for note in m.notes.iter().map(|n| (m.fixed, n.clone())) {
+            if !mod_notes.contains(&note) {
+                mod_notes.push(note);
+            }
+        }
+    }
     Ok(SdrfSettings {
         path: PathBuf::new(),
         data_files,
@@ -313,6 +328,7 @@ fn settings_of(rows: &[RowSettings], dir: &Path) -> Result<SdrfSettings, String>
         fixed_mods,
         variable_mods,
         unknown_mods: first.listed == Listed::Unknown,
+        mod_notes,
         quant,
         dissociation: first.dissociation.as_deref().and_then(dissociation_of),
         xl: linkers,
@@ -472,12 +488,15 @@ fn tolerance(v: &str) -> Result<String, String> {
 struct ModParam {
     names: Vec<String>,
     fixed: bool,
-    position: String,
+    position: &'static str,
     residues: String,
+    notes: Vec<String>,
 }
 
 impl ModParam {
-    fn parse(v: &str) -> Result<Self, String> {
+    /// The modification of an SDRF cell, once per position it is listed at (`TA=K,N-term` is
+    /// lysine anywhere and the N-terminus).
+    fn parse(v: &str) -> Result<Vec<Self>, String> {
         let kv = key_values(v).map_err(|e| format!("`{MODS}` {e}"))?;
         let mut names: Vec<String> = kv.get("NT").cloned().into_iter().collect();
         if let Some(ac) = kv
@@ -495,40 +514,43 @@ impl ModParam {
             _ => return Err(format!("`{MODS}` `{v}`: MT= must be Fixed or Variable")),
         };
         let position = match kv.get("PP").map(|s| s.to_ascii_lowercase()).as_deref() {
-            None | Some("anywhere") => "Anywhere",
-            Some("protein n-term") => "Protein N-term",
-            Some("protein c-term") => "Protein C-term",
-            Some("any n-term") | Some("n-term") => "N-term",
-            Some("any c-term") | Some("c-term") => "C-term",
+            None | Some("anywhere") => sites::ANYWHERE,
+            Some("protein n-term") => sites::PROTEIN_N_TERM,
+            Some("protein c-term") => sites::PROTEIN_C_TERM,
+            Some("any n-term") | Some("n-term") => sites::N_TERM,
+            Some("any c-term") | Some("c-term") => sites::C_TERM,
             Some(other) => return Err(format!("`{MODS}` `{v}`: unknown PP= `{other}`")),
+        };
+        let targets = kv.get("TA").map_or("", String::as_str);
+        let sites = sites::read(position, targets, names.iter().find_map(|n| record(n)));
+        let unread = sites.unread.join("`, `");
+        if sites.at.is_empty() {
+            return Err(if unread.is_empty() {
+                format!("`{MODS}` `{v}`: PP=Anywhere needs TA= residues")
+            } else {
+                format!("`{MODS}` `{v}`: `{unread}` is neither one-letter residues nor a terminus")
+            });
         }
-        .to_string();
-        let residues: String = kv
-            .get("TA")
-            .map(|ta| {
-                ta.split(',')
-                    .map(str::trim)
-                    .filter(|r| {
-                        r.len() == 1 && r.chars().all(|c| c.is_ascii_alphabetic()) && *r != "X"
-                    })
-                    .collect::<String>()
-                    .to_ascii_uppercase()
-            })
-            .unwrap_or_default();
-        if position == "Anywhere" && residues.is_empty() {
-            return Err(format!("`{MODS}` `{v}`: PP=Anywhere needs TA= residues"));
+        let mut notes = Vec::new();
+        if !unread.is_empty() {
+            notes.push(format!(
+                "`{v}`: `{unread}` in TA= is neither one-letter residues nor a terminus at the \
+                 PP= position, so the search leaves it out"
+            ));
         }
-        Ok(ModParam {
-            names,
+        let at = |(position, residues)| ModParam {
+            names: names.clone(),
             fixed,
             position,
             residues,
-        })
+            notes: notes.clone(),
+        };
+        Ok(sites.at.into_iter().map(at).collect())
     }
 
     fn item(&self) -> Result<String, String> {
-        let sites = match (self.position.as_str(), self.residues.is_empty()) {
-            ("Anywhere", _) => self.residues.clone(),
+        let sites = match (self.position, self.residues.is_empty()) {
+            (sites::ANYWHERE, _) => self.residues.clone(),
             (pos, true) => pos.to_string(),
             (pos, false) => format!("{pos} {}", self.residues),
         };
@@ -566,6 +588,15 @@ impl ModParam {
     fn silac_token(&self, residues: &str) -> Option<(&'static str, f64)> {
         self.names.iter().find_map(|n| silac_token(n, residues))
     }
+}
+
+/// The UNIMOD record of a modification's name or accession.
+fn record(name: &str) -> Option<&'static UnimodMod> {
+    let db = model::unimod::bundled();
+    db.resolve(name)
+        .ok()
+        .flatten()
+        .or_else(|| db.resolve_alias(name))
 }
 
 fn silac_token(name: &str, residues: &str) -> Option<(&'static str, f64)> {
@@ -955,6 +986,16 @@ pub fn apply(
                  search without modifications",
                 default.join(" and ")
             ));
+        }
+    }
+    for (fixed, note) in &s.mod_notes {
+        let id = if *fixed {
+            "fixed_mods"
+        } else {
+            "variable_mods"
+        };
+        if !held(src, id) {
+            warnings.push(format!("WARN: `{MODS}`: {note}"));
         }
     }
     if !tag.is_empty() {

@@ -164,7 +164,7 @@ fn rows_that_disagree_are_an_error_naming_the_column_and_files() {
 
 #[test]
 fn the_name_or_the_accession_whichever_resolves() {
-    let item = |v: &str| ModParam::parse(v).unwrap().item();
+    let item = |v: &str| ModParam::parse(v).unwrap()[0].item();
     assert_eq!(
         item("NT=Acetyl;AC=UNIMOD:67;PP=Protein N-term;MT=Variable").unwrap(),
         "Acetyl (Protein N-term)"
@@ -193,15 +193,13 @@ fn a_converted_data_file_is_found_by_its_stem() {
 #[test]
 fn terminal_mods_and_reserved_words() {
     assert_eq!(
-        ModParam::parse("NT=Acetyl;AC=UNIMOD:1;PP=Protein N-term;MT=Variable")
-            .unwrap()
+        ModParam::parse("NT=Acetyl;AC=UNIMOD:1;PP=Protein N-term;MT=Variable").unwrap()[0]
             .item()
             .unwrap(),
         "Acetyl (Protein N-term)"
     );
     assert_eq!(
-        ModParam::parse("NT=Gln->pyro-Glu;TA=Q;PP=Any N-term;MT=Variable")
-            .unwrap()
+        ModParam::parse("NT=Gln->pyro-Glu;TA=Q;PP=Any N-term;MT=Variable").unwrap()[0]
             .item()
             .unwrap(),
         "Gln->pyro-Glu (N-term Q)"
@@ -998,4 +996,13 @@ fn methionine_loss_without_a_residue_is_searched_on_methionine_only() {
         let (_, variable) = lists(&format!("{cell};MT=Variable")).unwrap();
         assert_eq!(variable, [listed], "{cell}");
     }
+}
+
+#[test]
+fn a_site_that_two_cells_list_is_searched_once() {
+    let both = "NT=TMT6plex;AC=UNIMOD:737;TA=K,N-term;MT=Fixed";
+    let n_term = "NT=TMT6plex;AC=UNIMOD:737;PP=Any N-term;MT=Fixed";
+    let s = parse(&with_modification_cells([both, n_term]), Path::new(".")).unwrap();
+    let listed = ["TMT6plex (K)", "TMT6plex (N-term)"].map(String::from);
+    assert_eq!(s.fixed_mods, Some(listed.to_vec()));
 }

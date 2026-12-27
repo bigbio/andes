@@ -507,6 +507,20 @@ fn resolve(
             part.sdrf.display()
         ));
     }
+    let fixed_given = sc.fixed_mods.is_some() || ov.is_some_and(|o| o.fixed_mods.is_some());
+    let variable_given =
+        sc.variable_mods.is_some() || ov.is_some_and(|o| o.variable_mods.is_some());
+    for (is_fixed, note) in &s.mod_notes {
+        let given = if *is_fixed {
+            fixed_given
+        } else {
+            variable_given
+        };
+        let warning = format!("{p}: {}: {note}", part.sdrf.display());
+        if !given && !problems.warnings.contains(&warning) {
+            problems.warnings.push(warning);
+        }
+    }
     if precursor_tol.is_none() && sc.precursor_tol.is_none() {
         problems.warnings.push(format!(
             "{p}: {} gives no precursor tolerance; its runs use the default {} \

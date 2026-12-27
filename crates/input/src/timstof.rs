@@ -97,12 +97,41 @@ struct Ms1Frames {
     resolve: bool,
     cursor: usize,
     ready: VecDeque<DecodedMs1>,
+    undecoded: Undecoded,
 }
 
 struct DecodedMs1 {
     id: usize,
     scan: Ms1Scan,
     summed: Option<Vec<(f64, f32)>>,
+    /// Why the frame could not be decoded; its scan then has no peaks.
+    error: Option<String>,
+}
+
+/// The MS1 frames of a run that could not be decoded: how many, and why the first one.
+#[derive(Default)]
+struct Undecoded {
+    frames: usize,
+    first: Option<(usize, String)>,
+}
+
+impl Undecoded {
+    fn add(&mut self, frame: usize, error: String) {
+        self.frames += 1;
+        self.first.get_or_insert((frame, error));
+    }
+
+    /// The warning for the run at `dir` with `total` MS1 frames; `None` when all were decoded.
+    fn warning(&self, dir: &Path, total: usize) -> Option<String> {
+        let (frame, error) = self.first.as_ref()?;
+        Some(format!(
+            "{}: {} of {total} MS1 frames could not be decoded and count as scans without peaks \
+             (first: frame {frame}: {error}); precursors have no MS1 signal there. Copy or export \
+             the run again if the file is damaged",
+            dir.display(),
+            self.frames
+        ))
+    }
 }
 
 struct TdfTables {
@@ -289,6 +318,7 @@ impl Ms1Frames {
             resolve,
             cursor: 0,
             ready: VecDeque::new(),
+            undecoded: Undecoded::default(),
         };
         let base_name = if base.is_tdf() {
             "instrument calibration"
@@ -399,6 +429,7 @@ impl Ms1Frames {
         let decoded: Vec<DecodedMs1> = batch
             .par_iter()
             .map(|&(pos, id)| {
+                let mut error = None;
                 let (rt, peaks, mobility, summed) = match self.frames.get(pos) {
                     Ok(frame) => {
                         let cond = FrameConditions {
@@ -425,15 +456,18 @@ impl Ms1Frames {
                             (frame.rt_in_seconds, summed, Vec::new(), None)
                         }
                     }
-                    Err(_) => (
-                        self.frames
-                            .get_frame_without_coordinates(pos)
-                            .map(|f| f.rt_in_seconds)
-                            .unwrap_or(f64::NAN),
-                        Vec::new(),
-                        Vec::new(),
-                        self.resolve.then(Vec::new),
-                    ),
+                    Err(e) => {
+                        error = Some(e.to_string());
+                        (
+                            self.frames
+                                .get_frame_without_coordinates(pos)
+                                .map(|f| f.rt_in_seconds)
+                                .unwrap_or(f64::NAN),
+                            Vec::new(),
+                            Vec::new(),
+                            self.resolve.then(Vec::new),
+                        )
+                    }
                 };
                 DecodedMs1 {
                     id,
@@ -445,9 +479,15 @@ impl Ms1Frames {
                         mobility,
                     },
                     summed,
+                    error,
                 }
             })
             .collect();
+        for d in &decoded {
+            if let Some(error) = &d.error {
+                self.undecoded.add(d.id, error.clone());
+            }
+        }
         self.ready.extend(decoded);
     }
 
@@ -1002,7 +1042,18 @@ impl TimsTofReader {
         if self.capture_run_ms1 {
             self.flush_ms1();
         }
+        self.warn_undecoded_ms1();
         (err_count, first_errors)
+    }
+
+    /// Warns once about the MS1 frames that could not be decoded so far.
+    fn warn_undecoded_ms1(&mut self) {
+        if let Some(ms1) = self.ms1.as_mut() {
+            let undecoded = std::mem::take(&mut ms1.undecoded);
+            if let Some(warning) = undecoded.warning(&self.dir, ms1.ids.len()) {
+                log::warn!(target: "input", "{warning}");
+            }
+        }
     }
 
     fn flush_ms1(&mut self) {
@@ -1052,6 +1103,7 @@ impl Iterator for TimsTofReader {
                 if self.capture_run_ms1 {
                     self.flush_ms1();
                 }
+                self.warn_undecoded_ms1();
                 None
             }
         }
@@ -1215,5 +1267,18 @@ mod tests {
             spec.isolation_target_mz, None,
             "no isolation m/z in the file"
         );
+    }
+
+    #[test]
+    fn undecoded_ms1_frames_are_counted_and_the_first_is_named() {
+        let mut undecoded = Undecoded::default();
+        assert_eq!(undecoded.warning(Path::new("run.d"), 10), None);
+        undecoded.add(5, "bad block".into());
+        undecoded.add(9, "short read".into());
+        let warning = undecoded.warning(Path::new("run.d"), 10).unwrap();
+        for part in ["run.d", "2 of 10", "frame 5: bad block"] {
+            assert!(warning.contains(part), "{warning}");
+        }
+        assert!(!warning.contains("short read"), "{warning}");
     }
 }

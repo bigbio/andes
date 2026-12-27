@@ -3497,7 +3497,10 @@ command, so that they are rescored together: one fraction has too few decoys for
 **Quantification (`--glyco --rescore --lfq`, `--mbr`).** `--lfq` needs `--rescore`: the
 glycopeptide PSMs at `--psm-fdr` are quantified, and only they align the runs and are transferred
 by `--mbr`. They are quantified from MS1 as intact glycopeptides (peptide, glycan composition and charge, with the
-glycan's elemental formula for the isotope envelope), in six tables next to the PIN:
+glycan's elemental formula for the isotope envelope). The envelope starts at the monoisotopic
+peak whichever isotope the search matched, and a run with several FAIMS voltages is traced only
+in the survey scans of the voltage that identified the glycopeptide. The output is six tables
+next to the PIN:
 `<base>.glyco.lfq.tsv` (per feature), `.glyco.quant.tsv` (per glycopeptide), `.glyco.site.tsv`
 (glycoform shares per site), `.glyco.protein.tsv` (summed and Top3 areas) and the cross-run
 `.glyco.matrix.tsv` and `.glyco.protein_matrix.tsv`. With `--mbr` (two or more inputs) each run's
@@ -3505,9 +3508,18 @@ retention time is aligned to the first input's by a robust piecewise-linear map 
 300 anchors, mis-pairs trimmed at 3 MAD) fitted on the glycopeptides both runs identified; a
 map is used only when fitted on at least 50 of them with a robust residual of at most 45 s.
 Every accepted glycopeptide is then measured in each run that did not identify it at
-`--psm-fdr`, in a
+`--psm-fdr`, if its own identification holds at `--psm-fdr` among the transfers: the glycopeptides are
+ranked by their best PSM over all runs, and the decoy glycopeptides that would be transferred with
+them count the wrong ones. Without this rule about 6 % of the transfers of five mouse-liver
+runs (PXD005553) are wrong peptides, because the runs share the right identifications and not the wrong
+ones. A transfer is measured in a
 window of three residual sigmas (clamped to 10-60 s) around its predicted apex, and the
-transfers are scored in their own target/decoy competition at `--quant-transfer-fdr`.
+transfers are scored in their own target/decoy competition at `--quant-transfer-fdr`; a
+transfer whose isotope-envelope cosine is below `--lfq-min-cosine` is not accepted. The
+competition counts wrong peaks with a twin at +11 Th, matched against the same donor peak, and
+wrong identifications with the decoy glycopeptides at `--psm-fdr`: they are transferred like the
+targets, and each one that beats its own twin counts as one wrong transfer. They align no runs
+and are in no table.
 Transferred rows say so in the `Evidence` column of `.glyco.lfq.tsv` and have no `IdQValue`,
 the Percolator q-value of the identifying PSM; the roll-up tables keep
 their per-run areas and gain the transferred runs.

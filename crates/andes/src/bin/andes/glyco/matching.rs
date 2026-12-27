@@ -20,7 +20,7 @@ pub(crate) struct Reference {
     peak: (usize, usize),
     peak_sums: Vec<f64>,
     width_s: f64,
-    anchor_offset_s: f64,
+    apex_offset_s: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,20 +33,21 @@ pub(crate) struct Match {
 }
 
 impl Reference {
+    /// The donor's isotope traces within `rt_window_s` of the apex of its feature.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(
         ms1: &Ms1RunIndex,
         mono_mz: f64,
         charge: u8,
         n_iso: usize,
-        anchor_rt: f64,
+        apex_rt: f64,
         rt_window_s: f64,
         peak_start_rt: f64,
         peak_stop_rt: f64,
         tol: Tolerance,
     ) -> Option<Self> {
         let z = charge.max(1) as f64;
-        let window = ms1.scan_window(anchor_rt - rt_window_s, anchor_rt + rt_window_s);
+        let window = ms1.scan_window(apex_rt - rt_window_s, apex_rt + rt_window_s);
         if window.len() < 3 {
             return None;
         }
@@ -83,12 +84,22 @@ impl Reference {
             peak: (p0, p1),
             peak_sums,
             width_s,
-            anchor_offset_s: anchor_rt - rt[0],
+            apex_offset_s: apex_rt - rt[0],
         })
     }
 
-    pub(crate) fn window_start(&self, predicted_anchor_rt: f64) -> f64 {
-        predicted_anchor_rt - self.anchor_offset_s
+    /// The same donor traces to look for at another m/z: the reference of a decoy twin, which
+    /// has no signal of its own in the donor run.
+    pub(crate) fn at(&self, mono_mz: f64) -> Self {
+        Self {
+            mono_mz,
+            ..self.clone()
+        }
+    }
+
+    /// Where the donor's window starts in a run that has its apex at `predicted_apex_rt`.
+    pub(crate) fn window_start(&self, predicted_apex_rt: f64) -> f64 {
+        predicted_apex_rt - self.apex_offset_s
     }
 }
 
@@ -503,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reference_window_start_round_trips_through_the_anchor() {
+    fn the_reference_window_start_round_trips_through_the_apex() {
         let donor = run(100.0);
         let r = reference(&donor, MONO);
         assert!((r.window_start(100.0) - 40.0).abs() < 0.6);
@@ -547,7 +558,7 @@ mod tests {
         let target = run(150.0);
         let tol = Tolerance::Ppm(10.0);
         let target_ref = reference(&donor, MONO);
-        let decoy_ref = reference(&donor, MONO + 11.0);
+        let decoy_ref = target_ref.at(MONO + 11.0);
         let m_target = best_match(
             &target,
             &target_ref,

@@ -706,6 +706,15 @@ fn glyco_match_between_runs_needs_lfq() {
 }
 
 #[test]
+fn the_diagnostic_glyco_pin_is_not_rescored() {
+    accepted(&["--glyco", "--debug-glyco"]);
+    rejected(
+        &["--glyco", "--debug-glyco", "--rescore"],
+        "--debug-glyco and --rescore cannot be combined",
+    );
+}
+
+#[test]
 fn glyco_quantification_needs_the_identification_q_values() {
     rejected(&["--glyco", "--lfq"], "--glyco --lfq needs --rescore");
     rejected(

@@ -28,15 +28,18 @@ precursors is better; less error, CV, false calls, time or memory is better).
 
 ## Measurement conditions
 
-Identification rows were measured on 2026-10-23 at
-`2051616b`, except UPS1 and timsTOF (2026-11-07 and 2026-11-09 at `2ee76dd6`). Label-free
-quantification rows were measured on 2026-11-05 at `09e1c00d`, TMT rows at `0cfa03cc`. A row says
-so when it differs. PSM counts, wall time and memory of Astral, TMT and phospho come from
-the benchmark VM (8 threads) on the plain databases the Comet rows used. True FDP and all other
+Identification counts and error rates (glyco excepted) and the ProteoBench rows were measured on
+2026-12-27 at `42142e22`; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
+`0cfa03cc`. A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
+from the benchmark VM (8 threads) at `2051616b` (2026-10-23), those of UPS1 and timsTOF from a cluster
+node at `2ee76dd6` (2026-11-07 and 2026-11-09); they were not re-measured. PSM counts of Astral, TMT
+and phospho use the plain databases the Comet rows used. True FDP and all other
 rows come from a cluster node (8 threads) with an entrapment component added to the database
 (rules under [Method notes](#method-notes)). Percolator 3.7.1 `-Y --num-threads 8`, seeds 42, 1 and 2 unless a setup
 line says otherwise. "At a true FDP of 1%" means the deepest score-sorted list whose
-entrapment-estimated FDP stays at or below 1%.
+entrapment-estimated FDP stays at or below 1%. "Peptides" are rows of Percolator's peptide-level list;
+"peptide sequences" are the distinct unmodified sequences of the accepted PSMs. T/E depends on the
+digest: values quoted here are for 2 missed cleavages unless a row says otherwise.
 
 ## Method notes
 
@@ -69,7 +72,7 @@ entrapment-estimated FDP stays at or below 1%.
   (seeds 1, 2, 3) for Astral, phospho and glyco; one for UPS1, TMT, TKO and timsTOF. The earlier
   whole-protein shuffle left 89.6% of entrapment peptides on the HYE database without a
   same-composition target, and read 0.81% on Astral where peptide-level databases read 0.92–1.02% and
-  *Arabidopsis* (T/E 2.228) 0.99% (#225); on phospho it agreed (1.05% against 0.95–1.04%). FDPs marked
+  *Arabidopsis* (T/E 2.228 at 1 missed cleavage) 0.99% (#225); on phospho it agreed (1.05% against 0.95–1.04%). FDPs marked
   "whole-protein shuffle" may read low.
 - **Conserved-protein filter.** An `ENTRAP_` protein is conserved when its best local alignment
   (BLOSUM62, gap open 11, extend 1, against target proteins preselected by shared 4-mers) covers at

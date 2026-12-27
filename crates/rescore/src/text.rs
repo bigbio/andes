@@ -108,7 +108,9 @@ impl Texts {
             return Ok(());
         };
         let (path, mut written) = budget.spill_file("txt")?;
-        let res = written.write_all(v).and_then(|()| File::open(&path));
+        let res = written.write_all(v);
+        drop(written);
+        let res = res.and_then(|()| File::open(&path));
         let file = match res {
             Ok(f) => f,
             Err(e) => {

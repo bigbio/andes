@@ -2,6 +2,7 @@
 //! glycopeptide PSMs it accepts.
 
 use std::collections::HashMap;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use output::PercolatorPsm;
@@ -13,10 +14,29 @@ fn accepted_path(pin: &Path, fdr: f64) -> PathBuf {
     pin.with_extension(format!("q{}.tsv", fdr.to_string().replace('.', "p")))
 }
 
+/// Whether `pin` holds a row below its header.
+fn has_rows(pin: &Path) -> std::io::Result<bool> {
+    let mut rows = std::io::BufReader::new(std::fs::File::open(pin)?).lines();
+    rows.next().transpose()?;
+    rows.next().transpose().map(|row| row.is_some())
+}
+
 /// Rescores `pin` in process and writes its target PSMs at `--psm-fdr`; returns every rescored
-/// target PSM by SpecId. It trains at 5 %: a glycopeptide search has too few positives at 1 %
+/// target PSM by SpecId. A PIN without PSMs gives an empty table and a warning. It trains at 5 %: a glycopeptide search has too few positives at 1 %
 /// for a stable fit.
 pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, PercolatorPsm>, String> {
+    let fdr = cli.psm_fdr();
+    let path = accepted_path(pin, fdr);
+    if !has_rows(pin).map_err(|e| format!("reading {}: {e}", pin.display()))? {
+        log::warn!(
+            target: "glyco",
+            "no glycopeptide was found, so there is nothing to rescore: {} holds no PSMs",
+            path.display()
+        );
+        crate::search::write_filtered_tsv(&path, &[], None)
+            .map_err(|e| crate::search::unwritten(&path, e))?;
+        return Ok(HashMap::new());
+    }
     let scratch = crate::cli::dir_or_output_dir(cli.temp_dir.as_deref(), pin);
     let memory = crate::search::engine_memory(cli, &scratch).map_err(|e| e.to_string())?;
     log::info!(
@@ -30,10 +50,8 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, Percolato
     let (targets, _) = output::run_percolator_with_decoys(&memory, pin, &extra)
         .map_err(|e| format!("rescoring {}: {e}", pin.display()))?;
 
-    let fdr = cli.psm_fdr();
     let mut accepted: Vec<&PercolatorPsm> = targets.values().filter(|p| p.q_value <= fdr).collect();
     accepted.sort_by(|a, b| a.report_cmp(b));
-    let path = accepted_path(pin, fdr);
     crate::search::write_filtered_tsv(&path, &accepted, None)
         .map_err(|e| crate::search::unwritten(&path, e))?;
     log::info!(

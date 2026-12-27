@@ -1928,7 +1928,10 @@ shares (database, charge, decoys, FDR).
   data (`tmt` before `lfq: true`; `lfq: false` alone is `dda`), as it wins over the SDRF in
   `--sdrf`; the runner's `--config` applies it, so it is not in `args`. A label column it
   overrules with another kind is a warning. Without it, the label column decides (`--lfq` or
-  `--tmt <plex>` in `args`). SILAC and dimethyl channels, in the label column or as
+  `--tmt <plex>` in `args`). The runs of one TMT study (the group, or each project with
+  `fdr: dataset`) are quantified with the channels of one kit: two kits are an error naming the
+  files of each. Kits with one tag (`tmt10` and `tmt11`) go together when `quant.tmt` names the
+  larger one; kits with two tags (TMT and TMTpro) need a cohort each. SILAC and dimethyl channels, in the label column or as
   `quant.label`, are an error: a cohort makes no label ratios. Search such a project by
   itself with `--rescore`, or exclude it.
 - **Linked folders.** Symbolic links to folders below `data_dir` are followed; each folder is

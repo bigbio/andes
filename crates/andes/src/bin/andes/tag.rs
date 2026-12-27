@@ -135,6 +135,18 @@ pub(crate) fn by_kind(tag: &[Modification]) -> String {
     fixed.chain(variable).collect::<Vec<_>>().join(", ")
 }
 
+/// The most files a message names before it counts the rest.
+const NAMED_FILES: usize = 3;
+
+/// The first [`NAMED_FILES`] of `files`, and how many more there are.
+pub(crate) fn some_of(files: &[String]) -> String {
+    let named = files[..files.len().min(NAMED_FILES)].join(", ");
+    match files.len().saturating_sub(NAMED_FILES) {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
+}
+
 pub(crate) fn has_tag_mass(kit: IsobaricLabel, m: &Modification) -> bool {
     (m.mass_delta - kit.tag().1).abs() < MASS_MATCH_DA
 }

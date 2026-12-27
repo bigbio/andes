@@ -1011,6 +1011,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         ));
     }
     check_lfq_tol(&keys, cfg, &mut problems);
+    problems.errors.extend(units::check_kits(&runs, fdr));
     if fdr == FdrMode::Dataset {
         problems.errors.extend(class_errors);
         check_dataset_groups(&keys, &runs, &mut problems);

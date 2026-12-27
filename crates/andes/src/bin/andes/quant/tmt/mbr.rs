@@ -13,7 +13,7 @@ use quant::ms2::{
 };
 use quant::transfer::{
     calibration, fragment_evidence, learn_rt_multiplier, log2_deviation, quant_q, scan_features,
-    PpmWindow, RunProfile, Training, TransferRisk, N_SCAN, N_XFER,
+    PpmWindow, PricedTransfer, RunProfile, Training, TransferRisk, N_SCAN, N_XFER,
 };
 use rayon::prelude::*;
 
@@ -56,6 +56,7 @@ pub(crate) struct TransferRow {
     donors: Vec<u16>,
     run_index: u16,
     donor_pep: f64,
+    identity_decoy: bool,
 }
 
 #[derive(Debug, Default)]
@@ -77,6 +78,7 @@ struct Counts {
     siblings: usize,
     targets_real: usize,
     decoys_real: usize,
+    identity_decoys: usize,
 }
 
 struct RunOut {
@@ -362,16 +364,16 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
     let mut cands: Vec<TransferRow> = Vec::new();
     let mut half_windows: Vec<f64> = Vec::new();
     for e in &lib.entries {
-        if e.identity_decoy {
-            continue;
-        }
         let pid = e.precursor;
         let m = &lib.meta[pid as usize];
         let Some(spec) = ctx.stored.spectra[pid as usize].as_ref() else {
             continue;
         };
         let ident_here = e.donors.binary_search(&r16).is_ok();
-        if ident_here && !matches!(ctx.best_run.get(&m.key), Some(&(_, br)) if br != r16) {
+        if ident_here
+            && (e.identity_decoy
+                || !matches!(ctx.best_run.get(&m.key), Some(&(_, br)) if br != r16))
+        {
             continue;
         }
         let pred = if ident_here {
@@ -393,7 +395,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
         );
         let dec_mz = probes(pid, r16, m.mz, m.charge.max(1), t_hat, s, 0.0, (0.0, 1.0e9))
             .iter()
-            .find(|p| matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
+            .find(|p| !e.identity_decoy && matches!(p.kind, Hypothesis::MassShiftDecoy(_)))
             .map(|p| p.mz);
         let decoy = dec_mz.and_then(|mz| {
             best_candidate(
@@ -465,7 +467,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
                 continue;
             };
             let (sx, xx) = scan_x(f, &ppm);
-            {
+            if !e.identity_decoy {
                 let mut full = sx.to_vec();
                 full.extend_from_slice(&xx);
                 out.counts.targets_real += 1;
@@ -481,9 +483,10 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
     }
 
     out.cands = best_per_scan(cands);
+    out.counts.identity_decoys = out.cands.iter().filter(|c| c.identity_decoy).count();
     log::info!(
         target: "tmt-mbr",
-        "{stem}: {} identified PSMs on {} scans; precursor window {:+.2} +- {:.2} ppm{}, RT window {:.1} predicted widths (median half-window {:.1} s){}; {} empty channel(s) detected; training rows: floor {}, value {}, identity {}; {} transfer candidates",
+        "{stem}: {} identified PSMs on {} scans; precursor window {:+.2} +- {:.2} ppm{}, RT window {:.1} predicted widths (median half-window {:.1} s){}; {} empty channel(s) detected; training rows: floor {}, value {}, identity {}; {} transfer candidates and {} of decoy donors",
         ids.len(),
         seen.len(),
         ppm.centre,
@@ -496,7 +499,8 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
         out.floor.len(),
         out.value.len(),
         out.identity.len(),
-        out.cands.len()
+        out.cands.len() - out.counts.identity_decoys,
+        out.counts.identity_decoys
     );
     Ok(out)
 }
@@ -626,7 +630,12 @@ impl RunScans<'_, '_> {
             xfer: xx,
             donors: donors.to_vec(),
             run_index: self.r16,
-            donor_pep: e.donor_psm.pep,
+            donor_pep: if e.donor_psm.pep.is_finite() {
+                e.donor_psm.pep.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+            identity_decoy: e.identity_decoy,
         }
     }
 }
@@ -691,6 +700,36 @@ fn best_per_scan(cands: Vec<TransferRow>) -> Vec<TransferRow> {
         .filter(|(i, _)| keep.contains(i))
         .map(|(_, c)| c)
         .collect()
+}
+
+/// Prices every candidate with `risk` and sets its `quant_q` and acceptance at `accept_q`.
+/// Candidates of decoy donors take the same steps as those of target donors and count as the
+/// wrong donor identities in `quant_q`.
+fn price(risk: &TransferRisk, cands: &mut [TransferRow], accept_q: f64) {
+    let priced: Vec<PricedTransfer> = cands
+        .iter_mut()
+        .map(|c| {
+            let (p_scan, g, f) = risk.parts(&c.scan_features, &c.xfer);
+            let p_id = p_scan + (1.0 - p_scan) * c.donor_pep;
+            let value_excess = (g - f).max(0.0);
+            let scan_excess = p_scan + (1.0 - p_scan) * value_excess;
+            let p_wrong = p_id + (1.0 - p_id) * g;
+            c.info.p_wrong = p_wrong as f32;
+            c.info.noise_floor = f as f32;
+            c.info.p_identity = p_id as f32;
+            c.info.p_value = g as f32;
+            PricedTransfer {
+                p_wrong,
+                scan_excess,
+                donor_excess: (1.0 - p_scan) * c.donor_pep * (1.0 - value_excess),
+                identity_decoy: c.identity_decoy,
+            }
+        })
+        .collect();
+    for (c, q) in cands.iter_mut().zip(quant_q(&priced)) {
+        c.info.quant_q = q;
+        c.accepted = q <= accept_q;
+    }
 }
 
 pub(crate) fn run(
@@ -785,6 +824,7 @@ pub(crate) fn run(
         counts.siblings += o.counts.siblings;
         counts.targets_real += o.counts.targets_real;
         counts.decoys_real += o.counts.decoys_real;
+        counts.identity_decoys += o.counts.identity_decoys;
         cands.extend(o.cands);
     }
     for c in &mut cands {
@@ -793,7 +833,7 @@ pub(crate) fn run(
         c.info.batch_cos = cos as f32;
     }
     let mut summary = Summary {
-        candidates: cands.len(),
+        candidates: cands.len() - counts.identity_decoys,
         ..Summary::default()
     };
     match TransferRisk::fit(&training) {
@@ -806,24 +846,17 @@ pub(crate) fn run(
                     training.value_y.len()
                 );
             }
-            let mut pw = Vec::with_capacity(cands.len());
-            let mut fl = Vec::with_capacity(cands.len());
-            let mut parts = Vec::with_capacity(cands.len());
-            for c in &cands {
-                let (p_scan, g, f) = risk.parts(&c.scan_features, &c.xfer);
-                let p_id = p_scan + (1.0 - p_scan) * c.donor_pep.clamp(0.0, 1.0);
-                pw.push(p_id + (1.0 - p_id) * g);
-                fl.push(pw[pw.len() - 1] - (p_id + (1.0 - p_id) * (g - f).max(0.0)));
-                parts.push((p_id, g, f));
-            }
-            let q = quant_q(&pw, &fl);
-            for (i, c) in cands.iter_mut().enumerate() {
-                c.info.p_wrong = pw[i] as f32;
-                c.info.noise_floor = parts[i].2 as f32;
-                c.info.p_identity = parts[i].0 as f32;
-                c.info.p_value = parts[i].1 as f32;
-                c.info.quant_q = q[i];
-                c.accepted = q[i] <= p.accept_q;
+            price(&risk, &mut cands, p.accept_q);
+            let accepted_decoys = cands
+                .iter()
+                .filter(|c| c.accepted && c.identity_decoy)
+                .count();
+            cands.retain(|c| !c.identity_decoy);
+            if counts.identity_decoys == 0 && !cands.is_empty() {
+                log::warn!(
+                    target: "tmt-mbr",
+                    "no decoy donor gave a transfer candidate: wrong donor identities are priced by the donors' PEPs alone, so quant_q may be too low"
+                );
             }
             summary.accepted = cands.iter().filter(|c| c.accepted).count();
             let masked_pred: Vec<f64> = training
@@ -848,7 +881,7 @@ pub(crate) fn run(
             );
             log::info!(
                 target: "tmt-mbr",
-                "risk model: floor {} rows (wrong {:.4}), value {} rows (wrong {:.4}; {} masked siblings), identity {} rows ({} target and {} decoy candidates of the real attempts); mean predicted over the transfers: identity {:.4}, value {:.4}, floor {:.4}; {} of {} transfers at quant_q<={}",
+                "risk model: floor {} rows (wrong {:.4}), value {} rows (wrong {:.4}; {} masked siblings), identity {} rows ({} target and {} decoy candidates of the real attempts); mean predicted over the transfers: identity {:.4}, value {:.4}, floor {:.4}; {} of {} transfers at quant_q<={}, with {accepted_decoys} of {} decoy-donor transfers standing for wrong donor identities",
                 training.floor_y.len(),
                 training.floor_y.iter().sum::<f64>() / training.floor_y.len().max(1) as f64,
                 training.value_y.len(),
@@ -862,14 +895,18 @@ pub(crate) fn run(
                 cands.iter().map(|c| f64::from(c.info.noise_floor)).sum::<f64>() / cands.len().max(1) as f64,
                 summary.accepted,
                 cands.len(),
-                p.accept_q
+                p.accept_q,
+                counts.identity_decoys
             );
         }
-        Err(e) => log::warn!(
-            target: "tmt-mbr",
-            "{e}; the {} transfer candidates are reported with quant_q 1 and are not accepted",
-            cands.len()
-        ),
+        Err(e) => {
+            cands.retain(|c| !c.identity_decoy);
+            log::warn!(
+                target: "tmt-mbr",
+                "{e}; the {} transfer candidates are reported with quant_q 1 and are not accepted",
+                cands.len()
+            );
+        }
     }
     log::info!(target: "tmt-mbr", "done in {:.2} s", t0.elapsed().as_secs_f64());
     Ok((cands, summary))

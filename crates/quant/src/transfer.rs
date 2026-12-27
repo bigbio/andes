@@ -556,22 +556,57 @@ pub fn calibration(pred: &[f64], observed: &[f64], bins: usize) -> Vec<(f64, f64
         .collect()
 }
 
-pub fn quant_q(p_wrong: &[f64], floor: &[f64]) -> Vec<f64> {
-    let n = p_wrong.len();
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&a, &b| p_wrong[a].total_cmp(&p_wrong[b]).then(a.cmp(&b)));
-    let mut run = vec![0.0; n];
-    let mut sum = 0.0;
-    for (k, &i) in order.iter().enumerate() {
-        sum += p_wrong[i] - floor[i];
-        run[k] = sum / (k + 1) as f64;
+/// One transfer candidate as [`quant_q`] prices it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PricedTransfer {
+    /// The probability that the transferred value is wrong, the ranking score.
+    pub p_wrong: f64,
+    /// The expected error of a right donor: a wrong scan, or a value risk above the noise floor.
+    pub scan_excess: f64,
+    /// The error the donor's own PEP adds to `scan_excess`.
+    pub donor_excess: f64,
+    /// Whether the donor is a decoy precursor.
+    pub identity_decoy: bool,
+}
+
+/// The q-value of each candidate: over the target candidates with a `p_wrong` at most its own,
+/// the mean scan excess plus the share of wrong donor identities, made monotone. The wrong
+/// donors are the identity decoys among those candidates, counted one to one, or the summed
+/// donor excess where that is larger. Candidates with equal `p_wrong` share one q-value.
+pub fn quant_q(rows: &[PricedTransfer]) -> Vec<f64> {
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by(|&a, &b| rows[a].p_wrong.total_cmp(&rows[b].p_wrong).then(a.cmp(&b)));
+    let mut steps: Vec<(usize, f64)> = Vec::new();
+    let (mut targets, mut decoys) = (0usize, 0usize);
+    let (mut scan, mut donor) = (0.0, 0.0);
+    let mut start = 0;
+    while start < order.len() {
+        let p = rows[order[start]].p_wrong;
+        let end =
+            start + order[start..].partition_point(|&i| rows[i].p_wrong.total_cmp(&p).is_le());
+        for &i in &order[start..end] {
+            if rows[i].identity_decoy {
+                decoys += 1;
+            } else {
+                targets += 1;
+                scan += rows[i].scan_excess;
+                donor += rows[i].donor_excess;
+            }
+        }
+        let error = scan + donor.max(decoys as f64);
+        steps.push((end, error / targets.max(1) as f64));
+        start = end;
     }
-    for k in (0..n.saturating_sub(1)).rev() {
-        run[k] = run[k].min(run[k + 1]);
-    }
-    let mut out = vec![0.0; n];
-    for (k, &i) in order.iter().enumerate() {
-        out[i] = run[k].max(0.0);
+    let mut out = vec![1.0; rows.len()];
+    let mut lowest = 1.0f64;
+    let mut end = order.len();
+    for k in (0..steps.len()).rev() {
+        lowest = lowest.min(steps[k].1);
+        let start = if k == 0 { 0 } else { steps[k - 1].0 };
+        for &i in &order[start..end] {
+            out[i] = lowest.max(0.0);
+        }
+        end = start;
     }
     out
 }
@@ -786,17 +821,81 @@ mod tests {
         assert!(calibration(&[], &[], 5).is_empty());
     }
 
+    fn priced(p_wrong: f64, scan_excess: f64) -> PricedTransfer {
+        PricedTransfer {
+            p_wrong,
+            scan_excess,
+            donor_excess: 0.0,
+            identity_decoy: false,
+        }
+    }
+
     #[test]
     fn quant_q_is_a_monotone_running_mean_of_the_excess() {
-        let p = [0.01, 0.02, 0.5, 0.03, 0.9];
-        let f = [0.01, 0.01, 0.01, 0.01, 0.01];
-        let q = quant_q(&p, &f);
+        let rows = [0.01, 0.02, 0.5, 0.03, 0.9].map(|p| priced(p, p - 0.01));
+        let q = quant_q(&rows);
         assert!(q[0].abs() < 1e-12);
         assert!((q[1] - 0.005).abs() < 1e-12);
         assert!((q[3] - 0.01).abs() < 1e-12);
         assert!(q[2] > q[3] && q[4] > q[2]);
-        let q2 = quant_q(&[0.001, 0.2], &[0.05, 0.05]);
-        assert_eq!(q2[0], 0.0);
-        assert!(q2[1] >= q2[0]);
+        assert!(quant_q(&[]).is_empty());
+    }
+
+    #[test]
+    fn identity_decoys_count_one_to_one_and_ties_share_a_q_value() {
+        let decoy = |p| PricedTransfer {
+            identity_decoy: true,
+            ..priced(p, 0.0)
+        };
+        let q = quant_q(&[priced(0.1, 0.0), priced(0.2, 0.0), decoy(0.2)]);
+        assert_eq!(q, [0.0, 0.5, 0.5]);
+        assert_eq!(quant_q(&[decoy(0.2), priced(0.2, 0.0)]), [1.0, 1.0]);
+        let doubtful = PricedTransfer {
+            donor_excess: 0.3,
+            ..priced(0.3, 0.0)
+        };
+        assert_eq!(quant_q(&[doubtful]), [0.3], "the PEP is the lower bound");
+        assert_eq!(quant_q(&[priced(f64::NAN, f64::NAN)]), [1.0]);
+    }
+
+    /// 3.2 % of the donors are wrong and their PEPs understate it tenfold; as many decoy donors
+    /// go through the same scoring.
+    #[test]
+    fn the_accepted_share_of_wrong_donors_follows_the_threshold() {
+        for seed in 1..=5 {
+            let mut g = Lcg(seed);
+            let (mut rows, mut wrong) = (Vec::new(), Vec::new());
+            for i in 0..10_320 {
+                let u = g.next();
+                let (is_wrong, identity_decoy) = (i % 129 < 4, (4..8).contains(&(i % 129)));
+                let p = 0.01 * if is_wrong || identity_decoy { u } else { u * u };
+                rows.push(PricedTransfer {
+                    p_wrong: p,
+                    scan_excess: 0.0,
+                    donor_excess: p,
+                    identity_decoy,
+                });
+                wrong.push(is_wrong);
+            }
+            let accepted = |rows: &[PricedTransfer], wrong: &[bool]| {
+                let q = quant_q(rows);
+                let kept: Vec<bool> = (0..rows.len())
+                    .filter(|&i| q[i] <= 0.01 && !rows[i].identity_decoy)
+                    .map(|i| wrong[i])
+                    .collect();
+                let share = kept.iter().filter(|&&w| w).count() as f64 / kept.len() as f64;
+                (kept.len(), share)
+            };
+            let (n, share) = accepted(&rows, &wrong);
+            assert!(n > 2000 && share < 0.015, "seed {seed}: {share} of {n}");
+            let targets: Vec<usize> = (0..rows.len())
+                .filter(|&i| !rows[i].identity_decoy)
+                .collect();
+            let by_pep: Vec<PricedTransfer> = targets.iter().map(|&i| rows[i]).collect();
+            let its_wrong: Vec<bool> = targets.iter().map(|&i| wrong[i]).collect();
+            let (n, share) = accepted(&by_pep, &its_wrong);
+            assert_eq!(n, 10_000, "seed {seed}: the PEPs alone accept every donor");
+            assert!(share > 0.03, "seed {seed}: {share}");
+        }
     }
 }

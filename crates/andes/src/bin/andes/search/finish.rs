@@ -120,7 +120,7 @@ pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::E
             quant_summary.as_ref(),
             cli.protein_fdr.zip(protein_groups.as_ref()),
             &report_base,
-        );
+        )?;
     }
 
     let mbr_job = if cli.mbr && cli.tmt.is_none() && cli.label.is_none() {
@@ -303,16 +303,19 @@ pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn s
         )?;
     }
     trace.clock.stage("protein inference");
-    let protein_groups = rescore_map.as_ref().map(|map| {
-        infer_and_write_groups(
-            map,
-            &rescore_decoy_psms,
-            &pin_index,
-            &knockoff_rows,
-            &report_base,
-            (fdr_threshold, proteoform_fdr),
-        )
-    });
+    let protein_groups = rescore_map
+        .as_ref()
+        .map(|map| {
+            infer_and_write_groups(
+                map,
+                &rescore_decoy_psms,
+                &pin_index,
+                &knockoff_rows,
+                &report_base,
+                (fdr_threshold, proteoform_fdr),
+            )
+        })
+        .transpose()?;
     if cli.mbr {
         mbr_decoys = std::mem::take(&mut rescore_decoy_psms);
     }
@@ -333,7 +336,7 @@ pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn s
             output_pin_path: &output_pin_path,
             decoys: &rescore_decoy_psms,
         },
-    );
+    )?;
 
     let mut id_summary = identified.as_ref().map(|(accepted, cut_note)| {
         let wanted: std::collections::HashSet<&str> =
@@ -428,7 +431,7 @@ pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn s
         },
         &report_files(&report_base).1,
     );
-    write_statistics(&run_stats, id_summary.as_ref(), &report, &report_base);
+    write_statistics(&run_stats, id_summary.as_ref(), &report, &report_base)?;
 
     knockoff_rows.extend(rerank_dropped);
     if !dia_precursor_ids.is_empty() {
@@ -525,18 +528,18 @@ struct Filtered<'a> {
     decoys: &'a HashMap<String, output::PercolatorPsm>,
 }
 
+/// The accepted PSMs in report order, and the note on their cut.
+type Accepted<'m> = (Vec<&'m output::PercolatorPsm>, String);
+
 /// Writes the filtered `<stem>.q<fdr>.tsv` and, under `--strategy open`, the offsets; returns the
 /// accepted PSMs with the note on their cut, and the open-search summary. Nothing without
 /// rescored PSMs.
 fn write_filtered<'m>(
     rescore_map: Option<&'m HashMap<String, output::PercolatorPsm>>,
     f: &Filtered<'_>,
-) -> (
-    Option<(Vec<&'m output::PercolatorPsm>, String)>,
-    Option<String>,
-) {
+) -> Result<(Option<Accepted<'m>>, Option<String>), String> {
     let (Some(map), Some(cutoffs)) = (rescore_map, f.cutoffs) else {
-        return (None, None);
+        return Ok((None, None));
     };
     let cli = f.cli;
     let (fdr, proteoform_fdr) = f.fdrs;
@@ -545,25 +548,23 @@ fn write_filtered<'m>(
     let filtered_path = dir.join(format!("{stem}.q{q_tag}.tsv"));
     let accepted = accepted_psms(cli, map, cutoffs, f.knockoff_rows, f.protein_groups);
     let pep_note = cut_note(cli, f.pin_index, fdr, proteoform_fdr);
-    match write_filtered_tsv(&filtered_path, &accepted, f.protein_groups) {
-        Ok(()) => log::info!(
-            target: "output",
-            "Wrote filtered TSV: {} ({} PSMs at q<={}{})",
-            filtered_path.display(),
-            accepted.len(),
-            fdr,
-            pep_note
-        ),
-        Err(e) => {
-            log::warn!(target: "output", "could not write {}: {e}", filtered_path.display())
-        }
-    }
-    let mut open_search_summary = None;
-    if cli.strategy.open() {
-        open_search_summary =
-            write_open_offsets(f.output_pin_path, dir, &stem, &accepted, f.decoys);
-    }
-    (Some((accepted, pep_note)), open_search_summary)
+    write_filtered_tsv(&filtered_path, &accepted, f.protein_groups)
+        .map_err(|e| unwritten(&filtered_path, e))?;
+    log::info!(
+        target: "output",
+        "Wrote filtered TSV: {} ({} PSMs at q<={}{})",
+        filtered_path.display(),
+        accepted.len(),
+        fdr,
+        pep_note
+    );
+    let open_search_summary = if cli.strategy.open() {
+        let pin = f.output_pin_path;
+        Some(write_open_offsets(pin, dir, &stem, &accepted, f.decoys)?)
+    } else {
+        None
+    };
+    Ok((Some((accepted, pep_note)), open_search_summary))
 }
 
 /// The report's file stem (`andes` without one) and its directory.
@@ -639,16 +640,16 @@ fn write_statistics(
     id_summary: Option<&output::IdentificationSummary>,
     report: &output::RunReport,
     report_base: &Path,
-) {
+) -> Result<(), String> {
     let (stats_path, _, parquet_path) = report_files(report_base);
-    match output::write_statistics_log(run_stats, id_summary, &report.render(), &stats_path) {
-        Ok(()) => log::info!(target: "output", "Wrote statistics: {}", stats_path.display()),
-        Err(e) => log::warn!(target: "output", "could not write {}: {e}", stats_path.display()),
-    }
-    match report.write_parquet(&parquet_path) {
-        Ok(()) => log::info!(target: "output", "Wrote run report: {}", parquet_path.display()),
-        Err(e) => log::warn!(target: "output", "could not write {}: {e}", parquet_path.display()),
-    }
+    output::write_statistics_log(run_stats, id_summary, &report.render(), &stats_path)
+        .map_err(|e| unwritten(&stats_path, e))?;
+    log::info!(target: "output", "Wrote statistics: {}", stats_path.display());
+    report
+        .write_parquet(&parquet_path)
+        .map_err(|e| unwritten(&parquet_path, e))?;
+    log::info!(target: "output", "Wrote run report: {}", parquet_path.display());
+    Ok(())
 }
 
 /// What writing the PIN and rescoring it read and own; the scorer is borrowed, as the IPF scorer

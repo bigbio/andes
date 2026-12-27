@@ -347,7 +347,7 @@ fn the_statistics_section_holds_the_levels_then_the_linkers() {
     assert_eq!(rest.len(), 3);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.statistics.log");
-    write_fdr_statistics(&path, &l, &linkers);
+    write_fdr_statistics(&path, &l, &linkers).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), both);
 }
 

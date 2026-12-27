@@ -31,7 +31,7 @@ use collect::quant_collector;
 use files::{FileInputs, FileOutputs};
 pub(crate) use finish::report_files;
 use finish::{post_search, PostSearch, PostSearchOwned};
-pub(crate) use outputs::load_claim_database;
+pub(crate) use outputs::{load_claim_database, unwritten};
 use outputs::{
     infer_and_write_groups, write_filtered_tsv, write_open_offsets, write_qpx_bundle, ClaimDatabase,
 };

@@ -186,15 +186,14 @@ pub(super) fn refine_rescored(
             .unwrap_or_else(|| "andes".to_string());
         let dir = report_base.parent().unwrap_or_else(|| Path::new("."));
         let path = dir.join(format!("{stem}.sites.tsv"));
-        match output::write_sites_tsv(&path, &sites.rows) {
-            Ok(()) => log::info!(
-                target: "output",
-                "Wrote site claims: {} ({} sites)",
-                path.display(),
-                sites.rows.len()
-            ),
-            Err(e) => log::warn!(target: "output", "could not write {}: {e}", path.display()),
-        }
+        output::write_sites_tsv(&path, &sites.rows)
+            .map_err(|e| super::unwritten(&path, e))?;
+        log::info!(
+            target: "output",
+            "Wrote site claims: {} ({} sites)",
+            path.display(),
+            sites.rows.len()
+        );
     }
     if let Some(scoring) = ipf_scoring.as_ref() {
         use rayon::prelude::*;
@@ -293,7 +292,7 @@ fn write_ipf(
     let dir = report_base.parent().unwrap_or_else(|| Path::new("."));
     let path = dir.join(format!("{stem}.ipf.tsv"));
     output::ipf::write_ipf_tsv(&path, rows)
-        .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        .map_err(|e| super::unwritten(&path, e))?;
     if rows.is_empty() {
         log::warn!(
             "--localize ipf: no identified target PSM has a variable \

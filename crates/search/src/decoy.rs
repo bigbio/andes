@@ -892,6 +892,29 @@ pub fn is_decoy_accession_affix(accession: &str, prefix: &str, suffix: Option<&s
         || suffix.is_some_and(|s| !s.is_empty() && accession.ends_with(s))
 }
 
+/// The target accession of a decoy accession: without the decoy `prefix` and its `_`, else without
+/// the decoy `suffix`, else unchanged. A suffix given without its separator (`rev` for `P1_rev`)
+/// takes the `_` before it off too.
+pub fn target_accession<'a>(accession: &'a str, prefix: &str, suffix: Option<&str>) -> &'a str {
+    if let Some(target) = accession
+        .strip_prefix(normalized_decoy_prefix(prefix))
+        .and_then(|rest| rest.strip_prefix('_'))
+    {
+        return target;
+    }
+    let Some(suffix) = suffix.filter(|s| !s.is_empty()) else {
+        return accession;
+    };
+    let Some(target) = accession.strip_suffix(suffix) else {
+        return accession;
+    };
+    if suffix.starts_with(char::is_alphanumeric) {
+        target.strip_suffix('_').unwrap_or(target)
+    } else {
+        target
+    }
+}
+
 const FOREIGN_DECOY_TAGS: [&str; 8] = [
     "rev", "reverse", "reversed", "decoy", "xxx", "shuffle", "shuffled", "random",
 ];

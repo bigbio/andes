@@ -549,6 +549,19 @@ fn affix_matches_prefix_or_suffix() {
 }
 
 #[test]
+fn a_decoy_accession_names_its_target() {
+    let of = |accession, suffix| target_accession(accession, "XXX", suffix);
+    assert_eq!(of("XXX_P1", None), "P1");
+    assert_eq!(of("XXX_P1", Some("rev")), "P1");
+    assert_eq!(of("P1_rev", Some("_rev")), "P1");
+    assert_eq!(of("P1_rev", Some("rev")), "P1");
+    assert_eq!(of("P1-rev", Some("-rev")), "P1");
+    assert_eq!(of("P1", Some("rev")), "P1");
+    assert_eq!(of("P1_rev", None), "P1_rev");
+    assert_eq!(of("P1_", Some("")), "P1_");
+}
+
+#[test]
 fn decoy_strategy_parses_names() {
     assert_eq!(
         DecoyStrategy::from_name("reverse"),

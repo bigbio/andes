@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use model::fdr::{ranked_q, Counts, Eval};
 use model::{EntryKind, Protein};
 use rayon::prelude::*;
+use search::decoy::target_accession;
 use search::SearchIndex;
 
 use crate::percolator::PercolatorPsm;
@@ -380,18 +381,6 @@ fn family_of<'a>(proteins: &HashMap<&str, &'a Protein>, acc: &'a str) -> &'a str
     })
 }
 
-/// The target accession of decoy accession `acc`: `acc` without the decoy `prefix`, else without
-/// the decoy `suffix`, else `acc` unchanged.
-fn target_accession<'a>(acc: &'a str, prefix: &str, suffix: Option<&str>) -> &'a str {
-    if let Some(t) = acc.strip_prefix(prefix) {
-        return t;
-    }
-    match suffix {
-        Some(s) => acc.strip_suffix(s).unwrap_or(acc),
-        None => acc,
-    }
-}
-
 /// Infers protein groups and their q-values by picked target-decoy competition
 /// [cite:savitski2015_picked_fdr].
 pub fn infer_protein_groups(
@@ -428,7 +417,7 @@ pub fn infer_protein_groups(
                         .filter(|a| decoy || !idx.is_decoy_accession(a))
                         .map(|a| {
                             if decoy {
-                                target_accession(a, &prefix, decoy_suffix)
+                                target_accession(a, &idx.decoy_prefix, decoy_suffix)
                             } else {
                                 a
                             }

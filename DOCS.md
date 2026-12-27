@@ -332,7 +332,8 @@ Opt-in modes, each switched on by one parent flag.
 ### Decoys & FDR strategy
 
 For a pre-built target+decoy FASTA, use `--decoy-strategy none` with `--decoy-prefix` or
-`--decoy-suffix`.
+`--decoy-suffix`. The suffix may be given with or without its `_` (`_rev` or `rev`): either way
+the decoy `P1_rev` competes with the target `P1` in the protein FDR.
 
 Decoys are peptide-level. Each target protein is cut into the segments between the cleavage
 sites of the search's proteases (`--enzyme`, all of them for a multi-protease digest), and each
@@ -1098,8 +1099,9 @@ Plan memory for the search step by the 36 GB peak.
   test only.
 - The RT-aware cut needs a usable RT prediction. On chemistry that andes-rt predicts poorly it
   falls back to the vote rank.
-- The fold key assumes a decoy protein's accession is the decoy prefix plus its target's
-  accession (true for every built-in decoy strategy). The prefix is read from the accessions.
+- The fold key assumes a decoy protein's accession is its target's accession with a decoy prefix
+  (true for every built-in decoy strategy) or a decoy suffix. Which one is read from the
+  accessions.
 - Study-mode memory grows with the number of runs times the union of their nominees: each
   extract step holds its run's own nominees plus every key nominated elsewhere, and finalize
   holds the cross-run keys of all runs (about 24 bytes a precursor per run).

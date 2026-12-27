@@ -77,13 +77,13 @@ fn accessions(proteins: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Fold key of a precursor row: a hash of the smallest of its protein accessions with
-/// `decoy_prefix` taken off. A decoy gets the key of the target protein it was made from, under
+/// the decoy `mark` taken off. A decoy gets the key of the target protein it was made from, under
 /// every decoy strategy (reversed, shuffled or mutated), and the rows of one peptide get one key
 /// even when it is in several proteins. A row without proteins falls back to its sorted residue
 /// letters, equal for a target and every permutation of it.
-pub(crate) fn fold_key(seq: &str, proteins: &str, decoy_prefix: &str) -> u64 {
+pub(crate) fn fold_key(seq: &str, proteins: &str, mark: &DecoyMark) -> u64 {
     let smallest = accessions(proteins)
-        .map(|a| a.strip_prefix(decoy_prefix).unwrap_or(a))
+        .map(|a| mark.strip(a).unwrap_or(a))
         .min();
     if let Some(a) = smallest {
         return model::hash::fnv1a64_extend(model::hash::FNV1A64_OFFSET, a.as_bytes().iter());
@@ -93,10 +93,28 @@ pub(crate) fn fold_key(seq: &str, proteins: &str, decoy_prefix: &str) -> u64 {
     model::hash::fnv1a64_extend(model::hash::FNV1A64_OFFSET, b.iter())
 }
 
-/// The decoy prefix of the table's accessions, read from the data: the leading part of the
-/// smallest decoy accession whose removal turns the most decoy accessions into target accessions
-/// of the table (the longest such part at ties). Empty when the table has no decoys.
-pub(crate) fn decoy_prefix(t: &Pass2Table) -> String {
+/// What tells a decoy accession from the accession of its target.
+#[derive(Debug, PartialEq)]
+pub(crate) enum DecoyMark {
+    Prefix(String),
+    Suffix(String),
+}
+
+impl DecoyMark {
+    /// `accession` without the mark; `None` when it does not carry it.
+    fn strip<'a>(&self, accession: &'a str) -> Option<&'a str> {
+        match self {
+            Self::Prefix(p) => accession.strip_prefix(p.as_str()),
+            Self::Suffix(s) => accession.strip_suffix(s.as_str()),
+        }
+    }
+}
+
+/// The decoy mark of the table's accessions, read from the data: the leading or the trailing part
+/// of the smallest decoy accession whose removal turns the most decoy accessions into target
+/// accessions of the table (a prefix before a suffix, then the longest such part, at ties). An
+/// empty prefix when the table has no decoys.
+pub(crate) fn decoy_mark(t: &Pass2Table) -> DecoyMark {
     let of = |decoy: bool| -> HashSet<&str> {
         (0..t.len())
             .filter(|&i| t.decoy[i] == decoy)
@@ -105,20 +123,28 @@ pub(crate) fn decoy_prefix(t: &Pass2Table) -> String {
     };
     let (targets, decoys) = (of(false), of(true));
     let Some(first) = decoys.iter().min() else {
-        return String::new();
+        return DecoyMark::Prefix(String::new());
     };
-    let hits = |k: usize| {
-        let p = &first[..k];
+    let hits = |mark: &DecoyMark| {
         decoys
             .iter()
-            .filter(|d| d.strip_prefix(p).is_some_and(|rest| targets.contains(rest)))
+            .filter(|d| mark.strip(d).is_some_and(|rest| targets.contains(rest)))
             .count()
     };
-    let k = (0..=first.len())
+    (0..=first.len())
         .filter(|&k| first.is_char_boundary(k))
-        .max_by_key(|&k| (hits(k), k))
-        .unwrap_or(0);
-    first[..k].to_string()
+        .flat_map(|k| {
+            let (head, tail) = first.split_at(k);
+            [
+                DecoyMark::Prefix(head.to_string()),
+                DecoyMark::Suffix(tail.to_string()),
+            ]
+        })
+        .max_by_key(|mark| match mark {
+            DecoyMark::Prefix(p) => (hits(mark), true, p.len()),
+            DecoyMark::Suffix(s) => (hits(mark), false, s.len()),
+        })
+        .unwrap_or(DecoyMark::Prefix(String::new()))
 }
 
 /// Target-decoy q-values of a score ((D + 1) / T, decoys first at ties, monotone).
@@ -509,9 +535,9 @@ pub(crate) fn learn(t: &Pass2Table, extra: &[(String, Vec<f32>)], seed: u64) -> 
         row[k + 1] = t.prec_mz[i] as f32;
     });
     let target: Vec<bool> = t.decoy.iter().map(|d| !d).collect();
-    let prefix = decoy_prefix(t);
+    let mark = decoy_mark(t);
     let key: Vec<u64> = (0..n)
-        .map(|i| fold_key(&t.seq[i], &t.proteins[i], &prefix))
+        .map(|i| fold_key(&t.seq[i], &t.proteins[i], &mark))
         .collect();
     let learned = learned_score(&x, &names, &target, &key, seed);
     Learned { names, x, learned }
@@ -893,7 +919,7 @@ mod tests {
 
     #[test]
     fn fold_key_keeps_decoy_with_its_target() {
-        let p = "XXX_";
+        let p = &DecoyMark::Prefix("XXX_".into());
         let target = fold_key("PEPTIDEK", "P1", p);
         assert_eq!(target, fold_key("PEPTLDEK", "XXX_P1", p), "one-residue mutant decoy");
         assert_eq!(target, fold_key("EDITPEPK", "XXX_P1", p), "reversed decoy");
@@ -907,7 +933,7 @@ mod tests {
     }
 
     #[test]
-    fn decoy_prefix_is_read_from_the_accessions() {
+    fn the_decoy_mark_is_read_from_the_accessions() {
         let t = Pass2Table {
             spec_id: vec!["a".into(), "b".into(), "c".into(), "d".into()],
             run: vec![0; 4],
@@ -925,12 +951,12 @@ mod tests {
             features: Vec::new(),
             ..Default::default()
         };
-        assert_eq!(decoy_prefix(&t), "DECOY_");
+        assert_eq!(decoy_mark(&t), DecoyMark::Prefix("DECOY_".into()));
         let none = Pass2Table {
             decoy: vec![false; 4],
             ..t
         };
-        assert_eq!(decoy_prefix(&none), "");
+        assert_eq!(decoy_mark(&none), DecoyMark::Prefix(String::new()));
     }
 
     #[test]
@@ -947,7 +973,8 @@ mod tests {
             seq: vec!["PEPTIDEK".into(); 4],
             ..Default::default()
         };
-        let mark = decoy_prefix(&t);
+        let mark = decoy_mark(&t);
+        assert_eq!(mark, DecoyMark::Suffix("_rev".into()));
         let key: Vec<u64> = (0..4)
             .map(|i| fold_key(&t.seq[i], &t.proteins[i], &mark))
             .collect();

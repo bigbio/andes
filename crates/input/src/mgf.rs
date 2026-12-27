@@ -7,6 +7,8 @@ pub struct MgfReader<R: BufRead> {
     line_no: usize,
     buf: String,
     spectrum_index: usize,
+    /// The charge of the spectra that give none: the last `CHARGE=` outside a spectrum.
+    header_charge: Option<i32>,
     /// Set by an I/O error: the reader returns that error once, then ends, since a stream that
     /// failed (a truncated gzip member) fails the same way on every later read.
     failed: bool,
@@ -19,6 +21,7 @@ impl<R: BufRead> MgfReader<R> {
             line_no: 0,
             buf: String::new(),
             spectrum_index: 0,
+            header_charge: None,
             failed: false,
         }
     }
@@ -54,6 +57,26 @@ impl<R: BufRead> MgfReader<R> {
     fn line(&self) -> &str {
         self.buf.trim()
     }
+
+    /// Reads up to the next `BEGIN IONS`; `false` at end of input. Header parameters
+    /// (`NAME=value`, as `COM=` or `CHARGE=`) may come before it; any other line is an error.
+    fn next_begin_ions(&mut self) -> Result<bool, MgfParseError> {
+        while self.next_significant_line()? {
+            if self.line() == "BEGIN IONS" {
+                return Ok(true);
+            }
+            let Some((name, value)) = header_parameter(self.line()) else {
+                return Err(MgfParseError::ExpectedBeginIons {
+                    line: self.line_no,
+                    got: self.line().to_string(),
+                });
+            };
+            if name.eq_ignore_ascii_case("CHARGE") {
+                self.header_charge = known_charge(value, self.line_no)?;
+            }
+        }
+        Ok(false)
+    }
 }
 
 impl<R: BufRead> Iterator for MgfReader<R> {
@@ -63,17 +86,10 @@ impl<R: BufRead> Iterator for MgfReader<R> {
         if self.failed {
             return None;
         }
-        match self.next_significant_line() {
+        match self.next_begin_ions() {
             Ok(false) => return None,
             Ok(true) => {}
             Err(e) => return Some(Err(e)),
-        }
-
-        if self.line() != "BEGIN IONS" {
-            return Some(Err(MgfParseError::ExpectedBeginIons {
-                line: self.line_no,
-                got: self.line().to_string(),
-            }));
         }
 
         let begin_line_no = self.line_no;
@@ -82,7 +98,7 @@ impl<R: BufRead> Iterator for MgfReader<R> {
         let mut title = String::new();
         let mut precursor_mz: Option<f64> = None;
         let mut precursor_intensity: Option<f32> = None;
-        let mut precursor_charge: Option<i32> = None;
+        let mut precursor_charge = self.header_charge;
         let mut rt_seconds: Option<f64> = None;
         let mut scan: Option<i32> = None;
         let mut peaks: Vec<(f64, f32)> = Vec::new();
@@ -123,23 +139,9 @@ impl<R: BufRead> Iterator for MgfReader<R> {
                         }
                     }
                 } else if is("CHARGE") {
-                    match parse_charge(value) {
-                        Ok(z) => {
-                            precursor_charge = z
-                                .and_then(|z| model::spectrum::known_precursor_charge(i64::from(z)))
-                        }
-                        Err(ChargeError::Malformed) => {
-                            return Some(Err(MgfParseError::BadCharge {
-                                line: self.line_no,
-                                got: value.to_string(),
-                            }))
-                        }
-                        Err(ChargeError::Negative) => {
-                            return Some(Err(MgfParseError::NegativeCharge {
-                                line: self.line_no,
-                                got: value.to_string(),
-                            }))
-                        }
+                    match known_charge(value, self.line_no) {
+                        Ok(z) => precursor_charge = z,
+                        Err(e) => return Some(Err(e)),
                     }
                 } else if is("RTINSECONDS") {
                     rt_seconds = value.parse().ok();
@@ -186,6 +188,26 @@ impl<R: BufRead> Iterator for MgfReader<R> {
             peaks,
             ..Default::default()
         }))
+    }
+}
+
+/// The name and value of a `NAME=value` line; `None` for any other line.
+fn header_parameter(line: &str) -> Option<(&str, &str)> {
+    let (name, value) = line.split_once('=')?;
+    let named = !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    named.then(|| (name, value.trim()))
+}
+
+/// The charge a `CHARGE=` value gives, `None` when it leaves the charge open.
+fn known_charge(value: &str, line: usize) -> Result<Option<i32>, MgfParseError> {
+    let got = || value.to_string();
+    match parse_charge(value) {
+        Ok(z) => Ok(z.and_then(|z| model::spectrum::known_precursor_charge(i64::from(z)))),
+        Err(ChargeError::Malformed) => Err(MgfParseError::BadCharge { line, got: got() }),
+        Err(ChargeError::Negative) => Err(MgfParseError::NegativeCharge { line, got: got() }),
     }
 }
 
@@ -436,6 +458,54 @@ mod tests {
     fn several_charge_states_leave_the_charge_unknown() {
         let s = read_all("BEGIN IONS\nPEPMASS=500.5\nCHARGE=2+ and 3+\n100 1\nEND IONS\n");
         assert_eq!(s[0].precursor_charge, None);
+    }
+
+    #[test]
+    fn header_parameters_before_the_first_spectrum_are_not_errors() {
+        let s = read_all(
+            "COM=Project 7\nITOL=0.02\nITOLU=Da\nMASS=Monoisotopic\n_CUSTOM=a=b\n\n\
+             BEGIN IONS\nPEPMASS=500.5\n100 1\nEND IONS\n",
+        );
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].precursor_charge, None);
+        assert_eq!(s[0].scan, Some(1));
+    }
+
+    #[test]
+    fn the_header_charge_is_the_charge_of_spectra_without_their_own() {
+        let two = "BEGIN IONS\nPEPMASS=500.5\n100 1\nEND IONS\n\
+                   BEGIN IONS\nPEPMASS=500.5\nCHARGE=3+\n100 1\nEND IONS\n\
+                   BEGIN IONS\nPEPMASS=500.5\nCHARGE=2+ and 3+\n100 1\nEND IONS\n";
+        let charges = |header: &str| -> Vec<Option<i32>> {
+            read_all(&format!("{header}\n{two}"))
+                .iter()
+                .map(|s| s.precursor_charge)
+                .collect()
+        };
+        assert_eq!(charges("CHARGE=2+"), [Some(2), Some(3), None]);
+        assert_eq!(charges("CHARGE=2+ and 3+"), [None, Some(3), None]);
+    }
+
+    #[test]
+    fn a_negative_header_charge_is_an_error() {
+        let mgf = "CHARGE=2-\nBEGIN IONS\nPEPMASS=500.5\n100 1\nEND IONS\n";
+        let first = MgfReader::new(std::io::Cursor::new(mgf.as_bytes())).next();
+        assert!(
+            matches!(first, Some(Err(MgfParseError::NegativeCharge { line: 1, .. }))),
+            "{first:?}"
+        );
+    }
+
+    #[test]
+    fn a_line_between_spectra_that_is_no_parameter_is_an_error() {
+        for junk in ["junk", "=5", "100.0 2.0", "two words=5"] {
+            let mgf = format!("{junk}\nBEGIN IONS\nPEPMASS=500.5\n100 1\nEND IONS\n");
+            let first = MgfReader::new(std::io::Cursor::new(mgf.as_bytes())).next();
+            assert!(
+                matches!(first, Some(Err(MgfParseError::ExpectedBeginIons { line: 1, .. }))),
+                "{junk}: {first:?}"
+            );
+        }
     }
 
     #[test]

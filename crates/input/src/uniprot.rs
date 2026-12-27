@@ -343,19 +343,24 @@ impl UniProtEntry {
         out
     }
 
+    /// The 0-based positions of the canonical sequence that its variant features cover.
+    fn variant_positions(&self) -> Vec<usize> {
+        let len = self.sequence.len();
+        self.features
+            .iter()
+            .filter(|f| f.kind == "sequence variant" && self.on_canonical(f))
+            .filter_map(|f| f.location)
+            .flat_map(|(b, e)| (b as usize).saturating_sub(1)..(e as usize).min(len))
+            .collect()
+    }
+
     fn knockoff_variants(
         &self,
         real: &[Annotation],
         ko: KnockoffOptions,
         stats: &mut UniProtLoadStats,
     ) -> Vec<Annotation> {
-        let listed: Vec<usize> = self
-            .features
-            .iter()
-            .filter(|f| f.kind == "sequence variant" && self.on_canonical(f))
-            .filter_map(|f| f.location)
-            .flat_map(|(b, e)| (b as usize).saturating_sub(1)..e as usize)
-            .collect();
+        let listed = self.variant_positions();
         let (out, untested) =
             knockoff_annotations(&self.sequence, &self.accession, real, &listed, ko);
         stats.variants_without_knockoff += untested;

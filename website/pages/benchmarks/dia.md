@@ -11,9 +11,9 @@ DIA-NN, so the three tools are counted the same way.
 | DIA-NN | 2.2 with its own decoys on the PAIRLIB targets; OpenDIA arm E from OpenDIA's results |
 | Counted as | precursors (peptidoform, charge) of the PAIRLIB library, each scored by its best PSM |
 
-## Precursors at a true FDP of 1%
+## Precursors at an entrapment-estimated FDP of 1%
 
-![Precursors at an entrapment true FDP of 1%](../figures/dia_astral.svg)
+![Precursors at an entrapment-estimated FDP of 1%](../figures/dia_astral.svg)
 
 Each tool's precursors are ranked by its own score and counted up to an entrapment-estimated
 false discovery proportion of 1%, FDP = E (1 + 1/r) / N with r the entrapment-to-target ratio of
@@ -21,7 +21,7 @@ the library. This compares ranking quality at a matched true error, independent 
 tool calibrates its q-values. The andes bars are the mean of five Percolator seeds (42, 1, 2, 3,
 7); the error bars span the seeds.
 
-| | raw01 | raw02 | at 2% true FDP | nominal q ≤ 0.01 | its true FDP |
+| | raw01 | raw02 | at 2% entrapment-estimated FDP | nominal q ≤ 0.01 | its entrapment-estimated FDP |
 |---|---:|---:|---:|---:|---:|
 | andes `--dia` | 1,928 | 2,050 | 2,096 / 2,238 | 1,939 / 2,000 | 1.1% / 0.8% |
 | DIA-NN 2.2 | 2,067 | 2,301 | 2,522 / 2,543 | 2,361 / 2,322 | 1.4% / 1.0% |

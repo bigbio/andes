@@ -110,7 +110,9 @@ the [benchmark report](benchmarks/lfq.md#truth-designs).
 - Match between runs for reporter ions is opt-in (`--tmt --mbr`, hrMS2 only). On PXD014750 it adds
   3,636 transfers at `quant_q ≤ 0.01` (+1.8% rows) whose wrong-value rate is 0.05 points below that
   of the identified values (95% interval −0.56 to +0.51); MaxQuant's isobaric match between runs
-  transfers 7,499 cells at +1.53 points and SIMSI-Transfer 16,511 at +0.40.
+  transfers 7,499 cells at +1.53 points and SIMSI-Transfer 16,511 at +0.40. These andes figures are
+  from before `quant_q` counted wrong donor identities by decoy donors. That change accepts fewer
+  transfers at `quant_q ≤ 0.01`, and the wrong-value rates were not measured again.
 
 ## At scale
 

@@ -2,7 +2,7 @@
  "_provenance": "Astral, PSMs / distinct peptide sequences, three peptide-level shuffle databases (T/E 1.057) x Percolator seeds 42, 1 and 2; andes 42142e22, 2026-12-27, default 2 missed cleavages. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and website/benchmarks.json.",
  "rows": [
   {
-   "mode": "`--chimeric` (second and later peptides per spectrum), at an entrapment true FDP of 1%",
+   "mode": "`--chimeric` (second and later peptides per spectrum), at an entrapment-estimated FDP of 1%",
    "chart": "--chimeric",
    "andes": {
     "psms": [
@@ -27,8 +27,8 @@
   },
   {
    "mode": "chemistry stage, `--strategy` with `stages: [main, chemistry]` (PTM discovery, high-res only; formerly `--refine`), at `q ≤ 0.01`",
-   "andes": "50,474–50,741 / 29,917–30,092, true FDP 0.80–0.90% over all PSMs",
-   "without": "48,464–49,018 / 30,119–30,338, true FDP 0.85–1.00%"
+   "andes": "50,474–50,741 / 29,917–30,092, entrapment-estimated FDP 0.80–0.90% over all PSMs",
+   "without": "48,464–49,018 / 30,119–30,338, entrapment-estimated FDP 0.85–1.00%"
   }
  ]
 }

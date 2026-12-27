@@ -158,7 +158,7 @@ def test_training_resumes_from_its_checkpoint(tmp_path):
 
     first = train.train(args(20))
     assert first["steps"] == 20
-    saved = torch.load(tmp_path / "out" / "model.pt", map_location="cpu")
+    saved = torch.load(tmp_path / "out" / "model.pt", map_location="cpu", weights_only=True)
     assert saved["step"] == 20 and "optimizer" in saved
     again = train.train(args(40))
     assert again["steps"] == 40

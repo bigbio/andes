@@ -105,7 +105,7 @@ def main():
     if a.model_dir:
         cfg = json.load(open(os.path.join(a.model_dir, "train.json")))["config"]
         m = Ms2Cnn(cfg["emb"], cfg["ch"], cfg["dilations"], cfg["n_heads"], cfg["cond_emb"], cfg["film_hidden"])
-        m.load_state_dict(torch.load(os.path.join(a.model_dir, "model.pt"), map_location="cpu"))
+        m.load_state_dict(torch.load(os.path.join(a.model_dir, "model.pt"), map_location="cpu", weights_only=True))
     elif a.random:
         m = Ms2Cnn(a.emb, a.ch, a.dilations, a.n_heads, a.cond_emb, a.film_hidden)
         with torch.no_grad():

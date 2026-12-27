@@ -28,7 +28,7 @@ on:
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: benchmark
@@ -85,6 +85,7 @@ jobs:
           names = os.environ["DATASETS"].split()
           print("fetch=" + " ".join(sorted({ds[n]["fetch"] for n in names})))
           print("key=" + "-".join(sorted(names)))
+          print("names=" + " ".join(names))
           EOF
 
       # Hosted runners start empty: keep spectra and databases between runs (10 GB cache limit,
@@ -107,7 +108,33 @@ jobs:
             --out "$RUNNER_TEMP/new.jsonl" --workdir "$RUNNER_TEMP/ci-work" $DATASETS || echo "::warning::a dataset failed; recorded"
           cat "$RUNNER_TEMP/new.jsonl"
 
+      - name: Keep the results for the publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: ${{ runner.temp }}/new.jsonl
+          if-no-files-found: error
+
+    outputs:
+      datasets: ${{ steps.sets.outputs.names }}
+
+  publish:
+    name: Append to the benchmarks branch
+    needs: bench
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-results
+          path: ${{ runner.temp }}
+
       - name: Append to the benchmarks branch
+        env:
+          DATASETS: ${{ needs.bench.outputs.datasets }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

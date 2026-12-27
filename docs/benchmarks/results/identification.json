@@ -156,7 +156,7 @@
     "{{engines:andes.astral.psms}}",
     "Comet {{engines:comet.astral.psms}}¹",
     "🟢 well ahead",
-    "+67%"
+    "+67%, at nominal q"
    ],
    [
     "Astral HCD",
@@ -168,7 +168,7 @@
    ],
    [
     "Astral HCD",
-    "true FDP at 1%",
+    "entrapment-estimated FDP at 1%",
     "0.85–1.00%",
     "—",
     "🟢 on target",
@@ -180,11 +180,11 @@
     "15.8k–60.1k",
     "Comet 14.1k–50.8k",
     "🟢 ahead",
-    "+12% to +20% per run"
+    "+12% to +20% per run, at nominal q"
    ],
    [
     "timsTOF DDA-PASEF",
-    "PSMs at a true FDP of 1%",
+    "PSMs at an entrapment-estimated FDP of 1%",
     "16.1k–60.3k",
     "Comet 14.0k–49.5k",
     "🟢 ahead",
@@ -192,7 +192,7 @@
    ],
    [
     "timsTOF DDA-PASEF",
-    "true FDP at 1%",
+    "entrapment-estimated FDP at 1%",
     "0.77–0.99%",
     "Comet 1.14–1.31%",
     "🟢 on target",
@@ -212,15 +212,15 @@
     "{{engines:andes.tmt.psms}}",
     "Comet {{engines:comet.tmt.psms}}¹",
     "🟢 ahead",
-    "+32%"
+    "+32%, at nominal q"
    ],
    [
     "Phospho, PXD007653",
     "PSMs",
     "40,523–40,584",
-    "Comet 33,984¹ (at 1.77% true FDP)",
+    "Comet 33,984¹ (at 1.77% entrapment-estimated FDP)",
     "🟢 ahead",
-    "+19%, +13% with 1 missed cleavage as Comet; andes at 0.83–1.00% true FDP"
+    "+19% at nominal q, +13% with 1 missed cleavage as Comet; andes at 0.83–1.00% entrapment-estimated FDP"
    ],
    [
     "Low-res UPS1, PXD001819",
@@ -228,11 +228,11 @@
     "{{engines:andes.ups1.psms}}",
     "Java MS-GF+ {{engines:msgf.ups1.psms}}",
     "🟡 on par",
-    "+4% to +6%"
+    "+4% to +6%, at nominal q"
    ],
    [
     "Low-res UPS1",
-    "true FDP at 1%",
+    "entrapment-estimated FDP at 1%",
     "0.86–0.97%",
     "—",
     "🟢 on target",

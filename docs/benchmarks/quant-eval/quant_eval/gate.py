@@ -12,6 +12,9 @@ Criteria (pass / fail printed for each, exit status 1 when any fails):
   5 matched depth          at the matched true-error cut (matched.py) the candidate keeps >= 97 % of the baseline H arm's precursors and transferred rows
   6 cost                   CPU and RSS (median over the seeds of a set) of the candidate's finalize + extract not above the baseline's + 3 %; wall is informational
                            (single timings on shared nodes vary up to 2x between identical runs: repeat a failing cost cell in a controlled run before acting on it)
+A criterion with no data in any result fails, as does a result without one of the two builds, an empty results folder, and a
+comparison for which only one of the two builds has data. Sets that cannot measure a criterion (no masked run, no matched cut, no
+timing files) are listed under it.
 Held-out datasets: results flagged held_out are refused (never part of a gate or tuning run) unless --held-out-eval is given."""
 import argparse
 import glob
@@ -60,20 +63,25 @@ def de_cells(r, arm):
 
 
 def run(R, cand, base, wp_tol=0.0002, de_share=0.95, ups_tol=0):
-    res = {k: {"pass": True, "notes": []} for k in ("identified", "wrong_peak", "ups1_within2x", "de", "matched_depth", "cost")}
+    res = {k: {"pass": True, "notes": []} for k in ("builds", "identified", "wrong_peak", "ups1_within2x", "de", "matched_depth", "cost")}
+    measured, skipped = {"builds"}, []
 
     def fail(k, msg):
         res[k]["pass"] = False
         res[k]["notes"].append(msg)
 
-    de_total = de_ok = 0
+    de_total = de_ok = compared = 0
     for dn, S in R.items():
         for sd, r in S.items():
-            if cand not in r["builds"] or base not in r["builds"]:
-                continue
-            A = r["arms"]
             tag = f"{dn} s{sd}"
+            absent = [b for b in (cand, base) if b not in r["builds"]]
+            if absent:
+                fail("builds", f"{tag}: no build {', '.join(absent)} (builds: {', '.join(r['builds'])})")
+                continue
+            compared += 1
+            A = r["arms"]
             # 1
+            measured.add("identified")
             if A[cand]["ident_rows"] < A[base]["ident_rows"]:
                 fail("identified", f"{tag}: identified rows {A[cand]['ident_rows']} < {A[base]['ident_rows']}")
             ac, ab = g(r, "cell_accuracy", "arms", cand), g(r, "cell_accuracy", "arms", base)
@@ -83,30 +91,47 @@ def run(R, cand, base, wp_tol=0.0002, de_share=0.95, ups_tol=0):
                         fail("identified", f"{tag}: {k} {ac[k]:.2f} > {ab[k]:.2f}")
                 if ac.get("rep_sd_top") and ab.get("rep_sd_top") and ac["rep_sd_top"] > 1.02 * ab["rep_sd_top"]:
                     fail("identified", f"{tag}: top-decile replicate SD {ac['rep_sd_top']:.3f} > {ab['rep_sd_top']:.3f}")
+            else:
+                fail("identified", f"{tag}: no identified-cell accuracy for both builds")
             # 2
             wc, wb = g(r, "wrong_peak", cand), g(r, "wrong_peak", base)
             if wc and wb:
                 pc = min(wc, key=lambda x: abs(x["tau"] - 0.01))
                 pb = min(wb, key=lambda x: abs(x["tau"] - 0.01))
                 for lab, a, b in (("pooled", pc, pb), ("A", pc["A"], pb["A"]), ("B", pc["B"], pb["B"])):
+                    if not a["n"] and (b["n"] or lab == "pooled"):
+                        fail("wrong_peak", f"{tag} {lab}: the candidate has no labelled transfers")
+                        continue
+                    if lab == "pooled":
+                        measured.add("wrong_peak")
                     rc, rb = a["wrong"] / max(a["n"], 1), b["wrong"] / max(b["n"], 1)
                     if rc > rb + wp_tol:
                         fail("wrong_peak", f"{tag} {lab}: {100 * rc:.2f} % > {100 * rb:.2f} %")
+            elif wc or wb:
+                fail("wrong_peak", f"{tag}: masked wrong-peak curve of one build only")
+            else:
+                skipped.append(("wrong_peak", f"{tag}: no masked run, not compared"))
             # 3
+            is_ups = "UPS" in r.get("classes", [])
             uc, ub = g(A, cand + "_V", "ups_design"), g(A, base + "_V", "ups_design")
             if uc and ub:
+                measured.add("ups1_within2x")
                 for L, o in ub.items():
                     if uc.get(L, {}).get("t1.0", 0) < o["t1.0"] - ups_tol:
                         fail("ups1_within2x", f"{tag} level {L}: {uc.get(L, {}).get('t1.0', 0)} < {o['t1.0']}")
+            elif uc or ub or is_ups:
+                fail("ups1_within2x", f"{tag}: no UPS1 within-2x table for both builds")
             # 4
-            is_ups = "UPS" in r.get("classes", [])
             pairs = [(cand, base), (cand + "_V", base + "_V"), (cand + "_H", base + "_H")]
             if cand + "_M" in A:
                 pairs.append((cand + "_M", base + "_H"))
             for ca, ba in pairs:
                 if ca not in A or ba not in A:
+                    fail("de", f"{tag}: arm {ca if ca not in A else ba} is missing")
                     continue
                 dc, db = de_cells(r, ca), de_cells(r, ba)
+                if set(dc) != set(db):
+                    fail("de", f"{tag} {ca} vs {ba}: DE scored for one of the two arms only")
                 for k in dc:
                     if k in db:
                         v = verd(dc[k], db[k])
@@ -115,30 +140,41 @@ def run(R, cand, base, wp_tol=0.0002, de_share=0.95, ups_tol=0):
                         if v == "worse" and is_ups:
                             fail("de", f"{tag} {ca} vs {ba} {k}: worse ({dc[k][0]:,} / {dc[k][1]:.1f} vs {db[k][0]:,} / {db[k][1]:.1f})")
             # 5
-            if cand + "_M" in A:
+            if cand + "_M" in A and base + "_H" in A:
+                measured.add("matched_depth")
                 m, h = A[cand + "_M"], A[base + "_H"]
                 for k in ("precursors", "transfer_rows"):
                     if m[k] < 0.97 * h[k]:
                         fail("matched_depth", f"{tag}: {k} {m[k]:,} < 97 % of {h[k]:,}")
-            elif g(r, "matched_cuts", cand, "tau") is None:
-                if g(r, "wrong_peak", cand) or r.get("absence_curves"):
-                    fail("matched_depth", f"{tag}: candidate error above the baseline's at every cut")
-                else:
-                    res["matched_depth"]["notes"].append(f"{tag}: no masked run and no absence curve, no matched cut")
+            elif g(r, "matched_cuts", cand, "tau") is None and (g(r, "wrong_peak", cand) or r.get("absence_curves")):
+                fail("matched_depth", f"{tag}: candidate error above the baseline's at every cut")
+            else:
+                skipped.append(("matched_depth", f"{tag}: no matched cut, depth not compared"))
     # 6: cost, median over the seeds of each set (one finalize timing varies up to 2x between identical runs on shared nodes)
     for dn, S in R.items():
         cs = [(g(r, "cost", cand), g(r, "cost", base)) for r in S.values() if cand in r["builds"] and base in r["builds"]]
         cs = [(c, b) for c, b in cs if c and b and c["files"] and b["files"]]
         if not cs:
+            skipped.append(("cost", f"{dn}: no timing files, cost not compared"))
             continue
+        measured.add("cost")
         for k in ("cpu_s", "rss_gb"):
             mc, mb = float(np.median([c[k] for c, b in cs])), float(np.median([b[k] for c, b in cs]))
             if mc > 1.03 * mb:
                 fail("cost", f"{dn}: median {k} over {len(cs)} seed(s) {mc:.1f} > 1.03 x {mb:.1f}")
         res["cost"]["notes"].append(f"{dn}: wall median {np.median([c['wall_s'] for c, b in cs]):.0f} s vs {np.median([b['wall_s'] for c, b in cs]):.0f} s (informational)")
-    if de_total and de_ok / de_total < de_share:
-        fail("de", f"equal-or-better in {100 * de_ok / de_total:.1f} % of {de_total} cells (< {100 * de_share:.0f} %)")
-    res["de"]["notes"].append(f"{de_ok} of {de_total} cells equal or better")
+    if de_total:
+        measured.add("de")
+        if de_ok / de_total < de_share:
+            fail("de", f"equal-or-better in {100 * de_ok / de_total:.1f} % of {de_total} cells (< {100 * de_share:.0f} %)")
+        res["de"]["notes"].append(f"{de_ok} of {de_total} cells equal or better")
+    if not compared:
+        fail("builds", f"no result holds both {cand} and {base}")
+    for k in res:
+        if k not in measured:
+            fail(k, "no data in any result: not evaluated")
+    for k, note in skipped:
+        res[k]["notes"].append(note)
     return res
 
 
@@ -159,6 +195,9 @@ def main(argv=None):
         if j.get("held_out") and not a.held_out_eval:
             raise SystemExit(f"{f}: held-out dataset refused in a gate (explicit --held-out-eval mode required)")
         R.setdefault(j["suite_dataset"], {})[j["seed"]] = j
+    if not R:
+        print(f"FAIL  no suite result JSON (*_s*.json) in {a.results}")
+        sys.exit(1)
     res = run(R, a.candidate, a.baseline, a.wp_tol, ups_tol=a.ups_tol)
     if a.held_out_eval:
         print("HELD-OUT EVALUATION (not a tuning or gate run)")

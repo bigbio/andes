@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the andes binary for the desktop/server platforms and attaches each
-# archive to a GitHub Release. Triggered by pushing a `v*` tag
+# archive, with their SHA256SUMS, to a GitHub Release. Triggered by pushing a `v*` tag
 # (e.g. `git tag v0.1.0 && git push origin v0.1.0`).
 #
 # The mainstream targets (linux-x64, macOS x64 + arm64, windows-x64) are built
@@ -33,7 +33,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -169,9 +169,42 @@ jobs:
           Compress-Archive -Path $stage -DestinationPath "$stage.zip"
           "archive=$stage.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Upload archive to GitHub Release
+      - name: Keep the archive for the publish job
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.target }}
+          path: ${{ steps.stage_unix.outputs.archive || steps.stage_windows.outputs.archive }}
+          if-no-files-found: error
+
+  # The only job with a write token: it runs no build and no downloaded script.
+  publish:
+    name: Publish
+    needs: build
+    # As before, the targets that built are published when another one failed.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Collect the archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum andes-* > SHA256SUMS
+
+      - name: Extract version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload archives to GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: andes ${{ steps.version.outputs.VERSION }}
           generate_release_notes: true
-          files: ${{ steps.stage_unix.outputs.archive || steps.stage_windows.outputs.archive }}
+          fail_on_unmatched_files: true
+          files: dist/*

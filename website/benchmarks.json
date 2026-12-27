@@ -72,7 +72,7 @@
  },
  "wall_note": "Bars: midpoint of a reported range; cost only where both engines ran on the benchmark VM (andes UPS1 was measured on another host and is left out). andes cost is from build 2051616b, its PSM counts from 42142e22.",
  "true_fdp": {
-  "_note": "Entrapment-estimated true FDP at nominal 1%, range over Percolator seeds / database realisations (timsTOF: per-run means over six shuffle draws). Values as in docs/benchmarks section 2.1.",
+  "_note": "Entrapment-estimated FDP at nominal 1%, range over Percolator seeds / database realisations (timsTOF: per-run means over six shuffle draws). Values as in docs/benchmarks section 2.1.",
   "rows": [
    {
     "label": "Astral (peptide-level shuffle)",
@@ -337,7 +337,7 @@
   }
  },
  "dia_astral": {
-  "_note": "ProteoBench LFQ_Astral_DIA_15min_50ng raw01/raw02 with OpenDIA's PAIRLIB entrapment library and metric (docs/benchmarks/dia). Precursors at an entrapment true FDP of 1%. andes --dia --rescore --predict rt,ms2: mean of Percolator 3.7.1 seeds 42, 1, 2, 3, 7 (lo/hi: seed range), 2026-11-17. DIA-NN 2.2 (own decoys) and OpenDIA arm E from OpenDIA's RESULT.md.",
+  "_note": "ProteoBench LFQ_Astral_DIA_15min_50ng raw01/raw02 with OpenDIA's PAIRLIB entrapment library and metric (docs/benchmarks/dia). Precursors at an entrapment-estimated FDP of 1%. andes --dia --rescore --predict rt,ms2: mean of Percolator 3.7.1 seeds 42, 1, 2, 3, 7 (lo/hi: seed range), 2026-11-17. DIA-NN 2.2 (own decoys) and OpenDIA arm E from OpenDIA's RESULT.md.",
   "labels": [
    "andes --dia",
    "DIA-NN 2.2",

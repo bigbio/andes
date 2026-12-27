@@ -104,7 +104,7 @@ def main() -> None:
     p.add_argument("--out", required=True)
     args = p.parse_args()
     run = Path(args.run)
-    saved = torch.load(run / "model.pt", map_location="cpu")
+    saved = torch.load(run / "model.pt", map_location="cpu", weights_only=True)
     net = model.Novo(model.Config(**saved["config"]))
     net.load_state_dict(saved["state"])
     held = np.load(run / "valid.npz")

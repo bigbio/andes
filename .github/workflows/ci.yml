@@ -9,6 +9,9 @@ on:
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: short
@@ -73,6 +76,11 @@ jobs:
         # The native .wiff reader is behind the opt-in `sciex` feature, so the default
         # workspace build and test above do not compile it.
         run: cargo test --release -p input -p andes --features andes/sciex
+
+      - name: Bruker .d reader (timstof feature)
+        # The native .d reader is behind the opt-in `timstof` feature, which release builds
+        # turn on.
+        run: cargo test --release -p input -p andes --features andes/timstof
 
       - name: .NET 8 SDK (thermo feature)
         uses: actions/setup-dotnet@v4
@@ -144,11 +152,12 @@ jobs:
       - name: clippy (sciex feature)
         run: cargo clippy --locked --workspace --all-targets --features andes/sciex -- -D warnings
 
+      - name: clippy (timstof feature)
+        run: cargo clippy --locked --workspace --all-targets --features andes/timstof -- -D warnings
+
   benchmarks:
     name: Benchmarks (Python)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -175,6 +184,9 @@ jobs:
 
       - name: ProteoBench converter
         run: python3 -I docs/benchmarks/tests/test_proteobench_convert.py
+
+      - name: Training scripts read checkpoints as weights only
+        run: python3 -I scripts/test_weights.py
 
       - name: Truth-design smoke
         run: python3 tests/test_smoke.py

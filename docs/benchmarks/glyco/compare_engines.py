@@ -75,10 +75,10 @@ def parse_comp_andes(s):
     return (d['HexNAc'],d['Hex'],d['Fuc'],d['NeuAc'],d['NeuGc'])
 
 def parse_comp_pglyco2(s):
-    # pGlyco2 "Hex HexNAc Fuc NeuAc NeuGc" e.g. "6 2 0 0 0" (order confirmed by GlyMass)
+    # pGlyco2 "Hex HexNAc NeuAc NeuGc Fuc" e.g. "6 2 0 0 0" (order checked against GlyMass in make_truth.py)
     t=s.split()
     t=t+[0]*5
-    hex_,hn,f,a,g=[int(float(x)) for x in t[:5]]
+    hex_,hn,a,g,f=[int(float(x)) for x in t[:5]]
     return (hn,hex_,f,a,g)
 
 def acc(prot):

@@ -44,20 +44,22 @@ match-between-runs rows).
 <!-- BEGIN generated: identification-summary (docs/benchmarks/render.py) -->
 | data | metric | andes | other tool | verdict | note |
 |---|---|---:|---|---|---|
-| Astral HCD, PXD070049 | PSMs | 52,570 | Comet 31,435¹ | 🟢 well ahead | +67% |
+| Astral HCD, PXD070049 | PSMs | 52,570 | Comet 31,435¹ | 🟢 well ahead | +67%, at nominal q |
 | Astral HCD | wall time | 114–117 s | Comet 217 s¹ | 🟢 well ahead | 1.9x faster; andes at `2051616b` |
-| Astral HCD | true FDP at 1% | 0.85–1.00% | — | 🟢 on target | |
-| timsTOF DDA-PASEF, 4 runs | PSMs | 15.8k–60.1k | Comet 14.1k–50.8k | 🟢 ahead | +12% to +20% per run |
-| timsTOF DDA-PASEF | PSMs at a true FDP of 1% | 16.1k–60.3k | Comet 14.0k–49.5k | 🟢 ahead | +15% to +24% per run |
-| timsTOF DDA-PASEF | true FDP at 1% | 0.77–0.99% | Comet 1.14–1.31% | 🟢 on target | Comet above nominal |
+| Astral HCD | entrapment-estimated FDP at 1% | 0.85–1.00% | — | 🟢 on target | |
+| timsTOF DDA-PASEF, 4 runs | PSMs | 15.8k–60.1k | Comet 14.1k–50.8k | 🟢 ahead | +12% to +20% per run, at nominal q |
+| timsTOF DDA-PASEF | PSMs at an entrapment-estimated FDP of 1% | 16.1k–60.3k | Comet 14.0k–49.5k | 🟢 ahead | +15% to +24% per run |
+| timsTOF DDA-PASEF | entrapment-estimated FDP at 1% | 0.77–0.99% | Comet 1.14–1.31% | 🟢 on target | Comet above nominal |
 | timsTOF DDA-PASEF | wall time | 54–62 s | Comet 159–222 s | 🟢 well ahead | 3x faster; andes at `2ee76dd6` |
-| TMT low-res, PXD007683 | PSMs | 13,852 | Comet 10,504¹ | 🟢 ahead | +32% |
-| Phospho, PXD007653 | PSMs | 40,523–40,584 | Comet 33,984¹ (at 1.77% true FDP) | 🟢 ahead | +19%, +13% with 1 missed cleavage as Comet; andes at 0.83–1.00% true FDP |
-| Low-res UPS1, PXD001819 | PSMs | 16,489–16,807 | Java MS-GF+ 15,904 | 🟡 on par | +4% to +6% |
-| Low-res UPS1 | true FDP at 1% | 0.86–0.97% | — | 🟢 on target | |
+| TMT low-res, PXD007683 | PSMs | 13,852 | Comet 10,504¹ | 🟢 ahead | +32%, at nominal q |
+| Phospho, PXD007653 | PSMs | 40,523–40,584 | Comet 33,984¹ (at 1.77% entrapment-estimated FDP) | 🟢 ahead | +19% at nominal q, +13% with 1 missed cleavage as Comet; andes at 0.83–1.00% entrapment-estimated FDP |
+| Low-res UPS1, PXD001819 | PSMs | 16,489–16,807 | Java MS-GF+ 15,904 | 🟡 on par | +4% to +6%, at nominal q |
+| Low-res UPS1 | entrapment-estimated FDP at 1% | 0.86–0.97% | — | 🟢 on target | |
 | TMT high-res, PXD017803 | PSMs | 6,788–6,862 | — | ⚪ not compared | no other tool run |
 | Glyco, PXD005553 | reference glycoPSMs confirmed | 79–90% | pGlyco2, MSFragger-Glyco (references) | 🔴 behind | 10–21% of reference spectra missed |
 <!-- END generated: identification-summary -->
+
+The glyco row has no glycan-level error rate behind it: the decoys are peptide decoys only.
 
 **Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`; DE counts are the common-tested
 family, sign-aware, MBR on)
@@ -93,6 +95,8 @@ family, sign-aware, MBR on)
 | Large study, PXD042233 (500 runs) | precursors in ≥ 3 runs | 243,895 | | | ⚪ not compared | no other tool run |
 <!-- END generated: quantification-summary -->
 
+The glycopeptide rows have no glycan-level error rate behind them: the decoys are peptide decoys only.
+
 ProteoBench rows use the MaxQuant and FragPipe leaderboard submissions with the most precursors
 (MaxQuant 1.5.3.30 on QE, 2.6.7.0 on Astral; FragPipe 23.0); every other submission is in [Label-free quantification](lfq.md#proteobench).
 
@@ -110,11 +114,11 @@ Percolator seeds 42, 1 and 2; andes `42142e22`, 2026-12-27):
 <!-- BEGIN generated: opt-in (docs/benchmarks/render.py) -->
 | mode | andes | without the mode |
 |---|---|---|
-| `--chimeric` (second and later peptides per spectrum), at an entrapment true FDP of 1% | 93,276–95,167 / 35,652–36,284 | 48,865–49,730 / 30,292–30,740 |
-| chemistry stage, `--strategy` with `stages: [main, chemistry]` (PTM discovery, high-res only; formerly `--refine`), at `q ≤ 0.01` | 50,474–50,741 / 29,917–30,092, true FDP 0.80–0.90% over all PSMs | 48,464–49,018 / 30,119–30,338, true FDP 0.85–1.00% |
+| `--chimeric` (second and later peptides per spectrum), at an entrapment-estimated FDP of 1% | 93,276–95,167 / 35,652–36,284 | 48,865–49,730 / 30,292–30,740 |
+| chemistry stage, `--strategy` with `stages: [main, chemistry]` (PTM discovery, high-res only; formerly `--refine`), at `q ≤ 0.01` | 50,474–50,741 / 29,917–30,092, entrapment-estimated FDP 0.80–0.90% over all PSMs | 48,464–49,018 / 30,119–30,338, entrapment-estimated FDP 0.85–1.00% |
 <!-- END generated: opt-in -->
 
-![Chimeric mode on Astral, PSMs at a true FDP of 1%](https://andes.quantms.org/figures/chimeric.svg)
+![Chimeric mode on Astral, PSMs at an entrapment-estimated FDP of 1%](https://andes.quantms.org/figures/chimeric.svg)
 
 **Open (mass-offset) search** (`--open-search`, experimental), on the paper's simulated
 substitution design (Yu et al., *Nat. Commun.* 2020): one PXD001468 file, 8,555

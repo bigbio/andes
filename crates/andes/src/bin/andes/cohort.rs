@@ -614,7 +614,13 @@ fn resolve(
             (&fixed_mods, &variable_mods),
             problems,
         ),
-        Some(label) if kind == Kind::Tmt => Ok(crate::tag::on_amines(label)),
+        Some(label) if kind == Kind::Tmt => {
+            let variable = listed_mods(&variable_mods, sc.variable_mods.as_ref(), false)?;
+            match crate::tag::taken_site(label, &variable) {
+                Some(why) => Err(why),
+                None => Ok(crate::tag::on_amines(label)),
+            }
+        }
         _ => Ok(Vec::new()),
     });
     let mut mods = Mods {

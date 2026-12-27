@@ -522,7 +522,8 @@ impl ModParam {
             Some(other) => return Err(format!("`{MODS}` `{v}`: unknown PP= `{other}`")),
         };
         let targets = kv.get("TA").map_or("", String::as_str);
-        let sites = sites::read(position, targets, names.iter().find_map(|n| record(n)));
+        let unimod = names.iter().find_map(|n| record(n));
+        let mut sites = sites::read(position, targets, unimod);
         let unread = sites.unread.join("`, `");
         if sites.at.is_empty() {
             return Err(if unread.is_empty() {
@@ -530,6 +531,17 @@ impl ModParam {
             } else {
                 format!("`{MODS}` `{v}`: `{unread}` is neither one-letter residues nor a terminus")
             });
+        }
+        for (end, residues) in sites.at.iter_mut().filter(|(_, r)| r.is_empty()) {
+            if let Some(needed) = unimod.and_then(|u| sites::residues_it_needs(u, end)) {
+                if needed.is_empty() {
+                    return Err(format!(
+                        "`{MODS}` `{v}`: the modification removes more than some residues weigh; \
+                         name its residues in TA="
+                    ));
+                }
+                *residues = needed;
+            }
         }
         let mut notes = Vec::new();
         if !unread.is_empty() {

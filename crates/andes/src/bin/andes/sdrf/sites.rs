@@ -3,6 +3,7 @@
 
 use model::amino_acid::set::STANDARD_RESIDUES;
 use model::unimod::{SitePosition, UnimodMod};
+use model::AminoAcid;
 
 pub(super) const ANYWHERE: &str = "Anywhere";
 pub(super) const N_TERM: &str = "N-term";
@@ -84,6 +85,22 @@ pub(super) fn read(position: &'static str, targets: &str, record: Option<&Unimod
         }
     }
     sites
+}
+
+/// The residues UNIMOD gives `record` at the terminus `end`, when the modification removes more
+/// than some residue weighs (`Met-loss`) and so cannot be on any residue there; else `None`.
+pub(super) fn residues_it_needs(record: &UnimodMod, end: &str) -> Option<String> {
+    let mut standard = STANDARD_RESIDUES
+        .iter()
+        .filter_map(|&r| AminoAcid::standard(r));
+    if !standard.any(|aa| aa.mass + record.mono_mass <= 0.0) {
+        return None;
+    }
+    let at_end = record
+        .specificities
+        .iter()
+        .filter(|s| same_end(s.position, end) && s.site.len() == 1);
+    Some(at_end.map(|s| s.site.as_str()).collect())
 }
 
 fn add(at: &mut Vec<(&'static str, String)>, position: &'static str, residues: &str) {

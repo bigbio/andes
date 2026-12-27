@@ -8,9 +8,10 @@ change must follow see [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AG
 
 andes is a peptide identification and quantification engine for tandem mass spectra: database
 search, rescoring, protein inference with protein-level FDR, and label-free, isobaric and SILAC
-quantification. It is one Cargo workspace of twelve crates under `crates/` that builds one
-binary, `andes` (`crates/andes/src/bin/andes/main.rs`). The crates are libraries with one pipeline
-role each; the binary wires them together, owns the command line and is the only place that prints.
+quantification. It is one Cargo workspace of thirteen crates under `crates/` that builds one
+binary, `andes` (`crates/andes/src/bin/andes/main.rs`). Twelve are libraries with one pipeline
+role each; the binary wires them together, holds the algorithms listed in §3, owns the command line
+and is the only place that prints.
 There is no plug-in boundary: a change that spans stages is one change in one repository.
 
 ## 2. Pipeline map
@@ -38,10 +39,10 @@ Each stage and where it lives:
 | Features and learned scores | `crates/scoring` | `features/fragment.rs`, `gbdt.rs`, `rt.rs` |
 | PIN | `crates/output` | `pin.rs` |
 | Rescoring | `crates/rescore`, `crates/learn` | `run.rs`, `svm.rs`; `pep.rs`, `tdc.rs` |
-| Protein inference | `crates/output` | `protein_inference.rs` |
+| Protein inference | `crates/output` | `protein/inference.rs` |
 | Site localization (IPF) | `crates/search`, `crates/output`; the algorithm is in onsite (`onsite_core::ipf`) | `ipf.rs` (andes peptides to onsite), `output/src/ipf.rs` (fit, pooling, `ipf.tsv`) |
 | Quantification | `crates/quant` | `xic.rs`, `lfq.rs`, `envelope.rs`, `isobaric.rs`, `library.rs` |
-| Tables and views | `crates/output` | `qpx.rs`, `pg_parquet.rs`, `quant_out.rs` |
+| Tables and views | `crates/output` | `qpx.rs`, `protein/groups.rs`, `quantities.rs` |
 
 ## 3. Crates
 
@@ -57,9 +58,9 @@ Each stage and where it lives:
 | `crates/learn` | The shared modelling core of the target-decoy learners: memory budgets, feature stores, the normalised training matrix, fold maps, seeds, the cross-fit loop, target-decoy and k-decoy q-values, PEPs. | Know about PINs, spectra or a client's row metadata; it takes plain arrays and stores. |
 | `crates/rescore` | The Percolator algorithm run in process, writing Percolator's result files. | Read spectra or know the search internals; its input is a PIN. |
 | `crates/quant` | Chromatogram extraction, alignment, label-free and isobaric intensities, match-between-runs, normalisation. | Change an identification or its q-value. |
-| `crates/output` | PIN, Parquet and QPX writers, atomic writes, protein inference, provenance. | Compute scores; it serialises results other crates produce. |
+| `crates/output` | PIN, Parquet and QPX writers, atomic writes, provenance; also the statistics after the search: protein inference and protein-level FDR, knockoff, class, offset-group and site FDR, the IPF fit and the calls into rescoring. It depends on `search`, `quant` and `rescore`. | Retrieve candidates or score them against spectra. |
 | `crates/model-train` | Offline training of the learned models and their stores. | Run during a search. |
-| `crates/andes` | The binary: command line, configuration, SDRF and cohort handling, orchestration of the stages. | Hold algorithms that another crate could own. |
+| `crates/andes` | The binary: command line, configuration, SDRF and cohort handling, orchestration of the stages; also DIA scoring, quantification match-between-runs and finalize, and cross-link rescoring and quantification. | Be depended on: it has no library target, so its integration tests run the executable. |
 
 Library crates never print: they return values or errors, and the binary reports through the
 `log` crate (`crates/andes/src/bin/andes/logging.rs`, rules in
@@ -94,16 +95,16 @@ library crates and binary alike.
    `isobaric.rs`) and normalises (`normalize.rs`). The staged form is the `andes quant`
    subcommand (`crates/andes/src/bin/andes/quant.rs` and its `quant/` modules).
 9. **Write.** `output::write_qpx` and `write_pg_parquet` write the views; the quantification
-   tables come from `quant_out.rs`.
+   tables come from `crates/output/src/quantities.rs`.
 10. **Report.** `output::report` (`crates/output/src/report.rs`) renders the run report into
     `<stem>.statistics.log` and its Parquet twin; the binary's `report` module
     (`crates/andes/src/bin/andes/report.rs`) times the stages, hashes the inputs and builds it.
 
 The binary's subcommands live in `crates/andes/src/bin/andes/`: the default search
-(`search.rs`), `quant` (`quant_cmd.rs`), `cohort` (`cohort_cmd.rs`), `inference`
-(`inference_cmd.rs`), `rescore`, and the training commands (`train.rs`, `train_intensity.rs`).
-DIA has its own modules there (`dia.rs`, `dia_score.rs`, `dia_xrun.rs` and related); cross-linking
-runs through `xl_run.rs`, `xl_fdr.rs`; glyco through `glyco_run.rs`.
+(`search.rs`), `quant` (`quant.rs`), `cohort` (`cohort.rs`), `inference`
+(`inference.rs`), `rescore`, and the training commands (`train.rs`, `train/intensity.rs`).
+DIA has its own modules there (`dia.rs`, `dia/score.rs`, `dia/study.rs` and related); cross-linking
+runs through `xl.rs`, `xl/fdr.rs`; glyco through `glyco.rs`.
 
 ## 5. Where do I add
 
@@ -120,7 +121,7 @@ runs through `xl_run.rs`, `xl_fdr.rs`; glyco through `glyco_run.rs`.
   ([`docs/dev/cli-flags-not-env-vars.md`](docs/dev/cli-flags-not-env-vars.md),
   [`docs/dev/parameters-and-constants.md`](docs/dev/parameters-and-constants.md)).
 - **An output column.** In the writer of that table in `crates/output/src/` (for example
-  `qpx.rs` or `quant_out.rs`), raise the table's schema version in its `TableVersion`
+  `qpx.rs` or `quantities.rs`), raise the table's schema version in its `TableVersion`
   (`crates/output/src/versioned.rs`), and update the end-to-end test that reads it
   (`crates/andes/tests/qpx_output_end_to_end.rs`).
 - **A model.** Training code in `crates/model-train`, inference in `crates/scoring` or
@@ -136,7 +137,7 @@ runs through `xl_run.rs`, `xl_fdr.rs`; glyco through `glyco_run.rs`.
 | PIN | `crates/output/src/pin.rs` | Tab-separated, the rescoring input; one file per search. |
 | Rescoring results | `crates/rescore/src/write.rs` | Percolator-format PSM and decoy result files. |
 | QPX `psms`, `proteins`, `search_params`, `protein_groups` | `crates/output/src/qpx.rs` | Parquet files written to the output directory. `protein_groups` is a schema-only placeholder; real protein groups come from `crates/output/src/protein/groups.rs`. |
-| Protein groups | `crates/output/src/protein/groups.rs`, `protein_inference.rs` | `pg_schema()` defines the columns. |
+| Protein groups | `crates/output/src/protein/groups.rs`, `crates/output/src/protein/inference.rs` | `pg_schema()` defines the columns. |
 | Quantification tables | `crates/output/src/quantities.rs` | LFQ, TMT and label tables, each with its own schema key. |
 | Match-between-runs library and alignment | `crates/output/src/library.rs` | `library.parquet` and `alignment.parquet`. |
 | TMT study table | `crates/output/src/tmt.rs` | Study-level isobaric table. |
@@ -162,7 +163,7 @@ New intermediate and output files are Parquet; PIN and Percolator files are the 
   `glyco_golden.rs` and `precursor_cal_bit_identical.rs`. A golden changes only with a stated
   reason in the PR.
 - **Structure tests and ratchets** are in `crates/andes/tests/structure.rs`. They check the
-  contributor rules, the absence of site identifiers, file size, `unwrap` and `expect` counts
+  contributor rules, that the source files named here and in `DOCS.md` exist, the absence of site identifiers, file size, `unwrap` and `expect` counts
   and module docs. The baselines are `crates/andes/tests/ratchets/file_lines.tsv`,
   `unwrap_expect.tsv` and `module_docs.tsv`; a count may fall, and a baseline is never raised.
 - **Benchmarks** and how to report a change in results are in

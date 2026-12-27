@@ -14,6 +14,13 @@ fn accepted_path(pin: &Path, fdr: f64) -> PathBuf {
     pin.with_extension(format!("q{}.tsv", fdr.to_string().replace('.', "p")))
 }
 
+/// The rescored PSMs of a glycopeptide search by SpecId.
+#[derive(Default)]
+pub(crate) struct Rescored {
+    pub(crate) targets: HashMap<String, PercolatorPsm>,
+    pub(crate) decoys: HashMap<String, PercolatorPsm>,
+}
+
 /// Whether `pin` holds a row below its header.
 fn has_rows(pin: &Path) -> std::io::Result<bool> {
     let mut rows = std::io::BufReader::new(std::fs::File::open(pin)?).lines();
@@ -22,9 +29,9 @@ fn has_rows(pin: &Path) -> std::io::Result<bool> {
 }
 
 /// Rescores `pin` in process and writes its target PSMs at `--psm-fdr`; returns every rescored
-/// target PSM by SpecId. A PIN without PSMs gives an empty table and a warning. It trains at
-/// 5 %: a glycopeptide search has too few positives at 1 % for a stable fit.
-pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, PercolatorPsm>, String> {
+/// PSM. A PIN without PSMs gives an empty table and a warning. It trains at 5 %: a glycopeptide
+/// search has too few positives at 1 % for a stable fit.
+pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<Rescored, String> {
     let fdr = cli.psm_fdr();
     let path = accepted_path(pin, fdr);
     if !has_rows(pin).map_err(|e| format!("reading {}: {e}", pin.display()))? {
@@ -35,7 +42,7 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, Percolato
         );
         crate::search::write_filtered_tsv(&path, &[], None)
             .map_err(|e| crate::search::unwritten(&path, e))?;
-        return Ok(HashMap::new());
+        return Ok(Rescored::default());
     }
     let scratch = crate::cli::dir_or_output_dir(cli.temp_dir.as_deref(), pin);
     let memory = crate::search::engine_memory(cli, &scratch).map_err(|e| e.to_string())?;
@@ -49,6 +56,11 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, Percolato
     let extra = output::percolator_args_with_threads(&args, cli.threads);
     let (targets, _) = output::run_percolator_with_decoys(&memory, pin, &extra)
         .map_err(|e| format!("rescoring {}: {e}", pin.display()))?;
+    let decoy_path = output::decoy_results_path(pin);
+    let decoys = std::fs::read_to_string(&decoy_path)
+        .map_err(|e| format!("{}: {e}", decoy_path.display()))?;
+    let decoys =
+        output::parse_psm_results(&decoys).map_err(|e| format!("{}: {e}", decoy_path.display()))?;
 
     let mut accepted: Vec<&PercolatorPsm> = targets.values().filter(|p| p.q_value <= fdr).collect();
     accepted.sort_by(|a, b| a.report_cmp(b));
@@ -60,7 +72,7 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, Percolato
         path.display(),
         accepted.len()
     );
-    Ok(targets)
+    Ok(Rescored { targets, decoys })
 }
 
 #[cfg(test)]
@@ -101,7 +113,13 @@ mod tests {
             .args;
 
         let rescored = rescore(&cli, &pin).unwrap();
-        assert_eq!(rescored.len(), 600);
+        assert_eq!(rescored.targets.len(), 600);
+        let decoys = &rescored.decoys;
+        assert_eq!(decoys.len(), 300);
+        assert!(decoys
+            .values()
+            .all(|p| p.psm_id[1..].parse::<usize>().is_ok_and(|i| i >= 600)));
+        assert!(decoys.values().filter(|p| p.q_value <= 0.01).count() <= 4);
 
         let table = std::fs::read_to_string(dir.path().join("run.glyco.q0p01.tsv")).unwrap();
         let ids: Vec<usize> = table
@@ -112,10 +130,8 @@ mod tests {
         assert!(ids.iter().all(|&i| i < 600), "a decoy is in the table");
         assert_eq!(ids.iter().filter(|&&i| i < 300).count(), 300);
         assert!(ids.len() <= 304, "{} PSMs at 1 %", ids.len());
-        assert_eq!(
-            ids.len(),
-            rescored.values().filter(|p| p.q_value <= 0.01).count()
-        );
+        let at_cut = rescored.targets.values().filter(|p| p.q_value <= 0.01);
+        assert_eq!(ids.len(), at_cut.count());
     }
 
     #[test]
@@ -130,7 +146,8 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
             .args;
 
-        assert!(rescore(&cli, &pin).unwrap().is_empty());
+        let rescored = rescore(&cli, &pin).unwrap();
+        assert!(rescored.targets.is_empty() && rescored.decoys.is_empty());
         let table = std::fs::read_to_string(&table).unwrap();
         assert_eq!(table.lines().count(), 1, "{table}");
         assert!(table.starts_with("PSMId\t"), "{table}");

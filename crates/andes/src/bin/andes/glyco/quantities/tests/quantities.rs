@@ -1,6 +1,9 @@
 //! Tests of glycopeptide quantification.
 
-use super::mbr::{build_transfers, fit_rt_map, Alignment, MBR_MIN_ANCHORS, MBR_MIN_WINDOW_S};
+use super::mbr::{
+    build_transfers, fit_rt_map, keep_confident_donors, Alignment, MBR_MIN_ANCHORS,
+    MBR_MIN_WINDOW_S,
+};
 use super::measure::{extracted_envelope, measure_identified};
 use super::tables::{composition_label, output_path, write_rollup_tables};
 use glyco::glycan::db::GlycanComp;
@@ -8,18 +11,17 @@ use glyco::glycan::db::GlycanComp;
 use super::*;
 
 #[test]
-fn the_extracted_envelope_starts_at_the_isotope_offset() {
+fn the_extracted_envelope_starts_at_the_monoisotopic_peak() {
     let full = Formula::averagine(3000.0).envelope(ENVELOPE_ISOTOPES);
-    let mono = extracted_envelope(&full, 0);
-    let m2 = extracted_envelope(&full, 2);
-    assert!(m2[0] > mono[0], "{mono:?} {m2:?}");
-    assert!((m2.iter().sum::<f64>() - 1.0).abs() < 1e-9);
-    assert!(m2.len() <= MAX_ISOTOPES && m2.len() >= MIN_ISOTOPES);
+    let env = extracted_envelope(&full);
+    assert!((env[1] / env[0] - full[1] / full[0]).abs() < 1e-9);
+    assert!((env.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+    assert!(env.len() <= MAX_ISOTOPES && env.len() >= MIN_ISOTOPES);
 }
 
 #[test]
-fn an_offset_past_the_envelope_is_a_single_isotope() {
-    assert_eq!(extracted_envelope(&[0.5, 0.5], 9), vec![1.0]);
+fn an_empty_envelope_is_a_single_isotope() {
+    assert_eq!(extracted_envelope(&[]), vec![1.0]);
 }
 
 #[test]
@@ -27,8 +29,8 @@ fn a_large_glycopeptide_extracts_more_isotopes_than_a_peptide() {
     let peptide = Formula::peptide(b"PEPTIDEK".iter().map(|&r| (r, 0.0)));
     let mut glyco = Formula::peptide(b"IGNTTNA".iter().map(|&r| (r, 0.0)));
     glyco.add(Formula::glycan(8, 2, 0, 0, 0));
-    let a = extracted_envelope(&peptide.envelope(ENVELOPE_ISOTOPES), 0);
-    let b = extracted_envelope(&glyco.envelope(ENVELOPE_ISOTOPES), 0);
+    let a = extracted_envelope(&peptide.envelope(ENVELOPE_ISOTOPES));
+    let b = extracted_envelope(&glyco.envelope(ENVELOPE_ISOTOPES));
     assert!(b.len() >= a.len(), "{} vs {}", a.len(), b.len());
     assert!(b.len() > 4, "a 2 kDa glycopeptide needs more than 4: {b:?}");
 }
@@ -51,7 +53,7 @@ fn output_paths_sit_beside_the_pin() {
     assert_eq!(p, PathBuf::from("/d/run.glyco.quant.tsv"));
 }
 
-fn settings() -> Settings {
+pub(super) fn settings() -> Settings {
     Settings {
         params: LfqParams::default(),
         psm_fdr: 0.01,
@@ -62,7 +64,7 @@ fn settings() -> Settings {
     }
 }
 
-fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
+pub(super) fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
     let mut f = Formula::peptide(b"IGNTTNA".iter().map(|&r| (r, 0.0)));
     f.add(Formula::glycan(8, 2, 0, 0, 0));
     Target {
@@ -72,6 +74,7 @@ fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
         scan: 1,
         evidence: Evidence::Identified,
         id_q: Some(0.001),
+        id_score: 1.0,
         window_s: 60.0,
         peptide: "K.IGNTTNA.-".into(),
         glycan: "HexNAc2Hex8Fuc0NeuAc0NeuGc0".into(),
@@ -84,9 +87,11 @@ fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
         theo_mz: mono_mz,
         ppm: 0.0,
         anchor_rt,
-        envelope: extracted_envelope(&f.envelope(ENVELOPE_ISOTOPES), 0),
+        faims_cv: None,
+        envelope: extracted_envelope(&f.envelope(ENVELOPE_ISOTOPES)),
         search_s: 0.0,
         donor: None,
+        identity_decoy: false,
     }
 }
 
@@ -126,21 +131,6 @@ fn measures_a_synthetic_glycopeptide_envelope() {
     let expected = 1e6 * 4.0 * (2.0 * std::f64::consts::PI).sqrt();
     assert!((f.area / expected - 1.0).abs() < 0.03, "{f:?}");
     assert!(m.decoy.is_none(), "{:?}", m.decoy);
-}
-
-#[test]
-fn an_isotope_offset_extracts_the_observed_peak() {
-    let mut t = target(800.0, 2, 97.0);
-    t.mono_mz += ISOTOPE / 2.0;
-    t.isotope_offset = 1;
-    let mut f = Formula::peptide(b"IGNTTNA".iter().map(|&r| (r, 0.0)));
-    f.add(Formula::glycan(8, 2, 0, 0, 0));
-    t.envelope = extracted_envelope(&f.envelope(ENVELOPE_ISOTOPES), 1);
-    let index = synthetic_run(&t);
-    let m = measure_identified(&index, &t, &LfqParams::default());
-    let f = m.feature.as_ref().expect("feature");
-    assert!((f.apex_rt - 100.0).abs() <= 1.0, "{f:?}");
-    assert!(f.cosine > 0.99, "{f:?}");
 }
 
 fn synthetic_run_mono_only(t: &Target) -> quant::ms1::Ms1RunIndex {
@@ -202,6 +192,25 @@ fn row(t: Target, area: f64, score: f32, q: f64) -> FeatureRow {
         match_score: None,
         decoy_match: None,
     }
+}
+
+#[test]
+fn a_transfer_below_the_least_envelope_cosine_is_not_accepted() {
+    let settings = settings();
+    let mut transfer = target(800.0, 2, 100.0);
+    transfer.evidence = Evidence::Transferred;
+    let measured = |cosine: f32| Measurement {
+        feature: Some(feature(100.0, cosine)),
+        decoy: None,
+        match_score: Some(0.9),
+        decoy_match: Some(0.1),
+    };
+    let mut quantified = vec![measured(0.99); 40];
+    quantified.push(measured(settings.params.min_cosine - 0.1));
+    let mut rows = feature_rows(vec![transfer; 41], quantified, &settings);
+    assign_qvalues(&mut rows, &settings);
+    assert!(rows[..40].iter().all(|r| accepted(r, &settings)));
+    assert!(!accepted(&rows[40], &settings), "{:?}", rows[40].score);
 }
 
 fn read(path: &Path) -> Vec<Vec<String>> {
@@ -528,7 +537,7 @@ fn without_an_identification_the_tables_of_an_earlier_run_are_replaced() {
     }
 }
 
-fn psm(spec_id: &str, q_value: f64) -> (String, output::PercolatorPsm) {
+pub(super) fn psm(spec_id: &str, q_value: f64) -> (String, output::PercolatorPsm) {
     let psm = output::PercolatorPsm {
         psm_id: spec_id.into(),
         q_value,
@@ -549,10 +558,152 @@ fn only_glycopeptides_identified_at_the_psm_fdr_are_quantified() {
         t.id_q = None;
         t
     };
-    let targets = ["good", "at_the_cut", "bad", "not_rescored"].map(named);
-    let rescored: std::collections::HashMap<String, output::PercolatorPsm> =
-        [psm("good", 0.001), psm("at_the_cut", 0.01), psm("bad", 0.02)].into();
-    let kept = keep_identified(targets.into(), &rescored, 0.01);
+    let mut targets = ["good", "at_the_cut", "bad", "not_rescored"]
+        .map(named)
+        .to_vec();
+    for spec_id in ["good_decoy", "bad_decoy"] {
+        let mut decoy = named(spec_id);
+        decoy.identity_decoy = true;
+        targets.push(decoy);
+    }
+    let rescored = Rescored {
+        targets: [
+            psm("good", 0.001),
+            psm("at_the_cut", 0.01),
+            psm("bad", 0.02),
+        ]
+        .into(),
+        decoys: [psm("good_decoy", 0.005), psm("bad_decoy", 0.02)].into(),
+    };
+    let kept = keep_identified(targets, &rescored, 0.01);
     let kept: Vec<_> = kept.iter().map(|t| (t.spec_id.as_str(), t.id_q)).collect();
-    assert_eq!(kept, [("good", Some(0.001)), ("at_the_cut", Some(0.01))]);
+    assert_eq!(
+        kept,
+        [
+            ("good", Some(0.001)),
+            ("at_the_cut", Some(0.01)),
+            ("good_decoy", Some(0.005))
+        ]
+    );
+}
+
+#[test]
+fn decoy_glycopeptides_take_the_steps_of_a_donor_and_align_no_runs() {
+    let study = |n_decoys: usize| {
+        let mut rows = Vec::new();
+        for k in 0..MBR_MIN_ANCHORS + n_decoys {
+            let is_decoy = k >= MBR_MIN_ANCHORS;
+            let rt = 100.0 + 2.0 * k as f64;
+            let shift = if is_decoy { 40.0 } else { 5.0 };
+            for (run_idx, run, rt) in [(0, "r1", rt), (1, "r2", rt + shift)] {
+                let mut anchor = identified_row(k, run_idx, run, rt, 0.01, 10.0);
+                anchor.target.identity_decoy = is_decoy;
+                rows.push(anchor);
+            }
+            let mut donor = identified_row(1000 + k, 0, "r1", rt, 0.01, 10.0);
+            donor.target.identity_decoy = is_decoy;
+            rows.push(donor);
+        }
+        let settings = settings();
+        let alignment = Alignment::build(&rows, &["r1", "r2"], &settings);
+        let (transfers, counts) = build_transfers(&rows, &["r1", "r2"], &settings, &alignment);
+        (alignment.maps, transfers, counts)
+    };
+    let (maps, transfers, counts) = study(0);
+    let (with_maps, with_transfers, with_counts) = study(20);
+    assert_eq!(with_maps, maps);
+    assert_eq!(with_counts, counts);
+    assert_eq!(counts.candidates, transfers.len());
+    let decoys = with_transfers.iter().filter(|t| t.identity_decoy).count();
+    assert_eq!((decoys, with_transfers.len()), (20, transfers.len() + 20));
+}
+
+#[test]
+fn a_donor_is_ranked_by_the_best_psm_of_its_glycopeptide_in_any_run() {
+    let row = |key: usize, run_idx: usize, id_score: f64, is_decoy: bool| {
+        let mut row = identified_row(key, run_idx, "r", 100.0, 0.01, 10.0);
+        row.target.id_score = id_score;
+        row.target.identity_decoy = is_decoy;
+        row
+    };
+    let mut rows: Vec<FeatureRow> = (0..100).map(|k| row(k, 0, 5.0, false)).collect();
+    rows.push(row(100, 0, 1.0, false));
+    rows.push(row(101, 0, 1.0, false));
+    rows.push(row(200, 0, 2.0, true));
+    rows.push(row(201, 0, 2.0, true));
+    let transfers: Vec<Target> = rows.iter().map(|r| r.target.clone()).collect();
+    let kept = |rows: &[FeatureRow], fdr: f64| {
+        let kept = keep_confident_donors(transfers.clone(), rows, fdr);
+        let decoys = kept.iter().filter(|t| t.identity_decoy).count();
+        (kept.len() - decoys, decoys)
+    };
+    assert_eq!(kept(&rows, 0.01), (100, 0));
+    assert_eq!(kept(&rows, 0.02), (102, 2));
+    rows.push(row(101, 1, 4.0, false));
+    assert_eq!(kept(&rows, 0.01), (101, 0));
+}
+
+#[test]
+fn a_transferred_decoy_counts_only_where_it_beats_its_own_twin() {
+    let settings = settings();
+    let lowest_q = |decoy_score: f32| {
+        let mut transfer = target(800.0, 2, 100.0);
+        transfer.evidence = Evidence::Transferred;
+        let mut decoy = transfer.clone();
+        decoy.identity_decoy = true;
+        let measured = |score: f32| Measurement {
+            feature: Some(feature(100.0, 0.99)),
+            decoy: Some(feature(100.0, 0.99)),
+            match_score: Some(score),
+            decoy_match: Some(0.5),
+        };
+        let mut targets = vec![transfer; 100];
+        targets.extend(vec![decoy; 4]);
+        let mut quantified = vec![measured(0.9); 100];
+        quantified.extend(vec![measured(decoy_score); 4]);
+        let mut rows = feature_rows(targets, quantified, &settings);
+        let at_cut = assign_qvalues(&mut rows, &settings);
+        assert!(rows[100..].iter().all(|r| r.q.is_none()));
+        (rows[0].q, at_cut)
+    };
+    assert_eq!(lowest_q(0.95), (Some(0.05), 4));
+    assert_eq!(lowest_q(0.4), (Some(0.01), 0));
+}
+
+#[test]
+fn the_rt_maps_are_the_same_every_time_they_are_fitted() {
+    let mut rows = Vec::new();
+    let mut key = 0;
+    for (apex_rt, n) in [(1000.0, 8), (1100.0, 24), (1200.0, 28)] {
+        for k in 0..n {
+            let offset = k as f64 - n as f64 / 2.0;
+            rows.push(identified_row(key, 0, "r1", apex_rt + offset, 0.01, 10.0));
+            rows.push(identified_row(key, 1, "r2", apex_rt, 0.01, 10.0));
+            key += 1;
+        }
+    }
+    let settings = settings();
+    let maps = || Alignment::build(&rows, &["r1", "r2"], &settings).maps;
+    let first = maps();
+    assert!(first[1].is_some(), "the runs have no RT map");
+    for _ in 0..20 {
+        assert_eq!(maps(), first);
+    }
+}
+
+#[test]
+fn the_summed_area_is_the_same_every_time_it_is_summed() {
+    let rows: Vec<FeatureRow> = (2..14_u8)
+        .map(|z| row(target(800.0, z, 97.0), 1e10 / f64::from(z), 0.9, 0.001))
+        .collect();
+    let table = || {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = dir.path().join("run.glyco.pin");
+        write_rollup_tables(&pin, &rows, &["r1"], &settings()).unwrap();
+        std::fs::read_to_string(dir.path().join("run.glyco.quant.tsv")).unwrap()
+    };
+    let first = table();
+    for _ in 0..20 {
+        assert_eq!(table(), first);
+    }
 }

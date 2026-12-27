@@ -671,6 +671,36 @@ impl GlycoScan<'_, '_, '_> {
         }
     }
 
+    /// `slot` and one candidate for each further protein that holds the same glycopeptide: the
+    /// same peptidoform with I and L alike, glycosylated at the same residue.
+    fn shared_candidates(&self, slot: usize) -> crate::psm::CandidateIdxs {
+        let candidates = self.ctx.candidates;
+        let cand = &candidates[slot];
+        let key = crate::engine::competitor_key(&cand.peptide);
+        let site = glyco_site_for(&cand.peptide, self.ctx.core);
+        let mut shared: crate::psm::CandidateIdxs = smallvec::smallvec![slot as u32];
+        let same_mass = backbone_candidates(
+            self.ctx.mass_order,
+            candidates,
+            cand.peptide.mass() - H2O,
+            (0.0, 0.0),
+        );
+        for other in same_mass {
+            let c = &candidates[other];
+            let listed = shared
+                .iter()
+                .any(|&i| candidates[i as usize].protein_index == c.protein_index);
+            if !listed
+                && c.is_decoy == cand.is_decoy
+                && crate::engine::competitor_key(&c.peptide) == key
+                && glyco_site_for(&c.peptide, self.ctx.core) == site
+            {
+                shared.push(other as u32);
+            }
+        }
+        shared
+    }
+
     pub(super) fn full_hit(&self, w: CheapWinner, spread: &WinnerSpread) -> FullGlycoPsm {
         let ctx = self.ctx;
         let spec_idx = self.spec_idx;
@@ -745,7 +775,7 @@ impl GlycoScan<'_, '_, '_> {
         };
         let psm = PsmMatch {
             spectrum_idx: spec_idx,
-            candidate_idxs: smallvec::smallvec![w.cand_slot as u32],
+            candidate_idxs: self.shared_candidates(w.cand_slot),
             charge_used: w.z,
             mass_error_ppm,
             score: w.score,

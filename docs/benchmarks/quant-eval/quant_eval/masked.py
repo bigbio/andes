@@ -5,19 +5,22 @@ Inputs (all produced by andes, nothing is searched here):
   masked quant dir of the run in which 5 % of the identified (precursor, run) pairs were masked (their PSMs removed from the library), same files
   pairs  mask_pairs.parquet (columns precursor, run): the masked pairs
   fin    finalize parquet of the masked quant dir
-A masked pair that finalize transfers again is a labelled fit when the full run also has a fit of it. The transfer picked the wrong peak
+A masked pair that finalize transfers again is a labelled fit when the full run also has a fit of it with MS1 support (`llr` above zero); a fit
+without support gives no apex to compare with, as in andes's own pseudo-transfer comparison, and such pairs are counted on stderr. The transfer picked the wrong peak
 when its apex differs from the full run's identified apex by more than the identified fit's peak width (|t0 masked - t0 full| > w).
 Level A = the transfer carries MS2 evidence (>= 4 matched fragments, angle >= 0.6), level B = MS1 only.
 
 `wrong_curve` returns, for each quant_q limit tau of the grid, the wrong-peak counts of the labelled transfers with quant_q <= tau, pooled and
 per level, and the per-run count above 1 % for runs with >= 200 pairs. The rate at the tau of interest and the tau of a target rate are read with
 `rate_at` and `tau_for_rate`."""
+import sys
+
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
 GRID = [0.0005, 0.001, 0.002, 0.003, 0.005, 0.0075, 0.01, 0.015, 0.02, 0.03, 0.05, 0.1]
-EX_COLS = ["precursor", "run", "kind", "role", "t0", "w", "quantity", "ms2_n_matched", "ms2_angle"]
+EX_COLS = ["precursor", "run", "kind", "role", "t0", "w", "llr", "quantity", "ms2_n_matched", "ms2_angle"]
 
 
 def _stems(qdir):
@@ -66,7 +69,7 @@ def labelled_transfers(full_dir, masked_dir, pairs_path, fin_path):
     mp["codef"] = mp.pf.astype(np.int64).values * 65536 + mp.ri.astype(np.int64).values
     mp["code"] = mp.pm.astype(np.int64).values * 65536 + mp.ri.astype(np.int64).values
     j = exf.index.get_indexer(mp.codef.values)
-    for c, n in (("t0", "f_t0"), ("w", "f_w")):
+    for c, n in (("t0", "f_t0"), ("w", "f_w"), ("llr", "f_llr")):
         mp[n] = np.where(j >= 0, exf[c].values[np.maximum(j, 0)], np.nan)
     j = exm.index.get_indexer(mp.code.values)
     mp["m_t0"] = np.where(j >= 0, exm.t0.values[np.maximum(j, 0)], np.nan)
@@ -77,6 +80,11 @@ def labelled_transfers(full_dir, masked_dir, pairs_path, fin_path):
     mp["quant_q"] = np.where(j >= 0, F.quant_q.values[np.maximum(j, 0)], np.nan)
     lab = np.isfinite(mp.quant_q) & np.isfinite(mp.f_t0) & np.isfinite(mp.m_t0) & np.isfinite(mp.f_w)
     mp = mp[lab].copy()
+    supported = mp.f_llr > 0
+    if not supported.all():
+        print(f"masked: {int((~supported).sum())} of {len(mp)} transferred pairs not labelled, the identified fit has no MS1 support",
+              file=sys.stderr)
+    mp = mp[supported].copy()
     mp["wrong"] = np.abs(mp.m_t0 - mp.f_t0) > mp.f_w
     mp["run_stem"] = [stems[int(i)] for i in mp.ri]
     return mp[["run_stem", "quant_q", "levelA", "wrong"]]

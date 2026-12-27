@@ -1787,7 +1787,9 @@ does. On a site that a listed fixed modification takes it is not added. That hol
 N-terminal residues too: a fixed `Gln->pyro-Glu (N-term Q)` leaves glutamine no free amine, and
 the tag added beside it is `TMT6plex (N-term ACDEFGHIKLMNPRSTVWY)`. Lists that name any tag are
 searched as written, and so is a list from the command line or the config; when the lists then
-have no tag on lysine or on the peptide N-terminus, a warning names what they lack. A cross-link
+have no tag on lysine or on the peptide N-terminus, a warning names what they lack. A listed tag
+that the channels rule out (`TMT`, the native reagent, or `TMT6plex` with a channel above 131) is a
+warning too; `TMTpro` with 11 channels or fewer is not. A cross-link
 search gets that warning but no tag: `--xl` links only unmodified lysines, so a fixed tag would
 leave none to link. List the tag on lysine as variable there.
 

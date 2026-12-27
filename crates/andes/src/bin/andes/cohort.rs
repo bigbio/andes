@@ -367,6 +367,9 @@ fn tag_to_add(
     };
     let mut mods = listed_mods(fixed, sc.fixed_mods.as_ref(), true)?;
     mods.extend(listed_mods(variable, sc.variable_mods.as_ref(), false)?);
+    if let Some(what) = crate::tag::of_another_kit(label, &mods) {
+        warn(what);
+    }
     let mut tag = Vec::new();
     if !fixed_given && *kind != Kind::Xl {
         tag = crate::tag::missing(label, &mods);

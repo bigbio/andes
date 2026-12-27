@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use input::IsobaricLabel;
 use model::activation::ActivationMethod;
 use model::modification::Modification;
 use model::unimod::UnimodMod;
@@ -861,17 +862,26 @@ fn dissociation_of(v: &str) -> Option<ActivationMethod> {
     }
 }
 
-fn missing_tag(s: &SdrfSettings, args: &crate::SearchArgs) -> Result<Vec<Modification>, String> {
-    if args.xl.is_some() || !s.xl.is_empty() {
-        return Ok(Vec::new());
-    }
+/// The kit of the isobaric channels: that of `--tmt`, else of the SDRF's labels.
+fn kit_of(s: &SdrfSettings, args: &crate::SearchArgs) -> Result<Option<IsobaricLabel>, String> {
     let labels = match &s.quant {
         Some(Quant::Isobaric(plex)) if args.label.is_none() => Some(quant::Plex::parse(plex)?),
         _ => None,
     };
+    let plex = args.tmt.or(labels);
+    Ok(plex.map(crate::search::isobaric_label_of_plex))
+}
+
+fn missing_tag(
+    s: &SdrfSettings,
+    args: &crate::SearchArgs,
+    kit: Option<IsobaricLabel>,
+) -> Result<Vec<Modification>, String> {
+    if args.xl.is_some() || !s.xl.is_empty() {
+        return Ok(Vec::new());
+    }
     let given = &args.db;
-    let (Some(plex), None, Some(fixed)) = (args.tmt.or(labels), &given.fixed_mods, &s.fixed_mods)
-    else {
+    let (Some(kit), None, Some(fixed)) = (kit, &given.fixed_mods, &s.fixed_mods) else {
         return Ok(Vec::new());
     };
     let mut mods = crate::cli::parse_fixed_mods(&fixed.join(", "))?.0;
@@ -880,7 +890,7 @@ fn missing_tag(s: &SdrfSettings, args: &crate::SearchArgs) -> Result<Vec<Modific
         (None, Some(list)) => crate::cli::parse_variable_mods(&list.join(", "))?.0,
         (None, None) => Vec::new(),
     });
-    let mut tag = crate::tag::missing(crate::search::isobaric_label_of_plex(plex), &mods);
+    let mut tag = crate::tag::missing(kit, &mods);
     tag.retain(|m| m.fixed || given.variable_mods.is_none());
     Ok(tag)
 }
@@ -969,7 +979,8 @@ pub fn apply(
             applied.push(format!("precursor tolerance {t}"));
         }
     }
-    let tag = missing_tag(s, args)?;
+    let kit = kit_of(s, args)?;
+    let tag = missing_tag(s, args, kit)?;
     let with_tag = |list: &[String], fixed: bool| -> Vec<String> {
         let added = crate::tag::items(&tag, fixed);
         list.iter().cloned().chain(added).collect()
@@ -1025,6 +1036,15 @@ pub fn apply(
              search without it",
             crate::tag::by_kind(&tag)
         ));
+    }
+    let lists = [&args.db.fixed_mods, &args.db.variable_mods];
+    let listed: Vec<Modification> = lists
+        .into_iter()
+        .flatten()
+        .flat_map(|list| list.0.clone())
+        .collect();
+    if let Some(what) = kit.and_then(|kit| crate::tag::of_another_kit(kit, &listed)) {
+        warnings.push(format!("WARN: {what}"));
     }
     let quant_held = ["tmt", "lfq", "label"].iter().any(|&id| held(src, id));
     if let Some(why) = &s.unread_labels {

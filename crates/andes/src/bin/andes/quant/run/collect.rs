@@ -276,6 +276,7 @@ impl RunMs1<'_> {
 
 /// Gives every MS2 scan its reporter intensities, purity and signal-to-noise. A scan whose range
 /// does not cover every channel gets no intensities: a channel it did not measure is not a zero.
+/// One without a recorded charge gets no purity, since the isotope spacing is not known.
 fn attach_reporters(
     settings: &QuantSettings,
     reporters: &[Vec<f32>],
@@ -300,7 +301,7 @@ fn attach_reporters(
         let window = context.and_then(|c| c.scan_window);
         let measured = covers_reporters(window, plex, settings.tmt_tol);
         let purity = ms1.and_then(|ms1| {
-            let (target, lo, hi) = scan.isolation?;
+            let (target, lo, hi) = scan.isolation.filter(|_| scan.charge > 0)?;
             let survey = survey_scan(ms1, context, scan.rt)?;
             quant::precursor_purity(
                 ms1.peaks(survey),

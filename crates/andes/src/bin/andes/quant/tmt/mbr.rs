@@ -51,7 +51,6 @@ pub(crate) struct TransferRow {
     pub proteins: Vec<String>,
     pub raw: Vec<f32>,
     pub corrected: Vec<f32>,
-    pub purity: Option<f32>,
     pub info: TransferInfo,
     pub accepted: bool,
     scan_features: [f64; N_SCAN],
@@ -693,7 +692,6 @@ impl RunScans<'_, '_> {
                 .collect(),
             raw: rep.raw.clone(),
             corrected: self.corrected[f.pos].clone(),
-            purity: rep.purity,
             info: TransferInfo {
                 quant_q: 1.0,
                 p_wrong: 1.0,

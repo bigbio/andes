@@ -4258,7 +4258,8 @@ per MS2 scan) plus its tables. For large runs pass
 each run's MS1 table under `--temp-dir` until quantification ends. In-process, the stages run
 after every search output is written and the search state is freed, one run's MS1 at a time.
 
-`--mbr` is label-free only and is refused with `--tmt`. With `--mbr --output-parquet`,
+With `--tmt`, `--mbr` transfers reporter ions instead (next section); the rest of this paragraph
+is about `--lfq --mbr`. With `--output-parquet`,
 `quantms.feature.parquet` holds the match-between-runs rows (identified, `transfer_ms2` and `transfer_ms1`)
 and replaces the per-run `--lfq` feature rows, which stay in `<stem>.lfq.parquet`;
 below-threshold transfers and precursors that fail the library
@@ -4302,7 +4303,9 @@ tables of runs without `--mbr` stay 1.0).
   without their own run. The candidate whose fragments match the donor's library spectrum best
   (spectral angle) is the transfer; a scan claimed by several donors goes to the best match.
 * **Quantity.** The impurity-corrected reporter vector of the candidate scan (`--tmt-correction`),
-  as for identified PSMs. Transferred rows carry no PSM q-value.
+  as for identified PSMs, with the scan's signal-to-noise and, with `--tmt-unmix`, the
+  interference removed by the model fitted on the run's identified scans. Transferred rows carry no
+  PSM q-value.
 * **Risk and `quant_q`.** Three small ridge logistic models are fitted on the run set itself,
   without the experimental design: an identity model (the best candidate of each attempt against the
   best candidate for the donor's mass-shifted decoy, found with the same breadth: its odds are the
@@ -4321,7 +4324,8 @@ tables of runs without `--mbr` stay 1.0).
   transferred with the same alignment, windows, competition for scans and models as the targets, and each one at least as
   reliable counts as one wrong donor, as in the label-free transfers. The summed donor PEP is used instead where it is larger
   (few decoy donors); a WARN says when no decoy donor gave a candidate. Transfers of decoy donors are never reported. `quant_q` is an internal
-  quant-quality q-value, not an identification FDR. Transfers at `quant_q <= --quant-transfer-fdr` (0.01) pass the
+  quant-quality q-value, not an identification FDR. Transfers at `quant_q <= --quant-transfer-fdr` (0.01) that also meet
+  `--tmt-min-purity` and `--tmt-min-sn` (the purity for the donor's charge) pass the
   quantification gate (`quant_gate_passed` true, `quant_weight` purity² × (1 − `p_wrong`), as an identified row weighs purity² × (1 − PEP)) and enter the QPX feature
   view as `transfer_ms2`; the others stay in `tmt.parquet` with weight 0. With fewer than 100 masked
   siblings in the training folds the noise floor stands in for the value model (a WARN names it); with too few training rows

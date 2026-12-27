@@ -82,17 +82,17 @@ Install with `cargo install --git https://github.com/bigbio/andes --bin andes`, 
 
 <div class="grid cards" markdown>
 
--   **52,169** PSMs on Astral
+-   **52,570** PSMs on Astral
 
-    Percolator q ≤ 0.01, 114–117 s on 8 threads, 4.8 GB. Comet 2025.01 on the same machine:
-    31,435 PSMs, 217 s, 8.1 GB.
+    Percolator q ≤ 0.01; Comet 2025.01 gives 31,435. On one machine an earlier build took 114–117 s
+    on 8 threads and 4.8 GB, Comet 217 s and 8.1 GB.
 
--   **0.89–1.08%** true FDP at a nominal 1%
+-   **0.85–1.00%** true FDP at a nominal 1%
 
     Entrapment-estimated on Astral with a peptide-level shuffle. Error rates are measured on every
     benchmark, not assumed. [Error control](benchmarks/index.md#error-control-does-the-nominal-1-hold)
 
--   **63,796** precursors quantified
+-   **65,197** precursors quantified
 
     In at least 3 runs of the ProteoBench Q Exactive module, median |ε| 0.161.
     [Quantification](quantification.md)

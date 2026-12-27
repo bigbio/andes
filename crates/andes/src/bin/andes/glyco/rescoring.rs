@@ -22,8 +22,8 @@ fn has_rows(pin: &Path) -> std::io::Result<bool> {
 }
 
 /// Rescores `pin` in process and writes its target PSMs at `--psm-fdr`; returns every rescored
-/// target PSM by SpecId. A PIN without PSMs gives an empty table and a warning. It trains at 5 %: a glycopeptide search has too few positives at 1 %
-/// for a stable fit.
+/// target PSM by SpecId. A PIN without PSMs gives an empty table and a warning. It trains at
+/// 5 %: a glycopeptide search has too few positives at 1 % for a stable fit.
 pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<HashMap<String, PercolatorPsm>, String> {
     let fdr = cli.psm_fdr();
     let path = accepted_path(pin, fdr);

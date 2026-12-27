@@ -15,6 +15,8 @@ pub const EMPTY_GAP_LOG10: f64 = 0.7;
 /// The fewest candidates above a cut for which their share is compared with that of the
 /// identified scans.
 pub const MIN_TAIL_ROWS: usize = 200;
+/// The standard errors of a one-sided 95 % bound.
+const SHARE_BOUND_SE: f64 = 1.645;
 /// The donor model's floor of a donor PEP, before its logarithm.
 const MIN_DONOR_PEP: f64 = 1e-6;
 pub const LEAK_BINS: usize = 5;
@@ -471,8 +473,9 @@ impl Logit {
 /// from the spectral angle to the donor's library spectrum.
 ///
 /// The candidates are read as a mixture of scans that match like identified ones and of others.
-/// The share of the first part is the largest that the candidates' upper tail allows, and the
-/// local ratio of the two densities is monotone in the angle (isotonic).
+/// The share of the first part is the largest that the candidates' upper tail allows: at each cut
+/// the ratio of the two tails is taken at its one-sided 95 % bound, so that the smallest of many
+/// noisy ratios does not understate the share. The local ratio of the two densities is monotone in the angle (isotonic).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CleanShare {
     upper: Vec<f64>,
@@ -498,9 +501,11 @@ impl CleanShare {
         let mut share = 1.0f64;
         for &cut in &cand[..=cand.len() - MIN_TAIL_ROWS] {
             let above = |v: &[f64]| (v.len() - v.partition_point(|&x| x < cut)) as f64;
-            let of_id = above(&id) / n_id;
-            if of_id > 0.0 {
-                share = share.min(above(&cand) / n_cand / of_id);
+            let (k_id, k_cand) = (above(&id), above(&cand));
+            if k_id > 0.0 {
+                let ratio = (k_cand / n_cand) / (k_id / n_id);
+                let se = (1.0 / k_cand - 1.0 / n_cand + 1.0 / k_id - 1.0 / n_id).sqrt();
+                share = share.min(ratio * (1.0 + SHARE_BOUND_SE * se));
             }
         }
         let mut blocks: Vec<(f64, f64, f64)> = Vec::new();
@@ -850,6 +855,17 @@ mod tests {
         assert_eq!((m.share, m.of(1.0)), (1.0, 1.0));
         assert!(CleanShare::fit(&same[..100], &same).is_none());
         assert!(CleanShare::fit(&same, &same[..100]).is_none());
+    }
+
+    #[test]
+    fn sampling_noise_does_not_lower_the_share_of_candidates_like_identified_scans() {
+        for seed in 1..=10 {
+            let mut g = Lcg(seed);
+            let mut draw = |n: usize| -> Vec<f64> { (0..n).map(|_| g.next()).collect() };
+            let (identified, candidates) = (draw(2_000), draw(2_000));
+            let m = CleanShare::fit(&identified, &candidates).unwrap();
+            assert!(m.share > 0.94, "seed {seed}: {}", m.share);
+        }
     }
 
     #[test]

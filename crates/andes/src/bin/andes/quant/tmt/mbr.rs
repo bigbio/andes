@@ -948,7 +948,7 @@ pub(crate) mod tests {
             r.decoy = !r.decoy;
         }
         for r in rows.candidates.iter_mut().filter(|r| r.unit == unit) {
-            r.angle = 0.0;
+            r.angle = 1.0;
         }
         let after = HeldOutRisk::fit(&rows, MBR_SEED).unwrap();
         let mut scan = [0.0; N_SCAN];

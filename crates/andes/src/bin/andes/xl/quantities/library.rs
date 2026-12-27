@@ -91,6 +91,8 @@ pub(crate) struct Match {
     pub(crate) run: usize,
     /// The retention time of the spectrum, in seconds.
     pub(crate) rt: f64,
+    /// The FAIMS voltage the spectrum was acquired at; `None` without FAIMS.
+    pub(crate) voltage: Option<f32>,
     pub(crate) scan: i32,
     pub(crate) score: f64,
     /// How decisively the spectrum places the link: the smaller of the site margins of the
@@ -409,6 +411,7 @@ pub(super) fn build(
             sites,
             run,
             rt,
+            voltage: runs[run].voltage_of(spec),
             scan: spec.scan.unwrap_or(0),
             score: search.search_score[row].unwrap_or(f64::NEG_INFINITY),
             site_margin: site_margin_of(csm),

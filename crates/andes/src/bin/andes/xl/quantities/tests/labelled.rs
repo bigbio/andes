@@ -8,7 +8,7 @@ use quant::envelope::Detection;
 use quant::formula::Formula;
 use quant::label::{ChannelEnvelope, LOWEST_OFFSET, SPAN_ISOTOPES};
 use quant::lfq::LfqParams;
-use quant::ms1::Ms1Scan;
+use quant::ms1::{Ms1RunIndex, Ms1Scan};
 
 use super::super::family::tests::{cli, linker, table};
 use super::super::library::{ChannelIon, Ion, Match};
@@ -226,6 +226,7 @@ fn library_of(ions: Vec<Ion>, shift_s: f64) -> Library {
                 score: 1.0,
                 site_margin: f64::INFINITY,
                 channel,
+                voltage: None,
             };
             [
                 at(0, light_apex(k) + LIGHT_MATCH_S),
@@ -709,6 +710,7 @@ fn fixture(lib: &Library, shift_s: f64) -> Fixture {
                 rt: lib.matches[first].rt,
                 sd_s: PEAK_SD_S,
                 window_s: ROW_WINDOW_S,
+                voltage: None,
             },
             scan: lib.matches[first].scan,
             csm_score: 1.0,

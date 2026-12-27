@@ -15,7 +15,7 @@ use quant::ms2::{Ms2Scan, ScanReporters};
 
 use super::artifacts::{reduced_ms2, write_run_ms2};
 use super::ms1::Ms1Cache;
-use super::scans::{peptide_ion_current, run_stem, survey_scan};
+use super::scans::{native_id, peptide_ion_current, run_stem, survey_scan};
 use super::settings::QuantSettings;
 use super::{MS1_MIN_ISOTOPE_PARTNER_FRACTION, MS1_RESOLUTION_CHECK_PPM, PURITY_ISOTOPE_PPM};
 
@@ -256,6 +256,7 @@ impl QuantCollector {
                     stem: &r.stem,
                     span: r.span.clone(),
                     cache,
+                    run: r,
                 })
             })
             .collect()
@@ -266,11 +267,20 @@ pub(crate) struct RunMs1<'a> {
     pub(crate) stem: &'a str,
     pub(crate) span: Range<usize>,
     cache: &'a Ms1Cache,
+    run: &'a RunCapture,
 }
 
 impl RunMs1<'_> {
     pub(crate) fn load(&self) -> Result<Ms1RunIndex, String> {
         self.cache.load()
+    }
+
+    /// The FAIMS voltage `spec`, a spectrum of this run, was acquired at; `None` without FAIMS.
+    pub(crate) fn voltage_of(&self, spec: &Spectrum) -> Option<f32> {
+        self.run
+            .contexts
+            .get(native_id(self.run, &spec.title))
+            .and_then(|c| c.faims_cv)
     }
 }
 

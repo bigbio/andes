@@ -31,7 +31,6 @@ use quant::label::{
     ChannelStatus, ClassifyParams, FitParams, GroupFit, GroupProbe, DEFAULT_WIDTHS,
     MIN_SHIFT_PAIRS, SHIFT_SEARCH_PEAK_SDS,
 };
-use quant::ms1::Ms1RunIndex;
 use rayon::prelude::*;
 
 use super::claims::same_peak;
@@ -39,6 +38,7 @@ use super::family::Family;
 use super::groups::{gap_s, Group, Peak};
 use super::library::Library;
 use super::measure::{match_prior, Matched, Measured, PeakScale};
+use super::voltages::{Series, Voltages};
 use super::{accepted, Evidence, Row, Settings};
 use crate::quant::run::RunMs1;
 
@@ -261,6 +261,8 @@ struct Anchor {
     ion: usize,
     /// Where the first channel elutes, in seconds.
     t: f64,
+    /// The FAIMS voltage of the match it is placed at.
+    voltage: Option<f32>,
     /// The other channels the ion is identified in, each with where its shift is looked for:
     /// the place of its match paired with the first channel's (as for `t`) less `t`, in seconds.
     channels: Vec<(usize, f64)>,
@@ -342,19 +344,25 @@ fn anchors(
                     Some((c, place(nearest) - t))
                 })
                 .collect();
-            (!channels.is_empty()).then_some(Anchor { ion, t, channels })
+            (!channels.is_empty()).then_some(Anchor {
+                ion,
+                t,
+                voltage: lib.matches[best].voltage,
+                channels,
+            })
         })
         .collect()
 }
 
 /// The retention-time shift of each channel of the family in one run, from the matches `ids`
 /// of the run and their `features` (by match): every ion identified in the first channel and in
-/// another gives that channel one shift, profiled on the run's MS1 over `shift_grid` around the
+/// another gives that channel one shift, profiled on the run's MS1 at the FAIMS voltage of the
+/// ion's best match over `shift_grid` around the
 /// difference of the two channels' places (`anchors`), and a channel with `MIN_SHIFT_PAIRS`
 /// shifts or more takes their median at level `Run`; one with fewer keeps 0 at level `None`
 /// until `pool_shifts`. A family without deuterium is not fitted: its channels co-elute.
 pub(super) fn learn_shifts(
-    ms1: &Ms1RunIndex,
+    ms1: &impl Series,
     lib: &Library,
     ids: &[usize],
     features: &[Measured],
@@ -383,7 +391,9 @@ pub(super) fn learn_shifts(
             for &(c, centre) in &a.channels {
                 let around: Vec<f64> = grid.iter().map(|d| centre + d).collect();
                 if let Some(slot) = shift_s.get_mut(c) {
-                    *slot = profile_shift(ms1, &probe, 0, c, &around, &params)
+                    *slot = ms1
+                        .at(a.voltage)
+                        .and_then(|ms1| profile_shift(ms1, &probe, 0, c, &around, &params))
                         .filter(|s| s.is_finite());
                 }
             }
@@ -777,12 +787,13 @@ fn row_shifts(
 }
 
 /// The joint fit of every identified row of run `r` over the channels of the family, on the
-/// run's MS1 `ms1`, by row index: each at its peak's apex (`t_ref`), with the shifts of
+/// run's MS1 `ms1` at the FAIMS voltage of the row's spot, by row index: each at its peak's
+/// apex (`t_ref`), with the shifts of
 /// `row_shifts`, its identified channels fitted freely and the others held in the model. The
 /// matches identify the channels of a row after their own shifts (`identifications`). Empty
 /// without a family or a peak scale of the run.
 pub(super) fn fit_rows_in_run(
-    ms1: &Ms1RunIndex,
+    ms1: &impl Series,
     r: usize,
     input: &RowInputs<'_>,
     settings: &Settings,
@@ -802,7 +813,8 @@ pub(super) fn fit_rows_in_run(
     identifications(input, r, settings, n)
         .into_par_iter()
         .map(|found| {
-            let ion = input.rows[found.row].spot.ion;
+            let spot = &input.rows[found.row].spot;
+            let ion = spot.ion;
             let identified: Vec<bool> = found.ids.iter().map(Option::is_some).collect();
             let row_shifts = row_shifts(input, &found, time, n);
             let probe_shifts: Vec<f64> = row_shifts
@@ -811,7 +823,9 @@ pub(super) fn fit_rows_in_run(
                 .collect();
             let fit = (input.lib.ions[ion].channels.len() == n)
                 .then(|| probe_of(input.lib, ion, found.t_ref, scale, &probe_shifts))
-                .and_then(|probe| fit_channels(ms1, &probe, &identified, &params));
+                .and_then(|probe| {
+                    fit_channels(ms1.at(spot.voltage)?, &probe, &identified, &params)
+                });
             (
                 found.row,
                 RowFit {
@@ -844,7 +858,7 @@ pub(super) fn fit_rows(
             continue;
         }
         let t0 = std::time::Instant::now();
-        let ms1 = run.load().map_err(|e| format!("--xl --lfq: {e}"))?;
+        let ms1 = Voltages::load(run).map_err(|e| format!("--xl --lfq: {e}"))?;
         let fitted = fit_rows_in_run(&ms1, r, input, settings);
         log::debug!(
             target: "xl-quant",

@@ -2893,8 +2893,10 @@ itself for these CID spectra with FTMS MS2 (§4), which earlier runs passed as a
 The channel status thresholds are those of `--label`, set on peptides.
 With a d4 form, a `--lfq-tol` below about 4 ppm for a 3 kDa cross-link (2.3 ppm at 5 kDa) makes
 the heavy monoisotope and the light M+4 separate traces whose windows overlap; keep the
-default. Runs with several FAIMS
-compensation voltages are traced over all voltages together. The benchmark against published
+default. In a run with several FAIMS
+compensation voltages each ion is traced in the MS1 scans of the voltage its spectrum was
+acquired at, and a transfer in those of its donor's voltage; an ion whose voltage has no MS1 scans
+in the run is not measured there, and the log counts these. The benchmark against published
 Skyline quantities is `docs/benchmarks/xl/quant/README.md`.
 
 ## 3. Output formats

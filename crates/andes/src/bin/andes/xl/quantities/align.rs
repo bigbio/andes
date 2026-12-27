@@ -57,10 +57,11 @@ pub(super) type LinearKey = (u64, u8);
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct LinearAnchor {
     pub(super) key: LinearKey,
-    /// The retention times of its confident matches, in seconds, the best match first. An
+    /// The retention times of its confident matches, in seconds, each with the FAIMS voltage of
+    /// its spectrum (`None` without FAIMS), the best match first. An
     /// abundant peptide is fragmented again and again along a tail of minutes, so its
     /// anchor is the largest feature at any of them, not the feature at the best match.
-    pub(super) rts: Vec<f64>,
+    pub(super) rts: Vec<(f64, Option<f32>)>,
     pub(super) mono_mz: f64,
     pub(super) charge: u8,
     /// The traced isotopes, summing to one.
@@ -126,20 +127,21 @@ pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> (Vec<Lin
         .iter()
         .filter(|s| s.rt_seconds.is_some_and(f64::is_finite))
         .count();
-    let mut tops: Vec<(LinearKey, f64, u32)> = Vec::new();
+    let mut tops: Vec<(LinearKey, (f64, Option<f32>), u32)> = Vec::new();
     let mut labels: Vec<ScoredLabel> = Vec::new();
     for (spec, top) in spectra.iter().zip(found) {
         let (Some(top), Some(rt)) = (top, spec.rt_seconds) else {
             continue;
         };
-        tops.push((top.key, rt, top.candidate));
+        tops.push((top.key, (rt, run.voltage_of(spec)), top.candidate));
         labels.push(ScoredLabel {
             score: top.score,
             is_decoy: top.is_decoy,
         });
     }
     let q = qvalues(&labels);
-    let mut matches: BTreeMap<LinearKey, Vec<(f32, f64, u32)>> = BTreeMap::new();
+    type Found = (f32, (f64, Option<f32>), u32);
+    let mut matches: BTreeMap<LinearKey, Vec<Found>> = BTreeMap::new();
     for (((key, rt, candidate), label), q) in tops.into_iter().zip(&labels).zip(q) {
         if !label.is_decoy && q <= LINEAR_ANCHOR_Q {
             matches
@@ -151,7 +153,7 @@ pub(super) fn linear_peptides(search: &Search<'_>, run: &RunMs1<'_>) -> (Vec<Lin
     let anchors = matches
         .into_iter()
         .filter_map(|(key, mut found)| {
-            found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+            found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1 .0.total_cmp(&b.1 .0)));
             let peptide = prepared.candidate_peptide(found[0].2);
             if !has_one_form(&peptide) {
                 return None;
@@ -487,7 +489,8 @@ fn line_on(own: &[(u32, f64)], times: &BTreeMap<u32, f64>, floor_s: f64) -> Opti
 
 /// Every ion of every elution group in every run where the group has no feature of that ion.
 /// In a run where the group has a feature of another charge, the ion is looked for at that
-/// apex; elsewhere at the retention time the alignment predicts for the group.
+/// apex; elsewhere at the retention time the alignment predicts for the group. The donor of an
+/// ion is its largest feature in the group.
 pub(super) fn transfers(
     groups: &[Group],
     peaks: &[Peak],
@@ -502,7 +505,13 @@ pub(super) fn transfers(
             .iter()
             .map(|&i| (peaks[i].ion, peaks[i].run))
             .collect();
-        let ions: BTreeSet<usize> = have.iter().map(|k| k.0).collect();
+        let mut donors: BTreeMap<usize, &Peak> = BTreeMap::new();
+        for p in group.members.iter().map(|&i| &peaks[i]) {
+            let donor = donors.entry(p.ion).or_insert(p);
+            if p.area > donor.area {
+                *donor = p;
+            }
+        }
         for run in 0..n_runs {
             let at = match apexes[g].get(&run) {
                 Some(&rt) => Some((rt, 0.0)),
@@ -511,7 +520,7 @@ pub(super) fn transfers(
             let Some((rt, sd_s)) = at.filter(|(rt, sd)| rt.is_finite() && sd.is_finite()) else {
                 continue;
             };
-            for &ion in &ions {
+            for (&ion, donor) in &donors {
                 if !have.contains(&(ion, run)) {
                     out.push(Transfer {
                         group: g,
@@ -519,6 +528,7 @@ pub(super) fn transfers(
                         run,
                         rt,
                         sd_s,
+                        donor: donor.matched,
                     });
                 }
             }

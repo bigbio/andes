@@ -20,6 +20,7 @@ mod library;
 mod measure;
 mod samples;
 mod tables;
+mod voltages;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -69,6 +70,8 @@ pub(crate) struct Spot {
     pub(crate) ion: usize,
     pub(crate) run: usize,
     pub(crate) evidence: Evidence,
+    /// The FAIMS voltage the match, or the donor of a transfer, was acquired at.
+    pub(crate) voltage: Option<f32>,
     /// The retention time of the match, or the predicted one of a transfer, in seconds.
     pub(crate) rt: f64,
     /// The standard deviation of the prior on the apex around `rt`, in seconds.

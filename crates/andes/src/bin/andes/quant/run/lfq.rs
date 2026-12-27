@@ -16,7 +16,9 @@ use super::scans::native_id;
 
 pub(super) type Quantified = (usize, Option<FeatureQuant>, Option<FeatureQuant>);
 
-pub(super) fn faims_groups(ms1: Ms1RunIndex) -> Vec<(Option<f32>, Ms1RunIndex)> {
+/// The MS1 scans of a run by FAIMS voltage, or all of them as one series at `None` when they have
+/// at most one voltage.
+pub(crate) fn faims_groups(ms1: Ms1RunIndex) -> Vec<(Option<f32>, Ms1RunIndex)> {
     if ms1.faims_voltages().len() > 1 {
         ms1.split_by_faims()
             .into_iter()

@@ -63,6 +63,7 @@ fn placed(ion: usize, sites: usize, run: usize, score: f64, site_margin: f64) ->
         score,
         site_margin,
         channel: 0,
+        voltage: None,
     }
 }
 

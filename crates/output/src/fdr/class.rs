@@ -220,8 +220,8 @@ fn heavier_than_pool(ds: &[f64], p_of: &impl Fn(f64) -> f64) -> bool {
 
 /// Storey q-values of p-values and the null fraction they use: the p-values above 0.5, plus one,
 /// over the number expected there if every row were null. The added one is the finite-sample
-/// correction of Storey, Taylor and Siegmund (2004): without it a class too small to have a
-/// p-value above 0.5 gets a null fraction, and every q-value, of 0.
+/// correction of Storey, Taylor and Siegmund [cite:storey2004_fdr_conservative]: without it a
+/// class too small to have a p-value above 0.5 gets a null fraction, and every q-value, of 0.
 fn storey_q(p: &[f64]) -> (Vec<f64>, f64) {
     let m = p.len();
     if m == 0 {

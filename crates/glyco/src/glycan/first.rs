@@ -216,7 +216,7 @@ fn generate_y_ions(glycan: &Glycan, core: GlycanCore) -> Vec<GlycanIon> {
     ions.push(GlycanIon {
         glycan_id: glycan.id,
         mass: c.mass,
-        is_core: !ions.iter().any(|i| i.is_core),
+        is_core: ions.is_empty(),
     });
 
     ions

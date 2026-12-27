@@ -40,6 +40,8 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<Rescored, String> {
             "no glycopeptide was found, so there is nothing to rescore: {} holds no PSMs",
             path.display()
         );
+        output::percolator::clear_results(pin)
+            .map_err(|e| format!("removing the earlier results of {}: {e}", pin.display()))?;
         crate::search::write_filtered_tsv(&path, &[], None)
             .map_err(|e| crate::search::unwritten(&path, e))?;
         return Ok(Rescored::default());

@@ -272,10 +272,10 @@ fn main() -> ExitCode {
     }
 }
 
-/// The precursor tolerance of a glycopeptide search that is given none. A glycopeptide weighs
+/// The precursor tolerance in ppm of a glycopeptide search that is given none. A glycopeptide weighs
 /// about twice its peptide, so the default of the other searches would be a window twice as wide
 /// in Da.
-const GLYCO_PRECURSOR_TOL: model::Tolerance = model::Tolerance::Ppm(10.0);
+const GLYCO_PRECURSOR_PPM: f64 = 10.0;
 
 /// The search options of `matches` with the config file and the SDRF they name applied, and
 /// checked; records whether the missed cleavages were given.
@@ -300,7 +300,8 @@ fn resolved_search(
         });
     }
     if search.glyco && sources.source("precursor_tol") == params::sources::Source::Default {
-        search.precursor_tol = GLYCO_PRECURSOR_TOL;
+        search.precursor_tol = model::Tolerance::Ppm(GLYCO_PRECURSOR_PPM);
+        sources.record_default("precursor_tol", format!("{GLYCO_PRECURSOR_PPM}ppm").into());
     }
     config::check_resolved(&search).and_then(|()| config::check_xl_settings(&search, &sources))?;
     let _ = EXPLICIT_MISSED_CLEAVAGES.set(missed_cleavages_explicit(
@@ -498,7 +499,10 @@ mod glyco_precursor_tol_tests {
         let (_, sources) = resolved_search(top.search, &matches).unwrap();
         let text = crate::params::render::effective_config(&sources).unwrap();
         let line = text.lines().find(|l| l.contains("precursor_tol:")).unwrap();
-        assert!(line.trim_start().starts_with("# precursor_tol: 10ppm"), "{line}");
+        assert!(
+            line.trim_start().starts_with("# precursor_tol: 10ppm"),
+            "{line}"
+        );
         assert!(line.ends_with("default"), "{line}");
     }
 }

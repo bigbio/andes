@@ -4294,8 +4294,8 @@ tables of runs without `--mbr` stay 1.0).
 
 * **Candidates.** The donors are the precursors of the label-free library (same entry gate, donor
   PSMs and joint retention-time alignment as `--lfq --mbr`). In a run that lacks a donor, a candidate
-  is an MS2 scan with no identification at q ≤ `--psm-fdr`, the donor's charge (or none
-  recorded), a selected m/z within a window of the donor's theoretical m/z and a retention time in
+  is an MS2 scan with no identification at q ≤ `--psm-fdr`, a scan range that covers every reporter,
+  at least one reporter ion, the donor's charge (or none recorded), a selected m/z within a window of the donor's theoretical m/z and a retention time in
   the aligned window. Both windows are learned per run from its own identified pairs: the m/z window is
   the median error plus three robust standard deviations of the identified scans, the retention
   window three robust standard deviations of the residuals of identified precursors predicted

@@ -15,7 +15,7 @@ use quant::ms2::{Ms2Scan, ScanReporters};
 
 use super::artifacts::{reduced_ms2, write_run_ms2};
 use super::ms1::Ms1Cache;
-use super::scans::{peptide_ion_current, run_stem, survey_scan};
+use super::scans::{covers_reporters, peptide_ion_current, run_stem, survey_scan};
 use super::settings::QuantSettings;
 use super::{MS1_MIN_ISOTOPE_PARTNER_FRACTION, MS1_RESOLUTION_CHECK_PPM, PURITY_ISOTOPE_PPM};
 
@@ -274,6 +274,8 @@ impl RunMs1<'_> {
     }
 }
 
+/// Gives every MS2 scan its reporter intensities, purity and signal-to-noise. A scan whose range
+/// does not cover every channel gets no intensities: a channel it did not measure is not a zero.
 fn attach_reporters(
     settings: &QuantSettings,
     reporters: &[Vec<f32>],
@@ -295,6 +297,8 @@ fn attach_reporters(
             .and_then(|p| scan.native_id.strip_prefix(p))
             .unwrap_or(scan.native_id.as_str());
         let context = contexts.get(id);
+        let window = context.and_then(|c| c.scan_window);
+        let measured = covers_reporters(window, plex, settings.tmt_tol);
         let purity = ms1.and_then(|ms1| {
             let (target, lo, hi) = scan.isolation?;
             let survey = survey_scan(ms1, context, scan.rt)?;
@@ -309,6 +313,7 @@ fn attach_reporters(
             )
         });
         let sn_sum = context
+            .filter(|_| measured)
             .and_then(|c| c.noise.as_ref())
             .map(|n| reporter_noise(n, plex))
             .map(|noise| {
@@ -319,7 +324,7 @@ fn attach_reporters(
                 signal_to_noise(&corrected, &noise).iter().sum::<f32>()
             });
         scan.reporters = Some(ScanReporters {
-            raw: raw.clone(),
+            raw: if measured { raw.clone() } else { Vec::new() },
             purity,
             sn_sum,
         });

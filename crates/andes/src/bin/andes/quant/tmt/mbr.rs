@@ -215,8 +215,8 @@ fn read_ident(
 
 fn corrected_of(p: &Params<'_>, raw: &[f32]) -> Vec<f32> {
     match p.correction {
-        Some(m) => m.correct(raw),
-        None => raw.to_vec(),
+        Some(m) if !raw.is_empty() => m.correct(raw),
+        _ => raw.to_vec(),
     }
 }
 
@@ -387,18 +387,26 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
     let by_key = index.key_positions();
     let ids = read_ident(ctx.dir, stem, ctx.scores, ctx.p)?;
     let id_pos: Vec<Option<usize>> = ids.iter().map(|i| scan_of(&by_key, &i.spec_id)).collect();
-    let mut free = vec![true; scans.len()];
-    for &p in id_pos.iter().flatten() {
-        free[p] = false;
-    }
     let corrected: Vec<Vec<f32>> = scans
         .par_iter()
         .map(|s| corrected_of(ctx.p, s.reporters.as_ref().map_or(&[][..], |r| &r.raw)))
         .collect();
+    let mut free: Vec<bool> = corrected
+        .iter()
+        .map(|c| c.iter().any(|&v| v > 0.0))
+        .collect();
+    let without_values = free.iter().filter(|f| !**f).count();
+    for &p in id_pos.iter().flatten() {
+        free[p] = false;
+    }
     let mut seen: Vec<usize> = id_pos.iter().flatten().copied().collect();
     seen.sort_unstable();
     seen.dedup();
-    let ident_vectors: Vec<Vec<f32>> = seen.iter().map(|&p| corrected[p].clone()).collect();
+    let ident_vectors: Vec<Vec<f32>> = seen
+        .iter()
+        .map(|&p| corrected[p].clone())
+        .filter(|c| !c.is_empty())
+        .collect();
     let profile = RunProfile::from_identified(&ident_vectors);
     drop(ident_vectors);
 
@@ -561,9 +569,10 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
     out.counts.identity_decoys = out.cands.iter().filter(|c| c.identity_decoy).count();
     log::info!(
         target: "tmt-mbr",
-        "{stem}: {} identified PSMs on {} scans; precursor window {:+.2} +- {:.2} ppm{}, RT window {:.1} predicted widths (median half-window {:.1} s){}; {} empty channel(s) detected; training rows: floor {}, value {}, identity {}; {} transfer candidates and {} of decoy donors",
+        "{stem}: {} identified PSMs on {} scans; {without_values} of {} scans have no reporter values and take no transfer; precursor window {:+.2} +- {:.2} ppm{}, RT window {:.1} predicted widths (median half-window {:.1} s){}; {} empty channel(s) detected; training rows: floor {}, value {}, identity {}; {} transfer candidates and {} of decoy donors",
         ids.len(),
         seen.len(),
+        scans.len(),
         ppm.centre,
         ppm.half_width,
         if ppm_errors.len() < quant::transfer::MIN_CALIBRATION { " (fallback)" } else { "" },

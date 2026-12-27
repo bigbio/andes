@@ -4441,8 +4441,10 @@ log-ratios to the reference channel; protein-level summaries are left to quantms
   a real channel elutes with its partners, another species' envelope at a random offset, which
   separates them where mass accuracy cannot (TOF). An unidentified channel and its decoys are read at
   one elution profile, the apex and width fitted from the group's identified channels alone (the
-  unidentified channels held at 0), so none of them can move it; the identified channels keep their
-  quantities from the free joint fit. A decoy fit free to search its own apex moves the group's
+  unidentified channels held at 0), so none of them can move it. The identified channels are read at
+  that profile too: in the free joint fit, a strong species at the position of the unidentified
+  channel pulls the apex away from them, and a ratio would divide quantities of two widths. A
+  group with every channel identified takes the free joint fit. A decoy fit free to search its own apex moves the group's
   profile onto a strong species near its mass and scores like a perfect channel, which a weak real
   channel cannot match (PXD022659 10/90: no channel matched between channels); decoys pinned to the
   group's free joint fit are not enough either, because that fit can itself be pulled onto a species

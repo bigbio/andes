@@ -22,8 +22,8 @@ use search::candidates::Candidate;
 
 use super::{faims_groups, group_of, peptidoform_of, Hit, QuantCollector};
 use fit::{
-    decoy_probes, fit_at_identified_profile, fit_folded, group_score, learn_shifts, learn_width,
-    probe_of, q_at, seed_of, Fitted, Scales, MIN_NORM_RATIOS, MIN_WIDTH_FITS, MIN_WIDTH_LLR, N_DECOYS,
+    decoy_probes, fit_folded, fit_identified, group_score, learn_shifts, learn_width, probe_of,
+    q_at, seed_of, Fitted, Scales, MIN_NORM_RATIOS, MIN_WIDTH_FITS, MIN_WIDTH_LLR, N_DECOYS,
     N_TRANSFER_DECOYS,
 };
 use hits::{
@@ -669,22 +669,7 @@ fn fit_run(
                 let t_hat = best.1.rt - shifts[best.0];
                 let probe = probe_of(g, t_hat, s, w, &shifts);
                 let missing: Vec<usize> = (0..n_ch).filter(|&c| chans[c].is_none()).collect();
-                let ((fit, converted), probe) = if missing.is_empty() {
-                    (fit_folded(ms1, g, &probe, fit_params)?, probe)
-                } else {
-                    let ((mut fit, conv), pinned) =
-                        fit_at_identified_profile(ms1, g, &probe, chans, fit_params)?;
-                    if let Some((free, _)) = fit_folded(ms1, g, &probe, fit_params) {
-                        let hits = chans.iter();
-                        for ((ch, f), hit) in fit.channels.iter_mut().zip(&free.channels).zip(hits)
-                        {
-                            if hit.is_some() {
-                                *ch = f.clone();
-                            }
-                        }
-                    }
-                    ((fit, conv), pinned)
-                };
+                let ((fit, converted), probe) = fit_identified(ms1, g, probe, chans, fit_params)?;
                 let mut decoy_scores = vec![Vec::new(); n_ch];
                 if !missing.is_empty() {
                     let seed = seed_of(&g.key, &run.stem);

@@ -1,7 +1,8 @@
 //! Tests of labelled-pair quantification of a run.
 
 use super::fit::{
-    decoy_probes, fit_at_identified_profile, fit_folded, learn_width, probe_of, q_at, seed_of,
+    decoy_probes, fit_at_identified_profile, fit_folded, fit_identified, learn_width, probe_of,
+    q_at, seed_of,
 };
 use super::hits::{heavy_proline_delta, labelled, satellite_on_another_channel, ChannelHit, Group};
 use super::proteins::{protein_of, protein_ratio_tsv, protein_ratios};
@@ -140,6 +141,22 @@ fn missing_channel_scores_like_its_decoys_next_to_an_interferer() {
     assert!(free.t0 > 102.0, "free apex {}", free.t0);
     let ((target, _), _) = fit_at_identified_profile(&at_heavy, &g, &probe, &ids, &params).unwrap();
     assert!((target.t0 - 100.0).abs() < 0.5, "apex {}", target.t0);
+
+    let alone = run(900.0);
+    let (undisturbed, _) = fit_folded(&alone, &g, &probe, &params).unwrap();
+    let ((read, _), pinned) = fit_identified(&at_heavy, &g, probe.clone(), &ids, &params).unwrap();
+    let share = |q: f64| q / undisturbed.channels[0].quantity;
+    assert!(
+        (share(read.channels[0].quantity) - 1.0).abs() < 0.02,
+        "the light channel reads {} of its quantity",
+        share(read.channels[0].quantity)
+    );
+    assert!(
+        share(free.channels[0].quantity) < 0.9,
+        "the free fit is pulled away: {}",
+        share(free.channels[0].quantity)
+    );
+    assert!(pinned.pinned);
 
     let at_decoy = run(decoy_mz);
     let (_, pinned) = fit_at_identified_profile(&at_decoy, &g, &probe, &ids, &params).unwrap();

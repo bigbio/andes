@@ -105,6 +105,23 @@ pub(super) fn fit_at_identified_profile(
     quant::label::fit_at_profile(probe, &mask, |p| fit_folded(ms1, g, p, params))
 }
 
+/// The fit of a group whose channels `ids` identify, and the probe its decoys are fitted with: the
+/// free joint fit when every channel is identified; otherwise every channel is read at the
+/// profile of the identified ones, so that a species at the position of an unidentified channel
+/// moves no quantity and the channels share one width.
+pub(super) fn fit_identified(
+    ms1: &Ms1RunIndex,
+    g: &Group,
+    probe: GroupProbe,
+    ids: &[Option<ChannelHit>],
+    params: &FitParams,
+) -> Option<ProfileFit> {
+    if ids.iter().all(Option::is_some) {
+        return Some((fit_folded(ms1, g, &probe, params)?, probe));
+    }
+    fit_at_identified_profile(ms1, g, &probe, ids, params)
+}
+
 pub(super) fn learn_width(
     ms1: &Ms1RunIndex,
     groups: &[Group],

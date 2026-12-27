@@ -553,6 +553,9 @@ impl ModParam {
             }
         }
         let mut notes = Vec::new();
+        if let [name, accession] = &names[..] {
+            notes.extend(disagreement(name, accession).map(|what| format!("`{v}`: {what}")));
+        }
         if !unread.is_empty() {
             notes.push(format!(
                 "`{v}`: `{unread}` in TA= is neither one-letter residues nor a terminus at the \
@@ -618,6 +621,28 @@ fn record(name: &str) -> Option<&'static UnimodMod> {
         .ok()
         .flatten()
         .or_else(|| db.resolve_alias(name))
+}
+
+/// What to say when a cell's NT= and AC= are not one UNIMOD record. The name is the one that is
+/// searched; a name UNIMOD does not have leaves the choice to the accession, and is no conflict.
+fn disagreement(name: &str, accession: &str) -> Option<String> {
+    let named = record(name)?;
+    let (_, number) = accession.split_once(':')?;
+    let digits = number
+        .trim()
+        .trim_end_matches(|c: char| !c.is_ascii_digit());
+    let accession = format!("UNIMOD:{digits}");
+    if accession == named.accession {
+        return None;
+    }
+    let other = match model::unimod::bundled().by_accession(&accession) {
+        Some(other) => format!("{accession} is {}", other.name),
+        None => format!("UNIMOD has no record {accession}"),
+    };
+    Some(format!(
+        "NT= is {} ({}) but {other}; the search uses the name",
+        named.name, named.accession
+    ))
 }
 
 fn silac_token(name: &str, residues: &str) -> Option<(&'static str, f64)> {

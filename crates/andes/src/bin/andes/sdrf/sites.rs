@@ -1,6 +1,7 @@
 //! The sites of an SDRF modification cell: the residues and termini its `TA=` lists, at the
 //! position its `PP=` gives. One cell can hold several positions, as `TA=K,N-term` does.
 
+use model::amino_acid::set::STANDARD_RESIDUES;
 use model::unimod::{SitePosition, UnimodMod};
 
 pub(super) const ANYWHERE: &str = "Anywhere";
@@ -10,6 +11,13 @@ pub(super) const PROTEIN_N_TERM: &str = "Protein N-term";
 pub(super) const PROTEIN_C_TERM: &str = "Protein C-term";
 
 const SEPARATORS: [char; 3] = [' ', '-', '_'];
+
+/// Words whose letters are all residue codes and all different, as those of `STY` are: the
+/// three-letter codes and names of residues, and other words a `TA=` may hold.
+const WORDS: [&str; 21] = [
+    "ARG", "ASN", "ASP", "CYS", "GLN", "GLY", "HIS", "ILE", "LYS", "MET", "PHE", "SER", "THR",
+    "TRP", "TYR", "VAL", "GLYCINE", "LYSINE", "VALINE", "ANY", "NA",
+];
 
 #[derive(Debug, Default)]
 pub(super) struct Sites {
@@ -136,8 +144,20 @@ fn terminus(entry: &str) -> Option<(&'static str, &str)> {
     Some((position, after.trim_start_matches(SEPARATORS)))
 }
 
-/// The one-letter residue codes of a `TA=` entry; `None` when it is not residues.
+/// The one-letter residue codes of a `TA=` entry: one letter, or several without commas (`STY`,
+/// `S/T/Y`, `S T Y`), which must be different upper-case codes of the standard residues and not
+/// a word ([`WORDS`]) or part of a terminus; `None` when it is not residues.
 fn residue_codes(entry: &str) -> Option<String> {
-    let one_letter = entry.len() == 1 && entry.bytes().all(|b| b.is_ascii_alphabetic());
-    one_letter.then(|| entry.to_ascii_uppercase())
+    let codes: String = entry.split([' ', '/']).collect();
+    if codes.len() == 1 && codes.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Some(codes.to_ascii_uppercase());
+    }
+    let different = |(i, code): (usize, u8)| {
+        STANDARD_RESIDUES.contains(&code) && !codes.as_bytes()[..i].contains(&code)
+    };
+    let listed = !codes.is_empty()
+        && codes.bytes().enumerate().all(different)
+        && !codes.contains("TERM")
+        && !WORDS.contains(&codes.as_str());
+    listed.then_some(codes)
 }

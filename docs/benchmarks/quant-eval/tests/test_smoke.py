@@ -540,5 +540,77 @@ class SuiteParts(unittest.TestCase):
         self.assertIsNone(matched.matched_cut("c", "r", {"c": sparse, "r": clean}, {}, tol={"wrong": 0.002})["tau"])
 
 
+def gate_result():
+    """A suite result in which every gate criterion has data and the candidate equals the baseline."""
+    fam = {"TP": 100, "FP": 2, "TP5": 80, "FP5": 1}
+    arm = {"ident_rows": 1000, "de_family": {"inter": fam}, "precursors": 900, "transfer_rows": 300,
+           "ups_design": {"1": {"t1.0": 20}}}
+    peak = {"n": 500, "wrong": 5}
+    builds = ["main", "cand"]
+    return {"builds": builds, "classes": ["UPS", "YEAST"],
+            "arms": {b + v: dict(arm) for b in builds for v in ("", "_V", "_H", "_M")},
+            "cell_accuracy": {"arms": {b: {"bad": 1.0, "bad_bright": 0.5, "rep_sd_top": 0.1} for b in builds}},
+            "wrong_peak": {b: [dict(peak, tau=0.01, A=dict(peak), B=dict(peak))] for b in builds},
+            "cost": {b: {"cpu_s": 10.0, "rss_gb": 2.0, "wall_s": 5.0, "files": 1} for b in builds}}
+
+
+class GateNeedsData(unittest.TestCase):
+    def failed(self, result):
+        from quant_eval import gate
+        return {k for k, v in gate.run({"syn": {"42": result}}, "cand", "main").items() if not v["pass"]}
+
+    def test_complete_result_passes(self):
+        self.assertEqual(self.failed(gate_result()), set())
+
+    def test_empty_results_folder_fails_and_says_so(self):
+        from quant_eval import gate
+        with tempfile.TemporaryDirectory() as tmp:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as stop:
+                gate.main(["--results", tmp, "--candidate", "cand"])
+        self.assertNotIn(stop.exception.code, (0, None))
+        self.assertIn("no suite result", buf.getvalue() + str(stop.exception.code))
+
+    def test_missing_build_fails(self):
+        r = gate_result()
+        r["builds"] = ["main"]
+        self.assertTrue(self.failed(r))
+
+    def test_criterion_without_data_fails(self):
+        for criterion, drop in (("identified", "cell_accuracy"), ("wrong_peak", "wrong_peak"), ("cost", "cost")):
+            r = gate_result()
+            del r[drop]
+            self.assertIn(criterion, self.failed(r), criterion)
+        for criterion, key in (("ups1_within2x", "ups_design"), ("de", "de_family")):
+            r = gate_result()
+            for arm in r["arms"].values():
+                del arm[key]
+            self.assertIn(criterion, self.failed(r), criterion)
+        r = gate_result()
+        del r["arms"]["cand_M"]
+        self.assertIn("matched_depth", self.failed(r))
+
+
+class MaskedTruth(unittest.TestCase):
+    def test_an_identified_fit_without_ms1_support_is_no_reference(self):
+        """As the program's pseudo-transfer comparison: llr not above zero gives no apex to compare with."""
+        from quant_eval import masked
+        cols = ["precursor", "run", "kind", "role", "t0", "w", "llr", "quantity", "ms2_n_matched", "ms2_angle"]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, role, rows in (("full", 0, [(100.0, 25.0), (100.0, 0.0), (100.0, -3.0)]),
+                                     ("masked", 1, [(100.0, 9.0), (160.0, 9.0), (160.0, 9.0)])):
+                os.mkdir(f"{tmp}/{name}")
+                pd.DataFrame({"run": [0], "stem": ["r"]}).to_parquet(f"{tmp}/{name}/alignment.parquet")
+                pd.DataFrame({"key": ["a/2", "b/2", "c/2"]}).to_parquet(f"{tmp}/{name}/library.parquet")
+                pd.DataFrame([(i, 0, 0, role, t0, 5.0, llr, 1.0, 0, 0.0) for i, (t0, llr) in enumerate(rows)],
+                             columns=cols).to_parquet(f"{tmp}/{name}/r.extract.parquet")
+            pd.DataFrame({"precursor": [0, 1, 2], "run": ["r"] * 3}).to_parquet(f"{tmp}/pairs.parquet")
+            pd.DataFrame({"precursor_key": ["a/2", "b/2", "c/2"], "run": ["r"] * 3, "evidence_type": ["transfer"] * 3,
+                          "quant_q": [0.001] * 3}).to_parquet(f"{tmp}/fin.parquet")
+            lt = masked.labelled_transfers(f"{tmp}/full", f"{tmp}/masked", f"{tmp}/pairs.parquet", f"{tmp}/fin.parquet")
+        self.assertEqual(len(lt), 1)
+        self.assertEqual(int(lt.wrong.sum()), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

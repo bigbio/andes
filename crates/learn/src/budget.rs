@@ -1,9 +1,13 @@
 //! A memory budget shared by the threads of one run: reservations take bytes from it and give
 //! them back when dropped, and the spill directory where data that does not fit is written.
 
+use std::fs::{File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+static SPILL_FILES: AtomicU64 = AtomicU64::new(0);
 
 pub struct Budget {
     total: AtomicU64,
@@ -56,6 +60,22 @@ impl Budget {
 
     pub fn spill_dir(&self) -> &Path {
         &self.spill_dir
+    }
+
+    /// Creates a spill file ending in `.{kind}` that did not exist before. Two containers can
+    /// share a spill directory and a process id, so a taken name is skipped, never opened.
+    pub fn spill_file(&self, kind: &str) -> Result<(PathBuf, File), String> {
+        loop {
+            let n = SPILL_FILES.fetch_add(1, Ordering::Relaxed);
+            let path = self
+                .spill_dir
+                .join(format!("rescore-{}-{n}.{kind}", std::process::id()));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => return Ok((path, file)),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("create spill file {}: {e}", path.display())),
+            }
+        }
     }
 
     #[allow(

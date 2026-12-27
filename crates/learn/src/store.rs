@@ -8,12 +8,10 @@ use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use crate::pread::ReadAt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 const BLOCK_BYTES: usize = 8 << 20;
 
-static SPILL_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 enum Data {
     Ram(Vec<f32>),
@@ -182,7 +180,6 @@ impl Store {
     /// short the write buffers shrink, down to `COLUMN_WRITE_MIN`.
     pub fn columns(&self) -> Result<Columns, String> {
         let nf = self.nfeat;
-        let k = SPILL_COUNTER.fetch_add(1, Ordering::Relaxed);
         let mut cols = Columns {
             paths: Vec::with_capacity(nf),
             nrows: self.nrows,
@@ -195,12 +192,7 @@ impl Store {
             .clamp(COLUMN_WRITE_MIN, COLUMN_WRITE_MAX) as usize;
         let mut sinks: Vec<(BufWriter<File>, Vec<u8>)> = Vec::with_capacity(nf);
         for j in 0..nf {
-            let path = self
-                .budget
-                .spill_dir()
-                .join(format!("rescore-{}-{k}.col{j}", std::process::id()));
-            let file = File::create(&path)
-                .map_err(|e| format!("create column file {}: {e}", path.display()))?;
+            let (path, file) = self.budget.spill_file(&format!("col{j}"))?;
             cols.paths.push(path);
             sinks.push((BufWriter::with_capacity(capacity, file), Vec::new()));
         }
@@ -298,14 +290,7 @@ impl StoreBuilder {
                 if self.ram.grow(&self.budget, row.len() as u64 * 4, keep) {
                     v.extend_from_slice(row);
                 } else {
-                    let n = SPILL_COUNTER.fetch_add(1, Ordering::Relaxed);
-                    let path = self.budget.spill_dir().join(format!(
-                        "rescore-{}-{}.f32",
-                        std::process::id(),
-                        n
-                    ));
-                    let file = File::create(&path)
-                        .map_err(|e| format!("create spill file {}: {e}", path.display()))?;
+                    let (path, file) = self.budget.spill_file("f32")?;
                     let mut w = BufWriter::with_capacity(1 << 20, file);
                     let res = write_f32(&mut w, v).and_then(|()| write_f32(&mut w, row));
                     self.sink = Sink::Spill(path.clone(), w);
@@ -370,6 +355,7 @@ fn write_f32(w: &mut impl Write, v: &[f32]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use std::path::Path;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     fn build(limit: u64, dir: &Path, nrows: usize, nfeat: usize) -> Store {
         let mut b = StoreBuilder::new(nfeat, &Budget::new(limit, dir)).with_block_rows(3);
@@ -384,6 +370,33 @@ mod tests {
         let mut v = Vec::new();
         s.for_each_block(|start, b| v.push((start, b.to_vec())));
         v
+    }
+
+    /// Files another process with this process id left in the same spill directory.
+    fn files_of_a_twin(dir: &Path, kinds: &[&str]) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        for k in 0..64 {
+            for kind in kinds {
+                let path = dir.join(format!("rescore-{}-{k}.{kind}", std::process::id()));
+                std::fs::write(&path, "twin").unwrap();
+                files.push(path);
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn spill_files_of_another_process_are_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let twin = files_of_a_twin(dir.path(), &["f32", "col0", "col1"]);
+        let spill = build(1, dir.path(), 10, 2);
+        let cols = spill.columns().unwrap();
+        drop(cols);
+        drop(spill);
+        for path in twin {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            assert_eq!(text, "twin", "{}", path.display());
+        }
     }
 
     #[test]

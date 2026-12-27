@@ -565,8 +565,10 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// The m/z and intensity arrays: the centroid stream of a profile scan when centroids
-        /// are asked for, else the scan's stored points; -1 when peaks are not read.
+        /// The m/z and intensity arrays: the centroids of a profile scan when centroids are asked
+        /// for (its centroid stream, or when it has none, as ion-trap scans, the centroids
+        /// Thermo's library computes from the profile), else the scan's stored points; -1 when
+        /// peaks are not read.
         /// </summary>
         static void WritePeaks(IRawDataPlus accessor, int scanNumber, short level, ScanStatistics stats, ReadFlags flags, Buffer buffer)
         {
@@ -578,10 +580,15 @@ namespace AndesThermo
             }
             if ((flags & ReadFlags.Centroid) != 0 && !stats.IsCentroidScan)
             {
-                var centroids = accessor.GetCentroidStream(scanNumber, true).GetCentroids();
+                var stream = accessor.GetCentroidStream(scanNumber, true);
+                if (stream == null || stream.Length == 0)
+                {
+                    WriteSegmented(Scan.ToCentroid(Scan.FromFile(accessor, scanNumber)).SegmentedScan, buffer);
+                    return;
+                }
                 var masses = new List<double>();
                 var intensities = new List<double>();
-                foreach (var peak in centroids)
+                foreach (var peak in stream.GetCentroids())
                 {
                     masses.Add(peak.Mass);
                     intensities.Add(peak.Intensity);
@@ -598,9 +605,14 @@ namespace AndesThermo
                 }
                 return;
             }
-            var segmented = accessor.GetSegmentedScanFromScanNumber(scanNumber, null);
-            int nm = Math.Min(segmented.PositionCount, segmented.Positions.Length);
-            int ni = Math.Min(segmented.PositionCount, segmented.Intensities.Length);
+            WriteSegmented(accessor.GetSegmentedScanFromScanNumber(scanNumber, null), buffer);
+        }
+
+        /// <summary>The m/z and intensity arrays of a segmented scan's points, empty when it holds none.</summary>
+        static void WriteSegmented(SegmentedScan segmented, Buffer buffer)
+        {
+            int nm = Math.Min(segmented.PositionCount, segmented.Positions?.Length ?? 0);
+            int ni = Math.Min(segmented.PositionCount, segmented.Intensities?.Length ?? 0);
             buffer.Int(nm);
             for (var i = 0; i < nm; i++)
             {

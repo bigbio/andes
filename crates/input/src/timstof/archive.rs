@@ -455,4 +455,71 @@ mod tests {
         let (_t, r) = unpack("r.d.zip", &w.finish().unwrap().into_inner());
         assert_run(&r, "r");
     }
+
+    /// Writes `value` at `field` bytes into every header with `signature`.
+    fn patch_zip(bytes: &mut [u8], signature: &[u8; 4], field: usize, value: u32) {
+        let at: Vec<usize> = bytes
+            .windows(4)
+            .enumerate()
+            .filter(|(_, w)| w == signature)
+            .map(|(i, _)| i + field)
+            .collect();
+        assert!(!at.is_empty());
+        for i in at {
+            bytes[i..i + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    const LOCAL_HEADER: &[u8; 4] = b"PK\x03\x04";
+    const CENTRAL_HEADER: &[u8; 4] = b"PK\x01\x02";
+
+    #[test]
+    fn a_zip_entry_that_inflates_past_its_declared_size_is_refused() {
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, _) in RUN_FILES {
+            w.start_file(format!("b.d/{name}"), opts).unwrap();
+            w.write_all(&[0u8; 100_000]).unwrap();
+        }
+        let mut bytes = w.finish().unwrap().into_inner();
+        patch_zip(&mut bytes, LOCAL_HEADER, 22, 64);
+        patch_zip(&mut bytes, CENTRAL_HEADER, 24, 64);
+        let (_t, r) = unpack("b.d.zip", &bytes);
+        assert!(matches!(r, Err(DArchiveError::Corrupt { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn a_zip_whose_entries_claim_more_stored_bytes_than_it_has_is_refused() {
+        let mut bytes = zip_bytes("b.d/");
+        patch_zip(&mut bytes, LOCAL_HEADER, 18, 1_000_000);
+        patch_zip(&mut bytes, CENTRAL_HEADER, 20, 1_000_000);
+        let (_t, r) = unpack("b.d.zip", &bytes);
+        assert!(matches!(r, Err(DArchiveError::Corrupt { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn a_sparse_tar_entry_is_refused() {
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_path("s.d/analysis.tdf").unwrap();
+        header.set_entry_type(tar::EntryType::GNUSparse);
+        header.set_size(0);
+        header.set_mode(0o644);
+        let gnu = header.as_gnu_mut().unwrap();
+        gnu.set_real_size(1 << 20);
+        gnu.sparse[0].set_offset(1 << 20);
+        gnu.sparse[0].set_length(0);
+        header.set_cksum();
+        builder.append(&header, std::io::empty()).unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_size(6);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "s.d/analysis.tdf_bin", &b"frames"[..])
+            .unwrap();
+        let (_t, r) = unpack("s.d.tar", &builder.into_inner().unwrap());
+        assert!(matches!(r, Err(DArchiveError::Corrupt { .. })), "{r:?}");
+    }
 }

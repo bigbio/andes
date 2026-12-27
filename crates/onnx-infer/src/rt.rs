@@ -1276,4 +1276,19 @@ mod tests {
         let l = RtPeptide::from_proforma("PLK").unwrap().encode().unwrap().0;
         assert_eq!(i, l);
     }
+
+    #[test]
+    fn a_tensor_with_more_dimensions_than_the_file_can_hold_is_refused_before_allocating() {
+        let mut buf = b"ARTN0001".to_vec();
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.extend_from_slice(&1u32.to_le_bytes());
+        buf.push(b'w');
+        buf.extend_from_slice(&1_000_000u32.to_le_bytes());
+        buf.extend_from_slice(&[0u8; 8]);
+        let err = read_tensors(&buf, b"ARTN0001")
+            .err()
+            .expect("a million dimensions do not fit in eight bytes")
+            .to_string();
+        assert!(err.contains("1000000 dimensions"), "{err}");
+    }
 }

@@ -542,4 +542,31 @@ mod tests {
         assert_eq!(peaks[1].1, 7.0);
         assert!(peaks[0].0 < peaks[1].0);
     }
+
+    #[test]
+    fn dia_windows_end_at_the_last_scan_of_their_frame() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Frames (Id INTEGER, Time REAL, NumPeaks INTEGER, MsMsType INTEGER, \
+               NumScans INTEGER);
+             INSERT INTO Frames VALUES (1, 0.1, 10, 0, 900), (2, 0.2, 10, 9, 900), \
+               (3, 0.3, 10, 9, 450);
+             CREATE TABLE DiaFrameMsMsInfo (Frame INTEGER, WindowGroup INTEGER);
+             INSERT INTO DiaFrameMsMsInfo VALUES (2, 1), (3, 1);
+             CREATE TABLE DiaFrameMsMsWindows (WindowGroup INTEGER, ScanNumBegin INTEGER, \
+               ScanNumEnd INTEGER, IsolationMz REAL, IsolationWidth REAL, CollisionEnergy REAL);
+             INSERT INTO DiaFrameMsMsWindows VALUES (1, 100, 300, 417.0, 35.0, 25.0),
+               (1, 500, 4000000000000, 745.0, 45.0, 40.0);",
+        )
+        .unwrap();
+        let windows = read_dia_windows(&conn).unwrap();
+        let got: Vec<(usize, usize, usize)> = windows
+            .iter()
+            .map(|p| {
+                let s = p.selections[0];
+                (s.frame_id, s.scan_begin, s.scan_end)
+            })
+            .collect();
+        assert_eq!(got, vec![(2, 100, 300), (2, 500, 900), (3, 100, 300)]);
+    }
 }

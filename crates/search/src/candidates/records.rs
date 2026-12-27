@@ -1167,4 +1167,48 @@ mod tests {
         assert!(!mi.is_empty());
         assert!(!lock_path_for(&path).exists());
     }
+
+    #[test]
+    fn the_index_of_another_database_under_this_name_is_rebuilt() {
+        let params = toy_params();
+        let other = SearchIndex::from_target_db(
+            &ProteinDb {
+                proteins: vec![Protein {
+                    accession: "P2".into(),
+                    description: String::new(),
+                    sequence: b"WMKDALERQPK".to_vec(),
+                    annotation: None,
+                }],
+            },
+            "XXX",
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.bin");
+        MmapCandidateIndex::open_or_build(&path, &make_toy_index(), &params, "XXX").unwrap();
+        let (mi, was_built) =
+            MmapCandidateIndex::open_or_build(&path, &other, &params, "XXX").unwrap();
+        assert!(was_built, "the file holds the peptides of another database");
+        let mut want = base_peptide_records(&other, &params, "XXX");
+        want.sort_by_key(|r| r.mass_milli);
+        assert_eq!(mi.records(), want);
+    }
+
+    #[test]
+    fn a_file_without_the_recorded_number_of_records_is_rejected() {
+        let tmp = build_fixture_index();
+        let whole = std::fs::read(tmp.path()).unwrap();
+        assert!(MmapCandidateIndex::open(tmp.path()).is_ok());
+        std::fs::write(tmp.path(), &whole[..whole.len() - INDEX_RECORD_SIZE]).unwrap();
+        assert!(
+            MmapCandidateIndex::open(tmp.path()).is_err(),
+            "one record short"
+        );
+        let mut longer = whole.clone();
+        longer.extend_from_slice(&whole[whole.len() - INDEX_RECORD_SIZE..]);
+        std::fs::write(tmp.path(), &longer).unwrap();
+        assert!(
+            MmapCandidateIndex::open(tmp.path()).is_err(),
+            "one record more"
+        );
+    }
 }

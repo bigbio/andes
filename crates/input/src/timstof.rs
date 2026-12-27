@@ -1183,4 +1183,32 @@ mod tests {
         let spec = to_spectrum(&precursor(1, 500.0, None, 2.0), None, Vec::new()).unwrap();
         assert_eq!(spec.precursor_charge, None);
     }
+
+    #[test]
+    fn a_pasef_spectrum_is_isolated_around_the_recorded_isolation_mz() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE Precursors (Id INTEGER, LargestPeakMz REAL, AverageMz REAL, \
+               MonoisotopicMz REAL, Charge INTEGER, ScanNumber REAL, Intensity REAL, \
+               Parent INTEGER);
+             INSERT INTO Precursors VALUES (1, 800.9, 800.95, 800.4, 2, 700.5, 1000.0, 1),
+               (2, 600.31, 600.4, 600.3, 2, 650.0, 800.0, 1);
+             CREATE TABLE PasefFrameMsMsInfo (Frame INTEGER, ScanNumBegin INTEGER, \
+               ScanNumEnd INTEGER, IsolationMz REAL, IsolationWidth REAL, \
+               CollisionEnergy REAL, Precursor INTEGER);
+             INSERT INTO PasefFrameMsMsInfo VALUES (2, 690, 715, 800.95, 3.0, 28.0, 1),
+               (2, 640, 665, NULL, 2.0, 28.0, 2);",
+        )
+        .unwrap();
+        let precursors = read_pasef_precursors(&conn).unwrap();
+        let spec = to_spectrum(&precursors[0], None, Vec::new()).unwrap();
+        assert_eq!(spec.precursor_mz, 800.4);
+        assert_eq!(spec.isolation_target_mz, Some(800.95));
+        assert_eq!(spec.isolation_lower_offset, Some(1.5));
+        let spec = to_spectrum(&precursors[1], None, Vec::new()).unwrap();
+        assert_eq!(
+            spec.isolation_target_mz, None,
+            "no isolation m/z in the file"
+        );
+    }
 }

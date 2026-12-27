@@ -472,4 +472,40 @@ mod tests {
         );
         assert_eq!(clean_description("Phosphothreonine"), "Phosphothreonine");
     }
+
+    #[test]
+    fn permanently_charged_groups_have_the_neutral_unimod_mass() {
+        let unimod = |accessions: &[&str]| -> f64 {
+            accessions
+                .iter()
+                .map(|a| {
+                    model::unimod::bundled()
+                        .by_accession(a)
+                        .expect("bundled Unimod entry")
+                        .mono_mass
+                })
+                .sum()
+        };
+        let trimethyl = ["UNIMOD:37"];
+        for (name, accessions) in [
+            ("N6,N6,N6-trimethyllysine", &trimethyl[..]),
+            ("N,N,N-trimethylalanine", &trimethyl[..]),
+            ("N,N,N-trimethylglycine", &trimethyl[..]),
+            ("N,N,N-trimethylmethionine", &trimethyl[..]),
+            ("N,N,N-trimethylserine", &trimethyl[..]),
+            ("N,N-dimethylproline", &["UNIMOD:36"][..]),
+            ("S-methylmethionine", &["UNIMOD:34"][..]),
+            (
+                "N6,N6,N6-trimethyl-5-hydroxylysine",
+                &["UNIMOD:37", "UNIMOD:35"][..],
+            ),
+            ("Diphthamide", &["UNIMOD:375"][..]),
+            ("ADP-ribosyldiphthamide", &["UNIMOD:375", "UNIMOD:213"][..]),
+            ("O-(2-cholinephosphoryl)serine", &["UNIMOD:2139"][..]),
+        ] {
+            let (_, mass, _) = ptm_mass(name).expect(name);
+            let want = unimod(accessions);
+            assert!((mass - want).abs() < 2e-6, "{name}: {mass}, Unimod {want}");
+        }
+    }
 }

@@ -379,4 +379,29 @@ mod tests {
         assert_eq!(db.proteins.len(), 1);
         assert_eq!(stats.claims.dropped.values().sum::<usize>(), 1);
     }
+
+    fn chains_and_left_out(processed: &str) -> (usize, usize) {
+        let text = format!(
+            ">sp:P1 \\Processed={processed}\n{}\n",
+            "MGGGDLGGGK".repeat(8)
+        );
+        let (_, stats) = load_peff(text.as_bytes(), None).unwrap();
+        (stats.claims.chain_entries, stats.processing_not_chain)
+    }
+
+    #[test]
+    fn a_processed_group_is_named_by_its_name_field() {
+        assert_eq!(chains_and_left_out("(11|80|mature protein)"), (1, 0));
+        assert_eq!(chains_and_left_out("(1|10|signal peptide)"), (0, 1));
+        assert_eq!(
+            chains_and_left_out("(1|10|PEFF:0001021|signal peptide|tag1)"),
+            (0, 1),
+            "the optional tag is not the name"
+        );
+        assert_eq!(
+            chains_and_left_out("(1|10|PEFF:0001021)").0,
+            0,
+            "an accession alone does not say that the span is a mature chain"
+        );
+    }
 }

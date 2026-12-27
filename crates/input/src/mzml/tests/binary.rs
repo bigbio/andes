@@ -126,3 +126,61 @@ fn truncated_binary_array_is_rejected() {
         "truncated f64 array must be rejected, got {first:?}"
     );
 }
+
+fn typed_bda(type_cv: &str, array_cv: &str, bytes: &[u8]) -> String {
+    format!(
+        r#"<binaryDataArray>
+              <cvParam accession="{array_cv}" name="" value=""/>
+              <cvParam accession="MS:1000576" name="no compression" value=""/>
+              <cvParam accession="{type_cv}" name="" value=""/>
+              <binary>{}</binary>
+            </binaryDataArray>"#,
+        STANDARD.encode(bytes)
+    )
+}
+
+#[test]
+fn integer_arrays_are_read_as_integers() {
+    let mz: Vec<u8> = [200i64, 400].iter().flat_map(|v| v.to_le_bytes()).collect();
+    let long: Vec<u8> = [5000i64, 2500]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let short: Vec<u8> = [5000i32, 2500]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    for (type_cv, intensities) in [("MS:1000522", long), ("MS:1000519", short)] {
+        let spec = ms2_spectrum_xml(
+            "scan=1",
+            &typed_bda("MS:1000522", "MS:1000514", &mz),
+            &typed_bda(type_cv, "MS:1000515", &intensities),
+            500.5,
+            Some(2),
+        );
+        let spectra = collect_ok(&wrap_spectra(&spec));
+        assert_eq!(spectra.len(), 1, "{type_cv}");
+        assert_eq!(
+            spectra[0].peaks,
+            vec![(200.0, 5000.0), (400.0, 2500.0)],
+            "{type_cv}"
+        );
+    }
+}
+
+#[test]
+fn a_zlib_array_that_inflates_past_its_declared_length_is_refused() {
+    let zeros = vec![0.0f64; 100_000];
+    let spec = ms2_spectrum_xml(
+        "scan=1",
+        &bda_zlib("MS:1000514", &encode_f64_zlib_b64(&zeros)),
+        &bda_zlib("MS:1000515", &encode_f64_zlib_b64(&zeros)),
+        500.5,
+        Some(2),
+    );
+    let mut reader = MzMLReader::new(Cursor::new(wrap_spectra(&spec)));
+    assert_eq!(reader.by_ref().filter_map(Result::ok).count(), 0);
+    assert_eq!(reader.skipped_count(), 1);
+    let err = &reader.skipped_errors()[0];
+    assert!(err.contains("declared") && err.contains('2'), "{err}");
+}

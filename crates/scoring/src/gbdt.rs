@@ -1327,4 +1327,25 @@ mod tests {
             "out-of-range child must be rejected at decode"
         );
     }
+
+    #[test]
+    fn a_split_on_a_feature_the_model_does_not_have_is_rejected() {
+        let mut m = toy_model();
+        assert!(GbdtPeakModel::from_bytes(&m.to_bytes()).is_ok());
+        m.trees[0].feature[0] = 1;
+        assert!(matches!(
+            GbdtPeakModel::from_bytes(&m.to_bytes()),
+            Err(GbdtError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn a_node_with_two_parents_is_rejected() {
+        let mut m = toy_model();
+        m.trees[0].left[0] = 2;
+        assert!(matches!(
+            GbdtPeakModel::from_bytes(&m.to_bytes()),
+            Err(GbdtError::Malformed(_))
+        ));
+    }
 }

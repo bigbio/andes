@@ -503,6 +503,7 @@ mod tests {
         mode(0o777).expect("mode");
         let err = files_dir(temp.path()).expect_err("shared without sticky bit");
         assert!(err.contains("no sticky bit"), "{err}");
+        assert!(err.contains("--temp-dir"), "{err}");
         assert_eq!(std::fs::read_dir(temp.path()).expect("list").count(), 0);
         let inner = temp.path().join("inner");
         std::fs::create_dir(&inner).expect("create");

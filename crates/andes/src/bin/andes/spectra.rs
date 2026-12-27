@@ -442,7 +442,7 @@ pub(crate) fn ms3_carries_reporters(path: &Path, is_mzml: bool, is_raw: bool) ->
         return false;
     };
     let found = input::detect_isobaric(&ms3, true).is_some();
-    if !found {
+    if !found && !ms3.is_empty() {
         log::info!(
             target: "protocol",
             "no isobaric reporters in a sample of {} MS3 scans",

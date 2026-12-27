@@ -576,6 +576,10 @@ fn pass_paths(pin: &Path, pass: &str) -> ResultPaths {
     ResultPaths::new(out_dir, &format!("{stem}{pass}"))
 }
 
+pub fn target_results_path(pin: &Path) -> PathBuf {
+    result_paths(pin).target
+}
+
 pub fn decoy_results_path(pin: &Path) -> PathBuf {
     result_paths(pin).decoy
 }

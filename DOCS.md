@@ -1162,7 +1162,10 @@ the stage's digest (`--check-digest`), stop the run with an error that names the
 the 99th percentile of |precursor error| of the PSMs the stages so far accept at 1 %, rounded
 up to 5, 10, 20 or 50 ppm and never narrower than the main tolerance; the stage is skipped, with
 the reason in the log, when that is not wider than the tolerance already searched. Every stage's
-PIN is rescored on its own with the native rescorer; a stage whose search or rescoring fails
+PIN is rescored on its own with the native rescorer: the main stage by its own run with
+`--rescore`, whose result files stay as that run wrote them (per-run q-values for several input
+files), and the other stages with pooled q-values. The stages are combined on pooled q-values. A
+stage whose search or rescoring fails
 (no PSMs, too few decoys) is left out with a warning, and the run combines the others. The
 stages are combined per precursor (a spectrum and its experimental mass, as the rescorer's
 target-decoy competition counts them, so the co-isolated precursors of `--chimeric` are

@@ -715,7 +715,7 @@ fn to_spectrum(
         peaks,
         isolation_lower_offset,
         isolation_upper_offset,
-        isolation_target_mz: p.dia.then_some(p.mz),
+        isolation_target_mz: p.isolation_mz,
         mobility_window: p
             .selections
             .first()
@@ -1096,6 +1096,7 @@ mod tests {
             intensity: Some(5000.0),
             parent: Some(7),
             scan_number: Some(700.0),
+            isolation_mz: None,
             isolation_width: width,
             collision_energy: 28.0,
             selections: vec![Selection {
@@ -1136,7 +1137,11 @@ mod tests {
         assert_eq!(spec.peaks, peaks);
         assert_eq!(spec.isolation_target_mz, None);
         assert_eq!(spec.mobility_window, None);
-        let dia = PasefPrecursor { dia: true, ..p };
+        let dia = PasefPrecursor {
+            dia: true,
+            isolation_mz: Some(654.32),
+            ..p
+        };
         let spec = to_spectrum(&dia, Some(1800.0), Vec::new()).unwrap();
         assert_eq!(spec.isolation_target_mz, Some(654.32));
         assert_eq!(spec.mobility_window, Some((690, 715)));

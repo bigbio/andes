@@ -19,6 +19,8 @@ pub(crate) struct PasefPrecursor {
     pub intensity: Option<f64>,
     pub parent: Option<usize>,
     pub scan_number: Option<f64>,
+    /// The centre of the isolation window, when the file records one.
+    pub isolation_mz: Option<f64>,
     pub isolation_width: f64,
     pub collision_energy: f64,
     pub selections: Vec<Selection>,
@@ -144,6 +146,7 @@ pub(crate) fn read_dia_windows(
                 intensity: None,
                 parent: parent_of.get(&frame).copied(),
                 scan_number: None,
+                isolation_mz: Some(mz),
                 isolation_width: width,
                 collision_energy: energy,
                 selections: vec![Selection {
@@ -229,6 +232,7 @@ pub(crate) fn read_pasef_precursors(
                 intensity,
                 parent: parent.map(|p| p as usize),
                 scan_number: scan,
+                isolation_mz: None,
                 isolation_width: 0.0,
                 collision_energy: 0.0,
                 selections: Vec::new(),
@@ -237,8 +241,8 @@ pub(crate) fn read_pasef_precursors(
         );
     }
     let mut stmt = conn.prepare(
-        "SELECT Frame, ScanNumBegin, ScanNumEnd, IsolationWidth, CollisionEnergy, Precursor \
-         FROM PasefFrameMsMsInfo ORDER BY Frame, ScanNumBegin",
+        "SELECT Frame, ScanNumBegin, ScanNumEnd, IsolationWidth, CollisionEnergy, Precursor, \
+         IsolationMz FROM PasefFrameMsMsInfo ORDER BY Frame, ScanNumBegin",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -248,16 +252,18 @@ pub(crate) fn read_pasef_precursors(
             r.get::<_, Option<f64>>(3)?,
             r.get::<_, Option<f64>>(4)?,
             r.get::<_, Option<i64>>(5)?,
+            r.get::<_, Option<f64>>(6)?,
         ))
     })?;
     for row in rows {
-        let (frame, begin, end, width, energy, precursor) = row?;
+        let (frame, begin, end, width, energy, precursor, isolation_mz) = row?;
         let Some(p) = precursor.and_then(|p| by_id.get_mut(&(p as usize))) else {
             continue;
         };
         if begin < 0 || end <= begin {
             continue;
         }
+        p.isolation_mz = isolation_mz.filter(|m| m.is_finite() && *m > 0.0);
         p.isolation_width = width.unwrap_or(0.0);
         p.collision_energy = energy.unwrap_or(0.0);
         p.selections.push(Selection {

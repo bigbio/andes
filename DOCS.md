@@ -712,7 +712,10 @@ do not change.
 `--localize ipf` (with `--rescore`) localizes the variable modifications of
 every PSM by inference of peptidoforms, the hierarchical Bayesian model of OpenSWATH/PyProphet IPF
 (Rosenberger et al. 2017). For one PSM the hypotheses are every placement of its variable mods on
-the residues each may occupy, plus "the PSM is wrong" (h0):
+the residues each may occupy, plus "the PSM is wrong" (h0). A fixed terminal modification (a TMT
+tag on the peptide N-terminus) leaves the side chain of its residue free, so the first residue is
+a site too, and its mass stays in every placement; a residue whose side chain holds a fixed
+modification (a tag on K) is not a site:
 - prior: h0 = the PSM's PEP, placement i (1 − PEP) × w_i, where w_i is the normalised
   search-score weight of placement i (see below; PyProphet uses w_i = 1 / number of placements);
 - evidence: each fragment ion that not every placement has (the site-determining ions, b/y at

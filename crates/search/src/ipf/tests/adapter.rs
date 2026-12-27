@@ -1,5 +1,4 @@
 use super::*;
-use model::amino_acid::AminoAcid;
 use model::modification::ResidueSpec;
 
 fn phospho(r: u8) -> &'static Modification {

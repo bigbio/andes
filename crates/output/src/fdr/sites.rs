@@ -109,6 +109,51 @@ fn canonical_mass_bits(reps: &[f64], mass: f64) -> u64 {
         .to_bits()
 }
 
+fn same_mass(a: f64, b: f64) -> bool {
+    (a - b).abs() <= model::protein::SITE_MASS_TOLERANCE
+}
+
+/// Where a residue sits: at index `at` of a peptide of `len` residues that starts at `start` in
+/// a protein of `protein_len` residues.
+struct Place {
+    at: usize,
+    len: usize,
+    start: usize,
+    protein_len: usize,
+}
+
+impl Place {
+    /// The masses of the `fixed_terminal` modifications of this residue's termini.
+    fn terminal_masses(&self, fixed_terminal: &[(ModLocation, f64)]) -> Vec<f64> {
+        let (first, last) = (self.at == 0, self.at + 1 == self.len);
+        fixed_terminal
+            .iter()
+            .filter(|(loc, _)| match loc {
+                ModLocation::NTerm => first,
+                ModLocation::ProtNTerm => first && self.start == 0,
+                ModLocation::CTerm => last,
+                ModLocation::ProtCTerm => last && self.start + self.len == self.protein_len,
+                ModLocation::Anywhere => false,
+            })
+            .map(|&(_, d)| d)
+            .collect()
+    }
+}
+
+/// The mass of the modification a residue carries besides a fixed terminal one of `terminal`,
+/// from the residue's whole mass shift; `None` when the fixed one is all it carries. A variable
+/// terminal modification takes the place of the fixed one, so the shift may not hold the fixed
+/// mass: the reading that is a claim's mass (`claimed`) wins, else the smaller one.
+fn own_mass(shift: f64, terminal: &[f64], claimed: impl Fn(f64) -> bool) -> Option<f64> {
+    if terminal.iter().any(|&t| same_mass(shift, t)) {
+        return None;
+    }
+    let readings = || terminal.iter().map(move |t| shift - t).chain([shift]);
+    readings()
+        .find(|&m| claimed(m))
+        .or_else(|| readings().min_by(|a, b| a.abs().total_cmp(&b.abs())))
+}
+
 type SiteKey = (usize, u32, u64);
 type SiteBest = (f64, String, usize, PriorTier);
 
@@ -133,20 +178,6 @@ pub fn site_claims(
     posteriors: Option<&HashMap<String, f64>>,
     fixed_terminal: &[(ModLocation, f64)],
 ) -> SiteOutcome {
-    let same = |a: f64, b: f64| (a - b).abs() <= model::protein::SITE_MASS_TOLERANCE;
-    let terminal = |at: usize, n: usize, start: usize, len: usize| -> Vec<f64> {
-        fixed_terminal
-            .iter()
-            .filter(|(loc, _)| match loc {
-                ModLocation::NTerm => at == 0,
-                ModLocation::ProtNTerm => at == 0 && start == 0,
-                ModLocation::CTerm => at + 1 == n,
-                ModLocation::ProtCTerm => at + 1 == n && start + n == len,
-                ModLocation::Anywhere => false,
-            })
-            .map(|&(_, d)| d)
-            .collect()
-    };
     let proteins: Vec<&Protein> = idx
         .iter_target_proteins()
         .filter(|p| p.entry_kind() == EntryKind::Reference)
@@ -178,7 +209,9 @@ pub fn site_claims(
         for c in claims_of(i) {
             if let Some(of) = c.knockoff_of {
                 let real = claims_of(i).iter().find(|r| {
-                    r.knockoff_of.is_none() && r.position == of && same(r.mass_delta, c.mass_delta)
+                    r.knockoff_of.is_none()
+                        && r.position == of
+                        && same_mass(r.mass_delta, c.mass_delta)
                 });
                 if let Some(r) = real {
                     *per_site
@@ -209,13 +242,22 @@ pub fn site_claims(
                 occurrences(seq, &residues).flat_map(|start| mods.iter().map(move |m| (start, m)))
             {
                 let pos = (start + at) as u32;
-                let term = terminal(at, residues.len(), start, seq.len());
-                let Some(c) = claims_of(i).iter().find(|c| {
-                    c.position == pos
-                        && (same(c.mass_delta, mass)
-                            || term.iter().any(|&t| same(c.mass_delta + t, mass)))
-                })
-                else {
+                let place = Place {
+                    at,
+                    len: residues.len(),
+                    start,
+                    protein_len: seq.len(),
+                };
+                let claim = |m: f64| {
+                    claims_of(i)
+                        .iter()
+                        .find(|c| c.position == pos && same_mass(c.mass_delta, m))
+                };
+                let terminal = place.terminal_masses(fixed_terminal);
+                let Some(own) = own_mass(mass, &terminal, |m| claim(m).is_some()) else {
+                    continue;
+                };
+                let Some(c) = claim(own) else {
                     continue;
                 };
                 let key = (canon(c.mass_delta), seq[pos as usize], c.tier);
@@ -226,12 +268,12 @@ pub fn site_claims(
                             .find(|r| {
                                 r.knockoff_of.is_none()
                                     && r.position == of
-                                    && same(r.mass_delta, c.mass_delta)
+                                    && same_mass(r.mass_delta, c.mass_delta)
                             })
                             .map(|r| canon(r.mass_delta))
                             .unwrap_or(canon(c.mass_delta));
                         let k = per_site.get(&(i, of, real_bits)).copied().unwrap_or(1);
-                        let restricted = restricted.iter().any(|&m| same(m, mass));
+                        let restricted = restricted.iter().any(|&m| same_mass(m, own));
                         knock.push((key, k, restricted, at));
                     }
                     None => {
@@ -317,8 +359,9 @@ pub fn site_claims(
             p.pep = 1.0;
         }
     }
-    let identity = posteriors.map(|post| site_posteriors(targets, &proteins, &by_acc, post));
-    let rows = site_rows(best, claim_fdr, &proteins, &identity, &same);
+    let identity =
+        posteriors.map(|post| site_posteriors(targets, &proteins, &by_acc, post, fixed_terminal));
+    let rows = site_rows(best, claim_fdr, &proteins, &identity);
     SiteOutcome {
         rows,
         counts,
@@ -417,7 +460,6 @@ fn site_rows(
     claim_fdr: f64,
     proteins: &[&Protein],
     identity: &Option<HashMap<(usize, u32), SitePosterior>>,
-    same: &dyn Fn(f64, f64) -> bool,
 ) -> Vec<SiteRow> {
     best.into_iter()
         .filter(|(_, (q, ..))| *q <= claim_fdr)
@@ -427,7 +469,7 @@ fn site_rows(
                 .as_ref()
                 .and_then(|m| m.get(&(i, pos)))
                 .map_or((None, None, String::new(), 0.0), |s| {
-                    s.describe(f64::from_bits(bits), same)
+                    s.describe(f64::from_bits(bits))
                 });
             SiteRow {
                 family: p.origin().map_or_else(
@@ -458,27 +500,26 @@ struct SitePosterior {
 }
 
 impl SitePosterior {
-    fn describe(
-        &self,
-        mass: f64,
-        same: &dyn Fn(f64, f64) -> bool,
-    ) -> (Option<f64>, Option<f64>, String, f64) {
+    fn describe(&self, mass: f64) -> (Option<f64>, Option<f64>, String, f64) {
         let placed: f64 = self.mods.iter().map(|m| m.1).sum();
         if placed <= 0.0 {
             return (None, None, String::new(), 0.0);
         }
         let mut merged: Vec<(f64, f64)> = Vec::new();
         for &(m, w) in &self.mods {
-            match merged.iter_mut().find(|x| same(x.0, m)) {
+            match merged.iter_mut().find(|x| same_mass(x.0, m)) {
                 Some(x) => x.1 += w,
                 None => merged.push((m, w)),
             }
         }
         merged.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
-        let own = merged.iter().find(|x| same(x.0, mass)).map_or(0.0, |x| x.1);
+        let own = merged
+            .iter()
+            .find(|x| same_mass(x.0, mass))
+            .map_or(0.0, |x| x.1);
         let alternatives = merged
             .iter()
-            .filter(|x| !same(x.0, mass) && x.1 / placed >= 0.01)
+            .filter(|x| !same_mass(x.0, mass) && x.1 / placed >= 0.01)
             .map(|x| format!("{:+.4}:{:.2}", x.0, x.1 / placed))
             .collect::<Vec<_>>()
             .join(";");
@@ -496,6 +537,7 @@ fn site_posteriors(
     proteins: &[&Protein],
     by_acc: &HashMap<&str, usize>,
     posteriors: &HashMap<String, f64>,
+    fixed_terminal: &[(ModLocation, f64)],
 ) -> HashMap<(usize, u32), SitePosterior> {
     let sites: Vec<Vec<u32>> = proteins
         .iter()
@@ -532,9 +574,26 @@ fn site_posteriors(
                 for &pos in sites[i][from..].iter().take_while(|&&p| p < hi) {
                     let s = out.entry((i, pos)).or_default();
                     s.covering += w;
+                    let claimed = |m: f64| {
+                        proteins[i].annotation.as_deref().is_some_and(|a| {
+                            a.site_claims
+                                .iter()
+                                .any(|c| c.position == pos && same_mass(c.mass_delta, m))
+                        })
+                    };
                     for &(at, mass) in &mods {
-                        if start as u32 + at as u32 == pos {
-                            s.mods.push((mass, w));
+                        if start as u32 + at as u32 != pos {
+                            continue;
+                        }
+                        let place = Place {
+                            at,
+                            len: residues.len(),
+                            start,
+                            protein_len: proteins[i].sequence.len(),
+                        };
+                        let terminal = place.terminal_masses(fixed_terminal);
+                        if let Some(own) = own_mass(mass, &terminal, claimed) {
+                            s.mods.push((own, w));
                         }
                     }
                 }

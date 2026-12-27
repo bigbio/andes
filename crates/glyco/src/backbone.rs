@@ -270,8 +270,9 @@ pub fn init_y_max_charge(zmax: u8) {
     let _ = Y_MAX_CHARGE.set(zmax.max(1));
 }
 
-fn y_hicharge_enabled() -> bool {
-    *Y_MAX_CHARGE.get().unwrap_or(&3) > 3
+/// The largest charge of a matched Y ion: `init_y_max_charge`'s, else 3.
+fn y_max_charge() -> u8 {
+    *Y_MAX_CHARGE.get().unwrap_or(&3)
 }
 
 #[inline]
@@ -301,18 +302,13 @@ pub fn best_frag_intensity(
     max_charge: u8,
 ) -> f32 {
     const ISOTOPE: f64 = model::mass::ISOTOPE;
-    let hi_charge = y_hicharge_enabled();
-    let zmax = if hi_charge {
-        max_charge.clamp(1, 5)
-    } else {
-        max_charge.clamp(1, 3)
-    };
+    let zmax = max_charge.clamp(1, y_max_charge());
     let mut best = 0.0f32;
     for z in 1..=zmax {
         let ion_mz = (neutral + z as f64 * PROTON) / z as f64;
         let tol = (ion_mz * tol_ppm / 1e6).max(0.01);
         let found = max_intensity_in_window(peaks, sorted, ion_mz - tol, ion_mz + tol);
-        if hi_charge && z > 3 && found > 0.0 {
+        if z > 3 && found > 0.0 {
             let iso_mz = ion_mz + ISOTOPE / z as f64;
             let iso_tol = (iso_mz * tol_ppm / 1e6).max(0.01);
             if max_intensity_in_window(peaks, sorted, iso_mz - iso_tol, iso_mz + iso_tol) <= 0.0 {
@@ -507,7 +503,7 @@ pub fn y0y1_anchor_intensity(
         (best as f64) / stats.base
     };
 
-    let zmax = prec_z.clamp(1, 2);
+    let zmax = prec_z.clamp(1, y_max_charge().min(2));
     let y0_neutral = bb_neutral;
     let y1_neutral = bb_neutral + HEXNAC;
     let mut score = 0.0;

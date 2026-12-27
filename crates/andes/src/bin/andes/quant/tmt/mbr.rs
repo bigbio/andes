@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use learn::folds::HashedFolds;
+use model::hash::fnv1a64;
 use model::Tolerance;
 use output::library::StoredLibrary;
 use output::ms2::read_ms2_table;
@@ -13,14 +15,15 @@ use quant::ms2::{
 };
 use quant::transfer::{
     calibration, fragment_evidence, learn_rt_multiplier, log2_deviation, quant_q, scan_features,
-    PpmWindow, PricedTransfer, RunProfile, Training, TransferRisk, N_SCAN, N_XFER,
+    PpmWindow, PricedTransfer, RiskError, RunProfile, Training, TransferRisk, N_SCAN, N_XFER,
 };
 use rayon::prelude::*;
 
 use crate::quant::{
     artifact, build_and_write_library, library_runs, scan_of, split_key, ScoreLoader, ScoreSet,
-    MS2_SUFFIX, TABLE_SUFFIX,
+    MBR_SEED, MS2_SUFFIX, TABLE_SUFFIX,
 };
+use crate::transfers::transfer_folds;
 
 const BATCH_COS_AT: usize = 6;
 
@@ -57,6 +60,7 @@ pub(crate) struct TransferRow {
     run_index: u16,
     donor_pep: f64,
     identity_decoy: bool,
+    unit: u64,
 }
 
 #[derive(Debug, Default)]
@@ -71,6 +75,73 @@ struct TrainRow {
     y: f64,
     run: u16,
     donors: Vec<u16>,
+    unit: u64,
+}
+
+/// The cross-validation unit of a precursor: every row of one key is in one fold.
+fn unit_of(key: &str) -> u64 {
+    fnv1a64(key.bytes())
+}
+
+/// The training rows of the three risk models, over all runs.
+#[derive(Default)]
+struct RiskRows {
+    floor: Vec<TrainRow>,
+    value: Vec<TrainRow>,
+    identity: Vec<TrainRow>,
+}
+
+impl RiskRows {
+    /// The rows whose unit `keep` takes, as the models read them.
+    fn training(&self, keep: impl Fn(u64) -> bool) -> Training {
+        let part = |rows: &[TrainRow]| -> (Vec<Vec<f64>>, Vec<f64>) {
+            rows.iter()
+                .filter(|r| keep(r.unit))
+                .map(|r| (r.x.clone(), r.y))
+                .unzip()
+        };
+        let (floor_x, floor_y) = part(&self.floor);
+        let (value_x, value_y) = part(&self.value);
+        let (id_x, id_y) = part(&self.identity);
+        Training {
+            floor_x,
+            floor_y,
+            value_x,
+            value_y,
+            id_x,
+            id_y,
+        }
+    }
+}
+
+/// One risk model per fold, trained on the rows of the other folds.
+struct HeldOutRisk {
+    folds: HashedFolds,
+    models: Vec<TransferRisk>,
+}
+
+impl HeldOutRisk {
+    fn fit(rows: &RiskRows, seed: u64) -> Result<Self, RiskError> {
+        let folds = transfer_folds(seed);
+        let models = (0..folds.k)
+            .map(|held| TransferRisk::fit(&rows.training(|u| folds.fold_of(u) != held)))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { folds, models })
+    }
+
+    /// The model that no row of `unit` trained.
+    fn of(&self, unit: u64) -> &TransferRisk {
+        &self.models[self.folds.fold_of(unit)]
+    }
+
+    fn value_fitted(&self) -> bool {
+        self.models.iter().all(TransferRisk::value_fitted)
+    }
+}
+
+/// The share of rows labelled wrong, 0 without rows.
+fn wrong_share(rows: &[TrainRow]) -> f64 {
+    rows.iter().map(|r| r.y).sum::<f64>() / rows.len().max(1) as f64
 }
 
 #[derive(Default)]
@@ -403,6 +474,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
             )
         });
         let peptidoform = split_key(&m.key);
+        let unit = unit_of(&m.key);
         if best.is_none() && decoy.is_none() {
             continue;
         }
@@ -446,6 +518,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
                             y: f64::from(u8::from(wrong)),
                             run: r16,
                             donors: donors.clone(),
+                            unit,
                         });
                     }
                 }
@@ -461,6 +534,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
                     y: 1.0,
                     run: r16,
                     donors: donors.clone(),
+                    unit,
                 });
             }
             let Some(f) = &best else {
@@ -476,6 +550,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
                     y: 0.0,
                     run: r16,
                     donors: donors.clone(),
+                    unit,
                 });
             }
             cands.push(view.transfer_row(e, f, sx, xx, &donors));
@@ -564,6 +639,7 @@ impl RunScans<'_, '_> {
                     y: f64::from(u8::from(wrong)),
                     run: self.r16,
                     donors: Vec::new(),
+                    unit: unit_of(key),
                 });
             }
         }
@@ -636,6 +712,7 @@ impl RunScans<'_, '_> {
                 1.0
             },
             identity_decoy: e.identity_decoy,
+            unit: unit_of(&m.key),
         }
     }
 }
@@ -702,14 +779,15 @@ fn best_per_scan(cands: Vec<TransferRow>) -> Vec<TransferRow> {
         .collect()
 }
 
-/// Prices every candidate with `risk` and sets its `quant_q` and acceptance at `accept_q`.
+/// Prices every candidate with the model of its held-out fold and sets its `quant_q` and its
+/// acceptance at `accept_q`.
 /// Candidates of decoy donors take the same steps as those of target donors and count as the
 /// wrong donor identities in `quant_q`.
-fn price(risk: &TransferRisk, cands: &mut [TransferRow], accept_q: f64) {
+fn price(risk: &HeldOutRisk, cands: &mut [TransferRow], accept_q: f64) {
     let priced: Vec<PricedTransfer> = cands
         .iter_mut()
         .map(|c| {
-            let (p_scan, g, f) = risk.parts(&c.scan_features, &c.xfer);
+            let (p_scan, g, f) = risk.of(c.unit).parts(&c.scan_features, &c.xfer);
             let p_id = p_scan + (1.0 - p_scan) * c.donor_pep;
             let value_excess = (g - f).max(0.0);
             let scan_excess = p_scan + (1.0 - p_scan) * value_excess;
@@ -803,24 +881,16 @@ pub(crate) fn run(
             .filter(|c| c.is_finite())
             .fold(f64::NAN, f64::max)
     };
-    let mut training = Training::default();
+    let mut rows = RiskRows::default();
     let mut cands: Vec<TransferRow> = Vec::new();
     let mut counts = Counts::default();
-    for o in outs {
-        for row in o.floor {
-            training.floor_x.push(row.x);
-            training.floor_y.push(row.y);
-        }
-        for mut row in o.value {
+    for mut o in outs {
+        for row in o.value.iter_mut().chain(&mut o.identity) {
             row.x[N_SCAN + BATCH_COS_AT] = batch_cos(row.run, &row.donors);
-            training.value_x.push(row.x);
-            training.value_y.push(row.y);
         }
-        for mut row in o.identity {
-            row.x[N_SCAN + BATCH_COS_AT] = batch_cos(row.run, &row.donors);
-            training.id_x.push(row.x);
-            training.id_y.push(row.y);
-        }
+        rows.floor.append(&mut o.floor);
+        rows.value.append(&mut o.value);
+        rows.identity.append(&mut o.identity);
         counts.siblings += o.counts.siblings;
         counts.targets_real += o.counts.targets_real;
         counts.decoys_real += o.counts.decoys_real;
@@ -836,14 +906,14 @@ pub(crate) fn run(
         candidates: cands.len() - counts.identity_decoys,
         ..Summary::default()
     };
-    match TransferRisk::fit(&training) {
+    match HeldOutRisk::fit(&rows, MBR_SEED) {
         Ok(risk) => {
             summary.model_fitted = true;
             if !risk.value_fitted() {
                 log::warn!(
                     target: "tmt-mbr",
-                    "too few masked sibling scans ({}) to fit the value-risk model: the identified noise floor stands in for it, so only identity and floor-level risk are priced",
-                    training.value_y.len()
+                    "too few masked sibling scans ({}) to fit the value-risk model of every fold: the identified noise floor stands in for it, so only identity and floor-level risk are priced",
+                    rows.value.len()
                 );
             }
             price(&risk, &mut cands, p.accept_q);
@@ -859,35 +929,35 @@ pub(crate) fn run(
                 );
             }
             summary.accepted = cands.iter().filter(|c| c.accepted).count();
-            let masked_pred: Vec<f64> = training
-                .value_x
+            let (masked_pred, masked_wrong): (Vec<f64>, Vec<f64>) = rows
+                .value
                 .iter()
-                .map(|x| {
+                .map(|r| {
                     let mut s = [0.0; N_SCAN];
-                    s.copy_from_slice(&x[..N_SCAN]);
+                    s.copy_from_slice(&r.x[..N_SCAN]);
                     let mut t = [0.0; N_XFER];
-                    t.copy_from_slice(&x[N_SCAN..]);
-                    risk.value_risk(&s, &t)
+                    t.copy_from_slice(&r.x[N_SCAN..]);
+                    (risk.of(r.unit).value_risk(&s, &t), r.y)
                 })
-                .collect();
-            let table: Vec<String> = calibration(&masked_pred, &training.value_y, 5)
+                .unzip();
+            let table: Vec<String> = calibration(&masked_pred, &masked_wrong, 5)
                 .iter()
                 .map(|(p, o, n)| format!("{p:.4}->{o:.4} (n={n})"))
                 .collect();
             log::debug!(
                 target: "tmt-mbr",
-                "masked-pair calibration of the value risk, predicted -> observed wrong rate by quintile: {}",
+                "masked-pair calibration of the held-out value risk, predicted -> observed wrong rate by quintile: {}",
                 table.join(", ")
             );
             log::info!(
                 target: "tmt-mbr",
                 "risk model: floor {} rows (wrong {:.4}), value {} rows (wrong {:.4}; {} masked siblings), identity {} rows ({} target and {} decoy candidates of the real attempts); mean predicted over the transfers: identity {:.4}, value {:.4}, floor {:.4}; {} of {} transfers at quant_q<={}, with {accepted_decoys} of {} decoy-donor transfers standing for wrong donor identities",
-                training.floor_y.len(),
-                training.floor_y.iter().sum::<f64>() / training.floor_y.len().max(1) as f64,
-                training.value_y.len(),
-                training.value_y.iter().sum::<f64>() / training.value_y.len().max(1) as f64,
+                rows.floor.len(),
+                wrong_share(&rows.floor),
+                rows.value.len(),
+                wrong_share(&rows.value),
                 counts.siblings,
-                training.id_y.len(),
+                rows.identity.len(),
                 counts.targets_real,
                 counts.decoys_real,
                 cands.iter().map(|c| f64::from(c.info.p_identity)).sum::<f64>() / cands.len().max(1) as f64,
@@ -903,7 +973,8 @@ pub(crate) fn run(
             cands.retain(|c| !c.identity_decoy);
             log::warn!(
                 target: "tmt-mbr",
-                "{e}; the {} transfer candidates are reported with quant_q 1 and are not accepted",
+                "with one fold of {} held out, {e}; the {} transfer candidates are reported with quant_q 1 and are not accepted",
+                crate::transfers::N_FOLDS,
                 cands.len()
             );
         }
@@ -924,6 +995,58 @@ mod tests {
         );
         assert_eq!(scan_number("scan=7"), 7);
         assert_eq!(scan_number("index=5"), 0);
+    }
+
+    /// Rows of 600 precursors whose labels depend on the first covariate.
+    fn risk_rows() -> RiskRows {
+        let mut rows = RiskRows::default();
+        for i in 0..600u32 {
+            let level = f64::from(i % 10);
+            let row = |n: usize, y: bool| {
+                let mut x = vec![0.0; n];
+                x[0] = level;
+                TrainRow {
+                    x,
+                    y: f64::from(u8::from(y)),
+                    run: 0,
+                    donors: Vec::new(),
+                    unit: unit_of(&format!("P{i}/2")),
+                }
+            };
+            let wrong = i % 7 < i % 10 / 3;
+            rows.floor.push(row(N_SCAN, wrong));
+            rows.value.push(row(N_SCAN + N_XFER, wrong));
+            rows.identity.push(row(N_SCAN + N_XFER, false));
+            rows.identity.push(row(N_SCAN + N_XFER, true));
+        }
+        rows
+    }
+
+    #[test]
+    fn a_candidate_is_priced_by_a_model_its_precursor_did_not_train() {
+        let mut rows = risk_rows();
+        let before = HeldOutRisk::fit(&rows, MBR_SEED).unwrap();
+        let unit = unit_of("P5/2");
+        for r in rows
+            .floor
+            .iter_mut()
+            .chain(&mut rows.value)
+            .chain(&mut rows.identity)
+            .filter(|r| r.unit == unit)
+        {
+            r.y = 1.0 - r.y;
+            r.x[0] = 9.0;
+        }
+        let after = HeldOutRisk::fit(&rows, MBR_SEED).unwrap();
+        let mut scan = [0.0; N_SCAN];
+        scan[0] = 5.0;
+        let xfer = [0.0; N_XFER];
+        let own = before.folds.fold_of(unit);
+        assert_eq!(before.models.len(), crate::transfers::N_FOLDS);
+        for (fold, (b, a)) in before.models.iter().zip(&after.models).enumerate() {
+            let same = b.parts(&scan, &xfer) == a.parts(&scan, &xfer);
+            assert_eq!(same, fold == own, "fold {fold}");
+        }
     }
 
     type Peaks = Vec<(f32, f32)>;

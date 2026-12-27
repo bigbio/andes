@@ -4290,7 +4290,8 @@ tables of runs without `--mbr` stay 1.0).
   signal-to-noise, empty-channel share, fragment ion current explained by the donor peptide, charge,
   the spectral angle, matched and explained library fragments, the retention-time and m/z residuals, donor q-value
   and number of donor runs, and the channel-loading similarity of the donor runs to the acceptor run (runs of
-  one plex mixture load alike). The `quant_q` of a transfer is the expected share of errors among the transfers at least as
+  one plex mixture load alike). The models are cross-fitted in three folds by precursor (the label-free folds): a candidate is
+  priced by the models that no row of its precursor trained. The `quant_q` of a transfer is the expected share of errors among the transfers at least as
   reliable: the running mean of the predicted scan and value risk above the noise floor, plus the share of wrong donor
   identities. A mass-shifted decoy cannot show a wrong donor, so the decoy precursors that pass the donor gates are
   transferred with the same alignment, windows, competition for scans and models as the targets, and each one at least as
@@ -4299,8 +4300,8 @@ tables of runs without `--mbr` stay 1.0).
   quant-quality q-value, not an identification FDR. Transfers at `quant_q <= --quant-transfer-fdr` (0.01) pass the
   quantification gate (`quant_gate_passed` true, `quant_weight` purity² × (1 − `p_wrong`), as an identified row weighs purity² × (1 − PEP)) and enter the QPX feature
   view as `transfer_ms2`; the others stay in `tmt.parquet` with weight 0. With fewer than 100 masked
-  siblings the noise floor stands in for the value model (a WARN names it); with too few rows for another
-  model no transfer is accepted.
+  siblings in the training folds the noise floor stands in for the value model (a WARN names it); with too few training rows
+  (200) for another model of any fold no transfer is accepted.
 * **Columns** (`tmt.parquet` schema 1.2, appended after the other columns; `andes.tmt.mbr` in the
   metadata): `evidence_type` (`identified` or `transferred`) and, null for identified rows, `quant_q`,
   `p_wrong`, `noise_floor`, `p_identity`, `p_value`, `transfer_angle`, `transfer_matched`,

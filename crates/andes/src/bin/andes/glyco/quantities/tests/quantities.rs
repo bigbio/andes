@@ -83,6 +83,7 @@ pub(super) fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
         theo_mz: mono_mz,
         ppm: 0.0,
         anchor_rt,
+        faims_cv: None,
         envelope: extracted_envelope(&f.envelope(ENVELOPE_ISOTOPES)),
         search_s: 0.0,
         donor: None,

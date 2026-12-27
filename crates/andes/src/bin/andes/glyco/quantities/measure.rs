@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use quant::lfq::{quantify, quantify_decoy, FeatureQuant, LfqParams, LfqTarget};
+use quant::ms1::Ms1RunIndex;
 use rayon::prelude::*;
 
 use super::{FeatureRow, Settings, Target, ISOTOPE_COVERAGE, MAX_ISOTOPES, MIN_ISOTOPES};
@@ -54,11 +55,7 @@ pub(super) fn measure(
     measure_with(targets, runs, settings, phase, measure_identified)
 }
 
-pub(super) fn measure_identified(
-    ms1: &quant::ms1::Ms1RunIndex,
-    t: &Target,
-    params: &LfqParams,
-) -> Measurement {
+pub(super) fn measure_identified(ms1: &Ms1RunIndex, t: &Target, params: &LfqParams) -> Measurement {
     let lfq = t.lfq_target();
     let params = LfqParams {
         n_isotopes: t.envelope.len(),
@@ -77,12 +74,41 @@ pub(super) fn measure_identified(
     }
 }
 
+/// The MS1 scans of a run, one series per FAIMS voltage.
+pub(super) struct Series(Vec<(Option<f32>, Ms1RunIndex)>);
+
+impl Series {
+    pub(super) fn load(run: &RunMs1<'_>) -> Result<Self, String> {
+        run.load_series().map(Self::new)
+    }
+
+    fn new(mut series: Vec<(Option<f32>, Ms1RunIndex)>) -> Self {
+        if let [(cv, whole)] = series.as_mut_slice() {
+            *cv = whole.faims_voltages().first().copied();
+        }
+        Self(series)
+    }
+
+    /// The scans that hold an ion seen at FAIMS voltage `cv`: the series of that voltage, or
+    /// the only one of the run unless its voltage is another. `None` when the run has several
+    /// and none is `cv`.
+    pub(super) fn at(&self, cv: Option<f32>) -> Option<&Ms1RunIndex> {
+        match self.0.as_slice() {
+            [(own, whole)] => (own.is_none() || cv.is_none() || *own == cv).then_some(whole),
+            several => several
+                .iter()
+                .find(|(own, _)| cv.is_some() && *own == cv)
+                .map(|(_, scans)| scans),
+        }
+    }
+}
+
 fn measure_with(
     targets: &[Target],
     runs: &[RunMs1<'_>],
     settings: &Settings,
     phase: &str,
-    f: impl Fn(&quant::ms1::Ms1RunIndex, &Target, &LfqParams) -> Measurement + Sync,
+    f: impl Fn(&Ms1RunIndex, &Target, &LfqParams) -> Measurement + Sync,
 ) -> Result<(usize, Vec<Measurement>), String> {
     let mut by_run: Vec<Vec<usize>> = vec![Vec::new(); runs.len()];
     for (i, t) in targets.iter().enumerate() {
@@ -95,19 +121,34 @@ fn measure_with(
             continue;
         }
         let t0 = std::time::Instant::now();
-        let ms1 = run.load().map_err(|e| format!("--glyco --lfq: {e}"))?;
+        let series = Series::load(run).map_err(|e| format!("--glyco --lfq: {e}"))?;
         let part: Vec<(usize, Measurement)> = by_run[ri]
             .par_iter()
-            .map(|&i| (i, f(&ms1, &targets[i], &settings.params)))
+            .map(|&i| {
+                let t = &targets[i];
+                let measured = series.at(t.faims_cv).map(|ms1| f(ms1, t, &settings.params));
+                (i, measured.unwrap_or_default())
+            })
             .collect();
+        let no_series = by_run[ri]
+            .iter()
+            .filter(|&&i| series.at(targets[i].faims_cv).is_none())
+            .count();
         let run_found = part.iter().filter(|(_, m)| m.feature.is_some()).count();
         found += run_found;
         log::info!(
             target: "glyco-quant",
-            "{phase} {}: {} features in {} targets, {:.2}s",
+            "{phase} {}: {} features in {} targets{}, {:.2}s",
             run.stem,
             run_found,
             part.len(),
+            if no_series > 0 {
+                format!(
+                    " ({no_series} not quantified: the run has no MS1 scans at their FAIMS voltage)"
+                )
+            } else {
+                String::new()
+            },
             t0.elapsed().as_secs_f64()
         );
         for (i, m) in part {
@@ -143,17 +184,19 @@ pub(super) fn build_match_references(
         if ids.is_empty() {
             continue;
         }
-        let ms1 = runs[ri]
-            .load()
-            .map_err(|e| format!("--glyco --mbr match reference: {e}"))?;
+        let series =
+            Series::load(&runs[ri]).map_err(|e| format!("--glyco --mbr match reference: {e}"))?;
         for &id in ids {
             let row = &rows[id];
             let Some(f) = &row.feature else {
                 continue;
             };
             let t = &row.target;
+            let Some(ms1) = series.at(t.faims_cv) else {
+                continue;
+            };
             let Some(target) = matching::Reference::build(
-                &ms1,
+                ms1,
                 t.mono_mz,
                 t.charge,
                 t.envelope.len(),

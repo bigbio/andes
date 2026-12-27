@@ -299,6 +299,35 @@ fn a_glycopeptide_is_traced_in_the_survey_scans_of_its_own_faims_voltage() {
     );
 }
 
+#[test]
+fn a_transfer_is_traced_only_where_the_run_has_scans_at_its_faims_voltage() {
+    let run = |voltages: &'static [Option<f32>]| {
+        let scans = voltages
+            .iter()
+            .map(|&faims_cv| Ms1Scan {
+                faims_cv,
+                ..Ms1Scan::default()
+            })
+            .collect();
+        let input = Input {
+            scans,
+            ..Input::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let collector = collector(&cli(dir.path(), &[]), vec![input]);
+        let series = measure::Series::load(&collector.run_ms1()[0]).unwrap();
+        move |cv: Option<f32>| series.at(cv).map(|ms1| ms1.len())
+    };
+    let without = run(&[None, None]);
+    assert_eq!((without(None), without(Some(-40.0))), (Some(2), Some(2)));
+    let one = run(&[Some(-40.0), Some(-40.0)]);
+    assert_eq!((one(None), one(Some(-40.0))), (Some(2), Some(2)));
+    assert_eq!(one(Some(-60.0)), None);
+    let two = run(&[Some(-40.0), Some(-60.0), Some(-40.0)]);
+    assert_eq!((two(Some(-40.0)), two(Some(-60.0))), (Some(2), Some(1)));
+    assert_eq!((two(None), two(Some(-50.0))), (None, None));
+}
+
 /// An ion of the fixture target at `mono_mz`.
 fn fixture_ion(mono_mz: f64, apex_rt: f64) -> Ion {
     Ion {

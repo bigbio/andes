@@ -7,6 +7,7 @@ use std::path::Path;
 
 use model::stats::{median_mad, Even, MAD_TO_SD};
 
+use super::measure::Series;
 use super::{accepted, Evidence, FeatureRow, Settings, Target};
 use crate::glyco::matching;
 use crate::quant::run::RunMs1;
@@ -350,17 +351,19 @@ pub(super) fn dump_match_training(
         if alignment.maps[d].is_none() || alignment.donor[d].is_empty() {
             continue;
         }
-        let ms1_d = runs[d]
-            .load()
-            .map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
+        let donor_series =
+            Series::load(&runs[d]).map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
         let mut refs: Vec<(GlycoKey, usize, matching::Reference, matching::Reference)> =
             Vec::with_capacity(alignment.donor[d].len());
         for (key, &j) in &alignment.donor[d] {
             let row = &rows[j];
             let Some(f) = &row.feature else { continue };
             let t = &row.target;
+            let Some(ms1) = donor_series.at(t.faims_cv) else {
+                continue;
+            };
             let Some(target) = matching::Reference::build(
-                &ms1_d,
+                ms1,
                 t.mono_mz,
                 t.charge,
                 t.envelope.len(),
@@ -375,7 +378,7 @@ pub(super) fn dump_match_training(
             let decoy = target.at(t.mono_mz + settings.params.decoy_mz_shift);
             refs.push((key.clone(), j, target, decoy));
         }
-        drop(ms1_d);
+        drop(donor_series);
         for (t_run, run) in runs.iter().enumerate() {
             if t_run == d || alignment.maps[t_run].is_none() {
                 continue;
@@ -387,9 +390,7 @@ pub(super) fn dump_match_training(
             if truth.is_empty() {
                 continue;
             }
-            let ms1 = run
-                .load()
-                .map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
+            let series = Series::load(run).map_err(|e| format!("--glyco-mbr-match-train: {e}"))?;
             let (mut pair_pos, mut pair_neg) = (0usize, 0usize);
             for (key, donor_row, reference, decoy) in &refs {
                 let Some(&truth_row) = truth.get(key) else {
@@ -403,9 +404,12 @@ pub(super) fn dump_match_training(
                 let Some((predicted_rt, sigma)) = alignment.predict(d, t_run, df.apex_rt) else {
                     continue;
                 };
+                let Some(ms1) = series.at(donor.target.faims_cv) else {
+                    continue;
+                };
                 let search = (3.0 * sigma).clamp(MBR_MATCH_MIN_SEARCH_S, MBR_MATCH_MAX_SEARCH_S);
                 let Some(candidates) = matching::score_candidates(
-                    &ms1,
+                    ms1,
                     reference,
                     reference.window_start(predicted_rt),
                     search,
@@ -438,7 +442,7 @@ pub(super) fn dump_match_training(
                     }
                 }
                 if let Some(candidates) = matching::score_candidates(
-                    &ms1,
+                    ms1,
                     decoy,
                     decoy.window_start(predicted_rt),
                     search,

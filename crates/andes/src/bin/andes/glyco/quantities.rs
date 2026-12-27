@@ -78,6 +78,8 @@ struct Target {
     theo_mz: f64,
     ppm: f64,
     anchor_rt: f64,
+    /// The FAIMS voltage of the identifying spectrum.
+    faims_cv: Option<f32>,
     envelope: Vec<f64>,
 }
 
@@ -368,6 +370,7 @@ fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settin
                 theo_mz,
                 ppm,
                 anchor_rt,
+                faims_cv: runs[run_idx].faims_cv(&spec.title),
                 envelope,
             });
         }

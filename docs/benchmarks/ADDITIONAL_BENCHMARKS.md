@@ -93,8 +93,36 @@ Native views at the same build: raw `quantity` 63,229 / 0.224 / 0.298 / 0.242 (Q
 - Native rescoring reports 0.5-0.7 % fewer precursors in ≥ 3 runs and 1.2 % fewer in all six runs,
   at equal or lower error on both modules. One seed per arm.
 - Precursors in all six runs are lower than at `09e1c00d` (2026-11-05: 41,370 / 24,393) with either
-  rescorer, so that drop comes from changes on main since then, not from the rescoring. At `42142e22`
-  they are 37,658 / 20,149, still 9% and 17% below that build.
+  rescorer, so that drop does not come from the rescoring. The next section gives its main cause.
+
+### Precursors in all six runs and the per-run transfer FDR (2026-12-27)
+
+At `42142e22` precursors in all six runs are 9% (QExactive) and 17% (Astral) below `09e1c00d`. Most of
+the drop comes from #370: with 2 to 16 runs, the transfer q-value is stratified by the run that receives
+the transfer, so each run's own decoys set its false rate. Before, the strata were set by the share of
+the other runs in which the precursor is identified.
+
+Setup: `42142e22` as released and with the earlier strata, `quant finalize` only, on the same searches
+and extracts; seeds 42, 1 and 7; `proteobench` 0.18.6. Cells are the range over seeds.
+
+| view | QExactive, per-run strata (default) | QExactive, earlier strata | Astral, per-run strata (default) | Astral, earlier strata |
+|---|---|---|---|---|
+| precursors in all 6 runs | 37,596–37,658 | 39,980–40,248 | 20,149–20,346 | 23,613–23,749 |
+| precursors in ≥ 3 runs | 65,149–65,197 | 63,562–63,848 | 37,535–37,925 | 36,111–36,875 |
+| median \|ε\|, ≥ 3 runs | 0.161 | 0.159 | 0.171–0.172 | 0.168–0.170 |
+
+- The strata account for about two thirds of the drop on QExactive and four fifths on Astral. The rest
+  is not assigned to a change.
+- The number of quantified precursor-run values differs by less than 1%. The per-run strata spread them
+  over more precursors. Of those no longer in all six runs, 86% (QExactive) and 77% (Astral) are still in
+  five (seed 42).
+- The per-run strata stay the default: they give more precursors in ≥ 3 runs, and keep the errors of a
+  run with little sample inside that run. On the blank run of PXD016921 the earlier strata accept
+  39–40 transfers at `quant_q ≤ 0.01`, the per-run strata 5–13 (seeds 42, 1 and 7, build `501796cc`,
+  2026-12-03). That test used searches with q-values pooled over the runs, where the blank has 86
+  identified precursors. With the per-run q-values of the current workflow the blank is not aligned and
+  neither rule transfers into it ([blank run](lfq.md#absence-false-transfers-and-the-blank-run)), so
+  the benefit there is not shown at current defaults.
 
 ### Against the ProteoBench leaderboard
 

@@ -481,7 +481,9 @@ class. All six are Percolator features. With `--rescore`, andes also
 estimates FDR within each class: every PSM gets the class of its most canonical protein
 (`canonical`, else `isoform`, `variant`, `chain` or a `+` combination). Each target gets an
 empirical p-value against every decoy of the run, and Storey q-values are computed within its
-class. Pooling the decoys gives a small class the power of the canonical decoy set, and it is
+class. The null fraction is (p-values above 0.5, plus one) / (half the class's targets), at most
+1, so a class of a few targets with no p-value above 0.5 does not get a null fraction of 0 and
+with it every target accepted. Pooling the decoys gives a small class the power of the canonical decoy set, and it is
 conservative as long as the class's own decoys score no higher than the pool. andes checks this:
 a class whose decoys fall in the pool's top 5% significantly more often than 5%, or that has
 fewer than 20 decoys, uses target-decoy competition inside the class instead,

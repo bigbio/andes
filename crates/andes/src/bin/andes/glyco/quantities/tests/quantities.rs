@@ -54,9 +54,9 @@ fn output_paths_sit_beside_the_pin() {
 fn settings() -> Settings {
     Settings {
         params: LfqParams::default(),
+        psm_fdr: 0.01,
         transfer_fdr: 0.05,
         core: GlycanCore::NGlycan,
-        debug: false,
         mbr: false,
         match_train: None,
     }
@@ -71,6 +71,7 @@ fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
         spec_id: "scan=1_glyco_1_1".into(),
         scan: 1,
         evidence: Evidence::Identified,
+        id_q: Some(0.001),
         window_s: 60.0,
         peptide: "K.IGNTTNA.-".into(),
         glycan: "HexNAc2Hex8Fuc0NeuAc0NeuGc0".into(),
@@ -502,4 +503,56 @@ fn a_transferred_row_is_counted_and_not_given_a_scan_number() {
     let r1 = q.iter().find(|r| r[0] == "r1").expect("r1 row");
     assert_eq!(r1[6], "1");
     assert_eq!(r1[7], "0");
+}
+
+#[test]
+fn without_an_identification_the_tables_of_an_earlier_run_are_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join("run.glyco.pin");
+    let kinds = [
+        "lfq",
+        "quant",
+        "site",
+        "protein",
+        "matrix",
+        "protein_matrix",
+    ];
+    for kind in kinds {
+        std::fs::write(output_path(&pin, kind), "old\nold\n").unwrap();
+    }
+    write_empty_tables(&pin, &[], &settings()).unwrap();
+    for kind in kinds {
+        let table = read(&output_path(&pin, kind));
+        assert_eq!(table.len(), 1, "{kind}: {table:?}");
+        assert_ne!(table[0][0], "old", "{kind}");
+    }
+}
+
+fn psm(spec_id: &str, q_value: f64) -> (String, output::PercolatorPsm) {
+    let psm = output::PercolatorPsm {
+        psm_id: spec_id.into(),
+        q_value,
+        pooled_q_value: None,
+        pep: q_value,
+        score: Some(1.0),
+        peptide: "K.IGNTTNA.-".into(),
+        proteins: "P1".into(),
+    };
+    (spec_id.into(), psm)
+}
+
+#[test]
+fn only_glycopeptides_identified_at_the_psm_fdr_are_quantified() {
+    let named = |spec_id: &str| {
+        let mut t = target(800.0, 2, 97.0);
+        t.spec_id = spec_id.into();
+        t.id_q = None;
+        t
+    };
+    let targets = ["good", "at_the_cut", "bad", "not_rescored"].map(named);
+    let rescored: std::collections::HashMap<String, output::PercolatorPsm> =
+        [psm("good", 0.001), psm("at_the_cut", 0.01), psm("bad", 0.02)].into();
+    let kept = keep_identified(targets.into(), &rescored, 0.01);
+    let kept: Vec<_> = kept.iter().map(|t| (t.spec_id.as_str(), t.id_q)).collect();
+    assert_eq!(kept, [("good", Some(0.001)), ("at_the_cut", Some(0.01))]);
 }

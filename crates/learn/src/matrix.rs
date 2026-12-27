@@ -10,7 +10,6 @@ use crate::RowId;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub struct Rows {
@@ -27,8 +26,6 @@ pub enum RowData {
     Coded(Vec<u8>, Arc<RowCodec>),
     Spill(PathBuf, Arc<RowCodec>),
 }
-
-static ROWS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub const LANES: usize = 8;
 
@@ -180,10 +177,7 @@ impl Rows {
                 _ram: ram,
             });
         }
-        let k = ROWS_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = budget
-            .spill_dir()
-            .join(format!("rescore-{}-{}.rows", std::process::id(), k));
+        let (path, file) = budget.spill_file("rows")?;
         let rows = Rows {
             data: RowData::Spill(path.clone(), codec.clone()),
             nrows: idx.len(),
@@ -191,8 +185,6 @@ impl Rows {
             stride,
             _ram: Reservation::none(),
         };
-        let file = File::create(&path)
-            .map_err(|e| format!("create spill file {}: {e}", path.display()))?;
         let width = codec.width() as u64;
         file.set_len(idx.len() as u64 * width)
             .map_err(|e| format!("size spill file {}: {e}", path.display()))?;
@@ -376,5 +368,38 @@ mod tests {
         };
         assert_eq!(collect(&spilled), collect(&ram));
         assert_eq!(collect(&ram).len(), ids.len());
+    }
+
+    #[test]
+    fn a_spilled_matrix_leaves_the_file_of_another_process_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let twin: Vec<PathBuf> = (0..64)
+            .map(|k| {
+                dir.path()
+                    .join(format!("rescore-{}-{k}.rows", std::process::id()))
+            })
+            .collect();
+        for path in &twin {
+            std::fs::write(path, "twin").unwrap();
+        }
+        let mut b = crate::store::StoreBuilder::new(1, &Budget::new(u64::MAX, dir.path()));
+        for r in 0..6 {
+            b.push_row(&[r as f32]).unwrap();
+        }
+        let store = b.finish().unwrap();
+        let norm = Norm {
+            mean: vec![0.0],
+            inv_sd: vec![1.0],
+        };
+        let all: Vec<RowId> = (0..6).collect();
+        let codec = Arc::new(RowCodec::scan(&store, &norm, stride_for(1)));
+        let none = Budget::new(0, dir.path());
+        let rows = Rows::gather_within(&store, &norm, &all, &none, &codec).unwrap();
+        assert!(rows.is_spilled());
+        drop(rows);
+        for path in &twin {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            assert_eq!(text, "twin", "{}", path.display());
+        }
     }
 }

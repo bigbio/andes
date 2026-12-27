@@ -498,6 +498,15 @@ fn resolve(
         sc.xl.is_some(),
         (!xl_sdrf.is_empty()).then(|| xl_sdrf.join("; ")),
     );
+    let default_fixed = fixed.is_none() && sc.fixed_mods.is_none();
+    let default_variable = variable.is_none() && sc.variable_mods.is_none();
+    if s.unknown_mods && (default_fixed || default_variable) {
+        problems.warnings.push(format!(
+            "{p}: {} names no modification; its runs use the default modifications \
+             (set cohort.overrides search.fixed_mods and search.variable_mods to change them)",
+            part.sdrf.display()
+        ));
+    }
     if precursor_tol.is_none() && sc.precursor_tol.is_none() {
         problems.warnings.push(format!(
             "{p}: {} gives no precursor tolerance; its runs use the default {} \

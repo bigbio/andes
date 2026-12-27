@@ -5,6 +5,7 @@ mod mbr;
 mod measure;
 mod tables;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use glyco::glycan::first::GlycanCore;
@@ -61,6 +62,8 @@ struct Target {
     spec_id: String,
     scan: i32,
     evidence: Evidence,
+    /// The Percolator q-value of the identifying PSM; `None` for a transfer.
+    id_q: Option<f64>,
     window_s: f64,
     search_s: f64,
     donor: Option<usize>,
@@ -100,11 +103,21 @@ struct FeatureRow {
     decoy_match: Option<f32>,
 }
 
+/// The glycopeptide search whose identifications are quantified.
+pub(crate) struct Searched<'a> {
+    pub(crate) spectra: &'a [Spectrum],
+    pub(crate) results: &'a [GlycoSpectrumResult],
+    pub(crate) candidates: &'a [Candidate],
+    pub(crate) index: &'a SearchIndex,
+    /// The rescored target PSMs by SpecId.
+    pub(crate) rescored: &'a HashMap<String, output::PercolatorPsm>,
+}
+
 struct Settings {
     params: LfqParams,
+    psm_fdr: f64,
     transfer_fdr: f64,
     core: GlycanCore,
-    debug: bool,
     mbr: bool,
     match_train: Option<PathBuf>,
 }
@@ -119,9 +132,9 @@ impl Settings {
                 min_cosine: cli.lfq_min_cosine as f32,
                 ..LfqParams::default()
             },
+            psm_fdr: cli.psm_fdr(),
             transfer_fdr: cli.coarse_transfer_fdr(),
             core: cli.glyco_core.into(),
-            debug: cli.debug_glyco,
             mbr: cli.mbr,
             match_train: cli.glyco_mbr_match_train.clone(),
         }
@@ -130,10 +143,7 @@ impl Settings {
 
 pub(crate) fn run(
     glyco_pin_path: &Path,
-    spectra: &[Spectrum],
-    results: &[GlycoSpectrumResult],
-    candidates: &[Candidate],
-    index: &SearchIndex,
+    searched: &Searched<'_>,
     runs: &[RunMs1<'_>],
     cli: &Cli,
 ) -> Result<(), String> {
@@ -150,14 +160,30 @@ pub(crate) fn run(
         settings.params.min_cosine,
         settings.transfer_fdr
     );
-    let targets = build_targets(spectra, results, candidates, index, runs, &settings);
+    let targets = build_targets(searched, runs, &settings);
     if targets.is_empty() {
         log::warn!(
             target: "glyco-quant",
             "nothing to quantify: the PIN has no emitted hit with a resolved \
              glycan composition and a precursor retention time"
         );
-        return Ok(());
+        return write_empty_tables(glyco_pin_path, runs, &settings);
+    }
+    let matched = targets.len();
+    let targets = keep_identified(targets, searched.rescored, settings.psm_fdr);
+    log::info!(
+        target: "glyco-quant",
+        "{} of {matched} glycopeptide spectrum matches are identified at q <= {}",
+        targets.len(),
+        settings.psm_fdr
+    );
+    if targets.is_empty() {
+        log::warn!(
+            target: "glyco-quant",
+            "nothing to quantify: no glycopeptide is identified at q <= {}",
+            settings.psm_fdr
+        );
+        return write_empty_tables(glyco_pin_path, runs, &settings);
     }
     let (features, quantified) = measure(&targets, runs, &settings, "identified")?;
     let mut rows = feature_rows(targets, quantified, &settings);
@@ -218,8 +244,8 @@ pub(crate) fn run(
     };
     log::info!(
         target: "glyco-quant",
-        "quantified {} features from {} targets; {} accepted ({} identified, \
-         quality-gated only; {} transferred at feature q <= {}); {} glycopeptides, {} \
+        "quantified {} features from {} targets; {} accepted ({} identified; \
+         {} transferred at feature q <= {}); {} glycopeptides, {} \
          glycoform-site spectra across {} runs",
         features + transfer_counts.measured,
         rows.len(),
@@ -234,16 +260,42 @@ pub(crate) fn run(
     Ok(())
 }
 
-fn build_targets(
-    spectra: &[Spectrum],
-    results: &[GlycoSpectrumResult],
-    candidates: &[Candidate],
-    index: &SearchIndex,
+/// Writes every quantity table without rows, in the place of those of an earlier run.
+fn write_empty_tables(
+    glyco_pin_path: &Path,
     runs: &[RunMs1<'_>],
     settings: &Settings,
+) -> Result<(), String> {
+    let run_names: Vec<&str> = runs.iter().map(|r| r.stem).collect();
+    write_feature_table(&output_path(glyco_pin_path, "lfq"), &[], settings)?;
+    write_rollup_tables(glyco_pin_path, &[], &run_names, settings).map(|_| ())
+}
+
+/// The targets whose PSM Percolator accepts at `fdr`, each with its q-value. The others would
+/// be measured on a wrong peptide or glycan, and would align runs and donate transfers.
+fn keep_identified(
+    targets: Vec<Target>,
+    rescored: &HashMap<String, output::PercolatorPsm>,
+    fdr: f64,
 ) -> Vec<Target> {
-    let collapse = !settings.debug;
-    let enumerated_only = !settings.debug;
+    targets
+        .into_iter()
+        .filter_map(|mut t| {
+            let q = rescored.get(&t.spec_id)?.q_value;
+            t.id_q = Some(q);
+            (q <= fdr).then_some(t)
+        })
+        .collect()
+}
+
+fn build_targets(searched: &Searched<'_>, runs: &[RunMs1<'_>], settings: &Settings) -> Vec<Target> {
+    let Searched {
+        spectra,
+        results,
+        candidates,
+        index,
+        ..
+    } = *searched;
     let mut out = Vec::new();
     let (mut no_rt, mut no_glycan, mut decoy_rows) = (0usize, 0usize, 0usize);
     for result in results {
@@ -264,7 +316,7 @@ fn build_targets(
             spec.title.clone()
         };
         let scan = spec.scan.unwrap_or(0);
-        for hit_idx in select_emitted_hits(&result.hits, collapse, enumerated_only) {
+        for hit_idx in select_emitted_hits(&result.hits, true, true) {
             let hit = &result.hits[hit_idx];
             let cand_idx = hit.psm.primary_candidate_idx() as usize;
             let Some(cand) = candidates.get(cand_idx) else {
@@ -302,6 +354,7 @@ fn build_targets(
                 spec_id: format!("{}_glyco_{}_{}", spec_id, scan, hit_idx + 1),
                 scan,
                 evidence: Evidence::Identified,
+                id_q: None,
                 window_s: settings.params.rt_window_s,
                 search_s: 0.0,
                 donor: None,

@@ -41,50 +41,33 @@ pub(super) fn release_at_exit(candidates: Vec<search::candidates::Candidate>) {
     std::mem::forget(candidates);
 }
 
+/// The error of an output file that could not be written.
+pub(crate) fn unwritten(path: &Path, e: impl std::fmt::Display) -> String {
+    format!("cannot write {}: {e}", path.display())
+}
+
+/// Writes the open-search offset tables, both or neither; returns their block of the run
+/// summary.
 pub(super) fn write_open_offsets(
     pin: &Path,
     dir: &Path,
     stem: &str,
     accepted: &[&output::PercolatorPsm],
     decoys: &std::collections::HashMap<String, output::PercolatorPsm>,
-) -> Option<String> {
+) -> Result<String, String> {
     let report =
-        match output::offsets::report_from_results(pin, accepted, decoys, model::unimod::bundled())
-        {
-            Ok(r) => r,
-            Err(e) => {
-                log::warn!("open-search offset report not written: {e}");
-                return None;
-            }
-        };
+        output::offsets::report_from_results(pin, accepted, decoys, model::unimod::bundled())
+            .map_err(|e| format!("open-search offsets of {}: {e}", pin.display()))?;
     let peaks_path = dir.join(format!("{stem}.open_offsets.parquet"));
     let psms_path = dir.join(format!("{stem}.open_psms.parquet"));
-    let written = output::offsets::write_peaks_table(&peaks_path, &report)
-        .and_then(|()| output::offsets::write_psms_table(&psms_path, &report));
-    if let Err(e) = written {
-        let mut left = Vec::new();
-        for stale in [&peaks_path, &psms_path] {
-            if let Err(r) = std::fs::remove_file(stale) {
-                if r.kind() != std::io::ErrorKind::NotFound {
-                    log::warn!(target: "output", "could not remove {}: {r}", stale.display());
-                    left.push(stale.display().to_string());
-                }
+    output::offsets::write_peaks_table(&peaks_path, &report)
+        .and_then(|()| output::offsets::write_psms_table(&psms_path, &report))
+        .map_err(|e| {
+            for half in [&peaks_path, &psms_path] {
+                let _ = std::fs::remove_file(half);
             }
-        }
-        if left.is_empty() {
-            log::warn!(
-                "open-search report not written ({e}); neither {} nor {} is left",
-                peaks_path.display(),
-                psms_path.display()
-            );
-        } else {
-            log::warn!(
-                "open-search report not written ({e}); incomplete file left: {}",
-                left.join(", ")
-            );
-        }
-        return None;
-    }
+            format!("cannot write {e}")
+        })?;
     log::info!(
         target: "output",
         "Wrote open-search report: {} ({} offset peaks) and {} ({} PSMs)",
@@ -93,7 +76,7 @@ pub(super) fn write_open_offsets(
         psms_path.display(),
         report.assignments.len()
     );
-    Some(output::offsets::summary_block(&report))
+    Ok(output::offsets::summary_block(&report))
 }
 
 pub(crate) fn write_filtered_tsv(
@@ -163,7 +146,7 @@ pub(super) fn infer_and_write_groups(
     knockoff_rows: &HashSet<String>,
     report_base: &Path,
     (fdr_threshold, proteoform_fdr): (f64, f64),
-) -> output::Inference {
+) -> Result<output::Inference, String> {
     let cutoffs = output::Cutoffs::new(map, pin_index, fdr_threshold, proteoform_fdr);
     let inf = output::infer_protein_groups(map, rescore_decoy_psms, pin_index, |id| {
         map[id].q_value <= cutoffs.of(id) && !knockoff_rows.contains(id)
@@ -175,18 +158,16 @@ pub(super) fn infer_and_write_groups(
     let dir = report_base.parent().unwrap_or_else(|| Path::new("."));
     let path = dir.join(format!("{stem}.protein_groups.tsv"));
     let at = |q: f64| inf.groups.iter().filter(|g| g.q_value <= q).count();
-    match output::write_protein_groups_tsv(&path, &inf) {
-        Ok(()) => log::info!(
-            target: "output",
-            "Wrote protein groups: {} ({} groups; {} at protein q<=0.01, {} at q<=0.05)",
-            path.display(),
-            inf.groups.len(),
-            at(0.01),
-            at(0.05)
-        ),
-        Err(e) => log::warn!(target: "output", "could not write {}: {e}", path.display()),
-    }
-    inf
+    output::write_protein_groups_tsv(&path, &inf).map_err(|e| unwritten(&path, e))?;
+    log::info!(
+        target: "output",
+        "Wrote protein groups: {} ({} groups; {} at protein q<=0.01, {} at q<=0.05)",
+        path.display(),
+        inf.groups.len(),
+        at(0.01),
+        at(0.05)
+    );
+    Ok(inf)
 }
 
 /// Writes the QPX bundle (`--output-parquet`).
@@ -241,7 +222,7 @@ pub(super) fn write_proteoform_table(
     quant_summary: Option<&output::QuantSummary>,
     protein_fdr_groups: Option<(f64, &output::Inference)>,
     report_base: &Path,
-) {
+) -> Result<(), String> {
     let mut rows = output::proteoform_table(map, pin_index, cutoffs, quant_summary);
     if let Some((t, inf)) = protein_fdr_groups {
         let fq = inf.family_q();
@@ -254,19 +235,18 @@ pub(super) fn write_proteoform_table(
     let dir = report_base.parent().unwrap_or_else(|| Path::new("."));
     let path = dir.join(format!("{stem}.proteoforms.tsv"));
     let columns = quant_summary.map(|q| q.columns.clone()).unwrap_or_default();
-    match output::write_proteoform_tsv(&path, &rows, &columns) {
-        Ok(()) => log::info!(
-            target: "output",
-            "Wrote proteoform table: {} ({} family members, {} families)",
-            path.display(),
-            rows.len(),
-            rows.iter()
-                .map(|r| r.family.as_str())
-                .collect::<std::collections::BTreeSet<_>>()
-                .len()
-        ),
-        Err(e) => log::warn!(target: "output", "could not write {}: {e}", path.display()),
-    }
+    output::write_proteoform_tsv(&path, &rows, &columns).map_err(|e| unwritten(&path, e))?;
+    log::info!(
+        target: "output",
+        "Wrote proteoform table: {} ({} family members, {} families)",
+        path.display(),
+        rows.len(),
+        rows.iter()
+            .map(|r| r.family.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    );
+    Ok(())
 }
 
 /// Writes the search TSV (`--output-tsv`), naming the spectrum file(s) it came from.

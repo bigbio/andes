@@ -54,6 +54,11 @@ join. This is the documented workflow, but the emitted `Accepted` column alone
 is easy to misread, and the gap between the two readings is large enough to
 dominate any conclusion drawn from the tables.
 
+**Current versions gate the tables themselves.** The numbers here are from `0f036477`, which wrote
+every feature of the PIN. `--glyco --lfq` now needs `--rescore`: only glycopeptide PSMs at
+`--psm-fdr` are measured, aligned and transferred, so the tables need no join, and
+`.glyco.lfq.tsv` carries the q-value in `IdQValue`.
+
 ## Data and search parameters
 
 | | |

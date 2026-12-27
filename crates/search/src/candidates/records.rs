@@ -272,6 +272,27 @@ fn lock_path_for(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Creates the file the index of `path` is built in, one that did not exist before: containers
+/// that share a cache directory can share a process id, and a build whose lock was taken over
+/// may still be writing.
+fn partial_file(path: &Path) -> io::Result<(PathBuf, std::fs::File)> {
+    let mut seq = 0u64;
+    loop {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".{}-{seq}.partial", std::process::id()));
+        let partial = PathBuf::from(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)
+        {
+            Ok(file) => return Ok((partial, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => seq += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 const LOCK_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(5);
 const LOCK_STALE: std::time::Duration =
     std::time::Duration::from_secs(if cfg!(test) { 2 } else { 60 });
@@ -460,14 +481,7 @@ impl MmapCandidateIndex {
         if let Ok(mmap_index) = Self::open(path) {
             return Ok((mmap_index, false));
         }
-        static BUILD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = BUILD_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp_path = parent.join(format!(
-            ".andes-candidx-build-{}-{}.tmp",
-            std::process::id(),
-            seq,
-        ));
-        let file = std::fs::File::create(&tmp_path).map_err(|e| cache_write_error(parent, e))?;
+        let (tmp_path, file) = partial_file(path).map_err(|e| cache_write_error(parent, e))?;
         let written = {
             use std::io::{BufWriter, Write};
             let mut bw = BufWriter::new(file);
@@ -1070,6 +1084,34 @@ mod tests {
             assert!(!was_built, "waiter must reuse the holder's file");
             assert!(!mi.is_empty());
         });
+    }
+
+    #[test]
+    fn a_build_never_writes_into_the_file_of_another_build() {
+        let idx = make_toy_index();
+        let params = toy_params();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.bin");
+        let others: Vec<PathBuf> = (0..64)
+            .flat_map(|seq| {
+                let pid = std::process::id();
+                [
+                    dir.path()
+                        .join(format!(".andes-candidx-build-{pid}-{seq}.tmp")),
+                    dir.path().join(format!("cache.bin.{pid}-{seq}.partial")),
+                ]
+            })
+            .collect();
+        for other in &others {
+            std::fs::write(other, "another build").unwrap();
+        }
+        let (mi, was_built) =
+            MmapCandidateIndex::open_or_build(&path, &idx, &params, "XXX").unwrap();
+        assert!(was_built && !mi.is_empty());
+        for other in &others {
+            let text = std::fs::read_to_string(other).unwrap_or_default();
+            assert_eq!(text, "another build", "{}", other.display());
+        }
     }
 
     #[test]

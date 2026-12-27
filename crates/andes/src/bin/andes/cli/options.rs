@@ -452,7 +452,9 @@ pub(crate) struct SearchArgs {
     ///
     /// Glycans come from the glycan database (--glyco-species, --glyco-glycan-gdb or
     /// --glyco-glycan-wurcs); the backbone is solved as precursor minus glycan and filtered
-    /// by the N-X-S/T sequon (any S/T with --glyco-core o). With --lfq the glycopeptides
+    /// by the N-X-S/T sequon (any S/T with --glyco-core o). With --rescore Percolator
+    /// rescores the .glyco.pin and the PSMs at --psm-fdr are written to
+    /// <base>.glyco.q<fdr>.tsv. With --lfq (needs --rescore) the glycopeptides at --psm-fdr
     /// are quantified from MS1 as intact glycopeptides (peptide, glycan composition and
     /// charge) into <base>.glyco.lfq.tsv (per feature), .glyco.quant.tsv (per
     /// glycopeptide), .glyco.site.tsv (glycoform shares per site), .glyco.protein.tsv and

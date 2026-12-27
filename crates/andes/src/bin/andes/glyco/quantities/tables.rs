@@ -33,7 +33,7 @@ pub(super) fn write_feature_table(
         "Run\tSpecId\tScan\tPeptide\tGlycosite\tGlycan\tTopology\tProteins\tCharge\t\
          IsotopeOffset\tAnchorRT\tApexRT\tRTStart\tRTStop\tRTDelta_s\tMonoMz\tTheoMz\tPpm\t\
          Area\tMonoArea\tApexIntensity\tCosine\tNIsotopesFound\tNScans\tFeatureScore\t\
-         FeatureQValue\tDecoyCosine\tAccepted\tEvidence\tMatchScore"
+         FeatureQValue\tDecoyCosine\tAccepted\tEvidence\tMatchScore\tIdQValue"
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
     for row in rows {
@@ -69,7 +69,7 @@ pub(super) fn write_feature_table(
         writeln!(
             out,
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t\
-             {}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+             {}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             t.run,
             t.spec_id,
             t.scan,
@@ -100,6 +100,7 @@ pub(super) fn write_feature_table(
             u8::from(accepted(row, settings)),
             t.evidence.as_str(),
             fmt(row.match_score.map_or(f64::NAN, f64::from)),
+            fmt(t.id_q.unwrap_or(f64::NAN)),
         )
         .map_err(|e| format!("{}: {e}", path.display()))?;
     }

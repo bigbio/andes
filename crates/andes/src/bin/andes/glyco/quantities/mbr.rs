@@ -295,6 +295,7 @@ pub(super) fn build_transfers(
             target.spec_id = format!("{}_mbr_{}", target.spec_id, run_names[r]);
             target.scan = 0;
             target.evidence = Evidence::Transferred;
+            target.id_q = None;
             target.anchor_rt = rt;
             target.window_s = window;
             target.search_s = search;

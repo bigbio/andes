@@ -190,3 +190,26 @@ fn a_sheet_with_the_whole_tag_is_no_warning() {
     let p = planned(&["10 ppm"], &[CARBAMIDOMETHYL, LYSINE_TAG, n_term], "", "");
     assert_eq!(about_the_tag(&p), Vec::<&String>::new());
 }
+
+#[test]
+fn a_project_whose_modifications_are_not_available_is_planned_with_the_defaults_and_a_warning() {
+    let unknown = |p: &Plan| {
+        p.warnings
+            .iter()
+            .filter(|w| w.contains("names no modification"))
+            .count()
+    };
+    let p = planned(&["10 ppm"], &["not available"], "", "");
+    let r = &p.runs[0];
+    assert_eq!(flag(r, "--fixed-mods"), None);
+    assert_eq!(flag(r, "--variable-mods"), None);
+    let fixed = "Carbamidomethyl (C), TMT6plex (K), TMT6plex (N-term)";
+    assert_eq!(list(&r.mods.fixed), fixed);
+    let variable = "Oxidation (M), Acetyl (Protein N-term)";
+    assert_eq!(list(&r.mods.variable), variable);
+    assert_eq!(unknown(&p), 1, "{:?}", p.warnings);
+
+    let given = "search: {fixed_mods: [Carbamidomethyl (C)], variable_mods: [Oxidation (M)]}\n";
+    let p = planned(&["10 ppm"], &["not available"], "", given);
+    assert_eq!(unknown(&p), 0, "{:?}", p.warnings);
+}

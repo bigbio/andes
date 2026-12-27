@@ -1,5 +1,6 @@
 pub(crate) mod matching;
 pub(crate) mod quantities;
+mod rescoring;
 
 use std::path::{Path, PathBuf};
 
@@ -25,7 +26,7 @@ pub(crate) fn run_glyco(
     prepared: &PreparedSearch,
     params: &SearchParams,
     idx: &SearchIndex,
-    output_pin_path: &Path,
+    report_base: &Path,
     spectrum_paths: &[PathBuf],
     acquisition_high_res: bool,
     mono: Option<&[Option<search::precursor::monoisotopic::MonoCorrection>]>,
@@ -171,13 +172,13 @@ pub(crate) fn run_glyco(
     );
 
     let glyco_pin_path = {
-        let mut s = if output_pin_path
+        let mut s = if report_base
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pin"))
         {
-            output_pin_path.with_extension("").into_os_string()
+            report_base.with_extension("").into_os_string()
         } else {
-            output_pin_path.to_path_buf().into_os_string()
+            report_base.to_path_buf().into_os_string()
         };
         s.push(".glyco.pin");
         std::path::PathBuf::from(s)
@@ -212,6 +213,11 @@ pub(crate) fn run_glyco(
         t_total.elapsed().as_secs_f64()
     );
 
+    let rescored = cli
+        .rescore
+        .then(|| rescoring::rescore(cli, &glyco_pin_path))
+        .transpose()?;
+
     if let Some(collector) = quant {
         let runs = collector.run_ms1();
         if runs.is_empty() {
@@ -222,12 +228,18 @@ pub(crate) fn run_glyco(
                     .into(),
             );
         }
+        let rescored = rescored
+            .as_ref()
+            .ok_or("--glyco --lfq needs --rescore")?;
         crate::glyco::quantities::run(
             &glyco_pin_path,
-            spectra,
-            &glyco_results,
-            table.candidates(),
-            idx,
+            &quantities::Searched {
+                spectra,
+                results: &glyco_results,
+                candidates: table.candidates(),
+                index: idx,
+                rescored,
+            },
             &runs,
             cli,
         )?;

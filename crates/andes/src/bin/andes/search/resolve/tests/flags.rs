@@ -70,7 +70,8 @@ fn typical_runs_are_accepted() {
     accepted(&["--strategy", "advanced"]);
     accepted(&["--lfq", "--mbr", "--rescore"]);
     accepted(&["--glyco", "--glyco-index-sequon-only"]);
-    accepted(&["--glyco", "--lfq", "--mbr"]);
+    accepted(&["--glyco", "--rescore", "--psm-fdr", "0.05"]);
+    accepted(&["--glyco", "--lfq", "--mbr", "--rescore"]);
     accepted(&["--xl", "DSSO"]);
 }
 
@@ -690,7 +691,7 @@ fn glyco_rejects_the_flags_it_does_not_support() {
             "--pep",
             "0.01",
         ],
-        "--glyco does not support: --output-parquet, --rescore, --pep",
+        "--glyco does not support: --output-parquet, --pep",
     );
     let (_dir, chemistry) = chemistry_strategy();
     rejected(
@@ -702,6 +703,24 @@ fn glyco_rejects_the_flags_it_does_not_support() {
 #[test]
 fn glyco_match_between_runs_needs_lfq() {
     rejected(&["--glyco", "--mbr"], "--glyco --mbr needs --lfq");
+}
+
+#[test]
+fn the_diagnostic_glyco_pin_is_not_rescored() {
+    accepted(&["--glyco", "--debug-glyco"]);
+    rejected(
+        &["--glyco", "--debug-glyco", "--rescore"],
+        "--debug-glyco and --rescore cannot be combined",
+    );
+}
+
+#[test]
+fn glyco_quantification_needs_the_identification_q_values() {
+    rejected(&["--glyco", "--lfq"], "--glyco --lfq needs --rescore");
+    rejected(
+        &["--glyco", "--lfq", "--mbr"],
+        "--glyco --lfq needs --rescore",
+    );
 }
 
 /// A strategy file with `text`, in a directory that lives as long as the guard.

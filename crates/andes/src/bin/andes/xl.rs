@@ -845,7 +845,7 @@ pub(crate) fn run_xl(
         log::info!(target: "xl", "{line}");
     }
     let (stats_path, _, _) = crate::search::report_files(report_base);
-    crate::xl::fdr::write_fdr_statistics(&stats_path, &levels, &linker_lines);
+    crate::xl::fdr::write_fdr_statistics(&stats_path, &levels, &linker_lines)?;
     let mut q = vec![None; results.len()];
     for (&row, v) in levels.csm_rows.iter().zip(&levels.csm_q) {
         q[row] = *v;

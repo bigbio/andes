@@ -638,14 +638,17 @@ pub(crate) fn fdr_section(l: &Levels, linker_lines: &[String]) -> String {
     s
 }
 
-/// Write [`fdr_section`] to `path` and log where it went; a failed write is a warning, as the
-/// statistics of a search are.
-pub(crate) fn write_fdr_statistics(path: &Path, l: &Levels, linker_lines: &[String]) {
+/// Write [`fdr_section`] to `path` and log where it went.
+pub(crate) fn write_fdr_statistics(
+    path: &Path,
+    l: &Levels,
+    linker_lines: &[String],
+) -> Result<(), String> {
     let text = fdr_section(l, linker_lines);
-    match output::write_atomic(path, |tmp| std::fs::write(tmp, text.as_bytes())) {
-        Ok(()) => log::info!(target: "output", "Wrote statistics: {}", path.display()),
-        Err(e) => log::warn!(target: "output", "could not write {}: {e}", path.display()),
-    }
+    output::write_atomic(path, |tmp| std::fs::write(tmp, text.as_bytes()))
+        .map_err(|e| crate::search::unwritten(path, e))?;
+    log::info!(target: "output", "Wrote statistics: {}", path.display());
+    Ok(())
 }
 
 fn fmt_q(q: Option<f64>) -> String {

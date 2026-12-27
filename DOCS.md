@@ -3697,6 +3697,8 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
 * **Protein groups.** The study's groups (the inference of `andes inference` over the same pooled
   results, `--database` and the search's database options) at `--protein-fdr`: `pg_accessions`,
   `anchor_protein`, `unique`, `pg_q_value`, empty when the peptide has no group at the cut.
+  Without a fixed modification list the tag of the run tables' kit is added to the default one,
+  as the search does; `andes inference` reads no run table, so give it the tag in `--fixed-mods`.
 * **SDRF design** (`--sdrf`). Runs are matched by data file name. Per row: `plex` (the files
   whose channels have the same samples, technical replicates and `comment[cohort project]`,
   the column `andes cohort` adds, numbered in SDRF order), `fraction`

@@ -644,6 +644,20 @@ pub(crate) fn feature_record(
     })
 }
 
+/// The protein options with the fixed modifications the runs were searched with when no fixed list
+/// is given: the defaults and the tag of `plex`. Protein inference needs the N-terminal tag to
+/// tell it from an annotated modification on the first residue.
+fn with_tag(given: &crate::cli::ProteinArgs, plex: Plex) -> crate::cli::ProteinArgs {
+    let mut proteins = given.clone();
+    if proteins.db.fixed_mods.is_none() {
+        let kit = crate::search::isobaric_label_of_plex(plex);
+        let mut fixed = crate::models::default_fixed_mods();
+        fixed.extend(crate::tag::on_amines(kit));
+        proteins.db.fixed_mods = Some(crate::cli::ModList(fixed));
+    }
+    proteins
+}
+
 /// `andes quant finalize` on a TMT study (module doc).
 pub(crate) fn finalize(
     a: &crate::cli::QuantFinalizeArgs,
@@ -661,11 +675,13 @@ pub(crate) fn finalize(
                 .into(),
         );
     }
+    let first = tables.first().ok_or("a TMT study needs a run table")?;
+    let proteins = with_tag(&a.proteins, read_run_table(first)?.layout.plex);
     let psm_fdr = a.proteins.psm_fdr;
     let mut pooled_rows = PooledTargets::default();
     let (inf, _) = crate::inference::infer_from_files_with(
         database,
-        &a.proteins,
+        &proteins,
         &a.psms,
         &a.decoy_psms,
         |r| PooledTargets::pick(r, psm_fdr, a.pep),
@@ -1008,6 +1024,28 @@ fn log_study_summary(sum: &StudySummary<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_study_without_a_fixed_list_knows_the_tag_of_its_runs() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            proteins: crate::cli::ProteinArgs,
+        }
+        let terminal = |argv: &[&str]| {
+            let given = <Wrap as clap::Parser>::parse_from(argv).proteins;
+            let db = with_tag(&given, Plex::Tmt11).db;
+            let aa = crate::models::search_aa_set(&db, None).unwrap();
+            aa.fixed_terminal_deltas()
+        };
+        let (_, tag) = input::IsobaricLabel::Tmt.tag();
+        let [(at, mass)] = terminal(&["andes"])[..] else {
+            panic!("one fixed terminal modification");
+        };
+        assert_eq!(at, model::ModLocation::NTerm);
+        assert!((mass - tag).abs() < 1e-3, "{mass}");
+        assert!(terminal(&["andes", "--fixed-mods", "Carbamidomethyl (C)"]).is_empty());
+    }
 
     fn run_row(run: &str, scan: i32, peptide: &str, gate: bool) -> RunRow {
         RunRow {

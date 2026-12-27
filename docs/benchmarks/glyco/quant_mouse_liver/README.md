@@ -59,6 +59,11 @@ every feature of the PIN. `--glyco --lfq` now needs `--rescore`: only glycopepti
 `--psm-fdr` are measured, aligned and transferred, so the tables need no join, and
 `.glyco.lfq.tsv` carries the q-value in `IdQValue`.
 
+**The transfer numbers predate the current transfer q-value.** Transfers now also count wrong
+donor identities, with decoy glycopeptides that are transferred like the targets; the +11 Th twin
+is matched against the donor's peak instead of a reference of its own (§6); and
+`--lfq-min-cosine` applies to transfers. The transfer numbers here have not been measured again.
+
 ## Data and search parameters
 
 | | |
@@ -329,7 +334,7 @@ DOTNET_ROOT=<dotnet-root> \
   --decoy-strategy sequon \
   --glyco --glyco-glycan-gdb <pGlyco-N-Mouse.gdb> \
   --fragmentation HCD --fragment-tol-ppm 20 \
-  --lfq --mbr --threads 112 \
+  --rescore --lfq --mbr --threads 112 \
   --output-pin /tmp/glyco_quant_bench/mouseliver5.glyco.pin
 
 # 2. pooled Percolator (OUT is the directory holding the PIN)

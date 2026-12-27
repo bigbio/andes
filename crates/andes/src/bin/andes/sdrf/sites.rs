@@ -132,6 +132,18 @@ fn only_at(record: &UnimodMod, residue: char, end: &str) -> bool {
     listed.peek().is_some() && listed.all(|s| same_end(s.position, end))
 }
 
+/// The position a `PP=` value names: `Anywhere`, or a terminus in any spelling [`terminus`] reads
+/// (`Protein N-term`, `N-terminus`, `Peptide C-term`); `None` for any other text.
+pub(super) fn position(value: &str) -> Option<&'static str> {
+    if value.eq_ignore_ascii_case(ANYWHERE) {
+        return Some(ANYWHERE);
+    }
+    match terminus(value) {
+        Some((end, "")) => Some(end),
+        _ => None,
+    }
+}
+
 /// The terminus a `TA=` entry starts with (`N-term`, `Protein N-term`, `nterm`, `N terminal`)
 /// and what follows it: `Q` in `N-term Q`.
 fn terminus(entry: &str) -> Option<(&'static str, &str)> {

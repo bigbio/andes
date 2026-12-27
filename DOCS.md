@@ -1767,7 +1767,8 @@ run: replay the file from the same directory. A command-line-only diagnostics fl
 has no key; the file ends with a comment naming it (`# set on the command line, no config key
 (pass again to reproduce): --xl-oracle 5`), a warning names it too, and it must be given again
 with `--config` to reproduce the run. A value with no config form (a path that is not UTF-8
-text) stops `--print-config` with an error.
+text, a crosslinker that only the SDRF gives) stops `--print-config` with an error that names the
+setting; give that crosslinker with `--xl`.
 
 ### SDRF input (`--sdrf`)
 
@@ -1780,10 +1781,11 @@ config file).
 |---|---|
 | `comment[data file]` | `--spectrum`: the files, looked up in the SDRF's directory; `--spectrum` on the command line or in the config replaces them |
 | `comment[cleavage agent details]` (each such column) | `--enzyme`, as a comma list of proteases (`Trypsin` and `Lys-C` -> `trypsin,lysc`) |
-| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD name (`NT=`) or, when UNIMOD does not have it, the accession (`AC=`), with a warning when the two are different records, `TA=` sites and `PP=` position give `Name (sites)` (§2). `TA=` lists one-letter residues, with commas or without (`STY`), and termini: `TA=K,N-term` is lysine anywhere and the N-terminus, which is the protein's with `PP=Protein N-term`, and `TA=N-term,Q` of a modification that UNIMOD has on glutamine only at the N-terminus is `N-term Q`. A modification that removes more than some residues weigh, as `Met-loss` does, is searched on the residues UNIMOD gives for it (methionine) when `TA=` names none. An entry that is neither is an error, or a warning when the cell gives another site. When the row names a modification, the SDRF lists are complete, but for an isobaric tag they leave out (below). `not applicable` searches without modifications. Without the column, or with only `not available` or empty cells, the defaults stay, the latter with a warning |
+| `comment[modification parameters]` (each such column) | `--fixed-mods` / `--variable-mods` by `MT=`; the UNIMOD name (`NT=`) or, when UNIMOD does not have it, the accession (`AC=`), with a warning when the two are different records, `TA=` sites and `PP=` position give `Name (sites)` (§2). `TA=` lists one-letter residues, with commas or without (`STY`), and termini: `TA=K,N-term` is lysine anywhere and the N-terminus, which is the protein's with `PP=Protein N-term`, and `TA=N-term,Q` of a modification that UNIMOD has on glutamine only at the N-terminus is `N-term Q`. A modification that removes more than some residues weigh, as `Met-loss` does, is searched on the residues UNIMOD gives for it (methionine) when `TA=` names none. An entry that is neither is an error, or a warning when the cell gives another site. `PP=` is `Anywhere` or a terminus, in the SDRF spelling (`Protein N-term`, `Any C-term`) or another that names one (`N-terminus`, `Peptide N-term`, `Protein C-terminus`). When the row names a modification, the SDRF lists are complete, but for an isobaric tag they leave out (below). `not applicable` searches without modifications. Without the column, or with only `not available` or empty cells, the defaults stay, the latter with a warning |
 | `comment[precursor mass tolerance]` | `--precursor-tol` (`10 ppm`, `0.02 Da`, `20 mmu`) |
 | `comment[label]` | every row `label free sample`: `--lfq`; TMT / iTRAQ: `--tmt` with the smallest plex holding the labels; SILAC light / medium / heavy: `--label` with the channels from the `Label:` modifications (which then leave the modification lists); DIMETHYL0/4(/8): `--label dimethyl2` (`dimethyl3`). A quantification flag on the command line or in the config replaces it. Labels that name a kit but no channel (`TMT6PLEX`) need one: give `--tmt` |
 | `comment[dissociation method]` | checked against the activation the files record; a mismatch warns and andes follows the file |
+| `comment[proteomics data acquisition method]` | not applied: when it names data-independent acquisition and `--dia` is not set, a warning says to add `--dia` |
 
 Not applied: `comment[fragment mass tolerance]` (andes measures the fragment error of each run;
 `--fragment-tol-ppm` / `--fragment-tol-da` fix one) and the sample, characteristics and factor

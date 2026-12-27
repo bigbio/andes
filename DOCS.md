@@ -2097,7 +2097,8 @@ missing and a directory that cannot be written is an error. The key is a SHA-256
 database content, digestion, fixed modifications and decoy settings, the cache format version
 and the andes version (for a database with sequence variants also the variable modifications of
 the residues they replace, which decide the variant peptides that are left out), so it is the same on every node and toolchain and a file written by
-another andes version is never reused. With a node-local directory every task builds its own
+another andes version is never reused. The file's header repeats the key and the number of records:
+a file that was renamed, cut short or built for another database is reported and built again. With a node-local directory every task builds its own
 file. Pass the same shared directory to all tasks and the file is built once: tasks that find
 the file missing take `<file>.lock`, one builds, the others wait and open the result. A lock
 whose modification time has not changed for 60 s (a builder that died) is taken over. A

@@ -490,3 +490,7 @@ fn accepted(row: &FeatureRow, settings: &Settings) -> bool {
 #[cfg(test)]
 #[path = "quantities/tests/quantities.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "quantities/tests/study.rs"]
+mod study;

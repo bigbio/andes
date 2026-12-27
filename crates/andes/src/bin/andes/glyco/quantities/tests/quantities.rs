@@ -51,7 +51,7 @@ fn output_paths_sit_beside_the_pin() {
     assert_eq!(p, PathBuf::from("/d/run.glyco.quant.tsv"));
 }
 
-fn settings() -> Settings {
+pub(super) fn settings() -> Settings {
     Settings {
         params: LfqParams::default(),
         psm_fdr: 0.01,
@@ -62,7 +62,7 @@ fn settings() -> Settings {
     }
 }
 
-fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
+pub(super) fn target(mono_mz: f64, charge: u8, anchor_rt: f64) -> Target {
     let mut f = Formula::peptide(b"IGNTTNA".iter().map(|&r| (r, 0.0)));
     f.add(Formula::glycan(8, 2, 0, 0, 0));
     Target {
@@ -202,6 +202,25 @@ fn row(t: Target, area: f64, score: f32, q: f64) -> FeatureRow {
         match_score: None,
         decoy_match: None,
     }
+}
+
+#[test]
+fn a_transfer_below_the_least_envelope_cosine_is_not_accepted() {
+    let settings = settings();
+    let mut transfer = target(800.0, 2, 100.0);
+    transfer.evidence = Evidence::Transferred;
+    let measured = |cosine: f32| Measurement {
+        feature: Some(feature(100.0, cosine)),
+        decoy: None,
+        match_score: Some(0.9),
+        decoy_match: Some(0.1),
+    };
+    let mut quantified = vec![measured(0.99); 40];
+    quantified.push(measured(settings.params.min_cosine - 0.1));
+    let mut rows = feature_rows(vec![transfer; 41], quantified, &settings);
+    assign_qvalues(&mut rows, &settings);
+    assert!(rows[..40].iter().all(|r| accepted(r, &settings)));
+    assert!(!accepted(&rows[40], &settings), "{:?}", rows[40].score);
 }
 
 fn read(path: &Path) -> Vec<Vec<String>> {
@@ -528,7 +547,7 @@ fn without_an_identification_the_tables_of_an_earlier_run_are_replaced() {
     }
 }
 
-fn psm(spec_id: &str, q_value: f64) -> (String, output::PercolatorPsm) {
+pub(super) fn psm(spec_id: &str, q_value: f64) -> (String, output::PercolatorPsm) {
     let psm = output::PercolatorPsm {
         psm_id: spec_id.into(),
         q_value,
@@ -555,4 +574,42 @@ fn only_glycopeptides_identified_at_the_psm_fdr_are_quantified() {
     let kept = keep_identified(targets.into(), &rescored, 0.01);
     let kept: Vec<_> = kept.iter().map(|t| (t.spec_id.as_str(), t.id_q)).collect();
     assert_eq!(kept, [("good", Some(0.001)), ("at_the_cut", Some(0.01))]);
+}
+
+#[test]
+fn the_rt_maps_are_the_same_every_time_they_are_fitted() {
+    let mut rows = Vec::new();
+    let mut key = 0;
+    for (apex_rt, n) in [(1000.0, 8), (1100.0, 24), (1200.0, 28)] {
+        for k in 0..n {
+            let offset = k as f64 - n as f64 / 2.0;
+            rows.push(identified_row(key, 0, "r1", apex_rt + offset, 0.01, 10.0));
+            rows.push(identified_row(key, 1, "r2", apex_rt, 0.01, 10.0));
+            key += 1;
+        }
+    }
+    let settings = settings();
+    let maps = || Alignment::build(&rows, &["r1", "r2"], &settings).maps;
+    let first = maps();
+    assert!(first[1].is_some(), "the runs have no RT map");
+    for _ in 0..20 {
+        assert_eq!(maps(), first);
+    }
+}
+
+#[test]
+fn the_summed_area_is_the_same_every_time_it_is_summed() {
+    let rows: Vec<FeatureRow> = (2..14_u8)
+        .map(|z| row(target(800.0, z, 97.0), 1e10 / f64::from(z), 0.9, 0.001))
+        .collect();
+    let table = || {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = dir.path().join("run.glyco.pin");
+        write_rollup_tables(&pin, &rows, &["r1"], &settings()).unwrap();
+        std::fs::read_to_string(dir.path().join("run.glyco.quant.tsv")).unwrap()
+    };
+    let first = table();
+    for _ in 0..20 {
+        assert_eq!(table(), first);
+    }
 }

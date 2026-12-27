@@ -1295,4 +1295,19 @@ mod tests {
         assert!((tag - tmt).abs() < 1e-4);
         assert!(peptidoform_mz("PEPTIDEK[NoSuchMod]", 2).is_none());
     }
+
+    #[test]
+    fn six_plex_labels_keep_their_reagents_in_a_larger_plex() {
+        let mut sheet = "source name\tcomment[label]\tcomment[data file]".to_string();
+        for c in 126..=131 {
+            sheet.push_str(&format!("\nS{c}\tTMT{c}\tr.raw"));
+        }
+        let d = crate::sdrf::parse_isobaric_design(&sheet).unwrap();
+        let cols = run_design(Some(&d), "r", Plex::Tmt11).unwrap();
+        for c in Plex::Tmt6.channels() {
+            let i = Plex::Tmt11.channels().iter().position(|k| k.mz == c.mz);
+            let sample = (format!("S{}", c.name), "sample");
+            assert_eq!(cols.channels[i.unwrap()], Some(sample), "{}", c.name);
+        }
+    }
 }

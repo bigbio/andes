@@ -105,3 +105,12 @@ fn lists_name_the_amines_they_leave_without_a_tag() {
     let variable = mods("", "TMT6plex (K), TMT6plex (N-term)");
     assert_eq!(untagged(IsobaricLabel::Tmt, &variable), None);
 }
+
+#[test]
+fn a_variable_tag_on_the_protein_n_terminus_takes_the_n_terminal_site() {
+    let variable = |list: &str| spec::parse_mod_list(list, false).unwrap();
+    let why = |list: &str| taken_site(IsobaricLabel::Tmt, &variable(list));
+    let taken = why("TMT6plex (Protein N-term)").unwrap();
+    assert!(taken.contains("TMT6plex (N-term)"), "{taken}");
+    assert_eq!(why("Oxidation (M), Acetyl (Protein N-term)"), None);
+}

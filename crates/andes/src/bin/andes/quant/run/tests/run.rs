@@ -473,3 +473,164 @@ fn next_survey_stays_in_the_faims_series() {
     assert_eq!(next_survey(&idx, 0, None), Some(1));
     assert_eq!(next_survey(&idx, 5, cv0), None);
 }
+
+/// The records of the reporter transfers between the simulated runs, under a gate of `min_purity`
+/// and `min_sn`. Every scan has a noise of 10 per channel, and each run's survey scan holds all
+/// precursors at one intensity, 0.37 Th apart: three in each isolation window.
+fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let [targets, decoys] = crate::quant::tmt::mbr::tests::simulated_runs(dir);
+    let mut s = settings(false, None);
+    s.plex = Some(Plex::Tmt11);
+    s.tmt_mbr = true;
+    s.quant_dir = Some(dir.to_path_buf());
+    s.min_purity = min_purity;
+    s.min_sn = min_sn;
+    let mut c = QuantCollector::new(s);
+    let mut spectra: Vec<Spectrum> = Vec::new();
+    for stem in ["a", "b"] {
+        let path = crate::quant::artifact(dir, stem, crate::quant::MS2_SUFFIX);
+        let start = spectra.len();
+        let mut contexts = HashMap::new();
+        for scan in output::ms2::read_ms2_table(&path).unwrap().scans {
+            let (title, number) = scan.spec_key.rsplit_once('_').unwrap();
+            let noise = [(126.0, 10.0), (132.0, 10.0)];
+            let mut context = context(None, None);
+            context.noise = model::scan::NoiseProfile::reporter_region(noise);
+            contexts.insert(title.to_string(), context);
+            spectra.push(Spectrum {
+                title: title.to_string(),
+                precursor_mz: scan.precursor_mz,
+                precursor_intensity: None,
+                precursor_charge: Some(2),
+                rt_seconds: Some(scan.rt),
+                scan: number.parse().ok(),
+                peaks: vec![],
+                activation_method: None,
+                isolation_lower_offset: Some(0.7),
+                isolation_upper_offset: Some(0.7),
+                isolation_target_mz: Some(scan.precursor_mz),
+                mobility_window: None,
+            });
+        }
+        let survey = Ms1RunIndex::new(vec![Ms1Scan {
+            rt: 0.0,
+            peaks: (0..1400)
+                .map(|i| (400.0 + 0.37 * f64::from(i), 100.0))
+                .collect(),
+            ..Ms1Scan::default()
+        }]);
+        c.runs.push(RunCapture {
+            stem: stem.into(),
+            title_prefix: None,
+            span: start..spectra.len(),
+            ms1: Some(Ms1Cache::store(&survey, stem, dir).unwrap()),
+            ms3_reporters: HashMap::new(),
+            contexts,
+        });
+    }
+    let db = model::ProteinDb {
+        proteins: vec![model::Protein {
+            accession: "P1".into(),
+            description: String::new(),
+            sequence: b"LPEPTVDEK".to_vec(),
+            annotation: None,
+        }],
+    };
+    let mbr = TmtMbrInput {
+        decoys: &decoys,
+        source: "simulated",
+        library_fdr: 0.5,
+        accept_q: 0.01,
+        wrong_log2: 0.5,
+    };
+    let q = QuantInputs {
+        collector: &c,
+        spectra: &spectra,
+        candidates: &[],
+        index: &SearchIndex::from_target_db(&db, "XXX"),
+        rescore: Some(&targets),
+        parquet_dir: Some(dir),
+        mbr: Some(&mbr),
+        hits: &[],
+        hits_by_psm: &HashMap::new(),
+        stem: "x",
+        dir,
+    };
+    let mut records = Vec::new();
+    let mut summary = output::QuantSummary::default();
+    quantify_tmt(&q, Plex::Tmt11, &mut summary, &mut records, &mut 1).unwrap();
+    records
+}
+
+#[test]
+fn a_reporter_transfer_is_held_to_the_gate_of_an_identified_row() {
+    let score = |r: &FeatureRecord, name: &str| {
+        let found = r.additional_scores.iter().find(|s| s.0 == name);
+        found.map(|s| s.1)
+    };
+    let open = transferred(0.0, 0.0);
+    assert!(open.len() >= 800, "{} transfers", open.len());
+    for r in &open {
+        let sum: f32 = r.intensities.iter().map(|i| i.1).sum();
+        let sn = score(r, "reporter_sn_sum").expect("the scan has noise");
+        assert!((sn - f64::from(sum) / 10.0).abs() < 1e-2, "{sn} of {sum}");
+        let purity = score(r, "precursor_purity").expect("the run has a survey scan");
+        assert!(purity <= 0.51, "{purity}");
+    }
+    assert_eq!(transferred(0.6, 0.0).len(), 0, "all are below purity 0.6");
+    assert_eq!(transferred(0.0, 1e4).len(), 0, "all are below S/N 10,000");
+}
+
+#[test]
+fn the_mbr_table_has_no_reporters_of_a_scan_range_that_misses_channels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = settings(false, None);
+    s.plex = Some(Plex::Tmt11);
+    s.tmt_mbr = true;
+    s.quant_dir = Some(tmp.path().to_path_buf());
+    s.scratch_dir = tmp.path().to_path_buf();
+    let mut c = QuantCollector::new(s);
+    let (_, spectra, _) = one_spectrum(vec![]);
+    let mut contexts = Vec::new();
+    for (i, first_mass) in [130.0, 100.0].into_iter().enumerate() {
+        let id = format!("scan={i}");
+        let mut spec = spectra[0].clone();
+        spec.title = id.clone();
+        spec.scan = Some(i as i32);
+        spec.precursor_charge = None;
+        spec.isolation_lower_offset = Some(0.7);
+        spec.isolation_upper_offset = Some(0.7);
+        spec.peaks = vec![(130.134825, 50.0), (131.138180, 60.0)];
+        c.on_spectrum(&spec);
+        contexts.push(ScanContext {
+            id,
+            scan_window: Some((first_mass, 2000.0)),
+            ..ScanContext::default()
+        });
+    }
+    let survey = Ms1Scan {
+        rt: 1.0,
+        peaks: vec![(500.0, 100.0)],
+        ..Ms1Scan::default()
+    };
+    let scans = RunScans {
+        ms1: vec![survey],
+        contexts,
+        ..RunScans::default()
+    };
+    c.finish_file(Path::new("/in/r.mzML"), None, scans, 2)
+        .unwrap();
+    let path = crate::quant::artifact(tmp.path(), "r", crate::quant::MS2_SUFFIX);
+    let table = output::ms2::read_ms2_table(&path).unwrap();
+    let reporters = |id: &str| {
+        let scan = table.scans.iter().find(|s| s.native_id == id).unwrap();
+        scan.reporters.clone().unwrap()
+    };
+    assert_eq!(reporters("scan=0").raw, Vec::<f32>::new());
+    let covered = reporters("scan=1");
+    assert_eq!(covered.raw.len(), 11);
+    assert_eq!(covered.raw[9], 60.0);
+    assert_eq!(covered.purity, None, "a purity needs the charge");
+}

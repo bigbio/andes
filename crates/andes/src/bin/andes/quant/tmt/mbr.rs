@@ -984,7 +984,7 @@ pub(crate) fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1197,7 +1197,7 @@ mod tests {
     /// Writes runs `a` and `b` of `SIMULATED` precursors. Every precursor of run `a` alone has a
     /// free scan with its fragments in run `b`, whether its identity is right, wrong or a decoy,
     /// and scans without its fragments at each mass-shifted decoy m/z.
-    fn simulated_runs(dir: &Path) -> [HashMap<String, output::PercolatorPsm>; 2] {
+    pub(crate) fn simulated_runs(dir: &Path) -> [HashMap<String, output::PercolatorPsm>; 2] {
         use output::quantities::runs::RunPsmRow;
         let tol = Tolerance::Ppm(20.0);
         let up: Vec<f32> = (0..11u8).map(|c| 100.0 + 20.0 * f32::from(c)).collect();
@@ -1350,5 +1350,74 @@ mod tests {
             "{wrong} of {} accepted transfers have a wrong donor identity",
             right + wrong
         );
+    }
+
+    fn params() -> Params<'static> {
+        Params {
+            plex: Plex::Tmt11,
+            correction: None,
+            library_fdr: 0.5,
+            donor_q: 0.01,
+            donor_pep: None,
+            accept_q: 0.01,
+            wrong_log2: 0.5,
+        }
+    }
+
+    /// A tenth of run `b`'s scans have a scan range that misses reporters (no values), and a
+    /// tenth have only zeros.
+    #[test]
+    fn a_scan_without_reporter_values_takes_no_transfer() {
+        let dir = tempfile::tempdir().unwrap();
+        let [targets, decoys] = simulated_runs(dir.path());
+        let path = artifact(dir.path(), "b", MS2_SUFFIX);
+        let mut table = read_ms2_table(&path).unwrap();
+        let mut without = std::collections::HashSet::new();
+        for (i, s) in table.scans.iter_mut().enumerate() {
+            let raw = &mut s.reporters.as_mut().unwrap().raw;
+            match i % 10 {
+                0 => raw.clear(),
+                1 => raw.fill(0.0),
+                _ => continue,
+            }
+            without.insert(s.spec_key.clone());
+        }
+        output::ms2::write_ms2_table(&path, &table).unwrap();
+        let make = || crate::quant::rescore_scores(&targets, &decoys, "simulated");
+        let stems = ["a".to_string(), "b".to_string()];
+        let (rows, _) = run(dir.path(), &stems, &make, &params()).unwrap();
+        assert!(!rows.is_empty());
+        let taken = rows.iter().filter(|r| without.contains(&r.spec_key));
+        assert_eq!(taken.count(), 0, "of {} transfers", rows.len());
+    }
+
+    #[test]
+    fn the_training_rows_of_a_run_come_in_one_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let [targets, decoys] = simulated_runs(dir.path());
+        let make = || crate::quant::rescore_scores(&targets, &decoys, "simulated");
+        let stems = ["a".to_string(), "b".to_string()];
+        let loader = ScoreLoader::Merged(Box::new(|_| make()));
+        let stored = build_and_write_library(dir.path(), &stems, loader, 0.5, 0.01, None).unwrap();
+        let scores = make().unwrap();
+        let p = params();
+        let ctx = Ctx {
+            dir: dir.path(),
+            stems: &stems,
+            stored: &stored,
+            scores: &scores,
+            p: &p,
+            mods: HashMap::new(),
+            best_run: HashMap::new(),
+            key_entry: HashMap::new(),
+            min_mz: 132.0,
+        };
+        let units = || -> Vec<u64> {
+            let floor = process_run(&ctx, 0).unwrap().floor;
+            floor.iter().map(|r| r.unit).collect()
+        };
+        let first = units();
+        assert!(first.len() > 100);
+        assert!(first == units(), "the order differs between two readings");
     }
 }

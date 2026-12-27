@@ -88,6 +88,9 @@ when its factor-normalised, impurity-corrected profile deviates by more than 0.5
 excess is the wrong rate of transferred values minus that of the tool's identified values at matched
 species and signal. Only cells with a truth are scored, so denominators differ. MaxQuant and
 SIMSI-Transfer rows are an earlier analysis of the same files with the same truth and threshold.
+Every andes `--mbr` figure of this section is from before `quant_q` counted wrong donor identities by
+decoy donors, and has not been measured again since: that change accepts fewer transfers at
+`quant_q ≤ 0.01`.
 
 | tool | MBR | identified rows | transferred | wrong, transferred | wrong, identified (matched) | excess, points (95% CI) |
 |---|---|---:|---:|---:|---:|---|
@@ -107,7 +110,11 @@ transferred:
 | `--mbr`, `quant_q ≤ 0.01`: excess | 🟢 ahead | 🟡 on par | |
 | `--mbr`, `quant_q ≤ 0.01`: cells transferred | 🔴 well behind | 🔴 well behind | 3,636 against 7,499 and 16,511; opt-in mode |
 
-- The entrapment share of accepted andes transfers is 1.6% (1.7% of all candidates).
+- Wrong donor identities: entrapment peptides are 1.6% of the 3,636 accepted andes transfers and 1.7%
+  of the 7,841 candidates. The entrapment is a 1:1 peptide shuffle, so the FDP is that share times
+  1 + T/E ≈ 2 (rule in [Methods](methods.md#method-notes)): about 3.2% of the accepted transfers (some
+  116) and 3.4% of the candidates. 🔴 above the nominal 1%: `quant_q` as measured here removed almost
+  no wrong donors. The wrong-value rates in the table do not show this error.
 - `--mbr` adds 3.9% rows (1.8% at `quant_q ≤ 0.01`). PSMs through the quantification gate: 131,161
   without it, 134,797 with it. Cost with the flag off 3.4k CPU-s, 8.0 min, 14.6 GB; with it 3.7k
   CPU-s, 8.4 min, 14.6 GB (one run each, one node type).

@@ -1,8 +1,9 @@
 //! The isobaric tag in a labelled run's modification lists. TMT and iTRAQ reagents bind free
 //! amines, lysine and the peptide N-terminus: [`missing`] is the tag that lists naming none
-//! need, [`untagged`] names the amines that lists leave without one, and [`of_another_kit`] the
-//! listed tags that the kit does not hold. A linked lysine has no free amine, so the lists of a
-//! cross-link search are not completed.
+//! need, [`untagged`] names the amines that lists leave without one, [`of_another_kit`] the listed
+//! tags that the kit does not hold, and [`taken_site`] the site of the tag of a search without a
+//! fixed list that a variable modification takes. A linked lysine has no free amine, so the lists
+//! of a cross-link search are not completed.
 
 use input::IsobaricLabel;
 use model::amino_acid::set::STANDARD_RESIDUES;
@@ -50,6 +51,31 @@ pub(crate) fn untagged<'a>(
     left_out.retain(|t| !tags.iter().any(|m| covers(m, t)));
     let items = items(&left_out, true);
     (!items.is_empty()).then(|| items.join(", "))
+}
+
+/// Why the tag of `label` cannot be added as a fixed modification, as a search without a fixed list
+/// does: a modification of the `variable` list is on one of its sites.
+pub(crate) fn taken_site(label: IsobaricLabel, variable: &[Modification]) -> Option<String> {
+    let on = |t: &Modification| -> Vec<&Modification> {
+        let same_site = |m: &&Modification| (m.residue, m.location) == (t.residue, t.location);
+        variable.iter().filter(same_site).collect()
+    };
+    let tag = on_amines(label);
+    let (taken, free): (Vec<_>, Vec<_>) = tag.iter().partition(|t| !on(t).is_empty());
+    let by: Vec<&Modification> = taken.iter().flat_map(|t| on(t)).collect();
+    if by.is_empty() {
+        return None;
+    }
+    let default = crate::models::default_fixed_mods();
+    let fixed: Vec<&Modification> = default.iter().chain(free).collect();
+    let taken = spec::describe_list(&taken).join(", ");
+    Some(format!(
+        "the peptides are labelled and no --fixed-mods is given, so the search adds the tag \
+         {taken} as a fixed modification, but the variable modifications have {} on the same \
+         site. Give both lists: --fixed-mods \"{}\", and {taken} in --variable-mods",
+        spec::describe_list(&by).join(", "),
+        spec::describe_list(&fixed).join(", ")
+    ))
 }
 
 /// What to say when `mods` list a tag that no reagent of the kit `label` has, at a site where they

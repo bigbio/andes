@@ -124,7 +124,12 @@ pub(crate) fn resolve_scoring_model(
         _ => None,
     };
     if cli.db.fixed_mods.is_none() {
-        if let Some((name, mass)) = kit.map(|k| k.tag()) {
+        if let Some(kit) = kit {
+            let (name, mass) = kit.tag();
+            let variable = cli.db.variable_mods.as_ref();
+            if let Some(why) = variable.and_then(|v| crate::tag::taken_site(kit, &v.0)) {
+                return Err(why.into());
+            }
             *aa = search_aa_set(&cli.db, Some((name, mass)))?;
             log::info!(
                 target: "protocol",

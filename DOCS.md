@@ -1790,8 +1790,10 @@ searched as written, and so is a list from the command line or the config; when 
 have no tag on lysine or on the peptide N-terminus, a warning names what they lack. A listed tag
 that the channels rule out (`TMT`, the native reagent, or `TMT6plex` with a channel above 131) is a
 warning too; `TMTpro` with 11 channels or fewer is not. A cross-link
-search gets that warning but no tag: `--xl` links only unmodified lysines, so a fixed tag would
-leave none to link. List the tag on lysine as variable there.
+search gets the warning of a missing tag but no tag: `--xl` links only unmodified lysines, so a
+fixed tag would leave none to link. List the tag on lysine as variable there. A search without any
+fixed list adds the tag itself, as fixed; when a variable modification is on lysine or on every
+N-terminal residue, it stops and names the lists to give.
 
 ### Cohorts (`andes cohort plan` / `run`, experimental)
 

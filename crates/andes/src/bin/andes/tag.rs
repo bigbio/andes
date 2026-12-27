@@ -54,11 +54,17 @@ pub(crate) fn untagged<'a>(
 }
 
 /// Why the tag of `label` cannot be added as a fixed modification, as a search without a fixed list
-/// does: a modification of the `variable` list is on one of its sites.
+/// does: a modification of the `variable` list is on one of its sites, or a variable tag is on
+/// the protein N-terminus, where the fixed one would be a second tag.
 pub(crate) fn taken_site(label: IsobaricLabel, variable: &[Modification]) -> Option<String> {
     let on = |t: &Modification| -> Vec<&Modification> {
-        let same_site = |m: &&Modification| (m.residue, m.location) == (t.residue, t.location);
-        variable.iter().filter(same_site).collect()
+        let takes = |m: &&Modification| {
+            let protein_end = is_tag(m)
+                && m.location == ModLocation::ProtNTerm
+                && t.location == ModLocation::NTerm;
+            m.residue == t.residue && (m.location == t.location || protein_end)
+        };
+        variable.iter().filter(takes).collect()
     };
     let tag = on_amines(label);
     let (taken, free): (Vec<_>, Vec<_>) = tag.iter().partition(|t| !on(t).is_empty());

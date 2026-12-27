@@ -1020,4 +1020,175 @@ mod tests {
         .unwrap();
         assert!(weak.m.angle < found.m.angle);
     }
+
+    /// The kind of simulated precursor `i`: identified in both runs, or in run `a` alone with a
+    /// right identity, a wrong one, or a decoy one.
+    fn kind(i: usize) -> &'static str {
+        match i % 24 {
+            k if k % 4 == 0 => "SHARED",
+            1 => "WRONG",
+            13 => "DECOY",
+            _ => "RIGHT",
+        }
+    }
+
+    const SIMULATED: usize = 1344;
+
+    /// Writes runs `a` and `b` of `SIMULATED` precursors. Every precursor of run `a` alone has a
+    /// free scan with its fragments in run `b`, whether its identity is right, wrong or a decoy,
+    /// and scans without its fragments at each mass-shifted decoy m/z.
+    fn simulated_runs(dir: &Path) -> [HashMap<String, output::PercolatorPsm>; 2] {
+        use output::quantities::runs::RunPsmRow;
+        let tol = Tolerance::Ppm(20.0);
+        let up: Vec<f32> = (0..11u8).map(|c| 100.0 + 20.0 * f32::from(c)).collect();
+        let down: Vec<f32> = up.iter().rev().copied().collect();
+        let mut scores = [HashMap::new(), HashMap::new()];
+        for stem in ["a", "b"] {
+            let mut rows: Vec<RunPsmRow> = Vec::new();
+            let mut scans: Vec<quant::ms2::Ms2Scan> = Vec::new();
+            let mut add = |rt: f64, mz: f64, peaks: &[(f32, f32)], raw: &[f32]| -> String {
+                let n = scans.len();
+                scans.push(quant::ms2::Ms2Scan {
+                    native_id: format!("scan={n}"),
+                    spec_key: format!("{stem}{n}_{n}"),
+                    rt,
+                    precursor_mz: mz,
+                    charge: 2,
+                    isolation: Some((mz, 0.7, 0.7)),
+                    faims_cv: None,
+                    peaks: peaks.to_vec(),
+                    reporters: Some(quant::ms2::ScanReporters {
+                        raw: raw.to_vec(),
+                        purity: Some(0.9),
+                        sn_sum: None,
+                    }),
+                });
+                format!("{stem}{n}_{n}_1")
+            };
+            for i in 0..SIMULATED {
+                let aa = b"ADEFHLMNPQSTVWY";
+                let tail: String = [aa[i % 15], aa[(i / 15) % 15], aa[(i / 225) % 15]]
+                    .iter()
+                    .map(|&c| c as char)
+                    .collect();
+                let peptide = format!("LPEPTVDE{tail}K");
+                let ladder =
+                    fragment_ladder(&residue_masses(&peptide, &HashMap::new()).unwrap(), 2);
+                let peaks: Peaks = ladder
+                    .iter()
+                    .enumerate()
+                    .map(|(k, f)| (f.mz as f32, 100.0 + k as f32))
+                    .collect();
+                let (rt, mz) = (100.0 + 2.0 * i as f64, 400.0 + 0.37 * i as f64);
+                let kind = kind(i);
+                let mut ids = Vec::new();
+                if kind == "SHARED" {
+                    let second = if i.is_multiple_of(80) { &down } else { &up };
+                    ids.push(add(rt, mz, &peaks, &up));
+                    ids.push(add(rt + 0.2, mz, &peaks, second));
+                } else if stem == "a" {
+                    ids.push(add(rt, mz, &peaks, &up));
+                } else {
+                    add(rt, mz, &peaks, &up);
+                    for n in quant::decoys::MASS_SHIFT_UNITS {
+                        let shifted = mz + f64::from(n) * quant::decoys::PEPTIDE_MASS_SLOPE / 2.0;
+                        add(rt, shifted, &[(200.05, 10.0), (350.5, 20.0)], &up);
+                    }
+                }
+                let weak = matches!(kind, "WRONG" | "DECOY");
+                for (k, spec_id) in ids.into_iter().enumerate() {
+                    let base = if weak { 100.0 } else { 500.0 };
+                    scores[usize::from(kind == "DECOY")].insert(
+                        spec_id.clone(),
+                        output::PercolatorPsm {
+                            pooled_q_value: None,
+                            psm_id: spec_id.clone(),
+                            q_value: 0.001,
+                            pep: if weak { 0.08 } else { 1e-4 },
+                            score: Some(base - k as f64),
+                            peptide: format!("K.{peptide}.A"),
+                            proteins: kind.into(),
+                        },
+                    );
+                    rows.push(RunPsmRow {
+                        spec_id,
+                        rt_s: rt + 0.2 * k as f64,
+                        precursor_key: format!("{peptide}/2"),
+                        peptidoform: peptide.clone(),
+                        charge: 2,
+                        mz,
+                        is_decoy: kind == "DECOY",
+                        search_score: 10.0,
+                        faims_cv: None,
+                        envelope: vec![0.55, 0.3, 0.1, 0.05],
+                        isotope_share: 1.0,
+                        proteins: kind.into(),
+                        ion_mobility: None,
+                    });
+                }
+            }
+            scans.sort_by(|a, b| a.rt.total_cmp(&b.rt).then(a.spec_key.cmp(&b.spec_key)));
+            output::quantities::runs::write_run_quant_table(
+                &artifact(dir, stem, TABLE_SUFFIX),
+                stem,
+                &rows,
+                &[],
+            )
+            .unwrap();
+            output::ms1::write_ms1_table(
+                &artifact(dir, stem, crate::quant::MS1_SUFFIX),
+                stem,
+                &quant::ms1::Ms1RunIndex::default(),
+            )
+            .unwrap();
+            output::ms2::write_ms2_table(
+                &artifact(dir, stem, MS2_SUFFIX),
+                &output::ms2::Ms2Table {
+                    run: stem.to_string(),
+                    fragment_tol: tol,
+                    top_peaks: 100,
+                    scans,
+                },
+            )
+            .unwrap();
+        }
+        scores
+    }
+
+    /// 5.9 % of the donors have a wrong identity that their PEP does not price fully, and as many
+    /// decoy donors stand for them. All of them are found again in the other run.
+    #[test]
+    fn wrong_donor_identities_are_held_to_the_accepted_share() {
+        let dir = tempfile::tempdir().unwrap();
+        let [targets, decoys] = simulated_runs(dir.path());
+        let make = || crate::quant::rescore_scores(&targets, &decoys, "simulated");
+        let params = Params {
+            plex: Plex::Tmt11,
+            correction: None,
+            library_fdr: 0.5,
+            donor_q: 0.01,
+            donor_pep: None,
+            accept_q: 0.01,
+            wrong_log2: 0.5,
+        };
+        let stems = ["a".to_string(), "b".to_string()];
+        let (rows, summary) = run(dir.path(), &stems, &make, &params).unwrap();
+        assert!(summary.model_fitted);
+        let count = |kind: &str, accepted: bool| {
+            rows.iter()
+                .filter(|r| r.proteins == [kind] && (r.accepted || !accepted))
+                .count()
+        };
+        assert_eq!((count("RIGHT", false), count("WRONG", false)), (896, 56));
+        assert_eq!(count("DECOY", false), 0, "a decoy donor is never reported");
+        assert_eq!(summary.candidates, rows.len());
+        let (right, wrong) = (count("RIGHT", true), count("WRONG", true));
+        assert_eq!(summary.accepted, right + wrong);
+        assert!(right >= 800, "{right} right transfers accepted");
+        assert!(
+            wrong * 100 <= 3 * (right + wrong),
+            "{wrong} of {} accepted transfers have a wrong donor identity",
+            right + wrong
+        );
+    }
 }

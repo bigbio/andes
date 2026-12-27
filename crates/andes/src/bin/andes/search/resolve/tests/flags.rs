@@ -681,6 +681,40 @@ fn xl_quantification_rejects_two_inputs_that_share_a_run_name() {
 }
 
 #[test]
+fn xl_quantification_rejects_a_data_file_of_two_samples_before_the_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = dir.path().to_string_lossy().into_owned();
+    let pin = dir.path().join("out.pin").to_string_lossy().into_owned();
+    let sdrf = dir.path().join("design.sdrf.tsv");
+    let run = |rows: &str| {
+        std::fs::write(&sdrf, format!("source name\tcomment[data file]\n{rows}")).unwrap();
+        let sdrf = sdrf.to_string_lossy().into_owned();
+        let mut cli = args(&[
+            "--xl",
+            "DSSO",
+            "--lfq",
+            "--sdrf",
+            &sdrf,
+            "--spectrum",
+            "/data/a.mzML",
+            "--temp-dir",
+            &scratch,
+            "--output-pin",
+            &pin,
+        ]);
+        super::inputs::prepare_run(&mut cli)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    run("s1\ta.raw\ns2\tb.raw\n").expect("one sample per data file");
+    let e = run("s1\ta.raw\ns2\ta.raw\n").expect_err("a.raw of two samples");
+    assert!(
+        e.contains("--sdrf") && e.contains("a.raw") && e.contains("s1") && e.contains("s2"),
+        "{e}"
+    );
+}
+
+#[test]
 fn glyco_rejects_the_flags_it_does_not_support() {
     rejected(
         &[

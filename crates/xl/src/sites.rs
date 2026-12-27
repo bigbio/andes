@@ -85,6 +85,24 @@ mod tests {
     }
 
     #[test]
+    fn a_protein_n_terminus_on_a_serine_is_a_site_next_to_its_side_chain() {
+        let end = LinkEnd {
+            residues: b"KSTY".to_vec(),
+            protein_n_term: true,
+            ..LinkEnd::default()
+        };
+        let s = |seq: &[u8], nterm: bool| -> Vec<(usize, bool)> {
+            link_sites(seq, &vec![false; seq.len()], nterm, false, &end)
+                .into_iter()
+                .map(|s| (s.pos, s.n_term))
+                .collect()
+        };
+        assert_eq!(s(b"SAKR", true), vec![(0, true), (0, false), (2, false)]);
+        assert_eq!(s(b"SAKR", false), vec![(0, false), (2, false)]);
+        assert_eq!(s(b"KAKR", true), vec![(0, false), (2, false)]);
+    }
+
+    #[test]
     fn modified_residues_are_not_sites() {
         let x = Crosslinker::dsso();
         let s = link_sites(

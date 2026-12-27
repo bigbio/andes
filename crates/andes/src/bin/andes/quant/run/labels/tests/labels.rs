@@ -396,6 +396,83 @@ fn terminal_mod_leaves_the_residue_label_site() {
     assert!((light.light_mass - heavy.light_mass).abs() < 1e-6);
 }
 
+/// `sequence` at a peptide N-terminus with `modification` on its first residue.
+fn starting_with(sequence: &[u8], modification: model::Modification) -> Candidate {
+    let mut residues: Vec<model::AminoAcid> = sequence
+        .iter()
+        .map(|&r| model::AminoAcid::standard(r).unwrap())
+        .collect();
+    residues[0] = residues[0]
+        .clone()
+        .with_mod(model::modification::leak_mod(modification));
+    Candidate {
+        peptide: model::Peptide::new(residues, b'K', b'A'),
+        protein_index: 0,
+        start_offset_in_protein: 0,
+        is_decoy: false,
+        is_protein_n_term: false,
+        is_protein_c_term: false,
+    }
+}
+
+#[test]
+fn an_n_terminal_label_on_a_side_chain_modified_lysine_is_the_n_terminal_label() {
+    use model::modification::{leak_mod, ModLocation, Modification, ResidueSpec};
+    let spec = LabelSpec::parse("dimethyl2").unwrap();
+    for channel in 0..2 {
+        let label = spec.channels[channel].label_at(Site::NTerm).unwrap();
+        let parts = vec![
+            leak_mod(Modification::new(
+                "Acetyl".to_string(),
+                42.010565,
+                ResidueSpec::Specific(b'K'),
+                ModLocation::Anywhere,
+                false,
+            )),
+            leak_mod(Modification::new(
+                label.name.clone(),
+                label.delta,
+                ResidueSpec::Wildcard,
+                ModLocation::NTerm,
+                false,
+            )),
+        ];
+        let stacked = Modification {
+            parts,
+            ..Modification::new(
+                format!("Acetyl+{}", label.name),
+                42.010565 + label.delta,
+                ResidueSpec::Specific(b'K'),
+                ModLocation::NTerm,
+                false,
+            )
+        };
+        let hit = labelled(&starting_with(b"KPEPTIDER", stacked), &spec)
+            .unwrap_or_else(|| panic!("channel {channel}: no labelled hit"));
+        assert_eq!(hit.channel, channel);
+        assert_eq!(hit.instances, [Site::NTerm]);
+        assert_eq!(hit.key, "K[Acetyl]PEPTIDER");
+    }
+}
+
+#[test]
+fn a_dimethylated_first_arginine_is_not_an_n_terminal_label() {
+    use model::modification::{ModLocation, Modification, ResidueSpec};
+    let spec = LabelSpec::parse("dimethyl2").unwrap();
+    let label = spec.channels[0].label_at(Site::NTerm).unwrap();
+    let on_arginine = Modification::new(
+        label.name.clone(),
+        label.delta,
+        ResidueSpec::Specific(b'R'),
+        ModLocation::Anywhere,
+        false,
+    );
+    assert!(
+        labelled(&starting_with(b"RPEPTIDER", on_arginine), &spec).is_none(),
+        "the peptide's N-terminus carries no label"
+    );
+}
+
 #[test]
 fn protein_ratio_is_the_median_of_peptide_medians() {
     let row = |pep: &str, z: u8, v: f64, status: &str| output::LabelRow {

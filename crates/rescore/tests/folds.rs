@@ -187,6 +187,19 @@ fn sequence_key_ignores_flanks_modifications_and_isoleucine() {
 }
 
 #[test]
+fn a_cross_link_written_in_either_peptide_order_has_one_sequence_key() {
+    use rescore::sequence_key;
+    let ab = sequence_key("-.LAKER3-VTKIDER12.-");
+    assert_eq!(sequence_key("-.VTKLDER12-IAKER3.-"), ab);
+    assert_ne!(sequence_key("-.LAKER3-VTKIDEK12.-"), ab);
+    assert_ne!(
+        sequence_key("K.LAKER-VTKIDER.R"),
+        sequence_key("K.VTKIDER-LAKER.R"),
+        "a cell without link sites is not a cross-link"
+    );
+}
+
+#[test]
 fn spectra_with_the_same_best_peptide_share_a_fold() {
     let mut meta = Vec::new();
     for s in 0..600u64 {

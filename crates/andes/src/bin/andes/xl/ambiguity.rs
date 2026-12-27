@@ -155,6 +155,26 @@ mod tests {
     }
 
     #[test]
+    fn a_modification_written_as_a_mass_leaves_the_flanking_residues_out() {
+        assert_eq!(folded("K.PEPK+176.01430IK.L"), b"PEPKLK");
+        assert_eq!(folded("R.M+15.99491PEPK+176.01430IK.-"), b"MPEPKLK");
+        assert_eq!(folded("PEPK+176.01430IK"), b"PEPKLK");
+    }
+
+    #[test]
+    fn a_copy_that_starts_after_the_removed_initiator_methionine_is_found() {
+        let proteins = [
+            ("P1", b"MTLDEAGNSKR".as_slice()),
+            ("P2", b"ATLDEAGNSKR".as_slice()),
+        ];
+        assert_eq!(
+            near_copies_in(proteins, &[b"TLDEAGHSK".to_vec()], 8),
+            [["P1"]],
+            "only a methionine is removed from a protein's N-terminus"
+        );
+    }
+
+    #[test]
     fn copies_within_two_substitutions_in_cleavage_bounded_windows_are_found() {
         let t = tempfile::tempdir().unwrap();
         let db = t.path().join("db.fasta");

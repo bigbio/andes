@@ -55,9 +55,36 @@ def warmup(given: int | None, total: int) -> int:
     return given if given is not None else max(1, total // 6)
 
 
+def separation(scores: np.ndarray, correct: np.ndarray) -> float | None:
+    """Area under the ROC curve of `scores` separating the calls `correct` marks right from the rest.
+
+    This is the number the plan calls the decoy AUC, measured without decoys, because there are
+    none to measure against: `extract.py` drops decoy PSMs, and a de novo call has no decoy
+    counterpart in any case, since the model writes a sequence rather than retrieving one. What the
+    arm's Percolator feature needs to be worth its column is exactly what this measures, that a
+    high confidence means a right answer; a model may be accurate and still score its mistakes as
+    highly as its hits, and the accuracy figures beside this one would not show it.
+
+    Ties count as half, so a model that gives every spectrum the same confidence scores 0.5 rather
+    than looking perfect or useless by the order the rows happen to arrive in. `None` where every
+    call is right or every call is wrong: a rate of separating two classes says nothing when the
+    evaluation holds one.
+    """
+    right = correct > 0.5
+    hits, misses = int(right.sum()), int((~right).sum())
+    if hits == 0 or misses == 0:
+        return None
+    order = np.argsort(scores, kind="mergesort")
+    ranks = np.empty(len(scores), dtype=float)
+    ranks[order] = np.arange(1, len(scores) + 1)
+    _, inverse = np.unique(scores, return_inverse=True)
+    ranks = (np.bincount(inverse, weights=ranks) / np.bincount(inverse))[inverse]
+    return float((ranks[right].sum() - hits * (hits + 1) / 2) / (hits * misses))
+
+
 @torch.no_grad()
 def evaluate(net: model.Novo, paths: list[Path], size: int, device: str, limit: int | None = None):
-    """Teacher-forced token accuracy, greedy peptide recall, and per-spectrum (score, correct) for calibration."""
+    """Teacher-forced token accuracy, greedy peptide recall, confidence separation, and per-spectrum (score, correct)."""
     net.eval()
     right = total = hits = count = 0
     scores: list[float] = []
@@ -90,11 +117,13 @@ def evaluate(net: model.Novo, paths: list[Path], size: int, device: str, limit: 
         if limit and count >= limit:
             break
     net.train()
+    kept, marked = np.array(scores), np.array(correct)
     return {
         "token_accuracy": right / max(total, 1),
         "peptide_recall": hits / max(count, 1),
+        "separation": separation(kept, marked),
         "spectra": count,
-    }, np.array(scores), np.array(correct)
+    }, kept, marked
 
 
 def train(args: argparse.Namespace) -> dict:

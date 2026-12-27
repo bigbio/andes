@@ -134,6 +134,37 @@ def test_evaluate_survives_a_short_or_full_greedy_result(tmp_path, monkeypatch, 
     assert metrics["peptide_recall"] == 0.0
 
 
+def test_separation_ranks_correct_calls_above_wrong_ones():
+    perfect = train.separation(np.array([0.1, 0.2, 0.3, 0.4]), np.array([0.0, 0.0, 1.0, 1.0]))
+    assert perfect == pytest.approx(1.0)
+    inverted = train.separation(np.array([0.4, 0.3, 0.2, 0.1]), np.array([0.0, 0.0, 1.0, 1.0]))
+    assert inverted == pytest.approx(0.0)
+    mixed = train.separation(np.array([0.1, 0.3, 0.2, 0.4]), np.array([0.0, 0.0, 1.0, 1.0]))
+    assert mixed == pytest.approx(0.75)
+
+
+def test_separation_averages_ties_and_reports_nothing_without_both_classes():
+    tied = train.separation(np.array([0.5, 0.5, 0.5, 0.5]), np.array([0.0, 0.0, 1.0, 1.0]))
+    assert tied == pytest.approx(0.5)
+    assert train.separation(np.array([0.1, 0.2]), np.array([1.0, 1.0])) is None
+    assert train.separation(np.array([0.1, 0.2]), np.array([0.0, 0.0])) is None
+    assert train.separation(np.array([]), np.array([])) is None
+
+
+def test_evaluate_reports_the_separation_it_measured(tmp_path, monkeypatch):
+    fixed(tmp_path / "t.parquet", rows=8, n=5)
+    paths = shards.files([tmp_path])
+    net = model.Novo(model.Config(dim=32, heads=4, ff=64, enc_layers=1, dec_layers=1, dropout=0.0))
+
+    def fake(net, mz, intensity, pad, mass, charge, steps=None):
+        return torch.full((mz.shape[0], 6), vocab.EOS, dtype=torch.long)
+
+    monkeypatch.setattr(model, "greedy", fake)
+    metrics, scores, correct = train.evaluate(net, paths, 4, "cpu")
+    assert "separation" in metrics
+    assert metrics["separation"] is None
+
+
 def test_defaults_follow_the_single_pass_recipe():
     args = train.parser().parse_args(["--train", "a", "--valid", "b", "--out", "c", "--steps", "600000"])
     assert args.smoothing == 0.01

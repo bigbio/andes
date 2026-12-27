@@ -74,6 +74,8 @@ pub(super) const CV_NOISE_MZ_ARRAY: &str = "MS:1002743";
 pub(super) const CV_NOISE_ARRAY: &str = "MS:1002744";
 pub(super) const CV_64BIT: &str = "MS:1000523";
 pub(super) const CV_32BIT: &str = "MS:1000521";
+pub(super) const CV_64BIT_INTEGER: &str = "MS:1000522";
+pub(super) const CV_32BIT_INTEGER: &str = "MS:1000519";
 pub(super) const CV_ZLIB: &str = "MS:1000574";
 pub(super) const CV_TRUNCATION_ZLIB: &str = "MS:1003088";
 

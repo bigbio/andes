@@ -14,16 +14,16 @@ use super::activation::{
     activation_user_param_accession, ethcd_as_etd, filter_has_supplemental_collision,
     log_ethcd_once,
 };
-use super::binary::{decode_binary_array, BinaryArrayCtx};
+use super::binary::{decode_binary_array, BinaryArrayCtx, ElementType};
 use super::centroid::{centroid_profile, log_profile_centroid_once};
 use super::cv::{
-    is_minute_unit, CV_32BIT, CV_64BIT, CV_CHARGE_STATE, CV_CID, CV_ECD, CV_ETCID, CV_ETD,
-    CV_ETHCD, CV_FAIMS_CV, CV_FILTER_STRING, CV_HCD, CV_HIGH_ENERGY_BEAM_CID, CV_INTENSITY_ARRAY,
-    CV_ISOLATION_LOWER_OFFSET, CV_ISOLATION_TARGET_MZ, CV_ISOLATION_UPPER_OFFSET, CV_MS_LEVEL,
-    CV_MZ_ARRAY, CV_MZ_PLAIN, CV_NOISE_ARRAY, CV_NOISE_MZ_ARRAY, CV_PEAK_INTENSITY, CV_PQD,
-    CV_PROFILE, CV_SCAN_TIME, CV_SCAN_WINDOW_LOWER, CV_SCAN_WINDOW_UPPER, CV_SELECTED_ION_MZ,
-    CV_SUPPLEMENTAL_CID, CV_SUPPLEMENTAL_HCD, CV_TRAP_CID, CV_TRUNCATION_ZLIB, CV_UVPD,
-    CV_UVPD_CHILD, CV_ZLIB, UNSUPPORTED_COMPRESSION,
+    is_minute_unit, CV_32BIT, CV_32BIT_INTEGER, CV_64BIT, CV_64BIT_INTEGER, CV_CHARGE_STATE,
+    CV_CID, CV_ECD, CV_ETCID, CV_ETD, CV_ETHCD, CV_FAIMS_CV, CV_FILTER_STRING, CV_HCD,
+    CV_HIGH_ENERGY_BEAM_CID, CV_INTENSITY_ARRAY, CV_ISOLATION_LOWER_OFFSET, CV_ISOLATION_TARGET_MZ,
+    CV_ISOLATION_UPPER_OFFSET, CV_MS_LEVEL, CV_MZ_ARRAY, CV_MZ_PLAIN, CV_NOISE_ARRAY,
+    CV_NOISE_MZ_ARRAY, CV_PEAK_INTENSITY, CV_PQD, CV_PROFILE, CV_SCAN_TIME, CV_SCAN_WINDOW_LOWER,
+    CV_SCAN_WINDOW_UPPER, CV_SELECTED_ION_MZ, CV_SUPPLEMENTAL_CID, CV_SUPPLEMENTAL_HCD,
+    CV_TRAP_CID, CV_TRUNCATION_ZLIB, CV_UVPD, CV_UVPD_CHILD, CV_ZLIB, UNSUPPORTED_COMPRESSION,
 };
 use super::{attr_str, MzMLParseError};
 
@@ -472,8 +472,10 @@ impl<R: BufRead> MzMLReader<R> {
                     CV_INTENSITY_ARRAY => ctx.is_intensity = true,
                     CV_NOISE_MZ_ARRAY => ctx.is_noise_mz = true,
                     CV_NOISE_ARRAY => ctx.is_noise = true,
-                    CV_64BIT => ctx.precision_bits = 64,
-                    CV_32BIT => ctx.precision_bits = 32,
+                    CV_64BIT => ctx.element = ElementType::F64,
+                    CV_32BIT => ctx.element = ElementType::F32,
+                    CV_64BIT_INTEGER => ctx.element = ElementType::I64,
+                    CV_32BIT_INTEGER => ctx.element = ElementType::I32,
                     CV_ZLIB | CV_TRUNCATION_ZLIB => ctx.zlib = true,
                     _ => {
                         if let Some(&known) =

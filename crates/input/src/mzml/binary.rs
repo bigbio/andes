@@ -1,11 +1,42 @@
 //! Decoding of one mzML `<binaryDataArray>`: base64, optional zlib, 32- or 64-bit
-//! little-endian floats.
+//! little-endian floats or integers.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use byteorder::{LittleEndian, ReadBytesExt};
 use flate2::read::ZlibDecoder;
 
 use super::MzMLParseError;
+
+/// The declared type of an array's values, little-endian.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ElementType {
+    F32,
+    F64,
+    I32,
+    I64,
+}
+
+impl ElementType {
+    fn bytes(self) -> usize {
+        match self {
+            ElementType::F32 | ElementType::I32 => 4,
+            ElementType::F64 | ElementType::I64 => 8,
+        }
+    }
+
+    /// The values of `bytes`, whose length is a multiple of the element width.
+    fn values(self, bytes: &[u8]) -> Vec<f64> {
+        let (four, eight) = (bytes.as_chunks::<4>().0, bytes.as_chunks::<8>().0);
+        match self {
+            ElementType::F32 => four.iter().map(|b| f32::from_le_bytes(*b).into()).collect(),
+            ElementType::I32 => four.iter().map(|b| i32::from_le_bytes(*b).into()).collect(),
+            ElementType::F64 => eight.iter().map(|b| f64::from_le_bytes(*b)).collect(),
+            ElementType::I64 => eight
+                .iter()
+                .map(|b| i64::from_le_bytes(*b) as f64)
+                .collect(),
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct BinaryArrayCtx {
@@ -13,7 +44,7 @@ pub(super) struct BinaryArrayCtx {
     pub(super) is_intensity: bool,
     pub(super) is_noise_mz: bool,
     pub(super) is_noise: bool,
-    pub(super) precision_bits: u8,
+    pub(super) element: ElementType,
     pub(super) zlib: bool,
     pub(super) unsupported: Option<(&'static str, &'static str)>,
     pub(super) b64_text: String,
@@ -26,7 +57,7 @@ impl BinaryArrayCtx {
             is_intensity: false,
             is_noise_mz: false,
             is_noise: false,
-            precision_bits: 64,
+            element: ElementType::F64,
             zlib: false,
             unsupported: None,
             b64_text: String::new(),
@@ -54,30 +85,12 @@ pub(super) fn decode_binary_array(ctx: &BinaryArrayCtx) -> Result<Vec<f64>, MzML
         raw
     };
 
-    let elem_bytes = if ctx.precision_bits == 64 {
-        8usize
-    } else {
-        4usize
-    };
+    let elem_bytes = ctx.element.bytes();
     if !bytes.len().is_multiple_of(elem_bytes) {
         return Err(MzMLParseError::TruncatedBinary {
             decoded_len: bytes.len(),
             elem_bytes,
         });
     }
-
-    let mut cur = std::io::Cursor::new(&bytes);
-    let mut out: Vec<f64> = Vec::with_capacity(bytes.len() / elem_bytes);
-
-    if ctx.precision_bits == 64 {
-        while let Ok(v) = cur.read_f64::<LittleEndian>() {
-            out.push(v);
-        }
-    } else {
-        while let Ok(v) = cur.read_f32::<LittleEndian>() {
-            out.push(v as f64);
-        }
-    }
-
-    Ok(out)
+    Ok(ctx.element.values(&bytes))
 }

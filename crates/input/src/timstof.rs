@@ -521,6 +521,7 @@ struct Ms2Source {
     rows: HashMap<usize, FrameRow>,
     models: TdfMzModels,
     precursors: Vec<PasefPrecursor>,
+    without_precursor: usize,
     im: TimsImModels,
 }
 
@@ -569,8 +570,9 @@ impl Ms2Source {
         )
         .map_err(tables_err)?;
         let mut precursors = read_pasef_precursors(&conn).map_err(tables_err)?;
+        let mut without_precursor = precursors.iter().filter(|p| !has_mz(p)).count();
         if precursors.is_empty() {
-            precursors = read_dia_windows(&conn).map_err(tables_err)?;
+            (precursors, without_precursor) = read_dia_windows(&conn).map_err(tables_err)?;
         }
         let rows = read_frame_rows(&conn).map_err(tables_err)?;
         let models = read_tdf_mz_models(&conn);
@@ -589,6 +591,7 @@ impl Ms2Source {
             rows,
             models,
             precursors,
+            without_precursor,
             im,
         })
     }
@@ -724,13 +727,16 @@ impl Ms2Source {
     }
 }
 
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn has_mz(p: &PasefPrecursor) -> bool {
+    p.mz > 0.0
+}
+
 fn to_spectrum(
     p: &PasefPrecursor,
     rt_seconds: Option<f64>,
     peaks: Vec<(f64, f32)>,
 ) -> Option<Spectrum> {
-    if !(p.mz > 0.0) {
+    if !has_mz(p) {
         return None;
     }
     let scan_number = i32::try_from(p.id).ok()?;
@@ -892,6 +898,12 @@ impl TimsTofReader {
 
     pub fn is_empty(&self) -> bool {
         self.ms2.precursors.is_empty()
+    }
+
+    /// The number of MS2 spectra of the run that are left out: ddaPASEF precursors without a
+    /// usable m/z, or diaPASEF windows without a usable m/z or scan range.
+    pub fn without_precursor(&self) -> usize {
+        self.ms2.without_precursor
     }
 
     fn ms1_frames(&mut self) -> Result<&mut Ms1Frames, TimsTofParseError> {

@@ -145,6 +145,7 @@ pub struct MzMLReader<R: BufRead> {
     strict: bool,
     skipped: usize,
     skipped_errors: Vec<String>,
+    without_precursor: usize,
     param_groups: Arc<HashMap<String, Vec<CvParamInfo>>>,
     active_group: Option<(String, Vec<CvParamInfo>)>,
 }
@@ -176,6 +177,7 @@ impl<R: BufRead> MzMLReader<R> {
             strict: false,
             skipped: 0,
             skipped_errors: Vec::new(),
+            without_precursor: 0,
             param_groups: Arc::default(),
             active_group: None,
         }
@@ -200,6 +202,12 @@ impl<R: BufRead> MzMLReader<R> {
 
     pub fn skipped_errors(&self) -> &[String] {
         &self.skipped_errors
+    }
+
+    /// The number of MS2 and higher scans in the level range read so far that were left out
+    /// because they have no usable precursor m/z.
+    pub fn without_precursor(&self) -> usize {
+        self.without_precursor
     }
 
     pub fn with_ms_level_range(mut self, min: u32, max: u32) -> Self {
@@ -572,6 +580,8 @@ impl<R: BufRead> MzMLReader<R> {
             ion_mobility: None,
         });
         let faims_cv = sb.faims_cv;
+        let level = sb.ms_level.unwrap_or(0);
+        let wanted = level >= 2 && (self.ms_level_min..=self.ms_level_max).contains(&level);
         if let Some(s) = self.finish_spectrum(sb)? {
             self.last_faims_cv = faims_cv;
             if let Some(c) = context {
@@ -579,6 +589,7 @@ impl<R: BufRead> MzMLReader<R> {
             }
             return Ok(Some(s));
         }
+        self.without_precursor += usize::from(wanted);
         Ok(None)
     }
 

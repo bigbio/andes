@@ -85,14 +85,16 @@ pub(crate) fn mobility_slices(begin: usize, end: usize, n: usize) -> Vec<(usize,
 }
 
 /// One precursor per diaPASEF frame and isolation window, each window's scan range ending at the
-/// last scan of its frame.
+/// last scan of its frame, and the number of (frame, window) pairs left out because the window
+/// has no usable m/z or no scans in the frame.
 pub(crate) fn read_dia_windows(
     conn: &rusqlite::Connection,
-) -> Result<Vec<PasefPrecursor>, rusqlite::Error> {
+) -> Result<(Vec<PasefPrecursor>, usize), rusqlite::Error> {
     if !has_table(conn, "DiaFrameMsMsInfo")? || !has_table(conn, "DiaFrameMsMsWindows")? {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let mut groups: HashMap<i64, Vec<DiaWindow>> = HashMap::new();
+    let mut unusable: HashMap<i64, usize> = HashMap::new();
     let mut stmt = conn.prepare(
         "SELECT WindowGroup, ScanNumBegin, ScanNumEnd, IsolationMz, IsolationWidth, \
          CollisionEnergy FROM DiaFrameMsMsWindows ORDER BY WindowGroup, ScanNumBegin",
@@ -118,6 +120,8 @@ pub(crate) fn read_dia_windows(
                 width.unwrap_or(0.0),
                 energy.unwrap_or(0.0),
             ));
+        } else {
+            *unusable.entry(group).or_default() += 1;
         }
     }
     let mut parent_of: HashMap<i64, usize> = HashMap::new();
@@ -144,15 +148,18 @@ pub(crate) fn read_dia_windows(
         }
     }
     let mut out = Vec::new();
+    let mut left_out = 0usize;
     let mut stmt =
         conn.prepare("SELECT Frame, WindowGroup FROM DiaFrameMsMsInfo ORDER BY Frame")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
     for row in rows {
         let (frame, group) = row?;
+        left_out += unusable.get(&group).copied().unwrap_or(0);
         let n_scans = scans_of.get(&frame).copied().unwrap_or(0);
         for &(begin, end, mz, width, energy) in groups.get(&group).into_iter().flatten() {
             let end = end.min(n_scans);
             if begin >= end {
+                left_out += 1;
                 continue;
             }
             out.push(PasefPrecursor {
@@ -174,7 +181,7 @@ pub(crate) fn read_dia_windows(
             });
         }
     }
-    Ok(out)
+    Ok((out, left_out))
 }
 
 pub(crate) fn slice_dia_windows(precursors: Vec<PasefPrecursor>, n: usize) -> Vec<PasefPrecursor> {
@@ -435,7 +442,8 @@ mod tests {
         )
         .unwrap();
         assert!(read_pasef_precursors(&conn).unwrap().is_empty());
-        let w = read_dia_windows(&conn).unwrap();
+        let (w, left_out) = read_dia_windows(&conn).unwrap();
+        assert_eq!(left_out, 0);
         let got: Vec<(usize, f64, Option<usize>, usize)> = w
             .iter()
             .map(|p| {
@@ -502,7 +510,7 @@ mod tests {
                (1, 400, 700, 417.0, 35.0, 25.0);",
         )
         .unwrap();
-        let w = slice_dia_windows(read_dia_windows(&conn).unwrap(), 2);
+        let w = slice_dia_windows(read_dia_windows(&conn).unwrap().0, 2);
         let got: Vec<(usize, f64, usize, usize)> = w
             .iter()
             .map(|p| {
@@ -580,10 +588,14 @@ mod tests {
              CREATE TABLE DiaFrameMsMsWindows (WindowGroup INTEGER, ScanNumBegin INTEGER, \
                ScanNumEnd INTEGER, IsolationMz REAL, IsolationWidth REAL, CollisionEnergy REAL);
              INSERT INTO DiaFrameMsMsWindows VALUES (1, 100, 300, 417.0, 35.0, 25.0),
-               (1, 500, 4000000000000, 745.0, 45.0, 40.0);",
+               (1, 500, 4000000000000, 745.0, 45.0, 40.0), (1, 300, 400, NULL, 45.0, 40.0);",
         )
         .unwrap();
-        let windows = read_dia_windows(&conn).unwrap();
+        let (windows, left_out) = read_dia_windows(&conn).unwrap();
+        assert_eq!(
+            left_out, 3,
+            "the window without an m/z in both frames, and the one past frame 3"
+        );
         let got: Vec<(usize, usize, usize)> = windows
             .iter()
             .map(|p| {

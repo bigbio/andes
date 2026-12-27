@@ -341,6 +341,11 @@ pub(super) fn search_file<'a>(
         all_spectra.len() - spectra_before,
     )
     .map_err(|e| crate::spectra::with_first_read_error(e, &file_stats.first_errors))?;
+    if let Some(warning) =
+        crate::spectra::without_precursor_warning(input_path, file_stats.without_precursor)
+    {
+        log::warn!(target: "search", "{warning}");
+    }
     merge_parse_stats(parse_stats, file_stats);
     if cli.dia {
         dia_scan_k0.push(prepared.take_dia_scan_mobility());
@@ -405,8 +410,8 @@ struct FileLocals<'l> {
     file_snap: bool,
 }
 
-/// The parse error count, the first errors and the run scans a parser thread returns.
-type Ms1Parsed = (usize, Vec<String>, RunScans);
+/// The parse statistics and the run scans a parser thread returns.
+type Ms1Parsed = (ParseStats, RunScans);
 
 /// What the MS1-linked parser thread of `search_linked` owns: the file, the spectrum cap, the
 /// reader settings and what to capture.
@@ -475,7 +480,11 @@ fn parse_linked(
             contexts: read.contexts,
             scan_mobility: input::DiaScanMobility::default(),
         };
-        Ok((0, Vec::new(), scans))
+        let stats = ParseStats {
+            without_precursor: read.without_precursor,
+            ..ParseStats::default()
+        };
+        Ok((stats, scans))
     } else if file_is_mzml {
         let mut reader = MzMLReader::new(
             input::open_buf_maybe_gz(&spectrum_path).map_err(|e| format!("open mzML: {e}"))?,
@@ -495,7 +504,12 @@ fn parse_linked(
             contexts: reader.take_scan_contexts(),
             scan_mobility: input::DiaScanMobility::default(),
         };
-        Ok((errc, errs, scans))
+        let stats = ParseStats {
+            error_count: errc,
+            first_errors: errs,
+            without_precursor: reader.without_precursor(),
+        };
+        Ok((stats, scans))
     } else if file_is_d {
         #[cfg(feature = "timstof")]
         {
@@ -515,7 +529,12 @@ fn parse_linked(
                 contexts: reader.take_scan_contexts(),
                 scan_mobility,
             };
-            Ok((errc, errs, scans))
+            let stats = ParseStats {
+                error_count: errc,
+                first_errors: errs,
+                without_precursor: reader.without_precursor(),
+            };
+            Ok((stats, scans))
         }
         #[cfg(not(feature = "timstof"))]
         {
@@ -540,7 +559,12 @@ fn parse_linked(
                 contexts: reader.take_scan_contexts(),
                 scan_mobility: Default::default(),
             };
-            Ok((errc, errs, scans))
+            let stats = ParseStats {
+                error_count: errc,
+                first_errors: errs,
+                without_precursor: 0,
+            };
+            Ok((stats, scans))
         }
         #[cfg(not(feature = "sciex"))]
         {
@@ -567,7 +591,12 @@ fn parse_linked(
                 contexts: reader.take_scan_contexts(),
                 scan_mobility: input::DiaScanMobility::default(),
             };
-            Ok((errc, errs, scans))
+            let stats = ParseStats {
+                error_count: errc,
+                first_errors: errs,
+                without_precursor: reader.without_precursor(),
+            };
+            Ok((stats, scans))
         }
         #[cfg(not(feature = "thermo"))]
         {
@@ -895,7 +924,7 @@ fn search_linked<'a>(
             all_spectra.push(spec);
         }
     }
-    let (err_count, first_errors, scans) = parser_handle
+    let (stats, scans) = parser_handle
         .join()
         .map_err(|_| "MS1-linked parser thread panicked".to_string())??;
     *run_scans = scans;
@@ -912,10 +941,7 @@ fn search_linked<'a>(
         ms1_linked,
         input_path.display()
     );
-    Ok(ParseStats {
-        error_count: err_count,
-        first_errors,
-    })
+    Ok(stats)
 }
 
 /// Reads an uncompressed mzML file in parallel and searches it with the fragment-ion index.
@@ -945,9 +971,12 @@ fn search_indexed<'a>(
         title_prefix,
         ..
     } = *locals;
-    let (mut spectra, errors) =
-        input::read_spectra_parallel(input_path, ms_level_u32, ms_level_u32, cli.threads)
-            .map_err(|e| format!("read mzML {}: {e}", input_path.display()))?;
+    let input::mzml::SpectraRead {
+        mut spectra,
+        errors,
+        without_precursor,
+    } = input::mzml::read_spectra_counted(input_path, ms_level_u32, ms_level_u32, cli.threads)
+        .map_err(|e| format!("read mzML {}: {e}", input_path.display()))?;
     spectra.truncate(remaining_cap);
     if let Some(prefix) = title_prefix {
         prefix_spectrum_titles(&mut spectra, prefix);
@@ -966,6 +995,7 @@ fn search_indexed<'a>(
     Ok(ParseStats {
         error_count: errors.len(),
         first_errors: errors.into_iter().take(3).collect(),
+        without_precursor,
     })
 }
 
@@ -1057,6 +1087,7 @@ fn search_indexed_ms1<'a>(
     else {
         return Ok(None);
     };
+    let without_precursor = read.without_precursor;
     let mut spectra = read.spectra;
     if let Some(prefix) = title_prefix {
         prefix_spectrum_titles(&mut spectra, prefix);
@@ -1083,7 +1114,10 @@ fn search_indexed_ms1<'a>(
         quant.as_mut(),
         measurer,
     )?;
-    Ok(Some(ParseStats::default()))
+    Ok(Some(ParseStats {
+        without_precursor,
+        ..ParseStats::default()
+    }))
 }
 
 /// Reads a file on a parser thread and searches it chunk by chunk.

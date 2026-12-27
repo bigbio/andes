@@ -59,6 +59,7 @@ pub struct ThermoRawReader {
     capture_noise: bool,
     /// The scans read so far that could not be read, with the first reasons.
     unread: Unread,
+    without_precursor: usize,
 }
 
 /// What a read converts from each scan besides the MS2 spectra.
@@ -94,6 +95,8 @@ struct FetchedScan {
     ms1: Option<Ms1Scan>,
     product: Option<ProductScan>,
     ms2: Option<(Spectrum, Option<ScanContext>)>,
+    /// Whether an MS2 or higher scan was asked for but has no usable precursor m/z.
+    without_precursor: bool,
 }
 
 /// Scans each reader of a parallel read converts per batch.
@@ -119,11 +122,11 @@ fn fetch_scan(raw: &RawScan, cap: Capture) -> FetchedScan {
             ms1,
             product: Some(product_scan(raw, cap.noise)),
             ms2: None,
+            without_precursor: false,
         };
     }
-    let ms2 = cap
-        .level
-        .is_none_or(|want| want == level)
+    let wanted = cap.level.is_none_or(|want| want == level);
+    let ms2 = wanted
         .then(|| ThermoRawReader::convert(raw))
         .flatten()
         .map(|spec| {
@@ -137,6 +140,7 @@ fn fetch_scan(raw: &RawScan, cap: Capture) -> FetchedScan {
         faims_cv: faims,
         ms1,
         product: None,
+        without_precursor: wanted && level >= 2 && ms2.is_none(),
         ms2,
     }
 }
@@ -341,6 +345,7 @@ impl ThermoRawReader {
             scan_contexts: Vec::new(),
             capture_noise: false,
             unread: Unread::default(),
+            without_precursor: 0,
         })
     }
 
@@ -378,6 +383,12 @@ impl ThermoRawReader {
     /// Why the first skipped scans could not be read, one line each (at most 10).
     pub fn skipped_errors(&self) -> &[String] {
         &self.unread.reasons
+    }
+
+    /// The number of MS2 and higher scans returned so far that were left out because they have
+    /// no usable precursor m/z.
+    pub fn without_precursor(&self) -> usize {
+        self.without_precursor
     }
 
     pub fn with_run_ms1_capture(mut self, capture: bool) -> Self {
@@ -480,6 +491,7 @@ impl ThermoRawReader {
     fn next_fetched(&mut self, cap: Capture) -> Option<FetchedScan> {
         loop {
             if let Some(f) = self.fetched.pop_front() {
+                self.without_precursor += usize::from(f.without_precursor);
                 return Some(f);
             }
             if self.next >= self.len {
@@ -1118,6 +1130,25 @@ mod tests {
             peaks: None,
             noise: None,
         }
+    }
+
+    #[test]
+    fn a_fragment_scan_without_a_precursor_mz_is_marked() {
+        let cap = Capture {
+            ms1: false,
+            product: false,
+            context: false,
+            noise: false,
+            level: Some(2),
+        };
+        assert!(!fetch_scan(&ms2_scan(500.5, 500.5, 2.0, 0.0), cap).without_precursor);
+        let mut scan = ms2_scan(0.0, 500.5, 2.0, 0.0);
+        assert!(fetch_scan(&scan, cap).without_precursor);
+        scan.precursor = None;
+        assert!(fetch_scan(&scan, cap).without_precursor);
+        scan.level = 1;
+        assert!(!fetch_scan(&scan, cap).without_precursor);
+        assert!(!fetch_scan(&scan, Capture { level: None, ..cap }).without_precursor);
     }
 
     /// The isolation target and its lower and upper offsets.

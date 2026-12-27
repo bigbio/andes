@@ -598,7 +598,9 @@ where
 }
 
 /// Move to `LinkClass::InterAmbiguous` every inter-link row with a peptide that has a
-/// near-identical copy (`xl::ambiguity`) in a protein the row does not list for it.
+/// near-identical copy (`xl::ambiguity`) in a protein the row does not list for it. A decoy
+/// protein lists its own target too (`target_of`, the accession without the decoy affix): a
+/// mutated decoy is a near-copy of the peptide it was made from, which is no other protein.
 /// `copies_of(peptides, cap)` gives each peptide's near-copies, at most `cap` of them: the
 /// larger of `NEAR_COPY_CAP` and one more than the most proteins a row lists for a peptide, so
 /// a full list holds a protein every row leaves out. `source` names the proteins it searched
@@ -606,6 +608,7 @@ where
 pub(crate) fn flag_ambiguous<R: Rescorable>(
     rows: &mut [R],
     copies_of: impl FnOnce(&[Vec<u8>], usize) -> Result<Vec<Vec<String>>, String>,
+    target_of: impl Fn(&str) -> &str,
     source: &str,
     target: &'static str,
 ) -> Result<usize, String> {
@@ -626,13 +629,14 @@ pub(crate) fn flag_ambiguous<R: Rescorable>(
         return Ok(0);
     }
     let copies = copies_of(&peptides, cap)?;
+    let lists = |listed: &[String], a: &str| listed.iter().any(|l| l == a || target_of(l) == a);
     let mut n = 0;
     for r in rows.iter_mut().filter(|r| r.link() == LinkClass::Inter) {
         let ambiguous = r.sides().iter().any(|(p, listed)| {
             ids.get(*p).is_some_and(|&i| {
                 copies
                     .get(i)
-                    .is_some_and(|c| c.iter().any(|a| !listed.contains(a)))
+                    .is_some_and(|c| c.iter().any(|a| !lists(listed, a)))
             })
         });
         if ambiguous {
@@ -814,6 +818,7 @@ pub(crate) fn rescore_search(
     flag_ambiguous(
         &mut rows,
         |peptides, cap| Ok(crate::xl::ambiguity::near_copies_in(targets, peptides, cap)),
+        |a| search::decoy::target_accession(a, &idx.decoy_prefix, idx.decoy_suffix.as_deref()),
         "the searched database",
         "xl",
     )?;

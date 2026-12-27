@@ -2427,7 +2427,9 @@ model too. Inter-links with
 a peptide that has a near-identical copy (two substitutions, I = L) in another target protein
 of the searched database are first moved to `inter_ambiguous`, which gets no q-value: its
 rows are written with their score and the q-value `NA`, and none of them is accepted, at the
-CSM, residue-pair or protein-pair level (nor by `--xl --lfq`). Their errors are mostly
+CSM, residue-pair or protein-pair level (nor by `--xl --lfq`). The protein a decoy was made
+from does not count as another protein of that decoy: with `--decoy-strategy mutate` every decoy
+is a near-copy of its own source. Their errors are mostly
 near-copies of the true partner, which no decoy resembles, so no TT/TD/DD count estimates
 them (below). With `--predict ms2` they still get a model of their own without the
 fragment-intensity features, for the score they are written with. This split runs before any

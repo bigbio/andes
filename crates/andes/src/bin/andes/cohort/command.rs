@@ -381,6 +381,11 @@ impl DecoyRule {
     fn is_decoy(&self, accession: &str) -> bool {
         search::decoy::is_decoy_accession_affix(accession, &self.prefix, self.suffix.as_deref())
     }
+
+    /// The target accession of a decoy accession; any other accession unchanged.
+    fn target_of<'a>(&self, accession: &'a str) -> &'a str {
+        search::decoy::target_accession(accession, &self.prefix, self.suffix.as_deref())
+    }
 }
 
 /// The value of the flag `flag` in a run's arguments.
@@ -1108,6 +1113,7 @@ fn xl_fdr_tables(
             |peptides, cap| {
                 crate::xl::ambiguity::near_copies(db, peptides, cap, |a| decoys.is_decoy(a))
             },
+            |a| decoys.target_of(a),
             &db.display().to_string(),
             "cohort",
         )?;

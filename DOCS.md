@@ -1365,7 +1365,8 @@ and split into peaks with the same precision, gap and valley rules; every target
 assigned to its nearest peak within one precision, and the rest share an "outside every peak"
 group. Each group is re-estimated by its own target-decoy competition, and a PSM keeps
 `max(global q, group q)`. A group with fewer than 20 decoys is not estimated: it keeps the global
-q and the log names it `global q`. The correction needs the in-process rescorer (`--rescore`).
+q and the log names it `global q`. A PIN whose offsets cannot be read stops the run with an error
+that names it. The correction needs the in-process rescorer (`--rescore`).
 On the peptide-level entrapment benchmark the offset
 stratum moves from 1.27% to 0.72% true FDP while the zero-offset stratum stays at 0.23%, at the
 cost of 6.1% of the accepted PSMs; the default remains `global`.

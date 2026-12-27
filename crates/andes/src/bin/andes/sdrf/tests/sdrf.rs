@@ -866,3 +866,136 @@ fn unknown_modifications_are_a_group_of_their_own_and_warn() {
     assert!(warned(&groups[0]), "{:?}", lines(&groups[0]));
     assert!(!warned(&groups[1]), "{:?}", lines(&groups[1]));
 }
+
+fn lists(cell: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let s = parse(&with_modification_cells([cell, ""]), Path::new("."))?;
+    Ok((
+        s.fixed_mods.unwrap_or_default(),
+        s.variable_mods.unwrap_or_default(),
+    ))
+}
+
+#[test]
+fn a_terminus_listed_beside_residues_is_a_site_of_its_own() {
+    let tmt = "NT=TMT6plex;AC=UNIMOD:737;MT=Fixed";
+    for (sites, listed) in [
+        ("TA=K,N-term", ["TMT6plex (K)", "TMT6plex (N-term)"]),
+        (
+            "TA=N-term, K;PP=Anywhere",
+            ["TMT6plex (K)", "TMT6plex (N-term)"],
+        ),
+        ("TA=K,nterm", ["TMT6plex (K)", "TMT6plex (N-term)"]),
+        (
+            "TA=K,N-term;PP=Any N-term",
+            ["TMT6plex (K)", "TMT6plex (N-term)"],
+        ),
+        (
+            "TA=K,Protein N-term",
+            ["TMT6plex (K)", "TMT6plex (Protein N-term)"],
+        ),
+        (
+            "TA=K,N-term;PP=Protein N-term",
+            ["TMT6plex (K)", "TMT6plex (Protein N-term)"],
+        ),
+    ] {
+        let (fixed, variable) = lists(&format!("{tmt};{sites}")).unwrap();
+        assert_eq!(fixed, listed, "{sites}");
+        assert!(variable.is_empty(), "{variable:?}");
+    }
+    let methyl = lists("NT=Methyl;AC=UNIMOD:34;TA=C-term,D,E;PP=Anywhere;MT=Variable");
+    assert_eq!(methyl.unwrap().1, ["Methyl (DE)", "Methyl (C-term)"]);
+}
+
+#[test]
+fn a_terminus_alone_in_the_targets_is_the_site() {
+    for (sites, site) in [
+        ("TA=Protein N-term", "Protein N-term"),
+        ("TA=N-term", "N-term"),
+        ("TA=Any N-term", "N-term"),
+        ("TA=N-term;PP=Protein N-term", "Protein N-term"),
+        ("TA=NTERM", "N-term"),
+        ("TA=N terminal", "N-term"),
+        ("TA=C-term;PP=Any C-term", "C-term"),
+    ] {
+        let listed = lists(&format!("NT=Acetyl;AC=UNIMOD:1;MT=Variable;{sites}"));
+        assert_eq!(listed.unwrap().1, [format!("Acetyl ({site})")], "{sites}");
+    }
+}
+
+#[test]
+fn a_residue_that_unimod_modifies_only_at_the_listed_terminus_is_read_there() {
+    for (cell, listed) in [
+        ("NT=Gln->pyro-Glu;TA=N-term,Q", "Gln->pyro-Glu (N-term Q)"),
+        ("NT=Gln->pyro-Glu;TA=N-term Q", "Gln->pyro-Glu (N-term Q)"),
+        (
+            "NT=Met-loss;TA=Protein N-term, M",
+            "Met-loss (Protein N-term M)",
+        ),
+    ] {
+        let (_, variable) = lists(&format!("{cell};MT=Variable")).unwrap();
+        assert_eq!(variable, [listed], "{cell}");
+    }
+}
+
+#[test]
+fn residues_written_without_commas_are_a_residue_list() {
+    for (cell, listed) in [
+        ("NT=Deamidated;AC=UNIMOD:7;TA=NQ", "Deamidated (NQ)"),
+        ("NT=Phospho;AC=UNIMOD:21;TA=STY", "Phospho (STY)"),
+        ("NT=Phospho;AC=UNIMOD:21;TA=ST;PP=Anywhere", "Phospho (ST)"),
+        ("NT=Phospho;AC=UNIMOD:21;TA=S/T/Y", "Phospho (STY)"),
+        ("NT=Deamidated;AC=UNIMOD:7;TA=N Q", "Deamidated (NQ)"),
+        ("NT=Methyl;AC=UNIMOD:34;TA=KR", "Methyl (KR)"),
+    ] {
+        let (_, variable) = lists(&format!("{cell};MT=Variable")).unwrap();
+        assert_eq!(variable, [listed], "{cell}");
+    }
+}
+
+#[test]
+fn a_word_in_the_targets_is_never_read_as_residues() {
+    for word in [
+        "Methionine",
+        "MET",
+        "CYS",
+        "LYSINE",
+        "VALINE",
+        "SERINE",
+        "ANY",
+        "any",
+        "ANYWHERE",
+        "NA",
+        "N/A",
+        "NTERMQ",
+        "TERM",
+        "['C']",
+    ] {
+        let e = lists(&format!("NT=Oxidation;AC=UNIMOD:35;TA={word};MT=Variable")).unwrap_err();
+        assert!(e.contains(&format!("TA={word}")), "{word}: {e}");
+    }
+}
+
+#[test]
+fn methionine_loss_without_a_residue_is_searched_on_methionine_only() {
+    for position in ["PP=Protein N-term", "TA=Protein N-term"] {
+        for name in ["Met-loss", "Met-loss+Acetyl"] {
+            let (_, variable) = lists(&format!("NT={name};{position};MT=Variable")).unwrap();
+            assert_eq!(
+                variable,
+                [format!("{name} (Protein N-term M)")],
+                "{position}"
+            );
+        }
+    }
+    for (cell, listed) in [
+        ("NT=Acetyl;PP=Protein N-term", "Acetyl (Protein N-term)"),
+        ("NT=Ammonia-loss;PP=Any N-term", "Ammonia-loss (N-term)"),
+        (
+            "NT=Met-loss;TA=M;PP=Protein N-term",
+            "Met-loss (Protein N-term M)",
+        ),
+    ] {
+        let (_, variable) = lists(&format!("{cell};MT=Variable")).unwrap();
+        assert_eq!(variable, [listed], "{cell}");
+    }
+}

@@ -221,3 +221,24 @@ fn mutate_decoys_need_fully_specific_digestion() {
         assert!(err.contains("--decoy-strategy mutate"), "{err}");
     }
 }
+
+#[test]
+fn a_variable_modification_on_the_site_of_the_added_tag_stops_the_search_and_names_the_tag() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let spectra = fixture("test-fixtures/tmt10_synthetic.mzML.gz");
+    let out = search(
+        dir.path(),
+        &[&spectra],
+        &fixture("test-fixtures/BSA.fasta"),
+        &["--tmt", "tmt10", "--variable-mods", "Acetyl (K)"],
+    );
+    let err = stderr_of(&out);
+    assert!(!out.status.success(), "the search ran:\n{err}");
+    for part in [
+        "TMT6plex (K)",
+        "Acetyl (K)",
+        "--fixed-mods \"Carbamidomethyl (C), TMT6plex (N-term)\"",
+    ] {
+        assert!(err.contains(part), "no `{part}`:\n{err}");
+    }
+}

@@ -50,6 +50,10 @@ pub fn d_archive_kind(path: &Path) -> Option<(DArchiveKind, String)> {
     })
 }
 
+/// Unpacks an archived run into `dir`. What is written is bounded by what the archive says it
+/// holds: a zip entry by its declared size, and a zip whose entries claim more stored bytes than
+/// the file has (entries that share data) is refused; a tar entry by its header, and a sparse
+/// entry, which expands without stored bytes, is refused.
 pub fn unpack_d_archive(archive: &Path, dir: &Path) -> Result<PathBuf, DArchiveError> {
     let corrupt = |message: String| DArchiveError::Corrupt {
         path: archive.display().to_string(),
@@ -66,10 +70,12 @@ pub fn unpack_d_archive(archive: &Path, dir: &Path) -> Result<PathBuf, DArchiveE
     let staging = dir.join(format!("{run}.d.unpack"));
     std::fs::create_dir_all(&staging).map_err(|e| io(&staging, e))?;
     let file = File::open(archive).map_err(|e| io(&staging, e))?;
+    let archive_len = file.metadata().map_err(|e| io(&staging, e))?.len();
     match kind {
         DArchiveKind::Zip => {
             let mut zip = zip::ZipArchive::new(BufReader::new(file))
                 .map_err(|e| corrupt(format!("not a readable zip archive ({e})")))?;
+            let mut stored = 0u64;
             for i in 0..zip.len() {
                 let entry = zip
                     .by_index_raw(i)
@@ -80,6 +86,12 @@ pub fn unpack_d_archive(archive: &Path, dir: &Path) -> Result<PathBuf, DArchiveE
                         entry: entry_name(entry.name()),
                     });
                 }
+                stored = stored.saturating_add(entry.compressed_size());
+            }
+            if stored > archive_len {
+                return Err(corrupt(format!(
+                    "its entries claim {stored} stored bytes, but the file has {archive_len}"
+                )));
             }
             unpack_zip(&mut zip, &staging, archive)?;
         }
@@ -159,12 +171,23 @@ fn unpack_zip<R: Read + Seek>(
             std::fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
         }
         let mut file = File::create(&out).map_err(|e| io(&out, e))?;
-        std::io::copy(&mut entry, &mut file).map_err(|e| {
+        let declared = entry.size();
+        let written = std::io::copy(
+            &mut entry.by_ref().take(declared.saturating_add(1)),
+            &mut file,
+        )
+        .map_err(|e| {
             corrupt(format!(
                 "zip entry '{}' could not be extracted ({e})",
                 entry_name(entry.name())
             ))
         })?;
+        if written > declared {
+            return Err(corrupt(format!(
+                "zip entry '{}' holds more than its declared {declared} bytes",
+                entry_name(entry.name())
+            )));
+        }
     }
     Ok(())
 }
@@ -184,6 +207,19 @@ fn unpack_tar<R: Read>(reader: R, dir: &Path, archive: &Path) -> Result<(), DArc
                     .path()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default(),
+            });
+        }
+        if entry.header().entry_type().is_gnu_sparse() {
+            return Err(DArchiveError::Corrupt {
+                path: archive.display().to_string(),
+                message: format!(
+                    "the tar entry '{}' is a sparse file, which is not unpacked; archive the run \
+                     without tar's --sparse",
+                    entry
+                        .path()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default()
+                ),
             });
         }
         entry.unpack_in(dir).map_err(corrupt)?;

@@ -45,6 +45,7 @@ enum State {
 struct SpectrumBuilder {
     id: String,
     index: Option<i32>,
+    default_array_length: Option<usize>,
     ms_level: Option<u32>,
     rt_seconds: Option<f64>,
     precursor_mz: Option<f64>,
@@ -72,6 +73,16 @@ struct SpectrumBuilder {
 }
 
 impl SpectrumBuilder {
+    /// A builder with the attributes of a `<spectrum>` start tag.
+    fn from_start(e: &quick_xml::events::BytesStart<'_>) -> Self {
+        SpectrumBuilder {
+            id: attr_str(e, b"id").unwrap_or_default(),
+            index: attr_str(e, b"index").and_then(|v| v.parse().ok()),
+            default_array_length: attr_str(e, b"defaultArrayLength").and_then(|v| v.parse().ok()),
+            ..Default::default()
+        }
+    }
+
     fn take_noise(&mut self) -> Option<NoiseProfile> {
         let mz = self.noise_mz_array.take()?;
         let noise = self.noise_array.take()?;
@@ -594,13 +605,7 @@ impl<R: BufRead> MzMLReader<R> {
                             }
                         }
                         b"spectrum" => {
-                            let id = attr_str(e, b"id").unwrap_or_default();
-                            let index = attr_str(e, b"index").and_then(|v| v.parse().ok());
-                            self.current = Some(SpectrumBuilder {
-                                id,
-                                index,
-                                ..Default::default()
-                            });
+                            self.current = Some(SpectrumBuilder::from_start(e));
                             self.state = State::Spectrum;
                         }
                         b"scan" if self.state == State::Spectrum => {
@@ -644,7 +649,10 @@ impl<R: BufRead> MzMLReader<R> {
                                             && level == 1)
                                         && !(self.capture_product_scans && level >= 3)
                                 });
-                            self.binary_ctx = (!dropped).then(BinaryArrayCtx::new);
+                            let declared_len = attr_str(e, b"arrayLength")
+                                .and_then(|v| v.parse().ok())
+                                .or(self.current.as_ref().and_then(|sb| sb.default_array_length));
+                            self.binary_ctx = (!dropped).then(|| BinaryArrayCtx::new(declared_len));
                             self.state = State::BinaryDataArray;
                         }
                         b"binary" if self.state == State::BinaryDataArray => {
@@ -917,13 +925,7 @@ impl<R: BufRead> MzMLReader<R> {
                     return Ok(false);
                 }
                 Event::Start(ref e) if e.local_name().as_ref() == b"spectrum" => {
-                    let id = attr_str(e, b"id").unwrap_or_default();
-                    let index = attr_str(e, b"index").and_then(|v| v.parse().ok());
-                    self.current = Some(SpectrumBuilder {
-                        id,
-                        index,
-                        ..Default::default()
-                    });
+                    self.current = Some(SpectrumBuilder::from_start(e));
                     self.state = State::Spectrum;
                     return Ok(true);
                 }

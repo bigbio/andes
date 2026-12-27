@@ -1,6 +1,8 @@
 //! Decoding of one mzML `<binaryDataArray>`: base64, optional zlib, 32- or 64-bit
 //! little-endian floats or integers.
 
+use std::io::Read;
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use flate2::read::ZlibDecoder;
 
@@ -46,12 +48,14 @@ pub(super) struct BinaryArrayCtx {
     pub(super) is_noise: bool,
     pub(super) element: ElementType,
     pub(super) zlib: bool,
+    /// The number of values the file declares for the array.
+    pub(super) declared_len: Option<usize>,
     pub(super) unsupported: Option<(&'static str, &'static str)>,
     pub(super) b64_text: String,
 }
 
 impl BinaryArrayCtx {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(declared_len: Option<usize>) -> Self {
         BinaryArrayCtx {
             is_mz: false,
             is_intensity: false,
@@ -59,12 +63,16 @@ impl BinaryArrayCtx {
             is_noise: false,
             element: ElementType::F64,
             zlib: false,
+            declared_len,
             unsupported: None,
             b64_text: String::new(),
         }
     }
 }
 
+/// The values of an array. A compressed one is inflated up to its declared length and refused
+/// when it holds more, so that a small file cannot ask for a large allocation; without a declared
+/// length it is read to its end.
 pub(super) fn decode_binary_array(ctx: &BinaryArrayCtx) -> Result<Vec<f64>, MzMLParseError> {
     if let Some((accession, name)) = ctx.unsupported {
         return Err(MzMLParseError::UnsupportedCompression { accession, name });
@@ -77,9 +85,20 @@ pub(super) fn decode_binary_array(ctx: &BinaryArrayCtx) -> Result<Vec<f64>, MzML
     let raw = STANDARD.decode(trimmed)?;
 
     let bytes: Vec<u8> = if ctx.zlib {
-        let mut decoder = ZlibDecoder::new(&raw[..]);
+        let limit = ctx
+            .declared_len
+            .map(|n| (n as u64).saturating_mul(ctx.element.bytes() as u64));
+        let mut decoder =
+            ZlibDecoder::new(&raw[..]).take(limit.map_or(u64::MAX, |l| l.saturating_add(1)));
         let mut out = Vec::with_capacity(raw.len() * 2);
-        std::io::Read::read_to_end(&mut decoder, &mut out).map_err(MzMLParseError::Zlib)?;
+        decoder
+            .read_to_end(&mut out)
+            .map_err(MzMLParseError::Zlib)?;
+        if let (Some(declared), Some(limit)) = (ctx.declared_len, limit) {
+            if out.len() as u64 > limit {
+                return Err(MzMLParseError::ArrayTooLong { declared });
+            }
+        }
         out
     } else {
         raw

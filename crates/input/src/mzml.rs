@@ -45,6 +45,12 @@ pub enum MzMLParseError {
         name: &'static str,
     },
 
+    #[error(
+        "a compressed binary array holds more than the {declared} values declared for it \
+         (defaultArrayLength or arrayLength)"
+    )]
+    ArrayTooLong { declared: usize },
+
     #[error("truncated binary array: decoded {decoded_len} bytes is not a multiple of the {elem_bytes}-byte element width")]
     TruncatedBinary {
         decoded_len: usize,

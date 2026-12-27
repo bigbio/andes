@@ -295,3 +295,13 @@ fn an_explicit_ppm_fragment_tolerance_skips_the_peak_cross_check() {
         Some(InstrumentType::LowRes)
     );
 }
+
+#[test]
+fn a_missing_modification_table_is_an_error_that_names_the_folders_looked_in() {
+    let e = check_mod_table(&model::unimod::UnimodDb::default()).unwrap_err();
+    assert!(e.contains("Carbamidomethyl (C)"), "{e}");
+    for root in resource_roots() {
+        assert!(e.contains(&root.display().to_string()), "{e}");
+    }
+    check_builtin_mods().unwrap();
+}

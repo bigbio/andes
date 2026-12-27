@@ -107,9 +107,9 @@ main table below, at `quant_q ≤ 0.01`, for the version before donor counting a
 | Database | Version | Transfers | Scored | Wrong, transferred | Wrong, identified (matched) | Excess, points (95% CI) |
 |---|---|---:|---:|---:|---:|---|
 | shuffle 1 | before | 3,434 | 3,186 | 2.48% | 2.51% | −0.03 (−0.55 to +0.50) |
-| shuffle 1 | current | 1,603 | 1,520 | 1.58% | 1.64% | −0.06 (−0.63 to +0.56) |
+| shuffle 1 | current | 1,606 | 1,523 | 1.58% | 1.64% | −0.06 (−0.67 to +0.56) |
 | shuffle 2 | before | 4,511 | 4,056 | 2.74% | 2.71% | +0.03 (−0.43 to +0.51) |
-| shuffle 2 | current | 2,893 | 2,683 | 2.09% | 2.17% | −0.09 (−0.60 to +0.46) |
+| shuffle 2 | current | 2,897 | 2,686 | 2.08% | 2.18% | −0.09 (−0.58 to +0.46) |
 
 Without the `quant_q` limit the excess is +0.51 (+0.08 to +0.96) and +0.61 (+0.16 to +1.07) points in the
 current version. The number accepted depends strongly on the entrapment database.

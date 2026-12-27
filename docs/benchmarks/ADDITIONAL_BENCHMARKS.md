@@ -99,8 +99,9 @@ Native views at the same build: raw `quantity` 63,229 / 0.224 / 0.298 / 0.242 (Q
 
 At `42142e22` precursors in all six runs are 9% (QExactive) and 17% (Astral) below `09e1c00d`. Most of
 the drop comes from #370: with 2 to 16 runs, the transfer q-value is stratified by the run that receives
-the transfer, so each run's own decoys set its false rate. Before, the strata were set by the share of
-the other runs in which the precursor is identified.
+the transfer, so its false rate rests mainly on that run's own decoys. Each stratum's estimate is shrunk
+toward the estimate pooled over all runs. Before, the strata were set by the share of the other runs in
+which the precursor is identified.
 
 Setup: `42142e22` as released and with the earlier strata, `quant finalize` only, on the same searches
 and extracts; seeds 42, 1 and 7; `proteobench` 0.18.6. Cells are the range over seeds.
@@ -116,8 +117,8 @@ and extracts; seeds 42, 1 and 7; `proteobench` 0.18.6. Cells are the range over 
 - The number of quantified precursor-run values differs by less than 1%. The per-run strata spread them
   over more precursors. Of those no longer in all six runs, 86% (QExactive) and 77% (Astral) are still in
   five (seed 42).
-- The per-run strata stay the default: they give more precursors in ≥ 3 runs, and keep the errors of a
-  run with little sample inside that run. On the blank run of PXD016921 the earlier strata accept
+- The per-run strata stay the default: they give more precursors in ≥ 3 runs, and a run with little
+  sample is judged mainly on its own decoys. On the blank run of PXD016921 the earlier strata accept
   39–40 transfers at `quant_q ≤ 0.01`, the per-run strata 5–13 (seeds 42, 1 and 7, build `501796cc`,
   2026-12-03). That test used searches with q-values pooled over the runs, where the blank has 86
   identified precursors. With the per-run q-values of the current workflow the blank is not aligned and

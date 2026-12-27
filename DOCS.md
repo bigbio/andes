@@ -492,7 +492,8 @@ q-value, so the filtered TSV, the QPX q-value and quantification accept a PSM on
 both. The run log prints each class's target and decoy counts, method and Storey null fraction.
 A search with a single class, any FASTA search, is unchanged. Chimeric co-isolation rows (Pass 2 of
 `--chimeric`) get `RefCompetitor` and `DeltaRefScore` = 0; the glyco PIN leaves all six out.
-Chemistry-stage (Pass-2) rows keep the provenance of the entry their backbone came from. The TSV adds `ProteinFamily`, `EntryKind` and `FeatureIds` for the named
+Chemistry-stage (Pass-2) rows name every protein that holds their peptide, with its position
+there, as the main search does; a decoy names the decoys of its target's proteins. The TSV adds `ProteinFamily`, `EntryKind` and `FeatureIds` for the named
 protein.
 
 **Proteoform table.** With rescoring and a database that holds isoform, variant or chain entries,

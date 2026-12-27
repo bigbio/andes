@@ -419,7 +419,7 @@ fn segment_mutation(
 }
 
 /// The accession of the decoy of the target `accession`: `<prefix>_<accession>`.
-fn decoy_accession(prefix: &str, accession: &str) -> String {
+pub(crate) fn decoy_accession(prefix: &str, accession: &str) -> String {
     format!("{prefix}_{accession}")
 }
 

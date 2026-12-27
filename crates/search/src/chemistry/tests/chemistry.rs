@@ -1233,6 +1233,7 @@ fn merge_offsets_indices_and_force_pushes_into_pass1() {
             decoy_suffix: None,
         },
         candidates: vec![cand(0, false)],
+        places: Vec::new(),
         queues: vec![queue_with(vec![psm(0, 0, 22.0)])],
         global_spectrum_indices: vec![0],
     };
@@ -1286,6 +1287,7 @@ fn merge_offsets_every_entry_of_multi_candidate_psms() {
             decoy_suffix: None,
         },
         candidates: vec![cand(0, false), cand(1, false)],
+        places: Vec::new(),
         queues: vec![queue_with(vec![shared])],
         global_spectrum_indices: vec![0],
     };
@@ -1359,4 +1361,28 @@ fn a_chemistry_row_names_every_protein_of_its_peptide_with_its_positions() {
     };
     assert_eq!(named(b"AGFEDCk"), at(""));
     assert_eq!(named(b"ACDEFGk"), at("XXX_"));
+}
+
+#[test]
+fn a_protein_n_terminal_form_names_only_proteins_that_start_with_it() {
+    let mut pep = modded_pep(b'A', 42.010565);
+    for aa in &mut pep.residues {
+        if let Some(m) = aa.mod_.take() {
+            let mut m = (*m).clone();
+            m.location = ModLocation::ProtNTerm;
+            aa.mod_ = Some(m.into());
+        }
+    }
+    let db = ProteinDb {
+        proteins: vec![
+            protein("inside", b"KAGK"),
+            protein("start", b"AGK"),
+            protein("after_met", b"MAGK"),
+        ],
+    };
+    let params = SearchParams::default_tryptic(std_set());
+    let places =
+        places::protein_places(&[cand_pep(pep, 0, false)], &[b"AG".to_vec()], &db, &params);
+    let place = |protein, start| ProteinPlace { protein, start };
+    assert_eq!(places, [vec![place(1, 0), place(2, 1)]]);
 }

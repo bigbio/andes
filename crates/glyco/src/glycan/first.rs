@@ -715,6 +715,115 @@ mod tests {
         );
     }
 
+    /// The glycans `core` retrieves for a peptide of 3,000 Da carrying `comp`, from HexNAc
+    /// oxonium ions, `oxonium` and the Y ions that keep `retained`, each `ppm` too heavy.
+    fn retrieved(
+        core: GlycanCore,
+        diagnostic_ions: Vec<DiagnosticIon>,
+        comp: &GlycanComp,
+        oxonium: &[f64],
+        retained: &[f64],
+        ppm: f64,
+    ) -> Vec<u32> {
+        const PEPTIDE: f64 = 3_000.0;
+        let glycans = [Glycan {
+            id: 0,
+            composition: comp.clone(),
+        }];
+        let idx = GlycanIonIndex::build(&glycans, 0.02, Some(20.0), core);
+        let cfg = GlycanConfig {
+            min_core_ions: 1,
+            diagnostic_ions,
+            ..GlycanConfig::default()
+        };
+        let mut peaks: Vec<(f64, f32)> = [138.0550, 186.0760, 204.0867]
+            .iter()
+            .chain(oxonium)
+            .map(|&mz| (mz, 100.0))
+            .collect();
+        peaks.extend(
+            retained
+                .iter()
+                .map(|r| ((PEPTIDE + r) * (1.0 + ppm * 1e-6) + PROTON, 100.0)),
+        );
+        peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        search_glycans(
+            &idx,
+            &cfg,
+            std::slice::from_ref(comp),
+            PEPTIDE + comp.mass,
+            1,
+            &peaks,
+        )
+        .candidates
+        .iter()
+        .map(|c| c.glycan_id)
+        .collect()
+    }
+
+    #[test]
+    fn a_y_ion_is_matched_within_the_tolerance_of_its_own_mass() {
+        let core = GlycanComp::from_counts(2, 3, 0, 0, 0, 0);
+        let found = |ppm: f64| {
+            retrieved(
+                GlycanCore::NGlycan,
+                default_diagnostic_ions(),
+                &core,
+                &[],
+                &[HEXNAC, 2.0 * HEXNAC, 2.0 * HEXNAC + 2.0 * HEX],
+                ppm,
+            )
+        };
+        assert_eq!(found(0.0), vec![0]);
+        assert_eq!(found(15.0), vec![0], "15 ppm off at a tolerance of 20 ppm");
+        assert_eq!(found(-15.0), vec![0]);
+        assert!(
+            found(30.0).is_empty(),
+            "30 ppm off at a tolerance of 20 ppm"
+        );
+    }
+
+    #[test]
+    fn o_glycans_with_fucose_or_a_sialic_acid_are_retrieved_with_their_oxonium_ion() {
+        let found = |comp: &GlycanComp, oxonium: &[f64]| {
+            retrieved(
+                GlycanCore::OGlycan,
+                o_glycan_diagnostic_ions(),
+                comp,
+                oxonium,
+                &[0.0, HEXNAC],
+                0.0,
+            )
+        };
+        let fucosylated = GlycanComp::from_counts(1, 1, 1, 0, 0, 0);
+        assert_eq!(found(&fucosylated, &[512.1974]), vec![0]);
+        assert!(found(&fucosylated, &[]).is_empty());
+        let neugc = GlycanComp::from_counts(1, 1, 0, 0, 1, 0);
+        assert_eq!(found(&neugc, &[290.0870]), vec![0]);
+        assert_eq!(found(&neugc, &[673.2298]), vec![0]);
+        assert!(found(&neugc, &[]).is_empty());
+        let neuac = GlycanComp::from_counts(1, 1, 0, 1, 0, 0);
+        assert_eq!(found(&neuac, &[292.1027]), vec![0]);
+        assert!(found(&neuac, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_lone_galnac_is_retrieved_by_the_bare_peptide_ion() {
+        let tn = GlycanComp::from_counts(1, 0, 0, 0, 0, 0);
+        let found = |retained: &[f64]| {
+            retrieved(
+                GlycanCore::OGlycan,
+                o_glycan_diagnostic_ions(),
+                &tn,
+                &[],
+                retained,
+                0.0,
+            )
+        };
+        assert_eq!(found(&[0.0]), vec![0]);
+        assert!(found(&[]).is_empty());
+    }
+
     #[test]
     fn benchmark_index_construction_and_query() {
         let comps = match std::env::var("ANDES_GLYCO_GDB") {

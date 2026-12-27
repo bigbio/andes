@@ -409,3 +409,42 @@ fn by_rank_promotes_byone_matching_backbone_over_y_ladder_backbone() {
         order[1]
     );
 }
+
+#[test]
+fn a_glycan_bearing_peptide_leaves_no_modification_behind() {
+    let aa = model::AminoAcidSetBuilder::new_standard().build().unwrap();
+    let bare = model::peptide::Peptide::from_str("K.ANGTVEK.R", &aa).unwrap();
+    let gmass = 892.317_216;
+    let address = |p: &model::peptide::Peptide| {
+        p.residues[1]
+            .mod_
+            .map(std::ptr::from_ref::<model::modification::Modification>)
+    };
+    let first = glyco_aware_peptide(&bare, 1, gmass);
+    let second = glyco_aware_peptide(&bare, 1, gmass);
+    assert!((first.mass() - bare.mass() - gmass).abs() < 1e-9);
+    assert_eq!(
+        address(&first),
+        address(&second),
+        "each scored candidate would keep its own static modification"
+    );
+}
+
+#[test]
+fn isotope_hypotheses_of_one_glycan_survive_a_wide_fragment_tolerance() {
+    use glyco::hybrid::BackboneHit;
+    let glycan = GlycanComp::from_counts(2, 3, 0, 0, 0, 0);
+    let hit = |iso: i8| BackboneHit {
+        backbone_mass: 2_500.0 - f64::from(iso) * ISOTOPE,
+        glycan: Some(glycan.clone()),
+        source: Source::Db,
+        charge: 3,
+        isotope_offset: iso,
+        glycan_mass_residual: glycan.mass,
+        peptide_first: false,
+    };
+    let kept = dedup_backbone_hits(vec![hit(0), hit(1)], 500.0);
+    let mut offsets: Vec<i8> = kept.iter().map(|h| h.isotope_offset).collect();
+    offsets.sort_unstable();
+    assert_eq!(offsets, vec![0, 1]);
+}

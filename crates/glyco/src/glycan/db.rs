@@ -1100,6 +1100,61 @@ mod tests {
         assert!(matches!(err, GdbLoadError::UnknownWurcsResidue { .. }));
     }
 
+    fn one_residue_csv(code: &str) -> String {
+        format!(
+            "GlycanID,Mass,GlycanComposition,StructureInformation\n\
+             G1,0,x,\"WURCS=2.0/1,1,0/[{code}]/1/\"\n"
+        )
+    }
+
+    #[test]
+    fn a_wurcs_residue_of_another_mass_is_named_not_read_as_a_plain_one() {
+        for code in [
+            "a212h-1b_1-5",
+            "a11221h-1a_1-5",
+            "ad122h-1b_1-5",
+            "Aad21122h-2a_2-6",
+            "Aad21122h-2a_2-6_5*NCC/3=O_9*OCC/3=O",
+            "a2122h-1b_1-5_2*NCC/3=O_6*OSO/3=O/3=O",
+            "a2122h-1b_1-5_2*NCCO/3=O",
+            "a2112m-1a_1-5_2*NCC/3=O",
+        ] {
+            assert_eq!(
+                load_glycan_wurcs_csv(&one_residue_csv(code)).unwrap_err(),
+                GdbLoadError::UnknownWurcsResidue {
+                    line: 2,
+                    code: code.to_string()
+                }
+            );
+        }
+        let bridged = "WURCS=2.0/2,2,1/[a2122h-1x_1-5_2*NCC/3=O][a1122h-1x_1-5]\
+                       /1-2/a4-b1*OPO*/3O/3=O";
+        assert_eq!(
+            GlycanTree::from_wurcs(bridged).unwrap_err(),
+            GdbLoadError::UnknownWurcsResidue {
+                line: 1,
+                code: "a4-b1*OPO*/3O/3=O".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn wurcs_residues_of_unknown_configuration_keep_their_symbol() {
+        for (code, symbol) in [
+            ("axxxxh-1x_1-5", "(H)"),
+            ("uxxxxh", "(H)"),
+            ("ha122h-2b_2-5", "(H)"),
+            ("u2122h_2*NCC/3=O", "(N)"),
+            ("axxxxh-1x_1-?_2*NCC/3=O", "(N)"),
+            ("axxxxm-1x_1-5", "(F)"),
+            ("AUd21122h_5*NCC/3=O", "(A)"),
+            ("Aad21122h-2x_2-6_5*NCCO/3=O", "(G)"),
+        ] {
+            let list = load_glycan_wurcs_csv(&one_residue_csv(code)).unwrap();
+            assert_eq!(list[0].tree.canonical(), symbol, "{code}");
+        }
+    }
+
     #[test]
     fn wurcs_malformed_is_rejected() {
         assert!(GlycanTree::from_wurcs("not a wurcs").is_err());

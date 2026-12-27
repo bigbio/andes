@@ -101,6 +101,24 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_without_psms_rescores_to_an_empty_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = dir.path().join("run.glyco.pin");
+        let header = separable_pin().lines().next().unwrap().to_string();
+        std::fs::write(&pin, header + "\n").unwrap();
+        let table = dir.path().join("run.glyco.q0p01.tsv");
+        std::fs::write(&table, "of an earlier run\n").unwrap();
+        let cli = Wrap::try_parse_from(["andes", "--glyco", "--rescore", "--threads", "2"])
+            .unwrap_or_else(|e| panic!("{e}"))
+            .args;
+
+        assert!(rescore(&cli, &pin).unwrap().is_empty());
+        let table = std::fs::read_to_string(&table).unwrap();
+        assert_eq!(table.lines().count(), 1, "{table}");
+        assert!(table.starts_with("PSMId\t"), "{table}");
+    }
+
+    #[test]
     fn the_accepted_table_sits_beside_the_pin_and_names_its_cut() {
         assert_eq!(
             accepted_path(Path::new("/d/run.glyco.pin"), 0.01),

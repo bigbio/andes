@@ -116,8 +116,11 @@ pub fn default_diagnostic_ions() -> Vec<DiagnosticIon> {
         .collect()
 }
 
+/// The oxonium ions of mucin-type O-glycans: HexNAc, each sialic acid, and the HexNAc-containing
+/// antennae with and without fucose or a sialic acid.
 pub fn o_glycan_diagnostic_ions() -> Vec<DiagnosticIon> {
-    const IONS: [(f64, u8, u8, u8, u8, u8); 7] = [
+    use crate::glycan::mass::WATER;
+    const IONS: [(f64, u8, u8, u8, u8, u8); 15] = [
         (138.0550, 0, 1, 0, 0, 0),
         (168.0660, 0, 1, 0, 0, 0),
         (186.0760, 0, 1, 0, 0, 0),
@@ -125,6 +128,14 @@ pub fn o_glycan_diagnostic_ions() -> Vec<DiagnosticIon> {
         (366.1395, 1, 1, 0, 0, 0),
         (495.1821, 0, 1, 0, 1, 0),
         (657.2349, 1, 1, 0, 1, 0),
+        (NEUAC + PROTON - WATER, 0, 0, 0, 1, 0),
+        (NEUAC + PROTON, 0, 0, 0, 1, 0),
+        (NEUGC + PROTON - WATER, 0, 0, 0, 0, 1),
+        (NEUGC + PROTON, 0, 0, 0, 0, 1),
+        (HEXNAC + NEUGC + PROTON, 0, 1, 0, 0, 1),
+        (HEX + HEXNAC + NEUGC + PROTON, 1, 1, 0, 0, 1),
+        (HEX + HEXNAC + FUC + PROTON, 1, 1, 1, 0, 0),
+        (HEX + HEXNAC + NEUAC + FUC + PROTON, 1, 1, 1, 1, 0),
     ];
     IONS.iter()
         .map(|&(mz, hex, hexnac, fuc, neuac, neugc)| DiagnosticIon {
@@ -176,6 +187,8 @@ impl GlycanCore {
     }
 }
 
+/// The Y ions of a glycan, by the glycan mass each has lost. The bare peptide (Y0) is a core ion
+/// only for a glycan of one residue, which has no other.
 fn generate_y_ions(glycan: &Glycan, core: GlycanCore) -> Vec<GlycanIon> {
     let c = &glycan.composition;
     let (core_hn, core_h) = core.core_composition();
@@ -203,7 +216,7 @@ fn generate_y_ions(glycan: &Glycan, core: GlycanCore) -> Vec<GlycanIon> {
     ions.push(GlycanIon {
         glycan_id: glycan.id,
         mass: c.mass,
-        is_core: false,
+        is_core: !ions.iter().any(|i| i.is_core),
     });
 
     ions
@@ -294,8 +307,10 @@ impl GlycanIonIndex {
         }
     }
 
-    pub fn query(&self, query_mass: f64) -> Vec<u32> {
-        let tol = self.window_da(query_mass);
+    /// The glycans with a Y ion that has lost `query_mass`, seen as a fragment of neutral mass
+    /// `fragment_mass`: the tolerance in ppm is that of the fragment, not of the lost mass.
+    pub fn query(&self, query_mass: f64, fragment_mass: f64) -> Vec<u32> {
+        let tol = self.window_da(fragment_mass);
         let lo = mass_to_bin(query_mass - tol, self.bin_width);
         let hi = mass_to_bin(query_mass + tol, self.bin_width);
         let mut out = Vec::new();
@@ -383,7 +398,7 @@ pub fn search_glycans(
             if q <= 0.0 {
                 continue;
             }
-            for enc in index.query(q) {
+            for enc in index.query(q, neutral) {
                 let (gid, is_core) = decode_glycan_record(enc);
                 *y_count.entry(gid).or_insert(0) += 1;
                 if is_core {
@@ -649,7 +664,7 @@ mod tests {
         let glycans = vec![glycan(7, 3, 2, 0, 0, 0)];
         let idx = GlycanIonIndex::build(&glycans, 0.02, Some(20.0), GlycanCore::NGlycan);
         let q = 3.0 * HEX + HEXNAC;
-        let hits = idx.query(q);
+        let hits = idx.query(q, 1_500.0);
         assert!(
             hits.iter()
                 .any(|&enc| decode_glycan_record(enc) == (7, true)),
@@ -855,7 +870,8 @@ mod tests {
         let t1 = std::time::Instant::now();
         let mut total_records = 0usize;
         for &(mz, _) in &peaks {
-            total_records += idx.query(2500.0 - (mz - PROTON)).len();
+            let fragment = mz - PROTON;
+            total_records += idx.query(2500.0 - fragment, fragment).len();
         }
         let query_time = t1.elapsed();
 

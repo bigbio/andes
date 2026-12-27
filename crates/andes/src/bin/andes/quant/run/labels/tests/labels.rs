@@ -1,7 +1,7 @@
 //! Tests of labelled-pair quantification of a run.
 
 use super::fit::{
-    decoy_probes, fit_at_identified_profile, fit_folded, learn_width, probe_of, seed_of,
+    decoy_probes, fit_at_identified_profile, fit_folded, learn_width, probe_of, q_at, seed_of,
 };
 use super::hits::{heavy_proline_delta, labelled, satellite_on_another_channel, ChannelHit, Group};
 use super::proteins::{protein_ratio_tsv, protein_ratios};
@@ -170,6 +170,17 @@ fn the_decoy_seed_of_a_group_follows_the_name_of_its_run() {
     assert_eq!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDEK", "run_a"));
     assert_ne!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDEK", "run_b"));
     assert_ne!(seed_of("PEPTIDEK", "run_a"), seed_of("PEPTIDER", "run_a"));
+}
+
+#[test]
+fn a_transfer_below_every_target_does_not_take_the_lowest_targets_q_value() {
+    let steps = [(9.0, 0.001), (5.0, 0.004), (3.0, 0.01)];
+    assert_eq!(q_at(&steps, 10.0), 0.001);
+    assert_eq!(q_at(&steps, 5.0), 0.004);
+    assert_eq!(q_at(&steps, 4.0), 0.004);
+    assert_eq!(q_at(&steps, 3.0), 0.01);
+    assert_eq!(q_at(&steps, 2.9), 1.0);
+    assert_eq!(q_at(&[], 5.0), 1.0);
 }
 
 #[test]

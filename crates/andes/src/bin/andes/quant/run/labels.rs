@@ -23,7 +23,7 @@ use search::candidates::Candidate;
 use super::{faims_groups, group_of, peptidoform_of, Hit, QuantCollector};
 use fit::{
     decoy_probes, fit_at_identified_profile, fit_folded, group_score, learn_shifts, learn_width,
-    probe_of, seed_of, Fitted, Scales, MIN_NORM_RATIOS, MIN_WIDTH_FITS, MIN_WIDTH_LLR, N_DECOYS,
+    probe_of, q_at, seed_of, Fitted, Scales, MIN_NORM_RATIOS, MIN_WIDTH_FITS, MIN_WIDTH_LLR, N_DECOYS,
     N_TRANSFER_DECOYS,
 };
 use hits::{
@@ -1092,16 +1092,11 @@ fn transfer(
     let q = weighted_qvalues(&scored);
     let mut steps: Vec<(f64, f64)> = target_rows.iter().map(|&r| (scored[r].0, q[r])).collect();
     steps.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let q_at = |score: f64| -> f64 {
-        steps
-            .iter()
-            .take_while(|(s, _)| *s >= score)
-            .last()
-            .or(steps.first())
-            .map_or(1.0, |x| x.1)
-    };
     let accepted_targets = target_rows.iter().filter(|&&r| q[r] <= fdr).count();
-    let accepted_identity = identity_scores.iter().filter(|&&s| q_at(s) <= fdr).count();
+    let accepted_identity = identity_scores
+        .iter()
+        .filter(|&&s| q_at(&steps, s) <= fdr)
+        .count();
     let identity_rate = accepted_identity as f64 / accepted_targets.max(1) as f64;
     let mut kept = Vec::new();
     for (k, mut f) in out.into_iter().enumerate() {

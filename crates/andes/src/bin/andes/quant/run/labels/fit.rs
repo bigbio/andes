@@ -239,6 +239,17 @@ pub(super) fn group_score(fit: &GroupFit) -> f64 {
     (2.0 * fit.llr.max(0.0)).sqrt() * best.envelope_cos.max(0.0) * best.coherence.max(0.0)
 }
 
+/// The q-value of a transfer scoring `score`, from the scores and q-values of the target transfers
+/// (`steps`, best first): that of the lowest target at or above it, the best target's above all
+/// of them, and 1 below all of them, where no target was accepted.
+pub(super) fn q_at(steps: &[(f64, f64)], score: f64) -> f64 {
+    if steps.last().is_none_or(|&(lowest, _)| score < lowest) {
+        return 1.0;
+    }
+    let above = steps.partition_point(|&(s, _)| s >= score);
+    steps[above.saturating_sub(1)].1
+}
+
 /// The decoy seed of the group `key` in the run named `run`: the run's name and not its place
 /// among the inputs, so that the decoys do not depend on the order of the files.
 pub(super) fn seed_of(key: &str, run: &str) -> u64 {

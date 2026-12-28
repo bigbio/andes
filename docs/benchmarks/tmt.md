@@ -38,18 +38,48 @@ Figures: drawn by the site from `website/benchmarks.json`, which `render.py` wri
 ## Known ratios (PXD007683)
 
 Setup: human + yeast TMT11 with known yeast ratios, 11 SPS-MS3 fractions, ion-trap CID MS2; andes
-default gate, `--rescore`, 16 threads, `0cfa03cc`, 2026-11-05; MaxQuant 2.7.0.0 as above. Yeast log2
+`c8b1982d`, 2026-12-28, `--rescore`; MaxQuant 2.7.0.0, FragPipe 21.1 (without MSBooster) and quantms
+as above. Every tool at 1% PSM and 1% protein FDR: andes PSMs of protein groups at q ≤ 0.01 after its
+inference over the 11 fractions, the other tools by their own protein filter. The roll-up from PSMs to protein ratios is the
+same code for all. The impurity correction uses the TMT11 sheet for andes, MaxQuant and quantms; FragPipe
+does not correct, and "andes, no correction" is the comparison with it. Yeast log2
 ratios against the human-normalised expectation (A/B 1.078; A/C 1.688, nominal 3:1 = 1.585; B/C 0.610).
 
-| metric | andes | MaxQuant 2.7.0.0¹ | verdict | note |
+| metric | andes, default gate | andes, no gate | andes, no correction or gate | MaxQuant¹ | FragPipe¹ | quantms¹ |
+|---|---:|---:|---:|---:|---:|---:|
+| PSMs quantified | 133,566 | 147,147 | 147,147 | 97,107 | 127,918 | 112,461 |
+| proteins (yeast / human) | 9,618 (1,546 / 8,072) | 9,796 (1,605 / 8,191) | 9,796 (1,605 / 8,191) | 8,427 (1,207 / 7,179) | 9,614 (1,564 / 8,050) | 9,226 (1,432 / 7,794) |
+| yeast log2 ratio A/B / A/C / B/C | 1.206 / 1.608 / 0.401 | 1.171 / 1.558 / 0.380 | 1.087 / 1.517 / 0.427 | 1.263 / 1.700 / 0.424 | 1.092 / 1.536 / 0.431 | 1.239 / 1.650 / 0.411 |
+| protein-level MAE A/B / A/C / B/C | 0.226 / 0.203 / 0.210 | 0.215 / 0.213 / 0.231 | 0.153 / 0.208 / 0.185 | 0.222 / 0.159 / 0.186 | 0.158 / 0.203 / 0.180 | 0.222 / 0.180 / 0.199 |
+
+| andes, default gate, against | MaxQuant | FragPipe | quantms |
+|---|---|---|---|
+| PSMs at 1% (andes without the gate) | 🟢 well ahead (+52%) | 🟢 ahead (+15%) | 🟢 ahead (+31%) |
+| proteins | 🟢 ahead (+14%) | 🟡 on par | 🟡 on par (+4%) |
+| MAE A/B / A/C / B/C | 🟡 on par / 🔴 behind / 🔴 behind | 🔴 behind / 🟡 on par / 🔴 behind | 🟡 on par / 🔴 behind / 🟡 on par |
+
+- The 1% protein filter removes 0.5% of andes's PSMs. The comparison published before (10,797 proteins
+  against MaxQuant's 8,427) set andes at PSM FDR only against tools with a protein filter.
+- Without impurity correction andes and FragPipe have the same ratio error within 4% on all three pairs, so the
+  lead of FragPipe on A/B and B/C comes from the correction, not from the PSMs. Whether the sheet used is that of the kit lot is
+  not known.
+- MaxQuant's lower A/C error is on 12% fewer proteins; the error on a common set of proteins was not measured.
+- Cost at `0cfa03cc`, one process, 16 threads: 9.2 min and 17.8 GB.
+
+### Protein groups and their error against FragPipe
+
+Setup: the same 11 fractions searched by both tools on three databases with a peptide-level shuffled
+entrapment; andes `c8b1982d`, Percolator over all fractions and protein inference; FragPipe 21.1 without MSBooster, its own
+filter at 1% PSM and protein FDR. Ranges over the three databases, PSM counts are their mean.
+
+| metric | andes | FragPipe | verdict | note |
 |---|---:|---:|---|---|
-| rank-1 target PSMs at 1% (quantified) | 149,121 (128,265) | 97,107 | 🟢 well ahead | +54% |
-| yeast log2 ratio A/B / A/C / B/C | 1.191 / 1.589 / 0.397 | 1.263 / 1.700 / 0.424 | 🟢 well ahead / 🔴 well behind / 🔴 behind | distance to the expectation: andes 0.113 / 0.099 / 0.213, MaxQuant 0.185 / 0.012 / 0.186 |
-| yeast ratios without the gate | 1.109 / 1.473 / 0.353 | — | ⚪ not compared | |
-| protein-level MAE A/B / A/C / B/C | 0.230 / 0.213 / 0.213 | 0.222 / 0.159 / 0.186 | 🟡 on par / 🔴 behind / 🔴 behind | 1.3x on A/C |
-| same, without the gate | 0.238 / 0.266 / 0.258 | — | ⚪ not compared | |
-| proteins evaluated | 10,797 | 8,427 | 🟢 ahead | +28% |
-| cost, one process, 16 threads | 9.2 min; 17.8 GB | — | ⚪ not compared | |
+| protein groups at 1% protein FDR | 9,876–9,907 | 9,387–9,485 | 🟡 on par | +5%; about 1,592 against 1,474 yeast groups (+8%) |
+| PSMs in those groups | 142,581 | 121,938 | 🟢 ahead | +17% |
+| protein-group FDP, paired estimator | 1.02–1.33% | 1.00–1.10% | 🟡 near nominal | one database above 1.1%, FragPipe on target |
+| PSM FDP within those groups | 0.13–0.15% | 0.13–0.15% | 🟡 on par | |
+
+One dataset; FragPipe with MSBooster (its default) is not measured and may identify more.
 
 ## Identification confidence in the TMT study step: PEP cut against PEP weight
 

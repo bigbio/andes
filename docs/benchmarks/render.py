@@ -109,7 +109,7 @@ def tool_cell(tool, ds, key, unit="", spec=""):
     if key != "psms":
         build = row.get("cost_build", tool.get("cost_build", build))
     mark = " ‡" if build != tool.get("build") else ""
-    one = "¹" if tool.get("single_run") else ""
+    one = "¹" if tool.get("single_run") and not isinstance(v, list) else ""
     return f"{fmt(v, spec)}{unit}{one}{mark}"
 
 

@@ -1,5 +1,5 @@
 {
- "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05).",
+ "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), TMT known ratios at c8b1982d and protein FDR on ProteoBench 2026-12-28.",
  "summary": {
   "header": [
    "data",
@@ -27,7 +27,7 @@
     "{{pb:QExactive.maxquant_most.eps|.3f}}¹",
     "{{pb:QExactive.fragpipe_most.eps|.3f}}¹",
     "🟢 ahead of both",
-    "23% / 20% lower"
+    "24% / 20% lower"
    ],
    [
     "ProteoBench QE",
@@ -63,7 +63,7 @@
     "{{pb:Astral.maxquant_most.precursors}}¹",
     "{{pb:Astral.fragpipe_most.precursors}}¹",
     "🟢 well ahead of MaxQuant · 🟡 on par with FragPipe",
-    "+85% / 4% fewer"
+    "+84% / 4% fewer"
    ],
    [
     "ProteoBench Astral",
@@ -211,21 +211,39 @@
    ],
    [
     "TMT known ratios, PXD007683",
-    "PSMs",
-    "149,121",
+    "PSMs at 1% PSM and protein FDR",
+    "147,147",
     "97,107¹",
-    "",
-    "🟢 well ahead",
-    "+54%"
+    "127,918¹",
+    "🟢 well ahead of MaxQuant · 🟢 ahead of FragPipe",
+    "+52% / +15%"
    ],
    [
     "TMT known ratios, PXD007683",
-    "protein ratio error",
-    "0.213",
-    "0.159¹",
+    "proteins quantified at 1% protein FDR",
+    "9,618",
+    "8,427¹",
+    "9,614¹",
+    "🟢 ahead of MaxQuant · 🟡 on par with FragPipe",
+    "+14% / level; quantms 9,226"
+   ],
+   [
+    "TMT identification, PXD007683",
+    "protein groups at 1% protein FDR, entrapment databases",
+    "9,876–9,907 (FDP 1.02–1.33%)",
     "",
-    "🔴 behind",
-    "1.3x on A/C"
+    "9,387–9,485 (FDP 1.00–1.10%)",
+    "🟡 on par with FragPipe",
+    "+5%; paired estimator; +17% PSMs in those groups; FragPipe without MSBooster"
+   ],
+   [
+    "TMT known ratios, PXD007683",
+    "protein ratio error, A/C (lower is better)",
+    "0.203",
+    "0.159¹",
+    "0.203¹",
+    "🔴 behind MaxQuant · 🟡 on par with FragPipe",
+    "1.3x MaxQuant; behind FragPipe on A/B and B/C"
    ],
    [
     "TMT match between runs, PXD014750",

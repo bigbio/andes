@@ -26,11 +26,21 @@ precursors is better; less error, CV, false calls, time or memory is better).
 - Several sets or tools in one row get one verdict each. Caveats (depth at which an error is
   measured, opt-in modes, unmatched settings) go in the note and do not change the verdict.
 
+## Error level of every comparison
+
+Protein counts, and any comparison between tools that reports proteins or quantities, use 1% protein FDR
+after protein inference for every tool, on top of 1% PSM FDR. For andes, and for Comet, that is
+`andes inference` on one Percolator result over all runs of the set: parsimony groups, picked competition
+of target and decoy groups, and `global_qvalue ≤ 0.01`. MaxQuant, FragPipe and quantms apply their
+own 1% protein filter. PSM and peptide counts "at `q ≤ 0.01`" are before the protein cut; the cut
+removes 0.5–2.5% of andes's PSMs on the benchmark sets and 1.0–2.9% of Comet's. Sets not yet at this level are
+listed in [Known gaps](gaps.md).
+
 ## Measurement conditions
 
 Identification counts and error rates (glyco excepted) and the ProteoBench rows were measured on
-2026-12-27 at `42142e22`; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
-`0cfa03cc`. A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
+2026-12-27 at `42142e22`; their protein groups and all Comet identification counts on 2026-12-28; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
+`0cfa03cc`, the known ratios of PXD007683 at `c8b1982d` (2026-12-28). A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
 from the benchmark VM (8 threads) at `2051616b` (2026-10-23), those of UPS1 and timsTOF from a cluster
 node at `2ee76dd6` (2026-11-07 and 2026-11-09); they were not re-measured. PSM counts of Astral, TMT
 and phospho use the plain databases the Comet rows used. entrapment-estimated FDP and all other
@@ -66,6 +76,12 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
   unbiased within about 6%. The two groups-level rows of DOCS.md (protein inference) and the
   protein-group figure of the website are upper bounds; the larger the share of the real proteome
   that is present (a small database such as UPS1 in yeast), the larger the excess.
+- **Paired estimator for protein groups.** Peptide-level shuffles give every sample protein an entrapment
+  partner, so the FDP of a list is estimated from the pairs (Wen et al., Nat. Methods 2025):
+  (N_E + N(E ≥ s > T) + 2 × N(E > T ≥ s)) / N, with N groups accepted at score s, N_E of them entrapment, and
+  the last two counts the accepted entrapment groups whose sample partner T scores below s, or passes but scores
+  lower. It needs no T/E and is the figure given for protein groups; the (1 + T/E) value was
+  higher on every benchmark list. Natural and foreign entrapments have no pairs and give no group FDP.
 - **Entrapment designs.** Peptide-level shuffles ([`build_shuffled_entrap.py`](build_shuffled_entrap.py);
   each tryptic peptide shuffled with its C-terminal residue fixed, after Wen et al., Nat. Methods
   2025) give every entrapment peptide a target of the same composition and mass. Three realisations

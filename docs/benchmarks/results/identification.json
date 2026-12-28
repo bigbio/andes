@@ -1,7 +1,7 @@
 {
  "_provenance": "Headline identification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md, README.md and website/benchmarks.json; edit here, then run render.py. PSMs at Percolator q <= 0.01, 8 threads.",
  "engines": {
-  "_note": "PSM counts and cost of the engines: andes 42142e22 (2026-12-27) and Comet 2025.01 (2026-10-05, phospho 2026-10-06), plain databases (phospho: whole-protein shuffled entrapment), Percolator 3.7.1 --seed 42 -Y; andes UPS1 uses entrapment databases (range over two databases and three seeds). andes wall time, CPU time and memory were not re-measured: they are those of cost_build, 2051616b (2026-10-23) on the benchmark VM like Comet's, and for UPS1 2ee76dd6 (2026-11-07) on a cluster node, which does not compare with Comet's. Java MS-GF+ v20240326: UPS1 count from an earlier session, not re-run; not measured on the other sets. Comet values are one run (one search, Percolator seed 42).",
+  "_note": "PSM counts and cost of the engines: andes 42142e22 (2026-12-27) and Comet 2025.01 (2026-12-28), both with 2 missed cleavages, plain databases (phospho: whole-protein shuffled entrapment), Percolator 3.7.1 --seed 42 -Y; UPS1 uses entrapment databases for both engines (range over two databases and three seeds). Wall time, CPU time and memory were not re-measured: andes at cost_build, 2051616b (2026-10-23) on the benchmark VM, and for UPS1 2ee76dd6 (2026-11-07) on a cluster node, which does not compare with Comet's; Comet on the VM on 2026-10-05 (phospho 2026-10-06, 1 missed cleavage). Java MS-GF+ v20240326: UPS1 count from an earlier session, not re-run; not measured on the other sets.",
   "datasets": [
    {
     "id": "astral",
@@ -89,7 +89,7 @@
    {
     "id": "comet",
     "name": "Comet 2025.01",
-    "date": "2026-10-05",
+    "date": "2026-12-28",
     "host": "vm",
     "values": {
      "astral": {
@@ -99,26 +99,29 @@
       "mem": 8.1
      },
      "tmt": {
-      "psms": 10504,
+      "psms": 10885,
       "wall": 77,
       "cpu": 568,
       "mem": 2.9
      },
      "ups1": {
-      "psms": 14734,
+      "psms": [
+       14626,
+       15433
+      ],
       "wall": 42,
       "cpu": 309,
       "mem": 2.9
      },
      "phospho": {
-      "psms": 33984,
+      "psms": 35054,
       "wall": 1096,
       "cpu": 8399,
-      "mem": 6.0,
-      "date": "2026-10-06"
+      "mem": 6.0
      }
     },
-    "single_run": true
+    "single_run": true,
+    "cost_build": "2026-10-05"
    },
    {
     "id": "msgf",
@@ -160,6 +163,14 @@
    ],
    [
     "Astral HCD",
+    "protein groups at 1% protein FDR",
+    "4,775–4,783",
+    "Comet 3,492–3,552",
+    "🟢 ahead",
+    "+34%"
+   ],
+   [
+    "Astral HCD",
     "wall time",
     "{{engines:andes.astral.wall}} s",
     "Comet {{engines:comet.astral.wall}} s¹",
@@ -170,31 +181,55 @@
     "Astral HCD",
     "entrapment-estimated FDP at 1%",
     "0.85–1.00%",
-    "—",
+    "Comet 1.07–1.17%",
     "🟢 on target",
-    ""
+    "Comet near nominal"
+   ],
+   [
+    "Astral HCD",
+    "protein-group FDP at 1% protein FDR (paired)",
+    "0.88–1.17%",
+    "Comet 1.07–1.93%",
+    "🟡 near nominal",
+    "Comet above nominal on two of three databases"
    ],
    [
     "timsTOF DDA-PASEF, 4 runs",
     "PSMs",
     "15.8k–60.1k",
-    "Comet 14.1k–50.8k",
+    "Comet 13.7k–50.4k",
     "🟢 ahead",
-    "+12% to +20% per run, at nominal q"
+    "+15% to +21% per run, at nominal q"
+   ],
+   [
+    "timsTOF DDA-PASEF, 2 astrocyte runs",
+    "protein groups at 1% protein FDR",
+    "2,546 / 3,582",
+    "Comet 2,243 / 3,242",
+    "🟢 ahead",
+    "+14% / +10%"
+   ],
+   [
+    "timsTOF DDA-PASEF, 2 plasma runs",
+    "protein groups at 1% protein FDR",
+    "288 / 238",
+    "Comet 275 / 266",
+    "🟡 on par",
+    "one of six andes draws of the second run passes no group (286 over the other five)"
    ],
    [
     "timsTOF DDA-PASEF",
     "PSMs at an entrapment-estimated FDP of 1%",
     "16.1k–60.3k",
-    "Comet 14.0k–49.5k",
+    "Comet 13.7k–48.8k",
     "🟢 ahead",
-    "+15% to +24% per run"
+    "+18% to +26% per run"
    ],
    [
     "timsTOF DDA-PASEF",
     "entrapment-estimated FDP at 1%",
     "0.77–0.99%",
-    "Comet 1.14–1.31%",
+    "Comet 1.09–1.41%",
     "🟢 on target",
     "Comet above nominal"
    ],
@@ -212,15 +247,47 @@
     "{{engines:andes.tmt.psms}}",
     "Comet {{engines:comet.tmt.psms}}¹",
     "🟢 ahead",
-    "+32%, at nominal q"
+    "+27%, at nominal q"
+   ],
+   [
+    "TMT low-res",
+    "protein groups at 1% protein FDR",
+    "4,968–4,971",
+    "Comet 4,263–4,298",
+    "🟢 ahead",
+    "+16%"
+   ],
+   [
+    "TMT low-res",
+    "entrapment-estimated FDP at 1%, PSMs / protein groups (paired)",
+    "0.86–0.88% / 1.00–1.14%",
+    "Comet 1.04–1.30% / 1.34–1.42%",
+    "PSMs: 🟢 on target · groups: 🟡 near nominal",
+    "Comet above nominal on groups"
    ],
    [
     "Phospho, PXD007653",
     "PSMs",
     "40,523–40,584",
-    "Comet 33,984¹ (at 1.77% entrapment-estimated FDP)",
+    "Comet 34,982–35,061",
     "🟢 ahead",
-    "+19% at nominal q, +13% with 1 missed cleavage as Comet; andes at 0.83–1.00% entrapment-estimated FDP"
+    "+16% at nominal q; +13% with 1 missed cleavage in both"
+   ],
+   [
+    "Phospho",
+    "protein groups at 1% protein FDR",
+    "4,533–4,557",
+    "Comet 4,120–4,144",
+    "🟡 on par",
+    "+9%"
+   ],
+   [
+    "Phospho",
+    "entrapment-estimated FDP at 1%, PSMs / protein groups (paired)",
+    "0.83–1.00% / 0.86–1.28%",
+    "Comet 1.24–1.76% / 1.05–1.97%",
+    "PSMs: 🟢 on target · groups: 🟡 near nominal",
+    "Comet above nominal on PSMs"
    ],
    [
     "Low-res UPS1, PXD001819",
@@ -232,11 +299,27 @@
    ],
    [
     "Low-res UPS1",
-    "entrapment-estimated FDP at 1%",
-    "0.86–0.97%",
-    "—",
+    "PSMs, shuffle / natural database",
+    "16,489–16,523 / 16,746–16,807",
+    "Comet 14,626–14,652 / 15,310–15,433",
+    "🟢 ahead / 🟡 on par",
+    "+13% / +9%, at nominal q"
+   ],
+   [
+    "Low-res UPS1",
+    "protein groups at 1% protein FDR, shuffle",
+    "788–804",
+    "Comet 736–754",
+    "🟡 on par",
+    "+5%"
+   ],
+   [
+    "Low-res UPS1",
+    "entrapment-estimated FDP at 1%, PSMs / protein groups (paired)",
+    "0.86–0.97% / 0.75–0.76%",
+    "Comet 1.32–1.43% / 2.04–2.65%",
     "🟢 on target",
-    ""
+    "Comet above nominal on both"
    ],
    [
     "TMT high-res, PXD017803",

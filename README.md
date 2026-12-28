@@ -24,24 +24,26 @@ for measurements, [Development](#development) to build and change the code.
 ## Identification benchmarks
 
 PSMs on three public reference datasets for andes, Comet 2025.01 and Java MS-GF+ v20240326,
-all rescored the same way. Java MS-GF+ was measured on UPS1 only, in an earlier session (—: not
+all rescored the same way. Protein groups at 1% protein FDR, after one protein inference for andes and
+Comet: 4,775–4,783 against 3,492–3,552 on Astral, 4,968–4,971 against 4,263–4,298 on TMT and 788–804
+against 736–754 on UPS1 ([tables](docs/benchmarks/identification.md)). Java MS-GF+ was measured on UPS1 only, in an earlier session (—: not
 measured).
 
 <!-- BEGIN generated: engines-psms (docs/benchmarks/render.py) -->
 | Engine | Astral (high-res HCD) | TMT a05058 (low-res CID) | UPS1 (low-res LFQ) |
 |---|---:|---:|---:|
 | andes `42142e22` (2026-12-27) | 52,570 | 13,852 | 16,489–16,807 |
-| Comet 2025.01 (2026-10-05) | 31,435¹ | 10,504¹ | 14,734¹ |
+| Comet 2025.01 (2026-12-28) | 31,435¹ | 10,885¹ | 14,626–15,433 |
 | Java MS-GF+ v20240326 † | — | — | 15,904 |
 | *andes wall time* | *114–117 s ‡* | *40–47 s ‡* | *13–15 s ‡* |
-| *Comet wall time* | *217 s¹* | *77 s¹* | *42 s¹* |
+| *Comet wall time* | *217 s¹ ‡* | *77 s¹ ‡* | *42 s¹ ‡* |
 <!-- END generated: engines-psms -->
 
 <sub>**Metric and provenance.** PSMs at Percolator `q ≤ 0.01`, one method for every row (plain
 FASTA, andes `XXX_` decoys, Percolator 3.7.1 `--seed 42 -Y`, 8 threads); seeds 1
 and 2 give andes counts within 0.6% of seed 42. The gains over the other engines are at nominal q,
 not at a matched entrapment-estimated FDP. andes uses its defaults (2 missed cleavages); UPS1
-andes is the range over two entrapment databases × three Percolator seeds. **‡** andes wall times were
+counts of andes and Comet are the range over the same two entrapment databases × three Percolator seeds. **‡** andes wall times were
 not re-measured: they are from `2051616b` (2026-10-23, 1 missed cleavage) on the 8-core VM Comet ran
 on, and for UPS1 from `2ee76dd6` (2026-11-07) on a cluster node, which does not compare with Comet's. **†** Java MS-GF+ was not re-run; its UPS1 count is from an earlier session. **¹** single run. **Error rates** (entrapment, three Percolator seeds; T/E measured per
 database): andes's nominal 1% is 0.85–1.00% entrapment-estimated FDP on Astral (peptide-level shuffled
@@ -53,33 +55,33 @@ glyco and the full quantification results:
 
 **Time, CPU and memory** (same VM, 8 threads, `/usr/bin/time`; PSM counts as above;
 **‡** andes cost from 2026-10-23 at `2051616b`, two runs on the standard sets, one on phospho, and for
-UPS1 from another host; Comet 2026-10-06, one run, same rescoring).
+UPS1 from another host; Comet 2026-10-05 and 2026-10-06, one run).
 
 <!-- BEGIN generated: engines-cost (docs/benchmarks/render.py) -->
 | dataset | engine | PSMs @ q≤0.01 | wall | CPU time | peak memory |
 |---|---|---:|---:|---:|---:|
 | Astral | andes | 52,570 | 114–117 s ‡ | 569–636 s ‡ | 4.8 GB ‡ |
-| | Comet 2025.01 | 31,435¹ | 217 s¹ | 1,594 s¹ | 8.1 GB¹ |
+| | Comet 2025.01 | 31,435¹ | 217 s¹ ‡ | 1,594 s¹ ‡ | 8.1 GB¹ ‡ |
 | TMT a05058 | andes | 13,852 | 40–47 s ‡ | 200–216 s ‡ | 1.7 GB ‡ |
-| | Comet 2025.01 | 10,504¹ | 77 s¹ | 568 s¹ | 2.9 GB¹ |
+| | Comet 2025.01 | 10,885¹ | 77 s¹ ‡ | 568 s¹ ‡ | 2.9 GB¹ ‡ |
 | UPS1 | andes | 16,489–16,807 | 13–15 s ‡ | 71–79 s ‡ | 1.4 GB ‡ |
-| | Comet 2025.01 | 14,734¹ | 42 s¹ | 309 s¹ | 2.9 GB¹ |
+| | Comet 2025.01 | 14,626–15,433 | 42 s¹ ‡ | 309 s¹ ‡ | 2.9 GB¹ ‡ |
 | Phospho (PXD007653) | andes | 40,523 | 337 s ‡ | 2,160 s ‡ | 7.9 GB ‡ |
-| | Comet 2025.01 | 33,984¹ | 1,096 s¹ | 8,399 s¹ | 6.0 GB¹ |
+| | Comet 2025.01 | 35,054¹ | 1,096 s¹ ‡ | 8,399 s¹ ‡ | 6.0 GB¹ ‡ |
 <!-- END generated: engines-cost -->
 
 <sub>Phospho is searched against mouse proteins with a whole-protein shuffled entrapment, the
-database both rows used; Comet's count read 1.77% entrapment-estimated FDP on that design, and andes's reads
-0.83–1.00% on the peptide-level design that replaced it. Comet allowed 1 missed cleavage there; andes
-with 1 gives 38,522–38,600 PSMs. Wall times vary 5–15% between sessions;
+database both rows used. On the peptide-level design that replaced it, andes reads 0.83–1.00%
+entrapment-estimated FDP and Comet 1.24–1.76%. Both counts are with 2 missed cleavages; the cost rows are runs
+with 1 (andes 38,522–38,600 PSMs, Comet 33,904–34,010). Wall times vary 5–15% between sessions;
 CPU time is steadier.</sub>
 
 ## Quantification benchmarks
 
 Label-free (`--lfq --mbr`) and TMT (`--tmt`) quantification on public designs with a known answer,
 read through one evaluation for every tool (raw precursor intensities, the same normalisation,
-roll-up and test for all). andes defaults at `42142e22` (ProteoBench), `09e1c00d` (other label-free) and `0cfa03cc` (TMT),
-2026-11-05; MaxQuant 2.7.0.0, FragPipe 21.1 / IonQuant 1.10.12 (normalisation off). Full tables,
+roll-up and test for all). andes defaults at `42142e22` (ProteoBench), `09e1c00d` (other label-free) and `0cfa03cc` (TMT; known ratios `c8b1982d`),
+2026-11-05 to 2026-12-28; MaxQuant 2.7.0.0, FragPipe 21.1 / IonQuant 1.10.12 (normalisation off). Full tables,
 settings and the cases where other tools do better:
 [`docs/benchmarks/`](docs/benchmarks/README.md#summary).
 
@@ -92,11 +94,11 @@ recorded run count.
 <!-- BEGIN generated: quantification-summary (docs/benchmarks/render.py) -->
 | data | metric | andes | MaxQuant | FragPipe | verdict | note |
 |---|---|---:|---:|---:|---|---|
-| ProteoBench QE | median \|ε\| (lower is better) | 0.161 | 0.210¹ | 0.200¹ | 🟢 ahead of both | 23% / 20% lower |
-| ProteoBench QE | precursors in ≥ 3 runs | 65,197 | 44,299¹ | 63,701¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +47% / +2% |
+| ProteoBench QE | median \|ε\| (lower is better) | 0.160 | 0.210¹ | 0.200¹ | 🟢 ahead of both | 24% / 20% lower |
+| ProteoBench QE | precursors in ≥ 3 runs | 64,956 | 44,299¹ | 63,701¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +47% / +2% |
 | ProteoBench QE | CV | 0.112 | 0.219¹ | 0.156¹ | 🟢 well ahead of MaxQuant · 🟢 ahead of FragPipe | 49% / 28% lower |
 | ProteoBench Astral | median \|ε\| | 0.171 | 0.160¹ | 0.212¹ | 🟡 on par with MaxQuant · 🟢 ahead of FragPipe | 1.07x MaxQuant at 54% of andes' depth / 19% lower |
-| ProteoBench Astral | precursors in ≥ 3 runs | 37,535 | 20,283¹ | 39,057¹ | 🟢 well ahead of MaxQuant · 🟡 on par with FragPipe | +85% / 4% fewer |
+| ProteoBench Astral | precursors in ≥ 3 runs | 37,382 | 20,283¹ | 39,057¹ | 🟢 well ahead of MaxQuant · 🟡 on par with FragPipe | +84% / 4% fewer |
 | ProteoBench Astral | CV | 0.093 | 0.092¹ | 0.127¹ | 🟡 on par with MaxQuant · 🟢 ahead of FragPipe | 1% above MaxQuant at 54% of andes' depth / 27% lower |
 | Truth designs, 8 sets | precursors quantified, each tool at its own search settings | 10.7k–93.6k | | | 🟢 well ahead on 1 set · 🟢 ahead on 6 · 🟡 on par on 1 | +19% to +51% over the best other tool |
 | PXD009740 / PXD009815 / QE / Astral | precursors quantified, andes at matched search settings (no `--chimeric`, no chemistry stage) | 27,226 / 29,600 / 81,987 / 51,798 | 29,293 / 27,459 / 51,609 / 24,745¹ | 25,888 / 28,286 / 71,377 / 46,347¹ | 🟡 on par / 🟡 on par / 🟢 ahead / 🟢 ahead | −7% / +5% / +15% / +12% over the best other tool |
@@ -113,8 +115,10 @@ recorded run count.
 | Blank run, PXD016921 | rows transferred into the blank | 0, not attempted | 85¹ unfiltered (9 at `Match q-value ≤ 0.01`) | 0, not scored | ⚪ not tested | andes and FragPipe make no transfer decision |
 | Glycopeptide LFQ, PXD005553 (5 fractions, `0f036477`) | matrix fill, identified-only → +MBR | 58.6% → 85.1% (held-out 10%: 83.7% → 84.7%; the MBR scorer is trained on these fractions) | | | ⚪ not compared | no other tool run |
 | TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (0.000 with `--tmt-unmix on`) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
-| TMT known ratios, PXD007683 | PSMs | 149,121 | 97,107¹ | | 🟢 well ahead | +54% |
-| TMT known ratios, PXD007683 | protein ratio error | 0.213 | 0.159¹ | | 🔴 behind | 1.3x on A/C |
+| TMT known ratios, PXD007683 | PSMs at 1% PSM and protein FDR | 147,147 | 97,107¹ | 127,918¹ | 🟢 well ahead of MaxQuant · 🟢 ahead of FragPipe | +52% / +15% |
+| TMT known ratios, PXD007683 | proteins quantified at 1% protein FDR | 9,618 | 8,427¹ | 9,614¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +14% / level; quantms 9,226 |
+| TMT identification, PXD007683 | protein groups at 1% protein FDR, entrapment databases | 9,876–9,907 (FDP 1.02–1.33%) | | 9,387–9,485 (FDP 1.00–1.10%) | 🟡 on par with FragPipe | +5%; paired estimator; +17% PSMs in those groups; FragPipe without MSBooster |
+| TMT known ratios, PXD007683 | protein ratio error, A/C (lower is better) | 0.203 | 0.159¹ | 0.203¹ | 🔴 behind MaxQuant · 🟡 on par with FragPipe | 1.3x MaxQuant; behind FragPipe on A/B and B/C |
 | TMT match between runs, PXD014750 | excess wrong-value rate of transfers | +0.15 and +0.17 points | +1.53 | | 🟡 on par with both | two entrapment databases; 95% intervals: andes −0.53 to +1.01 and −0.73 to +1.26, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
 | TMT match between runs | cells transferred | 343–574 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
 | Large study, PXD042233 (500 runs) | precursors in ≥ 3 runs | 243,895 | | | ⚪ not compared | no other tool run |

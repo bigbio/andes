@@ -11,12 +11,21 @@ DATA=~/andes-bench                            # ~10 GB for these three
 cd docs/benchmarks/reproduce
 ./build_databases.sh "$DATA"                  # UniProt download, ~1 min; prints the UPS1 T/E factor
 ./fetch_spectra.sh   "$DATA" astral tmt ups1  # 4.8 GB from PRIDE
-./run.sh             "$DATA" astral tmt ups1  # search + Percolator; prints wall, PSMs, entrapment hits
+./run.sh             "$DATA" astral tmt ups1  # search, Percolator, protein inference; prints wall, PSMs, entrapment hits, protein groups
 ```
 
 `run.sh` uses 8 threads and Percolator 3.7.1 `--seed 42 -Y` with the modification lists it names; UniProt is
 versioned and the original HYE FASTA is gone, so counts differ slightly (the scripts print a sha256
 for each input).
+
+Another engine's protein groups come from the same step on its own Percolator lists, for Comet:
+
+```bash
+andes inference --psms comet.t.psms --decoy-psms comet.d.psms --database db.fasta \
+      --decoy-prefix DECOY_ --variable-mods "Oxidation (M)" --protein-fdr 0.01 -o comet   # comet.pg.parquet
+```
+
+Set `max_duplicate_proteins = -1` in Comet's parameters: its default of 10 cuts the protein list of a shared peptide.
 
 ## Phospho (commands)
 
@@ -82,6 +91,9 @@ Percolator results (one `--psms`/`--decoy-psms` per run), extracts each run and 
 (the default `--quant-fdr` is 0.01, plus the 0.05 run in `pb05/`), and writes the ProteoBench
 "Custom" table with `proteobench/andes_to_proteobench.py --column quantity_normalized`. It needs
 python3 with pyarrow and prints the same provenance line as `run.sh`.
+
+For the protein filter it concatenates the PINs of the six runs, rescores them once (`andes rescore`),
+runs `andes inference` and gives the groups at 1% protein FDR to the converter (`--protein-groups`).
 
 Score with `proteobench` 0.18.6 (`DDAQuantIonModuleQExactive` or `DDAQuantIonAstralModule`
 `.benchmarking(custom_input.tsv, "Custom", ...)`).

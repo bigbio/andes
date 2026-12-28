@@ -23,6 +23,9 @@ the rows that passed andes's transfer q-value; DIA default: identified, transfer
 missing. ProteoBench itself drops contaminants (`Cont_`) and precursors whose proteins span
 more than one species, so every target precursor is written.
 
+With --protein-groups (<base>.pg.parquet of `andes inference`), only precursors with a protein in a
+target group at protein q <= --protein-fdr (default 0.01) are written.
+
 Requirements: python3 and pyarrow. Example:
   python3 andes_to_proteobench.py --mbr pb.mbr.parquet --quant-dir q/ --module qe \
       --column quantity_normalized -o custom_input.tsv
@@ -175,6 +178,33 @@ def read_dia_quantities(path, column, evidence):
     return vals, meta, counts, runs
 
 
+def read_protein_groups(path, fdr):
+    """Accessions of the target groups at protein q <= fdr."""
+    import pyarrow.parquet as pq
+
+    t = pq.read_table(path, columns=["pg_accessions", "global_qvalue", "is_decoy"]).to_pydict()
+    ok = {a for accs, q, dec in zip(t["pg_accessions"], t["global_qvalue"], t["is_decoy"])
+          if not dec and q <= fdr for a in accs}
+    if not ok:
+        raise SystemExit(f"no target group at protein q <= {fdr} in {path}")
+    return ok
+
+
+def split_proteins(proteins):
+    return [p for p in re.split(r"[;,]", proteins) if p]
+
+
+def keep_groups(a, vals, meta):
+    """The precursors with a protein in a group that passes --protein-fdr; all without --protein-groups."""
+    if not a.protein_groups:
+        return vals
+    ok = read_protein_groups(a.protein_groups, a.protein_fdr)
+    kept = {k: v for k, v in vals.items() if k not in meta or not ok.isdisjoint(split_proteins(meta[k][2]))}
+    print(f"{a.protein_groups}: {len(kept)} of {len(vals)} precursors in groups at protein q <= {a.protein_fdr}",
+          file=sys.stderr)
+    return kept
+
+
 def write_custom(out, vals, meta, runs):
     """Write the Custom table; returns (precursors written, keys without PSM metadata)."""
     missing = written = 0
@@ -190,7 +220,7 @@ def write_custom(out, vals, meta, runs):
                 continue
             pf, z, prot = meta[k]
             seq, proforma = to_proforma(pf)
-            proteins = ";".join(p for p in re.split(r"[;,]", prot) if p)
+            proteins = ";".join(split_proteins(prot))
             w.writerow([seq, proforma, proteins, z] + row_vals)
             written += 1
     return written, missing
@@ -208,6 +238,9 @@ def main(argv=None):
     ap.add_argument("--evidence",
                     help="comma-separated evidence types to keep (default: identified, transfer_ms2, "
                          "transfer_ms1 with --mbr; identified, transfer with --dia-quant)")
+    ap.add_argument("--protein-groups", help="<base>.pg.parquet of `andes inference`: keep the precursors "
+                    "of the groups at --protein-fdr")
+    ap.add_argument("--protein-fdr", type=float, default=0.01, help="protein q-value cut (default 0.01)")
     ap.add_argument("-o", "--output", required=True)
     a = ap.parse_args(argv)
     if bool(a.module) == bool(a.runs):
@@ -228,7 +261,8 @@ def main(argv=None):
     seen = {r for v in vals.values() for r in v}
     if not seen & set(runs):
         raise SystemExit(f"no run of {a.mbr} matches the columns {runs}; found {sorted(seen)[:6]}")
-    written, missing = write_custom(a.output, vals, read_metadata(a.quant_dir), runs)
+    meta = read_metadata(a.quant_dir)
+    written, missing = write_custom(a.output, keep_groups(a, vals, meta), meta, runs)
     print(f"{a.output}: {written} precursors, column {a.column}, evidence {sorted(evidence)}; "
           f"mbr rows by evidence {dict(sorted(counts.items()))}; {missing} keys without PSM metadata",
           file=sys.stderr)
@@ -245,7 +279,7 @@ def main_dia(a, runs):
             f"  not expected: {sorted(seen - set(runs))}\n"
             f"  missing:      {sorted(set(runs) - seen)}\n"
             f"  expected run names (file stems): {runs}")
-    written, missing = write_custom(a.output, vals, meta, runs)
+    written, missing = write_custom(a.output, keep_groups(a, vals, meta), meta, runs)
     print(f"{a.output}: {written} precursors, column {a.column}, evidence {sorted(evidence)}; "
           f"rows by evidence {dict(sorted(counts.items()))}", file=sys.stderr)
     return 1 if missing else 0

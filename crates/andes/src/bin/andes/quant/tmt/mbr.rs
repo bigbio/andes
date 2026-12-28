@@ -3,6 +3,8 @@ use std::path::Path;
 
 use learn::folds::HashedFolds;
 use model::hash::fnv1a64;
+use model::isomers::bundled_unimod_mass;
+use model::IsomerClass;
 use model::Tolerance;
 use output::library::StoredLibrary;
 use output::ms2::read_ms2_table;
@@ -192,14 +194,19 @@ struct IdRow {
     score: f64,
 }
 
+/// The PSMs of a run that pass the library's donor gate and agree with their score on the peptide,
+/// as the library requires. `mods`: the masses of the modification names the runs declare.
 fn read_ident(
     dir: &Path,
     stem: &str,
     scores: &ScoreSet,
     p: &Params<'_>,
+    mods: &HashMap<String, f64>,
 ) -> Result<Vec<IdRow>, String> {
     let path = artifact(dir, stem, TABLE_SUFFIX);
     let mut out = Vec::new();
+    let mut class = IsomerClass::default();
+    let mass_of = |tag: &str| mods.get(tag).copied().or_else(|| bundled_unimod_mass(tag));
     let columns = [
         "spec_id",
         "rt_s",
@@ -218,6 +225,12 @@ fn read_ident(
                 continue;
             };
             if s.is_decoy() || s.q > p.donor_q || p.donor_pep.is_some_and(|c| s.pep > c) {
+                continue;
+            }
+            class
+                .parse_into(&row.peptidoform, mass_of)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            if !scores.agrees(s, row.is_decoy, &class) {
                 continue;
             }
             out.push(IdRow {
@@ -410,7 +423,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
         ));
     }
     let by_key = index.key_positions();
-    let ids = read_ident(ctx.dir, stem, ctx.scores, ctx.p)?;
+    let ids = read_ident(ctx.dir, stem, ctx.scores, ctx.p, &ctx.mods)?;
     let id_pos: Vec<Option<usize>> = ids.iter().map(|i| scan_of(&by_key, &i.spec_id)).collect();
     let corrected: Vec<Vec<f32>> = scans
         .par_iter()
@@ -787,7 +800,8 @@ pub(crate) fn run(
     }
     let mut best_run: HashMap<String, BestDonor> = HashMap::new();
     for (r, s) in stems.iter().enumerate() {
-        keep_best(&mut best_run, r as u16, read_ident(dir, s, &scores, p)?);
+        let ids = read_ident(dir, s, &scores, p, &mods)?;
+        keep_best(&mut best_run, r as u16, ids);
     }
     let key_entry: HashMap<&str, usize> = stored
         .library
@@ -1404,6 +1418,26 @@ pub(crate) mod tests {
         keep_best(&mut tied, 1, [id_row("C/2", 5.0, 10.0)]);
         keep_best(&mut tied, 0, [id_row("C/2", 5.0, 10.0)]);
         assert_eq!(tied["C/2"].run, 0);
+    }
+
+    /// A PSM whose score is of another peptide is no donor for the library, however good it is.
+    #[test]
+    fn a_psm_that_disagrees_with_its_score_on_the_peptide_is_no_identification() {
+        let dir = tempfile::tempdir().unwrap();
+        let [mut targets, decoys] = simulated_runs(dir.path());
+        let ids = |targets: &HashMap<String, output::PercolatorPsm>| {
+            let scores = crate::quant::rescore_scores(targets, &decoys, "simulated").unwrap();
+            let rows = read_ident(dir.path(), "a", &scores, &params(), &HashMap::new()).unwrap();
+            rows.into_iter().map(|r| r.spec_id).collect::<HashSet<_>>()
+        };
+        let all = ids(&targets);
+        let wrong = all.iter().min().unwrap().clone();
+        let psm = targets.get_mut(&wrong).unwrap();
+        psm.peptide = "K.ANTHERPEPTIDEK.A".into();
+        psm.score = Some(1000.0);
+        let left = ids(&targets);
+        assert!(!left.contains(&wrong));
+        assert_eq!(left.len() + 1, all.len());
     }
 
     #[test]

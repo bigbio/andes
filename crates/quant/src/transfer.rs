@@ -12,9 +12,12 @@ pub const FALLBACK_PPM: f64 = 10.0;
 pub const FALLBACK_RT_K: f64 = 3.0;
 pub const PPM_BOUNDS: (f64, f64) = (1.0, 25.0);
 pub const EMPTY_GAP_LOG10: f64 = 0.7;
-/// The fewest candidates above a cut for which their share is compared with that of the
-/// identified scans.
-pub const MIN_TAIL_ROWS: usize = 200;
+/// The fewest identified scans, and the fewest candidates, that give a [`CleanShare`].
+pub const MIN_SHARE_ROWS: usize = 200;
+/// The candidates above the highest cut at which their share is compared with that of the
+/// identified scans: a quarter of them, and this number when there are more. A smaller tail is
+/// noisier, and the estimated share cannot fall much below the tail's part of all candidates.
+const TAIL_ROWS: usize = 200;
 /// The standard errors by which each tail ratio is raised before the smallest is taken.
 const SHARE_RAISE_SE: f64 = 1.645;
 /// The donor model's floor of a donor PEP, before its logarithm.
@@ -476,7 +479,7 @@ impl Logit {
 /// The share of the first part is read from the candidates' upper tail: the smallest, over the cuts,
 /// of the ratio of the two tails raised by 1.645 of its standard errors. Raising each ratio offsets
 /// the downward pull of taking the smallest of many noisy ones, so the share is close to
-/// unbiased with thousands of candidates.
+/// unbiased, but for shares below that of the smallest tail.
 /// It is an estimate, not a confidence bound: a bound that holds over all cuts at once would lie
 /// above the true share and accept more transfers from scans that do not match. The local ratio of
 /// the two densities is monotone in the angle (isotonic).
@@ -490,7 +493,7 @@ pub struct CleanShare {
 
 impl CleanShare {
     /// `identified`: the angles of identified scans to the library spectrum of another run;
-    /// `candidates`: those of the candidate scans. `None` with fewer than `MIN_TAIL_ROWS` of either.
+    /// `candidates`: those of the candidate scans. `None` with fewer than `MIN_SHARE_ROWS` of either.
     pub fn fit(identified: &[f64], candidates: &[f64]) -> Option<Self> {
         let sorted = |v: &[f64]| {
             let mut v = finite_vec(v);
@@ -498,12 +501,12 @@ impl CleanShare {
             v
         };
         let (id, cand) = (sorted(identified), sorted(candidates));
-        if id.len() < MIN_TAIL_ROWS || cand.len() < MIN_TAIL_ROWS {
+        if id.len() < MIN_SHARE_ROWS || cand.len() < MIN_SHARE_ROWS {
             return None;
         }
         let (n_id, n_cand) = (id.len() as f64, cand.len() as f64);
         let mut share = 1.0f64;
-        for &cut in &cand[..=cand.len() - MIN_TAIL_ROWS] {
+        for &cut in &cand[..=cand.len() - TAIL_ROWS.min(cand.len() / 4)] {
             let above = |v: &[f64]| (v.len() - v.partition_point(|&x| x < cut)) as f64;
             let (k_id, k_cand) = (above(&id), above(&cand));
             if k_id > 0.0 {
@@ -886,6 +889,23 @@ mod tests {
             .collect();
         let mean = shares.iter().sum::<f64>() / shares.len() as f64;
         assert!((0.58..0.62).contains(&mean), "{mean}: {shares:?}");
+    }
+
+    #[test]
+    fn the_fewest_candidates_still_show_that_part_of_them_do_not_match() {
+        let shares: Vec<f64> = (1..=20)
+            .map(|seed| {
+                let mut g = Lcg(seed);
+                let good = |g: &mut Lcg| 1.0 - 0.5 * g.next().powi(2);
+                let identified: Vec<f64> = (0..5_000).map(|_| good(&mut g)).collect();
+                let clean = MIN_SHARE_ROWS * 3 / 10;
+                let mut candidates: Vec<f64> = (0..clean).map(|_| good(&mut g)).collect();
+                candidates.extend((clean..MIN_SHARE_ROWS).map(|_| 0.7 * g.next()));
+                CleanShare::fit(&identified, &candidates).unwrap().share
+            })
+            .collect();
+        let mean = shares.iter().sum::<f64>() / shares.len() as f64;
+        assert!((0.3..0.45).contains(&mean), "{mean}: {shares:?}");
     }
 
     #[test]

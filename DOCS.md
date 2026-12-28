@@ -4367,7 +4367,7 @@ tables of runs without `--mbr` stay 1.0).
     to the library spectrum of another run give the first distribution, those of the candidates the
     second; the candidates are read as a mixture of the first and an unknown rest. The share of the
     first part is estimated from the candidates' upper tail: the smallest, over cuts with at least 200
-    candidates, of the ratio of the two tails raised by 1.645 standard errors, so that the smallest
+    candidates (a quarter of them when there are fewer than 800), of the ratio of the two tails raised by 1.645 standard errors, so that the smallest
     of many ratios is not pulled down by sampling noise. It is an estimate, not a confidence bound on
     the share. `p_clean` is that share times the ratio of the two densities at the candidate's angle,
     monotone in the angle (isotonic) and at most 1. This is mixture proportion estimation from

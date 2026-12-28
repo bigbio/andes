@@ -33,3 +33,10 @@ fn a_plain_search_releases_the_peaks() {
 fn a_predictor_that_reads_peaks_keeps_them_without_the_decoder() {
     assert!(keeps_peaks(&plan(&["andes"]), true));
 }
+
+#[test]
+fn reporters_come_from_the_ms3_when_the_ms2_cannot_separate_the_channels() {
+    assert_eq!(default_tmt_level(false, true), 3);
+    assert_eq!(default_tmt_level(true, true), 2);
+    assert_eq!(default_tmt_level(false, false), 2);
+}

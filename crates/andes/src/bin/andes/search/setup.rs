@@ -440,7 +440,7 @@ pub(super) fn keeps_peaks(cli: &Cli, predictor_needs_peaks: bool) -> bool {
 }
 
 #[cfg(test)]
-#[path = "tests/peaks.rs"]
+#[path = "tests/setup.rs"]
 mod tests;
 
 /// Searches each spectrum file in turn, stopping at the bench cap.
@@ -486,14 +486,3 @@ pub(super) fn file_calibrations(
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::default_tmt_level;
-
-    #[test]
-    fn reporters_come_from_the_ms3_when_the_ms2_cannot_separate_the_channels() {
-        assert_eq!(default_tmt_level(false, true), 3);
-        assert_eq!(default_tmt_level(true, true), 2);
-        assert_eq!(default_tmt_level(false, false), 2);
-    }
-}

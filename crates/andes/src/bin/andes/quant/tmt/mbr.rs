@@ -18,6 +18,7 @@ use quant::transfer::{
 };
 use rayon::prelude::*;
 
+use crate::quant::extract::BestDonor;
 use crate::quant::{
     artifact, build_and_write_library, library_runs, scan_of, split_key, ScoreLoader, ScoreSet,
     MBR_SEED, MS2_SUFFIX, TABLE_SUFFIX,
@@ -233,6 +234,28 @@ fn read_ident(
     Ok(out)
 }
 
+/// Keeps in `best` the PSM of each precursor that the library takes its spectrum from.
+fn keep_best(
+    best: &mut HashMap<String, BestDonor>,
+    run: u16,
+    rows: impl IntoIterator<Item = IdRow>,
+) {
+    for row in rows {
+        let new = BestDonor {
+            score: row.score,
+            rt: row.rt,
+            run,
+        };
+        best.entry(row.key)
+            .and_modify(|b| {
+                if new.beats(b) {
+                    *b = new;
+                }
+            })
+            .or_insert(new);
+    }
+}
+
 fn corrected_of(p: &Params<'_>, raw: &[f32]) -> Vec<f32> {
     match p.correction {
         Some(m) if !raw.is_empty() => m.correct(raw),
@@ -320,7 +343,7 @@ struct Ctx<'a> {
     scores: &'a ScoreSet,
     p: &'a Params<'a>,
     mods: HashMap<String, f64>,
-    best_run: HashMap<String, (f64, u16)>,
+    best_run: HashMap<String, BestDonor>,
     key_entry: HashMap<&'a str, usize>,
     min_mz: f64,
 }
@@ -450,9 +473,7 @@ fn process_run(ctx: &Ctx<'_>, r: usize) -> Result<RunOut, String> {
             continue;
         };
         if e.donors.binary_search(&r16).is_ok() {
-            if !e.identity_decoy
-                && matches!(ctx.best_run.get(&m.key), Some(&(_, best)) if best != r16)
-            {
+            if !e.identity_decoy && matches!(ctx.best_run.get(&m.key), Some(b) if b.run != r16) {
                 let unit = unit_of(&m.key);
                 for &pos in by_ident.get(m.key.as_str()).into_iter().flatten() {
                     out.identified.push(AngleRow {
@@ -596,7 +617,7 @@ impl RunScans<'_, '_> {
             .ctx
             .best_run
             .get(&m.key)
-            .map(|&(_, d)| self.ctx.stems[d as usize].clone())
+            .map(|b| self.ctx.stems[b.run as usize].clone())
             .unwrap_or_default();
         TransferRow {
             run: self.ctx.stems[self.r16 as usize].clone(),
@@ -764,18 +785,9 @@ pub(crate) fn run(
     for s in &stems {
         mods.extend(read_run_quant_mods(&artifact(dir, s, TABLE_SUFFIX))?);
     }
-    let mut best_run: HashMap<String, (f64, u16)> = HashMap::new();
+    let mut best_run: HashMap<String, BestDonor> = HashMap::new();
     for (r, s) in stems.iter().enumerate() {
-        for row in read_ident(dir, s, &scores, p)? {
-            let r16 = r as u16;
-            match best_run.get_mut(&row.key) {
-                Some(b) if b.0 >= row.score => {}
-                Some(b) => *b = (row.score, r16),
-                None => {
-                    best_run.insert(row.key, (row.score, r16));
-                }
-            }
-        }
+        keep_best(&mut best_run, r as u16, read_ident(dir, s, &scores, p)?);
     }
     let key_entry: HashMap<&str, usize> = stored
         .library
@@ -1355,6 +1367,43 @@ pub(crate) mod tests {
         let corrected = [vec![1.0; 11], vec![], vec![0.0; 11], vec![2.0; 11]];
         let positions = positions_by_ident(&ids, &[Some(0), Some(1), Some(2), Some(3)], &corrected);
         assert_eq!(positions["PEPTIDEK/2"], [0, 3]);
+    }
+
+    fn id_row(key: &str, score: f64, rt: f64) -> IdRow {
+        IdRow {
+            key: key.into(),
+            peptidoform: split_key(key).into(),
+            charge: 2,
+            mz: 500.0,
+            rt,
+            spec_id: String::new(),
+            score,
+        }
+    }
+
+    #[test]
+    fn the_best_run_is_the_donor_run_of_the_library_on_tied_scores() {
+        let mut best = HashMap::new();
+        keep_best(
+            &mut best,
+            0,
+            [id_row("A/2", 100.0, 200.0), id_row("B/2", 5.0, 10.0)],
+        );
+        keep_best(
+            &mut best,
+            1,
+            [id_row("A/2", 100.0, 100.0), id_row("B/2", 5.0, 10.0)],
+        );
+        keep_best(
+            &mut best,
+            2,
+            [id_row("A/2", 99.0, 50.0), id_row("B/2", 6.0, 90.0)],
+        );
+        assert_eq!((best["A/2"].run, best["B/2"].run), (1, 2));
+        let mut tied = HashMap::new();
+        keep_best(&mut tied, 1, [id_row("C/2", 5.0, 10.0)]);
+        keep_best(&mut tied, 0, [id_row("C/2", 5.0, 10.0)]);
+        assert_eq!(tied["C/2"].run, 0);
     }
 
     #[test]

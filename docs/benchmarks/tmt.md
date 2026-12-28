@@ -102,9 +102,9 @@ Wrong donors: entrapment share × (1 + T/E), T/E = 1.050, with a 95% bootstrap i
 precursors.
 
 The wrong-value rates were measured again with the settings, impurity sheet, truth and threshold of the
-main table below, at `quant_q ≤ 0.01`, for three versions: before donor counting, with donor counting
-only, and the current one, which also requires the scan to match its library spectrum as identified
-scans do:
+main table below, at `quant_q ≤ 0.01`, for three versions: before donor counting (andes `3d7d9fa9`,
+run on 2026-12-27), with donor counting only (`17c607f9`, 2026-12-28), and the current one (`c8b1982d`,
+2026-12-28), which also requires the scan to match its library spectrum as identified scans do:
 
 | Database | Version | Transfers | Scored | Wrong, transferred | Wrong, identified (matched) | Excess, points (95% CI) |
 |---|---|---:|---:|---:|---:|---|
@@ -142,9 +142,11 @@ Transfers also have to pass the quantification gate of identified PSMs (purity �
 (shuffle 1) and 224 (shuffle 2) transfers for the protein quantities, 721 and 1,552 with donor counting only.
 
 A second design, PXD020815 (nine TMTpro hrMS2 runs of human and yeast peptides, two shuffled entrapment
-databases), was measured on an earlier commit of the same method. Donor counting only accepted no
-transfer; the current method accepts 357 and 323, which keep 0.94 and 0.92 of the ratio, as all
-candidates of these runs do (0.92 and 0.93). In the first database 9 of the 357 come from entrapment
+databases), was measured on 2026-12-27 with development builds that are not in the repository history.
+The build of the current method has the same transfer model as `c8b1982d`, but still let identified scans
+without reporter signal serve as references. Donor counting only accepted no transfer; the current
+method accepts 357 and 323, which keep 0.94 and 0.92 of the ratio, as all candidates of these runs do
+(0.92 and 0.93). In the first database 9 of the 357 come from entrapment
 donors (4 precursors), an estimated 5.2% of wrong donors, against 0% in the second: with few accepted
 transfers the wrong-donor share is uncertain, and it can exceed the nominal 1%.
 
@@ -153,7 +155,7 @@ transfers the wrong-donor share is uncertain, and it can exceed the nominal 1%.
 | andes `--tmt` | off | 199,730 | 0 | — | 1.96% (all scored rows) | — |
 | andes `--tmt --mbr`, all candidates | on | 199,730 | 7,841 (6,260 scored) | 3.90% | 3.50% | +0.40 (−0.04 to +0.89) |
 | andes `--tmt --mbr`, `quant_q ≤ 0.01`, November | on | 199,730 | 3,636 (3,267 scored) | 2.79% | 2.84% | −0.05 (−0.56 to +0.51) |
-| andes `--tmt --mbr`, `quant_q ≤ 0.01`, current, shuffle 1 / shuffle 2 | on | — | 574 (548 scored) / 343 (327 scored) | 0.91% / 0.92% | 0.76% / 0.75% | +0.15 (−0.53 to +1.01) / +0.17 (−0.73 to +1.26) |
+| andes `--tmt --mbr`, `quant_q ≤ 0.01`, current (`c8b1982d`), shuffle 1 / shuffle 2 | on | — | 574 (548 scored) / 343 (327 scored) | 0.91% / 0.92% | 0.76% / 0.75% | +0.15 (−0.53 to +1.01) / +0.17 (−0.73 to +1.26) |
 | MaxQuant 2.7.0.0 | on | 137,539 evidence rows | 7,499 cells | 3.77% | 2.24% | +1.53 (+1.11 to +1.98) |
 | MaxQuant 2.7.0.0 | off | 137,539 evidence rows | 0 | — | — | — |
 | SIMSI-Transfer 0.8.0 (MaRaCluster 1.04.1), p10 | on | MaxQuant scans | 16,511 cells | 2.25% | 1.85% | +0.40 (+0.18 to +0.64) |

@@ -110,7 +110,9 @@ the [benchmark report](benchmarks/lfq.md#truth-designs).
 - Match between runs for reporter ions is opt-in (`--tmt --mbr`, hrMS2 only). On PXD014750 it adds
   574 and 343 transfers at `quant_q ≤ 0.01` (two entrapment databases; 199,730 identified rows). Their
   wrong-value rate is 0.15 and 0.17 points above that of the identified values (95% intervals −0.53 to
-  +1.01 and −0.73 to +1.26), and the yeast ones keep 0.85 and 0.80 of the ratio between channels.
+  +1.01 and −0.73 to +1.26). The channel ratios of the yeast transfers are compressed: the slope of their
+  log2 channel profile is 0.85 and 0.80 (medians of 26 and 23 transfers) of the slope of the same peptide
+  identified in other runs, where 1 means no compression.
   MaxQuant's isobaric match between runs transfers 7,499 cells at +1.53 points and SIMSI-Transfer
   16,511 at +0.40.
 

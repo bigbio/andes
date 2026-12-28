@@ -53,10 +53,11 @@ pub(crate) fn populate_per_run(
 ) -> Result<(), String> {
     let mut start = 0;
     let last = spectra.len();
+    let mut scored = 0;
     for &end in run_ends.iter().chain(std::iter::once(&last)) {
         let end = end.min(spectra.len()).max(start);
         if end > start {
-            populate(
+            scored += populate(
                 model,
                 &spectra[start..end],
                 &mut queues[start..end],
@@ -65,6 +66,14 @@ pub(crate) fn populate_per_run(
         }
         start = end;
     }
+    if scored == 0 && queues.iter().any(|q| !q.is_empty()) {
+        return Err(
+            "--predict novo: not one PSM of the search could be scored, so every novo \
+                    column would be written as a zero"
+                .into(),
+        );
+    }
+    log::info!(target: "novo", "scored {scored} PSM(s)");
     Ok(())
 }
 
@@ -84,7 +93,7 @@ fn populate(
     spectra: &[Spectrum],
     queues: &mut [TopNQueue],
     candidates: &[Candidate],
-) -> Result<(), String> {
+) -> Result<usize, String> {
     if queues.iter().any(|q| !q.is_empty()) && spectra.iter().all(|s| s.is_empty()) {
         return Err(
             "--predict novo: the run's spectra carry no peaks at the point the PIN is \
@@ -110,7 +119,7 @@ fn populate(
             "run has {} scan(s) the decoder can compare against; its columns stay empty",
             panel.len()
         );
-        return Ok(());
+        return Ok(0);
     }
     let mut encoder = model.share().map_err(|e| format!("--predict novo: {e}"))?;
     let mut comparisons = Vec::with_capacity(panel.len());
@@ -131,6 +140,7 @@ fn populate(
         workers.push(model.share().map_err(|e| format!("--predict novo: {e}"))?);
     }
     let per_worker = queues.len().div_ceil(workers.len()).max(1);
+    let scored = std::sync::atomic::AtomicUsize::new(0);
 
     let failures: Vec<String> = queues
         .par_chunks_mut(per_worker)
@@ -148,7 +158,7 @@ fn populate(
                     comparisons: &comparisons,
                     idx,
                 };
-                if let Err(e) = score_scan(model, &scan, queue, candidates) {
+                if let Err(e) = score_scan(model, &scan, queue, candidates, &scored) {
                     failed.push(e);
                     break;
                 }
@@ -158,7 +168,7 @@ fn populate(
         .collect();
     match failures.first() {
         Some(first) => Err(first.clone()),
-        None => Ok(()),
+        None => Ok(scored.load(std::sync::atomic::Ordering::Relaxed)),
     }
 }
 
@@ -176,6 +186,7 @@ fn score_scan(
     scan: &Scan<'_>,
     queue: &mut TopNQueue,
     candidates: &[Candidate],
+    scored: &std::sync::atomic::AtomicUsize,
 ) -> Result<(), String> {
     if queue.is_empty() {
         return Ok(());
@@ -221,6 +232,9 @@ fn score_scan(
                 psm.features.novo_mean_gain = score.mean;
                 psm.features.novo_min_gain = score.min;
                 psm.features.novo_scored = score.present;
+                if score.present {
+                    scored.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             }
             Err(e) => failure = Some(format!("--predict novo: scoring a peptidoform: {e}")),
         }
@@ -231,7 +245,13 @@ fn score_scan(
     }
 }
 
-/// The candidate's peptidoform in the form the tokeniser reads.
+/// The candidate's peptidoform in the form the tokeniser reads. `Peptide` writes itself with its
+/// flanking residues and its modifications as mass deltas (`K.M+15.99491PEPK.D`), which is what
+/// `from_andes` reads; `from_proforma` reads the bracketed accession form and rejects this one.
 fn peptide_of(candidate: &Candidate) -> Option<onnx_infer::rt::RtPeptide> {
-    onnx_infer::rt::RtPeptide::from_proforma(&candidate.peptide.to_string())
+    onnx_infer::rt::RtPeptide::from_andes(&candidate.peptide.to_string())
 }
+
+#[cfg(test)]
+#[path = "tests/novo.rs"]
+mod tests;

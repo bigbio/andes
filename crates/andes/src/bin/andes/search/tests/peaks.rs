@@ -9,7 +9,8 @@ struct Args {
 
 fn plan(args: &[&str]) -> Cli {
     let mut cli = Args::try_parse_from(args).expect("parse").search;
-    crate::search::resolve::checks::resolve_predict_plan(&mut cli).expect("resolve --predict");
+    cli.predict_plan =
+        crate::cli::PredictPlan::resolve(&cli.predict, &cli.predictor).expect("resolve --predict");
     cli
 }
 

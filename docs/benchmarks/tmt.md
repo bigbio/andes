@@ -69,17 +69,38 @@ ratios against the human-normalised expectation (A/B 1.078; A/C 1.688, nominal 3
 ### Protein groups and their error against FragPipe
 
 Setup: the same 11 fractions searched by both tools on three databases with a peptide-level shuffled
-entrapment; andes `c8b1982d`, Percolator over all fractions and protein inference; FragPipe 21.1 without MSBooster, its own
-filter at 1% PSM and protein FDR. Ranges over the three databases, PSM counts are their mean.
+entrapment; andes `23259c5c`, 2026-12-28, `--rescore --predict rt,ms2`, Percolator over all fractions and protein
+inference; FragPipe 21.1 with MSBooster 1.3.9 (the version bundled with 21.1 did not run on these files),
+its own filter at 1% PSM and protein FDR. Ranges over the three databases, PSM counts are their mean.
 
 | metric | andes | FragPipe | verdict | note |
 |---|---:|---:|---|---|
-| protein groups at 1% protein FDR | 9,876–9,907 | 9,387–9,485 | 🟡 on par | +5%; about 1,592 against 1,474 yeast groups (+8%) |
-| PSMs in those groups | 142,581 | 121,938 | 🟢 ahead | +17% |
-| protein-group FDP, paired estimator | 1.02–1.33% | 1.00–1.10% | 🟡 near nominal | one database above 1.1%, FragPipe on target |
-| PSM FDP within those groups | 0.13–0.15% | 0.13–0.15% | 🟡 on par | |
+| protein groups at 1% protein FDR | 9,921–9,952 | 9,739–9,776 | 🟡 on par | +2%; about 1,605 against 1,563 yeast groups (+3%) |
+| PSMs in those groups | 144,296 | 132,262 | 🟡 on par | +9% |
+| protein-group FDP, paired estimator | 0.99–1.24% | 0.88–1.33% | 🟡 near nominal | both tools exceed 1.1% on two of three databases |
+| PSM FDP within those groups | 0.12–0.16% | 0.12–0.17% | 🟡 on par | |
 
-One dataset; FragPipe with MSBooster (its default) is not measured and may identify more.
+Without MSBooster FragPipe finds 9,387–9,485 groups (FDP 1.00–1.10%). The known-ratio table above still
+uses that run.
+
+## Protein groups with reporters in MS2 (PXD014750)
+
+Setup: six TMT11 hrMS2 files of human and yeast peptides, two databases with a peptide-level shuffled
+entrapment; tools, settings and filters as in the comparison above. A group is quantified when one of its PSMs
+has a purity of at least 0.7, each tool by its own purity. Values for the two databases, 2026-12-28.
+
+| metric | andes | FragPipe | verdict | note |
+|---|---:|---:|---|---|
+| protein groups at 1% protein FDR | 4,990 / 4,992 | 5,184 / 5,157 | 🟡 on par | −3% |
+| groups quantified, purity ≥ 0.7 | 4,603 / 4,602 | 4,948 / 4,924 | 🟡 on par | −7%; FragPipe at its default purity of 0.5: 5,134 / 5,111 |
+| PSMs in groups at 1% protein FDR | 192,406 / 192,412 | 187,967 / 188,940 | 🟡 on par | +2% |
+| protein-group FDP, paired estimator | 0.76 / 1.36% | 1.35 / 0.74% | 🟡 on par | the two databases disagree for both tools |
+
+- FragPipe's search of co-isolated peptides (DDA+) finds 6,863 / 6,845 groups (paired FDP 0.99% on both) on these
+  files, 37% more than the default search of andes, which is 🔴 behind it. On PXD007683 it finds fewer than FragPipe's ordinary search
+  (9,120 against 9,759, one database).
+- The two tools compute purity differently, so the purity cut does not select the same scans.
+- Protein ratios of the two tools were not compared on this set.
 
 ## Identification confidence in the TMT study step: PEP cut against PEP weight
 

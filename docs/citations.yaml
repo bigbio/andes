@@ -64,3 +64,15 @@
   year: 2004
   journal: Journal of the Royal Statistical Society Series B
   doi: 10.1111/j.1467-9868.2004.00439.x
+- key: elkan2008_positive_unlabeled
+  authors: Elkan C, Noto K
+  title: Learning classifiers from only positive and unlabeled data
+  year: 2008
+  journal: Proceedings of the 14th ACM SIGKDD International Conference on Knowledge Discovery and Data Mining
+  doi: 10.1145/1401890.1401920
+- key: blanchard2010_novelty_detection
+  authors: Blanchard G, Lee G, Scott C
+  title: Semi-Supervised Novelty Detection
+  year: 2010
+  journal: Journal of Machine Learning Research
+  url: https://jmlr.org/papers/v11/blanchard10a.html

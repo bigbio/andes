@@ -303,13 +303,14 @@ impl NovoModel {
             }
             Ok(tensor.data)
         };
-        let mut cross = Vec::with_capacity(self.manifest.cross_layers);
-        for pair in self.cross_names.chunks_exact(2) {
-            let [k, v] = pair else {
-                return Err(Error::Inference(
-                    "the cross-attention names are not two per decoder layer".into(),
-                ));
-            };
+        let (pairs, rest) = self.cross_names.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err(Error::Inference(
+                "the cross-attention names are not two per decoder layer".into(),
+            ));
+        }
+        let mut cross = Vec::with_capacity(pairs.len());
+        for [k, v] in pairs {
             cross.push(Cross {
                 k: side(k)?,
                 v: side(v)?,
@@ -378,9 +379,9 @@ impl NovoModel {
         )?);
         inputs.push(NamedTensor::new("charge", vec![1], vec![charge as f32])?);
         inputs.push(NamedTensor::new("tokens", vec![1, n], as_float)?);
-        for (pair, side) in self.cross_names.chunks(2).zip(&spectrum.cross) {
-            inputs.push(NamedTensor::new(&pair[0], shape.clone(), side.k.clone())?);
-            inputs.push(NamedTensor::new(&pair[1], shape.clone(), side.v.clone())?);
+        for ([k, v], side) in self.cross_names.as_chunks::<2>().0.iter().zip(&spectrum.cross) {
+            inputs.push(NamedTensor::new(k, shape.clone(), side.k.clone())?);
+            inputs.push(NamedTensor::new(v, shape.clone(), side.v.clone())?);
         }
         let out = self.decoder.run(&inputs)?;
         let logp = pick(out, "logp")?;

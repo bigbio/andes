@@ -1,5 +1,5 @@
 {
- "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), TMT known ratios at c8b1982d and protein FDR on ProteoBench 2026-12-28.",
+ "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), TMT known ratios and match between runs at c8b1982d and protein FDR on ProteoBench 2026-12-28.",
  "summary": {
   "header": [
    "data",

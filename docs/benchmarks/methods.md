@@ -40,7 +40,7 @@ listed in [Known gaps](gaps.md).
 
 Identification counts and error rates (glyco excepted) and the ProteoBench rows were measured on
 2026-12-27 at `42142e22`; their protein groups and all Comet identification counts on 2026-12-28; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
-`0cfa03cc`, the known ratios of PXD007683 at `c8b1982d` (2026-12-28). A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
+`0cfa03cc`, the known ratios of PXD007683 and TMT match between runs at `c8b1982d` (2026-12-28). A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
 from the benchmark VM (8 threads) at `2051616b` (2026-10-23), those of UPS1 and timsTOF from a cluster
 node at `2ee76dd6` (2026-11-07 and 2026-11-09); they were not re-measured. PSM counts of Astral, TMT
 and phospho use the plain databases the Comet rows used. entrapment-estimated FDP and all other

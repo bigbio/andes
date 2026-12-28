@@ -4366,12 +4366,13 @@ tables of runs without `--mbr` stay 1.0).
     donor's library spectrum worse than identified scans do. The spectral angles of identified scans
     to the library spectrum of another run give the first distribution, those of the candidates the
     second; the candidates are read as a mixture of the first and an unknown rest. The share of the
-    first part is the largest that the candidates' upper tail allows (over cuts with at least 200
-    candidates, each ratio of the two tails at its one-sided 95 % bound), and `p_clean` is that
-    share times the ratio of the two densities at the candidate's angle, monotone in the angle
-    (isotonic) and at most 1. This is mixture proportion estimation from positive and unlabelled
-    data (Elkan and Noto, KDD 2008, doi:10.1145/1401890.1401920; Blanchard et al., JMLR 11:2973,
-    2010).
+    first part is estimated from the candidates' upper tail: the smallest, over cuts with at least 200
+    candidates (a quarter of them when there are fewer than 800), of the ratio of the two tails raised by 1.645 standard errors, so that the smallest
+    of many ratios is not pulled down by sampling noise. It is an estimate, not a confidence bound on
+    the share. `p_clean` is that share times the ratio of the two densities at the candidate's angle,
+    monotone in the angle (isotonic) and at most 1. This is mixture proportion estimation from
+    positive and unlabelled data (Elkan and Noto, KDD 2008, doi:10.1145/1401890.1401920; Blanchard et
+    al., JMLR 11:2973, 2010).
   - *Donor.* A misidentified donor matches its own spectrum in the next run as well as a right one, so
     the angle cannot show it. The decoy precursors that pass the donor gates are transferred with
     the same alignment, windows and competition for scans as the targets. A logistic model of the

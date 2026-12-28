@@ -40,7 +40,7 @@ def main() -> None:
     p.add_argument("--run", required=True, help="training output directory with model.pt")
     p.add_argument("--out", required=True, help="directory holding the exported graphs")
     args = p.parse_args()
-    saved = torch.load(Path(args.run) / "model.pt", map_location="cpu")
+    saved = torch.load(Path(args.run) / "model.pt", map_location="cpu", weights_only=True)
     net = model.Novo(model.Config(**saved["config"]))
     net.load_state_dict(saved["state"])
     net.eval()

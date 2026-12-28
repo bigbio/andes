@@ -7,7 +7,8 @@ this script reproduces the committed files byte for byte on the same torch relea
     python scripts/novo/fixture.py
 
 writes encoder.onnx, decoder.onnx, manifest.json and reference.json into
-crates/onnx-infer/fixtures/novo/.
+crates/onnx-infer/fixtures/novo/. `refcheck.py` builds the same kind of reference for a trained
+model, so both are read by the same Rust code.
 """
 
 import json
@@ -37,12 +38,12 @@ def small() -> model.Config:
     return model.Config(dim=32, heads=2, ff=64, enc_layers=1, dec_layers=1)
 
 
-def spectrum(g: torch.Generator) -> dict[str, torch.Tensor]:
-    """One peak list with no padding."""
+def spectrum(g: torch.Generator, peaks: int) -> dict[str, torch.Tensor]:
+    """One peak list of `peaks` peaks, with no padding."""
     return {
-        "mz": torch.rand(1, PEAKS, generator=g) * 1400 + 120,
-        "intensity": torch.rand(1, PEAKS, generator=g),
-        "pad": torch.zeros(1, PEAKS, dtype=torch.bool),
+        "mz": torch.rand(1, peaks, generator=g) * 1400 + 120,
+        "intensity": torch.rand(1, peaks, generator=g),
+        "pad": torch.zeros(1, peaks, dtype=torch.bool),
     }
 
 
@@ -57,25 +58,27 @@ def parts(logp: torch.Tensor, tokens: torch.Tensor) -> dict[str, float]:
     }
 
 
-def reference(net: model.Novo) -> dict:
+def reference(
+    net: model.Novo, cases: list[tuple[str, int]], peaks: int, seed: int
+) -> dict:
     """Score every case against its own spectrum and against the shared comparison spectrum."""
-    g = torch.Generator().manual_seed(SEED + 1)
-    against = spectrum(g)
-    cases = []
+    g = torch.Generator().manual_seed(seed + 1)
+    against = spectrum(g, peaks)
+    rows = []
     with torch.no_grad():
         other = net.encode(against["mz"], against["intensity"], against["pad"])
-        for proforma, charge in CASES:
+        for proforma, charge in cases:
             ids = vocab.tokenise(proforma)
             if ids is None:
-                raise ValueError(f"the fixture case {proforma} is not scoreable")
+                raise ValueError(f"the case {proforma} is not scoreable")
             tokens = torch.tensor([ids], dtype=torch.long)
-            own = spectrum(g)
+            own = spectrum(g, peaks)
             mass = torch.tensor([float(sum(ids) % 900 + 700)])
             chg = torch.tensor([charge])
             memory = net.encode(own["mz"], own["intensity"], own["pad"])
             mine = parts(net.decode(memory, own["pad"], mass, chg, tokens), tokens)
             theirs = parts(net.decode(other, against["pad"], mass, chg, tokens), tokens)
-            cases.append(
+            rows.append(
                 {
                     "proforma": proforma,
                     "tokens": ids,
@@ -93,7 +96,7 @@ def reference(net: model.Novo) -> dict:
             "mz": against["mz"][0].tolist(),
             "intensity": against["intensity"][0].tolist(),
         },
-        "cases": cases,
+        "cases": rows,
     }
 
 
@@ -102,7 +105,9 @@ def main() -> None:
     net = model.Novo(small())
     net.eval()
     manifest = export.export(net, OUT, CONFIDENCE)
-    (OUT / "reference.json").write_text(json.dumps(reference(net), indent=1) + "\n")
+    (OUT / "reference.json").write_text(
+        json.dumps(reference(net, CASES, PEAKS, SEED), indent=1) + "\n"
+    )
     print(
         json.dumps(
             {

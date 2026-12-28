@@ -405,12 +405,25 @@ pub(super) fn predictors(
     if let Some(p) = &predictors {
         log::info!(target: "predict", "{}", p.describe());
     }
-    let keep_peaks = cli.strategy.chemistry().is_some()
+    let needs = predictors.as_ref().is_some_and(|p| p.needs_peaks());
+    Ok((predictors, keeps_peaks(cli, needs)))
+}
+
+/// Whether the search keeps each spectrum's peak list after the chunk that scored it has been
+/// consumed. The de novo decoder reads the peaks again when the PIN is written, long after that
+/// chunk is gone, and it builds no predictor of its own, so `--predict novo` has to say so here or
+/// the peaks are released and the decoder has nothing to encode.
+pub(super) fn keeps_peaks(cli: &Cli, predictor_needs_peaks: bool) -> bool {
+    cli.strategy.chemistry().is_some()
         || cli.dia
         || cli.localize.is_some()
-        || predictors.as_ref().is_some_and(|p| p.needs_peaks());
-    Ok((predictors, keep_peaks))
+        || cli.predict_plan.novo
+        || predictor_needs_peaks
 }
+
+#[cfg(test)]
+#[path = "tests/peaks.rs"]
+mod tests;
 
 /// Searches each spectrum file in turn, stopping at the bench cap.
 pub(super) fn search_files<'a>(

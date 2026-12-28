@@ -85,6 +85,13 @@ fn populate(
     queues: &mut [TopNQueue],
     candidates: &[Candidate],
 ) -> Result<(), String> {
+    if queues.iter().any(|q| !q.is_empty()) && spectra.iter().all(|s| s.is_empty()) {
+        return Err(
+            "--predict novo: the run's spectra carry no peaks at the point the PIN is \
+                    written, so none of them can be encoded"
+                .into(),
+        );
+    }
     let masses: Vec<f64> = spectra
         .iter()
         .enumerate()

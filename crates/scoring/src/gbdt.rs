@@ -77,7 +77,10 @@ impl Tree {
         }
     }
 
-    fn validate(&self) -> Result<(), GbdtError> {
+    /// Checks that the nodes form a tree over a model's `n_features` features: the arrays have
+    /// one length, every split reads a feature the model has, and every child comes after its
+    /// parent and has no other.
+    fn validate(&self, n_features: u32) -> Result<(), GbdtError> {
         let n = self.feature.len();
         if n == 0 {
             return Err(GbdtError::Malformed("tree has zero nodes".into()));
@@ -92,9 +95,15 @@ impl Tree {
                 "tree SoA arrays have mismatched lengths".into(),
             ));
         }
+        let mut has_parent = vec![false; n];
         #[allow(clippy::needless_range_loop)]
         for node in 0..n {
-            if self.feature[node] >= 0 {
+            if let Ok(feature) = u32::try_from(self.feature[node]) {
+                if feature >= n_features {
+                    return Err(GbdtError::Malformed(format!(
+                        "node {node} splits on feature {feature}, but the model has {n_features}"
+                    )));
+                }
                 for child in [self.left[node], self.right[node]] {
                     if child < 0 || (child as usize) >= n {
                         return Err(GbdtError::Malformed(format!(
@@ -104,6 +113,11 @@ impl Tree {
                     if (child as usize) <= node {
                         return Err(GbdtError::Malformed(format!(
                             "internal node {node} child {child} is not strictly greater (non-preorder/cyclic)"
+                        )));
+                    }
+                    if std::mem::replace(&mut has_parent[child as usize], true) {
+                        return Err(GbdtError::Malformed(format!(
+                            "node {child} has two parents"
                         )));
                     }
                 }
@@ -268,13 +282,19 @@ struct PerfectTree {
 
 impl PerfectTree {
     fn from_packed(nodes: &[PackedNode]) -> Option<Self> {
-        fn depth(nodes: &[PackedNode], i: usize) -> u32 {
+        /// The depth of the tree below node `i`, or `limit + 1` when it is deeper than `limit`.
+        fn depth(nodes: &[PackedNode], i: usize, limit: u32) -> u32 {
             let n = &nodes[i];
             if n.feature < 0 {
                 0
+            } else if limit == 0 {
+                1
             } else {
-                1 + depth(nodes, n.left as usize)
-                    .max(depth(nodes, (n.right & !DEFAULT_LEFT_BIT) as usize))
+                1 + depth(nodes, n.left as usize, limit - 1).max(depth(
+                    nodes,
+                    (n.right & !DEFAULT_LEFT_BIT) as usize,
+                    limit - 1,
+                ))
             }
         }
         fn fill(t: &mut PerfectTree, nodes: &[PackedNode], slot: usize, node: usize, level: u32) {
@@ -300,7 +320,7 @@ impl PerfectTree {
                 fill(t, nodes, 2 * slot + 2, right, level + 1);
             }
         }
-        let d = depth(nodes, 0);
+        let d = depth(nodes, 0, PERFECT_MAX_DEPTH);
         if d > PERFECT_MAX_DEPTH {
             return None;
         }
@@ -629,7 +649,7 @@ impl GbdtPeakModel {
                 value,
                 default_left,
             };
-            tree.validate()?;
+            tree.validate(n_features)?;
             trees.push(tree);
         }
         let n_iso = checked_count(c.read_u32::<LittleEndian>()?, "n_iso", 10_000_000)?;
@@ -1326,5 +1346,26 @@ mod tests {
             ),
             "out-of-range child must be rejected at decode"
         );
+    }
+
+    #[test]
+    fn a_split_on_a_feature_the_model_does_not_have_is_rejected() {
+        let mut m = toy_model();
+        assert!(GbdtPeakModel::from_bytes(&m.to_bytes()).is_ok());
+        m.trees[0].feature[0] = 1;
+        assert!(matches!(
+            GbdtPeakModel::from_bytes(&m.to_bytes()),
+            Err(GbdtError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn a_node_with_two_parents_is_rejected() {
+        let mut m = toy_model();
+        m.trees[0].left[0] = 2;
+        assert!(matches!(
+            GbdtPeakModel::from_bytes(&m.to_bytes()),
+            Err(GbdtError::Malformed(_))
+        ));
     }
 }

@@ -4,29 +4,31 @@
 use std::collections::{BTreeSet, HashMap};
 
 use quant::lfq::{quantify, quantify_decoy, FeatureQuant, LfqParams, LfqTarget};
+use quant::ms1::Ms1RunIndex;
 use rayon::prelude::*;
 
 use super::{FeatureRow, Settings, Target, ISOTOPE_COVERAGE, MAX_ISOTOPES, MIN_ISOTOPES};
 use crate::glyco::matching;
 use crate::quant::run::RunMs1;
 
-pub(super) fn extracted_envelope(full: &[f64], offset: usize) -> Vec<f64> {
-    let tail = full.get(offset.min(full.len())..).unwrap_or(&[]);
-    if tail.is_empty() {
+/// The isotopes to trace: from the monoisotopic one up to `ISOTOPE_COVERAGE` of the `full`
+/// envelope, scaled to sum to 1.
+pub(super) fn extracted_envelope(full: &[f64]) -> Vec<f64> {
+    if full.is_empty() {
         return vec![1.0];
     }
-    let total: f64 = tail.iter().sum();
-    let mut k = tail.len();
+    let total: f64 = full.iter().sum();
+    let mut k = full.len();
     let mut cum = 0.0;
-    for (i, &v) in tail.iter().enumerate() {
+    for (i, &v) in full.iter().enumerate() {
         cum += v;
         if i + 1 >= MIN_ISOTOPES && cum >= ISOTOPE_COVERAGE * total {
             k = i + 1;
             break;
         }
     }
-    let k = k.clamp(MIN_ISOTOPES, MAX_ISOTOPES).min(tail.len());
-    let mut env: Vec<f64> = tail[..k].to_vec();
+    let k = k.clamp(MIN_ISOTOPES, MAX_ISOTOPES).min(full.len());
+    let mut env: Vec<f64> = full[..k].to_vec();
     let sum: f64 = env.iter().sum();
     if sum > 0.0 {
         for v in &mut env {
@@ -53,11 +55,7 @@ pub(super) fn measure(
     measure_with(targets, runs, settings, phase, measure_identified)
 }
 
-pub(super) fn measure_identified(
-    ms1: &quant::ms1::Ms1RunIndex,
-    t: &Target,
-    params: &LfqParams,
-) -> Measurement {
+pub(super) fn measure_identified(ms1: &Ms1RunIndex, t: &Target, params: &LfqParams) -> Measurement {
     let lfq = t.lfq_target();
     let params = LfqParams {
         n_isotopes: t.envelope.len(),
@@ -76,12 +74,43 @@ pub(super) fn measure_identified(
     }
 }
 
+/// The MS1 scans of a run, one series per FAIMS voltage.
+pub(super) struct Series(Vec<(Option<f32>, Ms1RunIndex)>);
+
+impl Series {
+    pub(super) fn load(run: &RunMs1<'_>) -> Result<Self, String> {
+        run.load_series().map(Self::new)
+    }
+
+    fn new(mut series: Vec<(Option<f32>, Ms1RunIndex)>) -> Self {
+        if let [(cv, whole)] = series.as_mut_slice() {
+            *cv = whole.faims_voltages().first().copied();
+        }
+        Self(series)
+    }
+
+    /// The scans that hold an ion seen at FAIMS voltage `cv`: the series of that voltage, or
+    /// the only one of the run unless its voltage is another. `None` when the run has several
+    /// and none is `cv`.
+    pub(super) fn at(&self, cv: Option<f32>) -> Option<&Ms1RunIndex> {
+        match self.0.as_slice() {
+            [(own, whole)] => (own.is_none() || cv.is_none() || *own == cv).then_some(whole),
+            several => several
+                .iter()
+                .find(|(own, _)| cv.is_some() && *own == cv)
+                .map(|(_, scans)| scans),
+        }
+    }
+}
+
+/// Measures every target in its run with `f`. The counts, returned and logged, leave out the
+/// decoy peptides.
 fn measure_with(
     targets: &[Target],
     runs: &[RunMs1<'_>],
     settings: &Settings,
     phase: &str,
-    f: impl Fn(&quant::ms1::Ms1RunIndex, &Target, &LfqParams) -> Measurement + Sync,
+    f: impl Fn(&Ms1RunIndex, &Target, &LfqParams) -> Measurement + Sync,
 ) -> Result<(usize, Vec<Measurement>), String> {
     let mut by_run: Vec<Vec<usize>> = vec![Vec::new(); runs.len()];
     for (i, t) in targets.iter().enumerate() {
@@ -94,19 +123,40 @@ fn measure_with(
             continue;
         }
         let t0 = std::time::Instant::now();
-        let ms1 = run.load().map_err(|e| format!("--glyco --lfq: {e}"))?;
+        let series = Series::load(run).map_err(|e| format!("--glyco --lfq: {e}"))?;
         let part: Vec<(usize, Measurement)> = by_run[ri]
             .par_iter()
-            .map(|&i| (i, f(&ms1, &targets[i], &settings.params)))
+            .map(|&i| {
+                let t = &targets[i];
+                let measured = series.at(t.faims_cv).map(|ms1| f(ms1, t, &settings.params));
+                (i, measured.unwrap_or_default())
+            })
             .collect();
-        let run_found = part.iter().filter(|(_, m)| m.feature.is_some()).count();
+        let no_series = by_run[ri]
+            .iter()
+            .filter(|&&i| !targets[i].identity_decoy && series.at(targets[i].faims_cv).is_none())
+            .count();
+        let run_found = part
+            .iter()
+            .filter(|(i, m)| m.feature.is_some() && !targets[*i].identity_decoy)
+            .count();
         found += run_found;
         log::info!(
             target: "glyco-quant",
-            "{phase} {}: {} features in {} targets, {:.2}s",
+            "{phase} {}: {} features in {} targets{}, {:.2}s",
             run.stem,
             run_found,
-            part.len(),
+            by_run[ri]
+                .iter()
+                .filter(|&&i| !targets[i].identity_decoy)
+                .count(),
+            if no_series > 0 {
+                format!(
+                    " ({no_series} not quantified: the run has no MS1 scans at their FAIMS voltage)"
+                )
+            } else {
+                String::new()
+            },
             t0.elapsed().as_secs_f64()
         );
         for (i, m) in part {
@@ -119,9 +169,10 @@ fn measure_with(
     ))
 }
 
+/// A donor's traces, to be looked for at the m/z of its glycopeptide and of the decoy twin.
 pub(super) struct MatchReferences {
     pub(super) target: matching::Reference,
-    pub(super) decoy: Option<matching::Reference>,
+    pub(super) decoy: matching::Reference,
 }
 
 pub(super) fn build_match_references(
@@ -141,32 +192,31 @@ pub(super) fn build_match_references(
         if ids.is_empty() {
             continue;
         }
-        let ms1 = runs[ri]
-            .load()
-            .map_err(|e| format!("--glyco --mbr match reference: {e}"))?;
+        let series =
+            Series::load(&runs[ri]).map_err(|e| format!("--glyco --mbr match reference: {e}"))?;
         for &id in ids {
             let row = &rows[id];
             let Some(f) = &row.feature else {
                 continue;
             };
             let t = &row.target;
-            let build = |mono_mz: f64| {
-                matching::Reference::build(
-                    &ms1,
-                    mono_mz,
-                    t.charge,
-                    t.envelope.len(),
-                    t.anchor_rt,
-                    t.window_s,
-                    f.rt_start,
-                    f.rt_stop,
-                    settings.params.tol,
-                )
-            };
-            let Some(target) = build(t.mono_mz) else {
+            let Some(ms1) = series.at(t.faims_cv) else {
                 continue;
             };
-            let decoy = build(t.mono_mz + settings.params.decoy_mz_shift);
+            let Some(target) = matching::Reference::build(
+                ms1,
+                t.mono_mz,
+                t.charge,
+                t.envelope.len(),
+                f.apex_rt,
+                t.window_s,
+                f.rt_start,
+                f.rt_stop,
+                settings.params.tol,
+            ) else {
+                continue;
+            };
+            let decoy = target.at(t.mono_mz + settings.params.decoy_mz_shift);
             refs.insert(id, MatchReferences { target, decoy });
         }
     }
@@ -181,35 +231,13 @@ pub(super) fn measure_transfers(
 ) -> Result<(usize, Vec<Measurement>), String> {
     measure_with(targets, runs, settings, "transferred", |ms1, t, params| {
         let reference = t.donor.and_then(|d| refs.get(&d));
-        let mut anchor = t.anchor_rt;
-        let mut window = t.window_s;
-        let mut decoy_anchor = anchor;
-        let mut decoy_window = window;
-        let mut match_score = None;
-        let mut decoy_match = None;
-        if let Some(r) = reference {
-            let predicted = r.target.window_start(t.anchor_rt);
-            if let Some(m) = matching::best_match(ms1, &r.target, predicted, t.search_s, params.tol)
-            {
-                anchor = 0.5 * (m.start_rt + m.stop_rt);
-                window = m.window_s;
-                match_score = Some(m.score);
-            }
-            if let Some(d) = &r.decoy {
-                let predicted = d.window_start(t.anchor_rt);
-                if let Some(m) = matching::best_match(ms1, d, predicted, t.search_s, params.tol) {
-                    decoy_anchor = 0.5 * (m.start_rt + m.stop_rt);
-                    decoy_window = m.window_s;
-                    decoy_match = Some(m.score);
-                }
-            }
-        }
-        if match_score.is_none() || decoy_match.is_none() {
-            match_score = None;
-            decoy_match = None;
-            anchor = t.anchor_rt;
-            window = t.window_s;
-        }
+        let best = |r: &matching::Reference| {
+            matching::best_match(ms1, r, r.window_start(t.anchor_rt), t.search_s, params.tol)
+        };
+        let matched = reference.and_then(|r| best(&r.target).zip(best(&r.decoy)));
+        let (anchor, window) = matched
+            .as_ref()
+            .map_or((t.anchor_rt, t.window_s), |(m, _)| peak_window(m));
         let lfq = LfqTarget {
             anchor_rt: anchor,
             ..t.lfq_target()
@@ -223,31 +251,33 @@ pub(super) fn measure_transfers(
         if let Some(f) = feature.as_mut() {
             f.area = mono_area(f, &t.envelope);
         }
-        let decoy = if match_score.is_some() {
-            let twin = LfqTarget {
-                mono_mz: t.mono_mz + params.decoy_mz_shift,
-                anchor_rt: decoy_anchor,
-                ..t.lfq_target()
-            };
-            quantify(
-                ms1,
-                &twin,
-                &LfqParams {
-                    n_isotopes: t.envelope.len(),
-                    rt_window_s: decoy_window,
-                    ..params.clone()
-                },
-            )
-        } else {
-            quantify_decoy(ms1, &lfq, &p)
+        let decoy = match &matched {
+            Some((_, twin)) => {
+                let (anchor_rt, rt_window_s) = peak_window(twin);
+                quantify(
+                    ms1,
+                    &LfqTarget {
+                        mono_mz: t.mono_mz + params.decoy_mz_shift,
+                        anchor_rt,
+                        ..t.lfq_target()
+                    },
+                    &LfqParams { rt_window_s, ..p },
+                )
+            }
+            None => quantify_decoy(ms1, &lfq, &p),
         };
         Measurement {
             feature,
             decoy,
-            match_score,
-            decoy_match,
+            match_score: matched.as_ref().map(|(m, _)| m.score),
+            decoy_match: matched.as_ref().map(|(_, m)| m.score),
         }
     })
+}
+
+/// The centre and half-width of the extraction window of a match.
+fn peak_window(m: &matching::Match) -> (f64, f64) {
+    (0.5 * (m.start_rt + m.stop_rt), m.window_s)
 }
 
 fn mono_area(f: &FeatureQuant, envelope: &[f64]) -> f64 {

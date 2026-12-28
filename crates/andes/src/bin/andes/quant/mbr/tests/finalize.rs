@@ -747,7 +747,8 @@ fn reference(
                         v.ms2_rows[0] += 1;
                         v.ms2_supported[0] += usize::from(m.supports());
                     }
-                    let t = match (accepted(q), supported) {
+                    let ok = accepted(q);
+                    let t = match (ok, supported) {
                         (true, true) => {
                             v.transfer_ms2 += 1;
                             EvidenceType::TransferMs2
@@ -755,7 +756,7 @@ fn reference(
                         (true, false) => EvidenceType::TransferMs1,
                         (false, _) => EvidenceType::BelowThreshold,
                     };
-                    (t, q, q)
+                    (t, q, q.filter(|_| ok))
                 }
                 Role::PseudoTransfer => {
                     let q = scored[i].and_then(|(fam, s)| fdr.pseudo_q(r.precursor, fam, s));
@@ -1548,7 +1549,7 @@ fn identified_quality_q_separates_clean_from_wrong_and_interfered_peaks() {
     assert_eq!(s.identified_no_features, 0);
     for f in s.features.iter().filter(|f| f.run == 1) {
         if f.evidence_type == EvidenceType::BelowThreshold {
-            assert_eq!(f.quant_q, f.transfer_q);
+            assert_eq!(f.quant_q, None, "{f:?}");
         } else {
             assert!(f.quant_q.is_some_and(|q| (0.0..=1.0).contains(&q)));
             assert!(f.quant_q >= f.transfer_q, "{f:?}");
@@ -1565,6 +1566,23 @@ fn identified_quality_q_separates_clean_from_wrong_and_interfered_peaks() {
         } else {
             assert_eq!(r.measurement_q, None, "{r:?}");
         }
+    }
+}
+
+#[test]
+fn a_rejected_transfer_has_no_quant_q_that_a_cut_could_keep() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mbr, val) = mbr_paths(&dir.path().join("x"));
+    let runs = extract_with_identified_decoys();
+    finalize(&stems(), &library(), &runs, 0.01, None, 7, &mbr, &val).unwrap();
+    let rows = output::mbr::read_mbr_parquet(&mbr).unwrap();
+    let rejected: Vec<_> = rows
+        .iter()
+        .filter(|r| r.evidence_type == "below_threshold")
+        .collect();
+    assert!(rejected.iter().any(|r| r.transfer_q.is_some()));
+    for r in rejected {
+        assert_eq!(r.quant_q, None, "{r:?}");
     }
 }
 

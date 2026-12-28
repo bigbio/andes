@@ -2,7 +2,7 @@
 //! the units each one needs, the files it writes (its marker below `.done` among them) and the
 //! threads and memory of its first attempt, so a pipeline can schedule the plan unit by unit.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use model::modification::{spec, ModLocation, ResidueSpec};
@@ -327,6 +327,54 @@ fn unit(
     }
 }
 
+/// The TMT studies whose runs were searched with more than one isobaric kit, each an error that
+/// names the files of every kit. A study is one list of channels: a whole group in `pooled` mode,
+/// one project in `dataset` mode, which quantifies each project by itself.
+pub(super) fn check_kits(runs: &[PlannedRun], fdr: FdrMode) -> Vec<String> {
+    let mut studies: BTreeMap<&str, BTreeMap<&str, Vec<String>>> = BTreeMap::new();
+    for r in runs.iter().filter(|r| r.kind == Kind::Tmt) {
+        let Some(plex) = flag_value(r, "--tmt") else {
+            continue;
+        };
+        let study = match fdr {
+            FdrMode::Pooled => &r.group,
+            FdrMode::Dataset => &r.project,
+        };
+        let file = r.file.file_name().unwrap_or(r.file.as_os_str());
+        let files = studies.entry(study).or_default().entry(plex).or_default();
+        files.push(file.to_string_lossy().into_owned());
+    }
+    let mut errors = Vec::new();
+    for (study, kits) in studies.iter().filter(|(_, kits)| kits.len() > 1) {
+        let list: Vec<String> = kits
+            .iter()
+            .map(|(plex, files)| format!("{plex}: {}", crate::tag::some_of(files)))
+            .collect();
+        let plexes: Vec<(&str, quant::Plex)> = kits
+            .keys()
+            .filter_map(|name| Some((*name, crate::cli::parse_plex(name).ok()?)))
+            .collect();
+        let tags: BTreeSet<&str> = plexes
+            .iter()
+            .map(|(_, p)| crate::search::isobaric_label_of_plex(*p).tag().0)
+            .collect();
+        let largest = plexes.iter().max_by_key(|(_, p)| p.n_channels());
+        let advice = match largest {
+            Some((plex, _)) if tags.len() == 1 => format!(
+                "set quant.tmt: {plex} in the config, the kit that holds the channels of all"
+            ),
+            _ => "their tags differ, so plan the runs of each kit as their own cohort".to_string(),
+        };
+        errors.push(format!(
+            "{study}: its runs are quantified together with the channels of one kit, but their \
+             label columns need {} ({}); {advice}",
+            kits.len(),
+            list.join("; ")
+        ));
+    }
+    errors
+}
+
 /// The value after `flag` in a run's search flags.
 fn flag_value<'a>(r: &'a PlannedRun, flag: &str) -> Option<&'a str> {
     let i = r.args.iter().position(|a| a == flag)?;
@@ -416,6 +464,40 @@ fn stage_mods(runs: &[&PlannedRun]) -> Vec<String> {
         args.extend(["--variable-mods".to_string(), variable.join(", ")]);
     }
     args
+}
+
+/// The fixed terminal modifications that [`stage_mods`] leaves out of a group's last stage because
+/// the config gives them by mass and some run has a fixed list of its own, one warning per group.
+/// The stage then has nothing to tell a terminal tag from a modification of the first residue.
+pub(super) fn left_out_mods(plan: &Plan) -> Vec<String> {
+    let terminal = |label: &&String| {
+        let by_mass = spec::parse_mod_list(label, true).is_err();
+        let mut sites = mod_sites(label).into_iter();
+        by_mass && sites.any(|(_, at)| at != ModLocation::Anywhere)
+    };
+    let mut warnings = Vec::new();
+    for g in plan.groups.iter().filter(|g| g.kind != Kind::Xl) {
+        let runs = evidence_runs(plan, g);
+        if !runs.iter().any(|r| flag_value(r, "--fixed-mods").is_some()) {
+            continue;
+        }
+        let left_out: BTreeSet<&str> = runs
+            .iter()
+            .flat_map(|r| r.mods.fixed.iter().filter(terminal))
+            .map(String::as_str)
+            .collect();
+        if !left_out.is_empty() {
+            let left_out: Vec<&str> = left_out.into_iter().collect();
+            warnings.push(format!(
+                "group {}: its last stage does not get the fixed {}, which the config gives by \
+                 mass while a project has its own fixed list; an annotated modification on the \
+                 first residue is then not recognised. Give the modification by name",
+                g.name,
+                left_out.join(", ")
+            ));
+        }
+    }
+    warnings
 }
 
 fn mod_sites(label: &str) -> Vec<(ResidueSpec, ModLocation)> {

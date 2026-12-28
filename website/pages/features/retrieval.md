@@ -34,7 +34,7 @@ flowchart LR
 ![Search time and memory before and after retrieval](../figures/retrieval.svg)
 
 - Phospho (PXD007653): 164 s instead of 99 minutes.
-- Astral: +22% PSMs at an equal true FDP with the retrieval design.
+- Astral: +22% PSMs at an equal entrapment-estimated FDP with the retrieval design.
 - Glyco: only candidates carrying an N-X-S/T sequon are held in memory (3.2 of 28.0 million), so
   the run peaks at 4.5 GB with output identical to the earlier in-RAM path (20.0 GB).
 

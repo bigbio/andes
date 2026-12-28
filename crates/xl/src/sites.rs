@@ -7,6 +7,10 @@ pub struct LinkSite {
     pub c_term: bool,
 }
 
+/// The link sites of a peptide of `residues` for one linker `end`, by position. The side chain of
+/// the first residue stands for the terminus it sits on too, as their fragments are the same,
+/// unless it is a secondary site of the end (`LinkEnd::is_secondary`), which scores below the
+/// terminus.
 pub fn link_sites(
     residues: &[u8],
     modified: &[bool],
@@ -32,7 +36,9 @@ pub fn link_sites(
     if (end.peptide_n_term || (end.protein_n_term && is_protein_n_term))
         && n > 0
         && !modified.first().copied().unwrap_or(false)
-        && out.first().is_none_or(|s| s.pos != 0)
+        && out
+            .first()
+            .is_none_or(|s| s.pos != 0 || end.is_secondary(residues[0]))
     {
         out.insert(
             0,
@@ -82,6 +88,24 @@ mod tests {
         assert_eq!(sites(b"MAKR", true, false), vec![(0, true), (2, false)]);
         assert_eq!(sites(b"MAKR", false, false), vec![(2, false)]);
         assert_eq!(sites(b"KAR", true, false), vec![(0, false)]);
+    }
+
+    #[test]
+    fn a_protein_n_terminus_on_a_serine_is_a_site_next_to_its_side_chain() {
+        let end = LinkEnd {
+            residues: b"KSTY".to_vec(),
+            protein_n_term: true,
+            ..LinkEnd::default()
+        };
+        let s = |seq: &[u8], nterm: bool| -> Vec<(usize, bool)> {
+            link_sites(seq, &vec![false; seq.len()], nterm, false, &end)
+                .into_iter()
+                .map(|s| (s.pos, s.n_term))
+                .collect()
+        };
+        assert_eq!(s(b"SAKR", true), vec![(0, true), (0, false), (2, false)]);
+        assert_eq!(s(b"SAKR", false), vec![(0, false), (2, false)]);
+        assert_eq!(s(b"KAKR", true), vec![(0, false), (2, false)]);
     }
 
     #[test]

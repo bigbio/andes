@@ -14,28 +14,32 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use model::mass::PROTON;
+use model::scan::ScanContext;
 use model::spectrum::Spectrum;
 use model::IsomerClass;
 use output::features::{FeatureRecord, MbrColumns};
 use output::{LfqRow, PercolatorPsm, QuantId, TmtRow};
 use quant::isobaric::{reporter_noise, signal_to_noise, Plex};
 use quant::lfq::{feature_score, LfqTarget};
+use quant::ms1::Ms1RunIndex;
 use quant::tdc::picked_qvalues;
 use quant::unmix::{unmix_run, ScanInput, Strength, UnmixRun};
 use search::candidates::Candidate;
 use search::index::SearchIndex;
 use search::psm::TopNQueue;
 
+use crate::quant::tmt::mbr::TransferRow;
 pub(crate) use artifacts::quant_weight;
-use artifacts::{write_feature_outputs, write_run_artifacts};
-use collect::GateCounts;
+use artifacts::{spec_key, write_feature_outputs, write_run_artifacts};
+use collect::{GateCounts, RunCapture};
 pub(crate) use collect::{QuantCollector, RunMs1, RunScans, TmtMbrInput};
 use hits::{
     base_record, is_confident, modifications_of, peptidoform_of, proteins_of, quant_id,
     select_hits, select_rank1, sole_protein, Hit,
 };
 pub(crate) use labels::LabelSettings;
-use lfq::{competition_pairs, faims_groups, group_of, lfq_target, max_apex_of, quantify_targets};
+pub(crate) use lfq::faims_groups;
+use lfq::{competition_pairs, group_of, lfq_target, max_apex_of, quantify_targets};
 use ms1::Ms1Cache;
 pub(crate) use scans::{check_unique_stems, check_unique_xl_stems, run_stem};
 use scans::{covers_reporters, isolation_window_record, median_f32, native_id, survey_scan};
@@ -122,17 +126,31 @@ fn quantify_label(
     }
     let ratios = labels::protein_ratios(
         &rows,
-        |seq| {
-            let pg = groups?;
-            match pg.inf.group_at(seq, pg.max_q) {
-                output::protein::inference::GroupAt::Group { group, .. } => {
-                    Some((group.accessions.join(";"), group.lead.clone()))
-                }
-                _ => None,
-            }
-        },
+        |seq| labels::protein_of(groups, seq),
         labels::MIN_RATIO_COUNT,
     );
+    if let Some(pg) = groups {
+        let left_out: HashSet<&str> = rows
+            .iter()
+            .filter(|r| r.log2_ratio.is_some())
+            .filter(|r| {
+                matches!(
+                    labels::protein_of(groups, &r.sequence),
+                    labels::ProteinOf::Neither
+                )
+            })
+            .map(|r| r.peptide.as_str())
+            .collect();
+        if !left_out.is_empty() {
+            log::info!(
+                target: "quant",
+                "{} peptides with a label ratio are in no protein group at protein q<={} and count \
+                 for no protein ratio",
+                left_out.len(),
+                pg.max_q
+            );
+        }
+    }
     let ppath = dir.join(format!("{stem}.label_proteins.tsv"));
     std::fs::write(&ppath, labels::protein_ratio_tsv(&ratios))
         .map_err(|e| format!("write {}: {e}", ppath.display()))?;
@@ -286,8 +304,8 @@ fn quantify_tmt(
     let mut rows: Vec<TmtRow> = Vec::new();
     let (mut no_scan, mut out_of_range) = (0usize, 0usize);
     let mut gated = GateCounts::default();
-    let mut with_noise = 0usize;
     let mut unmix_strengths: Vec<(String, f64)> = Vec::new();
+    let mut unmix_fits: Vec<UnmixRun> = Vec::new();
     for (run_idx, run) in collector.runs.iter().enumerate() {
         let ms1 = run
             .ms1
@@ -331,51 +349,26 @@ fn quantify_tmt(
                 out_of_range += 1;
                 continue;
             }
-            let purity = ms1.as_ref().and_then(|ms1| {
-                let rt = spec.rt_seconds?;
-                let scan = survey_scan(ms1, context, rt)?;
-                let lo = spec.isolation_lower_offset?;
-                let hi = spec.isolation_upper_offset?;
-                let pmz = hit.psm.precursor_mz_override.unwrap_or(spec.precursor_mz);
-                quant::precursor_purity(
-                    ms1.peaks(scan),
-                    pmz,
-                    spec.isolation_target_mz,
-                    hit.psm.charge_used,
-                    lo,
-                    hi,
-                    PURITY_ISOTOPE_PPM,
-                )
-            });
+            let scans = RunView {
+                collector,
+                run,
+                ms1: ms1.as_ref(),
+            };
+            let z = hit.psm.charge_used;
+            let pmz = hit.psm.precursor_mz_override.unwrap_or(spec.precursor_mz);
+            let purity = scans.purity(spec, pmz, z);
             let corrected = match &s.correction {
                 Some(m) => m.correct(&raw),
                 None => raw.clone(),
             };
             let sn = noise.map(|n| signal_to_noise(&corrected, &n));
-            with_noise += usize::from(sn.is_some());
             let sn_sum = sn.as_ref().map(|v| v.iter().sum::<f32>());
             let passes = gated.check(s, purity, sn_sum);
             if s.unmix.is_some() {
-                let z = hit.psm.charge_used.max(1);
-                let window = ms1.as_ref().and_then(|ms1| {
-                    isolation_window_record(
-                        ms1,
-                        context,
-                        spec,
-                        hit.cand.peptide.mass() / z as f64 + PROTON,
-                        z,
-                    )
-                });
-                unmix_inputs.push(ScanInput {
-                    charge: z,
-                    reporters: corrected.clone(),
-                    pic: collector
-                        .ms2_pic
-                        .get(hit.spec_idx)
-                        .map_or(0.0, |&v| v as f64),
-                    window,
-                    protein: sole_protein(hit, candidates),
-                });
+                let mono_mz = hit.cand.peptide.mass() / f64::from(z.max(1)) + PROTON;
+                let mut input = scans.unmix_input(hit.spec_idx, spec, mono_mz, z, &corrected);
+                input.protein = sole_protein(hit, candidates);
+                unmix_inputs.push(input);
             }
             rows.push(TmtRow {
                 id: quant_id(hit, run, spec, candidates, index),
@@ -397,54 +390,21 @@ fn quantify_tmt(
             });
         }
         if let Some(strength) = s.unmix {
-            let UnmixRun {
-                model,
-                strength: applied,
-                scans: unmixed,
-            } = unmix_run(&unmix_inputs, strength);
-            unmix_strengths.push((run.stem.clone(), applied));
-            match &model {
-                Some(m) => {
-                    let fractions: Vec<f32> =
-                        unmixed.iter().flatten().map(|u| u.interference).collect();
-                    log::info!(
-                        target: "quant",
-                        "{}: interference model on {} scans (precursor yield {:.3}/{:.3}/{:.3} \
-                         at charge <=2/3/>=4, co-isolated {:.3}, hidden {:.3}, R2(log) {:.2}); \
-                         {} scans unmixed, median interference {:.2}, strength {:.2}",
-                        run.stem,
-                        m.n,
-                        m.precursor[0],
-                        m.precursor[1],
-                        m.precursor[2],
-                        m.co_isolated,
-                        m.hidden,
-                        m.r2_log,
-                        fractions.len(),
-                        median_f32(&fractions),
-                        applied
-                    );
-                }
-                None => log::warn!(
-                    target: "quant",
-                    "{}: too few scans with an isolation-window record and \
-                     reporter ions to fit the interference model ({} scans, {} needed); \
-                     its unmix_ columns are empty",
-                    run.stem,
-                    unmix_inputs.len(),
-                    quant::unmix::MIN_FIT_SCANS
-                ),
-            }
+            let mut fit = unmix_run(&unmix_inputs, strength);
+            unmix_strengths.push((run.stem.clone(), fit.strength));
+            log_unmix(&run.stem, &fit, unmix_inputs.len());
+            let unmixed = std::mem::take(&mut fit.scans);
             for (row, u) in rows[run_start..].iter_mut().zip(unmixed) {
                 if let Some(u) = u {
                     row.interference = Some(u.interference);
                     row.unmixed = Some(u.reporters);
                 }
             }
+            unmix_fits.push(fit);
         }
     }
     if s.tmt_mbr {
-        tmt_transfers(q, plex, &mut rows)?;
+        tmt_transfers(q, plex, &unmix_fits, &mut rows)?;
     }
     summary.columns = plex.channels().iter().map(|c| c.name.to_string()).collect();
     for r in rows.iter().filter(|r| r.quant_gate_passed) {
@@ -499,7 +459,7 @@ fn quantify_tmt(
         },
         gated.describe(s)
     );
-    if with_noise == 0 && s.min_sn > 0.0 && !rows.is_empty() {
+    if s.min_sn > 0.0 && !rows.is_empty() && rows.iter().all(|r| r.sn.is_none()) {
         log::warn!(
             target: "quant",
             "no reporter scan carries noise values (mzML converted without \
@@ -511,10 +471,104 @@ fn quantify_tmt(
     Ok(())
 }
 
-/// TMT reporter transfers between runs (`--mbr` with `--tmt`), appended to `rows`.
-fn tmt_transfers(q: &QuantInputs<'_>, plex: Plex, rows: &mut Vec<TmtRow>) -> Result<(), String> {
+/// One run's spectra with what else was read of them, for the values of a reporter row that come
+/// from the isolation window.
+#[derive(Clone, Copy)]
+struct RunView<'a> {
+    collector: &'a QuantCollector,
+    run: &'a RunCapture,
+    ms1: Option<&'a Ms1RunIndex>,
+}
+
+impl RunView<'_> {
+    fn context(&self, spec: &Spectrum) -> Option<&ScanContext> {
+        self.run.contexts.get(native_id(self.run, &spec.title))
+    }
+
+    /// The purity of a precursor of `charge` at `mz` in the scan's isolation window.
+    fn purity(&self, spec: &Spectrum, mz: f64, charge: u8) -> Option<f32> {
+        let ms1 = self.ms1?;
+        let survey = survey_scan(ms1, self.context(spec), spec.rt_seconds?)?;
+        quant::precursor_purity(
+            ms1.peaks(survey),
+            mz,
+            spec.isolation_target_mz,
+            charge,
+            spec.isolation_lower_offset?,
+            spec.isolation_upper_offset?,
+            PURITY_ISOTOPE_PPM,
+        )
+    }
+
+    /// The scan as the interference model reads it, for a precursor of `charge` whose calculated
+    /// m/z is `mono_mz`, without its protein.
+    fn unmix_input(
+        &self,
+        spec_idx: usize,
+        spec: &Spectrum,
+        mono_mz: f64,
+        charge: u8,
+        corrected: &[f32],
+    ) -> ScanInput {
+        let charge = charge.max(1);
+        ScanInput {
+            charge,
+            reporters: corrected.to_vec(),
+            pic: self
+                .collector
+                .ms2_pic
+                .get(spec_idx)
+                .map_or(0.0, |&v| f64::from(v)),
+            window: self.ms1.and_then(|ms1| {
+                isolation_window_record(ms1, self.context(spec), spec, mono_mz, charge)
+            }),
+            protein: None,
+        }
+    }
+}
+
+/// Logs the interference model of a run fitted on `n_scans` scans, or that there is none.
+fn log_unmix(run: &str, fit: &UnmixRun, n_scans: usize) {
+    let Some(m) = &fit.model else {
+        log::warn!(
+            target: "quant",
+            "{run}: too few scans with an isolation-window record and reporter ions to fit the \
+             interference model ({n_scans} scans, {} needed); its unmix_ columns are empty",
+            quant::unmix::MIN_FIT_SCANS
+        );
+        return;
+    };
+    let fractions: Vec<f32> = fit.scans.iter().flatten().map(|u| u.interference).collect();
+    log::info!(
+        target: "quant",
+        "{run}: interference model on {} scans (precursor yield {:.3}/{:.3}/{:.3} at charge \
+         <=2/3/>=4, co-isolated {:.3}, hidden {:.3}, R2(log) {:.2}); {} scans unmixed, median \
+         interference {:.2}, strength {:.2}",
+        m.n,
+        m.precursor[0],
+        m.precursor[1],
+        m.precursor[2],
+        m.co_isolated,
+        m.hidden,
+        m.r2_log,
+        fractions.len(),
+        median_f32(&fractions),
+        fit.strength
+    );
+}
+
+/// TMT reporter transfers between runs (`--mbr` with `--tmt`), appended to `rows`. An accepted
+/// transfer passes the same purity and signal-to-noise gate as an identified row, and its
+/// interference comes from its run's model in `unmix_fits` (one per run, none without unmixing).
+fn tmt_transfers(
+    q: &QuantInputs<'_>,
+    plex: Plex,
+    unmix_fits: &[UnmixRun],
+    rows: &mut Vec<TmtRow>,
+) -> Result<(), String> {
     let QuantInputs {
         collector,
+        spectra,
         rescore,
         mbr,
         ..
@@ -538,9 +592,58 @@ fn tmt_transfers(q: &QuantInputs<'_>, plex: Plex, rows: &mut Vec<TmtRow>) -> Res
     let stems: Vec<String> = collector.runs.iter().map(|r| r.stem.clone()).collect();
     let make = || crate::quant::rescore_scores(targets, input.decoys, input.source);
     let (transfers, outcome) = crate::quant::tmt::mbr::run(quant_dir, &stems, &make, &params)?;
+    let mut gated = GateCounts::default();
+    for (file_idx, run) in collector.runs.iter().enumerate() {
+        let of_run: Vec<&TransferRow> = transfers.iter().filter(|t| t.run == run.stem).collect();
+        if of_run.is_empty() {
+            continue;
+        }
+        let ms1 = run
+            .ms1
+            .as_ref()
+            .map(Ms1Cache::load)
+            .transpose()
+            .map_err(|e| format!("load MS1 scans for {}: {e}", run.stem))?;
+        let scans = RunView {
+            collector,
+            run,
+            ms1: ms1.as_ref(),
+        };
+        let mut by_key: HashMap<String, usize> = HashMap::new();
+        for i in run.span.clone() {
+            by_key.entry(spec_key(&spectra[i])).or_insert(i);
+        }
+        for t in of_run {
+            let spec_idx = *by_key.get(&t.spec_key).ok_or_else(|| {
+                format!(
+                    "internal: {}: no spectrum of the transfer {}",
+                    run.stem, t.spec_key
+                )
+            })?;
+            let spec = &spectra[spec_idx];
+            let mut row = transfer_row(t, file_idx, s.tmt_level);
+            row.purity = scans.purity(spec, t.precursor_mz, t.charge);
+            row.sn = scans
+                .context(spec)
+                .and_then(|c| c.noise.as_ref())
+                .map(|n| signal_to_noise(&t.corrected, &reporter_noise(n, plex)));
+            if let Some(fit) = unmix_fits.get(file_idx) {
+                let input = scans.unmix_input(spec_idx, spec, t.calc_mz, t.charge, &t.corrected);
+                if let Some(u) = fit.unmix(&input) {
+                    row.interference = Some(u.interference);
+                    row.unmixed = Some(u.reporters);
+                }
+            }
+            if t.accepted && gated.check(s, row.purity, row.sn_sum()) {
+                row.quant_gate_passed = true;
+                row.quant_weight = quant_weight(row.purity, Some(f64::from(t.info.p_wrong)));
+            }
+            rows.push(row);
+        }
+    }
     log::info!(
         target: "quant",
-        "--mbr transferred {} reporter rows, {} at quant_q<={}{}",
+        "--mbr transferred {} reporter rows, {} at quant_q<={}{}{}",
         outcome.candidates,
         outcome.accepted,
         input.accept_q,
@@ -548,53 +651,47 @@ fn tmt_transfers(q: &QuantInputs<'_>, plex: Plex, rows: &mut Vec<TmtRow>) -> Res
             ""
         } else {
             " (no risk model could be fitted: none accepted)"
-        }
+        },
+        gated.describe(s)
     );
-    for t in transfers {
-        let (sequence, modifications) = crate::quant::parse_peptidoform(&t.peptidoform);
-        let file_idx = collector
-            .runs
-            .iter()
-            .position(|r| r.stem == t.run)
-            .unwrap_or(0);
-        rows.push(TmtRow {
-            id: QuantId {
-                file_idx,
-                run: t.run.clone(),
-                spec_id: t.spec_key.clone(),
-                scan: t.scan,
-                rt_seconds: Some(t.rt),
-                sequence,
-                peptidoform: t.peptidoform.clone(),
-                modifications,
-                charge: t.charge,
-                proteins: t.proteins.clone(),
-                is_decoy: false,
-                calculated_mz: t.calc_mz,
-                observed_mz: t.precursor_mz,
-                q_value: None,
-                pep: None,
-                missed_cleavages: None,
-                psm_index: -1,
-            },
-            quant_scan_id: t.native_id.clone(),
-            quant_ms_level: s.tmt_level,
-            purity: t.purity,
-            raw: t.raw.clone(),
-            corrected: t.corrected.clone(),
-            sn: None,
-            quant_weight: if t.accepted {
-                quant_weight(t.purity, Some(f64::from(t.info.p_wrong)))
-            } else {
-                0.0
-            },
-            quant_gate_passed: t.accepted,
-            interference: None,
-            unmixed: None,
-            transfer: Some(t.info.clone()),
-        });
-    }
     Ok(())
+}
+
+/// The reporter row of a transfer into the run `file_idx`, not yet through the gate.
+fn transfer_row(t: &TransferRow, file_idx: usize, quant_ms_level: u8) -> TmtRow {
+    let (sequence, modifications) = crate::quant::parse_peptidoform(&t.peptidoform);
+    TmtRow {
+        id: QuantId {
+            file_idx,
+            run: t.run.clone(),
+            spec_id: t.spec_key.clone(),
+            scan: t.scan,
+            rt_seconds: Some(t.rt),
+            sequence,
+            peptidoform: t.peptidoform.clone(),
+            modifications,
+            charge: t.charge,
+            proteins: t.proteins.clone(),
+            is_decoy: false,
+            calculated_mz: t.calc_mz,
+            observed_mz: t.precursor_mz,
+            q_value: None,
+            pep: None,
+            missed_cleavages: None,
+            psm_index: -1,
+        },
+        quant_scan_id: t.native_id.clone(),
+        quant_ms_level,
+        purity: None,
+        raw: t.raw.clone(),
+        corrected: t.corrected.clone(),
+        sn: None,
+        quant_weight: 0.0,
+        quant_gate_passed: false,
+        interference: None,
+        unmixed: None,
+        transfer: Some(t.info.clone()),
+    }
 }
 
 /// One feature record per TMT row that is written (transfers only when their gate passed).

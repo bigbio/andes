@@ -26,13 +26,18 @@ pub(crate) fn quant_weight(purity: Option<f32>, pep: Option<f64>) -> f32 {
     purity.unwrap_or(1.0).clamp(0.0, 1.0).powi(2) * right as f32
 }
 
-pub(super) fn reduced_ms2(spec: &Spectrum) -> Ms2Scan {
+/// The key of a spectrum in the run's MS2 table: its title and scan number, which the SpecIds of
+/// its PSMs start with.
+pub(super) fn spec_key(spec: &Spectrum) -> String {
     let scan = spec.scan.unwrap_or(0);
-    let base = if spec.title.is_empty() {
-        format!("scan={scan}")
+    if spec.title.is_empty() {
+        format!("scan={scan}_{scan}")
     } else {
-        spec.title.clone()
-    };
+        format!("{}_{scan}", spec.title)
+    }
+}
+
+pub(super) fn reduced_ms2(spec: &Spectrum) -> Ms2Scan {
     let mut peaks: Vec<(f32, f32)> = spec
         .peaks
         .iter()
@@ -56,7 +61,7 @@ pub(super) fn reduced_ms2(spec: &Spectrum) -> Ms2Scan {
     };
     Ms2Scan {
         native_id: spec.title.clone(),
-        spec_key: format!("{base}_{scan}"),
+        spec_key: spec_key(spec),
         rt: spec.rt_seconds.unwrap_or(f64::NAN),
         precursor_mz: spec.precursor_mz,
         charge: spec

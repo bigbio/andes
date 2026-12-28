@@ -4,10 +4,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use crate::pread::ReadAt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-
-static TEXT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn append_record(out: &mut Vec<u8>, psm_id: &str, peptide: &str, proteins: &str) {
     out.extend_from_slice(psm_id.as_bytes());
@@ -110,11 +107,10 @@ impl Texts {
         let Data::Ram(v) = &self.data else {
             return Ok(());
         };
-        let k = TEXT_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = budget
-            .spill_dir()
-            .join(format!("rescore-{}-{}.txt", std::process::id(), k));
-        let res = std::fs::write(&path, v).and_then(|()| File::open(&path));
+        let (path, mut written) = budget.spill_file("txt")?;
+        let res = written.write_all(v);
+        drop(written);
+        let res = res.and_then(|()| File::open(&path));
         let file = match res {
             Ok(f) => f,
             Err(e) => {
@@ -265,14 +261,7 @@ impl TextsBuilder {
             if self.ram.grow(&self.budget, n, self.budget.total() / 2) {
                 v.extend_from_slice(record);
             } else {
-                let k = TEXT_COUNTER.fetch_add(1, Ordering::Relaxed);
-                let path = self.budget.spill_dir().join(format!(
-                    "rescore-{}-{}.txt",
-                    std::process::id(),
-                    k
-                ));
-                let file = File::create(&path)
-                    .map_err(|e| format!("create spill file {}: {e}", path.display()))?;
+                let (path, file) = self.budget.spill_file("txt")?;
                 let mut w = BufWriter::with_capacity(1 << 20, file);
                 let res = w.write_all(v);
                 self.sink = Sink::Spill(path.clone(), w);
@@ -357,6 +346,36 @@ mod tests {
             b.push_record(&rec).unwrap();
         }
         b.finish().unwrap()
+    }
+
+    /// Files another process with this process id left in the same spill directory.
+    fn files_of_a_twin(dir: &std::path::Path, kinds: &[&str]) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        for k in 0..64 {
+            for kind in kinds {
+                let path = dir.join(format!("rescore-{}-{k}.{kind}", std::process::id()));
+                std::fs::write(&path, "twin").unwrap();
+                files.push(path);
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn spill_files_of_another_process_are_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let twin = files_of_a_twin(dir.path(), &["txt"]);
+        let pushed = texts(0, dir.path(), 5);
+        let budget = Budget::new(1 << 30, dir.path());
+        let mut later = texts(1 << 30, dir.path(), 5);
+        later.spill(&budget).unwrap();
+        assert!(pushed.is_spilled() && later.is_spilled());
+        assert_eq!(later.get(4).unwrap().psm_id, "psm4");
+        drop((pushed, later));
+        for path in twin {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            assert_eq!(text, "twin", "{}", path.display());
+        }
     }
 
     #[test]

@@ -152,7 +152,7 @@ def train(args: argparse.Namespace) -> dict:
     step, history, epoch = 0, [], 0
     saved = out / "model.pt"
     if saved.exists():
-        held = torch.load(saved, map_location=args.device)
+        held = torch.load(saved, map_location=args.device, weights_only=True)
         if held["config"] != cfg.__dict__:
             raise SystemExit(f"{saved} holds a model of a different shape; train it into another --out")
         net.load_state_dict(held["state"])

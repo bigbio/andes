@@ -73,7 +73,7 @@ stays in the table as `quantity_ms1`.
 
 - **Precursors quantified (≥ 3 runs):** well ahead, +11 % (115.2k vs 103.7k). Both sides are at
   their own nominal 1 % precursor FDR. On the ProteoBench entrapment set, andes's class-wise q 0.01
-  measured 1.03–1.06 % true FDP ([PB-Astral full](../pb_full/README.md)).
+  measured 1.03–1.06 % entrapment-estimated FDP ([PB-Astral full](../pb_full/README.md)).
   Against the whole board the picture is mixed: 9 of the 20 DIA-NN 2.x entries report more
   precursors than andes (115.4k–131.9k), with other settings.
 - **Median |ε|, all:** well behind (0.270 vs 0.207, +30 %).
@@ -1003,6 +1003,6 @@ the quantities.
 
 - One acquisition design (Astral, 2 Th windows); diaPASEF waits for pass 2 to be validated on
   timsTOF.
-- Depth is compared at nominal q, not at a matched true FDP: this module has no entrapment.
+- Depth is compared at nominal q, not at a matched entrapment-estimated FDP: this module has no entrapment.
 - The stack below this layer is still changing (precursor-PIN selection, learned-score folds). The
   numbers will be re-scored when it settles; full-size runs should move little.

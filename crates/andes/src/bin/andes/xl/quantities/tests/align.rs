@@ -163,6 +163,26 @@ fn a_group_is_transferred_to_the_other_charge_at_its_apex_and_to_other_runs_by_a
 }
 
 #[test]
+fn the_donor_of_a_transfer_is_the_largest_feature_of_its_ion() {
+    let donor = |ion: usize, run: usize, area: f64, matched: usize| Peak {
+        matched,
+        ..peak(ion, run, 2000.0 + RUN_OFFSET_S[run], area)
+    };
+    let peaks = vec![
+        donor(0, 0, 5.0, 4),
+        donor(0, 1, 50.0, 7),
+        donor(1, 0, 500.0, 9),
+    ];
+    let groups = vec![group(vec![0, 1, 2])];
+    let aligned = fit(&group_apexes(&groups, &peaks), &linear(), 3);
+    let found: Vec<(usize, usize, usize)> = transfers(&groups, &peaks, &aligned, 3)
+        .iter()
+        .map(|t| (t.ion, t.run, t.donor))
+        .collect();
+    assert_eq!(found, vec![(1, 1, 9), (0, 2, 7), (1, 2, 9)]);
+}
+
+#[test]
 fn nothing_is_transferred_into_a_run_that_is_not_aligned() {
     let peaks = vec![peak(0, 0, 2000.0, 5.0)];
     let groups = vec![group(vec![0])];
@@ -206,6 +226,7 @@ fn cross_link_features_align_the_runs_when_the_linear_peptides_are_too_few() {
                     score: 1.0,
                     site_margin: f64::INFINITY,
                     channel: 0,
+                    voltage: None,
                 })
             })
             .collect(),

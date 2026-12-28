@@ -89,7 +89,7 @@ arms were searched against a database built by `build_shuffled_entrap.py` (pepti
 T/E 1.050, so FDP = hits / accepted × 2.050): the plain human database for the reference arm, the
 substituted one for the open arm. `--rescore` (the native engine), q ≤ 0.01.
 
-| arm | accepted | entrapment hits | true FDP |
+| arm | accepted | entrapment hits | entrapment-estimated FDP |
 |---|---:|---:|---:|
 | reference (declared mods) | 22,779 | 125 | **1.13%** |
 | open search, all rows | 18,730 | 90 | **0.99%** |

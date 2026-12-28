@@ -21,6 +21,7 @@ mod sdrf;
 mod search;
 mod spectra;
 mod strategy;
+mod tag;
 mod train;
 mod transfers;
 mod xl;
@@ -271,12 +272,18 @@ fn main() -> ExitCode {
     }
 }
 
+/// The precursor tolerance in ppm of a glycopeptide search that is given none. A glycopeptide weighs
+/// about twice its peptide, so the default of the other searches would be a window twice as wide
+/// in Da.
+const GLYCO_PRECURSOR_PPM: f64 = 10.0;
+
 /// The search options of `matches` with the config file and the SDRF they name applied, and
 /// checked; records whether the missed cleavages were given.
 fn resolved_search(
     mut search: SearchArgs,
     matches: &clap::ArgMatches,
 ) -> Result<(SearchArgs, params::sources::ParamSources), String> {
+    models::check_builtin_mods()?;
     let mut cfg_missed_cleavages = false;
     let mut sources = params::sources::from_command_line(matches);
     if let Some(cfg_path) = search.config.clone() {
@@ -292,6 +299,10 @@ fn resolved_search(
             Some(w) => log::warn!(target: "sdrf", "{w}"),
             None => log::info!(target: "sdrf", "{l}"),
         });
+    }
+    if search.glyco && sources.source("precursor_tol") == params::sources::Source::Default {
+        search.precursor_tol = model::Tolerance::Ppm(GLYCO_PRECURSOR_PPM);
+        sources.record_default("precursor_tol", format!("{GLYCO_PRECURSOR_PPM}ppm").into());
     }
     config::check_resolved(&search).and_then(|()| config::check_xl_settings(&search, &sources))?;
     let _ = EXPLICIT_MISSED_CLEAVAGES.set(missed_cleavages_explicit(
@@ -456,6 +467,44 @@ mod missed_cleavages_explicit_tests {
             false
         ));
         assert!(!missed_cleavages_explicit(None, false));
+    }
+}
+
+#[cfg(test)]
+mod glyco_precursor_tol_tests {
+    use super::{resolved_search, TopCli};
+    use clap::{CommandFactory, FromArgMatches};
+    use model::Tolerance;
+
+    #[test]
+    fn a_glycopeptide_search_without_a_precursor_tolerance_takes_10_ppm() {
+        let tolerance = |args: &[&str]| {
+            let argv = ["andes"].iter().chain(args);
+            let matches = TopCli::command().try_get_matches_from(argv).unwrap();
+            let top = TopCli::from_arg_matches(&matches).unwrap();
+            let (search, _) = resolved_search(top.search, &matches).unwrap();
+            search.precursor_tol
+        };
+        let glyco = ["--glyco", "--glyco-species", "mouse"];
+        assert_eq!(tolerance(&glyco), Tolerance::Ppm(10.0));
+        assert_eq!(tolerance(&[]), Tolerance::Ppm(20.0));
+        let given = [&glyco[..], &["--precursor-tol", "20ppm"]].concat();
+        assert_eq!(tolerance(&given), Tolerance::Ppm(20.0));
+    }
+
+    #[test]
+    fn the_printed_config_of_a_glycopeptide_search_shows_10_ppm_as_its_default() {
+        let argv = ["andes", "--glyco", "--glyco-species", "mouse"];
+        let matches = TopCli::command().try_get_matches_from(argv).unwrap();
+        let top = TopCli::from_arg_matches(&matches).unwrap();
+        let (_, sources) = resolved_search(top.search, &matches).unwrap();
+        let text = crate::params::render::effective_config(&sources).unwrap();
+        let line = text.lines().find(|l| l.contains("precursor_tol:")).unwrap();
+        assert!(
+            line.trim_start().starts_with("# precursor_tol: 10ppm"),
+            "{line}"
+        );
+        assert!(line.ends_with("default"), "{line}");
     }
 }
 

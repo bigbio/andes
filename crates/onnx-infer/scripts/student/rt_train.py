@@ -176,8 +176,8 @@ def main():
         affine.weight[:, 0] = 0.1
         affine.weight[:, 1] = 0.5
     if a.init:
-        model.load_state_dict(torch.load(os.path.join(a.init, "model.pt"), map_location=dev))
-        affine.load_state_dict(torch.load(os.path.join(a.init, "affine.pt"), map_location=dev))
+        model.load_state_dict(torch.load(os.path.join(a.init, "model.pt"), map_location=dev, weights_only=True))
+        affine.load_state_dict(torch.load(os.path.join(a.init, "affine.pt"), map_location=dev, weights_only=True))
     opt = torch.optim.AdamW(list(model.parameters()) + list(affine.parameters()), lr=a.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.steps, pct_start=0.05)
     bt = Batcher(train, toks, comps, a.runs_per_batch, a.per_run, rng)
@@ -224,7 +224,7 @@ def main():
                 export_weights(model, os.path.join(a.out, "andes_rt.artn"))
                 json.dump({"args": vars(a), "best_val_pearson": best, "best_step": step, "history": hist},
                           open(os.path.join(a.out, "train.json"), "w"), indent=1)
-    model.load_state_dict(torch.load(os.path.join(a.out, "model.pt"), map_location=dev))
+    model.load_state_dict(torch.load(os.path.join(a.out, "model.pt"), map_location=dev, weights_only=True))
     export_weights(model.cpu(), os.path.join(a.out, "andes_rt.artn"))
     json.dump({"args": vars(a), "best_val_pearson": best, "history": hist,
                "params": sum(p.numel() for p in model.parameters())}, open(os.path.join(a.out, "train.json"), "w"), indent=1)

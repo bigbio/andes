@@ -42,7 +42,7 @@ pub mod ipf;
 mod spectra;
 pub use fdr::knockoff::{apply_knockoff_fdr, KnockoffCount, KnockoffOutcome};
 pub use fdr::sites::{site_claims, write_sites_tsv, SiteCount, SiteOutcome, SiteRow};
-pub use glycopeptides::rt::populate_glyco_rt_features;
+pub use glycopeptides::rt::{populate_glyco_rt_features, populate_glyco_rt_features_per_run};
 pub use protein::groups::{write_pg_parquet, FeatureCounts};
 pub use protein::inference::{
     infer_protein_groups, write_protein_groups_tsv, GroupAt, Inference, ProteinGroup,
@@ -56,8 +56,8 @@ pub mod percolator;
 pub use percolator::{
     apply_per_run_q, decoy_results_path, describe_engine, parse_psm_results, pep_is_degenerate,
     percolator_args_with_threads, read_psm_results, run_percolator_pooled,
-    run_percolator_with_decoys, score_all_rows, PercolatorError, PercolatorPsm, PsmResultReader,
-    PsmResultRow, RowScores,
+    run_percolator_with_decoys, score_all_rows, target_results_path, write_result_q_values,
+    PercolatorError, PercolatorPsm, PsmResultReader, PsmResultRow, RowScores,
 };
 pub use rescore::{
     run as run_native_percolator, MemLimit, Sizing, FOLDS as RESCORE_FOLDS,

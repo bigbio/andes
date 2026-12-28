@@ -237,6 +237,20 @@ pub fn parse_mod_list_with(
 }
 
 pub fn describe(m: &Modification) -> String {
+    describe_on(m, [m.residue])
+}
+
+pub fn describe_list(mods: &[&Modification]) -> Vec<String> {
+    let on_a_residue = |m: &Modification| m.residue != ResidueSpec::Wildcard;
+    let in_one_item = |a: &&Modification, b: &&Modification| {
+        on_a_residue(a) && on_a_residue(b) && a.name == b.name && a.location == b.location
+    };
+    mods.chunk_by(in_one_item)
+        .map(|item| describe_on(item[0], item.iter().map(|m| m.residue)))
+        .collect()
+}
+
+fn describe_on(m: &Modification, residues: impl IntoIterator<Item = ResidueSpec>) -> String {
     let terminus = match m.location {
         ModLocation::Anywhere => "",
         ModLocation::NTerm => "N-term",
@@ -244,16 +258,17 @@ pub fn describe(m: &Modification) -> String {
         ModLocation::ProtNTerm => "Protein N-term",
         ModLocation::ProtCTerm => "Protein C-term",
     };
-    let residue = match m.residue {
-        ResidueSpec::Specific(r) => (r as char).to_string(),
-        ResidueSpec::Wildcard => String::new(),
+    let code = |residue| match residue {
+        ResidueSpec::Specific(r) => Some(r as char),
+        ResidueSpec::Wildcard => None,
     };
-    let sep = if terminus.is_empty() || residue.is_empty() {
+    let residues: String = residues.into_iter().filter_map(code).collect();
+    let sep = if terminus.is_empty() || residues.is_empty() {
         ""
     } else {
         " "
     };
-    format!("{} ({terminus}{sep}{residue})", m.name)
+    format!("{} ({terminus}{sep}{residues})", m.name)
 }
 
 pub fn parse_sites(
@@ -737,6 +752,32 @@ xref: delta_mono_mass "6.020129"
                 "Gln->pyro-Glu (N-term Q)"
             ]
         );
+    }
+
+    #[test]
+    fn a_described_list_reads_back_as_the_same_modifications() {
+        for (list, described) in [
+            (
+                "Phospho (STY), Oxidation (M), TMT6plex (K), TMT6plex (N-term ACD)",
+                "Phospho (STY), Oxidation (M), TMT6plex (K), TMT6plex (N-term ACD)",
+            ),
+            (
+                "Acetyl (N-term), Acetyl (N-term K), Acetyl (N-term R), Acetyl (Protein N-term)",
+                "Acetyl (N-term), Acetyl (N-term KR), Acetyl (Protein N-term)",
+            ),
+            ("", ""),
+        ] {
+            let sites = |list: &str| -> Vec<(String, ResidueSpec, ModLocation)> {
+                let mods = parse_mod_list(list, true).unwrap();
+                mods.into_iter()
+                    .map(|m| (m.name, m.residue, m.location))
+                    .collect()
+            };
+            let mods = parse_mod_list(list, true).unwrap();
+            let items = describe_list(&mods.iter().collect::<Vec<_>>()).join(", ");
+            assert_eq!(items, described);
+            assert_eq!(sites(&items), sites(list));
+        }
     }
 
     #[test]

@@ -777,3 +777,64 @@ fn architecture_names_every_crate() {
     }
     assert!(checked > 0, "no crates found under crates/");
 }
+
+const SOURCE_EXTENSIONS: [&str; 4] = ["rs", "py", "sh", "cs"];
+
+/// The source files `text` names: each run of path characters that ends in one of
+/// [`SOURCE_EXTENSIONS`], without a leading `./`.
+fn named_sources(text: &str) -> Vec<&str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-')))
+        .map(|w| w.trim_end_matches('.').trim_start_matches("./"))
+        .filter(|w| {
+            w.rsplit_once('.').is_some_and(|(stem, ext)| {
+                SOURCE_EXTENSIONS.contains(&ext) && !stem.is_empty() && !stem.ends_with('/')
+            })
+        })
+        .collect()
+}
+
+/// Whether `text` cites a line of a source file (`name.rs:12`).
+fn cites_a_line(text: &str) -> bool {
+    SOURCE_EXTENSIONS.iter().any(|ext| {
+        let marker = format!(".{ext}:");
+        text.match_indices(&marker)
+            .any(|(at, _)| text[at + marker.len()..].starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+#[test]
+fn named_sources_are_read_from_prose_and_tables() {
+    let text = "see `a/b.rs`, c.py. and ./d/e.sh; not x.csms.parquet, *.rs or config.yaml";
+    assert_eq!(named_sources(text), ["a/b.rs", "c.py", "d/e.sh"]);
+    assert!(cites_a_line("`a/b.rs:12`"));
+    assert!(!cites_a_line("`a/b.rs`: 12 rows"));
+}
+
+/// A path in these two documents is where a reader goes next, so it must exist. Line numbers
+/// move with every edit and are not cited.
+#[test]
+fn architecture_and_docs_name_only_source_files_that_exist() {
+    let root = workspace_root();
+    let files: Vec<String> = source_scan::text_files(
+        &["crates", "scripts", "docs", "website"],
+        &SOURCE_EXTENSIONS,
+    )
+    .iter()
+    .map(|path| format!("/{}", rel_key(&root, path)))
+    .collect();
+    let mut problems = Vec::new();
+    for name in ["ARCHITECTURE.md", "DOCS.md"] {
+        for (n, line) in read(&root.join(name)).lines().enumerate() {
+            for source in named_sources(line) {
+                let suffix = format!("/{source}");
+                if !files.iter().any(|f| f.ends_with(&suffix)) {
+                    problems.push(format!("{name}:{}: {source} does not exist", n + 1));
+                }
+            }
+            if cites_a_line(line) {
+                problems.push(format!("{name}:{}: cites a line number", n + 1));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

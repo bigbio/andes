@@ -876,7 +876,7 @@ fn output_block(
                     (true, false, false) => EvidenceType::TransferMs1,
                     (false, _, _) => EvidenceType::BelowThreshold,
                 };
-                (t, q, q)
+                (t, q, q.filter(|_| acc))
             }
             Role::PseudoTransfer => {
                 let q = scored[i].and_then(|(fam, s)| fdr.pseudo_q(r.precursor, fam, s));

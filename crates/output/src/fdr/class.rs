@@ -218,12 +218,17 @@ fn heavier_than_pool(ds: &[f64], p_of: &impl Fn(f64) -> f64) -> bool {
     (k - expected) / (m * 0.05 * 0.95).sqrt() > 2.33
 }
 
+/// Storey q-values of p-values and the null fraction they use: the p-values above 0.5, plus one,
+/// over the number expected there if every row were null. The added one is the finite-sample
+/// correction of Storey, Taylor and Siegmund [cite:storey2004_fdr_conservative]: without it a
+/// class too small to have a p-value above 0.5 gets a null fraction, and every q-value, of 0.
 fn storey_q(p: &[f64]) -> (Vec<f64>, f64) {
     let m = p.len();
     if m == 0 {
         return (Vec::new(), 1.0);
     }
-    let pi0 = (p.iter().filter(|&&x| x > 0.5).count() as f64 / (0.5 * m as f64)).min(1.0);
+    let above = p.iter().filter(|&&x| x > 0.5).count();
+    let pi0 = ((above + 1) as f64 / (0.5 * m as f64)).min(1.0);
     let mut order: Vec<usize> = (0..m).collect();
     order.sort_by(|&a, &b| p[a].total_cmp(&p[b]));
     let mut q = vec![1.0; m];
@@ -432,6 +437,44 @@ mod tests {
             assert!(q <= 0.01, "i{k}: {q}");
         }
         assert!(t["n0"].q_value > 0.01);
+    }
+
+    /// Classes of 5 right targets, each above every pooled decoy, and 2 wrong ones, whose p-values
+    /// are uniform: the mean false share of the targets accepted at 1 % over many such classes.
+    #[test]
+    fn storey_q_controls_the_fdr_of_a_tiny_class() {
+        const CLASSES: usize = 20_000;
+        const ALPHA: f64 = 0.01;
+        const RIGHT: usize = 5;
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut uniform = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut false_share = 0.0;
+        let mut right_accepted = 0usize;
+        for _ in 0..CLASSES {
+            let mut p = vec![0.0005; RIGHT];
+            p.extend([uniform(), uniform()]);
+            let (q, pi0) = storey_q(&p);
+            assert!(
+                pi0 > 0.0,
+                "a null fraction of 0 accepts every target: {p:?}"
+            );
+            let wrong = q[RIGHT..].iter().filter(|&&q| q <= ALPHA).count();
+            let right = q[..RIGHT].iter().filter(|&&q| q <= ALPHA).count();
+            false_share += wrong as f64 / (wrong + right).max(1) as f64;
+            right_accepted += right;
+        }
+        let fdr = false_share / CLASSES as f64;
+        assert!(fdr <= ALPHA, "realised FDR {fdr}");
+        assert_eq!(
+            right_accepted,
+            RIGHT * CLASSES,
+            "the right targets stay accepted"
+        );
     }
 
     #[test]

@@ -91,3 +91,19 @@ def test_benchmark_accessions_are_read_from_docs(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "b.md").write_text("PXD004107")
     assert split.benchmark_accessions(tmp_path) == {"PXD070049", "PXD001819", "PXD004107"}
+
+
+def test_an_unrecognised_instrument_is_counted_and_named(capsys):
+    table = runs(
+        [
+            ("PXD000100", "a", "X500R QTOF", "CID"),
+            ("PXD000100", "b", "X500R QTOF", "CID"),
+            ("PXD000101", "a", "Q Exactive", "HCD"),
+            ("PXD000102", "a", "Orbitrap Exploris 480", "HCD"),
+            ("PXD000103", "a", "Orbitrap Eclipse", "HCD"),
+        ]
+    )
+    split.build_split(table, exclude=set(), holdout_families=set())
+    message = capsys.readouterr().err
+    assert "2 runs" in message and "x500r qtof" in message
+    assert "exactive" not in message and "exploris" not in message and "eclipse" not in message

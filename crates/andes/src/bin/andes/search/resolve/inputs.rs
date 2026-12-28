@@ -7,7 +7,7 @@ use input::acquisition::AcquisitionMetadata;
 use model::{ActivationMethod, InstrumentType};
 
 use super::super::scratch_tempdir;
-use super::checks::{check_mbr_args, deuterated_tag_warning, warn_search};
+use super::checks::{check_mbr_args, check_run_names, deuterated_tag_warning, warn_search};
 use super::{isobaric_label_of_plex, RunInputs, RunPaths, TempDirs};
 use crate::acquisition::Acquisition;
 use crate::cli::{Cli, EthcdActivationFlag, Fragmentation, Protocol};
@@ -24,6 +24,10 @@ use crate::spectra::{
 /// Creates the scratch directory, unpacks archived inputs, validates the quantification
 /// arguments and decides where the PIN goes.
 pub(crate) fn prepare_run(cli: &mut Cli) -> Result<RunPaths, Box<dyn std::error::Error>> {
+    #[cfg(feature = "thermo")]
+    if let Some(dir) = &cli.temp_dir {
+        input::thermo::set_assembly_dir(dir);
+    }
     let scratch_dir = crate::cli::dir_or_output_dir(
         cli.temp_dir.as_deref(),
         &output_base(
@@ -50,7 +54,11 @@ pub(crate) fn prepare_run(cli: &mut Cli) -> Result<RunPaths, Box<dyn std::error:
     }
     if cli.xl.is_some() && cli.lfq {
         crate::quant::run::check_unique_xl_stems(&cli.spectrum)?;
+        if let Some(sdrf) = &cli.sdrf {
+            crate::sdrf::sources_by_run(sdrf)?;
+        }
     }
+    check_run_names(&cli.spectrum)?;
     QuantSettings::check_args(cli)?;
     if let Some(warning) = deuterated_tag_warning(cli.tmt, cli.precursor_tol) {
         warn_search(&warning);
@@ -194,7 +202,7 @@ pub(crate) fn detect_inputs(
     let label: Option<input::IsobaricLabel> = match cli.tmt {
         Some(plex) => Some(isobaric_label_of_plex(plex)),
         None if detect_label => detect_isobaric_in(
-            probes.sample,
+            probes.sample.as_deref(),
             || {
                 probes
                     .ms3_sample
@@ -213,6 +221,14 @@ pub(crate) fn detect_inputs(
             None
         }
     });
+    if let Some(given) = label.filter(|_| ms_level == 2 && acquisition.high_res) {
+        let sample = probes
+            .sample
+            .or_else(|| sample_spectra(&spectrum_path, is_mzml, is_mgf, is_raw, ms_level));
+        if let Some(warning) = other_kit_warning(&sample.unwrap_or_default(), given, aa) {
+            warn_search(&warning);
+        }
+    }
     let route_protocol = routing_protocol(cli.protocol, label);
     Ok(RunInputs {
         is_mzml,
@@ -227,6 +243,30 @@ pub(crate) fn detect_inputs(
         label,
         route_protocol,
     })
+}
+
+/// What to say when the lysines of the `sample` have the tag of another kit than the `given` one and
+/// the modifications of the search (`aa`) do not list that tag.
+fn other_kit_warning(
+    sample: &[model::Spectrum],
+    given: input::IsobaricLabel,
+    aa: &model::AminoAcidSet,
+) -> Option<String> {
+    let found = input::likelier_kit(sample, given)?;
+    let listed = |m: &&model::Modification| crate::tag::has_tag_mass(found.kit, m);
+    if aa.distinct_mods().iter().any(listed) {
+        return None;
+    }
+    let (kit, _) = found.kit.tag();
+    let (given, _) = given.tag();
+    Some(format!(
+        "the run is taken as {given}, but its spectra look like {kit}: {:.1}% of the first {} show \
+         the y1 ion of a lysine with {kit}, {:.1}% that of one with {given}. If {kit} was used, \
+         name its kit with --tmt and list its tag; the search goes on with {given}",
+        100.0 * found.share,
+        sample.len(),
+        100.0 * found.given_share
+    ))
 }
 
 /// The dominant activation of the first input and the MS2 analyser the run is resolved with,

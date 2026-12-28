@@ -161,3 +161,33 @@ fn glyco_precursor_mono_on_mgf_is_identical_to_off() {
         "expected the no-MS1 warning, got:\n{log}"
     );
 }
+
+#[test]
+fn a_glyco_search_too_small_to_rescore_stops_with_an_error() {
+    let root = workspace_root();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = std::fs::File::open(root.join("test-fixtures/glyco_fixture.mgf.gz")).unwrap();
+    let mgf = std::io::read_to_string(flate2::read::GzDecoder::new(fixture)).unwrap();
+    let ten: Vec<&str> = mgf.split_inclusive("END IONS\n").take(10).collect();
+    let spectra = dir.path().join("ten.mgf");
+    std::fs::write(&spectra, ten.concat()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_andes"))
+        .arg("--spectrum")
+        .arg(&spectra)
+        .arg("--database")
+        .arg(root.join("test-fixtures/glyco_fixture.fasta"))
+        .arg("--glyco-glycan-gdb")
+        .arg(root.join("test-fixtures/glyco_fixture.gdb"))
+        .args(["--glyco", "--glyco-tol-ppm", "20", "--fragmentation", "HCD"])
+        .args(["--fragment-tol-da", "0.5", "--model", "cid_lowres_tryp"])
+        .arg("--rescore")
+        .arg("--output-pin")
+        .arg(dir.path().join("run.pin"))
+        .output()
+        .expect("run andes");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("run.glyco.pin: Percolator"), "{err}");
+    assert!(dir.path().join("run.glyco.pin").exists(), "{err}");
+    assert!(!dir.path().join("run.glyco.q0p01.tsv").exists(), "{err}");
+}

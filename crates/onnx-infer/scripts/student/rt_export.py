@@ -47,7 +47,7 @@ def main():
     p.add_argument("--n", type=int, default=2000)
     a = p.parse_args()
     m = RtCnn()
-    m.load_state_dict(torch.load(os.path.join(a.model_dir, "model.pt"), map_location="cpu"))
+    m.load_state_dict(torch.load(os.path.join(a.model_dir, "model.pt"), map_location="cpu", weights_only=True))
     forms = pq.read_table(a.table, columns=["peptidoform"])["peptidoform"].unique().to_pylist()
     rng = np.random.default_rng(7)
     pick = set(rng.choice(forms, a.n, replace=False).tolist())

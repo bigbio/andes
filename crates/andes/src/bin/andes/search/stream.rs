@@ -170,6 +170,7 @@ fn parse_streamed(settings: StreamSettings, tx: SyncSender<Vec<Spectrum>>) -> St
             let mut stats = send_chunks(reader.by_ref(), CHUNK_SIZE, remaining_cap, tx);
             let (skipped, errors) = (reader.skipped_count(), reader.skipped_errors());
             crate::spectra::add_skipped(&mut stats, skipped, errors);
+            stats.without_precursor += reader.without_precursor();
             let scans = RunScans {
                 ms1: reader.take_run_ms1(),
                 ms3: reader.take_product_scans(),
@@ -194,7 +195,8 @@ fn parse_streamed(settings: StreamSettings, tx: SyncSender<Vec<Spectrum>>) -> St
                 .with_run_ms1_capture(capture_ms1)
                 .with_ms1_mobility(true)
                 .with_scan_context_capture(capture_context);
-            let stats = send_chunks(reader.by_ref(), CHUNK_SIZE, remaining_cap, tx);
+            let mut stats = send_chunks(reader.by_ref(), CHUNK_SIZE, remaining_cap, tx);
+            stats.without_precursor += reader.without_precursor();
             let scan_mobility = reader.dia_scan_mobility();
             let scans = RunScans {
                 ms1: reader.take_run_ms1(),

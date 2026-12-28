@@ -1,7 +1,7 @@
 //! The glycopeptide quantification tables: per-feature rows and the composition, site and
 //! protein roll-ups.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -33,7 +33,7 @@ pub(super) fn write_feature_table(
         "Run\tSpecId\tScan\tPeptide\tGlycosite\tGlycan\tTopology\tProteins\tCharge\t\
          IsotopeOffset\tAnchorRT\tApexRT\tRTStart\tRTStop\tRTDelta_s\tMonoMz\tTheoMz\tPpm\t\
          Area\tMonoArea\tApexIntensity\tCosine\tNIsotopesFound\tNScans\tFeatureScore\t\
-         FeatureQValue\tDecoyCosine\tAccepted\tEvidence\tMatchScore"
+         FeatureQValue\tDecoyCosine\tAccepted\tEvidence\tMatchScore\tIdQValue"
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
     for row in rows {
@@ -69,7 +69,7 @@ pub(super) fn write_feature_table(
         writeln!(
             out,
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t\
-             {}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+             {}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             t.run,
             t.spec_id,
             t.scan,
@@ -100,6 +100,7 @@ pub(super) fn write_feature_table(
             u8::from(accepted(row, settings)),
             t.evidence.as_str(),
             fmt(row.match_score.map_or(f64::NAN, f64::from)),
+            fmt(t.id_q.unwrap_or(f64::NAN)),
         )
         .map_err(|e| format!("{}: {e}", path.display()))?;
     }
@@ -153,11 +154,11 @@ struct Glyco {
 }
 
 /// The best accepted feature of each run, peptide, glycan and charge, summed per run, peptide
-/// and glycan.
+/// and glycan. The charge states are summed in order, so that the sum is always the same.
 fn glyco_rollup(rows: &[FeatureRow], settings: &Settings) -> HashMap<GlycoKey, Glyco> {
-    #[derive(PartialEq, Eq, Hash)]
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
     struct Key(String, String, String, u8);
-    let mut best: HashMap<Key, usize> = HashMap::new();
+    let mut best: BTreeMap<Key, usize> = BTreeMap::new();
     for (i, row) in rows.iter().enumerate() {
         if !accepted(row, settings) || row.feature.is_none() {
             continue;

@@ -16,9 +16,10 @@ pub(crate) mod walk;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use model::modification::{spec, Modification};
 use serde::{Deserialize, Serialize};
 
-use crate::config::RunConfig;
+use crate::config::{RunConfig, SearchCfg};
 use crate::sdrf::{self, Acquisition, Quant, SdrfSettings};
 use units::UnitKind;
 
@@ -327,10 +328,67 @@ fn refuse_label(project: &str, why: &str, problems: &mut Problems) {
     }
 }
 
-fn tag_mods(plex: &str) -> Result<[String; 2], String> {
-    let label = crate::search::isobaric_label_of_plex(crate::cli::parse_plex(plex)?);
-    let (tag, _) = label.tag();
-    Ok([format!("{tag} (K)"), format!("{tag} (N-term)")])
+fn listed_mods(
+    chosen: &Option<Vec<String>>,
+    in_config: Option<&Vec<serde_yaml::Value>>,
+    fixed: bool,
+) -> Result<Vec<Modification>, String> {
+    let key = if fixed {
+        "search.fixed_mods"
+    } else {
+        "search.variable_mods"
+    };
+    match (chosen, in_config) {
+        (Some(items), _) => spec::parse_mod_list(&list(items), fixed).map_err(|e| e.to_string()),
+        (None, Some(items)) => crate::config::mods::mod_list(key, items, fixed).map(|l| l.0),
+        (None, None) => Ok(Vec::new()),
+    }
+}
+
+fn tag_to_add(
+    part: &Part,
+    (kind, label): (&Kind, input::IsobaricLabel),
+    (ov, sc): (Option<&OverrideSearch>, &SearchCfg),
+    (fixed, variable): (&Option<Vec<String>>, &Option<Vec<String>>),
+    problems: &mut Problems,
+) -> Result<Vec<Modification>, String> {
+    let fixed_given = sc.fixed_mods.is_some() || ov.is_some_and(|o| o.fixed_mods.is_some());
+    let variable_given =
+        sc.variable_mods.is_some() || ov.is_some_and(|o| o.variable_mods.is_some());
+    let mut warn = |what: String| {
+        let sheet = part.sdrf.display();
+        let warning = format!(
+            "{}: {sheet}: the peptides are labelled, but {what}",
+            part.project
+        );
+        if !problems.warnings.contains(&warning) {
+            problems.warnings.push(warning);
+        }
+    };
+    let mut mods = listed_mods(fixed, sc.fixed_mods.as_ref(), true)?;
+    mods.extend(listed_mods(variable, sc.variable_mods.as_ref(), false)?);
+    if let Some(what) = crate::tag::of_another_kit(label, &mods) {
+        warn(what);
+    }
+    let mut tag = Vec::new();
+    if !fixed_given && *kind != Kind::Xl {
+        tag = crate::tag::missing(label, &mods);
+        tag.retain(|m| m.fixed || !variable_given);
+    }
+    if !tag.is_empty() {
+        warn(format!(
+            "no isobaric tag is listed; the searches add {}. List the tag in the SDRF if the kit \
+             is another one, or set cohort.overrides search.fixed_mods to search without it",
+            crate::tag::by_kind(&tag)
+        ));
+    }
+    if let Some(items) = crate::tag::untagged(label, mods.iter().chain(&tag)) {
+        warn(format!(
+            "the modification lists lack {items}: peptides tagged there are not found. Add it to \
+             the list in use (the SDRF, search.fixed_mods or cohort.overrides)"
+        ));
+    }
+    Ok(tag)
 }
 
 /// The `--xl` spec of an SDRF `comment[cross-linker]` cell: the reagent name and its sites.
@@ -443,6 +501,29 @@ fn resolve(
         sc.xl.is_some(),
         (!xl_sdrf.is_empty()).then(|| xl_sdrf.join("; ")),
     );
+    let default_fixed = fixed.is_none() && sc.fixed_mods.is_none();
+    let default_variable = variable.is_none() && sc.variable_mods.is_none();
+    if s.unknown_mods && (default_fixed || default_variable) {
+        problems.warnings.push(format!(
+            "{p}: {} names no modification; its runs use the default modifications \
+             (set cohort.overrides search.fixed_mods and search.variable_mods to change them)",
+            part.sdrf.display()
+        ));
+    }
+    let fixed_given = sc.fixed_mods.is_some() || ov.is_some_and(|o| o.fixed_mods.is_some());
+    let variable_given =
+        sc.variable_mods.is_some() || ov.is_some_and(|o| o.variable_mods.is_some());
+    for (is_fixed, note) in &s.mod_notes {
+        let given = if *is_fixed {
+            fixed_given
+        } else {
+            variable_given
+        };
+        let warning = format!("{p}: {}: {note}", part.sdrf.display());
+        if !given && !problems.warnings.contains(&warning) {
+            problems.warnings.push(warning);
+        }
+    }
     if precursor_tol.is_none() && sc.precursor_tol.is_none() {
         problems.warnings.push(format!(
             "{p}: {} gives no precursor tolerance; its runs use the default {} \
@@ -483,11 +564,22 @@ fn resolve(
                     part.sdrf.display()
                 ));
             }
+            if let Some(why) = s.unread_labels.as_ref().filter(|_| q.tmt.is_none()) {
+                problems.warnings.push(format!(
+                    "{p}: {}: {why}; the config's quant section makes its runs {}",
+                    part.sdrf.display(),
+                    kind.name()
+                ));
+            }
             (kind, None)
         } else {
             match &s.quant {
                 Some(Quant::Lfq) => (Kind::Lfq, Some(("--lfq".into(), None))),
                 Some(Quant::Isobaric(plex)) => {
+                    if let Some(what) = &s.mixed_kits {
+                        let warning = format!("{p}: {}: {what}", part.sdrf.display());
+                        problems.warnings.push(warning);
+                    }
                     (Kind::Tmt, Some(("--tmt".into(), Some(plex.clone()))))
                 }
                 Some(Quant::Label(spec)) => {
@@ -495,12 +587,46 @@ fn resolve(
                     refuse_label(p, &why, problems);
                     return None;
                 }
-                None => (Kind::Dda, None),
+                None => {
+                    if let Some(why) = &s.unread_labels {
+                        let error = format!("{p}: {}: {why}", part.sdrf.display());
+                        if !problems.errors.contains(&error) {
+                            problems.errors.push(error);
+                        }
+                        return None;
+                    }
+                    (Kind::Dda, None)
+                }
             }
         }
     };
-    let fixed_mods = to_list(fixed);
-    let variable_mods = to_list(variable);
+    let mut fixed_mods = to_list(fixed);
+    let mut variable_mods = to_list(variable);
+    let labels = match &s.quant {
+        Some(Quant::Isobaric(plex)) => Some(plex),
+        _ => None,
+    };
+    let plex = cfg.quant.tmt.as_ref().or(labels);
+    let label =
+        plex.map(|plex| crate::cli::parse_plex(plex).map(crate::search::isobaric_label_of_plex));
+    let has_fixed_list = fixed_mods.is_some() || sc.fixed_mods.is_some();
+    let tag = label.transpose().and_then(|label| match label {
+        Some(label) if has_fixed_list => tag_to_add(
+            part,
+            (&kind, label),
+            (ov, sc),
+            (&fixed_mods, &variable_mods),
+            problems,
+        ),
+        Some(label) if kind == Kind::Tmt => {
+            let variable = listed_mods(&variable_mods, sc.variable_mods.as_ref(), false)?;
+            match crate::tag::taken_site(label, &variable) {
+                Some(why) => Err(why),
+                None => Ok(crate::tag::on_amines(label)),
+            }
+        }
+        _ => Ok(Vec::new()),
+    });
     let mut mods = Mods {
         fixed: effective_mods(
             &fixed_mods,
@@ -513,20 +639,19 @@ fn resolve(
             crate::models::DEFAULT_VARIABLE_MODS,
         ),
     };
-    let sdrf_plex = quant_flag.as_ref().and_then(|(_, value)| value.as_ref());
-    let plex = cfg
-        .quant
-        .tmt
-        .as_ref()
-        .or(sdrf_plex)
-        .filter(|_| kind == Kind::Tmt);
-    if let (Some(plex), None, None) = (plex, &fixed_mods, &sc.fixed_mods) {
-        match tag_mods(plex) {
-            Ok(tag) => mods.fixed.extend(tag),
-            Err(e) => {
-                problems.errors.push(format!("{p}: {e}"));
-                ok = false;
-            }
+    let tag = tag.unwrap_or_else(|e| {
+        problems.errors.push(format!("{p}: {e}"));
+        ok = false;
+        Vec::new()
+    });
+    for (fixed, list, searched) in [
+        (true, &mut fixed_mods, &mut mods.fixed),
+        (false, &mut variable_mods, &mut mods.variable),
+    ] {
+        let added = crate::tag::items(&tag, fixed);
+        searched.extend(added.iter().cloned());
+        if let Some(list) = list {
+            list.extend(added);
         }
     }
     let (class, class_error) = match class::ProjectMods::new(&mods)
@@ -549,9 +674,14 @@ fn resolve(
     })
 }
 
-/// Whether a run name can be a folder and file name: one path component, not `.` or `..`.
+/// Whether a run name can be a folder and file name: one path component, not `.` or `..`, without
+/// control characters, and without the `:` that separates the parts of a unit's id
+/// ([`units::marker`]).
 fn valid_run_name(run: &str) -> bool {
-    !run.is_empty() && run != "." && run != ".." && !run.contains(['/', '\\', '\0'])
+    !run.is_empty()
+        && run != "."
+        && run != ".."
+        && !run.contains(|c: char| matches!(c, '/' | '\\' | ':') || c.is_control())
 }
 
 /// The run name for one spectrum file: the template with `{project}` and `{stem}` filled.
@@ -831,8 +961,8 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
             let run = run_name(template, &part.project, file);
             if !valid_run_name(&run) {
                 problems.errors.push(format!(
-                    "{}: run name `{run}` is not a single file name; use a project name without \
-                     a path separator",
+                    "{}: run name `{run}` is not a single file name; use a project and a file \
+                     name without a path separator, `:` or control character",
                     part.project
                 ));
                 continue;
@@ -890,6 +1020,7 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         ));
     }
     check_lfq_tol(&keys, cfg, &mut problems);
+    problems.errors.extend(units::check_kits(&runs, fdr));
     if fdr == FdrMode::Dataset {
         problems.errors.extend(class_errors);
         check_dataset_groups(&keys, &runs, &mut problems);
@@ -922,7 +1053,11 @@ pub fn plan(cfg: &RunConfig, base: &Path) -> Result<Plan, Problems> {
         candidate_fdr,
     };
     match units::units(&plan) {
-        Ok(u) => plan.units = u,
+        Ok(u) => {
+            plan.units = u;
+            let left_out = units::left_out_mods(&plan);
+            plan.warnings.extend(left_out);
+        }
         Err(e) => {
             return Err(Problems {
                 errors: vec![e],
@@ -1040,7 +1175,7 @@ fn check_projects<'a>(cohort: &'a CohortCfg, problems: &mut Problems) -> Vec<&'a
         if !valid_run_name(&s.project) {
             problems.errors.push(format!(
                 "cohort.sdrfs: project `{}` is not a single file name; its runs and files are \
-                 named after it, so use a name without a path separator",
+                 named after it, so use a name without a path separator, `:` or control character",
                 s.project
             ));
         }
@@ -1260,3 +1395,7 @@ fn plan_groups(keys: &[(Kind, String)], runs: &[PlannedRun], fdr: FdrMode) -> Ve
 #[cfg(test)]
 #[path = "cohort/tests/cohort.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cohort/tests/tag.rs"]
+mod tag_tests;

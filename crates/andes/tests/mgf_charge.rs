@@ -123,3 +123,14 @@ fn negative_charge_stops_the_search() {
         "{err}"
     );
 }
+
+#[test]
+fn a_header_before_the_first_spectrum_changes_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let plain = mgf_with_charge(150, "2+");
+    let header = format!("COM=Project 7\nITOL=0.02\nITOLU=Da\n{plain}");
+    let without = pin_of(&dir.path().join("without"), &plain);
+    let with = pin_of(&dir.path().join("with"), &header);
+    assert!(without.lines().count() > 1, "no PIN rows");
+    assert_eq!(with, without);
+}

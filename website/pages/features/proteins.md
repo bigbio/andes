@@ -7,7 +7,7 @@ q-value from **picked target-decoy competition**.
 flowchart TD
     A["Best rescored score<br/>per peptide"] --> B["Families with the same<br/>peptides form one group"]
     B --> C["A group whose peptides are a strict<br/>subset of another's is subsumed"]
-    C --> D["Shared peptide counts for the group<br/>with the most peptides (razor)"]
+    C --> D["Shared peptides go to the groups in order<br/>of their unassigned peptides' scores (razor)"]
     D --> E["Group score = best unique<br/>or razor peptide"]
     E --> F["Each target family competes with<br/>its own decoy: only the better one counts"]
     F --> G["protein_q = decoys / targets<br/>at or above the score, running minimum"]
@@ -22,7 +22,7 @@ split a protein's evidence. A target that loses to its own decoy gets q = 1.
 Measured with entrapment databases: a group is false when every accession in it is an entrapment
 entry.
 
-![True FDP of protein groups at protein q 0.01 and 0.05, Astral](../figures/protein_fdp.svg)
+![Entrapment-estimated FDP of protein groups at protein q 0.01 and 0.05, Astral](../figures/protein_fdp.svg)
 
 Astral, three peptide-level shuffled entrapments: **0.7–1.1%** at protein q ≤ 0.01 and
 **5.6–6.7%** at q ≤ 0.05 (dashed lines mark the nominal levels). UPS1 in yeast with an *E. coli*

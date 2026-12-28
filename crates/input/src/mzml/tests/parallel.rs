@@ -50,10 +50,9 @@ fn parallel_read_matches_the_sequential_reader() {
         }
         for piece in [1_000u64, 7_919, 65_536, 1 << 30] {
             for threads in [1, 3] {
-                let (spectra, errors) =
-                    read_spectra_in_pieces(&path, min, max, threads, piece).expect("read");
-                assert!(errors.is_empty(), "{errors:?}");
-                let parallel: Vec<String> = spectra.iter().map(spectrum_fingerprint).collect();
+                let read = read_spectra_in_pieces(&path, min, max, threads, piece).expect("read");
+                assert!(read.errors.is_empty(), "{:?}", read.errors);
+                let parallel: Vec<String> = read.spectra.iter().map(spectrum_fingerprint).collect();
                 assert_eq!(
                     parallel, sequential,
                     "levels {min}-{max}, piece {piece}, {threads} threads"
@@ -292,4 +291,36 @@ fn a_malformed_param_group_header_is_an_error_not_a_partial_group_map() {
         panic!("a malformed header must be an error");
     };
     assert!(e.to_string().contains("malformed mzML header"), "{e}");
+}
+
+#[test]
+fn scans_without_a_precursor_mz_are_counted_by_every_read() {
+    let peaks = |cv: &str| bda_plain(cv, &encode_f64_b64(&[100.0, 200.0]));
+    let spectra: String = [500.5, 0.0, 600.5, 0.0, 0.0]
+        .iter()
+        .enumerate()
+        .map(|(i, &mz)| {
+            ms2_spectrum_xml(
+                &format!("scan={}", i + 1),
+                &peaks("MS:1000514"),
+                &peaks("MS:1000515"),
+                mz,
+                Some(2),
+            )
+        })
+        .collect();
+    let xml = wrap_spectra(&spectra);
+    let mut reader = MzMLReader::new(xml.as_bytes());
+    assert_eq!(reader.by_ref().filter_map(Result::ok).count(), 2);
+    assert_eq!((reader.without_precursor(), reader.skipped_count()), (3, 0));
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("run.mzML");
+    std::fs::write(&path, &xml).expect("write");
+    let read = read_spectra_in_pieces(&path, 2, 2, 2, 1_000).expect("read");
+    assert_eq!((read.spectra.len(), read.without_precursor), (2, 3));
+    let linked = read_ms1_linked_in_pieces(&path, 2, (false, false, false), 1_000)
+        .expect("read")
+        .expect("well-formed");
+    assert_eq!((linked.spectra.len(), linked.without_precursor), (2, 3));
 }

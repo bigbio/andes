@@ -20,7 +20,7 @@ precursors is better; less error, CV, false calls, time or memory is better).
 - **Shares of a reference** (glyco spectra confirmed): the ratio is 100% over the confirmed share.
 - **Rates with 95% intervals** (TMT match between runs): 🟡 on par when the intervals overlap,
   otherwise ahead or behind; no "well".
-- **Error control** (entrapment true FDP at nominal 1%): 🟢 on target when every reading is at
+- **Error control** (entrapment-estimated FDP at nominal 1%): 🟢 on target when every reading is at
   or below 1.1%, 🟡 near nominal when the range crosses 1.1%, 🔴 above nominal when every reading
   is above it. Natural entrapments with hits on conserved homologs are context (⚪), not a reading.
 - Several sets or tools in one row get one verdict each. Caveats (depth at which an error is
@@ -28,19 +28,22 @@ precursors is better; less error, CV, false calls, time or memory is better).
 
 ## Measurement conditions
 
-Identification rows were measured on 2026-10-23 at
-`2051616b`, except UPS1 and timsTOF (2026-11-07 and 2026-11-09 at `2ee76dd6`). Label-free
-quantification rows were measured on 2026-11-05 at `09e1c00d`, TMT rows at `0cfa03cc`. A row says
-so when it differs. PSM counts, wall time and memory of Astral, TMT and phospho come from
-the benchmark VM (8 threads) on the plain databases the Comet rows used. True FDP and all other
+Identification counts and error rates (glyco excepted) and the ProteoBench rows were measured on
+2026-12-27 at `42142e22`; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
+`0cfa03cc`, TMT match between runs on 2026-12-28 at `c8b1982d`. A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
+from the benchmark VM (8 threads) at `2051616b` (2026-10-23), those of UPS1 and timsTOF from a cluster
+node at `2ee76dd6` (2026-11-07 and 2026-11-09); they were not re-measured. PSM counts of Astral, TMT
+and phospho use the plain databases the Comet rows used. entrapment-estimated FDP and all other
 rows come from a cluster node (8 threads) with an entrapment component added to the database
 (rules under [Method notes](#method-notes)). Percolator 3.7.1 `-Y --num-threads 8`, seeds 42, 1 and 2 unless a setup
-line says otherwise. "At a true FDP of 1%" means the deepest score-sorted list whose
-entrapment-estimated FDP stays at or below 1%.
+line says otherwise. "At an entrapment-estimated FDP of 1%" means the deepest score-sorted list whose
+entrapment-estimated FDP stays at or below 1%. "Peptides" are rows of Percolator's peptide-level list;
+"peptide sequences" are the distinct unmodified sequences of the accepted PSMs. T/E depends on the
+digest: values quoted here are for 2 missed cleavages unless a row says otherwise.
 
 ## Method notes
 
-- **True FDP by entrapment.** FDP = (entrapment hits / accepted) × (1 + T/E), with T/E the ratio of
+- **Entrapment-estimated FDP by entrapment.** FDP = (entrapment hits / accepted) × (1 + T/E), with T/E the ratio of
   searchable target to entrapment peptides, measured for each database. A PSM is an entrapment hit
   only when all its proteins are entrapment and its peptide, with I folded to L, occurs in no target
   protein. `entrap_common.py` holds this rule for `run.sh`, `build_databases.sh` and the glyco
@@ -54,7 +57,7 @@ entrapment-estimated FDP stays at or below 1%.
   N_entrapment × T/E and the estimate is an upper bound. Measured on 33 runs with peptide-shuffle
   entrapment (UPS1, four plasma timsTOF runs, Astral and phospho, three draws each), estimated
   false hits divided by decoy hits at the same cut: PSMs 1.08 (q ≤ 0.01) and 1.06 (q ≤ 0.05),
-  peptides 1.06 and 1.06, picked protein groups 1.26 and 1.28 (true FDP read 1.24% and 6.39%).
+  peptides 1.06 and 1.06, picked protein groups 1.26 and 1.28 (entrapment-estimated FDP read 1.24% and 6.39%).
   Within the entrapment families picked competition is symmetric (622 entrapment target groups
   against 608 decoy groups of entrapment families at q ≤ 0.01; 3,564 against 3,384 at 0.05), and
   taking the false groups of the real database from the observed decoy groups of real families
@@ -69,7 +72,7 @@ entrapment-estimated FDP stays at or below 1%.
   (seeds 1, 2, 3) for Astral, phospho and glyco; one for UPS1, TMT, TKO and timsTOF. The earlier
   whole-protein shuffle left 89.6% of entrapment peptides on the HYE database without a
   same-composition target, and read 0.81% on Astral where peptide-level databases read 0.92–1.02% and
-  *Arabidopsis* (T/E 2.228) 0.99% (#225); on phospho it agreed (1.05% against 0.95–1.04%). FDPs marked
+  *Arabidopsis* (T/E 2.228 at 1 missed cleavage) 0.99% (#225); on phospho it agreed (1.05% against 0.95–1.04%). FDPs marked
   "whole-protein shuffle" may read low.
 - **Conserved-protein filter.** An `ENTRAP_` protein is conserved when its best local alignment
   (BLOSUM62, gap open 11, extend 1, against target proteins preselected by shared 4-mers) covers at

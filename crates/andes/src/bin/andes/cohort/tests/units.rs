@@ -283,16 +283,16 @@ fn one_tmt_group_takes_the_union_of_the_modifications() {
         "each run keeps its own modifications"
     );
     let f = unit(&p, "tmt-finalize:tmt");
-    let variable = arg(f, "--variable-mods").unwrap_or_else(|| panic!("{f:?}"));
-    let parts: Vec<&str> = variable.split(", ").collect();
-    assert_eq!(parts.len(), 2, "{variable}");
-    assert!(parts.iter().any(|m| m.contains("Phospho")), "{variable}");
-    assert!(parts.iter().any(|m| m.contains("Acetyl")), "{variable}");
-    let mut sorted = parts.clone();
-    sorted.sort();
-    assert_eq!(parts, sorted, "a deterministic order");
-    let fixed = arg(f, "--fixed-mods").unwrap_or_else(|| panic!("{f:?}"));
-    assert_eq!(fixed.split(", ").count(), 1, "deduplicated: {fixed}");
+    assert_eq!(
+        arg(f, "--variable-mods"),
+        Some("Acetyl (K), Phospho (STY), TMT6plex (K)"),
+        "a deterministic order"
+    );
+    assert_eq!(
+        arg(f, "--fixed-mods"),
+        Some("Carbamidomethyl (C), TMT6plex (N-term)"),
+        "deduplicated, without the lysine tag that is variable in one project"
+    );
     assert_eq!(arg(f, "--enzyme"), flag(&p.runs[0], "--enzyme"));
     assert!(unit(&p, "search:P.p1").args.is_empty());
 }
@@ -566,6 +566,34 @@ fn the_evidence_of_dataset_fdr_takes_the_modifications_of_the_proteome_projects(
     assert_eq!(arg(u, "--variable-mods"), Some("Oxidation (M)"));
 }
 
+#[test]
+fn a_terminal_label_variable_in_one_project_and_fixed_in_another_builds() {
+    let (_t, p) = dataset(&[
+        (
+            "T10",
+            r#"fixed_mods: "Carbamidomethyl (C), TMT6plex (K)", variable_mods: "Oxidation (M), TMT6plex (N-term), Acetyl (Protein N-term), TMT6plex (S)""#,
+            &["t10.raw"],
+        ),
+        (
+            "T16",
+            r#"fixed_mods: "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term)", variable_mods: "Oxidation (M)""#,
+            &["t16.raw"],
+        ),
+    ]);
+    let u = unit(&p, "tmt-finalize:tmt");
+    let fixed = arg(u, "--fixed-mods").unwrap();
+    let variable = arg(u, "--variable-mods").unwrap();
+    assert_eq!(
+        fixed, "Carbamidomethyl (C), TMT6plex (K), TMTpro (K)",
+        "the N-term carries a variable label in T10"
+    );
+    model::AminoAcidSetBuilder::new_standard()
+        .add_mods(crate::cli::parse_fixed_mods(fixed).unwrap().0)
+        .add_mods(crate::cli::parse_variable_mods(variable).unwrap().0)
+        .build()
+        .unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn dataset_rescore_memory_is_per_project() {
@@ -584,4 +612,66 @@ fn dataset_rescore_memory_is_per_project() {
     let mem = |id: &str| u.iter().find(|x| x.id == id).unwrap().size.memory_gb;
     assert_eq!(mem("rescore:tmt.G"), 150, "0.25 x 600 GiB");
     assert_eq!(mem("rescore:tmt.P"), 32, "the floor");
+}
+
+/// A cohort of the projects P (file `p.raw`) and A (file `a.raw`), each with one channel label.
+fn two_kits(
+    labels: [&str; 2],
+    config: &str,
+    cohort: &str,
+) -> Result<Plan, crate::cohort::Problems> {
+    let t = tempfile::tempdir().unwrap();
+    let d = &std::fs::canonicalize(t.path()).unwrap();
+    let oxidation = "NT=Oxidation;AC=UNIMOD:35;TA=M;MT=Variable";
+    for (file, label) in ["p.raw", "a.raw"].into_iter().zip(labels) {
+        let sheet = tmt_sdrf(&[file], oxidation).replace("TMT126", label);
+        write(d, &format!("{file}.sdrf.tsv"), &sheet);
+        write(d, file, "spectra");
+    }
+    let c = format!(
+        "{config}cohort:\n  sdrfs:\n    - {{project: P, sdrf: p.raw.sdrf.tsv}}\n    \
+         - {{project: A, sdrf: a.raw.sdrf.tsv}}\n{cohort}"
+    );
+    plan(&cfg(&c), d)
+}
+
+#[test]
+fn projects_of_two_kits_in_one_pooled_group_are_a_planning_error_that_names_the_files() {
+    for (labels, plexes, advice) in [
+        (
+            ["TMT127N", "TMT131C"],
+            ["tmt10", "tmt11"],
+            "quant.tmt: tmt11",
+        ),
+        (["TMT127N", "TMT134N"], ["tmt10", "tmt16"], "own cohort"),
+    ] {
+        let e = two_kits(labels, "", "").unwrap_err().errors;
+        let [error] = &e[..] else {
+            panic!("one error: {e:?}");
+        };
+        for want in ["p.raw", "a.raw", plexes[0], plexes[1], advice] {
+            assert!(error.contains(want), "{want}: {error}");
+        }
+    }
+    two_kits(["TMT127N", "TMT131C"], "quant: {tmt: tmt11}\n", "").unwrap();
+    two_kits(["TMT127N", "TMT131C"], "", "  fdr: dataset\n").unwrap();
+}
+
+#[test]
+fn a_fixed_terminal_modification_the_last_stage_does_not_get_is_a_warning() {
+    let config = "search: {fixed_mods: [{mass: 229.162932, sites: N-term}]}\n";
+    let own = "  overrides:\n    - {project: P, search: {fixed_mods: \"TMT6plex (N-term)\"}}\n";
+    let warned = |p: &Plan| {
+        let left_out = |w: &&String| w.contains("+229.162932 (N-term)") && w.contains("tmt");
+        p.warnings.iter().filter(left_out).count()
+    };
+    let p = two_kits(["TMT126", "TMT126"], config, own).unwrap();
+    assert_eq!(warned(&p), 1, "{:?}", p.warnings);
+    let p = two_kits(["TMT126", "TMT126"], config, "").unwrap();
+    assert_eq!(
+        warned(&p),
+        0,
+        "the stage reads the config: {:?}",
+        p.warnings
+    );
 }

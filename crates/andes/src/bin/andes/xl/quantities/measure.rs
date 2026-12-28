@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use model::stats::{median_mut, Even};
+use output::statistics::thousands;
 use quant::decoys::{probes, Hypothesis, Probe};
 use quant::envelope::{
     elution_sd_s, pattern_trace, quantify_envelope, Detection, DetectionCounts, PeakSearch,
@@ -19,6 +20,7 @@ use super::align::{LinearAnchor, LinearKey};
 use super::groups::FWHM_PER_SD;
 use super::labelled::{self, Shifts};
 use super::library::{Library, Traced};
+use super::voltages::{Series, Voltages};
 use super::{Evidence, Row, Settings, Spot};
 use crate::quant::run::RunMs1;
 
@@ -31,6 +33,8 @@ pub(super) struct Transfer {
     /// The predicted retention time and its standard deviation, in seconds.
     pub(super) rt: f64,
     pub(super) sd_s: f64,
+    /// The match whose feature it is transferred from, as its index in the library.
+    pub(super) donor: usize,
 }
 
 /// The elution peaks of one run.
@@ -150,24 +154,31 @@ struct Pooled {
     detection: Option<Detection>,
 }
 
-fn run_shape(ms1: &Ms1RunIndex, targets: &[LfqTarget], settings: &Settings) -> Option<RunShape> {
-    let step_s = ms1.median_scan_spacing()?;
+/// The shape of a run from its `targets`, each traced in the series of its FAIMS voltage.
+fn run_shape(
+    ms1: &impl Series,
+    targets: &[(Option<f32>, LfqTarget)],
+    settings: &Settings,
+) -> Option<RunShape> {
+    let step_s = ms1.step_s()?;
     let params = LfqParams {
         rt_window_s: WIDTH_WINDOW_S,
         ..settings.params.clone()
     };
     let mut widths: Vec<f64> = targets
         .par_iter()
-        .filter_map(|t| {
-            let (rt, signal) = pattern_trace(ms1, t, &params)?;
+        .filter_map(|(voltage, t)| {
+            let (rt, signal) = pattern_trace(ms1.at(*voltage)?, t, &params)?;
             elution_sd_s(&rt, &signal, step_s)
         })
         .collect();
     let sd_s = median_mut(&mut widths, Even::Upper).filter(|sd| sd.is_finite() && *sd > 0.0);
     let counts = targets
         .par_iter()
-        .fold(DetectionCounts::default, |mut counts, t| {
-            counts.count(ms1, t, &params);
+        .fold(DetectionCounts::default, |mut counts, (voltage, t)| {
+            if let Some(ms1) = ms1.at(*voltage) {
+                counts.count(ms1, t, &params);
+            }
             counts
         })
         .reduce(DetectionCounts::default, |mut a, b| {
@@ -298,9 +309,10 @@ fn decoy_of(all: &[Probe]) -> Option<&Probe> {
 /// unrelated ion at the transfer's m/z has an isotope pattern of its own, which fits the
 /// true envelope better than the reordered one, and the shifted mass rarely holds the noise
 /// at the transfer's m/z. Taking the stronger of the two keeps the competition conservative
-/// against both.
+/// against both. All are read in the MS1 series of the spot's FAIMS voltage, and nothing is found
+/// where the run has none.
 fn measure_spot(
-    ms1: &Ms1RunIndex,
+    ms1: &impl Series,
     lib: &Library,
     spot: &Spot,
     channel: usize,
@@ -309,7 +321,10 @@ fn measure_spot(
 ) -> Measured {
     let ion = lib.traced(spot.ion, channel);
     let target = traced_target(&ion, spot.rt);
-    let Some(run_rt) = ms1.rt_range() else {
+    let Some((ms1, run_rt)) = ms1
+        .at(spot.voltage)
+        .and_then(|ms1| Some((ms1, ms1.rt_range()?)))
+    else {
         return (None, None);
     };
     let all = probes(
@@ -384,9 +399,10 @@ fn zigzag(envelope: &[f64]) -> Vec<f64> {
 }
 
 /// The apex retention time of a linear anchor: of the largest feature whose isotope pattern
-/// fits, among the features around its matches.
+/// fits, among the features around its matches, each in the MS1 series of the FAIMS voltage of its
+/// match.
 fn linear_apex(
-    ms1: &Ms1RunIndex,
+    ms1: &impl Series,
     anchor: &LinearAnchor,
     settings: &Settings,
     scale: PeakScale,
@@ -396,14 +412,14 @@ fn linear_apex(
     anchor
         .rts
         .iter()
-        .filter_map(|&rt| {
+        .filter_map(|&(rt, voltage)| {
             let target = target_of(anchor.mono_mz, anchor.charge, &anchor.envelope, 1.0, rt);
             let search = PeakSearch {
                 prior_sd_s: sd,
                 peak_sd_s: scale.sd_s,
                 detection: scale.detection,
             };
-            quantify_envelope(ms1, &target, anchor.mono_mz, &params, search)
+            quantify_envelope(ms1.at(voltage)?, &target, anchor.mono_mz, &params, search)
         })
         .filter(|f| settings.fits(f))
         .max_by(|a, b| {
@@ -423,25 +439,24 @@ fn by_run<T>(items: &[T], n_runs: usize, run_of: impl Fn(&T) -> usize) -> Vec<Ve
 }
 
 /// The targets of the matches `ids`, each in its own channel, and of the linear anchors of
-/// one run.
+/// one run, each with the FAIMS voltage of its spectrum.
 fn run_targets(
     lib: &Library,
     spots: &[Spot],
     ids: &[usize],
     anchors: &[LinearAnchor],
-) -> Vec<LfqTarget> {
-    let mut targets: Vec<LfqTarget> = ids
+) -> Vec<(Option<f32>, LfqTarget)> {
+    let mut targets: Vec<(Option<f32>, LfqTarget)> = ids
         .iter()
         .map(|&i| {
-            traced_target(
-                &lib.traced(spots[i].ion, lib.matches[i].channel),
-                spots[i].rt,
-            )
+            let traced = lib.traced(spots[i].ion, lib.matches[i].channel);
+            (spots[i].voltage, traced_target(&traced, spots[i].rt))
         })
         .collect();
     targets.extend(anchors.iter().filter_map(|a| {
-        let rt = *a.rts.first()?;
-        Some(target_of(a.mono_mz, a.charge, &a.envelope, 1.0, rt))
+        let &(rt, voltage) = a.rts.first()?;
+        let target = target_of(a.mono_mz, a.charge, &a.envelope, 1.0, rt);
+        Some((voltage, target))
     }));
     targets
 }
@@ -453,7 +468,7 @@ fn measure_run(
     out: &mut Matched,
     lib: &Library,
     (r, ids, anchors): (usize, &[usize], &[LinearAnchor]),
-    ms1: &Ms1RunIndex,
+    ms1: &impl Series,
     settings: &Settings,
     scale: PeakScale,
 ) {
@@ -476,12 +491,10 @@ fn measure_run(
         .collect();
     for (i, m) in measured {
         let ion = lib.traced(out.spots[i].ion, lib.matches[i].channel);
-        out.apex_to_limit[i] =
-            m.0.as_ref()
-                .and_then(|f| apex_to_limit(ms1, ion.envelope, f));
-        out.apex_to_threshold[i] =
-            m.0.as_ref()
-                .and_then(|f| apex_to_threshold(ms1, &ion, f, scale));
+        if let (Some(f), Some(ms1)) = (m.0.as_ref(), ms1.at(out.spots[i].voltage)) {
+            out.apex_to_limit[i] = apex_to_limit(ms1, ion.envelope, f);
+            out.apex_to_threshold[i] = apex_to_threshold(ms1, &ion, f, scale);
+        }
         out.features[i] = m;
     }
     if settings.family.is_some() {
@@ -516,6 +529,20 @@ fn log_shifts(stem: &str, settings: &Settings, shifts: Option<&Shifts>) {
     }
 }
 
+/// Warns of the matches or transfers of run `stem`, by their FAIMS `voltages`, that are not
+/// measured because the run has several voltages and no MS1 scans at theirs.
+fn warn_without_series(stem: &str, ms1: &Voltages, voltages: impl Iterator<Item = Option<f32>>) {
+    let n = voltages.filter(|&v| ms1.at(v).is_none()).count();
+    if n > 0 {
+        log::warn!(
+            target: "xl-quant",
+            "{stem}: {} cross-link ions were identified at a FAIMS voltage, or at none, that the \
+             run has no MS1 scans of; they are not measured in it",
+            thousands(n)
+        );
+    }
+}
+
 /// Looks for a feature around every match of the library in its run, and in the same pass
 /// for the linear anchors of the run, whose apex retention times the alignment is fitted on.
 /// A run whose matches are too few to give its elution width or detection curve is measured
@@ -533,6 +560,7 @@ pub(super) fn matched(
             ion: m.ion,
             run: m.run,
             evidence: Evidence::Identified,
+            voltage: m.voltage,
             rt: m.rt,
             sd_s: 0.0,
             window_s: 0.0,
@@ -565,7 +593,8 @@ pub(super) fn matched(
             continue;
         }
         let t0 = std::time::Instant::now();
-        let ms1 = run.load().map_err(|e| format!("--xl --lfq: {e}"))?;
+        let ms1 = Voltages::load(run).map_err(|e| format!("--xl --lfq: {e}"))?;
+        warn_without_series(run.stem, &ms1, ids.iter().map(|&i| out.spots[i].voltage));
         let targets = run_targets(lib, &out.spots, ids, run_anchors);
         shapes[r] = run_shape(&ms1, &targets, settings);
         let Some(scale) = shapes[r].as_ref().and_then(|shape| shape.scale(None)) else {
@@ -645,20 +674,22 @@ fn measure_deferred(
             runs[r].stem,
             n
         );
-        let ms1 = runs[r].load().map_err(|e| format!("--xl --lfq: {e}"))?;
+        let ms1 = Voltages::load(&runs[r]).map_err(|e| format!("--xl --lfq: {e}"))?;
         measure_run(out, lib, (r, ids, run_anchors), &ms1, settings, scale);
     }
     Ok(())
 }
 
 /// Where a transfer is looked for in a run of elution width `scale`: the prior on the apex
-/// combines the uncertainty of the predicted retention time with the width of a peak.
-fn transfer_spot(t: &Transfer, scale: PeakScale) -> Spot {
+/// combines the uncertainty of the predicted retention time with the width of a peak. `voltage` is
+/// the FAIMS voltage of its donor.
+fn transfer_spot(t: &Transfer, voltage: Option<f32>, scale: PeakScale) -> Spot {
     let sd = t.sd_s.hypot(scale.sd_s);
     Spot {
         ion: t.ion,
         run: t.run,
         evidence: Evidence::Transferred,
+        voltage,
         rt: t.rt,
         sd_s: sd,
         window_s: half_window(sd, scale),
@@ -681,7 +712,7 @@ pub(super) fn transferred(
             let scale = scales.get(t.run).copied().flatten()?;
             Some(Row {
                 group: t.group,
-                spot: transfer_spot(t, scale),
+                spot: transfer_spot(t, lib.matches[t.donor].voltage, scale),
                 scan: 0,
                 csm_score: f64::NAN,
                 n_csms: 0,
@@ -705,7 +736,8 @@ pub(super) fn transferred(
         if ids.is_empty() {
             continue;
         }
-        let ms1 = run.load().map_err(|e| format!("--xl --lfq --mbr: {e}"))?;
+        let ms1 = Voltages::load(run).map_err(|e| format!("--xl --lfq --mbr: {e}"))?;
+        warn_without_series(run.stem, &ms1, ids.iter().map(|&i| rows[i].spot.voltage));
         let measured: Vec<(usize, Measured)> = ids
             .par_iter()
             .map(|&i| {
@@ -717,12 +749,10 @@ pub(super) fn transferred(
             .collect();
         for (i, (feature, decoy)) in measured {
             let ion = lib.traced(rows[i].spot.ion, 0);
-            rows[i].apex_to_limit = feature
-                .as_ref()
-                .and_then(|f| apex_to_limit(&ms1, ion.envelope, f));
-            rows[i].apex_to_threshold = feature
-                .as_ref()
-                .and_then(|f| apex_to_threshold(&ms1, &ion, f, scale));
+            if let (Some(f), Some(ms1)) = (feature.as_ref(), ms1.at(rows[i].spot.voltage)) {
+                rows[i].apex_to_limit = apex_to_limit(ms1, ion.envelope, f);
+                rows[i].apex_to_threshold = apex_to_threshold(ms1, &ion, f, scale);
+            }
             rows[i].feature = feature;
             rows[i].decoy = decoy;
         }

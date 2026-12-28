@@ -130,7 +130,7 @@ glyco:
   # glycan_gdb: glycans.gdb   # --glyco-glycan-gdb (advanced): External .gdb glycan database of --glyco (instead of --glyco-species) (example)
   # glycan_wurcs: glycans.csv # --glyco-glycan-wurcs (advanced): WURCS 2.0 glycan database CSV of --glyco (instead of --glyco-species) (example)
   # core: "n"                 # --glyco-core (advanced): Glycan core of --glyco; n | o
-  # tol_ppm: 20               # --glyco-tol-ppm (advanced): Fragment tolerance in ppm of the glyco matching: oxonium ions, core Y ions, backbone, c/z
+  # tol_ppm: 20               # --glyco-tol-ppm (advanced): Fragment tolerance in ppm of the glyco matching: oxonium ions, glycan Y ions, c/z
   # min_core_y: 0             # --glyco-min-core-y (advanced): Fewest trimannosyl-core Y ions of a reported --glyco PSM (0: off)
   # hcd_pair: true            # --glyco-hcd-pair (advanced): On ETD scans, take the candidate backbones from the paired HCD scan of the same precursor; true | false
   # max_peaks: 0              # --glyco-max-peaks (advanced): Most intense peaks considered when generating --glyco candidates (0: all)

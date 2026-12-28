@@ -834,15 +834,11 @@ fn protein_family<'p>(prepared: &'p PreparedSearch<'_>, pi: u32) -> &'p str {
     let Some(prot) = idx.db.proteins.get(pi as usize) else {
         return "";
     };
-    let acc = prot.accession.as_str();
-    let needle = crate::decoy::decoy_accession_needle(&idx.decoy_prefix);
-    if let Some(rest) = acc.strip_prefix(needle.as_str()) {
-        return rest;
-    }
-    match idx.decoy_suffix.as_deref() {
-        Some(sfx) if !sfx.is_empty() => acc.strip_suffix(sfx).unwrap_or(acc),
-        _ => acc,
-    }
+    crate::decoy::target_accession(
+        &prot.accession,
+        &idx.decoy_prefix,
+        idx.decoy_suffix.as_deref(),
+    )
 }
 
 fn is_intra(

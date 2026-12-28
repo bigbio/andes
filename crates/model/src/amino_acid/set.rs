@@ -4,7 +4,7 @@ use crate::amino_acid::AminoAcid;
 use crate::enzyme::Enzyme;
 use crate::modification::{ModLocation, Modification, ResidueSpec};
 
-const STANDARD_RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
+pub const STANDARD_RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
 const IMPLAUSIBLE_MASS_THRESHOLD: f64 = 5000.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,6 +76,43 @@ pub mod label_code {
     }
 }
 
+/// A label modification at one of its sites and the code of its channel ([`label_code`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelChannel {
+    pub name: String,
+    pub residue: ResidueSpec,
+    pub location: ModLocation,
+    pub code: u8,
+}
+
+impl LabelChannel {
+    /// The label `m`, at the site `m` names, of channel `code`.
+    pub fn new(m: &Modification, code: u8) -> Self {
+        LabelChannel {
+            name: m.name.clone(),
+            residue: m.residue,
+            location: m.location,
+            code,
+        }
+    }
+
+    /// Whether `m` on `residue` is this label: the same modification at a site the label covers.
+    /// A label of the peptide terminus covers the protein terminus.
+    fn is(&self, m: &Modification, residue: u8) -> bool {
+        let covers = match (self.location, m.location) {
+            (ModLocation::NTerm, ModLocation::ProtNTerm)
+            | (ModLocation::CTerm, ModLocation::ProtCTerm) => true,
+            (a, b) => a == b,
+        };
+        covers
+            && self.name == m.name
+            && match self.residue {
+                ResidueSpec::Specific(r) => r == residue,
+                ResidueSpec::Wildcard => true,
+            }
+    }
+}
+
 #[inline]
 pub fn form_index(residue: u8, n: Terminus, c: Terminus) -> usize {
     residue as usize * 9 + n.rank() * 3 + c.rank()
@@ -99,7 +136,7 @@ pub struct AminoAcidSet {
     neighboring_aa_cleavage_credit: i32,
     neighboring_aa_cleavage_penalty: i32,
     has_label_channels: bool,
-    label_channels: Vec<(String, u8)>,
+    label_channels: Vec<LabelChannel>,
 }
 
 impl AminoAcidSet {
@@ -135,7 +172,7 @@ impl AminoAcidSet {
         (!l.is_empty()).then_some(l.as_slice())
     }
 
-    pub fn label_channels(&self) -> &[(String, u8)] {
+    pub fn label_channels(&self) -> &[LabelChannel] {
         &self.label_channels
     }
 
@@ -327,7 +364,7 @@ impl AminoAcidSet {
 pub struct AminoAcidSetBuilder {
     fixed_mods: Vec<Modification>,
     variable_mods: Vec<Modification>,
-    label_channels: Vec<(String, u8)>,
+    label_channels: Vec<LabelChannel>,
 }
 
 impl AminoAcidSetBuilder {
@@ -361,7 +398,7 @@ impl AminoAcidSetBuilder {
         }
     }
 
-    pub fn with_label_channels(mut self, labels: Vec<(String, u8)>) -> Self {
+    pub fn with_label_channels(mut self, labels: Vec<LabelChannel>) -> Self {
         self.label_channels = labels;
         self
     }
@@ -387,6 +424,9 @@ impl AminoAcidSetBuilder {
         self
     }
 
+    /// The set, or an error for modifications that conflict, that weigh more than 5000 Da, or that
+    /// leave a residue a negative mass. A residue removed whole weighs zero (`Met-loss` on
+    /// methionine), within the tolerance that two modification masses are compared at.
     pub fn build(self) -> Result<AminoAcidSet, AaSetError> {
         for m in self.fixed_mods.iter().chain(self.variable_mods.iter()) {
             if m.mass_delta.abs() > IMPLAUSIBLE_MASS_THRESHOLD {
@@ -426,16 +466,13 @@ impl AminoAcidSetBuilder {
             .collect();
 
         let label_channels = self.label_channels.clone();
-        let label_of = |m: &Modification| -> Option<u8> {
-            label_channels
-                .iter()
-                .find(|(name, _)| *name == m.name)
-                .map(|(_, c)| *c)
-        };
         let mut stacked: FxHashMap<(u8, Vec<usize>), &'static Modification> = FxHashMap::default();
         let mut stack_parts: FxHashMap<usize, Vec<&'static Modification>> = FxHashMap::default();
         let mut forms = vec![FormList::default(); FORM_TABLE_LEN];
         for &r in STANDARD_RESIDUES {
+            let label_of = |m: &Modification| -> Option<u8> {
+                label_channels.iter().find(|l| l.is(m, r)).map(|l| l.code)
+            };
             let std_aa = AminoAcid::standard(r).expect("STANDARD_RESIDUES has only valid residues");
             let side = site_choices(r, &fixed_mods, &variable_mods, &[ModLocation::Anywhere]);
             for n in Terminus::ALL {
@@ -514,10 +551,24 @@ impl AminoAcidSetBuilder {
                                         std_aa.clone().with_mod(m)
                                     }
                                 };
+                                if let Some(m) = aa.mod_ {
+                                    let mass = aa.mass + m.mass_delta;
+                                    if mass < -crate::protein::SITE_MASS_TOLERANCE {
+                                        return Err(AaSetError::NegativeResidueMass {
+                                            name: m.name.clone(),
+                                            residue: r as char,
+                                            mass,
+                                        });
+                                    }
+                                }
                                 let restricted = |a: &AminoAcid| {
                                     a.mod_.is_some_and(|m| m.annotated_site_mass.is_some())
                                 };
-                                match list.variants.iter().position(|u| *u == aa) {
+                                let same = |i: &usize| {
+                                    list.variants[*i] == aa
+                                        && (!position_labelable || list.labels[*i] == code)
+                                };
+                                match (0..list.variants.len()).find(same) {
                                     None => {
                                         list.variants.push(aa);
                                         list.slots.push(slots);
@@ -747,6 +798,15 @@ pub enum AaSetError {
     },
     #[error("mod {name:?} mass delta {delta} is implausible (>5000 Da)")]
     ImplausibleMassDelta { name: String, delta: f64 },
+    #[error(
+        "modification {name:?} removes more than residue {residue} weighs (it would leave {mass:.4} \
+         Da); list only the residues it can be on, as in `Met-loss (Protein N-term M)`"
+    )]
+    NegativeResidueMass {
+        name: String,
+        residue: char,
+        mass: f64,
+    },
 }
 
 #[cfg(test)]
@@ -882,6 +942,32 @@ mod tests {
             .build()
             .unwrap_err();
         assert!(matches!(err, AaSetError::ImplausibleMassDelta { .. }));
+    }
+
+    #[test]
+    fn a_modification_that_removes_more_than_its_residue_weighs_is_an_error_that_names_it() {
+        let build = |list: &str| {
+            AminoAcidSetBuilder::new_standard()
+                .add_mods(spec(list, false))
+                .build()
+        };
+        for (list, residue) in [
+            ("Met-loss (Protein N-term A)", "residue A"),
+            ("Met-loss (S)", "residue S"),
+        ] {
+            let e = build(list).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(
+                e.contains("Met-loss") && e.contains(residue),
+                "{list}: {e:?}"
+            );
+        }
+        for list in [
+            "Met-loss (Protein N-term M)",
+            "Met-loss+Acetyl (Protein N-term M)",
+            "Ammonia-loss (N-term)",
+        ] {
+            assert!(build(list).is_ok(), "{list}");
+        }
     }
 
     #[test]

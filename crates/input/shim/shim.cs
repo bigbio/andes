@@ -45,18 +45,23 @@ namespace AndesThermo
 
         public int Length => length;
 
+        /// <summary>
+        /// Makes room for <paramref name="more"/> bytes, at least doubling the array up to the
+        /// longest one .NET allows; a buffer past that is an error.
+        /// </summary>
         void Reserve(int more)
         {
-            if (length + more <= data.Length)
+            long needed = (long)length + more;
+            if (needed <= data.Length)
             {
                 return;
             }
-            int size = data.Length;
-            while (size < length + more)
+            if (needed > Array.MaxLength)
             {
-                size *= 2;
+                throw new InvalidOperationException($"the scans read at once need more than {Array.MaxLength} bytes");
             }
-            Array.Resize(ref data, size);
+            long size = Math.Min(Math.Max(needed, 2L * data.Length), Array.MaxLength);
+            Array.Resize(ref data, (int)size);
         }
 
         public void Truncate(int to) => length = to;
@@ -459,8 +464,10 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// The precursor of an MSn scan: the monoisotopic m/z, charge and isolation width from
-        /// the trailers, else the m/z and half the isolation width of the scan filter's reaction.
+        /// The precursor of an MSn scan: the monoisotopic m/z (else the isolated one) and charge;
+        /// the isolated m/z of the scan filter's reaction; the full isolation width from the
+        /// trailers, else from that reaction, and the reaction's offset of the window's centre
+        /// from the isolated m/z. The Rust side works out the window.
         /// </summary>
         void WritePrecursor(IRawDataPlus accessor, int scanNumber, short msLevel, IScanFilter filter, Buffer buffer)
         {
@@ -477,12 +484,13 @@ namespace AndesThermo
             GetDoubleTrailerExtraFor(accessor, scanNumber, IsolationLevelKeys[msLevel - 2], out isolationWidth);
             if (isolationWidth == 0.0)
             {
-                isolationWidth = filter.GetIsolationWidth(msLevel - 2) / 2;
+                isolationWidth = filter.GetIsolationWidth(msLevel - 2);
             }
             double isolationOffset = filter.GetIsolationWidthOffset(msLevel - 2);
+            double isolatedMZ = filter.GetMass(msLevel - 2);
             if (monoisotopicMZ == 0.0)
             {
-                monoisotopicMZ = filter.GetMass(msLevel - 2);
+                monoisotopicMZ = isolatedMZ;
             }
             double energy = filter.GetEnergy(msLevel - 2);
             DissociationMap.TryGetValue(filter.GetActivation(msLevel - 2), out byte dissociation);
@@ -490,9 +498,9 @@ namespace AndesThermo
             buffer.Byte(1);
             buffer.Double(monoisotopicMZ);
             buffer.Int(precursorCharge);
-            buffer.Double(monoisotopicMZ + isolationOffset - isolationWidth);
-            buffer.Double(monoisotopicMZ);
-            buffer.Double(monoisotopicMZ + isolationOffset + isolationWidth);
+            buffer.Double(isolatedMZ);
+            buffer.Double(isolationWidth);
+            buffer.Double(isolationOffset);
             buffer.Byte(dissociation);
             buffer.Double(energy);
         }
@@ -526,9 +534,9 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// The trailer entries whose label may be <c>Master Scan Number</c> or
-        /// <c>MS&lt;n&gt; Isolation Width</c>, in file order, each label without its last
-        /// character (the colon); -1 when trailers are not read for the scan.
+        /// The trailer entries whose label may be <c>Master Scan Number</c>, in file order, each
+        /// label without its last character (the colon); -1 when trailers are not read for the
+        /// scan.
         /// </summary>
         static void WriteTrailers(IRawDataPlus accessor, int scanNumber, short level, ReadFlags flags, Buffer buffer)
         {
@@ -543,8 +551,7 @@ namespace AndesThermo
             {
                 var label = trailers.Labels[i] ?? "";
                 var trimmed = label.Length > 0 ? label.Substring(0, label.Length - 1) : label;
-                if (trimmed.Contains("Isolation Width", StringComparison.Ordinal)
-                    || trimmed.Contains("Master Scan Number", StringComparison.OrdinalIgnoreCase))
+                if (trimmed.Contains("Master Scan Number", StringComparison.OrdinalIgnoreCase))
                 {
                     kept.Add((trimmed, trailers.Values[i] ?? ""));
                 }
@@ -558,8 +565,10 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// The m/z and intensity arrays: the centroid stream of a profile scan when centroids
-        /// are asked for, else the scan's stored points; -1 when peaks are not read.
+        /// The m/z and intensity arrays: the centroids of a profile scan when centroids are asked
+        /// for (its centroid stream, or when it has none, as ion-trap scans, the centroids
+        /// Thermo's library computes from the profile), else the scan's stored points; -1 when
+        /// peaks are not read.
         /// </summary>
         static void WritePeaks(IRawDataPlus accessor, int scanNumber, short level, ScanStatistics stats, ReadFlags flags, Buffer buffer)
         {
@@ -571,10 +580,15 @@ namespace AndesThermo
             }
             if ((flags & ReadFlags.Centroid) != 0 && !stats.IsCentroidScan)
             {
-                var centroids = accessor.GetCentroidStream(scanNumber, true).GetCentroids();
+                var stream = accessor.GetCentroidStream(scanNumber, true);
+                if (stream == null || stream.Length == 0)
+                {
+                    WriteSegmented(Scan.ToCentroid(Scan.FromFile(accessor, scanNumber)).SegmentedScan, buffer);
+                    return;
+                }
                 var masses = new List<double>();
                 var intensities = new List<double>();
-                foreach (var peak in centroids)
+                foreach (var peak in stream.GetCentroids())
                 {
                     masses.Add(peak.Mass);
                     intensities.Add(peak.Intensity);
@@ -591,9 +605,14 @@ namespace AndesThermo
                 }
                 return;
             }
-            var segmented = accessor.GetSegmentedScanFromScanNumber(scanNumber, null);
-            int nm = Math.Min(segmented.PositionCount, segmented.Positions.Length);
-            int ni = Math.Min(segmented.PositionCount, segmented.Intensities.Length);
+            WriteSegmented(accessor.GetSegmentedScanFromScanNumber(scanNumber, null), buffer);
+        }
+
+        /// <summary>The m/z and intensity arrays of a segmented scan's points, empty when it holds none.</summary>
+        static void WriteSegmented(SegmentedScan segmented, Buffer buffer)
+        {
+            int nm = Math.Min(segmented.PositionCount, segmented.Positions?.Length ?? 0);
+            int ni = Math.Min(segmented.PositionCount, segmented.Intensities?.Length ?? 0);
             buffer.Int(nm);
             for (var i = 0; i < nm; i++)
             {

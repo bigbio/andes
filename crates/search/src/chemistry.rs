@@ -1,16 +1,19 @@
 pub mod config;
 pub(crate) mod mods;
+pub mod places;
 
 use std::collections::HashSet;
 
 use model::modification::ModLocation;
 use model::protein::ProteinDb;
+use rustc_hash::{FxHashMap, FxHashSet};
 use scoring_crate::RankScorer;
 
 use crate::candidates::Candidate;
 use crate::chemistry::config::RefineConfig;
 pub use crate::chemistry::mods::{mod_count_and_class, refinement_aa_set};
-use crate::decoy::{whole_sequence_decoy_db, DecoyStrategy};
+use crate::chemistry::places::{protein_places, ProteinPlace};
+use crate::decoy::{decoy_accession, whole_sequence_decoy_db, DecoyStrategy};
 use crate::engine::PreparedSearch;
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
@@ -235,6 +238,9 @@ fn refinement_supported(decoy_strategy: DecoyStrategy) -> bool {
 pub struct RefinementOutput {
     pub index: SearchIndex,
     pub candidates: Vec<Candidate>,
+    /// The places of each candidate among the target proteins of the first pass; a candidate
+    /// without one keeps the one-peptide entry it was searched as.
+    pub places: Vec<Vec<ProteinPlace>>,
     pub queues: Vec<TopNQueue>,
     pub global_spectrum_indices: Vec<usize>,
 }
@@ -459,6 +465,7 @@ pub fn run_refinement(
         out_queues.push(tagged);
     }
     drop(refine_candidates);
+    let places = protein_places(&compact, &base_seqs, full_target_db, &refine_params);
 
     log::debug!(
         target: "chemistry",
@@ -477,6 +484,7 @@ pub fn run_refinement(
     Some(RefinementOutput {
         index: refine_idx,
         candidates: compact,
+        places,
         queues: out_queues,
         global_spectrum_indices: unident,
     })
@@ -487,34 +495,86 @@ pub struct MergedSearch {
     pub index: SearchIndex,
 }
 
+/// The merged candidates of each refinement candidate, appended to `combined`: one per place in
+/// the first pass's proteins, a decoy's in the decoys of those proteins, or the candidate in its
+/// own one-peptide entry, which follows the first pass's proteins, when it has no place.
+fn place_candidates(
+    refine_cands: Vec<Candidate>,
+    places: &[Vec<ProteinPlace>],
+    pass1_index: &SearchIndex,
+    combined: &mut Vec<Candidate>,
+) -> Vec<std::ops::Range<usize>> {
+    let mut targets: Vec<usize> = Vec::new();
+    let mut decoys: FxHashMap<&str, usize> = FxHashMap::default();
+    for (i, p) in pass1_index.db.proteins.iter().enumerate() {
+        if pass1_index.is_decoy_accession(&p.accession) {
+            decoys.insert(&p.accession, i);
+        } else {
+            targets.push(i);
+        }
+    }
+    let in_pass1 = |place: &ProteinPlace, is_decoy: bool| -> Option<usize> {
+        let target = *targets.get(place.protein)?;
+        if !is_decoy {
+            return Some(target);
+        }
+        let accession = &pass1_index.db.proteins[target].accession;
+        decoys
+            .get(decoy_accession(&pass1_index.decoy_prefix, accession).as_str())
+            .copied()
+    };
+    let mut placed = Vec::with_capacity(refine_cands.len());
+    for (i, mut c) in refine_cands.into_iter().enumerate() {
+        let first = combined.len();
+        for place in places.get(i).into_iter().flatten() {
+            if let Some(protein_index) = in_pass1(place, c.is_decoy) {
+                combined.push(Candidate {
+                    protein_index,
+                    start_offset_in_protein: place.start,
+                    ..c.clone()
+                });
+            }
+        }
+        if combined.len() == first {
+            c.protein_index += pass1_index.db.len();
+            combined.push(c);
+        }
+        placed.push(first..combined.len());
+    }
+    placed
+}
+
 pub fn merge_into_pass1(
     pass1_queues: &mut [TopNQueue],
     pass1_candidates: Vec<Candidate>,
     pass1_index: &SearchIndex,
     refine: RefinementOutput,
 ) -> MergedSearch {
-    let cand_offset = pass1_candidates.len() as u32;
-    let prot_offset = pass1_index.db.len();
-
     let mut combined: Vec<Candidate> = pass1_candidates;
     let RefinementOutput {
         index: refine_index,
         candidates: refine_cands,
+        places,
         queues,
         global_spectrum_indices,
     } = refine;
 
-    for mut c in refine_cands {
-        c.protein_index += prot_offset;
-        combined.push(c);
-    }
+    let placed = place_candidates(refine_cands, &places, pass1_index, &mut combined);
 
     for (local_i, mut q) in queues.into_iter().enumerate() {
         let global = global_spectrum_indices[local_i];
         for mut psm in q.drain_into_vec() {
-            for idx in &mut psm.candidate_idxs {
-                *idx += cand_offset;
-            }
+            let mut seen: FxHashSet<(usize, usize)> = FxHashSet::default();
+            psm.candidate_idxs = psm
+                .candidate_idxs
+                .iter()
+                .flat_map(|&idx| placed[idx as usize].clone())
+                .filter(|&i| {
+                    let c = &combined[i];
+                    seen.insert((c.protein_index, c.start_offset_in_protein))
+                })
+                .map(|i| i as u32)
+                .collect();
             pass1_queues[global].force_push(psm);
         }
     }

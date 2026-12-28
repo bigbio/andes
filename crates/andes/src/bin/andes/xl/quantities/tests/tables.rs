@@ -115,6 +115,7 @@ fn row(group: usize, ion: usize, run: usize, evidence: Evidence, area: f64, q: O
             rt: 100.0,
             sd_s: 5.0,
             window_s: 40.0,
+            voltage: None,
         },
         scan: 17,
         csm_score: 12.5,
@@ -606,6 +607,7 @@ fn a_labelled_run_writes_a_row_per_channel_and_the_channels_of_each_residue_pair
         score: 3.0 + scan as f64,
         site_margin: f64::INFINITY,
         channel,
+        voltage: None,
     };
     lib.matches = vec![at(0, 0, 11, 100.0), at(0, 1, 12, 97.0), at(1, 0, 21, 100.0)];
     let groups = vec![group(1, &[0], true)];

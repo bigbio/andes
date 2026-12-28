@@ -64,7 +64,7 @@ use super::{
 use crate::candidates::records::{build_base_peptide_index, MmapCandidateIndex};
 use crate::index::SearchIndex;
 use crate::params::SearchParams;
-use model::amino_acid::set::AminoAcidSetBuilder;
+use model::amino_acid::set::{AminoAcidSetBuilder, LabelChannel};
 use model::modification::{ModLocation, Modification, ResidueSpec};
 use model::protein::{Protein, ProteinDb};
 
@@ -179,8 +179,8 @@ fn non_specific_digest_labels_every_site() {
     let db = SearchIndex::from_target_db(&target, "XXX");
     let k8 = label_mod("Label:13C(6)15N(2)", 8.014199, b'K', ModLocation::Anywhere);
     let aa_set = AminoAcidSetBuilder::new_standard()
+        .with_label_channels(vec![LabelChannel::new(&k8, 1)])
         .add_variable_mod(k8)
-        .with_label_channels(vec![("Label:13C(6)15N(2)".into(), 1)])
         .build()
         .unwrap();
     let mut params = SearchParams::default_tryptic(aa_set);
@@ -220,8 +220,9 @@ fn fixed_mod_on_a_labelable_site_is_neutral() {
             (b'*', ModLocation::NTerm, "-N"),
         ] {
             let nm = format!("{name}{suffix}");
-            b = b.add_variable_mod(label_mod(&nm, d, res, loc));
-            channels.push((nm, c as u8 + 1));
+            let label = label_mod(&nm, d, res, loc);
+            channels.push(LabelChannel::new(&label, c as u8 + 1));
+            b = b.add_variable_mod(label);
         }
     }
     let mut acetyl = label_mod("Acetyl", 42.010565, b'*', ModLocation::ProtNTerm);
@@ -260,8 +261,9 @@ fn mass_offsets_of_a_large_label_allowance() {
         (b'V', 12.0),
     ] {
         let name = format!("Label:{}", r as char);
-        b = b.add_variable_mod(label_mod(&name, d, r, ModLocation::Anywhere));
-        channels.push((name, 1));
+        let label = label_mod(&name, d, r, ModLocation::Anywhere);
+        channels.push(LabelChannel::new(&label, 1));
+        b = b.add_variable_mod(label);
     }
     let mut params =
         SearchParams::default_tryptic(b.with_label_channels(channels).build().unwrap());
@@ -334,18 +336,16 @@ fn memoized_offsets_equal_the_plain_walk() {
     };
     let build = |labels: &[(&str, f64, u8, u8)], ox: bool, mods: u32, sites: u32| {
         let mut b = AminoAcidSetBuilder::new_standard();
-        for &(name, d, r, _) in labels {
-            b = b.add_variable_mod(label_mod(name, d, r, ModLocation::Anywhere));
+        let mut channels = Vec::new();
+        for &(name, d, r, c) in labels {
+            let label = label_mod(name, d, r, ModLocation::Anywhere);
+            channels.push(LabelChannel::new(&label, c));
+            b = b.add_variable_mod(label);
         }
         if ox {
             b = b.add_variable_mod(oxidation_m());
         }
-        let channels = labels
-            .iter()
-            .map(|&(n, _, _, c)| (n.to_string(), c))
-            .collect();
-        let mut p =
-            SearchParams::default_tryptic(b.with_label_channels(channels).build().unwrap());
+        let mut p = SearchParams::default_tryptic(b.with_label_channels(channels).build().unwrap());
         p.max_variable_mods_per_peptide = mods;
         p.max_label_sites = sites;
         p
@@ -388,24 +388,13 @@ fn mass_offsets_keep_channels_apart() {
         }],
     };
     let db = SearchIndex::from_target_db(&target, "XXX");
+    let k4 = label_mod("Label:2H(4)", 4.025107, b'K', ModLocation::Anywhere);
+    let k8 = label_mod("Label:13C(6)15N(2)", 8.014199, b'K', ModLocation::Anywhere);
     let aa = AminoAcidSetBuilder::new_standard()
-        .add_variable_mod(label_mod(
-            "Label:2H(4)",
-            4.025107,
-            b'K',
-            ModLocation::Anywhere,
-        ))
-        .add_variable_mod(label_mod(
-            "Label:13C(6)15N(2)",
-            8.014199,
-            b'K',
-            ModLocation::Anywhere,
-        ))
+        .with_label_channels(vec![LabelChannel::new(&k4, 1), LabelChannel::new(&k8, 2)])
+        .add_variable_mod(k4)
+        .add_variable_mod(k8)
         .add_variable_mod(oxidation_m())
-        .with_label_channels(vec![
-            ("Label:2H(4)".into(), 1),
-            ("Label:13C(6)15N(2)".into(), 2),
-        ])
         .build()
         .unwrap();
     let mut params = SearchParams::default_tryptic(aa);
@@ -450,10 +439,7 @@ fn silac_labels_are_channel_consistent() {
             .add_variable_mod(r10.clone())
             .add_variable_mod(oxidation_m());
         if labels {
-            b = b.with_label_channels(vec![
-                ("Label:13C(6)15N(2)".into(), 1),
-                ("Label:13C(6)15N(4)".into(), 1),
-            ]);
+            b = b.with_label_channels(vec![LabelChannel::new(&k8, 1), LabelChannel::new(&r10, 1)]);
         }
         let mut params = SearchParams::default_tryptic(b.build().unwrap());
         params.min_length = 3;
@@ -519,13 +505,10 @@ fn max_mods_bounds_only_non_label_mods() {
     let k8 = label_mod("Label:13C(6)15N(2)", 8.014199, b'K', ModLocation::Anywhere);
     let r10 = label_mod("Label:13C(6)15N(4)", 10.008269, b'R', ModLocation::Anywhere);
     let aa_set = AminoAcidSetBuilder::new_standard()
+        .with_label_channels(vec![LabelChannel::new(&k8, 1), LabelChannel::new(&r10, 1)])
         .add_variable_mod(k8)
         .add_variable_mod(r10)
         .add_variable_mod(oxidation_m())
-        .with_label_channels(vec![
-            ("Label:13C(6)15N(2)".into(), 1),
-            ("Label:13C(6)15N(4)".into(), 1),
-        ])
         .build()
         .unwrap();
     let oxidised = |c: &[&model::amino_acid::AminoAcid]| {
@@ -603,8 +586,9 @@ fn dimethyl_labels_cover_n_terminus_and_lysine() {
             (b'*', ModLocation::NTerm, "-N"),
         ] {
             let nm = format!("{name}{suffix}");
-            b = b.add_variable_mod(label_mod(&nm, d, res, loc));
-            channels.push((nm, c as u8 + 1));
+            let label = label_mod(&nm, d, res, loc);
+            channels.push(LabelChannel::new(&label, c as u8 + 1));
+            b = b.add_variable_mod(label);
         }
     }
     let acetyl = label_mod("Acetyl", 42.010565, b'*', ModLocation::ProtNTerm);

@@ -31,7 +31,9 @@ impl LabelSettings {
     }
 }
 
-pub(crate) fn search_label_mods(spec: &LabelSpec) -> (Vec<model::Modification>, Vec<(String, u8)>) {
+pub(crate) fn search_label_mods(
+    spec: &LabelSpec,
+) -> (Vec<model::Modification>, Vec<model::LabelChannel>) {
     use model::modification::{ModLocation, ResidueSpec};
     let mut mods = Vec::new();
     let mut channels = Vec::new();
@@ -40,7 +42,7 @@ pub(crate) fn search_label_mods(spec: &LabelSpec) -> (Vec<model::Modification>, 
             Site::Residue(r) => (ResidueSpec::Specific(r), ModLocation::Anywhere),
             Site::NTerm => (ResidueSpec::Wildcard, ModLocation::NTerm),
         };
-        mods.push(model::Modification {
+        let label = model::Modification {
             name: l.name.clone(),
             mass_delta: l.delta,
             residue,
@@ -53,10 +55,9 @@ pub(crate) fn search_label_mods(spec: &LabelSpec) -> (Vec<model::Modification>, 
             blocks_cleavage: false,
             diagnostic_ions: Vec::new(),
             parts: Vec::new(),
-        });
-        if !channels.iter().any(|(n, _): &(String, u8)| *n == l.name) {
-            channels.push((l.name.clone(), c as u8 + 1));
-        }
+        };
+        channels.push(model::LabelChannel::new(&label, c as u8 + 1));
+        mods.push(label);
     }
     (mods, channels)
 }

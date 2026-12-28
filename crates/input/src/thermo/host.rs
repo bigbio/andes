@@ -1,7 +1,8 @@
 //! Hosts the .NET runtime once per process and calls the andes Thermo shim through it: open a
 //! .raw file, read a block of scans as one buffer, close the file. The shim and Thermo's
 //! RawFileReader assemblies are embedded in the binary and written once to a folder of the
-//! temporary directory named after their contents, which every later process reuses.
+//! temporary directory (`set_assembly_dir`, else the system's) named after their contents,
+//! which every later process reuses.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -58,6 +59,37 @@ struct Shim {
 }
 
 static SHIM: OnceLock<Result<Shim, String>> = OnceLock::new();
+
+static ASSEMBLY_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Makes `dir` the first choice for the folder of the reader assemblies, before the system's
+/// temporary directory. The first call of a process counts, before its first .raw is opened:
+/// the assemblies are loaded once per process.
+pub fn set_assembly_dir(dir: &Path) {
+    let _ = ASSEMBLY_DIR.set(dir.to_path_buf());
+}
+
+/// The folder the runtime loads the shim from: in `chosen`, created when missing, or in
+/// `system` when there is no choice or the chosen directory cannot be used.
+fn assembly_folder(chosen: Option<&Path>, system: &Path) -> Result<PathBuf, String> {
+    let Some(dir) = chosen else {
+        return files_dir(system);
+    };
+    let refused = match std::fs::create_dir_all(dir) {
+        Ok(()) => match files_dir(dir) {
+            Ok(files) => return Ok(files),
+            Err(e) => e,
+        },
+        Err(e) => format!("cannot create the directory {}: {e}", dir.display()),
+    };
+    let files = files_dir(system).map_err(|e| format!("{refused}; {e}"))?;
+    log::info!(
+        target: "input",
+        "the Thermo reader assemblies load from {}, not from --temp-dir: {refused}",
+        files.display()
+    );
+    Ok(files)
+}
 
 /// The shim, starting the .NET runtime on the first call; every later call gets the same
 /// shim, or the same error.
@@ -161,8 +193,8 @@ fn check_temp(temp: &Path, owner: Option<u32>) -> Result<(), String> {
         if shared || foreign {
             return Err(format!(
                 "{} {}, so another user could replace the Thermo reader assemblies in the \
-                 temporary directory {}; use a temporary directory whose folders only you or \
-                 root can change, or that has the sticky bit",
+                 temporary directory {}; pass --temp-dir with a directory whose folders only you \
+                 or root can change, or that has the sticky bit",
                 dir.display(),
                 if shared {
                     "is writable by other users and has no sticky bit"
@@ -225,7 +257,10 @@ fn files_dir(temp: &Path) -> Result<PathBuf, String> {
 }
 
 fn start() -> Result<Shim, String> {
-    let files = files_dir(&std::env::temp_dir())?;
+    let files = assembly_folder(
+        ASSEMBLY_DIR.get().map(PathBuf::as_path),
+        &std::env::temp_dir(),
+    )?;
     let hostfxr = hostfxr_path()
         .and_then(|path| Hostfxr::load_from_path(path).map_err(|e| e.to_string()))
         .map_err(|e| format!("cannot load the .NET host (hostfxr): {e}"))?;
@@ -441,7 +476,9 @@ impl Drop for Handle {
 
 #[cfg(test)]
 mod tests {
-    use super::{files_dir, owner, read_result, resolved, stable_name, usable, FILES};
+    use super::{
+        assembly_folder, files_dir, owner, read_result, resolved, stable_name, usable, FILES,
+    };
 
     #[test]
     fn the_assembly_folder_is_written_once_and_reused_by_later_and_concurrent_starts() {
@@ -503,6 +540,7 @@ mod tests {
         mode(0o777).expect("mode");
         let err = files_dir(temp.path()).expect_err("shared without sticky bit");
         assert!(err.contains("no sticky bit"), "{err}");
+        assert!(err.contains("--temp-dir"), "{err}");
         assert_eq!(std::fs::read_dir(temp.path()).expect("list").count(), 0);
         let inner = temp.path().join("inner");
         std::fs::create_dir(&inner).expect("create");
@@ -516,6 +554,32 @@ mod tests {
         assert!(used.starts_with(resolved(&inner).expect("resolve")), "{used:?}");
         mode(0o1777).expect("mode");
         assert!(files_dir(temp.path()).is_ok());
+    }
+
+    #[test]
+    fn a_chosen_directory_is_created_and_used_before_the_system_one() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let system = temp.path().join("system");
+        std::fs::create_dir(&system).expect("create");
+        let chosen = temp.path().join("scratch").join("run");
+        let used = assembly_folder(Some(&chosen), &system).expect("folder");
+        assert!(
+            used.starts_with(resolved(&chosen).expect("resolve")),
+            "{used:?}"
+        );
+        assert_eq!(std::fs::read_dir(&system).expect("list").count(), 0);
+        let used = assembly_folder(None, &system).expect("folder");
+        assert!(
+            used.starts_with(resolved(&system).expect("resolve")),
+            "{used:?}"
+        );
+        let file = temp.path().join("file");
+        std::fs::write(&file, b"x").expect("write");
+        let used = assembly_folder(Some(&file), &system).expect("folder");
+        assert!(
+            used.starts_with(resolved(&system).expect("resolve")),
+            "{used:?}"
+        );
     }
 
     #[test]

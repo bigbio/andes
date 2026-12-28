@@ -1,9 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use input::IsobaricLabel;
 use model::activation::ActivationMethod;
+use model::modification::Modification;
+use model::unimod::UnimodMod;
 
 use crate::params::sources::{ParamSources, Source};
+
+mod sites;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Quant {
@@ -31,7 +36,17 @@ pub struct SdrfSettings {
     pub fragment_tol: Option<String>,
     pub fixed_mods: Option<Vec<String>>,
     pub variable_mods: Option<Vec<String>>,
+    /// The modification columns are there but name nothing, so the lists above are `None`.
+    pub unknown_mods: bool,
+    /// What the modification cells say that the lists do not follow, each with whether its
+    /// modification is a fixed one.
+    pub mod_notes: Vec<(bool, String)>,
     pub quant: Option<Quant>,
+    /// Why the label column gives no quantification; `quant` is then `None`. An error unless the
+    /// quantification is set elsewhere.
+    pub unread_labels: Option<String>,
+    /// The files of each isobaric tag, when the channels of the files need more than one.
+    pub mixed_kits: Option<String>,
     pub dissociation: Option<ActivationMethod>,
     pub xl: Vec<String>,
     /// The `comment[proteomics data acquisition method]` of the rows; `None` when the column
@@ -70,8 +85,7 @@ pub fn read(path: &Path) -> Result<SdrfSettings, String> {
 }
 
 pub fn parse(text: &str, dir: &Path) -> Result<SdrfSettings, String> {
-    let (rows, has_mods) = parse_rows(text)?;
-    settings_of(&rows, has_mods, dir)
+    settings_of(&parse_rows(text)?, dir)
 }
 
 /// The SDRF's rows split into groups that agree on every setting andes reads, one
@@ -79,8 +93,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<SdrfSettings, String> {
 /// rows all agree gives one group, the same settings [`parse`] gives.
 pub fn split(text: &str, dir: &Path) -> Result<Vec<SdrfSettings>, String> {
     let mut groups: Vec<(Vec<String>, Vec<RowSettings>)> = Vec::new();
-    let (rows, has_mods) = parse_rows(text)?;
-    for row in rows {
+    for row in parse_rows(text)? {
         let key: Vec<String> = SETTINGS.iter().map(|(_, k)| k(&row)).collect();
         match groups.iter_mut().find(|(k, _)| *k == key) {
             Some((_, rows)) => rows.push(row),
@@ -89,7 +102,7 @@ pub fn split(text: &str, dir: &Path) -> Result<Vec<SdrfSettings>, String> {
     }
     groups
         .iter()
-        .map(|(_, rows)| settings_of(rows, has_mods, dir))
+        .map(|(_, rows)| settings_of(rows, dir))
         .collect()
 }
 
@@ -99,6 +112,9 @@ type SettingKey = fn(&RowSettings) -> String;
 const SETTINGS: [(&str, SettingKey); 7] = [
     (CLEAVAGE, |r| r.enzymes.join(",")),
     (MODS, |r| {
+        if r.listed == Listed::Unknown {
+            return NOT_AVAILABLE.to_string();
+        }
         let mut m: Vec<String> = r.mods.iter().map(|m| m.key()).collect();
         m.sort();
         m.join(", ")
@@ -114,8 +130,34 @@ const SETTINGS: [(&str, SettingKey); 7] = [
     }),
 ];
 
-/// The data rows, and whether the file has any modification column.
-fn parse_rows(text: &str) -> Result<(Vec<RowSettings>, bool), String> {
+const NOT_AVAILABLE: &str = "not available";
+const NOT_APPLICABLE: &str = "not applicable";
+
+/// What the modification columns of a row say.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Listed {
+    /// The file has no modification column.
+    NoColumn,
+    /// Every cell is empty or `not available`: the modifications are not known.
+    Unknown,
+    /// At least one modification, or `not applicable` for none.
+    Complete,
+}
+
+impl Listed {
+    fn of(cells: &[&str], any: bool) -> Self {
+        let says = |what: &str| cells.iter().any(|c| c.trim().eq_ignore_ascii_case(what));
+        if cells.is_empty() {
+            Listed::NoColumn
+        } else if any || (says(NOT_APPLICABLE) && !says(NOT_AVAILABLE)) {
+            Listed::Complete
+        } else {
+            Listed::Unknown
+        }
+    }
+}
+
+fn parse_rows(text: &str) -> Result<Vec<RowSettings>, String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header: Vec<String> = lines
         .next()
@@ -165,12 +207,14 @@ fn parse_rows(text: &str) -> Result<(Vec<RowSettings>, bool), String> {
         let mut row_mods = Vec::new();
         for &i in &mods {
             if let Some(v) = cell(i) {
-                row_mods.push(ModParam::parse(&v).map_err(at)?);
+                row_mods.extend(ModParam::parse(&v).map_err(at)?);
             }
         }
+        let mod_cells: Vec<&str> = mods.iter().map(|&i| cells[i]).collect();
         rows.push(RowSettings {
             file,
             enzymes,
+            listed: Listed::of(&mod_cells, !row_mods.is_empty()),
             mods: row_mods,
             precursor_tol: ptol
                 .first()
@@ -200,10 +244,10 @@ fn parse_rows(text: &str) -> Result<(Vec<RowSettings>, bool), String> {
     if rows.is_empty() {
         return Err("no data rows".into());
     }
-    Ok((rows, !mods.is_empty()))
+    Ok(rows)
 }
 
-fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfSettings, String> {
+fn settings_of(rows: &[RowSettings], dir: &Path) -> Result<SdrfSettings, String> {
     for (column, key) in &SETTINGS[..5] {
         agree(rows, column, key)?;
     }
@@ -252,25 +296,42 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
         }
     }
     let labels: BTreeSet<String> = rows.iter().filter_map(|r| r.label.clone()).collect();
-    let quant = quant_of(&labels, &first.mods)?;
-    let searched = |m: &&ModParam| match &quant {
-        Some(Quant::Label(_)) => !m.is_label_channel(),
-        _ => true,
+    let (quant, unread_labels) = match quant_of(&labels, &first.mods) {
+        Ok(quant) => (quant, None),
+        Err(why) => (None, Some(why)),
     };
-    let (fixed_mods, variable_mods) = if !has_mods {
+    let mixed_kits = match &quant {
+        Some(Quant::Isobaric(plex)) => mixed_kits(rows, plex),
+        _ => None,
+    };
+    let labelled_by_mods = matches!(
+        first.label.as_deref().map(label_kind),
+        Some("silac" | "dimethyl")
+    );
+    let searched = |m: &&ModParam| !labelled_by_mods || !m.is_label_channel();
+    let (fixed_mods, variable_mods) = if first.listed != Listed::Complete {
         (None, None)
     } else {
         let list = |fixed: bool| -> Result<Vec<String>, String> {
-            first
-                .mods
-                .iter()
-                .filter(searched)
-                .filter(|m| m.fixed == fixed)
-                .map(ModParam::item)
-                .collect()
+            let mut items = Vec::new();
+            for m in first.mods.iter().filter(searched) {
+                let item = m.item()?;
+                if m.fixed == fixed && !items.contains(&item) {
+                    items.push(item);
+                }
+            }
+            Ok(items)
         };
         (Some(list(true)?), Some(list(false)?))
     };
+    let mut mod_notes: Vec<(bool, String)> = Vec::new();
+    for m in rows.iter().flat_map(|r| &r.mods) {
+        for note in m.notes.iter().map(|n| (m.fixed, n.clone())) {
+            if !mod_notes.contains(&note) {
+                mod_notes.push(note);
+            }
+        }
+    }
     Ok(SdrfSettings {
         path: PathBuf::new(),
         data_files,
@@ -280,12 +341,44 @@ fn settings_of(rows: &[RowSettings], has_mods: bool, dir: &Path) -> Result<SdrfS
         fragment_tol: first.fragment_tol.clone(),
         fixed_mods,
         variable_mods,
+        unknown_mods: first.listed == Listed::Unknown,
+        mod_notes,
         quant,
+        unread_labels,
+        mixed_kits,
         dissociation: first.dissociation.as_deref().and_then(dissociation_of),
         xl: linkers,
         acquisition: first.acquisition,
         rows: rows.len(),
         xl_files,
+    })
+}
+
+/// The files of each isobaric tag, when one tag does not have the channels of every file: all are
+/// searched with that of `plex`, the kit that holds every channel of the sheet.
+fn mixed_kits(rows: &[RowSettings], plex: &str) -> Option<String> {
+    let mut channels: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for r in rows {
+        channels.entry(&r.file).or_default().extend(r.label.clone());
+    }
+    let mut files: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (file, labels) in &channels {
+        if let Ok(Some(Quant::Isobaric(p))) = quant_of(labels, &[]) {
+            let kit = crate::search::isobaric_label_of_plex(quant::Plex::parse(&p).ok()?);
+            files.entry(kit.tag().0).or_default().push(file.to_string());
+        }
+    }
+    let list: Vec<String> = files
+        .iter()
+        .map(|(tag, files)| format!("{tag}: {}", crate::tag::some_of(files)))
+        .collect();
+    (list.len() > 1).then(|| {
+        format!(
+            "the channels of the files in `{LABEL}` are those of different tags ({}), but all \
+             files are searched and quantified as {plex}; if they were labelled with different \
+             kits, split the SDRF by kit",
+            list.join("; ")
+        )
     })
 }
 
@@ -306,6 +399,7 @@ fn resolve_data_file(dir: &Path, file: &str) -> PathBuf {
 struct RowSettings {
     file: String,
     enzymes: Vec<String>,
+    listed: Listed,
     mods: Vec<ModParam>,
     precursor_tol: Option<String>,
     fragment_tol: Option<String>,
@@ -349,12 +443,10 @@ pub(crate) fn norm_header(h: &str) -> String {
 
 fn value(cell: &str) -> Option<String> {
     let v = cell.trim();
-    let lower = v.to_ascii_lowercase();
-    if v.is_empty() || lower == "not available" || lower == "not applicable" {
-        None
-    } else {
-        Some(v.to_string())
-    }
+    let absent = v.is_empty()
+        || v.eq_ignore_ascii_case(NOT_AVAILABLE)
+        || v.eq_ignore_ascii_case(NOT_APPLICABLE);
+    (!absent).then(|| v.to_string())
 }
 
 /// The `KEY=value` pairs of an SDRF cell. A key given twice is an error: the cell holds two
@@ -440,12 +532,15 @@ fn tolerance(v: &str) -> Result<String, String> {
 struct ModParam {
     names: Vec<String>,
     fixed: bool,
-    position: String,
+    position: &'static str,
     residues: String,
+    notes: Vec<String>,
 }
 
 impl ModParam {
-    fn parse(v: &str) -> Result<Self, String> {
+    /// The modification of an SDRF cell, once per position it is listed at (`TA=K,N-term` is
+    /// lysine anywhere and the N-terminus).
+    fn parse(v: &str) -> Result<Vec<Self>, String> {
         let kv = key_values(v).map_err(|e| format!("`{MODS}` {e}"))?;
         let mut names: Vec<String> = kv.get("NT").cloned().into_iter().collect();
         if let Some(ac) = kv
@@ -462,41 +557,57 @@ impl ModParam {
             Some(t) if t == "variable" => false,
             _ => return Err(format!("`{MODS}` `{v}`: MT= must be Fixed or Variable")),
         };
-        let position = match kv.get("PP").map(|s| s.to_ascii_lowercase()).as_deref() {
-            None | Some("anywhere") => "Anywhere",
-            Some("protein n-term") => "Protein N-term",
-            Some("protein c-term") => "Protein C-term",
-            Some("any n-term") | Some("n-term") => "N-term",
-            Some("any c-term") | Some("c-term") => "C-term",
-            Some(other) => return Err(format!("`{MODS}` `{v}`: unknown PP= `{other}`")),
+        let position = match kv.get("PP") {
+            None => sites::ANYWHERE,
+            Some(pp) => {
+                sites::position(pp).ok_or_else(|| format!("`{MODS}` `{v}`: unknown PP= `{pp}`"))?
+            }
+        };
+        let targets = kv.get("TA").map_or("", String::as_str);
+        let unimod = names.iter().find_map(|n| record(n));
+        let mut sites = sites::read(position, targets, unimod);
+        let unread = sites.unread.join("`, `");
+        if sites.at.is_empty() {
+            return Err(if unread.is_empty() {
+                format!("`{MODS}` `{v}`: PP=Anywhere needs TA= residues")
+            } else {
+                format!("`{MODS}` `{v}`: `{unread}` is neither one-letter residues nor a terminus")
+            });
         }
-        .to_string();
-        let residues: String = kv
-            .get("TA")
-            .map(|ta| {
-                ta.split(',')
-                    .map(str::trim)
-                    .filter(|r| {
-                        r.len() == 1 && r.chars().all(|c| c.is_ascii_alphabetic()) && *r != "X"
-                    })
-                    .collect::<String>()
-                    .to_ascii_uppercase()
-            })
-            .unwrap_or_default();
-        if position == "Anywhere" && residues.is_empty() {
-            return Err(format!("`{MODS}` `{v}`: PP=Anywhere needs TA= residues"));
+        for (end, residues) in sites.at.iter_mut().filter(|(_, r)| r.is_empty()) {
+            if let Some(needed) = unimod.and_then(|u| sites::residues_it_needs(u, end)) {
+                if needed.is_empty() {
+                    return Err(format!(
+                        "`{MODS}` `{v}`: the modification removes more than some residues weigh; \
+                         name its residues in TA="
+                    ));
+                }
+                *residues = needed;
+            }
         }
-        Ok(ModParam {
-            names,
+        let mut notes = Vec::new();
+        if let [name, accession] = &names[..] {
+            notes.extend(disagreement(name, accession).map(|what| format!("`{v}`: {what}")));
+        }
+        if !unread.is_empty() {
+            notes.push(format!(
+                "`{v}`: `{unread}` in TA= is neither one-letter residues nor a terminus at the \
+                 PP= position, so the search leaves it out"
+            ));
+        }
+        let at = |(position, residues)| ModParam {
+            names: names.clone(),
             fixed,
             position,
             residues,
-        })
+            notes: notes.clone(),
+        };
+        Ok(sites.at.into_iter().map(at).collect())
     }
 
     fn item(&self) -> Result<String, String> {
-        let sites = match (self.position.as_str(), self.residues.is_empty()) {
-            ("Anywhere", _) => self.residues.clone(),
+        let sites = match (self.position, self.residues.is_empty()) {
+            (sites::ANYWHERE, _) => self.residues.clone(),
             (pos, true) => pos.to_string(),
             (pos, false) => format!("{pos} {}", self.residues),
         };
@@ -534,6 +645,37 @@ impl ModParam {
     fn silac_token(&self, residues: &str) -> Option<(&'static str, f64)> {
         self.names.iter().find_map(|n| silac_token(n, residues))
     }
+}
+
+/// The UNIMOD record of a modification's name or accession.
+fn record(name: &str) -> Option<&'static UnimodMod> {
+    let db = model::unimod::bundled();
+    db.resolve(name)
+        .ok()
+        .flatten()
+        .or_else(|| db.resolve_alias(name))
+}
+
+/// What to say when a cell's NT= and AC= are not one UNIMOD record. The name is the one that is
+/// searched; a name UNIMOD does not have leaves the choice to the accession, and is no conflict.
+fn disagreement(name: &str, accession: &str) -> Option<String> {
+    let named = record(name)?;
+    let (_, number) = accession.split_once(':')?;
+    let digits = number
+        .trim()
+        .trim_end_matches(|c: char| !c.is_ascii_digit());
+    let accession = format!("UNIMOD:{digits}");
+    if accession == named.accession {
+        return None;
+    }
+    let other = match model::unimod::bundled().by_accession(&accession) {
+        Some(other) => format!("{accession} is {}", other.name),
+        None => format!("UNIMOD has no record {accession}"),
+    };
+    Some(format!(
+        "NT= is {} ({}) but {other}; the search uses the name",
+        named.name, named.accession
+    ))
 }
 
 fn silac_token(name: &str, residues: &str) -> Option<(&'static str, f64)> {
@@ -778,6 +920,39 @@ fn dissociation_of(v: &str) -> Option<ActivationMethod> {
     }
 }
 
+/// The kit of the isobaric channels: that of `--tmt`, else of the SDRF's labels.
+fn kit_of(s: &SdrfSettings, args: &crate::SearchArgs) -> Result<Option<IsobaricLabel>, String> {
+    let labels = match &s.quant {
+        Some(Quant::Isobaric(plex)) if args.label.is_none() => Some(quant::Plex::parse(plex)?),
+        _ => None,
+    };
+    let plex = args.tmt.or(labels);
+    Ok(plex.map(crate::search::isobaric_label_of_plex))
+}
+
+fn missing_tag(
+    s: &SdrfSettings,
+    args: &crate::SearchArgs,
+    kit: Option<IsobaricLabel>,
+) -> Result<Vec<Modification>, String> {
+    if args.xl.is_some() || !s.xl.is_empty() {
+        return Ok(Vec::new());
+    }
+    let given = &args.db;
+    let (Some(kit), None, Some(fixed)) = (kit, &given.fixed_mods, &s.fixed_mods) else {
+        return Ok(Vec::new());
+    };
+    let mut mods = crate::cli::parse_fixed_mods(&fixed.join(", "))?.0;
+    mods.extend(match (&given.variable_mods, &s.variable_mods) {
+        (Some(list), _) => list.0.clone(),
+        (None, Some(list)) => crate::cli::parse_variable_mods(&list.join(", "))?.0,
+        (None, None) => Vec::new(),
+    });
+    let mut tag = crate::tag::missing(kit, &mods);
+    tag.retain(|m| m.fixed || given.variable_mods.is_none());
+    Ok(tag)
+}
+
 /// Two crosslinker definitions that link the same way: equal once each end's residues are
 /// taken as a set (`TA=K,S` and `TA=S,K`).
 fn same_linker(a: &xl::crosslinker::Crosslinker, b: &xl::crosslinker::Crosslinker) -> bool {
@@ -862,26 +1037,90 @@ pub fn apply(
             applied.push(format!("precursor tolerance {t}"));
         }
     }
+    let kit = kit_of(s, args)?;
+    let tag = missing_tag(s, args, kit)?;
+    let with_tag = |list: &[String], fixed: bool| -> Vec<String> {
+        let added = crate::tag::items(&tag, fixed);
+        list.iter().cloned().chain(added).collect()
+    };
     if let Some(f) = &s.fixed_mods {
         if held(src, "fixed_mods") {
             kept.push("fixed_mods");
         } else {
+            let f = with_tag(f, true);
             args.db.fixed_mods = Some(crate::cli::parse_fixed_mods(&f.join(", "))?);
-            src.record_as("fixed_mods", Source::Sdrf, f);
-            applied.push(format!("fixed mods {}", names(f)));
+            src.record_as("fixed_mods", Source::Sdrf, &f);
+            applied.push(format!("fixed mods {}", names(&f)));
         }
     }
     if let Some(v) = &s.variable_mods {
         if held(src, "variable_mods") {
             kept.push("variable_mods");
         } else {
+            let v = with_tag(v, false);
             args.db.variable_mods = Some(crate::cli::parse_variable_mods(&v.join(", "))?);
-            src.record_as("variable_mods", Source::Sdrf, v);
-            applied.push(format!("variable mods {}", names(v)));
+            src.record_as("variable_mods", Source::Sdrf, &v);
+            applied.push(format!("variable mods {}", names(&v)));
         }
     }
+    if s.unknown_mods {
+        let default: Vec<&str> = [("fixed_mods", "fixed"), ("variable_mods", "variable")]
+            .into_iter()
+            .filter_map(|(id, kind)| (!held(src, id)).then_some(kind))
+            .collect();
+        if !default.is_empty() {
+            warnings.push(format!(
+                "WARN: `{MODS}` names no modification (`{NOT_AVAILABLE}` or empty); the search \
+                 uses the default modifications ({}). Write `{NOT_APPLICABLE}` in the SDRF to \
+                 search without modifications",
+                default.join(" and ")
+            ));
+        }
+    }
+    for (fixed, note) in &s.mod_notes {
+        let id = if *fixed {
+            "fixed_mods"
+        } else {
+            "variable_mods"
+        };
+        if !held(src, id) {
+            warnings.push(format!("WARN: `{MODS}`: {note}"));
+        }
+    }
+    if !tag.is_empty() {
+        warnings.push(format!(
+            "WARN: the peptides are labelled, but `{MODS}` lists no isobaric tag; the search adds \
+             {}. List the tag in the SDRF if the kit is another one, or give --fixed-mods to \
+             search without it",
+            crate::tag::by_kind(&tag)
+        ));
+    }
+    let lists = [&args.db.fixed_mods, &args.db.variable_mods];
+    let listed: Vec<Modification> = lists
+        .into_iter()
+        .flatten()
+        .flat_map(|list| list.0.clone())
+        .collect();
+    if let Some(what) = kit.and_then(|kit| crate::tag::of_another_kit(kit, &listed)) {
+        warnings.push(format!("WARN: {what}"));
+    }
+    let quant_held = ["tmt", "lfq", "label"].iter().any(|&id| held(src, id));
+    if let Some(why) = &s.unread_labels {
+        if !quant_held {
+            return Err(format!("--sdrf {}: {why}", s.path.display()));
+        }
+        kept.push("quantification");
+        if args.tmt.is_none() && args.label.is_none() {
+            warnings.push(format!(
+                "WARN: {why}; no isobaric tag is added to the modifications the SDRF lists"
+            ));
+        }
+    }
+    if let Some(what) = s.mixed_kits.as_ref().filter(|_| !quant_held) {
+        warnings.push(format!("WARN: {what}"));
+    }
     if let Some(q) = &s.quant {
-        if ["tmt", "lfq", "label"].iter().any(|&id| held(src, id)) {
+        if quant_held {
             kept.push("quantification");
         } else {
             match q {
@@ -930,11 +1169,17 @@ pub fn apply(
                 .collect();
             applied.push(format!("crosslink search --xl {}", names.join("; ")));
             args.xl = Some(crate::cli::XlSet(set));
-            src.record_without_value("xl", Source::Sdrf);
+            src.record_unwritable("xl", Source::Sdrf, "the SDRF gives it; add --xl to name it");
         }
         args.sdrf_xl_files = s.xl_files.clone();
     }
     args.sdrf_dissociation = s.dissociation;
+    if s.acquisition == Some(Acquisition::Dia) && !args.dia {
+        warnings.push(format!(
+            "WARN: `{ACQUISITION}` says data-independent acquisition, but the search is not a DIA \
+             search; add --dia to search the runs as DIA"
+        ));
+    }
     let mut out = vec![format!("SDRF {}: {}", s.path.display(), applied.join("; "))];
     out.extend(warnings);
     if !kept.is_empty() {
@@ -1239,3 +1484,7 @@ pub fn parse_isobaric_design(text: &str) -> Result<IsobaricDesign, String> {
 #[cfg(test)]
 #[path = "sdrf/tests/sdrf.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sdrf/tests/tag.rs"]
+mod tag_tests;

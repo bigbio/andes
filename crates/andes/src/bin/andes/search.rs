@@ -32,10 +32,8 @@ use collect::quant_collector;
 use files::{FileInputs, FileOutputs};
 pub(crate) use finish::report_files;
 use finish::{post_search, PostSearch, PostSearchOwned};
-pub(crate) use outputs::load_claim_database;
-use outputs::{
-    infer_and_write_groups, write_filtered_tsv, write_open_offsets, write_qpx_bundle, ClaimDatabase,
-};
+pub(crate) use outputs::{load_claim_database, unwritten, write_filtered_tsv};
+use outputs::{infer_and_write_groups, write_open_offsets, write_qpx_bundle, ClaimDatabase};
 use rescored::{refine_rescored, RescoredInputs};
 pub(crate) use rescoring::engine_memory;
 pub(crate) use resolve::{check_decoy_digest, check_open_search, isobaric_label_of_plex};
@@ -240,7 +238,6 @@ pub(crate) fn run(
             bench_mode,
             file_calibrations: &file_calibrations,
             idx: &idx,
-            output_pin_path: &output_pin_path,
             params: &params,
             quant: &quant,
             report_base: &report_base,
@@ -413,13 +410,17 @@ type CalibratedParams = (
 );
 
 /// The run's quantification collector (label-free, TMT at the level the input supports, or
-/// none), from the flags and the detected input.
+/// none), from the flags and the detected input. None for a widen stage of a strategy, which
+/// searches the label masses of `--tmt` or `--label` and leaves the quantities to the main stage.
 fn quant_for_run(
     cli: &Cli,
     inputs: &RunInputs,
     scorer: &RankScorer,
     spectrum_path: &Path,
 ) -> Result<Option<crate::quant::run::QuantCollector>, Box<dyn std::error::Error>> {
+    if cli.stage.is_some() {
+        return Ok(None);
+    }
     let high_res = inputs.acquisition.high_res;
     let tmt_level =
         setup::tmt_level_for(cli, high_res, spectrum_path, inputs.is_mzml, inputs.is_raw);

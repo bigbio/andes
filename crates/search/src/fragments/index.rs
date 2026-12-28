@@ -12,6 +12,12 @@ use model::mass::{H2O, PROTON};
 use model::spectrum::Spectrum;
 use model::tolerance::Tolerance;
 
+mod peaks;
+
+pub(crate) use peaks::{
+    take_votes, BlockCounts, PeakBlock, PeakQuery, BLOCK_QUERIES, INDEXED_PEAK_BYTES,
+};
+
 struct GroupPass1 {
     forms: Vec<(f64, u32, u32)>,
     forms_per_record: Vec<u32>,
@@ -81,7 +87,7 @@ const ENTRIES_PER_CELL: usize = 4;
 /// above it, so a peak reads little more than its own tolerance window of ions.
 const VOTE_BIN_REF_MZ: f64 = 500.0;
 
-fn by_ions_from_masses(masses: &[f64], out: &mut Vec<f32>) {
+pub(crate) fn by_ions_from_masses(masses: &[f64], out: &mut Vec<f32>) {
     let n = masses.len();
     if n < 2 {
         return;
@@ -99,7 +105,7 @@ fn by_ions_from_masses(masses: &[f64], out: &mut Vec<f32>) {
 }
 
 #[inline]
-fn neutral_mass(masses: &[f64]) -> f64 {
+pub(crate) fn neutral_mass(masses: &[f64]) -> f64 {
     masses.iter().sum::<f64>() + H2O
 }
 
@@ -597,6 +603,12 @@ impl ChunkFragmentIndex {
 
     pub fn form_mass(&self, id: u32) -> f64 {
         self.form_mass[id as usize]
+    }
+
+    /// Form `id`'s base record (its position among the records kept) and its ordinal there.
+    #[cfg(test)]
+    pub(crate) fn form_origin(&self, id: u32) -> (u32, u32) {
+        (self.form_record[id as usize], self.form_k[id as usize])
     }
 
     #[allow(clippy::too_many_arguments)]

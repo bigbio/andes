@@ -82,18 +82,81 @@ proteins, which include the extra, lower-abundance ones.
 
 Setup: opt-in `--tmt --mbr` (hrMS2 only; refused for SPS-MS3 and ion-trap MS2). Six files (three
 TMT11 plexes of human and yeast peptides at changing mixing, each acquired twice), human + yeast +
-entrapment database, `q ≤ 0.01`, `--rescore`, 16 threads; andes `0cfa03cc`. Truth: human-only
+entrapment database, `q ≤ 0.01`, `--rescore`, 16 threads; andes `0cfa03cc`, and
+`c8b1982d` (2026-12-28) for the rows marked current. Truth: human-only
 peptides must be flat; yeast-only peptides must follow the plex's yeast profile. A value is wrong
 when its factor-normalised, impurity-corrected profile deviates by more than 0.5 log2 (RMS); the
 excess is the wrong rate of transferred values minus that of the tool's identified values at matched
 species and signal. Only cells with a truth are scored, so denominators differ. MaxQuant and
 SIMSI-Transfer rows are an earlier analysis of the same files with the same truth and threshold.
+The andes `--mbr` figures marked "November" are from before `quant_q` counted wrong donor identities by
+decoy donors and required the scan to match like an identified one; both changes accept fewer transfers
+at `quant_q ≤ 0.01`. The effect of the first change on the six TMT11 hrMS2 runs of PXD014750 (human and
+yeast, no isotope impurity correction, two shuffled entrapment databases, one run each):
+
+| Database | Transfers before | Wrong donors before | Transfers after | Wrong donors after |
+|---|---:|---:|---:|---:|
+| shuffle 1 | 4,567 | 1.12% (0.50–1.85) | 3,085 | 0.47% (0.07–1.12) |
+| shuffle 2 | 4,961 | 1.12% (0.62–1.66) | 3,535 | 0.41% (0.12–0.75) |
+
+Wrong donors: entrapment share × (1 + T/E), T/E = 1.050, with a 95% bootstrap interval over
+precursors.
+
+The wrong-value rates were measured again with the settings, impurity sheet, truth and threshold of the
+main table below, at `quant_q ≤ 0.01`, for three versions: before donor counting (andes `3d7d9fa9`,
+run on 2026-12-27), with donor counting only (`17c607f9`, 2026-12-28), and the current one (`c8b1982d`,
+2026-12-28), which also requires the scan to match its library spectrum as identified scans do:
+
+| Database | Version | Transfers | Scored | Wrong, transferred | Wrong, identified (matched) | Excess, points (95% CI) |
+|---|---|---:|---:|---:|---:|---|
+| shuffle 1 | before | 3,434 | 3,186 | 2.48% | 2.51% | −0.03 (−0.55 to +0.50) |
+| shuffle 1 | donor counting | 1,606 | 1,523 | 1.58% | 1.64% | −0.06 (−0.67 to +0.56) |
+| shuffle 1 | current | 574 | 548 | 0.91% | 0.76% | +0.15 (−0.53 to +1.01) |
+| shuffle 2 | before | 4,511 | 4,056 | 2.74% | 2.71% | +0.03 (−0.43 to +0.51) |
+| shuffle 2 | donor counting | 2,897 | 2,686 | 2.08% | 2.18% | −0.09 (−0.58 to +0.46) |
+| shuffle 2 | current | 343 | 327 | 0.92% | 0.75% | +0.17 (−0.73 to +1.26) |
+
+Without the `quant_q` limit the excess is +0.51 (+0.08 to +0.96) and +0.61 (+0.16 to +1.07) points. Wrong
+donors among the accepted transfers (entrapment share × 2.056): 0.1% and 1.2% with donor counting only,
+0.7% and 1.2% in the current version, which rests on two entrapment transfers per database. The number
+accepted depends strongly on the entrapment database.
+
+**Ratio compression, which the wrong-value rate does not show.** About 97% of the scored transfers are
+human peptides, whose true profile is flat, and yeast peptides are scored only when their identified
+PSMs already follow the yeast profile. The ratio kept by a yeast transfer is the slope of its log2
+profile on the yeast profile of its plex, divided by the slope of the same peptide identified in other
+runs (1 = the same ratio, 0 = flat). Medians with 95% bootstrap intervals:
+
+| Database | Transfers | Donor counting: yeast transfers | Ratio kept | Current: yeast transfers | Ratio kept |
+|---|---|---:|---:|---:|---:|
+| shuffle 1 | all candidates | 298 | 0.58 (0.49–0.65) | 298 | 0.58 (0.49–0.65) |
+| shuffle 1 | `quant_q ≤ 0.01` | 62 | 0.57 (0.46–0.70) | 26 | 0.85 (0.75–0.95) |
+| shuffle 2 | all candidates | 298 | 0.57 (0.49–0.64) | 298 | 0.57 (0.49–0.64) |
+| shuffle 2 | `quant_q ≤ 0.01` | 115 | 0.62 (0.56–0.72) | 23 | 0.80 (0.73–0.90) |
+
+Identified yeast PSMs score 0.98 and 0.99 on the same measure. The compression comes from scans that
+match the library spectrum less well than identified scans do: the ratio kept rises from 0.21 for
+spectral angles up to 0.2 to 0.92 above 0.94. The current version accepts 64% and 88% fewer transfers, and
+the accepted ones still keep less than the full ratio.
+
+Transfers also have to pass the quantification gate of identified PSMs (purity ≥ 0.7). That leaves 335
+(shuffle 1) and 224 (shuffle 2) transfers for the protein quantities, 721 and 1,552 with donor counting only.
+
+A second design, PXD020815 (nine TMTpro hrMS2 runs of human and yeast peptides, two shuffled entrapment
+databases), was measured on 2026-12-27 with development builds that are not in the repository history.
+The build of the current method has the same transfer model as `c8b1982d`, but still let identified scans
+without reporter signal serve as references. Donor counting only accepted no transfer; the current
+method accepts 357 and 323, which keep 0.94 and 0.92 of the ratio, as all candidates of these runs do
+(0.92 and 0.93). In the first database 9 of the 357 come from entrapment
+donors (4 precursors), an estimated 5.2% of wrong donors, against 0% in the second: with few accepted
+transfers the wrong-donor share is uncertain, and it can exceed the nominal 1%.
 
 | tool | MBR | identified rows | transferred | wrong, transferred | wrong, identified (matched) | excess, points (95% CI) |
 |---|---|---:|---:|---:|---:|---|
 | andes `--tmt` | off | 199,730 | 0 | — | 1.96% (all scored rows) | — |
 | andes `--tmt --mbr`, all candidates | on | 199,730 | 7,841 (6,260 scored) | 3.90% | 3.50% | +0.40 (−0.04 to +0.89) |
-| andes `--tmt --mbr`, `quant_q ≤ 0.01` | on | 199,730 | 3,636 (3,267 scored) | 2.79% | 2.84% | −0.05 (−0.56 to +0.51) |
+| andes `--tmt --mbr`, `quant_q ≤ 0.01`, November | on | 199,730 | 3,636 (3,267 scored) | 2.79% | 2.84% | −0.05 (−0.56 to +0.51) |
+| andes `--tmt --mbr`, `quant_q ≤ 0.01`, current (`c8b1982d`), shuffle 1 / shuffle 2 | on | — | 574 (548 scored) / 343 (327 scored) | 0.91% / 0.92% | 0.76% / 0.75% | +0.15 (−0.53 to +1.01) / +0.17 (−0.73 to +1.26) |
 | MaxQuant 2.7.0.0 | on | 137,539 evidence rows | 7,499 cells | 3.77% | 2.24% | +1.53 (+1.11 to +1.98) |
 | MaxQuant 2.7.0.0 | off | 137,539 evidence rows | 0 | — | — | — |
 | SIMSI-Transfer 0.8.0 (MaRaCluster 1.04.1), p10 | on | MaxQuant scans | 16,511 cells | 2.25% | 1.85% | +0.40 (+0.18 to +0.64) |
@@ -104,11 +167,15 @@ transferred:
 | andes | vs MaxQuant 2.7.0.0 | vs SIMSI-Transfer | note |
 |---|---|---|---|
 | `--mbr`, all candidates: excess | 🟢 ahead | 🟡 on par | |
-| `--mbr`, `quant_q ≤ 0.01`: excess | 🟢 ahead | 🟡 on par | |
-| `--mbr`, `quant_q ≤ 0.01`: cells transferred | 🔴 well behind | 🔴 well behind | 3,636 against 7,499 and 16,511; opt-in mode |
+| `--mbr`, `quant_q ≤ 0.01`: excess | 🟡 on par | 🟡 on par | the interval of one database overlaps MaxQuant's |
+| `--mbr`, `quant_q ≤ 0.01`: cells transferred | 🔴 well behind | 🔴 well behind | 343–574 against 7,499 and 16,511; opt-in mode |
 
-- The entrapment share of accepted andes transfers is 1.6% (1.7% of all candidates).
-- `--mbr` adds 3.9% rows (1.8% at `quant_q ≤ 0.01`). PSMs through the quantification gate: 131,161
+- Wrong donor identities, November: entrapment peptides are 1.6% of the 3,636 accepted andes transfers and 1.7%
+  of the 7,841 candidates. The entrapment is a 1:1 peptide shuffle, so the FDP is that share times
+  1 + T/E ≈ 2 (rule in [Methods](methods.md#method-notes)): about 3.2% of the accepted transfers (some
+  116) and 3.4% of the candidates. 🔴 above the nominal 1%: `quant_q` as measured here removed almost
+  no wrong donors. The wrong-value rates in the table do not show this error.
+- November: `--mbr` adds 3.9% rows (1.8% at `quant_q ≤ 0.01`). PSMs through the quantification gate: 131,161
   without it, 134,797 with it. Cost with the flag off 3.4k CPU-s, 8.0 min, 14.6 GB; with it 3.7k
   CPU-s, 8.4 min, 14.6 GB (one run each, one node type).
 - The MaxQuant row counts all evidence rows of the types that carry an MS/MS scan, before reverse and

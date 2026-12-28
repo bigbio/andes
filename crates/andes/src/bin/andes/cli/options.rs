@@ -213,6 +213,8 @@ pub(crate) struct SearchArgs {
     pub(crate) output_parquet: Option<PathBuf>,
 
     /// Precursor mass tolerance in ppm or Da, e.g. 20ppm or 0.02da
+    ///
+    /// Unset with --glyco, it is 10 ppm of the whole glycopeptide.
     #[arg(long, value_name = "TOL", default_value = "20ppm", value_parser = parse_precursor_tol,
           help_heading = H_SEARCH)]
     pub(crate) precursor_tol: Tolerance,
@@ -454,7 +456,9 @@ pub(crate) struct SearchArgs {
     ///
     /// Glycans come from the glycan database (--glyco-species, --glyco-glycan-gdb or
     /// --glyco-glycan-wurcs); the backbone is solved as precursor minus glycan and filtered
-    /// by the N-X-S/T sequon (any S/T with --glyco-core o). With --lfq the glycopeptides
+    /// by the N-X-S/T sequon (any S/T with --glyco-core o). With --rescore Percolator
+    /// rescores the .glyco.pin and the PSMs at --psm-fdr are written to
+    /// <base>.glyco.q<fdr>.tsv. With --lfq (needs --rescore) the glycopeptides at --psm-fdr
     /// are quantified from MS1 as intact glycopeptides (peptide, glycan composition and
     /// charge) into <base>.glyco.lfq.tsv (per feature), .glyco.quant.tsv (per
     /// glycopeptide), .glyco.site.tsv (glycoform shares per site), .glyco.protein.tsv and
@@ -1014,9 +1018,10 @@ pub(crate) struct SearchArgs {
     /// WURCS 2.0 glycan database CSV of --glyco (instead of --glyco-species)
     ///
     /// Columns GlycanID, Mass, GlycanComposition and StructureInformation. Each
-    /// StructureInformation is reduced to the five-symbol tree of a .gdb line (anomericity,
-    /// ring and substituents dropped); mass and composition are computed from the tree. Not
-    /// with --glyco-glycan-gdb or --glyco-species.
+    /// StructureInformation is reduced to the five-symbol tree of a .gdb line (anomericity and
+    /// ring dropped); mass and composition are computed from the tree. A residue with another
+    /// mass (pentose, KDN, sulfated, phosphorylated or O-acetylated) stops the run. Not with
+    /// --glyco-glycan-gdb or --glyco-species.
     #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = H_GLYCO)]
     pub(crate) glyco_glycan_wurcs: Option<PathBuf>,
 
@@ -1044,11 +1049,11 @@ pub(crate) struct SearchArgs {
     #[arg(long, hide = true)]
     pub(crate) precursor_mono_dump: Option<PathBuf>,
 
-    /// Fragment tolerance in ppm of the glyco matching: oxonium ions, core Y ions, backbone, c/z
+    /// Fragment tolerance in ppm of the glyco matching: oxonium ions, glycan Y ions, c/z
     ///
     /// Unset on low-resolution (ion-trap) MS2, it is 500 ppm (about 0.5 Da at m/z 1000).
-    /// It is separate from --fragment-tol-ppm; the glycan-by-subtraction precursor matching
-    /// uses --precursor-tol.
+    /// It is separate from --fragment-tol-ppm. The precursor (peptide plus glycan) is matched
+    /// with --precursor-tol.
     #[arg(long, value_name = "PPM", default_value_t = 20.0f64, value_parser = parse_positive_tol,
           hide_short_help = true, help_heading = H_GLYCO)]
     pub(crate) glyco_tol_ppm: f64,

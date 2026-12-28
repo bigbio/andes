@@ -216,12 +216,18 @@ class CompareEngines(unittest.TestCase):
     def setUpClass(cls):
         with open(os.path.join(BENCH, "glyco", "compare_engines.py")) as fh:
             src = fh.read()
-        wanted = {"acc", "parse_comp_andes", "load_andes"}
+        wanted = {"acc", "parse_comp_andes", "parse_comp_pglyco2", "load_andes"}
         tree = ast.parse(src)
         body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
         ns = {"csv": csv, "re": re, "bare_peptide": ec.bare_peptide, "classify": ec.classify}
         exec(compile(ast.Module(body=body, type_ignores=[]), "compare_engines", "exec"), ns)
         cls.load_andes = staticmethod(ns["load_andes"])
+        cls.parse_pglyco2 = staticmethod(ns["parse_comp_pglyco2"])
+
+    def test_pglyco2_counts_are_hex_hexnac_neuac_neugc_fuc(self):
+        # -> (HexNAc, Hex, Fuc, NeuAc, NeuGc), the order make_truth.py checks against GlyMass
+        self.assertEqual(self.parse_pglyco2("6 2 1 0 3"), (2, 6, 3, 1, 0))
+        self.assertEqual(self.parse_pglyco2("5 4 0 2 1"), (4, 5, 1, 0, 2))
 
     def test_rescue_and_all_rule(self):
         rows, n_entrap = self.load_andes(PIN, PSMS, 0.01, ec.SampleSequences(FASTA))

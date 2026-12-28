@@ -70,14 +70,14 @@ pub(super) fn site_penalty(
     linker: &Crosslinker,
     end: usize,
 ) -> f32 {
-    let e = &linker.ends[end];
-    let selective_amine = e.reacts_with(b'K') && !e.reacts_with(b'G');
-    if penalty == 0.0 || site.n_term || site.c_term || !selective_amine {
-        return 0.0;
-    }
-    match p.residues.get(site.pos).map(|aa| aa.residue) {
-        Some(b'S' | b'T' | b'Y') => penalty,
-        _ => 0.0,
+    let secondary = p
+        .residues
+        .get(site.pos)
+        .is_some_and(|aa| linker.ends[end].is_secondary(aa.residue));
+    if secondary && !site.n_term && !site.c_term {
+        penalty
+    } else {
+        0.0
     }
 }
 

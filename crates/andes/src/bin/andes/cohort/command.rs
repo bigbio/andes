@@ -30,6 +30,7 @@ pub(crate) fn with_config(
 }
 
 pub(crate) fn run(cmd: CohortCommand) -> Result<(), Box<dyn Error>> {
+    crate::models::check_builtin_mods()?;
     match cmd {
         CohortCommand::Plan(args) => plan(args),
         CohortCommand::XlFdr(args) => xl_fdr(args),
@@ -380,6 +381,11 @@ impl DecoyRule {
 
     fn is_decoy(&self, accession: &str) -> bool {
         search::decoy::is_decoy_accession_affix(accession, &self.prefix, self.suffix.as_deref())
+    }
+
+    /// The target accession of a decoy accession; any other accession unchanged.
+    fn target_of<'a>(&self, accession: &'a str) -> &'a str {
+        search::decoy::target_accession(accession, &self.prefix, self.suffix.as_deref())
     }
 }
 
@@ -1108,6 +1114,7 @@ fn xl_fdr_tables(
             |peptides, cap| {
                 crate::xl::ambiguity::near_copies(db, peptides, cap, |a| decoys.is_decoy(a))
             },
+            |a| decoys.target_of(a),
             &db.display().to_string(),
             "cohort",
         )?;

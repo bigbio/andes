@@ -1233,6 +1233,7 @@ fn merge_offsets_indices_and_force_pushes_into_pass1() {
             decoy_suffix: None,
         },
         candidates: vec![cand(0, false)],
+        places: Vec::new(),
         queues: vec![queue_with(vec![psm(0, 0, 22.0)])],
         global_spectrum_indices: vec![0],
     };
@@ -1286,6 +1287,7 @@ fn merge_offsets_every_entry_of_multi_candidate_psms() {
             decoy_suffix: None,
         },
         candidates: vec![cand(0, false), cand(1, false)],
+        places: Vec::new(),
         queues: vec![queue_with(vec![shared])],
         global_spectrum_indices: vec![0],
     };
@@ -1306,4 +1308,81 @@ fn merge_offsets_every_entry_of_multi_candidate_psms() {
         vec![2, 3],
         "every candidate_idx entry offset, not just the primary"
     );
+}
+
+/// A shared peptide of three proteins, searched by the chemistry stage with its K oxidised.
+#[test]
+fn a_chemistry_row_names_every_protein_of_its_peptide_with_its_positions() {
+    let target_db = ProteinDb {
+        proteins: vec![
+            protein("P1", b"GGRAGFEDCKSSR"),
+            protein("P2", b"MSTVWYRAGFEDCKAGFEDCK"),
+            protein("P3", b"GGWAGFEDCKSSR"),
+        ],
+    };
+    let index = SearchIndex::from_target_db_with_strategy(
+        &target_db,
+        "XXX",
+        None,
+        DecoyStrategy::Reverse,
+        42,
+    );
+    let named = |seq: &[u8]| -> Vec<(String, usize)> {
+        let out = refine_fixture(
+            &[(b"AGFEDCK", 0)],
+            &target_db,
+            true,
+            fixture_spectrum(seq, true, 0.0),
+        )
+        .expect("refinement emits PSMs");
+        let mut queues = vec![TopNQueue::new(10), TopNQueue::new(10)];
+        let merged = merge_into_pass1(&mut queues, Vec::new(), &index, out);
+        let of = |residues: &[u8]| -> Vec<u8> { residues.to_ascii_uppercase() };
+        let psm = queues[1]
+            .iter_psms()
+            .find(|p| {
+                let c = &merged.candidates[p.primary_candidate_idx() as usize];
+                let own: Vec<u8> = c.peptide.residues.iter().map(|aa| aa.residue).collect();
+                own == of(seq)
+            })
+            .expect("the PSM of the spectrum's peptide")
+            .clone();
+        psm.candidate_idxs
+            .iter()
+            .map(|&i| &merged.candidates[i as usize])
+            .map(|c| {
+                let p = &merged.index.db.proteins[c.protein_index];
+                (p.accession.clone(), c.start_offset_in_protein)
+            })
+            .collect()
+    };
+    let at = |prefix: &str| {
+        [("P1", 3), ("P2", 7), ("P2", 14)].map(|(p, start)| (format!("{prefix}{p}"), start))
+    };
+    assert_eq!(named(b"AGFEDCk"), at(""));
+    assert_eq!(named(b"ACDEFGk"), at("XXX_"));
+}
+
+#[test]
+fn a_protein_n_terminal_form_names_only_proteins_that_start_with_it() {
+    let mut pep = modded_pep(b'A', 42.010565);
+    for aa in &mut pep.residues {
+        if let Some(m) = aa.mod_.take() {
+            let mut m = (*m).clone();
+            m.location = ModLocation::ProtNTerm;
+            aa.mod_ = Some(m.into());
+        }
+    }
+    let db = ProteinDb {
+        proteins: vec![
+            protein("inside", b"KAGK"),
+            protein("start", b"AGK"),
+            protein("after_met", b"MAGK"),
+        ],
+    };
+    let params = SearchParams::default_tryptic(std_set());
+    let places =
+        places::protein_places(&[cand_pep(pep, 0, false)], &[b"AG".to_vec()], &db, &params);
+    let place = |protein, start| ProteinPlace { protein, start };
+    assert_eq!(places, [vec![place(1, 0), place(2, 1)]]);
 }

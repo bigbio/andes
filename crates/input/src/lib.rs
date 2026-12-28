@@ -38,7 +38,7 @@ pub use annotations::entries::{
 pub use annotations::{load_annotations, sequence_md5, AnnotationLoadStats, AnnotationsError};
 pub use database::{load_protein_database, DatabaseError, DatabaseFormat, LoadedDatabase};
 pub use fasta::{FastaParseError, FastaReader};
-pub use isobaric::{detect_isobaric, IsobaricLabel};
+pub use isobaric::{detect_isobaric, likelier_kit, IsobaricLabel, LikelierKit};
 pub use mgf::{MgfParseError, MgfReader};
 pub use model::{InstrumentType, Protein, ProteinDb, Spectrum};
 pub use mzml::{

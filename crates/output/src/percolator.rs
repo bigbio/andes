@@ -319,9 +319,13 @@ pub fn run_percolator_pooled(
 
 const POOLED_Q_COLUMN: &str = "pooled-q-value";
 const RUN_COLUMN: &str = "FileName";
+
+/// The result file at `path` with the q-values `q` (by PSMId), and its old text; `None` without
+/// a file. `keep_pooled` adds the q-values it replaces as the [`POOLED_Q_COLUMN`] column.
 fn render_q_values(
     path: &Path,
     q: &HashMap<String, f64>,
+    keep_pooled: bool,
 ) -> Result<Option<(String, String)>, PercolatorError> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -342,7 +346,7 @@ fn render_q_values(
                 })
             };
             let (id_col, q_col, prot_col) = (find("PSMId")?, find("q-value")?, find("proteinIds")?);
-            let add = !header.contains(&POOLED_Q_COLUMN);
+            let add = keep_pooled && !header.contains(&POOLED_Q_COLUMN);
             if add {
                 header.insert(prot_col, POOLED_Q_COLUMN);
             }
@@ -376,9 +380,10 @@ fn rewrite_result_q_values(
     main: &ResultPaths,
     target_q: &HashMap<String, f64>,
     decoy_q: &HashMap<String, f64>,
+    keep_pooled: bool,
 ) -> Result<(), PercolatorError> {
-    let target = render_q_values(&main.target, target_q)?;
-    let decoy = render_q_values(&main.decoy, decoy_q)?;
+    let target = render_q_values(&main.target, target_q, keep_pooled)?;
+    let decoy = render_q_values(&main.decoy, decoy_q, keep_pooled)?;
     if let Some((_, new)) = &target {
         crate::atomic::write_atomic(&main.target, |tmp| std::fs::write(tmp, new))?;
     }
@@ -391,6 +396,19 @@ fn rewrite_result_q_values(
         }
     }
     Ok(())
+}
+
+/// Writes the q-values of `targets` and `decoys` into the result files beside `pin`; every other
+/// column and the row order stay.
+pub fn write_result_q_values(
+    pin: &Path,
+    targets: &HashMap<String, PercolatorPsm>,
+    decoys: &HashMap<String, PercolatorPsm>,
+) -> Result<(), PercolatorError> {
+    let q = |psms: &HashMap<String, PercolatorPsm>| -> HashMap<String, f64> {
+        psms.iter().map(|(id, p)| (id.clone(), p.q_value)).collect()
+    };
+    rewrite_result_q_values(&result_paths(pin), &q(targets), &q(decoys), false)
 }
 
 /// Each run's pooled result rows as (PSMId, score, is decoy), from the `filename` column of
@@ -473,7 +491,7 @@ pub fn apply_per_run_q(
         }
     }
     let mut note = "";
-    if let Err(e) = rewrite_result_q_values(&main, &target_q, &decoy_q) {
+    if let Err(e) = rewrite_result_q_values(&main, &target_q, &decoy_q, true) {
         log::warn!("the per-run q-values could not be written to the result files ({e}); the q-values stay pooled");
         note = ", result files left pooled";
         target_q.clear();
@@ -574,6 +592,15 @@ fn pass_paths(pin: &Path, pass: &str) -> ResultPaths {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "andes".to_string());
     ResultPaths::new(out_dir, &format!("{stem}{pass}"))
+}
+
+/// Removes the result files of an earlier rescoring of `pin`.
+pub fn clear_results(pin: &Path) -> std::io::Result<()> {
+    result_paths(pin).clear_stale()
+}
+
+pub fn target_results_path(pin: &Path) -> PathBuf {
+    result_paths(pin).target
 }
 
 pub fn decoy_results_path(pin: &Path) -> PathBuf {

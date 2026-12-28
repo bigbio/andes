@@ -22,6 +22,7 @@ the pull request.
 | `registry_entries_are_complete_and_unique` | Each registry entry has a valid key, authors, title, a year in 1900-2100 and a DOI or URL. | none | Complete or de-duplicate the entry. |
 | `no_site_identifiers_in_committed_text` | No cluster, host or user path (`/home/<name>/`, `/Users/<name>/`, `/Data/<name>/`, shared-storage prefixes, site names) in committed text, `structure.rs` included. Site names are matched by hash. | none | Use a placeholder or an argument. |
 | `codeowners_paths_exist` | Every path in `.github/CODEOWNERS` exists. | none | Update the path. |
+| `architecture_and_docs_name_only_source_files_that_exist` | Every source file (`.rs`, `.py`, `.sh`, `.cs`) that `ARCHITECTURE.md` or `DOCS.md` names exists, as a path or as the end of one, and neither cites a line number. | none | Correct the path, or drop the line number. |
 | `architecture_names_every_crate` | `ARCHITECTURE.md` names every directory under `crates/` as `` `crates/<name>` ``. | none | Add the crate to the document. |
 
 Test modules kept in their own files go under a `tests/` directory next to the module they test (for example `crates/search/src/engine/tests/dedup.rs`, declared with `#[cfg(test)] #[path = "engine/tests/dedup.rs"] mod dedup_tests;`). Files under `tests/` are not live code, so the unwrap, module-doc, print-macro and size checks skip them.

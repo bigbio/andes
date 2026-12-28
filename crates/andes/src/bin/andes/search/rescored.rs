@@ -92,7 +92,7 @@ pub(super) fn refine_rescored(
         );
     }
     if cli.strategy.open() && cli.open_search_fdr == crate::cli::OpenFdrMode::Offset {
-        apply_offset_group_fdr(cli, output_pin_path, map, rescore_decoy_psms, fdr_threshold);
+        apply_offset_group_fdr(output_pin_path, map, rescore_decoy_psms, fdr_threshold)?;
     }
     let outcome = output::apply_knockoff_fdr(map, pin_index, proteoform_fdr, cli.db.knockoffs > 0);
     let mut knockoff_rows = outcome.knockoff_rows;
@@ -186,15 +186,14 @@ pub(super) fn refine_rescored(
             .unwrap_or_else(|| "andes".to_string());
         let dir = report_base.parent().unwrap_or_else(|| Path::new("."));
         let path = dir.join(format!("{stem}.sites.tsv"));
-        match output::write_sites_tsv(&path, &sites.rows) {
-            Ok(()) => log::info!(
-                target: "output",
-                "Wrote site claims: {} ({} sites)",
-                path.display(),
-                sites.rows.len()
-            ),
-            Err(e) => log::warn!(target: "output", "could not write {}: {e}", path.display()),
-        }
+        output::write_sites_tsv(&path, &sites.rows)
+            .map_err(|e| super::unwritten(&path, e))?;
+        log::info!(
+            target: "output",
+            "Wrote site claims: {} ({} sites)",
+            path.display(),
+            sites.rows.len()
+        );
     }
     if let Some(scoring) = ipf_scoring.as_ref() {
         use rayon::prelude::*;
@@ -293,7 +292,7 @@ fn write_ipf(
     let dir = report_base.parent().unwrap_or_else(|| Path::new("."));
     let path = dir.join(format!("{stem}.ipf.tsv"));
     output::ipf::write_ipf_tsv(&path, rows)
-        .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        .map_err(|e| super::unwritten(&path, e))?;
     if rows.is_empty() {
         log::warn!(
             "--localize ipf: no identified target PSM has a variable \
@@ -333,41 +332,40 @@ fn write_ipf(
 /// Offset groups named in the run log; the rest are summarized by their count.
 const LOGGED_OFFSET_GROUPS: usize = 8;
 
-/// `--open-search-fdr offset`: recompute q within each mass-offset group. A failure to read the
-/// PIN leaves the global q-values in place.
+/// `--open-search-fdr offset`: recompute q within each mass-offset group. Fails when the offsets of
+/// the PIN cannot be read, since the global q-values are not the ones asked for.
 fn apply_offset_group_fdr(
-    _cli: &Cli,
     output_pin_path: &Path,
     map: &mut std::collections::HashMap<String, output::PercolatorPsm>,
     decoys: &std::collections::HashMap<String, output::PercolatorPsm>,
     fdr: f64,
-) {
-    match output::offset_fdr::groups_from_pin(output_pin_path, map, decoys, fdr) {
-        Ok(groups) => {
-            let counts = output::offset_fdr::apply_offset_fdr(map, decoys, &groups);
-            let mut line: Vec<String> = counts
-                .iter()
-                .take(LOGGED_OFFSET_GROUPS)
-                .map(|c| format!("{} {}/{} {}", c.class, c.targets, c.decoys, c.method.name()))
-                .collect();
-            if counts.len() > LOGGED_OFFSET_GROUPS {
-                line.push(format!(
-                    "and {} more",
-                    counts.len() - LOGGED_OFFSET_GROUPS
-                ));
-            }
-            log::info!(
-                target: "rescore",
-                "FDR within each offset group: {} peaks, precision {:.4} Da; {}",
-                groups.peaks,
-                groups.precision,
-                line.join(", ")
-            );
-        }
-        Err(e) => log::warn!(
-            target: "rescore",
-            "could not read the offsets for --open-search-fdr offset ({e}); \
-             the run keeps the global q-values"
-        ),
+) -> Result<(), String> {
+    let groups =
+        output::offset_fdr::groups_from_pin(output_pin_path, map, decoys, fdr).map_err(|e| {
+            format!(
+                "--open-search-fdr offset: cannot read the mass offsets of {}: {e}",
+                output_pin_path.display()
+            )
+        })?;
+    let counts = output::offset_fdr::apply_offset_fdr(map, decoys, &groups);
+    let mut line: Vec<String> = counts
+        .iter()
+        .take(LOGGED_OFFSET_GROUPS)
+        .map(|c| format!("{} {}/{} {}", c.class, c.targets, c.decoys, c.method.name()))
+        .collect();
+    if counts.len() > LOGGED_OFFSET_GROUPS {
+        line.push(format!("and {} more", counts.len() - LOGGED_OFFSET_GROUPS));
     }
+    log::info!(
+        target: "rescore",
+        "FDR within each offset group: {} peaks, precision {:.4} Da; {}",
+        groups.peaks,
+        groups.precision,
+        line.join(", ")
+    );
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/rescored.rs"]
+mod tests;

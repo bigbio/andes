@@ -131,7 +131,7 @@ def main():
     for spec in a.model:
         name, mdir = spec.split("=", 1)
         m = RtCnn().to(dev)
-        m.load_state_dict(torch.load(os.path.join(mdir, "model.pt"), map_location=dev))
+        m.load_state_dict(torch.load(os.path.join(mdir, "model.pt"), map_location=dev, weights_only=True))
         preds[name] = predict(m, list(forms), device=dev)
     if a.peptdeep:
         preds["PeptDeep"] = peptdeep_rt(list(forms), a.peptdeep)

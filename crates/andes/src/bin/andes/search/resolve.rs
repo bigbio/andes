@@ -757,6 +757,10 @@ fn with_label_mods(
 mod deuterated_tag_warning_tests;
 
 #[cfg(test)]
+#[path = "resolve/tests/labels.rs"]
+mod label_channel_tests;
+
+#[cfg(test)]
 #[path = "resolve/tests/retrieval.rs"]
 mod retrieval_choice_tests;
 

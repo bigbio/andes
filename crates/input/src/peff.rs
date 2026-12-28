@@ -13,6 +13,7 @@ pub struct PeffLoadStats {
     pub entries: usize,
     pub sites_without_mass: usize,
     pub processing_not_chain: usize,
+    pub processing_without_name: usize,
     pub claims: AnnotationLoadStats,
 }
 
@@ -131,6 +132,16 @@ fn groups(value: &str) -> Option<Vec<Vec<&str>>> {
     Some(out)
 }
 
+/// Whether a field is an ontology accession, such as `PEFF:0001021`, and not a name.
+fn is_accession(field: &str) -> bool {
+    field.split_once(':').is_some_and(|(prefix, number)| {
+        !prefix.is_empty()
+            && prefix.bytes().all(|b| b.is_ascii_alphanumeric())
+            && !number.is_empty()
+            && number.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 fn entry_rows(
     accession: &str,
     seq: &[u8],
@@ -246,9 +257,18 @@ fn entry_rows(
             }
             "Processed" => {
                 for g in parsed()? {
-                    let [s, e, .., name] = g.as_slice() else {
+                    let [s, e, third, rest @ ..] = g.as_slice() else {
                         return Err(malformed(key, value));
                     };
+                    let name = if third.is_empty() || is_accession(third) {
+                        rest.first().copied().unwrap_or_default()
+                    } else {
+                        *third
+                    };
+                    if name.is_empty() {
+                        stats.processing_without_name += 1;
+                        continue;
+                    }
                     let name = name.to_ascii_lowercase();
                     if ["signal", "transit", "propeptide", "initiator"]
                         .iter()
@@ -378,5 +398,30 @@ mod tests {
         let (db, stats) = load_peff(text.as_bytes(), None).unwrap();
         assert_eq!(db.proteins.len(), 1);
         assert_eq!(stats.claims.dropped.values().sum::<usize>(), 1);
+    }
+
+    fn chains_and_left_out(processed: &str) -> (usize, usize) {
+        let text = format!(
+            ">sp:P1 \\Processed={processed}\n{}\n",
+            "MGGGDLGGGK".repeat(8)
+        );
+        let (_, stats) = load_peff(text.as_bytes(), None).unwrap();
+        (stats.claims.chain_entries, stats.processing_not_chain)
+    }
+
+    #[test]
+    fn a_processed_group_is_named_by_its_name_field() {
+        assert_eq!(chains_and_left_out("(11|80|mature protein)"), (1, 0));
+        assert_eq!(chains_and_left_out("(1|10|signal peptide)"), (0, 1));
+        assert_eq!(
+            chains_and_left_out("(1|10|PEFF:0001021|signal peptide|tag1)"),
+            (0, 1),
+            "the optional tag is not the name"
+        );
+        assert_eq!(
+            chains_and_left_out("(1|10|PEFF:0001021)").0,
+            0,
+            "an accession alone does not say that the span is a mature chain"
+        );
     }
 }

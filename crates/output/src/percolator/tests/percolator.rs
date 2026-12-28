@@ -330,7 +330,7 @@ fn unreadable_decoy_file_leaves_the_target_file_pooled() {
     .unwrap();
     let target_q = HashMap::from([("a".to_string(), 0.5)]);
     let decoy_q = HashMap::from([("d".to_string(), 0.5)]);
-    assert!(rewrite_result_q_values(&paths, &target_q, &decoy_q).is_err());
+    assert!(rewrite_result_q_values(&paths, &target_q, &decoy_q, true).is_err());
     assert_eq!(std::fs::read_to_string(&paths.target).unwrap(), target);
 
     std::fs::write(
@@ -338,7 +338,7 @@ fn unreadable_decoy_file_leaves_the_target_file_pooled() {
         "PSMId\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds\nd\t0.1\t0.2\t0.9\tK.KAA.R\tXXX_P\n",
     )
     .unwrap();
-    rewrite_result_q_values(&paths, &target_q, &decoy_q).unwrap();
+    rewrite_result_q_values(&paths, &target_q, &decoy_q, true).unwrap();
     for (path, pooled) in [(&paths.target, "0.01"), (&paths.decoy, "0.2")] {
         let text = std::fs::read_to_string(path).unwrap();
         let mut lines = text.lines();
@@ -348,6 +348,31 @@ fn unreadable_decoy_file_leaves_the_target_file_pooled() {
         assert_eq!(col("q-value").parse::<f64>().unwrap(), 0.5);
         assert_eq!(col(POOLED_Q_COLUMN), pooled);
     }
+}
+
+#[test]
+fn the_result_files_take_the_q_values_of_the_final_maps() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join("s.pin");
+    let paths = result_paths(&pin);
+    let head = "PSMId\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds\n";
+    std::fs::write(
+        &paths.target,
+        format!("{head}a\t2\t0.01\t0.001\tK.AAK.R\tP\tQ\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        &paths.decoy,
+        format!("{head}d\t1\t0.02\t0.9\tK.KAA.R\tXXX_P\n"),
+    )
+    .unwrap();
+    let read = |p: &Path| parse_psm_results(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let (mut targets, mut decoys) = (read(&paths.target), read(&paths.decoy));
+    targets.get_mut("a").unwrap().q_value = 0.25;
+    decoys.get_mut("d").unwrap().q_value = 0.5;
+    write_result_q_values(&pin, &targets, &decoys).unwrap();
+    assert_eq!(read(&paths.target), targets);
+    assert_eq!(read(&paths.decoy), decoys);
 }
 
 fn native_fixture_pin(dir: &Path) -> PathBuf {

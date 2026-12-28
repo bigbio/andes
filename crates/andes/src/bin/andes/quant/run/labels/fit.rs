@@ -105,6 +105,23 @@ pub(super) fn fit_at_identified_profile(
     quant::label::fit_at_profile(probe, &mask, |p| fit_folded(ms1, g, p, params))
 }
 
+/// The fit of a group whose channels `ids` identify, and the probe its decoys are fitted with: the
+/// free joint fit when every channel is identified; otherwise every channel is read at the
+/// profile of the identified ones, so that a species at the position of an unidentified channel
+/// moves no quantity and the channels share one width.
+pub(super) fn fit_identified(
+    ms1: &Ms1RunIndex,
+    g: &Group,
+    probe: GroupProbe,
+    ids: &[Option<ChannelHit>],
+    params: &FitParams,
+) -> Option<ProfileFit> {
+    if ids.iter().all(Option::is_some) {
+        return Some((fit_folded(ms1, g, &probe, params)?, probe));
+    }
+    fit_at_identified_profile(ms1, g, &probe, ids, params)
+}
+
 pub(super) fn learn_width(
     ms1: &Ms1RunIndex,
     groups: &[Group],
@@ -113,7 +130,7 @@ pub(super) fn learn_width(
 ) -> f64 {
     let dt = ms1.median_scan_spacing().unwrap_or(1.0).max(1e-3);
     let mut order: Vec<&(usize, f64)> = anchors.iter().collect();
-    order.sort_by_key(|(gid, _)| seed_of(&groups[*gid].key, 0));
+    order.sort_by_key(|(gid, _)| seed_of(&groups[*gid].key, ""));
     let sample: Vec<&(usize, f64)> = order.into_iter().take(MAX_WIDTH_FITS).collect();
     let mut params = FitParams {
         tol_ppm: tol,
@@ -239,9 +256,22 @@ pub(super) fn group_score(fit: &GroupFit) -> f64 {
     (2.0 * fit.llr.max(0.0)).sqrt() * best.envelope_cos.max(0.0) * best.coherence.max(0.0)
 }
 
-pub(super) fn seed_of(s: &str, run: usize) -> u64 {
+/// The q-value of a transfer scoring `score`, from the scores and q-values of the target transfers
+/// (`steps`, best first): that of the lowest target at or above it, the best target's above all
+/// of them, and 1 below all of them, where no target was accepted.
+pub(super) fn q_at(steps: &[(f64, f64)], score: f64) -> f64 {
+    if steps.last().is_none_or(|&(lowest, _)| score < lowest) {
+        return 1.0;
+    }
+    let above = steps.partition_point(|&(s, _)| s >= score);
+    steps[above.saturating_sub(1)].1
+}
+
+/// The decoy seed of the group `key` in the run named `run`: the run's name and not its place
+/// among the inputs, so that the decoys do not depend on the order of the files.
+pub(super) fn seed_of(key: &str, run: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in s.bytes().chain((run as u64).to_le_bytes()) {
+    for b in key.bytes().chain(run.bytes()) {
         h ^= b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }

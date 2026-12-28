@@ -5,7 +5,7 @@
 (function () {
   const METRICS = [
     ["psms", "PSMs (1% FDR)"], ["peptides", "peptides"], ["protein_groups", "protein groups"],
-    ["true_fdp", "true FDP", pct], ["wall_s", "runtime", dur], ["peak_rss_gb", "peak RSS", gb],
+    ["true_fdp", "entrapment-estimated FDP", pct], ["wall_s", "runtime", dur], ["peak_rss_gb", "peak RSS", gb],
     ["cpu_s", "CPU time", dur], ["throughput", "throughput", (v) => num(v) + " sp/s"],
   ];
   const HISTORY = [["psms", "PSMs (1% FDR)"], ["wall_s", "runtime (s)"], ["peak_rss_gb", "peak RSS (GB)"]];

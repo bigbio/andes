@@ -8,6 +8,8 @@ the split needs no seed and does not depend on row order.
 
 import hashlib
 import re
+import sys
+from collections import Counter
 from pathlib import Path
 
 import pandas as pd
@@ -31,6 +33,7 @@ def normalise_instrument(name: str) -> str:
 
 
 ION_TRAP_MS2 = frozenset({"cid", "collision-induced dissociation"})
+KNOWN_THERMO = ("orbitrap", "exactive", "exploris", "eclipse", "ascend", "lumos", "fusion", "ltq")
 
 
 def family(instrument: str, dissociation: str) -> str:
@@ -52,6 +55,21 @@ def family(instrument: str, dissociation: str) -> str:
     if str(dissociation).strip().lower() in ION_TRAP_MS2:
         return "ion-trap-ms2"
     return "orbitrap"
+
+
+def report_unrecognised(table: pd.DataFrame) -> None:
+    """Name on stderr the instruments placed by their dissociation method alone.
+
+    A name that matches no instrument family falls into ``orbitrap`` or ``ion-trap-ms2``.
+    """
+    names = Counter(
+        f"{name} as {fam}"
+        for name, fam in zip(table["instrument"].map(normalise_instrument), table["family"])
+        if fam in ("orbitrap", "ion-trap-ms2") and not any(known in name for known in KNOWN_THERMO)
+    )
+    if names:
+        listed = ", ".join(f"{name} ({n})" for name, n in sorted(names.items()))
+        print(f"split: {sum(names.values())} runs of unrecognised instruments: {listed}", file=sys.stderr)
 
 
 def reserved_accessions() -> set[str]:
@@ -98,6 +116,7 @@ def build_split(runs: pd.DataFrame, exclude: set[str], holdout_families: set[str
     table["family"] = [
         family(i, d) for i, d in zip(table["instrument"], table["dissociation"])
     ]
+    report_unrecognised(table)
     held = set(table.loc[table["family"].isin(holdout_families), "dataset"])
 
     def role(dataset: str) -> str:

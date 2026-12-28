@@ -24,7 +24,7 @@ pub mod stats;
 pub mod tolerance;
 pub mod unimod;
 
-pub use amino_acid::set::{AaSetError, AminoAcidSet, AminoAcidSetBuilder, Terminus};
+pub use amino_acid::set::{AaSetError, AminoAcidSet, AminoAcidSetBuilder, LabelChannel, Terminus};
 pub use activation::ActivationMethod;
 pub use amino_acid::AminoAcid;
 pub use annotation::{Annotation, Edit, Processing};

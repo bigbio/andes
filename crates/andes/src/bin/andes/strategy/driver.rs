@@ -3,11 +3,13 @@
 //! same input files into its own PIN; every stage's PIN is rescored with the native rescorer and
 //! the stages are combined per scan into one PSM table.
 
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use model::tolerance::{PrecursorTolerance, Tolerance};
 use output::statistics::thousands;
+use output::PercolatorPsm;
 use search::SearchParams;
 
 use super::arms;
@@ -148,7 +150,12 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         args: output::percolator_args_with_threads(&[], base.threads),
     };
     let mut scans = Scans::default();
-    let mut stages = vec![rescore_stage("main", &main_pin, &rescorer, &mut scans)?];
+    let main = if base.rescore {
+        rescored_main(&main_pin, &mut scans)?
+    } else {
+        rescore_stage("main", &main_pin, &rescorer, &mut scans)?
+    };
+    let mut stages = vec![main];
     let floor_ppm = widest_ppm(&base.precursor_tol);
     let mut current = StageOverride::default();
     for (name, plan) in planned {
@@ -557,6 +564,27 @@ fn retire_combined(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
         )
         .into()),
     }
+}
+
+/// The rows of the main stage from the result files its run wrote with `--rescore`, which stay as
+/// they are: for several input files they hold per-run q-values, and the stages are combined on
+/// the pooled ones next to them.
+fn rescored_main(pin: &Path, scans: &mut Scans) -> Result<StageRows, String> {
+    let targets = pooled_results(&output::target_results_path(pin))?;
+    let decoys = pooled_results(&output::decoy_results_path(pin))?;
+    combine::stage_rows("main", pin, (&targets, &decoys), scans)
+}
+
+/// The PSMs of a result file by id, each with its pooled q-value.
+fn pooled_results(path: &Path) -> Result<HashMap<String, PercolatorPsm>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let mut psms =
+        output::parse_psm_results(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    for p in psms.values_mut() {
+        p.q_value = p.pooled_q_value.unwrap_or(p.q_value);
+    }
+    Ok(psms)
 }
 
 fn rescore_stage(

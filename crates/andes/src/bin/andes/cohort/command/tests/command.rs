@@ -206,6 +206,7 @@ fn an_inter_link_with_a_near_copy_in_an_unlisted_protein_is_ambiguous() {
     let n = flag_ambiguous(
         &mut rows,
         |p, cap| crate::xl::ambiguity::near_copies(&db, p, cap, |_| false),
+        |a| a,
         "db.fasta",
         "cohort",
     )
@@ -255,6 +256,7 @@ fn a_near_copy_in_a_decoy_protein_leaves_an_inter_link_unambiguous() {
                 DecoyRule::new(None, None).is_decoy(a)
             })
         },
+        |a| a,
         "db.fasta",
         "cohort",
     )

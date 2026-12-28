@@ -70,7 +70,8 @@ fn typical_runs_are_accepted() {
     accepted(&["--strategy", "advanced"]);
     accepted(&["--lfq", "--mbr", "--rescore"]);
     accepted(&["--glyco", "--glyco-index-sequon-only"]);
-    accepted(&["--glyco", "--lfq", "--mbr"]);
+    accepted(&["--glyco", "--rescore", "--psm-fdr", "0.05"]);
+    accepted(&["--glyco", "--lfq", "--mbr", "--rescore"]);
     accepted(&["--xl", "DSSO"]);
 }
 
@@ -645,7 +646,7 @@ fn a_labelled_reagent_family_is_refused_for_what_its_envelope_cannot_model() {
 }
 
 #[test]
-fn xl_quantification_rejects_two_inputs_that_share_a_run_name() {
+fn an_xl_search_rejects_two_inputs_that_share_a_run_name() {
     let dir = tempfile::tempdir().unwrap();
     let scratch = dir.path().to_string_lossy().into_owned();
     let pin = dir.path().join("out.pin").to_string_lossy().into_owned();
@@ -676,7 +677,42 @@ fn xl_quantification_rejects_two_inputs_that_share_a_run_name() {
             "{e}"
         );
     }
-    run(&[]).expect("without quantification the search does not name runs by their stem");
+    let e = run(&[]).expect_err("their spectra share their names in the PIN");
+    assert!(e.contains("share the run name \"sample\""), "{e}");
+}
+
+#[test]
+fn xl_quantification_rejects_a_data_file_of_two_samples_before_the_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let scratch = dir.path().to_string_lossy().into_owned();
+    let pin = dir.path().join("out.pin").to_string_lossy().into_owned();
+    let sdrf = dir.path().join("design.sdrf.tsv");
+    let run = |rows: &str| {
+        std::fs::write(&sdrf, format!("source name\tcomment[data file]\n{rows}")).unwrap();
+        let sdrf = sdrf.to_string_lossy().into_owned();
+        let mut cli = args(&[
+            "--xl",
+            "DSSO",
+            "--lfq",
+            "--sdrf",
+            &sdrf,
+            "--spectrum",
+            "/data/a.mzML",
+            "--temp-dir",
+            &scratch,
+            "--output-pin",
+            &pin,
+        ]);
+        super::inputs::prepare_run(&mut cli)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    run("s1\ta.raw\ns2\tb.raw\n").expect("one sample per data file");
+    let e = run("s1\ta.raw\ns2\ta.raw\n").expect_err("a.raw of two samples");
+    assert!(
+        e.contains("--sdrf") && e.contains("a.raw") && e.contains("s1") && e.contains("s2"),
+        "{e}"
+    );
 }
 
 #[test]
@@ -690,7 +726,7 @@ fn glyco_rejects_the_flags_it_does_not_support() {
             "--pep",
             "0.01",
         ],
-        "--glyco does not support: --output-parquet, --rescore, --pep",
+        "--glyco does not support: --output-parquet, --pep",
     );
     let (_dir, chemistry) = chemistry_strategy();
     rejected(
@@ -702,6 +738,24 @@ fn glyco_rejects_the_flags_it_does_not_support() {
 #[test]
 fn glyco_match_between_runs_needs_lfq() {
     rejected(&["--glyco", "--mbr"], "--glyco --mbr needs --lfq");
+}
+
+#[test]
+fn the_diagnostic_glyco_pin_is_not_rescored() {
+    accepted(&["--glyco", "--debug-glyco"]);
+    rejected(
+        &["--glyco", "--debug-glyco", "--rescore"],
+        "--debug-glyco and --rescore cannot be combined",
+    );
+}
+
+#[test]
+fn glyco_quantification_needs_the_identification_q_values() {
+    rejected(&["--glyco", "--lfq"], "--glyco --lfq needs --rescore");
+    rejected(
+        &["--glyco", "--lfq", "--mbr"],
+        "--glyco --lfq needs --rescore",
+    );
 }
 
 /// A strategy file with `text`, in a directory that lives as long as the guard.

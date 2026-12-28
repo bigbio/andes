@@ -55,6 +55,12 @@ impl LinkEnd {
         self.residues.contains(&r)
     }
 
+    /// Whether `r` is a serine, threonine or tyrosine of an amine-selective end, which links them
+    /// less readily than a lysine or an N-terminus.
+    pub fn is_secondary(&self, r: u8) -> bool {
+        matches!(r, b'S' | b'T' | b'Y') && self.reacts_with(b'K') && !self.reacts_with(b'G')
+    }
+
     pub fn describe(&self) -> String {
         let mut parts: Vec<String> = self
             .residues

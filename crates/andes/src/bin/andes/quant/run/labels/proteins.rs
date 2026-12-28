@@ -1,6 +1,9 @@
 //! Protein ratios from the channel ratios of their peptides, and their TSV output.
 
+use output::protein::inference::GroupAt;
 use quant::label::median;
+
+use crate::quant::ProteinGroups;
 
 pub(crate) const MIN_RATIO_COUNT: usize = 2;
 
@@ -17,9 +20,35 @@ pub(crate) struct ProteinRatio {
     pub inferred_count: usize,
 }
 
+/// The protein a peptide's ratios count for.
+pub(crate) enum ProteinOf {
+    /// A protein group: its accessions, joined, and its lead.
+    Group(String, String),
+    /// The peptide's own accessions, without protein inference.
+    Accessions,
+    /// None: inference ran and no group at the protein FDR holds the peptide.
+    Neither,
+}
+
+/// The protein of the peptide `sequence`: its group at the protein FDR when inference ran, else its
+/// accessions.
+pub(crate) fn protein_of(groups: Option<&ProteinGroups<'_>>, sequence: &str) -> ProteinOf {
+    let Some(pg) = groups else {
+        return ProteinOf::Accessions;
+    };
+    match pg.inf.group_at(sequence, pg.max_q) {
+        GroupAt::Group { group, .. } => {
+            ProteinOf::Group(group.accessions.join(";"), group.lead.clone())
+        }
+        GroupAt::NoGroup | GroupAt::AboveCut => ProteinOf::Neither,
+    }
+}
+
+/// The ratio of each protein (`protein_of`, by peptide sequence), run and channel with at least
+/// `min_count` peptides: the median of the peptides' ratios, each the median of its rows.
 pub(crate) fn protein_ratios(
     rows: &[output::LabelRow],
-    group_of: impl Fn(&str) -> Option<(String, String)>,
+    protein_of: impl Fn(&str) -> ProteinOf,
     min_count: usize,
 ) -> Vec<ProteinRatio> {
     use std::collections::BTreeMap;
@@ -28,10 +57,14 @@ pub(crate) fn protein_ratios(
     let mut by: BTreeMap<Key, BTreeMap<String, Evidence>> = BTreeMap::new();
     for r in rows {
         let Some(v) = r.log2_ratio else { continue };
-        let (protein, lead) = group_of(&r.sequence).unwrap_or_else(|| {
-            let p = r.proteins.join(";");
-            (p.clone(), r.proteins.first().cloned().unwrap_or(p))
-        });
+        let (protein, lead) = match protein_of(&r.sequence) {
+            ProteinOf::Group(protein, lead) => (protein, lead),
+            ProteinOf::Accessions => {
+                let p = r.proteins.join(";");
+                (p.clone(), r.proteins.first().cloned().unwrap_or(p))
+            }
+            ProteinOf::Neither => continue,
+        };
         let e = by
             .entry((
                 r.run.clone(),

@@ -1,8 +1,11 @@
 //! Checks of the search flags before anything runs: incompatible combinations, MBR arguments,
 //! and warnings for deuterated tags, restricted artefact masses and other risky settings.
 
+use std::path::PathBuf;
+
 use super::set_flags;
 use crate::cli::Cli;
+use crate::spectra::title_run;
 use xl::crosslinker::Crosslinker;
 
 /// Resolves `--predict` and `--predictor` into the run's [`crate::cli::PredictPlan`], once,
@@ -38,6 +41,25 @@ pub(crate) fn check_open_search(cli: &Cli) -> Result<(), String> {
              remove --isotope-error"
                 .into(),
         );
+    }
+    Ok(())
+}
+
+/// Rejects two inputs whose spectra would share their titles' run name ([`title_run`]): files of one
+/// name in different folders, or one file given twice. Their rows could not be told apart in the
+/// PIN.
+pub(super) fn check_run_names(paths: &[PathBuf]) -> Result<(), String> {
+    let mut seen: std::collections::HashMap<&str, &PathBuf> = std::collections::HashMap::new();
+    for path in paths {
+        let run = title_run(path);
+        if let Some(first) = seen.insert(run, path) {
+            return Err(format!(
+                "inputs {} and {} share the run name {run:?}, which names their spectra in every \
+                 output; rename one of the files, or give a file listed twice once",
+                first.display(),
+                path.display()
+            ));
+        }
     }
     Ok(())
 }
@@ -166,23 +188,35 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         let unsupported = set_flags(&[
             (cli.output_tsv.is_some(), "--output-tsv"),
             (cli.output_parquet.is_some(), "--output-parquet"),
-            (cli.rescore, "--rescore"),
             (cli.strategy.chemistry().is_some(), "a chemistry stage"),
-            (cli.psm_fdr.is_some(), "--psm-fdr"),
             (cli.pep.is_some(), "--pep"),
         ]);
         if !unsupported.is_empty() {
             return Err(format!(
                 "--glyco does not support: {} (glyco mode writes a standalone \
-                 .glyco.pin and skips the standard PIN/rescore/TSV/Parquet/chemistry \
-                 pipeline; run Percolator on the .glyco.pin separately)",
+                 .glyco.pin and, with --rescore, its PSMs at --psm-fdr, instead of the \
+                 standard PIN, TSV and Parquet outputs)",
                 unsupported.join(", ")
             ));
+        }
+        if cli.debug_glyco && cli.rescore {
+            return Err(
+                "--debug-glyco and --rescore cannot be combined: the diagnostic PIN holds every \
+                 candidate of a scan, so Percolator's q-values on it would be wrong"
+                    .into(),
+            );
         }
         if cli.mbr && !cli.lfq {
             return Err(
                 "--glyco --mbr needs --lfq: match-between-runs transfers the identified intact \
                  glycopeptides into the other runs"
+                    .into(),
+            );
+        }
+        if cli.lfq && !cli.rescore {
+            return Err(
+                "--glyco --lfq needs --rescore: only glycopeptides identified at --psm-fdr are \
+                 quantified, and Percolator gives their q-values"
                     .into(),
             );
         }

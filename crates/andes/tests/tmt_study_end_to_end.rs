@@ -395,3 +395,97 @@ fn a_rescored_run_table_is_refused() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("carries a per-run q-value"), "{stderr}");
 }
+
+fn search_sheet(dir: &Path, name: &str, cells: &[&str]) -> (String, String) {
+    let mut sheet = String::from("source name\tcomment[data file]\tcomment[label]");
+    cells
+        .iter()
+        .for_each(|_| sheet.push_str("\tcomment[modification parameters]"));
+    for c in CHANNELS {
+        sheet.push_str(&format!(
+            "\nS{c}\trun.mzML.gz\tTMT{c}\t{}",
+            cells.join("\t")
+        ));
+    }
+    let (sdrf, pin) = (
+        dir.join(format!("{name}.sdrf.tsv")),
+        dir.join(format!("{name}.pin")),
+    );
+    std::fs::write(&sdrf, sheet).unwrap();
+    let log = andes(&[
+        "--sdrf",
+        sdrf.to_str().unwrap(),
+        "--database",
+        fixture("test-fixtures/BSA.fasta").to_str().unwrap(),
+        "--output-pin",
+        pin.to_str().unwrap(),
+        "--threads",
+        "2",
+    ]);
+    (std::fs::read_to_string(pin).unwrap(), log)
+}
+
+#[test]
+fn a_sheet_without_the_tag_is_searched_as_the_sheet_that_lists_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let spectra = fixture("test-fixtures/tmt10_synthetic.mzML.gz");
+    std::fs::copy(spectra, d.join("run.mzML.gz")).unwrap();
+    let carbamidomethyl = "NT=Carbamidomethyl;AC=UNIMOD:4;TA=C;MT=Fixed";
+    let on_lysine = "NT=TMT6plex;AC=UNIMOD:737;TA=K;MT=Fixed";
+    let on_n_term = "NT=TMT6plex;AC=UNIMOD:737;PP=Any N-term;MT=Fixed";
+    let warnings = |log: &str| {
+        let lines = log.lines();
+        lines
+            .filter(|l| l.contains("WARN") && l.contains("TMT6plex"))
+            .count()
+    };
+
+    let (listed, log) = search_sheet(d, "listed", &[carbamidomethyl, on_lysine, on_n_term]);
+    assert!(listed.contains("229.16"), "tagged peptides are found");
+    assert_eq!(warnings(&log), 0, "{log}");
+
+    let (left_out, log) = search_sheet(d, "left_out", &[carbamidomethyl]);
+    assert_eq!(left_out, listed);
+    assert_eq!(warnings(&log), 1, "{log}");
+
+    let (on_lysine_alone, log) = search_sheet(d, "lysine", &[carbamidomethyl, on_lysine]);
+    assert_ne!(on_lysine_alone, listed, "the sheet is searched as written");
+    assert_eq!(warnings(&log), 1, "{log}");
+    assert!(log.contains("lack TMT6plex (N-term)"), "{log}");
+}
+
+fn searched_without_a_tag(dir: &Path, database: &str, flags: &[&str]) -> usize {
+    let (spectra, database) = (fixture("test-fixtures/test.mgf.gz"), fixture(database));
+    let pin = dir.join("run.pin");
+    let mut args = vec!["--spectrum", spectra.to_str().unwrap(), "--threads", "2"];
+    args.extend(["--database", database.to_str().unwrap()]);
+    args.extend(["--output-pin", pin.to_str().unwrap()]);
+    args.extend(["--fixed-mods", "Carbamidomethyl (C)"]);
+    args.extend(flags);
+    andes(&args).matches("the peptides are labelled").count()
+}
+
+#[test]
+fn a_fixed_list_without_the_tag_of_the_protocol_is_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    for (protocol, warnings) in [("TMT", 1), ("iTRAQ", 1), ("standard", 0)] {
+        let flags = ["--protocol", protocol];
+        let said = searched_without_a_tag(dir.path(), "test-fixtures/BSA.fasta", &flags);
+        assert_eq!(said, warnings, "--protocol {protocol}");
+    }
+}
+
+#[test]
+fn a_staged_search_says_once_that_the_tag_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let strategy = dir.path().join("strategy.yaml");
+    let wide = "{kind: widen, name: wide, precursor_tol: 40ppm}";
+    std::fs::write(&strategy, format!("strategy: {{stages: [main, {wide}]}}\n")).unwrap();
+    let mut flags = vec!["--tmt", "tmt10", "--strategy", strategy.to_str().unwrap()];
+    flags.extend(["--fragmentation", "HCD", "--fragment-tol-ppm", "20"]);
+    flags.extend(["--predict", "none", "--max-missed-cleavages", "1"]);
+    let said = searched_without_a_tag(dir.path(), "test-fixtures/ecoli.fasta", &flags);
+    assert!(dir.path().join("run.wide.pin").exists(), "both stages ran");
+    assert_eq!(said, 1);
+}

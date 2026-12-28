@@ -1,5 +1,5 @@
 {
-  "_doc": "CI benchmark datasets (run_ci.py). Key = name on the CI page. fetch = dataset of ../reproduce/fetch_spectra.sh (spectra land in <data>/<fetch>/), database = file in <data>/databases/ (../reproduce/build_databases.sh). entrapment: report the true FDP. quant: design + amounts (as in ../quant-eval) for the ratio accuracy of an --lfq --mbr run.",
+  "_doc": "CI benchmark datasets (run_ci.py). Key = name on the CI page. fetch = dataset of ../reproduce/fetch_spectra.sh (spectra land in <data>/<fetch>/), database = file in <data>/databases/ (../reproduce/build_databases.sh). entrapment: report the entrapment-estimated FDP. quant: design + amounts (as in ../quant-eval) for the ratio accuracy of an --lfq --mbr run.",
   "PXD007683": {
     "description": "TMT10, ion-trap CID (a05058)",
     "fetch": "tmt",

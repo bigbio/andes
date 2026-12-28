@@ -23,16 +23,16 @@ fn segments(len: usize) -> Vec<(usize, usize)> {
     (0..n).map(|k| (k * len / n, (k + 1) * len / n)).collect()
 }
 
-/// The bare sequence of a peptide as an andes table writes it (`K.PEPM[UNIMOD:35]K.L`),
-/// with I read as L.
+/// The bare sequence of a peptide as an andes table writes it (`K.PEPM[UNIMOD:35]K.L`, or
+/// `K.PEPK+176.01430K.L` for a modification without an accession), with I read as L.
 pub(crate) fn folded(peptide: &str) -> Vec<u8> {
-    let core = match peptide.split('.').collect::<Vec<_>>().as_slice() {
-        [_, mid, _] => *mid,
-        _ => peptide,
+    let core = match peptide.as_bytes() {
+        [_, b'.', mid @ .., b'.', _] => mid,
+        bare => bare,
     };
     let mut out = Vec::with_capacity(core.len());
     let mut depth = 0usize;
-    for b in core.bytes() {
+    for &b in core {
         match b {
             b'[' => depth += 1,
             b']' => depth = depth.saturating_sub(1),
@@ -73,9 +73,9 @@ pub(crate) fn near_copies(
 
 /// For each of `peptides` (folded), the accessions of `proteins` (accession and sequence)
 /// holding a cleavage-bounded window within `NEAR_COPY_MAX_SUBSTITUTIONS` substitutions of it,
-/// at most `cap` per peptide. A window starts at the protein N-terminus or after K/R and ends
-/// at the C-terminus or on K/R (tryptic and Lys-C peptides; the cross-link searches this
-/// check was measured on).
+/// at most `cap` per peptide. A window starts at the protein N-terminus, with or without its
+/// initiator methionine, or after K/R, and ends at the C-terminus or on K/R (tryptic and Lys-C
+/// peptides; the cross-link searches this check was measured on).
 pub(crate) fn near_copies_in<A: AsRef<str>, S: AsRef<[u8]>>(
     proteins: impl IntoIterator<Item = (A, S)>,
     peptides: &[Vec<u8>],
@@ -110,7 +110,7 @@ pub(crate) fn near_copies_in<A: AsRef<str>, S: AsRef<[u8]>>(
             .collect();
         let starts = std::iter::once(0).chain(
             (0..seq.len())
-                .filter(|&i| matches!(seq[i], b'K' | b'R'))
+                .filter(|&i| matches!(seq[i], b'K' | b'R') || (i == 0 && seq[i] == b'M'))
                 .map(|i| i + 1),
         );
         for s in starts {
@@ -152,6 +152,26 @@ mod tests {
     fn a_table_peptide_folds_to_its_bare_sequence_with_i_as_l() {
         assert_eq!(folded("K.PEPM[UNIMOD:35]IK.L"), b"PEPMLK");
         assert_eq!(folded("TIDEK"), b"TLDEK");
+    }
+
+    #[test]
+    fn a_modification_written_as_a_mass_leaves_the_flanking_residues_out() {
+        assert_eq!(folded("K.PEPK+176.01430IK.L"), b"PEPKLK");
+        assert_eq!(folded("R.M+15.99491PEPK+176.01430IK.-"), b"MPEPKLK");
+        assert_eq!(folded("PEPK+176.01430IK"), b"PEPKLK");
+    }
+
+    #[test]
+    fn a_copy_that_starts_after_the_removed_initiator_methionine_is_found() {
+        let proteins = [
+            ("P1", b"MTLDEAGNSKR".as_slice()),
+            ("P2", b"ATLDEAGNSKR".as_slice()),
+        ];
+        assert_eq!(
+            near_copies_in(proteins, &[b"TLDEAGHSK".to_vec()], 8),
+            [["P1"]],
+            "only a methionine is removed from a protein's N-terminus"
+        );
     }
 
     #[test]

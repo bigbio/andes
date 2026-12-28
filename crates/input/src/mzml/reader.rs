@@ -14,16 +14,16 @@ use super::activation::{
     activation_user_param_accession, ethcd_as_etd, filter_has_supplemental_collision,
     log_ethcd_once,
 };
-use super::binary::{decode_binary_array, BinaryArrayCtx};
+use super::binary::{decode_binary_array, BinaryArrayCtx, ElementType};
 use super::centroid::{centroid_profile, log_profile_centroid_once};
 use super::cv::{
-    is_minute_unit, CV_32BIT, CV_64BIT, CV_CHARGE_STATE, CV_CID, CV_ECD, CV_ETCID, CV_ETD,
-    CV_ETHCD, CV_FAIMS_CV, CV_FILTER_STRING, CV_HCD, CV_HIGH_ENERGY_BEAM_CID, CV_INTENSITY_ARRAY,
-    CV_ISOLATION_LOWER_OFFSET, CV_ISOLATION_TARGET_MZ, CV_ISOLATION_UPPER_OFFSET, CV_MS_LEVEL,
-    CV_MZ_ARRAY, CV_MZ_PLAIN, CV_NOISE_ARRAY, CV_NOISE_MZ_ARRAY, CV_PEAK_INTENSITY, CV_PQD,
-    CV_PROFILE, CV_SCAN_TIME, CV_SCAN_WINDOW_LOWER, CV_SCAN_WINDOW_UPPER, CV_SELECTED_ION_MZ,
-    CV_SUPPLEMENTAL_CID, CV_SUPPLEMENTAL_HCD, CV_TRAP_CID, CV_TRUNCATION_ZLIB, CV_UVPD,
-    CV_UVPD_CHILD, CV_ZLIB, UNSUPPORTED_COMPRESSION,
+    is_minute_unit, CV_32BIT, CV_32BIT_INTEGER, CV_64BIT, CV_64BIT_INTEGER, CV_CHARGE_STATE,
+    CV_CID, CV_ECD, CV_ETCID, CV_ETD, CV_ETHCD, CV_FAIMS_CV, CV_FILTER_STRING, CV_HCD,
+    CV_HIGH_ENERGY_BEAM_CID, CV_INTENSITY_ARRAY, CV_ISOLATION_LOWER_OFFSET, CV_ISOLATION_TARGET_MZ,
+    CV_ISOLATION_UPPER_OFFSET, CV_MS_LEVEL, CV_MZ_ARRAY, CV_MZ_PLAIN, CV_NOISE_ARRAY,
+    CV_NOISE_MZ_ARRAY, CV_PEAK_INTENSITY, CV_PQD, CV_PROFILE, CV_SCAN_TIME, CV_SCAN_WINDOW_LOWER,
+    CV_SCAN_WINDOW_UPPER, CV_SELECTED_ION_MZ, CV_SUPPLEMENTAL_CID, CV_SUPPLEMENTAL_HCD,
+    CV_TRAP_CID, CV_TRUNCATION_ZLIB, CV_UVPD, CV_UVPD_CHILD, CV_ZLIB, UNSUPPORTED_COMPRESSION,
 };
 use super::{attr_str, MzMLParseError};
 
@@ -45,6 +45,7 @@ enum State {
 struct SpectrumBuilder {
     id: String,
     index: Option<i32>,
+    default_array_length: Option<usize>,
     ms_level: Option<u32>,
     rt_seconds: Option<f64>,
     precursor_mz: Option<f64>,
@@ -72,6 +73,16 @@ struct SpectrumBuilder {
 }
 
 impl SpectrumBuilder {
+    /// A builder with the attributes of a `<spectrum>` start tag.
+    fn from_start(e: &quick_xml::events::BytesStart<'_>) -> Self {
+        SpectrumBuilder {
+            id: attr_str(e, b"id").unwrap_or_default(),
+            index: attr_str(e, b"index").and_then(|v| v.parse().ok()),
+            default_array_length: attr_str(e, b"defaultArrayLength").and_then(|v| v.parse().ok()),
+            ..Default::default()
+        }
+    }
+
     fn take_noise(&mut self) -> Option<NoiseProfile> {
         let mz = self.noise_mz_array.take()?;
         let noise = self.noise_array.take()?;
@@ -134,6 +145,7 @@ pub struct MzMLReader<R: BufRead> {
     strict: bool,
     skipped: usize,
     skipped_errors: Vec<String>,
+    without_precursor: usize,
     param_groups: Arc<HashMap<String, Vec<CvParamInfo>>>,
     active_group: Option<(String, Vec<CvParamInfo>)>,
 }
@@ -165,6 +177,7 @@ impl<R: BufRead> MzMLReader<R> {
             strict: false,
             skipped: 0,
             skipped_errors: Vec::new(),
+            without_precursor: 0,
             param_groups: Arc::default(),
             active_group: None,
         }
@@ -189,6 +202,12 @@ impl<R: BufRead> MzMLReader<R> {
 
     pub fn skipped_errors(&self) -> &[String] {
         &self.skipped_errors
+    }
+
+    /// The number of MS2 and higher scans in the level range read so far that were left out
+    /// because they have no usable precursor m/z.
+    pub fn without_precursor(&self) -> usize {
+        self.without_precursor
     }
 
     pub fn with_ms_level_range(mut self, min: u32, max: u32) -> Self {
@@ -472,8 +491,10 @@ impl<R: BufRead> MzMLReader<R> {
                     CV_INTENSITY_ARRAY => ctx.is_intensity = true,
                     CV_NOISE_MZ_ARRAY => ctx.is_noise_mz = true,
                     CV_NOISE_ARRAY => ctx.is_noise = true,
-                    CV_64BIT => ctx.precision_bits = 64,
-                    CV_32BIT => ctx.precision_bits = 32,
+                    CV_64BIT => ctx.element = ElementType::F64,
+                    CV_32BIT => ctx.element = ElementType::F32,
+                    CV_64BIT_INTEGER => ctx.element = ElementType::I64,
+                    CV_32BIT_INTEGER => ctx.element = ElementType::I32,
                     CV_ZLIB | CV_TRUNCATION_ZLIB => ctx.zlib = true,
                     _ => {
                         if let Some(&known) =
@@ -559,6 +580,8 @@ impl<R: BufRead> MzMLReader<R> {
             ion_mobility: None,
         });
         let faims_cv = sb.faims_cv;
+        let level = sb.ms_level.unwrap_or(0);
+        let wanted = level >= 2 && (self.ms_level_min..=self.ms_level_max).contains(&level);
         if let Some(s) = self.finish_spectrum(sb)? {
             self.last_faims_cv = faims_cv;
             if let Some(c) = context {
@@ -566,6 +589,7 @@ impl<R: BufRead> MzMLReader<R> {
             }
             return Ok(Some(s));
         }
+        self.without_precursor += usize::from(wanted);
         Ok(None)
     }
 
@@ -592,13 +616,7 @@ impl<R: BufRead> MzMLReader<R> {
                             }
                         }
                         b"spectrum" => {
-                            let id = attr_str(e, b"id").unwrap_or_default();
-                            let index = attr_str(e, b"index").and_then(|v| v.parse().ok());
-                            self.current = Some(SpectrumBuilder {
-                                id,
-                                index,
-                                ..Default::default()
-                            });
+                            self.current = Some(SpectrumBuilder::from_start(e));
                             self.state = State::Spectrum;
                         }
                         b"scan" if self.state == State::Spectrum => {
@@ -642,7 +660,10 @@ impl<R: BufRead> MzMLReader<R> {
                                             && level == 1)
                                         && !(self.capture_product_scans && level >= 3)
                                 });
-                            self.binary_ctx = (!dropped).then(BinaryArrayCtx::new);
+                            let declared_len = attr_str(e, b"arrayLength")
+                                .and_then(|v| v.parse().ok())
+                                .or(self.current.as_ref().and_then(|sb| sb.default_array_length));
+                            self.binary_ctx = (!dropped).then(|| BinaryArrayCtx::new(declared_len));
                             self.state = State::BinaryDataArray;
                         }
                         b"binary" if self.state == State::BinaryDataArray => {
@@ -915,13 +936,7 @@ impl<R: BufRead> MzMLReader<R> {
                     return Ok(false);
                 }
                 Event::Start(ref e) if e.local_name().as_ref() == b"spectrum" => {
-                    let id = attr_str(e, b"id").unwrap_or_default();
-                    let index = attr_str(e, b"index").and_then(|v| v.parse().ok());
-                    self.current = Some(SpectrumBuilder {
-                        id,
-                        index,
-                        ..Default::default()
-                    });
+                    self.current = Some(SpectrumBuilder::from_start(e));
                     self.state = State::Spectrum;
                     return Ok(true);
                 }

@@ -5,6 +5,7 @@
 
 use model::peptide::Peptide;
 use model::spectrum::Spectrum;
+use model::tolerance::Tolerance;
 use scoring_crate::psm::{psm_edge_score, score_psm, ScoredSpectrum};
 use xl::crosslinker::{Crosslinker, ISOTOPE_SPACING, PROTON};
 use xl::decoy::PairClass;
@@ -142,11 +143,13 @@ pub(super) fn by_ions(p: &Peptide, max_z: u8) -> Vec<f64> {
     out
 }
 
-pub(super) fn without_peaks(spec: &Spectrum, mzs: &[f64], tol: f64) -> Spectrum {
+/// `spec` without the peaks within `tolerance` of one of `mzs`.
+pub(super) fn without_peaks(spec: &Spectrum, mzs: &[f64], tolerance: Tolerance) -> Spectrum {
     let mut sorted = mzs.to_vec();
     sorted.sort_by(f64::total_cmp);
     let mut out = spec.clone();
     out.peaks.retain(|&(mz, _)| {
+        let tol = tolerance.as_da(mz);
         let i = sorted.partition_point(|&m| m < mz - tol);
         !sorted.get(i).is_some_and(|&m| m <= mz + tol)
     });
@@ -198,7 +201,7 @@ fn csm_evidence(
 
 /// The scores of the two linked peptides `pa` and `pb` (of bare masses `ma` and `mb`) on the
 /// spectrum without the stub peaks of either, and each on the spectrum without the other's
-/// b/y peaks.
+/// b/y peaks, each peak matched within the fragment tolerance of the PIN features.
 fn rescores(
     spec: &Spectrum,
     prepared: &PreparedSearch<'_>,
@@ -208,7 +211,7 @@ fn rescores(
     [pa, pb]: [&Peptide; 2],
 ) -> Rescores {
     let max_z = z.saturating_sub(1).max(1);
-    let tol = prepared.fragment_tolerance_da;
+    let tol = prepared.scorer.feature_match_tolerance();
     let mut stubs = Vec::new();
     if let Some(c) = linker.cleavage.as_ref() {
         for m in [ma, mb] {

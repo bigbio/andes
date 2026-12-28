@@ -6,7 +6,7 @@ draws or runs.
 ## ProteoBench
 
 Setup: ProteoBench "Quant LFQ DDA ion", QExactive (PXD028735) and Astral (PXD070049), six runs each;
-andes `09e1c00d`, 2026-11-05, scored with `proteobench` 0.18.6; public leaderboard read 2026-10-21.
+andes `42142e22`, 2026-12-27, vendor `.raw`, native rescoring, scored with `proteobench` 0.18.6; public leaderboard read 2026-10-21.
 The summary compares andes with the MaxQuant and FragPipe submissions; every andes view and the whole
 leaderboard are in [ADDITIONAL_BENCHMARKS.md](ADDITIONAL_BENCHMARKS.md#proteobench).
 
@@ -15,15 +15,21 @@ leaderboard are in [ADDITIONAL_BENCHMARKS.md](ADDITIONAL_BENCHMARKS.md#proteoben
 Figures: drawn by the site from `website/benchmarks.json`, which `render.py` writes from
 [`results/`](results/).
 
-- These values used Percolator 3.7.1. Native rescoring, the only rescorer since 2026-12-03, reports
-  0.5-0.7 % fewer precursors in ≥ 3 runs at equal or lower error
+- Against the values published before (`09e1c00d`, 2026-11-05: peak-picked mzML, Percolator 3.7.1),
+  precursors in ≥ 3 runs rise 2.2% (QExactive) and 2.3% (Astral), and Astral median |ε| falls from
+  0.186 to 0.171. Two readings are worse: the *E. coli* |ε| of identified-only rows on QExactive (0.203
+  to 0.219), and precursors in all six runs (41,370 to 37,658 and 24,393 to 20,149). Most of the
+  second comes from the per-run transfer FDR
+  ([test](ADDITIONAL_BENCHMARKS.md#precursors-in-all-six-runs-and-the-per-run-transfer-fdr-2026-12-27)).
+  Otherwise input, rescorer and build changed together. Native rescoring alone costs 0.5-0.7 % of the
+  precursors at equal or lower error
   ([comparison](ADDITIONAL_BENCHMARKS.md#native-rescoring-against-percolator-371-2026-12-03)).
 - andes' raw `quantity` (what quantms receives) is less accurate than most submissions (QExactive
-  median |ε| 0.222, CV 0.245); the default `quantity_normalized` reads 0.161 and 0.117.
-- QExactive: at least six submissions report more precursors than andes (up to Sage, 81,933), all
-  at a higher median |ε| (0.214–0.388).
+  median |ε| 0.224, CV 0.242); the default `quantity_normalized` reads 0.161 and 0.112.
+- QExactive: three of the listed submissions report more precursors than andes (i2MassChroQ 74,697,
+  PEAKS 72,741, Sage 81,933), all at a higher median |ε| (0.222–0.388).
 - Astral: some submissions report lower error or CV with fewer precursors (Sage 0.167 and CV 0.070
-  at 30,319; DIA-NN 0.123 at 16,363); andes' CV (0.112) is above most submissions.
+  at 30,319; DIA-NN 0.123 at 16,363); andes' CV (0.093) is above most listed submissions.
 
 ## Truth designs
 

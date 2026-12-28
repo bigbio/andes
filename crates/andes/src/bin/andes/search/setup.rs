@@ -229,7 +229,8 @@ pub(super) fn route_per_scan_scorers<'p>(
 }
 
 /// The MS level the TMT reporters are read from: `--tmt-level`, else MS3 when the MS2 is
-/// low-resolution for the plex and the MS3 scans carry reporters (SPS-MS3), else MS2.
+/// low-resolution for the plex and the MS3 scans carry reporters (SPS-MS3), else MS2. Warns when
+/// it takes the MS2 of a run whose MS3 scans carry reporters too.
 pub(super) fn tmt_level_for(
     cli: &Cli,
     high_res: bool,
@@ -237,24 +238,41 @@ pub(super) fn tmt_level_for(
     is_mzml: bool,
     is_raw: bool,
 ) -> u8 {
-    match (cli.tmt_level, cli.tmt) {
-        (Some(level), _) => level,
-        (None, Some(plex))
-            if !high_res
-                && plex
-                    .check_tolerance(model::tolerance::Tolerance::Da(0.3))
-                    .is_err()
-                && ms3_carries_reporters(spectrum_path, is_mzml, is_raw) =>
-        {
-            log::info!(
-                target: "protocol",
-                "--tmt {}: the MS2 is low-resolution and the MS3 scans carry \
-                 reporters (SPS-MS3); reading reporters from the MS3 (--tmt-level 3)",
-                plex.name()
-            );
-            3
-        }
-        _ => 2,
+    let (None, Some(plex)) = (cli.tmt_level, cli.tmt) else {
+        return cli.tmt_level.unwrap_or(2);
+    };
+    let ms2_separates = high_res
+        || plex
+            .check_tolerance(model::tolerance::Tolerance::Da(0.3))
+            .is_ok();
+    let sps = ms3_carries_reporters(spectrum_path, is_mzml, is_raw);
+    let level = default_tmt_level(ms2_separates, sps);
+    if level == 3 {
+        log::info!(
+            target: "protocol",
+            "--tmt {}: the MS2 is low-resolution and the MS3 scans carry \
+             reporters (SPS-MS3); reading reporters from the MS3 (--tmt-level 3)",
+            plex.name()
+        );
+    } else if sps {
+        log::warn!(
+            target: "protocol",
+            "--tmt {}: the MS3 scans carry reporters (SPS-MS3), but the reporters are read from \
+             the MS2, which has more interference; give --tmt-level 3 to read the MS3, or \
+             --tmt-level 2 to keep the MS2 without this warning",
+            plex.name()
+        );
+    }
+    level
+}
+
+/// The reporter level of a run without `--tmt-level`: MS3 only when it carries reporters (`sps`)
+/// and the MS2 cannot separate the channels.
+fn default_tmt_level(ms2_separates: bool, sps: bool) -> u8 {
+    if sps && !ms2_separates {
+        3
+    } else {
+        2
     }
 }
 
@@ -466,4 +484,16 @@ pub(super) fn file_calibrations(
             tolerance: p.precursor_tolerance,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_tmt_level;
+
+    #[test]
+    fn reporters_come_from_the_ms3_when_the_ms2_cannot_separate_the_channels() {
+        assert_eq!(default_tmt_level(false, true), 3);
+        assert_eq!(default_tmt_level(true, true), 2);
+        assert_eq!(default_tmt_level(false, false), 2);
+    }
 }

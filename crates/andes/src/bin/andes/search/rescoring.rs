@@ -278,7 +278,7 @@ fn rescore_pass1(
     }
     let path = output::decoy_results_path(pin);
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let decoy_psms =
+    let mut decoy_psms =
         output::parse_psm_results(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut q_count = 0;
     let mut best = Vec::new();
@@ -286,7 +286,13 @@ fn rescore_pass1(
     let mut passed = std::collections::HashSet::new();
     if cli.dia {
         let ((t, d, n), b, r, pk) =
-            crate::dia::precursor_q(pin, spectra, &mut map, &decoy_psms)?;
+            crate::dia::precursor_q(pin, spectra, &mut map, &mut decoy_psms)?;
+        output::write_result_q_values(pin, &map, &decoy_psms).map_err(|e| {
+            format!(
+                "writing the precursor-level q-values beside {}: {e}",
+                pin.display()
+            )
+        })?;
         q_count = n;
         best = b;
         removed = r;

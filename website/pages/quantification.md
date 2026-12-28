@@ -33,7 +33,7 @@ flowchart TD
 Median |ε| is the median absolute error of the measured log-ratio against the known mixture
 ratio (lower is better); the x axis is the number of precursors quantified in at least 3 runs. Each
 point is one leaderboard submission (public snapshot of 2026-07-16); andes is the default
-setting at transfer q 0.01 (2026-11-05, `09e1c00d`).
+setting at transfer q 0.01 (2026-12-27, `42142e22`).
 
 ![Precursors quantified against median ratio error, every submission on two ProteoBench modules](figures/quant_accuracy.svg)
 
@@ -42,7 +42,7 @@ The points of the figure:
 <!-- BEGIN generated: proteobench-plotted (docs/benchmarks/render.py) -->
 | module | submission | precursors in ≥ 3 runs | median \|ε\| | CV |
 |---|---|---:|---:|---:|
-| QExactive (PXD028735) | **andes** | 63,796 | 0.161 | 0.117 |
+| QExactive (PXD028735) | **andes** | 65,197 | 0.161 | 0.112 |
 | | FragPipe 23.0 (most) | 63,701 | 0.200 | 0.156 |
 | | FragPipe 23.0 (lowest ε) | 54,374 | 0.190 | 0.154 |
 | | MaxQuant 1.5.3 | 44,299 | 0.210 | 0.219 |
@@ -52,7 +52,7 @@ The points of the figure:
 | | AlphaPept 0.5.0 | 37,760 | 0.219 | 0.165 |
 | | AlphaPept 0.5.3 | 36,176 | 0.214 | 0.165 |
 | | Sage 0.15.0-beta.2 | 81,933 | 0.388 | 0.393 |
-| Astral (PXD070049) | **andes** | 36,675 | 0.186 | 0.112 |
+| Astral (PXD070049) | **andes** | 37,535 | 0.171 | 0.093 |
 | | FragPipe 23.0 | 39,057 | 0.212 | 0.127 |
 | | FragPipe 22.1 | 29,105 | 0.181 | 0.078 |
 | | MaxQuant 2.6.7 | 20,283 | 0.160 | 0.092 |
@@ -108,9 +108,13 @@ the [benchmark report](benchmarks/lfq.md#truth-designs).
 - Knockout interference (PXD017803): 0.062 on SPS-MS3, 0.027 on RTS-MS3 and 0.192 on hrMS2 against MaxQuant's 0.054, 0.038 and 0.156; details on the
   [unmixing page](features/tmt-unmix.md).
 - Match between runs for reporter ions is opt-in (`--tmt --mbr`, hrMS2 only). On PXD014750 it adds
-  3,636 transfers at `quant_q ≤ 0.01` (+1.8% rows) whose wrong-value rate is 0.05 points below that
-  of the identified values (95% interval −0.56 to +0.51); MaxQuant's isobaric match between runs
-  transfers 7,499 cells at +1.53 points and SIMSI-Transfer 16,511 at +0.40.
+  574 and 343 transfers at `quant_q ≤ 0.01` (two entrapment databases; 199,730 identified rows). Their
+  wrong-value rate is 0.15 and 0.17 points above that of the identified values (95% intervals −0.53 to
+  +1.01 and −0.73 to +1.26). The channel ratios of the yeast transfers are compressed: the slope of their
+  log2 channel profile is 0.85 and 0.80 (medians of 26 and 23 transfers) of the slope of the same peptide
+  identified in other runs, where 1 means no compression.
+  MaxQuant's isobaric match between runs transfers 7,499 cells at +1.53 points and SIMSI-Transfer
+  16,511 at +0.40.
 
 ## At scale
 

@@ -18,6 +18,8 @@ use search::{
 pub(crate) struct ParseStats {
     pub(crate) error_count: usize,
     pub(crate) first_errors: Vec<String>,
+    /// The scans left out because they have no usable precursor m/z.
+    pub(crate) without_precursor: usize,
 }
 
 pub(crate) fn spectrum_ext_lower(path: &std::path::Path) -> Option<String> {
@@ -116,6 +118,7 @@ pub(crate) fn add_mzml_skipped<R: std::io::BufRead>(
     reader: &MzMLReader<R>,
 ) {
     add_skipped(stats, reader.skipped_count(), reader.skipped_errors());
+    stats.without_precursor += reader.without_precursor();
 }
 
 /// Adds the `count` spectra a reader skipped on its own, with the first of its `errors`.
@@ -128,8 +131,22 @@ pub(crate) fn add_skipped(stats: &mut ParseStats, count: usize, errors: &[String
     }
 }
 
+/// The warning about the `n` fragment scans of `path` that have no usable precursor m/z; `None` for
+/// zero.
+pub(crate) fn without_precursor_warning(path: &Path, n: usize) -> Option<String> {
+    (n > 0).then(|| {
+        format!(
+            "{}: {n} fragment scans have no usable precursor m/z (in diaPASEF, no usable isolation \
+             window) and are not searched. If that is not expected, check the acquisition or the \
+             conversion of the file",
+            path.display()
+        )
+    })
+}
+
 pub(crate) fn merge_parse_stats(acc: &mut ParseStats, part: ParseStats) {
     acc.error_count += part.error_count;
+    acc.without_precursor += part.without_precursor;
     for e in part.first_errors {
         if acc.first_errors.len() < 10 {
             acc.first_errors.push(e);
@@ -466,13 +483,13 @@ pub(crate) fn load_spectra_by_index(
 /// The isobaric label of a run from its spectrum sample at `ms_level`, or else (MS2 searches of
 /// mzML/.raw) from its MS3 sample, which `ms3` gives only when it is needed.
 pub(crate) fn detect_isobaric_in(
-    sample: Option<Vec<Spectrum>>,
+    sample: Option<&[Spectrum]>,
     ms3: impl FnOnce() -> Option<Vec<Spectrum>>,
     ms_level: u32,
     has_ms3: bool,
     high_res: bool,
 ) -> Option<input::IsobaricLabel> {
-    let found = sample.and_then(|sample| input::detect_isobaric(&sample, high_res));
+    let found = sample.and_then(|sample| input::detect_isobaric(sample, high_res));
     if found.is_some() || ms_level != 2 || !has_ms3 {
         return found;
     }
@@ -491,7 +508,7 @@ pub(crate) fn ms3_carries_reporters(path: &Path, is_mzml: bool, is_raw: bool) ->
         return false;
     };
     let found = input::detect_isobaric(&ms3, true).is_some();
-    if !found {
+    if !found && !ms3.is_empty() {
         log::info!(
             target: "protocol",
             "no isobaric reporters in a sample of {} MS3 scans",
@@ -1106,7 +1123,7 @@ mod acquisition_metadata_tests {
 
 #[cfg(test)]
 mod require_spectra_tests {
-    use super::{require_spectra, with_first_read_error};
+    use super::{require_spectra, with_first_read_error, without_precursor_warning};
 
     #[test]
     fn the_first_read_error_is_appended() {
@@ -1119,6 +1136,16 @@ mod require_spectra_tests {
     #[test]
     fn a_file_with_spectra_passes() {
         assert!(require_spectra(Path::new("run.raw"), 2, 1).is_ok());
+    }
+
+    #[test]
+    fn scans_without_a_precursor_mz_are_reported_by_file_and_count() {
+        assert_eq!(without_precursor_warning(Path::new("run.d"), 0), None);
+        let warning = without_precursor_warning(Path::new("dir/run.d"), 7).unwrap();
+        assert!(
+            warning.contains("dir/run.d") && warning.contains("7 fragment scans"),
+            "{warning}"
+        );
     }
 
     #[test]

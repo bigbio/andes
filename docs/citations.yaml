@@ -76,3 +76,9 @@
   year: 2010
   journal: Journal of Machine Learning Research
   url: https://jmlr.org/papers/v11/blanchard10a.html
+- key: yu2025_msfragger_dda_plus
+  authors: Yu F, Deng Y, Nesvizhskii AI
+  title: MSFragger-DDA+ enhances peptide identification sensitivity with full isolation window search
+  year: 2025
+  journal: Nature Communications
+  doi: 10.1038/s41467-025-58728-z

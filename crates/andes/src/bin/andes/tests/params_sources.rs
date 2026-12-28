@@ -242,7 +242,11 @@ fn sample(
                 Some(d) => format!("{piece}{d}{}", pieces.get(i + 1).unwrap_or(piece)),
                 None => piece.clone(),
             };
-            tried.push(vec![flag.clone(), value]);
+            tried.push(if arg.is_require_equals_set() {
+                vec![format!("{flag}={value}")]
+            } else {
+                vec![flag.clone(), value]
+            });
         }
     }
     let mut last_error = String::new();

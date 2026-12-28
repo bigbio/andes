@@ -170,7 +170,7 @@ fn spectrum_hits<'a>(
         };
         hits.push(Hit {
             spec_idx,
-            co_isolated: key.is_some(),
+            co_isolated: psm.co_isolated,
             run_idx,
             psm,
             cand,
@@ -234,6 +234,15 @@ pub(super) fn sole_protein(hit: &Hit<'_>, candidates: &[Candidate]) -> Option<u3
         .map(|&ci| candidates[ci as usize].protein_index);
     let first = proteins.next()?;
     proteins.all(|p| p == first).then_some(first as u32)
+}
+
+/// The hits of run `run_idx` whose reporter ions are read: those of the recorded precursors.
+pub(super) fn isobaric_hits<'h, 'a>(
+    hits: &'h [Hit<'a>],
+    run_idx: usize,
+) -> impl Iterator<Item = &'h Hit<'a>> {
+    hits.iter()
+        .filter(move |h| h.run_idx == run_idx && !h.co_isolated)
 }
 
 pub(super) fn quant_id(

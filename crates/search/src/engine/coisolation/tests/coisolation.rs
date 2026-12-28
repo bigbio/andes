@@ -327,6 +327,7 @@ fn secondary_search_finds_planted_peptide() {
         found.residues, planted.residues,
         "secondary PSM should resolve to the planted peptide DAFLGSFLYEYSR"
     );
+    assert!(psm.co_isolated);
 
     assert!(
         !winner_claimed.is_empty(),

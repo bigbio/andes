@@ -69,7 +69,9 @@ impl StreamSettings {
             spectrum_path: path.to_path_buf(),
             ms_level_u32,
             remaining_cap,
-            capture_ms1: cli.dia || quant.is_some_and(|q| q.settings.needs_ms1()),
+            capture_ms1: cli.dia
+                || cli.window_search()
+                || quant.is_some_and(|q| q.settings.needs_ms1()),
             capture_ms3: xl_ms3_capture || quant.is_some_and(|q| q.settings.needs_ms3()),
             capture_context: quant.is_some(),
             capture_noise: quant.is_some_and(|q| q.settings.plex.is_some()),
@@ -114,7 +116,7 @@ pub(super) fn prefetch_first_file(
         cli,
         xl_ms3_capture,
         quant,
-        (path, cli.ms_level as u32, remaining_cap),
+        (path, cli.searched_ms_level(), remaining_cap),
     );
     Some(spawn_streamed(settings, PREFETCH_CHANNEL_CHUNKS))
 }

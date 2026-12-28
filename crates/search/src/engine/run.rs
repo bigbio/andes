@@ -17,11 +17,11 @@ use smallvec::SmallVec;
 
 use super::dedup::*;
 use super::features::*;
+use super::window::Unit;
 use super::{
     charges_to_try, enumeration_pass, mmap_window_key, prefetch_window_candidates,
-    recalibrate_strong_over_spectrum, recentred_spectra, windowed_top_k, MmapRecordCache,
-    OpenSpectrumShortlists, PreparedSearch, RankScorer, RecordForms, RefTracker, ScorerSet,
-    KEPT_FEATURE_BATCH_SPECTRA,
+    recentred_spectra, windowed_top_k, MmapRecordCache, OpenSpectrumShortlists, PreparedSearch,
+    RankScorer, RecordForms, RefTracker, ScorerSet, KEPT_FEATURE_BATCH_SPECTRA,
 };
 use crate::candidates::records::{IndexRecord, MmapCandidateIndex};
 use crate::candidates::{
@@ -29,7 +29,7 @@ use crate::candidates::{
     expand_base_record, retain_records_with_forms_in, BaseRecordKey, Candidate, FormWalkTables,
 };
 use crate::fragments::index::{chunk_split, pieces_needed, ChunkFragmentIndex, ChunkSplit};
-use crate::params::{ScoreMode, SearchParams};
+use crate::params::{ScoreMode, SearchParams, WindowSearch};
 use crate::precursor::calibration::observed_neutral_mass;
 use crate::precursor::matching::{matches_precursor, MassError};
 use crate::psm::{PsmFeatures, PsmMatch, TopNQueue};
@@ -288,13 +288,26 @@ impl<'a> PreparedSearch<'a> {
             }
             None => spectra,
         };
+        if params.window == WindowSearch::On && !top_only {
+            if let Some(units) = self.window_units(spectra, params) {
+                return self.score_units(spectra, spectrum_idx_offset, params, top_only, units);
+            }
+        }
         let has_charge = |s: &Spectrum| s.precursor_charge.is_some_and(|z| z > 0);
         if params.fragment_index_top_k == 0
             || params.charge_range.clone().count() < 2
             || spectra.iter().all(has_charge)
         {
             let queues = self
-                .run_chunk_inner(spectra, spectrum_idx_offset, params, top_only, top_only, None)
+                .run_chunk_inner(
+                    spectra,
+                    spectrum_idx_offset,
+                    params,
+                    None,
+                    top_only,
+                    top_only,
+                    None,
+                )
                 .into_iter()
                 .map(|(queue, _pool)| queue)
                 .collect();
@@ -307,61 +320,17 @@ impl<'a> PreparedSearch<'a> {
             .map(mass)
             .fold((f64::MAX, f64::MIN), |(lo, hi), m| (lo.min(m), hi.max(m)));
         let span_da = (hi - lo).max(1.0);
-        let mut units: Vec<(usize, Option<i32>)> = Vec::with_capacity(spectra.len());
+        let mut units: Vec<Unit> = Vec::with_capacity(spectra.len());
         for (i, s) in spectra.iter().enumerate() {
             if has_charge(s) {
-                units.push((i, None));
+                units.push(Unit::plain(i, None));
             } else {
                 for z in params.charge_range.clone() {
-                    units.push((i, Some(z as i32)));
+                    units.push(Unit::plain(i, Some(i32::from(z))));
                 }
             }
         }
-        let unit_mass = |&(i, z): &(usize, Option<i32>)| match z {
-            None => mass(&spectra[i]),
-            Some(z) => {
-                let z = if z > 0 { z } else { 2 };
-                spectra[i].precursor_mz * f64::from(z)
-            }
-        };
-        units.sort_by(|a, b| unit_mass(a).total_cmp(&unit_mass(b)).then(a.0.cmp(&b.0)));
-        let mut merged: Vec<TopNQueue> = (0..spectra.len())
-            .map(|_| TopNQueue::new(params.top_n_psms_per_spectrum))
-            .collect();
-        let mut pools: Vec<Vec<f32>> = vec![Vec::new(); spectra.len()];
-        let complete_later = params.score_mode == ScoreMode::Strong && params.open_search.is_none();
-        let mut start = 0;
-        while start < units.len() {
-            let take =
-                crate::fragments::index::index_chunk_len(&units[start..], unit_mass, span_da);
-            let part = &units[start..start + take];
-            start += take;
-            let owners: Vec<usize> = part.iter().map(|&(i, _)| i).collect();
-            let chunk: Vec<Spectrum> = part
-                .iter()
-                .map(|&(i, z)| {
-                    let mut unit = spectra[i].clone();
-                    if z.is_some() {
-                        unit.precursor_charge = z;
-                    }
-                    unit
-                })
-                .collect();
-            let got = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only, None);
-            merge_units(got, &owners, &mut merged, &mut pools, spectrum_idx_offset);
-        }
-        merged
-            .par_iter_mut()
-            .zip(pools.par_iter())
-            .for_each(|(queue, pool)| {
-                queue.trim_to_capacity(params.top_n_psms_per_spectrum);
-                recalibrate_strong_over_spectrum(queue, pool);
-            });
-        if complete_later && !top_only {
-            self.complete_kept_features(spectra, &mut merged);
-        }
-        self.frag_pred_cache.clear();
-        merged
+        self.score_units(spectra, spectrum_idx_offset, params, top_only, (units, span_da))
     }
 
     /// Completes the features of the PSMs each spectrum keeps after its charges were merged
@@ -506,17 +475,21 @@ impl<'a> PreparedSearch<'a> {
     /// With `complete_later` (strong mode) the full-pass-only features of the retained PSMs are
     /// left unset for the caller to complete with [`complete_psm_features`] once it knows which
     /// PSMs it keeps. With `top_only` the site evidence is left unset too (see
-    /// [`Self::run_chunk_for_top`]).
+    /// [`Self::run_chunk_for_top`]). `unit_params`, one per spectrum, replace `params` where a
+    /// spectrum's candidates are chosen and scored.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run_chunk_inner(
         &self,
         spectra: &[Spectrum],
         spectrum_idx_offset: usize,
         params: &SearchParams,
+        unit_params: Option<&[&SearchParams]>,
         complete_later: bool,
         top_only: bool,
         open_shortlists: Option<&[OpenSpectrumShortlists]>,
     ) -> Vec<(TopNQueue, Vec<f32>)> {
         let scorer_set = self.scorer_set(spectra);
+        let params_of = |i: usize| unit_params.map_or(params, |units| units[i]);
 
         let t_chunk_prep = std::time::Instant::now();
         let rt_prior = self.dia_rt_prior.read().expect("RT prior lock").clone();
@@ -542,8 +515,9 @@ impl<'a> PreparedSearch<'a> {
             let mi = &self.mmap_index;
             let mut windows: Vec<(i32, i32)> = spectra
                 .iter()
-                .filter(|s| s.peaks.len() >= params.min_peaks as usize)
-                .flat_map(|s| mmap_window_key(s, params))
+                .enumerate()
+                .filter(|(_, s)| s.peaks.len() >= params.min_peaks as usize)
+                .flat_map(|(i, s)| mmap_window_key(s, params_of(i)))
                 .collect();
             windows.sort_unstable();
             windows.dedup();
@@ -551,15 +525,16 @@ impl<'a> PreparedSearch<'a> {
                 owned_index = Some({
                     let shift_ppm = params.precursor_mass_shift_ppm;
                     let (mut lo, mut hi) = (f64::MAX, f64::MIN);
-                    for s in spectra
+                    for (i, s) in spectra
                         .iter()
-                        .filter(|s| s.peaks.len() >= params.min_peaks as usize)
+                        .enumerate()
+                        .filter(|(_, s)| s.peaks.len() >= params.min_peaks as usize)
                     {
                         for z in charges_to_try(s, params) {
                             crate::precursor::matching::for_each_precursor_neutral_window(
                                 s,
                                 z,
-                                params,
+                                params_of(i),
                                 shift_ppm,
                                 |a, b| {
                                     lo = lo.min(a);
@@ -623,6 +598,7 @@ impl<'a> PreparedSearch<'a> {
                                     &cuts,
                                     spectrum_idx_offset,
                                     params,
+                                    unit_params,
                                     complete_later,
                                     top_only,
                                 );
@@ -686,7 +662,13 @@ impl<'a> PreparedSearch<'a> {
         let queues: Vec<(TopNQueue, Vec<f32>)> = spectra
             .par_iter()
             .enumerate()
-            .map(|(local_idx, spec)| self.score_spectrum(&chunk, local_idx, spec))
+            .map(|(local_idx, spec)| {
+                let unit = ChunkScoring {
+                    params: params_of(local_idx),
+                    ..chunk
+                };
+                self.score_spectrum(&unit, local_idx, spec)
+            })
             .collect();
 
         queues
@@ -705,6 +687,7 @@ impl<'a> PreparedSearch<'a> {
         cuts: &[usize],
         spectrum_idx_offset: usize,
         params: &SearchParams,
+        unit_params: Option<&[&SearchParams]>,
         complete_later: bool,
         top_only: bool,
     ) -> Vec<(TopNQueue, Vec<f32>)> {
@@ -723,6 +706,7 @@ impl<'a> PreparedSearch<'a> {
                     &spectra[start..end],
                     spectrum_idx_offset + start,
                     params,
+                    unit_params.map(|units| &units[start..end]),
                     complete_later,
                     top_only,
                     None,
@@ -735,7 +719,17 @@ impl<'a> PreparedSearch<'a> {
         for (start, end) in starts.zip(ends) {
             let piece = &split.order[start..end];
             let chunk: Vec<Spectrum> = piece.iter().map(|&i| spectra[i].clone()).collect();
-            let scored = self.run_chunk_inner(&chunk, 0, params, complete_later, top_only, None);
+            let piece_params: Option<Vec<&SearchParams>> =
+                unit_params.map(|units| piece.iter().map(|&i| units[i]).collect());
+            let scored = self.run_chunk_inner(
+                &chunk,
+                0,
+                params,
+                piece_params.as_deref(),
+                complete_later,
+                top_only,
+                None,
+            );
             for ((mut queue, pool), &orig) in scored.into_iter().zip(piece) {
                 queue.update_in_place(|psm| psm.spectrum_idx = spectrum_idx_offset + orig);
                 placed.push((orig, (queue, pool)));
@@ -961,9 +955,8 @@ impl<'a> PreparedSearch<'a> {
                         .or(Some(scorer.param().data_type.activation)),
                     features,
                     isotope_offset: err.isotope_offset,
-                    precursor_mz_override: params
-                        .dia
-                        .then(|| cand.peptide.mass() / z as f64 + PROTON),
+                    precursor_mz_override: self.precursor_override(spec, cand, z, params),
+                    co_isolated: params.dia || params.co_isolated_only(),
                     site_evidence: None,
                     tie_key: crate::psm::tie_key_of(cand),
                 };
@@ -999,7 +992,8 @@ impl<'a> PreparedSearch<'a> {
 
     /// The precursor mass errors at which candidate `cand` matches the spectrum at charge `z`:
     /// under `--dia` inside the charge's isolation window (and an MS1 peak of `ms1_gate` when
-    /// the MS1 gate is on), otherwise at each isotope offset of the range within the precursor
+    /// the MS1 gate is on), in a search of co-isolated peptides against the peptide's MS1 peak
+    /// (`co_isolated_error`), otherwise at each isotope offset of the range within the precursor
     /// tolerance.
     fn precursor_errors(
         &self,
@@ -1028,6 +1022,8 @@ impl<'a> PreparedSearch<'a> {
                     isotope_offset: 0,
                 });
             }
+        } else if params.co_isolated_only() {
+            iso_errs.extend(self.co_isolated_error(spec, cand.peptide.mass(), z, params));
         } else {
             for offset in params.isotope_error_range.clone() {
                 let matched = matches_precursor(
@@ -1044,6 +1040,22 @@ impl<'a> PreparedSearch<'a> {
             }
         }
         iso_errs
+    }
+
+    /// The precursor m/z a PSM of `cand` reports instead of the recorded one: its theoretical
+    /// m/z under `--dia`, its MS1 peak as a co-isolated peptide.
+    fn precursor_override(
+        &self,
+        spec: &Spectrum,
+        cand: &Candidate,
+        z: u8,
+        params: &SearchParams,
+    ) -> Option<f64> {
+        let mass = cand.peptide.mass();
+        if params.dia {
+            return Some(mass / z as f64 + PROTON);
+        }
+        self.co_isolated_peak(spec, mass, z, params)
     }
 
     /// The candidates of one spectrum: from the fragment-ion index (gated by the DIA windows
@@ -1077,6 +1089,11 @@ impl<'a> PreparedSearch<'a> {
         }
         let mut mmap_cands_owned: Vec<Candidate> = if let Some(fi) = &frag_index {
             let gate = |mass: f64| {
+                if params.co_isolated_only() {
+                    return charges_to_try
+                        .iter()
+                        .any(|&z| self.co_isolated_peak(spec, mass, z, params).is_some());
+                }
                 ms1_gate.is_none_or(|g| {
                     dia_windows.iter().any(|&(z, lo, hi)| {
                         (lo..=hi).contains(&mass)

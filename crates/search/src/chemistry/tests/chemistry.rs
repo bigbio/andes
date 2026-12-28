@@ -31,6 +31,7 @@ fn psm(spectrum_idx: usize, cand_idx: u32, rank_score: f32) -> PsmMatch {
         features: PsmFeatures::default(),
         isotope_offset: 0,
         precursor_mz_override: None,
+        co_isolated: false,
         site_evidence: None,
         tie_key: 0,
     }

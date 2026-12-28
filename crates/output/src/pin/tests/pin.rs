@@ -150,6 +150,7 @@ fn make_psm(
         features: search::psm::PsmFeatures::default(),
         isotope_offset: 0,
         precursor_mz_override: None,
+        co_isolated: false,
         site_evidence: None,
         tie_key: 0,
     }
@@ -178,6 +179,7 @@ fn make_params(charge_range: std::ops::RangeInclusive<u8>) -> SearchParams {
         fragment_index_top_k: 0,
         precursor_mass_shift_ppm: 0.0,
         chimeric: false,
+        window: search::params::WindowSearch::Off,
         dia: false,
         dia_ms1_tol_ppm: 5.0,
         dia_vote_filter: None,
@@ -659,6 +661,47 @@ fn chimeric_specids_unique_for_cofragmented_peptides_same_scan() {
         "chimeric SpecIds must be unique per row, got {:?} and {:?}",
         rows[0][0], rows[1][0]
     );
+}
+
+#[test]
+fn the_window_search_marks_the_rows_of_the_recorded_precursor() {
+    use search::params::WindowSearch;
+    let cands = vec![make_candidate(0, false), make_candidate_seq(b"G", &[], 1)];
+    let mut co_isolated = make_psm(0, 9.0, 9.0, 1, 2);
+    co_isolated.precursor_mz_override = Some(501.0);
+    co_isolated.co_isolated = true;
+    let mut queue = TopNQueue::new(10);
+    queue.push(make_psm(0, 10.0, 10.0, 0, 2));
+    queue.push(co_isolated);
+    let queues = vec![queue];
+    let written = |window: WindowSearch| {
+        let mut params = make_params(2..=3);
+        params.window = window;
+        let mut buf = Vec::<u8>::new();
+        write_pin_to(
+            &mut buf,
+            &[make_spectrum("Scan 1", 1, 500.0)],
+            &queues,
+            &cands,
+            &params,
+            &make_empty_search_index(),
+        )
+        .unwrap();
+        buf
+    };
+    let plain = written(WindowSearch::Off);
+    let column = |header: &[String]| header.iter().position(|h| h == "RecordedPrecursor");
+    assert_eq!(column(&parse_header(&plain)), None);
+    let window = written(WindowSearch::On);
+    let header = parse_header(&window);
+    let at = column(&header).unwrap();
+    assert_eq!(header.len(), parse_header(&plain).len() + 1);
+    assert_eq!(header[at + 1], "Peptide");
+    let rows = parse_rows(&window);
+    let marks: Vec<&str> = rows.iter().map(|r| r[at].as_str()).collect();
+    assert_eq!(marks, ["1", "0"]);
+    let exp_mass = header.iter().position(|h| h == "ExpMass").unwrap();
+    assert_ne!(rows[0][exp_mass], rows[1][exp_mass]);
 }
 
 #[test]

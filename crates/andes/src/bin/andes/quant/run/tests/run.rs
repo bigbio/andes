@@ -2,7 +2,7 @@
 
 use super::artifacts::quant_weight;
 use super::collect::{GateCounts, QuantCollector, RunCapture, RunScans};
-use super::hits::{select_hits, select_rank1_all, Hit};
+use super::hits::{isobaric_hits, select_hits, select_rank1_all, Hit};
 use super::scans::{
     check_unique_stems, check_unique_xl_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
 };
@@ -83,6 +83,7 @@ fn psm(rank_score: f32, candidate: u32, co_isolated_mz: Option<f64>) -> PsmMatch
         features: search::psm::PsmFeatures::default(),
         isotope_offset: 0,
         precursor_mz_override: co_isolated_mz,
+        co_isolated: co_isolated_mz.is_some(),
         site_evidence: None,
         tie_key: 0,
     }
@@ -198,6 +199,27 @@ fn chimeric_search_quantifies_each_co_isolated_precursor() {
         vec![("Scan 1_1_2_1".to_string(), false, false)]
     );
     assert_eq!(hits[0].psm_index, 1);
+}
+
+#[test]
+fn the_marker_and_not_the_reported_mz_says_that_a_psm_is_co_isolated() {
+    let cands = vec![candidate(b"PEPTIDEK", false), candidate(b"SAMPLERK", false)];
+    let mut unmarked = psm(12.0, 0, Some(600.3));
+    unmarked.co_isolated = false;
+    let marked = psm(10.0, 1, Some(450.2));
+    let (c, spectra, queues) = one_spectrum(vec![unmarked, marked]);
+    let hits = select_hits(&c, &spectra, &queues, &cands, None, &HashSet::new(), None);
+    assert_eq!(
+        selected(&hits),
+        vec![
+            ("Scan 1_1_1_0".to_string(), false, false),
+            ("Scan 1_1_2_1".to_string(), false, true),
+        ]
+    );
+    let quantified: Vec<&str> = isobaric_hits(&hits, 0)
+        .map(|h| h.spec_id.as_str())
+        .collect();
+    assert_eq!(quantified, ["Scan 1_1_1_0"]);
 }
 
 #[test]

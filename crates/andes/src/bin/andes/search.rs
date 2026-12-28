@@ -112,7 +112,7 @@ pub(crate) fn run(
     let fragment_tol_da = 0.5_f64;
 
     let bench_cap = setup::bench_cap(&cli, inputs.is_raw || inputs.is_d || inputs.is_wiff);
-    let ms_level_u32 = cli.ms_level as u32;
+    let ms_level_u32 = cli.searched_ms_level();
 
     let mut trace = run_trace(
         (clock, hasher, sources),

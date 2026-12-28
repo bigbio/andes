@@ -123,6 +123,50 @@ fn rescore_native_is_an_unknown_flag() {
 }
 
 #[test]
+fn chimeric_parses_alone_and_with_a_mode() {
+    use crate::cli::ChimericMode;
+    assert_eq!(args(&[]).chimeric, None);
+    let forms: [(&[&str], ChimericMode); 5] = [
+        (&["--chimeric"], ChimericMode::Precursor),
+        (&["--chimeric", "--rescore"], ChimericMode::Precursor),
+        (&["--chimeric=precursor"], ChimericMode::Precursor),
+        (&["--chimeric=window", "--rescore"], ChimericMode::Window),
+        (&["--chimeric=window"], ChimericMode::Window),
+    ];
+    for (given, mode) in forms {
+        let cli = args(given);
+        assert_eq!(cli.chimeric, Some(mode), "{given:?}");
+        assert_eq!(cli.window_search(), mode == ChimericMode::Window);
+    }
+    let argv = ["andes", "--chimeric=wide"];
+    let err = Wrap::try_parse_from(argv).unwrap_err();
+    assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
+    assert_eq!(args(&["--ms-level", "3"]).searched_ms_level(), 3);
+    let window = args(&["--ms-level", "3", "--chimeric=window"]);
+    assert_eq!(window.searched_ms_level(), 2);
+}
+
+#[test]
+fn the_window_search_is_refused_where_it_cannot_run() {
+    let window = ["--chimeric=window"];
+    let with = |extra: &[&'static str]| [&window[..], extra].concat();
+    accepted(&with(&["--predict", "rt,ms2", "--tmt", "tmt10plex"]));
+    for path in ["a.mzML", "a.mzML.gz", "a.raw", "a.d", "a.wiff"] {
+        accepted(&with(&["--spectrum", path]));
+    }
+    let needs = "--chimeric=window needs mzML";
+    rejected(&with(&["--spectrum", "a.mgf"]), needs);
+    let second_mgf = ["--spectrum", "a.mzML", "--spectrum", "b.mgf.gz"];
+    rejected(&with(&second_mgf), needs);
+    accepted(&["--chimeric", "--spectrum", "a.mgf"]);
+    rejected(&with(&["--dia"]), "--dia and --chimeric");
+    rejected(&with(&["--strategy", "open"]), "with --chimeric");
+    let xl = "--xl does not support: --chimeric";
+    rejected(&with(&["--xl", "DSSO"]), xl);
+    rejected(&with(&["--glyco"]), "--chimeric=window and --glyco");
+}
+
+#[test]
 fn dia_is_not_combined_with_other_modes() {
     rejected(&["--dia", "--chimeric"], "--dia and --chimeric");
     rejected(

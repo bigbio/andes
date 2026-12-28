@@ -34,8 +34,8 @@ use artifacts::{spec_key, write_feature_outputs, write_run_artifacts};
 use collect::{GateCounts, RunCapture};
 pub(crate) use collect::{QuantCollector, RunMs1, RunScans, TmtMbrInput};
 use hits::{
-    base_record, is_confident, modifications_of, peptidoform_of, proteins_of, quant_id,
-    select_hits, select_rank1, sole_protein, Hit,
+    base_record, is_confident, isobaric_hits, modifications_of, peptidoform_of, proteins_of,
+    quant_id, select_hits, select_rank1, sole_protein, Hit,
 };
 pub(crate) use labels::LabelSettings;
 pub(crate) use lfq::faims_groups;
@@ -315,10 +315,7 @@ fn quantify_tmt(
             .map_err(|e| format!("load MS1 scans for {}: {e}", run.stem))?;
         let run_start = rows.len();
         let mut unmix_inputs: Vec<ScanInput> = Vec::new();
-        for hit in hits
-            .iter()
-            .filter(|h| h.run_idx == run_idx && !h.co_isolated)
-        {
+        for hit in isobaric_hits(hits, run_idx) {
             let spec = &spectra[hit.spec_idx];
             let context = run.contexts.get(native_id(run, &spec.title));
             let (quant_scan_id, raw, scan_window, noise) = if s.tmt_level >= 3 {

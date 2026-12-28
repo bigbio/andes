@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::set_flags;
 use crate::cli::Cli;
-use crate::spectra::title_run;
+use crate::spectra::{input_format_flags, title_run};
 use xl::crosslinker::Crosslinker;
 
 /// Resolves `--predict` and `--predictor` into the run's [`crate::cli::PredictPlan`], once,
@@ -20,7 +20,7 @@ pub(crate) fn check_open_search(cli: &Cli) -> Result<(), String> {
     if cli.glyco {
         return Err("--strategy open is not supported with --glyco".into());
     }
-    if cli.chimeric {
+    if cli.chimeric.is_some() {
         return Err("--strategy open is not combined with --chimeric".into());
     }
     if cli.label.is_some() {
@@ -64,6 +64,25 @@ pub(super) fn check_run_names(paths: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
+/// Rejects what `--chimeric=window` cannot search: glycopeptides, and inputs without MS1 scans.
+fn check_window_search(cli: &Cli) -> Result<(), String> {
+    if cli.glyco {
+        return Err(
+            "--chimeric=window and --glyco cannot be combined: the glycopeptide search has no \
+             isolation-window or MS1 gate"
+                .into(),
+        );
+    }
+    match cli.spectrum.iter().find(|p| input_format_flags(p).3) {
+        Some(mgf) => Err(format!(
+            "--chimeric=window needs mzML, Thermo .raw, Bruker .d or SCIEX .wiff input (isolation \
+             windows and MS1), got {}",
+            mgf.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Rejects flag combinations that cannot work, using the flags alone and the resolved
 /// prediction plan.
 pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
@@ -96,7 +115,7 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         return Err("--localize ipf needs --rescore".into());
     }
     if cli.dia {
-        if cli.chimeric {
+        if cli.chimeric.is_some() {
             return Err("--dia and --chimeric cannot be combined: --dia searches every scan across its whole window".into());
         }
         if cli.strategy.open() {
@@ -113,6 +132,9 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         if cli.xl.is_some() {
             return Err("--dia and --xl cannot be combined: the cross-link search has no isolation-window or MS1 gate".into());
         }
+    }
+    if cli.window_search() {
+        check_window_search(cli)?;
     }
     if cli.add_entrapment {
         let unsupported = set_flags(&[
@@ -156,7 +178,7 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
             (cli.psm_fdr.is_some(), "--psm-fdr"),
             (cli.pep.is_some(), "--pep"),
             (cli.quant_dir.is_some(), "--quant-dir"),
-            (cli.chimeric, "--chimeric"),
+            (cli.chimeric.is_some(), "--chimeric"),
             (cli.localize.is_some(), "--localize"),
             (cli.tmt.is_some(), "--tmt"),
             (cli.label.is_some(), "--label"),

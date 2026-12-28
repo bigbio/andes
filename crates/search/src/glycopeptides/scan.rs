@@ -791,6 +791,7 @@ impl GlycoScan<'_, '_, '_> {
             features,
             isotope_offset: w.isotope_offset,
             precursor_mz_override: None,
+            co_isolated: false,
             site_evidence: None,
             tie_key: crate::psm::tie_key_of(cand),
         };

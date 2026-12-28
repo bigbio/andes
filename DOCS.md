@@ -115,10 +115,10 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 
 | Flag | Unit | Default | Range | Description | Legacy form |
 |---|---|---|---|---|---|
-| `--chimeric` | — | *(off)* | — | Also search co-isolated peptides: a second PSM per scan from its MS1 isolation window Pass 1 is the normal search and keeps the same --top-n candidates per scan; pass 2 takes the best one as the primary peptide, detects co-isolated precursors in the scan's MS1 isolation window and searches the residual spectrum for a second peptide, written as an extra PSM. Needs MS1 scans (mzML, .raw); no effect on MGF input. | — |
+| `--chimeric` | — | *(off)* | `precursor \| window` | Also search co-isolated peptides: a second PSM per scan from its MS1 isolation window Pass 1 is the normal search and keeps the same --top-n candidates per scan; pass 2 takes the best one as the primary peptide, detects co-isolated precursors in the scan's MS1 isolation window and searches the residual spectrum for a second peptide, written as an extra PSM. Needs MS1 scans (mzML, .raw); no effect on MGF input. That is `--chimeric` alone or `--chimeric=precursor`. `--chimeric=window` instead searches, beside the recorded precursor, every peptide whose monoisotopic or M+1 m/z lies in the isolation window at any charge of --charge and whose monoisotopic m/z has an MS1 peak (--dia-ms1-tol-ppm); it is an error without MS1 scans, and not with --glyco. | — |
 | `--dia` | — | *(off)* | — | Data-independent acquisition: search every MS2 scan across its isolation window Each scan is searched against every peptide whose precursor m/z lies in its isolation window and has an MS1 peak (spectrum-centric DIA, as MSFragger-DIA); the PIN gets fragment and MS1 co-elution columns from the neighbouring cycles of the same window. With --rescore, Percolator runs with --trainFDR 0.05 and again after a per-run RT refinement. On Orbitrap Astral the fragment tolerance is 7 ppm unless --fragment-tol-* is set. Needs mzML or .raw with isolation windows and MS1 scans; replaces --chimeric and --precursor-cal; not with --strategy open, a chemistry stage, --glyco or --xl. | — |
 | `--dia-mobility-slices` (advanced) | count | `1` | — | diaPASEF (.d) only: split each isolation window's mobility range into N slices Each slice spans two N+1ths of the window's TIMS scan range, and neighbouring slices overlap by half. Each slice is searched as its own spectrum and traced on its own across cycles. A slice spectrum mixes fewer co-isolated peptides than the whole window. 1 keeps one spectrum per window. Ignored for mzML, .raw and ddaPASEF. | — |
-| `--dia-ms1-tol-ppm` (advanced) | ppm | `5` | — | --dia MS1 gate: ppm tolerance for a candidate's monoisotopic peak in the survey scans A DIA candidate is scored only when its monoisotopic m/z has an MS1 peak within this tolerance in the survey scan nearest the MS2 scan or one either side. timsTOF MS1 is less accurate than Orbitrap MS1, so diaPASEF runs need a wider gate (8 on the ProteoBench low-input runs, after andes recentres their MS1 m/z). | — |
+| `--dia-ms1-tol-ppm` (advanced) | ppm | `5` | — | --dia MS1 gate: ppm tolerance for a candidate's monoisotopic peak in the survey scans A DIA candidate is scored only when its monoisotopic m/z has an MS1 peak within this tolerance in the survey scan nearest the MS2 scan or one either side. timsTOF MS1 is less accurate than Orbitrap MS1, so diaPASEF runs need a wider gate (8 on the ProteoBench low-input runs, after andes recentres their MS1 m/z). --chimeric=window gates its co-isolated candidates in the same way. | — |
 | `--strategy` | — | `standard` | — | Search strategy: standard, advanced, open, or a strategy YAML file [default: standard] Presets are stage lists. `standard` runs the configured search (`main`). `advanced` (`tune`, `main`, two `widen`) tunes the precursor tolerance, top-N and charge on a sample of the first file, keeps the semi-specific stage when it adds PSMs on it and the wider-tolerance stage, searches each stage and combines the stages per scan into <pin>.strategy.tsv (needs --output-pin). `open` (`open`) runs the open (mass-offset) search: any peptide within --open-search-delta of the precursor. A file lists any combination of the stages `tune`, `main` or `open`, `widen` and `chemistry` (the second pass for further modifications over the confident proteins); a combination that is not validated runs with a warning. | — |
 | `--localize` (advanced) | — | *(off)* | `ipf` | Site localization of variable modifications (`ipf`); needs --rescore `ipf`: inference of peptidoforms (the OpenSWATH/PyProphet hierarchical Bayesian model) over every placement of each identified PSM's variable mods, after rescoring. Writes <base>.ipf.tsv, and the site probabilities into the QPX psms.parquet with --output-parquet. Experimental. | — |
 | `--glyco` | — | *(off)* | — | Intact glycopeptide search into a .glyco.pin (needs a glycan database, e.g. --glyco-species) Glycans come from the glycan database (--glyco-species, --glyco-glycan-gdb or --glyco-glycan-wurcs); the backbone is solved as precursor minus glycan and filtered by the N-X-S/T sequon (any S/T with --glyco-core o). With --rescore Percolator rescores the .glyco.pin and the PSMs at --psm-fdr are written to <base>.glyco.q<fdr>.tsv. With --lfq (needs --rescore) the glycopeptides at --psm-fdr are quantified from MS1 as intact glycopeptides (peptide, glycan composition and charge) into <base>.glyco.lfq.tsv (per feature), .glyco.quant.tsv (per glycopeptide), .glyco.site.tsv (glycoform shares per site), .glyco.protein.tsv and the cross-run .glyco.matrix.tsv and .glyco.protein_matrix.tsv; --lfq-tol, --lfq-rt-window, --lfq-min-cosine and --quant-transfer-fdr apply, and --mbr is the glycopeptide match between runs. The isobaric options do not apply. | — |
@@ -844,9 +844,27 @@ Needs MS1: **mzML or Thermo `.raw`** only (MGF/`.d` warn and run a normal search
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--chimeric` | flag | *(off)* | Pass 2 finds co-isolated precursors in the MS1 isolation window (averagine match) and searches the residual spectrum for a second peptide. Pass 1 keeps the same `--top-n` candidates per scan as a plain search; Pass 2 takes the best one as the primary peptide. Forces MS2. Experimental. |
+| `--chimeric[=precursor]` | mode | *(off)* | Pass 2 finds co-isolated precursors in the MS1 isolation window (averagine match) and searches the residual spectrum for a second peptide. Pass 1 keeps the same `--top-n` candidates per scan as a plain search; Pass 2 takes the best one as the primary peptide. Forces MS2. Experimental. |
+| `--chimeric=window` | mode | *(off)* | The whole-window search below. Experimental. |
 | `--chimeric-max-coisolated` | u32 | `4` | *(advanced)* Max co-isolated precursors per scan. |
 | `--chimeric-max-kl` | f64 | `0.3` | *(advanced)* Max isotope-envelope KL divergence to accept a co-isolated precursor. |
+
+**Whole-window search (`--chimeric=window`).** One pass over the full isolation window, the idea of
+MSFragger-DDA+ (Yu et al., *Nat. Commun.* 2025) [cite:yu2025_msfragger_dda_plus]. A spectrum's candidates are those of the
+plain search (recorded charge, precursor tolerance and isotope offsets, with no MS1 condition), and
+the co-isolated ones: at every charge of `--charge`, each peptide whose monoisotopic m/z, or whose
+M+1 m/z, lies in the isolation window (widened by `--precursor-tol`) and whose monoisotopic m/z has
+an MS1 peak within `--dia-ms1-tol-ppm` in the nearest survey scan or one either side. A peptide that
+matches the recorded precursor is always a candidate of the plain search. A co-isolated PSM reports
+its MS1 peak as its precursor (of the nearest survey scan that has one, the most intense), so
+`ExpMass` and the mass error are measured, and a target and a decoy on one peak and charge compete
+in the rescoring. The PIN has one more column, `RecordedPrecursor`. A spectrum without an
+isolation window or a survey scan is searched as in the plain search. The PIN keeps `--top-n`
+(default 10) rows per scan over all charges; with `--predict` naming the andes MS2 model the search
+keeps 100 and the PIN is cut to `--top-n` after a re-rank with the predicted spectrum, as under
+`--dia`. `--tmt` quantifies the PSMs of the recorded precursor only. Needs MS1 scans: MGF input, or
+a run without them, is an error. Cannot be combined with `--dia`, `--strategy open`, `--xl` or
+`--glyco`. Config: `chimeric.enabled: window` (`true` is `precursor`).
 
 ### DIA (`--dia`, experimental)
 
@@ -865,7 +883,7 @@ when `--dia` runs on `.d` input.
 |---|---|---|---|
 | `--dia` | flag | *(off)* | Spectrum-centric direct DIA search (as MSFragger-DIA): every MS2 scan is searched against all peptides whose precursor m/z lies in its isolation window (widened by `--precursor-tol`), at every `--charge`. A PSM's precursor m/z is its peptide's own, so target-decoy competition groups a scan's rows by mass. A candidate is scored only when its monoisotopic m/z has an MS1 peak within 5 ppm (`--dia-ms1-tol-ppm`) in the survey scan nearest the scan or one either side (the MS1 gate; on the Astral benchmark it keeps 93 % of DIA-NN's precursors and 13 % of random candidates). On diaPASEF the gate also needs the MS1 peak inside the scan's mobility slice, widened by a margin learned from the run's RT calibration anchors (the 0.9 quantile of their MS1 peak's distance from the slice); runs without MS1 mobility use the m/z gate alone. Co-elution columns are then added to the PIN. Config key `search.dia`. |
 | `--dia-mobility-slices` | integer | `1` | diaPASEF (`.d`) only. Splits each isolation window's TIMS scan range into N slices. Each slice spans 2/(N+1) of the range, and neighbouring slices overlap by half. Each slice is a separate spectrum, and the co-elution columns trace it on its own across cycles. A slice spectrum mixes fewer co-isolated peptides than the whole window. 1 keeps one spectrum per window. No effect on mzML, `.raw` or ddaPASEF. Config key `search.dia_mobility_slices`. |
-| `--dia-ms1-tol-ppm` | float | `5` | Tolerance of the `--dia` MS1 gate. timsTOF MS1 is less accurate than Orbitrap MS1, and the ProteoBench low-input diaPASEF runs use 8 after calibration. Config key `search.dia_ms1_tol_ppm`. |
+| `--dia-ms1-tol-ppm` | float | `5` | Tolerance of the MS1 gate of `--dia` and `--chimeric=window`. timsTOF MS1 is less accurate than Orbitrap MS1, and the ProteoBench low-input diaPASEF runs use 8 after calibration. Config key `search.dia_ms1_tol_ppm`. |
 
 Two calibration steps run under `--dia` before the search:
 
@@ -3016,6 +3034,7 @@ the fused strong score Percolator weights most; historically `StrongScore`; it a
 | 74 | `IsotopeMimic` | 0/1 | — | The precursor fits better when isotope-like deltas (deamidation, N→D, Q→E) are read as isotope steps. |
 | 75 | `IsotopeErrorAbs` | int | [0, 2] | `\|isotope_error\|`. With `isotope_error` and `IsotopeErrorNeg` it lets Percolator weight each isotope offset on its own. |
 | 76 | `IsotopeErrorNeg` | 0/1 | — | 1 when the winning isotope offset is negative (the peptide is one isotope step heavier than the spectrum's precursor). |
+| — | `RecordedPrecursor` | 0/1 | — | 1 for a PSM of the scan's recorded precursor, 0 for a co-isolated peptide. **Only with `--chimeric=window`**, before `Peptide`. |
 | 77 | `Peptide` | string | — | `pre.SEQUENCE.post` with `+mass` mod annotations. |
 | 78 | `Proteins` | string | — | Protein accession(s), tab-separated; decoys carry `--decoy-prefix`. A UniProt variant entry names its change (`sp\|P04637_VAR_005851_D7H\|P53_HUMAN`), an isoform its id (`sp\|P04637-2\|P53_HUMAN`), a mature chain its feature id (`sp\|P02769_PRO_0000001058\|ALBU_BOVIN`). |
 
@@ -3642,7 +3661,7 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   purity without its fuzzy window border and next-scan interpolation, and with ¹³C
   spacing and a two-sided nearest-peak match (stepping by the neutron mass misses the upper
   isotopes). Reported per PSM. Needs the isolation window offsets in the file, and is not
-  computed under `--chimeric`.
+  computed under `--chimeric=precursor`.
 * **Signal-to-noise.** Orbitrap reporter scans carry the instrument's noise estimate: per
   centroid in a Thermo `.raw`, and as the `sampled noise m/z array` / `sampled noise intensity
   array` of an mzML converted with noise data (ThermoRawFileParser's noise-array option). The noise at each
@@ -4760,7 +4779,7 @@ fitted only with `--label-arg-pro` (one converted proline per peptide).
 `--lfq` and `--tmt-level 3` need mzML or Thermo `.raw` (MS1 / MS3 scans; MGF carries MS2 only
 and Bruker `.d` MS1 frames are not read yet) and cannot be combined with `--chimeric`;
 `--tmt <plex>` at MS2 works with every input and with `--chimeric`, without precursor purity
-there (no purity, so `--tmt-min-purity` has no effect). Purity is unavailable without MS1 scans or isolation
+under `--chimeric=precursor` (no purity, so `--tmt-min-purity` has no effect). Purity is unavailable without MS1 scans or isolation
 offsets. Neither module runs in `--glyco` mode.
 
 ---

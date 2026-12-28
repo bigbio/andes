@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use model::mass::PROTON;
+use smallvec::SmallVec;
 
 use super::{DIA_MS1_GATE_SCANS, PreparedSearch};
 
@@ -197,6 +198,27 @@ impl<'a> PreparedSearch<'a> {
             }
             DiaMs1Gate::Scans(scans, k0) => self.dia_ms1_has_at(scans.clone(), mz, tol_ppm, *k0),
         }
+    }
+
+    /// The m/z of the survey peak that gives a candidate at m/z `mz` its MS1 evidence: among the
+    /// gate scans of `rt`, the scan nearest in time (the earlier of two equally near) with a peak
+    /// within `tol_ppm`, and its most intense such peak (the lower m/z of two equally intense).
+    /// `None` exactly when the gate of `rt` without a mobility slice has no peak at `mz`.
+    pub(super) fn dia_ms1_peak(&self, rt: Option<f64>, mz: f64, tol_ppm: f64) -> Option<f64> {
+        let time = rt?;
+        let tol = mz * tol_ppm * 1e-6;
+        let away = |k: usize| (self.dia_ms1[k].rt - time).abs();
+        let mut scans: SmallVec<[usize; 2 * DIA_MS1_GATE_SCANS + 1]> =
+            self.dia_ms1_scans(rt)?.collect();
+        scans.sort_by(|&a, &b| away(a).total_cmp(&away(b)).then(a.cmp(&b)));
+        scans.into_iter().find_map(|k| {
+            let from = self.ms1_lower_bound(k, mz - tol);
+            self.dia_ms1[k].peaks[from..]
+                .iter()
+                .take_while(|p| p.0 <= mz + tol)
+                .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.total_cmp(&a.0)))
+                .map(|p| p.0)
+        })
     }
 
     /// Installs per-DIA-window 1/K0 tables for the mobility term of the MS1 gate.

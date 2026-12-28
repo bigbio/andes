@@ -133,6 +133,9 @@ pub struct PsmMatch {
     pub features: PsmFeatures,
     pub isotope_offset: i8,
     pub precursor_mz_override: Option<f64>,
+    /// The PSM is not of the precursor the scan records: a co-isolated peptide, or any PSM of a
+    /// DIA scan.
+    pub co_isolated: bool,
     pub site_evidence: Option<Box<crate::sites::SiteEvidence>>,
     pub tie_key: u64,
 }
@@ -375,6 +378,7 @@ mod tests {
             features: PsmFeatures::default(),
             isotope_offset: 0,
             precursor_mz_override: None,
+            co_isolated: false,
             site_evidence: None,
             tie_key: 0,
         }
@@ -675,6 +679,7 @@ mod tests {
             },
             isotope_offset: 0,
             precursor_mz_override: None,
+            co_isolated: false,
             site_evidence: None,
             tie_key: 0,
         };

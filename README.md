@@ -79,7 +79,7 @@ CPU time is steadier.</sub>
 Label-free (`--lfq --mbr`) and TMT (`--tmt`) quantification on public designs with a known answer,
 read through one evaluation for every tool (raw precursor intensities, the same normalisation,
 roll-up and test for all). andes defaults at `42142e22` (ProteoBench), `09e1c00d` (other label-free) and `0cfa03cc` (TMT),
-2026-11-05; MaxQuant 2.7.0.0, FragPipe 21.1 / IonQuant 1.10.12 (normalisation off). Full tables,
+2026-11-05, TMT match between runs at `c8b1982d`, 2026-12-28; MaxQuant 2.7.0.0, FragPipe 21.1 / IonQuant 1.10.12 (normalisation off). Full tables,
 settings and the cases where other tools do better:
 [`docs/benchmarks/`](docs/benchmarks/README.md#summary).
 

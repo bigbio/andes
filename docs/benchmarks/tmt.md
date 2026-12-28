@@ -82,7 +82,8 @@ proteins, which include the extra, lower-abundance ones.
 
 Setup: opt-in `--tmt --mbr` (hrMS2 only; refused for SPS-MS3 and ion-trap MS2). Six files (three
 TMT11 plexes of human and yeast peptides at changing mixing, each acquired twice), human + yeast +
-entrapment database, `q ≤ 0.01`, `--rescore`, 16 threads; andes `0cfa03cc`. Truth: human-only
+entrapment database, `q ≤ 0.01`, `--rescore`, 16 threads; andes `0cfa03cc`, and
+`c8b1982d` (2026-12-28) for the rows marked current. Truth: human-only
 peptides must be flat; yeast-only peptides must follow the plex's yeast profile. A value is wrong
 when its factor-normalised, impurity-corrected profile deviates by more than 0.5 log2 (RMS); the
 excess is the wrong rate of transferred values minus that of the tool's identified values at matched

@@ -18,6 +18,11 @@ pub const MIN_SHARE_ROWS: usize = 200;
 /// identified scans: a quarter of them, and this number when there are more. A smaller tail is
 /// noisier, and the estimated share cannot fall much below the tail's part of all candidates.
 const TAIL_ROWS: usize = 200;
+/// The candidates above the highest cut, of `candidates`: at least a quarter, up to [`TAIL_ROWS`].
+fn smallest_tail(candidates: usize) -> usize {
+    TAIL_ROWS.min(candidates.div_ceil(4))
+}
+
 /// The standard errors by which each tail ratio is raised before the smallest is taken.
 const SHARE_RAISE_SE: f64 = 1.645;
 /// The donor model's floor of a donor PEP, before its logarithm.
@@ -506,7 +511,7 @@ impl CleanShare {
         }
         let (n_id, n_cand) = (id.len() as f64, cand.len() as f64);
         let mut share = 1.0f64;
-        for &cut in &cand[..=cand.len() - TAIL_ROWS.min(cand.len() / 4)] {
+        for &cut in &cand[..=cand.len() - smallest_tail(cand.len())] {
             let above = |v: &[f64]| (v.len() - v.partition_point(|&x| x < cut)) as f64;
             let (k_id, k_cand) = (above(&id), above(&cand));
             if k_id > 0.0 {
@@ -889,6 +894,12 @@ mod tests {
             .collect();
         let mean = shares.iter().sum::<f64>() / shares.len() as f64;
         assert!((0.58..0.62).contains(&mean), "{mean}: {shares:?}");
+    }
+
+    #[test]
+    fn the_smallest_tail_is_at_least_a_quarter_of_few_candidates() {
+        let tails = [200, 201, 203, 799, 800, 5_000].map(smallest_tail);
+        assert_eq!(tails, [50, 51, 51, 200, 200, 200]);
     }
 
     #[test]

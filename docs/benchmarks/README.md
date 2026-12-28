@@ -28,7 +28,7 @@ leaderboard. Each page gives the date and the andes commit behind each row.
 Builds: identification counts and error rates and the ProteoBench rows `42142e22` (2026-12-27);
 identification time and memory `2051616b` (2026-10-23; timsTOF and UPS1 `2ee76dd6`, 2026-11-07/09);
 other label-free quantification `09e1c00d` (2026-11-05), glycopeptide LFQ `0f036477` (2026-11-11), TMT
-`0cfa03cc`; Percolator 3.7.1 `-Y`.
+`0cfa03cc`, TMT match between runs `c8b1982d` (2026-12-28); Percolator 3.7.1 `-Y`.
 
 One row per metric, andes against each tool on the same data. Verdicts: 🟢 well ahead / ahead ·
 🟡 on par · 🔴 behind / well behind · ⚪ not compared; for error control 🟢 on target · 🟡 near
@@ -61,7 +61,7 @@ match-between-runs rows).
 
 The glyco row has no glycan-level error rate behind it: the decoys are peptide decoys only.
 
-**Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`; DE counts are the common-tested
+**Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`, TMT match between runs at `c8b1982d`; DE counts are the common-tested
 family, sign-aware, MBR on)
 
 <!-- BEGIN generated: quantification-summary (docs/benchmarks/render.py) -->

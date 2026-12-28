@@ -454,7 +454,7 @@ fn write_tmt(
     write_table(
         path,
         &TMT_TABLE,
-        if mbr { "1.2" } else { TMT_TABLE.version },
+        if mbr { "1.3" } else { TMT_TABLE.version },
         schema.clone(),
         batches,
         &meta,

@@ -4388,7 +4388,7 @@ tables of runs without `--mbr` stay 1.0).
   quantification gate (`quant_gate_passed` true, `quant_weight` purity² × (1 − `p_wrong`), as an identified row weighs purity² × (1 − PEP)) and enter the QPX feature
   view as `transfer_ms2`; the others stay in `tmt.parquet` with weight 0. With too few training rows
   (200) for the clean-scan or noise-floor model of any fold no transfer is accepted.
-* **Columns** (`tmt.parquet` schema 1.2, appended after the other columns; `andes.tmt.mbr` in the
+* **Columns** (`tmt.parquet` schema 1.3, appended after the other columns; `andes.tmt.mbr` in the
   metadata): `evidence_type` (`identified` or `transferred`) and, null for identified rows, `quant_q`,
   `p_wrong`, `noise_floor`, `p_identity`, `p_clean`, `transfer_angle`, `transfer_matched`,
   `transfer_explained`, `transfer_rt_z`, `transfer_ppm`, `donor_q`, `donor_runs`, `donor_run`,

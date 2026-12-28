@@ -102,7 +102,10 @@ impl Digest {
             d.u32(lo);
             d.u32(hi);
         });
-        self.option(*faims_cv, |d, v| d.u32(v.to_bits()));
+        if let Some(v) = faims_cv {
+            self.bytes(b"faims");
+            self.u32(v.to_bits());
+        }
     }
 
     fn ms1(&mut self, m: &Ms1Scan) {

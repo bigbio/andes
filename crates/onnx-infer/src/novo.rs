@@ -291,24 +291,29 @@ impl NovoModel {
         let mut by_name: HashMap<String, NamedTensor> =
             out.into_iter().map(|t| (t.name.clone(), t)).collect();
         let want = vec![1, self.manifest.heads, n, self.manifest.head_dim];
-        let mut cross = Vec::with_capacity(self.manifest.cross_layers);
-        for pair in self.cross_names.chunks(2) {
-            let mut sides = Vec::with_capacity(2);
-            for name in pair {
-                let tensor = by_name.remove(name).ok_or_else(|| {
-                    Error::Inference(format!("the encoder produced no `{name}` output"))
-                })?;
-                if tensor.shape != want {
-                    return Err(Error::Inference(format!(
-                        "the encoder returned `{name}` of shape {:?} for {n} peaks, expected {want:?}",
-                        tensor.shape
-                    )));
-                }
-                sides.push(tensor.data);
+        let mut side = |name: &str| -> Result<Vec<f32>> {
+            let tensor = by_name.remove(name).ok_or_else(|| {
+                Error::Inference(format!("the encoder produced no `{name}` output"))
+            })?;
+            if tensor.shape != want {
+                return Err(Error::Inference(format!(
+                    "the encoder returned `{name}` of shape {:?} for {n} peaks, expected {want:?}",
+                    tensor.shape
+                )));
             }
-            let v = sides.pop().expect("two sides per layer");
-            let k = sides.pop().expect("two sides per layer");
-            cross.push(Cross { k, v });
+            Ok(tensor.data)
+        };
+        let mut cross = Vec::with_capacity(self.manifest.cross_layers);
+        for pair in self.cross_names.chunks_exact(2) {
+            let [k, v] = pair else {
+                return Err(Error::Inference(
+                    "the cross-attention names are not two per decoder layer".into(),
+                ));
+            };
+            cross.push(Cross {
+                k: side(k)?,
+                v: side(v)?,
+            });
         }
         Ok(Encoded { cross, peaks: n })
     }

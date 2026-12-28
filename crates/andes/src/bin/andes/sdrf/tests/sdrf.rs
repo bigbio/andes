@@ -936,6 +936,34 @@ fn a_residue_that_unimod_modifies_only_at_the_listed_terminus_is_read_there() {
 }
 
 #[test]
+fn a_terminal_modification_of_some_residues_is_on_those_when_no_target_is_given() {
+    for (cell, listed) in [
+        ("NT=Gln->pyro-Glu;PP=Any N-term", "Gln->pyro-Glu (N-term Q)"),
+        ("NT=Glu->pyro-Glu;PP=Any N-term", "Glu->pyro-Glu (N-term E)"),
+        ("NT=Gln->pyro-Glu;TA=N-term", "Gln->pyro-Glu (N-term Q)"),
+        (
+            "NT=Gln->pyro-Glu;PP=Protein N-term",
+            "Gln->pyro-Glu (Protein N-term Q)",
+        ),
+        ("NT=Acetyl;PP=Any N-term", "Acetyl (N-term)"),
+        ("NT=Acetyl;PP=Protein N-term", "Acetyl (Protein N-term)"),
+        ("NT=TMT6plex;PP=Any N-term", "TMT6plex (N-term)"),
+        ("NT=Phospho;PP=Any N-term", "Phospho (N-term)"),
+        (
+            "NT=Trimethyl;PP=Protein N-term",
+            "Trimethyl (Protein N-term)",
+        ),
+        (
+            "NT=Gln->pyro-Glu;TA=E;PP=Any N-term",
+            "Gln->pyro-Glu (N-term E)",
+        ),
+    ] {
+        let (_, variable) = lists(&format!("{cell};MT=Variable")).unwrap();
+        assert_eq!(variable, [listed], "{cell}");
+    }
+}
+
+#[test]
 fn residues_written_without_commas_are_a_residue_list() {
     for (cell, listed) in [
         ("NT=Deamidated;AC=UNIMOD:7;TA=NQ", "Deamidated (NQ)"),

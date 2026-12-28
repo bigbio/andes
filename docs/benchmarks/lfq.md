@@ -18,9 +18,12 @@ Figures: drawn by the site from `website/benchmarks.json`, which `render.py` wri
 - Against the values published before (`09e1c00d`, 2026-11-05: peak-picked mzML, Percolator 3.7.1),
   precursors in ≥ 3 runs rise 2.2% (QExactive) and 2.3% (Astral), and Astral median |ε| falls from
   0.186 to 0.171. Two readings are worse: the *E. coli* |ε| of identified-only rows on QExactive (0.203
-  to 0.219), and precursors in all six runs (41,370 to 37,658 and 24,393 to 20,149). Input, rescorer and
-  build changed together. Native rescoring alone costs 0.5-0.7 % of the precursors at equal or lower
-  error ([comparison](ADDITIONAL_BENCHMARKS.md#native-rescoring-against-percolator-371-2026-12-03)).
+  to 0.219), and precursors in all six runs (41,370 to 37,658 and 24,393 to 20,149). Most of the
+  second comes from the per-run transfer FDR
+  ([test](ADDITIONAL_BENCHMARKS.md#precursors-in-all-six-runs-and-the-per-run-transfer-fdr-2026-12-27)).
+  Otherwise input, rescorer and build changed together. Native rescoring alone costs 0.5-0.7 % of the
+  precursors at equal or lower error
+  ([comparison](ADDITIONAL_BENCHMARKS.md#native-rescoring-against-percolator-371-2026-12-03)).
 - andes' raw `quantity` (what quantms receives) is less accurate than most submissions (QExactive
   median |ε| 0.224, CV 0.242); the default `quantity_normalized` reads 0.161 and 0.112.
 - QExactive: three of the listed submissions report more precursors than andes (i2MassChroQ 74,697,

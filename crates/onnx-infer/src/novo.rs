@@ -15,6 +15,7 @@
 
 pub mod vocab;
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -51,6 +52,16 @@ pub struct NovoManifest {
     pub max_tokens: usize,
     /// Highest precursor charge the charge embedding holds.
     pub max_charge: u32,
+    /// Decoder layers whose cross-attention keys and values the encoder returns. Zero in an
+    /// export written before the encoder returned them.
+    #[serde(default)]
+    cross_layers: usize,
+    /// Attention heads of those keys and values.
+    #[serde(default)]
+    heads: usize,
+    /// Width of one head.
+    #[serde(default)]
+    head_dim: usize,
     /// Score-to-confidence table, as `[score, confidence]` pairs in increasing score order.
     pub confidence: Vec<[f64; 2]>,
 }
@@ -111,12 +122,23 @@ pub struct Peaks<'a> {
     pub intensity: &'a [f32],
 }
 
+/// One decoder layer's cross-attention keys and values for one spectrum, each laid out as
+/// `[1, heads, peaks, head_dim]`.
+#[derive(Clone, Debug)]
+struct Cross {
+    k: Vec<f32>,
+    v: Vec<f32>,
+}
+
 /// One spectrum's encoder output, reusable by every peptide scored against that spectrum.
+///
+/// It holds the decoder's cross-attention keys and values rather than the memory they come from:
+/// that projection reads every peak, so a decoder pass that received the memory would repeat it
+/// for each peptide and each beam step, and it is the larger part of a pass over a short peptide.
 #[derive(Clone, Debug)]
 pub struct Encoded {
-    memory: Vec<f32>,
+    cross: Vec<Cross>,
     peaks: usize,
-    dim: usize,
 }
 
 impl Encoded {
@@ -157,6 +179,15 @@ pub struct NovoModel {
     encoder: OnnxSession,
     decoder: OnnxSession,
     manifest: NovoManifest,
+    cross_names: Vec<String>,
+}
+
+/// Graph names of the cross-attention keys and values, two per decoder layer, in the order
+/// `scripts/novo/export.py` writes them.
+fn cross_names(layers: usize) -> Vec<String> {
+    (0..layers)
+        .flat_map(|i| [format!("cross_k{i}"), format!("cross_v{i}")])
+        .collect()
 }
 
 impl NovoModel {
@@ -206,10 +237,19 @@ impl NovoModel {
                 vocab::MAX_TOKENS
             )));
         }
+        if manifest.cross_layers == 0 || manifest.heads == 0 || manifest.head_dim == 0 {
+            return Err(Error::ManifestInvalid(format!(
+                "the de novo model in {} was exported before the encoder returned the decoder's \
+                 cross-attention keys and values; export it again from its checkpoint",
+                dir.display()
+            )));
+        }
+        let cross_names = cross_names(manifest.cross_layers);
         Ok(Self {
             encoder: OnnxSession::from_onnx_with(dir.join(ENCODER_FILE), backend, opts)?,
             decoder: OnnxSession::from_onnx_with(dir.join(DECODER_FILE), backend, opts)?,
             manifest,
+            cross_names,
         })
     }
 
@@ -224,6 +264,7 @@ impl NovoModel {
             encoder: self.encoder.share()?,
             decoder: self.decoder.share()?,
             manifest: self.manifest.clone(),
+            cross_names: self.cross_names.clone(),
         })
     }
 
@@ -247,22 +288,29 @@ impl NovoModel {
             NamedTensor::new("intensity", shape.clone(), peaks.intensity.to_vec())?,
             NamedTensor::new("pad", shape, vec![0.0; n])?,
         ])?;
-        let memory = pick(out, "memory")?;
-        let dim = *memory
-            .shape
-            .last()
-            .ok_or_else(|| Error::Inference("the encoder returned a memory with no axes".into()))?;
-        if memory.shape != [1, n, dim] {
-            return Err(Error::Inference(format!(
-                "the encoder returned a memory of shape {:?} for {n} peaks",
-                memory.shape
-            )));
+        let mut by_name: HashMap<String, NamedTensor> =
+            out.into_iter().map(|t| (t.name.clone(), t)).collect();
+        let want = vec![1, self.manifest.heads, n, self.manifest.head_dim];
+        let mut cross = Vec::with_capacity(self.manifest.cross_layers);
+        for pair in self.cross_names.chunks(2) {
+            let mut sides = Vec::with_capacity(2);
+            for name in pair {
+                let tensor = by_name.remove(name).ok_or_else(|| {
+                    Error::Inference(format!("the encoder produced no `{name}` output"))
+                })?;
+                if tensor.shape != want {
+                    return Err(Error::Inference(format!(
+                        "the encoder returned `{name}` of shape {:?} for {n} peaks, expected {want:?}",
+                        tensor.shape
+                    )));
+                }
+                sides.push(tensor.data);
+            }
+            let v = sides.pop().expect("two sides per layer");
+            let k = sides.pop().expect("two sides per layer");
+            cross.push(Cross { k, v });
         }
-        Ok(Encoded {
-            memory: memory.data,
-            peaks: n,
-            dim,
-        })
+        Ok(Encoded { cross, peaks: n })
     }
 
     /// Log-probability the decoder gives each token of `tokens` and the end token after them, in
@@ -304,17 +352,32 @@ impl NovoModel {
         let n = tokens.len();
         let charge = precursor.charge.min(self.manifest.max_charge);
         let as_float: Vec<f32> = tokens.iter().map(|&t| t as f32).collect();
-        let out = self.decoder.run(&[
-            NamedTensor::new(
-                "memory",
-                vec![1, spectrum.peaks, spectrum.dim],
-                spectrum.memory.clone(),
-            )?,
-            NamedTensor::new("pad", vec![1, spectrum.peaks], vec![0.0; spectrum.peaks])?,
-            NamedTensor::new("mass", vec![1], vec![precursor.mass_da as f32])?,
-            NamedTensor::new("charge", vec![1], vec![charge as f32])?,
-            NamedTensor::new("tokens", vec![1, n], as_float)?,
-        ])?;
+        if spectrum.cross.len() != self.manifest.cross_layers {
+            return Err(Error::InvalidArg(format!(
+                "a spectrum encoded for {} decoder layer(s) cannot be scored by a model with {}",
+                spectrum.cross.len(),
+                self.manifest.cross_layers
+            )));
+        }
+        let shape = vec![1, self.manifest.heads, spectrum.peaks, self.manifest.head_dim];
+        let mut inputs = Vec::with_capacity(4 + self.cross_names.len());
+        inputs.push(NamedTensor::new(
+            "pad",
+            vec![1, spectrum.peaks],
+            vec![0.0; spectrum.peaks],
+        )?);
+        inputs.push(NamedTensor::new(
+            "mass",
+            vec![1],
+            vec![precursor.mass_da as f32],
+        )?);
+        inputs.push(NamedTensor::new("charge", vec![1], vec![charge as f32])?);
+        inputs.push(NamedTensor::new("tokens", vec![1, n], as_float)?);
+        for (pair, side) in self.cross_names.chunks(2).zip(&spectrum.cross) {
+            inputs.push(NamedTensor::new(&pair[0], shape.clone(), side.k.clone())?);
+            inputs.push(NamedTensor::new(&pair[1], shape.clone(), side.v.clone())?);
+        }
+        let out = self.decoder.run(&inputs)?;
         let logp = pick(out, "logp")?;
         let size = vocab::size();
         if logp.shape != [1, n + 1, size] {

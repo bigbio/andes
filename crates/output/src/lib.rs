@@ -42,7 +42,7 @@ pub mod ipf;
 mod spectra;
 pub use fdr::knockoff::{apply_knockoff_fdr, KnockoffCount, KnockoffOutcome};
 pub use fdr::sites::{site_claims, write_sites_tsv, SiteCount, SiteOutcome, SiteRow};
-pub use glycopeptides::rt::populate_glyco_rt_features;
+pub use glycopeptides::rt::{populate_glyco_rt_features, populate_glyco_rt_features_per_run};
 pub use protein::groups::{write_pg_parquet, FeatureCounts};
 pub use protein::inference::{
     infer_protein_groups, write_protein_groups_tsv, GroupAt, Inference, ProteinGroup,

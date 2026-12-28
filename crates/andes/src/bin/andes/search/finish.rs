@@ -1193,6 +1193,8 @@ pub(super) fn post_search(
             idx,
             report_base,
             spectrum_paths,
+            file_calibrations,
+            run_ends,
             acquisition.high_res,
             mono_for_pin,
             glyco_isotope_override,

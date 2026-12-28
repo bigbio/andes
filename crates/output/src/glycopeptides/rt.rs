@@ -21,6 +21,27 @@ fn predict_glyco_index(
     }
 }
 
+/// The retention time features of `results` (in spectrum order), with one calibration for each
+/// run. `run_ends` holds the end of each run in `spectra`.
+pub fn populate_glyco_rt_features_per_run(
+    spectra: &[Spectrum],
+    results: &mut [GlycoSpectrumResult],
+    candidates: &[Candidate],
+    glycan_list: &[GlycanComp],
+    run_ends: &[usize],
+) {
+    let mut rest = results;
+    for &end in run_ends {
+        let len = rest.partition_point(|r| r.spectrum_idx < end);
+        let (run, later) = std::mem::take(&mut rest).split_at_mut(len);
+        populate_glyco_rt_features(spectra, run, candidates, glycan_list);
+        rest = later;
+    }
+    if !rest.is_empty() {
+        populate_glyco_rt_features(spectra, rest, candidates, glycan_list);
+    }
+}
+
 pub fn populate_glyco_rt_features(
     spectra: &[Spectrum],
     results: &mut [GlycoSpectrumResult],
@@ -384,6 +405,56 @@ mod tests {
             sialic > neutral,
             "NeuAc must raise the index (opposite sign)"
         );
+    }
+
+    #[test]
+    fn each_run_gets_its_own_glyco_calibration() {
+        let model = RtIndexModel::seed();
+        let coeffs = GlycanRtCoeffs::default();
+        let seqs: [&[u8]; 8] = [
+            b"LLIIVV", b"PEPTIDE", b"AAAAAA", b"WFWFWF", b"DEKRDE", b"GGGGGG", b"STSTST", b"MMMMMM",
+        ];
+        let mut candidates = Vec::new();
+        let mut spectra = Vec::new();
+        for (slope, intercept) in [(1.5, 20.0), (4.0, 2.0)] {
+            for seq in seqs {
+                let p = pep(seq);
+                let gl = glycan(2, 3, 0, 0, 0);
+                let rt_min =
+                    slope * glyco_index(model.predict_peptide(&p), &gl, &coeffs) + intercept;
+                candidates.push(cand(p, false));
+                spectra.push(spec(
+                    spectra.len() as i32,
+                    Some(rt_min * SECONDS_PER_MINUTE),
+                ));
+            }
+        }
+        let results = || -> Vec<GlycoSpectrumResult> {
+            (0..spectra.len())
+                .filter(|&i| i != 3)
+                .map(|i| GlycoSpectrumResult {
+                    spectrum_idx: i,
+                    hits: vec![hit(i as u32, Some(glycan(2, 3, 0, 0, 0)))],
+                })
+                .collect()
+        };
+        let worst = |results: &[GlycoSpectrumResult]| {
+            results
+                .iter()
+                .map(|r| r.hits[0].psm.features.delta_rt.abs())
+                .fold(0.0f32, f32::max)
+        };
+        for run_ends in [&[8, 16][..], &[8][..]] {
+            let mut per_run = results();
+            populate_glyco_rt_features_per_run(&spectra, &mut per_run, &candidates, &[], run_ends);
+            assert!(worst(&per_run) < 0.5, "per run {}", worst(&per_run));
+            assert!(per_run
+                .iter()
+                .all(|r| r.hits[0].psm.features.predicted_rt_min != 0.0));
+        }
+        let mut pooled = results();
+        populate_glyco_rt_features(&spectra, &mut pooled, &candidates, &[]);
+        assert!(worst(&pooled) > 1.0, "pooled {}", worst(&pooled));
     }
 
     #[test]

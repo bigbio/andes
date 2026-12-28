@@ -2,6 +2,7 @@
 //! candidate pass and backbone selection, and the full scoring of the retained winners.
 
 use super::*;
+use crate::precursor::calibration::adjusted_observed_neutral_mass;
 
 /// Minimum b/y matches for a peptide-first fragment-index hit.
 const MIN_BY_MATCHES: u32 = 6;
@@ -18,7 +19,6 @@ pub(super) fn retrieve_backbones(
     ox_fired: bool,
     gen_is_etd: bool,
 ) -> Vec<BackboneHit> {
-    let params = ctx.params;
     let candidates = ctx.candidates;
     let frag_index = ctx.frag_index;
     let glycan_sorted = ctx.glycan_sorted;
@@ -34,9 +34,13 @@ pub(super) fn retrieve_backbones(
     );
     let iso_min = *isotope_window.start();
     let iso_max = *isotope_window.end();
+    let (shift_ppm, tolerance) = ctx.precursor_calibration(spec_idx);
+    let observed_residue_mass = |z: u8| {
+        adjusted_observed_neutral_mass((spec.precursor_mz - PROTON) * z as f64, shift_ppm) - H2O
+    };
     let mut all_backbone: Vec<BackboneHit> = Vec::new();
     for &z in charges_to_try {
-        let observed_neutral = (spec.precursor_mz - PROTON) * z as f64 - H2O;
+        let observed_neutral = observed_residue_mass(z);
         for iso in iso_min..=iso_max {
             let precursor_neutral = observed_neutral - iso as f64 * ISOTOPE;
             if precursor_neutral <= 0.0 {
@@ -75,14 +79,14 @@ pub(super) fn retrieve_backbones(
         'pf: for (cand_idx, _n) in pf {
             let pep_residue = candidates[cand_idx as usize].peptide.mass() - H2O;
             for &z in charges_to_try {
-                let observed_neutral = (spec.precursor_mz - PROTON) * z as f64 - H2O;
+                let observed_neutral = observed_residue_mass(z);
                 for iso in iso_min..=iso_max {
                     let precursor_neutral = observed_neutral - iso as f64 * ISOTOPE;
                     let glycan_mass = precursor_neutral - pep_residue;
                     if glycan_mass < min_glycan_floor(ctx.core) {
                         continue;
                     }
-                    let tol = precursor_window_da(params, precursor_neutral).max(0.02);
+                    let tol = precursor_window_da(&tolerance, precursor_neutral + H2O);
                     if let Some(g) =
                         nearest_glycan_mass(glycan_sorted, glycan_list, glycan_mass, tol)
                     {
@@ -407,6 +411,7 @@ impl GlycoScan<'_, '_, '_> {
         let gen_is_etd = self.gen_is_etd;
         let max_frag_charge = self.max_frag_charge;
         let cz_gate_on = self.is_etd;
+        let (_, tolerance) = ctx.precursor_calibration(self.spec_idx);
         let mut cheap_winners: FxHashMap<GlycanWinnerKey, CheapWinner> =
             FxHashMap::with_capacity_and_hasher(1024, Default::default());
 
@@ -429,20 +434,23 @@ impl GlycoScan<'_, '_, '_> {
             let bb_residue = bb_hit.backbone_mass;
             let z = bb_hit.charge;
 
-            let tol_da = (bb_residue * tol_ppm * 1e-6_f64).max(0.01);
+            let precursor_mass = bb_residue + bb_hit.glycan_mass_residual + H2O;
+            let below_da = tolerance.left.as_da(precursor_mass);
+            let above_da = tolerance.right.as_da(precursor_mass);
 
             let ss = match scored_for_charge(phase1_scored, z) {
                 Some(s) => s,
                 None => continue,
             };
 
-            let candidate_slots = backbone_candidates(mass_order, candidates, bb_residue, tol_da);
+            let candidate_slots =
+                backbone_candidates(mass_order, candidates, bb_residue, (below_da, above_da));
 
             for cand_slot in candidate_slots {
                 let cand = &candidates[cand_slot];
                 let cand_residue_mass = cand.peptide.mass() - H2O;
 
-                if (cand_residue_mass - bb_residue).abs() > tol_da {
+                if !(-below_da..=above_da).contains(&(cand_residue_mass - bb_residue)) {
                     continue;
                 }
 
@@ -581,6 +589,14 @@ impl GlycoScan<'_, '_, '_> {
         let gp_iso = GLYCO_GP_ISO_DEFAULT;
         let deduped_backbone = self.deduped_backbone;
         let core_y_counts = self.core_y_counts;
+        let candidates = self.ctx.candidates;
+        let tie_order = |(key, w): &(GlycanWinnerKey, CheapWinner)| {
+            (
+                crate::psm::tie_key_of(&candidates[w.cand_slot]),
+                key.1,
+                key.0,
+            )
+        };
         if features_collapse {
             let fused_of = |e: &(GlycanWinnerKey, CheapWinner)| {
                 let cy = core_y_counts[e.1.bb_hit_idx] as f32;
@@ -599,7 +615,10 @@ impl GlycoScan<'_, '_, '_> {
             let best = accepted_winners
                 .iter()
                 .map(|e| (e, fused_of(e)))
-                .max_by(|(ea, sa), (eb, sb)| sa.total_cmp(sb).then_with(|| eb.0.cmp(&ea.0)))
+                .max_by(|(ea, sa), (eb, sb)| {
+                    sa.total_cmp(sb)
+                        .then_with(|| tie_order(eb).cmp(&tie_order(ea)))
+                })
                 .map(|(e, _)| e);
             match best {
                 Some((gl_key, w)) => {
@@ -610,7 +629,8 @@ impl GlycoScan<'_, '_, '_> {
                             .filter(|e| deduped_backbone[e.1.bb_hit_idx].glycan.is_some())
                             .map(|e| (e, fused_of(e)))
                             .max_by(|(ea, sa), (eb, sb)| {
-                                sa.total_cmp(sb).then_with(|| eb.0.cmp(&ea.0))
+                                sa.total_cmp(sb)
+                                    .then_with(|| tie_order(eb).cmp(&tie_order(ea)))
                             })
                             .map(|(e, _)| vec![(e.0, e.1)])
                             .unwrap_or_default()
@@ -642,10 +662,43 @@ impl GlycoScan<'_, '_, '_> {
                     (s, e)
                 })
                 .collect();
-            scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| (a.1).0.cmp(&(b.1).0)));
+            scored.sort_by(|a, b| {
+                b.0.total_cmp(&a.0)
+                    .then_with(|| tie_order(&a.1).cmp(&tie_order(&b.1)))
+            });
             scored.truncate(max_features);
             scored.into_iter().map(|(_, e)| e).collect()
         }
+    }
+
+    /// `slot` and one candidate for each further protein that holds the same glycopeptide: the
+    /// same peptidoform with I and L alike, glycosylated at the same residue.
+    fn shared_candidates(&self, slot: usize) -> crate::psm::CandidateIdxs {
+        let candidates = self.ctx.candidates;
+        let cand = &candidates[slot];
+        let key = crate::engine::competitor_key(&cand.peptide);
+        let site = glyco_site_for(&cand.peptide, self.ctx.core);
+        let mut shared: crate::psm::CandidateIdxs = smallvec::smallvec![slot as u32];
+        let same_mass = backbone_candidates(
+            self.ctx.mass_order,
+            candidates,
+            cand.peptide.mass() - H2O,
+            (0.0, 0.0),
+        );
+        for other in same_mass {
+            let c = &candidates[other];
+            let listed = shared
+                .iter()
+                .any(|&i| candidates[i as usize].protein_index == c.protein_index);
+            if !listed
+                && c.is_decoy == cand.is_decoy
+                && crate::engine::competitor_key(&c.peptide) == key
+                && glyco_site_for(&c.peptide, self.ctx.core) == site
+            {
+                shared.push(other as u32);
+            }
+        }
+        shared
     }
 
     pub(super) fn full_hit(&self, w: CheapWinner, spread: &WinnerSpread) -> FullGlycoPsm {
@@ -722,7 +775,7 @@ impl GlycoScan<'_, '_, '_> {
         };
         let psm = PsmMatch {
             spectrum_idx: spec_idx,
-            candidate_idxs: smallvec::smallvec![w.cand_slot as u32],
+            candidate_idxs: self.shared_candidates(w.cand_slot),
             charge_used: w.z,
             mass_error_ppm,
             score: w.score,

@@ -5,6 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use model::mass::{H2O, ISOTOPE, PROTON};
 use model::spectrum::Spectrum;
+use model::tolerance::PrecursorTolerance;
 use rayon::prelude::*;
 
 use glyco::backbone::{
@@ -36,6 +37,8 @@ pub struct GlycoConfig {
     pub full_glycan_db: bool,
     pub debug: bool,
     pub hcd_pair: bool,
+    /// The learned precursor calibration of each spectrum file; empty without one.
+    pub calibrations: Vec<FileCalibration>,
 }
 
 use glyco::hybrid::{db_branch, BackboneHit, Source};
@@ -47,6 +50,7 @@ use crate::glycopeptides::fragments::FragmentIndex;
 use scan::{retrieve_backbones, winner_spread, CheapWinner, GlycoScan};
 
 use crate::engine::{compute_psm_features, PreparedSearch};
+use crate::precursor::prepass::FileCalibration;
 use crate::psm::PsmFeatures;
 use crate::psm::PsmMatch;
 
@@ -137,6 +141,9 @@ fn order_peptide_first(pf: &mut [(u32, u32)]) {
     });
 }
 
+/// `pep` with the glycan mass `gmass` on residue `gsite`, for scoring. The residue carries the
+/// glycan and any modification it had in its own mass, not as a `Modification`: those are
+/// `'static`, and one is needed per scored candidate.
 fn glyco_aware_peptide(
     pep: &model::peptide::Peptide,
     gsite: usize,
@@ -147,23 +154,8 @@ fn glyco_aware_peptide(
     }
     let mut residues = pep.residues.clone();
     if let Some(res) = residues.get_mut(gsite) {
-        let base = res.mod_.as_ref().map_or(0.0, |m| m.mass_delta);
-        res.mod_ = Some(model::modification::leak_mod(
-            model::modification::Modification {
-                name: "Glycan".to_string(),
-                mass_delta: base + gmass,
-                residue: model::modification::ResidueSpec::Specific(res.residue),
-                location: model::modification::ModLocation::Anywhere,
-                fixed: false,
-                accession: None,
-                neutral_losses: Vec::new(),
-                loss_class: 1,
-                annotated_site_mass: None,
-                blocks_cleavage: false,
-                parts: Vec::new(),
-                diagnostic_ions: Vec::new(),
-            },
-        ));
+        let base = res.mod_.take().map_or(0.0, |m| m.mass_delta);
+        res.mass += base + gmass;
     }
     model::peptide::Peptide::new(residues, pep.pre, pep.post)
 }
@@ -218,11 +210,12 @@ fn dedup_backbone_hits(mut all_backbone: Vec<BackboneHit>, tol_ppm: f64) -> Vec<
     for next in all_backbone {
         let tol = (rep.backbone_mass * tol_ppm * 1e-6_f64).max(0.02);
         let same_backbone = (next.backbone_mass - rep.backbone_mass).abs() < tol;
-        let same_hypothesis = match (&rep.glycan, &next.glycan) {
-            (Some(g1), Some(g2)) => g1 == g2,
-            (None, None) => rep.isotope_offset == next.isotope_offset,
-            _ => rep.isotope_offset == next.isotope_offset,
-        };
+        let same_hypothesis = rep.isotope_offset == next.isotope_offset
+            && rep.charge == next.charge
+            && match (&rep.glycan, &next.glycan) {
+                (Some(g1), Some(g2)) => g1 == g2,
+                _ => true,
+            };
         if same_backbone && same_hypothesis {
             let peptide_first = rep.peptide_first || next.peptide_first;
             if rep.source == Source::DeNovo && next.source == Source::Db {
@@ -298,8 +291,24 @@ pub struct GlycoScoreCtx<'a> {
     pub isotope_error_default: std::ops::RangeInclusive<i8>,
     pub isotope_error_override: Option<std::ops::RangeInclusive<i8>>,
     pub isotope_error_override_mask: Option<&'a [bool]>,
+    pub calibrations: &'a [FileCalibration],
     pub all_spectra: &'a [Spectrum],
     pub hcd_partner: &'a [Option<usize>],
+}
+
+impl GlycoScoreCtx<'_> {
+    /// The precursor mass shift in ppm and the precursor tolerance of a spectrum: its file's
+    /// calibration, else the run's.
+    fn precursor_calibration(&self, spec_idx: usize) -> (f64, PrecursorTolerance) {
+        let file = self.calibrations.partition_point(|f| f.end <= spec_idx);
+        self.calibrations.get(file).map_or(
+            (
+                self.params.precursor_mass_shift_ppm,
+                self.params.precursor_tolerance,
+            ),
+            |f| (f.shift_ppm, f.tolerance),
+        )
+    }
 }
 
 pub struct GlycoCtxOwned {
@@ -311,6 +320,7 @@ pub struct GlycoCtxOwned {
     scan_filter: Option<std::collections::HashSet<i32>>,
     isotope_error_override: Option<std::ops::RangeInclusive<i8>>,
     isotope_error_override_mask: Option<Vec<bool>>,
+    calibrations: Vec<FileCalibration>,
     peptide_first_on: bool,
     full_glycan_db: bool,
     min_core_y: u32,
@@ -441,6 +451,7 @@ impl GlycoCtxOwned {
             scan_filter,
             isotope_error_override: cfg.isotope_error_override.clone(),
             isotope_error_override_mask: cfg.isotope_error_override_mask.clone(),
+            calibrations: cfg.calibrations,
             peptide_first_on,
             full_glycan_db,
             min_core_y: min_core_y_cfg,
@@ -485,6 +496,7 @@ impl GlycoCtxOwned {
             isotope_error_default: prepared.params.isotope_error_range.clone(),
             isotope_error_override: self.isotope_error_override.clone(),
             isotope_error_override_mask: self.isotope_error_override_mask.as_deref(),
+            calibrations: &self.calibrations,
             all_spectra,
             hcd_partner,
         }
@@ -546,19 +558,21 @@ fn hex_gate_passes(core: GlycanCore, glycan: Option<&GlycanComp>, hex_evidence: 
     core != GlycanCore::OGlycan || glycan.is_none_or(|g| g.hex == 0) || hex_evidence
 }
 
-fn precursor_window_da(params: &crate::params::SearchParams, mass: f64) -> f64 {
-    let t = &params.precursor_tolerance;
+/// The wider side of the precursor tolerance `t`, in Da, for a precursor of neutral mass `mass`.
+fn precursor_window_da(t: &PrecursorTolerance, mass: f64) -> f64 {
     t.left.as_da(mass).max(t.right.as_da(mass))
 }
 
+/// The candidates at most `below_da` lighter and `above_da` heavier than the backbone of residue
+/// mass `bb_residue`, by nominal mass.
 fn backbone_candidates(
     mass_order: &[u32],
     candidates: &[crate::candidates::Candidate],
     bb_residue: f64,
-    tol_da: f64,
+    (below_da, above_da): (f64, f64),
 ) -> Vec<usize> {
-    let lo = bb_residue + H2O - tol_da - 1e-6;
-    let hi = bb_residue + H2O + tol_da + 1e-6;
+    let lo = bb_residue + H2O - below_da - 1e-6;
+    let hi = bb_residue + H2O + above_da + 1e-6;
     let mass = |i: &u32| candidates[*i as usize].peptide.mass();
     let start = mass_order.partition_point(|i| mass(i) < lo);
     let end = start + mass_order[start..].partition_point(|i| mass(i) <= hi);

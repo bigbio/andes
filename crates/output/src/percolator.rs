@@ -594,6 +594,11 @@ fn pass_paths(pin: &Path, pass: &str) -> ResultPaths {
     ResultPaths::new(out_dir, &format!("{stem}{pass}"))
 }
 
+/// Removes the result files of an earlier rescoring of `pin`.
+pub fn clear_results(pin: &Path) -> std::io::Result<()> {
+    result_paths(pin).clear_stale()
+}
+
 pub fn target_results_path(pin: &Path) -> PathBuf {
     result_paths(pin).target
 }

@@ -29,8 +29,8 @@ pub enum Source {
     CommandLine,
 }
 
-/// The source and written value of every search setting that was not left at its default,
-/// keyed by clap id, and the settings whose value has no config form.
+/// The source and written value of every search setting that was not left at its default, or
+/// whose default this search changes, keyed by clap id, and the settings whose value has no config form.
 #[derive(Debug, Default, Clone)]
 pub struct ParamSources {
     set: BTreeMap<&'static str, (Source, Option<Value>)>,
@@ -47,6 +47,12 @@ impl ParamSources {
             }
             None => debug_assert!(false, "`{id}` is not a search parameter"),
         }
+    }
+
+    /// Notes that `id` was not given and that its default in this search is `value`, not the one
+    /// of its command-line argument.
+    pub fn record_default(&mut self, id: &str, value: Value) {
+        self.record(id, Source::Default, value);
     }
 
     /// Like [`record`](Self::record), for a value that is not yet a YAML value (a list of

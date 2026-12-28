@@ -2,6 +2,7 @@
 //! glycopeptide PSMs it accepts.
 
 use std::collections::HashMap;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use output::PercolatorPsm;
@@ -20,10 +21,31 @@ pub(crate) struct Rescored {
     pub(crate) decoys: HashMap<String, PercolatorPsm>,
 }
 
+/// Whether `pin` holds a row below its header.
+fn has_rows(pin: &Path) -> std::io::Result<bool> {
+    let mut rows = std::io::BufReader::new(std::fs::File::open(pin)?).lines();
+    rows.next().transpose()?;
+    rows.next().transpose().map(|row| row.is_some())
+}
+
 /// Rescores `pin` in process and writes its target PSMs at `--psm-fdr`; returns every rescored
-/// PSM. It trains at 5 %: a glycopeptide search has too few positives at 1 %
-/// for a stable fit.
+/// PSM. A PIN without PSMs gives an empty table and a warning. It trains at 5 %: a glycopeptide
+/// search has too few positives at 1 % for a stable fit.
 pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<Rescored, String> {
+    let fdr = cli.psm_fdr();
+    let path = accepted_path(pin, fdr);
+    if !has_rows(pin).map_err(|e| format!("reading {}: {e}", pin.display()))? {
+        log::warn!(
+            target: "glyco",
+            "no glycopeptide was found, so there is nothing to rescore: {} holds no PSMs",
+            path.display()
+        );
+        output::percolator::clear_results(pin)
+            .map_err(|e| format!("removing the earlier results of {}: {e}", pin.display()))?;
+        crate::search::write_filtered_tsv(&path, &[], None)
+            .map_err(|e| crate::search::unwritten(&path, e))?;
+        return Ok(Rescored::default());
+    }
     let scratch = crate::cli::dir_or_output_dir(cli.temp_dir.as_deref(), pin);
     let memory = crate::search::engine_memory(cli, &scratch).map_err(|e| e.to_string())?;
     log::info!(
@@ -42,10 +64,8 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<Rescored, String> {
     let decoys =
         output::parse_psm_results(&decoys).map_err(|e| format!("{}: {e}", decoy_path.display()))?;
 
-    let fdr = cli.psm_fdr();
     let mut accepted: Vec<&PercolatorPsm> = targets.values().filter(|p| p.q_value <= fdr).collect();
     accepted.sort_by(|a, b| a.report_cmp(b));
-    let path = accepted_path(pin, fdr);
     crate::search::write_filtered_tsv(&path, &accepted, None)
         .map_err(|e| crate::search::unwritten(&path, e))?;
     log::info!(
@@ -114,6 +134,33 @@ mod tests {
         assert!(ids.len() <= 304, "{} PSMs at 1 %", ids.len());
         let at_cut = rescored.targets.values().filter(|p| p.q_value <= 0.01);
         assert_eq!(ids.len(), at_cut.count());
+    }
+
+    #[test]
+    fn a_pin_without_psms_rescores_to_an_empty_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = dir.path().join("run.glyco.pin");
+        let header = separable_pin().lines().next().unwrap().to_string();
+        std::fs::write(&pin, header + "\n").unwrap();
+        let table = dir.path().join("run.glyco.q0p01.tsv");
+        std::fs::write(&table, "of an earlier run\n").unwrap();
+        let earlier = ["target.psms", "decoy.psms", "weights"]
+            .map(|kind| dir.path().join(format!("run.glyco.percolator.{kind}.txt")));
+        for path in &earlier {
+            std::fs::write(path, "of an earlier run\n").unwrap();
+        }
+        let cli = Wrap::try_parse_from(["andes", "--glyco", "--rescore", "--threads", "2"])
+            .unwrap_or_else(|e| panic!("{e}"))
+            .args;
+
+        let rescored = rescore(&cli, &pin).unwrap();
+        assert!(rescored.targets.is_empty() && rescored.decoys.is_empty());
+        let table = std::fs::read_to_string(&table).unwrap();
+        assert_eq!(table.lines().count(), 1, "{table}");
+        assert!(table.starts_with("PSMId\t"), "{table}");
+        for path in &earlier {
+            assert!(!path.exists(), "{}", path.display());
+        }
     }
 
     #[test]

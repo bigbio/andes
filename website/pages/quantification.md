@@ -108,11 +108,13 @@ the [benchmark report](benchmarks/lfq.md#truth-designs).
 - Knockout interference (PXD017803): 0.062 on SPS-MS3, 0.027 on RTS-MS3 and 0.192 on hrMS2 against MaxQuant's 0.054, 0.038 and 0.156; details on the
   [unmixing page](features/tmt-unmix.md).
 - Match between runs for reporter ions is opt-in (`--tmt --mbr`, hrMS2 only). On PXD014750 it adds
-  3,636 transfers at `quant_q ≤ 0.01` (+1.8% rows) whose wrong-value rate is 0.05 points below that
-  of the identified values (95% interval −0.56 to +0.51); MaxQuant's isobaric match between runs
-  transfers 7,499 cells at +1.53 points and SIMSI-Transfer 16,511 at +0.40. These andes figures are
-  from before `quant_q` counted wrong donor identities by decoy donors. That change accepts fewer
-  transfers at `quant_q ≤ 0.01`, and the wrong-value rates were not measured again.
+  574 and 343 transfers at `quant_q ≤ 0.01` (two entrapment databases; 199,730 identified rows). Their
+  wrong-value rate is 0.15 and 0.17 points above that of the identified values (95% intervals −0.53 to
+  +1.01 and −0.73 to +1.26). The channel ratios of the yeast transfers are compressed: the slope of their
+  log2 channel profile is 0.85 and 0.80 (medians of 26 and 23 transfers) of the slope of the same peptide
+  identified in other runs, where 1 means no compression.
+  MaxQuant's isobaric match between runs transfers 7,499 cells at +1.53 points and SIMSI-Transfer
+  16,511 at +0.40.
 
 ## At scale
 

@@ -79,7 +79,7 @@ CPU time is steadier.</sub>
 Label-free (`--lfq --mbr`) and TMT (`--tmt`) quantification on public designs with a known answer,
 read through one evaluation for every tool (raw precursor intensities, the same normalisation,
 roll-up and test for all). andes defaults at `42142e22` (ProteoBench), `09e1c00d` (other label-free) and `0cfa03cc` (TMT),
-2026-11-05; MaxQuant 2.7.0.0, FragPipe 21.1 / IonQuant 1.10.12 (normalisation off). Full tables,
+2026-11-05, TMT match between runs at `c8b1982d`, 2026-12-28; MaxQuant 2.7.0.0, FragPipe 21.1 / IonQuant 1.10.12 (normalisation off). Full tables,
 settings and the cases where other tools do better:
 [`docs/benchmarks/`](docs/benchmarks/README.md#summary).
 
@@ -115,8 +115,8 @@ recorded run count.
 | TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (0.000 with `--tmt-unmix on`) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
 | TMT known ratios, PXD007683 | PSMs | 149,121 | 97,107¹ | | 🟢 well ahead | +54% |
 | TMT known ratios, PXD007683 | protein ratio error | 0.213 | 0.159¹ | | 🔴 behind | 1.3x on A/C |
-| TMT match between runs, PXD014750 | excess wrong-value rate of transfers | −0.05 points | +1.53 | | 🟢 ahead of MaxQuant · 🟡 on par with SIMSI-Transfer | 95% intervals: andes −0.56 to +0.51, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
-| TMT match between runs | cells transferred | 3,636 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
+| TMT match between runs, PXD014750 | excess wrong-value rate of transfers | +0.15 and +0.17 points | +1.53 | | 🟡 on par with both | two entrapment databases; 95% intervals: andes −0.53 to +1.01 and −0.73 to +1.26, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
+| TMT match between runs | cells transferred | 343–574 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
 | Large study, PXD042233 (500 runs) | precursors in ≥ 3 runs | 243,895 | | | ⚪ not compared | no other tool run |
 <!-- END generated: quantification-summary -->
 

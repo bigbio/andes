@@ -1,5 +1,5 @@
 {
- "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05).",
+ "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), TMT match between runs at c8b1982d (2026-12-28).",
  "summary": {
   "header": [
    "data",
@@ -230,16 +230,16 @@
    [
     "TMT match between runs, PXD014750",
     "excess wrong-value rate of transfers",
-    "−0.05 points",
+    "+0.15 and +0.17 points",
     "+1.53",
     "",
-    "🟢 ahead of MaxQuant · 🟡 on par with SIMSI-Transfer",
-    "95% intervals: andes −0.56 to +0.51, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64)"
+    "🟡 on par with both",
+    "two entrapment databases; 95% intervals: andes −0.53 to +1.01 and −0.73 to +1.26, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64)"
    ],
    [
     "TMT match between runs",
     "cells transferred",
-    "3,636",
+    "343–574",
     "7,499",
     "",
     "🔴 well behind MaxQuant and SIMSI-Transfer",

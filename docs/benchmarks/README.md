@@ -28,7 +28,7 @@ leaderboard. Each page gives the date and the andes commit behind each row.
 Builds: identification counts and error rates and the ProteoBench rows `42142e22` (2026-12-27);
 identification time and memory `2051616b` (2026-10-23; timsTOF and UPS1 `2ee76dd6`, 2026-11-07/09);
 other label-free quantification `09e1c00d` (2026-11-05), glycopeptide LFQ `0f036477` (2026-11-11), TMT
-`0cfa03cc`; Percolator 3.7.1 `-Y`.
+`0cfa03cc`, TMT match between runs `c8b1982d` (2026-12-28); Percolator 3.7.1 `-Y`.
 
 One row per metric, andes against each tool on the same data. Verdicts: 🟢 well ahead / ahead ·
 🟡 on par · 🔴 behind / well behind · ⚪ not compared; for error control 🟢 on target · 🟡 near
@@ -61,7 +61,7 @@ match-between-runs rows).
 
 The glyco row has no glycan-level error rate behind it: the decoys are peptide decoys only.
 
-**Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`; DE counts are the common-tested
+**Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`, TMT match between runs at `c8b1982d`; DE counts are the common-tested
 family, sign-aware, MBR on)
 
 <!-- BEGIN generated: quantification-summary (docs/benchmarks/render.py) -->
@@ -90,8 +90,8 @@ family, sign-aware, MBR on)
 | TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (0.000 with `--tmt-unmix on`) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
 | TMT known ratios, PXD007683 | PSMs | 149,121 | 97,107¹ | | 🟢 well ahead | +54% |
 | TMT known ratios, PXD007683 | protein ratio error | 0.213 | 0.159¹ | | 🔴 behind | 1.3x on A/C |
-| TMT match between runs, PXD014750 | excess wrong-value rate of transfers | −0.05 points | +1.53 | | 🟢 ahead of MaxQuant · 🟡 on par with SIMSI-Transfer | 95% intervals: andes −0.56 to +0.51, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
-| TMT match between runs | cells transferred | 3,636 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
+| TMT match between runs, PXD014750 | excess wrong-value rate of transfers | +0.15 and +0.17 points | +1.53 | | 🟡 on par with both | two entrapment databases; 95% intervals: andes −0.53 to +1.01 and −0.73 to +1.26, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
+| TMT match between runs | cells transferred | 343–574 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
 | Large study, PXD042233 (500 runs) | precursors in ≥ 3 runs | 243,895 | | | ⚪ not compared | no other tool run |
 <!-- END generated: quantification-summary -->
 

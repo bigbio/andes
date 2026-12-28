@@ -96,7 +96,7 @@ pub struct TransferInfo {
     pub p_wrong: f32,
     pub noise_floor: f32,
     pub p_identity: f32,
-    pub p_value: f32,
+    pub p_clean: f32,
     pub angle: f32,
     pub n_matched: u8,
     pub explained: f32,
@@ -169,7 +169,7 @@ fn mbr_fields() -> Vec<Field> {
         Field::new("p_wrong", DataType::Float32, true),
         Field::new("noise_floor", DataType::Float32, true),
         Field::new("p_identity", DataType::Float32, true),
-        Field::new("p_value", DataType::Float32, true),
+        Field::new("p_clean", DataType::Float32, true),
         Field::new("transfer_angle", DataType::Float32, true),
         Field::new("transfer_matched", DataType::UInt8, true),
         Field::new("transfer_explained", DataType::Float32, true),
@@ -279,7 +279,7 @@ fn tmt_batch(
     let mut p_wrong = Float32Builder::new();
     let mut floor = Float32Builder::new();
     let mut p_identity = Float32Builder::new();
-    let mut p_value = Float32Builder::new();
+    let mut p_clean = Float32Builder::new();
     let mut angle = Float32Builder::new();
     let mut matched = UInt8Builder::new();
     let mut explained = Float32Builder::new();
@@ -342,7 +342,7 @@ fn tmt_batch(
         p_wrong.append_option(t.map(|t| t.p_wrong));
         floor.append_option(t.map(|t| t.noise_floor));
         p_identity.append_option(t.map(|t| t.p_identity));
-        p_value.append_option(t.map(|t| t.p_value));
+        p_clean.append_option(t.map(|t| t.p_clean));
         angle.append_option(t.map(|t| t.angle));
         matched.append_option(t.map(|t| t.n_matched));
         explained.append_option(t.map(|t| t.explained));
@@ -387,7 +387,7 @@ fn tmt_batch(
         cols.push(Arc::new(p_wrong.finish()));
         cols.push(Arc::new(floor.finish()));
         cols.push(Arc::new(p_identity.finish()));
-        cols.push(Arc::new(p_value.finish()));
+        cols.push(Arc::new(p_clean.finish()));
         cols.push(Arc::new(angle.finish()));
         cols.push(Arc::new(matched.finish()));
         cols.push(Arc::new(explained.finish()));
@@ -454,7 +454,7 @@ fn write_tmt(
     write_table(
         path,
         &TMT_TABLE,
-        if mbr { "1.2" } else { TMT_TABLE.version },
+        if mbr { "1.3" } else { TMT_TABLE.version },
         schema.clone(),
         batches,
         &meta,
@@ -929,8 +929,10 @@ mod tests {
         let aa = AminoAcid::standard(b'K').unwrap().with_mod(stacked);
         let mut got = ModRecord::of_residue(0, 9, &aa);
         got.sort_by_key(|r| r.position);
-        let want: Vec<(i32, Option<char>, Option<&str>)> =
-            vec![(0, None, Some("UNIMOD:737")), (1, Some('K'), Some("UNIMOD:737"))];
+        let want: Vec<(i32, Option<char>, Option<&str>)> = vec![
+            (0, None, Some("UNIMOD:737")),
+            (1, Some('K'), Some("UNIMOD:737")),
+        ];
         let seen: Vec<(i32, Option<char>, Option<&str>)> = got
             .iter()
             .map(|r| (r.position, r.amino_acid, r.accession.as_deref()))
@@ -1145,7 +1147,7 @@ mod tests {
             p_wrong: 0.03,
             noise_floor: 0.02,
             p_identity: 0.01,
-            p_value: 0.02,
+            p_clean: 0.99,
             angle: 0.7,
             n_matched: 5,
             explained: 0.6,

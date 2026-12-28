@@ -79,6 +79,15 @@ pub(super) struct BestDonor {
     pub(super) run: u16,
 }
 
+impl BestDonor {
+    /// Higher score, then earlier retention time, then lower run index.
+    pub(super) fn beats(&self, other: &Self) -> bool {
+        self.score > other.score
+            || (self.score == other.score
+                && (self.rt.total_cmp(&other.rt).then(self.run.cmp(&other.run))).is_lt())
+    }
+}
+
 impl DonorPsms {
     pub(crate) fn new(n_precursors: usize) -> Self {
         Self {
@@ -111,10 +120,7 @@ impl DonorPsms {
             i => {
                 let i = i as usize;
                 let (b, s) = &mut self.best[i];
-                if p.score > b.score
-                    || (p.score == b.score
-                        && (p.rt.total_cmp(&b.rt).then(p.run.cmp(&b.run))).is_lt())
-                {
+                if new.beats(b) {
                     *b = new;
                     *s = spec_id.into();
                 }

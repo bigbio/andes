@@ -4360,39 +4360,48 @@ tables of runs without `--mbr` stay 1.0).
   as for identified PSMs, with the scan's signal-to-noise and, with `--tmt-unmix`, the
   interference removed by the model fitted on the run's identified scans. Transferred rows carry no
   PSM q-value.
-* **Risk and `quant_q`.** Three small ridge logistic models are fitted on the run set itself,
-  without the experimental design: an identity model (the best candidate of each attempt against the
-  best candidate for the donor's mass-shifted decoy, found with the same breadth: its odds are the
-  expected share of candidates on a wrong scan; the donor's own PEP is added), a value model (free sibling
-  scans of identified precursors against the identified scan of the same run; a value is wrong when its
-  reporter profile deviates by more than `0.5 × √2` RMS log2, or when its empty-channel share is above
-  the identified P99 at the same signal) and a noise floor (an identified scan against another
-  identified scan of its precursor). Covariates: reporter signal, detected channels, MS1 purity,
-  signal-to-noise, empty-channel share, fragment ion current explained by the donor peptide, charge,
-  the spectral angle, matched and explained library fragments, the retention-time and m/z residuals, donor q-value
-  and number of donor runs, and the channel-loading similarity of the donor runs to the acceptor run (runs of
-  one plex mixture load alike). The models are cross-fitted in three folds by precursor (the label-free folds): a candidate is
-  priced by the models that no row of its precursor trained. The `quant_q` of a transfer is the expected share of errors among the transfers at least as
-  reliable: the running mean of the predicted scan and value risk above the noise floor, plus the share of wrong donor
-  identities. A mass-shifted decoy cannot show a wrong donor, so the decoy precursors that pass the donor gates are
-  transferred with the same alignment, windows, competition for scans and models as the targets, and each one at least as
-  reliable counts as one wrong donor, as in the label-free transfers. The summed donor PEP is used instead where it is larger
-  (few decoy donors); a WARN says when no decoy donor gave a candidate. Transfers of decoy donors are never reported. `quant_q` is an internal
+* **Risk and `quant_q`.** Everything is learned from the run set itself, without the experimental design.
+  - *Clean scan.* A free scan near a donor's m/z and retention time often holds another peptide too,
+    whose reporters pull the channel ratios towards that of the bulk. Such a scan matches the
+    donor's library spectrum worse than identified scans do. The spectral angles of identified scans
+    to the library spectrum of another run give the first distribution, those of the candidates the
+    second; the candidates are read as a mixture of the first and an unknown rest. The share of the
+    first part is estimated from the candidates' upper tail: the smallest, over cuts with at least 200
+    candidates (a quarter of them when there are fewer than 800), of the ratio of the two tails raised by 1.645 standard errors, so that the smallest
+    of many ratios is not pulled down by sampling noise. It is an estimate, not a confidence bound on
+    the share. `p_clean` is that share times the ratio of the two densities at the candidate's angle,
+    monotone in the angle (isotonic) and at most 1. This is mixture proportion estimation from
+    positive and unlabelled data (Elkan and Noto, KDD 2008, doi:10.1145/1401890.1401920; Blanchard et
+    al., JMLR 11:2973, 2010).
+  - *Donor.* A misidentified donor matches its own spectrum in the next run as well as a right one, so
+    the angle cannot show it. The decoy precursors that pass the donor gates are transferred with
+    the same alignment, windows and competition for scans as the targets. A logistic model of the
+    donor PEP separates their transfers from those of the targets, and its odds are the share of
+    wrong donors. With too few decoy transfers (20 in the training folds) the PEP is used as it is.
+  - *Noise floor.* How often an identified scan with the same signal, purity, signal-to-noise and
+    fragment evidence deviates from another identified scan of its precursor by more than `0.5 × √2`
+    RMS log2, or has an empty-channel share above the identified P99. It is reported, and it lowers
+    `quant_weight`; it does not enter `quant_q`.
+
+  The models are cross-fitted in three folds by precursor (the label-free folds): a candidate is
+  priced by the models that no row of its precursor trained. The transfers are ranked by `p_identity`, the chance that the scan is
+  not clean or the donor is wrong. `quant_q` is the running mean of 1 − `p_clean`, plus the share of wrong
+  donors: each decoy donor at least as reliable counts as one, or the summed donor risk where that is larger. A WARN says when no
+  decoy donor gave a candidate. Transfers of decoy donors are never reported. `quant_q` is an internal
   quant-quality q-value, not an identification FDR. Transfers at `quant_q <= --quant-transfer-fdr` (0.01) that also meet
   `--tmt-min-purity` and `--tmt-min-sn` (the purity for the donor's charge) pass the
   quantification gate (`quant_gate_passed` true, `quant_weight` purity² × (1 − `p_wrong`), as an identified row weighs purity² × (1 − PEP)) and enter the QPX feature
-  view as `transfer_ms2`; the others stay in `tmt.parquet` with weight 0. With fewer than 100 masked
-  siblings in the training folds the noise floor stands in for the value model (a WARN names it); with too few training rows
-  (200) for another model of any fold no transfer is accepted.
-* **Columns** (`tmt.parquet` schema 1.2, appended after the other columns; `andes.tmt.mbr` in the
+  view as `transfer_ms2`; the others stay in `tmt.parquet` with weight 0. With too few training rows
+  (200) for the clean-scan or noise-floor model of any fold no transfer is accepted.
+* **Columns** (`tmt.parquet` schema 1.3, appended after the other columns; `andes.tmt.mbr` in the
   metadata): `evidence_type` (`identified` or `transferred`) and, null for identified rows, `quant_q`,
-  `p_wrong`, `noise_floor`, `p_identity`, `p_value`, `transfer_angle`, `transfer_matched`,
+  `p_wrong`, `noise_floor`, `p_identity`, `p_clean`, `transfer_angle`, `transfer_matched`,
   `transfer_explained`, `transfer_rt_z`, `transfer_ppm`, `donor_q`, `donor_runs`, `donor_run`,
   `donor_batch_cos`. A transferred row's `peptide`, `charge` and `proteins` are the donor's; `scannr`
   and `spec_id` are the acceptor scan's. The QPX feature parquet gets the `evidence_type`, `transfer_q`
   and `quant_q` columns of the label-free form for every row.
 * **Measured (2026-11-04, human + yeast database with 1:1 peptide-shuffled entrapment, Percolator q ≤ 0.01), before
-  decoy donors were counted in `quant_q`; only the donor identities were measured again (end of this item).**
+  decoy donors and the clean-scan model entered `quant_q`; the figures of the current model close the PXD014750 part.**
   PXD014750, six hrMS2 acquisitions (three TMT11 plexes, two injections each): 198,649 identified PSMs with
   reporters, 7,841 transfer candidates (+3.9 %), 3,636 at `quant_q` ≤ 0.01 (+1.8 %). Truth: human-only peptides flat,
   yeast-only peptides with the plex yeast profile when their identified PSMs in the other runs show it; wrong =
@@ -4402,6 +4411,11 @@ tables of runs without `--mbr` stay 1.0).
   times 1 + targets/entrapment ≈ 2, about 3.4 % and 3.2 % of the donor identities are wrong.
   Measured again on the six TMT11 hrMS2 runs of PXD014750 with two shuffled databases, at `quant_q` ≤ 0.01: 4,567 and 4,961
   transfers with 1.12 % wrong donor identities before the decoy donors, 3,085 and 3,535 with 0.47 % and 0.41 % with them.
+  The clean-scan model was measured on the same runs with the kit's impurity sheet, against the version with decoy
+  donors only: 574 and 343 transfers at `quant_q` ≤ 0.01 instead of 1,606 and 2,897. The accepted yeast transfers keep
+  0.85 (95 % CI 0.75 to 0.95) and 0.80 (0.73 to 0.90) of the ratio of the same peptide identified in other runs, instead
+  of 0.57 and 0.62; the wrong rate is +0.15 (−0.53 to +1.01) and +0.17 (−0.73 to +1.26) points above that of matched
+  identified PSMs, and 0.7 % and 1.2 % of the donor identities are wrong (0.1 % and 1.2 % before).
   PXD046211 CBIO680 + CBIO681 (8 single-cell runs, 10 empty channels and a carrier in CBIO680): 2,864 candidates, 34 at
   `quant_q` ≤ 0.01. The share of transfers above the identified empty-channel P99 is 2.3 % for all candidates (1.0 % for
   identified rows) and 0 of 33 at `quant_q` ≤ 0.01; the direction of the THP1/U937 ratio of marker precursors is
@@ -4412,8 +4426,9 @@ with `--mbr` 2,935 CPU s, 7:27 wall, 14.5 GB (an earlier build of the same code 
 takes 6-11 s and the written per-run tables the rest); on a slower node main without the flag took 6,868 CPU s, 14:26,
 so cost comparisons need one node type. Outputs without the flag are byte-identical to main (PXD014750 `--tmt`
 run, 14 files; `--lfq --mbr` on two runs, 26 files).
-* **Limits.** One acquisition design per truth; the risk is learned from replicate scans, so it prices noise relative to
-  identified scans, not an absolute error; transfers inherit donor identification errors (`quant_q` counts them from the
+* **Limits.** One acquisition design per truth; a scan counts as clean when it matches the library spectrum as identified
+  scans do, so interference that identified scans also carry is not seen, and accepted transfers still keep less than the
+  full ratio; the noise floor prices noise relative to identified scans, not an absolute error; transfers inherit donor identification errors (`quant_q` counts them from the
   decoy donors, so the count is coarse when few transfers are accepted); positional isomers with different site forms are separate keys.
 
 ### Relation to other quantifiers

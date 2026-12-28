@@ -116,6 +116,14 @@ impl<'a> PreparedSearch<'a> {
     pub fn set_dia_ms1(&mut self, mut scans: Vec<model::scan::Ms1Scan>) {
         scans.retain(|s| s.rt.is_finite());
         scans.sort_by(|a, b| a.rt.total_cmp(&b.rt));
+        self.dia_ms1_by_voltage.clear();
+        for (k, s) in scans.iter().enumerate() {
+            let Some(cv) = s.faims_cv else { continue };
+            match self.dia_ms1_by_voltage.iter_mut().find(|(v, _)| *v == cv) {
+                Some((_, at_voltage)) => at_voltage.push(k),
+                None => self.dia_ms1_by_voltage.push((cv, vec![k])),
+            }
+        }
         self.dia_ms1 = scans;
         self.index_dia_ms1();
     }
@@ -201,15 +209,29 @@ impl<'a> PreparedSearch<'a> {
     }
 
     /// The m/z of the survey peak that gives a candidate at m/z `mz` its MS1 evidence: among the
-    /// gate scans of `rt`, the scan nearest in time (the earlier of two equally near) with a peak
-    /// within `tol_ppm`, and its most intense such peak (the lower m/z of two equally intense).
-    /// `None` exactly when the gate of `rt` without a mobility slice has no peak at `mz`.
-    pub(super) fn dia_ms1_peak(&self, rt: Option<f64>, mz: f64, tol_ppm: f64) -> Option<f64> {
+    /// gate scans of `rt` at the FAIMS voltage `faims_cv`, the scan nearest in time (the earlier
+    /// of two equally near) with a peak within `tol_ppm`, and its most intense such peak (the
+    /// lower m/z of two equally intense). `None` when no gate scan has a peak at `mz`, and when
+    /// the run has no survey scan at `faims_cv`. Every survey scan counts when the spectrum or
+    /// the run records no voltage.
+    pub(super) fn dia_ms1_peak(
+        &self,
+        rt: Option<f64>,
+        faims_cv: Option<f32>,
+        mz: f64,
+        tol_ppm: f64,
+    ) -> Option<f64> {
         let time = rt?;
         let tol = mz * tol_ppm * 1e-6;
         let away = |k: usize| (self.dia_ms1[k].rt - time).abs();
-        let mut scans: SmallVec<[usize; 2 * DIA_MS1_GATE_SCANS + 1]> =
-            self.dia_ms1_scans(rt)?.collect();
+        let mut scans: SmallVec<[usize; 2 * DIA_MS1_GATE_SCANS + 1]> = match faims_cv {
+            Some(cv) if !self.dia_ms1_by_voltage.is_empty() => {
+                let (_, at_voltage) = self.dia_ms1_by_voltage.iter().find(|(v, _)| *v == cv)?;
+                let gate = gate_scans(at_voltage, |&k| self.dia_ms1[k].rt, time)?;
+                at_voltage[gate].iter().copied().collect()
+            }
+            _ => self.dia_ms1_scans(rt)?.collect(),
+        };
         scans.sort_by(|&a, &b| away(a).total_cmp(&away(b)).then(a.cmp(&b)));
         scans.into_iter().find_map(|k| {
             let from = self.ms1_lower_bound(k, mz - tol);
@@ -352,28 +374,31 @@ impl<'a> PreparedSearch<'a> {
     }
 
     pub(super) fn dia_ms1_scans(&self, rt: Option<f64>) -> Option<std::ops::Range<usize>> {
-        let rt = rt?;
-        if self.dia_ms1.is_empty() {
-            return None;
-        }
-        let i = self.dia_ms1.partition_point(|s| s.rt < rt);
-        let near = match (i.checked_sub(1), (i < self.dia_ms1.len()).then_some(i)) {
-            (Some(a), Some(b)) => {
-                if rt - self.dia_ms1[a].rt <= self.dia_ms1[b].rt - rt {
-                    a
-                } else {
-                    b
-                }
-            }
-            (Some(a), None) => a,
-            (None, Some(b)) => b,
-            (None, None) => return None,
-        };
-        Some(
-            near.saturating_sub(DIA_MS1_GATE_SCANS)
-                ..(near + DIA_MS1_GATE_SCANS + 1).min(self.dia_ms1.len()),
-        )
+        gate_scans(&self.dia_ms1, |s| s.rt, rt?)
     }
+}
+
+/// The scan of `scans`, sorted by their retention time `at`, nearest to `rt` (the earlier of two
+/// equally near) and [`DIA_MS1_GATE_SCANS`] either side; `None` without scans.
+fn gate_scans<T>(
+    scans: &[T],
+    at: impl Fn(&T) -> f64,
+    rt: f64,
+) -> Option<std::ops::Range<usize>> {
+    let i = scans.partition_point(|s| at(s) < rt);
+    let near = match (i.checked_sub(1), (i < scans.len()).then_some(i)) {
+        (Some(a), Some(b)) => {
+            if rt - at(&scans[a]) <= at(&scans[b]) - rt {
+                a
+            } else {
+                b
+            }
+        }
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    Some(near.saturating_sub(DIA_MS1_GATE_SCANS)..(near + DIA_MS1_GATE_SCANS + 1).min(scans.len()))
 }
 
 fn dia_scan_mobility_range(

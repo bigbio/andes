@@ -310,6 +310,7 @@ fn refine_rt_learns_a_run_offset() {
             isolation_upper_offset: None,
             isolation_target_mz: None,
             mobility_window: None,
+            faims_cv: None,
         });
         text.push_str(&format!(
             "t.{scan}_{scan}_1\t1\t{scan}\tr\t{}\t1\t{pred}\t{pep}\tP1\n",

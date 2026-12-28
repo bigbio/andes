@@ -395,10 +395,66 @@ fn the_survey_peak_is_the_most_intense_of_the_nearest_scan_that_has_one() {
         survey(104.0, &[(500.0, 800.0), (600.0, 5.0), (700.001, 9.0)]),
         survey(120.0, &[(800.0, 5.0)]),
     ]);
-    let peak = |mz: f64| prepared.dia_ms1_peak(Some(RT), mz, 5.0);
+    let peak = |mz: f64| prepared.dia_ms1_peak(Some(RT), None, mz, 5.0);
     assert_eq!(peak(500.0), Some(500.001));
     assert_eq!(peak(600.0), Some(600.0));
     assert_eq!(peak(700.0), Some(700.001));
     assert_eq!(peak(800.0), None);
-    assert_eq!(prepared.dia_ms1_peak(None, 500.0, 5.0), None);
+    assert_eq!(prepared.dia_ms1_peak(None, None, 500.0, 5.0), None);
+}
+
+fn at_voltage(cv: f32, scan: Ms1Scan) -> Ms1Scan {
+    Ms1Scan {
+        faims_cv: Some(cv),
+        ..scan
+    }
+}
+
+#[test]
+fn the_survey_peak_comes_from_a_scan_at_the_voltage_of_the_spectrum() {
+    let idx = three_peptides();
+    let params = parameters(WindowSearch::On, 100);
+    let scorer = crate::engine::coisolation::tests::tiny_scorer();
+    let mut prepared =
+        PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+    prepared.set_dia_ms1(vec![
+        at_voltage(-45.0, survey(90.0, &[(800.0, 5.0)])),
+        at_voltage(-45.0, survey(96.0, &[(600.0, 5.0)])),
+        at_voltage(-60.0, survey(98.0, &[(500.0, 9.0)])),
+        at_voltage(-60.0, survey(99.9, &[(500.0, 9.0), (600.001, 9.0)])),
+        at_voltage(-60.0, survey(101.0, &[(500.0, 9.0)])),
+        at_voltage(-45.0, survey(104.0, &[(700.0, 5.0)])),
+    ]);
+    let peak = |cv: Option<f32>, mz: f64| prepared.dia_ms1_peak(Some(RT), cv, mz, 5.0);
+    assert_eq!(peak(Some(-45.0), 500.0), None);
+    assert_eq!(peak(Some(-60.0), 500.0), Some(500.0));
+    assert_eq!(peak(None, 500.0), Some(500.0));
+    assert_eq!(peak(Some(-45.0), 600.0), Some(600.0));
+    assert_eq!(peak(Some(-45.0), 700.0), Some(700.0));
+    assert_eq!(peak(Some(-45.0), 800.0), Some(800.0));
+    assert_eq!(peak(Some(-75.0), 500.0), None);
+    prepared.set_dia_ms1(vec![survey(99.9, &[(500.0, 9.0)])]);
+    assert_eq!(prepared.dia_ms1_peak(Some(RT), Some(-45.0), 500.0, 5.0), Some(500.0));
+}
+
+#[test]
+fn a_peptide_with_a_survey_peak_only_at_another_voltage_is_not_co_isolated() {
+    let idx = three_peptides();
+    let (mut spec, other) = two_precursors();
+    spec.faims_cv = Some(-45.0);
+    let with_peak = |cv: f32| {
+        [-45.0, -60.0].map(|v| {
+            let mz = if v == cv { other } else { other + 0.1 };
+            at_voltage(v, survey(RT + f64::from(v) / 100.0, &[(mz, 10.0)]))
+        })
+    };
+    for top_k in [0, 100] {
+        let params = parameters(WindowSearch::On, top_k);
+        for (cv, expected) in [(-45.0, 1), (-60.0, 0)] {
+            let ms1 = with_peak(cv).to_vec();
+            let (found, _) = search(&idx, &params, ms1, std::slice::from_ref(&spec), None);
+            assert_eq!(hits(&found, FIRST).len(), 1, "top_k {top_k}: {found:?}");
+            assert_eq!(hits(&found, SECOND).len(), expected, "{cv} V: {found:?}");
+        }
+    }
 }

@@ -443,6 +443,7 @@ pub(crate) fn search_secondary(
         isolation_upper_offset: spec.isolation_upper_offset,
         isolation_target_mz: spec.isolation_target_mz,
         mobility_window: spec.mobility_window,
+        faims_cv: spec.faims_cv,
     };
     let res_ss = ScoredSpectrum::new(&co_spec, scorer, z);
 

@@ -263,6 +263,7 @@ impl SciexReader {
             isolation_upper_offset: exp.isolation_upper_offset,
             isolation_target_mz: exp.isolation_target_mz,
             mobility_window: None,
+            faims_cv: None,
         };
         Ok((exp.ms_level, spec))
     }

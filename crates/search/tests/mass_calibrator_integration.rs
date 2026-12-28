@@ -169,6 +169,7 @@ fn build_spec_keys_skips_below_min_peaks_and_expands_missing_charge() {
             isolation_upper_offset: None,
             isolation_target_mz: None,
             mobility_window: None,
+            faims_cv: None,
         }
     }
     let spectra = vec![

@@ -22,6 +22,8 @@ pub struct Spectrum {
     pub isolation_upper_offset: Option<f64>,
     pub isolation_target_mz: Option<f64>,
     pub mobility_window: Option<(u32, u32)>,
+    /// The FAIMS compensation voltage of the scan, when the file records one.
+    pub faims_cv: Option<f32>,
 }
 
 impl Spectrum {
@@ -48,6 +50,7 @@ impl Default for Spectrum {
             isolation_upper_offset: None,
             isolation_target_mz: None,
             mobility_window: None,
+            faims_cv: None,
         }
     }
 }
@@ -81,6 +84,7 @@ mod tests {
             isolation_upper_offset: None,
             isolation_target_mz: None,
             mobility_window: None,
+            faims_cv: None,
         }
     }
 
@@ -120,6 +124,7 @@ mod tests {
             isolation_upper_offset: None,
             isolation_target_mz: None,
             mobility_window: None,
+            faims_cv: None,
         };
         assert!(s.is_empty());
         assert_eq!(s.len(), 0);

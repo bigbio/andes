@@ -112,6 +112,7 @@ fn one_spectrum(psms: Vec<PsmMatch>) -> (QuantCollector, Vec<Spectrum>, Vec<TopN
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let mut queue = TopNQueue::new(10);
     for p in psms {
@@ -534,6 +535,7 @@ fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
                 isolation_upper_offset: Some(0.7),
                 isolation_target_mz: Some(scan.precursor_mz),
                 mobility_window: None,
+                faims_cv: None,
             });
         }
         let survey = Ms1RunIndex::new(vec![Ms1Scan {

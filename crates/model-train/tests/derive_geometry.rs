@@ -111,6 +111,7 @@ fn derived_geometry_trains_a_scorable_model_end_to_end() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let mut stats = CountStats::default();
     StatsAccumulator::new(&scorer).accumulate(&mut stats, &spectrum, &peptide, charge);

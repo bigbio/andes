@@ -854,7 +854,8 @@ MSFragger-DDA+ (Yu et al., *Nat. Commun.* 2025) [cite:yu2025_msfragger_dda_plus]
 plain search (recorded charge, precursor tolerance and isotope offsets, with no MS1 condition), and
 the co-isolated ones: at every charge of `--charge`, each peptide whose monoisotopic m/z, or whose
 M+1 m/z, lies in the isolation window (widened by `--precursor-tol`) and whose monoisotopic m/z has
-an MS1 peak within `--dia-ms1-tol-ppm` in the nearest survey scan or one either side. A peptide that
+an MS1 peak within `--dia-ms1-tol-ppm` in the nearest survey scan or one either side, counting only
+the survey scans at the spectrum's FAIMS voltage when the run records one. A peptide that
 matches the recorded precursor is always a candidate of the plain search. A co-isolated PSM reports
 its MS1 peak as its precursor (of the nearest survey scan that has one, the most intense), so
 `ExpMass` and the mass error are measured, and a target and a decoy on one peak and charge compete

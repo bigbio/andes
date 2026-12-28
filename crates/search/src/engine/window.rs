@@ -223,7 +223,7 @@ impl PreparedSearch<'_> {
         }
         let measured_mass = mass / (1.0 - shift_ppm * 1e-6);
         let mz = measured_mass / f64::from(z) + PROTON;
-        self.dia_ms1_peak(spec.rt_seconds, mz, params.dia_ms1_tol_ppm)
+        self.dia_ms1_peak(spec.rt_seconds, spec.faims_cv, mz, params.dia_ms1_tol_ppm)
     }
 
     /// The mass error of a co-isolated peptide against its survey peak

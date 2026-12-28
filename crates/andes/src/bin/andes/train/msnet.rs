@@ -219,6 +219,7 @@ pub(crate) fn read_msnet_parquet(path: &Path) -> Result<Vec<MsnetPsm>, Box<dyn s
                 isolation_upper_offset: None,
                 isolation_target_mz: None,
                 mobility_window: None,
+                faims_cv: None,
             };
 
             out.push(MsnetPsm {

@@ -29,7 +29,7 @@ leaderboard. Each page gives the date and the andes commit behind each row.
 Builds: identification counts and error rates and the ProteoBench rows `42142e22` (2026-12-27);
 identification time and memory `2051616b` (2026-10-23; timsTOF and UPS1 `2ee76dd6`, 2026-11-07/09);
 other label-free quantification `09e1c00d` (2026-11-05), glycopeptide LFQ `0f036477` (2026-11-11), TMT
-`0cfa03cc` (known ratios and match between runs `c8b1982d`, 2026-12-28); Comet identification counts and all protein groups 2026-12-28 (TMT groups against FragPipe `23259c5c`); Percolator 3.7.1 `-Y`.
+`0cfa03cc` (known ratios, groups against FragPipe and match between runs `00aadab8`, 2026-12-29); Comet identification counts and all protein groups 2026-12-28; Percolator 3.7.1 `-Y`.
 
 One row per metric, andes against each tool on the same data. Verdicts: 🟢 well ahead / ahead ·
 🟡 on par · 🔴 behind / well behind · ⚪ not compared; for error control 🟢 on target · 🟡 near
@@ -72,7 +72,7 @@ match-between-runs rows).
 
 The glyco row has no glycan-level error rate behind it: the decoys are peptide decoys only.
 
-**Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`, known ratios and match between runs at `c8b1982d`; DE counts are the common-tested
+**Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`, known ratios, groups against FragPipe and match between runs at `00aadab8`; DE counts are the common-tested
 family, sign-aware, MBR on)
 
 <!-- BEGIN generated: quantification-summary (docs/benchmarks/render.py) -->
@@ -99,14 +99,14 @@ family, sign-aware, MBR on)
 | Blank run, PXD016921 | rows transferred into the blank | 0, not attempted | 85¹ unfiltered (9 at `Match q-value ≤ 0.01`) | 0, not scored | ⚪ not tested | andes and FragPipe make no transfer decision |
 | Glycopeptide LFQ, PXD005553 (5 fractions, `0f036477`) | matrix fill, identified-only → +MBR | 58.6% → 85.1% (held-out 10%: 83.7% → 84.7%; the MBR scorer is trained on these fractions) | | | ⚪ not compared | no other tool run |
 | TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (0.000 with `--tmt-unmix on`) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
-| TMT known ratios, PXD007683 | PSMs quantified at 1% PSM and protein FDR | 133,566 | 97,107¹ | 127,918¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +38% / +4%; default gate (147,147 without it); FragPipe without MSBooster |
-| TMT known ratios, PXD007683 | proteins quantified at 1% protein FDR | 9,618 | 8,386¹ | 9,614¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +15% / level; quantms 9,226 |
-| TMT identification, PXD007683 | protein groups at 1% protein FDR, entrapment databases | 9,921–9,952 (FDP 0.99–1.24%) | | 9,739–9,776 (FDP 0.88–1.33%) | 🟡 on par with FragPipe | +2%; andes with `--predict rt,ms2`, FragPipe with MSBooster 1.3.9; paired estimator; +9% PSMs in those groups |
+| TMT known ratios, PXD007683 | PSMs quantified at 1% PSM and protein FDR | 138,140 | 97,107¹ | 127,918¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +42% / +8%; default gate (152,681 without it); FragPipe without MSBooster |
+| TMT known ratios, PXD007683 | proteins quantified at 1% protein FDR | 9,666 | 8,386¹ | 9,614¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +15% / level; quantms 9,226 |
+| TMT identification, PXD007683 | protein groups at 1% protein FDR, entrapment databases | 9,921–9,952 (FDP 0.99–1.24%) | | 9,739–9,776 (FDP 0.88–1.33%) | 🟡 on par with FragPipe | +2%; andes with `--predict rt,ms2`, FragPipe with MSBooster 1.3.9; paired estimator; +14% PSMs in those groups |
 | TMT identification, PXD014750 (reporters in MS2) | protein groups at 1% protein FDR, entrapment databases | 4,990 and 4,992 (FDP 0.76 and 1.36%) | | 5,184 and 5,157 (FDP 1.35 and 0.74%) | 🟡 on par with FragPipe · 🔴 behind its DDA+ search | −3%; andes with `--predict rt,ms2`; FragPipe DDA+ finds 6,863 and 6,845 |
-| TMT identification, PXD014750 | protein groups quantified, each tool at its default purity cut | 4,603 and 4,602 | | 5,134 and 5,111 | 🔴 behind FragPipe | FragPipe +11% to +12%; at purity ≥ 0.7 in both 4,948 and 4,924 (🟡 on par) |
-| TMT known ratios, PXD007683 | protein ratio error, A/B / A/C / B/C (lower is better) | 0.226 / 0.203 / 0.210 | 0.222 / 0.159 / 0.186¹ | 0.158 / 0.203 / 0.180¹ | MaxQuant: 🟡 on par / 🔴 behind / 🔴 behind · FragPipe: 🔴 behind / 🟡 on par / 🔴 behind | up to 1.3x MaxQuant and 1.4x FragPipe; FragPipe applies no impurity correction |
-| TMT match between runs, PXD014750 | excess wrong-value rate of transfers | +0.15 and +0.17 points | +1.53 | | 🟡 on par with both | two entrapment databases; 95% intervals: andes −0.53 to +1.01 and −0.73 to +1.26, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
-| TMT match between runs | cells transferred | 343–574 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
+| TMT identification, PXD014750 | protein groups quantified, each tool at its default purity cut | 4,632 and 4,635 | | 5,134 and 5,111 | 🔴 behind FragPipe | FragPipe +10% to +11%; at purity ≥ 0.7 in both 4,948 and 4,924 (🟡 on par) |
+| TMT known ratios, PXD007683 | protein ratio error, A/B / A/C / B/C (lower is better) | 0.225 / 0.207 / 0.213 | 0.222 / 0.159 / 0.186¹ | 0.158 / 0.203 / 0.180¹ | MaxQuant: 🟡 on par / 🔴 behind / 🔴 behind · FragPipe: 🔴 behind / 🟡 on par / 🔴 behind | up to 1.3x MaxQuant and 1.4x FragPipe; FragPipe applies no impurity correction |
+| TMT match between runs, PXD014750 | excess wrong-value rate of transfers | −0.10 and −0.40 points | +1.53 | | 🟢 ahead of MaxQuant · 🟡 on par with SIMSI-Transfer | two entrapment databases; 95% intervals: andes −0.86 to +1.05 and −1.23 to +0.97, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
+| TMT match between runs | cells transferred | 169–299 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
 | Large study, PXD042233 (500 runs) | precursors in ≥ 3 runs | 243,895 | | | ⚪ not compared | no other tool run |
 <!-- END generated: quantification-summary -->
 

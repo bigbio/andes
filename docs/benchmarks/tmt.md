@@ -38,7 +38,7 @@ Figures: drawn by the site from `website/benchmarks.json`, which `render.py` wri
 ## Known ratios (PXD007683)
 
 Setup: human + yeast TMT11 with known yeast ratios, 11 SPS-MS3 fractions, ion-trap CID MS2; andes
-`c8b1982d`, 2026-12-28, `--rescore`; MaxQuant 2.7.0.0, FragPipe 21.1 (without MSBooster) and quantms
+`00aadab8`, 2026-12-29, `--rescore`; MaxQuant 2.7.0.0, FragPipe 21.1 (without MSBooster) and quantms
 as above. Every tool at 1% PSM and 1% protein FDR: andes PSMs of protein groups at q ≤ 0.01 after its
 inference over the 11 fractions, the other tools by their own protein filter. The roll-up from PSMs to protein ratios is the
 same code for all. Protein counts are the proteins with a PSM unique to them, yeast and human only. The impurity correction uses the TMT11 sheet for andes, MaxQuant and quantms; FragPipe
@@ -47,22 +47,25 @@ ratios against the human-normalised expectation (A/B 1.078; A/C 1.688, nominal 3
 
 | metric | andes, default gate | andes, no gate | andes, no correction or gate | MaxQuant¹ | FragPipe¹ | quantms¹ |
 |---|---:|---:|---:|---:|---:|---:|
-| PSMs quantified | 133,566 | 147,147 | 147,147 | 97,107 | 127,918 | 112,461 |
-| proteins (yeast / human) | 9,618 (1,546 / 8,072) | 9,796 (1,605 / 8,191) | 9,796 (1,605 / 8,191) | 8,386 (1,207 / 7,179) | 9,614 (1,564 / 8,050) | 9,226 (1,432 / 7,794) |
-| yeast log2 ratio A/B / A/C / B/C | 1.206 / 1.608 / 0.401 | 1.171 / 1.558 / 0.380 | 1.087 / 1.517 / 0.427 | 1.263 / 1.700 / 0.424 | 1.092 / 1.536 / 0.431 | 1.239 / 1.650 / 0.411 |
-| protein-level MAE A/B / A/C / B/C | 0.226 / 0.203 / 0.210 | 0.215 / 0.213 / 0.231 | 0.153 / 0.208 / 0.185 | 0.222 / 0.159 / 0.186 | 0.158 / 0.203 / 0.180 | 0.222 / 0.180 / 0.199 |
+| PSMs quantified | 138,140 | 152,681 | 152,681 | 97,107 | 127,918 | 112,461 |
+| proteins (yeast / human) | 9,666 (1,558 / 8,108) | 9,842 (1,614 / 8,228) | 9,842 (1,614 / 8,228) | 8,386 (1,207 / 7,179) | 9,614 (1,564 / 8,050) | 9,226 (1,432 / 7,794) |
+| yeast log2 ratio A/B / A/C / B/C | 1.192 / 1.587 / 0.398 | 1.159 / 1.539 / 0.375 | 1.074 / 1.497 / 0.420 | 1.263 / 1.700 / 0.424 | 1.092 / 1.536 / 0.431 | 1.239 / 1.650 / 0.411 |
+| protein-level MAE A/B / A/C / B/C | 0.225 / 0.207 / 0.213 | 0.215 / 0.219 / 0.237 | 0.154 / 0.218 / 0.191 | 0.222 / 0.159 / 0.186 | 0.158 / 0.203 / 0.180 | 0.222 / 0.180 / 0.199 |
 
 | andes, default gate, against | MaxQuant | FragPipe | quantms |
 |---|---|---|---|
-| PSMs quantified | 🟢 ahead (+38%) | 🟡 on par (+4%) | 🟢 ahead (+19%) |
-| proteins | 🟢 ahead (+15%) | 🟡 on par | 🟡 on par (+4%) |
+| PSMs quantified | 🟢 ahead (+42%) | 🟡 on par (+8%) | 🟢 ahead (+23%) |
+| proteins | 🟢 ahead (+15%) | 🟡 on par | 🟡 on par (+5%) |
 | MAE A/B / A/C / B/C | 🟡 on par / 🔴 behind / 🔴 behind | 🔴 behind / 🟡 on par / 🔴 behind | 🟡 on par / 🔴 behind / 🟡 on par |
 
-- Without its gate andes quantifies 52% more PSMs than MaxQuant, 15% more than FragPipe and 31% more than
+- Without its gate andes quantifies 57% more PSMs than MaxQuant, 19% more than FragPipe and 36% more than
   quantms. That is not its default, so it is no verdict here.
-- The 1% protein filter removes 0.5% of andes's PSMs. The comparison published before (10,797 proteins
+- Up to `c8b1982d` andes left out the PSMs that rescoring had moved ahead of the search's first choice. With them
+  it quantifies 3.4% more PSMs and 48 more proteins, and the ratio error changes by −0.001, +0.004 and +0.003
+  (A/B, A/C, B/C).
+- The 1% protein filter removes 0.6% of andes's PSMs. The comparison published before (10,797 proteins
   against MaxQuant's 8,427, which also counted 41 entries that are not one yeast or human protein) set andes at PSM FDR only against tools with a protein filter.
-- Without impurity correction andes and FragPipe have the same ratio error within 4% on all three pairs, so the
+- Without impurity correction andes and FragPipe have the same ratio error within 8% on all three pairs, so most of the
   lead of FragPipe on A/B and B/C comes from the correction, not from the PSMs. Whether the sheet used is that of the kit lot is
   not known.
 - MaxQuant's lower error on A/C and B/C is on 13% fewer proteins; the error on a common set of proteins was not measured.
@@ -71,7 +74,7 @@ ratios against the human-normalised expectation (A/B 1.078; A/C 1.688, nominal 3
 ### Protein groups and their error against FragPipe
 
 Setup: the same 11 fractions searched by both tools on three databases with a peptide-level shuffled
-entrapment; andes `23259c5c`, 2026-12-28, with predicted spectra switched on (`--rescore --predict rt,ms2`;
+entrapment; andes `00aadab8`, 2026-12-29, with predicted spectra switched on (`--rescore --predict rt,ms2`;
 the default is `rt`), as FragPipe has them through MSBooster, Percolator over all fractions and protein
 inference; FragPipe 21.1 with MSBooster 1.3.9 (the version bundled with 21.1 did not run on these files),
 its own filter at 1% PSM and protein FDR. Ranges over the three databases, PSM counts are their mean.
@@ -80,9 +83,9 @@ Commands and the FragPipe workflow: [How to reproduce](reproduce.md#tmt-protein-
 | metric | andes, `--predict rt,ms2` | FragPipe | verdict | note |
 |---|---:|---:|---|---|
 | protein groups at 1% protein FDR | 9,921–9,952 | 9,739–9,776 | 🟡 on par | +2%; about 1,605 against 1,563 yeast groups (+3%) |
-| PSMs in those groups | 144,296 | 132,262 | 🟡 on par | +9% |
+| PSMs in those groups | 150,582 | 132,262 | 🟢 ahead | +14% |
 | protein-group FDP, paired estimator | 0.99–1.24% | 0.88–1.33% | 🟡 near nominal | both tools exceed 1.1% on two of three databases |
-| PSM FDP within those groups | 0.12–0.16% | 0.12–0.17% | 🟢 on target | FragPipe on target |
+| PSM FDP within those groups | 0.12–0.17% | 0.12–0.17% | 🟢 on target | FragPipe on target |
 
 Without MSBooster FragPipe finds 9,387–9,485 groups (FDP 1.00–1.10%). The known-ratio table above still
 uses that run.
@@ -92,14 +95,15 @@ uses that run.
 Setup: six TMT11 hrMS2 files of human and yeast peptides, two databases with a peptide-level shuffled
 entrapment; tools, settings (andes with `--predict rt,ms2`) and filters as in the comparison above. A group is
 quantified when one of its PSMs reaches the purity cut, each tool by its own purity: at each tool's default cut
-(0.7 for andes, 0.5 for FragPipe), and at 0.7 for both. Values for the two databases, 2026-12-28.
+(0.7 for andes, 0.5 for FragPipe), and at 0.7 for both. Values for the two databases; andes `00aadab8`,
+2026-12-29, FragPipe 2026-12-28.
 
 | metric | andes, `--predict rt,ms2` | FragPipe | verdict | note |
 |---|---:|---:|---|---|
 | protein groups at 1% protein FDR | 4,990 / 4,992 | 5,184 / 5,157 | 🟡 on par | −3% |
-| groups quantified, default purity cuts | 4,603 / 4,602 | 5,134 / 5,111 | 🔴 behind | FragPipe +11% to +12% |
-| groups quantified, purity ≥ 0.7 in both | 4,603 / 4,602 | 4,948 / 4,924 | 🟡 on par | −7%, matched cut |
-| PSMs in groups at 1% protein FDR | 192,406 / 192,412 | 187,967 / 188,940 | 🟡 on par | +2% |
+| groups quantified, default purity cuts | 4,632 / 4,635 | 5,134 / 5,111 | 🔴 behind | FragPipe +10% to +11% |
+| groups quantified, purity ≥ 0.7 in both | 4,632 / 4,635 | 4,948 / 4,924 | 🟡 on par | −6%, matched cut |
+| PSMs in groups at 1% protein FDR | 194,903 / 194,583 | 187,967 / 188,940 | 🟡 on par | +3% to +4% |
 | protein-group FDP, paired estimator | 0.76 / 1.36% | 1.35 / 0.74% | 🟡 near nominal | FragPipe near nominal; the two databases disagree for both tools |
 
 - FragPipe's search of co-isolated peptides (DDA+) finds 6,863 / 6,845 groups (paired FDP 0.99% on both) on these
@@ -140,7 +144,7 @@ proteins, which include the extra, lower-abundance ones.
 Setup: opt-in `--tmt --mbr` (hrMS2 only; refused for SPS-MS3 and ion-trap MS2). Six files (three
 TMT11 plexes of human and yeast peptides at changing mixing, each acquired twice), human + yeast +
 entrapment database, `q ≤ 0.01`, `--rescore`, 16 threads; andes `0cfa03cc`, and
-`c8b1982d` (2026-12-28) for the rows marked current. Truth: human-only
+`00aadab8` (2026-12-29) for the rows marked current. Truth: human-only
 peptides must be flat; yeast-only peptides must follow the plex's yeast profile. A value is wrong
 when its factor-normalised, impurity-corrected profile deviates by more than 0.5 log2 (RMS); the
 excess is the wrong rate of transferred values minus that of the tool's identified values at matched
@@ -160,22 +164,27 @@ Wrong donors: entrapment share × (1 + T/E), T/E = 1.050, with a 95% bootstrap i
 precursors.
 
 The wrong-value rates were measured again with the settings, impurity sheet, truth and threshold of the
-main table below, at `quant_q ≤ 0.01`, for three versions: before donor counting (andes `3d7d9fa9`,
-run on 2026-12-27), with donor counting only (`17c607f9`, 2026-12-28), and the current one (`c8b1982d`,
-2026-12-28), which also requires the scan to match its library spectrum as identified scans do:
+main table below, at `quant_q ≤ 0.01`, for four versions: before donor counting (andes `3d7d9fa9`,
+run on 2026-12-27), with donor counting only (`17c607f9`, 2026-12-28), with the scan also required to match its library
+spectrum as identified scans do (`c8b1982d`, 2026-12-28), and the current one (`00aadab8`, 2026-12-29), which
+also identifies the scans whose accepted PSM the search had not ranked first, so that fewer are left to
+transfer onto:
 
 | Database | Version | Transfers | Scored | Wrong, transferred | Wrong, identified (matched) | Excess, points (95% CI) |
 |---|---|---:|---:|---:|---:|---|
 | shuffle 1 | before | 3,434 | 3,186 | 2.48% | 2.51% | −0.03 (−0.55 to +0.50) |
 | shuffle 1 | donor counting | 1,606 | 1,523 | 1.58% | 1.64% | −0.06 (−0.67 to +0.56) |
-| shuffle 1 | current | 574 | 548 | 0.91% | 0.76% | +0.15 (−0.53 to +1.01) |
+| shuffle 1 | spectrum match | 574 | 548 | 0.91% | 0.76% | +0.15 (−0.53 to +1.01) |
+| shuffle 1 | current | 299 | 287 | 0.70% | 0.80% | −0.10 (−0.86 to +1.05) |
 | shuffle 2 | before | 4,511 | 4,056 | 2.74% | 2.71% | +0.03 (−0.43 to +0.51) |
 | shuffle 2 | donor counting | 2,897 | 2,686 | 2.08% | 2.18% | −0.09 (−0.58 to +0.46) |
-| shuffle 2 | current | 343 | 327 | 0.92% | 0.75% | +0.17 (−0.73 to +1.26) |
+| shuffle 2 | spectrum match | 343 | 327 | 0.92% | 0.75% | +0.17 (−0.73 to +1.26) |
+| shuffle 2 | current | 169 | 164 | 0.61% | 1.01% | −0.40 (−1.23 to +0.97) |
 
-Without the `quant_q` limit the excess is +0.51 (+0.08 to +0.96) and +0.61 (+0.16 to +1.07) points. Wrong
+Without the `quant_q` limit the excess at `c8b1982d` is +0.51 (+0.08 to +0.96) and +0.61 (+0.16 to +1.07) points. Wrong
 donors among the accepted transfers (entrapment share × 2.056): 0.1% and 1.2% with donor counting only,
-0.7% and 1.2% in the current version, which rests on two entrapment transfers per database. The number
+0.7% and 1.2% with the spectrum match, and 0.7% and 0% in the current version, which rests on one entrapment
+transfer and none. The number
 accepted depends strongly on the entrapment database.
 
 **Ratio compression, which the wrong-value rate does not show.** About 97% of the scored transfers are
@@ -184,20 +193,22 @@ PSMs already follow the yeast profile. The ratio kept by a yeast transfer is the
 profile on the yeast profile of its plex, divided by the slope of the same peptide identified in other
 runs (1 = the same ratio, 0 = flat). Medians with 95% bootstrap intervals:
 
-| Database | Transfers | Donor counting: yeast transfers | Ratio kept | Current: yeast transfers | Ratio kept |
-|---|---|---:|---:|---:|---:|
-| shuffle 1 | all candidates | 298 | 0.58 (0.49–0.65) | 298 | 0.58 (0.49–0.65) |
-| shuffle 1 | `quant_q ≤ 0.01` | 62 | 0.57 (0.46–0.70) | 26 | 0.85 (0.75–0.95) |
-| shuffle 2 | all candidates | 298 | 0.57 (0.49–0.64) | 298 | 0.57 (0.49–0.64) |
-| shuffle 2 | `quant_q ≤ 0.01` | 115 | 0.62 (0.56–0.72) | 23 | 0.80 (0.73–0.90) |
+| Database | Transfers | Donor counting: yeast transfers | Ratio kept | Spectrum match: yeast transfers | Ratio kept | Current: yeast transfers | Ratio kept |
+|---|---|---:|---:|---:|---:|---:|---:|
+| shuffle 1 | all candidates | 298 | 0.58 (0.49–0.65) | 298 | 0.58 (0.49–0.65) | 259 | 0.56 (0.45–0.62) |
+| shuffle 1 | `quant_q ≤ 0.01` | 62 | 0.57 (0.46–0.70) | 26 | 0.85 (0.75–0.95) | 15 | 0.92 (0.72–0.99) |
+| shuffle 2 | all candidates | 298 | 0.57 (0.49–0.64) | 298 | 0.57 (0.49–0.64) | 247 | 0.53 (0.41–0.59) |
+| shuffle 2 | `quant_q ≤ 0.01` | 115 | 0.62 (0.56–0.72) | 23 | 0.80 (0.73–0.90) | 10 | 0.55 (0.30–0.82) |
 
-Identified yeast PSMs score 0.98 and 0.99 on the same measure. The compression comes from scans that
+Identified yeast PSMs score 0.99 and 1.00 on the same measure. The compression comes from scans that
 match the library spectrum less well than identified scans do: the ratio kept rises from 0.21 for
-spectral angles up to 0.2 to 0.92 above 0.94. The current version accepts 64% and 88% fewer transfers, and
-the accepted ones still keep less than the full ratio.
+spectral angles up to 0.2 to 0.92 above 0.94. The current version accepts 81% and 94% fewer transfers than
+donor counting. It rests on 15 and 10 yeast transfers, too few to tell its ratio from that of the version before;
+in the second database they keep about half of the ratio.
 
-Transfers also have to pass the quantification gate of identified PSMs (purity ≥ 0.7). That leaves 335
-(shuffle 1) and 224 (shuffle 2) transfers for the protein quantities, 721 and 1,552 with donor counting only.
+Transfers also have to pass the quantification gate of identified PSMs (purity ≥ 0.7). That leaves 161
+(shuffle 1) and 90 (shuffle 2) transfers for the protein quantities, 335 and 224 at `c8b1982d`, 721 and 1,552
+with donor counting only. Identified PSMs at 1% rose by 2,515 and 2,712 at the same time.
 
 A second design, PXD020815 (nine TMTpro hrMS2 runs of human and yeast peptides, two shuffled entrapment
 databases), was measured on 2026-12-27 with development builds that are not in the repository history.
@@ -213,7 +224,7 @@ transfers the wrong-donor share is uncertain, and it can exceed the nominal 1%.
 | andes `--tmt` | off | 199,730 | 0 | — | 1.96% (all scored rows) | — |
 | andes `--tmt --mbr`, all candidates | on | 199,730 | 7,841 (6,260 scored) | 3.90% | 3.50% | +0.40 (−0.04 to +0.89) |
 | andes `--tmt --mbr`, `quant_q ≤ 0.01`, November | on | 199,730 | 3,636 (3,267 scored) | 2.79% | 2.84% | −0.05 (−0.56 to +0.51) |
-| andes `--tmt --mbr`, `quant_q ≤ 0.01`, current (`c8b1982d`), shuffle 1 / shuffle 2 | on | — | 574 (548 scored) / 343 (327 scored) | 0.91% / 0.92% | 0.76% / 0.75% | +0.15 (−0.53 to +1.01) / +0.17 (−0.73 to +1.26) |
+| andes `--tmt --mbr`, `quant_q ≤ 0.01`, current (`00aadab8`), shuffle 1 / shuffle 2 | on | 193,965 / 194,527 | 299 (287 scored) / 169 (164 scored) | 0.70% / 0.61% | 0.80% / 1.01% | −0.10 (−0.86 to +1.05) / −0.40 (−1.23 to +0.97) |
 | MaxQuant 2.7.0.0 | on | 137,539 evidence rows | 7,499 cells | 3.77% | 2.24% | +1.53 (+1.11 to +1.98) |
 | MaxQuant 2.7.0.0 | off | 137,539 evidence rows | 0 | — | — | — |
 | SIMSI-Transfer 0.8.0 (MaRaCluster 1.04.1), p10 | on | MaxQuant scans | 16,511 cells | 2.25% | 1.85% | +0.40 (+0.18 to +0.64) |
@@ -224,8 +235,8 @@ transferred:
 | andes | vs MaxQuant 2.7.0.0 | vs SIMSI-Transfer | note |
 |---|---|---|---|
 | `--mbr`, all candidates: excess | 🟢 ahead | 🟡 on par | |
-| `--mbr`, `quant_q ≤ 0.01`: excess | 🟡 on par | 🟡 on par | the interval of one database overlaps MaxQuant's |
-| `--mbr`, `quant_q ≤ 0.01`: cells transferred | 🔴 well behind | 🔴 well behind | 343–574 against 7,499 and 16,511; opt-in mode |
+| `--mbr`, `quant_q ≤ 0.01`: excess | 🟢 ahead | 🟡 on par | the upper limits, +1.05 and +0.97, are just below MaxQuant's lower limit of +1.11 |
+| `--mbr`, `quant_q ≤ 0.01`: cells transferred | 🔴 well behind | 🔴 well behind | 169–299 against 7,499 and 16,511; opt-in mode |
 
 - Wrong donor identities, November: entrapment peptides are 1.6% of the 3,636 accepted andes transfers and 1.7%
   of the 7,841 candidates. The entrapment is a 1:1 peptide shuffle, so the FDP is that share times

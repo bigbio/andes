@@ -103,16 +103,16 @@ the [benchmark report](benchmarks/lfq.md#truth-designs).
 - Reporter extraction and impurity correction match OpenMS IsobaricAnalyzer exactly on the same
   scans.
 - Known ratios (PXD007683, human + yeast TMT11, 11 SPS-MS3 fractions), every tool at 1% protein FDR: yeast A/C log2 ratio
-  **1.608** against the human-normalised expectation 1.688 (nominal 3:1 is 1.585), protein-level
-  MAE 0.203 on 9,618 proteins; MaxQuant 2.7.0.0 reads 1.700 with MAE 0.159 on 8,386, FragPipe 21.1 1.536 with MAE 0.203 on
+  **1.587** against the human-normalised expectation 1.688 (nominal 3:1 is 1.585), protein-level
+  MAE 0.207 on 9,666 proteins; MaxQuant 2.7.0.0 reads 1.700 with MAE 0.159 on 8,386, FragPipe 21.1 1.536 with MAE 0.203 on
   9,614. The [report](benchmarks/tmt.md#known-ratios-pxd007683) gives the other ratios, where FragPipe's error is lower at andes's defaults. 9.2 minutes and 17.8 GB on 16 threads.
 - Knockout interference (PXD017803): 0.062 on SPS-MS3, 0.027 on RTS-MS3 and 0.192 on hrMS2 against MaxQuant's 0.054, 0.038 and 0.156; details on the
   [unmixing page](features/tmt-unmix.md).
 - Match between runs for reporter ions is opt-in (`--tmt --mbr`, hrMS2 only). On PXD014750 it adds
-  574 and 343 transfers at `quant_q ≤ 0.01` (two entrapment databases; 199,730 identified rows). Their
-  wrong-value rate is 0.15 and 0.17 points above that of the identified values (95% intervals −0.53 to
-  +1.01 and −0.73 to +1.26). The channel ratios of the yeast transfers are compressed: the slope of their
-  log2 channel profile is 0.85 and 0.80 (medians of 26 and 23 transfers) of the slope of the same peptide
+  299 and 169 transfers at `quant_q ≤ 0.01` (two entrapment databases; 193,965 and 194,527 identified rows). Their
+  wrong-value rate is 0.10 and 0.40 points below that of the identified values (95% intervals −0.86 to
+  +1.05 and −1.23 to +0.97). The channel ratios of the yeast transfers are compressed: the slope of their
+  log2 channel profile is 0.92 and 0.55 (medians of 15 and 10 transfers) of the slope of the same peptide
   identified in other runs, where 1 means no compression.
   MaxQuant's isobaric match between runs transfers 7,499 cells at +1.53 points and SIMSI-Transfer
   16,511 at +0.40.

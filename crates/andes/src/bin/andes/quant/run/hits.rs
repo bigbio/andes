@@ -1,5 +1,5 @@
-//! Choosing the identifications to quantify (rank-1 PSMs at the FDR cut) and the shared fields
-//! of a quant record: peptidoform, modifications, proteins and the quant id.
+//! Choosing the identifications to quantify (one PSM per precursor of a spectrum, at the FDR cut)
+//! and the shared fields of a quant record: peptidoform, modifications, proteins and the quant id.
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,7 +35,7 @@ pub(super) fn select_hits<'a>(
     omitted: &HashSet<String>,
     cutoffs: Option<&output::Cutoffs>,
 ) -> Vec<Hit<'a>> {
-    select_rank1(
+    select_ranked(
         collector,
         spectra,
         queues,
@@ -47,22 +47,35 @@ pub(super) fn select_hits<'a>(
     )
 }
 
-pub(super) fn select_rank1_all<'a>(
+/// The rows of the run's quant table, targets and decoys without an FDR filter: the best-ranked
+/// PSMs of each precursor of a spectrum and, with `left_out` (the rows a rescoring did not keep),
+/// the PSM that the rescoring kept, whatever its rank.
+pub(super) fn select_table_rows<'a>(
     collector: &QuantCollector,
     spectra: &[Spectrum],
     queues: &[TopNQueue],
     candidates: &'a [Candidate],
+    left_out: Option<&HashSet<String>>,
 ) -> Vec<Hit<'a>> {
-    select_rank1(
-        collector, spectra, queues, candidates, None, None, None, true,
-    )
+    number_hits(queues, |spec_idx, queue| {
+        let rows = spectrum_rows(collector, (spec_idx, &spectra[spec_idx], queue), candidates);
+        let best = best_ranks(&rows);
+        let hits: Vec<Hit<'a>> = rows
+            .into_iter()
+            .filter(|(rank, h)| {
+                is_best(&best, *rank, h) || left_out.is_some_and(|l| !l.contains(&h.spec_id))
+            })
+            .map(|(_, h)| h)
+            .collect();
+        (0, hits)
+    })
 }
 
-/// The rank-1 rows of each spectrum to quantify, in spectrum and row order. Each row that
-/// passes the rescoring filter takes the next PSM index, as the PIN rows do; the spectra are read
-/// in parallel and their rows numbered in spectrum order.
+/// The rows of each spectrum to quantify, in spectrum and row order: of each precursor the
+/// best-ranked rows, among those that pass the FDR cut when `rescore` is given. Each row that
+/// passes the rescoring filter takes the next PSM index, as the PIN rows do.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn select_rank1<'a>(
+pub(super) fn select_ranked<'a>(
     collector: &QuantCollector,
     spectra: &[Spectrum],
     queues: &[TopNQueue],
@@ -72,19 +85,28 @@ pub(super) fn select_rank1<'a>(
     cutoffs: Option<&output::Cutoffs>,
     include_decoys: bool,
 ) -> Vec<Hit<'a>> {
+    number_hits(queues, |spec_idx, queue| {
+        spectrum_hits(
+            collector,
+            (spec_idx, &spectra[spec_idx], queue),
+            candidates,
+            (rescore, omitted, cutoffs),
+            include_decoys,
+        )
+    })
+}
+
+/// The hits that `of_spectrum` selects, in spectrum order. It is called in parallel and returns how
+/// many PSM indices the spectrum takes and its hits, indexed from the spectrum's first.
+fn number_hits<'a>(
+    queues: &[TopNQueue],
+    of_spectrum: impl Fn(usize, &TopNQueue) -> (i64, Vec<Hit<'a>>) + Sync,
+) -> Vec<Hit<'a>> {
     use rayon::prelude::*;
     let per_spectrum: Vec<(i64, Vec<Hit<'a>>)> = queues
         .par_iter()
         .enumerate()
-        .map(|(spec_idx, queue)| {
-            spectrum_hits(
-                collector,
-                (spec_idx, &spectra[spec_idx], queue),
-                candidates,
-                (rescore, omitted, cutoffs),
-                include_decoys,
-            )
-        })
+        .map(|(spec_idx, queue)| of_spectrum(spec_idx, queue))
         .collect();
     let mut hits = Vec::with_capacity(per_spectrum.iter().map(|(_, h)| h.len()).sum());
     let mut psm_index: i64 = 0;
@@ -98,12 +120,71 @@ pub(super) fn select_rank1<'a>(
     hits
 }
 
-/// One spectrum's rows for `select_rank1`: how many rows pass the rescoring filter, and its
+/// Every PIN row of one spectrum with its rank, as a hit without a q-value or PSM index.
+fn spectrum_rows<'a>(
+    collector: &QuantCollector,
+    (spec_idx, spec, queue): (usize, &Spectrum, &TopNQueue),
+    candidates: &'a [Candidate],
+) -> Vec<(u32, Hit<'a>)> {
+    let Some(run_idx) = collector.run_of(spec_idx).filter(|_| !queue.is_empty()) else {
+        return Vec::new();
+    };
+    let sorted = queue.clone().into_rank_sorted_vec();
+    let rows = output::emitted_rows(spec, &sorted, candidates);
+    let multi_row = rows.len() > 1;
+    let scan = spec.scan.unwrap_or(0);
+    let spec_id_base = if spec.title.is_empty() {
+        format!("scan={scan}")
+    } else {
+        spec.title.clone()
+    };
+    rows.into_iter()
+        .enumerate()
+        .map(|(row, (rank, psm))| {
+            let psm = psm.into_owned();
+            let hit = Hit {
+                spec_idx,
+                co_isolated: psm.precursor_mz_override.is_some(),
+                run_idx,
+                cand: &candidates[psm.primary_candidate_idx() as usize],
+                spec_id: output::format_spec_id(&spec_id_base, scan, rank, row, multi_row),
+                psm,
+                q_value: None,
+                pep: None,
+                psm_index: 0,
+            };
+            (rank, hit)
+        })
+        .collect()
+}
+
+/// The best rank of each precursor among `rows`, by the bits of the reported precursor m/z.
+fn best_ranks(rows: &[(u32, Hit<'_>)]) -> Vec<(Option<u64>, u32)> {
+    let mut best: Vec<(Option<u64>, u32)> = Vec::new();
+    for (rank, hit) in rows {
+        let key = precursor_bits(hit);
+        match best.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, r)) => *r = (*r).min(*rank),
+            None => best.push((key, *rank)),
+        }
+    }
+    best
+}
+
+fn is_best(best: &[(Option<u64>, u32)], rank: u32, hit: &Hit<'_>) -> bool {
+    best.contains(&(precursor_bits(hit), rank))
+}
+
+fn precursor_bits(hit: &Hit<'_>) -> Option<u64> {
+    hit.psm.precursor_mz_override.map(f64::to_bits)
+}
+
+/// One spectrum's rows for `select_ranked`: how many rows pass the rescoring filter, and its
 /// selected rows with their PSM index counted from the spectrum's first such row.
 #[allow(clippy::type_complexity)]
 fn spectrum_hits<'a>(
     collector: &QuantCollector,
-    (spec_idx, spec, queue): (usize, &Spectrum, &TopNQueue),
+    spectrum: (usize, &Spectrum, &TopNQueue),
     candidates: &'a [Candidate],
     (rescore, omitted, cutoffs): (
         Option<&HashMap<String, PercolatorPsm>>,
@@ -113,73 +194,38 @@ fn spectrum_hits<'a>(
     include_decoys: bool,
 ) -> (i64, Vec<Hit<'a>>) {
     let s = &collector.settings;
-    let mut hits = Vec::new();
+    let mut rows = spectrum_rows(collector, spectrum, candidates);
+    let unscored_best = rescore.is_none().then(|| best_ranks(&rows));
     let mut psm_index: i64 = 0;
-    if queue.is_empty() {
-        return (0, hits);
-    }
-    let sorted = queue.clone().into_rank_sorted_vec();
-    let rows = output::emitted_rows(spec, &sorted, candidates);
-    let multi_row = rows.len() > 1;
-    let mut best_rank: Vec<(Option<u64>, u32)> = Vec::new();
-    for (rank, psm) in &rows {
-        let key = psm.precursor_mz_override.map(f64::to_bits);
-        match best_rank.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, r)) => *r = (*r).min(*rank),
-            None => best_rank.push((key, *rank)),
-        }
-    }
-    let scan = spec.scan.unwrap_or(0);
-    let spec_id_base = if spec.title.is_empty() {
-        format!("scan={scan}")
-    } else {
-        spec.title.clone()
-    };
-    for (hit, (rank, psm)) in rows.into_iter().enumerate() {
-        let psm = psm.into_owned();
-        let cand = &candidates[psm.primary_candidate_idx() as usize];
-        let spec_id = output::format_spec_id(&spec_id_base, scan, rank, hit, multi_row);
-        let rescored = rescore.map(|m| m.get(&spec_id));
-        if omitted.is_some_and(|o| o.contains(&spec_id))
-            || (!cand.is_decoy && matches!(rescored, Some(None)))
+    rows.retain_mut(|(_, hit)| {
+        let rescored = rescore.map(|m| m.get(&hit.spec_id));
+        if omitted.is_some_and(|o| o.contains(&hit.spec_id))
+            || (!hit.cand.is_decoy && matches!(rescored, Some(None)))
         {
-            continue;
+            return false;
         }
-        let this_index = psm_index;
+        hit.psm_index = psm_index;
         psm_index += 1;
-        let key = psm.precursor_mz_override.map(f64::to_bits);
-        if !best_rank.iter().any(|&(k, r)| k == key && r == rank) {
-            continue;
+        if hit.cand.is_decoy && !include_decoys {
+            return false;
         }
-        if cand.is_decoy && !include_decoys {
-            continue;
-        }
-        let (q_value, pep) = match rescored {
+        match rescored {
             Some(Some(r)) => {
-                let cutoff = cutoffs.map_or(s.psm_fdr, |c| c.or(&spec_id, s.psm_fdr));
-                if r.q_value > cutoff || s.pep_cap.is_some_and(|c| r.pep > c) {
-                    continue;
-                }
-                (Some(r.q_value), Some(r.pep))
+                let cutoff = cutoffs.map_or(s.psm_fdr, |c| c.or(&hit.spec_id, s.psm_fdr));
+                (hit.q_value, hit.pep) = (Some(r.q_value), Some(r.pep));
+                let rejected = r.q_value > cutoff || s.pep_cap.is_some_and(|c| r.pep > c);
+                !rejected
             }
-            Some(None) => continue,
-            None => (None, None),
-        };
-        let Some(run_idx) = collector.run_of(spec_idx) else {
-            continue;
-        };
-        hits.push(Hit {
-            spec_idx,
-            co_isolated: key.is_some(),
-            run_idx,
-            psm,
-            cand,
-            spec_id,
-            q_value,
-            pep,
-            psm_index: this_index,
-        });
-    }
+            Some(None) => false,
+            None => true,
+        }
+    });
+    let best = unscored_best.unwrap_or_else(|| best_ranks(&rows));
+    let hits = rows
+        .into_iter()
+        .filter(|(rank, hit)| is_best(&best, *rank, hit))
+        .map(|(_, hit)| hit)
+        .collect();
     (psm_index, hits)
 }
 

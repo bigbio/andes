@@ -336,6 +336,7 @@ impl<'a> PreparedSearch<'a> {
 
     pub fn take_dia_ms1(&mut self) -> Vec<model::scan::Ms1Scan> {
         self.dia_ms1_bins = Vec::new();
+        self.dia_ms1_by_voltage = Vec::new();
         std::mem::take(&mut self.dia_ms1)
     }
 

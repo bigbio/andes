@@ -236,6 +236,20 @@ pub(super) fn sole_protein(hit: &Hit<'_>, candidates: &[Candidate]) -> Option<u3
     proteins.all(|p| p == first).then_some(first as u32)
 }
 
+/// The hits of run `run_idx` that its quant table holds. With reporter ions the co-isolated
+/// PSMs are left out: their scans' precursor and reporter ions belong to the recorded one.
+pub(super) fn table_hits<'h, 'a>(
+    collector: &QuantCollector,
+    hits: &'h [Hit<'a>],
+    run_idx: usize,
+) -> Vec<&'h Hit<'a>> {
+    if collector.settings.plex.is_some() {
+        isobaric_hits(hits, run_idx).collect()
+    } else {
+        hits.iter().filter(|h| h.run_idx == run_idx).collect()
+    }
+}
+
 /// The hits of run `run_idx` whose reporter ions are read: those of the recorded precursors.
 pub(super) fn isobaric_hits<'h, 'a>(
     hits: &'h [Hit<'a>],

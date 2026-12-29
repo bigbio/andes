@@ -863,9 +863,13 @@ in the rescoring. The PIN has one more column, `RecordedPrecursor`. A spectrum w
 isolation window or a survey scan is searched as in the plain search. The PIN keeps `--top-n`
 (default 10) rows per scan over all charges; with `--predict` naming the andes MS2 model the search
 keeps 100 and the PIN is cut to `--top-n` after a re-rank with the predicted spectrum, as under
-`--dia`. `--tmt` quantifies the PSMs of the recorded precursor only. Needs MS1 scans: MGF input, or
-a run without them, is an error. Cannot be combined with `--dia`, `--strategy open`, `--xl` or
-`--glyco`. Config: `chimeric.enabled: window` (`true` is `precursor`).
+`--dia`. `--tmt` quantifies the PSMs of the recorded precursor only, and `--tmt --mbr`
+learns from and transfers those alone. Needs MS1 scans: MGF input, or
+a run without them, is an error. Cannot be combined with `--dia`, `--xl` or `--glyco`, nor with a
+`--strategy` that adds a stage to the main search (`open`, `advanced`, a chemistry stage). The MS1
+tolerance applies to the m/z as recorded: for Thermo `.raw` input andes has no precursor
+calibration, so a run whose MS1 is off by more than `--dia-ms1-tol-ppm` loses its co-isolated
+candidates. Config: `chimeric.enabled: window` (`true` is `precursor`).
 
 ### DIA (`--dia`, experimental)
 

@@ -167,6 +167,17 @@ fn the_window_search_is_refused_where_it_cannot_run() {
 }
 
 #[test]
+fn the_window_search_takes_no_further_strategy_stage() {
+    let window = ["--rescore", "--chimeric=window", "--strategy"];
+    let with = |strategy: &'static str| [&window[..], &[strategy]].concat();
+    accepted(&with("standard"));
+    let alone = "--chimeric=window runs the main search alone: strategy";
+    rejected(&with("advanced"), alone);
+    let (_dir, chemistry) = chemistry_strategy();
+    rejected(&[&window[..], &[chemistry.as_str()]].concat(), alone);
+}
+
+#[test]
 fn dia_is_not_combined_with_other_modes() {
     rejected(&["--dia", "--chimeric"], "--dia and --chimeric");
     rejected(

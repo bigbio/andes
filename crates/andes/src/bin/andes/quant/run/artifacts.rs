@@ -14,7 +14,7 @@ use search::index::SearchIndex;
 use search::psm::TopNQueue;
 
 use super::collect::{QuantCollector, RunCapture};
-use super::hits::{peptidoform_of, proteins_of, select_rank1_all, Hit};
+use super::hits::{peptidoform_of, proteins_of, select_rank1_all, table_hits, Hit};
 use super::lfq::envelope_of;
 use super::scans::native_id;
 use super::MS2_TOP_PEAKS;
@@ -141,7 +141,7 @@ pub(super) fn write_run_artifacts(
             .ok_or_else(|| format!("--quant-dir: run {} has no MS1 scans", run.stem))?;
         let ms1_path = quant_dir.join(format!("{}.ms1.parquet", run.stem));
         let table_path = quant_dir.join(format!("{}.quant.parquet", run.stem));
-        let run_hits: Vec<&Hit<'_>> = hits.iter().filter(|h| h.run_idx == run_idx).collect();
+        let run_hits = table_hits(collector, &hits, run_idx);
         let (persisted, written) = rayon::join(
             || ms1.persist(&ms1_path),
             || {

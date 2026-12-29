@@ -2,7 +2,7 @@
 
 use super::artifacts::quant_weight;
 use super::collect::{GateCounts, QuantCollector, RunCapture, RunScans};
-use super::hits::{isobaric_hits, select_hits, select_rank1_all, Hit};
+use super::hits::{isobaric_hits, select_hits, select_rank1_all, table_hits, Hit};
 use super::scans::{
     check_unique_stems, check_unique_xl_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
 };
@@ -221,6 +221,21 @@ fn the_marker_and_not_the_reported_mz_says_that_a_psm_is_co_isolated() {
         .map(|h| h.spec_id.as_str())
         .collect();
     assert_eq!(quantified, ["Scan 1_1_1_0"]);
+}
+
+#[test]
+fn a_reporter_ion_run_table_leaves_out_co_isolated_psms() {
+    let cands = vec![candidate(b"PEPTIDEK", false), candidate(b"SAMPLERK", false)];
+    let (mut c, spectra, queues) =
+        one_spectrum(vec![psm(12.0, 0, Some(600.3)), psm(10.0, 1, None)]);
+    let hits = select_rank1_all(&c, &spectra, &queues, &cands);
+    let ids = |c: &QuantCollector| -> Vec<String> {
+        let rows = table_hits(c, &hits, 0);
+        rows.iter().map(|h| h.spec_id.clone()).collect()
+    };
+    assert_eq!(ids(&c), ["Scan 1_1_1_0", "Scan 1_1_2_1"]);
+    c.settings.plex = Some(quant::Plex::Tmt10);
+    assert_eq!(ids(&c), ["Scan 1_1_2_1"]);
 }
 
 #[test]

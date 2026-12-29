@@ -242,6 +242,7 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
         (cli.dia, "--dia"),
         (cli.glyco, "--glyco"),
         (cli.xl.is_some(), "--xl"),
+        (cli.window_search(), "--chimeric=window"),
     ] {
         let extra = cli.strategy.extra_stages();
         if on && !extra.is_empty() {

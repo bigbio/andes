@@ -59,9 +59,13 @@ for ds in "${SETS[@]}"; do
   # Entrapment = every protein ENTRAP_ and the I/L-folded peptide in no sample protein
   # (../entrap_common.py, shared with build_databases.sh and the glyco evaluators).
   read -r n ent res < <(python3 "$HERE/../entrap_common.py" count "$OUT/$ds.t.psms" "$fa" 0.01)
-  "$ANDES" inference --psms "$OUT/$ds.t.psms" --decoy-psms "$OUT/$ds.d.psms" --database "$fa" \
-           ${mods[@]+"${mods[@]}"} --protein-fdr 0.01 -o "$OUT/$ds" > "$OUT/$ds.inference.log" 2>&1
-  groups=$(sed -nE 's/.*[ :]([0-9]+) at q<=0\.01.*/\1/p' "$OUT/$ds.inference.log" | tail -1)
+  groups=""
+  if "$ANDES" inference --psms "$OUT/$ds.t.psms" --decoy-psms "$OUT/$ds.d.psms" --database "$fa" \
+           ${mods[@]+"${mods[@]}"} --protein-fdr 0.01 -o "$OUT/$ds" > "$OUT/$ds.inference.log" 2>&1; then
+    groups=$(sed -nE 's/.*[ :]([0-9]+) at q<=0\.01.*/\1/p' "$OUT/$ds.inference.log" | tail -1)
+  else
+    echo "$ds: protein inference failed, see $OUT/$ds.inference.log" >&2
+  fi
   printf '%-8s %9ss %12s %14s %12s %16s\n' "$ds" "$((e-s))" "$n" "$ent" "$res" "${groups:-?}"
 done
 

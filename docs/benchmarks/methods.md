@@ -20,8 +20,8 @@ precursors is better; less error, CV, false calls, time or memory is better).
 - **Shares of a reference** (glyco spectra confirmed): the ratio is 100% over the confirmed share.
 - **Rates with 95% intervals** (TMT match between runs): 🟡 on par when the intervals overlap,
   otherwise ahead or behind; no "well".
-- **Error control** (entrapment-estimated FDP at nominal 1%): 🟢 on target when every reading is at
-  or below 1.1%, 🟡 near nominal when the range crosses 1.1%, 🔴 above nominal when every reading
+- **Error control** (entrapment-estimated FDP at nominal 1%; a reading is one database or draw with one
+  Percolator seed): 🟢 on target when every reading is at or below 1.1%, 🟡 near nominal when the range crosses 1.1%, 🔴 above nominal when every reading
   is above it. Natural entrapments with hits on conserved homologs are context (⚪), not a reading.
 - Several sets or tools in one row get one verdict each. Caveats (depth at which an error is
   measured, opt-in modes, unmatched settings) go in the note and do not change the verdict.
@@ -30,7 +30,8 @@ precursors is better; less error, CV, false calls, time or memory is better).
 
 Protein counts, and any comparison between tools that reports proteins or quantities, use 1% protein FDR
 after protein inference for every tool, on top of 1% PSM FDR. For andes, and for Comet, that is
-`andes inference` on one Percolator result over all runs of the set: parsimony groups, picked competition
+`andes inference` on one Percolator result over all runs of the set (timsTOF, whose counts are given per
+run: one result per run): parsimony groups, picked competition
 of target and decoy groups, and `global_qvalue ≤ 0.01`. MaxQuant, FragPipe and quantms apply their
 own 1% protein filter. PSM and peptide counts "at `q ≤ 0.01`" are before the protein cut; the cut
 removes 0.5–2.5% of andes's PSMs on the benchmark sets and 1.0–2.9% of Comet's. Sets not yet at this level are
@@ -39,7 +40,8 @@ listed in [Known gaps](gaps.md).
 ## Measurement conditions
 
 Identification counts and error rates (glyco excepted) and the ProteoBench rows were measured on
-2026-12-27 at `42142e22`; their protein groups and all Comet identification counts on 2026-12-28; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
+2026-12-27 at `42142e22`; their protein groups and all Comet identification counts on 2026-12-28, the groups of both engines with `andes inference` of
+`42142e22`; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
 `0cfa03cc`, the known ratios of PXD007683 and TMT match between runs at `c8b1982d` (2026-12-28). A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
 from the benchmark VM (8 threads) at `2051616b` (2026-10-23), those of UPS1 and timsTOF from a cluster
 node at `2ee76dd6` (2026-11-07 and 2026-11-09); they were not re-measured. PSM counts of Astral, TMT
@@ -81,7 +83,7 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
   (N_E + N(E ≥ s > T) + 2 × N(E > T ≥ s)) / N, with N groups accepted at score s, N_E of them entrapment, and
   the last two counts the accepted entrapment groups whose sample partner T scores below s, or passes but scores
   lower. It needs no T/E and is the figure given for protein groups; the (1 + T/E) value was
-  higher on every benchmark list. Natural and foreign entrapments have no pairs and give no group FDP.
+  higher on every benchmark list. [`paired_fdp.py`](paired_fdp.py) computes it. Natural and foreign entrapments have no pairs and give no group FDP.
 - **Entrapment designs.** Peptide-level shuffles ([`build_shuffled_entrap.py`](build_shuffled_entrap.py);
   each tryptic peptide shuffled with its C-terminal residue fixed, after Wen et al., Nat. Methods
   2025) give every entrapment peptide a target of the same composition and mass. Three realisations
@@ -95,8 +97,10 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
   least 60% of it at 40% identity or more. For UPS1, 269 of 4,531 *E. coli* proteins qualify (719 at
   30% / 50%; 23 at 60% / 60%); the cut was fixed in advance. Hit counts were not re-run at the other
   cuts; T/E without those proteins is 2.872 at 30% / 50% and 2.456 at 60% / 60%.
-- **Percolator.** Version 3.7.1, `--seed 42 -Y`, on plain FASTA with andes `XXX_` decoys, for every
-  engine on the same host. The q-value has a floor of 1 / (number of top targets), so small or sparse
+- **Percolator.** Version 3.7.1, `--seed 42 -Y`, for every engine on the same host. Each engine makes its own
+  decoys from the same FASTA: andes permuted (`XXX_`), Comet reversed (`DECOY_`, its internal search),
+  FragPipe reversed (`rev_`). A difference in error rate between engines can therefore come partly from
+  the decoys. The q-value has a floor of 1 / (number of top targets), so small or sparse
   runs return few identifications at 1%; pool glyco fractions for this reason.
 - **ProteoBench terms.** "Min runs" is the number of the six runs in which a precursor
   (peptidoform and charge) must be quantified. Epsilon is the measured log2 A/B ratio minus the

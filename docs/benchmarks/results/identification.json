@@ -204,18 +204,18 @@
    [
     "timsTOF DDA-PASEF, 2 astrocyte runs",
     "protein groups at 1% protein FDR",
-    "2,546 / 3,582",
-    "Comet 2,243 / 3,242",
-    "🟢 ahead",
-    "+14% / +10%"
+    "2,524–2,559 / 3,540–3,616",
+    "Comet 2,187–2,271 / 3,221–3,264",
+    "🟢 ahead / 🟡 on par",
+    "means +14% / +10%; six draws"
    ],
    [
     "timsTOF DDA-PASEF, 2 plasma runs",
     "protein groups at 1% protein FDR",
-    "288 / 238",
-    "Comet 275 / 266",
+    "278–293 / 0–296",
+    "Comet 269–284 / 255–284",
     "🟡 on par",
-    "one of six andes draws of the second run passes no group (286 over the other five)"
+    "one of six andes draws of the second run passes no group (278–296 over the other five)"
    ],
    [
     "timsTOF DDA-PASEF",
@@ -228,10 +228,10 @@
    [
     "timsTOF DDA-PASEF",
     "entrapment-estimated FDP at 1%",
-    "0.77–0.99%",
-    "Comet 1.09–1.41%",
-    "🟢 on target",
-    "Comet above nominal"
+    "0.57–1.24%",
+    "Comet 0.85–1.85%",
+    "🟡 near nominal",
+    "all draws; means 0.77–0.99% and 1.09–1.41%; Comet above nominal on two of four runs"
    ],
    [
     "timsTOF DDA-PASEF",

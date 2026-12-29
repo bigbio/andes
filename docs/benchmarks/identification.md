@@ -4,24 +4,28 @@
 draws or runs, and so do Comet's. Comet on the timsTOF runs is a mean over six draws; the run count behind the Java
 MS-GF+ UPS1 count is not recorded.
 
-Identification counts: andes `42142e22` (2026-12-27), Comet 2025.01 (searched again on 2026-12-28), plain
+Identification counts: andes `42142e22` (2026-12-27; also the `andes inference` behind every protein-group
+count of both engines), Comet 2025.01 (searched again on 2026-12-28), plain
 databases (UPS1: the entrapment databases below), Percolator seed 42. **‡** Cost was not
 re-measured. andes: `2051616b` (2026-10-23, 1 missed cleavage) on the benchmark VM Comet ran on
 (8 threads, `/usr/bin/time`), and for UPS1 `2ee76dd6` on a cluster node, which does not compare
-with Comet's. Comet: the runs of 2026-10-05 and 2026-10-06 on that VM (phospho with 1 missed cleavage).
+with Comet's. Comet: the runs of 2026-10-05 and 2026-10-06 on that VM (phospho with 1 missed
+cleavage; the setting of the Astral and TMT cost runs was not recorded).
 
 **Protein groups** are counted at 1% protein FDR after protein inference, with one procedure for both
 engines: `andes inference` on the engine's own Percolator target and decoy PSMs (parsimony groups,
 picked target-decoy competition, `global_qvalue ≤ 0.01`). "PSMs in those groups" are the PSMs at
 `q ≤ 0.01` whose proteins include a protein of a passing group. The entrapment-estimated FDP of the
-groups uses the paired estimator ([Methods](methods.md#method-notes)).
+groups uses the paired estimator ([Methods](methods.md#method-notes)), computed by
+[`paired_fdp.py`](paired_fdp.py).
 
 andes searches 2 missed cleavages by default since #300; the Astral, TMT and phospho counts published
 before were with 1. With `--max-missed-cleavages 1`, `42142e22` gives 52,230–52,305 PSMs on Astral,
 13,902–13,944 on TMT a05058 and 38,522–38,600 on phospho, so the phospho increase comes from the
 digest and the TMT increase does not. No verdict changes with either digest.
 
-**Comet settings.** 2 missed cleavages on every set, fully tryptic, isotope error −1 to 3, Comet's
+**Comet settings** (parameter files: [`configs/comet-*.params`](configs/); commands in
+[How to reproduce](reproduce.md#comet-commands)). 2 missed cleavages on every set, fully tryptic, isotope error −1 to 3, Comet's
 internal reversed decoys, Carbamidomethyl C fixed and Oxidation M variable. Astral and timsTOF:
 10 and 20 ppm, fragment bin 0.02, length 7–40, charge 2–4, protein N-terminal Acetyl. TMT and UPS1: 20 ppm,
 fragment bin 1.0005 (offset 0.4), length 6–40, no Acetyl. Phospho: 20 ppm, fragment bin 0.02, length 6–50,
@@ -170,17 +174,17 @@ Setup: native `.d`, 20 ppm precursor, 2 missed cleavages, `--top-n 1`, Carbamido
 C fixed, Oxidation M and protein N-terminal Acetyl variable; reviewed human proteins with a shuffle of
 the human targets (T/E 1.050) or reviewed yeast (natural, 6,067 proteins, T/E 3.876) as entrapment; andes
 `42142e22`, 2026-12-27, Percolator seeds 42, 1 and 7 for the single-draw tables. Comet 2025.01 on tdf2mzml mzML, 20 ppm, isotope error −1 to 3, `fragment_bin_tol 0.02`,
-internal reversed decoys, 2026-12-28; both tools on the same six shuffle draws (seeds 1, 11–15), Percolator seed 42; means over draws. Comet cost: 2026-11-09.
+internal reversed decoys, 2026-12-28; both tools on the same six shuffle draws (seeds 1, 11–15), Percolator seed 42; means over draws unless a row says all draws. Comet cost: 2026-11-09.
 
 | metric (4 runs) | andes | Comet 2025.01 | verdict | note |
 |---|---:|---:|---|---|
 | PSMs at `q ≤ 0.01` | 15.8k–60.1k | 13.7k–50.4k | 🟢 ahead | +15% to +21%, at nominal q |
 | peptide sequences | 3,867–24,721 | 3,268–21,783 | 🟢 ahead | +13% to +18%, at nominal q |
 | PSMs at an entrapment-estimated FDP of 1% | 16.1k–60.3k | 13.7k–48.8k | 🟢 ahead | +18% to +26% |
-| entrapment-estimated FDP at nominal 1% | 0.77–0.99% | 1.09–1.41% (22 of 24 draws above 1%) | 🟢 on target | Comet above nominal on three runs, near nominal on one |
-| protein groups at 1% protein FDR, astrocytes `..._2442` / `..._2403` | 2,546 / 3,582 | 2,243 / 3,242 | 🟢 ahead / 🟢 ahead | +14% / +10% |
-| protein groups at 1% protein FDR, plasma `..._4363` / `..._4367` | 288 / 238 | 275 / 266 | 🟡 on par / 🟡 on par | one andes draw of `..._4367` passes no group; 286 over the other five |
-| protein-group FDP, paired estimator, astrocytes | 0.91% / 1.11% | 1.66% / 1.87% | 🟢 on target / 🟡 near nominal | Comet above nominal on both |
+| entrapment-estimated FDP at nominal 1%, all draws | 0.57–1.24% (means 0.77–0.99%) | 0.85–1.85% (means 1.09–1.41%; 22 of 24 draws above 1%) | 🟡 near nominal | andes on target on three runs, near nominal on `..._2442`; Comet above nominal on both astrocyte runs |
+| protein groups at 1% protein FDR, all draws, astrocytes `..._2442` / `..._2403` | 2,524–2,559 / 3,540–3,616 | 2,187–2,271 / 3,221–3,264 | 🟢 ahead / 🟡 on par | means +14% / +10% |
+| protein groups at 1% protein FDR, all draws, plasma `..._4363` / `..._4367` | 278–293 / 0–296 | 269–284 / 255–284 | 🟡 on par / 🟡 on par | one andes draw of `..._4367` passes no group; 278–296 over the other five |
+| protein-group FDP, paired estimator, all draws, astrocytes | 0.59–1.14% / 0.51–1.55% | 1.37–2.25% / 1.37–2.30% | 🟡 near nominal / 🟡 near nominal | Comet above nominal on both |
 | PSMs on the same mzML, at `2ee76dd6` | — | — | 🟡 on par | +8% to +16% (native `.d` adds 1.2–2.6%) |
 | wall time, at `2ee76dd6` | 54–62 s | 159–222 s | 🟢 well ahead | 3x faster |
 | memory, at `2ee76dd6` | 2.3–2.7 GB | 6.0–6.4 GB | 🟢 well ahead | 2.2–2.6x less |

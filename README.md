@@ -40,7 +40,7 @@ measured).
 <!-- END generated: engines-psms -->
 
 <sub>**Metric and provenance.** PSMs at Percolator `q ≤ 0.01`, one method for every row (plain
-FASTA, andes `XXX_` decoys, Percolator 3.7.1 `--seed 42 -Y`, 8 threads); seeds 1
+FASTA, each engine's own decoys, Percolator 3.7.1 `--seed 42 -Y`, 8 threads); seeds 1
 and 2 give andes counts within 0.6% of seed 42. The gains over the other engines are at nominal q,
 not at a matched entrapment-estimated FDP. andes uses its defaults (2 missed cleavages); UPS1
 counts of andes and Comet are the range over the same two entrapment databases × three Percolator seeds. **‡** andes wall times were
@@ -115,11 +115,12 @@ recorded run count.
 | Blank run, PXD016921 | rows transferred into the blank | 0, not attempted | 85¹ unfiltered (9 at `Match q-value ≤ 0.01`) | 0, not scored | ⚪ not tested | andes and FragPipe make no transfer decision |
 | Glycopeptide LFQ, PXD005553 (5 fractions, `0f036477`) | matrix fill, identified-only → +MBR | 58.6% → 85.1% (held-out 10%: 83.7% → 84.7%; the MBR scorer is trained on these fractions) | | | ⚪ not compared | no other tool run |
 | TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (0.000 with `--tmt-unmix on`) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
-| TMT known ratios, PXD007683 | PSMs at 1% PSM and protein FDR | 147,147 | 97,107¹ | 127,918¹ | 🟢 well ahead of MaxQuant · 🟢 ahead of FragPipe | +52% / +15% |
-| TMT known ratios, PXD007683 | proteins quantified at 1% protein FDR | 9,618 | 8,427¹ | 9,614¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +14% / level; quantms 9,226 |
-| TMT identification, PXD007683 | protein groups at 1% protein FDR, entrapment databases | 9,921–9,952 (FDP 0.99–1.24%) | | 9,739–9,776 (FDP 0.88–1.33%) | 🟡 on par with FragPipe | +2%; paired estimator; +9% PSMs in those groups; FragPipe with MSBooster 1.3.9 |
-| TMT identification, PXD014750 (reporters in MS2) | protein groups at 1% protein FDR, entrapment databases | 4,990 and 4,992 (FDP 0.76 and 1.36%) | | 5,184 and 5,157 (FDP 1.35 and 0.74%) | 🟡 on par with FragPipe · 🔴 behind its DDA+ search | −3%; quantified at purity ≥ 0.7: 4,603 and 4,602 against 4,948 and 4,924 (−7%); FragPipe DDA+ finds 6,863 and 6,845 |
-| TMT known ratios, PXD007683 | protein ratio error, A/C (lower is better) | 0.203 | 0.159¹ | 0.203¹ | 🔴 behind MaxQuant · 🟡 on par with FragPipe | 1.3x MaxQuant; behind FragPipe on A/B and B/C |
+| TMT known ratios, PXD007683 | PSMs quantified at 1% PSM and protein FDR | 133,566 | 97,107¹ | 127,918¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +38% / +4%; default gate (147,147 without it); FragPipe without MSBooster |
+| TMT known ratios, PXD007683 | proteins quantified at 1% protein FDR | 9,618 | 8,386¹ | 9,614¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +15% / level; quantms 9,226 |
+| TMT identification, PXD007683 | protein groups at 1% protein FDR, entrapment databases | 9,921–9,952 (FDP 0.99–1.24%) | | 9,739–9,776 (FDP 0.88–1.33%) | 🟡 on par with FragPipe | +2%; andes with `--predict rt,ms2`, FragPipe with MSBooster 1.3.9; paired estimator; +9% PSMs in those groups |
+| TMT identification, PXD014750 (reporters in MS2) | protein groups at 1% protein FDR, entrapment databases | 4,990 and 4,992 (FDP 0.76 and 1.36%) | | 5,184 and 5,157 (FDP 1.35 and 0.74%) | 🟡 on par with FragPipe · 🔴 behind its DDA+ search | −3%; andes with `--predict rt,ms2`; FragPipe DDA+ finds 6,863 and 6,845 |
+| TMT identification, PXD014750 | protein groups quantified, each tool at its default purity cut | 4,603 and 4,602 | | 5,134 and 5,111 | 🔴 behind FragPipe | FragPipe +11% to +12%; at purity ≥ 0.7 in both 4,948 and 4,924 (🟡 on par) |
+| TMT known ratios, PXD007683 | protein ratio error, A/B / A/C / B/C (lower is better) | 0.226 / 0.203 / 0.210 | 0.222 / 0.159 / 0.186¹ | 0.158 / 0.203 / 0.180¹ | MaxQuant: 🟡 on par / 🔴 behind / 🔴 behind · FragPipe: 🔴 behind / 🟡 on par / 🔴 behind | up to 1.3x MaxQuant and 1.4x FragPipe; FragPipe applies no impurity correction |
 | TMT match between runs, PXD014750 | excess wrong-value rate of transfers | +0.15 and +0.17 points | +1.53 | | 🟡 on par with both | two entrapment databases; 95% intervals: andes −0.53 to +1.01 and −0.73 to +1.26, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
 | TMT match between runs | cells transferred | 343–574 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
 | Large study, PXD042233 (500 runs) | precursors in ≥ 3 runs | 243,895 | | | ⚪ not compared | no other tool run |

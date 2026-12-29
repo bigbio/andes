@@ -104,7 +104,7 @@ the [benchmark report](benchmarks/lfq.md#truth-designs).
   scans.
 - Known ratios (PXD007683, human + yeast TMT11, 11 SPS-MS3 fractions), every tool at 1% protein FDR: yeast A/C log2 ratio
   **1.608** against the human-normalised expectation 1.688 (nominal 3:1 is 1.585), protein-level
-  MAE 0.203 on 9,618 proteins; MaxQuant 2.7.0.0 reads 1.700 with MAE 0.159 on 8,427, FragPipe 21.1 1.536 with MAE 0.203 on
+  MAE 0.203 on 9,618 proteins; MaxQuant 2.7.0.0 reads 1.700 with MAE 0.159 on 8,386, FragPipe 21.1 1.536 with MAE 0.203 on
   9,614. The [report](benchmarks/tmt.md#known-ratios-pxd007683) gives the other ratios, where FragPipe's error is lower at andes's defaults. 9.2 minutes and 17.8 GB on 16 threads.
 - Knockout interference (PXD017803): 0.062 on SPS-MS3, 0.027 on RTS-MS3 and 0.192 on hrMS2 against MaxQuant's 0.054, 0.038 and 0.156; details on the
   [unmixing page](features/tmt-unmix.md).

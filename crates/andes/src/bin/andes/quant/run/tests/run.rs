@@ -542,10 +542,9 @@ fn next_survey_stays_in_the_faims_series() {
     assert_eq!(next_survey(&idx, 5, cv0), None);
 }
 
-/// The records of the reporter transfers between the simulated runs, under a gate of `min_purity`
-/// and `min_sn`. Every scan has a noise of 10 per channel, and each run's survey scan holds all
+/// The records of the reporter transfers between the simulated runs. Every scan has a noise of 10 per channel, and each run's survey scan holds all
 /// precursors at one intensity, 0.37 Th apart: three in each isolation window.
-fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
+fn transferred() -> Vec<FeatureRecord> {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let [targets, decoys] = crate::quant::tmt::mbr::tests::simulated_runs(dir);
@@ -553,8 +552,7 @@ fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
     s.plex = Some(Plex::Tmt11);
     s.tmt_mbr = true;
     s.quant_dir = Some(dir.to_path_buf());
-    s.min_purity = min_purity;
-    s.min_sn = min_sn;
+    s.min_purity = 0.7;
     let mut c = QuantCollector::new(s);
     let mut spectra: Vec<Spectrum> = Vec::new();
     for stem in ["a", "b"] {
@@ -633,12 +631,12 @@ fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
 }
 
 #[test]
-fn a_reporter_transfer_is_held_to_the_gate_of_an_identified_row() {
+fn an_accepted_reporter_transfer_carries_the_purity_and_signal_to_noise_of_its_scan() {
     let score = |r: &FeatureRecord, name: &str| {
         let found = r.additional_scores.iter().find(|s| s.0 == name);
         found.map(|s| s.1)
     };
-    let open = transferred(0.0, 0.0);
+    let open = transferred();
     assert!(open.len() >= 800, "{} transfers", open.len());
     for r in &open {
         let sum: f32 = r.intensities.iter().map(|i| i.1).sum();
@@ -646,9 +644,9 @@ fn a_reporter_transfer_is_held_to_the_gate_of_an_identified_row() {
         assert!((sn - f64::from(sum) / 10.0).abs() < 1e-2, "{sn} of {sum}");
         let purity = score(r, "precursor_purity").expect("the run has a survey scan");
         assert!(purity <= 0.51, "{purity}");
+        assert!(score(r, "p_wrong").is_some());
+        assert_eq!(score(r, "quant_weight"), None);
     }
-    assert_eq!(transferred(0.6, 0.0).len(), 0, "all are below purity 0.6");
-    assert_eq!(transferred(0.0, 1e4).len(), 0, "all are below S/N 10,000");
 }
 
 #[test]

@@ -56,13 +56,8 @@ fn read_table(t: &output::ReadTable) -> (Vec<String>, Vec<Vec<String>>) {
     (header, rows)
 }
 
-fn read_tmt(path: &Path) -> (Vec<String>, Vec<Vec<String>>, usize) {
-    let t = output::read_tmt_parquet(path).unwrap_or_else(|e| panic!("{e}"));
-    let (header, rows) = read_table(&t);
-    let all = rows.len();
-    let passed = col(&header, "quant_gate_passed");
-    let rows = rows.into_iter().filter(|r| r[passed] == "true").collect();
-    (header, rows, all)
+fn read_tmt(path: &Path) -> (Vec<String>, Vec<Vec<String>>) {
+    read_table(&output::read_tmt_parquet(path).unwrap_or_else(|e| panic!("{e}")))
 }
 
 fn bare(peptidoform: &str) -> String {
@@ -150,7 +145,7 @@ fn tmt10_ms2_reporters_purity_and_correction() {
         "--threads",
         "2",
     ]);
-    let (header, rows, all) = read_tmt(&dir.path().join("tmt.tmt.parquet"));
+    let (header, rows) = read_tmt(&dir.path().join("tmt.tmt.parquet"));
     assert!(
         rows.len() >= 4,
         "expected most of the 6 peptides quantified, got {}",
@@ -163,7 +158,6 @@ fn tmt10_ms2_reporters_purity_and_correction() {
     let purity = col(&header, "purity");
     let peptide = col(&header, "peptide");
     let level = col(&header, "quant_ms_level");
-    let weight = col(&header, "quant_weight");
     let sn_sum = col(&header, "reporter_sn_sum");
     let intensity_sum = col(&header, "reporter_intensity_sum");
     let mut saw_interfered = false;
@@ -189,12 +183,6 @@ fn tmt10_ms2_reporters_purity_and_correction() {
             r[peptide]
         );
         let p: f64 = r[purity].parse().unwrap();
-        let w: f64 = r[weight].parse().unwrap();
-        assert!(
-            (w - p * p).abs() < 1e-3,
-            "{}: weight {w} purity {p}",
-            r[peptide]
-        );
         assert!(r[sn_sum].is_empty());
         let total: f64 = r[intensity_sum].parse().unwrap();
         assert!(
@@ -213,9 +201,16 @@ fn tmt10_ms2_reporters_purity_and_correction() {
         saw_interfered,
         "YLYEIAR (the interfered peptide) should be quantified"
     );
+    for decision in ["quant_weight", "quant_gate_passed"] {
+        assert!(!header.iter().any(|h| h == decision), "{decision}");
+    }
     let (n, names) = parquet_rows(&qpx.join("quantms.feature.parquet"));
-    assert_eq!(n, all);
+    assert_eq!(n, rows.len());
     assert!(names.contains(&"intensities".to_string()));
+    let purities = pg_quant::scores(&qpx, "precursor_purity");
+    assert!(purities.iter().all(Option::is_some), "{purities:?}");
+    let weights = pg_quant::scores(&qpx, "quant_weight");
+    assert!(weights.iter().all(Option::is_none), "{weights:?}");
 }
 
 #[test]
@@ -300,7 +295,7 @@ fn tmt10_ms3_reporters_follow_the_sps_scan() {
         "--threads",
         "2",
     ]);
-    let (header, rows, _) = read_tmt(&dir.path().join("tmt3.tmt.parquet"));
+    let (header, rows) = read_tmt(&dir.path().join("tmt3.tmt.parquet"));
     assert!(rows.len() >= 4, "got {} rows", rows.len());
     let c126 = col(&header, "tmt_126");
     let c131 = col(&header, "tmt_131");
@@ -350,7 +345,7 @@ fn tmt35_reads_the_deuterated_kit_in_reference_order() {
         "--threads",
         "2",
     ]);
-    let (header, rows, all) = read_tmt(&dir.path().join("tmt35.tmt.parquet"));
+    let (header, rows) = read_tmt(&dir.path().join("tmt35.tmt.parquet"));
     assert!(rows.len() >= 4, "got {} rows", rows.len());
     let first = col(&header, "tmt_126");
     let channels: Vec<&str> = header[first..]
@@ -393,7 +388,7 @@ fn tmt35_reads_the_deuterated_kit_in_reference_order() {
         }
     }
     let (n, _) = parquet_rows(&qpx.join("quantms.feature.parquet"));
-    assert_eq!(n, all);
+    assert_eq!(n, rows.len());
 }
 
 #[test]
@@ -554,7 +549,7 @@ fn lfq_features_that_fail_their_filters_add_nothing_to_protein_quantities() {
         } else {
             assert!(n_accepted > 0, "the fixture accepts features by default");
         }
-        let weights = pg_quant::quant_weights(&qpx);
+        let weights = pg_quant::scores(&qpx, "quant_weight");
         assert_eq!(weights.len(), rows.len(), "rejected features are still written");
         assert!(
             weights.iter().all(|w| *w == Some(0.0) || *w == Some(1.0)),

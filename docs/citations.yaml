@@ -64,6 +64,12 @@
   year: 2004
   journal: Journal of the Royal Statistical Society Series B
   doi: 10.1111/j.1467-9868.2004.00439.x
+- key: efron2008_separate_classes
+  authors: Efron B
+  title: 'Simultaneous inference: When should hypothesis testing problems be combined?'
+  year: 2008
+  journal: The Annals of Applied Statistics
+  doi: 10.1214/07-AOAS141
 - key: elkan2008_positive_unlabeled
   authors: Elkan C, Noto K
   title: Learning classifiers from only positive and unlabeled data

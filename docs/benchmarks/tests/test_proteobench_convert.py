@@ -116,6 +116,37 @@ class EndToEnd(unittest.TestCase):
             got = read_tsv(out)
             self.assertEqual([got[0][r] for r in runs], ["100.0", "", "", "", "", ""])
 
+    def test_protein_groups_filter(self):
+        runs = conv.MODULE_RUNS["qe"]
+        with tempfile.TemporaryDirectory() as d:
+            keys = ["AAAK/2", "CCCK/2", "DDDK/2", "EEEK/2"]
+            pq.write_table(pa.table({
+                "precursor_key": keys, "peptidoform": [k[:-2] for k in keys],
+                "charge": pa.array([2] * 4, pa.uint8()),
+                "proteins": ["sp|P1|A_HUMAN", "sp|P2|B_HUMAN;sp|P3|C_HUMAN", "sp|P4|D_HUMAN", "sp|P5|E_HUMAN"],
+                "is_decoy": [False] * 4,
+            }), os.path.join(d, f"{runs[0]}.quant.parquet"))
+            mbr = os.path.join(d, "pb.mbr.parquet")
+            pq.write_table(pa.table({
+                "precursor_key": keys, "run": [runs[0]] * 4, "evidence_type": ["identified"] * 4,
+                "quantity": [1.0] * 4, "quantity_normalized": [1.0] * 4,
+            }), mbr)
+            groups = os.path.join(d, "g.pg.parquet")
+            pq.write_table(pa.table({
+                "pg_accessions": [["sp|P1|A_HUMAN"], ["sp|P3|C_HUMAN"], ["sp|P4|D_HUMAN"], ["sp|P5|E_HUMAN"]],
+                "global_qvalue": [0.001, 0.01, 0.02, 0.001],
+                "pg_qvalue": pa.array([None] * 4, pa.float64()),
+                "is_decoy": [False, False, False, True],
+            }), groups)
+            out = os.path.join(d, "o.tsv")
+            args = ["--mbr", mbr, "--quant-dir", d, "--module", "qe", "--protein-groups", groups, "-o", out]
+            self.assertEqual(conv.main(args), 0)
+            self.assertEqual([r["Sequence"] for r in read_tsv(out)], ["AAAK", "CCCK"])
+            conv.main(args + ["--protein-fdr", "0.02"])
+            self.assertEqual([r["Sequence"] for r in read_tsv(out)], ["AAAK", "CCCK", "DDDK"])
+            with self.assertRaises(SystemExit):
+                conv.main(args + ["--protein-fdr", "0.0001"])
+
     def test_wrong_module_is_an_error(self):
         with tempfile.TemporaryDirectory() as d:
             mbr = os.path.join(d, "pb.mbr.parquet")

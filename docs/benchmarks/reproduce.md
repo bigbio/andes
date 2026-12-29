@@ -11,12 +11,67 @@ DATA=~/andes-bench                            # ~10 GB for these three
 cd docs/benchmarks/reproduce
 ./build_databases.sh "$DATA"                  # UniProt download, ~1 min; prints the UPS1 T/E factor
 ./fetch_spectra.sh   "$DATA" astral tmt ups1  # 4.8 GB from PRIDE
-./run.sh             "$DATA" astral tmt ups1  # search + Percolator; prints wall, PSMs, entrapment hits
+./run.sh             "$DATA" astral tmt ups1  # search, Percolator, protein inference; prints wall, PSMs, entrapment hits, protein groups
 ```
 
 `run.sh` uses 8 threads and Percolator 3.7.1 `--seed 42 -Y` with the modification lists it names; UniProt is
 versioned and the original HYE FASTA is gone, so counts differ slightly (the scripts print a sha256
 for each input).
+
+## Comet (commands)
+
+Comet 2025.01 on the same databases, with the parameter file of each set in [`configs/`](configs/)
+(`comet-astral`, `comet-tmt`, `comet-ups1`, `comet-phospho`, `comet-timstof`); `database_name` is
+`database.fasta` in the working directory.
+
+```bash
+comet -Pconfigs/comet-ups1.params -Ncomet run.mzML                  # comet.pin, reversed DECOY_ decoys
+docker run --rm -v "$PWD":/r quay.io/biocontainers/percolator:3.7.1--h3b5f4bd_2 percolator \
+      --seed 42 -Y --results-psms /r/comet.t.psms --decoy-results-psms /r/comet.d.psms /r/comet.pin
+andes inference --psms comet.t.psms --decoy-psms comet.d.psms --database database.fasta \
+      --decoy-prefix DECOY_ --variable-mods "Oxidation (M)" --protein-fdr 0.01 -o comet   # comet.pg.parquet
+```
+
+`--fixed-mods` and `--variable-mods` name the modifications of the search. The parameter files set
+`max_duplicate_proteins = -1`: Comet's default of 10 cuts the protein list of a shared peptide.
+
+## Entrapment shuffles and the error of protein groups
+
+`run.sh` searches UPS1 against the natural *E. coli* entrapment. The shuffle rows, and every protein-group
+FDP, come from databases of this script; repeat the search, Percolator and `andes inference` on each one:
+
+```bash
+python3 docs/benchmarks/build_shuffled_entrap.py --seed 1 "$DATA"/databases/yeast.fasta shuffle1.fasta   # prints T/E
+python3 docs/benchmarks/paired_fdp.py andes ups1.pg.parquet shuffle1.fasta   # groups at 1%, entrapment groups, FDP
+```
+
+## TMT protein groups against FragPipe
+
+PXD007683 (11 SPS-MS3 fractions, shuffle seeds 1, 2 and 3) and PXD014750 (six hrMS2 files, shuffle seeds 1 and
+2), human and yeast reviewed proteins plus the shuffle. `--tmt-level` is 3 for PXD007683 and 2 for PXD014750.
+
+```bash
+andes --spectrum f1.raw ... --database shuffle1.fasta \
+      --fixed-mods "Carbamidomethyl (C), TMT6plex (K), TMT6plex (N-term)" --variable-mods "Oxidation (M)" \
+      --max-mods 2 --max-missed-cleavages 2 --precursor-tol 20ppm --protocol TMT \
+      --rescore --predict rt,ms2 --protein-fdr 0.01 \
+      --tmt tmt11 --tmt-level 3 --tmt-correction lot.txt --threads 16 --output-tsv run.tsv
+python3 docs/benchmarks/paired_fdp.py andes run.protein_groups.tsv shuffle1.fasta
+
+fragpipe --headless --workflow run.workflow --manifest run.manifest --workdir out --threads 16 --ram 60
+python3 docs/benchmarks/paired_fdp.py fragpipe out/plex1/protein.tsv shuffle1.fasta
+```
+
+FragPipe 21.1 with MSFragger 4.2, IonQuant 1.10.12, Philosopher 5.1.0 and MSBooster 1.3.9. `run.workflow` is
+its own `TMT10-MS3` (PXD007683) or `TMT10` (PXD014750) workflow with these changes:
+
+- the database is the one above with reversed `rev_` decoys appended, and U written as C;
+- TMT (229.16293) on the peptide N-terminus is fixed, not variable; protein N-terminal acetylation is off, and
+  so is TMT on S in `TMT10`;
+- `tmtintegrator.channel_num=TMT-11`.
+
+The manifest gives every file the data type `DDA`; the DDA+ rows change that to `DDA+` and nothing else. The
+known-ratio comparison ran the same workflow with `msbooster.run-msbooster=false`.
 
 ## Phospho (commands)
 
@@ -82,6 +137,9 @@ Percolator results (one `--psms`/`--decoy-psms` per run), extracts each run and 
 (the default `--quant-fdr` is 0.01, plus the 0.05 run in `pb05/`), and writes the ProteoBench
 "Custom" table with `proteobench/andes_to_proteobench.py --column quantity_normalized`. It needs
 python3 with pyarrow and prints the same provenance line as `run.sh`.
+
+For the protein filter it concatenates the PINs of the six runs, rescores them once (`andes rescore`),
+runs `andes inference` and gives the groups at 1% protein FDR to the converter (`--protein-groups`).
 
 Score with `proteobench` 0.18.6 (`DDAQuantIonModuleQExactive` or `DDAQuantIonAstralModule`
 `.benchmarking(custom_input.tsv, "Custom", ...)`).

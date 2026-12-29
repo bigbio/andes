@@ -555,3 +555,80 @@ fn a_psm_is_ranked_among_the_rows_of_its_own_precursor() {
     let only_first = ["A/s_1_1_0"].into_iter().collect();
     assert!(rank::lower_ranked(&pin, &only_first).unwrap().is_empty());
 }
+
+#[test]
+fn the_rank_is_read_after_the_scan_number_when_spectra_share_run_scan_and_mass() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join("x.pin");
+    let row = |id: &str| format!("{id}\t1\t100\t500.0\t1.0\tA\tK.AAK.R\tP\n");
+    let text = "SpecId\tLabel\tScanNr\tExpMass\tCalcMass\tFileName\tPeptide\tProteins\n".to_string()
+        + &row("A/s_100_1")
+        + &row("A/t_100_1_0")
+        + &row("A/t_100_2_1");
+    std::fs::write(&pin, text).unwrap();
+    let kept = ["A/s_100_1", "A/t_100_2_1"].into_iter().collect();
+    let lower = rank::lower_ranked(&pin, &kept).unwrap();
+    assert_eq!(lower, HashSet::from(["A/t_100_2_1".to_string()]));
+}
+
+/// Writes results of runs A and B beside a PIN: 200 first-ranked targets in each, one lower-ranked
+/// target in each, and a lower-ranked decoy above it in B only.
+fn two_ranked_runs(dir: &Path) -> PathBuf {
+    let pin = dir.join("x.pin");
+    let paths = result_paths(&pin);
+    let header = "PSMId\tfilename\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds\n";
+    let mut pin_text =
+        "SpecId\tLabel\tScanNr\tExpMass\tCalcMass\tFileName\tPeptide\tProteins\n".to_string();
+    let (mut target, mut decoy) = (header.to_string(), header.to_string());
+    for run in ["A", "B"] {
+        let first = (0..200).map(|i| (1, 10.0 + i as f64, false));
+        let lower = [(2, 8.0, false), (2, 9.0, true)];
+        for (scan, (rank, score, is_decoy)) in first.chain(lower).enumerate() {
+            if is_decoy && run == "A" {
+                continue;
+            }
+            for r in [1, 2] {
+                pin_text.push_str(&format!(
+                    "{run}/s_{scan}_{r}_{}\t1\t{scan}\t500.0\t500.0\t{run}\tK.AAK.R\tP\n",
+                    r - 1
+                ));
+            }
+            let out = if is_decoy { &mut decoy } else { &mut target };
+            out.push_str(&format!(
+                "{run}/s_{scan}_{rank}_{}\t{run}\t{score}\t0.001\t0.001\tK.AAK.R\tP\n",
+                rank - 1
+            ));
+        }
+    }
+    std::fs::write(&pin, pin_text).unwrap();
+    std::fs::write(&paths.target, target).unwrap();
+    std::fs::write(&paths.decoy, decoy).unwrap();
+    pin
+}
+
+#[test]
+fn lower_ranked_psms_are_estimated_within_their_own_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = two_ranked_runs(dir.path());
+    let text = std::fs::read_to_string(result_paths(&pin).target).unwrap();
+    let mut targets = parse_psm_results(&text).unwrap();
+    let summary = apply_group_q(&pin, &mut targets, QGroups::RunAndRank).unwrap().unwrap();
+    assert!(summary.contains("2 runs"), "{summary}");
+    assert_eq!(targets["A/s_0_1_0"].q_value, 1.0 / 200.0);
+    assert_eq!(targets["B/s_0_1_0"].q_value, 1.0 / 200.0);
+    assert_eq!(targets["A/s_200_2_1"].q_value, 1.0);
+    let decoys = std::fs::read_to_string(result_paths(&pin).decoy).unwrap();
+    assert_eq!(parse_psm_results(&decoys).unwrap()["B/s_201_2_1"].q_value, 1.0);
+}
+
+#[test]
+fn a_pin_without_the_rank_columns_leaves_the_per_run_q_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = two_ranked_runs(dir.path());
+    std::fs::write(&pin, "SpecId\tLabel\nx\t1\n").unwrap();
+    let text = std::fs::read_to_string(result_paths(&pin).target).unwrap();
+    let mut targets = parse_psm_results(&text).unwrap();
+    let summary = apply_group_q(&pin, &mut targets, QGroups::RunAndRank).unwrap().unwrap();
+    assert!(!summary.contains("own estimate"), "{summary}");
+    assert_eq!(targets["A/s_200_2_1"].q_value, 1.0 / 201.0);
+}

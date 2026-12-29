@@ -493,7 +493,10 @@ pub fn apply_group_q(
         QGroups::Run => HashSet::new(),
         QGroups::RunAndRank => {
             let kept = runs.values().flatten().map(|r| r.0.as_str()).collect();
-            rank::lower_ranked(pin, &kept)?
+            rank::lower_ranked(pin, &kept).unwrap_or_else(|e| {
+                log::warn!("the search ranks cannot be read from the PIN ({e}); PSMs of all ranks share their run's q-values");
+                HashSet::new()
+            })
         }
     };
     if runs.len() < 2 && lower.is_empty() {
@@ -527,7 +530,7 @@ pub fn apply_group_q(
             replaced += 1;
         }
     }
-    let ranks = if lower.is_empty() {
+    let ranks = if lower.is_empty() || target_q.is_empty() {
         String::new()
     } else {
         let low: Vec<f64> = targets
@@ -542,8 +545,9 @@ pub fn apply_group_q(
         )
     };
     Ok(Some(format!(
-        "Percolator: per-run q-values (target-decoy competition per run on the pooled scores, {} runs): {replaced} of {} target PSMs re-estimated{ranks}{note}",
+        "Percolator: per-run q-values (target-decoy competition per run on the pooled scores, {} run{}): {replaced} of {} target PSMs re-estimated{ranks}{note}",
         runs.len(),
+        if runs.len() == 1 { "" } else { "s" },
         targets.len(),
     )))
 }

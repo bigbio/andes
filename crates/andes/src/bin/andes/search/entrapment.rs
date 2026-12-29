@@ -18,13 +18,16 @@ struct OwnedLevel {
     r: f64,
     rows: Vec<Discovery>,
     curve: Vec<Estimate>,
+    at_q: Estimate,
 }
 
 impl OwnedLevel {
-    fn new(name: &'static str, r: f64, rows: Vec<Discovery>) -> Self {
+    fn new(name: &'static str, r: f64, rows: Vec<Discovery>, q: f64) -> Self {
+        let accepted = entrapment::best_per_key_at(rows.iter().cloned(), q);
         let mut rows = entrapment::best_per_key(rows);
         let curve = entrapment::curve(&mut rows, r);
         Self {
+            at_q: entrapment::at_q(&accepted, &curve, q),
             name,
             r,
             rows,
@@ -118,6 +121,7 @@ pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
         });
     }
     let r = lookup.ratio();
+    let q = cli.psm_fdr();
     let mut levels = vec![
         OwnedLevel::new(
             if precursor_pin {
@@ -127,9 +131,10 @@ pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
             },
             r,
             psms,
+            q,
         ),
-        OwnedLevel::new("precursor_at_psm_q", r, precursors),
-        OwnedLevel::new("peptide_at_psm_q", r, peptides),
+        OwnedLevel::new("precursor_at_psm_q", r, precursors, q),
+        OwnedLevel::new("peptide_at_psm_q", r, peptides, q),
     ];
     if let Some(groups) = groups {
         let proteins = index
@@ -164,6 +169,7 @@ pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
             "protein_group",
             entrapment_count as f64 / target_count.max(1) as f64,
             rows,
+            q,
         ));
     }
     let path = base.with_extension("entrapment.parquet");
@@ -178,7 +184,6 @@ pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
         .collect();
     entrapment::write_curve(&path, &borrowed, cli.entrapment_seed)?;
     log::info!(target: "output", "Wrote entrapment diagnostics: {}", path.display());
-    let q = cli.psm_fdr();
     let mut summary = format!("Entrapment  experimental q-only diagnostics at q <= {q}\n");
     if !shared.is_empty() {
         summary.push_str(&format!(
@@ -187,7 +192,7 @@ pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
         ));
     }
     for level in &levels {
-        let e = entrapment::at_q(&level.rows, &level.curve, q);
+        let e = &level.at_q;
         summary.push_str(&format!(
             "  {}: targets {}  entrapment {}  r {:.3}\n\
              \x20 FDP lower {:.3}%  combined {:.3}%  paired {:.3}%\n",

@@ -147,11 +147,26 @@ pub fn curve(rows: &mut [Discovery], r: f64) -> Vec<Estimate> {
 /// entrapment, then lexicographic pair key), in key order: a peptide, a precursor or a group
 /// is ranked by its best PSM.
 pub fn best_per_key(rows: impl IntoIterator<Item = Discovery>) -> Vec<Discovery> {
+    best_by(rows, |_| true)
+}
+
+/// Like [`best_per_key`], but a discovery at a q-value of at most `q` goes before those above it:
+/// q-values of separate PSM groups need not fall as the score rises, so the best-scoring PSM of a
+/// peptide can be rejected while another one is accepted. The rows for [`at_q`].
+pub fn best_per_key_at(rows: impl IntoIterator<Item = Discovery>, q: f64) -> Vec<Discovery> {
+    best_by(rows, |d| d.q_value <= q)
+}
+
+fn best_by(
+    rows: impl IntoIterator<Item = Discovery>,
+    first: impl Fn(&Discovery) -> bool,
+) -> Vec<Discovery> {
     let mut best: std::collections::BTreeMap<String, Discovery> = Default::default();
     for d in rows {
         let better = best.get(&d.key).is_none_or(|b| {
-            d.score
-                .total_cmp(&b.score)
+            first(&d)
+                .cmp(&first(b))
+                .then(d.score.total_cmp(&b.score))
                 .then(b.q_value.total_cmp(&d.q_value))
                 .then(b.entrapment.cmp(&d.entrapment))
                 .then_with(|| b.pair.cmp(&d.pair))

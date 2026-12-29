@@ -220,3 +220,21 @@ fn repeated_entrapment_pairs_remain_ambiguous_even_without_observed_targets() {
     assert!(c.iter().all(|estimate| estimate.paired.is_nan()));
     assert!(at_q(&rows, &c, 0.01).paired.is_nan());
 }
+
+#[test]
+fn at_q_counts_a_peptide_whose_accepted_psm_scores_below_a_rejected_one() {
+    let q = |x: Discovery, q_value: f64| Discovery { q_value, ..x };
+    let rows = [
+        q(d("AAK", Some("AAK"), false, 9.0), 0.4),
+        q(d("AAK", Some("AAK"), false, 7.0), 0.005),
+        q(d("CCK", Some("CCK"), false, 5.0), 0.3),
+        q(d("CCK", Some("CCK"), false, 4.0), 0.5),
+    ];
+    let best = best_per_key_at(rows.clone(), 0.01);
+    let scores: Vec<f64> = best.iter().map(|r| r.score).collect();
+    assert_eq!(scores, vec![7.0, 5.0]);
+    let mut ranked = best_per_key(rows);
+    let curve = curve(&mut ranked, 1.0);
+    assert_eq!(at_q(&ranked, &curve, 0.01).targets, 0);
+    assert_eq!(at_q(&best, &curve, 0.01).targets, 1);
+}

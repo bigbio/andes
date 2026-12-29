@@ -4,11 +4,12 @@ use super::artifacts::scan_scores;
 use super::collect::{QuantCollector, RunCapture, RunScans};
 use super::hits::{select_hits, select_table_rows, Hit};
 use super::scans::{
-    check_unique_stems, check_unique_xl_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
+    check_unique_stems, check_unique_xl_stems, covers_reporters, foreign_signal, next_survey,
+    peptide_ion_current, survey_scan,
 };
 use super::settings::QuantSettings;
 use crate::cli::Cli;
-use model::scan::{Ms1Scan, ScanContext};
+use model::scan::{Ms1Scan, ProductScan, ScanContext};
 use model::Tolerance;
 use quant::isobaric::Plex;
 use quant::lfq::LfqParams;
@@ -634,6 +635,91 @@ fn an_accepted_reporter_transfer_carries_the_purity_and_signal_to_noise_of_its_s
         assert_eq!(score(r, "explained_ion_current"), None);
         assert_eq!(score(r, "quant_weight"), None);
     }
+}
+
+#[test]
+fn an_ms3_scan_keeps_the_peaks_of_its_ms2_inside_its_windows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = settings(false, None);
+    s.plex = Some(Plex::Tmt11);
+    s.tmt_level = 3;
+    s.scratch_dir = tmp.path().to_path_buf();
+    let mut c = QuantCollector::new(s);
+    let (_, spectra, _) = one_spectrum(vec![]);
+    for (title, first) in [("a:scan=1", 400.0), ("a:scan=3", 500.0)] {
+        let mut spec = spectra[0].clone();
+        spec.title = title.into();
+        spec.peaks = vec![(first, 5.0), (first + 1.5, 7.0), (900.0, 9.0)];
+        c.on_spectrum(&spec);
+    }
+    let ms3 = |parent: &str, windows: Vec<(f64, f64)>| ProductScan {
+        id: format!("ms3 of {parent}"),
+        ms_level: 3,
+        parent_id: Some(parent.into()),
+        peaks: vec![(126.127726, 10.0)],
+        windows,
+        ..ProductScan::default()
+    };
+    let scans = RunScans {
+        ms3: vec![
+            ms3("scan=1", vec![(399.0, 401.0), (899.0, 901.0)]),
+            ms3("scan=3", vec![]),
+        ],
+        ..RunScans::default()
+    };
+    c.finish_file(Path::new("/in/a.mzML"), Some("a:"), scans, 2)
+        .unwrap();
+    let kept = |id: &str| c.runs[0].ms3_reporters[id].isolated.clone();
+    assert_eq!(kept("scan=1"), [(400.0, 5.0), (900.0, 9.0)]);
+    assert!(kept("scan=3").is_empty());
+}
+
+#[test]
+fn the_foreign_share_of_an_ms3_scan_counts_tagged_fragments_as_its_own() {
+    let tag: &'static model::Modification = Box::leak(Box::new(model::Modification {
+        name: "TMT6plex".into(),
+        mass_delta: 229.162932,
+        residue: model::modification::ResidueSpec::Wildcard,
+        location: model::modification::ModLocation::NTerm,
+        fixed: true,
+        accession: Some("UNIMOD:737".into()),
+        neutral_losses: Vec::new(),
+        loss_class: 0,
+        annotated_site_mass: None,
+        blocks_cleavage: false,
+        diagnostic_ions: Vec::new(),
+        parts: Vec::new(),
+    }));
+    let mut residues: Vec<model::AminoAcid> = b"PEPTIDER"
+        .iter()
+        .map(|&r| model::AminoAcid::standard(r).unwrap())
+        .collect();
+    residues[0].mod_ = Some(tag);
+    let peptide = model::Peptide::new(residues, b'K', b'S');
+    let ions = scoring_crate::psm::ions::predict_by_ions(&peptide, 1..=1);
+    let mz = |kind, position| {
+        let found = ions
+            .iter()
+            .find(|i| i.kind == kind && i.position == position);
+        found.unwrap().mz
+    };
+    let b3 = mz(scoring_crate::psm::ions::IonKind::B, 3);
+    let y4 = mz(scoring_crate::psm::ions::IonKind::Y, 4);
+    let peaks = [(b3, 30.0), (y4, 1000.0), (450.123, 10.0)];
+    let share = |p: &model::Peptide| foreign_signal(p, 2, &peaks, model::Tolerance::Ppm(20.0));
+    assert_eq!(share(&peptide), Some(0.25));
+    let mut bare = peptide.residues.clone();
+    bare[0].mod_ = None;
+    assert_eq!(
+        foreign_signal(
+            &model::Peptide::new(bare, b'K', b'S'),
+            2,
+            &[(y4, 1000.0), (450.123, 10.0)],
+            model::Tolerance::Ppm(20.0)
+        ),
+        Some(1.0),
+        "without a tag no fragment yields reporters"
+    );
 }
 
 #[test]

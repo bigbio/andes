@@ -1124,15 +1124,18 @@ mod tests {
             raw: vec![100.0; 6],
             corrected: vec![100.0; 6],
             sn: None,
-            interference: None,
+            interference: Some(0.25),
             unmixed: None,
             transfer: None,
         };
         output::write_tmt_parquet(&path, Plex::Tmt6, &[row], false, None).unwrap();
-        assert_eq!(read_run_table(&path).unwrap().rows[0].explained, Some(0.5));
-        rewrite_without(&path, &["explained_ion_current"]);
-        let earlier = &read_run_table(&path).unwrap().rows[0];
-        assert_eq!((earlier.purity, earlier.explained), (Some(0.75), None));
+        let measures = |path: &Path| {
+            let row = &read_run_table(path).unwrap().rows[0];
+            (row.purity, row.explained, row.interference)
+        };
+        assert_eq!(measures(&path), (Some(0.75), Some(0.5), Some(0.25)));
+        rewrite_without(&path, &["explained_ion_current", "interference"]);
+        assert_eq!(measures(&path), (Some(0.75), None, None));
     }
 
     fn pooled(entries: &[(&str, f64, f64)]) -> HashMap<u128, Pooled> {

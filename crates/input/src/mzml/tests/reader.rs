@@ -846,17 +846,34 @@ fn product_scan_capture_links_ms3_to_its_ms2_and_hides_it() {
                 <cvParam accession="MS:1000016" name="scan start time" value="2.0"
                          unitAccession="UO:0000031" unitName="minute"/>
               </scan></scanList>
-              <precursorList count="2">
+              <precursorList count="3">
                 <precursor spectrumRef="controllerType=0 controllerNumber=1 scan=10">
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z" value="500.5"/>
+                    <cvParam accession="MS:1000828" name="isolation window lower offset" value="1"/>
+                    <cvParam accession="MS:1000829" name="isolation window upper offset" value="1.5"/>
+                  </isolationWindow>
                   <selectedIonList count="1"><selectedIon>
                     <cvParam accession="MS:1000744" name="selected ion m/z" value="500.5"/>
                   </selectedIon></selectedIonList>
                   <activation><cvParam accession="MS:1000422" name="HCD" value=""/></activation>
                 </precursor>
                 <precursor spectrumRef="controllerType=0 controllerNumber=1 scan=10">
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z" value="612.25"/>
+                    <cvParam accession="MS:1000828" name="isolation window lower offset" value="1"/>
+                    <cvParam accession="MS:1000829" name="isolation window upper offset" value="1"/>
+                  </isolationWindow>
                   <selectedIonList count="1"><selectedIon>
                     <cvParam accession="MS:1000744" name="selected ion m/z" value="612.2"/>
                   </selectedIon></selectedIonList>
+                </precursor>
+                <precursor spectrumRef="controllerType=0 controllerNumber=1 scan=9">
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z" value="350"/>
+                    <cvParam accession="MS:1000828" name="isolation window lower offset" value="1"/>
+                    <cvParam accession="MS:1000829" name="isolation window upper offset" value="1"/>
+                  </isolationWindow>
                 </precursor>
               </precursorList>
               <binaryDataArrayList count="2">{mzb}{intb}</binaryDataArrayList>
@@ -894,6 +911,11 @@ fn product_scan_capture_links_ms3_to_its_ms2_and_hides_it() {
     );
     assert_eq!(p.peaks.len(), 2);
     assert_eq!(p.peaks[1], (127.1248, 2000.0));
+    assert_eq!(
+        p.windows,
+        [(499.5, 502.0), (611.25, 613.25)],
+        "the windows on the parent scan, not the one its precursor was isolated with"
+    );
 }
 
 #[test]

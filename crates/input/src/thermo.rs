@@ -1019,6 +1019,43 @@ mod tests {
     }
 
     #[test]
+    fn the_windows_of_an_ms3_scan_are_its_sps_masses_with_the_width_of_its_isolation() {
+        let trailers = |pairs: &[(&str, &str)]| -> Vec<Trailer> {
+            pairs
+                .iter()
+                .map(|&(label, value)| Trailer {
+                    label: label.into(),
+                    value: value.into(),
+                })
+                .collect()
+        };
+        let isolation = Some((413.5, 1.0, 1.5));
+        assert_eq!(
+            fragment_windows(
+                isolation,
+                &trailers(&[
+                    ("Master Scan Number", "12"),
+                    ("SPS Masses", "413.5,500.25"),
+                    ("SPS Masses Continued", "611.75, 0.00,"),
+                ])
+            ),
+            [(412.5, 415.0), (499.25, 501.75), (610.75, 613.25)]
+        );
+        assert_eq!(
+            fragment_windows(
+                isolation,
+                &trailers(&[("SPS Mass 1", "413.5"), ("SPS Mass 2", "500.25"), ("SPS Mass 3", "0.0")])
+            ),
+            [(412.5, 415.0), (499.25, 501.75)]
+        );
+        assert_eq!(fragment_windows(isolation, &[]), [(412.5, 415.0)]);
+        assert_eq!(
+            fragment_windows(None, &trailers(&[("SPS Mass 1", "413.5")])),
+            Vec::<(f64, f64)>::new()
+        );
+    }
+
+    #[test]
     fn dissociation_maps_to_activation() {
         assert_eq!(
             map_dissociation(Dissociation(1)),

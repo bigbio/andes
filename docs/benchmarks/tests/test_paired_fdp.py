@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the paired entrapment estimator (../paired_fdp.py).
 
-Standard library only, no network:  python3 -I docs/benchmarks/tests/test_paired_fdp.py
+The Parquet test needs pyarrow and is skipped without it. No network:  python3 -I docs/benchmarks/tests/test_paired_fdp.py
 """
 import os
 import sys
@@ -10,6 +10,12 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import paired_fdp as pf  # noqa: E402
+
+try:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+except ImportError:
+    pa = None
 
 KNOWN = set("ABCD")
 
@@ -47,6 +53,20 @@ class Paired(unittest.TestCase):
             self.assertEqual(pf.andes_groups(f.name), [(["A", "B"], 5.5)])
         finally:
             os.unlink(f.name)
+
+    @unittest.skipIf(pa is None, "pyarrow is not installed")
+    def test_andes_parquet_groups_of_several_runs_are_cut_at_the_dataset_q_value(self):
+        table = pa.table({
+            "pg_accessions": [["A", "B"], ["C"], ["D"], ["XXX_C"]],
+            "additional_scores": [[{"score_name": "s", "score_value": v}] for v in (5.5, 4.0, 3.0, 2.0)],
+            "is_decoy": [False, False, False, True],
+            "global_qvalue": [0.005, 0.02, None, 0.001],
+            "pg_qvalue": pa.array([None] * 4, pa.float64()),
+        })
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "x.pg.parquet")
+            pq.write_table(table, path)
+            self.assertEqual(pf.andes_groups(path), [(["A", "B"], 5.5)])
 
     def test_fragpipe_groups_take_the_indistinguishable_proteins(self):
         with tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False) as f:

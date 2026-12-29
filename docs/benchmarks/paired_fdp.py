@@ -18,7 +18,7 @@ ESTIMATOR (paired, k = 1; Wen et al., Nat. Methods 2025, doi:10.1038/s41592-025-
   higher.
 
 INPUT
-  andes: the cut is a group q-value of 0.01, applied here; run with `--protein-fdr` 0.01 or more.
+  andes: the cut is a group q-value of 0.01 over all runs (`global_qvalue` in Parquet), applied here; run with `--protein-fdr` 0.01 or more.
   FragPipe: `protein.tsv` holds the groups its own filter accepted; the score is the protein
   probability, then the probability of the top peptide.
 """
@@ -72,7 +72,7 @@ def andes_groups(path):
     import pyarrow.parquet as pq
     return [(r["pg_accessions"], r["additional_scores"][0]["score_value"])
             for r in pq.read_table(path).to_pylist()
-            if not r["is_decoy"] and r["pg_qvalue"] <= FDR]
+            if not r["is_decoy"] and r["global_qvalue"] is not None and r["global_qvalue"] <= FDR]
 
 
 def fragpipe_groups(path):

@@ -80,6 +80,7 @@ pub struct TmtRow {
     pub quant_scan_id: String,
     pub quant_ms_level: u8,
     pub purity: Option<f32>,
+    pub explained: Option<f32>,
     pub raw: Vec<f32>,
     pub corrected: Vec<f32>,
     pub sn: Option<Vec<f32>>,
@@ -132,7 +133,7 @@ pub struct LfqRow {
 
 const TMT_TABLE: TableVersion = TableVersion {
     key: "andes.tmt.schema",
-    version: "2.0",
+    version: "2.2",
     major: 2,
     what: "isobaric quantification table",
 };
@@ -202,6 +203,7 @@ fn tmt_schema(plex: Plex, corrected: bool, unmixed: bool, mbr: bool) -> Schema {
         Field::new("psm_q_value", DataType::Float64, true),
         Field::new("psm_pep", DataType::Float64, true),
         Field::new("purity", DataType::Float32, true),
+        Field::new("explained_ion_current", DataType::Float32, true),
     ];
     for c in plex.channels() {
         fields.push(Field::new(
@@ -267,6 +269,7 @@ fn tmt_batch(
     let mut q = Float64Builder::new();
     let mut pep = Float64Builder::new();
     let mut purity = Float32Builder::new();
+    let mut explained_current = Float32Builder::new();
     let mut shown: Vec<Float32Builder> = (0..n_channels).map(|_| Float32Builder::new()).collect();
     let mut raw: Vec<Float32Builder> = (0..n_channels).map(|_| Float32Builder::new()).collect();
     let mut sum = Float32Builder::new();
@@ -315,6 +318,7 @@ fn tmt_batch(
         q.append_option(id.q_value);
         pep.append_option(id.pep);
         purity.append_option(r.purity);
+        explained_current.append_option(r.explained);
         let values = if corrected { &r.corrected } else { &r.raw };
         for (b, &v) in shown.iter_mut().zip(values) {
             b.append_value(v);
@@ -367,6 +371,7 @@ fn tmt_batch(
         Arc::new(q.finish()),
         Arc::new(pep.finish()),
         Arc::new(purity.finish()),
+        Arc::new(explained_current.finish()),
     ];
     cols.extend(shown.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
     if corrected {
@@ -453,7 +458,7 @@ fn write_tmt(
     write_table(
         path,
         &TMT_TABLE,
-        if mbr { "2.1" } else { TMT_TABLE.version },
+        if mbr { "2.3" } else { TMT_TABLE.version },
         schema.clone(),
         batches,
         &meta,

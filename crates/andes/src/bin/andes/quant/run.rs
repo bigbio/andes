@@ -373,6 +373,7 @@ fn quantify_tmt(
                 quant_scan_id,
                 quant_ms_level: s.tmt_level,
                 purity,
+                explained: Some(hit.psm.features.explained_ion_current_ratio),
                 raw,
                 corrected,
                 sn,
@@ -660,6 +661,7 @@ fn transfer_row(t: &TransferRow, file_idx: usize, quant_ms_level: u8) -> TmtRow 
         quant_scan_id: t.native_id.clone(),
         quant_ms_level,
         purity: None,
+        explained: None,
         raw: t.raw.clone(),
         corrected: t.corrected.clone(),
         sn: None,
@@ -728,8 +730,12 @@ fn tmt_records(
                 })
                 .collect();
         }
-        rec.additional_scores
-            .extend(scan_scores(r.purity, r.sn_sum(), r.interference));
+        rec.additional_scores.extend(scan_scores(
+            r.purity,
+            r.explained,
+            r.sn_sum(),
+            r.interference,
+        ));
         rec.cv_params
             .push(("quant_scan".into(), r.quant_scan_id.clone()));
         rec.cv_params

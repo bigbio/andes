@@ -2,7 +2,7 @@
 //!
 //! Each run is searched on its own with `--tmt` and without rescoring, so its
 //! `<stem>.tmt.parquet` holds every rank-1 target PSM with its reporter ions and what was
-//! measured of the scan (purity, summed S/N, interference).
+//! measured of the scan (purity, explained ion current, summed S/N, interference).
 //! The runs' PINs are rescored together (one Percolator run over every run gives one score
 //! scale and one FDR), and `andes quant finalize --quant-dir <dir>` on the directory of the
 //! per-run tables then:
@@ -86,6 +86,7 @@ pub(crate) struct RunRow {
     pub proteins: String,
     pub q_value: Option<f64>,
     pub purity: Option<f32>,
+    pub explained: Option<f32>,
     pub intensities: Vec<f32>,
     pub raw: Option<Vec<f32>>,
     pub intensity_sum: f32,
@@ -114,6 +115,18 @@ fn col<'a, T: 'static>(b: &'a RecordBatch, name: &str, path: &Path) -> Result<&'
             b.column(i).data_type()
         )
     })
+}
+
+/// A column that a minor version added; `None` in a table of an earlier one.
+fn added_col<'a, T: 'static>(
+    b: &'a RecordBatch,
+    name: &str,
+    path: &Path,
+) -> Result<Option<&'a T>, String> {
+    match b.column_by_name(name) {
+        Some(_) => col(b, name, path).map(Some),
+        None => Ok(None),
+    }
 }
 
 fn opt_f32(a: &Float32Array, i: usize) -> Option<f32> {
@@ -172,6 +185,7 @@ pub(crate) fn read_run_table(path: &Path) -> Result<RunTable, String> {
         let proteins = col::<StringArray>(b, "proteins", path)?;
         let q = col::<Float64Array>(b, "psm_q_value", path)?;
         let purity = col::<Float32Array>(b, "purity", path)?;
+        let explained = added_col::<Float32Array>(b, "explained_ion_current", path)?;
         let shown = block("")?;
         let raw = if corrected {
             block("raw_")?
@@ -202,6 +216,7 @@ pub(crate) fn read_run_table(path: &Path) -> Result<RunTable, String> {
                 proteins: proteins.value(i).to_string(),
                 q_value: opt_f64(q, i),
                 purity: opt_f32(purity, i),
+                explained: explained.and_then(|a| opt_f32(a, i)),
                 intensities: shown.iter().map(|a| a.value(i)).collect(),
                 raw: corrected.then(|| raw.iter().map(|a| a.value(i)).collect()),
                 intensity_sum: sum.value(i),
@@ -535,6 +550,7 @@ pub(crate) fn study_rows(
             psm_pep: p.pep,
             psm_score: p.score,
             purity: r.purity,
+            explained: r.explained,
             intensities: r.intensities,
             raw: r.raw,
             intensity_sum: r.intensity_sum,
@@ -595,6 +611,7 @@ pub(crate) fn feature_record(
         additional_scores: std::iter::once(("psm_q_value".to_string(), r.psm_q_value, false))
             .chain(crate::quant::run::scan_scores(
                 r.purity,
+                r.explained,
                 r.sn_sum,
                 r.interference,
             ))
@@ -1042,6 +1059,7 @@ mod tests {
             proteins: "sp|P1|A".into(),
             q_value: None,
             purity: Some(0.8),
+            explained: Some(0.5),
             intensities: vec![1.0; 6],
             raw: None,
             intensity_sum: 6.0,

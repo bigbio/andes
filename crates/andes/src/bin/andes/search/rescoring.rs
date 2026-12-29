@@ -159,7 +159,7 @@ pub(super) fn rescore_pin(
         if let Some(t) = dia_pass2.take() {
             let rescore = |pin: &Path| -> Result<crate::dia::score::Rescored, String> {
                 let (targets, decoy_ids) =
-                    output::run_percolator_with_decoys(&memory, pin, &extra)
+                    output::run_percolator_with_decoys(&memory, pin, &extra, output::QGroups::Run)
                         .map_err(|e| format!("{e}"))?;
                 let path = output::decoy_results_path(pin);
                 let text = std::fs::read_to_string(&path)
@@ -264,8 +264,13 @@ fn rescore_pass1(
     memory: &output::MemLimit,
     extra: &[String],
 ) -> Result<Pass1, String> {
+    let groups = if cli.dia {
+        output::QGroups::Run
+    } else {
+        output::QGroups::RunAndRank
+    };
     let (mut map, mut decoys) =
-        output::run_percolator_with_decoys(memory, pin, extra).map_err(|e| format!("{e}"))?;
+        output::run_percolator_with_decoys(memory, pin, extra, groups).map_err(|e| format!("{e}"))?;
     crate::memory::mark_stage("rescoring");
     if cli.dia
         && crate::dia::refine_rt(pin, spectra, &|id: &str| {
@@ -273,7 +278,7 @@ fn rescore_pass1(
         })?
     {
         (map, decoys) =
-            output::run_percolator_with_decoys(memory, pin, extra).map_err(|e| format!("{e}"))?;
+            output::run_percolator_with_decoys(memory, pin, extra, groups).map_err(|e| format!("{e}"))?;
         crate::memory::mark_stage("rescoring after the RT refit");
     }
     let path = output::decoy_results_path(pin);

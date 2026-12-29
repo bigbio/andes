@@ -1,4 +1,5 @@
 pub(crate) mod enzyme;
+mod rank;
 mod results;
 
 pub use results::read_psm_results;
@@ -279,9 +280,10 @@ pub fn run_percolator_with_decoys(
     memory: &rescore::MemLimit,
     pin: &Path,
     extra_args: &[String],
+    groups: QGroups,
 ) -> Result<(HashMap<String, PercolatorPsm>, HashSet<String>), PercolatorError> {
     let mut targets = run_percolator_pooled(memory, pin, extra_args)?;
-    if let Some(summary) = apply_per_run_q(pin, &mut targets)? {
+    if let Some(summary) = apply_group_q(pin, &mut targets, groups)? {
         log::info!("{summary}");
     }
     let out = result_paths(pin);
@@ -456,13 +458,27 @@ fn pooled_rows_by_run(main: &ResultPaths) -> Result<Option<RunRows>, PercolatorE
 
 type RunRows = std::collections::BTreeMap<String, Vec<(String, f64, bool)>>;
 
-/// Replaces the pooled q-values with per-run q-values: target-decoy competition within each
-/// run on the scores of the pooled, cross-validated Percolator run. No row is re-scored, so
-/// every score stays out-of-fold. The decoy count starts at one, as in the pooled run, so a run
-/// without decoy rows gets q = 1 / (its targets) and a run of one target gets q = 1.
-pub fn apply_per_run_q(
+/// The PSMs that share one target-decoy estimate of the q-value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QGroups {
+    /// The PSMs of a run.
+    Run,
+    /// Within a run, the PSMs the search ranked first for their spectrum and precursor apart from
+    /// those it ranked lower, which the rescoring preferred to the first one. The lower-ranked
+    /// ones are few and more often wrong, so a common estimate hides their error
+    /// [cite:efron2008_separate_classes].
+    RunAndRank,
+}
+
+/// Replaces the pooled q-values with those of target-decoy competition within each group of
+/// `groups`, on the scores of the pooled, cross-validated Percolator run. No row is re-scored, so
+/// every score stays out-of-fold. The decoy count starts at one, as in the pooled run, so a group
+/// without decoy rows gets q = 1 / (its targets) and a group of one target gets q = 1. Nothing
+/// changes when all PSMs are in one group.
+pub fn apply_group_q(
     pin: &Path,
     targets: &mut HashMap<String, PercolatorPsm>,
+    groups: QGroups,
 ) -> Result<Option<String>, PercolatorError> {
     let main = result_paths(pin);
     let runs = match pooled_rows_by_run(&main) {
@@ -473,20 +489,27 @@ pub fn apply_per_run_q(
             return Ok(None);
         }
     };
-    if runs.len() < 2 {
+    let lower = match groups {
+        QGroups::Run => HashSet::new(),
+        QGroups::RunAndRank => {
+            let kept = runs.values().flatten().map(|r| r.0.as_str()).collect();
+            rank::lower_ranked(pin, &kept)?
+        }
+    };
+    if runs.len() < 2 && lower.is_empty() {
         return Ok(None);
     }
     let mut target_q: HashMap<String, f64> = HashMap::new();
     let mut decoy_q: HashMap<String, f64> = HashMap::new();
     for rows in runs.values() {
-        let is_decoy: Vec<bool> = rows.iter().map(|r| r.2).collect();
-        let scores: Vec<f64> = rows.iter().map(|r| r.1).collect();
-        let q = rescore::tdc_q(&scores, &is_decoy, false);
-        for ((id, _, decoy), q) in rows.iter().zip(q) {
-            if *decoy {
-                decoy_q.insert(id.clone(), q);
-            } else {
-                target_q.insert(id.clone(), q);
+        let (low, first): (Vec<_>, Vec<_>) = rows.iter().partition(|r| lower.contains(&r.0));
+        for group in [first, low] {
+            let is_decoy: Vec<bool> = group.iter().map(|r| r.2).collect();
+            let scores: Vec<f64> = group.iter().map(|r| r.1).collect();
+            let q = rescore::tdc_q(&scores, &is_decoy, false);
+            for ((id, _, decoy), q) in group.into_iter().zip(q) {
+                let of_label = if *decoy { &mut decoy_q } else { &mut target_q };
+                of_label.insert(id.clone(), q);
             }
         }
     }
@@ -504,8 +527,22 @@ pub fn apply_per_run_q(
             replaced += 1;
         }
     }
+    let ranks = if lower.is_empty() {
+        String::new()
+    } else {
+        let low: Vec<f64> = targets
+            .iter()
+            .filter(|(id, _)| lower.contains(*id))
+            .map(|(_, p)| p.q_value)
+            .collect();
+        format!(
+            "; {} target PSMs not ranked first by the search have their own estimate, {} of them at q<={ACCEPTED_Q}",
+            low.len(),
+            low.iter().filter(|&&q| q <= ACCEPTED_Q).count()
+        )
+    };
     Ok(Some(format!(
-        "Percolator: per-run q-values (target-decoy competition per run on the pooled scores, {} runs): {replaced} of {} target PSMs re-estimated{note}",
+        "Percolator: per-run q-values (target-decoy competition per run on the pooled scores, {} runs): {replaced} of {} target PSMs re-estimated{ranks}{note}",
         runs.len(),
         targets.len(),
     )))

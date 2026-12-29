@@ -1176,7 +1176,7 @@ fn rescore_run(
     has_xfer: bool,
     t_run: std::time::Instant,
 ) -> Result<(PsmMap, PsmMap), String> {
-    let (mut map, _) = output::run_percolator_with_decoys(memory, pin, extra)
+    let (mut map, _) = output::run_percolator_with_decoys(memory, pin, extra, output::QGroups::Run)
         .map_err(|e| format!("Percolator on {}: {e}", pin.display()))?;
     let dpath = output::decoy_results_path(pin);
     let text = std::fs::read_to_string(&dpath).map_err(|e| format!("{}: {e}", dpath.display()))?;

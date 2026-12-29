@@ -36,6 +36,7 @@ fn row(run: &str, scan: i32, peptidoform: &str, sequence: &str, protein: &str) -
         quant_scan_id: format!("s{scan}"),
         quant_ms_level: 2,
         purity: Some(1.0),
+        explained: Some(0.5),
         raw: vec![100.0; 6],
         corrected: vec![100.0; 6],
         sn: None,

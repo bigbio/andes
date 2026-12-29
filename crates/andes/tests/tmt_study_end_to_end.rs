@@ -237,7 +237,12 @@ fn tmt_study_joins_pooled_scores_and_groups_and_maps_channels() {
             let k = format!("tmt_{c}");
             assert_eq!(r[&k], run[&k], "{k} is the run's value");
         }
-        for measure in ["purity", "interference", "reporter_sn_sum"] {
+        for measure in [
+            "purity",
+            "explained_ion_current",
+            "interference",
+            "reporter_sn_sum",
+        ] {
             assert_eq!(r[measure], run[measure], "{measure} is the run's value");
         }
         for decision in ["quant_weight", "quant_gate_passed"] {
@@ -306,6 +311,7 @@ fn tmt_study_joins_pooled_scores_and_groups_and_maps_channels() {
     };
     for (score, measure) in [
         ("precursor_purity", "purity"),
+        ("explained_ion_current", "explained_ion_current"),
         ("interference", "interference"),
         ("reporter_sn_sum", "reporter_sn_sum"),
         ("quant_weight", "no such column"),
@@ -371,6 +377,7 @@ fn a_rescored_run_table_is_refused() {
         raw: vec![1.0; 6],
         corrected: vec![1.0; 6],
         sn: None,
+        explained: None,
         interference: None,
         unmixed: None,
         transfer: None,

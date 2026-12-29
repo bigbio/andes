@@ -403,12 +403,17 @@ fn duplicate_run_stems_name_both_inputs() {
 #[test]
 fn a_scan_without_a_measure_has_no_score_for_it() {
     let names = |s: Vec<(String, f64, bool)>| s.into_iter().map(|x| x.0).collect::<Vec<_>>();
-    let all = scan_scores(Some(0.8), Some(90.0), Some(0.25)).collect();
+    let all = scan_scores(Some(0.8), Some(0.4), Some(90.0), Some(0.25)).collect();
     assert_eq!(
         names(all),
-        ["precursor_purity", "reporter_sn_sum", "interference"]
+        [
+            "precursor_purity",
+            "explained_ion_current",
+            "reporter_sn_sum",
+            "interference"
+        ]
     );
-    let some = scan_scores(Some(0.8), None, None).collect();
+    let some = scan_scores(Some(0.8), None, None, None).collect();
     assert_eq!(names(some), ["precursor_purity"]);
 }
 
@@ -626,6 +631,7 @@ fn an_accepted_reporter_transfer_carries_the_purity_and_signal_to_noise_of_its_s
         let purity = score(r, "precursor_purity").expect("the run has a survey scan");
         assert!(purity <= 0.51, "{purity}");
         assert!(score(r, "p_wrong").is_some());
+        assert_eq!(score(r, "explained_ion_current"), None);
         assert_eq!(score(r, "quant_weight"), None);
     }
 }

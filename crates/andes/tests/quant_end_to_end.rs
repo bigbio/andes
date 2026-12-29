@@ -209,6 +209,9 @@ fn tmt10_ms2_reporters_purity_and_correction() {
     assert!(names.contains(&"intensities".to_string()));
     let purities = pg_quant::scores(&qpx, "precursor_purity");
     assert!(purities.iter().all(Option::is_some), "{purities:?}");
+    let explained = pg_quant::scores(&qpx, "explained_ion_current");
+    let share = |e: &Option<f64>| e.is_some_and(|e| e > 0.0 && e <= 1.0);
+    assert!(explained.iter().all(share), "{explained:?}");
     let weights = pg_quant::scores(&qpx, "quant_weight");
     assert!(weights.iter().all(Option::is_none), "{weights:?}");
 }

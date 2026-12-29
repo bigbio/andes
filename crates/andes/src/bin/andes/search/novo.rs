@@ -51,6 +51,7 @@ pub(crate) fn populate_per_run(
     candidates: &[Candidate],
     run_ends: &[usize],
 ) -> Result<(), String> {
+    let began = std::time::Instant::now();
     let mut start = 0;
     let last = spectra.len();
     let mut scored = 0;
@@ -73,7 +74,18 @@ pub(crate) fn populate_per_run(
                 .into(),
         );
     }
-    log::info!(target: "novo", "scored {scored} PSM(s)");
+    let seconds = began.elapsed().as_secs_f64();
+    let threads = rayon::current_num_threads();
+    let per_psm = if scored > 0 {
+        1000.0 * seconds * threads as f64 / scored as f64
+    } else {
+        0.0
+    };
+    log::info!(
+        target: "novo",
+        "scored {} PSM(s) in {seconds:.1} s on {threads} thread(s), {per_psm:.1} ms of CPU per PSM",
+        output::statistics::thousands(scored)
+    );
     Ok(())
 }
 

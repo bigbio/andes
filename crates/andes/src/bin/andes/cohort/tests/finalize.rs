@@ -39,8 +39,6 @@ fn row(run: &str, scan: i32, peptidoform: &str, sequence: &str, protein: &str) -
         raw: vec![100.0; 6],
         corrected: vec![100.0; 6],
         sn: None,
-        quant_weight: 1.0,
-        quant_gate_passed: true,
         interference: None,
         unmixed: None,
         transfer: None,

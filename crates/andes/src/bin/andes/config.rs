@@ -144,8 +144,6 @@ pub struct QuantCfg {
     pub tmt_level: Option<u8>,
     pub tmt_tol: Option<String>,
     pub tmt_correction: Option<PathBuf>,
-    pub tmt_min_purity: Option<f64>,
-    pub tmt_min_sn: Option<f64>,
     pub tmt_unmix: Option<String>,
     pub lfq: Option<bool>,
     pub lfq_tol: Option<String>,
@@ -516,8 +514,6 @@ glyco:
             ])
             .expect("parse baseline args");
         for (key, value) in [
-            ("tmt_min_purity", "1.5"),
-            ("tmt_min_purity", "-0.1"),
             ("lfq_min_cosine", "2.0"),
             ("quant_fdr", "5.0"),
             ("quant_fdr", ".nan"),
@@ -550,7 +546,7 @@ glyco:
 
         let mut a = crate::SearchArgs::from_arg_matches(&matches).unwrap();
         let ok = RunConfig::from_yaml_str(
-            "quant:\n  tmt_min_purity: 0.5\n  lfq_min_cosine: 0.8\n  quant_channel_fdr: 0.05\n  \
+            "quant:\n  lfq_min_cosine: 0.8\n  quant_channel_fdr: 0.05\n  \
              quant_fdr: 0.01\n  lfq_rt_window: 45\n  lfq_tol: 10ppm\n  tmt_tol: 0.003da\n",
         )
         .unwrap();

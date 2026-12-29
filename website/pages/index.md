@@ -37,7 +37,7 @@ data in the same run.
           --rescore --tmt tmt10 --output-parquet run.idparquet
     ```
 
-    Reporter ions with impurity correction and a precision gate, from the same run as the search.
+    Reporter ions with impurity correction and the purity and interference of each scan, from the same run as the search.
 
 === "Label-free + MBR"
 

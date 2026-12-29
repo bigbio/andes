@@ -20,11 +20,19 @@ use super::lfq::envelope_of;
 use super::scans::native_id;
 use super::MS2_TOP_PEAKS;
 
-/// Roll-up weight of a reporter row that passes the gate: its purity squared (1 when unknown)
-/// times the probability that its identification is right, 1 - PEP (1 when no PEP is known).
-pub(crate) fn quant_weight(purity: Option<f32>, pep: Option<f64>) -> f32 {
-    let right = 1.0 - pep.unwrap_or(0.0).clamp(0.0, 1.0);
-    purity.unwrap_or(1.0).clamp(0.0, 1.0).powi(2) * right as f32
+/// What was measured of a reporter scan besides its channels, as scores of its QPX feature.
+pub(crate) fn scan_scores(
+    purity: Option<f32>,
+    sn_sum: Option<f32>,
+    interference: Option<f32>,
+) -> impl Iterator<Item = (String, f64, bool)> {
+    [
+        ("precursor_purity", purity, true),
+        ("reporter_sn_sum", sn_sum, true),
+        ("interference", interference, false),
+    ]
+    .into_iter()
+    .filter_map(|(name, value, higher)| value.map(|v| (name.to_string(), f64::from(v), higher)))
 }
 
 /// The key of a spectrum in the run's MS2 table: its title and scan number, which the SpecIds of

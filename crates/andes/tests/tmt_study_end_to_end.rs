@@ -310,16 +310,26 @@ fn tmt_study_joins_pooled_scores_and_groups_and_maps_channels() {
         ("reporter_sn_sum", "reporter_sn_sum"),
         ("quant_weight", "no such column"),
     ] {
-        let mut got: Vec<f64> = pg_quant::scores(&qpx, score).into_iter().flatten().collect();
+        let mut got: Vec<f64> = pg_quant::scores(&qpx, score)
+            .into_iter()
+            .flatten()
+            .collect();
         got.sort_by(f64::total_cmp);
-        let want = if score == "quant_weight" { Vec::new() } else { of_groups(measure) };
+        let want = if score == "quant_weight" {
+            Vec::new()
+        } else {
+            of_groups(measure)
+        };
         assert_eq!(got.len(), want.len(), "{score}");
         for (g, w) in got.iter().zip(&want) {
             assert!((g - w).abs() < 1e-4, "{score}: {g} vs {w}");
         }
     }
     let interfered = of_groups("purity").first().copied();
-    assert!(interfered.is_some_and(|p| p < 0.8), "the interfered peptide counts: {interfered:?}");
+    assert!(
+        interfered.is_some_and(|p| p < 0.8),
+        "the interfered peptide counts: {interfered:?}"
+    );
     let (pg_total, feature_total, quantified, labels) = pg_quant::totals(&qpx);
     assert!(quantified > 0, "the study pg view carries protein quantities");
     assert!(labels.iter().all(|l| l.starts_with("TMT")), "{labels:?}");
@@ -361,8 +371,6 @@ fn a_rescored_run_table_is_refused() {
         raw: vec![1.0; 6],
         corrected: vec![1.0; 6],
         sn: None,
-        quant_weight: 1.0,
-        quant_gate_passed: true,
         interference: None,
         unmixed: None,
         transfer: None,

@@ -1,5 +1,5 @@
 //! Collecting what a run needs while it is read: MS1 scans, reporter scans, product scans and
-//! scan contexts, and the gate counts of reporter attachment.
+//! scan contexts.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -355,47 +355,4 @@ pub(crate) struct TmtMbrInput<'a> {
     pub library_fdr: f64,
     pub accept_q: f64,
     pub wrong_log2: f64,
-}
-
-#[derive(Debug, Default)]
-pub(super) struct GateCounts {
-    pub(super) purity: usize,
-    pub(super) sn: usize,
-}
-
-impl GateCounts {
-    pub(super) fn check(
-        &mut self,
-        s: &QuantSettings,
-        purity: Option<f32>,
-        sn_sum: Option<f32>,
-    ) -> bool {
-        if purity.is_some_and(|p| p < s.min_purity) {
-            self.purity += 1;
-        } else if sn_sum.is_some_and(|v| v < s.min_sn) {
-            self.sn += 1;
-        } else {
-            return true;
-        }
-        false
-    }
-
-    pub(super) fn describe(&self, s: &QuantSettings) -> String {
-        let mut parts = Vec::new();
-        if self.purity > 0 {
-            parts.push(format!("{} below purity {}", self.purity, s.min_purity));
-        }
-        if self.sn > 0 {
-            parts.push(format!("{} below summed S/N {}", self.sn, s.min_sn));
-        }
-        if parts.is_empty() {
-            String::new()
-        } else {
-            format!(
-                ", {} failed the quantification gate (kept with quant_gate_passed false and \
-                 quant_weight 0)",
-                parts.join(", ")
-            )
-        }
-    }
 }

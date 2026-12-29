@@ -19,7 +19,7 @@ a measurement or override a derivation. A few test hooks and diagnostics are in 
 | Rescoring | | `--pep`, `--keep-pin` |
 | Calibration and runtime | | `--precursor-cal`, `--score`, `--fragmentation`, `--protocol`, `--fragment-tol-ppm`, `--fragment-tol-da`, `--peak-filter`, `--ethcd-activation`, `--ms-level`, `--fragment-index`, `--index-cache-dir`, `--temp-dir`, `--model-store`, `--model`, `--gbdt-max-trees` |
 | Prediction | | `--predict`, `--predictor-models`, `--predictor-backend`, `--predictor-nce`, `--predictor-instrument`, `--predictor-batch` |
-| Isobaric (TMT, iTRAQ) | | `--tmt-level`, `--tmt-tol`, `--tmt-correction`, `--tmt-min-purity`, `--tmt-min-sn`, `--tmt-unmix`, `--mbr-wrong-log2`; `quant finalize` on a TMT study: `--sdrf`, `--pep` |
+| Isobaric (TMT, iTRAQ) | | `--tmt-level`, `--tmt-tol`, `--tmt-correction`, `--tmt-unmix`, `--mbr-wrong-log2`; `quant finalize` on a TMT study: `--sdrf`, `--pep` |
 | Label-free | | `--lfq-tol`, `--lfq-rt-window`, `--lfq-gaussian-width`, `--lfq-min-cosine` |
 | Labelled pairs | | `--label-reference`, `--label-arg-pro`, `--label-2h-enrichment-silac`, `--label-2h-enrichment-chemical`, `--label-heavy-enrichment` |
 | Glycopeptides | | `--glyco-glycan-gdb`, `--glyco-glycan-wurcs`, `--glyco-core`, `--precursor-mono`, `--glyco-tol-ppm`, `--glyco-min-core-y`, `--glyco-hcd-pair`, `--glyco-max-peaks`, `--glyco-cz-max-charge`, `--glyco-y-max-charge`, `--glyco-retrieval-tol-ppm`, `--glyco-peptide-first`, `--glyco-index-sequon-only` |
@@ -166,8 +166,6 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--tmt-level` (advanced) | count | *(3 for SPS-MS3 data, else 2)* | `2 or 3` | MS level of the reporter ions: 2 (the identified MS2) or 3 (its SPS-MS3 scan) [default: 3 for SPS-MS3 data, else 2] 3 is the default when the MS2 is low-resolution, cannot separate the plex's channels and the MS3 scans carry reporters. MS3 needs mzML or .raw (a .d has no MS3 scans). | — |
 | `--tmt-tol` (advanced) | ppm or Da | *(20ppm (10ppm for tmt32/tmt35), 0.3da on ion-trap MS2)* | `> 0, VALUE+unit, e.g. 20ppm or 0.003da` | Reporter-ion m/z tolerance, e.g. 20ppm or 0.003da [default: 20ppm (10ppm for tmt32/tmt35), 0.3da on ion-trap MS2] 20 ppm (10 ppm for tmt32 and tmt35) applies to high-resolution MS2 and to --tmt-level 3, whose reporters are read in the Orbitrap. A window reaching half the spacing of the kit's closest channels is refused. | — |
 | `--tmt-correction` (advanced) | path | *(off)* | — | Isotope impurity matrix of the kit lot, in quantms text form [default: no correction] One line per channel with the -2/-1/+1/+2 percentages (eight columns for TMTpro 16/18). Corrected intensities are solved by non-negative least squares; the raw values are kept alongside. Not for tmt32 and tmt35. | — |
-| `--tmt-min-purity` (advanced) | fraction | `0.7` | `0..1` | Quantification gate: least precursor isolation purity (0: off) The purity is the share of the MS1 isolation window that belongs to the precursor. PSMs that fail the gate are kept in tmt.parquet and the QPX parquet with quant_weight 0 (quant_gate_passed false in tmt.parquet). | — |
-| `--tmt-min-sn` (advanced) | number | `0` | `>= 0` | Quantification gate: least summed reporter signal-to-noise (0: off) Applies where the reporter scan records noise (Thermo .raw, or mzML converted with noise arrays); other PSMs are not held to it. | — |
 | `--tmt-unmix` (advanced) | — | `auto` | `auto \| off \| on` | Remove the co-isolation interference of high-resolution MS2 reporters Writes the reporter intensities with the interference removed as an extra unmix_ channel block and an interference column in tmt.parquet (the other columns are unchanged). A per-run regression explains each scan's summed reporter signal by the precursor's, the co-isolated ions' and the sub-threshold ion current in the isolation window of the bordering MS1 scans; the interference is removed with the run's mean reporter profile. The auto strength is the one under which a protein's interference-heavy PSMs best agree with its clean PSMs (in the tmt.parquet metadata). auto and on apply to --tmt-level 2 only; on needs --tmt. | — |
 | `--mbr-wrong-log2` (advanced) | number | `0.5` | `> 0` | With --tmt --mbr: RMS log2 deviation from its reference scan above which a transferred profile counts as wrong The definition of an error used to learn the transfer risk, not an acceptance threshold. | — |
 
@@ -236,7 +234,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--add-entrapment` (advanced) | — | *(off)* | — | Add experimental shuffled entrapment proteins for diagnostic FDP estimates [default: off] Each reference target protein gets an ENTRAP_<accession> protein whose every peptide is a shuffle of the target peptide at the same place (cleavage residues and C-terminus fixed, I and L folded collisions redrawn). The entrapment proteins are searched as targets and get decoys of their own. With --rescore, the run summary and <stem>.entrapment.parquet report diagnostic lower-bound, combined and paired FDP estimates of PSMs, precursors, peptides and protein groups at --psm-fdr. Peptide and precursor counts inherit best-PSM q-values, not independent level FDR. The digest-independent target-substring rescue is applied with I and L folded. The searched digest ratio is a background proxy for combined FDP. Paired FDP is unavailable (NaN) without an unambiguous one-to-one peptide pairing, including PSM, precursor and protein-group levels. Use a target-only database and generated decoys: prebuilt databases, existing decoys and --decoy-strategy none are rejected. These estimates have not been validated as a calibration of FDR control. The target database can be twice as large and identifications can change: use this for diagnostics, not as evidence that the reported q-values are calibrated. | — |
 | `--entrapment-seed` (advanced) | count | `1` | — | Unitless seed of the experimental --add-entrapment shuffle; use several seeds for a range | — |
 | `--mbr-donor-fdr` (advanced) | fraction | *(inherits --psm-fdr)* | `0..1` | Precursor q-value threshold of a match-between-runs library donor [default: inherits --psm-fdr] The best-PSM target/decoy q-value of the precursor. | — |
-| `--quant-transfer-fdr` (advanced) | fraction | *(inherits --quant-fdr)* | `0..1` | q-value threshold of a reported transfer [default: inherits --quant-fdr] Transfers at or below it are reported as transfer_ms1 in <base>.mbr.parquet; with --tmt, transferred reporter rows at or below it pass the quantification gate; with --label --mbr it is the label transfer threshold (the identity-decoy false-donor rate added); with --glyco --lfq --mbr the glycopeptide transfer threshold; with --xl --lfq --mbr the cross-link transfer threshold, held within each transfer competition (each run, or the runs of one --sdrf source name). When --quant-fdr is not given either, --label, --glyco and --xl use 0.05. | — |
+| `--quant-transfer-fdr` (advanced) | fraction | *(inherits --quant-fdr)* | `0..1` | q-value threshold of a reported transfer [default: inherits --quant-fdr] Transfers at or below it are reported as transfer_ms1 in <base>.mbr.parquet; with --tmt, transferred reporter rows at or below it are accepted; with --label --mbr it is the label transfer threshold (the identity-decoy false-donor rate added); with --glyco --lfq --mbr the glycopeptide transfer threshold; with --xl --lfq --mbr the cross-link transfer threshold, held within each transfer competition (each run, or the runs of one --sdrf source name). When --quant-fdr is not given either, --label, --glyco and --xl use 0.05. | — |
 | `--quant-channel-fdr` (advanced) | fraction | *(inherits --quant-fdr)* | `0..1` | --label: q-value threshold of a channel matched without an identification [default: inherits --quant-fdr] From the target/decoy competition, within its run, of the channel's fit against the same fit at non-label mass shifts. When --quant-fdr is not given either, 0.05. | — |
 
 ### Options
@@ -1717,8 +1715,6 @@ See [§7](#7-isobaric-labeling) for the search (label as a fixed mod, TMT model)
 | `--tmt-level` | `2\|3` | auto | Reporter scan: the identified MS2, or the SPS-MS3 whose precursor references it (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number` trailer). When not given: `3` if the MS2 is low-resolution, cannot separate the plex's channels and the MS3 scans carry reporters (SPS-MS3), else `2`; the log says when it picks `3`. High-resolution MS2 is always read by default: when such a run has reporters in its MS3 scans too, a warning asks for `--tmt-level 3`. |
 | `--tmt-tol` | tolerance | `20ppm` (`10ppm` for `tmt32`/`tmt35`) for high-res MS2 and for `--tmt-level 3`; `0.3da` for ion-trap MS2 | Most intense centroid within this window of each reporter m/z. A window that reaches half the spacing of the kit's closest channels (6.3 mDa for the TMT 10/11/16/18-plex N/C pairs, 2.9 mDa for the TMTpro 32/35-plex deuterated channels, so at most 10.8 ppm) is refused, so ion-trap MS2 cannot quantify those kits at `--tmt-level 2`. |
 | `--tmt-correction` | path | *(none)* | Isotope impurity sheet of the kit lot (§10); corrected intensities by NNLS, raw kept alongside. Refused for `tmt32`/`tmt35`. |
-| `--tmt-min-purity` | 0..1 | `0.7` | Quantification gate (§10): PSMs below this precursor isolation purity fail the gate (`quant_gate_passed` false, `quant_weight` 0 in `tmt.parquet`). `0` turns it off. |
-| `--tmt-min-sn` | ≥ 0 | `0` (off) | Quantification gate: PSMs whose summed reporter signal-to-noise is below this fail the gate. Applies only where the reporter scan records noise (Thermo `.raw`, mzML with noise arrays). |
 | `--tmt-unmix` | `auto`\|`off`\|`on` | `auto` | Estimate each MS2 scan's co-isolation interference and write the reporter intensities with it removed (`interference` and an `unmix_` channel block in `tmt.parquet`; `unmixed` in the quantms feature parquet). `on` removes all of the estimate; `auto` scales it by a strength learned per run; `off` writes nothing. `auto` and `on` apply to high-resolution MS2 reporters only; `auto` does nothing without `--tmt`, on low-resolution MS2 or at `--tmt-level 3`, where `on` is refused. |
 | `--lfq` | flag | off | Label-free MS1 quantification of the confident precursors (§10). Writes `<stem>.lfq.parquet`. mzML / `.raw` with high-resolution MS1; the MS2 may be ion-trap. |
 | `--quant-dir` | dir | *(none)* | Per input file writes `<stem>.ms1.parquet` (the run's MS1 scans, every FAIMS voltage), `<stem>.ms2.parquet` (every MS2 scan reduced to its 100 most intense centroids, with its precursor and isolation window) and `<stem>.quant.parquet` (every rank-1 PSM and, with `--rescore`, the PSM that Percolator kept of each spectrum when it is not the rank-1 one; targets and decoys, no FDR filter; `spec_id` is the PIN SpecId, `search_score` the PIN `RawScore`) for the multi-run quantification stages. Implies MS1 capture; same inputs as `--lfq`. Two inputs with the same stem, or an input without MS1 scans, are an error. Other outputs are unchanged. With `--dia` and no other quantification flag it writes none of these three tables, only the study tables under `dia_pass2/`. |
@@ -3204,7 +3200,7 @@ major version marks an incompatible layout, a new minor version only adds column
 
 | File | Rows | Columns |
 |---|---|---|
-| `<stem>.tmt.parquet` | one per PSM with reporter ions (`psm_q_value`: the q-value within the PSM's run and search rank, [Rescoring](#rescoring--fdr-filtering)), including the PSMs the quantification gate (§10) failed | `filename scannr spec_id quant_scan quant_ms_level rt peptide charge proteins is_decoy psm_q_value psm_pep purity`, then one `tmt_<channel>` (or `itraq_<channel>`) per channel (float32, corrected when a correction matrix was applied), then `raw_<...>` when one was, then `reporter_intensity_sum reporter_sn_sum quant_weight quant_gate_passed`, then one `sn_<prefix>_<channel>` per channel (null without noise values), then, unless `--tmt-unmix off`, `interference` and one `unmix_<prefix>_<channel>` per channel (null for a scan the interference model could not cover; §10). A gated PSM has `quant_gate_passed` false and `quant_weight` 0. Metadata `andes.tmt.plex` (kit), `andes.tmt.corrected`, `andes.tmt.unmix` (`off`, `on` or `auto`) and `andes.tmt.unmix_strength` (each run's λ) |
+| `<stem>.tmt.parquet` | one per PSM with reporter ions (`psm_q_value`: the q-value within the PSM's run and search rank, [Rescoring](#rescoring--fdr-filtering)), whatever its purity and signal-to-noise | `filename scannr spec_id quant_scan quant_ms_level rt peptide charge proteins is_decoy psm_q_value psm_pep purity`, then one `tmt_<channel>` (or `itraq_<channel>`) per channel (float32, corrected when a correction matrix was applied), then `raw_<...>` when one was, then `reporter_intensity_sum reporter_sn_sum`, then one `sn_<prefix>_<channel>` per channel (null without noise values), then, unless `--tmt-unmix off`, `interference` and one `unmix_<prefix>_<channel>` per channel (null for a scan the interference model could not cover; §10). Metadata `andes.tmt.plex` (kit), `andes.tmt.corrected`, `andes.tmt.unmix` (`off`, `on` or `auto`) and `andes.tmt.unmix_strength` (each run's λ) |
 | `<stem>.protein_groups.tsv` (`--rescore`) | one per target protein group, best score first | `protein_group lead accessions families peptides unique_peptides razor_peptides psms best_score protein_q subsumed` ([protein groups](#protein-groups-and-protein-fdr)) |
 | `<stem>.proteoforms.tsv` (`--rescore` with UniProt isoform, variant or chain entries) | one per family member with a target PSM at q ≤ `--psm-fdr` (a specific one for isoform, variant and chain entries) | `family member kind feature q_value evidence specific_peptides shared_peptides psms best_psm alternative_explanation source prior_tier`, then `quantity_<run or channel>` with `--lfq`/`--tmt` (§1a, proteoform table) |
 | `<stem>.lfq.parquet` | one per feature per run (all target features, with their q-value; `psm_q_value` is the q-value within the PSM's run and search rank) | `filename peptide charge proteins scannr spec_id psm_q_value calc_mz rt_anchor rt_apex rt_start rt_stop n_scans area apex_intensity isotope_areas cosine n_isotopes score decoy_score feature_q_value accepted`; `isotope_areas` is a list (monoisotope first); `accepted` is feature q ≤ `--quant-fdr` (0.05 when unset) and cosine ≥ `--lfq-min-cosine`. The per-run wide view is the `accepted` rows pivoted on (`peptide`, `charge`) × `filename` over `area` (the highest `score` if a run has two). Metadata `andes.lfq.runs` (input stems, newline-joined, including runs without features), `andes.lfq.feature_fdr`, `andes.lfq.min_cosine` |
@@ -3665,21 +3661,16 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   one when `--tmt-correction` is given) into a per-channel signal-to-noise, written as the `sn_`
   columns and their sum `reporter_sn_sum`. Both noise sources give the same values on the same
   scans. Ion-trap reporter scans, and mzML written without noise arrays (the converters'
-  default), have none: the `sn_` cells stay empty and `--tmt-min-sn` does not apply to them.
+  default), have none: the `sn_` cells stay empty.
 * **Quantified PSMs.** With rescoring, the PSMs at `--psm-fdr` (and `--pep` when given), the
   rule of every identification output; without rescoring, every rank-1 target PSM.
-* **Quantification gate.** Quantification-quality criteria only: a PSM passes the gate
-  (`quant_gate_passed` in `tmt.parquet`) only if its precursor purity is at least
-  `--tmt-min-purity` (0.7) and its summed reporter signal-to-noise is at least `--tmt-min-sn`
-  (off). A PSM without the value a criterion needs (no MS1 or isolation window for purity, no
-  noise for S/N) is not held to that criterion. Identification confidence is not a gate: it
-  enters `quant_weight` as 1 - PEP. The gate only chooses which PSMs are quantified: every PSM stays in the
-  identification output (PIN, TSV, `psms.parquet`), and `tmt.parquet` and the quantms feature
-  parquet keep every quantified PSM with `quant_weight` 0 for the gated ones. The log counts the PSMs each criterion
-  removed. On SPS-MS3 data low-purity PSMs carry most of the interference and ratio
-  compression of the PSMs a deep search adds; purity barely matters for high-resolution
-  MS2 reporters, where the remaining interference is co-isolation inside a pure-looking window.
-  Set both to their off values to quantify every confident PSM.
+* **No filter on the quality of a scan.** Every quantified PSM is written with its reporter
+  intensities and what was measured of its scan: `purity`, `reporter_sn_sum` and `interference`
+  in `tmt.parquet`, and `precursor_purity`, `reporter_sn_sum` and `interference` in the
+  `additional_scores` of the QPX feature view. andes drops and weights none of them: the protein
+  totals and Top3 of the QPX protein view add every one. How much a scan counts in a protein
+  ratio is for the downstream roll-up to decide. Low-purity scans carry most of the interference
+  and ratio compression of SPS-MS3 data, so a ratio should not be taken from the plain total.
 * **Interference unmixing** (`--tmt-unmix auto|on|off`, `auto` by default). The reporter ions of a high-resolution
   MS2 scan come from everything the quadrupole isolated, and purity misses most of it: much of
   the co-isolated ion current is below the MS1 detection limit. Each quantified scan gets an
@@ -3716,10 +3707,6 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   against it, it is kept in full. The `tmt.parquet` metadata records the mode
   (`andes.tmt.unmix` = `off`, `on` or `auto`) and each run's λ (`andes.tmt.unmix_strength`,
   `run=λ` joined by commas).
-* **Roll-up weight** (`quant_weight`). For a PSM that passed the gate, purity² (1 without a
-  purity) times 1 - PEP (the Percolator PEP with `--rescore`, the pooled PEP in a TMT study, 1
-  without a PEP); 0 for a gated PSM. A protein or peptide sum weighted by it lowers the
-  influence of the PSMs most exposed to co-isolation and of the least certain identifications. The corrected intensities are never rescaled by it.
 * **Not done here:** reference-channel ratios, channel normalization, protein aggregation.
 
 ```bash
@@ -3737,7 +3724,7 @@ the runs are searched on their own **without** rescoring and their PINs are resc
 every reporter row:
 
 ```bash
-# per run (any machine): reporters and the run's gate (purity, S/N) into <run>.tmt.parquet
+# per run (any machine): reporters, purity, S/N and interference into <run>.tmt.parquet
 andes --spectrum Fr01.raw --database human.fasta --sdrf study.sdrf.tsv --tmt tmt10 \
       --output-pin tmt/Fr01.pin
 # once: rescore every run's PIN together (all.pin: the PINs concatenated, one header), then the study step
@@ -3749,8 +3736,8 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
 * **Join.** Each run's rows get the pooled q, PEP and score of their PSM on (run, SpecId); rows
   at pooled q ≤ `--psm-fdr` (and pooled PEP ≤ `--pep` when given) are kept. A table with per-run q-values (a search with `--rescore`)
   or from `--mbr` is refused, because it only holds the PSMs at that run's threshold.
-* **Gate and weight.** `quant_gate_passed` is the run's gate (purity and summed S/N, as
-  searched). `quant_weight` is purity² × (1 - pooled PEP) for the rows that pass, else 0.
+* **Measures.** `purity`, `reporter_sn_sum` and `interference` are the run's, unchanged, in the
+  study table and in the QPX feature view.
 * **Protein groups.** The study's groups (the inference of `andes inference` over the same pooled
   results, `--database` and the search's database options) at `--protein-fdr`: `pg_accessions`,
   `anchor_protein`, `unique`, `pg_q_value`, empty when the peptide has no group at the cut.
@@ -4395,22 +4382,21 @@ tables of runs without `--mbr` stay 1.0).
     wrong donors. With too few decoy transfers (20 in the training folds) the PEP is used as it is.
   - *Noise floor.* How often an identified scan with the same signal, purity, signal-to-noise and
     fragment evidence deviates from another identified scan of its precursor by more than `0.5 × √2`
-    RMS log2, or has an empty-channel share above the identified P99. It is reported, and it lowers
-    `quant_weight`; it does not enter `quant_q`.
+    RMS log2, or has an empty-channel share above the identified P99. It is reported and enters
+    `p_wrong`; it does not enter `quant_q`.
 
   The models are cross-fitted in three folds by precursor (the label-free folds): a candidate is
   priced by the models that no row of its precursor trained. The transfers are ranked by `p_identity`, the chance that the scan is
   not clean or the donor is wrong. `quant_q` is the running mean of 1 − `p_clean`, plus the share of wrong
   donors: each decoy donor at least as reliable counts as one, or the summed donor risk where that is larger. A WARN says when no
   decoy donor gave a candidate. Transfers of decoy donors are never reported. `quant_q` is an internal
-  quant-quality q-value, not an identification FDR. Transfers at `quant_q <= --quant-transfer-fdr` (0.01) that also meet
-  `--tmt-min-purity` and `--tmt-min-sn` (the purity for the donor's charge) pass the
-  quantification gate (`quant_gate_passed` true, `quant_weight` purity² × (1 − `p_wrong`), as an identified row weighs purity² × (1 − PEP)) and enter the QPX feature
-  view as `transfer_ms2`; the others stay in `tmt.parquet` with weight 0. With too few training rows
+  quant-quality q-value, not an identification FDR. Transfers at `quant_q <= --quant-transfer-fdr` (0.01) are `accepted`
+  and enter the QPX feature view as `transfer_ms2` with their `p_wrong` and the purity for the
+  donor's charge; the others stay in `tmt.parquet` with `accepted` false. With too few training rows
   (200) for the clean-scan or noise-floor model of any fold no transfer is accepted.
-* **Columns** (`tmt.parquet` schema 1.3, appended after the other columns; `andes.tmt.mbr` in the
+* **Columns** (`tmt.parquet` schema 1.5, appended after the other columns; `andes.tmt.mbr` in the
   metadata): `evidence_type` (`identified` or `transferred`) and, null for identified rows, `quant_q`,
-  `p_wrong`, `noise_floor`, `p_identity`, `p_clean`, `transfer_angle`, `transfer_matched`,
+  `accepted`, `p_wrong`, `noise_floor`, `p_identity`, `p_clean`, `transfer_angle`, `transfer_matched`,
   `transfer_explained`, `transfer_rt_z`, `transfer_ppm`, `donor_q`, `donor_runs`, `donor_run`,
   `donor_batch_cos`. A transferred row's `peptide`, `charge` and `proteins` are the donor's; `scannr`
   and `spec_id` are the acceptor scan's. The QPX feature parquet gets the `evidence_type`, `transfer_q`
@@ -4775,7 +4761,7 @@ fitted only with `--label-arg-pro` (one converted proline per peptide).
 `--lfq` and `--tmt-level 3` need mzML or Thermo `.raw` (MS1 / MS3 scans; MGF carries MS2 only
 and Bruker `.d` MS1 frames are not read yet) and cannot be combined with `--chimeric`;
 `--tmt <plex>` at MS2 works with every input and with `--chimeric`, without precursor purity
-there (no purity, so `--tmt-min-purity` has no effect). Purity is unavailable without MS1 scans or isolation
+there. Purity is unavailable without MS1 scans or isolation
 offsets. Neither module runs in `--glyco` mode.
 
 ---
@@ -4891,7 +4877,6 @@ here only where the value is a fixed choice rather than a documented option.
 | MBR FDRs | donor `--psm-fdr` (0.01), transfer `--quant-fdr` (0.01) | `andes/src/bin/andes/cli/options.rs` | which library entries and transfers are reported | `--mbr-donor-fdr`, `--quant-transfer-fdr`, `--quant-fdr` | Convention |
 | Purity and resolution checks | isotope tolerance 10 ppm; low-res if fewer than 0.5 of intense centroids find an isotope partner | `andes/src/bin/andes/quant/run.rs` | purity ladder; resolution warning | no | Orbitrap survey scans measured 0.70-0.93, ion-trap-sized errors 0.09-0.32 (code comment) |
 | Purity ladder | 10 steps in the window, 64 overall | `quant/src/purity.rs` | isotope ladder of the purity estimate | no | No recorded evidence |
-| TMT gate | purity 0.7, S/N 0 (off); PEP enters `quant_weight` as 1 - PEP | `andes/src/bin/andes/cli/options.rs` | `quant_weight` of a PSM | `--tmt-min-purity`, `--tmt-min-sn` | No recorded evidence |
 | TMT unmix | interference at most 0.8, 100 scans minimum (also the effective scans needed to learn λ), 10 ppm, isotopes -1 to 8, density half-width 5 Th, bisquare 4.685, 8 rounds, λ grid of 21 steps, reference weight (1 − interference)² | `quant/src/unmix.rs` | `--tmt-unmix` model | learned per run (coefficients and λ); constants bound the fit | Bisquare 4.685 is the standard 95% efficiency constant; others: no recorded evidence |
 | Mass-error ppm | 10 ppm default | `quant/src/evidence.rs` | centroid match tolerance | `--lfq-tol` and learned m/z window | See [§10](#10-quantification) |
 

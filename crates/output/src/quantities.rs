@@ -83,8 +83,6 @@ pub struct TmtRow {
     pub raw: Vec<f32>,
     pub corrected: Vec<f32>,
     pub sn: Option<Vec<f32>>,
-    pub quant_weight: f32,
-    pub quant_gate_passed: bool,
     pub interference: Option<f32>,
     pub unmixed: Option<Vec<f32>>,
     pub transfer: Option<TransferInfo>,
@@ -93,6 +91,7 @@ pub struct TmtRow {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TransferInfo {
     pub quant_q: f64,
+    pub accepted: bool,
     pub p_wrong: f32,
     pub noise_floor: f32,
     pub p_identity: f32,
@@ -116,6 +115,10 @@ impl TmtRow {
     pub fn sn_sum(&self) -> Option<f32> {
         self.sn.as_ref().map(|sn| sn.iter().sum())
     }
+
+    pub fn is_quantified(&self) -> bool {
+        self.transfer.as_ref().is_none_or(|t| t.accepted)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -129,7 +132,7 @@ pub struct LfqRow {
 
 const TMT_TABLE: TableVersion = TableVersion {
     key: "andes.tmt.schema",
-    version: "1.1",
+    version: "1.4",
     major: 1,
     what: "isobaric quantification table",
 };
@@ -166,6 +169,7 @@ fn mbr_fields() -> Vec<Field> {
     vec![
         Field::new("evidence_type", DataType::Utf8, false),
         Field::new("quant_q", DataType::Float64, true),
+        Field::new("accepted", DataType::Boolean, true),
         Field::new("p_wrong", DataType::Float32, true),
         Field::new("noise_floor", DataType::Float32, true),
         Field::new("p_identity", DataType::Float32, true),
@@ -218,8 +222,6 @@ fn tmt_schema(plex: Plex, corrected: bool, unmixed: bool, mbr: bool) -> Schema {
     fields.extend([
         Field::new("reporter_intensity_sum", DataType::Float32, false),
         Field::new("reporter_sn_sum", DataType::Float32, true),
-        Field::new("quant_weight", DataType::Float32, false),
-        Field::new("quant_gate_passed", DataType::Boolean, false),
     ]);
     for c in plex.channels() {
         fields.push(Field::new(
@@ -269,13 +271,12 @@ fn tmt_batch(
     let mut raw: Vec<Float32Builder> = (0..n_channels).map(|_| Float32Builder::new()).collect();
     let mut sum = Float32Builder::new();
     let mut sn_sum = Float32Builder::new();
-    let mut weight = Float32Builder::new();
-    let mut passed = BooleanBuilder::new();
     let mut sn: Vec<Float32Builder> = (0..n_channels).map(|_| Float32Builder::new()).collect();
     let mut interference = Float32Builder::new();
     let mut unmix: Vec<Float32Builder> = (0..n_channels).map(|_| Float32Builder::new()).collect();
     let mut evidence = StringBuilder::new();
     let mut quant_q = Float64Builder::new();
+    let mut accepted = BooleanBuilder::new();
     let mut p_wrong = Float32Builder::new();
     let mut floor = Float32Builder::new();
     let mut p_identity = Float32Builder::new();
@@ -323,8 +324,6 @@ fn tmt_batch(
         }
         sum.append_value(r.intensity_sum());
         sn_sum.append_option(r.sn_sum());
-        weight.append_value(r.quant_weight);
-        passed.append_value(r.quant_gate_passed);
         for (i, b) in sn.iter_mut().enumerate() {
             b.append_option(r.sn.as_ref().map(|v| v[i]));
         }
@@ -339,6 +338,7 @@ fn tmt_batch(
             "identified"
         });
         quant_q.append_option(t.map(|t| t.quant_q));
+        accepted.append_option(t.map(|t| t.accepted));
         p_wrong.append_option(t.map(|t| t.p_wrong));
         floor.append_option(t.map(|t| t.noise_floor));
         p_identity.append_option(t.map(|t| t.p_identity));
@@ -374,8 +374,6 @@ fn tmt_batch(
     }
     cols.push(Arc::new(sum.finish()));
     cols.push(Arc::new(sn_sum.finish()));
-    cols.push(Arc::new(weight.finish()));
-    cols.push(Arc::new(passed.finish()));
     cols.extend(sn.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
     if unmixed {
         cols.push(Arc::new(interference.finish()));
@@ -384,6 +382,7 @@ fn tmt_batch(
     if mbr {
         cols.push(Arc::new(evidence.finish()));
         cols.push(Arc::new(quant_q.finish()));
+        cols.push(Arc::new(accepted.finish()));
         cols.push(Arc::new(p_wrong.finish()));
         cols.push(Arc::new(floor.finish()));
         cols.push(Arc::new(p_identity.finish()));
@@ -454,7 +453,7 @@ fn write_tmt(
     write_table(
         path,
         &TMT_TABLE,
-        if mbr { "1.3" } else { TMT_TABLE.version },
+        if mbr { "1.5" } else { TMT_TABLE.version },
         schema.clone(),
         batches,
         &meta,
@@ -1053,8 +1052,6 @@ mod tests {
             raw: vec![1.0, 2.0, 3.0, 4.0],
             corrected: vec![1.1, 2.1, 3.1, 4.1],
             sn: Some(vec![11.0, 21.0, 31.0, 41.0]),
-            quant_weight: 0.81,
-            quant_gate_passed: true,
             interference: None,
             unmixed: None,
             transfer: None,
@@ -1076,16 +1073,14 @@ mod tests {
     }
 
     #[test]
-    fn tmt_parquet_has_one_column_per_channel_raw_block_and_gated_rows() {
+    fn tmt_parquet_has_one_column_per_channel_and_the_measures_of_a_scan() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.tmt.parquet");
-        let mut gated = tmt_row();
-        gated.sn = None;
-        gated.purity = None;
-        gated.id.q_value = None;
-        gated.quant_weight = 0.0;
-        gated.quant_gate_passed = false;
-        write_tmt_parquet(&p, Plex::Itraq4, &[tmt_row(), gated], true, None).unwrap();
+        let mut unmeasured = tmt_row();
+        unmeasured.sn = None;
+        unmeasured.purity = None;
+        unmeasured.id.q_value = None;
+        write_tmt_parquet(&p, Plex::Itraq4, &[tmt_row(), unmeasured], true, None).unwrap();
         let t = read_tmt_parquet(&p).unwrap();
         assert_eq!(
             t.meta.get(TMT_PLEX_KEY).map(String::as_str),
@@ -1096,19 +1091,14 @@ mod tests {
             Some("true")
         );
         let header = names(&t);
-        assert_eq!(header.len(), 13 + 8 + 4 + 4);
+        assert_eq!(header.len(), 13 + 8 + 2 + 4);
         assert_eq!(header[13], "itraq_114");
         assert_eq!(header[17], "raw_itraq_114");
         assert_eq!(
-            header[21..25],
-            [
-                "reporter_intensity_sum",
-                "reporter_sn_sum",
-                "quant_weight",
-                "quant_gate_passed"
-            ]
+            header[21..23],
+            ["reporter_intensity_sum", "reporter_sn_sum"]
         );
-        assert_eq!(header[25], "sn_itraq_114");
+        assert_eq!(header[23], "sn_itraq_114");
         let b = &t.batches[0];
         assert_eq!(b.num_rows(), 2);
         let pep = column::<StringArray>(b, "peptide", &p).unwrap();
@@ -1118,17 +1108,14 @@ mod tests {
         assert_eq!(f32_at(b, "raw_itraq_114", &p), [Some(1.0), Some(1.0)]);
         assert_eq!(f32_at(b, "reporter_intensity_sum", &p), [Some(10.0); 2]);
         assert_eq!(f32_at(b, "reporter_sn_sum", &p), [Some(104.0), None]);
-        assert_eq!(f32_at(b, "quant_weight", &p), [Some(0.81), Some(0.0)]);
         assert_eq!(f32_at(b, "sn_itraq_117", &p), [Some(41.0), None]);
         let q = column::<Float64Array>(b, "psm_q_value", &p).unwrap();
         assert_eq!((opt(q, 0), opt(q, 1)), (Some(0.001), None));
-        let passed = column::<BooleanArray>(b, "quant_gate_passed", &p).unwrap();
-        assert_eq!((passed.value(0), passed.value(1)), (true, false));
         let scan = column::<Int32Array>(b, "scannr", &p).unwrap();
         assert_eq!(scan.value(0), 5);
         write_tmt_parquet(&p, Plex::Itraq4, &[tmt_row()], false, None).unwrap();
         let t = read_tmt_parquet(&p).unwrap();
-        assert_eq!(names(&t).len(), 13 + 4 + 4 + 4);
+        assert_eq!(names(&t).len(), 13 + 4 + 2 + 4);
         assert_eq!(f32_at(&t.batches[0], "itraq_114", &p), [Some(1.0)]);
         let mut short = tmt_row();
         short.raw.pop();
@@ -1144,6 +1131,7 @@ mod tests {
         transferred.id.q_value = None;
         transferred.transfer = Some(TransferInfo {
             quant_q: 0.004,
+            accepted: true,
             p_wrong: 0.03,
             noise_floor: 0.02,
             p_identity: 0.01,
@@ -1162,18 +1150,20 @@ mod tests {
         let t = read_tmt_parquet(&p).unwrap();
         assert_eq!(t.meta.get(TMT_MBR_KEY).map(String::as_str), Some("true"));
         let header = names(&t);
-        assert_eq!(header.len(), 13 + 8 + 4 + 4 + 15);
-        assert_eq!(header[29], "evidence_type");
+        assert_eq!(header.len(), 13 + 8 + 2 + 4 + 16);
+        assert_eq!(header[27], "evidence_type");
         let b = &t.batches[0];
         let et = column::<StringArray>(b, "evidence_type", &p).unwrap();
         assert_eq!((et.value(0), et.value(1)), ("identified", "transferred"));
         let q = column::<Float64Array>(b, "quant_q", &p).unwrap();
         assert_eq!((opt(q, 0), opt(q, 1)), (None, Some(0.004)));
+        let accepted = column::<BooleanArray>(b, "accepted", &p).unwrap();
+        assert!(accepted.is_null(0) && accepted.value(1));
         assert_eq!(f32_at(b, "donor_batch_cos", &p), [None, Some(0.99)]);
         write_tmt_parquet(&p, Plex::Itraq4, &[tmt_row()], true, None).unwrap();
         let t = read_tmt_parquet(&p).unwrap();
         assert!(!t.meta.contains_key(TMT_MBR_KEY));
-        assert_eq!(names(&t).len(), 13 + 8 + 4 + 4);
+        assert_eq!(names(&t).len(), 13 + 8 + 2 + 4);
     }
 
     #[test]
@@ -1195,10 +1185,10 @@ mod tests {
             Some("a=0.40,b=1.00")
         );
         let header = names(&t);
-        assert_eq!(header.len(), 13 + 8 + 4 + 4 + 1 + 4);
-        assert_eq!(header[25], "sn_itraq_114");
-        assert_eq!(header[29], "interference");
-        assert_eq!(header[30], "unmix_itraq_114");
+        assert_eq!(header.len(), 13 + 8 + 2 + 4 + 1 + 4);
+        assert_eq!(header[23], "sn_itraq_114");
+        assert_eq!(header[27], "interference");
+        assert_eq!(header[28], "unmix_itraq_114");
         let b = &t.batches[0];
         assert_eq!(f32_at(b, "interference", &p), [Some(0.25), None]);
         assert_eq!(f32_at(b, "unmix_itraq_117", &p), [Some(3.5), None]);
@@ -1210,7 +1200,7 @@ mod tests {
         let t = read_tmt_parquet(&p).unwrap();
         assert_eq!(t.meta.get(TMT_UNMIX_KEY).map(String::as_str), Some("off"));
         assert!(!t.meta.contains_key(TMT_UNMIX_STRENGTH_KEY));
-        assert_eq!(names(&t).len(), 13 + 8 + 4 + 4);
+        assert_eq!(names(&t).len(), 13 + 8 + 2 + 4);
     }
 
     fn lfq_rows() -> Vec<LfqRow> {

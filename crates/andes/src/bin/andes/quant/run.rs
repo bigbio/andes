@@ -35,7 +35,7 @@ use collect::{GateCounts, RunCapture};
 pub(crate) use collect::{QuantCollector, RunMs1, RunScans, TmtMbrInput};
 use hits::{
     base_record, is_confident, modifications_of, peptidoform_of, proteins_of, quant_id,
-    select_hits, select_rank1, sole_protein, Hit,
+    select_hits, select_ranked, sole_protein, Hit,
 };
 pub(crate) use labels::LabelSettings;
 pub(crate) use lfq::faims_groups;
@@ -72,7 +72,7 @@ fn quantify_label(
     stem: &str,
 ) -> Result<Vec<FeatureRecord>, String> {
     let decoy_hits: Vec<Hit<'_>> = match label_decoys {
-        Some(d) => select_rank1(
+        Some(d) => select_ranked(
             collector,
             spectra,
             queues,
@@ -184,14 +184,15 @@ pub(crate) fn run_quant(
     let mut summary = output::QuantSummary::default();
     let t0 = std::time::Instant::now();
     if let Some(dir) = &s.quant_dir {
-        write_run_artifacts(collector, spectra, queues, candidates, index, dir)?;
+        let left_out = rescore.map(|_| omitted);
+        write_run_artifacts(collector, spectra, queues, candidates, index, left_out, dir)?;
     }
     let hits = select_hits(
         collector, spectra, queues, candidates, rescore, omitted, cutoffs,
     );
     log::info!(
         target: "quant",
-        "{} rank-1 target PSMs selected{} ({})",
+        "{} target PSMs selected{} ({})",
         hits.len(),
         match rescore {
             Some(_) => format!(" at q<={}", s.psm_fdr),

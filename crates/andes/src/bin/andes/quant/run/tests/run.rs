@@ -2,7 +2,7 @@
 
 use super::artifacts::quant_weight;
 use super::collect::{GateCounts, QuantCollector, RunCapture, RunScans};
-use super::hits::{select_hits, select_rank1_all, Hit};
+use super::hits::{select_hits, select_table_rows, Hit};
 use super::scans::{
     check_unique_stems, check_unique_xl_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
 };
@@ -137,7 +137,7 @@ fn plain_search_quantifies_rank1_rows_only() {
         psm(9.0, 1, None),
         psm(8.0, 2, None),
     ]);
-    let hits = select_rank1_all(&c, &spectra, &queues, &cands);
+    let hits = select_table_rows(&c, &spectra, &queues, &cands, None);
     assert_eq!(
         selected(&hits),
         vec![("Scan 1_1_1_0".to_string(), false, false)]
@@ -158,7 +158,7 @@ fn chimeric_search_quantifies_each_co_isolated_precursor() {
         psm(9.0, 2, None),
         psm(7.0, 3, Some(450.2)),
     ]);
-    let hits = select_rank1_all(&c, &spectra, &queues, &cands);
+    let hits = select_table_rows(&c, &spectra, &queues, &cands, None);
     assert_eq!(
         selected(&hits),
         vec![
@@ -198,6 +198,74 @@ fn chimeric_search_quantifies_each_co_isolated_precursor() {
         vec![("Scan 1_1_2_1".to_string(), false, false)]
     );
     assert_eq!(hits[0].psm_index, 1);
+}
+
+fn rescored(rows: &[(&str, f64)]) -> HashMap<String, PercolatorPsm> {
+    rows.iter()
+        .map(|&(id, q_value)| {
+            let psm = PercolatorPsm {
+                pooled_q_value: None,
+                psm_id: id.to_string(),
+                q_value,
+                pep: 0.0,
+                score: Some(1.0),
+                peptide: String::new(),
+                proteins: String::new(),
+            };
+            (id.to_string(), psm)
+        })
+        .collect()
+}
+
+#[test]
+fn the_psm_that_rescoring_keeps_is_quantified_at_any_rank() {
+    let cands = vec![candidate(b"PEPTIDEK", false), candidate(b"SAMPLERK", false)];
+    let (c, spectra, queues) = one_spectrum(vec![psm(10.0, 0, None), psm(9.0, 1, None)]);
+    let left_out: HashSet<String> = ["Scan 1_1_1_0".to_string()].into();
+    let select = |rescore: Option<&HashMap<String, PercolatorPsm>>| {
+        let hits = select_hits(&c, &spectra, &queues, &cands, rescore, &left_out, None);
+        hits.iter()
+            .map(|h| (h.spec_id.clone(), h.psm_index))
+            .collect::<Vec<_>>()
+    };
+    let kept = rescored(&[("Scan 1_1_2_1", 0.001)]);
+    assert_eq!(select(Some(&kept)), vec![("Scan 1_1_2_1".to_string(), 0)]);
+    let rejected = rescored(&[("Scan 1_1_2_1", 0.2)]);
+    assert!(select(Some(&rejected)).is_empty());
+    assert!(select(None).is_empty());
+}
+
+#[test]
+fn a_precursor_with_two_accepted_ranks_is_quantified_once() {
+    let cands = vec![candidate(b"PEPTIDEK", false), candidate(b"SAMPLERK", false)];
+    let (c, spectra, queues) = one_spectrum(vec![psm(10.0, 0, None), psm(9.0, 1, None)]);
+    let both = rescored(&[("Scan 1_1_1_0", 0.001), ("Scan 1_1_2_1", 0.001)]);
+    let none = HashSet::new();
+    let hits = select_hits(&c, &spectra, &queues, &cands, Some(&both), &none, None);
+    assert_eq!(selected(&hits), vec![("Scan 1_1_1_0".to_string(), false, false)]);
+}
+
+#[test]
+fn the_run_table_holds_rank_1_and_the_psm_that_rescoring_keeps() {
+    let cands = vec![
+        candidate(b"PEPTIDEK", false),
+        candidate(b"KEDITPEP", true),
+        candidate(b"SAMPLERK", false),
+    ];
+    let (c, spectra, queues) = one_spectrum(vec![
+        psm(10.0, 0, None),
+        psm(9.0, 1, None),
+        psm(8.0, 2, None),
+    ]);
+    let left_out: HashSet<String> = ["Scan 1_1_1_0".to_string(), "Scan 1_1_3_2".to_string()].into();
+    let hits = select_table_rows(&c, &spectra, &queues, &cands, Some(&left_out));
+    assert_eq!(
+        selected(&hits),
+        vec![
+            ("Scan 1_1_1_0".to_string(), false, false),
+            ("Scan 1_1_2_1".to_string(), true, false),
+        ]
+    );
 }
 
 #[test]

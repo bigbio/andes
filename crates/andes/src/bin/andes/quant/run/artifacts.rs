@@ -1,5 +1,6 @@
 //! Run artifacts on disk: the reduced MS2 table, the run's feature tables and quant weights.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use model::mass::PROTON;
@@ -14,7 +15,7 @@ use search::index::SearchIndex;
 use search::psm::TopNQueue;
 
 use super::collect::{QuantCollector, RunCapture};
-use super::hits::{peptidoform_of, proteins_of, select_rank1_all, Hit};
+use super::hits::{peptidoform_of, proteins_of, select_table_rows, Hit};
 use super::lfq::envelope_of;
 use super::scans::native_id;
 use super::MS2_TOP_PEAKS;
@@ -129,11 +130,12 @@ pub(super) fn write_run_artifacts(
     queues: &[TopNQueue],
     candidates: &[Candidate],
     index: &SearchIndex,
+    left_out: Option<&HashSet<String>>,
     quant_dir: &Path,
 ) -> Result<(), String> {
     std::fs::create_dir_all(quant_dir)
         .map_err(|e| format!("create --quant-dir {}: {e}", quant_dir.display()))?;
-    let hits = select_rank1_all(collector, spectra, queues, candidates);
+    let hits = select_table_rows(collector, spectra, queues, candidates, left_out);
     for (run_idx, run) in collector.runs.iter().enumerate() {
         let ms1 = run
             .ms1

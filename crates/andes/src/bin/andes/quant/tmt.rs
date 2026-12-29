@@ -195,13 +195,11 @@ pub(crate) fn read_run_table(path: &Path) -> Result<RunTable, String> {
         let sum = col::<Float32Array>(b, "reporter_intensity_sum", path)?;
         let sn_sum = col::<Float32Array>(b, "reporter_sn_sum", path)?;
         let sn = block("sn_")?;
-        let (interference, unmix) = if layout.unmixed {
-            (
-                Some(col::<Float32Array>(b, "interference", path)?),
-                block("unmix_")?,
-            )
+        let interference = added_col::<Float32Array>(b, "interference", path)?;
+        let unmix = if layout.unmixed {
+            block("unmix_")?
         } else {
-            (None, Vec::new())
+            Vec::new()
         };
         for i in 0..b.num_rows() {
             rows.push(RunRow {

@@ -133,7 +133,7 @@ pub struct LfqRow {
 
 const TMT_TABLE: TableVersion = TableVersion {
     key: "andes.tmt.schema",
-    version: "2.2",
+    version: "2.4",
     major: 2,
     what: "isobaric quantification table",
 };
@@ -232,8 +232,8 @@ fn tmt_schema(plex: Plex, corrected: bool, unmixed: bool, mbr: bool) -> Schema {
             true,
         ));
     }
+    fields.push(Field::new("interference", DataType::Float32, true));
     if unmixed {
-        fields.push(Field::new("interference", DataType::Float32, true));
         for c in plex.channels() {
             fields.push(Field::new(
                 format!("unmix_{prefix}_{}", c.name),
@@ -380,8 +380,8 @@ fn tmt_batch(
     cols.push(Arc::new(sum.finish()));
     cols.push(Arc::new(sn_sum.finish()));
     cols.extend(sn.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
+    cols.push(Arc::new(interference.finish()));
     if unmixed {
-        cols.push(Arc::new(interference.finish()));
         cols.extend(unmix.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
     }
     if mbr {
@@ -458,7 +458,7 @@ fn write_tmt(
     write_table(
         path,
         &TMT_TABLE,
-        if mbr { "2.3" } else { TMT_TABLE.version },
+        if mbr { "2.5" } else { TMT_TABLE.version },
         schema.clone(),
         batches,
         &meta,

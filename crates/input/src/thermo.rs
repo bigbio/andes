@@ -315,6 +315,10 @@ fn product_scan(raw: &RawScan, noise: bool) -> ProductScan {
             .last_reaction_mz()
             .or_else(|| raw.precursor.map(|p| p.mz))
             .unwrap_or(0.0),
+        windows: fragment_windows(
+            raw.precursor.and_then(|p| p.isolation_window()),
+            raw.trailers.as_deref().unwrap_or_default(),
+        ),
         scan_window: scan_window(raw),
         peaks: extract_peaks(raw),
         noise: noise.then(|| reporter_noise(raw)).flatten(),
@@ -672,6 +676,25 @@ fn master_scan_in(trailers: &[Trailer]) -> Option<usize> {
         .iter()
         .find_map(|t| is_master_scan_label(&t.label).then(|| t.value.trim()))?;
     value.parse::<usize>().ok().filter(|&scan| scan > 0)
+}
+
+/// The m/z ranges an MS3+ scan fragments: one around each mass of its synchronous precursor
+/// selection, or the `isolation` window (target, lower and upper offset) alone without one.
+fn fragment_windows(isolation: Option<(f64, f64, f64)>, trailers: &[Trailer]) -> Vec<(f64, f64)> {
+    let Some((target, lower, upper)) = isolation else {
+        return Vec::new();
+    };
+    let mut masses: Vec<f64> = trailers
+        .iter()
+        .filter(|t| t.label.trim().starts_with("SPS Mass"))
+        .flat_map(|t| t.value.split(','))
+        .filter_map(|v| v.trim().parse().ok())
+        .filter(|&mz: &f64| mz.is_finite() && mz > 0.0)
+        .collect();
+    if masses.is_empty() {
+        masses.push(target);
+    }
+    masses.iter().map(|m| (m - lower, m + upper)).collect()
 }
 
 fn scan_window(raw: &RawScan) -> Option<(f64, f64)> {
@@ -1044,7 +1067,11 @@ mod tests {
         assert_eq!(
             fragment_windows(
                 isolation,
-                &trailers(&[("SPS Mass 1", "413.5"), ("SPS Mass 2", "500.25"), ("SPS Mass 3", "0.0")])
+                &trailers(&[
+                    ("SPS Mass 1", "413.5"),
+                    ("SPS Mass 2", "500.25"),
+                    ("SPS Mass 3", "0.0")
+                ])
             ),
             [(412.5, 415.0), (499.25, 501.75)]
         );

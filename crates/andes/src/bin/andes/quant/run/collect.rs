@@ -9,6 +9,7 @@ use input::DiaScanMobility;
 use model::scan::{Ms1Scan, ProductScan, ScanContext};
 use model::spectrum::Spectrum;
 use output::PercolatorPsm;
+use quant::foreign::isolated;
 use quant::isobaric::{extract_reporters, reporter_noise, signal_to_noise};
 use quant::ms1::Ms1RunIndex;
 use quant::ms2::{Ms2Scan, ScanReporters};
@@ -16,7 +17,9 @@ use quant::ms2::{Ms2Scan, ScanReporters};
 use super::artifacts::{reduced_ms2, write_run_ms2};
 use super::lfq::faims_groups;
 use super::ms1::Ms1Cache;
-use super::scans::{covers_reporters, native_id, peptide_ion_current, run_stem, survey_scan};
+use super::scans::{
+    covers_reporters, native_id, peptide_ion_current, run_stem, survey_scan, without_prefix,
+};
 use super::settings::QuantSettings;
 use super::{MS1_MIN_ISOTOPE_PARTNER_FRACTION, MS1_RESOLUTION_CHECK_PPM, PURITY_ISOTOPE_PPM};
 
@@ -43,6 +46,9 @@ pub(super) struct ReporterScan {
     pub(super) raw: Vec<f32>,
     pub(super) scan_window: Option<(f64, f64)>,
     pub(super) noise: Option<Vec<f32>>,
+    windows: Vec<(f64, f64)>,
+    /// The peaks of its MS2 scan inside the windows it fragments.
+    pub(super) isolated: Vec<(f64, f32)>,
 }
 
 pub(crate) struct QuantCollector {
@@ -52,6 +58,8 @@ pub(crate) struct QuantCollector {
     pub(super) runs: Vec<RunCapture>,
     next_span_start: usize,
     ms2: Vec<Ms2Scan>,
+    /// The title and peaks of the current file's MS2 scans, for its MS3 scans.
+    parents: Vec<(String, Vec<(f64, f32)>)>,
 }
 
 impl QuantCollector {
@@ -63,6 +71,7 @@ impl QuantCollector {
             runs: Vec::new(),
             next_span_start: 0,
             ms2: Vec::new(),
+            parents: Vec::new(),
         }
     }
 
@@ -73,6 +82,9 @@ impl QuantCollector {
             if self.settings.unmix.is_some() {
                 self.ms2_pic.push(peptide_ion_current(&spec.peaks, plex));
             }
+        }
+        if self.settings.needs_ms3() {
+            self.parents.push((spec.title.clone(), spec.peaks.clone()));
         }
         if self.settings.quant_dir.is_some() {
             self.ms2.push(reduced_ms2(spec));
@@ -130,11 +142,18 @@ impl QuantCollector {
                                     raw,
                                     scan_window: p.scan_window,
                                     noise: p.noise.as_ref().map(|n| reporter_noise(n, plex)),
+                                    windows: p.windows,
+                                    isolated: Vec::new(),
                                 },
                             );
                         }
                     }
                 }
+            }
+        }
+        for (title, peaks) in std::mem::take(&mut self.parents) {
+            if let Some(scan) = ms3_reporters.get_mut(without_prefix(title_prefix, &title)) {
+                scan.isolated = isolated(&peaks, &scan.windows);
             }
         }
         let contexts: HashMap<String, ScanContext> = scans

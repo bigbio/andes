@@ -1,6 +1,64 @@
 //! The share of the signal of an MS3 scan that is not the identified peptide's, from the
 //! fragments isolated for it.
 
+use model::mass::ISOTOPE;
+use model::Tolerance;
+
+const ISOTOPE_PEAKS: u8 = 3;
+
+/// A fragment ion of the identified peptide by its monoisotopic m/z; `tagged` when it carries
+/// the isobaric tag, so that it yields reporter ions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FragmentIon {
+    pub mz: f64,
+    pub charge: u8,
+    pub tagged: bool,
+}
+
+/// The `peaks` inside any of the m/z `windows`.
+pub fn isolated(peaks: &[(f64, f32)], windows: &[(f64, f64)]) -> Vec<(f64, f32)> {
+    peaks
+        .iter()
+        .filter(|p| windows.iter().any(|w| (w.0..=w.1).contains(&p.0)))
+        .copied()
+        .collect()
+}
+
+/// The share of the isolated signal that no tagged fragment explains; what only an untagged
+/// fragment explains yields no reporters and counts for neither side. `None` without a signal.
+pub fn foreign_share(isolated: &[(f64, f32)], ions: &[FragmentIon], tol: Tolerance) -> Option<f32> {
+    let (tagged, untagged) = (isotope_ladder(ions, true), isotope_ladder(ions, false));
+    let (mut own, mut foreign) = (0.0f64, 0.0f64);
+    for &(mz, intensity) in isolated {
+        if matches_any(&tagged, mz, tol) {
+            own += f64::from(intensity);
+        } else if !matches_any(&untagged, mz, tol) {
+            foreign += f64::from(intensity);
+        }
+    }
+    let total = own + foreign;
+    (total > 0.0).then(|| (foreign / total) as f32)
+}
+
+fn isotope_ladder(ions: &[FragmentIon], tagged: bool) -> Vec<f64> {
+    let mut mzs: Vec<f64> = ions
+        .iter()
+        .filter(|i| i.tagged == tagged)
+        .flat_map(|i| {
+            let spacing = ISOTOPE / f64::from(i.charge.max(1));
+            (0..ISOTOPE_PEAKS).map(move |k| i.mz + f64::from(k) * spacing)
+        })
+        .collect();
+    mzs.sort_by(f64::total_cmp);
+    mzs
+}
+
+fn matches_any(sorted: &[f64], mz: f64, tol: Tolerance) -> bool {
+    let tol = tol.as_da(mz);
+    let next = sorted.partition_point(|&m| m < mz - tol);
+    sorted.get(next).is_some_and(|&m| m <= mz + tol)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

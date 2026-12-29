@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 use model::scan::ScanContext;
 use model::spectrum::Spectrum;
 use model::stats::{median_f32_mut, Even};
-use model::Tolerance;
+use model::{Peptide, Tolerance};
+use quant::foreign::{foreign_share, FragmentIon};
 use quant::isobaric::Plex;
 use quant::ms1::Ms1RunIndex;
 use quant::unmix::{window_record, Survey, WindowRecord};
+use scoring_crate::psm::ions::{predict_by_ions, IonKind};
 
 use super::collect::RunCapture;
 use super::REPORTER_REGION_MARGIN;
@@ -68,10 +70,43 @@ pub(crate) fn check_unique_xl_stems(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 pub(super) fn native_id<'a>(run: &RunCapture, title: &'a str) -> &'a str {
-    match &run.title_prefix {
-        Some(p) => title.strip_prefix(p.as_str()).unwrap_or(title),
-        None => title,
-    }
+    without_prefix(run.title_prefix.as_deref(), title)
+}
+
+pub(super) fn without_prefix<'a>(prefix: Option<&str>, title: &'a str) -> &'a str {
+    prefix.and_then(|p| title.strip_prefix(p)).unwrap_or(title)
+}
+
+/// The share of the signal `isolated` for an MS3 scan that is not from the tagged b and y ions
+/// of `peptide`, identified at `charge`.
+pub(super) fn foreign_signal(
+    peptide: &Peptide,
+    charge: u8,
+    isolated: &[(f64, f32)],
+    tol: Tolerance,
+) -> Option<f32> {
+    let tagged: Vec<bool> = peptide
+        .residues
+        .iter()
+        .map(|a| a.mod_.is_some_and(crate::tag::holds_tag))
+        .collect();
+    let first = tagged.iter().position(|&t| t);
+    let from_end = tagged.iter().rev().position(|&t| t);
+    let ions: Vec<FragmentIon> = predict_by_ions(peptide, 1..=if charge > 3 { 3 } else { 2 })
+        .iter()
+        .map(|ion| {
+            let nearest = match ion.kind {
+                IonKind::B | IonKind::C => first,
+                IonKind::Y | IonKind::Z => from_end,
+            };
+            FragmentIon {
+                mz: ion.mz,
+                charge: ion.charge,
+                tagged: nearest.is_some_and(|n| n < ion.position as usize),
+            }
+        })
+        .collect();
+    foreign_share(isolated, &ions, tol)
 }
 
 pub(super) fn survey_scan(

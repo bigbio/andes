@@ -29,6 +29,8 @@ pub struct ProductScan {
     pub ms_level: u8,
     pub parent_id: Option<String>,
     pub precursor_mz: f64,
+    /// The m/z ranges of the parent scan whose ions it fragments.
+    pub windows: Vec<(f64, f64)>,
     pub scan_window: Option<(f64, f64)>,
     pub peaks: Vec<(f64, f32)>,
     pub noise: Option<NoiseProfile>,

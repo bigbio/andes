@@ -249,6 +249,34 @@ fn a_model_trained_on_another_vocabulary_is_refused() {
 }
 
 #[test]
+fn a_model_trained_on_another_peak_count_is_refused() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let original = std::fs::read_to_string(fixtures().join("manifest.json")).expect("read");
+    let mut manifest: serde_json::Value = serde_json::from_str(&original).expect("parse");
+    assert_eq!(
+        manifest["top_peaks"].as_u64().expect("a peak count"),
+        novo::TOP_PEAKS as u64,
+        "the fixture must record the peak count this build gives the decoder"
+    );
+    manifest["top_peaks"] = serde_json::json!(novo::TOP_PEAKS + 1);
+    for name in [novo::ENCODER_FILE, novo::DECODER_FILE] {
+        std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy a graph");
+    }
+    std::fs::write(
+        dir.path().join(novo::MANIFEST_FILE),
+        serde_json::to_string(&manifest).expect("write the manifest"),
+    )
+    .expect("write");
+    let Err(err) = NovoModel::load(dir.path(), BackendKind::Tract) else {
+        panic!("a model trained on another peak count must be refused");
+    };
+    assert!(
+        err.to_string().contains("peaks, this build gives"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_model_trained_against_another_vocabulary_table_is_refused() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let original = std::fs::read_to_string(fixtures().join("manifest.json")).expect("read");

@@ -16,10 +16,11 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+import model
 import split
 import vocab
 
-TOP_PEAKS = 200
+TOP_PEAKS = model.TOP_PEAKS
 ROLES = ["train", "valid", "holdout_dataset", "holdout_family"]
 PSM_COLUMNS = ["run_file_name", "scan", "peptidoform", "charge", "is_decoy"]
 SPECTRA_COLUMNS = ["scan", "precursor_mz", "precursor_charge", "precursor_ok", "mz_array", "intensity_array"]

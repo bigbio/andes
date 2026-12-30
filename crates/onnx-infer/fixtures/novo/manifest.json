@@ -15,6 +15,7 @@
  "decoder_sha256": "cda97a50d2554bf2664117128c8e9ab7416440024e1e340adc9aa917d44fc3be",
  "max_tokens": 40,
  "max_charge": 10,
+ "top_peaks": 200,
  "cross_layers": 1,
  "heads": 2,
  "head_dim": 16,

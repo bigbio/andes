@@ -10,6 +10,7 @@ from torch.nn import functional as F
 import vocab
 
 MAX_CHARGE = 10
+TOP_PEAKS = 200
 NEG = -1.0e9
 WAVE_MIN = 0.001
 WAVE_MAX = 10000.0

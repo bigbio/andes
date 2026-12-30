@@ -24,7 +24,7 @@ import fixture
 import model
 
 SEED = 11
-PEAKS = 200
+PEAKS = model.TOP_PEAKS
 
 CASES = [
     ("PEPTLDEK", 2),

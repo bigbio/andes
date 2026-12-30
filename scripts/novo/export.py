@@ -157,6 +157,7 @@ def export(net: model.Novo, out: Path, table: list[tuple[float, float]]) -> dict
         "decoder_sha256": sha256(out / "decoder.onnx"),
         "max_tokens": net.cfg.max_tokens,
         "max_charge": model.MAX_CHARGE,
+        "top_peaks": model.TOP_PEAKS,
         "cross_layers": net.cfg.dec_layers,
         "heads": net.cfg.heads,
         "head_dim": net.cfg.dim // net.cfg.heads,

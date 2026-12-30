@@ -41,4 +41,4 @@ def test_another_seed_gives_other_spectra():
 
 
 def test_refcheck_scores_at_the_peak_count_inference_uses():
-    assert refcheck.PEAKS == 200
+    assert refcheck.PEAKS == model.TOP_PEAKS

@@ -52,6 +52,9 @@ pub struct NovoManifest {
     pub max_tokens: usize,
     /// Highest precursor charge the charge embedding holds.
     pub max_charge: u32,
+    /// Peaks per spectrum the training data was cut to, which [`TOP_PEAKS`] must equal: the ONNX
+    /// peak axis is dynamic, so a graph trained on another count loads without complaint.
+    top_peaks: usize,
     /// Decoder layers whose cross-attention keys and values the encoder returns. Zero in an
     /// export written before the encoder returned them.
     #[serde(default)]
@@ -75,9 +78,9 @@ pub struct Precursor {
     pub charge: u32,
 }
 
-/// Peaks of one spectrum the decoder is given, the most intense first. `scripts/novo/extract.py`
-/// cuts the training spectra to the same count, so a longer peak list at inference would show the
-/// decoder a spectrum unlike anything it was trained on.
+/// Peaks of one spectrum the decoder is given, the most intense first. The training side defines
+/// this as `model.TOP_PEAKS`, `scripts/novo/export.py` records it in the manifest, and
+/// [`NovoModel::load_with`] refuses a model whose manifest disagrees with this value.
 pub const TOP_PEAKS: usize = 200;
 
 /// The peaks of a spectrum as the decoder was trained to read them: the [`TOP_PEAKS`] most intense,
@@ -232,6 +235,16 @@ impl NovoModel {
                 dir.display(),
                 manifest.max_tokens,
                 vocab::MAX_TOKENS
+            )));
+        }
+        if manifest.top_peaks != TOP_PEAKS {
+            return Err(Error::ManifestInvalid(format!(
+                "the de novo model in {} was trained on spectra cut to {} peaks, this build gives \
+                 it {}; the graph accepts either count and would score a spectrum unlike its \
+                 training data",
+                dir.display(),
+                manifest.top_peaks,
+                TOP_PEAKS
             )));
         }
         if manifest.cross_layers == 0 || manifest.heads == 0 || manifest.head_dim == 0 {

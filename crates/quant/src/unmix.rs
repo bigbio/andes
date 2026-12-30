@@ -154,21 +154,25 @@ impl InterferenceModel {
         let mut rows = Vec::with_capacity(scans.len());
         let mut y = Vec::with_capacity(scans.len());
         let mut current = Vec::with_capacity(scans.len());
+        let mut yields: [Vec<f64>; 3] = Default::default();
         for s in scans {
             let total = summed(&s.reporters);
             if let Some(row) = design_row(s).filter(|_| total > 0.0) {
                 rows.push(row);
                 y.push(total);
-                current.push(s.pic);
+                current.push((charge_class(s.charge), s.pic));
+                yields[charge_class(s.charge)].push(total / s.pic);
             }
         }
         let m = rows.len();
         if m < MIN_FIT_SCANS {
             return None;
         }
-        let mut yields: Vec<f64> = y.iter().zip(&current).map(|(y, c)| y / c).collect();
-        let start = median_mut(&mut yields, Even::Upper)?;
-        let mut predicted: Vec<f64> = current.iter().map(|c| c * start).collect();
+        let start = yields.map(|mut class| median_mut(&mut class, Even::Upper));
+        let mut predicted = current
+            .iter()
+            .map(|&(class, pic)| Some(pic * start[class]?))
+            .collect::<Option<Vec<f64>>>()?;
         let mut beta = vec![0.0f64; N_COEF];
         let mut a = vec![0.0f64; m * N_COEF];
         let mut b = vec![0.0f64; m];
@@ -522,6 +526,36 @@ mod tests {
         assert!((m.precursor[0] - 1.0).abs() < 1e-6, "{m:?}");
         assert!((m.co_isolated - 0.5).abs() < 1e-6, "{m:?}");
         assert!((m.hidden - 2.0).abs() < 1e-6, "{m:?}");
+    }
+
+    #[test]
+    fn a_minority_charge_keeps_its_lower_yield() {
+        let scans: Vec<ScanInput> = synthetic(400)
+            .into_iter()
+            .enumerate()
+            .map(|(i, scan)| {
+                let (charge, own) = if i % 4 == 0 { (4, 0.15) } else { (2, 1.0) };
+                let precursor = 800.0 + 2.0 * ((i * 37) % 100) as f64;
+                let share = precursor / 1000.0;
+                let total = scan.pic * (own * share + 0.5 * (1.0 - share));
+                ScanInput {
+                    charge,
+                    reporters: vec![(total / 4.0) as f32; 4],
+                    window: Some(WindowRecord {
+                        total: 1000.0,
+                        precursor,
+                        hidden: 0.0,
+                    }),
+                    ..scan
+                }
+            })
+            .collect();
+        let m = InterferenceModel::fit(&scans).unwrap();
+        assert!((m.precursor[0] - 1.0).abs() < 1e-6, "{m:?}");
+        assert!((m.precursor[2] - 0.15).abs() < 1e-6, "{m:?}");
+        assert!((m.co_isolated - 0.5).abs() < 1e-6, "{m:?}");
+        let interference = m.interference(&scans[0]).unwrap();
+        assert!((interference - 0.1 / 0.22).abs() < 1e-6, "{interference}");
     }
 
     #[test]

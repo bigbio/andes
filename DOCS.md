@@ -3678,10 +3678,10 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   current. It starts from the run's median ratio of reporter to peptide ion current and measures how
   far a scan is off as the logarithm of observed over predicted, so scans with almost no reporter
   signal (a wrong or an unlabelled match) do not pull the yields to zero. The coefficients are the
-  run's scale factors; no ground truth or reference channel is used. A scan's `interference` is the predicted reporter share that is not the precursor's
-  (capped at 0.8), and `unmix_<channel>` = intensity − λ × interference × summed intensity × the
-  run's mean channel profile (floored at 0), with the strength λ in 0..1: 1 for `on`, learned per
-  run for `auto`. A run with fewer than 100 modelled scans gets empty `unmix_` cells and a WARN.
+  run's scale factors; no ground truth or reference channel is used. A scan's `interference` is the
+  predicted reporter share that is not the precursor's (capped at 0.8), and `unmix_<channel>` =
+  intensity − λ × interference × summed intensity × the run's mean channel profile (floored at 0),
+  with the strength λ in 0..1: 1 for `on`, learned per run for `auto`. A run with fewer than 100 modelled scans gets empty `unmix_` cells and a WARN.
   The existing channel columns are unchanged in every mode; they stay the quantification
   columns of the QPX feature table (`intensities`), with the unmixed values alongside as the
   `unmixed` additional intensity. Removing interference decompresses ratios at the price of a

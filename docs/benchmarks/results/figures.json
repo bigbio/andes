@@ -113,7 +113,7 @@
    0.015,
    0.135
   ],
-  "unmix_hrms2": 0.0
+  "unmix_hrms2": 0.005
  },
  "retrieval": {
   "_note": "README 'How it works' (phospho 164 s instead of 99 min) and glyco memory note (20.0 GB in-RAM -> 4.5 GB out-of-core, identical output).",

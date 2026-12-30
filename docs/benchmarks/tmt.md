@@ -26,8 +26,9 @@ IsobaricAnalyzer exactly on the same scans.
 Figures: drawn by the site from `website/benchmarks.json`, which `render.py` writes from
 [`results/`](results/).
 
-- `--tmt-unmix on` on hrMS2 gives a median knockout ratio of 0.000 at a background CV of 0.123 (0.079
-  without it).
+- `--tmt-unmix on` on hrMS2 gives a median knockout ratio of 0.005 at a background CV of 0.116 (0.202
+  and 0.081 without it), over the 39 knockout PSMs that pass the gate, measured 2026-12-30 with
+  `--predict rt,ms2`; `auto` learns a strength of 1.00 on both files and gives the same values.
 - Few knockout PSMs stand behind each value (34–91 andes, 26–65 MaxQuant); read them as a direction.
   The tools do not quantify the same PSMs, and MaxQuant reports fewer PSMs at its own 1% FDP on all
   three sets.

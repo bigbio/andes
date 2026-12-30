@@ -203,7 +203,7 @@
    [
     "TMT knockout, PXD017803 hrMS2",
     "interference (lower is better)",
-    "0.192 (0.000 with `--tmt-unmix on`)",
+    "0.192 (0.005 with `--tmt-unmix on`)",
     "0.156¹",
     "",
     "🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on`",

@@ -14,6 +14,7 @@ use model::Tolerance;
 use quant::isobaric::Plex;
 use quant::lfq::LfqParams;
 use quant::ms1::Ms1RunIndex;
+use scoring_crate::psm::ions::{predict_by_ions, IonKind};
 use search::psm::PsmMatch;
 
 use super::*;
@@ -674,37 +675,52 @@ fn an_ms3_scan_keeps_the_peaks_of_its_ms2_inside_its_windows() {
     assert!(kept("scan=3").is_empty());
 }
 
-#[test]
-fn the_foreign_share_of_an_ms3_scan_counts_tagged_fragments_as_its_own() {
-    let tag: &'static model::Modification = Box::leak(Box::new(model::Modification {
-        name: "TMT6plex".into(),
-        mass_delta: 229.162932,
+fn modification(name: &str, mass_delta: f64, neutral_losses: Vec<f64>) -> model::Modification {
+    model::Modification {
+        name: name.into(),
+        mass_delta,
         residue: model::modification::ResidueSpec::Wildcard,
-        location: model::modification::ModLocation::NTerm,
+        location: model::modification::ModLocation::Anywhere,
         fixed: true,
-        accession: Some("UNIMOD:737".into()),
-        neutral_losses: Vec::new(),
-        loss_class: 0,
+        accession: None,
+        loss_class: u8::from(!neutral_losses.is_empty()),
+        neutral_losses,
         annotated_site_mass: None,
         blocks_cleavage: false,
         diagnostic_ions: Vec::new(),
         parts: Vec::new(),
-    }));
-    let mut residues: Vec<model::AminoAcid> = b"PEPTIDER"
+    }
+}
+
+/// `sequence` with the TMT tag at its first residue and `others` at their positions.
+fn labelled(sequence: &[u8], others: Vec<(usize, model::Modification)>) -> model::Peptide {
+    let mut residues: Vec<model::AminoAcid> = sequence
         .iter()
         .map(|&r| model::AminoAcid::standard(r).unwrap())
         .collect();
-    residues[0].mod_ = Some(tag);
-    let peptide = model::Peptide::new(residues, b'K', b'S');
-    let ions = scoring_crate::psm::ions::predict_by_ions(&peptide, 1..=1);
-    let mz = |kind, position| {
-        let found = ions
-            .iter()
-            .find(|i| i.kind == kind && i.position == position);
-        found.unwrap().mz
+    let tag = model::Modification {
+        accession: Some("UNIMOD:737".into()),
+        ..modification("TMT6plex", 229.162932, Vec::new())
     };
-    let b3 = mz(scoring_crate::psm::ions::IonKind::B, 3);
-    let y4 = mz(scoring_crate::psm::ions::IonKind::Y, 4);
+    for (position, m) in others.into_iter().chain([(0, tag)]) {
+        residues[position].mod_ = Some(Box::leak(Box::new(m)));
+    }
+    model::Peptide::new(residues, b'K', b'S')
+}
+
+fn fragment_mz(peptide: &model::Peptide, kind: IonKind, position: u32) -> f64 {
+    predict_by_ions(peptide, 1..=1)
+        .iter()
+        .find(|i| i.kind == kind && i.position == position)
+        .unwrap()
+        .mz
+}
+
+#[test]
+fn the_foreign_share_of_an_ms3_scan_counts_tagged_fragments_as_its_own() {
+    let peptide = labelled(b"PEPTIDER", vec![]);
+    let b3 = fragment_mz(&peptide, IonKind::B, 3);
+    let y4 = fragment_mz(&peptide, IonKind::Y, 4);
     let peaks = [(b3, 30.0), (y4, 1000.0), (450.123, 10.0)];
     let share = |p: &model::Peptide| foreign_signal(p, 2, &peaks, model::Tolerance::Ppm(20.0));
     assert_eq!(share(&peptide), Some(0.25));
@@ -719,6 +735,24 @@ fn the_foreign_share_of_an_ms3_scan_counts_tagged_fragments_as_its_own() {
         ),
         Some(1.0),
         "without a tag no fragment yields reporters"
+    );
+}
+
+#[test]
+fn a_fragment_that_lost_its_phosphate_is_the_peptide_s_own() {
+    const PHOSPHATE: f64 = 97.976896;
+    let phospho = modification("Phospho", 79.966331, vec![PHOSPHATE]);
+    let peptide = labelled(b"PESTIDER", vec![(2, phospho)]);
+    let b4 = fragment_mz(&peptide, IonKind::B, 4);
+    let y7 = fragment_mz(&peptide, IonKind::Y, 7);
+    let peaks = [
+        (b4 - PHOSPHATE, 30.0),
+        (y7 - PHOSPHATE, 1000.0),
+        (450.123, 10.0),
+    ];
+    assert_eq!(
+        foreign_signal(&peptide, 2, &peaks, model::Tolerance::Ppm(20.0)),
+        Some(0.25)
     );
 }
 

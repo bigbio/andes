@@ -3192,10 +3192,12 @@ andes --spectrum spectra.mzML --database db.fasta \
 Written next to the PIN (or next to `--output-tsv`/`--output-parquet` under `--rescore` without
 `--output-pin`), see §10 for the methods. The quantification tables are Parquet (ZSTD) with typed
 columns: missing values are null, `proteins` is `;`-joined, retention times are in seconds. Each
-file carries its schema version in the key-value metadata (`andes.tmt.schema`,
-`andes.lfq.schema`, `andes.mbr.schema`, `andes.mbr_validation.schema`, currently `1.0`, except `andes.mbr.schema` `1.3`,
-`andes.mbr_validation.schema` `1.3`, and `andes.tmt.schema` `1.2` when the table holds MBR rows); a new
-major version marks an incompatible layout, a new minor version only adds columns. Read them with
+file carries its schema version in the key-value metadata: `andes.tmt.schema` `2.0` (`2.1` when the
+table holds MBR rows), `andes.lfq.schema` `1.0`, `andes.mbr.schema` `1.3` and
+`andes.mbr_validation.schema` `1.3`. A new major version marks an incompatible layout, a new minor
+version only adds columns. `andes.tmt.schema` 1.x has the columns `quant_gate_passed` and
+`quant_weight`, which 2.0 no longer has; andes refuses to read a table of another major version, so
+search the runs of a 1.x table again before joining them into a study. Read the tables with
 `pandas.read_parquet` or `pyarrow.parquet.read_table`.
 
 | File | Rows | Columns |
@@ -3751,7 +3753,7 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
   `characteristics[pooled sample]` is `pooled` or `SN=...` or `characteristics[biological
   replicate]` is `pooled`; `blank` when a `characteristics[...]` cell, or the last word of the
   source name, is `blank` or `empty`; otherwise `sample`.
-* **Output.** `<base>.tmt.parquet` (`andes.tmt_study.schema` 1.0): one row per (run, PSM) with
+* **Output.** `<base>.tmt.parquet` (`andes.tmt_study.schema` 2.0): one row per (run, PSM) with
   the run table's reporter columns (`tmt_<ch>`, `raw_`, `sn_`, `unmix_`) and the columns above.
   With `--output-parquet DIR`, `quantms.feature.parquet` (the rows in a group; m/z computed
   from the peptidoform, `observed_mz` equal to it) and `quantms.pg.parquet`.

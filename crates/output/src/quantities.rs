@@ -132,8 +132,8 @@ pub struct LfqRow {
 
 const TMT_TABLE: TableVersion = TableVersion {
     key: "andes.tmt.schema",
-    version: "1.4",
-    major: 1,
+    version: "2.0",
+    major: 2,
     what: "isobaric quantification table",
 };
 const LFQ_TABLE: TableVersion = TableVersion {
@@ -453,7 +453,7 @@ fn write_tmt(
     write_table(
         path,
         &TMT_TABLE,
-        if mbr { "1.5" } else { TMT_TABLE.version },
+        if mbr { "2.1" } else { TMT_TABLE.version },
         schema.clone(),
         batches,
         &meta,

@@ -34,8 +34,8 @@ use crate::versioned::{read_table, ReadTable, TableVersion, TableWriter, BATCH_R
 
 const TABLE: TableVersion = TableVersion {
     key: "andes.tmt_study.schema",
-    version: "1.1",
-    major: 1,
+    version: "2.0",
+    major: 2,
     what: "isobaric study table",
 };
 /// Metadata key of the schema version; a per-run table has `andes.tmt.schema` instead.

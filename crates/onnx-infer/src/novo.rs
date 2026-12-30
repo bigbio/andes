@@ -30,9 +30,16 @@ pub const ENCODER_FILE: &str = "encoder.onnx";
 pub const DECODER_FILE: &str = "decoder.onnx";
 pub const MANIFEST_FILE: &str = "manifest.json";
 
-/// Most comparison spectra encoded for one run. Each one costs a single encoder pass that every
-/// PSM in its precursor-mass bin shares, so the count trades the closeness of the comparison
-/// spectrum's precursor mass against a cost that is negligible beside one decoder pass per PSM.
+/// Most comparison spectra encoded for one run. The count sets how wide a precursor-mass bin each
+/// comparison spectrum stands for, so it changes the gain columns and not only their cost: a wider
+/// bin draws a comparison spectrum whose precursor mass is further away, while a narrower one draws
+/// a spectrum so close to the PSM's own that the two scores, and so their difference, converge.
+/// Swept at 8, 16 and 32 against the entrapment false-discovery proportion on two public sets,
+/// three rescoring seeds each, every arm at a matched 1 % paired peptide FDP. No value wins on both
+/// sets and the orders nearly reverse: PXD070049 ranks 8, 16, 32 and PXD001819 ranks 16, 32, 8.
+/// One gap alone is clearly outside the spread across rescoring seeds, 32 against 16 on PXD070049
+/// at -552 peptides; the rest fall within about twice that spread. 16 is kept because it is the
+/// only one of the three that is never the worst.
 const MAX_COMPARISON_SPECTRA: usize = 16;
 
 #[derive(Clone, Debug, Deserialize)]

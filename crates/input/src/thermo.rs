@@ -1076,10 +1076,13 @@ mod tests {
             [(412.5, 415.0), (499.25, 501.75)]
         );
         assert_eq!(fragment_windows(isolation, &[]), [(412.5, 415.0)]);
-        assert_eq!(
-            fragment_windows(None, &trailers(&[("SPS Mass 1", "413.5")])),
-            Vec::<(f64, f64)>::new()
-        );
+        for (isolation, masses) in [(None, "413.5"), (isolation, "413.5,?"), (isolation, "NaN")] {
+            assert_eq!(
+                fragment_windows(isolation, &trailers(&[("SPS Masses", masses)])),
+                Vec::<(f64, f64)>::new(),
+                "{isolation:?} {masses}"
+            );
+        }
     }
 
     #[test]

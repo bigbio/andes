@@ -273,8 +273,9 @@ fn tmt10_unmix_block_follows_the_existing_columns() {
     }
 }
 
-/// The synthetic run with the widths of its MS3 isolation windows, which the fixture leaves out.
-fn with_ms3_window_widths(to: &Path) {
+/// The synthetic run with the widths of its MS3 isolation windows, which the fixture leaves out;
+/// `edit` changes each MS3 scan further.
+fn with_ms3_window_widths(to: &Path, edit: impl Fn(String) -> String) {
     let gz = std::fs::File::open(fixture("test-fixtures/tmt10_synthetic.mzML.gz")).unwrap();
     let mut xml = String::new();
     flate2::read::GzDecoder::new(gz)
@@ -284,7 +285,7 @@ fn with_ms3_window_widths(to: &Path) {
     for scan in xml.split_inclusive("</spectrum>") {
         let widths = r#"<cvParam cvRef="MS" accession="MS:1000828" name="isolation window lower offset" value="1"/><cvParam cvRef="MS" accession="MS:1000829" name="isolation window upper offset" value="1"/></isolationWindow>"#;
         if scan.contains(r#"name="ms level" value="3""#) {
-            out.push_str(&scan.replace("</isolationWindow>", widths));
+            out.push_str(&edit(scan.replace("</isolationWindow>", widths)));
         } else {
             out.push_str(scan);
         }
@@ -292,12 +293,11 @@ fn with_ms3_window_widths(to: &Path) {
     std::fs::write(to, out).unwrap();
 }
 
-#[test]
-fn tmt10_ms3_reporters_follow_the_sps_scan() {
+fn tmt10_ms3_table(edit: impl Fn(String) -> String) -> (Vec<String>, Vec<Vec<String>>) {
     let dir = tempfile::tempdir().unwrap();
     let pin = dir.path().join("tmt3.pin");
     let spectra = dir.path().join("run.mzML");
-    with_ms3_window_widths(&spectra);
+    with_ms3_window_widths(&spectra, edit);
     run_andes(&[
         "--spectrum",
         spectra.to_str().unwrap(),
@@ -318,7 +318,35 @@ fn tmt10_ms3_reporters_follow_the_sps_scan() {
         "--threads",
         "2",
     ]);
-    let (header, rows) = read_tmt(&dir.path().join("tmt3.tmt.parquet"));
+    read_tmt(&dir.path().join("tmt3.tmt.parquet"))
+}
+
+#[test]
+fn an_incomplete_ms3_window_leaves_the_reporters_and_no_interference() {
+    let (header, rows) = tmt10_ms3_table(|scan| {
+        let precursor = scan.find("<precursor ").unwrap();
+        let start = precursor + scan[precursor..].find('>').unwrap() + 1;
+        let without_upper_offset = format!(
+            r#"</precursor>{}<isolationWindow><cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="500"/><cvParam cvRef="MS" accession="MS:1000828" name="isolation window lower offset" value="1"/></isolationWindow></precursor>"#,
+            &scan[precursor..start]
+        );
+        scan.replacen("</precursor>", &without_upper_offset, 1)
+    });
+    let (_, complete) = tmt10_ms3_table(|scan| scan);
+    let interference = col(&header, "interference");
+    assert_eq!(rows.len(), complete.len());
+    assert!(complete.iter().any(|r| !r[interference].is_empty()));
+    for (row, complete) in rows.iter().zip(&complete) {
+        assert_eq!(row[interference], "", "{row:?}");
+        for (i, (value, expected)) in row.iter().zip(complete).enumerate() {
+            assert!(i == interference || value == expected, "{}", header[i]);
+        }
+    }
+}
+
+#[test]
+fn tmt10_ms3_reporters_follow_the_sps_scan() {
+    let (header, rows) = tmt10_ms3_table(|scan| scan);
     assert!(rows.len() >= 4, "got {} rows", rows.len());
     let c126 = col(&header, "tmt_126");
     let c131 = col(&header, "tmt_131");

@@ -1,3 +1,6 @@
+//! The MS1 survey scans on either side of an MS2 scan. A value read from both is interpolated
+//! linearly in time; when only one of them exists, it counts alone.
+
 #[derive(Debug, Clone, Copy)]
 pub struct Survey<'a> {
     pub rt: f64,

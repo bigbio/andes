@@ -75,27 +75,6 @@ pub(super) fn native_id<'a>(run: &RunCapture, title: &'a str) -> &'a str {
     }
 }
 
-pub(super) fn survey_scan(
-    ms1: &Ms1RunIndex,
-    context: Option<&ScanContext>,
-    rt: f64,
-) -> Option<usize> {
-    const MAX_BACKTRACK: usize = 64;
-    if let Some(i) = context
-        .and_then(|c| c.parent_id.as_deref())
-        .and_then(|id| ms1.position_of(id))
-    {
-        return Some(i);
-    }
-    let last = ms1.scan_at_or_before(rt)?;
-    let Some(cv) = context.and_then(|c| c.faims_cv) else {
-        return Some(last);
-    };
-    (last.saturating_sub(MAX_BACKTRACK)..=last)
-        .rev()
-        .find(|&i| ms1.scan(i).faims_cv == Some(cv))
-}
-
 pub(super) fn covers_reporters(
     scan_window: Option<(f64, f64)>,
     plex: Plex,

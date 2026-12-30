@@ -5,7 +5,7 @@ use super::collect::{GateCounts, QuantCollector, RunCapture, RunScans};
 use super::hits::{select_hits, select_rank1_all, Hit};
 use super::scans::{
     bracket, check_unique_stems, check_unique_xl_stems, covers_reporters, isolation_window_record,
-    peptide_ion_current, survey_scan,
+    peptide_ion_current,
 };
 use super::settings::QuantSettings;
 use crate::cli::Cli;
@@ -41,19 +41,6 @@ fn context(parent: Option<&str>, cv: Option<f32>) -> ScanContext {
         noise: None,
         ion_mobility: None,
     }
-}
-
-#[test]
-fn survey_scan_follows_the_precursor_reference_then_the_voltage() {
-    let ms1 = faims_run();
-    let c = context(Some("scan=3"), Some(-40.0));
-    assert_eq!(survey_scan(&ms1, Some(&c), 3.5), Some(2));
-    let c = context(None, Some(-40.0));
-    assert_eq!(survey_scan(&ms1, Some(&c), 3.5), Some(2));
-    let c = context(Some("scan=1000"), Some(-60.0));
-    assert_eq!(survey_scan(&ms1, Some(&c), 3.5), Some(3));
-    assert_eq!(survey_scan(&ms1, None, 4.5), Some(4));
-    assert_eq!(survey_scan(&ms1, None, -1.0), None);
 }
 
 fn candidate(seq: &[u8], is_decoy: bool) -> Candidate {
@@ -498,6 +485,18 @@ fn the_window_record_is_interpolated_between_the_surveys_around_the_scan() {
     let record = isolation_window_record(&ms1, context, &spec, 500.0, 2).unwrap();
     assert!((record.precursor - 200.0).abs() < 1e-9, "{record:?}");
     assert!((record.total - 300.0).abs() < 1e-9, "{record:?}");
+}
+
+#[test]
+fn the_purity_is_interpolated_between_the_surveys_around_the_scan() {
+    let (ms1, c, spec) = scan_after_its_master();
+    let view = RunView {
+        collector: &c,
+        run: &c.runs[0],
+        ms1: Some(&ms1),
+    };
+    let purity = view.purity(&spec, 500.0, 2).unwrap();
+    assert!((purity - 2.0 / 3.0).abs() < 1e-6, "{purity}");
 }
 
 #[test]

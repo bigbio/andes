@@ -504,6 +504,20 @@ mod tests {
     }
 
     #[test]
+    fn nearly_empty_scans_do_not_pull_the_yields_to_zero() {
+        let mut scans = synthetic(400);
+        for s in scans.iter_mut().step_by(20) {
+            for r in &mut s.reporters {
+                *r *= 1e-3;
+            }
+        }
+        let m = InterferenceModel::fit(&scans).unwrap();
+        assert!((m.precursor[0] - 1.0).abs() < 1e-6, "{m:?}");
+        assert!((m.co_isolated - 0.5).abs() < 1e-6, "{m:?}");
+        assert!((m.hidden - 2.0).abs() < 1e-6, "{m:?}");
+    }
+
+    #[test]
     fn too_few_scans_are_not_fitted() {
         let run = unmix_run(&synthetic(MIN_FIT_SCANS - 1), Strength::Fixed(1.0));
         assert!(run.model.is_none());

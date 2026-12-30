@@ -12,7 +12,8 @@
 //!   `raw_<prefix>_<channel>` (with correction), `reporter_intensity_sum`, `reporter_sn_sum`,
 //!   `sn_<prefix>_<channel>`, and with unmixing `interference` and `unmix_<prefix>_<channel>`;
 //! - `purity`: the precursor's share of the isolation window in the MS1 scan;
-//! - `explained_ion_current`: the share of the MS2 scan that the peptide's fragments explain;
+//! - `explained_ion_current`: the intensity of the peaks that fit the peptide's fragments over that
+//!   of the MS2 scan; a peak that fits two counts twice, so the value can exceed 1;
 //! - the study's protein group of the peptide at the protein q threshold: `pg_accessions`
 //!   (`;`-separated), `anchor_protein`, `unique`, `pg_q_value` (null when the peptide has no
 //!   group at the threshold);

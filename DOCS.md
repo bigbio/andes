@@ -2972,7 +2972,7 @@ the fused strong score Percolator weights most; historically `StrongScore`; it a
 | 21 | `longest_b` | int | [0, peplen−1] | Longest contiguous matched b-ion run. |
 | 22 | `longest_y` | int | [0, peplen−1] | Longest contiguous matched y-ion run. |
 | 23 | `longest_y_pct` | float | [0, 1] | `longest_y / peplen`. |
-| 24 | `ExplainedIonCurrentRatio` | float | [0, 1] | Matched b+y intensity / total MS2 ion current. |
+| 24 | `ExplainedIonCurrentRatio` | float | [0, ∞) | Intensity of the peaks nearest to the prefix and suffix ions of the scoring model (neutral losses included) / intensity of the MS2 spectrum left after its peak filter. A peak that fits two ions counts twice, so the value can exceed 1. |
 | 25 | `NTermIonCurrentRatio` | float | [0, 1] | Matched b-ion intensity / total MS2 ion current. |
 | 26 | `CTermIonCurrentRatio` | float | [0, 1] | Matched y-ion intensity / total MS2 ion current. |
 | 27 | `MS2IonCurrent` | float | ≥0 | Sum of all MS2 peak intensities (not log-scaled). |
@@ -3664,8 +3664,12 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   columns and their sum `reporter_sn_sum`. Both noise sources give the same values on the same
   scans. Ion-trap reporter scans, and mzML written without noise arrays (the converters'
   default), have none: the `sn_` cells stay empty.
-* **Explained ion current.** The share of the MS2 scan's intensity on the matched b and y ions of
-  the peptide, the `ExplainedIonCurrentRatio` of the PIN, written as `explained_ion_current`.
+* **Explained ion current.** How much of the MS2 scan the peptide explains, the
+  `ExplainedIonCurrentRatio` of the PIN, written as `explained_ion_current`: the intensity of the
+  peaks nearest to the prefix and suffix ions of the scoring model, neutral losses included,
+  divided by that of the spectrum the search scored (without the precursor peaks, at most 20 peaks
+  per 100 Th, reporter ions included). A peak that fits two ions counts twice, so a value can
+  exceed 1; its order among the scans of a run tells more than its size.
   Fragments of co-isolated peptides lower it, also when the survey scan does not show them, so on
   MS3 reporters, which have no `interference`, it adds to the purity. A transferred scan has none.
 * **Quantified PSMs.** With rescoring, the PSMs at `--psm-fdr` (and `--pep` when given), the

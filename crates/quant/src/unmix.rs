@@ -149,6 +149,21 @@ fn summed(r: &[f32]) -> f64 {
     r.iter().map(|&v| (v as f64).max(0.0)).sum()
 }
 
+fn bisquare_weights(y: &[f64], predicted: &[f64]) -> Option<Vec<f64>> {
+    let resid: Vec<f64> = y.iter().zip(predicted).map(|(y, p)| (y / p).ln()).collect();
+    let (centre, raw_mad) = median_mad(&resid, Even::Upper)?;
+    let mad = (MAD_TO_SD * raw_mad).max(MIN_MAD);
+    Some(
+        resid
+            .iter()
+            .map(|r| {
+                let u = (r - centre) / (BISQUARE_K * mad);
+                (1.0 - u * u).max(0.0)
+            })
+            .collect(),
+    )
+}
+
 impl InterferenceModel {
     pub fn fit(scans: &[ScanInput]) -> Option<Self> {
         let mut rows = Vec::with_capacity(scans.len());
@@ -176,17 +191,14 @@ impl InterferenceModel {
         let mut beta = vec![0.0f64; N_COEF];
         let mut a = vec![0.0f64; m * N_COEF];
         let mut b = vec![0.0f64; m];
-        for _ in 0..ROBUST_ROUNDS {
-            let resid: Vec<f64> = y
-                .iter()
-                .zip(&predicted)
-                .map(|(y, p)| (y / p).ln())
-                .collect();
-            let (centre, raw_mad) = median_mad(&resid, Even::Upper)?;
-            let mad = (MAD_TO_SD * raw_mad).max(MIN_MAD);
+        for round in 0..=ROBUST_ROUNDS {
+            let kept = if round == 0 {
+                vec![1.0; m]
+            } else {
+                bisquare_weights(&y, &predicted)?
+            };
             for i in 0..m {
-                let u = (resid[i] - centre) / (BISQUARE_K * mad);
-                let s = (1.0 - u * u).max(0.0) / predicted[i];
+                let s = kept[i] / predicted[i];
                 for j in 0..N_COEF {
                     a[i * N_COEF + j] = rows[i][j] * s;
                 }
@@ -526,6 +538,32 @@ mod tests {
         assert!((m.precursor[0] - 1.0).abs() < 1e-6, "{m:?}");
         assert!((m.co_isolated - 0.5).abs() < 1e-6, "{m:?}");
         assert!((m.hidden - 2.0).abs() < 1e-6, "{m:?}");
+    }
+
+    #[test]
+    fn a_run_of_mostly_pure_scans_keeps_the_co_isolated_yield() {
+        let scans: Vec<ScanInput> = (0..400)
+            .map(|i| {
+                let share = if i % 4 == 0 { 0.5 } else { 1.0 };
+                let total = 1e5 * (share + 0.5 * (1.0 - share));
+                ScanInput {
+                    charge: 2,
+                    reporters: vec![(total / 4.0) as f32; 4],
+                    pic: 1e5,
+                    window: Some(WindowRecord {
+                        total: 1000.0,
+                        precursor: 1000.0 * share,
+                        hidden: 0.0,
+                    }),
+                    protein: None,
+                }
+            })
+            .collect();
+        let m = InterferenceModel::fit(&scans).unwrap();
+        assert!((m.precursor[0] - 1.0).abs() < 1e-6, "{m:?}");
+        assert!((m.co_isolated - 0.5).abs() < 1e-6, "{m:?}");
+        let interference = m.interference(&scans[0]).unwrap();
+        assert!((interference - 1.0 / 3.0).abs() < 1e-6, "{interference}");
     }
 
     #[test]

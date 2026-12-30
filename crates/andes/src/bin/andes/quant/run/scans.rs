@@ -1,4 +1,4 @@
-//! Scan lookups: run stems, native ids, the survey scan of an MS2 and its isolation window.
+//! Scan lookups: run stems, native ids, the survey scans around an MS2 and its isolation window.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -106,6 +106,13 @@ pub(super) fn bracket<'a>(
         peaks: ms1.peaks(i),
         detection_limit: ms1.detection_limit(i),
     };
+    if !rt.is_finite() {
+        return Bracket {
+            rt,
+            before: None,
+            after: None,
+        };
+    }
     let after = ms1.scan_at_or_before(rt).map_or(0, |i| i + 1);
     let mut earlier = after.saturating_sub(MAX_SURVEYS_AWAY)..after;
     let mut later = after..ms1.len().min(after + MAX_SURVEYS_AWAY);

@@ -512,6 +512,7 @@ fn the_surveys_around_a_scan_share_its_voltage() {
     assert_eq!(around(Some(-60.0), 5.5), (Some(5.0), None));
     assert_eq!(around(Some(-60.0), 0.5), (None, Some(1.0)));
     assert_eq!(around(Some(-80.0), 3.5), (None, None));
+    assert_eq!(around(None, f64::NAN), (None, None));
 }
 
 /// The records of the reporter transfers between the simulated runs, under a gate of `min_purity`

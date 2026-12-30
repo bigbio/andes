@@ -11,7 +11,7 @@ use quant::foreign::{foreign_share, FragmentIon};
 use quant::isobaric::Plex;
 use quant::ms1::Ms1RunIndex;
 use quant::unmix::{window_record, Survey, WindowRecord};
-use scoring_crate::psm::ions::{predict_by_ions, IonKind};
+use scoring_crate::psm::ions::{predict_by_ions_with_losses, IonKind};
 
 use super::collect::RunCapture;
 use super::REPORTER_REGION_MARGIN;
@@ -77,8 +77,13 @@ pub(super) fn without_prefix<'a>(prefix: Option<&str>, title: &'a str) -> &'a st
     prefix.and_then(|p| title.strip_prefix(p)).unwrap_or(title)
 }
 
+/// Highest precursor charge at which triply charged fragments are not expected.
+const LOW_PRECURSOR_CHARGE: u8 = 3;
+/// Highest fragment charge up to [`LOW_PRECURSOR_CHARGE`]; one more above it.
+const FRAGMENT_CHARGE: u8 = 2;
+
 /// The share of the signal `isolated` for an MS3 scan that is not from the tagged b and y ions
-/// of `peptide`, identified at `charge`.
+/// of `peptide`, identified at `charge`, nor from these ions after a loss of a modification.
 pub(super) fn foreign_signal(
     peptide: &Peptide,
     charge: u8,
@@ -92,7 +97,8 @@ pub(super) fn foreign_signal(
         .collect();
     let first = tagged.iter().position(|&t| t);
     let from_end = tagged.iter().rev().position(|&t| t);
-    let ions: Vec<FragmentIon> = predict_by_ions(peptide, 1..=if charge > 3 { 3 } else { 2 })
+    let highest = FRAGMENT_CHARGE + u8::from(charge > LOW_PRECURSOR_CHARGE);
+    let ions: Vec<FragmentIon> = predict_by_ions_with_losses(peptide, 1..=highest, true)
         .iter()
         .map(|ion| {
             let nearest = match ion.kind {

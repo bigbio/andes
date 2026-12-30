@@ -440,27 +440,35 @@ fn quantify_tmt(
             unmix.as_ref(),
         )?;
     }
+    let unmeasured = rows
+        .iter()
+        .filter(|r| r.quant_ms_level >= 3 && r.transfer.is_none() && r.interference.is_none())
+        .count();
     log::info!(
         target: "quant",
-        "wrote {} ({} PSMs with reporter ions{}{})",
+        "wrote {} ({} PSMs with reporter ions{}{}{})",
         tmt_path.display(),
         rows.iter().filter(|r| r.is_quantified()).count(),
-        if no_scan > 0 {
-            format!(", {no_scan} without a quantification scan")
-        } else {
-            String::new()
-        },
-        if out_of_range > 0 {
-            format!(
-                ", {out_of_range} whose scan range does not cover the reporter ions \
-                 (not quantified)"
-            )
-        } else {
-            String::new()
-        }
+        tally(no_scan, "without a quantification scan"),
+        tally(
+            out_of_range,
+            "whose scan range does not cover the reporter ions (not quantified)"
+        ),
+        tally(
+            unmeasured,
+            "without an interference (the file states no fragment windows, or they hold no signal)"
+        ),
     );
     tmt_records(q, plex, &rows, records, next_feature_id);
     Ok(())
+}
+
+/// A clause of a log message about `count` PSMs; empty without any.
+fn tally(count: usize, what: &str) -> String {
+    match count {
+        0 => String::new(),
+        n => format!(", {n} {what}"),
+    }
 }
 
 /// One run's spectra with what else was read of them, for the values of a reporter row that come

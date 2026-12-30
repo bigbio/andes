@@ -4,6 +4,7 @@
 use model::mass::ISOTOPE;
 use model::Tolerance;
 
+/// Peaks of a fragment's isotope pattern that count as its own, the monoisotopic one included.
 const ISOTOPE_PEAKS: u8 = 3;
 
 /// A fragment ion of the identified peptide by its monoisotopic m/z; `tagged` when it carries

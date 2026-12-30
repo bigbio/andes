@@ -7,7 +7,7 @@ MaxQuant and SIMSI-Transfer match-between-runs rows is not recorded; those value
 ## Knockout interference and extraction (PXD017803)
 
 Setup: yeast triple knockout, TMTpro 16-plex; two files each of hrMS2, SPS-MS3 and RTS-MS3, as
-mzML, with the kit impurity sheet. andes defaults including the quantification gate (precursor purity
+mzML, with the default TMTpro 16-plex impurity matrix of OpenMS. andes defaults including the quantification gate (precursor purity
 ≥ 0.7, Percolator PEP ≤ 0.05), `--rescore`, 16 threads, `0cfa03cc`, 2026-11-05. MaxQuant 2.7.0.0
 run 2026-10-18 on vendor files (reporter intensity corrected, 1% PSM and protein FDR). FragPipe 21.1;
 quantms (OpenMS IsobaricWorkflow, `96f263c`). Interference is the median ratio of knockout to
@@ -28,8 +28,11 @@ Figures: drawn by the site from `website/benchmarks.json`, which `render.py` wri
 
 - `--tmt-unmix on` on hrMS2 lowers the median knockout ratio from 0.194–0.202 to 0.004–0.005 and
   raises the background CV from 0.080–0.081 to 0.116–0.118. Both values come from the same searches
-  and the same 38–39 knockout PSMs that pass the gate; ranges over five decoy seeds, `9b145469`,
+  and the same 38–39 knockout PSMs that pass the gate; ranges over five decoy seeds, `e55f760e`,
   2026-12-30, 16 threads, with `--predict rt,ms2` ([command](reproduce.md#tmt-knockout-commands-not-a-tested-script)).
+  One search of the two files takes 3.8–4.2 s wall, 29–31 s CPU and 0.9–1.0 GB on a shared compute
+  node, not the reference VM (AMD EPYC 9555, 128 logical cores, 755 GiB RAM, RHEL 9.8, several
+  searches at once).
   The gated 0.192 in the table is the search of 2026-11-05 without predicted spectra, and the 0.202
   beside it is that search without the gate. `auto` learns a strength of 1.00 on both files and gives
   the same values (two seeds).

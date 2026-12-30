@@ -3680,8 +3680,10 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   explains each scan's summed reporter intensity by the precursor's share of the MS2 peptide ion
   current (one yield per charge class: ≤ 2, 3, ≥ 4), the co-isolated share and the hidden ion
   current. It starts from the median ratio of reporter to peptide ion current of each charge class
-  and measures how far a scan is off as the logarithm of observed over predicted, so scans with
-  almost no reporter signal (a wrong or an unlabelled match) do not pull the yields to zero. The
+  and solves once over all scans, so scans with much co-isolated signal are not outliers in a run of
+  mostly pure ones. It then leaves out the outliers in eight rounds, measuring how far a scan is off
+  as the logarithm of observed over predicted, so scans with almost no reporter signal (a wrong or
+  an unlabelled match) do not pull the yields to zero. The
   coefficients are the run's scale factors; no ground truth or reference channel is used. A scan's
   `interference` is the predicted reporter share that is not the precursor's (capped at 0.8), and
   `unmix_<channel>` = intensity − λ × interference × summed intensity × the run's mean channel

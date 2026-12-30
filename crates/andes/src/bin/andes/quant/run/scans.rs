@@ -9,7 +9,8 @@ use model::stats::{median_f32_mut, Even};
 use model::Tolerance;
 use quant::isobaric::Plex;
 use quant::ms1::Ms1RunIndex;
-use quant::unmix::{window_record, Survey, WindowRecord};
+use quant::survey::{Bracket, Survey};
+use quant::unmix::{window_record, WindowRecord};
 
 use super::collect::RunCapture;
 use super::REPORTER_REGION_MARGIN;
@@ -112,10 +113,28 @@ pub(super) fn covers_reporters(
     lo <= first - tol.as_da(first) && hi >= last + tol.as_da(last)
 }
 
-pub(super) fn next_survey(ms1: &Ms1RunIndex, after: usize, faims_cv: Option<f32>) -> Option<usize> {
-    const MAX_FORWARD: usize = 64;
-    (after + 1..ms1.len().min(after + 1 + MAX_FORWARD))
-        .find(|&i| faims_cv.is_none() || ms1.scan(i).faims_cv == faims_cv)
+const MAX_SURVEYS_AWAY: usize = 64;
+
+pub(super) fn bracket<'a>(
+    ms1: &'a Ms1RunIndex,
+    context: Option<&ScanContext>,
+    rt: f64,
+) -> Bracket<'a> {
+    let faims_cv = context.and_then(|c| c.faims_cv);
+    let same_voltage = |&i: &usize| faims_cv.is_none() || ms1.scan(i).faims_cv == faims_cv;
+    let survey = |i: usize| Survey {
+        rt: ms1.rt(i),
+        peaks: ms1.peaks(i),
+        detection_limit: ms1.detection_limit(i),
+    };
+    let after = ms1.scan_at_or_before(rt).map_or(0, |i| i + 1);
+    let mut earlier = after.saturating_sub(MAX_SURVEYS_AWAY)..after;
+    let mut later = after..ms1.len().min(after + MAX_SURVEYS_AWAY);
+    Bracket {
+        rt,
+        before: earlier.rfind(same_voltage).map(survey),
+        after: later.find(same_voltage).map(survey),
+    }
 }
 
 pub(super) fn isolation_window_record(
@@ -125,27 +144,11 @@ pub(super) fn isolation_window_record(
     mono_mz: f64,
     charge: u8,
 ) -> Option<WindowRecord> {
-    let rt = spec.rt_seconds?;
     let centre = spec.isolation_target_mz.unwrap_or(spec.precursor_mz);
-    let lo = centre - spec.isolation_lower_offset?;
-    let hi = centre + spec.isolation_upper_offset?;
-    let survey = |i: usize| Survey {
-        rt: ms1.rt(i),
-        peaks: ms1.peaks(i),
-        detection_limit: ms1.detection_limit(i),
-    };
-    let prev = survey_scan(ms1, context, rt);
-    let cv = context.and_then(|c| c.faims_cv);
-    let next = match prev {
-        Some(p) => next_survey(ms1, p, cv),
-        None => (0..ms1.len().min(64)).find(|&i| cv.is_none() || ms1.scan(i).faims_cv == cv),
-    };
     window_record(
-        prev.map(survey),
-        next.map(survey),
-        rt,
-        lo,
-        hi,
+        bracket(ms1, context, spec.rt_seconds?),
+        centre - spec.isolation_lower_offset?,
+        centre + spec.isolation_upper_offset?,
         mono_mz,
         charge,
     )

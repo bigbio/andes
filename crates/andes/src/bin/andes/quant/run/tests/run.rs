@@ -4,7 +4,8 @@ use super::artifacts::quant_weight;
 use super::collect::{GateCounts, QuantCollector, RunCapture, RunScans};
 use super::hits::{select_hits, select_rank1_all, Hit};
 use super::scans::{
-    check_unique_stems, check_unique_xl_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
+    bracket, check_unique_stems, check_unique_xl_stems, covers_reporters, isolation_window_record,
+    peptide_ion_current, survey_scan,
 };
 use super::settings::QuantSettings;
 use crate::cli::Cli;
@@ -465,13 +466,53 @@ fn peptide_ion_current_skips_the_reporter_region() {
     assert_eq!(peptide_ion_current(&peaks, Plex::Tmt16), 30.0);
 }
 
+/// Three surveys 10 s apart, whose window at 500 Th holds 25 %, 50 % and 75 % of the precursor, and
+/// an MS2 scan halfway between the last two whose master scan is the first.
+fn scan_after_its_master() -> (Ms1RunIndex, QuantCollector, Spectrum) {
+    let survey = |i: usize, own: f32, other: f32| Ms1Scan {
+        rt: 10.0 * i as f64,
+        peaks: vec![(500.0, own), (500.2, other)],
+        id: format!("scan={i}"),
+        ..Ms1Scan::default()
+    };
+    let ms1 = Ms1RunIndex::new(vec![
+        survey(1, 100.0, 300.0),
+        survey(2, 100.0, 100.0),
+        survey(3, 300.0, 100.0),
+    ]);
+    let (mut c, mut spectra, _) = one_spectrum(vec![]);
+    let mut spec = spectra.remove(0);
+    spec.rt_seconds = Some(25.0);
+    spec.isolation_lower_offset = Some(0.2);
+    spec.isolation_upper_offset = Some(0.4);
+    spec.isolation_target_mz = Some(500.0);
+    let master = context(Some("scan=1"), None);
+    c.runs[0].contexts.insert(spec.title.clone(), master);
+    (ms1, c, spec)
+}
+
 #[test]
-fn next_survey_stays_in_the_faims_series() {
-    let idx = faims_run();
-    let cv0 = idx.scan(0).faims_cv;
-    assert_eq!(next_survey(&idx, 0, cv0), Some(2));
-    assert_eq!(next_survey(&idx, 0, None), Some(1));
-    assert_eq!(next_survey(&idx, 5, cv0), None);
+fn the_window_record_is_interpolated_between_the_surveys_around_the_scan() {
+    let (ms1, c, spec) = scan_after_its_master();
+    let context = c.runs[0].contexts.get(&spec.title);
+    let record = isolation_window_record(&ms1, context, &spec, 500.0, 2).unwrap();
+    assert!((record.precursor - 200.0).abs() < 1e-9, "{record:?}");
+    assert!((record.total - 300.0).abs() < 1e-9, "{record:?}");
+}
+
+#[test]
+fn the_surveys_around_a_scan_share_its_voltage() {
+    let ms1 = faims_run();
+    let around = |cv: Option<f32>, rt: f64| {
+        let b = bracket(&ms1, Some(&context(Some("scan=1"), cv)), rt);
+        (b.before.map(|s| s.rt), b.after.map(|s| s.rt))
+    };
+    assert_eq!(around(None, 3.5), (Some(3.0), Some(4.0)));
+    assert_eq!(around(Some(-40.0), 3.5), (Some(2.0), Some(4.0)));
+    assert_eq!(around(Some(-60.0), 3.5), (Some(3.0), Some(5.0)));
+    assert_eq!(around(Some(-60.0), 5.5), (Some(5.0), None));
+    assert_eq!(around(Some(-60.0), 0.5), (None, Some(1.0)));
+    assert_eq!(around(Some(-80.0), 3.5), (None, None));
 }
 
 /// The records of the reporter transfers between the simulated runs, under a gate of `min_purity`

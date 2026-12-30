@@ -21,6 +21,7 @@ pub mod normalize;
 pub mod overlap;
 pub mod purity;
 pub mod shared;
+pub mod survey;
 pub mod tdc;
 pub mod transfer;
 pub mod unmix;

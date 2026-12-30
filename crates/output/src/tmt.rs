@@ -437,6 +437,7 @@ mod tests {
         w.finish().unwrap();
         assert!(is_tmt_study_table(&path).unwrap());
         let t = read_tmt_study(&path).unwrap();
+        assert!(t.meta[TMT_STUDY_SCHEMA_KEY].starts_with("2."));
         let b = &t.batches[0];
         let col = |n: &str| b.column(b.schema().index_of(n).unwrap()).clone();
         let plex = col("plex");

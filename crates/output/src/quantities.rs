@@ -1308,10 +1308,47 @@ mod tests {
         let p = dir.path().join("x.parquet");
         let schema = Arc::new(tmt_schema(Plex::Itraq4, false, false, false));
         let b = tmt_batch(&schema, 4, false, false, false, &[tmt_row()]);
-        write_table(&p, &TMT_TABLE, "2.1", schema, [b], &[]).unwrap();
+        write_table(&p, &TMT_TABLE, "3.1", schema, [b], &[]).unwrap();
         let e = read_tmt_parquet(&p).err().unwrap();
-        assert!(e.contains("x.parquet") && e.contains("schema 2.1"), "{e}");
+        assert!(e.contains("x.parquet") && e.contains("schema 3.1"), "{e}");
         let e = read_lfq_parquet(&p).err().unwrap();
         assert!(e.contains(LFQ_TABLE.key), "{e}");
+    }
+
+    #[test]
+    fn a_tmt_table_and_a_reader_of_the_layout_with_the_quality_gate_refuse_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("x.tmt.parquet");
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("quant_gate_passed", DataType::Boolean, false),
+            Field::new("quant_weight", DataType::Float32, false),
+        ]));
+        let gated = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(BooleanArray::from(vec![true])),
+                Arc::new(Float32Array::from(vec![0.81])),
+            ],
+        )
+        .map_err(|e| e.to_string());
+        write_table(&p, &TMT_TABLE, "1.3", schema, [gated], &[]).unwrap();
+        let e = read_tmt_parquet(&p).err().unwrap();
+        assert!(
+            e.contains("x.tmt.parquet") && e.contains("schema 1.3"),
+            "{e}"
+        );
+
+        let gated_reader = TableVersion {
+            major: 1,
+            ..TMT_TABLE
+        };
+        write_tmt_parquet(&p, Plex::Itraq4, &[tmt_row()], false, None).unwrap();
+        assert!(read_tmt_parquet(&p).is_ok());
+        let e = read_table(&p, &gated_reader).err().unwrap();
+        assert!(e.contains("schema 2."), "{e}");
+        write_tmt_parquet_mbr(&p, Plex::Itraq4, &[tmt_row()], false, None).unwrap();
+        assert!(read_tmt_parquet(&p).is_ok());
+        let e = read_table(&p, &gated_reader).err().unwrap();
+        assert!(e.contains("schema 2."), "{e}");
     }
 }

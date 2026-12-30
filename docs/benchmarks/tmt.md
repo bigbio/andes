@@ -26,11 +26,11 @@ IsobaricAnalyzer exactly on the same scans.
 Figures: drawn by the site from `website/benchmarks.json`, which `render.py` writes from
 [`results/`](results/).
 
-- `--tmt-unmix on` on hrMS2 lowers the median knockout ratio from 0.194–0.202 to 0.004–0.005 and
-  raises the background CV from 0.080–0.081 to 0.116–0.118. Both values come from the same searches
-  and the same 38–39 knockout PSMs that pass the gate; ranges over five decoy seeds, `e55f760e`,
+- `--tmt-unmix on` on hrMS2 lowers the median knockout ratio from 0.184–0.187 to 0.002–0.003 and
+  raises the background CV from 0.080–0.081 to 0.115–0.117. Both values come from the same searches
+  and the same 37–38 knockout PSMs that pass the gate; ranges over five decoy seeds, `22c5b612`,
   2026-12-30, 16 threads, with `--predict rt,ms2` ([command](reproduce.md#tmt-knockout-commands-not-a-tested-script)).
-  One search of the two files takes 3.8–4.2 s wall, 29–31 s CPU and 0.9–1.0 GB on a shared compute
+  One search of the two files takes 3.9–4.0 s wall, 30–31 s CPU and 0.9–1.0 GB on a shared compute
   node, not the reference VM (AMD EPYC 9555, 128 logical cores, 755 GiB RAM, RHEL 9.8, several
   searches at once).
   The gated 0.192 in the table is the search of 2026-11-05 without predicted spectra, and the 0.202

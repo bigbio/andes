@@ -3631,9 +3631,8 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   after it, both at its FAIMS compensation voltage. The ion currents of the two are interpolated
   linearly to the time of the MS2 scan; at either end of a run the one survey scan counts alone. The
   scan the precursor references (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number`) is not
-  used: the instrument picks its precursors while it records the next survey scan, so on most
-  Orbitrap runs that reference is one survey scan older than the last one before the MS2 scan. In
-  each survey scan the most intense peak
+  used: an instrument that picks its precursors while it records the next survey scan names one that
+  is older than the last survey scan before the MS2 scan. In each survey scan the most intense peak
   within 10 ppm of the precursor m/z anchors a ¹³C isotope ladder (10 ppm per step, both
   directions); the isotopes that fall inside the strict isolation window count as envelope. The
   window is centred on the isolation target m/z (mzML `isolation window target m/z`), not on the

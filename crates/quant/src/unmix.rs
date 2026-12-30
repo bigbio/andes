@@ -1,5 +1,5 @@
 use model::mass::ISOTOPE;
-use model::stats::{median_mad, Even, MAD_TO_SD};
+use model::stats::{median_mad, median_mut, Even, MAD_TO_SD};
 
 use crate::nnls::nnls;
 
@@ -151,48 +151,55 @@ fn summed(r: &[f32]) -> f64 {
 
 impl InterferenceModel {
     pub fn fit(scans: &[ScanInput]) -> Option<Self> {
-        let (rows, y): (Vec<[f64; N_COEF]>, Vec<f64>) = scans
-            .iter()
-            .filter_map(|s| {
-                let total = summed(&s.reporters);
-                (total > 0.0).then_some(())?;
-                Some((design_row(s)?, total))
-            })
-            .unzip();
+        let mut rows = Vec::with_capacity(scans.len());
+        let mut y = Vec::with_capacity(scans.len());
+        let mut current = Vec::with_capacity(scans.len());
+        for s in scans {
+            let total = summed(&s.reporters);
+            if let Some(row) = design_row(s).filter(|_| total > 0.0) {
+                rows.push(row);
+                y.push(total);
+                current.push(s.pic);
+            }
+        }
         let m = rows.len();
         if m < MIN_FIT_SCANS {
             return None;
         }
-        let mut weight = vec![1.0f64; m];
+        let mut yields: Vec<f64> = y.iter().zip(&current).map(|(y, c)| y / c).collect();
+        let start = median_mut(&mut yields, Even::Upper)?;
+        let mut predicted: Vec<f64> = current.iter().map(|c| c * start).collect();
         let mut beta = vec![0.0f64; N_COEF];
         let mut a = vec![0.0f64; m * N_COEF];
         let mut b = vec![0.0f64; m];
         for _ in 0..ROBUST_ROUNDS {
+            let resid: Vec<f64> = y
+                .iter()
+                .zip(&predicted)
+                .map(|(y, p)| (y / p).ln())
+                .collect();
+            let (centre, raw_mad) = median_mad(&resid, Even::Upper)?;
+            let mad = (MAD_TO_SD * raw_mad).max(MIN_MAD);
             for i in 0..m {
-                let s = weight[i] / y[i];
+                let u = (resid[i] - centre) / (BISQUARE_K * mad);
+                let s = (1.0 - u * u).max(0.0) / predicted[i];
                 for j in 0..N_COEF {
                     a[i * N_COEF + j] = rows[i][j] * s;
                 }
-                b[i] = weight[i];
+                b[i] = y[i] * s;
             }
             beta = nnls(&a, m, N_COEF, &b, 50 * N_COEF);
-            let resid: Vec<f64> = (0..m)
-                .map(|i| (y[i] - dot(&rows[i], &beta)) / y[i])
-                .collect();
-            let (_, raw_mad) = median_mad(&resid, Even::Upper).unwrap_or((0.0, 0.0));
-            let mad = (MAD_TO_SD * raw_mad).max(MIN_MAD);
-            for (w, r) in weight.iter_mut().zip(&resid) {
-                let u = r / (BISQUARE_K * mad);
-                *w = if u.abs() < 1.0 { 1.0 - u * u } else { 0.0 };
+            for (p, row) in predicted.iter_mut().zip(&rows) {
+                *p = dot(row, &beta).max(f64::MIN_POSITIVE);
             }
         }
         if beta.iter().all(|&v| v <= 0.0) {
             return None;
         }
-        let logs: Vec<(f64, f64)> = rows
+        let logs: Vec<(f64, f64)> = y
             .iter()
-            .zip(&y)
-            .map(|(r, &t)| (t.ln(), dot(r, &beta).max(f64::MIN_POSITIVE).ln()))
+            .zip(&predicted)
+            .map(|(t, p)| (t.ln(), p.ln()))
             .collect();
         let mean = logs.iter().map(|l| l.0).sum::<f64>() / m as f64;
         let ss_tot: f64 = logs.iter().map(|l| (l.0 - mean).powi(2)).sum();

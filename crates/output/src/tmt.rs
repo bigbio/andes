@@ -14,7 +14,8 @@
 //! - `interference`: the share of the reporter signal that is not the peptide's, modelled for an
 //!   MS2 scan, measured among the isolated fragments for an MS3 scan;
 //! - `purity`: the precursor's share of the isolation window in the MS1 scan;
-//! - `explained_ion_current`: the share of the MS2 scan that the peptide's fragments explain;
+//! - `explained_ion_current`: the intensity of the peaks that fit the peptide's fragments over that
+//!   of the MS2 scan; a peak that fits two counts twice, so the value can exceed 1;
 //! - the study's protein group of the peptide at the protein q threshold: `pg_accessions`
 //!   (`;`-separated), `anchor_protein`, `unique`, `pg_q_value` (null when the peptide has no
 //!   group at the threshold);

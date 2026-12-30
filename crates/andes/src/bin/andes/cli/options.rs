@@ -905,8 +905,9 @@ pub(crate) struct SearchArgs {
     /// Remove the co-isolation interference of high-resolution MS2 reporters
     ///
     /// Writes the reporter intensities with the interference removed as an extra unmix_
-    /// channel block and an interference column in tmt.parquet (the other columns are
-    /// unchanged). A per-run regression explains each scan's summed reporter signal by the
+    /// channel block of tmt.parquet and the estimate in its interference column (the other
+    /// columns are unchanged; with --tmt-level 3 that column is measured in the fragment
+    /// windows instead). A per-run regression explains each scan's summed reporter signal by the
     /// precursor's, the co-isolated ions' and the sub-threshold ion current in the
     /// isolation window of the bordering MS1 scans; the interference is removed with the
     /// run's mean reporter profile. The auto strength is the one under which a protein's

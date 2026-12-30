@@ -572,7 +572,7 @@ fn the_rank_is_read_after_the_scan_number_when_spectra_share_run_scan_and_mass()
 }
 
 /// Writes results of runs A and B beside a PIN: 200 first-ranked targets in each, one lower-ranked
-/// target in each, and a lower-ranked decoy above it in B only.
+/// target in each, and a lower-ranked decoy below it in B only.
 fn two_ranked_runs(dir: &Path) -> PathBuf {
     let pin = dir.join("x.pin");
     let paths = result_paths(&pin);
@@ -582,7 +582,7 @@ fn two_ranked_runs(dir: &Path) -> PathBuf {
     let (mut target, mut decoy) = (header.to_string(), header.to_string());
     for run in ["A", "B"] {
         let first = (0..200).map(|i| (1, 10.0 + i as f64, false));
-        let lower = [(2, 8.0, false), (2, 9.0, true)];
+        let lower = [(2, 8.0, false), (2, 7.0, true)];
         for (scan, (rank, score, is_decoy)) in first.chain(lower).enumerate() {
             if is_decoy && run == "A" {
                 continue;

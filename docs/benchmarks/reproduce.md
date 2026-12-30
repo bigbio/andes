@@ -449,4 +449,18 @@ andes --spectrum Fig2_m23145_SPSms3.raw --database yeast.fasta \
       --tmt tmt16 --tmt-level 3 --tmt-correction <kit impurity sheet> --output-tsv sps.tsv
 ```
 
+The unmixed hrMS2 values (`9b145469`, 2026-12-30) use both hrMS2 files, predicted spectra and five decoy
+seeds. The measured and the `unmix_` channels of one `hr.tmt.parquet` give the values without and with
+unmixing.
+
+```bash
+for seed in 42 1 2 3 4; do
+  andes --spectrum Fig2_m23141_hrMS2.mzML --spectrum Fig2_m23142_hrMS2.mzML --database yeast.fasta \
+        --fixed-mods "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term)" --variable-mods "Oxidation (M)" \
+        --precursor-tol 20ppm --protocol TMT --rescore --predict rt,ms2 --psm-fdr 0.01 \
+        --tmt tmt16 --tmt-level 2 --tmt-correction <kit impurity sheet> --tmt-unmix on \
+        --decoy-seed $seed --threads 16 --output-tsv seed$seed/hr.tsv
+done
+```
+
 Channel layout and scoring are in [Methods](methods.md#method-notes).

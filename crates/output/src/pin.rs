@@ -498,7 +498,7 @@ pub(crate) const PIN_FEATURE_COLUMNS: [&str; 52] = [
 /// The de novo decoder's columns, written only for a run that the decoder scored. Each gain is a
 /// difference against a mismatched spectrum of the same run, never a plain log-probability: the
 /// name says so, because a plain log-probability carries the target/decoy label on its own.
-pub const NOVO_COLUMNS: [&str; 4] = ["novoTotalGain", "novoMeanGain", "novoMinGain", "novoScored"];
+pub const NOVO_COLUMNS: [&str; 3] = ["novoTotalGain", "novoMeanGain", "novoScored"];
 
 fn write_header<W: Write>(
     writer: &mut W,
@@ -708,7 +708,7 @@ fn write_psm_row<W: Write>(
 
     if params.novo {
         let f = &psm.features;
-        for gain in [f.novo_total_gain, f.novo_mean_gain, f.novo_min_gain] {
+        for gain in [f.novo_total_gain, f.novo_mean_gain] {
             writer.write_all(b"\t")?;
             write_double(writer, f64::from(gain))?;
         }

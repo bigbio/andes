@@ -148,15 +148,13 @@ impl Encoded {
     }
 }
 
-/// The three feature values of one PSM, or the absence of them.
+/// The two feature values of one PSM, or the absence of them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NovoScore {
     /// Gain in total log-probability over the comparison pass.
     pub total: f32,
     /// Gain in mean per-token log-probability.
     pub mean: f32,
-    /// Gain in the smallest per-token log-probability.
-    pub min: f32,
     /// Whether the peptidoform could be scored at all.
     pub present: bool,
 }
@@ -168,7 +166,6 @@ impl NovoScore {
         Self {
             total: 0.0,
             mean: 0.0,
-            min: 0.0,
             present: false,
         }
     }
@@ -444,7 +441,6 @@ pub fn score(
     Ok(NovoScore {
         total: own.0 - other.0,
         mean: own.1 - other.1,
-        min: own.2 - other.2,
         present: true,
     })
 }
@@ -577,12 +573,11 @@ fn rank(a: f32, b: f32) -> std::cmp::Ordering {
     a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
 }
 
-/// Total, mean and smallest per-token log-probability of one pass.
-fn parts(per_token: &[f32]) -> (f32, f32, f32) {
+/// Total and mean per-token log-probability of one pass.
+fn parts(per_token: &[f32]) -> (f32, f32) {
     let total: f32 = per_token.iter().sum();
     let mean = total / per_token.len() as f32;
-    let min = per_token.iter().copied().fold(f32::INFINITY, f32::min);
-    (total, mean, min)
+    (total, mean)
 }
 
 /// The comparison spectra of one run, as indices into `masses`, in increasing mass order.
@@ -799,11 +794,11 @@ mod tests {
     fn a_missing_score_carries_no_values() {
         let missing = NovoScore::missing();
         assert!(!missing.present);
-        assert_eq!((missing.total, missing.mean, missing.min), (0.0, 0.0, 0.0));
+        assert_eq!((missing.total, missing.mean), (0.0, 0.0));
     }
 
     #[test]
-    fn the_parts_of_a_pass_are_its_total_mean_and_smallest_value() {
-        assert_eq!(parts(&[-1.0, -3.0]), (-4.0, -2.0, -3.0));
+    fn the_parts_of_a_pass_are_its_total_and_mean() {
+        assert_eq!(parts(&[-1.0, -3.0]), (-4.0, -2.0));
     }
 }

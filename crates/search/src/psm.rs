@@ -90,8 +90,6 @@ pub struct PsmFeatures {
     pub novo_total_gain: f32,
     /// Gain in mean per-token log-probability over the same comparison.
     pub novo_mean_gain: f32,
-    /// Gain in the smallest per-token log-probability over the same comparison.
-    pub novo_min_gain: f32,
     /// Whether the decoder could read the peptidoform at all: a peptidoform of too many tokens,
     /// or carrying a modification outside the decoder's vocabulary, has no gain.
     pub novo_scored: bool,

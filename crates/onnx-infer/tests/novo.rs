@@ -17,7 +17,6 @@ const TOLERANCE: f32 = 1e-4;
 struct Parts {
     total: f32,
     mean: f32,
-    min: f32,
 }
 
 #[derive(Deserialize)]
@@ -88,14 +87,12 @@ fn one_pass_matches_the_python_log_probabilities() {
             .expect("score the case peptide");
         assert_eq!(per.len(), tokens.len() + 1, "{}", case.proforma);
         let total: f32 = per.iter().sum();
-        let min = per.iter().copied().fold(f32::INFINITY, f32::min);
         close(total, case.own.total, &format!("{} total", case.proforma));
         close(
             total / per.len() as f32,
             case.own.mean,
             &format!("{} mean", case.proforma),
         );
-        close(min, case.own.min, &format!("{} min", case.proforma));
     }
 }
 
@@ -134,11 +131,6 @@ fn the_feature_is_the_difference_of_two_passes() {
             case.gain.mean,
             &format!("{} mean gain", case.proforma),
         );
-        close(
-            score.min,
-            case.gain.min,
-            &format!("{} min gain", case.proforma),
-        );
     }
 }
 
@@ -165,7 +157,7 @@ fn a_peptide_compared_against_its_own_spectrum_gains_nothing() {
         &peptide,
     )
     .expect("score the case peptide");
-    assert_eq!((score.total, score.mean, score.min), (0.0, 0.0, 0.0));
+    assert_eq!((score.total, score.mean), (0.0, 0.0));
     assert!(score.present);
 }
 

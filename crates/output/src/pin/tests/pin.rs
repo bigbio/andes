@@ -491,7 +491,6 @@ fn the_decoder_columns_are_written_only_for_a_run_it_scored() {
         let mut psm = make_psm(0, 10.0, 10.0, 0, 2);
         psm.features.novo_total_gain = 2.5;
         psm.features.novo_mean_gain = 0.5;
-        psm.features.novo_min_gain = -0.25;
         psm.features.novo_scored = true;
         queue.push(psm);
         let mut buf = Vec::<u8>::new();
@@ -507,13 +506,13 @@ fn the_decoder_columns_are_written_only_for_a_run_it_scored() {
     let at = |name: &str| with.iter().position(|c| c == name).expect(name);
     assert_eq!(
         with[at("novoTotalGain")..=at("novoScored")],
-        ["novoTotalGain", "novoMeanGain", "novoMinGain", "novoScored"]
+        ["novoTotalGain", "novoMeanGain", "novoScored"]
     );
     assert!(at("novoScored") < at("Peptide"));
     assert_eq!(rows_with.len(), 1);
     assert_eq!(rows_with[0].len(), with.len());
     assert_eq!(rows_with[0][at("novoTotalGain")], "2.5");
-    assert_eq!(rows_with[0][at("novoMinGain")], "-0.25");
+    assert_eq!(rows_with[0][at("novoMeanGain")], "0.5");
     assert_eq!(rows_with[0][at("novoScored")], "1");
 }
 

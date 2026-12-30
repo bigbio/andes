@@ -242,7 +242,6 @@ fn score_scan(
             Ok(score) => {
                 psm.features.novo_total_gain = score.total;
                 psm.features.novo_mean_gain = score.mean;
-                psm.features.novo_min_gain = score.min;
                 psm.features.novo_scored = score.present;
                 if score.present {
                     scored.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

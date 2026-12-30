@@ -83,13 +83,15 @@ struct IsolationWindow {
 }
 
 impl SpectrumBuilder {
-    /// The windows on the parent scan, as m/z ranges; those without a stated width are left out.
+    /// The windows on the parent scan, as m/z ranges; none when the target or the width of one
+    /// is missing, as the others would pass for all the ions of the scan.
     fn fragment_windows(&self) -> Vec<(f64, f64)> {
         self.windows
             .iter()
             .filter(|w| w.parent_ref == self.parent_ref)
-            .filter_map(|w| Some((w.target? - w.lower?, w.target? + w.upper?)))
-            .collect()
+            .map(|w| Some((w.target? - w.lower?, w.target? + w.upper?)))
+            .collect::<Option<_>>()
+            .unwrap_or_default()
     }
 
     fn set_window(&mut self, accession: &str, value: f64) {

@@ -3682,9 +3682,9 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   reporter ions and counts in neither. Ions are singly and doubly charged, and triply for a
   precursor of 4+ or more. The ions after a neutral loss that a modification declares (the
   phosphate of a phosphopeptide) count like the ions themselves; losses of water and ammonia do
-  not and count as u. The value is empty when the file states no windows or they hold no
-  signal; the log counts these scans. With real-time search the instrument isolates fragments of
-  the matched peptide, so the share is small there.
+  not and count as u. The value is empty when the file states no windows, leaves out the target or
+  the width of one, or they hold no signal; the log counts these scans. With real-time search the
+  instrument isolates fragments of the matched peptide, so the share is small there.
 * **Quantified PSMs.** With rescoring, the PSMs at `--psm-fdr` (and `--pep` when given), the
   rule of every identification output; without rescoring, every rank-1 target PSM.
 * **No filter on the quality of a scan.** Every quantified PSM is written with its reporter

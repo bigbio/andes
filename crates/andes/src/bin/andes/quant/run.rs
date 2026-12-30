@@ -456,7 +456,7 @@ fn quantify_tmt(
         ),
         tally(
             unmeasured,
-            "without an interference (the file states no fragment windows, or they hold no signal)"
+            "without an interference (the file does not state all fragment windows, or they hold no signal)"
         ),
     );
     tmt_records(q, plex, &rows, records, next_feature_id);

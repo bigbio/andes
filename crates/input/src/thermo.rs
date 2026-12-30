@@ -679,18 +679,24 @@ fn master_scan_in(trailers: &[Trailer]) -> Option<usize> {
 }
 
 /// The m/z ranges an MS3+ scan fragments: one around each mass of its synchronous precursor
-/// selection, or the `isolation` window (target, lower and upper offset) alone without one.
+/// selection, or the `isolation` window (target, lower and upper offset) alone without one. None
+/// when a mass cannot be read.
 fn fragment_windows(isolation: Option<(f64, f64, f64)>, trailers: &[Trailer]) -> Vec<(f64, f64)> {
     let Some((target, lower, upper)) = isolation else {
         return Vec::new();
     };
-    let mut masses: Vec<f64> = trailers
+    let Some(mut masses) = trailers
         .iter()
         .filter(|t| t.label.trim().starts_with("SPS Mass"))
         .flat_map(|t| t.value.split(','))
-        .filter_map(|v| v.trim().parse().ok())
-        .filter(|&mz: &f64| mz.is_finite() && mz > 0.0)
-        .collect();
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|v| v.parse().ok().filter(|mz: &f64| mz.is_finite()))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Vec::new();
+    };
+    masses.retain(|&mz| mz > 0.0);
     if masses.is_empty() {
         masses.push(target);
     }

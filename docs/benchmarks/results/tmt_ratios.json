@@ -1,0 +1,2212 @@
+{
+ "_provenance": "TMT known ratios of nine datasets, 45 acquisitions in 16 sets, 2026-12-31. andes: merge of #740 (36a4e2ef) and #745 (bfe02b51), --rescore --predict rt,ms2, five decoy seeds, proteins summarised by mokume (merge of bigbio/mokume#182 efcaa41e and #183 c5470ea1), vref-median. FragPipe 21.1 with MSBooster and MaxQuant 2.7.0.0, one run each, their own protein tables. Output of docs/benchmarks/tmt_ratios.py with docs/benchmarks/configs/tmt_ratios.json; tables rendered by docs/benchmarks/render.py into docs/benchmarks/tmt.md.",
+ "seeds": [
+  "42",
+  "1",
+  "2",
+  "3",
+  "4"
+ ],
+ "blocks": [
+  {
+   "name": "PXD007683 MS3",
+   "tools": {
+    "42": {
+     "quantified": 9781,
+     "found": 4550.0,
+     "error": 0.1189,
+     "kept": 0.9761,
+     "groups": 9930,
+     "entrapment_groups": 74
+    },
+    "1": {
+     "quantified": 9764,
+     "found": 4539.0,
+     "error": 0.1189,
+     "kept": 0.9774,
+     "groups": 9922,
+     "entrapment_groups": 76
+    },
+    "2": {
+     "quantified": 9759,
+     "found": 4524.6,
+     "error": 0.1188,
+     "kept": 0.9758,
+     "groups": 9919,
+     "entrapment_groups": 71
+    },
+    "3": {
+     "quantified": 9790,
+     "found": 4548.6,
+     "error": 0.119,
+     "kept": 0.975,
+     "groups": 9957,
+     "entrapment_groups": 77
+    },
+    "4": {
+     "quantified": 9738,
+     "found": 4499.8,
+     "error": 0.1188,
+     "kept": 0.9763,
+     "groups": 9878,
+     "entrapment_groups": 69
+    },
+    "FragPipe": {
+     "quantified": 9115,
+     "found": 3841.8,
+     "error": 0.1239,
+     "kept": 0.9372,
+     "groups": 9759,
+     "entrapment_groups": 70
+    },
+    "MaxQuant": {
+     "quantified": 8197,
+     "found": 3372.6,
+     "error": 0.112,
+     "kept": 1.0035,
+     "groups": 8276,
+     "entrapment_groups": 49
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.9446,
+      "seeds": [
+       0.9392,
+       0.951
+      ],
+      "interval": [
+       0.9141,
+       0.9747
+      ]
+     },
+     "found": {
+      "ratio": 1.1797,
+      "seeds": [
+       1.1713,
+       1.1843
+      ],
+      "interval": [
+       1.1516,
+       1.2112
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0715,
+      "seeds": [
+       1.0683,
+       1.0741
+      ],
+      "interval": [
+       1.0646,
+       1.0793
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9231,
+      "seeds": [
+       0.9222,
+       0.9237
+      ],
+      "interval": [
+       0.9065,
+       0.9414
+      ]
+     },
+     "found": {
+      "ratio": 1.3439,
+      "seeds": [
+       1.3342,
+       1.3491
+      ],
+      "interval": [
+       1.3048,
+       1.3869
+      ]
+     },
+     "quantified": {
+      "ratio": 1.1915,
+      "seeds": [
+       1.188,
+       1.1943
+      ],
+      "interval": [
+       1.1812,
+       1.2017
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD020815 MS2",
+   "tools": {
+    "42": {
+     "quantified": 3615,
+     "found": 3050.4,
+     "error": 0.853,
+     "kept": 0.4578,
+     "groups": 3692,
+     "entrapment_groups": 19
+    },
+    "1": {
+     "quantified": 3640,
+     "found": 3030.6,
+     "error": 0.8545,
+     "kept": 0.4551,
+     "groups": 3726,
+     "entrapment_groups": 17
+    },
+    "2": {
+     "quantified": 3643,
+     "found": 3015.2,
+     "error": 0.8537,
+     "kept": 0.4564,
+     "groups": 3729,
+     "entrapment_groups": 23
+    },
+    "3": {
+     "quantified": 3613,
+     "found": 3048.0,
+     "error": 0.8532,
+     "kept": 0.4571,
+     "groups": 3708,
+     "entrapment_groups": 22
+    },
+    "4": {
+     "quantified": 3660,
+     "found": 3071.2,
+     "error": 0.8542,
+     "kept": 0.4554,
+     "groups": 3762,
+     "entrapment_groups": 23
+    },
+    "FragPipe": {
+     "quantified": 3530,
+     "found": 2729.8,
+     "error": 0.9221,
+     "kept": 0.4117,
+     "groups": 3850,
+     "entrapment_groups": 26
+    },
+    "MaxQuant": {
+     "quantified": 2822,
+     "found": 2705.2,
+     "error": 0.8391,
+     "kept": 0.4657,
+     "groups": 2935,
+     "entrapment_groups": 23
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.9289,
+      "seeds": [
+       0.926,
+       0.93
+      ],
+      "interval": [
+       0.9156,
+       0.941
+      ]
+     },
+     "found": {
+      "ratio": 1.1147,
+      "seeds": [
+       1.1045,
+       1.1251
+      ],
+      "interval": [
+       1.0619,
+       1.1746
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0295,
+      "seeds": [
+       1.0235,
+       1.0368
+      ],
+      "interval": [
+       1.0166,
+       1.042
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9573,
+      "seeds": [
+       0.9566,
+       0.9581
+      ],
+      "interval": [
+       0.9388,
+       0.9742
+      ]
+     },
+     "found": {
+      "ratio": 1.1249,
+      "seeds": [
+       1.1146,
+       1.1353
+      ],
+      "interval": [
+       1.0689,
+       1.1791
+      ]
+     },
+     "quantified": {
+      "ratio": 1.2878,
+      "seeds": [
+       1.2803,
+       1.297
+      ],
+      "interval": [
+       1.2638,
+       1.3117
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD040449 MS2",
+   "tools": {
+    "42": {
+     "quantified": 5922,
+     "found": 1457.8,
+     "error": 0.1783,
+     "kept": 0.5877,
+     "groups": 6014,
+     "entrapment_groups": 38
+    },
+    "1": {
+     "quantified": 5901,
+     "found": 1452.8,
+     "error": 0.1784,
+     "kept": 0.5883,
+     "groups": 5993,
+     "entrapment_groups": 37
+    },
+    "2": {
+     "quantified": 5906,
+     "found": 1450.2,
+     "error": 0.1779,
+     "kept": 0.5888,
+     "groups": 6015,
+     "entrapment_groups": 45
+    },
+    "3": {
+     "quantified": 5980,
+     "found": 1478.4,
+     "error": 0.1793,
+     "kept": 0.5869,
+     "groups": 6122,
+     "entrapment_groups": 61
+    },
+    "4": {
+     "quantified": 5923,
+     "found": 1473.8,
+     "error": 0.1783,
+     "kept": 0.5879,
+     "groups": 6036,
+     "entrapment_groups": 47
+    },
+    "FragPipe": {
+     "quantified": 5797,
+     "found": 1339.8,
+     "error": 0.1973,
+     "kept": 0.5394,
+     "groups": 6151,
+     "entrapment_groups": 53
+    },
+    "MaxQuant": {
+     "quantified": 4647,
+     "found": 998.6,
+     "error": 0.1793,
+     "kept": 0.5806,
+     "groups": 4781,
+     "entrapment_groups": 37
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.9086,
+      "seeds": [
+       0.9071,
+       0.9098
+      ],
+      "interval": [
+       0.8903,
+       0.9276
+      ]
+     },
+     "found": {
+      "ratio": 1.0916,
+      "seeds": [
+       1.0824,
+       1.1034
+      ],
+      "interval": [
+       1.0561,
+       1.126
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0223,
+      "seeds": [
+       1.0179,
+       1.0316
+      ],
+      "interval": [
+       1.0138,
+       1.0311
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9306,
+      "seeds": [
+       0.9283,
+       0.9362
+      ],
+      "interval": [
+       0.9035,
+       0.954
+      ]
+     },
+     "found": {
+      "ratio": 1.4646,
+      "seeds": [
+       1.4522,
+       1.4805
+      ],
+      "interval": [
+       1.3974,
+       1.534
+      ]
+     },
+     "quantified": {
+      "ratio": 1.2753,
+      "seeds": [
+       1.2699,
+       1.2869
+      ],
+      "interval": [
+       1.2582,
+       1.2923
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD027248 MS3",
+   "tools": {
+    "42": {
+     "quantified": 9832,
+     "found": 6640.4,
+     "error": 0.3188,
+     "kept": 0.7804,
+     "groups": 9991,
+     "entrapment_groups": 78
+    },
+    "1": {
+     "quantified": 9821,
+     "found": 6598.4,
+     "error": 0.3147,
+     "kept": 0.7808,
+     "groups": 9975,
+     "entrapment_groups": 73
+    },
+    "2": {
+     "quantified": 9771,
+     "found": 6571.4,
+     "error": 0.3132,
+     "kept": 0.7823,
+     "groups": 9909,
+     "entrapment_groups": 61
+    },
+    "3": {
+     "quantified": 9797,
+     "found": 6586.0,
+     "error": 0.3136,
+     "kept": 0.7824,
+     "groups": 9939,
+     "entrapment_groups": 67
+    },
+    "4": {
+     "quantified": 9830,
+     "found": 6603.8,
+     "error": 0.3145,
+     "kept": 0.7811,
+     "groups": 9973,
+     "entrapment_groups": 69
+    },
+    "FragPipe": {
+     "quantified": 8929,
+     "found": 5479.8,
+     "error": 0.3603,
+     "kept": 0.7418,
+     "groups": 9793,
+     "entrapment_groups": 101
+    },
+    "MaxQuant": {
+     "quantified": 8020,
+     "found": 4922.6,
+     "error": 0.2564,
+     "kept": 0.8205,
+     "groups": 8078,
+     "entrapment_groups": 41
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.8337,
+      "seeds": [
+       0.8287,
+       0.8375
+      ],
+      "interval": [
+       0.8112,
+       0.867
+      ]
+     },
+     "found": {
+      "ratio": 1.2044,
+      "seeds": [
+       1.1992,
+       1.2118
+      ],
+      "interval": [
+       1.1784,
+       1.231
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0987,
+      "seeds": [
+       1.0943,
+       1.1011
+      ],
+      "interval": [
+       1.0901,
+       1.1068
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9909,
+      "seeds": [
+       0.9854,
+       0.9957
+      ],
+      "interval": [
+       0.9467,
+       1.0189
+      ]
+     },
+     "found": {
+      "ratio": 1.3407,
+      "seeds": [
+       1.3349,
+       1.349
+      ],
+      "interval": [
+       1.3099,
+       1.3732
+      ]
+     },
+     "quantified": {
+      "ratio": 1.2232,
+      "seeds": [
+       1.2183,
+       1.2259
+      ],
+      "interval": [
+       1.212,
+       1.2344
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD036799 MS3",
+   "tools": {
+    "42": {
+     "quantified": 4527,
+     "found": 18929.6,
+     "error": 0.8676,
+     "kept": 0.6528,
+     "groups": 1763,
+     "entrapment_groups": 12
+    },
+    "1": {
+     "quantified": 4544,
+     "found": 19137.8,
+     "error": 0.869,
+     "kept": 0.6514,
+     "groups": 1754,
+     "entrapment_groups": 8
+    },
+    "2": {
+     "quantified": 4534,
+     "found": 18907.2,
+     "error": 0.8653,
+     "kept": 0.6534,
+     "groups": 1759,
+     "entrapment_groups": 12
+    },
+    "3": {
+     "quantified": 4594,
+     "found": 19184.4,
+     "error": 0.8689,
+     "kept": 0.6523,
+     "groups": 1814,
+     "entrapment_groups": 21
+    },
+    "4": {
+     "quantified": 4533,
+     "found": 18962.8,
+     "error": 0.865,
+     "kept": 0.6535,
+     "groups": 1757,
+     "entrapment_groups": 10
+    },
+    "FragPipe": {
+     "quantified": 4646,
+     "found": 18611.2,
+     "error": 0.8879,
+     "kept": 0.6431,
+     "groups": 1682,
+     "entrapment_groups": 11
+    },
+    "MaxQuant": {
+     "quantified": 3578,
+     "found": 14495.2,
+     "error": 1.1484,
+     "kept": 0.6073,
+     "groups": 1270,
+     "entrapment_groups": 17
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.969,
+      "seeds": [
+       0.9674,
+       0.9699
+      ],
+      "interval": [
+       0.9575,
+       0.9787
+      ]
+     },
+     "found": {
+      "ratio": 1.0222,
+      "seeds": [
+       1.0159,
+       1.0308
+      ],
+      "interval": [
+       0.9883,
+       1.0539
+      ]
+     },
+     "quantified": {
+      "ratio": 0.9785,
+      "seeds": [
+       0.9744,
+       0.9888
+      ],
+      "interval": [
+       0.9611,
+       0.9964
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.7339,
+      "seeds": [
+       0.7328,
+       0.7352
+      ],
+      "interval": [
+       0.7235,
+       0.7429
+      ]
+     },
+     "found": {
+      "ratio": 1.3124,
+      "seeds": [
+       1.3044,
+       1.3235
+      ],
+      "interval": [
+       1.247,
+       1.3854
+      ]
+     },
+     "quantified": {
+      "ratio": 1.2706,
+      "seeds": [
+       1.2652,
+       1.284
+      ],
+      "interval": [
+       1.2326,
+       1.3104
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD021661 MS2",
+   "tools": {
+    "42": {
+     "quantified": 8740,
+     "found": 3015.0,
+     "error": 0.6928,
+     "kept": 0.6148,
+     "groups": 8967,
+     "entrapment_groups": 53
+    },
+    "1": {
+     "quantified": 8747,
+     "found": 3028.0,
+     "error": 0.69,
+     "kept": 0.6168,
+     "groups": 9022,
+     "entrapment_groups": 82
+    },
+    "2": {
+     "quantified": 8762,
+     "found": 3049.2,
+     "error": 0.6913,
+     "kept": 0.613,
+     "groups": 9044,
+     "entrapment_groups": 70
+    },
+    "3": {
+     "quantified": 8768,
+     "found": 3041.8,
+     "error": 0.6943,
+     "kept": 0.6122,
+     "groups": 9061,
+     "entrapment_groups": 71
+    },
+    "4": {
+     "quantified": 8777,
+     "found": 3026.8,
+     "error": 0.6926,
+     "kept": 0.6132,
+     "groups": 9052,
+     "entrapment_groups": 69
+    },
+    "FragPipe": {
+     "quantified": 8420,
+     "found": 2725.8,
+     "error": 0.7547,
+     "kept": 0.5362,
+     "groups": 9054,
+     "entrapment_groups": 49
+    },
+    "MaxQuant": {
+     "quantified": 6327,
+     "found": 2141.2,
+     "error": 0.6515,
+     "kept": 0.6691,
+     "groups": 6759,
+     "entrapment_groups": 32
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.9158,
+      "seeds": [
+       0.912,
+       0.9212
+      ],
+      "interval": [
+       0.8857,
+       0.9455
+      ]
+     },
+     "found": {
+      "ratio": 1.1124,
+      "seeds": [
+       1.1061,
+       1.1186
+      ],
+      "interval": [
+       1.077,
+       1.1496
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0402,
+      "seeds": [
+       1.038,
+       1.0424
+      ],
+      "interval": [
+       1.0326,
+       1.0477
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9002,
+      "seeds": [
+       0.8973,
+       0.9027
+      ],
+      "interval": [
+       0.8654,
+       0.9379
+      ]
+     },
+     "found": {
+      "ratio": 1.4161,
+      "seeds": [
+       1.4081,
+       1.4241
+      ],
+      "interval": [
+       1.3511,
+       1.4944
+      ]
+     },
+     "quantified": {
+      "ratio": 1.3844,
+      "seeds": [
+       1.3814,
+       1.3872
+      ],
+      "interval": [
+       1.3649,
+       1.4037
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD021661 MS3",
+   "tools": {
+    "42": {
+     "quantified": 12230,
+     "found": 4772.4,
+     "error": 0.2586,
+     "kept": 0.8514,
+     "groups": 12816,
+     "entrapment_groups": 78
+    },
+    "1": {
+     "quantified": 12298,
+     "found": 4774.8,
+     "error": 0.2642,
+     "kept": 0.8475,
+     "groups": 12948,
+     "entrapment_groups": 107
+    },
+    "2": {
+     "quantified": 12221,
+     "found": 4753.6,
+     "error": 0.2586,
+     "kept": 0.8519,
+     "groups": 12848,
+     "entrapment_groups": 88
+    },
+    "3": {
+     "quantified": 12250,
+     "found": 4761.6,
+     "error": 0.2607,
+     "kept": 0.8505,
+     "groups": 12880,
+     "entrapment_groups": 86
+    },
+    "4": {
+     "quantified": 12200,
+     "found": 4767.8,
+     "error": 0.262,
+     "kept": 0.8499,
+     "groups": 12782,
+     "entrapment_groups": 77
+    },
+    "FragPipe": {
+     "quantified": 11461,
+     "found": 4102.6,
+     "error": 0.326,
+     "kept": 0.7967,
+     "groups": 12583,
+     "entrapment_groups": 67
+    },
+    "MaxQuant": {
+     "quantified": 9065,
+     "found": 3631.2,
+     "error": 0.2326,
+     "kept": 0.8806,
+     "groups": 9391,
+     "entrapment_groups": 77
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.7946,
+      "seeds": [
+       0.7933,
+       0.796
+      ],
+      "interval": [
+       0.769,
+       0.8399
+      ]
+     },
+     "found": {
+      "ratio": 1.1617,
+      "seeds": [
+       1.1587,
+       1.1638
+      ],
+      "interval": [
+       1.125,
+       1.2021
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0679,
+      "seeds": [
+       1.0645,
+       1.073
+      ],
+      "interval": [
+       1.0598,
+       1.0774
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.903,
+      "seeds": [
+       0.8983,
+       0.9076
+      ],
+      "interval": [
+       0.8607,
+       0.9505
+      ]
+     },
+     "found": {
+      "ratio": 1.3125,
+      "seeds": [
+       1.3091,
+       1.3149
+      ],
+      "interval": [
+       1.2759,
+       1.3602
+      ]
+     },
+     "quantified": {
+      "ratio": 1.3502,
+      "seeds": [
+       1.3458,
+       1.3566
+      ],
+      "interval": [
+       1.332,
+       1.3691
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD043660 MS2",
+   "tools": {
+    "42": {
+     "quantified": 8532,
+     "found": 1986.4,
+     "error": 0.5212,
+     "kept": 0.4257,
+     "groups": 8870,
+     "entrapment_groups": 62
+    },
+    "1": {
+     "quantified": 8522,
+     "found": 1989.6,
+     "error": 0.5197,
+     "kept": 0.4272,
+     "groups": 8917,
+     "entrapment_groups": 71
+    },
+    "2": {
+     "quantified": 8465,
+     "found": 1972.0,
+     "error": 0.5212,
+     "kept": 0.4261,
+     "groups": 8803,
+     "entrapment_groups": 63
+    },
+    "3": {
+     "quantified": 8538,
+     "found": 1980.0,
+     "error": 0.5231,
+     "kept": 0.4254,
+     "groups": 8914,
+     "entrapment_groups": 65
+    },
+    "4": {
+     "quantified": 8424,
+     "found": 1968.0,
+     "error": 0.5233,
+     "kept": 0.4235,
+     "groups": 8735,
+     "entrapment_groups": 62
+    },
+    "FragPipe": {
+     "quantified": 8470,
+     "found": 1733.8,
+     "error": 0.5631,
+     "kept": 0.3763,
+     "groups": 9037,
+     "entrapment_groups": 53
+    },
+    "MaxQuant": {
+     "quantified": 5762,
+     "found": 1550.6,
+     "error": 0.4969,
+     "kept": 0.4498,
+     "groups": 6362,
+     "entrapment_groups": 50
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.9617,
+      "seeds": [
+       0.9575,
+       0.9644
+      ],
+      "interval": [
+       0.9387,
+       0.9764
+      ]
+     },
+     "found": {
+      "ratio": 1.1415,
+      "seeds": [
+       1.1351,
+       1.1475
+      ],
+      "interval": [
+       1.0713,
+       1.2205
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0031,
+      "seeds": [
+       0.9946,
+       1.008
+      ],
+      "interval": [
+       0.9925,
+       1.013
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9757,
+      "seeds": [
+       0.9716,
+       0.9793
+      ],
+      "interval": [
+       0.9436,
+       1.0033
+      ]
+     },
+     "found": {
+      "ratio": 1.2764,
+      "seeds": [
+       1.2692,
+       1.2831
+      ],
+      "interval": [
+       1.2071,
+       1.3602
+      ]
+     },
+     "quantified": {
+      "ratio": 1.4745,
+      "seeds": [
+       1.462,
+       1.4818
+      ],
+      "interval": [
+       1.443,
+       1.5071
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD043660 MS3",
+   "tools": {
+    "42": {
+     "quantified": 7769,
+     "found": 2060.6,
+     "error": 0.2308,
+     "kept": 0.8149,
+     "groups": 8892,
+     "entrapment_groups": 75
+    },
+    "1": {
+     "quantified": 7789,
+     "found": 2088.0,
+     "error": 0.2305,
+     "kept": 0.8135,
+     "groups": 8912,
+     "entrapment_groups": 66
+    },
+    "2": {
+     "quantified": 7757,
+     "found": 2059.4,
+     "error": 0.2288,
+     "kept": 0.8145,
+     "groups": 8838,
+     "entrapment_groups": 56
+    },
+    "3": {
+     "quantified": 7798,
+     "found": 2067.2,
+     "error": 0.2299,
+     "kept": 0.8146,
+     "groups": 8950,
+     "entrapment_groups": 71
+    },
+    "4": {
+     "quantified": 7786,
+     "found": 2056.6,
+     "error": 0.2292,
+     "kept": 0.8153,
+     "groups": 8914,
+     "entrapment_groups": 58
+    },
+    "FragPipe": {
+     "quantified": 7522,
+     "found": 1802.2,
+     "error": 0.2442,
+     "kept": 0.7999,
+     "groups": 8745,
+     "entrapment_groups": 60
+    },
+    "MaxQuant": {
+     "quantified": 4772,
+     "found": 1317.2,
+     "error": 0.1891,
+     "kept": 0.8507,
+     "groups": 5200,
+     "entrapment_groups": 66
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.9568,
+      "seeds": [
+       0.9548,
+       0.9587
+      ],
+      "interval": [
+       0.9237,
+       0.9991
+      ]
+     },
+     "found": {
+      "ratio": 1.1466,
+      "seeds": [
+       1.1412,
+       1.1586
+      ],
+      "interval": [
+       1.089,
+       1.2163
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0343,
+      "seeds": [
+       1.0312,
+       1.0367
+      ],
+      "interval": [
+       1.0247,
+       1.0448
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 1.0659,
+      "seeds": [
+       1.048,
+       1.0752
+      ],
+      "interval": [
+       1.0095,
+       1.1541
+      ]
+     },
+     "found": {
+      "ratio": 1.5687,
+      "seeds": [
+       1.5613,
+       1.5852
+      ],
+      "interval": [
+       1.4542,
+       1.7053
+      ]
+     },
+     "quantified": {
+      "ratio": 1.6303,
+      "seeds": [
+       1.6255,
+       1.6341
+      ],
+      "interval": [
+       1.5926,
+       1.6731
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD008259 MS2",
+   "tools": {
+    "42": {
+     "quantified": 7782,
+     "found": 10210.2,
+     "error": 1.1525,
+     "kept": 0.4603,
+     "groups": 8245,
+     "entrapment_groups": 43
+    },
+    "1": {
+     "quantified": 7640,
+     "found": 10511.4,
+     "error": 1.1454,
+     "kept": 0.4642,
+     "groups": 8055,
+     "entrapment_groups": 29
+    },
+    "2": {
+     "quantified": 7823,
+     "found": 10023.0,
+     "error": 1.156,
+     "kept": 0.4586,
+     "groups": 8358,
+     "entrapment_groups": 70
+    },
+    "3": {
+     "quantified": 7679,
+     "found": 10403.0,
+     "error": 1.148,
+     "kept": 0.4627,
+     "groups": 8143,
+     "entrapment_groups": 50
+    },
+    "4": {
+     "quantified": 7701,
+     "found": 10356.6,
+     "error": 1.147,
+     "kept": 0.4634,
+     "groups": 8149,
+     "entrapment_groups": 42
+    },
+    "FragPipe": {
+     "quantified": 7535,
+     "found": 9548.0,
+     "error": 1.2386,
+     "kept": 0.4183,
+     "groups": 8357,
+     "entrapment_groups": 31
+    },
+    "MaxQuant": {
+     "quantified": 5896,
+     "found": 11395.6,
+     "error": 1.0997,
+     "kept": 0.4864,
+     "groups": 6447,
+     "entrapment_groups": 31
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.923,
+      "seeds": [
+       0.9214,
+       0.9251
+      ],
+      "interval": [
+       0.9161,
+       0.9289
+      ]
+     },
+     "found": {
+      "ratio": 1.0787,
+      "seeds": [
+       1.0497,
+       1.1009
+      ],
+      "interval": [
+       1.0018,
+       1.1564
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0252,
+      "seeds": [
+       1.0139,
+       1.0382
+      ],
+      "interval": [
+       1.0148,
+       1.0367
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 1.0015,
+      "seeds": [
+       0.9993,
+       1.0041
+      ],
+      "interval": [
+       0.9949,
+       1.0139
+      ]
+     },
+     "found": {
+      "ratio": 0.9038,
+      "seeds": [
+       0.8796,
+       0.9224
+      ],
+      "interval": [
+       0.8365,
+       0.9697
+      ]
+     },
+     "quantified": {
+      "ratio": 1.3102,
+      "seeds": [
+       1.2958,
+       1.3268
+      ],
+      "interval": [
+       1.288,
+       1.3363
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD008259 MS3",
+   "tools": {
+    "42": {
+     "quantified": 5338,
+     "found": 10581.2,
+     "error": 0.427,
+     "kept": 0.819,
+     "groups": 5702,
+     "entrapment_groups": 38
+    },
+    "1": {
+     "quantified": 5262,
+     "found": 10498.4,
+     "error": 0.4213,
+     "kept": 0.8214,
+     "groups": 5552,
+     "entrapment_groups": 31
+    },
+    "2": {
+     "quantified": 5288,
+     "found": 10334.0,
+     "error": 0.4219,
+     "kept": 0.821,
+     "groups": 5593,
+     "entrapment_groups": 34
+    },
+    "3": {
+     "quantified": 5302,
+     "found": 10458.6,
+     "error": 0.4248,
+     "kept": 0.8198,
+     "groups": 5630,
+     "entrapment_groups": 29
+    },
+    "4": {
+     "quantified": 5353,
+     "found": 10548.2,
+     "error": 0.4275,
+     "kept": 0.8183,
+     "groups": 5702,
+     "entrapment_groups": 56
+    },
+    "FragPipe": {
+     "quantified": 5031,
+     "found": 10549.4,
+     "error": 0.49,
+     "kept": 0.7845,
+     "groups": 5597,
+     "entrapment_groups": 24
+    },
+    "MaxQuant": {
+     "quantified": 4224,
+     "found": 8922.8,
+     "error": 0.4113,
+     "kept": 0.8267,
+     "groups": 4560,
+     "entrapment_groups": 42
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.8536,
+      "seeds": [
+       0.8509,
+       0.8589
+      ],
+      "interval": [
+       0.84,
+       0.8657
+      ]
+     },
+     "found": {
+      "ratio": 0.9938,
+      "seeds": [
+       0.9796,
+       1.003
+      ],
+      "interval": [
+       0.9547,
+       1.0276
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0552,
+      "seeds": [
+       1.0459,
+       1.064
+      ],
+      "interval": [
+       1.042,
+       1.0701
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9546,
+      "seeds": [
+       0.9477,
+       0.9606
+      ],
+      "interval": [
+       0.9346,
+       0.9751
+      ]
+     },
+     "found": {
+      "ratio": 1.1749,
+      "seeds": [
+       1.1582,
+       1.1859
+      ],
+      "interval": [
+       1.1168,
+       1.2579
+      ]
+     },
+     "quantified": {
+      "ratio": 1.2567,
+      "seeds": [
+       1.2457,
+       1.2673
+      ],
+      "interval": [
+       1.2332,
+       1.2828
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD020815 MS3",
+   "tools": {
+    "42": {
+     "quantified": 20528,
+     "found": 19923.0,
+     "error": 0.3083,
+     "kept": 0.8384,
+     "groups": 22487,
+     "entrapment_groups": 138
+    },
+    "1": {
+     "quantified": 20594,
+     "found": 19957.0,
+     "error": 0.3097,
+     "kept": 0.8381,
+     "groups": 22473,
+     "entrapment_groups": 147
+    },
+    "2": {
+     "quantified": 20720,
+     "found": 20045.4,
+     "error": 0.3089,
+     "kept": 0.838,
+     "groups": 22659,
+     "entrapment_groups": 168
+    },
+    "3": {
+     "quantified": 20571,
+     "found": 19911.4,
+     "error": 0.308,
+     "kept": 0.8393,
+     "groups": 22533,
+     "entrapment_groups": 152
+    },
+    "4": {
+     "quantified": 20517,
+     "found": 19907.6,
+     "error": 0.3079,
+     "kept": 0.8384,
+     "groups": 22419,
+     "entrapment_groups": 142
+    },
+    "FragPipe": {
+     "quantified": 19620,
+     "found": 18339.2,
+     "error": 0.3512,
+     "kept": 0.8039,
+     "groups": 21780,
+     "entrapment_groups": 146
+    },
+    "MaxQuant": {
+     "quantified": 14832,
+     "found": 15132.0,
+     "error": 0.2519,
+     "kept": 0.8835,
+     "groups": 15893,
+     "entrapment_groups": 124
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.8664,
+      "seeds": [
+       0.8632,
+       0.8686
+      ],
+      "interval": [
+       0.8521,
+       0.8863
+      ]
+     },
+     "found": {
+      "ratio": 1.0878,
+      "seeds": [
+       1.0855,
+       1.093
+      ],
+      "interval": [
+       1.0692,
+       1.1113
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0492,
+      "seeds": [
+       1.0457,
+       1.0561
+      ],
+      "interval": [
+       1.0424,
+       1.0567
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 1.0209,
+      "seeds": [
+       1.0195,
+       1.0239
+      ],
+      "interval": [
+       0.9962,
+       1.0391
+      ]
+     },
+     "found": {
+      "ratio": 1.3183,
+      "seeds": [
+       1.3156,
+       1.3247
+      ],
+      "interval": [
+       1.2924,
+       1.3467
+      ]
+     },
+     "quantified": {
+      "ratio": 1.3879,
+      "seeds": [
+       1.3833,
+       1.397
+      ],
+      "interval": [
+       1.374,
+       1.4027
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD062540 Lumos MS2",
+   "tools": {
+    "42": {
+     "quantified": 9740,
+     "found": 3489.8,
+     "error": 0.5981,
+     "kept": 0.5932,
+     "groups": 10091,
+     "entrapment_groups": 64
+    },
+    "1": {
+     "quantified": 9653,
+     "found": 3483.6,
+     "error": 0.5946,
+     "kept": 0.5956,
+     "groups": 9964,
+     "entrapment_groups": 56
+    },
+    "2": {
+     "quantified": 9762,
+     "found": 3499.6,
+     "error": 0.5976,
+     "kept": 0.5928,
+     "groups": 10119,
+     "entrapment_groups": 74
+    },
+    "3": {
+     "quantified": 9725,
+     "found": 3485.6,
+     "error": 0.6026,
+     "kept": 0.5908,
+     "groups": 10073,
+     "entrapment_groups": 65
+    },
+    "4": {
+     "quantified": 9717,
+     "found": 3496.2,
+     "error": 0.6032,
+     "kept": 0.5904,
+     "groups": 10081,
+     "entrapment_groups": 69
+    },
+    "FragPipe": {
+     "quantified": 9525,
+     "found": 3066.6,
+     "error": 0.7158,
+     "kept": 0.5107,
+     "groups": 10181,
+     "entrapment_groups": 61
+    },
+    "MaxQuant": {
+     "quantified": 7186,
+     "found": 2627.6,
+     "error": 0.5007,
+     "kept": 0.6588,
+     "groups": 7642,
+     "entrapment_groups": 40
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.8629,
+      "seeds": [
+       0.8607,
+       0.8643
+      ],
+      "interval": [
+       0.8253,
+       0.8943
+      ]
+     },
+     "found": {
+      "ratio": 1.1384,
+      "seeds": [
+       1.136,
+       1.1412
+      ],
+      "interval": [
+       1.0947,
+       1.1871
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0204,
+      "seeds": [
+       1.0134,
+       1.0249
+      ],
+      "interval": [
+       1.0116,
+       1.0296
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9177,
+      "seeds": [
+       0.9144,
+       0.9203
+      ],
+      "interval": [
+       0.859,
+       0.9537
+      ]
+     },
+     "found": {
+      "ratio": 1.3286,
+      "seeds": [
+       1.3258,
+       1.3319
+      ],
+      "interval": [
+       1.2725,
+       1.3895
+      ]
+     },
+     "quantified": {
+      "ratio": 1.3525,
+      "seeds": [
+       1.3433,
+       1.3585
+      ],
+      "interval": [
+       1.3318,
+       1.375
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD062540 Lumos SPS-MS3",
+   "tools": {
+    "42": {
+     "quantified": 6183,
+     "found": 2186.4,
+     "error": 0.261,
+     "kept": 0.8549,
+     "groups": 6470,
+     "entrapment_groups": 33
+    },
+    "1": {
+     "quantified": 6178,
+     "found": 2184.0,
+     "error": 0.2615,
+     "kept": 0.8582,
+     "groups": 6510,
+     "entrapment_groups": 47
+    },
+    "2": {
+     "quantified": 6178,
+     "found": 2197.6,
+     "error": 0.2593,
+     "kept": 0.8539,
+     "groups": 6474,
+     "entrapment_groups": 38
+    },
+    "3": {
+     "quantified": 6201,
+     "found": 2187.0,
+     "error": 0.2596,
+     "kept": 0.8566,
+     "groups": 6493,
+     "entrapment_groups": 30
+    },
+    "4": {
+     "quantified": 6238,
+     "found": 2204.8,
+     "error": 0.2643,
+     "kept": 0.8555,
+     "groups": 6555,
+     "entrapment_groups": 43
+    },
+    "FragPipe": {
+     "quantified": 5936,
+     "found": 1902.4,
+     "error": 0.3266,
+     "kept": 0.802,
+     "groups": 6346,
+     "entrapment_groups": 20
+    },
+    "MaxQuant": {
+     "quantified": 4771,
+     "found": 1698.6,
+     "error": 0.1819,
+     "kept": 0.9002,
+     "groups": 4906,
+     "entrapment_groups": 32
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.8581,
+      "seeds": [
+       0.8505,
+       0.8638
+      ],
+      "interval": [
+       0.7797,
+       0.9213
+      ]
+     },
+     "found": {
+      "ratio": 1.1522,
+      "seeds": [
+       1.148,
+       1.159
+      ],
+      "interval": [
+       1.0976,
+       1.2157
+      ]
+     },
+     "quantified": {
+      "ratio": 1.0437,
+      "seeds": [
+       1.0408,
+       1.0509
+      ],
+      "interval": [
+       1.033,
+       1.055
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 1.0507,
+      "seeds": [
+       1.0393,
+       1.0581
+      ],
+      "interval": [
+       0.9507,
+       1.1342
+      ]
+     },
+     "found": {
+      "ratio": 1.2904,
+      "seeds": [
+       1.2858,
+       1.298
+      ],
+      "interval": [
+       1.228,
+       1.3596
+      ]
+     },
+     "quantified": {
+      "ratio": 1.2986,
+      "seeds": [
+       1.2949,
+       1.3075
+      ],
+      "interval": [
+       1.2766,
+       1.322
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD062540 Ascend MS2",
+   "tools": {
+    "42": {
+     "quantified": 9436,
+     "found": 3515.4,
+     "error": 0.5808,
+     "kept": 0.6074,
+     "groups": 9756,
+     "entrapment_groups": 76
+    },
+    "1": {
+     "quantified": 9400,
+     "found": 3511.0,
+     "error": 0.5819,
+     "kept": 0.606,
+     "groups": 9715,
+     "entrapment_groups": 66
+    },
+    "2": {
+     "quantified": 9384,
+     "found": 3502.2,
+     "error": 0.5769,
+     "kept": 0.6084,
+     "groups": 9669,
+     "entrapment_groups": 48
+    },
+    "3": {
+     "quantified": 9447,
+     "found": 3515.2,
+     "error": 0.5811,
+     "kept": 0.6077,
+     "groups": 9760,
+     "entrapment_groups": 57
+    },
+    "4": {
+     "quantified": 9368,
+     "found": 3491.6,
+     "error": 0.5753,
+     "kept": 0.6099,
+     "groups": 9654,
+     "entrapment_groups": 55
+    },
+    "FragPipe": {
+     "quantified": 9080,
+     "found": 3067.0,
+     "error": 0.6366,
+     "kept": 0.564,
+     "groups": 9672,
+     "entrapment_groups": 54
+    },
+    "MaxQuant": {
+     "quantified": 7736,
+     "found": 2793.4,
+     "error": 0.5103,
+     "kept": 0.6511,
+     "groups": 8053,
+     "entrapment_groups": 32
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.942,
+      "seeds": [
+       0.9396,
+       0.9474
+      ],
+      "interval": [
+       0.913,
+       0.9697
+      ]
+     },
+     "found": {
+      "ratio": 1.1435,
+      "seeds": [
+       1.1384,
+       1.1462
+      ],
+      "interval": [
+       1.0984,
+       1.19
+      ]
+     },
+     "quantified": {
+      "ratio": 1.036,
+      "seeds": [
+       1.0317,
+       1.0404
+      ],
+      "interval": [
+       1.0278,
+       1.0452
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 0.9887,
+      "seeds": [
+       0.9876,
+       0.9902
+      ],
+      "interval": [
+       0.9479,
+       1.023
+      ]
+     },
+     "found": {
+      "ratio": 1.2555,
+      "seeds": [
+       1.2499,
+       1.2585
+      ],
+      "interval": [
+       1.209,
+       1.3069
+      ]
+     },
+     "quantified": {
+      "ratio": 1.216,
+      "seeds": [
+       1.211,
+       1.2212
+      ],
+      "interval": [
+       1.2011,
+       1.2293
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "PXD062540 Ascend SPS-MS3",
+   "tools": {
+    "42": {
+     "quantified": 7000,
+     "found": 2476.0,
+     "error": 0.2865,
+     "kept": 0.8212,
+     "groups": 7122,
+     "entrapment_groups": 35
+    },
+    "1": {
+     "quantified": 7073,
+     "found": 2481.6,
+     "error": 0.287,
+     "kept": 0.8117,
+     "groups": 7231,
+     "entrapment_groups": 57
+    },
+    "2": {
+     "quantified": 7030,
+     "found": 2458.6,
+     "error": 0.2908,
+     "kept": 0.8146,
+     "groups": 7159,
+     "entrapment_groups": 38
+    },
+    "3": {
+     "quantified": 7039,
+     "found": 2482.6,
+     "error": 0.2913,
+     "kept": 0.8099,
+     "groups": 7199,
+     "entrapment_groups": 48
+    },
+    "4": {
+     "quantified": 7028,
+     "found": 2461.4,
+     "error": 0.2879,
+     "kept": 0.8175,
+     "groups": 7177,
+     "entrapment_groups": 47
+    },
+    "FragPipe": {
+     "quantified": 6699,
+     "found": 2103.6,
+     "error": 0.3748,
+     "kept": 0.7485,
+     "groups": 7187,
+     "entrapment_groups": 52
+    },
+    "MaxQuant": {
+     "quantified": 5300,
+     "found": 1893.0,
+     "error": 0.1967,
+     "kept": 0.8736,
+     "groups": 5462,
+     "entrapment_groups": 48
+    }
+   },
+   "andes_over": {
+    "FragPipe": {
+     "error": {
+      "ratio": 0.8187,
+      "seeds": [
+       0.8104,
+       0.8243
+      ],
+      "interval": [
+       0.7503,
+       0.8828
+      ]
+     },
+     "found": {
+      "ratio": 1.1751,
+      "seeds": [
+       1.1688,
+       1.1802
+      ],
+      "interval": [
+       1.1178,
+       1.2374
+      ]
+     },
+     "quantified": {
+      "ratio": 1.05,
+      "seeds": [
+       1.0449,
+       1.0558
+      ],
+      "interval": [
+       1.0397,
+       1.0618
+      ]
+     }
+    },
+    "MaxQuant": {
+     "error": {
+      "ratio": 1.0285,
+      "seeds": [
+       1.0208,
+       1.0365
+      ],
+      "interval": [
+       0.9482,
+       1.0899
+      ]
+     },
+     "found": {
+      "ratio": 1.3059,
+      "seeds": [
+       1.2988,
+       1.3115
+      ],
+      "interval": [
+       1.2431,
+       1.3702
+      ]
+     },
+     "quantified": {
+      "ratio": 1.3272,
+      "seeds": [
+       1.3208,
+       1.3345
+      ],
+      "interval": [
+       1.3024,
+       1.3523
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "pooled": {
+  "FragPipe": {
+   "error": {
+    "ratio": 0.8945,
+    "seeds": [
+     0.8942,
+     0.8953
+    ],
+    "interval": [
+     0.8854,
+     0.904
+    ]
+   },
+   "found": {
+    "ratio": 1.1202,
+    "seeds": [
+     1.1151,
+     1.1225
+    ],
+    "interval": [
+     1.1078,
+     1.132
+    ]
+   },
+   "quantified": {
+    "ratio": 1.0388,
+    "seeds": [
+     1.0375,
+     1.0402
+    ],
+    "interval": [
+     1.0361,
+     1.0414
+    ]
+   }
+  },
+  "MaxQuant": {
+   "error": {
+    "ratio": 0.9556,
+    "seeds": [
+     0.9545,
+     0.9566
+    ],
+    "interval": [
+     0.9437,
+     0.9642
+    ]
+   },
+   "found": {
+    "ratio": 1.2876,
+    "seeds": [
+     1.2817,
+     1.2903
+    ],
+    "interval": [
+     1.2718,
+     1.3039
+    ]
+   },
+   "quantified": {
+    "ratio": 1.3234,
+    "seeds": [
+     1.3218,
+     1.3252
+    ],
+    "interval": [
+     1.3174,
+     1.3291
+    ]
+   }
+  }
+ }
+}

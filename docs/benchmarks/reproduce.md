@@ -70,8 +70,37 @@ its own `TMT10-MS3` (PXD007683) or `TMT10` (PXD014750) workflow with these chang
   so is TMT on S in `TMT10`;
 - `tmtintegrator.channel_num=TMT-11`.
 
-The manifest gives every file the data type `DDA`; the DDA+ rows change that to `DDA+` and nothing else. The
-known-ratio comparison ran the same workflow with `msbooster.run-msbooster=false`.
+The manifest gives every file the data type `DDA`; the DDA+ rows change that to `DDA+` and nothing else.
+
+## TMT known ratios (commands; scorer tested on synthetic data)
+
+Every acquisition of [`configs/tmt_ratios.json`](configs/tmt_ratios.json) is searched on its own; the file lists the raw files,
+the channel amounts and the seeds. The database is the reviewed human and yeast proteins (PXD008259 and PXD036799: the mouse
+and yeast database deposited with PXD036799) plus their peptide-level shuffle, the same file for all three tools. All tools search tryptic peptides with up to two missed
+cleavages, the label on K and the peptide N-terminus and carbamidomethyl on C (PXD062540: N-ethylmaleimide) as fixed
+modifications, and oxidation of M as the variable one. No tool gets an impurity sheet.
+
+```bash
+andes --spectrum f1.raw ... --database database.fasta --decoy-seed $seed \
+      --fixed-mods "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term)" --variable-mods "Oxidation (M)" \
+      --max-mods 2 --max-missed-cleavages 2 --precursor-tol 20ppm --protocol TMT \
+      --rescore --predict rt,ms2 --psm-fdr 0.01 --protein-fdr 0.01 \
+      --tmt tmt16 --tmt-level 3 --threads 16 --output-tsv run.tsv --output-parquet qpx
+mokume quantify features2proteins -p qpx/quantms.feature.parquet -s samples.sdrf.tsv --quant-method vref-median \
+      --run-normalization none --sample-normalization none -o ratios.csv
+
+python3 docs/benchmarks/tmt_ratios.py data/ --out tmt_ratios_scored.json
+```
+
+- `--tmt` is `tmt10`, `tmt11`, `tmt16` or `tmt18`; the modification is `TMT6plex` for the first two. `--tmt-level` is 2 for
+  the MS2 sets and 3 for the MS3 sets. Seed 42 is the default.
+- `samples.sdrf.tsv` names the sample of a channel `P<plex>C<channel>`, counted from 00 at 126, and lists only the channels that
+  hold a sample.
+- FragPipe 21.1: its own `TMT10`, `TMT10-MS3`, `TMT16` or `TMT16-MS3` workflow with the changes listed under
+  [TMT protein groups](#tmt-protein-groups-against-fragpipe), MSBooster on, and unused channels annotated `NA`; the table is
+  `tmt-report/abundance_gene_MD.tsv`.
+- MaxQuant 2.7.0.0: reporter MS2 or MS3 with a 1% PSM and protein FDR, correction factors 0, no reporter filter; the table is
+  `proteinGroups.txt` without reverse, contaminant and only-by-site entries.
 
 ## Phospho (commands)
 

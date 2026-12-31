@@ -1,5 +1,5 @@
 {
- "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), TMT known ratios, PXD014750 and match between runs at 00aadab8 (2026-12-29), protein FDR on ProteoBench 2026-12-28.",
+ "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), TMT groups against FragPipe, PXD014750 and match between runs at 00aadab8 (2026-12-29), TMT known ratios on the merge of #740 (36a4e2ef) and #745 (bfe02b51) with mokume (2026-12-31, results/tmt_ratios.json), protein FDR on ProteoBench 2026-12-28.",
  "summary": {
   "header": [
    "data",
@@ -210,22 +210,31 @@
     "1.23x MaxQuant"
    ],
    [
-    "TMT known ratios, PXD007683",
-    "PSMs quantified at 1% PSM and protein FDR",
-    "138,140",
-    "97,107¹",
-    "127,918¹",
-    "🟢 ahead of MaxQuant · 🟡 on par with FragPipe",
-    "+42% / +8%; default gate (152,681 without it); FragPipe without MSBooster"
+    "TMT known ratios, nine datasets (16 sets)",
+    "protein ratio error, andes = 1 (lower is better)",
+    "1",
+    "1.05¹",
+    "1.12¹",
+    "🟡 on par with MaxQuant · 🟢 ahead of FragPipe",
+    "geometric mean over the sets; andes / tool 0.956 (0.944–0.964) and 0.894 (0.885–0.904); changed proteins both tools quantify"
    ],
    [
-    "TMT known ratios, PXD007683",
-    "proteins quantified at 1% protein FDR",
-    "9,666",
-    "8,386¹",
-    "9,614¹",
+    "TMT known ratios, nine datasets (16 sets)",
+    "changed proteins found, andes = 1",
+    "1",
+    "0.78¹",
+    "0.89¹",
+    "🟢 ahead of MaxQuant · 🟢 ahead of FragPipe",
+    "geometric mean over the sets; andes / tool 1.288 (1.272–1.304) and 1.120 (1.108–1.132); at the same share of background proteins"
+   ],
+   [
+    "TMT known ratios, nine datasets (16 sets)",
+    "protein values quantified at 1% protein FDR, andes = 1",
+    "1",
+    "0.76¹",
+    "0.96¹",
     "🟢 ahead of MaxQuant · 🟡 on par with FragPipe",
-    "+15% / level; quantms 9,226"
+    "geometric mean over the sets; andes / tool 1.323 (1.317–1.329) and 1.039 (1.036–1.041)"
    ],
    [
     "TMT identification, PXD007683",
@@ -253,15 +262,6 @@
     "5,134 and 5,111",
     "🔴 behind FragPipe",
     "FragPipe +10% to +11%; at purity ≥ 0.7 in both 4,948 and 4,924 (🟡 on par)"
-   ],
-   [
-    "TMT known ratios, PXD007683",
-    "protein ratio error, A/B / A/C / B/C (lower is better)",
-    "0.225 / 0.207 / 0.213",
-    "0.222 / 0.159 / 0.186¹",
-    "0.158 / 0.203 / 0.180¹",
-    "MaxQuant: 🟡 on par / 🔴 behind / 🔴 behind · FragPipe: 🔴 behind / 🟡 on par / 🔴 behind",
-    "up to 1.3x MaxQuant and 1.4x FragPipe; FragPipe applies no impurity correction"
    ],
    [
     "TMT match between runs, PXD014750",

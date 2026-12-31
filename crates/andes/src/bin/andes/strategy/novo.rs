@@ -169,8 +169,12 @@ impl Sequenced {
     /// Whether `peptide`'s residues are a sequence the decoder proposed for `spectrum`, and the
     /// beam rank it had there. `None` when the spectrum proposed nothing that matches, which for a
     /// row of the stage's PIN means the sequence came from another spectrum's beam.
+    ///
+    /// The peptide is reduced by [`super::arms::sequence`], which drops the rescorer's flanking
+    /// residues as well as the modifications. [`residues`] keeps the flanks, so it cannot be used
+    /// on a row's peptide, only on the decoder's own output.
     pub(crate) fn rank_of(&self, spectrum: &str, peptide: &str) -> Option<u8> {
-        let bare = residues(peptide);
+        let bare = super::arms::sequence(peptide);
         self.proposed
             .get(spectrum)?
             .iter()

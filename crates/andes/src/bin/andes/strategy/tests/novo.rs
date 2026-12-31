@@ -150,6 +150,16 @@ fn a_row_is_traced_to_the_spectrum_whose_beam_proposed_its_sequence() {
         "another spectrum matched a sequence its own beam never proposed"
     );
     assert_eq!(sequenced.rank_of("run.1", "K.MISSING.R"), None);
+    assert_eq!(
+        sequenced.rank_of("run.1", "-.PEPTLDEK.-"),
+        Some(0),
+        "the flanks of a terminal peptide are not part of the candidate either"
+    );
+    assert_eq!(
+        residues("K.PEPTLDEK.R"),
+        "KPEPTLDEKR",
+        "residues keeps the flanks, which is why rank_of cannot use it on a row's peptide"
+    );
 }
 
 #[test]

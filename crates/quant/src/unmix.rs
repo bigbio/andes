@@ -9,9 +9,11 @@ const ENVELOPE_PPM: f64 = 10.0;
 const ENVELOPE_ISOTOPES: std::ops::RangeInclusive<i32> = -1..=8;
 const DENSITY_HALF_WIDTH: f64 = 5.0;
 const BISQUARE_K: f64 = 4.685;
+const START_ROUNDS: usize = 50;
 const ROBUST_ROUNDS: usize = 8;
 const N_COEF: usize = 5;
 const MIN_MAD: f64 = 1e-6;
+const MIN_DEVIATION: f64 = 1e-6;
 const SLOPE_ROUNDS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +151,29 @@ fn summed(r: &[f32]) -> f64 {
     r.iter().map(|&v| (v as f64).max(0.0)).sum()
 }
 
+fn solve(rows: &[[f64; N_COEF]], y: &[f64], weight: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let a: Vec<f64> = rows
+        .iter()
+        .zip(weight)
+        .flat_map(|(row, w)| row.map(|v| v * w))
+        .collect();
+    let b: Vec<f64> = y.iter().zip(weight).map(|(v, w)| v * w).collect();
+    let beta = nnls(&a, y.len(), N_COEF, &b, 50 * N_COEF);
+    let predicted = rows
+        .iter()
+        .map(|row| dot(row, &beta).max(f64::MIN_POSITIVE))
+        .collect();
+    (beta, predicted)
+}
+
+fn least_deviation_weights(y: &[f64], predicted: &[f64], scale: &[f64]) -> Vec<f64> {
+    y.iter()
+        .zip(predicted)
+        .zip(scale)
+        .map(|((y, p), s)| 1.0 / (s * ((y - p).abs() / s).max(MIN_DEVIATION).sqrt()))
+        .collect()
+}
+
 fn bisquare_weights(y: &[f64], predicted: &[f64]) -> Option<Vec<f64>> {
     let resid: Vec<f64> = y.iter().zip(predicted).map(|(y, p)| (y / p).ln()).collect();
     let (centre, raw_mad) = median_mad(&resid, Even::Upper)?;
@@ -156,9 +181,10 @@ fn bisquare_weights(y: &[f64], predicted: &[f64]) -> Option<Vec<f64>> {
     Some(
         resid
             .iter()
-            .map(|r| {
+            .zip(predicted)
+            .map(|(r, p)| {
                 let u = (r - centre) / (BISQUARE_K * mad);
-                (1.0 - u * u).max(0.0)
+                (1.0 - u * u).max(0.0) / p
             })
             .collect(),
     )
@@ -184,30 +210,19 @@ impl InterferenceModel {
             return None;
         }
         let start = yields.map(|mut class| median_mut(&mut class, Even::Upper));
-        let mut predicted = current
+        let scale = current
             .iter()
             .map(|&(class, pic)| Some(pic * start[class]?))
             .collect::<Option<Vec<f64>>>()?;
-        let mut beta = vec![0.0f64; N_COEF];
-        let mut a = vec![0.0f64; m * N_COEF];
-        let mut b = vec![0.0f64; m];
-        for round in 0..=ROBUST_ROUNDS {
-            let kept = if round == 0 {
-                vec![1.0; m]
-            } else {
-                bisquare_weights(&y, &predicted)?
-            };
-            for i in 0..m {
-                let s = kept[i] / predicted[i];
-                for j in 0..N_COEF {
-                    a[i * N_COEF + j] = rows[i][j] * s;
-                }
-                b[i] = y[i] * s;
-            }
-            beta = nnls(&a, m, N_COEF, &b, 50 * N_COEF);
-            for (p, row) in predicted.iter_mut().zip(&rows) {
-                *p = dot(row, &beta).max(f64::MIN_POSITIVE);
-            }
+        let level: Vec<f64> = scale.iter().map(|s| 1.0 / s).collect();
+        let (mut beta, mut predicted) = solve(&rows, &y, &level);
+        for _ in 1..START_ROUNDS {
+            let weight = least_deviation_weights(&y, &predicted, &scale);
+            (beta, predicted) = solve(&rows, &y, &weight);
+        }
+        for _ in 0..ROBUST_ROUNDS {
+            let weight = bisquare_weights(&y, &predicted)?;
+            (beta, predicted) = solve(&rows, &y, &weight);
         }
         if beta.iter().all(|&v| v <= 0.0) {
             return None;
@@ -540,11 +555,10 @@ mod tests {
         assert!((m.hidden - 2.0).abs() < 1e-6, "{m:?}");
     }
 
-    #[test]
-    fn a_run_of_mostly_pure_scans_keeps_the_co_isolated_yield() {
-        let scans: Vec<ScanInput> = (0..400)
+    fn mostly_pure(every: usize) -> Vec<ScanInput> {
+        (0..400)
             .map(|i| {
-                let share = if i % 4 == 0 { 0.5 } else { 1.0 };
+                let share = if i % every == 0 { 0.5 } else { 1.0 };
                 let total = 1e5 * (share + 0.5 * (1.0 - share));
                 ScanInput {
                     charge: 2,
@@ -558,17 +572,33 @@ mod tests {
                     protein: None,
                 }
             })
-            .collect();
-        let m = InterferenceModel::fit(&scans).unwrap();
+            .collect()
+    }
+
+    fn assert_co_isolated_yield(scans: &[ScanInput], unchanged: usize) {
+        let m = InterferenceModel::fit(scans).unwrap();
         assert!((m.precursor[0] - 1.0).abs() < 1e-6, "{m:?}");
         assert!((m.co_isolated - 0.5).abs() < 1e-6, "{m:?}");
-        let interference = m.interference(&scans[0]).unwrap();
+        let interference = m.interference(&scans[unchanged]).unwrap();
         assert!((interference - 1.0 / 3.0).abs() < 1e-6, "{interference}");
     }
 
     #[test]
-    fn a_minority_charge_keeps_its_lower_yield() {
-        let scans: Vec<ScanInput> = synthetic(400)
+    fn a_run_of_mostly_pure_scans_keeps_the_co_isolated_yield() {
+        assert_co_isolated_yield(&mostly_pure(4), 0);
+    }
+
+    #[test]
+    fn one_bright_scan_does_not_hide_the_co_isolated_yield() {
+        let mut scans = mostly_pure(10);
+        for r in &mut scans[0].reporters {
+            *r *= 1000.0 / 75.0;
+        }
+        assert_co_isolated_yield(&scans, 10);
+    }
+
+    fn two_charges() -> Vec<ScanInput> {
+        synthetic(400)
             .into_iter()
             .enumerate()
             .map(|(i, scan)| {
@@ -587,13 +617,35 @@ mod tests {
                     ..scan
                 }
             })
-            .collect();
-        let m = InterferenceModel::fit(&scans).unwrap();
+            .collect()
+    }
+
+    fn assert_two_charges(scans: &[ScanInput], unchanged: usize) {
+        let m = InterferenceModel::fit(scans).unwrap();
         assert!((m.precursor[0] - 1.0).abs() < 1e-6, "{m:?}");
         assert!((m.precursor[2] - 0.15).abs() < 1e-6, "{m:?}");
         assert!((m.co_isolated - 0.5).abs() < 1e-6, "{m:?}");
-        let interference = m.interference(&scans[0]).unwrap();
-        assert!((interference - 0.1 / 0.22).abs() < 1e-6, "{interference}");
+        let share = scans[unchanged].window.unwrap().precursor_fraction();
+        let foreign = 0.5 * (1.0 - share);
+        let expect = foreign / (0.15 * share + foreign);
+        let interference = m.interference(&scans[unchanged]).unwrap();
+        assert!((interference - expect).abs() < 1e-6, "{interference}");
+    }
+
+    #[test]
+    fn a_minority_charge_keeps_its_lower_yield() {
+        assert_two_charges(&two_charges(), 0);
+    }
+
+    #[test]
+    fn bright_scans_do_not_remove_a_minority_charge() {
+        let mut scans = two_charges();
+        for s in scans.iter_mut().step_by(20) {
+            for r in &mut s.reporters {
+                *r *= 20.0;
+            }
+        }
+        assert_two_charges(&scans, 4);
     }
 
     #[test]

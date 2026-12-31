@@ -3675,12 +3675,12 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   centroid density within ±5 Th × the window width). Per run, a robust non-negative regression
   explains each scan's summed reporter intensity by the precursor's share of the MS2 peptide ion
   current (one yield per charge class: ≤ 2, 3, ≥ 4), the co-isolated share and the hidden ion
-  current. It starts from the coefficients with the least sum of absolute deviations over all scans
-  (found by reweighting, Schlossmacher, *J Am Stat Assoc* 1973, doi:10.1080/01621459.1973.10481436),
-  each deviation relative to the median reporter yield of the scan's charge class. A few very bright
-  or empty scans have little influence on this start, which lowers the risk that a rare charge class
-  or the scans with co-isolated signal are rejected as outliers. The fit then leaves out the outliers
-  in eight rounds, measuring how far a scan is off as the logarithm of observed over predicted, so
+  current. It starts close to the coefficients with the least sum of absolute deviations over all scans
+  (50 rounds of reweighting, [Schlossmacher, *J Am Stat Assoc* 1973](https://doi.org/10.1080/01621459.1973.10481436)),
+  each deviation relative to the scan's peptide ion current × the median reporter yield of its charge
+  class. A few very bright or empty scans have little influence on this start, which lowers the risk
+  that a rare charge class or the scans with co-isolated signal are rejected as outliers. The fit then
+  leaves out the outliers in eight rounds, measuring how far a scan is off as the logarithm of observed over predicted, so
   scans with almost no reporter signal (a wrong or an unlabelled match) do not pull the yields to
   zero. The coefficients are the run's scale factors; no ground truth or reference channel is used. A scan's
   `interference` is the predicted reporter share that is not the precursor's (capped at 0.8), and

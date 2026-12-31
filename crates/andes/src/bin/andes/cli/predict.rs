@@ -17,7 +17,7 @@ pub(crate) enum PredictProperty {
     /// Ion-mobility (1/K0) deviation from the predicted CCS (DIA, diaPASEF)
     #[value(name = "im")]
     Im,
-    /// De novo decoder gain over a mismatched spectrum of the same run
+    /// De novo decoder log-probability of each peptidoform against its own spectrum
     #[value(name = "novo")]
     Novo,
     /// No predicted features

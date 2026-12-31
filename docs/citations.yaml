@@ -82,3 +82,9 @@
   year: 2011
   journal: Analytical Chemistry
   doi: 10.1021/ac201760x
+- key: schlossmacher1973_absolute_deviations
+  authors: Schlossmacher EJ
+  title: An Iterative Technique for Absolute Deviations Curve Fitting
+  year: 1973
+  journal: Journal of the American Statistical Association
+  doi: 10.1080/01621459.1973.10481436

@@ -635,8 +635,8 @@ pub(crate) fn compute_psm_features_with_edge(
         open_loc_margin: 0.0,
         open_delta: 0.0,
         open_used_shift: false,
-        novo_total_gain: 0.0,
-        novo_mean_gain: 0.0,
+        novo_log_prob: 0.0,
+        novo_mean_log_prob: 0.0,
         novo_scored: false,
     }
 }

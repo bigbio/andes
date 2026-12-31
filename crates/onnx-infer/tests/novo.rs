@@ -20,12 +20,6 @@ struct Parts {
 }
 
 #[derive(Deserialize)]
-struct Spectrum {
-    mz: Vec<f32>,
-    intensity: Vec<f32>,
-}
-
-#[derive(Deserialize)]
 struct Case {
     proforma: String,
     tokens: Vec<u32>,
@@ -34,12 +28,10 @@ struct Case {
     mz: Vec<f32>,
     intensity: Vec<f32>,
     own: Parts,
-    gain: Parts,
 }
 
 #[derive(Deserialize)]
 struct Reference {
-    against: Spectrum,
     cases: Vec<Case>,
 }
 
@@ -97,15 +89,9 @@ fn one_pass_matches_the_python_log_probabilities() {
 }
 
 #[test]
-fn the_feature_is_the_difference_of_two_passes() {
+fn the_feature_is_the_peptidoforms_log_probability() {
     let mut model = model();
     let reference = reference();
-    let against = model
-        .encode(Peaks {
-            mz: &reference.against.mz,
-            intensity: &reference.against.intensity,
-        })
-        .expect("encode the comparison spectrum");
     for case in &reference.cases {
         let peptide = RtPeptide::from_proforma(&case.proforma).expect("parse the case peptide");
         let spectrum = model
@@ -118,47 +104,20 @@ fn the_feature_is_the_difference_of_two_passes() {
             mass_da: case.mass,
             charge: case.charge,
         };
-        let score = novo::score(&mut model, &spectrum, &against, precursor, &peptide)
+        let score = novo::score(&mut model, &spectrum, precursor, &peptide)
             .expect("score the case peptide");
         assert!(score.present, "{}", case.proforma);
         close(
             score.total,
-            case.gain.total,
-            &format!("{} gain", case.proforma),
+            case.own.total,
+            &format!("{} total log-probability", case.proforma),
         );
         close(
             score.mean,
-            case.gain.mean,
-            &format!("{} mean gain", case.proforma),
+            case.own.mean,
+            &format!("{} mean log-probability", case.proforma),
         );
     }
-}
-
-#[test]
-fn a_peptide_compared_against_its_own_spectrum_gains_nothing() {
-    let mut model = model();
-    let reference = reference();
-    let case = &reference.cases[0];
-    let peptide = RtPeptide::from_proforma(&case.proforma).expect("parse the case peptide");
-    let spectrum = model
-        .encode(Peaks {
-            mz: &case.mz,
-            intensity: &case.intensity,
-        })
-        .expect("encode the case spectrum");
-    let score = novo::score(
-        &mut model,
-        &spectrum,
-        &spectrum,
-        Precursor {
-            mass_da: case.mass,
-            charge: case.charge,
-        },
-        &peptide,
-    )
-    .expect("score the case peptide");
-    assert_eq!((score.total, score.mean), (0.0, 0.0));
-    assert!(score.present);
 }
 
 #[test]
@@ -180,14 +139,14 @@ fn a_peptidoform_the_decoder_cannot_read_has_no_score() {
     let unknown = "AAAK[UNIMOD:999]";
     for proforma in [too_long.as_str(), unknown] {
         let peptide = RtPeptide::from_proforma(proforma).expect("parse the peptide");
-        let score = novo::score(&mut model, &spectrum, &spectrum, precursor, &peptide)
+        let score = novo::score(&mut model, &spectrum, precursor, &peptide)
             .expect("score the peptide");
         assert!(!score.present, "{proforma}");
     }
     let longest = "A".repeat(novo::vocab::MAX_TOKENS);
     let peptide = RtPeptide::from_proforma(&longest).expect("parse the peptide");
     assert!(
-        novo::score(&mut model, &spectrum, &spectrum, precursor, &peptide)
+        novo::score(&mut model, &spectrum, precursor, &peptide)
             .expect("score the peptide")
             .present
     );
@@ -204,12 +163,6 @@ fn a_decoy_peptide_goes_through_the_same_call() {
             intensity: &case.intensity,
         })
         .expect("encode the case spectrum");
-    let against = model
-        .encode(Peaks {
-            mz: &reference.against.mz,
-            intensity: &reference.against.intensity,
-        })
-        .expect("encode the comparison spectrum");
     let precursor = Precursor {
         mass_da: case.mass,
         charge: case.charge,
@@ -217,7 +170,7 @@ fn a_decoy_peptide_goes_through_the_same_call() {
     let target = RtPeptide::from_proforma("PEPTLDEK").expect("parse the target");
     let decoy = RtPeptide::from_proforma("EDLTPEPK").expect("parse the decoy");
     let scored = |model: &mut NovoModel, peptide: &RtPeptide| {
-        novo::score(model, &spectrum, &against, precursor, peptide).expect("score the peptide")
+        novo::score(model, &spectrum, precursor, peptide).expect("score the peptide")
     };
     let a = scored(&mut model, &target);
     let b = scored(&mut model, &decoy);

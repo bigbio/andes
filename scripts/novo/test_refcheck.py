@@ -26,7 +26,8 @@ def test_the_reference_describes_every_case_at_the_asked_peak_count():
         assert len(case["intensity"]) == 16
 
 
-def test_the_gain_is_the_difference_the_rust_scorer_recomputes():
+def test_the_gain_is_the_difference_of_the_two_recorded_passes():
+    """The Rust scorer reads `own` only; the reference keeps both passes for inspection."""
     for case in build()["cases"]:
         for part in ("total", "mean", "min"):
             assert case["gain"][part] == case["own"][part] - case["against"][part]

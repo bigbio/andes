@@ -85,13 +85,13 @@ pub struct PsmFeatures {
     pub open_delta: f32,
     pub open_used_shift: bool,
 
-    /// Gain in total log-probability of the de novo decoder over a mismatched spectrum of the
-    /// same run; zero unless the peptidoform was scored (`novo_scored`).
-    pub novo_total_gain: f32,
-    /// Gain in mean per-token log-probability over the same comparison.
-    pub novo_mean_gain: f32,
+    /// Total log-probability the de novo decoder gives the peptidoform against its own spectrum;
+    /// zero unless the peptidoform was scored (`novo_scored`).
+    pub novo_log_prob: f32,
+    /// Mean per-token log-probability of the same pass.
+    pub novo_mean_log_prob: f32,
     /// Whether the decoder could read the peptidoform at all: a peptidoform of too many tokens,
-    /// or carrying a modification outside the decoder's vocabulary, has no gain.
+    /// or carrying a modification outside the decoder's vocabulary, has no score.
     pub novo_scored: bool,
 }
 

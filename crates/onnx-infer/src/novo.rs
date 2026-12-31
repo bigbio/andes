@@ -2,16 +2,14 @@
 //! feature built from them.
 //!
 //! The decoder is scored by teacher forcing, never by beam search here: a peptidoform's tokens are
-//! fed to the graph and the log-probability the model gives each of them is read back. A plain
-//! log-probability is not a usable feature, because a decoder trained on target PSMs holds a prior
-//! over peptide sequences that carries the target/decoy label on its own. What is written instead
-//! is the *gain*: the same peptide scored against its own spectrum minus the same peptide scored
-//! against a mismatched spectrum from the same run. The sequence prior cancels in the difference
-//! and what is left depends on this spectrum, which is the evidence the feature is meant to add.
+//! fed to the graph and the log-probability the model gives each of them is read back, as a total
+//! and as a mean per token. Those two values are the feature.
 //!
-//! The comparison spectra of a run are chosen by [`panel`] and assigned by [`reference`], both
-//! pure functions of the precursor masses, so a rerun gives the same feature. One comparison
-//! spectrum serves many PSMs, so its encoder pass is paid once per run rather than once per PSM.
+//! An earlier form subtracted the same peptidoform scored against a mismatched spectrum of the same
+//! run, to cancel the prior over peptide sequences that a decoder trained on target PSMs holds. The
+//! subtraction was measured against the plain log-probability at a matched entrapment
+//! false-discovery proportion and lost peptides on both sets it was tried on, so it was removed;
+//! the pull request that removed it carries the numbers.
 
 pub mod vocab;
 
@@ -29,18 +27,6 @@ use crate::tensor::NamedTensor;
 pub const ENCODER_FILE: &str = "encoder.onnx";
 pub const DECODER_FILE: &str = "decoder.onnx";
 pub const MANIFEST_FILE: &str = "manifest.json";
-
-/// Most comparison spectra encoded for one run. The count sets how wide a precursor-mass bin each
-/// comparison spectrum stands for, so it changes the gain columns and not only their cost: a wider
-/// bin draws a comparison spectrum whose precursor mass is further away, while a narrower one draws
-/// a spectrum so close to the PSM's own that the two scores, and so their difference, converge.
-/// Swept at 8, 16 and 32 against the entrapment false-discovery proportion on two public sets,
-/// three rescoring seeds each, every arm at a matched 1 % paired peptide FDP. No value wins on both
-/// sets and the orders nearly reverse: PXD070049 ranks 8, 16, 32 and PXD001819 ranks 16, 32, 8.
-/// One gap alone is clearly outside the spread across rescoring seeds, 32 against 16 on PXD070049
-/// at -552 peptides; the rest fall within about twice that spread. 16 is kept because it is the
-/// only one of the three that is never the worst.
-const MAX_COMPARISON_SPECTRA: usize = 16;
 
 #[derive(Clone, Debug, Deserialize)]
 struct ModelShape {
@@ -161,9 +147,9 @@ impl Encoded {
 /// The two feature values of one PSM, or the absence of them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NovoScore {
-    /// Gain in total log-probability over the comparison pass.
+    /// Total log-probability of the peptidoform against its own spectrum.
     pub total: f32,
-    /// Gain in mean per-token log-probability.
+    /// Mean per-token log-probability of the peptidoform against its own spectrum.
     pub mean: f32,
     /// Whether the peptidoform could be scored at all.
     pub present: bool,
@@ -443,13 +429,11 @@ impl NovoModel {
     }
 }
 
-/// The feature of one PSM: the peptidoform's log-probabilities against its own spectrum, less the
-/// same peptidoform's against the comparison spectrum. Both spectra are encoded by the caller, so
-/// a comparison spectrum is encoded once for every PSM that uses it.
+/// The feature of one PSM: the peptidoform's log-probabilities against its own spectrum, read back
+/// by teacher forcing. The spectrum is encoded by the caller, once per scan.
 pub fn score(
     model: &mut NovoModel,
     spectrum: &Encoded,
-    against: &Encoded,
     precursor: Precursor,
     peptide: &RtPeptide,
 ) -> Result<NovoScore> {
@@ -457,19 +441,18 @@ pub fn score(
         return Ok(NovoScore::missing());
     };
     let own = parts(&model.token_logprobs(spectrum, precursor, &tokens)?);
-    let other = parts(&model.token_logprobs(against, precursor, &tokens)?);
     Ok(NovoScore {
-        total: own.0 - other.0,
-        mean: own.1 - other.1,
+        total: own.0,
+        mean: own.1,
         present: true,
     })
 }
 
 /// How beam search is run. The width is a default, not a fixed constant: a `novo` stage's settings
 /// file may name its own, so it is not a flag only because most runs have no reason to carry one.
-/// No measurement stands behind the default yet. The two-pass gain feature scores by teacher
-/// forcing and never enters the beam, so the width changes no number the feature gate reported;
-/// only a `novo` stage, which sequences, is affected by it.
+/// No measurement stands behind the default yet. The PIN feature scores by teacher forcing and
+/// never enters the beam, so the width changes no number the feature gate reported; only a `novo`
+/// stage, which sequences, is affected by it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Beam {
     /// Partial sequences carried from one step to the next, and candidates returned.
@@ -604,58 +587,6 @@ fn parts(per_token: &[f32]) -> (f32, f32) {
     (total, mean)
 }
 
-/// The comparison spectra of one run, as indices into `masses`, in increasing mass order.
-///
-/// The run's scans are ordered by precursor mass and cut into as many equal groups as there are
-/// comparison spectra; each group contributes its middle scan. Every scan therefore has a
-/// comparison spectrum of a comparable precursor mass, taken from its own run, so the comparison
-/// carries that run's noise and depth. The rule has no randomness and no dependence on the thread
-/// count, which the feature needs: it changes if the comparison spectrum changes.
-pub fn panel(masses: &[f64]) -> Vec<usize> {
-    let usable: Vec<usize> = (0..masses.len())
-        .filter(|&i| masses[i].is_finite() && masses[i] > 0.0)
-        .collect();
-    if usable.is_empty() {
-        return Vec::new();
-    }
-    let mut sorted = usable;
-    sorted.sort_by(|&a, &b| {
-        masses[a]
-            .partial_cmp(&masses[b])
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.cmp(&b))
-    });
-    let bins = MAX_COMPARISON_SPECTRA.min(sorted.len());
-    (0..bins)
-        .map(|bin| {
-            let start = bin * sorted.len() / bins;
-            let end = (bin + 1) * sorted.len() / bins;
-            sorted[start + (end - start - 1) / 2]
-        })
-        .collect()
-}
-
-/// The comparison spectrum of scan `of`: the panel entry closest to it in precursor mass, or the
-/// next one along when that entry is the scan itself. `None` when the run offers no other scan.
-pub fn reference(panel: &[usize], masses: &[f64], of: usize) -> Option<usize> {
-    let mass = *masses.get(of)?;
-    if !mass.is_finite() {
-        return None;
-    }
-    let closest = (0..panel.len()).min_by(|&a, &b| {
-        let gap = |i: usize| (masses[panel[i]] - mass).abs();
-        gap(a)
-            .partial_cmp(&gap(b))
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(panel[a].cmp(&panel[b]))
-    })?;
-    let chosen = panel[closest];
-    if chosen != of {
-        return Some(chosen);
-    }
-    (panel.len() > 1).then(|| panel[(closest + 1) % panel.len()])
-}
-
 /// The named output of a graph, falling back to the only one a backend that reports no names
 /// returns.
 fn pick(outputs: Vec<NamedTensor>, name: &str) -> Result<NamedTensor> {
@@ -698,92 +629,6 @@ mod tests {
             model::hash::fnv1a64_extend(base, b"1\t58\n" as &[u8]),
             "the delta table is part of the fingerprint"
         );
-    }
-
-    #[test]
-    fn a_run_shorter_than_the_panel_gives_one_entry_per_scan() {
-        let masses = [900.0, 700.0, 1100.0];
-        let mut got = panel(&masses);
-        got.sort_unstable();
-        assert_eq!(got, vec![0, 1, 2]);
-    }
-
-    #[test]
-    fn the_panel_spans_the_runs_mass_range() {
-        let masses: Vec<f64> = (0..1000).map(|i| 500.0 + f64::from(i)).collect();
-        let got = panel(&masses);
-        assert_eq!(got.len(), MAX_COMPARISON_SPECTRA);
-        assert!(got.windows(2).all(|w| masses[w[0]] < masses[w[1]]));
-        assert!(masses[got[0]] < 600.0, "{:?}", masses[got[0]]);
-        assert!(masses[got[MAX_COMPARISON_SPECTRA - 1]] > 1400.0);
-    }
-
-    #[test]
-    fn the_panel_does_not_depend_on_the_order_scans_are_listed_in() {
-        let masses: Vec<f64> = (0..200)
-            .map(|i| 800.0 + f64::from((i * 37) % 200))
-            .collect();
-        let a = panel(&masses);
-        let b = panel(&masses);
-        assert_eq!(a, b);
-        let by_mass: Vec<f64> = a.iter().map(|&i| masses[i]).collect();
-        let mut reordered: Vec<f64> = masses.clone();
-        reordered.reverse();
-        let other: Vec<f64> = panel(&reordered).iter().map(|&i| reordered[i]).collect();
-        assert_eq!(by_mass, other);
-    }
-
-    #[test]
-    fn scans_without_a_precursor_mass_are_left_out_of_the_panel() {
-        let masses = [f64::NAN, 900.0, 0.0, 950.0];
-        assert_eq!(panel(&masses), vec![1, 3]);
-    }
-
-    #[test]
-    fn a_run_with_one_scan_has_no_comparison_spectrum() {
-        let masses = [900.0];
-        let panel = panel(&masses);
-        assert_eq!(panel, vec![0]);
-        assert_eq!(reference(&panel, &masses, 0), None);
-        assert_eq!(reference(&[], &masses, 0), None);
-    }
-
-    #[test]
-    fn the_comparison_spectrum_is_the_same_every_time_it_is_asked_for() {
-        let masses: Vec<f64> = (0..500)
-            .map(|i| 600.0 + f64::from((i * 13) % 500))
-            .collect();
-        let panel = panel(&masses);
-        for of in [0usize, 7, 123, 499] {
-            let first = reference(&panel, &masses, of);
-            assert_eq!(first, reference(&panel, &masses, of));
-            assert_ne!(first, Some(of));
-            assert!(first.is_some());
-        }
-    }
-
-    #[test]
-    fn the_comparison_spectrum_has_a_comparable_precursor_mass() {
-        let masses: Vec<f64> = (0..400).map(|i| 500.0 + f64::from(i) * 3.0).collect();
-        let panel = panel(&masses);
-        let span = masses[399] - masses[0];
-        for of in [3usize, 100, 200, 399] {
-            let against = reference(&panel, &masses, of).expect("a comparison spectrum");
-            let gap = (masses[against] - masses[of]).abs();
-            assert!(
-                gap < span / f64::from(MAX_COMPARISON_SPECTRA as u32),
-                "{gap}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_scan_is_never_compared_against_itself() {
-        let masses: Vec<f64> = (0..100).map(|i| 700.0 + f64::from(i)).collect();
-        let panel = panel(&masses);
-        for &entry in &panel {
-            assert_ne!(reference(&panel, &masses, entry), Some(entry));
-        }
     }
 
     #[test]

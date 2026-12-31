@@ -835,10 +835,10 @@ pub(crate) struct SearchArgs {
     /// --xl and an MS-cleavable linker, ms2 with the andes model adds to <base>.xl.pin the
     /// andes-ms2 similarity of each peptide's fragments that do not carry the link; the other
     /// features do not apply. novo reads the de novo decoder in the novo/ directory of
-    /// --predictor-models and adds how much more probable the decoder finds each peptidoform
-    /// against its own spectrum than against a mismatched spectrum of the same run; a
-    /// peptidoform of more than 40 tokens, or carrying a modification the decoder does not
-    /// know, gets no value and novoScored 0. DDA only.
+    /// --predictor-models and adds the log-probability the decoder gives each peptidoform against
+    /// its own spectrum, as a total and as a mean per token; a peptidoform of more than 40 tokens,
+    /// or carrying a modification the decoder does not know, gets no value and novoScored 0.
+    /// DDA only.
     #[arg(long, value_name = "PROPERTIES", value_delimiter = ',', default_value = "rt",
           hide_short_help = true, help_heading = H_PREDICTION)]
     pub(crate) predict: Vec<PredictProperty>,

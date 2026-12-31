@@ -495,10 +495,10 @@ pub(crate) const PIN_FEATURE_COLUMNS: [&str; 52] = [
     "DeltaRTNorm",
 ];
 
-/// The de novo decoder's columns, written only for a run that the decoder scored. Each gain is a
-/// difference against a mismatched spectrum of the same run, never a plain log-probability: the
-/// name says so, because a plain log-probability carries the target/decoy label on its own.
-pub const NOVO_COLUMNS: [&str; 3] = ["novoTotalGain", "novoMeanGain", "novoScored"];
+/// The de novo decoder's columns, written only for a run that the decoder scored. The two values
+/// are the log-probability the decoder gives the peptidoform against its own spectrum, as a total
+/// and as a mean per token.
+pub const NOVO_COLUMNS: [&str; 3] = ["novoLogProb", "novoMeanLogProb", "novoScored"];
 
 fn write_header<W: Write>(
     writer: &mut W,
@@ -708,9 +708,9 @@ fn write_psm_row<W: Write>(
 
     if params.novo {
         let f = &psm.features;
-        for gain in [f.novo_total_gain, f.novo_mean_gain] {
+        for value in [f.novo_log_prob, f.novo_mean_log_prob] {
             writer.write_all(b"\t")?;
-            write_double(writer, f64::from(gain))?;
+            write_double(writer, f64::from(value))?;
         }
         write!(writer, "\t{}", u8::from(f.novo_scored))?;
     }

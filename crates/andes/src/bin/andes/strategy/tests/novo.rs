@@ -16,7 +16,14 @@ fn row(scan: usize, q: f64, is_target: bool) -> ArmRow {
 fn stage(name: &str, rows: Vec<ArmRow>) -> StageRows {
     StageRows {
         name: name.to_string(),
-        ids: vec![(String::new(), String::new()); rows.len()],
+        ids: (0..rows.len())
+            .map(|i| crate::strategy::combine::RowPsm {
+                id: format!("psm{i}"),
+                proteins: String::new(),
+                score: None,
+                pep: 0.0,
+            })
+            .collect(),
         spectra: rows.iter().map(|r| format!("r\t{}", r.scan)).collect(),
         rows,
     }

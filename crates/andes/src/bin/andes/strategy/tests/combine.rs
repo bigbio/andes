@@ -102,7 +102,7 @@ fn stages_are_joined_per_spectrum_and_combined_with_decoys() {
         "scan 1 is one spectrum in both stages"
     );
     let out = dir.path().join("combined.tsv");
-    let accepted = write_combined(&out, &[main_rows, wide_rows], 1.0).unwrap();
+    let combined = write_combined(&out, &[main_rows, wide_rows], 1.0).unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], "#psm-fdr\t1");
@@ -115,7 +115,7 @@ fn stages_are_joined_per_spectrum_and_combined_with_decoys() {
     assert!(!text.contains("r/scan=2_2_1_0"), "{text}");
     assert!(text.contains("r/scan=4_4_1\twide"), "{text}");
     assert!(text.contains("r/scan=3_3_1\tmain\t-1"), "{text}");
-    assert_eq!(accepted, 3);
+    assert_eq!(combined.accepted, 3);
 }
 
 #[test]
@@ -162,9 +162,9 @@ fn co_isolated_precursors_of_one_scan_are_not_conflicts() {
         "two precursors of one spectrum"
     );
     let out = dir.path().join("combined.tsv");
-    let accepted = write_combined(&out, &[first, second], 1.0).unwrap();
+    let combined = write_combined(&out, &[first, second], 1.0).unwrap();
     let text = std::fs::read_to_string(&out).unwrap();
-    assert_eq!(accepted, 2, "both co-isolated PSMs are kept: {text}");
+    assert_eq!(combined.accepted, 2, "both co-isolated PSMs are kept: {text}");
     assert!(
         text.contains("K.PEPTIDE.R") && text.contains("K.OTHERSEQ.R"),
         "{text}"

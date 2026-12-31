@@ -568,7 +568,7 @@ fn write_filtered<'m>(
 }
 
 /// The report's file stem (`andes` without one) and its directory.
-fn report_stem(report_base: &Path) -> (String, &Path) {
+pub(crate) fn report_stem(report_base: &Path) -> (String, &Path) {
     let stem = report_base
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())

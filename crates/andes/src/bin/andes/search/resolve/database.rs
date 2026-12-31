@@ -23,6 +23,49 @@ pub(super) fn max_missed_cleavages(cli: &Cli) -> u32 {
     }
 }
 
+/// The run's proteins wrapped as a [`SearchIndex`] for a reader that needs accessions alone:
+/// their families, entry kinds and knockoff status, and the decoy affixes that map a decoy
+/// accession back to the target it was built from.
+///
+/// Protein inference is such a reader, and the combined outputs of a strategy run it once the
+/// stages are searched, by which time the index each stage built has been dropped. No decoys are
+/// built here, as inference reads a decoy row under its target's accession, and nothing is logged,
+/// as the search has already reported what this database holds.
+pub(crate) fn target_index(
+    cli: &Cli,
+    database_path: &Path,
+) -> Result<SearchIndex, Box<dyn std::error::Error>> {
+    let (search_enzyme, extra_enzymes) = parse_enzymes(&cli.db.enzyme)?;
+    let uniprot_opts = input::UniProtOptions {
+        variants: cli.db.uniprot_variants,
+        isoforms: cli.db.uniprot_isoforms,
+        chains: cli.db.uniprot_chains,
+        evidence: cli.db.uniprot_evidence,
+        knockoffs: Some(input::KnockoffOptions {
+            per_variant: cli.db.knockoffs,
+            enzyme: search_enzyme,
+        }),
+    };
+    let ClaimDatabase { loaded, .. } =
+        load_claim_database(database_path, &cli.db.annotations, &uniprot_opts)?;
+    let mut target_db = loaded.db;
+    if cli.add_entrapment {
+        let proteases = proteases_of(cli, search_enzyme, &extra_enzymes);
+        let built = search::decoy::entrapment::entrapment_db(
+            &target_db,
+            cli.entrapment_seed,
+            &proteases,
+        )
+        .ok_or("the entrapment entries the search added cannot be rebuilt for the run's outputs")?;
+        target_db.proteins.extend(built.proteins.proteins);
+    }
+    Ok(SearchIndex::from_prebuilt(
+        target_db,
+        &cli.db.decoy_prefix,
+        cli.db.decoy_suffix.as_deref(),
+    ))
+}
+
 /// Parses the enzymes, loads the protein database and builds the search index.
 pub(crate) fn load_search_database(
     cli: &Cli,

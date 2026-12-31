@@ -225,14 +225,15 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     log_table(&stages);
     let path = combined_path(&main_pin);
     let fdr = base.psm_fdr();
-    let accepted = combine::write_combined(&path, &stages, fdr)?;
+    let combined = combine::write_combined(&path, &stages, fdr)?;
     log::info!(
         target: "strategy",
         "wrote the combined PSMs of {} stages: {} ({} target PSMs at q <= {fdr})",
         stages.len(),
         path.display(),
-        thousands(accepted)
+        thousands(combined.accepted)
     );
+    super::finish::write_run_outputs(&base, &main_pin, &stages, &combined)?;
     Ok(())
 }
 
@@ -458,8 +459,8 @@ fn rescore_open(
         groups.precision
     );
     let mut rows = combine::stage_rows("open", pin, (&targets, &decoys), scans)?;
-    for (row, (id, _)) in rows.rows.iter_mut().zip(&rows.ids) {
-        if let Some(p) = grouped.get(id).filter(|_| row.is_target) {
+    for (row, psm) in rows.rows.iter_mut().zip(&rows.ids) {
+        if let Some(p) = grouped.get(&psm.id).filter(|_| row.is_target) {
             row.accept_q = p.q_value;
         }
     }

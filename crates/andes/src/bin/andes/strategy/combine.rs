@@ -14,12 +14,21 @@ use super::arms::{self, ArmRow};
 /// Parts per million in one.
 const PPM: f64 = 1e6;
 
+/// What a stage's rescored PSM carries beyond the fields the arm selection reads: the identity the
+/// run's outputs report it by, and the two scores the final write and protein inference need.
+pub(super) struct RowPsm {
+    pub(super) id: String,
+    pub(super) proteins: String,
+    pub(super) score: Option<f64>,
+    pub(super) pep: f64,
+}
+
 /// The rescored rows of one stage.
 pub(super) struct StageRows {
     pub(super) name: String,
     pub(super) rows: Vec<ArmRow>,
-    /// The PSMId and the proteins of each row, in the order of `rows`.
-    pub(super) ids: Vec<(String, String)>,
+    /// The identity and scores of each row, in the order of `rows`.
+    pub(super) ids: Vec<RowPsm>,
     /// The spectrum ([`spectrum_of`]) of each row, in the order of `rows`. The `novo` stage reads
     /// it to tell which spectra the database stages leave unexplained.
     pub(super) spectra: Vec<String>,
@@ -230,7 +239,12 @@ pub(super) fn stage_rows(
             error_ppm: row.error_ppm,
             accept_q: 0.0,
         });
-        ids.push((p.psm_id.clone(), p.proteins.clone()));
+        ids.push(RowPsm {
+            id: p.psm_id.clone(),
+            proteins: p.proteins.clone(),
+            score: p.score,
+            pep: p.pep,
+        });
         spectra.push(row.spectrum.clone());
     }
     Ok(StageRows {
@@ -241,11 +255,22 @@ pub(super) fn stage_rows(
     })
 }
 
+/// The winners of a combined table and how many of them are targets at a combined q-value within
+/// the run's `--psm-fdr`.
+pub(super) struct Combined {
+    pub(super) kept: Vec<(arms::Winner, f64)>,
+    pub(super) accepted: usize,
+}
+
 /// Writes the combined PSMs of `stages` to `path`: the winners, best first, with the stage that
 /// won, whether another stage explains the precursor with a different sequence (`Conflict`), the
-/// q-value in the winning stage and the combined q-value. Returns the
-/// number of targets at a combined q-value <= `fdr`.
-pub(super) fn write_combined(path: &Path, stages: &[StageRows], fdr: f64) -> Result<usize, String> {
+/// q-value in the winning stage and the combined q-value. Returns the winners, so that the run's
+/// own outputs are written from the same selection rather than a second one.
+pub(super) fn write_combined(
+    path: &Path,
+    stages: &[StageRows],
+    fdr: f64,
+) -> Result<Combined, String> {
     let sets: Vec<&[ArmRow]> = stages.iter().map(|s| s.rows.as_slice()).collect();
     let (kept, _) = arms::combine(&sets, fdr);
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
@@ -260,23 +285,25 @@ pub(super) fn write_combined(path: &Path, stages: &[StageRows], fdr: f64) -> Res
     for (w, q) in &kept {
         let stage = &stages[w.arm];
         let row = &stage.rows[w.row];
-        let (id, proteins) = &stage.ids[w.row];
+        let psm = &stage.ids[w.row];
         if w.is_target && *q <= fdr {
             accepted += 1;
         }
         writeln!(
             out,
-            "{id}\t{}\t{}\t{}\t{}\t{q}\t{}\t{proteins}",
+            "{}\t{}\t{}\t{}\t{}\t{q}\t{}\t{}",
+            psm.id,
             stage.name,
             if w.is_target { 1 } else { -1 },
             u8::from(w.conflict),
             row.q,
-            row.peptide
+            row.peptide,
+            psm.proteins
         )
         .map_err(cannot)?;
     }
     out.flush().map_err(cannot)?;
-    Ok(accepted)
+    Ok(Combined { kept, accepted })
 }
 
 #[cfg(test)]

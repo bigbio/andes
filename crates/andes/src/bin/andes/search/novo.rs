@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use model::mass::PROTON;
+use model::mass::{ISOTOPE, PROTON};
 use model::spectrum::Spectrum;
 use onnx_infer::novo::{self, NovoModel, Peaks, Precursor};
 use onnx_infer::{BackendKind, BackendOptions};
@@ -132,6 +132,24 @@ fn populate(
     }
 }
 
+/// The neutral precursor mass the decoder is conditioned on: the same quantity the PIN's `ExpMass`
+/// and `dm` are computed from, so the decoder reads the precursor the rest of the run scored this
+/// PSM against.
+///
+/// Two corrections the spectrum's own `precursor_mz` does not carry. A search that replaces a
+/// precursor (the glyco complement offset, the crosslink snap to the dominant MS1 peak) records
+/// the replacement on the PSM, and every output writer resolves it. A PSM matched at an isotope
+/// offset was selected against a precursor whose monoisotope was misassigned by that many isotope
+/// spacings, so without the correction the decoder would be told a mass that disagrees with the
+/// peptidoform it is scoring by about one dalton per spacing, a peptidoform the decoder is being
+/// shown in full. The decoder was trained on precursor masses that match their peptide to within
+/// the instrument's error, so the measured mass is kept and only the misassignment removed.
+fn precursor_mass(psm: &search::psm::PsmMatch, spectrum: &Spectrum) -> f64 {
+    let charge = f64::from(psm.charge_used);
+    let precursor_mz = psm.precursor_mz_override.unwrap_or(spectrum.precursor_mz);
+    (precursor_mz - PROTON) * charge - f64::from(psm.isotope_offset) * ISOTOPE
+}
+
 fn score_scan(
     model: &mut NovoModel,
     spectrum: &Spectrum,
@@ -162,7 +180,7 @@ fn score_scan(
             return;
         };
         let precursor = Precursor {
-            mass_da: (spectrum.precursor_mz - PROTON) * f64::from(psm.charge_used),
+            mass_da: precursor_mass(psm, spectrum),
             charge: u32::from(psm.charge_used),
         };
         match novo::score(model, &own, precursor, &peptide) {

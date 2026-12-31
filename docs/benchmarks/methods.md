@@ -114,6 +114,11 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
   with `quant_gate_passed`), report the median over scans whose reporter window starts below 126 Th,
   and repeat on PSMs with `purity ≥ 0.9`. The MBR evaluation reads `run.tmt.parquet` (`evidence_type`,
   `quant_q`, `quant_gate_passed`, channel columns).
+- **TMT background CV.** On the same rows of `<stem>.tmt.parquet`, divide each channel by its median
+  over the rows (values above 0) relative to the mean of these medians. For each PSM of no knockout
+  protein, divide the standard deviation over the 16 channels (over n) by their mean, and report the
+  median over these PSMs. For the values with `--tmt-unmix on`, do the same with the `unmix_`
+  channels; the knockout ratios given next to a background CV use these scaled channels too.
 - **Comparisons.** Identification comparisons are runs on the same host with matched parameters and the
   same rescoring; ProteoBench comparisons are public leaderboard submissions. Wall times compare only
   within one host and session; counts are portable.

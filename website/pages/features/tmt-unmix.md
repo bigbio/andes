@@ -49,7 +49,7 @@ non-knockout channel intensity for PSMs of the three knocked-out proteins; the t
   SPS-MS3 (0.117 → 0.062); MaxQuant 2.7.0.0 reads 0.054 on the same acquisition.
 - A stricter purity filter gives lower values but keeps fewer PSMs.
 - On hrMS2, behind the same gate, `--tmt-unmix` brings the median knockout ratio from 0.194–0.202 to
-  **0.004–0.005** and the background CV from 0.080–0.081 to 0.116–0.118 (five decoy seeds), so
+  **0.004–0.005** and the background CV ([definition](../benchmarks/methods.md#method-notes)) from 0.080–0.081 to 0.116–0.118 (five decoy seeds), so
   unmixing trades some precision for accuracy.
 - Only 34–91 knockout PSMs stand behind each value; read the bars as a direction.
 

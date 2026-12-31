@@ -465,8 +465,11 @@ pub fn score(
     })
 }
 
-/// How beam search is run. The width is swept at the gate rather than trusted; it is here, not a
-/// flag, because a run has no reason to carry a different one.
+/// How beam search is run. The width is a default, not a fixed constant: a `novo` stage's settings
+/// file may name its own, so it is not a flag only because most runs have no reason to carry one.
+/// No measurement stands behind the default yet. The two-pass gain feature scores by teacher
+/// forcing and never enters the beam, so the width changes no number the feature gate reported;
+/// only a `novo` stage, which sequences, is affected by it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Beam {
     /// Partial sequences carried from one step to the next, and candidates returned.
@@ -475,8 +478,9 @@ pub struct Beam {
     pub mass_tolerance_da: f64,
 }
 
-/// Beam width 5: published de novo decoders use small beams, and the cost is linear in the width
-/// at up to [`vocab::MAX_TOKENS`] steps per scan.
+/// Default beam width: published de novo decoders use small beams, and the cost is linear in the
+/// width at up to [`vocab::MAX_TOKENS`] steps per scan. A `novo` stage may name another; see
+/// [`Beam`] for what the width does and does not affect.
 pub const BEAM_WIDTH: usize = 5;
 
 impl Beam {

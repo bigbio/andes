@@ -248,9 +248,7 @@ impl Strategy {
         out
     }
 
-    /// Fails for a strategy this release cannot run. A `novo` stage is read but not executed: the
-    /// decoder's columns reach a PIN through `--predict novo`, not through a stage of its own.
-    /// `widen` stages need `main` as the search
+    /// Fails for a strategy this release cannot run. `widen` stages need `main` as the search
     /// stage; after a `tune` stage they are the two of the `advanced` preset (semi-specific, then
     /// the data-derived tolerance), which the sample compares. An `open` stage after `main` runs
     /// after every widen stage.

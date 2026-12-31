@@ -133,8 +133,9 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
   mokume table made from its feature file) and centres all tables the same way: each protein on its own mean, each channel on
   the median of the background species. The *ratio error* of a changed protein is the root mean square difference between its
   measured and true log2 values over the scored channels; two tools are compared by the median error on the changed proteins
-  both quantify. *Changed proteins found* counts the changed proteins whose shift passes the cut that 1, 2, 3, 4 and 5% of the
-  background proteins pass (mean of the five), so every tool is read at the same share of false changes, set on the data and
+  both quantify. *Changed proteins found* counts the changed proteins whose shift passes the cut at which 1, 2, 3, 4 and 5% of the
+  background proteins pass (mean of the five). The percentage refers to the background proteins that any of the tools reports
+  for the acquisition, not to the tool's own, so every tool is allowed the same number of false changes, set on the data and
   not by its own test. A *protein value* is a protein with a value at every amount of the set (PXD036799: a protein in one plex).
   *Share of the true ratio kept* is the median slope of measured on true log2 values; under 1 is ratio compression. Ratios
   andes / tool are geometric means over five andes decoy seeds and carry a 95% interval from 1,000 resamplings of proteins; the

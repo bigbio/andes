@@ -225,7 +225,7 @@
     "0.78¹",
     "0.89¹",
     "🟢 ahead of MaxQuant · 🟢 ahead of FragPipe",
-    "geometric mean over the sets; andes / tool 1.288 (1.272–1.304) and 1.120 (1.108–1.132); at the same share of background proteins"
+    "geometric mean over the sets; andes / tool 1.288 (1.272–1.304) and 1.120 (1.108–1.132); every tool is allowed the same number of false changes"
    ],
    [
     "TMT known ratios, nine datasets (16 sets)",

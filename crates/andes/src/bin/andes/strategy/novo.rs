@@ -116,6 +116,10 @@ pub(crate) struct Sequencing<'a> {
     pub(crate) precursor_tol: Tolerance,
     pub(crate) settings: Settings,
     pub(crate) ms_level: u32,
+    /// Whether to keep what each spectrum proposed, for [`Sequenced::rank_of`]. Only the stage's
+    /// provenance diagnostic reads it, so the caller asks for it when that diagnostic will run
+    /// and the map is not built otherwise.
+    pub(crate) track_proposals: bool,
 }
 
 /// The neutral precursor mass of a scan the decoder can sequence, or `None` when it records no
@@ -156,7 +160,11 @@ pub(crate) struct Sequenced {
     /// What each spectrum proposed, keyed by [`output::pin::spectrum_key`]. The candidate database
     /// is deduplicated across the whole run, so a row of the stage's PIN can carry a sequence the
     /// decoder proposed for some other spectrum; this is what tells the two apart.
-    pub(crate) proposed: HashMap<String, Vec<Proposal>>,
+    ///
+    /// `None` when [`Sequencing::track_proposals`] did not ask for it, which is not the same as a
+    /// run that proposed nothing: a reader that needs the distinction must check for `None` rather
+    /// than read an empty answer as evidence.
+    pub(crate) proposed: Option<HashMap<String, Vec<Proposal>>>,
 }
 
 impl Sequenced {
@@ -168,7 +176,8 @@ impl Sequenced {
 
     /// Whether `peptide`'s residues are a sequence the decoder proposed for `spectrum`, and the
     /// beam rank it had there. `None` when the spectrum proposed nothing that matches, which for a
-    /// row of the stage's PIN means the sequence came from another spectrum's beam.
+    /// row of the stage's PIN means the sequence came from another spectrum's beam, and also when
+    /// [`Sequencing::track_proposals`] did not ask for the proposals to be kept.
     ///
     /// The peptide is reduced by [`super::arms::sequence`], which drops the rescorer's flanking
     /// residues as well as the modifications. [`residues`] keeps the flanks, so it cannot be used
@@ -176,6 +185,7 @@ impl Sequenced {
     pub(crate) fn rank_of(&self, spectrum: &str, peptide: &str) -> Option<u8> {
         let bare = super::arms::sequence(peptide);
         self.proposed
+            .as_ref()?
             .get(spectrum)?
             .iter()
             .find(|p| p.sequence == bare)
@@ -188,7 +198,10 @@ impl Sequenced {
 /// The candidates of all runs go into one set: a sequence proposed for two spectra is one entry,
 /// and the search decides which spectra it explains.
 pub(crate) fn sequence(files: &[PathBuf], seq: &Sequencing<'_>) -> Result<Sequenced, String> {
-    let mut out = Sequenced::default();
+    let mut out = Sequenced {
+        proposed: seq.track_proposals.then(HashMap::new),
+        ..Sequenced::default()
+    };
     let mut seen = HashSet::new();
     let mut workers = Workers::of(seq)?;
     let mut batch: Vec<(Spectrum, Precursor, String)> = Vec::with_capacity(BATCH);
@@ -278,8 +291,8 @@ impl Workers {
                 for proposal in &proposals {
                     out.add(proposal.sequence.clone(), seen);
                 }
-                if let Some(key) = key {
-                    out.proposed.insert(key.clone(), proposals);
+                if let (Some(key), Some(kept)) = (key, out.proposed.as_mut()) {
+                    kept.insert(key.clone(), proposals);
                 }
             }
         }

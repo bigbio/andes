@@ -120,8 +120,11 @@ fn the_same_sequence_proposed_twice_is_one_entry() {
 
 #[test]
 fn a_row_is_traced_to_the_spectrum_whose_beam_proposed_its_sequence() {
-    let mut sequenced = Sequenced::default();
-    sequenced.proposed.insert(
+    let mut sequenced = Sequenced {
+        proposed: Some(HashMap::new()),
+        ..Sequenced::default()
+    };
+    sequenced.proposed.as_mut().unwrap().insert(
         "run.1".to_string(),
         vec![
             Proposal {
@@ -159,6 +162,31 @@ fn a_row_is_traced_to_the_spectrum_whose_beam_proposed_its_sequence() {
         residues("K.PEPTLDEK.R"),
         "KPEPTLDEKR",
         "residues keeps the flanks, which is why rank_of cannot use it on a row's peptide"
+    );
+}
+
+#[test]
+fn a_run_that_kept_no_proposals_is_not_a_run_that_proposed_none() {
+    let untracked = Sequenced::default();
+    assert!(
+        untracked.proposed.is_none(),
+        "the proposals are not kept unless Sequencing::track_proposals asks for them"
+    );
+    assert_eq!(
+        untracked.rank_of("run.1", "K.PEPTLDEK.R"),
+        None,
+        "rank_of has nothing to answer from"
+    );
+
+    let tracked = Sequenced {
+        proposed: Some(HashMap::new()),
+        ..Sequenced::default()
+    };
+    assert_eq!(tracked.rank_of("run.1", "K.PEPTLDEK.R"), None);
+    assert!(
+        tracked.proposed.is_some(),
+        "an empty map says the beam proposed nothing, which a reader must not read as the \
+         diagnostic being off"
     );
 }
 

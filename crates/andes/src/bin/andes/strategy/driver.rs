@@ -499,6 +499,7 @@ fn novo_stage(
         precursor_tol: base.precursor_tol,
         settings,
         ms_level: u32::from(base.ms_level),
+        track_proposals: log::log_enabled!(log::Level::Debug),
     };
     let sequenced = super::novo::sequence(&base.spectrum, &sequencing)?;
     log::info!(
@@ -560,8 +561,12 @@ fn log_novo_provenance(rows: &StageRows, sequenced: &super::novo::Sequenced, fdr
 }
 
 /// The run of the novo stage: the main run's settings searched against the candidate database,
-/// digested non-specifically so that a candidate is searched whole rather than cut at the
-/// enzyme's sites, and with no de novo stage of its own.
+/// digested non-specifically, and with no de novo stage of its own.
+///
+/// A candidate has no enzyme sites to cut at, so requiring them would leave most of the database
+/// unsearched. Non-specific digestion is what lifts that requirement, and it also enumerates every
+/// sub-peptide of a candidate between `--min-length` and `--max-length`: the stage therefore scores
+/// the decoder's sequences and their substrings, and draws its decoys from both.
 fn novo_stage_cli(base: &Cli, database: &Path, pin: &Path) -> Cli {
     let mut c = stage_cli(base, StageOverride::default(), pin);
     c.database = Some(database.to_path_buf());

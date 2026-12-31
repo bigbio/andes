@@ -18,7 +18,7 @@
 //! while the targets were; whether that asymmetry holds the stage's q-values up is measured on
 //! entrapment, not assumed here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -133,6 +133,17 @@ fn precursor_of(spectrum: &Spectrum, key: &str, seq: &Sequencing<'_>) -> Option<
     }
 }
 
+/// A sequence the decoder proposed for one spectrum, and where in that spectrum's beam it came.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Proposal {
+    /// The candidate's residues, as [`write_database`] writes them.
+    pub(crate) sequence: String,
+    /// Mean per-token log-probability of the candidate, which is what the beam ranks by.
+    pub(crate) mean: f32,
+    /// Position in the beam's order, 0 for the candidate it ranked first.
+    pub(crate) rank: u8,
+}
+
 /// How much of a run the decoder sequenced, and what it proposed.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct Sequenced {
@@ -142,6 +153,10 @@ pub(crate) struct Sequenced {
     pub(crate) with_candidates: usize,
     /// The distinct candidate sequences, in the order they were first proposed.
     pub(crate) sequences: Vec<String>,
+    /// What each spectrum proposed, keyed by [`output::pin::spectrum_key`]. The candidate database
+    /// is deduplicated across the whole run, so a row of the stage's PIN can carry a sequence the
+    /// decoder proposed for some other spectrum; this is what tells the two apart.
+    pub(crate) proposed: HashMap<String, Vec<Proposal>>,
 }
 
 impl Sequenced {
@@ -149,6 +164,18 @@ impl Sequenced {
         if seen.insert(sequence.clone()) {
             self.sequences.push(sequence);
         }
+    }
+
+    /// Whether `peptide`'s residues are a sequence the decoder proposed for `spectrum`, and the
+    /// beam rank it had there. `None` when the spectrum proposed nothing that matches, which for a
+    /// row of the stage's PIN means the sequence came from another spectrum's beam.
+    pub(crate) fn rank_of(&self, spectrum: &str, peptide: &str) -> Option<u8> {
+        let bare = residues(peptide);
+        self.proposed
+            .get(spectrum)?
+            .iter()
+            .find(|p| p.sequence == bare)
+            .map(|p| p.rank)
     }
 }
 
@@ -160,7 +187,7 @@ pub(crate) fn sequence(files: &[PathBuf], seq: &Sequencing<'_>) -> Result<Sequen
     let mut out = Sequenced::default();
     let mut seen = HashSet::new();
     let mut workers = Workers::of(seq)?;
-    let mut batch: Vec<(Spectrum, Precursor)> = Vec::with_capacity(BATCH);
+    let mut batch: Vec<(Spectrum, Precursor, String)> = Vec::with_capacity(BATCH);
     for path in files {
         let (is_mzml, ..) = crate::spectra::input_format_flags(path);
         let prefix = crate::spectra::title_prefix_for(crate::spectra::title_run(path));
@@ -177,7 +204,7 @@ pub(crate) fn sequence(files: &[PathBuf], seq: &Sequencing<'_>) -> Result<Sequen
                 continue;
             };
             out.sequenced += 1;
-            batch.push((spectrum, precursor));
+            batch.push((spectrum, precursor, key));
             if batch.len() == BATCH {
                 workers.run(&batch, seq, &mut out, &mut seen)?;
                 batch.clear();
@@ -214,7 +241,7 @@ impl Workers {
     /// database.
     fn run(
         &mut self,
-        batch: &[(Spectrum, Precursor)],
+        batch: &[(Spectrum, Precursor, String)],
         seq: &Sequencing<'_>,
         out: &mut Sequenced,
         seen: &mut HashSet<String>,
@@ -224,25 +251,31 @@ impl Workers {
         }
         let per_worker = batch.len().div_ceil(self.0.len()).max(1);
         let (width, tolerance) = (seq.settings.beam_width, seq.precursor_tol);
-        let parts: Vec<Result<Vec<Vec<String>>, String>> = batch
+        let parts: Vec<Result<Vec<Vec<Proposal>>, String>> = batch
             .par_chunks(per_worker)
             .zip(self.0.par_iter_mut())
             .map(|(chunk, decoder)| {
                 chunk
                     .iter()
-                    .map(|(spectrum, precursor)| {
+                    .map(|(spectrum, precursor, _)| {
                         one(decoder, spectrum, *precursor, width, tolerance)
                     })
                     .collect()
             })
             .collect();
+        let mut keys = batch.iter().map(|(_, _, key)| key);
         for part in parts {
-            for sequences in part? {
-                if !sequences.is_empty() {
-                    out.with_candidates += 1;
+            for proposals in part? {
+                let key = keys.next();
+                if proposals.is_empty() {
+                    continue;
                 }
-                for sequence in sequences {
-                    out.add(sequence, seen);
+                out.with_candidates += 1;
+                for proposal in &proposals {
+                    out.add(proposal.sequence.clone(), seen);
+                }
+                if let Some(key) = key {
+                    out.proposed.insert(key.clone(), proposals);
                 }
             }
         }
@@ -260,7 +293,7 @@ fn one(
     precursor: Precursor,
     width: usize,
     tolerance: Tolerance,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Proposal>, String> {
     let (mz, intensity) = novo::prepare(&spectrum.peaks);
     if mz.is_empty() {
         return Ok(Vec::new());
@@ -277,14 +310,19 @@ fn one(
     };
     let found = novo::candidates(decoder, &encoded, precursor, beam)
         .map_err(|e| format!("the novo stage cannot sequence a spectrum: {e}"))?;
-    let mut out = Vec::with_capacity(found.len());
+    let mut out: Vec<Proposal> = Vec::with_capacity(found.len());
     for candidate in &found {
         let Some(proforma) = novo::vocab::proforma(&candidate.tokens) else {
             continue;
         };
         let bare = residues(&proforma);
-        if !bare.is_empty() && !out.contains(&bare) {
-            out.push(bare);
+        if !bare.is_empty() && !out.iter().any(|p| p.sequence == bare) {
+            let rank = u8::try_from(out.len()).unwrap_or(u8::MAX);
+            out.push(Proposal {
+                sequence: bare,
+                mean: candidate.mean,
+                rank,
+            });
         }
     }
     Ok(out)

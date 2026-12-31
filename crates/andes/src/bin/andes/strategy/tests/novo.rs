@@ -119,6 +119,40 @@ fn the_same_sequence_proposed_twice_is_one_entry() {
 }
 
 #[test]
+fn a_row_is_traced_to_the_spectrum_whose_beam_proposed_its_sequence() {
+    let mut sequenced = Sequenced::default();
+    sequenced.proposed.insert(
+        "run.1".to_string(),
+        vec![
+            Proposal {
+                sequence: "PEPTLDEK".to_string(),
+                mean: -0.2,
+                rank: 0,
+            },
+            Proposal {
+                sequence: "ACDMK".to_string(),
+                mean: -0.9,
+                rank: 1,
+            },
+        ],
+    );
+
+    assert_eq!(sequenced.rank_of("run.1", "K.PEPTLDEK.R"), Some(0));
+    assert_eq!(sequenced.rank_of("run.1", "K.ACDMK.R"), Some(1));
+    assert_eq!(
+        sequenced.rank_of("run.1", "K.PEPT[UNIMOD:21]LDEK.R"),
+        Some(0),
+        "a modification the run searched does not change the candidate's residues"
+    );
+    assert_eq!(
+        sequenced.rank_of("run.2", "K.PEPTLDEK.R"),
+        None,
+        "another spectrum matched a sequence its own beam never proposed"
+    );
+    assert_eq!(sequenced.rank_of("run.1", "K.MISSING.R"), None);
+}
+
+#[test]
 fn the_beam_settings_are_the_built_in_ones_without_a_config() {
     assert_eq!(settings(None).unwrap(), Settings::default());
     assert_eq!(Settings::default().beam_width, BEAM_WIDTH);

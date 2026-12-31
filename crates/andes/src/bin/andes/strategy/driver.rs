@@ -519,9 +519,44 @@ fn novo_stage(
     })?;
     log::info!(target: "strategy", "stage novo: searching into {}", pin.display());
     let _ = crate::search::run(cli, sources.clone()).map_err(|e| e.to_string())?;
-    rescore_stage("novo", pin, rescorer, scans)
-        .map(Some)
-        .map_err(|e| e.to_string())
+    let rows = rescore_stage("novo", pin, rescorer, scans).map_err(|e| e.to_string())?;
+    log_novo_provenance(&rows, &sequenced, base.psm_fdr());
+    Ok(Some(rows))
+}
+
+/// Counts how many accepted rows of the novo stage carry a sequence the decoder proposed for their
+/// own spectrum.
+///
+/// The candidate database is deduplicated across the whole run, so a spectrum can match a sequence
+/// that another spectrum's beam proposed. Such a row is a database hit like any other, but nothing
+/// about it says the decoder read this spectrum and wrote this sequence, which is what any estimate
+/// built from the decoder's own choices rests on.
+fn log_novo_provenance(rows: &StageRows, sequenced: &super::novo::Sequenced, fdr: f64) {
+    if !log::log_enabled!(log::Level::Debug) {
+        return;
+    }
+    let (mut own, mut elsewhere, mut first) = (0usize, 0usize, 0usize);
+    for (row, spectrum) in rows.rows.iter().zip(&rows.spectra) {
+        if !row.is_target || row.q > fdr {
+            continue;
+        }
+        match sequenced.rank_of(spectrum, &row.peptide) {
+            Some(rank) => {
+                own += 1;
+                first += usize::from(rank == 0);
+            }
+            None => elsewhere += 1,
+        }
+    }
+    log::debug!(
+        target: "strategy",
+        "stage novo: of {} accepted row(s), {} carry a sequence their own spectrum proposed ({} of \
+         them its first candidate) and {} one proposed for another spectrum",
+        thousands(own + elsewhere),
+        thousands(own),
+        thousands(first),
+        thousands(elsewhere)
+    );
 }
 
 /// The run of the novo stage: the main run's settings searched against the candidate database,

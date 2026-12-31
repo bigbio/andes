@@ -27,8 +27,9 @@ Figures: drawn by the site from `website/benchmarks.json`, which `render.py` wri
 [`results/`](results/).
 
 - `--tmt-unmix on` on hrMS2 lowers the median knockout ratio from 0.184–0.187 to 0.002–0.003 and
-  raises the background CV ([definition](methods.md#method-notes)) from 0.080–0.081 to 0.115–0.117. Both values come from the same searches
-  and the same 37–38 knockout PSMs that pass the gate; ranges over five decoy seeds, `22c5b612`,
+  raises the background CV ([definition](methods.md#method-notes)) from 0.080–0.081 to 0.115–0.117. Both values come from the same searches:
+  the ratio from the 37–38 knockout PSMs that pass the gate, the CV from the PSMs of the other proteins
+  that pass it; ranges over five decoy seeds, `22c5b612`,
   2026-12-30, 16 threads, with `--predict rt,ms2` ([command](reproduce.md#tmt-knockout-commands-not-a-tested-script)).
   One search of the two files takes 3.9–4.0 s wall, 30–31 s CPU and 0.9–1.0 GB on a shared compute
   node, not the reference VM (AMD EPYC 9555, 128 logical cores, 755 GiB RAM, RHEL 9.8, several

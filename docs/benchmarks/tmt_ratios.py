@@ -115,7 +115,8 @@ def maxquant_table(folder, plexes, channels):
 
 
 def by_protein(tables, species, names):
-    """One row per protein and tool. A group is named after the member that FragPipe, then MaxQuant, lists."""
+    """One row per protein and tool. A group is named after the member that FragPipe, then MaxQuant, lists.
+    Of several groups with one name the one with the most values stands for it, of equals the most intense."""
     listed = [{members[0] for members in tables[t][0]} for t in TOOLS]
     out = {}
     for tool, (groups, values, _) in tables.items():
@@ -129,9 +130,13 @@ def by_protein(tables, species, names):
             name = next((m for known in listed for m in members if m in known), members[0])
             index.append((names.get(name, name), kinds.pop()))
             rows.append(i)
-        measured = np.any([np.nan_to_num(v[rows]) > 0 for v in values.values()], axis=0).any(1)
-        keep = ~pd.Index(index).duplicated() & measured
-        index = pd.Index(index, tupleize_cols=False)[keep]
+        signal = np.concatenate([np.nan_to_num(v[rows]) for v in values.values()], 1)
+        measured = (signal > 0).sum(1)
+        index = pd.Index(index, tupleize_cols=False)
+        best = np.lexsort((-signal.sum(1), -measured))
+        best = best[measured[best] > 0]
+        keep = np.sort(best[~index[best].duplicated()])
+        index = index[keep]
         out[tool] = {p: pd.DataFrame(v[rows][keep], index=index) for p, v in values.items()}
     return out
 

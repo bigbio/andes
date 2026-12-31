@@ -142,6 +142,30 @@ class Tables(unittest.TestCase):
             self.assertLessEqual(value["ratio"], value["seeds"][1])
 
 
+class Representatives(unittest.TestCase):
+    """Several groups of one table can carry one gene: the best measured one stands for it."""
+
+    def table(self, *rows):
+        groups = [[a] for a, _ in rows]
+        species = {a: tr.BACKGROUND if a.startswith("B") else tr.CHANGED for a, _ in rows}
+        names = {a: a.split("-")[0] for a, _ in rows}
+        values = {1: np.array([v for _, v in rows], float)}
+        out = tr.by_protein(dict(andes=(groups, values, None), FragPipe=([], {1: np.zeros((0, 2))}, None),
+                                 MaxQuant=([], {1: np.zeros((0, 2))}, None)), species, names)
+        return {name: list(v) for (name, _), v in out["andes"][1].iterrows()}
+
+    def test_a_group_without_values_does_not_hide_a_measured_one(self):
+        rows = [("G-1", [0, 0]), ("G-2", [100, 200]), ("B", [100, 100])]
+        expected = {"G": [100, 200], "B": [100, 100]}
+        self.assertEqual(self.table(*rows), expected)
+        self.assertEqual(self.table(*rows[::-1]), expected)
+
+    def test_the_most_complete_then_the_most_intense_group_is_taken_in_any_order(self):
+        rows = [("G-1", [900, 0]), ("G-2", [100, 200]), ("G-3", [100, 300]), ("B", [100, 100])]
+        for order in (rows, rows[::-1]):
+            self.assertEqual(self.table(*order)["G"], [100, 300])
+
+
 class Configuration(unittest.TestCase):
     def test_compared_amounts_step_through_the_wide_range(self):
         for name in ("PXD008259 32-fold", "PXD008259 32-fold, reversed labels"):

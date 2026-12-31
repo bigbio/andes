@@ -18,7 +18,7 @@ use search::psm::TopNQueue;
 use crate::cli::{Cli, PredictorBackend};
 
 /// Directory of the exported decoder inside `--predictor-models`.
-const MODEL_DIR: &str = "novo";
+pub(crate) const MODEL_DIR: &str = "novo";
 
 /// Loads the decoder named by `--predictor-models`, or explains what is missing.
 pub(crate) fn load(cli: &Cli) -> Result<NovoModel, String> {

@@ -45,7 +45,7 @@ non-knockout channel intensity for PSMs of the three knocked-out proteins; the t
 
 ![Knockout-channel interference by acquisition](../figures/tmt_interference.svg)
 
-- andes's quantification gate (purity ≥ 0.7 and PEP ≤ 0.05) roughly halves the interference on
+- Keeping the PSMs with purity ≥ 0.7 and PEP ≤ 0.05 roughly halves the interference on
   SPS-MS3 (0.117 → 0.062); MaxQuant 2.7.0.0 reads 0.054 on the same acquisition.
 - A stricter purity filter gives lower values but keeps fewer PSMs.
 - On hrMS2, behind the same gate, `--tmt-unmix` brings the median knockout ratio from 0.184–0.187 to

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -56,13 +57,8 @@ fn read_table(t: &output::ReadTable) -> (Vec<String>, Vec<Vec<String>>) {
     (header, rows)
 }
 
-fn read_tmt(path: &Path) -> (Vec<String>, Vec<Vec<String>>, usize) {
-    let t = output::read_tmt_parquet(path).unwrap_or_else(|e| panic!("{e}"));
-    let (header, rows) = read_table(&t);
-    let all = rows.len();
-    let passed = col(&header, "quant_gate_passed");
-    let rows = rows.into_iter().filter(|r| r[passed] == "true").collect();
-    (header, rows, all)
+fn read_tmt(path: &Path) -> (Vec<String>, Vec<Vec<String>>) {
+    read_table(&output::read_tmt_parquet(path).unwrap_or_else(|e| panic!("{e}")))
 }
 
 fn bare(peptidoform: &str) -> String {
@@ -150,7 +146,7 @@ fn tmt10_ms2_reporters_purity_and_correction() {
         "--threads",
         "2",
     ]);
-    let (header, rows, all) = read_tmt(&dir.path().join("tmt.tmt.parquet"));
+    let (header, rows) = read_tmt(&dir.path().join("tmt.tmt.parquet"));
     assert!(
         rows.len() >= 4,
         "expected most of the 6 peptides quantified, got {}",
@@ -163,7 +159,6 @@ fn tmt10_ms2_reporters_purity_and_correction() {
     let purity = col(&header, "purity");
     let peptide = col(&header, "peptide");
     let level = col(&header, "quant_ms_level");
-    let weight = col(&header, "quant_weight");
     let sn_sum = col(&header, "reporter_sn_sum");
     let intensity_sum = col(&header, "reporter_intensity_sum");
     let mut saw_interfered = false;
@@ -189,12 +184,6 @@ fn tmt10_ms2_reporters_purity_and_correction() {
             r[peptide]
         );
         let p: f64 = r[purity].parse().unwrap();
-        let w: f64 = r[weight].parse().unwrap();
-        assert!(
-            (w - p * p).abs() < 1e-3,
-            "{}: weight {w} purity {p}",
-            r[peptide]
-        );
         assert!(r[sn_sum].is_empty());
         let total: f64 = r[intensity_sum].parse().unwrap();
         assert!(
@@ -213,9 +202,19 @@ fn tmt10_ms2_reporters_purity_and_correction() {
         saw_interfered,
         "YLYEIAR (the interfered peptide) should be quantified"
     );
+    for decision in ["quant_weight", "quant_gate_passed"] {
+        assert!(!header.iter().any(|h| h == decision), "{decision}");
+    }
     let (n, names) = parquet_rows(&qpx.join("quantms.feature.parquet"));
-    assert_eq!(n, all);
+    assert_eq!(n, rows.len());
     assert!(names.contains(&"intensities".to_string()));
+    let purities = pg_quant::scores(&qpx, "precursor_purity");
+    assert!(purities.iter().all(Option::is_some), "{purities:?}");
+    let explained = pg_quant::scores(&qpx, "explained_ion_current");
+    let share = |e: &Option<f64>| e.is_some_and(|e| e > 0.0 && e <= 1.0);
+    assert!(explained.iter().all(share), "{explained:?}");
+    let weights = pg_quant::scores(&qpx, "quant_weight");
+    assert!(weights.iter().all(Option::is_none), "{weights:?}");
 }
 
 #[test]
@@ -264,9 +263,9 @@ fn tmt10_unmix_block_follows_the_existing_columns() {
         assert_eq!(key.as_deref(), Some(mode));
         assert!(!rows.is_empty());
         assert_eq!(h[..plain_h.len()], plain_h[..]);
-        assert_eq!(h.len(), plain_h.len() + 1 + 10);
-        assert_eq!(h[plain_h.len()], "interference");
-        assert_eq!(h[plain_h.len() + 1], "unmix_tmt_126");
+        assert_eq!(h.len(), plain_h.len() + 10);
+        assert_eq!(h[plain_h.len() - 1], "interference");
+        assert_eq!(h[plain_h.len()], "unmix_tmt_126");
         for (r, p) in rows.iter().zip(&plain_rows) {
             assert_eq!(r[..p.len()], p[..]);
             assert!(r[p.len()..].iter().all(String::is_empty), "{r:?}");
@@ -274,15 +273,34 @@ fn tmt10_unmix_block_follows_the_existing_columns() {
     }
 }
 
-#[test]
-fn tmt10_ms3_reporters_follow_the_sps_scan() {
+/// The synthetic run with the widths of its MS3 isolation windows, which the fixture leaves out;
+/// `edit` changes each MS3 scan further.
+fn with_ms3_window_widths(to: &Path, edit: impl Fn(String) -> String) {
+    let gz = std::fs::File::open(fixture("test-fixtures/tmt10_synthetic.mzML.gz")).unwrap();
+    let mut xml = String::new();
+    flate2::read::GzDecoder::new(gz)
+        .read_to_string(&mut xml)
+        .unwrap();
+    let mut out = String::new();
+    for scan in xml.split_inclusive("</spectrum>") {
+        let widths = r#"<cvParam cvRef="MS" accession="MS:1000828" name="isolation window lower offset" value="1"/><cvParam cvRef="MS" accession="MS:1000829" name="isolation window upper offset" value="1"/></isolationWindow>"#;
+        if scan.contains(r#"name="ms level" value="3""#) {
+            out.push_str(&edit(scan.replace("</isolationWindow>", widths)));
+        } else {
+            out.push_str(scan);
+        }
+    }
+    std::fs::write(to, out).unwrap();
+}
+
+fn tmt10_ms3_table(edit: impl Fn(String) -> String) -> (Vec<String>, Vec<Vec<String>>) {
     let dir = tempfile::tempdir().unwrap();
     let pin = dir.path().join("tmt3.pin");
+    let spectra = dir.path().join("run.mzML");
+    with_ms3_window_widths(&spectra, edit);
     run_andes(&[
         "--spectrum",
-        fixture("test-fixtures/tmt10_synthetic.mzML.gz")
-            .to_str()
-            .unwrap(),
+        spectra.to_str().unwrap(),
         "--database",
         fixture("test-fixtures/BSA.fasta").to_str().unwrap(),
         "--fixed-mods",
@@ -300,13 +318,45 @@ fn tmt10_ms3_reporters_follow_the_sps_scan() {
         "--threads",
         "2",
     ]);
-    let (header, rows, _) = read_tmt(&dir.path().join("tmt3.tmt.parquet"));
+    read_tmt(&dir.path().join("tmt3.tmt.parquet"))
+}
+
+#[test]
+fn an_incomplete_ms3_window_leaves_the_reporters_and_no_interference() {
+    let (header, rows) = tmt10_ms3_table(|scan| {
+        let precursor = scan.find("<precursor ").unwrap();
+        let start = precursor + scan[precursor..].find('>').unwrap() + 1;
+        let without_upper_offset = format!(
+            r#"</precursor>{}<isolationWindow><cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="500"/><cvParam cvRef="MS" accession="MS:1000828" name="isolation window lower offset" value="1"/></isolationWindow></precursor>"#,
+            &scan[precursor..start]
+        );
+        scan.replacen("</precursor>", &without_upper_offset, 1)
+    });
+    let (_, complete) = tmt10_ms3_table(|scan| scan);
+    let interference = col(&header, "interference");
+    assert_eq!(rows.len(), complete.len());
+    assert!(complete.iter().any(|r| !r[interference].is_empty()));
+    for (row, complete) in rows.iter().zip(&complete) {
+        assert_eq!(row[interference], "", "{row:?}");
+        for (i, (value, expected)) in row.iter().zip(complete).enumerate() {
+            assert!(i == interference || value == expected, "{}", header[i]);
+        }
+    }
+}
+
+#[test]
+fn tmt10_ms3_reporters_follow_the_sps_scan() {
+    let (header, rows) = tmt10_ms3_table(|scan| scan);
     assert!(rows.len() >= 4, "got {} rows", rows.len());
     let c126 = col(&header, "tmt_126");
     let c131 = col(&header, "tmt_131");
     let level = col(&header, "quant_ms_level");
     let quant_scan = col(&header, "quant_scan");
     let spec_id = col(&header, "spec_id");
+    let interference = col(&header, "interference");
+    let peptide = col(&header, "peptide");
+    let measured = rows.iter().filter(|r| !r[interference].is_empty()).count();
+    assert!(measured > 0 && measured < rows.len(), "{measured} rows");
     assert!(
         !header.iter().any(|h| h.starts_with("raw_")),
         "no correction → no raw block"
@@ -316,6 +366,15 @@ fn tmt10_ms3_reporters_follow_the_sps_scan() {
         assert_ne!(
             r[quant_scan], r[spec_id],
             "reporters come from the MS3, not the MS2"
+        );
+        let isolates_untagged_y12 = ["LGEYGFQNALIVR", "DAFLGSFLYEYSR"]
+            .iter()
+            .any(|p| r[peptide].ends_with(p));
+        assert_eq!(
+            r[interference].parse::<f64>().ok(),
+            (!isolates_untagged_y12).then_some(0.0),
+            "the window holds one fragment of {}",
+            r[peptide]
         );
         let a: f64 = r[c126].parse().unwrap();
         let b: f64 = r[c131].parse().unwrap();
@@ -350,7 +409,7 @@ fn tmt35_reads_the_deuterated_kit_in_reference_order() {
         "--threads",
         "2",
     ]);
-    let (header, rows, all) = read_tmt(&dir.path().join("tmt35.tmt.parquet"));
+    let (header, rows) = read_tmt(&dir.path().join("tmt35.tmt.parquet"));
     assert!(rows.len() >= 4, "got {} rows", rows.len());
     let first = col(&header, "tmt_126");
     let channels: Vec<&str> = header[first..]
@@ -393,7 +452,7 @@ fn tmt35_reads_the_deuterated_kit_in_reference_order() {
         }
     }
     let (n, _) = parquet_rows(&qpx.join("quantms.feature.parquet"));
-    assert_eq!(n, all);
+    assert_eq!(n, rows.len());
 }
 
 #[test]
@@ -554,7 +613,7 @@ fn lfq_features_that_fail_their_filters_add_nothing_to_protein_quantities() {
         } else {
             assert!(n_accepted > 0, "the fixture accepts features by default");
         }
-        let weights = pg_quant::quant_weights(&qpx);
+        let weights = pg_quant::scores(&qpx, "quant_weight");
         assert_eq!(weights.len(), rows.len(), "rejected features are still written");
         assert!(
             weights.iter().all(|w| *w == Some(0.0) || *w == Some(1.0)),

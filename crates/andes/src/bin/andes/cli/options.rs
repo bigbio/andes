@@ -24,9 +24,8 @@ use super::{
     PROTEOFORM_FDR_FLOOR,
 };
 use crate::cli::parse::{
-    parse_charge_range, parse_isotope_error_range, parse_non_negative,
-    parse_non_negative_f32, parse_open_search_delta, parse_positive_tol, parse_precursor_tol,
-    parse_unit_fraction, parse_xl,
+    parse_charge_range, parse_isotope_error_range, parse_non_negative_f32, parse_open_search_delta,
+    parse_positive_tol, parse_precursor_tol, parse_unit_fraction, parse_xl,
 };
 
 /// The protein database options shared by the search, `andes inference` and
@@ -903,28 +902,12 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = H_ISOBARIC)]
     pub(crate) tmt_correction: Option<PathBuf>,
 
-    /// Quantification gate: least precursor isolation purity (0: off)
-    ///
-    /// The purity is the share of the MS1 isolation window that belongs to the precursor.
-    /// PSMs that fail the gate are kept in tmt.parquet and the QPX parquet with quant_weight
-    /// 0 (quant_gate_passed false in tmt.parquet).
-    #[arg(long, value_name = "PURITY", default_value = "0.7", value_parser = parse_unit_fraction,
-          hide_short_help = true, help_heading = H_ISOBARIC)]
-    pub(crate) tmt_min_purity: f64,
-
-    /// Quantification gate: least summed reporter signal-to-noise (0: off)
-    ///
-    /// Applies where the reporter scan records noise (Thermo .raw, or mzML converted with
-    /// noise arrays); other PSMs are not held to it.
-    #[arg(long, value_name = "SN", default_value = "0", value_parser = parse_non_negative,
-          hide_short_help = true, help_heading = H_ISOBARIC)]
-    pub(crate) tmt_min_sn: f64,
-
     /// Remove the co-isolation interference of high-resolution MS2 reporters
     ///
     /// Writes the reporter intensities with the interference removed as an extra unmix_
-    /// channel block and an interference column in tmt.parquet (the other columns are
-    /// unchanged). A per-run regression explains each scan's summed reporter signal by the
+    /// channel block of tmt.parquet and the estimate in its interference column (the other
+    /// columns are unchanged; with --tmt-level 3 that column is measured in the fragment
+    /// windows instead). A per-run regression explains each scan's summed reporter signal by the
     /// precursor's, the co-isolated ions' and the sub-threshold ion current in the
     /// isolation window of the bordering MS1 scans; the interference is removed with the
     /// run's mean reporter profile. The auto strength is the one under which a protein's
@@ -1170,7 +1153,7 @@ pub(crate) struct SearchArgs {
     /// q-value threshold of a reported transfer [default: inherits --quant-fdr]
     ///
     /// Transfers at or below it are reported as transfer_ms1 in <base>.mbr.parquet; with
-    /// --tmt, transferred reporter rows at or below it pass the quantification gate; with
+    /// --tmt, transferred reporter rows at or below it are accepted; with
     /// --label --mbr it is the label transfer threshold (the identity-decoy false-donor
     /// rate added); with --glyco --lfq --mbr the glycopeptide transfer threshold; with --xl
     /// --lfq --mbr the cross-link transfer threshold, held within each transfer competition

@@ -1,5 +1,6 @@
 //! Run artifacts on disk: the reduced MS2 table, the run's feature tables and quant weights.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use model::mass::PROTON;
@@ -14,16 +15,26 @@ use search::index::SearchIndex;
 use search::psm::TopNQueue;
 
 use super::collect::{QuantCollector, RunCapture};
-use super::hits::{peptidoform_of, proteins_of, select_rank1_all, Hit};
+use super::hits::{peptidoform_of, proteins_of, select_table_rows, Hit};
 use super::lfq::envelope_of;
 use super::scans::native_id;
 use super::MS2_TOP_PEAKS;
 
-/// Roll-up weight of a reporter row that passes the gate: its purity squared (1 when unknown)
-/// times the probability that its identification is right, 1 - PEP (1 when no PEP is known).
-pub(crate) fn quant_weight(purity: Option<f32>, pep: Option<f64>) -> f32 {
-    let right = 1.0 - pep.unwrap_or(0.0).clamp(0.0, 1.0);
-    purity.unwrap_or(1.0).clamp(0.0, 1.0).powi(2) * right as f32
+/// What was measured of a reporter scan besides its channels, as scores of its QPX feature.
+pub(crate) fn scan_scores(
+    purity: Option<f32>,
+    explained: Option<f32>,
+    sn_sum: Option<f32>,
+    interference: Option<f32>,
+) -> impl Iterator<Item = (String, f64, bool)> {
+    [
+        ("precursor_purity", purity, true),
+        ("explained_ion_current", explained, true),
+        ("reporter_sn_sum", sn_sum, true),
+        ("interference", interference, false),
+    ]
+    .into_iter()
+    .filter_map(|(name, value, higher)| value.map(|v| (name.to_string(), f64::from(v), higher)))
 }
 
 /// The key of a spectrum in the run's MS2 table: its title and scan number, which the SpecIds of
@@ -129,11 +140,12 @@ pub(super) fn write_run_artifacts(
     queues: &[TopNQueue],
     candidates: &[Candidate],
     index: &SearchIndex,
+    left_out: Option<&HashSet<String>>,
     quant_dir: &Path,
 ) -> Result<(), String> {
     std::fs::create_dir_all(quant_dir)
         .map_err(|e| format!("create --quant-dir {}: {e}", quant_dir.display()))?;
-    let hits = select_rank1_all(collector, spectra, queues, candidates);
+    let hits = select_table_rows(collector, spectra, queues, candidates, left_out);
     for (run_idx, run) in collector.runs.iter().enumerate() {
         let ms1 = run
             .ms1

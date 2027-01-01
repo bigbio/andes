@@ -7,8 +7,9 @@ MaxQuant and SIMSI-Transfer match-between-runs rows is not recorded; those value
 ## Knockout interference and extraction (PXD017803)
 
 Setup: yeast triple knockout, TMTpro 16-plex; two files each of hrMS2, SPS-MS3 and RTS-MS3, as
-mzML, with the default TMTpro 16-plex impurity matrix of OpenMS. andes defaults including the quantification gate (precursor purity
-≥ 0.7, Percolator PEP ≤ 0.05), `--rescore`, 16 threads, `0cfa03cc`, 2026-11-05. MaxQuant 2.7.0.0
+mzML, with the default TMTpro 16-plex impurity matrix of OpenMS. andes quantified the PSMs with precursor purity
+≥ 0.7 and Percolator PEP ≤ 0.05 (the gate below; current andes writes every PSM and leaves the filter to
+the roll-up), `--rescore`, 16 threads, `0cfa03cc`, 2026-11-05. MaxQuant 2.7.0.0
 run 2026-10-18 on vendor files (reporter intensity corrected, 1% PSM and protein FDR). FragPipe 21.1;
 quantms (OpenMS IsobaricWorkflow, `96f263c`). Interference is the median ratio of knockout to
 non-knockout channel intensity over PSMs of the three knocked-out proteins (lower is better; hrMS2
@@ -148,8 +149,8 @@ match the library spectrum less well than identified scans do: the ratio kept ri
 spectral angles up to 0.2 to 0.92 above 0.94. The current version accepts 64% and 88% fewer transfers, and
 the accepted ones still keep less than the full ratio.
 
-Transfers also have to pass the quantification gate of identified PSMs (purity ≥ 0.7). That leaves 335
-(shuffle 1) and 224 (shuffle 2) transfers for the protein quantities, 721 and 1,552 with donor counting only.
+With the purity filter the identified PSMs had (≥ 0.7; current andes no longer applies it) 335
+(shuffle 1) and 224 (shuffle 2) transfers are left for the protein quantities, 721 and 1,552 with donor counting only.
 
 A second design, PXD020815 (nine TMTpro hrMS2 runs of human and yeast peptides, two shuffled entrapment
 databases), was measured on 2026-12-27 with development builds that are not in the repository history.
@@ -184,7 +185,7 @@ transferred:
   1 + T/E ≈ 2 (rule in [Methods](methods.md#method-notes)): about 3.2% of the accepted transfers (some
   116) and 3.4% of the candidates. 🔴 above the nominal 1%: `quant_q` as measured here removed almost
   no wrong donors. The wrong-value rates in the table do not show this error.
-- November: `--mbr` adds 3.9% rows (1.8% at `quant_q ≤ 0.01`). PSMs through the quantification gate: 131,161
+- November: `--mbr` adds 3.9% rows (1.8% at `quant_q ≤ 0.01`). PSMs with purity ≥ 0.7: 131,161
   without it, 134,797 with it. Cost with the flag off 3.4k CPU-s, 8.0 min, 14.6 GB; with it 3.7k
   CPU-s, 8.4 min, 14.6 GB (one run each, one node type).
 - The MaxQuant row counts all evidence rows of the types that carry an MS/MS scan, before reverse and

@@ -56,7 +56,7 @@ pub(super) fn rescore(cli: &Cli, pin: &Path) -> Result<Rescored, String> {
     let mut args = Vec::new();
     crate::dia::default_train_fdr(&mut args);
     let extra = output::percolator_args_with_threads(&args, cli.threads);
-    let (targets, _) = output::run_percolator_with_decoys(&memory, pin, &extra)
+    let (targets, _) = output::run_percolator_with_decoys(&memory, pin, &extra, output::QGroups::Run)
         .map_err(|e| format!("rescoring {}: {e}", pin.display()))?;
     let decoy_path = output::decoy_results_path(pin);
     let decoys = std::fs::read_to_string(&decoy_path)

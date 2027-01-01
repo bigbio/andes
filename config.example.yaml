@@ -150,8 +150,6 @@ quant:
   # tmt_level: 3                       # --tmt-level (advanced): MS level of the reporter ions: 2 (the identified MS2) or 3 (its SPS-MS3 scan) [default: 3 for SPS-MS3 data, else 2] (example)
   # tmt_tol: 20ppm                     # --tmt-tol (advanced): Reporter-ion m/z tolerance, e.g. 20ppm or 0.003da [default: 20ppm (10ppm for tmt32/tmt35), 0.3da on ion-trap MS2] (example)
   # tmt_correction: lot.txt            # --tmt-correction (advanced): Isotope impurity matrix of the kit lot, in quantms text form [default: no correction] (example)
-  # tmt_min_purity: 0.7                # --tmt-min-purity (advanced): Quantification gate: least precursor isolation purity (0: off)
-  # tmt_min_sn: 0                      # --tmt-min-sn (advanced): Quantification gate: least summed reporter signal-to-noise (0: off)
   # tmt_unmix: auto                    # --tmt-unmix (advanced): Remove the co-isolation interference of high-resolution MS2 reporters; auto | off | on
   # mbr_wrong_log2: 0.5                # --mbr-wrong-log2 (advanced): With --tmt --mbr: RMS log2 deviation from its reference scan above which a transferred profile counts as wrong
   # lfq_tol: 10ppm                     # --lfq-tol (advanced): MS1 m/z tolerance of the isotope chromatograms, e.g. 10ppm [default: 10ppm]

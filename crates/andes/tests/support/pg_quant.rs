@@ -29,9 +29,8 @@ fn col<'a, T: 'static>(b: &'a RecordBatch, name: &str) -> &'a T {
 }
 
 /// Totals of the two views: (sum of the pg rows' `intensity`, sum of the positive intensities
-/// of the feature rows of unique peptides, quantified pg rows, labels seen on them). With
-/// `gated`, feature rows whose `quant_weight` score is 0 are left out, as the roll-up does.
-pub fn totals(qpx: &Path, gated: bool) -> (f64, f64, usize, Vec<String>) {
+/// of the feature rows of unique peptides, quantified pg rows, labels seen on them).
+pub fn totals(qpx: &Path) -> (f64, f64, usize, Vec<String>) {
     let mut pg_total = 0.0;
     let mut quantified = 0;
     let mut labels: Vec<String> = Vec::new();
@@ -55,22 +54,9 @@ pub fn totals(qpx: &Path, gated: bool) -> (f64, f64, usize, Vec<String>) {
     for b in batches(&qpx.join("quantms.feature.parquet")) {
         let unique = col::<BooleanArray>(&b, "unique");
         let ints = col::<ListArray>(&b, "intensities");
-        let scores = col::<ListArray>(&b, "additional_scores");
         for i in 0..b.num_rows() {
             if unique.is_null(i) || !unique.value(i) {
                 continue;
-            }
-            if gated {
-                let s = scores.value(i);
-                let s = s.as_any().downcast_ref::<StructArray>().unwrap();
-                let names = s.column(0).as_any().downcast_ref::<StringArray>().unwrap();
-                let values = s.column(1).as_any().downcast_ref::<Float64Array>().unwrap();
-                let w = (0..s.len())
-                    .find(|&k| names.value(k) == "quant_weight")
-                    .map(|k| values.value(k));
-                if w.is_some_and(|w| w <= 0.0) {
-                    continue;
-                }
             }
             let e = ints.value(i);
             let e = e.as_any().downcast_ref::<StructArray>().unwrap();
@@ -86,9 +72,9 @@ pub fn totals(qpx: &Path, gated: bool) -> (f64, f64, usize, Vec<String>) {
     (pg_total, feature_total, quantified, labels)
 }
 
-/// The `quant_weight` score of every row of the QPX feature view, in file order (`None` for a
-/// row without one).
-pub fn quant_weights(qpx: &Path) -> Vec<Option<f64>> {
+/// The score `name` of every row of the QPX feature view, in file order (`None` for a row
+/// without one).
+pub fn scores(qpx: &Path, name: &str) -> Vec<Option<f64>> {
     let mut out = Vec::new();
     for b in batches(&qpx.join("quantms.feature.parquet")) {
         let scores = col::<ListArray>(&b, "additional_scores");
@@ -99,7 +85,7 @@ pub fn quant_weights(qpx: &Path) -> Vec<Option<f64>> {
             let values = s.column(1).as_any().downcast_ref::<Float64Array>().unwrap();
             out.push(
                 (0..s.len())
-                    .find(|&k| names.value(k) == "quant_weight")
+                    .find(|&k| names.value(k) == name)
                     .map(|k| values.value(k)),
             );
         }

@@ -17,6 +17,24 @@ use super::{
 };
 use crate::candidates::Candidate;
 
+/// The activations of `spectra` other than the run's, with their number of spectra.
+fn other_activations(
+    spectra: &[Spectrum],
+    run_activation: ActivationMethod,
+) -> SmallVec<[(ActivationMethod, u64); 4]> {
+    let mut seen: SmallVec<[(ActivationMethod, u64); 4]> = SmallVec::new();
+    for a in spectra.iter().filter_map(|s| s.activation_method) {
+        if a == run_activation {
+            continue;
+        }
+        match seen.iter_mut().find(|(m, _)| *m == a) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((a, 1)),
+        }
+    }
+    seen
+}
+
 impl<'a> PreparedSearch<'a> {
     /// Installs the per-form RT predictor of the DIA vote cut.
     pub fn set_form_rt_model(&mut self, model: Arc<crate::dia::FormRtModel>) {
@@ -78,6 +96,21 @@ impl<'a> PreparedSearch<'a> {
         })
     }
 
+    /// Adds `spectra` to the scans [`Self::per_scan_routes`] reports. Called once per chunk that
+    /// is scored, after its scorers are loaded and not for a chunk that is split first.
+    pub(super) fn count_routes(&self, spectra: &[Spectrum]) {
+        let Some(ps) = &self.per_scan else {
+            return;
+        };
+        for (a, n) in other_activations(spectra, ps.run_activation) {
+            if let Some(r) = ps.loaded.read().unwrap().iter().find(|r| r.activation == a) {
+                r.scans.fetch_add(n, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The scorers `spectra` are scored with; an activation met for the first time loads its
+    /// own.
     pub(crate) fn scorer_set(&self, spectra: &[Spectrum]) -> ScorerSet<'a> {
         let Some(ps) = &self.per_scan else {
             return ScorerSet {
@@ -86,17 +119,7 @@ impl<'a> PreparedSearch<'a> {
                 alts: Vec::new(),
             };
         };
-        let mut seen: SmallVec<[(ActivationMethod, u64); 4]> = SmallVec::new();
-        for a in spectra.iter().filter_map(|s| s.activation_method) {
-            if a == ps.run_activation {
-                continue;
-            }
-            match seen.iter_mut().find(|(m, _)| *m == a) {
-                Some((_, n)) => *n += 1,
-                None => seen.push((a, 1)),
-            }
-        }
-        for &(a, n) in &seen {
+        for (a, _) in other_activations(spectra, ps.run_activation) {
             let known = ps.loaded.read().unwrap().iter().any(|r| r.activation == a);
             if !known {
                 let mut loaded = ps.loaded.write().unwrap();
@@ -111,9 +134,6 @@ impl<'a> PreparedSearch<'a> {
                         scans: AtomicU64::new(0),
                     });
                 }
-            }
-            if let Some(r) = ps.loaded.read().unwrap().iter().find(|r| r.activation == a) {
-                r.scans.fetch_add(n, Ordering::Relaxed);
             }
         }
         let alts = ps

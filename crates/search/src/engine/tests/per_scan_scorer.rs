@@ -62,6 +62,12 @@ fn scans_route_by_their_own_activation() {
     assert!(!own(&chunk[4]));
     let _ = prepared.scorer_set(&chunk);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert!(
+        prepared.per_scan_routes().iter().all(|r| r.2 == 0),
+        "nothing is scored yet"
+    );
+    prepared.count_routes(&chunk);
+    prepared.count_routes(&chunk);
     let mut routes = prepared.per_scan_routes();
     routes.sort_by_key(|r| r.0 as u8);
     assert_eq!(

@@ -2,18 +2,6 @@ use std::path::{Path, PathBuf};
 
 const UNLIMITED_MIN_BYTES: u64 = 1 << 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MemorySource {
-    NodeAvailable,
-    CgroupLimit,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MemoryBudget {
-    pub(crate) bytes: u64,
-    pub(crate) source: MemorySource,
-}
-
 fn meminfo_available_bytes() -> Option<u64> {
     let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
     parse_meminfo_available(&meminfo)
@@ -29,11 +17,73 @@ fn parse_meminfo_available(meminfo: &str) -> Option<u64> {
     None
 }
 
-pub(crate) fn cgroup_memory_limit() -> Option<u64> {
+/// What a memory cgroup leaves to this process: a limit and what counts against it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CgroupRoom {
+    limit: u64,
+    held: Held,
+}
+
+/// What counts against a cgroup's memory limit, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// Everything charged to the cgroup but the file pages the kernel can drop.
+    Group(u64),
+    /// This process's resident memory, where the cgroup's usage cannot be read.
+    Process(u64),
+}
+
+impl CgroupRoom {
+    fn free(self) -> u64 {
+        let (Held::Group(held) | Held::Process(held)) = self.held;
+        self.limit.saturating_sub(held)
+    }
+
+    fn describe(self) -> String {
+        let (held, by) = match self.held {
+            Held::Group(held) => (held, "everything in the job"),
+            Held::Process(held) => (held, "this process"),
+        };
+        format!(
+            "the job's {:.1} GB limit less the {:.1} GB {by} holds",
+            gb(self.limit),
+            gb(held)
+        )
+    }
+}
+
+/// The files of one cgroup version that hold a level's limits and its usage, and the
+/// `memory.stat` keys of the file pages the kernel can drop, the levels below included.
+struct CgroupFiles {
+    mount: &'static str,
+    limits: &'static [&'static str],
+    usage: &'static str,
+    file_pages: [&'static str; 2],
+}
+
+const CGROUP_V2: CgroupFiles = CgroupFiles {
+    mount: "/sys/fs/cgroup",
+    limits: &["memory.max", "memory.high"],
+    usage: "memory.current",
+    file_pages: ["inactive_file", "active_file"],
+};
+
+const CGROUP_V1: CgroupFiles = CgroupFiles {
+    mount: "/sys/fs/cgroup/memory",
+    limits: &["memory.limit_in_bytes"],
+    usage: "memory.usage_in_bytes",
+    file_pages: ["total_inactive_file", "total_active_file"],
+};
+
+/// The memory cgroup level with the least room among those this process is in, or `None`
+/// outside Linux and where no level has a limit.
+fn cgroup_room() -> Option<CgroupRoom> {
     #[cfg(target_os = "linux")]
     {
         let proc_self_cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-        cgroup_memory_limit_from(&proc_self_cgroup, |p| std::fs::read_to_string(p).ok())
+        cgroup_room_from(&proc_self_cgroup, process_resident_bytes(), |p| {
+            std::fs::read_to_string(p).ok()
+        })
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -42,62 +92,72 @@ pub(crate) fn cgroup_memory_limit() -> Option<u64> {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn cgroup_memory_limit_from(
+fn cgroup_room_from(
     proc_self_cgroup: &str,
+    resident: Option<u64>,
     read: impl Fn(&Path) -> Option<String>,
-) -> Option<u64> {
-    const V2_MOUNT: &str = "/sys/fs/cgroup";
-    const V1_MEMORY_MOUNT: &str = "/sys/fs/cgroup/memory";
-    const V2_FILES: &[&str] = &["memory.max", "memory.high"];
-    const V1_FILES: &[&str] = &["memory.limit_in_bytes"];
-
-    let mut best: Option<u64> = None;
-    for line in proc_self_cgroup.lines() {
-        let mut fields = line.splitn(3, ':');
-        let (controllers, path) = match (fields.next(), fields.next(), fields.next()) {
-            (Some(_), Some(controllers), Some(path)) => (controllers, path),
-            _ => continue,
-        };
-        let found = if controllers.is_empty() {
-            min_limit_over_chain(Path::new(V2_MOUNT), path, V2_FILES, &read)
-        } else if controllers.split(',').any(|c| c == "memory") {
-            min_limit_over_chain(Path::new(V1_MEMORY_MOUNT), path, V1_FILES, &read)
-        } else {
-            None
-        };
-        if let Some(v) = found {
-            best = Some(best.map_or(v, |b| b.min(v)));
-        }
-    }
-    best
+) -> Option<CgroupRoom> {
+    proc_self_cgroup
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, ':');
+            let (_, controllers, path) = (fields.next()?, fields.next()?, fields.next()?);
+            let files = if controllers.is_empty() {
+                &CGROUP_V2
+            } else if controllers.split(',').any(|c| c == "memory") {
+                &CGROUP_V1
+            } else {
+                return None;
+            };
+            least_room_over_chain(files, path, resident, &read)
+        })
+        .min_by_key(|room| room.free())
 }
 
-fn min_limit_over_chain<F: Fn(&Path) -> Option<String>>(
-    mount: &Path,
+/// The level with the least room from `cgroup_path` up to the mount.
+fn least_room_over_chain<F: Fn(&Path) -> Option<String>>(
+    files: &CgroupFiles,
     cgroup_path: &str,
-    files: &[&str],
+    resident: Option<u64>,
     read: &F,
-) -> Option<u64> {
-    let mut dir = mount.join(cgroup_path.trim_start_matches('/'));
-    if !dir.starts_with(mount) {
-        return None;
-    }
-    let mut best: Option<u64> = None;
-    loop {
-        for file in files {
-            if let Some(v) = read(&dir.join(file)).as_deref().and_then(parse_limit_value) {
-                best = Some(best.map_or(v, |b| b.min(v)));
-            }
+) -> Option<CgroupRoom> {
+    let mount = Path::new(files.mount);
+    let leaf = mount.join(cgroup_path.trim_start_matches('/'));
+    leaf.ancestors()
+        .take_while(|dir| dir.starts_with(mount))
+        .filter_map(|dir| level_room(files, dir, resident, read))
+        .min_by_key(|room| room.free())
+}
+
+fn level_room<F: Fn(&Path) -> Option<String>>(
+    files: &CgroupFiles,
+    dir: &Path,
+    resident: Option<u64>,
+    read: &F,
+) -> Option<CgroupRoom> {
+    let limit = files
+        .limits
+        .iter()
+        .filter_map(|file| parse_limit_value(&read(&dir.join(file))?))
+        .min()?;
+    let usage = read(&dir.join(files.usage)).and_then(|text| text.trim().parse::<u64>().ok());
+    let held = match usage {
+        Some(usage) => {
+            let stat = read(&dir.join("memory.stat")).unwrap_or_default();
+            Held::Group(usage.saturating_sub(file_page_bytes(&stat, files.file_pages)))
         }
-        if dir == mount {
-            break;
-        }
-        match dir.parent() {
-            Some(parent) if parent.starts_with(mount) => dir = parent.to_path_buf(),
-            _ => break,
-        }
-    }
-    best
+        None => Held::Process(resident.unwrap_or(0)),
+    };
+    Some(CgroupRoom { limit, held })
+}
+
+/// The bytes of the `keys` of a `memory.stat` text; a key it lacks counts as none.
+fn file_page_bytes(stat: &str, keys: [&str; 2]) -> u64 {
+    stat.lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(key, _)| keys.contains(key))
+        .filter_map(|(_, bytes)| bytes.trim().parse::<u64>().ok())
+        .fold(0, u64::saturating_add)
 }
 
 fn parse_limit_value(raw: &str) -> Option<u64> {
@@ -119,23 +179,17 @@ fn parse_limit_value(raw: &str) -> Option<u64> {
 const INDEX_CHUNK_BUDGET_SHARE: f64 = 0.4;
 
 /// The memory one chunk's fragment index may take now, in bytes: the memory free to this
-/// process (the cgroup limit less what the process holds, and `MemAvailable`, whichever is
-/// lower) times [`INDEX_CHUNK_BUDGET_SHARE`]. `None` where neither can be read.
+/// process (what its cgroups leave, and `MemAvailable`, whichever is lower) times
+/// [`INDEX_CHUNK_BUDGET_SHARE`]. `None` where neither can be read.
 pub(crate) fn index_chunk_budget() -> Option<u64> {
-    index_chunk_budget_from(
-        meminfo_available_bytes(),
-        cgroup_memory_limit(),
-        process_resident_bytes(),
-    )
+    index_chunk_budget_from(meminfo_available_bytes(), cgroup_room())
 }
 
-fn index_chunk_budget_from(
-    node_available: Option<u64>,
-    cgroup_limit: Option<u64>,
-    resident: Option<u64>,
-) -> Option<u64> {
-    let cgroup_free = cgroup_limit.map(|l| l.saturating_sub(resident.unwrap_or(0)));
-    let free = budget_from(node_available, cgroup_free)?.bytes;
+fn index_chunk_budget_from(node_available: Option<u64>, room: Option<CgroupRoom>) -> Option<u64> {
+    let free = match (node_available, room.map(CgroupRoom::free)) {
+        (Some(node), Some(cgroup)) => node.min(cgroup),
+        (node, cgroup) => node.or(cgroup)?,
+    };
     Some((free as f64 * INDEX_CHUNK_BUDGET_SHARE) as u64)
 }
 
@@ -218,24 +272,7 @@ fn parse_status_rss_hwm(status: &str) -> Option<(u64, u64)> {
     Some((kb("VmRSS:")?, kb("VmHWM:")?))
 }
 
-fn budget_from(node_available: Option<u64>, cgroup_limit: Option<u64>) -> Option<MemoryBudget> {
-    match (node_available, cgroup_limit) {
-        (Some(node), Some(limit)) if limit < node => Some(MemoryBudget {
-            bytes: limit,
-            source: MemorySource::CgroupLimit,
-        }),
-        (Some(node), _) => Some(MemoryBudget {
-            bytes: node,
-            source: MemorySource::NodeAvailable,
-        }),
-        (None, Some(limit)) => Some(MemoryBudget {
-            bytes: limit,
-            source: MemorySource::CgroupLimit,
-        }),
-        (None, None) => None,
-    }
-}
-
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn process_resident_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     parse_status_resident(&status)
@@ -263,9 +300,8 @@ const RESCORE_FALLBACK_BYTES: u64 = 16 << 30;
 
 /// The native rescoring engine's memory limit. `gb` (`--rescore-memory-gb`) is a fixed
 /// budget. Without it the engine sizes the budget to the PIN, never above
-/// `DEFAULT_RESCORE_MEMORY_GB` nor above the memory free to this process now: the cgroup limit
-/// less what the process holds (when there is a limit) and `MemAvailable`, whichever is lower,
-/// less a margin.
+/// `DEFAULT_RESCORE_MEMORY_GB` nor above the memory free to this process now: what its cgroups
+/// leave (when one has a limit) and `MemAvailable`, whichever is lower, less a margin.
 pub(crate) fn rescore_memory(gb: Option<u64>, spill_dir: PathBuf) -> output::MemLimit {
     match gb {
         Some(gb) => output::MemLimit {
@@ -274,11 +310,7 @@ pub(crate) fn rescore_memory(gb: Option<u64>, spill_dir: PathBuf) -> output::Mem
             sizing: output::Sizing::Cap,
         },
         None => {
-            let (bytes, why) = rescore_allowance(
-                meminfo_available_bytes(),
-                cgroup_memory_limit(),
-                process_resident_bytes(),
-            );
+            let (bytes, why) = rescore_allowance(meminfo_available_bytes(), cgroup_room());
             output::MemLimit {
                 bytes,
                 spill_dir,
@@ -295,33 +327,11 @@ fn gb(bytes: u64) -> f64 {
     bytes as f64 / (1u64 << 30) as f64
 }
 
-fn rescore_allowance(
-    node_available: Option<u64>,
-    cgroup_limit: Option<u64>,
-    resident: Option<u64>,
-) -> (u64, String) {
-    let in_cgroup = cgroup_limit.map(|l| {
-        let held = resident.unwrap_or(0);
-        (l.saturating_sub(held), l, held)
-    });
-    let (free, source) = match (node_available, in_cgroup) {
-        (Some(node), Some((c, l, held))) if c < node => (
-            c,
-            format!(
-                "the job's {:.1} GB limit less the {:.1} GB this process holds",
-                gb(l),
-                gb(held)
-            ),
-        ),
+fn rescore_allowance(node_available: Option<u64>, room: Option<CgroupRoom>) -> (u64, String) {
+    let (free, source) = match (node_available, room) {
+        (Some(node), Some(room)) if room.free() < node => (room.free(), room.describe()),
         (Some(node), _) => (node, format!("{:.1} GB available on the machine", gb(node))),
-        (None, Some((c, l, held))) => (
-            c,
-            format!(
-                "the job's {:.1} GB limit less the {:.1} GB this process holds",
-                gb(l),
-                gb(held)
-            ),
-        ),
+        (None, Some(room)) => (room.free(), room.describe()),
         (None, None) => {
             return (
                 RESCORE_FALLBACK_BYTES,
@@ -366,9 +376,105 @@ mod tests {
         move |p: &Path| map.get(&p.to_str()?.replace('\\', "/")).cloned()
     }
 
+    fn limit_of(proc_self_cgroup: &str, read: impl Fn(&Path) -> Option<String>) -> Option<u64> {
+        cgroup_room_from(proc_self_cgroup, None, read).map(|room| room.limit)
+    }
+
+    fn held_by_process(limit: u64, held: u64) -> Option<CgroupRoom> {
+        Some(CgroupRoom {
+            limit,
+            held: Held::Process(held),
+        })
+    }
+
+    #[test]
+    fn what_other_processes_hold_in_a_parent_cgroup_is_not_free() {
+        let current = (7 * GIB).to_string();
+        let room = cgroup_room_from(
+            "0::/job/step\n",
+            Some(GIB),
+            fake_fs(&[
+                ("/sys/fs/cgroup/job/step/memory.max", "max\n"),
+                ("/sys/fs/cgroup/job/memory.max", "8589934592\n"),
+                ("/sys/fs/cgroup/job/memory.current", &current),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(room.held, Held::Group(7 * GIB));
+        assert_eq!(room.free(), GIB);
+        assert!(room.describe().contains("everything in the job"));
+    }
+
+    #[test]
+    fn file_pages_the_kernel_can_drop_are_free() {
+        let usage = (7 * GIB).to_string();
+        let stat = |prefix: &str| {
+            format!(
+                "anon 1073741824\n{prefix}inactive_file {}\n{prefix}active_file {}\nshmem 5\n",
+                4 * GIB,
+                GIB
+            )
+        };
+        let (v1, v2) = (stat("total_"), stat(""));
+        let room = cgroup_room_from(
+            "0::/job\n",
+            None,
+            fake_fs(&[
+                ("/sys/fs/cgroup/job/memory.max", "8589934592\n"),
+                ("/sys/fs/cgroup/job/memory.current", &usage),
+                ("/sys/fs/cgroup/job/memory.stat", &v2),
+            ]),
+        );
+        assert_eq!(room.map(CgroupRoom::free), Some(6 * GIB));
+        let own_pages_only = format!("inactive_file 4096\n{v1}");
+        let room = cgroup_room_from(
+            "9:memory:/job\n",
+            None,
+            fake_fs(&[
+                (
+                    "/sys/fs/cgroup/memory/job/memory.limit_in_bytes",
+                    "8589934592\n",
+                ),
+                ("/sys/fs/cgroup/memory/job/memory.usage_in_bytes", &usage),
+                ("/sys/fs/cgroup/memory/job/memory.stat", &own_pages_only),
+            ]),
+        );
+        assert_eq!(room.map(CgroupRoom::free), Some(6 * GIB));
+    }
+
+    #[test]
+    fn the_level_with_the_least_room_counts_not_the_one_with_the_lowest_limit() {
+        let (leaf, parent) = (GIB.to_string(), (15 * GIB).to_string());
+        let room = cgroup_room_from(
+            "0::/job/step\n",
+            Some(GIB),
+            fake_fs(&[
+                ("/sys/fs/cgroup/job/step/memory.max", "8589934592\n"),
+                ("/sys/fs/cgroup/job/step/memory.current", &leaf),
+                ("/sys/fs/cgroup/job/memory.max", "17179869184\n"),
+                ("/sys/fs/cgroup/job/memory.current", &parent),
+            ]),
+        )
+        .unwrap();
+        assert_eq!((room.limit, room.free()), (16 * GIB, GIB));
+    }
+
+    #[test]
+    fn a_cgroup_whose_usage_cannot_be_read_counts_this_process_only() {
+        let room = cgroup_room_from(
+            "0::/job\n",
+            Some(3 * GIB),
+            fake_fs(&[("/sys/fs/cgroup/job/memory.max", "8589934592\n")]),
+        )
+        .unwrap();
+        assert_eq!(Some(room), held_by_process(8 * GIB, 3 * GIB));
+        assert_eq!(room.free(), 5 * GIB);
+        assert!(room.describe().contains("this process"));
+    }
+
     #[test]
     fn cgroup_v2_numeric_memory_max_is_the_limit() {
-        let limit = cgroup_memory_limit_from(
+        let limit = limit_of(
             "0::/slurm/uid_1000/job_42/step_0\n",
             fake_fs(&[(
                 "/sys/fs/cgroup/slurm/uid_1000/job_42/step_0/memory.max",
@@ -380,7 +486,7 @@ mod tests {
 
     #[test]
     fn cgroup_v2_max_means_unlimited() {
-        let limit = cgroup_memory_limit_from(
+        let limit = limit_of(
             "0::/user.slice\n",
             fake_fs(&[
                 ("/sys/fs/cgroup/user.slice/memory.max", "max\n"),
@@ -392,7 +498,7 @@ mod tests {
 
     #[test]
     fn cgroup_v2_memory_high_below_memory_max_wins() {
-        let limit = cgroup_memory_limit_from(
+        let limit = limit_of(
             "0::/pod\n",
             fake_fs(&[
                 ("/sys/fs/cgroup/pod/memory.max", "8589934592\n"),
@@ -404,7 +510,7 @@ mod tests {
 
     #[test]
     fn cgroup_v1_numeric_limit_in_bytes_is_the_limit() {
-        let limit = cgroup_memory_limit_from(
+        let limit = limit_of(
             "9:memory:/docker/abc123\n5:cpu,cpuacct:/docker/abc123\n",
             fake_fs(&[(
                 "/sys/fs/cgroup/memory/docker/abc123/memory.limit_in_bytes",
@@ -416,7 +522,7 @@ mod tests {
 
     #[test]
     fn cgroup_v1_huge_sentinel_means_unlimited() {
-        let limit = cgroup_memory_limit_from(
+        let limit = limit_of(
             "9:memory:/\n",
             fake_fs(&[(
                 "/sys/fs/cgroup/memory/memory.limit_in_bytes",
@@ -428,13 +534,13 @@ mod tests {
 
     #[test]
     fn missing_cgroup_files_yield_no_limit() {
-        let limit = cgroup_memory_limit_from("0::/slurm/job_42\n", fake_fs(&[]));
+        let limit = limit_of("0::/slurm/job_42\n", fake_fs(&[]));
         assert_eq!(limit, None);
     }
 
     #[test]
     fn malformed_cgroup_value_yields_no_limit() {
-        let limit = cgroup_memory_limit_from(
+        let limit = limit_of(
             "0::/slurm/job_42\n",
             fake_fs(&[("/sys/fs/cgroup/slurm/job_42/memory.max", "not-a-number\n")]),
         );
@@ -443,7 +549,7 @@ mod tests {
 
     #[test]
     fn limit_on_a_parent_cgroup_is_found_when_the_leaf_has_none() {
-        let limit = cgroup_memory_limit_from(
+        let limit = limit_of(
             "0::/slurm/uid_1000/job_42/step_0\n",
             fake_fs(&[
                 (
@@ -460,62 +566,45 @@ mod tests {
     }
 
     #[test]
-    fn budget_is_the_minimum_of_node_memory_and_the_cgroup_limit() {
-        let budget = budget_from(Some(641 * GIB), Some(240 * GIB)).unwrap();
-        assert_eq!(budget.bytes, 240 * GIB);
-        assert_eq!(budget.source, MemorySource::CgroupLimit);
-
-        let budget = budget_from(Some(8 * GIB), Some(64 * GIB)).unwrap();
-        assert_eq!(budget.bytes, 8 * GIB);
-        assert_eq!(budget.source, MemorySource::NodeAvailable);
-
-        let budget = budget_from(Some(16 * GIB), None).unwrap();
-        assert_eq!(budget.bytes, 16 * GIB);
-        assert_eq!(budget.source, MemorySource::NodeAvailable);
-
-        assert_eq!(budget_from(None, None), None);
-    }
-
-    #[test]
     fn the_index_chunk_budget_is_a_share_of_the_memory_free_to_the_process() {
         let share = |free: u64| Some((free as f64 * INDEX_CHUNK_BUDGET_SHARE) as u64);
         assert_eq!(
-            index_chunk_budget_from(Some(600 * GIB), Some(64 * GIB), Some(4 * GIB)),
+            index_chunk_budget_from(Some(600 * GIB), held_by_process(64 * GIB, 4 * GIB)),
             share(60 * GIB)
         );
         assert_eq!(
-            index_chunk_budget_from(Some(20 * GIB), Some(64 * GIB), Some(4 * GIB)),
+            index_chunk_budget_from(Some(20 * GIB), held_by_process(64 * GIB, 4 * GIB)),
             share(20 * GIB)
         );
         assert_eq!(
-            index_chunk_budget_from(Some(16 * GIB), None, Some(4 * GIB)),
+            index_chunk_budget_from(Some(16 * GIB), None),
             share(16 * GIB)
         );
         assert_eq!(
-            index_chunk_budget_from(None, Some(8 * GIB), Some(9 * GIB)),
+            index_chunk_budget_from(None, held_by_process(8 * GIB, 9 * GIB)),
             Some(0)
         );
-        assert_eq!(index_chunk_budget_from(None, None, Some(GIB)), None);
+        assert_eq!(index_chunk_budget_from(None, None), None);
         assert!(share(10 * GIB) < Some(5 * GIB) && share(10 * GIB) > Some(3 * GIB));
     }
 
     #[test]
     fn rescore_allowance_is_the_tighter_of_job_and_machine_less_a_margin() {
-        let (bytes, why) = rescore_allowance(Some(600 * GIB), Some(64 * GIB), Some(4 * GIB));
+        let (bytes, why) = rescore_allowance(Some(600 * GIB), held_by_process(64 * GIB, 4 * GIB));
         assert_eq!(bytes, 60 * GIB - 6 * GIB);
         assert!(why.contains("limit") && why.contains("holds"), "{why}");
 
-        let (bytes, why) = rescore_allowance(Some(20 * GIB), Some(64 * GIB), Some(4 * GIB));
+        let (bytes, why) = rescore_allowance(Some(20 * GIB), held_by_process(64 * GIB, 4 * GIB));
         assert_eq!(bytes, 18 * GIB);
         assert!(why.contains("available on the machine"), "{why}");
 
-        let (bytes, _) = rescore_allowance(Some(5 * GIB), None, None);
+        let (bytes, _) = rescore_allowance(Some(5 * GIB), None);
         assert_eq!(bytes, 4 * GIB);
 
-        let (bytes, _) = rescore_allowance(None, Some(8 * GIB), Some(9 * GIB));
+        let (bytes, _) = rescore_allowance(None, held_by_process(8 * GIB, 9 * GIB));
         assert_eq!(bytes, 0);
 
-        let (bytes, why) = rescore_allowance(None, None, None);
+        let (bytes, why) = rescore_allowance(None, None);
         assert_eq!(bytes, RESCORE_FALLBACK_BYTES);
         assert!(why.contains("assumed"), "{why}");
     }

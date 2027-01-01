@@ -163,7 +163,7 @@
   ]
  },
  "tmt_interference": {
-  "_note": "Knockout-channel interference, median ratio, lower is better; PXD017803, 2026-11-05 at 0cfa03cc. docs/benchmarks/README.md TMT section. 34-91 knockout PSMs behind each value.",
+  "_note": "Knockout-channel interference, median ratio, lower is better; PXD017803, 2026-11-05 at 0cfa03cc. docs/benchmarks/README.md TMT section. 34-91 knockout PSMs behind each value. unmix_hrms2: highest of five decoy seeds (0.004-0.005), 2026-12-30 at e55f760e with --tmt-unmix on --predict rt,ms2.",
   "acquisitions": [
    "SPS-MS3",
    "RTS-MS3",
@@ -184,7 +184,7 @@
    0.015,
    0.135
   ],
-  "unmix_hrms2": 0.0
+  "unmix_hrms2": 0.005
  },
  "retrieval": {
   "_note": "README 'How it works' (phospho 164 s instead of 99 min) and glyco memory note (20.0 GB in-RAM -> 4.5 GB out-of-core, identical output).",

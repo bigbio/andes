@@ -28,11 +28,15 @@ low-resolution MS2 or for SPS-MS3 reporters.
 
 ## Learned strength
 
-On the HYpro16 human/yeast set (HF-X, nine isolation widths, one run each) `auto` learned
-strengths of 0.73 to 0.94, the lowest on the first two runs, and on the Lumos hrMS2 runs 0.93 to
-1.00. Against `on`, the yeast protein CV was 0.085 against 0.095 on the first HF-X run and 0.095
-against 0.102 on the first Lumos run, and equal where the strength is close to 1. The protein-level error against the expected
-ratios was within 0.06 log2 of `on` on every run; `off` is 0.4 to 0.6 log2 higher.
+On the HYpro16 human/yeast set (PXD020815, HF-X, nine isolation widths, one run each) `auto` learned
+strengths of 0.70 to 0.94, the lowest on the first two runs. Yeast proteins with at least two PSMs
+and expected ratios of 1/20 to 1/2, range over the nine runs:
+
+| `--tmt-unmix` | median error against the expected ratio (log2) | CV within a triplicate |
+|---|---|---|
+| `off` | 0.86–1.33 | 0.038–0.049 |
+| `auto` | 0.35–0.62 | 0.065–0.071 |
+| `on` | 0.22–0.57 | 0.068–0.079 |
 
 ## Measured on a knockout
 
@@ -44,8 +48,9 @@ non-knockout channel intensity for PSMs of the three knocked-out proteins; the t
 - andes's quantification gate (purity ≥ 0.7 and PEP ≤ 0.05) roughly halves the interference on
   SPS-MS3 (0.117 → 0.062); MaxQuant 2.7.0.0 reads 0.054 on the same acquisition.
 - A stricter purity filter gives lower values but keeps fewer PSMs.
-- On hrMS2, `--tmt-unmix` sets the median knockout ratio to **0.000**, at a background CV of
-  0.123 (0.079 without), so unmixing trades some precision for accuracy.
+- On hrMS2, behind the same gate, `--tmt-unmix` brings the median knockout ratio from 0.194–0.202 to
+  **0.004–0.005** and the background CV ([definition](../benchmarks/methods.md#method-notes)) from 0.080–0.081 to 0.116–0.118 (five decoy seeds), so
+  unmixing trades some precision for accuracy.
 - Only 34–91 knockout PSMs stand behind each value; read the bars as a direction.
 
 Unmixing applies to high-resolution MS2 reporters only. SPS-MS3 reporters are not modelled.

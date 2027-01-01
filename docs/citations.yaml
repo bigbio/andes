@@ -76,3 +76,9 @@
   year: 2010
   journal: Journal of Machine Learning Research
   url: https://jmlr.org/papers/v11/blanchard10a.html
+- key: schlossmacher1973_absolute_deviations
+  authors: Schlossmacher EJ
+  title: An Iterative Technique for Absolute Deviations Curve Fitting
+  year: 1973
+  journal: Journal of the American Statistical Association
+  doi: 10.1080/01621459.1973.10481436

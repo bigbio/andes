@@ -448,6 +448,26 @@ mod misplaced_rescore_option_tests {
 }
 
 #[cfg(test)]
+mod chimeric_option_tests {
+    use super::TopCli;
+    use crate::cli::ChimericMode;
+    use clap::Parser;
+
+    #[test]
+    fn chimeric_leaves_the_option_after_it_alone() {
+        for (given, mode) in [
+            ("--chimeric", ChimericMode::Precursor),
+            ("--chimeric=precursor", ChimericMode::Precursor),
+            ("--chimeric=window", ChimericMode::Window),
+        ] {
+            let top = TopCli::try_parse_from(["andes", given, "--top-n", "7"]).unwrap();
+            assert_eq!(top.search.chimeric, Some(mode), "{given}");
+            assert_eq!(top.search.top_n, Some(7), "{given}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod missed_cleavages_explicit_tests {
     use super::missed_cleavages_explicit;
     use clap::parser::ValueSource;

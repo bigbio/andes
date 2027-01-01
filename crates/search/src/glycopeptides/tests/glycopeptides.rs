@@ -111,6 +111,7 @@ fn build_hcd_partners_pairs_etd_to_precursor_matched_hcd() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     use ActivationMethod::{ETD, HCD};
     let spectra = vec![
@@ -268,6 +269,7 @@ fn full_glyco_psm_is_clone() {
         features: PsmFeatures::default(),
         isotope_offset: 0,
         precursor_mz_override: None,
+        co_isolated: false,
         site_evidence: None,
         tie_key: 0,
     };

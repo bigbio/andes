@@ -144,7 +144,7 @@ fn spectrum_rows<'a>(
             let psm = psm.into_owned();
             let hit = Hit {
                 spec_idx,
-                co_isolated: psm.precursor_mz_override.is_some(),
+                co_isolated: psm.co_isolated,
                 run_idx,
                 cand: &candidates[psm.primary_candidate_idx() as usize],
                 spec_id: output::format_spec_id(&spec_id_base, scan, rank, row, multi_row),
@@ -280,6 +280,29 @@ pub(super) fn sole_protein(hit: &Hit<'_>, candidates: &[Candidate]) -> Option<u3
         .map(|&ci| candidates[ci as usize].protein_index);
     let first = proteins.next()?;
     proteins.all(|p| p == first).then_some(first as u32)
+}
+
+/// The hits of run `run_idx` that its quant table holds. With reporter ions the co-isolated
+/// PSMs are left out: their scans' precursor and reporter ions belong to the recorded one.
+pub(super) fn table_hits<'h, 'a>(
+    collector: &QuantCollector,
+    hits: &'h [Hit<'a>],
+    run_idx: usize,
+) -> Vec<&'h Hit<'a>> {
+    if collector.settings.plex.is_some() {
+        isobaric_hits(hits, run_idx).collect()
+    } else {
+        hits.iter().filter(|h| h.run_idx == run_idx).collect()
+    }
+}
+
+/// The hits of run `run_idx` whose reporter ions are read: those of the recorded precursors.
+pub(super) fn isobaric_hits<'h, 'a>(
+    hits: &'h [Hit<'a>],
+    run_idx: usize,
+) -> impl Iterator<Item = &'h Hit<'a>> {
+    hits.iter()
+        .filter(move |h| h.run_idx == run_idx && !h.co_isolated)
 }
 
 pub(super) fn quant_id(

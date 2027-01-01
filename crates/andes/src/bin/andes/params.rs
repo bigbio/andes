@@ -229,7 +229,7 @@ pub const PARAMS: &[ParamSpec] = &[
     with_example(row("decoy_suffix", Section::Decoys, "suffix", Unit::None, None, Unset::Off, None), "rev"),
     row("decoy_strategy", Section::Decoys, "strategy", Unit::None, None, Unset::ClapDefault, None),
     row("decoy_seed", Section::Decoys, "seed", Unit::Count, None, Unset::ClapDefault, None),
-    row("chimeric", Section::Chimeric, "enabled", Unit::None, None, Unset::Off, None),
+    with_example(row("chimeric", Section::Chimeric, "enabled", Unit::None, None, Unset::Off, None), "window"),
     row("chimeric_max_coisolated", Section::Chimeric, "max_coisolated", Unit::Count, None, Unset::ClapDefault, None),
     row("chimeric_max_kl", Section::Chimeric, "max_kl", Unit::Number, Some(">= 0"), Unset::ClapDefault, None),
     with_example(row("psm_fdr", Section::Rescoring, "psm_fdr", Unit::Fraction, Some("0..1"), Unset::Auto("0.01"), None), "0.01"),

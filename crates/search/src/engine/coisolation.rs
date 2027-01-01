@@ -443,6 +443,7 @@ pub(crate) fn search_secondary(
         isolation_upper_offset: spec.isolation_upper_offset,
         isolation_target_mz: spec.isolation_target_mz,
         mobility_window: spec.mobility_window,
+        faims_cv: spec.faims_cv,
     };
     let res_ss = ScoredSpectrum::new(&co_spec, scorer, z);
 
@@ -506,6 +507,7 @@ pub(crate) fn search_secondary(
                 features: PsmFeatures::default(),
                 isotope_offset: 0,
                 precursor_mz_override: None,
+                co_isolated: false,
                 site_evidence: None,
                 tie_key: crate::psm::tie_key_of(cand),
             };
@@ -605,6 +607,7 @@ pub(crate) fn search_secondary(
     let cand_peptide = &candidates[best.primary_candidate_idx() as usize].peptide;
     best.features = features;
     best.precursor_mz_override = Some(co.mono_mz);
+    best.co_isolated = true;
     let winner_claimed = primary_matched_peak_keys(spec, cand_peptide, scorer);
     Some((best, winner_claimed))
 }

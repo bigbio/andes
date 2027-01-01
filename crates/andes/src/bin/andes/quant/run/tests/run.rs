@@ -2,7 +2,7 @@
 
 use super::artifacts::scan_scores;
 use super::collect::{QuantCollector, RunCapture, RunScans};
-use super::hits::{select_hits, select_table_rows, Hit};
+use super::hits::{isobaric_hits, select_hits, select_table_rows, table_hits, Hit};
 use super::scans::{
     bracket, check_unique_stems, check_unique_xl_stems, covers_reporters, foreign_signal,
     isolation_window_record, peptide_ion_current,
@@ -72,6 +72,7 @@ fn psm(rank_score: f32, candidate: u32, co_isolated_mz: Option<f64>) -> PsmMatch
         features: search::psm::PsmFeatures::default(),
         isotope_offset: 0,
         precursor_mz_override: co_isolated_mz,
+        co_isolated: co_isolated_mz.is_some(),
         site_evidence: None,
         tie_key: 0,
     }
@@ -100,6 +101,7 @@ fn one_spectrum(psms: Vec<PsmMatch>) -> (QuantCollector, Vec<Spectrum>, Vec<TopN
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let mut queue = TopNQueue::new(10);
     for p in psms {
@@ -258,6 +260,42 @@ fn the_run_table_holds_rank_1_and_the_psm_that_rescoring_keeps() {
             ("Scan 1_1_2_1".to_string(), true, false),
         ]
     );
+}
+
+#[test]
+fn the_marker_and_not_the_reported_mz_says_that_a_psm_is_co_isolated() {
+    let cands = vec![candidate(b"PEPTIDEK", false), candidate(b"SAMPLERK", false)];
+    let mut unmarked = psm(12.0, 0, Some(600.3));
+    unmarked.co_isolated = false;
+    let marked = psm(10.0, 1, Some(450.2));
+    let (c, spectra, queues) = one_spectrum(vec![unmarked, marked]);
+    let hits = select_hits(&c, &spectra, &queues, &cands, None, &HashSet::new(), None);
+    assert_eq!(
+        selected(&hits),
+        vec![
+            ("Scan 1_1_1_0".to_string(), false, false),
+            ("Scan 1_1_2_1".to_string(), false, true),
+        ]
+    );
+    let quantified: Vec<&str> = isobaric_hits(&hits, 0)
+        .map(|h| h.spec_id.as_str())
+        .collect();
+    assert_eq!(quantified, ["Scan 1_1_1_0"]);
+}
+
+#[test]
+fn a_reporter_ion_run_table_leaves_out_co_isolated_psms() {
+    let cands = vec![candidate(b"PEPTIDEK", false), candidate(b"SAMPLERK", false)];
+    let (mut c, spectra, queues) =
+        one_spectrum(vec![psm(12.0, 0, Some(600.3)), psm(10.0, 1, None)]);
+    let hits = select_table_rows(&c, &spectra, &queues, &cands, None);
+    let ids = |c: &QuantCollector| -> Vec<String> {
+        let rows = table_hits(c, &hits, 0);
+        rows.iter().map(|h| h.spec_id.clone()).collect()
+    };
+    assert_eq!(ids(&c), ["Scan 1_1_1_0", "Scan 1_1_2_1"]);
+    c.settings.plex = Some(quant::Plex::Tmt10);
+    assert_eq!(ids(&c), ["Scan 1_1_2_1"]);
 }
 
 #[test]
@@ -609,6 +647,7 @@ fn transferred() -> Vec<FeatureRecord> {
                 isolation_upper_offset: Some(0.7),
                 isolation_target_mz: Some(scan.precursor_mz),
                 mobility_window: None,
+                faims_cv: None,
             });
         }
         let survey = Ms1RunIndex::new(vec![Ms1Scan {

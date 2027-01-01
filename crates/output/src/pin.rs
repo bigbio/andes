@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use search::candidates::Candidate;
 use search::psm::{PsmMatch, TopNQueue};
 use search::index::SearchIndex;
-use search::params::SearchParams;
+use search::params::{SearchParams, WindowSearch};
 
 /// A PIN SpecId, `<stem>_<scan>_<rank>` with `_<row_idx>` appended when the spectrum emits more
 /// than one row; displayed without building a `String`.
@@ -317,7 +317,7 @@ pub fn write_pin_to<W: Write>(
         writer,
         min_charge,
         max_charge,
-        params.open_search.is_some(),
+        params,
     )?;
 
     let emitting: Vec<usize> = (0..queues.len())
@@ -480,7 +480,7 @@ fn write_header<W: Write>(
     writer: &mut W,
     min_charge: u8,
     max_charge: u8,
-    open_search: bool,
+    params: &SearchParams,
 ) -> io::Result<()> {
     let mut cols: Vec<String> = PIN_LEAD_COLUMNS.iter().map(|c| c.to_string()).collect();
     for c in min_charge..=max_charge {
@@ -501,7 +501,7 @@ fn write_header<W: Write>(
         .map(String::from),
     );
 
-    if open_search {
+    if params.open_search.is_some() {
         cols.extend_from_slice(&[
             "DeltaMass".to_string(),
             "AbsDeltaMass".to_string(),
@@ -509,6 +509,9 @@ fn write_header<W: Write>(
             "OpenLocScore".to_string(),
             "OpenLocMargin".to_string(),
         ]);
+    }
+    if params.window != WindowSearch::Off {
+        cols.push("RecordedPrecursor".to_string());
     }
 
     cols.extend_from_slice(&[
@@ -678,6 +681,9 @@ fn write_psm_row<W: Write>(
         write_double(writer, f64::from(f.open_loc_score))?;
         writer.write_all(b"\t")?;
         write_double(writer, f64::from(f.open_loc_margin))?;
+    }
+    if params.window != WindowSearch::Off {
+        write!(writer, "\t{}", u8::from(!psm.co_isolated))?;
     }
 
     write!(writer, "\t{}", cand.peptide)?;

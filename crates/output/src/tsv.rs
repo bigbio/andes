@@ -300,6 +300,7 @@ mod tests {
             isolation_upper_offset: None,
             isolation_target_mz: None,
             mobility_window: None,
+            faims_cv: None,
         }
     }
 
@@ -329,6 +330,7 @@ mod tests {
             features: search::psm::PsmFeatures::default(),
             isotope_offset: 0,
             precursor_mz_override: None,
+            co_isolated: false,
             site_evidence: None,
             tie_key: 0,
         }
@@ -357,6 +359,7 @@ mod tests {
             fragment_index_top_k: 0,
             precursor_mass_shift_ppm: 0.0,
             chimeric: false,
+            window: search::params::WindowSearch::Off,
             dia: false,
             dia_ms1_tol_ppm: 5.0,
             dia_vote_filter: None,
@@ -550,6 +553,7 @@ mod tests {
             features: search::psm::PsmFeatures::default(),
             isotope_offset: 0,
             precursor_mz_override: None,
+            co_isolated: false,
             site_evidence: None,
             tie_key: 0,
         };

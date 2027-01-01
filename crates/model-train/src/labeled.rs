@@ -210,6 +210,7 @@ mod tests {
             features: Default::default(),
             isotope_offset: 0,
             precursor_mz_override: None,
+            co_isolated: false,
             site_evidence: None,
             tie_key: 0,
         }

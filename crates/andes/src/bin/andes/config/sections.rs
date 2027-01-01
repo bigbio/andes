@@ -266,9 +266,20 @@ fn apply_decoys(decoys: DecoysCfg, c: &mut ConfigApply<'_>) -> Result<(), String
     Ok(())
 }
 
+/// The mode of `chimeric.enabled`: `true` is the default mode of `--chimeric`, `false` is off.
+fn chimeric_mode(value: &serde_yaml::Value) -> Result<Option<crate::cli::ChimericMode>, String> {
+    match value {
+        serde_yaml::Value::Bool(on) => Ok(on.then_some(crate::cli::ChimericMode::Precursor)),
+        serde_yaml::Value::String(s) => {
+            crate::cli::parse_enum("chimeric.enabled", s, false).map(Some)
+        }
+        _ => Err("chimeric.enabled is true, false, precursor or window".to_string()),
+    }
+}
+
 /// Applies the config file's chimeric-search settings to the search arguments not set on the command line.
 fn apply_chimeric(chimeric: ChimericCfg, c: &mut ConfigApply<'_>) -> Result<(), String> {
-    set!(c, "chimeric", chimeric, chimeric.enabled);
+    set_parsed!(c, "chimeric", chimeric, chimeric.enabled, chimeric_mode);
     set!(
         c,
         "chimeric_max_coisolated",

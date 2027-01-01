@@ -305,6 +305,7 @@ fn secondary_search_finds_planted_peptide() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
 
     let got = search_secondary(
@@ -327,6 +328,7 @@ fn secondary_search_finds_planted_peptide() {
         found.residues, planted.residues,
         "secondary PSM should resolve to the planted peptide DAFLGSFLYEYSR"
     );
+    assert!(psm.co_isolated);
 
     assert!(
         !winner_claimed.is_empty(),
@@ -382,6 +384,7 @@ fn planted_secondary_spectrum(planted: &Peptide, primary: &Peptide) -> (Spectrum
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let co = CoIsolated {
         mono_mz: (planted.mass() + z as f64 * PROTON) / z as f64,
@@ -576,6 +579,7 @@ fn secondary_search_applies_precursor_calibration_shift() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
 
     let got = search_secondary(

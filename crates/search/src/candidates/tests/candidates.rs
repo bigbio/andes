@@ -1049,6 +1049,7 @@ fn spectrum_at_mass(neutral_mass: f64, z: u8) -> model::Spectrum {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     }
 }
 

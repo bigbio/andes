@@ -28,7 +28,7 @@ struct FinalizeWrap {
 fn listed(help: &str) -> Vec<String> {
     help.lines()
         .filter(|l| l.starts_with("      --"))
-        .map(|l| l.trim_start().split([' ', '=']).next().unwrap().to_string())
+        .map(|l| l.trim_start().split([' ', '=', '[']).next().unwrap().to_string())
         .collect()
 }
 

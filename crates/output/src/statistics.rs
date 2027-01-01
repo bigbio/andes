@@ -377,7 +377,8 @@ pub struct FactRow {
     charge: u8,
     isotope: i8,
     multi_row: bool,
-    has_mz_override: bool,
+    co_isolated: bool,
+    /// The m/z the row reports instead of the scan's precursor m/z; 0 without one.
     mz_override: f64,
 }
 
@@ -411,7 +412,7 @@ pub fn fact_rows(
                     charge: psm.charge_used,
                     isotope: psm.isotope_offset,
                     multi_row,
-                    has_mz_override: psm.precursor_mz_override.is_some(),
+                    co_isolated: psm.co_isolated,
                     mz_override: psm.precursor_mz_override.unwrap_or(0.0),
                 })
                 .collect()
@@ -465,7 +466,7 @@ pub fn psm_facts_of_rows(
                 .get(run)
                 .map_or(params.precursor_mass_shift_ppm, |f| f.shift_ppm);
             let cand = &candidates[row.candidate as usize];
-            let precursor_mz = if row.has_mz_override {
+            let precursor_mz = if row.mz_override > 0.0 {
                 row.mz_override
             } else {
                 spec.precursor_mz
@@ -513,7 +514,7 @@ pub fn psm_facts_of_rows(
                         .precursor_charge
                         .and_then(|z| u8::try_from(z).ok())
                         .filter(|&z| z > 0),
-                    secondary: row.has_mz_override,
+                    secondary: row.co_isolated,
                     missed_cleavages: enz_int.max(0) as u32,
                     variable_mods: mods.variable,
                     fixed_carried: mods.fixed_carried,

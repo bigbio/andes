@@ -395,6 +395,7 @@ mod tests {
             fragment_index_top_k: 0,
             precursor_mass_shift_ppm: 0.0,
             chimeric: false,
+            window: crate::params::WindowSearch::Off,
             dia: false,
             dia_ms1_tol_ppm: 5.0,
             dia_vote_filter: None,
@@ -424,6 +425,7 @@ mod tests {
             isolation_upper_offset: None,
             isolation_target_mz: None,
             mobility_window: None,
+            faims_cv: None,
         };
         let keys = build_spec_keys(&[spec], &(2..=3), 10);
         assert_eq!(keys.len(), 2);

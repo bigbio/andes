@@ -12,6 +12,7 @@ use search::fragments::index::{
 };
 use search::precursor::monoisotopic::{MonoCorrection, MonoParams};
 use search::engine::OpenSpectrumShortlists;
+use search::params::WindowSearch;
 use search::{PreparedSearch, SearchParams, TopNQueue};
 
 use super::calibrate::{
@@ -104,8 +105,16 @@ fn score_mass_ordered(
     }
     prepared.truncate_materialized(materialized);
     crate::memory::release_free_memory();
+    let window_search = prepared.params.window != WindowSearch::Off;
+    let order_mass = |s: &Spectrum| {
+        if window_search {
+            2.0 * s.precursor_mz
+        } else {
+            index_order_mass(s)
+        }
+    };
     if !open_search {
-        pending.sort_by(|a, b| index_order_mass(a).total_cmp(&index_order_mass(b)));
+        pending.sort_by(|a, b| order_mass(a).total_cmp(&order_mass(b)));
     } else if before_tol != prepared.scorer.feature_match_tolerance()
         || before_offset != prepared.scorer.fragment_recentre_ppm()
     {
@@ -115,7 +124,7 @@ fn score_mass_ordered(
     let splits_before = index_split_counts(prepared);
     let mut rest = pending;
     while !rest.is_empty() {
-        let take = index_chunk_len(&rest, index_order_mass, span_da);
+        let take = index_chunk_len(&rest, order_mass, span_da);
         let chunk: Vec<Spectrum> = rest.drain(..take).collect();
         let offset = all_spectra.len();
         let queues = match open_shortlists.as_mut() {
@@ -347,6 +356,9 @@ pub(super) fn search_file<'a>(
         log::warn!(target: "search", "{warning}");
     }
     merge_parse_stats(parse_stats, file_stats);
+    if cli.window_search() {
+        drop(prepared.take_dia_ms1());
+    }
     if cli.dia {
         dia_scan_k0.push(prepared.take_dia_scan_mobility());
         let gated = prepared.take_dia_ms1();
@@ -1007,7 +1019,7 @@ enum ReadRoute {
     /// An uncompressed mzML read in parallel pieces, MS2 only (`search_indexed`).
     Indexed,
     /// An uncompressed mzML read in parallel pieces with its MS1 (and MS3) scans, for
-    /// quantification (`search_indexed_ms1`).
+    /// quantification or the whole-window search (`search_indexed_ms1`).
     IndexedMs1,
     /// Streamed on a parser thread (`search_enumerated`).
     Enumerated,
@@ -1033,7 +1045,8 @@ fn read_route(
         && !cli.dia
         && locals.file_is_mzml
         && !is_gzip_path(path);
-    let needs_scans = quant.is_some_and(|q| q.settings.needs_ms1() || q.settings.needs_ms3());
+    let needs_scans = cli.window_search()
+        || quant.is_some_and(|q| q.settings.needs_ms1() || q.settings.needs_ms3());
     if file_linked {
         ReadRoute::Linked
     } else if parallel_mzml && !needs_scans {
@@ -1047,6 +1060,28 @@ fn read_route(
     } else {
         ReadRoute::Enumerated
     }
+}
+
+/// Gives `prepared` the survey scans of a file for the whole-window search, a copy of them when
+/// the quantification reads them too (`keep`); a file without any is an error.
+fn install_window_ms1(
+    prepared: &mut PreparedSearch,
+    run_ms1: &mut Vec<model::scan::Ms1Scan>,
+    keep: bool,
+    path: &Path,
+) -> Result<(), String> {
+    if run_ms1.is_empty() {
+        return Err(format!(
+            "--chimeric=window needs MS1 survey scans, and {} has none",
+            path.display()
+        ));
+    }
+    prepared.set_dia_ms1(if keep {
+        run_ms1.clone()
+    } else {
+        std::mem::take(run_ms1)
+    });
+    Ok(())
 }
 
 /// Reads an uncompressed mzML file in parallel pieces with its MS1 (and MS3) scans and searches
@@ -1093,11 +1128,14 @@ fn search_indexed_ms1<'a>(
         prefix_spectrum_titles(&mut spectra, prefix);
     }
     *run_scans = RunScans {
-        ms1: if capture_ms1 { read.run_ms1 } else { Vec::new() },
+        ms1: if capture_ms1 || cli.window_search() { read.run_ms1 } else { Vec::new() },
         ms3: read.product_scans,
         contexts: read.contexts,
         scan_mobility: input::DiaScanMobility::default(),
     };
+    if cli.window_search() {
+        install_window_ms1(prepared, &mut run_scans.ms1, capture_ms1, input_path)?;
+    }
     let FileOutputs {
         all_spectra,
         all_queues,
@@ -1170,7 +1208,8 @@ fn search_enumerated<'a>(
         ),
     };
 
-    let mass_ordered = (params.fragment_index_top_k > 0 || cli.dia) && !standalone;
+    let mass_ordered =
+        (params.fragment_index_top_k > 0 || cli.dia || cli.window_search()) && !standalone;
     let mut pending: Vec<Spectrum> = Vec::new();
     for mut chunk in rx {
         if chunk.is_empty() {
@@ -1242,6 +1281,10 @@ fn search_enumerated<'a>(
             ppm
         };
         measurer.set_ms1_shift_ppm(ms1_ppm);
+    }
+    if cli.window_search() && mass_ordered {
+        let keep = quant.as_ref().is_some_and(|q| q.settings.needs_ms1());
+        install_window_ms1(prepared, &mut run_scans.ms1, keep, input_path)?;
     }
     if mass_ordered {
         score_mass_ordered(

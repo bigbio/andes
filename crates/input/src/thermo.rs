@@ -577,6 +577,7 @@ impl ThermoRawReader {
             isolation_upper_offset: window.map(|w| w.2),
             isolation_target_mz: window.map(|w| w.0),
             mobility_window: None,
+            faims_cv: faims_cv(raw),
         })
     }
 

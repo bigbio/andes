@@ -810,6 +810,7 @@ fn scan_context_records_survey_reference_scan_window_and_faims_voltage() {
         .with_scan_context_capture(true);
     let spectra: Vec<Spectrum> = reader.by_ref().map(|r| r.expect("parse")).collect();
     assert_eq!(spectra.len(), 1);
+    assert_eq!(spectra[0].faims_cv, Some(-45.0));
     let ms1 = reader.take_run_ms1();
     assert_eq!(ms1[0].id, "scan=1");
     assert_eq!(ms1[0].faims_cv, Some(-45.0));

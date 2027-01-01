@@ -100,7 +100,7 @@ decoys:
 
 # ── Modes ───────────────────────────────────────────────────────────────────
 chimeric:
-  # enabled: false    # --chimeric: Also search co-isolated peptides: a second PSM per scan from its MS1 isolation window
+  # enabled: window   # --chimeric: Also search co-isolated peptides: a second PSM per scan from its MS1 isolation window; precursor | window (example)
   # max_coisolated: 4 # --chimeric-max-coisolated (advanced): Most co-isolated peptides searched per scan with --chimeric
   # max_kl: 0.3       # --chimeric-max-kl (advanced): Largest averagine-envelope KL divergence of an accepted co-isolated precursor (--chimeric)
 

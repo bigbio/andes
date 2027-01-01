@@ -111,7 +111,8 @@ pub struct DecoysCfg {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChimericCfg {
-    pub enabled: Option<bool>,
+    /// `true`, `false`, or a `--chimeric` mode.
+    pub enabled: Option<serde_yaml::Value>,
     pub max_coisolated: Option<usize>,
     pub max_kl: Option<f32>,
 }
@@ -456,6 +457,26 @@ glyco:
         let a = applied("glyco:\n  tol_ppm: 30\nchimeric:\n  max_kl: 0\n", &[]).unwrap();
         assert_eq!(a.glyco_tol_ppm, 30.0);
         assert_eq!(a.chimeric_max_kl, 0.0);
+    }
+
+    #[test]
+    fn chimeric_takes_a_switch_or_a_mode() {
+        use crate::cli::ChimericMode;
+        for (yaml, want) in [
+            ("true", Some(ChimericMode::Precursor)),
+            ("false", None),
+            ("precursor", Some(ChimericMode::Precursor)),
+            ("window", Some(ChimericMode::Window)),
+        ] {
+            let a = applied(&format!("chimeric:\n  enabled: {yaml}\n"), &[]).unwrap();
+            assert_eq!(a.chimeric, want, "{yaml}");
+        }
+        for bad in ["windows", "1", "[window]"] {
+            let e = applied(&format!("chimeric:\n  enabled: {bad}\n"), &[]).unwrap_err();
+            assert!(e.contains("chimeric.enabled"), "{bad}: {e}");
+        }
+        let a = applied("chimeric:\n  enabled: window\n", &["--chimeric"]).unwrap();
+        assert_eq!(a.chimeric, Some(ChimericMode::Precursor));
     }
 
     #[test]

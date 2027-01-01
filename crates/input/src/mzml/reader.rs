@@ -323,6 +323,7 @@ impl<R: BufRead> MzMLReader<R> {
             isolation_upper_offset: sb.isolation_upper_offset,
             isolation_target_mz: sb.isolation_target_mz,
             mobility_window: None,
+            faims_cv: sb.faims_cv,
         }))
     }
 

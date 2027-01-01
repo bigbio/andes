@@ -44,6 +44,18 @@ pub enum ScoreMode {
     Strong,
 }
 
+/// The whole-window search of `--chimeric=window`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowSearch {
+    #[default]
+    Off,
+    /// Each spectrum is also searched for the peptides co-isolated in its isolation window.
+    On,
+    /// The co-isolated part alone, at one charge; with `at_recorded_charge` it leaves out the
+    /// peptides that match the recorded precursor.
+    CoIsolated { at_recorded_charge: bool },
+}
+
 #[derive(Debug, Clone)]
 pub struct SearchParams {
     pub aa_set: AminoAcidSet,
@@ -65,6 +77,7 @@ pub struct SearchParams {
     pub fragment_index_top_k: u32,
     pub precursor_mass_shift_ppm: f64,
     pub chimeric: bool,
+    pub window: WindowSearch,
     pub dia: bool,
     pub dia_ms1_tol_ppm: f64,
     pub dia_vote_filter: Option<(f64, usize)>,
@@ -103,6 +116,7 @@ impl SearchParams {
             fragment_index_top_k: 0,
             precursor_mass_shift_ppm: 0.0,
             chimeric: false,
+            window: WindowSearch::Off,
             dia: false,
             dia_ms1_tol_ppm: 5.0,
             dia_vote_filter: None,
@@ -115,6 +129,11 @@ impl SearchParams {
             open_search: None,
             run_activation: None,
         }
+    }
+
+    /// Whether these are the parameters of a search of co-isolated peptides alone.
+    pub(crate) fn co_isolated_only(&self) -> bool {
+        matches!(self.window, WindowSearch::CoIsolated { .. })
     }
 
     pub fn hot_loop_retention_cap(&self) -> u32 {

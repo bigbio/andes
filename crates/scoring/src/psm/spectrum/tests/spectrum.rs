@@ -162,6 +162,7 @@ fn spec(peaks: &[(f64, f32)]) -> Spectrum {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     }
 }
 
@@ -300,6 +301,7 @@ fn ion_match_facts_emits_loss_facts_for_loss_peptide() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let ss = ScoredSpectrum::new(&s, &scorer, 2);
 
@@ -351,6 +353,7 @@ fn prob_peak_uses_raw_mme_value_not_da_converted() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
 
     let param = Param {
@@ -462,6 +465,7 @@ fn deconv_active_for_charge_2_produces_input_equivalent_peaks() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let param = deconv_param(true);
     let scorer = RankScorer::new(&param);
@@ -497,6 +501,7 @@ fn deconv_active_for_charge_3_uses_post_deconv_peak_count_for_prob_peak() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let param = deconv_param(true);
     let scorer = RankScorer::new(&param);
@@ -534,6 +539,7 @@ fn deconv_off_uses_kept_count_for_prob_peak() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let param = deconv_param(false);
     let scorer = RankScorer::new(&param);
@@ -836,6 +842,7 @@ fn nearest_peak_rank_matches_linear_scan_on_many_peaks() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let ss = ScoredSpectrum::new_without_filtering(&s);
 
@@ -901,6 +908,7 @@ fn gbdt_term_raises_node_score_for_signal_peak() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
 
     let param_plain = tiny_param_with_ions();
@@ -926,6 +934,7 @@ fn gbdt_term_raises_node_score_for_signal_peak() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let s_gbdt = ScoredSpectrum::new(&spec_gbdt, &scorer_gbdt, 2);
     let parent_mass_gbdt = s_gbdt.parent_mass;

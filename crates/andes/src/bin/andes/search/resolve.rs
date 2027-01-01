@@ -12,11 +12,12 @@ use std::path::PathBuf;
 use model::activation::ActivationMethod;
 use model::{AminoAcidSetBuilder, InstrumentType, PrecursorTolerance};
 use scoring_crate::{Param, RankScorer};
+use search::params::WindowSearch;
 use search::precursor::monoisotopic::MonoParams;
 use search::{PrecursorCalMode, SearchIndex, SearchParams};
 
 use crate::acquisition::Acquisition;
-use crate::cli::{Cli, Fragmentation, PrecursorMonoFlag, Protocol, ScoreFlag};
+use crate::cli::{ChimericMode, Cli, Fragmentation, PrecursorMonoFlag, Protocol, ScoreFlag};
 use crate::spectra::input_format_flags;
 use crate::{arg_present, EXPLICIT_MISSED_CLEAVAGES};
 pub(crate) use checks::check_open_search;
@@ -156,20 +157,26 @@ pub(super) fn resolve_search_params(
     params.charge_range = charge_min..=charge_max;
     params.isotope_error_range = closed_isotope_range(cli);
     let has_ms1 = is_mzml || is_raw || is_d || is_wiff;
-    let chimeric_active = cli.chimeric && has_ms1;
-    if cli.chimeric && !has_ms1 {
+    let precursor_pass = cli.chimeric == Some(ChimericMode::Precursor);
+    let window_search = cli.window_search();
+    let chimeric_active = precursor_pass && has_ms1;
+    if precursor_pass && !has_ms1 {
         log::warn!(target: "search",
             "--chimeric requires MS1 data (mzML, Thermo .raw, Bruker .d or SCIEX .wiff); the input \
              is MGF, so the co-isolation cascade is disabled and the search runs normally."
         );
     }
-    if chimeric_active && cli.ms_level != 2 {
+    if (chimeric_active || window_search) && cli.ms_level != 2 {
         log::warn!(target: "search",
-            "--ms-level={} is ignored under --chimeric; the cascade always searches MS2.",
+            "--ms-level={} is ignored under --chimeric, which always searches MS2.",
             cli.ms_level
         );
     }
     params.chimeric = chimeric_active;
+    if window_search {
+        params.window = WindowSearch::On;
+        params.dia_ms1_tol_ppm = cli.dia_ms1_tol_ppm;
+    }
     if cli.dia {
         if !(is_mzml || is_raw || is_d || is_wiff) {
             return Err(
@@ -198,7 +205,7 @@ pub(super) fn resolve_search_params(
     params.chimeric_isolation_halfwidth_da = 1.5;
     params.chimeric_max_coisolated = cli.chimeric_max_coisolated;
     params.chimeric_max_kl = cli.chimeric_max_kl;
-    let top_n = resolve_top_n(cli, acquisition.high_res, chimeric_active);
+    let top_n = resolve_top_n(cli, acquisition.high_res, chimeric_active || window_search);
     if let (false, Some(reason)) = (standalone, top_n.reason) {
         log::info!(target: "search", "{} PSMs per spectrum ({reason})", top_n.kept);
     }
@@ -300,7 +307,7 @@ pub(super) fn resolve_search_params(
     if let Some(w) = cli.strategy.warning() {
         log::warn!(target: "strategy", "{w}");
     }
-    if params.chimeric && cli.strategy.chemistry().is_some() {
+    if (params.chimeric || window_search) && cli.strategy.chemistry().is_some() {
         log::warn!(target: "search",
             "a chemistry stage + --chimeric do not fully stack in this release — chimeric \
              already explains many of the spectra the chemistry pass would otherwise rescue, so \
@@ -332,7 +339,7 @@ pub(super) struct TopN {
 }
 
 /// The PSMs kept per spectrum: `--top-n` (or the config `search.top_n`) when given; else
-/// [`TOP_N_LOW_RES`] for `--dia`, an active `--chimeric` cascade, `--strategy open` and a
+/// [`TOP_N_LOW_RES`] for `--dia`, an active `--chimeric` search, `--strategy open` and a
 /// chemistry stage, which keep the lower ranks for their own steps or were not measured with
 /// fewer; else [`TOP_N_HIGH_RES`] or [`TOP_N_LOW_RES`] by the MS2 resolution of the input.
 pub(super) fn resolve_top_n(cli: &Cli, high_res: bool, chimeric_active: bool) -> TopN {
@@ -358,11 +365,12 @@ pub(super) fn resolve_top_n(cli: &Cli, high_res: bool, chimeric_active: bool) ->
     }
 }
 
-/// The PSMs the search keeps per spectrum while scoring: `top_n`, raised to the DIA re-rank pool
-/// when a DIA search scores its candidates with the andes MS2 model (the PIN is trimmed back to
-/// `top_n` after the re-rank).
+/// The PSMs the search keeps per spectrum while scoring: `top_n`, raised to the re-rank pool
+/// when a DIA search or `--chimeric=window` scores its candidates with the andes MS2 model (the
+/// PIN is trimmed back to `top_n` after the re-rank).
 pub(super) fn retained_top_n(cli: &Cli, top_n: u32) -> u32 {
-    if cli.dia && cli.predict_plan.ms2 == Some(crate::cli::Ms2Model::Andes) {
+    let predicts = cli.predict_plan.ms2 == Some(crate::cli::Ms2Model::Andes);
+    if (cli.dia || cli.window_search()) && predicts {
         top_n.max(crate::dia::RERANK_POOL)
     } else {
         top_n
@@ -701,7 +709,13 @@ pub(super) fn log_resolved_parameters(
     log::info!(
         target: "run",
         "decoy          : {:?} (prefix {})   chimeric: {}",
-        decoy_strategy, cli.db.decoy_prefix, params.chimeric
+        decoy_strategy,
+        cli.db.decoy_prefix,
+        if cli.window_search() {
+            "window".to_string()
+        } else {
+            params.chimeric.to_string()
+        }
     );
 }
 

@@ -1219,6 +1219,8 @@ and over the main stage, and the conflicts. The combined PSMs are written to
 filtered PSM table, the protein groups and, with `--add-entrapment`, the entrapment estimates
 (`<stem>.entrapment.parquet` and the combined summary) are of the combined PSMs; their `score` is
 minus the rank in the combined order, and the entrapment ratio is that of the main stage's digest.
+The filtered table then ends with a column `Stage`: a `PSMId` is unique only within its stage, so
+join it to a stage's PIN by both.
 The other outputs of the run (TSV, Parquet, quantification) come from the main stage alone. With a `tune`
 stage, the widen stages are the two of the `advanced` preset and the sample decides which of
 them run. When the sample keeps no widen stage, or cannot be scored, the run is the main stage

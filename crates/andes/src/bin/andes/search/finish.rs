@@ -552,7 +552,7 @@ fn write_filtered<'m>(
     let filtered_path = dir.join(format!("{stem}.q{q_tag}.tsv"));
     let accepted = accepted_psms(cli, map, cutoffs, f.knockoff_rows, f.protein_groups);
     let pep_note = cut_note(cli, f.pin_index, fdr, proteoform_fdr);
-    write_filtered_tsv(&filtered_path, &accepted, f.protein_groups)
+    write_filtered_tsv(&filtered_path, &accepted, f.protein_groups, None)
         .map_err(|e| unwritten(&filtered_path, e))?;
     log::info!(
         target: "output",

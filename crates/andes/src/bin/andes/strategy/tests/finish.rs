@@ -582,4 +582,20 @@ fn the_entrapment_report_covers_the_rows_of_every_stage() {
     assert!(text.contains("protein_group: targets"), "{text}");
     let written = std::fs::read(&table).expect("the entrapment table");
     assert!(written.starts_with(b"PAR1"), "the table is replaced");
+
+    let filtered = std::fs::read_to_string(dir.path().join("run.q0p01.tsv")).expect("a table");
+    let mut lines = filtered.lines().map(|l| l.split('\t').collect::<Vec<_>>());
+    let header = lines.next().expect("a header");
+    assert_eq!((header[0], header.last()), ("PSMId", Some(&"Stage")));
+    let mut named: Vec<(&str, &str, &str)> =
+        lines.map(|l| (l[0], l[header.len() - 1], l[4])).collect();
+    named.sort_unstable();
+    assert_eq!(named.len(), 202);
+    assert_eq!(
+        named[..2],
+        [("p0", "main", "P1"), ("p0", "semi", "P2")],
+        "one PSM id of two stages is told apart by its stage"
+    );
+    named.dedup_by_key(|n| (n.0, n.1));
+    assert_eq!(named.len(), 202, "PSM id and stage name one PSM");
 }

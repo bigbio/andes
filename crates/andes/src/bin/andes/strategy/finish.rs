@@ -135,7 +135,8 @@ pub(super) fn write_run_outputs(
         thousands(at(0.05))
     );
 
-    let mut table: Vec<&PercolatorPsm> = Vec::new();
+    let mut table: Vec<(&PercolatorPsm, &str)> = Vec::new();
+    let stage_of = |id: &str| psms.stage_of.get(id).map_or("", String::as_str);
     let mut grouped = 0usize;
     let mut lost: Vec<String> = Vec::new();
     for (id, psm) in &psms.targets {
@@ -146,7 +147,7 @@ pub(super) fn write_run_outputs(
             Some(group) => {
                 grouped += 1;
                 if base.protein_fdr.is_none_or(|t| group.q_value <= t) {
-                    table.push(psm);
+                    table.push((psm, stage_of(id)));
                 }
             }
             None => lost.push(id.clone()),
@@ -159,14 +160,24 @@ pub(super) fn write_run_outputs(
         }
         outside.push(id.clone());
         if base.protein_fdr.is_none() {
-            table.push(psm);
+            table.push((psm, stage_of(id)));
         }
     }
-    table.sort_by(|a, b| a.report_cmp(b).then_with(|| a.peptide.cmp(&b.peptide)));
+    table.sort_by(|(a, x), (b, y)| {
+        a.report_cmp(b)
+            .then_with(|| a.peptide.cmp(&b.peptide))
+            .then_with(|| x.cmp(y))
+    });
+    let (table, table_stages): (Vec<_>, Vec<_>) = table.into_iter().unzip();
     let q_tag = format!("{fdr}").replace('.', "p");
     let filtered_path = dir.join(format!("{stem}.q{q_tag}.tsv"));
-    crate::search::outputs::write_filtered_tsv(&filtered_path, &table, Some(&inference))
-        .map_err(|e| format!("cannot write {}: {e}", filtered_path.display()))?;
+    crate::search::outputs::write_filtered_tsv(
+        &filtered_path,
+        &table,
+        Some(&inference),
+        Some(&table_stages),
+    )
+    .map_err(|e| format!("cannot write {}: {e}", filtered_path.display()))?;
     log::info!(
         target: "output",
         "Wrote the filtered PSMs of {} stages: {} ({} PSMs at q<={fdr}{})",

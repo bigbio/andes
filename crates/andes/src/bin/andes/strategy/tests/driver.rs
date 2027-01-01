@@ -80,9 +80,10 @@ fn an_auto_tolerance_follows_the_accepted_error() {
                 proteins: String::new(),
                 score: None,
                 pep: 0.0,
+                charge: None,
             })
             .collect(),
-        spectra: vec![String::new(); rows.len()],
+        reached: Default::default(),
         rows,
     }];
     let auto = Widen {

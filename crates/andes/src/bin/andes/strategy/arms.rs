@@ -188,6 +188,33 @@ pub(crate) fn winners(arms: &[&[ArmRow]]) -> Vec<Winner> {
     out
 }
 
+/// Which rows of `arms` a selection still reads once other arms are added: the winner of each
+/// precursor, and every row at q <= [`CONFLICT_Q`] with another sequence than the winner's. A row
+/// that lost never wins later, and a dropped row at q <= [`CONFLICT_Q`] has the sequence of a
+/// winner that is at least as good, so the winners, their conflicts and the estimates over the
+/// kept rows and any later arm are those over all rows.
+pub(crate) fn needed(arms: &[&[ArmRow]]) -> Vec<Vec<bool>> {
+    let best: HashMap<usize, (usize, usize)> = winners(arms)
+        .into_iter()
+        .map(|w| (w.scan, (w.arm, w.row)))
+        .collect();
+    arms.iter()
+        .enumerate()
+        .map(|(arm, rows)| {
+            rows.iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    best.get(&row.scan).is_some_and(|&(a, r)| {
+                        (a, r) == (arm, index)
+                            || (row.q <= CONFLICT_Q
+                                && sequence(&row.peptide) != sequence(&arms[a][r].peptide))
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// The estimated FDR at each position of a list sorted from best to worst, given whether each
 /// entry is a target: (decoys + 1) / targets up to that position, made monotone from the end.
 pub(crate) fn fdr_hat(is_target: &[bool]) -> Vec<f64> {

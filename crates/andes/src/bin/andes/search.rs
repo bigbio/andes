@@ -4,7 +4,7 @@
 
 mod calibrate;
 mod collect;
-mod entrapment;
+pub(crate) mod entrapment;
 mod files;
 pub(crate) mod finish;
 pub(crate) mod novo;
@@ -62,6 +62,8 @@ pub(crate) struct Searched {
     pub(crate) tuned: Option<crate::strategy::Tuned>,
     /// The precursor calibration of each input file; empty when calibration is off.
     pub(crate) calibration: Vec<PrecursorCalibration>,
+    /// The charge of each PIN row by its id, with `--add-entrapment`; empty without.
+    pub(crate) charges: std::collections::HashMap<String, u8>,
 }
 
 /// Runs one search; returns what the stages after it need.
@@ -135,7 +137,7 @@ pub(crate) fn run(
     trace.clock.stage("calibration");
     let cache_dir = crate::cli::dir_or_output_dir(cli.index_cache_dir.as_deref(), &report_base);
     let index_path = index_cache_path(&idx, &params, &cache_dir);
-    let searched = calibrate_params(
+    let mut searched = calibrate_params(
         &cli,
         (&inputs, &spectrum_path, &scratch_dir),
         (&idx, &model.scorer, fragment_tol_da, &index_path),
@@ -280,7 +282,7 @@ pub(crate) fn run(
     );
     let pin_index = merged_index.unwrap_or(idx);
 
-    finish::write_pin_and_rescore(finish::PinAndRescore {
+    searched.charges = finish::write_pin_and_rescore(finish::PinAndRescore {
         cli,
         t_total,
         spectrum_path,
@@ -418,7 +420,11 @@ fn calibrate_params(
             *params = choice.main.clone();
         }
     }
-    Ok(Searched { tuned, calibration })
+    Ok(Searched {
+        tuned,
+        calibration,
+        charges: std::collections::HashMap::new(),
+    })
 }
 
 /// The database the `tune` sample searches when the run adds entrapment proteins: the same

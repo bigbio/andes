@@ -30,8 +30,7 @@ use onnx_infer::novo::{self, Beam, NovoModel, Peaks, Precursor};
 use output::statistics::thousands;
 use rayon::prelude::*;
 
-use super::arms::ArmRow;
-use super::combine::StageRows;
+use super::combine::{row_sets, Scans, StageRows};
 
 /// Accession prefix of a candidate entry, which becomes `novo_<n>`. It reaches the combined
 /// table's `proteinIds` column through the search and the rescorer, where it says the row was
@@ -85,13 +84,14 @@ pub(crate) fn settings(config: Option<&Path>) -> Result<Settings, String> {
 }
 
 /// The spectra the stages so far explain: those whose winning row is a target accepted at `fdr`.
-pub(crate) fn explained(stages: &[StageRows], fdr: f64) -> HashSet<String> {
-    let sets: Vec<&[ArmRow]> = stages.iter().map(|s| s.rows.as_slice()).collect();
-    let (kept, _) = super::arms::combine(&sets, fdr);
-    kept.iter()
+pub(crate) fn explained(stages: &[StageRows], scans: &Scans, fdr: f64) -> HashSet<String> {
+    let (kept, _) = super::arms::combine(&row_sets(stages), fdr);
+    let accepted: HashSet<usize> = kept
+        .iter()
         .filter(|(w, q)| w.is_target && *q <= fdr)
-        .filter_map(|(w, _)| stages.get(w.arm)?.spectra.get(w.row).cloned())
-        .collect()
+        .map(|(w, _)| w.scan)
+        .collect();
+    scans.spectra_of(&accepted)
 }
 
 /// The residues of a peptidoform written in ProForma: its modifications removed.
@@ -403,6 +403,19 @@ fn one(
     Ok(out)
 }
 
+/// The accession of the entry that [`write_database`] gives the candidate `n`.
+pub(crate) fn candidate_accession(n: usize) -> String {
+    format!("sp|{PROTEIN}_{n}|{PROTEIN}_{n}")
+}
+
+/// Whether `accession` is one that [`candidate_accession`] gives.
+pub(crate) fn is_candidate(accession: &str) -> bool {
+    accession
+        .strip_prefix("sp|")
+        .and_then(|a| a.strip_prefix(PROTEIN))
+        .is_some_and(|a| a.starts_with('_'))
+}
+
 /// Writes the candidate sequences as a FASTA at `path`, one entry each, and returns how many were
 /// written. The entries are named in the order the decoder proposed them, so a rerun of the same
 /// spectra writes the same file.
@@ -410,7 +423,7 @@ pub(crate) fn write_database(path: &Path, sequences: &[String]) -> Result<usize,
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     let mut out = BufWriter::new(std::fs::File::create(path).map_err(cannot)?);
     for (n, sequence) in sequences.iter().enumerate() {
-        writeln!(out, ">sp|{PROTEIN}_{n}|{PROTEIN}_{n} de novo candidate").map_err(cannot)?;
+        writeln!(out, ">{} de novo candidate", candidate_accession(n)).map_err(cannot)?;
         writeln!(out, "{sequence}").map_err(cannot)?;
     }
     out.flush().map_err(cannot)?;

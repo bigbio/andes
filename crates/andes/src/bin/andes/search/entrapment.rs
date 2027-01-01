@@ -36,23 +36,29 @@ impl OwnedLevel {
     }
 }
 
-pub(super) struct Inputs<'a> {
-    pub cli: &'a Cli,
-    pub index: &'a search::SearchIndex,
-    pub params: &'a search::SearchParams,
-    pub rows: Option<&'a HashMap<String, output::PercolatorPsm>>,
-    pub groups: Option<&'a output::Inference>,
-    pub base: &'a Path,
-    pub pin: &'a Path,
-    pub true_charges: &'a HashMap<String, u8>,
-    pub precursor_pin: bool,
+pub(crate) struct Inputs<'a> {
+    pub(crate) cli: &'a Cli,
+    pub(crate) index: &'a search::SearchIndex,
+    /// The digest the entrapment proteins were built for.
+    pub(crate) digest: &'a search::decoy::Proteases,
+    /// The rescored targets by a key no two of them share.
+    pub(crate) rows: Option<&'a HashMap<String, output::PercolatorPsm>>,
+    pub(crate) groups: Option<&'a output::Inference>,
+    pub(crate) base: &'a Path,
+    pub(crate) pin: &'a Path,
+    /// The charge of each of `rows`, by the same key.
+    pub(crate) true_charges: &'a HashMap<String, u8>,
+    pub(crate) precursor_pin: bool,
 }
 
-pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
+/// Estimates the FDP of `rows` and `groups` from the entrapment proteins of `index`, writes the
+/// curves to `<base>.entrapment.parquet` and returns the text of the run's summary; `None`
+/// without `--add-entrapment` or rescored rows.
+pub(crate) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
     let Inputs {
         cli,
         index,
-        params,
+        digest,
         rows,
         groups,
         base,
@@ -66,21 +72,20 @@ pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
     let Some(rows) = rows else {
         return Ok(None);
     };
-    let digest = search::decoy::Proteases::of(params);
     let lookup = EntrapmentLookup::new(
         index
             .db
             .proteins
             .iter()
             .filter(|p| !index.is_decoy_accession(&p.accession)),
-        &digest,
+        digest,
     )
     .ok_or("--add-entrapment: searched database contains no entrapment proteins")?;
     let shared = shared::peptides(index, rows.values())?;
     let mut psms = Vec::with_capacity(rows.len());
     let mut peptides = Vec::with_capacity(rows.len());
     let mut precursors = Vec::with_capacity(rows.len());
-    for p in rows.values() {
+    for (id, p) in rows {
         let score = p.score.filter(|s| s.is_finite()).ok_or_else(|| {
             format!(
                 "entrapment estimate: rescored row {} has no finite score",
@@ -107,7 +112,7 @@ pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
         };
         peptides.push(discovery.clone());
         let charge = true_charges
-            .get(&p.psm_id)
+            .get(id)
             .ok_or_else(|| format!("no true charge for rescored row {}", p.psm_id))?;
         precursors.push(Discovery {
             key: format!("{}|{charge}", peptidoform(&p.peptide)),
@@ -115,7 +120,7 @@ pub(super) fn report(input: Inputs<'_>) -> Result<Option<String>, String> {
             ..discovery.clone()
         });
         psms.push(Discovery {
-            key: p.psm_id.clone(),
+            key: id.clone(),
             pair: None,
             ..discovery
         });

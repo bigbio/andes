@@ -72,6 +72,16 @@ pub(crate) fn decoys_text(strategy: search::decoy::DecoyStrategy, seed: u64) -> 
              sequons in place (seed {seed})"
         ),
         D::Mutate => format!("mutating each target peptide (seed {seed})"),
+        D::ProteinReverse => "reversing each complete target protein".into(),
+        D::ProteinShuffle => format!("shuffling each complete target protein (seed {seed})"),
+        D::DecoyPyrat => format!(
+            "reversing each target protein with cleavage-site switching and repairing \
+             I/L-folded peptide collisions (seed {seed})"
+        ),
+        D::Pgdbdeep => format!(
+            "reversing each stop-delimited target segment with peptide collision repair \
+             (seed {seed})"
+        ),
         D::None => "the database itself (andes generated no decoys)".into(),
     }
 }

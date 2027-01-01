@@ -50,6 +50,14 @@ fn listed_flags_accept_the_spellings_of_their_parsers() {
             "none",
             "off",
             "NONE",
+            "protein-reverse",
+            "protein_reverse",
+            "protein-shuffle",
+            "protein_shuffle",
+            "decoypyrat",
+            "decoy-pyrat",
+            "pgdbdeep",
+            "pgdb-deep",
         ],
     );
     rejects("--decoy-strategy", &["bogus", "", "random"]);

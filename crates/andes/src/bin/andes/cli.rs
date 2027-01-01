@@ -91,6 +91,24 @@ pub(crate) const DECOY_STRATEGIES: &[(&str, &str)] = &[
          wide-window data such as diaPASEF",
     ),
     (
+        "protein-reverse",
+        "pgatk protein-reverse: reverse each complete target protein",
+    ),
+    (
+        "protein-shuffle",
+        "pgatk protein-shuffle: shuffle the residues of each complete target protein",
+    ),
+    (
+        "decoypyrat",
+        "pgatk DecoyPYrat: reverse the protein with cleavage-site switching, I/L-folded \
+         peptide collision repair, and peptide shuffling where a decoy equals a target",
+    ),
+    (
+        "pgdbdeep",
+        "pgatk PGDBdeep: reverse each stop-delimited segment with peptide collision repair; \
+         peptides without an alternative are dropped",
+    ),
+    (
         "none",
         "no decoys: the database already holds them (--decoy-prefix, --decoy-suffix), or \
          the FDR is computed elsewhere",

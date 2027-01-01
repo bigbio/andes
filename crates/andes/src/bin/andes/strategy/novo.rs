@@ -30,8 +30,7 @@ use onnx_infer::novo::{self, Beam, NovoModel, Peaks, Precursor};
 use output::statistics::thousands;
 use rayon::prelude::*;
 
-use super::arms::ArmRow;
-use super::combine::StageRows;
+use super::combine::{row_sets, Scans, StageRows};
 
 /// Accession prefix of a candidate entry, which becomes `novo_<n>`. It reaches the combined
 /// table's `proteinIds` column through the search and the rescorer, where it says the row was
@@ -85,13 +84,14 @@ pub(crate) fn settings(config: Option<&Path>) -> Result<Settings, String> {
 }
 
 /// The spectra the stages so far explain: those whose winning row is a target accepted at `fdr`.
-pub(crate) fn explained(stages: &[StageRows], fdr: f64) -> HashSet<String> {
-    let sets: Vec<&[ArmRow]> = stages.iter().map(|s| s.rows.as_slice()).collect();
-    let (kept, _) = super::arms::combine(&sets, fdr);
-    kept.iter()
+pub(crate) fn explained(stages: &[StageRows], scans: &Scans, fdr: f64) -> HashSet<String> {
+    let (kept, _) = super::arms::combine(&row_sets(stages), fdr);
+    let accepted: HashSet<usize> = kept
+        .iter()
         .filter(|(w, q)| w.is_target && *q <= fdr)
-        .filter_map(|(w, _)| stages.get(w.arm)?.spectra.get(w.row).cloned())
-        .collect()
+        .map(|(w, _)| w.scan)
+        .collect();
+    scans.spectra_of(&accepted)
 }
 
 /// The residues of a peptidoform written in ProForma: its modifications removed.

@@ -1215,8 +1215,11 @@ co-isolated peptides of one spectrum. The log
 prints, per stage, the PSMs accepted at 1 % so far, what the stage adds over the previous stages
 and over the main stage, and the conflicts. The combined PSMs are written to
 `<pin>.strategy.tsv` (columns `PSMId`, `Stage`, `Label`, `Conflict`, `stage-q-value`, `q-value`,
-`peptide`, `proteinIds`; targets and decoys, best first); filter it at `q-value` ≤ `--psm-fdr`. The other
-outputs of the run (TSV, Parquet, quantification) come from the main stage alone. With a `tune`
+`peptide`, `proteinIds`; targets and decoys, best first); filter it at `q-value` ≤ `--psm-fdr`. The
+filtered PSM table, the protein groups and, with `--add-entrapment`, the entrapment estimates
+(`<stem>.entrapment.parquet` and the combined summary) are of the combined PSMs; their `score` is
+minus the rank in the combined order, and the entrapment ratio is that of the main stage's digest.
+The other outputs of the run (TSV, Parquet, quantification) come from the main stage alone. With a `tune`
 stage, the widen stages are the two of the `advanced` preset and the sample decides which of
 them run. When the sample keeps no widen stage, or cannot be scored, the run is the main stage
 alone. Widen stages need `--output-pin`. A run with a `tune` stage writes the

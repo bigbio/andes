@@ -1,4 +1,5 @@
 use super::*;
+use crate::strategy::arms::ArmRow;
 use crate::strategy::combine::spectrum_of;
 
 fn row(scan: usize, q: f64, is_target: bool) -> ArmRow {
@@ -12,7 +13,15 @@ fn row(scan: usize, q: f64, is_target: bool) -> ArmRow {
     }
 }
 
-/// A stage whose spectrum keys are `r<scan>`, one per row.
+/// The precursors of `count` spectra, one each, the spectrum of precursor `n` being `r<n>`.
+fn scans(count: usize) -> Scans {
+    let mut scans = Scans::default();
+    for n in 0..count {
+        assert_eq!(scans.number(&format!("r\t{n}"), 1000.0, "main"), n);
+    }
+    scans
+}
+
 fn stage(name: &str, rows: Vec<ArmRow>) -> StageRows {
     StageRows {
         name: name.to_string(),
@@ -22,9 +31,10 @@ fn stage(name: &str, rows: Vec<ArmRow>) -> StageRows {
                 proteins: String::new(),
                 score: None,
                 pep: 0.0,
+                charge: None,
             })
             .collect(),
-        spectra: rows.iter().map(|r| format!("r\t{}", r.scan)).collect(),
+        reached: Default::default(),
         rows,
     }
 }
@@ -38,7 +48,7 @@ fn a_scan_confidently_identified_by_a_database_stage_is_not_sequenced() {
     let mut rows: Vec<ArmRow> = (0..100).map(|s| row(s, 0.001, true)).collect();
     rows.extend((100..150).map(|s| row(s, 0.002, false)));
     rows.extend((150..250).map(|s| row(s, 0.003, true)));
-    let explained = explained(&[stage("main", rows)], 0.01);
+    let explained = explained(&[stage("main", rows)], &scans(250), 0.01);
     assert!(
         explained.contains("r\t0") && explained.contains("r\t99"),
         "a target the combined estimate accepts is explained"
@@ -59,7 +69,11 @@ fn a_spectrum_one_stage_explains_is_not_sequenced_for_another() {
     let mut main: Vec<ArmRow> = (0..100).map(|s| row(s, 0.001, true)).collect();
     main.push(row(100, 0.5, true));
     let widen = vec![row(100, 0.001, true)];
-    let explained = explained(&[stage("main", main), stage("widen1", widen)], 0.01);
+    let explained = explained(
+        &[stage("main", main), stage("widen1", widen)],
+        &scans(101),
+        0.01,
+    );
     assert!(
         explained.contains("r\t100"),
         "the precursor is accepted in the widen stage, so the spectrum is not sequenced"

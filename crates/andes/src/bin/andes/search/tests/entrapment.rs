@@ -102,11 +102,7 @@ fn precursor_keys_keep_charges_above_the_pin_range_distinct() {
     let text = report(Inputs {
         cli: &cli,
         index: &index,
-        params: &search::SearchParams::default_tryptic(
-            model::amino_acid::set::AminoAcidSetBuilder::new_standard()
-                .build()
-                .unwrap(),
-        ),
+        digest: &search::decoy::Proteases::default(),
         rows: Some(&rows),
         groups: None,
         base: &dir.path().join("run"),
@@ -151,11 +147,7 @@ fn dda_and_dia_reporting_write_versioned_entrapment_curves() {
         let text = report(Inputs {
             cli: &cli,
             index: &index,
-            params: &search::SearchParams::default_tryptic(
-                model::amino_acid::set::AminoAcidSetBuilder::new_standard()
-                    .build()
-                    .unwrap(),
-            ),
+            digest: &search::decoy::Proteases::default(),
             rows: Some(&rows),
             groups: None,
             base: &base,

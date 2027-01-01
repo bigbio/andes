@@ -9,7 +9,7 @@ use std::path::Path;
 use model::mass::ISOTOPE;
 use output::PercolatorPsm;
 
-use super::arms::{self, ArmRow};
+use super::arms::{self, ArmRow, Selection};
 
 /// Parts per million in one.
 const PPM: f64 = 1e6;
@@ -21,6 +21,8 @@ pub(super) struct RowPsm {
     pub(super) proteins: String,
     pub(super) score: Option<f64>,
     pub(super) pep: f64,
+    /// The charge the PSM was matched at, in a run that reports entrapment estimates.
+    pub(super) charge: Option<u8>,
 }
 
 /// The rescored rows of one stage.
@@ -29,9 +31,66 @@ pub(super) struct StageRows {
     pub(super) rows: Vec<ArmRow>,
     /// The identity and scores of each row, in the order of `rows`.
     pub(super) ids: Vec<RowPsm>,
-    /// The spectrum ([`spectrum_of`]) of each row, in the order of `rows`. The `novo` stage reads
-    /// it to tell which spectra the database stages leave unexplained.
-    pub(super) spectra: Vec<String>,
+    /// What this stage and those before it accept together, once [`add_stage`] has counted it.
+    pub(super) reached: Reached,
+}
+
+/// What a stage and those before it accept together.
+#[derive(Default)]
+pub(super) struct Reached {
+    /// The selection the stage table reports, without its errors.
+    pub(super) table: Option<Selection>,
+    /// The PSMs accepted at the run's `--psm-fdr`.
+    pub(super) accepted: usize,
+}
+
+impl StageRows {
+    /// The stage with the charge of each row from `charges`, by PSM id.
+    pub(super) fn with_charges(mut self, charges: &HashMap<String, u8>) -> Self {
+        for psm in &mut self.ids {
+            psm.charge = charges.get(&psm.id).copied();
+        }
+        self
+    }
+
+    fn retain(&mut self, needed: &[bool]) {
+        let mut flags = needed.iter();
+        self.rows.retain(|_| flags.next().is_some_and(|&n| n));
+        let mut flags = needed.iter();
+        self.ids.retain(|_| flags.next().is_some_and(|&n| n));
+        self.rows.shrink_to_fit();
+        self.ids.shrink_to_fit();
+    }
+}
+
+/// The rows of each stage, as the selection reads them.
+pub(super) fn row_sets(stages: &[StageRows]) -> Vec<&[ArmRow]> {
+    stages.iter().map(|s| s.rows.as_slice()).collect()
+}
+
+/// Adds `stage` to `stages`: counts what they accept together at the stage table's FDR and at the
+/// run's, then drops the rows of every stage that no later step reads ([`arms::needed`]), so that
+/// what the stages hold follows the precursors of the run and not the number of stages.
+pub(super) fn add_stage(
+    stages: &mut Vec<StageRows>,
+    mut stage: StageRows,
+    (table_fdr, fdr): (f64, f64),
+) {
+    let mut sets = row_sets(stages);
+    sets.push(&stage.rows);
+    let reached = Reached {
+        table: Some(Selection {
+            errors_ppm: Vec::new(),
+            ..arms::select(&sets, table_fdr)
+        }),
+        accepted: arms::select(&sets, fdr).accepted,
+    };
+    let needed = arms::needed(&sets);
+    stage.reached = reached;
+    stages.push(stage);
+    for (stage, needed) in stages.iter_mut().zip(&needed) {
+        stage.retain(needed);
+    }
 }
 
 /// The line that opens a combined table, followed by the run's `--psm-fdr`: the estimates in the
@@ -66,7 +125,24 @@ pub(super) struct Scans {
 }
 
 impl Scans {
-    fn number(&mut self, spectrum: &str, exp_mass: f64, stage: &str) -> usize {
+    /// The spectra the precursors `numbers` are of.
+    pub(super) fn spectra_of(&self, numbers: &HashSet<usize>) -> HashSet<String> {
+        self.seen
+            .iter()
+            .filter(|(_, seen)| seen.iter().any(|s| numbers.contains(&s.number)))
+            .map(|(spectrum, _)| spectrum.clone())
+            .collect()
+    }
+
+    /// The spectrum of each precursor, by the precursor's number.
+    pub(super) fn by_number(&self) -> HashMap<usize, &str> {
+        self.seen
+            .iter()
+            .flat_map(|(spectrum, seen)| seen.iter().map(move |s| (s.number, spectrum.as_str())))
+            .collect()
+    }
+
+    pub(super) fn number(&mut self, spectrum: &str, exp_mass: f64, stage: &str) -> usize {
         let seen = self.seen.entry(spectrum.to_string()).or_default();
         let equal = |s: &Seen| exp_mass == s.mass;
         let close =
@@ -222,7 +298,6 @@ pub(super) fn stage_rows(
     ordered.sort_by(|a, b| a.0.psm_id.cmp(&b.0.psm_id));
     let mut rows = Vec::with_capacity(ordered.len());
     let mut ids = Vec::with_capacity(ordered.len());
-    let mut spectra = Vec::with_capacity(ordered.len());
     for (p, is_target) in ordered {
         let Some(row) = joined.get(&p.psm_id) else {
             return Err(format!(
@@ -244,14 +319,14 @@ pub(super) fn stage_rows(
             proteins: p.proteins.clone(),
             score: p.score,
             pep: p.pep,
+            charge: None,
         });
-        spectra.push(row.spectrum.clone());
     }
     Ok(StageRows {
         name: name.to_string(),
         rows,
         ids,
-        spectra,
+        reached: Reached::default(),
     })
 }
 
@@ -271,8 +346,7 @@ pub(super) fn write_combined(
     stages: &[StageRows],
     fdr: f64,
 ) -> Result<Combined, String> {
-    let sets: Vec<&[ArmRow]> = stages.iter().map(|s| s.rows.as_slice()).collect();
-    let (kept, _) = arms::combine(&sets, fdr);
+    let (kept, _) = arms::combine(&row_sets(stages), fdr);
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     let mut out = BufWriter::new(std::fs::File::create(path).map_err(cannot)?);
     writeln!(out, "{CUTOFF_LINE}{fdr}").map_err(cannot)?;

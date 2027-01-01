@@ -13,7 +13,7 @@ use output::PercolatorPsm;
 use search::SearchParams;
 
 use super::arms;
-use super::combine::{self, Scans, StageRows};
+use super::combine::{self, add_stage, row_sets, Scans, StageRows};
 use super::stages::Widen;
 use crate::cli::{Cli, EnzymeSpecificity};
 use crate::params::sources::ParamSources;
@@ -126,7 +126,11 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     if base.strategy.open_after_main() {
         crate::search::check_open_search(&open_stage_cli(&base, &stage_pin(&main_pin, "open")))?;
     }
-    let crate::search::Searched { tuned, calibration } = crate::search::run(cli, sources.clone())?;
+    let crate::search::Searched {
+        tuned,
+        calibration,
+        charges,
+    } = crate::search::run(cli, sources.clone())?;
     if let Some(t) = &tuned {
         write_chosen(&base, &main_pin, t)?;
     }
@@ -172,7 +176,10 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     } else {
         rescore_stage("main", &main_pin, &rescorer, &mut scans)?
     };
-    let mut stages = vec![main];
+    let cutoffs = (TABLE_FDR, base.psm_fdr());
+    let mut stages = Vec::new();
+    add_stage(&mut stages, main.with_charges(&charges), cutoffs);
+    drop(charges);
     let floor_ppm = widest_ppm(&base.precursor_tol);
     let mut current = StageOverride::default();
     for (name, plan) in planned {
@@ -191,13 +198,15 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         log::info!(target: "strategy", "stage {name}: searching into {}", pin.display());
         let searched = crate::search::run(stage_cli(&base, over.clone(), &pin), sources.clone())
             .map_err(|e| e.to_string())
-            .and_then(|_| {
-                rescore_stage(&name, &pin, &rescorer, &mut scans).map_err(|e| e.to_string())
+            .and_then(|searched| {
+                rescore_stage(&name, &pin, &rescorer, &mut scans)
+                    .map(|rows| rows.with_charges(&searched.charges))
+                    .map_err(|e| e.to_string())
             });
         match searched {
             Ok(rows) => {
                 current = over;
-                stages.push(rows);
+                add_stage(&mut stages, rows, cutoffs);
             }
             Err(e) => log::warn!(
                 target: "strategy",
@@ -212,7 +221,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
             .map_err(|e| e.to_string())
             .and_then(|_| rescore_open(&pin, &rescorer, &mut scans, base.psm_fdr()));
         match searched {
-            Ok(rows) => stages.push(rows),
+            Ok(rows) => add_stage(&mut stages, rows, cutoffs),
             Err(e) => log::warn!(
                 target: "strategy",
                 "stage open is left out: {e}; the run combines the stages that were rescored"
@@ -229,7 +238,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
             &rescorer,
             &mut scans,
         ) {
-            Ok(Some(rows)) => stages.push(rows),
+            Ok(Some(rows)) => add_stage(&mut stages, rows, cutoffs),
             Ok(None) => log::info!(
                 target: "strategy",
                 "stage novo: every spectrum is already explained; the stage adds nothing"
@@ -369,8 +378,7 @@ fn widen(
                 .as_ref()
                 .and_then(ppm_of)
                 .unwrap_or(floor);
-            let sets: Vec<&[arms::ArmRow]> = stages.iter().map(|s| s.rows.as_slice()).collect();
-            let selection = arms::select(&sets, TABLE_FDR);
+            let selection = arms::select(&row_sets(stages), TABLE_FDR);
             let Some(derived) = arms::derived_tolerance(&selection.errors_ppm, floor) else {
                 return Err(format!(
                     "{} accepted PSMs, fewer than the {} the precursor error is measured on",
@@ -511,7 +519,7 @@ fn novo_stage(
     }
     let settings = super::novo::settings(base.strategy.novo().flatten())?;
     let model = crate::search::novo::load(base)?;
-    let explained = super::novo::explained(stages, base.psm_fdr());
+    let explained = super::novo::explained(stages, scans, base.psm_fdr());
     let sequencing = super::novo::Sequencing {
         model: &model,
         explained: &explained,
@@ -549,7 +557,7 @@ fn novo_stage(
     log::info!(target: "strategy", "stage novo: searching into {}", pin.display());
     let _ = crate::search::run(cli, sources.clone()).map_err(|e| e.to_string())?;
     let rows = rescore_stage("novo", pin, rescorer, scans).map_err(|e| e.to_string())?;
-    log_novo_provenance(&rows, &sequenced, base.psm_fdr());
+    log_novo_provenance(&rows, scans, &sequenced, base.psm_fdr());
     Ok(Some(rows))
 }
 
@@ -560,15 +568,19 @@ fn novo_stage(
 /// that another spectrum's beam proposed. Such a row is a database hit like any other, but nothing
 /// about it says the decoder read this spectrum and wrote this sequence, which is what any estimate
 /// built from the decoder's own choices rests on.
-fn log_novo_provenance(rows: &StageRows, sequenced: &super::novo::Sequenced, fdr: f64) {
+fn log_novo_provenance(
+    rows: &StageRows,
+    scans: &Scans,
+    sequenced: &super::novo::Sequenced,
+    fdr: f64,
+) {
     if !log::log_enabled!(log::Level::Debug) {
         return;
     }
+    let spectra = scans.by_number();
     let (mut own, mut elsewhere, mut first) = (0usize, 0usize, 0usize);
-    for (row, spectrum) in rows.rows.iter().zip(&rows.spectra) {
-        if !row.is_target || row.q > fdr {
-            continue;
-        }
+    for row in rows.rows.iter().filter(|r| r.is_target && r.q <= fdr) {
+        let spectrum = spectra.get(&row.scan).copied().unwrap_or_default();
         match sequenced.rank_of(spectrum, &row.peptide) {
             Some(rank) => {
                 own += 1;
@@ -678,24 +690,25 @@ fn log_table(stages: &[StageRows]) {
     );
     let mut previous = 0usize;
     let mut main = 0usize;
-    for k in 0..stages.len() {
-        let sets: Vec<&[arms::ArmRow]> = stages[..=k].iter().map(|s| s.rows.as_slice()).collect();
-        let selection = arms::select(&sets, TABLE_FDR);
+    for (k, stage) in stages.iter().enumerate() {
+        let Some(selection) = &stage.reached.table else {
+            continue;
+        };
         if k == 0 {
             main = selection.accepted;
             log::info!(
                 target: "strategy",
                 "  {:<9} {:>8}        -        -        - {:>9}",
-                stages[k].name,
+                stage.name,
                 thousands(selection.accepted),
                 thousands(selection.conflicts)
             );
         } else {
-            let step = arms::step(previous, main, &selection);
+            let step = arms::step(previous, main, selection);
             log::info!(
                 target: "strategy",
                 "  {:<9} {:>8} {:>+8} {:>+7.1} % {:>+7.1} % {:>9}",
-                stages[k].name,
+                stage.name,
                 thousands(step.accepted),
                 step.added,
                 step.vs_previous * 100.0,

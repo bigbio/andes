@@ -229,3 +229,118 @@ fn a_title_ending_in_the_scan_number_is_one_spectrum_per_run_and_scan() {
     assert_eq!(spectrum_of("r/title_12_12_1_0", "r", "12"), "r\t12");
     assert_eq!(spectrum_of("scan=7_7_1_0", "", "7"), "scan=7_7");
 }
+
+/// A stage with one row per entry of `rows`, as (precursor, q-value, target, peptide).
+fn stage_of(name: &str, rows: &[(usize, f64, bool, String)]) -> StageRows {
+    StageRows {
+        name: name.to_string(),
+        rows: rows
+            .iter()
+            .map(|(scan, q, is_target, peptide)| ArmRow {
+                scan: *scan,
+                q: *q,
+                is_target: *is_target,
+                peptide: peptide.clone(),
+                error_ppm: q * PPM,
+                accept_q: 0.0,
+            })
+            .collect(),
+        ids: (0..rows.len())
+            .map(|i| RowPsm {
+                id: format!("{name}{i}"),
+                proteins: String::new(),
+                score: None,
+                pep: 0.0,
+                charge: None,
+            })
+            .collect(),
+        reached: Reached::default(),
+    }
+}
+
+/// The combined table of `stages` as text, one line per winner.
+fn combined_lines(stages: &[StageRows], fdr: f64) -> Vec<String> {
+    arms::combine(&row_sets(stages), fdr)
+        .0
+        .iter()
+        .map(|(w, q)| {
+            let stage = &stages[w.arm];
+            format!(
+                "{} {} {} {} {} {} {} {q}",
+                w.scan,
+                stage.name,
+                stage.ids[w.row].id,
+                stage.rows[w.row].peptide,
+                w.q,
+                w.is_target,
+                w.conflict
+            )
+        })
+        .collect()
+}
+
+/// Dropping the rows no later step reads changes nothing that is read: after every stage the
+/// winners, their conflicts, the estimates and the counts are those over all rows. The q-values
+/// come from a few values around the conflict cutoff, so ties between stages, and between targets
+/// and decoys, are common.
+#[test]
+fn the_rows_a_stage_drops_change_no_winner_conflict_or_count() {
+    const PRECURSORS: usize = 60;
+    const SEQUENCES: [&str; 3] = ["K.PEPTIDEK.R", "K.PEPT+79.966IDEK.R", "K.OTHERK.R"];
+    const Q_VALUES: [f64; 6] = [0.0001, 0.001, 0.02, 0.05, 0.0501, 0.4];
+    let (table_fdr, fdr) = (0.05, 0.2);
+    for seed in 0..40u64 {
+        let mut state = seed;
+        let mut draw = |n: usize| (model::hash::splitmix64_next(&mut state) % n as u64) as usize;
+        let (mut all, mut held) = (Vec::new(), Vec::new());
+        for k in 0..5 {
+            let rows: Vec<(usize, f64, bool, String)> = (0..90)
+                .map(|_| {
+                    (
+                        draw(PRECURSORS),
+                        Q_VALUES[draw(Q_VALUES.len())],
+                        draw(8) > 0,
+                        SEQUENCES[draw(SEQUENCES.len())].to_string(),
+                    )
+                })
+                .collect();
+            let name = format!("s{k}");
+            all.push(stage_of(&name, &rows));
+            add_stage(&mut held, stage_of(&name, &rows), (table_fdr, fdr));
+            assert_eq!(
+                combined_lines(&held, fdr),
+                combined_lines(&all, fdr),
+                "seed {seed}, after stage {k}"
+            );
+            let whole = arms::select(&row_sets(&all), table_fdr);
+            let reached = &held[k].reached;
+            let table = reached.table.as_ref().unwrap();
+            assert_eq!(
+                (table.accepted, table.conflicts),
+                (whole.accepted, whole.conflicts)
+            );
+            assert_eq!(arms::select(&row_sets(&held), table_fdr), whole);
+            assert_eq!(
+                reached.accepted,
+                arms::select(&row_sets(&all), fdr).accepted
+            );
+        }
+        let count = |stages: &[StageRows]| stages.iter().map(|s| s.rows.len()).sum::<usize>();
+        assert!(count(&held) < count(&all), "seed {seed}");
+        assert!(held.iter().all(|s| s.rows.len() == s.ids.len()));
+    }
+}
+
+/// What the stages hold follows the precursors of the run, not how many stages searched them.
+#[test]
+fn stages_that_find_the_same_psms_hold_them_once() {
+    let rows: Vec<(usize, f64, bool, String)> = (0..500)
+        .map(|scan| (scan, 0.001, scan % 50 > 0, format!("K.PEPTIDE{scan}K.R")))
+        .collect();
+    let mut stages = Vec::new();
+    for k in 0..6 {
+        add_stage(&mut stages, stage_of(&format!("s{k}"), &rows), (0.01, 0.01));
+        assert_eq!(stages.iter().map(|s| s.rows.len()).sum::<usize>(), 500);
+        assert_eq!(stages.iter().map(|s| s.ids.len()).sum::<usize>(), 500);
+    }
+}

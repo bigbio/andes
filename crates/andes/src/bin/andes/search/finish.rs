@@ -233,7 +233,10 @@ pub(super) struct AfterRescoring<'a> {
 /// The steps after rescoring: the DIA study tables, the refined rows and IPF, protein groups and
 /// cutoffs, the identification summary and statistics log, the open-search offsets, the knockoff
 /// rows, the QPX bundle, then the last steps in `finish_outputs`.
-pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn std::error::Error>> {
+/// Returns the charge of each PIN row ([`collect_true_charges`]).
+pub(super) fn after_rescoring(
+    state: AfterRescoring<'_>,
+) -> Result<HashMap<String, u8>, Box<dyn std::error::Error>> {
     let AfterRescoring {
         cli,
         spectrum_path,
@@ -407,7 +410,7 @@ pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn s
         summary.entrapment = entrapment_report(super::entrapment::Inputs {
             cli: &cli,
             index: &pin_index,
-            params: &params,
+            digest: &search::decoy::Proteases::of(&params),
             rows: rescore_map.as_ref(),
             groups: protein_groups.as_ref(),
             base: &report_base,
@@ -478,7 +481,8 @@ pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn s
         knockoff_rows,
         protein_groups,
         cutoffs,
-    })
+    })?;
+    Ok(true_charges)
 }
 
 fn store_dia_run(
@@ -690,10 +694,11 @@ pub(super) struct PinAndRescore<'a> {
 }
 
 /// Writes the PIN (with the RT and provenance features), the run statistics, the DIA predictor pass
-/// and pooled re-rank, rescores it, then runs the steps after rescoring.
+/// and pooled re-rank, rescores it, then runs the steps after rescoring. Returns the charge of each
+/// PIN row ([`collect_true_charges`]).
 pub(super) fn write_pin_and_rescore(
     state: PinAndRescore<'_>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<HashMap<String, u8>, Box<dyn std::error::Error>> {
     let PinAndRescore {
         cli,
         t_total,
@@ -972,13 +977,15 @@ fn predictor_passes(
     Ok(Some(pass2))
 }
 
+/// The charge of each PIN row by its id, for the entrapment report of this search or of the run
+/// it is a stage of; empty without `--add-entrapment`.
 fn collect_true_charges(
     cli: &Cli,
     spectra: &[Spectrum],
     queues: &[TopNQueue],
     pin_candidates: &[search::candidates::Candidate],
 ) -> HashMap<String, u8> {
-    if !(cli.add_entrapment && cli.rescore) {
+    if !cli.add_entrapment {
         return HashMap::new();
     }
     spectra

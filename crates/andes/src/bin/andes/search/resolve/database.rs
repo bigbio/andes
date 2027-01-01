@@ -264,6 +264,12 @@ pub(crate) fn load_search_database(
     })
 }
 
+/// The digest the decoys and entrapment proteins of the search `cli` are built for.
+pub(crate) fn digest_of(cli: &Cli) -> Result<search::decoy::Proteases, Box<dyn std::error::Error>> {
+    let (search_enzyme, extra_enzymes) = parse_enzymes(&cli.db.enzyme)?;
+    Ok(proteases_of(cli, search_enzyme, &extra_enzymes))
+}
+
 /// The digest the decoys of the search `cli` are built for.
 fn proteases_of(
     cli: &Cli,

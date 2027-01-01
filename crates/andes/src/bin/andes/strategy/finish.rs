@@ -2,8 +2,8 @@
 //!
 //! The main stage writes its outputs at the end of its own search, when no later stage has run
 //! yet, so they describe the main stage alone. Once the stages are combined this module writes
-//! them again from the combined selection, so that the filtered PSM table and the protein groups
-//! of a run with stages cover every stage the run accepted a PSM from.
+//! them again from the combined selection, so that the filtered PSM table, the protein groups and
+//! the entrapment estimates of a run with stages cover every stage the run accepted a PSM from.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -11,15 +11,22 @@ use std::path::Path;
 use output::statistics::thousands;
 use output::PercolatorPsm;
 
-use super::combine::{Combined, StageRows};
+use super::combine::{Combined, RowPsm, StageRows};
 use crate::cli::Cli;
 
-/// The PSMs of the combined selection, by stage, as the writers and protein inference read them.
+/// The PSMs of the combined selection by their [`psm_key`], as the writers and protein inference
+/// read them.
 struct CombinedPsms {
     targets: HashMap<String, PercolatorPsm>,
     decoys: HashMap<String, PercolatorPsm>,
     /// The stage each target PSM won in, for the counts the run reports per stage.
     stage_of: HashMap<String, String>,
+}
+
+/// The key of a PSM of `stage` among those of every stage. Each stage numbers the PSMs of a
+/// co-isolated spectrum on its own, so two stages can give two of its precursors one PSM id.
+fn psm_key(stage: &StageRows, psm: &RowPsm) -> String {
+    format!("{}\t{}", stage.name, psm.id)
 }
 
 /// Every winner of the combined table as a [`PercolatorPsm`] carrying the combined q-value, which
@@ -42,11 +49,12 @@ fn combined_psms(stages: &[StageRows], kept: &Combined) -> CombinedPsms {
             peptide: row.peptide.clone(),
             proteins: psm.proteins.clone(),
         };
+        let key = psm_key(stage, psm);
         if w.is_target {
-            stage_of.insert(psm.id.clone(), stage.name.clone());
-            targets.insert(psm.id.clone(), built);
+            stage_of.insert(key.clone(), stage.name.clone());
+            targets.insert(key, built);
         } else {
-            decoys.insert(psm.id.clone(), built);
+            decoys.insert(key, built);
         }
     }
     CombinedPsms {
@@ -151,7 +159,7 @@ pub(super) fn write_run_outputs(
             table.push(psm);
         }
     }
-    table.sort_by(|a, b| a.report_cmp(b));
+    table.sort_by(|a, b| a.report_cmp(b).then_with(|| a.peptide.cmp(&b.peptide)));
     let q_tag = format!("{fdr}").replace('.', "p");
     let filtered_path = dir.join(format!("{stem}.q{q_tag}.tsv"));
     crate::search::outputs::write_filtered_tsv(&filtered_path, &table, Some(&inference))
@@ -190,11 +198,75 @@ pub(super) fn write_run_outputs(
     ));
     let counts = combined_counts(stages, kept, fdr, (groups_at_cut, outside.len()));
     let coverage = quant_coverage(base, &counts);
-    let block = render_combined(&counts, fdr, coverage.as_ref());
+    let mut block = render_combined(&counts, fdr, coverage.as_ref());
+    if base.add_entrapment {
+        let (rows, charges) = ranked_targets(stages, kept, &psms.targets);
+        let estimates = crate::search::entrapment::report(crate::search::entrapment::Inputs {
+            cli: base,
+            index: &index,
+            digest: &crate::search::resolve::database::digest_of(base)?,
+            rows: Some(&rows),
+            groups: Some(&inference),
+            base: main_pin,
+            pin: main_pin,
+            true_charges: &charges,
+            precursor_pin: false,
+        })?;
+        block.push_str(&estimates.unwrap_or_default());
+    }
     log::info!(target: "summary", "{block}");
     let (stats_path, _, _) = crate::search::finish::report_files(main_pin);
     append_block(&stats_path, &block)?;
     Ok(())
+}
+
+/// The combined `targets` and the charge of each, as the entrapment estimates read them. The
+/// scores of two stages are not on one scale, so a PSM's score is minus its rank in the combined
+/// order: by the q-value in its stage, then by the rescorer's score, equal PSMs on one rank.
+fn ranked_targets(
+    stages: &[StageRows],
+    kept: &Combined,
+    targets: &HashMap<String, PercolatorPsm>,
+) -> (HashMap<String, PercolatorPsm>, HashMap<String, u8>) {
+    let mut order: Vec<(f64, f64, String, Option<u8>)> = kept
+        .kept
+        .iter()
+        .filter(|(w, _)| w.is_target)
+        .map(|(w, _)| {
+            let stage = &stages[w.arm];
+            let psm = &stage.ids[w.row];
+            let score = psm.score.unwrap_or(f64::NEG_INFINITY);
+            (w.q, score, psm_key(stage, psm), psm.charge)
+        })
+        .collect();
+    order.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then(b.1.total_cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let mut rows = HashMap::with_capacity(order.len());
+    let mut charges = HashMap::with_capacity(order.len());
+    let mut rank = 0usize;
+    let mut last = None;
+    for (q, score, key, charge) in order {
+        if last.replace((q, score)).is_some_and(|l| l != (q, score)) {
+            rank += 1;
+        }
+        let Some(psm) = targets.get(&key) else {
+            continue;
+        };
+        rows.insert(
+            key.clone(),
+            PercolatorPsm {
+                score: Some(-(rank as f64)),
+                ..psm.clone()
+            },
+        );
+        if let Some(charge) = charge {
+            charges.insert(key, charge);
+        }
+    }
+    (rows, charges)
 }
 
 /// Adds the combined block to the statistics log the main stage's search wrote, which holds the
@@ -264,15 +336,7 @@ fn combined_counts(
     }
     let per_stage = stages
         .iter()
-        .enumerate()
-        .map(|(k, stage)| {
-            let sets: Vec<&[crate::strategy::arms::ArmRow]> =
-                stages[..=k].iter().map(|s| s.rows.as_slice()).collect();
-            (
-                stage.name.clone(),
-                crate::strategy::arms::select(&sets, fdr).accepted,
-            )
-        })
+        .map(|stage| (stage.name.clone(), stage.reached.accepted))
         .collect();
     CombinedCounts {
         stages: per_stage,

@@ -237,6 +237,7 @@ mod tests {
             isolation_upper_offset: None,
             isolation_target_mz: None,
             mobility_window: None,
+            faims_cv: None,
         }
     }
 
@@ -279,6 +280,7 @@ mod tests {
             features: PsmFeatures::default(),
             isotope_offset: 0,
             precursor_mz_override: None,
+            co_isolated: false,
             site_evidence: None,
             tie_key: 0,
         }

@@ -16,8 +16,6 @@ pub(crate) struct QuantSettings {
     pub tmt_level: u8,
     pub tmt_tol: Tolerance,
     pub correction: Option<CorrectionMatrix>,
-    pub min_purity: f32,
-    pub min_sn: f32,
     pub lfq: bool,
     pub lfq_params: LfqParams,
     pub feature_fdr: f64,
@@ -207,8 +205,6 @@ impl QuantSettings {
             tmt_level,
             tmt_tol,
             correction,
-            min_purity: cli.tmt_min_purity as f32,
-            min_sn: cli.tmt_min_sn as f32,
             lfq: cli.lfq,
             lfq_params,
             feature_fdr: cli.lfq_feature_fdr(),
@@ -263,8 +259,7 @@ impl QuantSettings {
         let mut parts = Vec::new();
         if let Some(p) = self.plex {
             parts.push(format!(
-                "isobaric {} at MS{} (reporter tol {}, correction {}, quantification gate: \
-                 purity >= {}, summed S/N >= {}; weight purity^2 x (1 - PEP))",
+                "isobaric {} at MS{} (reporter tol {}, correction {})",
                 p.name(),
                 self.tmt_level,
                 match self.tmt_tol {
@@ -275,9 +270,7 @@ impl QuantSettings {
                     "on"
                 } else {
                     "off"
-                },
-                self.min_purity,
-                self.min_sn
+                }
             ));
             if let Some(strength) = self.unmix {
                 parts.push(format!(

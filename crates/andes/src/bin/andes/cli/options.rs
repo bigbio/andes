@@ -11,10 +11,10 @@ use search::PrecursorCalMode;
 
 use super::flags::{
     parse_decoy_strategy, parse_enzyme_list, parse_fixed_mods, parse_open_fdr, parse_plex,
-    parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods, EnzymeSpecificity,
-    EthcdActivationFlag, FragmentIndexFlag, Fragmentation, GlycoCoreFlag, GlycoSpeciesFlag, Listed,
-    ModList, OpenFdrMode, PrecursorMonoFlag, PredictorBackend, Protocol, ScoreFlag, TmtUnmix,
-    XlSet,
+    parse_precursor_cal, parse_uniprot_evidence, parse_variable_mods, ChimericMode,
+    EnzymeSpecificity, EthcdActivationFlag, FragmentIndexFlag, Fragmentation, GlycoCoreFlag,
+    GlycoSpeciesFlag, Listed, ModList, OpenFdrMode, PrecursorMonoFlag, PredictorBackend, Protocol,
+    ScoreFlag, TmtUnmix, XlSet,
 };
 use super::{
     parse_predictor, PredictPlan, PredictProperty, PredictorChoice, ADVANCED_FDR, COARSE_QUANT_FDR,
@@ -24,9 +24,8 @@ use super::{
     PROTEOFORM_FDR_FLOOR,
 };
 use crate::cli::parse::{
-    parse_charge_range, parse_isotope_error_range, parse_non_negative,
-    parse_non_negative_f32, parse_open_search_delta, parse_positive_tol, parse_precursor_tol,
-    parse_unit_fraction, parse_xl,
+    parse_charge_range, parse_isotope_error_range, parse_non_negative_f32, parse_open_search_delta,
+    parse_positive_tol, parse_precursor_tol, parse_unit_fraction, parse_xl,
 };
 
 /// The protein database options shared by the search, `andes inference` and
@@ -376,8 +375,13 @@ pub(crate) struct SearchArgs {
     /// takes the best one as the primary peptide, detects co-isolated precursors in the
     /// scan's MS1 isolation window and searches the residual spectrum for a second peptide,
     /// written as an extra PSM. Needs MS1 scans (mzML, .raw); no effect on MGF input.
-    #[arg(long, help_heading = H_MODES)]
-    pub(crate) chimeric: bool,
+    /// That is `--chimeric` alone or `--chimeric=precursor`. `--chimeric=window` instead searches,
+    /// beside the recorded precursor, every peptide whose monoisotopic or M+1 m/z lies in the
+    /// isolation window at any charge of --charge and whose monoisotopic m/z has an MS1 peak
+    /// (--dia-ms1-tol-ppm); it is an error without MS1 scans, and not with --glyco.
+    #[arg(long, value_name = "MODE", value_enum, num_args = 0..=1,
+          require_equals = true, default_missing_value = "precursor", help_heading = H_MODES)]
+    pub(crate) chimeric: Option<ChimericMode>,
 
     /// Data-independent acquisition: search every MS2 scan across its isolation window
     ///
@@ -406,7 +410,8 @@ pub(crate) struct SearchArgs {
     /// A DIA candidate is scored only when its monoisotopic m/z has an MS1 peak within this
     /// tolerance in the survey scan nearest the MS2 scan or one either side. timsTOF MS1 is less
     /// accurate than Orbitrap MS1, so diaPASEF runs need a wider gate (8 on the ProteoBench
-    /// low-input runs, after andes recentres their MS1 m/z).
+    /// low-input runs, after andes recentres their MS1 m/z). --chimeric=window gates its co-isolated
+    /// candidates in the same way.
     #[arg(long, value_name = "PPM", default_value = "5", hide_short_help = true,
           help_heading = H_MODES)]
     pub(crate) dia_ms1_tol_ppm: f64,
@@ -909,28 +914,12 @@ pub(crate) struct SearchArgs {
     #[arg(long, value_name = "FILE", hide_short_help = true, help_heading = H_ISOBARIC)]
     pub(crate) tmt_correction: Option<PathBuf>,
 
-    /// Quantification gate: least precursor isolation purity (0: off)
-    ///
-    /// The purity is the share of the MS1 isolation window that belongs to the precursor.
-    /// PSMs that fail the gate are kept in tmt.parquet and the QPX parquet with quant_weight
-    /// 0 (quant_gate_passed false in tmt.parquet).
-    #[arg(long, value_name = "PURITY", default_value = "0.7", value_parser = parse_unit_fraction,
-          hide_short_help = true, help_heading = H_ISOBARIC)]
-    pub(crate) tmt_min_purity: f64,
-
-    /// Quantification gate: least summed reporter signal-to-noise (0: off)
-    ///
-    /// Applies where the reporter scan records noise (Thermo .raw, or mzML converted with
-    /// noise arrays); other PSMs are not held to it.
-    #[arg(long, value_name = "SN", default_value = "0", value_parser = parse_non_negative,
-          hide_short_help = true, help_heading = H_ISOBARIC)]
-    pub(crate) tmt_min_sn: f64,
-
     /// Remove the co-isolation interference of high-resolution MS2 reporters
     ///
     /// Writes the reporter intensities with the interference removed as an extra unmix_
-    /// channel block and an interference column in tmt.parquet (the other columns are
-    /// unchanged). A per-run regression explains each scan's summed reporter signal by the
+    /// channel block of tmt.parquet and the estimate in its interference column (the other
+    /// columns are unchanged; with --tmt-level 3 that column is measured in the fragment
+    /// windows instead). A per-run regression explains each scan's summed reporter signal by the
     /// precursor's, the co-isolated ions' and the sub-threshold ion current in the
     /// isolation window of the bordering MS1 scans; the interference is removed with the
     /// run's mean reporter profile. The auto strength is the one under which a protein's
@@ -1176,7 +1165,7 @@ pub(crate) struct SearchArgs {
     /// q-value threshold of a reported transfer [default: inherits --quant-fdr]
     ///
     /// Transfers at or below it are reported as transfer_ms1 in <base>.mbr.parquet; with
-    /// --tmt, transferred reporter rows at or below it pass the quantification gate; with
+    /// --tmt, transferred reporter rows at or below it are accepted; with
     /// --label --mbr it is the label transfer threshold (the identity-decoy false-donor
     /// rate added); with --glyco --lfq --mbr the glycopeptide transfer threshold; with --xl
     /// --lfq --mbr the cross-link transfer threshold, held within each transfer competition
@@ -1196,6 +1185,20 @@ pub(crate) struct SearchArgs {
 }
 
 impl SearchArgs {
+    /// Whether the run is the whole-window search of `--chimeric=window`.
+    pub(crate) fn window_search(&self) -> bool {
+        self.chimeric == Some(ChimericMode::Window)
+    }
+
+    /// The MS level searched: 2 for `--chimeric=window`, else `--ms-level`.
+    pub(crate) fn searched_ms_level(&self) -> u32 {
+        if self.window_search() {
+            2
+        } else {
+            u32::from(self.ms_level)
+        }
+    }
+
     pub(crate) fn psm_fdr(&self) -> f64 {
         self.psm_fdr.unwrap_or(DEFAULT_FDR)
     }

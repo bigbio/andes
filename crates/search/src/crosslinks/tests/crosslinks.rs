@@ -174,6 +174,7 @@ fn by_ions_and_peak_removal() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let kept = without_peaks(&spec, &ions, model::Tolerance::Da(0.01));
     assert_eq!(kept.peaks, vec![(500.0, 2.0)]);
@@ -196,6 +197,7 @@ fn a_partners_peaks_are_removed_within_the_tolerance_of_the_scans() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let kept = |tolerance| without_peaks(&spec, &[500.0], tolerance).peaks;
     assert_eq!(

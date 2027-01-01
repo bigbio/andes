@@ -414,7 +414,7 @@ fn native_backend_runs_main_and_static_passes() {
     let extra = percolator_args_with_threads(&[], 2);
     let mut targets = run_percolator_pooled(&backend, &pin, &extra).unwrap();
     assert!(targets.values().any(|p| p.q_value < 0.01));
-    let summary = apply_per_run_q(&pin, &mut targets)
+    let summary = apply_group_q(&pin, &mut targets, QGroups::Run)
         .unwrap()
         .unwrap();
     assert!(summary.contains("2 runs)"), "{summary}");
@@ -425,7 +425,7 @@ fn native_backend_runs_main_and_static_passes() {
     parse_psm_results(&std::fs::read_to_string(&out.decoy).unwrap()).unwrap();
     let (t, d) = score_all_rows(&backend, &pin, &extra).unwrap();
     assert_eq!(t.len() + d.len(), 402);
-    let (map, decoys) = run_percolator_with_decoys(&backend, &pin, &extra).unwrap();
+    let (map, decoys) = run_percolator_with_decoys(&backend, &pin, &extra, QGroups::Run).unwrap();
     assert!(!map.is_empty() && !decoys.is_empty());
 }
 
@@ -433,7 +433,7 @@ fn native_backend_runs_main_and_static_passes() {
 fn missing_pooled_results_leave_the_q_values_pooled() {
     let dir = tempfile::tempdir().unwrap();
     let mut targets = HashMap::new();
-    let r = apply_per_run_q(&dir.path().join("x.pin"), &mut targets).unwrap();
+    let r = apply_group_q(&dir.path().join("x.pin"), &mut targets, QGroups::Run).unwrap();
     assert!(r.is_none());
     assert!(targets.is_empty());
 }
@@ -469,7 +469,7 @@ fn per_run_q_values_are_target_decoy_competition_within_each_run_on_the_pooled_s
         .iter()
         .map(|id| (id.to_string(), psm(id, 0.001, 0.001)))
         .collect();
-    let summary = apply_per_run_q(&pin, &mut targets).unwrap().unwrap();
+    let summary = apply_group_q(&pin, &mut targets, QGroups::Run).unwrap().unwrap();
     assert!(summary.contains("4 runs"), "{summary}");
     let q = |id: &str| targets[id].q_value;
     for id in ["a1", "a2", "a3"] {
@@ -485,4 +485,150 @@ fn per_run_q_values_are_target_decoy_competition_within_each_run_on_the_pooled_s
     assert_eq!(decoys["bd"].q_value, 1.0);
     let written = parse_psm_results(&std::fs::read_to_string(&paths.target).unwrap()).unwrap();
     assert_eq!(written["a1"].score, Some(5.0));
+}
+
+/// Results of one run in which Percolator kept `first` PSMs the search ranked first and `lower`
+/// ones it ranked second, as (score, is decoy), beside the PIN that holds both ranks.
+fn ranked_results(dir: &Path, first: &[(f64, bool)], lower: &[(f64, bool)]) -> PathBuf {
+    let pin = dir.join("x.pin");
+    let paths = result_paths(&pin);
+    let header =
+        "PSMId\tfilename\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds\n";
+    let mut pin_text = "SpecId\tLabel\tScanNr\tExpMass\tCalcMass\tFileName\tPeptide\tProteins\n".to_string();
+    let (mut target, mut decoy) = (header.to_string(), header.to_string());
+    let all = first.iter().map(|x| (1, x)).chain(lower.iter().map(|x| (2, x)));
+    for (scan, (rank, (score, is_decoy))) in all.enumerate() {
+        for r in [1, 2] {
+            pin_text.push_str(&format!("A/s_{scan}_{r}_{}\t1\t{scan}\t500.0\t500.0\tA\tK.AAK.R\tP\n", r - 1));
+        }
+        let out = if *is_decoy { &mut decoy } else { &mut target };
+        out.push_str(&format!("A/s_{scan}_{rank}_{}\tA\t{score}\t0.001\t0.001\tK.AAK.R\tP\n", rank - 1));
+    }
+    std::fs::write(&pin, pin_text).unwrap();
+    std::fs::write(&paths.target, target).unwrap();
+    std::fs::write(&paths.decoy, decoy).unwrap();
+    pin
+}
+
+#[test]
+fn psms_the_search_ranked_lower_have_their_own_q_values_in_one_run_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let first: Vec<(f64, bool)> = (0..200).map(|i| (10.0 + i as f64, false)).collect();
+    let lower = [(9.0, false), (8.0, false), (7.0, true), (6.0, false)];
+    let pin = ranked_results(dir.path(), &first, &lower);
+    let read = |p: &Path| parse_psm_results(&std::fs::read_to_string(p).unwrap()).unwrap();
+    let mut targets = read(&result_paths(&pin).target);
+    let summary = apply_group_q(&pin, &mut targets, QGroups::RunAndRank).unwrap().unwrap();
+    assert!(summary.contains("3 target PSMs not ranked first"), "{summary}");
+    assert_eq!(targets["A/s_0_1_0"].q_value, 1.0 / 200.0);
+    assert_eq!(targets["A/s_200_2_1"].q_value, 0.5);
+    assert_eq!(targets["A/s_203_2_1"].q_value, 2.0 / 3.0);
+    assert_eq!(read(&result_paths(&pin).target)["A/s_200_2_1"].q_value, 0.5);
+    assert_eq!(read(&result_paths(&pin).decoy)["A/s_202_2_1"].q_value, 2.0 / 3.0);
+}
+
+#[test]
+fn one_run_whose_psms_were_all_ranked_first_keeps_its_result_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = ranked_results(dir.path(), &[(3.0, false), (2.0, true)], &[]);
+    let before = std::fs::read(&result_paths(&pin).target).unwrap();
+    let mut targets = HashMap::new();
+    assert!(apply_group_q(&pin, &mut targets, QGroups::RunAndRank).unwrap().is_none());
+    assert_eq!(std::fs::read(&result_paths(&pin).target).unwrap(), before);
+}
+
+#[test]
+fn a_psm_is_ranked_among_the_rows_of_its_own_precursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join("x.pin");
+    let row = |id: &str, scan: u32, mass: &str| format!("{id}\t1\t{scan}\t{mass}\t1.0\tA\tK.AAK.R\tP\n");
+    let text = "SpecId\tLabel\tScanNr\tExpMass\tCalcMass\tFileName\tPeptide\tProteins\n".to_string()
+        + &row("A/s_1_1_0", 1, "500.0")
+        + &row("A/s_1_1_1", 1, "500.0")
+        + &row("A/s_1_2_2", 1, "500.0")
+        + &row("A/s_1_3_3", 1, "700.0")
+        + &row("A/s_7_1", 7, "500.0");
+    std::fs::write(&pin, text).unwrap();
+    let kept = ["A/s_1_1_1", "A/s_1_2_2", "A/s_1_3_3", "A/s_7_1"].into_iter().collect();
+    let lower = rank::lower_ranked(&pin, &kept).unwrap();
+    assert_eq!(lower, HashSet::from(["A/s_1_2_2".to_string()]));
+    let only_first = ["A/s_1_1_0"].into_iter().collect();
+    assert!(rank::lower_ranked(&pin, &only_first).unwrap().is_empty());
+}
+
+#[test]
+fn the_rank_is_read_after_the_scan_number_when_spectra_share_run_scan_and_mass() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = dir.path().join("x.pin");
+    let row = |id: &str| format!("{id}\t1\t100\t500.0\t1.0\tA\tK.AAK.R\tP\n");
+    let text = "SpecId\tLabel\tScanNr\tExpMass\tCalcMass\tFileName\tPeptide\tProteins\n".to_string()
+        + &row("A/s_100_1")
+        + &row("A/t_100_1_0")
+        + &row("A/t_100_2_1");
+    std::fs::write(&pin, text).unwrap();
+    let kept = ["A/s_100_1", "A/t_100_2_1"].into_iter().collect();
+    let lower = rank::lower_ranked(&pin, &kept).unwrap();
+    assert_eq!(lower, HashSet::from(["A/t_100_2_1".to_string()]));
+}
+
+/// Writes results of runs A and B beside a PIN: 200 first-ranked targets in each, one lower-ranked
+/// target in each, and a lower-ranked decoy below it in B only.
+fn two_ranked_runs(dir: &Path) -> PathBuf {
+    let pin = dir.join("x.pin");
+    let paths = result_paths(&pin);
+    let header = "PSMId\tfilename\tscore\tq-value\tposterior_error_prob\tpeptide\tproteinIds\n";
+    let mut pin_text =
+        "SpecId\tLabel\tScanNr\tExpMass\tCalcMass\tFileName\tPeptide\tProteins\n".to_string();
+    let (mut target, mut decoy) = (header.to_string(), header.to_string());
+    for run in ["A", "B"] {
+        let first = (0..200).map(|i| (1, 10.0 + i as f64, false));
+        let lower = [(2, 8.0, false), (2, 7.0, true)];
+        for (scan, (rank, score, is_decoy)) in first.chain(lower).enumerate() {
+            if is_decoy && run == "A" {
+                continue;
+            }
+            for r in [1, 2] {
+                pin_text.push_str(&format!(
+                    "{run}/s_{scan}_{r}_{}\t1\t{scan}\t500.0\t500.0\t{run}\tK.AAK.R\tP\n",
+                    r - 1
+                ));
+            }
+            let out = if is_decoy { &mut decoy } else { &mut target };
+            out.push_str(&format!(
+                "{run}/s_{scan}_{rank}_{}\t{run}\t{score}\t0.001\t0.001\tK.AAK.R\tP\n",
+                rank - 1
+            ));
+        }
+    }
+    std::fs::write(&pin, pin_text).unwrap();
+    std::fs::write(&paths.target, target).unwrap();
+    std::fs::write(&paths.decoy, decoy).unwrap();
+    pin
+}
+
+#[test]
+fn lower_ranked_psms_are_estimated_within_their_own_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = two_ranked_runs(dir.path());
+    let text = std::fs::read_to_string(result_paths(&pin).target).unwrap();
+    let mut targets = parse_psm_results(&text).unwrap();
+    let summary = apply_group_q(&pin, &mut targets, QGroups::RunAndRank).unwrap().unwrap();
+    assert!(summary.contains("2 runs"), "{summary}");
+    assert_eq!(targets["A/s_0_1_0"].q_value, 1.0 / 200.0);
+    assert_eq!(targets["B/s_0_1_0"].q_value, 1.0 / 200.0);
+    assert_eq!(targets["A/s_200_2_1"].q_value, 1.0);
+    let decoys = std::fs::read_to_string(result_paths(&pin).decoy).unwrap();
+    assert_eq!(parse_psm_results(&decoys).unwrap()["B/s_201_2_1"].q_value, 1.0);
+}
+
+#[test]
+fn a_pin_without_the_rank_columns_leaves_the_per_run_q_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let pin = two_ranked_runs(dir.path());
+    std::fs::write(&pin, "SpecId\tLabel\nx\t1\n").unwrap();
+    let text = std::fs::read_to_string(result_paths(&pin).target).unwrap();
+    let mut targets = parse_psm_results(&text).unwrap();
+    let summary = apply_group_q(&pin, &mut targets, QGroups::RunAndRank).unwrap().unwrap();
+    assert!(!summary.contains("own estimate"), "{summary}");
+    assert_eq!(targets["A/s_200_2_1"].q_value, 1.0 / 201.0);
 }

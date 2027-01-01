@@ -783,7 +783,7 @@ pub(super) fn write_pin_and_rescore(
         "done in {:.2} s",
         t_total.elapsed().as_secs_f64()
     );
-    let pooled = cli.dia && params.top_n_psms_per_spectrum > top_n;
+    let pooled = (cli.dia || cli.window_search()) && params.top_n_psms_per_spectrum > top_n;
     let n_dia_ms1: usize = dia_ms1.iter().map(Vec::len).sum();
     let dia_ms1 = if cli.dia {
         crate::dia::ms1_indexes(dia_ms1)
@@ -805,7 +805,7 @@ pub(super) fn write_pin_and_rescore(
             &spectra,
             runs,
             &dia_ms1,
-            pooled,
+            cli.dia && pooled,
         )?,
         None => None,
     };

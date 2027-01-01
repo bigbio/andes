@@ -114,3 +114,18 @@ fn a_variable_tag_on_the_protein_n_terminus_takes_the_n_terminal_site() {
     assert!(taken.contains("TMT6plex (N-term)"), "{taken}");
     assert_eq!(why("Oxidation (M), Acetyl (Protein N-term)"), None);
 }
+
+#[test]
+fn a_residue_holds_the_tag_alone_or_stacked_on_another_modification() {
+    let of =
+        |list: &str| -> &'static Modification { Box::leak(Box::new(mods(list, "").remove(0))) };
+    let (tag, acetyl) = (of("TMT6plex (N-term)"), of("Acetyl (K)"));
+    let stacked = Modification {
+        name: "stacked".into(),
+        mass_delta: tag.mass_delta + acetyl.mass_delta,
+        parts: vec![acetyl, tag],
+        ..acetyl.clone()
+    };
+    assert!(holds_tag(tag) && holds_tag(&stacked));
+    assert!(!holds_tag(acetyl));
+}

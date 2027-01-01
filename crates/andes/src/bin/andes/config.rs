@@ -111,7 +111,8 @@ pub struct DecoysCfg {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ChimericCfg {
-    pub enabled: Option<bool>,
+    /// `true`, `false`, or a `--chimeric` mode.
+    pub enabled: Option<serde_yaml::Value>,
     pub max_coisolated: Option<usize>,
     pub max_kl: Option<f32>,
 }
@@ -144,8 +145,6 @@ pub struct QuantCfg {
     pub tmt_level: Option<u8>,
     pub tmt_tol: Option<String>,
     pub tmt_correction: Option<PathBuf>,
-    pub tmt_min_purity: Option<f64>,
-    pub tmt_min_sn: Option<f64>,
     pub tmt_unmix: Option<String>,
     pub lfq: Option<bool>,
     pub lfq_tol: Option<String>,
@@ -461,6 +460,26 @@ glyco:
     }
 
     #[test]
+    fn chimeric_takes_a_switch_or_a_mode() {
+        use crate::cli::ChimericMode;
+        for (yaml, want) in [
+            ("true", Some(ChimericMode::Precursor)),
+            ("false", None),
+            ("precursor", Some(ChimericMode::Precursor)),
+            ("window", Some(ChimericMode::Window)),
+        ] {
+            let a = applied(&format!("chimeric:\n  enabled: {yaml}\n"), &[]).unwrap();
+            assert_eq!(a.chimeric, want, "{yaml}");
+        }
+        for bad in ["windows", "1", "[window]"] {
+            let e = applied(&format!("chimeric:\n  enabled: {bad}\n"), &[]).unwrap_err();
+            assert!(e.contains("chimeric.enabled"), "{bad}: {e}");
+        }
+        let a = applied("chimeric:\n  enabled: window\n", &["--chimeric"]).unwrap();
+        assert_eq!(a.chimeric, Some(ChimericMode::Precursor));
+    }
+
+    #[test]
     fn apply_rejects_out_of_range_and_conflicting_yaml() {
         use clap::{CommandFactory, FromArgMatches};
         let matches = crate::TopCli::command()
@@ -516,8 +535,6 @@ glyco:
             ])
             .expect("parse baseline args");
         for (key, value) in [
-            ("tmt_min_purity", "1.5"),
-            ("tmt_min_purity", "-0.1"),
             ("lfq_min_cosine", "2.0"),
             ("quant_fdr", "5.0"),
             ("quant_fdr", ".nan"),
@@ -550,7 +567,7 @@ glyco:
 
         let mut a = crate::SearchArgs::from_arg_matches(&matches).unwrap();
         let ok = RunConfig::from_yaml_str(
-            "quant:\n  tmt_min_purity: 0.5\n  lfq_min_cosine: 0.8\n  quant_channel_fdr: 0.05\n  \
+            "quant:\n  lfq_min_cosine: 0.8\n  quant_channel_fdr: 0.05\n  \
              quant_fdr: 0.01\n  lfq_rt_window: 45\n  lfq_tol: 10ppm\n  tmt_tol: 0.003da\n",
         )
         .unwrap();

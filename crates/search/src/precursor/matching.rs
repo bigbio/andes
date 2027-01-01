@@ -21,13 +21,31 @@ pub fn matches_precursor(
     tolerance: &PrecursorTolerance,
     shift_ppm: f64,
 ) -> Option<MassError> {
+    matches_precursor_mass(
+        spectrum,
+        peptide.mass(),
+        charge,
+        isotope_offset,
+        tolerance,
+        shift_ppm,
+    )
+}
+
+/// [`matches_precursor`] for a peptide of neutral mass `peptide_mass`.
+pub(crate) fn matches_precursor_mass(
+    spectrum: &Spectrum,
+    peptide_mass: f64,
+    charge: u8,
+    isotope_offset: i8,
+    tolerance: &PrecursorTolerance,
+    shift_ppm: f64,
+) -> Option<MassError> {
     if charge == 0 {
         return None;
     }
     let z = charge as f64;
     let spectrum_neutral_obs = observed_neutral_mass(spectrum.precursor_mz, z, shift_ppm);
     let spectrum_neutral = spectrum_neutral_obs - (isotope_offset as f64) * ISOTOPE;
-    let peptide_mass = peptide.mass();
     let mass_error_da = peptide_mass - spectrum_neutral;
     let mass_error_ppm = mass_error_da / spectrum_neutral * 1e6;
 
@@ -79,10 +97,33 @@ pub fn dia_neutral_window(
     )
 }
 
+/// The neutral masses a search across the isolation window of `spec` allows at charge `z`: under
+/// `--dia` the tolerance-widened window ([`dia_neutral_window`]), for co-isolated peptides also
+/// one isotope step below it. `None` when `params` searches the recorded precursor.
+pub(crate) fn whole_window(
+    spec: &Spectrum,
+    z: u8,
+    params: &SearchParams,
+    shift_ppm: f64,
+) -> Option<(f64, f64)> {
+    let co_isolated = params.co_isolated_only();
+    if !params.dia && !co_isolated {
+        return None;
+    }
+    let (lo, hi) = dia_neutral_window(
+        spec,
+        z,
+        &params.precursor_tolerance,
+        params.chimeric_isolation_halfwidth_da,
+        shift_ppm,
+    );
+    Some((if co_isolated { lo - ISOTOPE } else { lo }, hi))
+}
+
 /// Calls `f(lo, hi)` with each neutral-mass window the precursor of `spec` allows at charge
-/// `z`: under `--dia` the tolerance-widened isolation window ([`dia_neutral_window`]),
-/// otherwise one tolerance window around the observed neutral mass per isotope offset of
-/// `params.isotope_error_range`, in range order.
+/// `z`: the [`whole_window`] of a search across the isolation window, otherwise one tolerance
+/// window around the observed neutral mass per isotope offset of `params.isotope_error_range`,
+/// in range order.
 pub(crate) fn for_each_precursor_neutral_window(
     spec: &Spectrum,
     z: u8,
@@ -90,14 +131,7 @@ pub(crate) fn for_each_precursor_neutral_window(
     shift_ppm: f64,
     mut f: impl FnMut(f64, f64),
 ) {
-    if params.dia {
-        let (lo, hi) = dia_neutral_window(
-            spec,
-            z,
-            &params.precursor_tolerance,
-            params.chimeric_isolation_halfwidth_da,
-            shift_ppm,
-        );
+    if let Some((lo, hi)) = whole_window(spec, z, params, shift_ppm) {
         f(lo, hi);
         return;
     }

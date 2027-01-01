@@ -84,6 +84,7 @@ impl Digest {
             isolation_upper_offset,
             isolation_target_mz,
             mobility_window,
+            faims_cv,
         } = s;
         self.bytes(b"ms2");
         self.text(title);
@@ -101,6 +102,10 @@ impl Digest {
             d.u32(lo);
             d.u32(hi);
         });
+        if let Some(v) = faims_cv {
+            self.bytes(b"faims");
+            self.u32(v.to_bits());
+        }
     }
 
     fn ms1(&mut self, m: &Ms1Scan) {

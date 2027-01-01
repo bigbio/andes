@@ -368,6 +368,7 @@ fn spectra_tally_splits_runs_and_charges() {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     };
     let spectra = vec![spec(Some(2)), spec(None), spec(Some(3)), spec(Some(2))];
     let t = SpectraTally::of(&spectra, &[2, 4]);

@@ -20,17 +20,30 @@ precursors is better; less error, CV, false calls, time or memory is better).
 - **Shares of a reference** (glyco spectra confirmed): the ratio is 100% over the confirmed share.
 - **Rates with 95% intervals** (TMT match between runs): 🟡 on par when the intervals overlap,
   otherwise ahead or behind; no "well".
-- **Error control** (entrapment-estimated FDP at nominal 1%): 🟢 on target when every reading is at
-  or below 1.1%, 🟡 near nominal when the range crosses 1.1%, 🔴 above nominal when every reading
+- **Error control** (entrapment-estimated FDP at nominal 1%; a reading is one database or draw with one
+  Percolator seed): 🟢 on target when every reading is at or below 1.1%, 🟡 near nominal when the range crosses 1.1%, 🔴 above nominal when every reading
   is above it. Natural entrapments with hits on conserved homologs are context (⚪), not a reading.
 - Several sets or tools in one row get one verdict each. Caveats (depth at which an error is
   measured, opt-in modes, unmatched settings) go in the note and do not change the verdict.
 
+## Error level of every comparison
+
+Protein counts, and any comparison between tools that reports proteins or quantities, use 1% protein FDR
+after protein inference for every tool, on top of 1% PSM FDR. For andes, and for Comet, that is
+`andes inference` on one Percolator result over all runs of the set (timsTOF, whose counts are given per
+run: one result per run): parsimony groups, picked competition
+of target and decoy groups, and `global_qvalue ≤ 0.01`. MaxQuant, FragPipe and quantms apply their
+own 1% protein filter. PSM and peptide counts "at `q ≤ 0.01`" are before the protein cut; the cut
+removes 0.5–2.5% of andes's PSMs on the benchmark sets and 1.0–2.9% of Comet's. Sets not yet at this level are
+listed in [Known gaps](gaps.md).
+
 ## Measurement conditions
 
 Identification counts and error rates (glyco excepted) and the ProteoBench rows were measured on
-2026-12-27 at `42142e22`; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
-`0cfa03cc`, TMT match between runs on 2026-12-28 at `c8b1982d`. A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
+2026-12-27 at `42142e22`; their protein groups and all Comet identification counts on 2026-12-28, the groups of both engines with `andes inference` of
+`42142e22`; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
+`0cfa03cc`, the TMT groups against FragPipe and TMT match between runs at `00aadab8` (2026-12-29), the TMT known ratios on the merge of
+#740 (`36a4e2ef`) and #745 (`bfe02b51`) on 2026-12-31. A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
 from the benchmark VM (8 threads) at `2051616b` (2026-10-23), those of UPS1 and timsTOF from a cluster
 node at `2ee76dd6` (2026-11-07 and 2026-11-09); they were not re-measured. PSM counts of Astral, TMT
 and phospho use the plain databases the Comet rows used. entrapment-estimated FDP and all other
@@ -66,6 +79,12 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
   unbiased within about 6%. The two groups-level rows of DOCS.md (protein inference) and the
   protein-group figure of the website are upper bounds; the larger the share of the real proteome
   that is present (a small database such as UPS1 in yeast), the larger the excess.
+- **Paired estimator for protein groups.** Peptide-level shuffles give every sample protein an entrapment
+  partner, so the FDP of a list is estimated from the pairs (Wen et al., Nat. Methods 2025):
+  (N_E + N(E ≥ s > T) + 2 × N(E > T ≥ s)) / N, with N groups accepted at score s, N_E of them entrapment, and
+  the last two counts the accepted entrapment groups whose sample partner T scores below s, or passes but scores
+  lower. It needs no T/E and is the figure given for protein groups; the (1 + T/E) value was
+  higher on every benchmark list. [`paired_fdp.py`](paired_fdp.py) computes it. Natural and foreign entrapments have no pairs and give no group FDP.
 - **Entrapment designs.** Peptide-level shuffles ([`build_shuffled_entrap.py`](build_shuffled_entrap.py);
   each tryptic peptide shuffled with its C-terminal residue fixed, after Wen et al., Nat. Methods
   2025) give every entrapment peptide a target of the same composition and mass. Three realisations
@@ -79,8 +98,10 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
   least 60% of it at 40% identity or more. For UPS1, 269 of 4,531 *E. coli* proteins qualify (719 at
   30% / 50%; 23 at 60% / 60%); the cut was fixed in advance. Hit counts were not re-run at the other
   cuts; T/E without those proteins is 2.872 at 30% / 50% and 2.456 at 60% / 60%.
-- **Percolator.** Version 3.7.1, `--seed 42 -Y`, on plain FASTA with andes `XXX_` decoys, for every
-  engine on the same host. The q-value has a floor of 1 / (number of top targets), so small or sparse
+- **Percolator.** Version 3.7.1, `--seed 42 -Y`, for every engine on the same host. Each engine makes its own
+  decoys from the same FASTA: andes permuted (`XXX_`), Comet reversed (`DECOY_`, its internal search),
+  FragPipe reversed (`rev_`). A difference in error rate between engines can therefore come partly from
+  the decoys. The q-value has a floor of 1 / (number of top targets), so small or sparse
   runs return few identifications at 1%; pool glyco fractions for this reason.
 - **ProteoBench terms.** "Min runs" is the number of the six runs in which a precursor
   (peptidoform and charge) must be quantified. Epsilon is the measured log2 A/B ratio minus the
@@ -108,12 +129,32 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
 - **Masked wrong-peak rate** (results in [ADDITIONAL_BENCHMARKS.md](ADDITIONAL_BENCHMARKS.md#masked-wrong-peak-rate-andes-only)). 5% of identified precursor-run pairs are removed from the library,
   quantified again as transfers, and counted when the apex lies further from the original apex than
   that fit's peak width, at `quant_q ≤ 0.01`.
+- **TMT known ratios.** [`tmt_ratios.py`](tmt_ratios.py) reads the protein table that each tool writes itself (for andes the
+  mokume table made from its feature file) and centres all tables the same way: each protein on its own mean, each channel on
+  the median of the background species. The *ratio error* of a changed protein is the root mean square difference between its
+  measured and true log2 values over the scored channels; two tools are compared by the median error on the changed proteins
+  both quantify. *Changed proteins found* counts the changed proteins whose shift passes the cut at which 1, 2, 3, 4 and 5% of the
+  background proteins pass (mean of the five). The percentage refers to the background proteins that any of the tools reports
+  for the acquisition, not to the tool's own, so every tool is allowed the same number of false changes, set on the data and
+  not by its own test. A *protein value* is a protein with a value at every amount of the set (PXD036799: a protein in one plex).
+  *Share of the true ratio kept* is the median slope of measured on true log2 values; under 1 is ratio compression. Ratios
+  andes / tool are geometric means over five andes decoy seeds and carry a 95% interval from 1,000 resamplings of proteins; the
+  verdict follows the seed range. The true amounts of every channel are in
+  [`configs/tmt_ratios.json`](configs/tmt_ratios.json).
 - **TMT knockout layout.** MET6 (P05694) is knocked out in 126–128N, HIS4 (P00815) in 128C–130N and
   URA2 (P07259) in 130C–132N; 132C–134N is the parental strain. For each PSM of those proteins, divide
   the mean of its knockout channels by the mean of the other channels in `<stem>.tmt.parquet` (rows
-  with `quant_gate_passed`), report the median over scans whose reporter window starts below 126 Th,
-  and repeat on PSMs with `purity ≥ 0.9`. The MBR evaluation reads `run.tmt.parquet` (`evidence_type`,
-  `quant_q`, `quant_gate_passed`, channel columns).
+  with `purity ≥ 0.7`), report the median over the rows with a reporter signal above 0, and
+  repeat on PSMs with `purity ≥ 0.9`. No scan has to be looked up in the mzML: andes writes no row for a
+  scan whose stated scan window (not its precursor isolation window) does not cover all reporter ions.
+  The MBR evaluation reads `run.tmt.parquet` (`evidence_type`,
+  `quant_q`, `accepted`, channel columns).
+- **TMT background CV.** On the rows of `<stem>.tmt.parquet` with `purity ≥ 0.7` and a reporter
+  signal above 0, knockout proteins included, divide each channel by its median over the rows (values
+  above 0) relative to the mean of these medians. For each PSM of no knockout
+  protein, divide the standard deviation over the 16 channels (over n) by their mean, and report the
+  median over these PSMs. For the values with `--tmt-unmix on`, do the same with the `unmix_`
+  channels; the knockout ratios given next to a background CV use these scaled channels too.
 - **Comparisons.** Identification comparisons are runs on the same host with matched parameters and the
   same rescoring; ProteoBench comparisons are public leaderboard submissions. Wall times compare only
   within one host and session; counts are portable.

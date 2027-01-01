@@ -47,6 +47,7 @@ fn spectrum(precursor_mz: f64) -> Spectrum {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     }
 }
 
@@ -65,6 +66,7 @@ fn match_at(charge: u8, isotope_offset: i8, override_mz: Option<f64>) -> search:
         precursor_mz_override: override_mz,
         site_evidence: None,
         tie_key: 0,
+        co_isolated: false,
     }
 }
 

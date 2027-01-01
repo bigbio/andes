@@ -170,6 +170,7 @@ impl Study {
             features: PsmFeatures::default(),
             isotope_offset: isotope,
             precursor_mz_override: None,
+            co_isolated: false,
             site_evidence: None,
             tie_key: 0,
         };

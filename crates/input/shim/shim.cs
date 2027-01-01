@@ -534,9 +534,10 @@ namespace AndesThermo
         }
 
         /// <summary>
-        /// The trailer entries whose label may be <c>Master Scan Number</c>, in file order, each
-        /// label without its last character (the colon); -1 when trailers are not read for the
-        /// scan.
+        /// The trailer entries whose label may be <c>Master Scan Number</c> or, for MS3 and higher
+        /// scans, the masses of the synchronous precursor selection (<c>SPS Masses</c>,
+        /// <c>SPS Mass 1</c>, ...), in file order, each label without its last character (the
+        /// colon); -1 when trailers are not read for the scan.
         /// </summary>
         static void WriteTrailers(IRawDataPlus accessor, int scanNumber, short level, ReadFlags flags, Buffer buffer)
         {
@@ -551,7 +552,8 @@ namespace AndesThermo
             {
                 var label = trailers.Labels[i] ?? "";
                 var trimmed = label.Length > 0 ? label.Substring(0, label.Length - 1) : label;
-                if (trimmed.Contains("Master Scan Number", StringComparison.OrdinalIgnoreCase))
+                if (trimmed.Contains("Master Scan Number", StringComparison.OrdinalIgnoreCase)
+                    || (level > 2 && trimmed.StartsWith("SPS Mass", StringComparison.Ordinal)))
                 {
                     kept.Add((trimmed, trailers.Values[i] ?? ""));
                 }

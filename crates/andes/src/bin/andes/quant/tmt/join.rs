@@ -239,11 +239,10 @@ impl StudyJoin<'_> {
         }
         log::info!(
             target: "tmt",
-            "run {run}: {} PSMs with reporters, {} at pooled q <= {psm_fdr}, {} passing the \
-             gate, {} in a protein group at q <= {}{}",
+            "run {run}: {} PSMs with reporters, {} at pooled q <= {psm_fdr}, {} in a \
+             protein group at q <= {}{}",
             counts.run_rows - before.run_rows,
             counts.kept - before.kept,
-            counts.gate_passed - before.gate_passed,
             counts.grouped - before.grouped,
             self.a.proteins.protein_fdr,
             d.plex.map_or(String::new(), |p| format!(

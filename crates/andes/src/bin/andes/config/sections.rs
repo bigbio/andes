@@ -266,9 +266,20 @@ fn apply_decoys(decoys: DecoysCfg, c: &mut ConfigApply<'_>) -> Result<(), String
     Ok(())
 }
 
+/// The mode of `chimeric.enabled`: `true` is the default mode of `--chimeric`, `false` is off.
+fn chimeric_mode(value: &serde_yaml::Value) -> Result<Option<crate::cli::ChimericMode>, String> {
+    match value {
+        serde_yaml::Value::Bool(on) => Ok(on.then_some(crate::cli::ChimericMode::Precursor)),
+        serde_yaml::Value::String(s) => {
+            crate::cli::parse_enum("chimeric.enabled", s, false).map(Some)
+        }
+        _ => Err("chimeric.enabled is true, false, precursor or window".to_string()),
+    }
+}
+
 /// Applies the config file's chimeric-search settings to the search arguments not set on the command line.
 fn apply_chimeric(chimeric: ChimericCfg, c: &mut ConfigApply<'_>) -> Result<(), String> {
-    set!(c, "chimeric", chimeric, chimeric.enabled);
+    set_parsed!(c, "chimeric", chimeric, chimeric.enabled, chimeric_mode);
     set!(
         c,
         "chimeric_max_coisolated",
@@ -394,8 +405,6 @@ fn apply_quant(quant: QuantCfg, c: &mut ConfigApply<'_>) -> Result<(), String> {
         }
     }
     set_opt!(c, "tmt_correction", tmt_correction, quant.tmt_correction);
-    set!(c, "tmt_min_purity", tmt_min_purity, quant.tmt_min_purity);
-    set!(c, "tmt_min_sn", tmt_min_sn, quant.tmt_min_sn);
     set_parsed!(
         c,
         "tmt_unmix",
@@ -570,13 +579,6 @@ fn check_search_args(args: &SearchArgs) -> Result<(), String> {
         if let Some(v) = value {
             check_unit_fraction(key, v)?;
         }
-    }
-    check_unit_fraction("tmt_min_purity", args.tmt_min_purity)?;
-    if !args.tmt_min_sn.is_finite() || args.tmt_min_sn < 0.0 {
-        return Err(format!(
-            "config: tmt_min_sn must be >= 0, got {}",
-            args.tmt_min_sn
-        ));
     }
     check_unit_fraction("lfq_min_cosine", args.lfq_min_cosine)?;
     check_unit_fraction("xl_fdr", args.xl_fdr)?;

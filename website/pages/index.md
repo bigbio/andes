@@ -37,7 +37,7 @@ data in the same run.
           --rescore --tmt tmt10 --output-parquet run.idparquet
     ```
 
-    Reporter ions with impurity correction and a precision gate, from the same run as the search.
+    Reporter ions with impurity correction and the purity and interference of each scan, from the same run as the search.
 
 === "Label-free + MBR"
 
@@ -85,7 +85,7 @@ Install with `cargo install --git https://github.com/bigbio/andes --bin andes`, 
 -   **52,570** PSMs on Astral
 
     Percolator q ≤ 0.01; Comet 2025.01 gives 31,435 (both at nominal q, not at a matched
-    entrapment-estimated FDP). On one machine an earlier build took 114–117 s
+    entrapment-estimated FDP). Protein groups at 1% protein FDR: 4,775–4,783 against 3,492–3,552. On one machine an earlier build took 114–117 s
     on 8 threads and 4.8 GB, Comet 217 s and 8.1 GB.
 
 -   **0.85–1.00%** entrapment-estimated FDP at a nominal 1%
@@ -93,9 +93,9 @@ Install with `cargo install --git https://github.com/bigbio/andes --bin andes`, 
     Entrapment-estimated on Astral with a peptide-level shuffle. Error rates are measured on every
     benchmark, not assumed. [Error control](benchmarks/index.md#error-control-does-the-nominal-1-hold)
 
--   **65,197** precursors quantified
+-   **64,956** precursors quantified
 
-    In at least 3 runs of the ProteoBench Q Exactive module, median |ε| 0.161.
+    In at least 3 runs of the ProteoBench Q Exactive module, median |ε| 0.160, at 1% protein FDR.
     [Quantification](quantification.md)
 
 -   **17** bundled scoring models

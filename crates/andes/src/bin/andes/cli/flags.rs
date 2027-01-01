@@ -231,6 +231,15 @@ impl From<GlycoCoreFlag> for glyco::glycan::first::GlycanCore {
     }
 }
 
+/// `--chimeric`: how co-isolated peptides are searched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ChimericMode {
+    /// A second pass on the residual spectrum of co-isolated precursors recognised in MS1.
+    Precursor,
+    /// Every peptide of the isolation window that has an MS1 peak, beside the recorded precursor.
+    Window,
+}
+
 /// `--precursor-mono`: MS1 isotope-envelope precursor correction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum PrecursorMonoFlag {

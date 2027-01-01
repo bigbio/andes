@@ -45,7 +45,7 @@ pub(super) fn quant_collector(
                     .into(),
             );
         }
-        if cli.chimeric && s.needs_ms3() {
+        if cli.chimeric.is_some() && s.needs_ms3() {
             return Err(
                 "--tmt-level 3 cannot be combined with --chimeric: the cascade reads MS2 only"
                     .into(),

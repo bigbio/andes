@@ -14,10 +14,10 @@ This page is a visual summary. Dates, commits, database definitions and every ro
 ![PSMs at q ≤ 0.01](../figures/psms.svg)
 
 These counts, and the gains read from them, are at nominal q, not at a matched entrapment-estimated
-FDP.
+FDP. Protein groups at 1% protein FDR are in the [identification tables](identification.md).
 
-Java MS-GF+ was measured on UPS1 only, in an earlier session, and not re-run. UPS1 andes used
-entrapment databases (bar at the midpoint of its range). The phospho set is searched against mouse proteins with a whole-protein shuffled
+Java MS-GF+ was measured on UPS1 only, in an earlier session, and not re-run. UPS1 used
+entrapment databases (bars at the midpoint of the range). The phospho set is searched against mouse proteins with a whole-protein shuffled
 entrapment, the database both engines used.
 
 ## Time, CPU and memory

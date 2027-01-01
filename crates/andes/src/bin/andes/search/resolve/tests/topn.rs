@@ -87,6 +87,15 @@ fn dia_without_top_n_keeps_ten_and_widens_to_the_rerank_pool() {
     let top_n = resolve_top_n(&predicted, true, false).kept;
     assert_eq!(top_n, TOP_N_LOW_RES);
     assert_eq!(retained_top_n(&predicted, top_n), crate::dia::RERANK_POOL);
+    let window = args(&["--chimeric=window", "--predict", "rt,ms2"]);
+    let pool = retained_top_n(&window, TOP_N_LOW_RES);
+    assert_eq!(pool, crate::dia::RERANK_POOL);
+    let unpredicted = args(&["--chimeric=window"]);
+    assert_eq!(retained_top_n(&unpredicted, TOP_N_LOW_RES), TOP_N_LOW_RES);
+    let precursor = args(&["--chimeric", "--predict", "rt,ms2"]);
+    assert_eq!(retained_top_n(&precursor, TOP_N_LOW_RES), TOP_N_LOW_RES);
+    let explicit = args(&["--chimeric=window", "--top-n", "20"]);
+    assert_eq!(resolve_top_n(&explicit, true, true).kept, 20);
     let dda = args(&["--predict", "rt,ms2"]);
     assert_eq!(retained_top_n(&dda, TOP_N_HIGH_RES), TOP_N_HIGH_RES);
 }

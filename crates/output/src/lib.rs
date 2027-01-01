@@ -54,10 +54,10 @@ pub mod offset_fdr;
 pub mod offsets;
 pub mod percolator;
 pub use percolator::{
-    apply_per_run_q, decoy_results_path, describe_engine, parse_psm_results, pep_is_degenerate,
+    apply_group_q, decoy_results_path, describe_engine, parse_psm_results, pep_is_degenerate,
     percolator_args_with_threads, read_psm_results, run_percolator_pooled,
     run_percolator_with_decoys, score_all_rows, target_results_path, write_result_q_values,
-    PercolatorError, PercolatorPsm, PsmResultReader, PsmResultRow, RowScores,
+    PercolatorError, PercolatorPsm, PsmResultReader, PsmResultRow, QGroups, RowScores,
 };
 pub use rescore::{
     run as run_native_percolator, MemLimit, Sizing, FOLDS as RESCORE_FOLDS,

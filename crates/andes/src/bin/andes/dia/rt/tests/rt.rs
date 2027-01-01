@@ -15,6 +15,7 @@ fn spectrum(title: &str, scan: i32, rt_min: f64) -> Spectrum {
         isolation_upper_offset: None,
         isolation_target_mz: None,
         mobility_window: None,
+        faims_cv: None,
     }
 }
 

@@ -40,8 +40,8 @@ flowchart TD
 ## Measured
 
 ProteoBench "Quant LFQ DDA ion QExactive" (PXD028735, 6 runs, human/yeast/*E. coli* mix), andes
-defaults at transfer q 0.01: **65,197** precursors quantified in at least 3 runs, median |ε| 0.161,
-CV 0.112 (53,330 precursors, median |ε| 0.153 and CV 0.102 when the transfers are left out). Raising `--quant-fdr` to 0.05 gives a deeper, less accurate set: 74.0k precursors, median |ε| 0.174 and CV 0.128. The leaderboard comparison, with the other tools' versions and what they do
+defaults at transfer q 0.01 and 1% protein FDR: **64,956** precursors quantified in at least 3 runs, median |ε| 0.160,
+CV 0.112 (53,203 precursors, median |ε| 0.152 and CV 0.102 when the transfers are left out). Raising `--quant-fdr` to 0.05 gives a deeper, less accurate set: 73.4k precursors, median |ε| 0.173 and CV 0.127. The leaderboard comparison, with the other tools' versions and what they do
 and do not control, is in the [benchmark report](../benchmarks/lfq.md#proteobench).
 
 ```bash

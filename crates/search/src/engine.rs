@@ -15,6 +15,7 @@ mod setup;
 mod shortlist;
 mod slices;
 mod stream;
+mod window;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
@@ -318,6 +319,8 @@ pub struct PreparedSearch<'a> {
     pub ms1_link: Option<Ms1Link>,
     dia_ms1: Vec<model::scan::Ms1Scan>,
     dia_ms1_bins: Vec<ms1::Ms1MzBins>,
+    /// The survey scans of each FAIMS voltage the run records, in retention order.
+    dia_ms1_by_voltage: Vec<(f32, Vec<usize>)>,
     dia_scan_mobility: input::DiaScanMobility,
     dia_mobility_margin: RwLock<Option<f32>>,
     target_bare_seqs: FoldedSet,
@@ -397,14 +400,7 @@ pub(crate) fn candidate_nominal_bounds(
     params: &SearchParams,
     shift_ppm: f64,
 ) -> (i32, i32) {
-    if params.dia {
-        let (lo, hi) = crate::precursor::matching::dia_neutral_window(
-            spec,
-            z,
-            &params.precursor_tolerance,
-            params.chimeric_isolation_halfwidth_da,
-            shift_ppm,
-        );
+    if let Some((lo, hi)) = crate::precursor::matching::whole_window(spec, z, params, shift_ppm) {
         return (nominal_from(lo - H2O) - 1, nominal_from(hi - H2O) + 1);
     }
     let charge_f = z as f64;
@@ -533,6 +529,10 @@ mod chargeless_unit_tests;
 #[cfg(test)]
 #[path = "engine/tests/split.rs"]
 mod split_tests;
+
+#[cfg(test)]
+#[path = "engine/tests/window.rs"]
+mod window_tests;
 
 #[cfg(test)]
 #[path = "engine/tests/charges_to_try.rs"]

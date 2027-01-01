@@ -1,2 +1,3 @@
 crates/rescore/tests/data/** -text
 crates/input/shim/lib/*.dll binary
+crates/onnx-infer/src/novo/*.tsv text eol=lf

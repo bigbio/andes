@@ -78,8 +78,7 @@ fn psm(primary: u32, rank: f32, pin: f32) -> PsmMatch {
     }
 }
 
-#[test]
-fn collision_decoy_relabeled_as_target_genuine_decoy_kept() {
+fn a_target_and_three_decoys_of_which_two_equal_it() -> (Vec<Candidate>, FoldedSet) {
     let cand = |seq: &[u8], is_decoy: bool| Candidate {
         peptide: seq_peptide(seq),
         protein_index: 0,
@@ -88,13 +87,88 @@ fn collision_decoy_relabeled_as_target_genuine_decoy_kept() {
         is_protein_n_term: false,
         is_protein_c_term: false,
     };
-    let mut cands = vec![
+    let cands = vec![
         cand(b"PEPTIDEK", false),
         cand(b"PEPTIDEK", true),
         cand(b"EDITPEPK", true),
         cand(b"PEPTLDEK", true),
     ];
-    let targets = folded_set(vec![b"PEPTIDEK".as_slice()]);
+    (cands, folded_set(vec![b"PEPTIDEK".as_slice()]))
+}
+
+#[test]
+fn a_decoy_equal_to_a_target_with_i_and_l_alike_is_left_out_and_the_others_stay() {
+    let (mut cands, targets) = a_target_and_three_decoys_of_which_two_equal_it();
+    drop_collision_decoys(&mut cands, &targets);
+    let left: Vec<(Vec<u8>, bool)> = cands
+        .iter()
+        .map(|c| {
+            (
+                c.peptide.residues.iter().map(|a| a.residue).collect(),
+                c.is_decoy,
+            )
+        })
+        .collect();
+    assert_eq!(
+        left,
+        [(b"PEPTIDEK".to_vec(), false), (b"EDITPEPK".to_vec(), true)]
+    );
+}
+
+#[test]
+fn a_decoy_record_equal_to_a_target_is_left_out_as_its_candidates_are() {
+    let protein = |accession: &str, sequence: &[u8]| model::Protein {
+        accession: accession.into(),
+        description: String::new(),
+        sequence: sequence.to_vec(),
+        annotation: None,
+    };
+    let db = model::ProteinDb {
+        proteins: vec![
+            protein("P1", b"MAPEPTIDEKAA"),
+            protein("XXX_P1", b"PEPTLDEKEDITPEPK"),
+        ],
+    };
+    let idx = SearchIndex::from_target_db_with_strategy(
+        &db,
+        "XXX",
+        None,
+        crate::decoy::DecoyStrategy::None,
+        0,
+    );
+    let params = SearchParams::default_tryptic(
+        model::AminoAcidSetBuilder::new_standard()
+            .build()
+            .expect("the standard residues"),
+    );
+    let mut records = MmapCandidateIndex::build_in_memory(&idx, &params, "XXX")
+        .expect("an index in memory")
+        .records();
+    let decoys = |records: &[IndexRecord]| -> Vec<(u32, u16)> {
+        let mut at: Vec<(u32, u16)> = records
+            .iter()
+            .filter(|r| r.is_decoy())
+            .map(|r| (r.start_offset, r.length))
+            .collect();
+        at.sort_unstable();
+        at
+    };
+    let targets = records.iter().filter(|r| !r.is_decoy()).count();
+    assert_eq!(decoys(&records), [(0, 8), (0, 16), (8, 8)]);
+
+    drop_collision_decoy_records(
+        &mut records,
+        &idx,
+        &folded_set(vec![b"PEPTIDEK".as_slice()]),
+    );
+
+    assert_eq!(decoys(&records), [(0, 16), (8, 8)]);
+    assert_eq!(records.iter().filter(|r| !r.is_decoy()).count(), targets);
+}
+
+#[test]
+fn collision_decoy_relabeled_as_target_genuine_decoy_kept() {
+    let (mut cands, targets) = a_target_and_three_decoys_of_which_two_equal_it();
     relabel_collision_decoys_with(&mut cands, &targets);
     assert!(!cands[0].is_decoy, "target unchanged");
     assert!(!cands[1].is_decoy, "collision decoy relabeled to target");

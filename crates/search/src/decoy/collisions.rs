@@ -5,8 +5,8 @@
 //! semi-specific sub-spans and, for a non-specific search, every sub-sequence. This module
 //! enumerates those peptides exactly as the search does, for the targets and for each decoy, and
 //! redraws the part of a decoy that holds a peptide equal to a target peptide (I and L folded).
-//! Peptides that still equal a target after the redraws are counted and logged; the search scores
-//! such a peptide as a target (`relabel_collision_decoys_with`), so it never counts as a decoy.
+//! Peptides that still equal a target after the redraws are counted and logged; the search leaves
+//! such a peptide out (`drop_collision_decoys`), so it never counts as a decoy.
 
 use rayon::prelude::*;
 
@@ -470,7 +470,7 @@ pub(super) fn log_repairs(repairs: &[Repair], target_peptides: usize, secs: f64)
     }
     log::info!(target: "database",
         "decoy check: {} decoy peptides in {} decoy proteins equalled a target peptide (I = L) \
-         and were redrawn; {} still do and are scored as targets; {secs:.2} s",
+         and were redrawn; {} still do and never count as decoys; {secs:.2} s",
         thousands(found),
         thousands(proteins),
         thousands(left)

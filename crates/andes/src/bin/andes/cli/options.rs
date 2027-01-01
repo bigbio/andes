@@ -229,7 +229,7 @@ pub(crate) struct SearchArgs {
     /// residue (a non-specific search permutes whole sequences). Every decoy peptide the
     /// search enumerates (missed-cleavage joins, semi-specific and non-specific sub-spans
     /// included) is checked against the target peptides with I and L folded; one that
-    /// equals a target is redrawn, and the few that still do are scored as targets. With
+    /// equals a target is redrawn, and those that still do never count as decoys. With
     /// none and a target-only database the search has no decoys and warns.
     #[arg(long, value_name = "STRATEGY", default_value = DEFAULT_DECOY_STRATEGY, help_heading = H_SEARCH,
           value_parser = Listed::new(DECOY_STRATEGIES, parse_decoy_strategy))]

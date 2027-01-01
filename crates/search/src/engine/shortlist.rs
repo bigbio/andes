@@ -118,7 +118,7 @@ impl PreparedSearch<'_> {
                 self.idx, params, tables, &rec, mass_lo, mass_hi, &ks,
             ));
         }
-        super::relabel_collision_decoys_with(&mut out, &self.target_bare_seqs);
+        super::drop_collision_decoys(&mut out, &self.target_bare_seqs);
         if let Some(filter) = &self.candidate_filter {
             out.retain(|c| filter(c));
         }

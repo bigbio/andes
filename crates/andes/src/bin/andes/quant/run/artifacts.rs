@@ -239,7 +239,7 @@ fn run_psm_rows(
     (rows, mods.into_iter().collect(), no_rt)
 }
 
-pub(super) fn write_feature_outputs(
+pub(crate) fn write_feature_outputs(
     pdir: &Path,
     groups: Option<&crate::quant::ProteinGroups<'_>>,
     mut records: Vec<FeatureRecord>,

@@ -86,6 +86,7 @@ pub(super) fn write_run_outputs(
     main_pin: &Path,
     stages: &[StageRows],
     kept: &Combined,
+    records: super::driver::StageRecords,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fdr = base.psm_fdr();
     let database = base
@@ -107,6 +108,8 @@ pub(super) fn write_run_outputs(
             .is_some_and(|p| p.q_value <= fdr && p.pep <= base.pep.unwrap_or(f64::INFINITY))
     };
     let inference = output::infer_protein_groups(&psms.targets, &psms.decoys, &index, accepted);
+
+    let quantified = write_feature_bundle(base, &inference, &accepted, (records, &psms.stage_of))?;
 
     let (stem, dir) = crate::search::finish::report_stem(main_pin);
     let groups_path = dir.join(format!("{stem}.protein_groups.tsv"));
@@ -189,7 +192,7 @@ pub(super) fn write_run_outputs(
             .count(),
     ));
     let counts = combined_counts(stages, kept, fdr, (groups_at_cut, outside.len()));
-    let coverage = quant_coverage(base, &counts);
+    let coverage = quant_coverage(quantified, &counts);
     let block = render_combined(&counts, fdr, coverage.as_ref());
     log::info!(target: "summary", "{block}");
     let (stats_path, _, _) = crate::search::finish::report_files(main_pin);
@@ -220,10 +223,6 @@ fn append_block(path: &Path, block: &str) -> Result<(), String> {
 /// and the inference over it.
 pub(super) struct CombinedCounts {
     pub(super) stages: Vec<(String, usize)>,
-    /// Rows each stage wins in the final combination, in the strategy's order. This is not
-    /// `stages`, whose entry for a stage is what the stages up to it accept together: a row main
-    /// accepts can still lose to a later stage's row for the same spectrum.
-    pub(super) winners_by_stage: Vec<usize>,
     pub(super) psms: usize,
     pub(super) peptidoforms: usize,
     pub(super) sequences: usize,
@@ -245,7 +244,6 @@ fn combined_counts(
     let mut sequences = HashSet::new();
     let mut psms = 0usize;
     let mut decoys_at_cut = 0usize;
-    let mut winners_by_stage = vec![0usize; stages.len()];
     for (w, q) in &kept.kept {
         if *q > fdr {
             continue;
@@ -255,9 +253,6 @@ fn combined_counts(
             continue;
         }
         psms += 1;
-        if let Some(n) = winners_by_stage.get_mut(w.arm) {
-            *n += 1;
-        }
         let peptide = &stages[w.arm].rows[w.row].peptide;
         peptidoforms.insert(peptide.as_str());
         sequences.insert(crate::strategy::arms::sequence(peptide));
@@ -276,7 +271,6 @@ fn combined_counts(
         .collect();
     CombinedCounts {
         stages: per_stage,
-        winners_by_stage,
         psms,
         peptidoforms: peptidoforms.len(),
         sequences: sequences.len(),
@@ -286,39 +280,22 @@ fn combined_counts(
     }
 }
 
-/// How much of the combined selection the run's quantification covers.
-///
-/// Quantification runs inside a stage's own search, over that search's candidates and queues, and
-/// [`super::driver::stage_cli`] turns it off for every stage after `main`. The rows those stages
-/// win therefore reach the identification tables and carry no intensity, and nothing in the
-/// quantification output says so. This states it, in the one place that knows both numbers.
+/// How much of the combined selection carries an intensity: the rows the run's feature bundle
+/// holds against the rows it accepted. Every stage quantifies its own identifications, so a row
+/// without an intensity is one whose scan held no quantifiable signal, not one a stage left
+/// unmeasured.
 pub(super) struct QuantCoverage {
     pub(super) quantified: usize,
-    pub(super) unquantified: usize,
-    /// The stages whose winning rows carry no intensity, in the strategy's order.
-    pub(super) stages: Vec<String>,
+    pub(super) accepted: usize,
 }
 
-/// The coverage of `counts` when the run quantifies and has a stage after `main`, else `None`:
-/// a run quantifying nothing has nothing to report, and a run whose only stage is `main` has its
-/// whole selection quantified by that stage's own search.
-pub(super) fn quant_coverage(base: &Cli, counts: &CombinedCounts) -> Option<QuantCoverage> {
-    if !crate::quant::run::QuantSettings::quantifies(base) || counts.stages.len() < 2 {
-        return None;
-    }
-    let main = counts.winners_by_stage.first().copied().unwrap_or(0);
-    let stages = counts
-        .stages
-        .iter()
-        .zip(&counts.winners_by_stage)
-        .skip(1)
-        .filter(|(_, &won)| won > 0)
-        .map(|((name, _), _)| name.clone())
-        .collect();
+/// The coverage of `counts` when the run wrote a feature bundle, else `None`: a run that
+/// quantifies nothing, or writes no bundle, has nothing to state here.
+pub(super) fn quant_coverage(written: Option<usize>, counts: &CombinedCounts) -> Option<QuantCoverage> {
+    let quantified = written?;
     Some(QuantCoverage {
-        quantified: main,
-        unquantified: counts.psms.saturating_sub(main),
-        stages,
+        quantified,
+        accepted: counts.psms,
     })
 }
 
@@ -362,28 +339,22 @@ pub(super) fn render_combined(
         s.push_str(&format!("    {name:<14}{:>12}\n", thousands(*accepted)));
     }
     if let Some(c) = coverage {
-        let total = c.quantified + c.unquantified;
-        let share = 100.0 * c.quantified as f64 / total.max(1) as f64;
+        let share = 100.0 * c.quantified as f64 / c.accepted.max(1) as f64;
         s.push_str(&line(
             "Quantified PSMs",
             format!(
                 "{} of {} ({share:.1} %)",
                 thousands(c.quantified),
-                thousands(total)
+                thousands(c.accepted)
             ),
         ));
-        s.push_str(&line(
-            "PSMs with no intensity",
-            format!(
-                "{} from {}",
-                thousands(c.unquantified),
-                c.stages.join(", ")
-            ),
-        ));
-        s.push_str(
-            "  Quantification runs inside a stage's own search, and only the main stage runs it,\n\
-             \x20 so the rows the later stages win are identified and not quantified.\n",
-        );
+        let missing = c.accepted.saturating_sub(c.quantified);
+        if missing > 0 {
+            s.push_str(&line(
+                "PSMs with no intensity",
+                format!("{} (their scan held no quantifiable signal)", thousands(missing)),
+            ));
+        }
     }
     s.push_str(
         "  The identification summary above covers the main stage, whose search wrote it before\n\
@@ -447,6 +418,59 @@ fn split_unassigned(
         .into_iter()
         .filter_map(|id| psms.targets.remove_entry(&id))
         .collect()
+}
+
+/// The records of `measured` that the run's feature bundle holds: for each PSM the combined
+/// selection accepts, the record of the stage it accepted that PSM from.
+///
+/// Every stage measures each scan it explains, so one accepted scan carries as many records as
+/// there are stages that won a PSM on it, all under the same spectrum id. Keeping them all would
+/// write the same feature more than once, which the parquet writer refuses; keeping any one of
+/// them would attribute the intensity to whichever stage measured it last, and on a scan the
+/// stages read as different peptides that is not the peptide the run reports. The stage the
+/// combined selection names is therefore what selects the record.
+fn bundle_records(
+    measured: super::driver::StageRecords,
+    accepted: &impl Fn(&str) -> bool,
+    stage_of: &HashMap<String, String>,
+) -> Vec<output::FeatureRecord> {
+    measured
+        .into_iter()
+        .filter(|(stage, spec_id, _)| {
+            accepted(spec_id) && stage_of.get(spec_id).is_some_and(|won| won == stage)
+        })
+        .map(|(_, _, record)| record)
+        .collect()
+}
+
+/// Writes the run's feature bundle over the records every stage held back, keeping those of
+/// [`bundle_records`] and attributing them to the combined protein groups. A run without
+/// `--output-parquet` writes none, and a stage wrote none of its own.
+fn write_feature_bundle(
+    base: &Cli,
+    inference: &output::Inference,
+    accepted: &impl Fn(&str) -> bool,
+    (records, stage_of): (super::driver::StageRecords, &HashMap<String, String>),
+) -> Result<Option<usize>, Box<dyn std::error::Error>> {
+    let Some(pdir) = base.output_parquet.as_deref() else {
+        return Ok(None);
+    };
+    let measured = records.len();
+    let kept = bundle_records(records, accepted, stage_of);
+    let groups = crate::quant::ProteinGroups {
+        inf: inference,
+        max_q: base.protein_fdr.unwrap_or(0.01),
+    };
+    let written = kept.len();
+    crate::quant::run::write_records(pdir, Some(&groups), kept)?;
+    log::info!(
+        target: "quant",
+        "Wrote the feature bundle of the run's stages: {} of {} measured PSMs, those the combined \
+         selection accepts from the stage that measured them",
+        thousands(written),
+        thousands(measured)
+    );
+    Ok(Some(written))
 }
 
 #[cfg(test)]

@@ -688,6 +688,8 @@ fn transferred() -> Vec<FeatureRecord> {
         index: &SearchIndex::from_target_db(&db, "XXX"),
         rescore: Some(&targets),
         parquet_dir: Some(dir),
+        want_records: true,
+        staged: false,
         mbr: Some(&mbr),
         hits: &[],
         hits_by_psm: &HashMap::new(),
@@ -697,7 +699,7 @@ fn transferred() -> Vec<FeatureRecord> {
     let mut records = Vec::new();
     let mut summary = output::QuantSummary::default();
     quantify_tmt(&q, Plex::Tmt11, &mut summary, &mut records, &mut 1).unwrap();
-    records
+    records.into_iter().map(|(_, record)| record).collect()
 }
 
 #[test]

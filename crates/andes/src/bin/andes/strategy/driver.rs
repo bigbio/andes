@@ -91,7 +91,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     }
     if !cli.strategy.runs_stages() {
         let (base, pin) = (cli.clone(), cli.output_pin.clone());
-        let tuned = crate::search::run(cli, sources)?;
+        let tuned = crate::search::run(cli, sources)?.tuned;
         if let (Some(t), Some(pin)) = (&tuned, &pin) {
             write_chosen(&base, pin, t)?;
         }
@@ -109,7 +109,10 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     if base.strategy.open_after_main() {
         crate::search::check_open_search(&open_stage_cli(&base, &stage_pin(&main_pin, "open")))?;
     }
-    let tuned = crate::search::run(cli, sources.clone())?;
+    let mut records: StageRecords = Vec::new();
+    let main_search = crate::search::run(cli, sources.clone())?;
+    collect(&mut records, "main", main_search.records);
+    let tuned = main_search.tuned;
     if let Some(t) = &tuned {
         write_chosen(&base, &main_pin, t)?;
     }
@@ -173,7 +176,8 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         log::info!(target: "strategy", "stage {name}: searching into {}", pin.display());
         let searched = crate::search::run(stage_cli(&base, over.clone(), &pin), sources.clone())
             .map_err(|e| e.to_string())
-            .and_then(|_| {
+            .and_then(|s| {
+                collect(&mut records, &name, s.records);
                 rescore_stage(&name, &pin, &rescorer, &mut scans).map_err(|e| e.to_string())
             });
         match searched {
@@ -192,7 +196,10 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         log::info!(target: "strategy", "stage open: searching into {}", pin.display());
         let searched = crate::search::run(open_stage_cli(&base, &pin), sources.clone())
             .map_err(|e| e.to_string())
-            .and_then(|_| rescore_open(&pin, &rescorer, &mut scans, base.psm_fdr()));
+            .and_then(|s| {
+                collect(&mut records, "open", s.records);
+                rescore_open(&pin, &rescorer, &mut scans, base.psm_fdr())
+            });
         match searched {
             Ok(rows) => stages.push(rows),
             Err(e) => log::warn!(
@@ -209,7 +216,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
             (&pin, &novo_database),
             &stages,
             &rescorer,
-            &mut scans,
+            (&mut scans, &mut records),
         ) {
             Ok(Some(rows)) => stages.push(rows),
             Ok(None) => log::info!(
@@ -233,7 +240,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         path.display(),
         thousands(combined.accepted)
     );
-    super::finish::write_run_outputs(&base, &main_pin, &stages, &combined)?;
+    super::finish::write_run_outputs(&base, &main_pin, &stages, &combined, records)?;
     Ok(())
 }
 
@@ -399,6 +406,26 @@ fn widest_ppm(t: &Tolerance) -> Option<f64> {
     }
 }
 
+/// The feature records of every stage of a run, each tagged with the stage that measured it and
+/// the spectrum it was measured on. A scan several stages explain is measured by each of them, so
+/// the stage is what tells the run's bundle which of those records belongs to the PSM the combined
+/// selection accepted.
+pub(super) type StageRecords = Vec<(String, String, output::FeatureRecord)>;
+
+/// Adds one stage's feature records to the run's bundle under the stage's name, the name it is
+/// combined under.
+fn collect(
+    records: &mut StageRecords,
+    stage: &str,
+    measured: Vec<(String, output::FeatureRecord)>,
+) {
+    records.extend(
+        measured
+            .into_iter()
+            .map(|(spec_id, record)| (stage.to_string(), spec_id, record)),
+    );
+}
+
 /// The run of one widen stage: the main run's settings with the stage's search settings, its own
 /// PIN, no other output and no rescoring (the driver rescores every stage).
 fn stage_cli(base: &Cli, over: StageOverride, pin: &Path) -> Cli {
@@ -409,6 +436,7 @@ fn stage_cli(base: &Cli, over: StageOverride, pin: &Path) -> Cli {
         c.precursor_cal = search::PrecursorCalMode::Off;
     }
     c.stage = Some(over);
+    c.stage_of_strategy = true;
     c.output_pin = Some(pin.to_path_buf());
     c.output_tsv = None;
     c.output_parquet = None;
@@ -481,7 +509,7 @@ fn novo_stage(
     (pin, database): (&Path, &Path),
     stages: &[StageRows],
     rescorer: &Rescorer,
-    scans: &mut Scans,
+    (scans, records): (&mut Scans, &mut StageRecords),
 ) -> Result<Option<StageRows>, String> {
     if base.add_entrapment {
         return Err(
@@ -520,7 +548,8 @@ fn novo_stage(
         format!("the de novo candidates cannot be searched with this run's decoys: {e}")
     })?;
     log::info!(target: "strategy", "stage novo: searching into {}", pin.display());
-    let _ = crate::search::run(cli, sources.clone()).map_err(|e| e.to_string())?;
+    let searched = crate::search::run(cli, sources.clone()).map_err(|e| e.to_string())?;
+    collect(records, "novo", searched.records);
     let rows = rescore_stage("novo", pin, rescorer, scans).map_err(|e| e.to_string())?;
     log_novo_provenance(&rows, &sequenced, base.psm_fdr());
     Ok(Some(rows))

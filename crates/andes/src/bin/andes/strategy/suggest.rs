@@ -39,7 +39,7 @@ pub(crate) fn suggest(
         .first()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    let Some(tuned) = crate::search::run(cli, sources)? else {
+    let Some(tuned) = crate::search::run(cli, sources)?.tuned else {
         return Err("the tune sample could not be scored; no strategy file is written".into());
     };
     write(out, &strategy, &tuned, &sample)?;

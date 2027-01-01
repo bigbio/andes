@@ -1,20 +1,7 @@
 use super::*;
 
-use clap::Parser;
-
 use crate::strategy::arms::ArmRow;
 use crate::strategy::combine::RowPsm;
-
-#[derive(Parser)]
-struct Args {
-    #[command(flatten)]
-    search: Cli,
-}
-
-/// A run's settings, parsed as the binary parses them.
-fn cli_of(args: &[&str]) -> Cli {
-    Args::try_parse_from(args).expect("parse").search
-}
 
 fn row(scan: usize, q: f64, is_target: bool, peptide: &str) -> ArmRow {
     ArmRow {
@@ -214,11 +201,6 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
     );
     assert_eq!(counts.decoys_at_cut, 1);
     assert_eq!(counts.without_protein, 2);
-    assert_eq!(
-        counts.winners_by_stage,
-        vec![counts.psms],
-        "the stage's winners are the accepted targets, the decoy at the cut not among them"
-    );
     let text = render_combined(&counts, 0.01, None);
     assert!(text.contains("Identified PSMs"), "{text}");
     assert!(text.contains("3 / 2"), "{text}");
@@ -235,7 +217,6 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
 fn the_block_is_silent_when_every_psm_names_a_protein() {
     let counts = CombinedCounts {
         stages: vec![("main".to_string(), 10)],
-        winners_by_stage: vec![10],
         psms: 10,
         peptidoforms: 9,
         sequences: 8,
@@ -257,7 +238,6 @@ fn staged_counts() -> CombinedCounts {
             ("open".to_string(), 140),
             ("novo".to_string(), 150),
         ],
-        winners_by_stage: vec![90, 40, 20],
         psms: 150,
         peptidoforms: 150,
         sequences: 150,
@@ -267,59 +247,107 @@ fn staged_counts() -> CombinedCounts {
     }
 }
 
-/// Only the main stage's winners are quantified, so the coverage counts the rest as carrying no
-/// intensity and names the stages they came from.
+/// The coverage states what the run's feature bundle holds against what it accepted, and names
+/// no stage: every stage quantifies, so a row without an intensity is one whose scan held no
+/// quantifiable signal.
 #[test]
-fn the_coverage_counts_every_stage_after_main_as_unquantified() {
+fn the_coverage_states_the_bundle_against_the_accepted_rows() {
     let counts = staged_counts();
-    let mut cli = cli_of(&["andes"]);
-    cli.lfq = true;
-    let coverage = quant_coverage(&cli, &counts).expect("a quantifying run of three stages");
-    assert_eq!(coverage.quantified, 90);
-    assert_eq!(coverage.unquantified, 60, "40 from open and 20 from novo");
-    assert_eq!(coverage.stages, vec!["open".to_string(), "novo".to_string()]);
+    let coverage = quant_coverage(Some(120), &counts).expect("a run that wrote a bundle");
+    assert_eq!(coverage.quantified, 120);
+    assert_eq!(coverage.accepted, 150);
     let text = render_combined(&counts, 0.01, Some(&coverage));
-    assert!(text.contains("90 of 150 (60.0 %)"), "{text}");
-    assert!(text.contains("60 from open, novo"), "{text}");
+    assert!(text.contains("120 of 150 (80.0 %)"), "{text}");
+    assert!(text.contains("30 (their scan held no quantifiable signal)"), "{text}");
+    assert!(
+        !text.contains("only the main stage"),
+        "every stage quantifies now: {text}"
+    );
     assert!(
         text.lines().all(|l| l.chars().count() <= 100),
         "the coverage lines stay within 100 columns: {text}"
     );
 }
 
-/// A stage that won nothing is not named as a stage whose rows carry no intensity.
+/// A bundle holding every accepted row prints no line about rows without an intensity.
 #[test]
-fn a_stage_that_won_nothing_is_not_named() {
-    let mut counts = staged_counts();
-    counts.winners_by_stage = vec![90, 0, 20];
-    counts.psms = 110;
-    let mut cli = cli_of(&["andes"]);
-    cli.lfq = true;
-    let coverage = quant_coverage(&cli, &counts).expect("a quantifying run of three stages");
-    assert_eq!(coverage.stages, vec!["novo".to_string()]);
-    assert_eq!(coverage.unquantified, 20);
+fn a_fully_quantified_selection_reports_nothing_missing() {
+    let counts = staged_counts();
+    let coverage = quant_coverage(Some(counts.psms), &counts).expect("a run that wrote a bundle");
+    let text = render_combined(&counts, 0.01, Some(&coverage));
+    assert!(text.contains("150 of 150 (100.0 %)"), "{text}");
+    assert!(!text.contains("no intensity"), "{text}");
 }
 
-/// A run that quantifies nothing has no coverage to report, whatever its stages won.
+/// A run that wrote no bundle has no coverage to report.
 #[test]
-fn a_run_without_quantification_reports_no_coverage() {
+fn a_run_without_a_bundle_reports_no_coverage() {
     let counts = staged_counts();
-    let cli = cli_of(&["andes"]);
-    assert!(quant_coverage(&cli, &counts).is_none());
+    assert!(quant_coverage(None, &counts).is_none());
     let text = render_combined(&counts, 0.01, None);
     assert!(!text.contains("Quantified PSMs"), "{text}");
 }
 
-/// A strategy whose only stage is main has its whole selection quantified by that stage's own
-/// search, so there is nothing to report.
+/// A measured record of one stage: the peptidoform is what tells the records of a contested scan
+/// apart.
+fn measured(
+    stage: &str,
+    spec_id: &str,
+    peptidoform: &str,
+) -> (String, String, output::FeatureRecord) {
+    (
+        stage.to_string(),
+        spec_id.to_string(),
+        output::FeatureRecord {
+            peptidoform: peptidoform.to_string(),
+            ..output::FeatureRecord::default()
+        },
+    )
+}
+
+fn won_by(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(spec_id, stage)| (spec_id.to_string(), stage.to_string()))
+        .collect()
+}
+
+/// A scan several stages explain is measured by each of them; the bundle holds the one record of
+/// the stage the combined selection accepted the PSM from, so the same feature is not written
+/// twice and the intensity is attributed to the peptide the run reports.
 #[test]
-fn a_main_only_strategy_reports_no_coverage() {
-    let mut counts = staged_counts();
-    counts.stages = vec![("main".to_string(), 100)];
-    counts.winners_by_stage = vec![100];
-    let mut cli = cli_of(&["andes"]);
-    cli.lfq = true;
-    assert!(quant_coverage(&cli, &counts).is_none());
+fn a_contested_scan_is_held_once_under_the_stage_that_won_it() {
+    let records = vec![
+        measured("main", "f.1194", "PEPTIDEK"),
+        measured("semi", "f.1194", "EPTIDEK"),
+        measured("tolerance", "f.1194", "PEPTIDEM"),
+    ];
+    let kept = bundle_records(records, &|_| true, &won_by(&[("f.1194", "tolerance")]));
+    assert_eq!(kept.len(), 1, "one record per accepted scan");
+    assert_eq!(kept[0].peptidoform, "PEPTIDEM");
+}
+
+/// A record of a scan the combined selection does not accept is left out, whichever stage
+/// measured it.
+#[test]
+fn a_record_of_an_unaccepted_scan_is_left_out() {
+    let records = vec![
+        measured("main", "f.1", "PEPTIDEK"),
+        measured("semi", "f.2", "PEPTIDER"),
+    ];
+    let accepted = |id: &str| id == "f.2";
+    let kept = bundle_records(records, &accepted, &won_by(&[("f.1", "main"), ("f.2", "semi")]));
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].peptidoform, "PEPTIDER");
+}
+
+/// A stage whose measurements no accepted PSM names contributes nothing, so a run whose stage
+/// names stop matching the combined selection writes an empty bundle rather than a wrong one.
+#[test]
+fn records_of_a_stage_that_won_nothing_are_left_out() {
+    let records = vec![measured("novo", "f.7", "PEPTIDEK")];
+    let kept = bundle_records(records, &|_| true, &won_by(&[("f.7", "main")]));
+    assert!(kept.is_empty());
 }
 
 /// A PSM holds protein evidence when any one of its accessions is an entry of the run's database,

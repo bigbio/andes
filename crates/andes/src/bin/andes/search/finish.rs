@@ -38,7 +38,14 @@ pub(super) struct Finish {
 
 /// Quantifies, writes the proteoform table and the search TSV, then runs MBR in process once the
 /// search's memory is released.
-pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::Error>> {
+///
+/// Returns the feature records the run held back rather than wrote, each with the spectrum id of
+/// the PSM it quantifies: a search that is one stage of a strategy leaves the bundle to the run,
+/// which writes one over the records of every stage. Empty for a run without stages, which writes
+/// its own bundle here.
+pub(super) fn finish_outputs(
+    finish: Finish,
+) -> Result<Vec<(String, output::FeatureRecord)>, Box<dyn std::error::Error>> {
     let Finish {
         cli,
         bench_mode,
@@ -89,23 +96,34 @@ pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::E
         accept_q: cli.quant_transfer_fdr(),
         wrong_log2: cli.mbr_wrong_log2,
     });
-    let quant_summary = match &quant {
-        Some(q) => Some(crate::quant::run::run_quant(
-            q,
-            &spectra,
-            &queues,
-            &pin_candidates,
-            &pin_index,
-            rescore_map.as_ref(),
-            &omitted_psms,
-            cutoffs.as_ref(),
-            &report_base,
-            cli.output_parquet.as_deref(),
-            qpx_groups.as_ref(),
-            tmt_mbr_input.as_ref(),
-            (cli.mbr && cli.label.is_some()).then_some(&mbr_decoys),
-        )?),
-        None => None,
+    let stage = cli.stage_of_strategy;
+    let held_back = stage || cli.strategy.runs_stages();
+    let parquet_dir = if held_back {
+        None
+    } else {
+        cli.output_parquet.as_deref()
+    };
+    let (quant_summary, held_records) = match &quant {
+        Some(q) => {
+            let (summary, held) = crate::quant::run::run_quant(
+                q,
+                &spectra,
+                &queues,
+                &pin_candidates,
+                &pin_index,
+                rescore_map.as_ref(),
+                &omitted_psms,
+                cutoffs.as_ref(),
+                &report_base,
+                parquet_dir,
+                (held_back, stage),
+                qpx_groups.as_ref(),
+                tmt_mbr_input.as_ref(),
+                (cli.mbr && cli.label.is_some()).then_some(&mbr_decoys),
+            )?;
+            (Some(summary), held)
+        }
+        None => (None, Vec::new()),
     };
 
     if let (Some(map), Some(cutoffs), true) = (
@@ -163,7 +181,7 @@ pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::E
     crate::memory::mark_stage("outputs");
     let Some((dir, stems, scores, ep, donor_q, donor_pep)) = mbr_job else {
         release_at_exit(pin_candidates);
-        return Ok(());
+        return Ok(held_records);
     };
     drop(spectra);
     drop(queues);
@@ -185,7 +203,7 @@ pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::E
         cli.output_parquet.as_deref(),
         qpx_groups.as_ref(),
     )?;
-    Ok(())
+    Ok(held_records)
 }
 
 /// What the steps after rescoring read and own: the search's results, its rescoring results and
@@ -233,7 +251,9 @@ pub(super) struct AfterRescoring<'a> {
 /// The steps after rescoring: the DIA study tables, the refined rows and IPF, protein groups and
 /// cutoffs, the identification summary and statistics log, the open-search offsets, the knockoff
 /// rows, the QPX bundle, then the last steps in `finish_outputs`.
-pub(super) fn after_rescoring(state: AfterRescoring<'_>) -> Result<(), Box<dyn std::error::Error>> {
+pub(super) fn after_rescoring(
+    state: AfterRescoring<'_>,
+) -> Result<Vec<(String, output::FeatureRecord)>, Box<dyn std::error::Error>> {
     let AfterRescoring {
         cli,
         spectrum_path,
@@ -693,7 +713,7 @@ pub(super) struct PinAndRescore<'a> {
 /// and pooled re-rank, rescores it, then runs the steps after rescoring.
 pub(super) fn write_pin_and_rescore(
     state: PinAndRescore<'_>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Vec<(String, output::FeatureRecord)>, Box<dyn std::error::Error>> {
     let PinAndRescore {
         cli,
         t_total,

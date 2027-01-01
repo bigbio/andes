@@ -54,10 +54,27 @@ fn scratch_tempdir(prefix: &str, scratch_dir: &Path) -> Result<tempfile::TempDir
 }
 
 /// Runs one search; returns what its `tune` stage chose, if it has one.
+/// What a search hands back: the settings a `tune` stage chose, and the feature records a stage
+/// of a strategy held back so that the run writes one bundle over every stage's records.
+pub(crate) struct Searched {
+    pub(crate) tuned: Option<crate::strategy::Tuned>,
+    pub(crate) records: Vec<(String, output::FeatureRecord)>,
+}
+
+impl Searched {
+    /// A search that returned before it quantified anything, so it holds no records back.
+    fn identified(tuned: Option<crate::strategy::Tuned>) -> Self {
+        Self {
+            tuned,
+            records: Vec::new(),
+        }
+    }
+}
+
 pub(crate) fn run(
     cli: Cli,
     sources: crate::params::sources::ParamSources,
-) -> Result<Option<crate::strategy::Tuned>, Box<dyn std::error::Error>> {
+) -> Result<Searched, Box<dyn std::error::Error>> {
     let mut clock = crate::report::StageClock::new();
     clock.stage("inputs");
     let mut cli = setup::prepare_cli(cli)?;
@@ -133,7 +150,7 @@ pub(crate) fn run(
         (spectrum_paths, ms_level_u32, bench_cap),
     )?;
     if cli.tune_only {
-        return Ok(tuned);
+        return Ok(Searched::identified(tuned));
     }
 
     let index_path = index_cache_path(&idx, &params, &cache_dir);
@@ -257,7 +274,7 @@ pub(crate) fn run(
         &mut prepared,
     )?
     else {
-        return Ok(tuned);
+        return Ok(Searched::identified(tuned));
     };
     let t_phase = std::time::Instant::now();
     let (refine_merged, ipf_scoring, pin_candidates, merged_index) = pin_tables(
@@ -269,7 +286,7 @@ pub(crate) fn run(
     );
     let pin_index = merged_index.unwrap_or(idx);
 
-    finish::write_pin_and_rescore(finish::PinAndRescore {
+    let records = finish::write_pin_and_rescore(finish::PinAndRescore {
         cli,
         t_total,
         spectrum_path,
@@ -301,7 +318,7 @@ pub(crate) fn run(
         pin_index,
         trace,
     })?;
-    Ok(tuned)
+    Ok(Searched { tuned, records })
 }
 
 /// From `pin_tables`: whether refinement candidates were merged, the IPF scoring, the PIN's
@@ -410,15 +427,20 @@ type CalibratedParams = (
 );
 
 /// The run's quantification collector (label-free, TMT at the level the input supports, or
-/// none), from the flags and the detected input. None for a widen stage of a strategy, which
-/// searches the label masses of `--tmt` or `--label` and leaves the quantities to the main stage.
+/// none), from the flags and the detected input.
+///
+/// A stage of a strategy quantifies its reporter ions like any other search: it writes no
+/// quantity table of its own and hands its feature records back, so that the run writes one
+/// bundle over the records of every stage. The labelled-pair and label-free passes do not carry
+/// their records that way yet, so a stage of such a run still leaves the quantities to the main
+/// stage rather than measure what nothing would read.
 fn quant_for_run(
     cli: &Cli,
     inputs: &RunInputs,
     scorer: &RankScorer,
     spectrum_path: &Path,
 ) -> Result<Option<crate::quant::run::QuantCollector>, Box<dyn std::error::Error>> {
-    if cli.stage.is_some() {
+    if cli.stage_of_strategy && cli.tmt.is_none() {
         return Ok(None);
     }
     let high_res = inputs.acquisition.high_res;

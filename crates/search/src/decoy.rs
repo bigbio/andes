@@ -136,7 +136,7 @@ pub fn decoy_key(
     digests: &[Proteases],
 ) -> String {
     let mut h = KeyHasher::new();
-    h.str("andes.decoy_key.1");
+    h.str("andes.decoy_key.2");
     h.str(targets_sha256);
     h.str(strategy.name());
     h.str(&seed.to_string());
@@ -309,6 +309,26 @@ pub(crate) fn whole_sequence_decoy_db(
 const MUTATE_MIN_SEGMENT: usize = 7;
 const MUTATE_POOL: &[u8] = b"GASVTLNDQEHFYW";
 
+/// Smallest mass change of a residue substituted in a decoy, in daltons: more than one isotope
+/// step, so an isotope error does not undo it.
+const SUBSTITUTION_MIN_SHIFT_DA: f64 = 1.1;
+
+/// The residues of `MUTATE_POOL` that can replace `old` in a decoy: they make no cleavage site
+/// and change the mass by more than `SUBSTITUTION_MIN_SHIFT_DA`. Empty when `old` has no
+/// standard mass.
+fn substitutes(old: u8, makes_cut: impl Fn(u8) -> bool) -> Vec<u8> {
+    let mass = |r: u8| model::AminoAcid::standard(r).map(|a| a.mass);
+    let Some(old) = mass(old) else {
+        return Vec::new();
+    };
+    let shifts = |r: u8| mass(r).is_some_and(|m| (m - old).abs() > SUBSTITUTION_MIN_SHIFT_DA);
+    MUTATE_POOL
+        .iter()
+        .copied()
+        .filter(|&r| shifts(r) && !makes_cut(r))
+        .collect()
+}
+
 fn mutated_decoys(
     target: &ProteinDb,
     prefix: &str,
@@ -397,12 +417,7 @@ fn segment_mutation(
     for k in 0..=MAX_REDRAWS {
         let h = segment_seed(seed, seg, lead_met, k);
         let at = open[(h % open.len() as u64) as usize];
-        let old = mass(seg[at])?;
-        let pool: Vec<u8> = MUTATE_POOL
-            .iter()
-            .copied()
-            .filter(|&r| mass(r).is_some_and(|m| (m - old).abs() > 1.1) && !proteases.makes_cut(r))
-            .collect();
+        let pool = substitutes(seg[at], |r| proteases.makes_cut(r));
         if pool.is_empty() {
             continue;
         }
@@ -450,7 +465,13 @@ fn peptide_level_decoys(
         .par_iter()
         .map(|p| {
             let source = peptide_level_permutation(p, strategy, seed, proteases, &segments);
-            collisions::repair_peptide_level(p, prefix, source, strategy, seed, proteases, peptides)
+            let (decoy, repair) = collisions::repair_peptide_level(
+                p, prefix, source, strategy, seed, proteases, peptides,
+            );
+            if repair.left == 0 || strategy == DecoyStrategy::Sequon {
+                return (decoy, repair);
+            }
+            collisions::substitute_specific(p, decoy, repair, seed, peptides)
         })
         .collect()
 }

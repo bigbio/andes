@@ -346,8 +346,15 @@ fn random_db(count: usize) -> ProteinDb {
     }
 }
 
+fn residues_not_shared(a: &[u8], b: &[u8]) -> usize {
+    let mut counts = [0i64; 256];
+    a.iter().for_each(|&r| counts[usize::from(r)] += 1);
+    b.iter().for_each(|&r| counts[usize::from(r)] -= 1);
+    counts.iter().filter(|&&n| n > 0).sum::<i64>() as usize
+}
+
 #[test]
-fn every_segment_keeps_composition_cuts_and_cleavage_side_residue() {
+fn every_segment_keeps_cuts_and_cleavage_side_residue_and_only_colliding_peptides_lose_a_residue() {
     let db = random_db(200);
     let digests = [
         enzyme(Enzyme::Trypsin),
@@ -370,10 +377,12 @@ fn every_segment_keeps_composition_cuts_and_cleavage_side_residue() {
             DecoyStrategy::Shuffle,
             DecoyStrategy::Sequon,
         ] {
-            let d = decoys(&db, strategy, proteases);
+            let d = checked_decoy_db(&db, "XXX", strategy, DEFAULT_DECOY_SEED, proteases, &[]);
             let mut changed = 0usize;
             let mut segments = 0usize;
-            for (t, s) in db.proteins.iter().zip(&d) {
+            let mut substituted = 0usize;
+            for (t, s) in db.proteins.iter().zip(&d.decoys.proteins) {
+                let s = &s.sequence;
                 let cuts = compute_cleavage_positions(
                     &t.sequence,
                     proteases.primary,
@@ -386,7 +395,6 @@ fn every_segment_keeps_composition_cuts_and_cleavage_side_residue() {
                 );
                 for w in cuts.windows(2) {
                     let (a, b) = (w[0] as usize, w[1] as usize);
-                    let (mut x, mut y) = (t.sequence[a..b].to_vec(), s[a..b].to_vec());
                     let anchor = if proteases.primary.is_n_term() {
                         a
                     } else {
@@ -394,10 +402,8 @@ fn every_segment_keeps_composition_cuts_and_cleavage_side_residue() {
                     };
                     assert_eq!(t.sequence[anchor], s[anchor], "{proteases:?} {strategy:?}");
                     segments += 1;
-                    changed += usize::from(x != y);
-                    x.sort_unstable();
-                    y.sort_unstable();
-                    assert_eq!(x, y, "{proteases:?} {strategy:?}");
+                    changed += usize::from(t.sequence[a..b] != s[a..b]);
+                    substituted += residues_not_shared(&t.sequence[a..b], &s[a..b]);
                 }
                 if t.sequence[0] == b'M' {
                     assert_eq!(s[0], b'M');
@@ -406,6 +412,15 @@ fn every_segment_keeps_composition_cuts_and_cleavage_side_residue() {
             assert!(
                 changed * 2 > segments,
                 "{proteases:?} {strategy:?} {changed}/{segments}"
+            );
+            let allowed = match strategy {
+                DecoyStrategy::Sequon => 0,
+                _ => d.redrawn,
+            };
+            assert!(
+                substituted <= allowed,
+                "{proteases:?} {strategy:?}: {substituted} residues changed, {} redrawn",
+                d.redrawn
             );
         }
     }
@@ -791,6 +806,122 @@ fn decoy_peptides_equal_to_targets_are_exactly_the_logged_remainder() {
     }
 }
 
+/// Proteins of four residues and lysine, so that about half of the arrangements of a short
+/// segment occur in one of them.
+fn dense_db(count: usize) -> ProteinDb {
+    let mut state = 0x0DDB_A11C_0FFE_E123u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    ProteinDb {
+        proteins: (0..count)
+            .map(|i| Protein {
+                accession: format!("P{i}"),
+                description: String::new(),
+                sequence: (0..100)
+                    .map(|_| b"AGSVAGSVK"[(next() % 9) as usize])
+                    .collect(),
+                annotation: None,
+            })
+            .collect(),
+    }
+}
+
+fn arrangements(free: &[u8], lead: &mut Vec<u8>, out: &mut FxHashSet<Vec<u8>>) {
+    if free.is_empty() {
+        out.insert(lead.clone());
+    }
+    for i in 0..free.len() {
+        let mut rest = free.to_vec();
+        lead.push(rest.remove(i));
+        arrangements(&rest, lead, out);
+        lead.pop();
+    }
+}
+
+#[test]
+fn a_fully_specific_decoy_is_no_target_peptide_and_changes_a_residue_only_where_no_order_is_free() {
+    let db = dense_db(80);
+    for strategy in [DecoyStrategy::Reverse, DecoyStrategy::Shuffle] {
+        for termini in [1, 2] {
+            let build = Proteases {
+                num_tolerable_termini: termini,
+                ..digest(6, 12)
+            };
+            let case = format!("{strategy:?} with {termini} enzymatic ends");
+            let targets = peptides_of(&sequences(&db), &build);
+            let (mut short, mut changed) = (0, 0);
+            for (t, decoy) in db.proteins.iter().zip(decoys(&db, strategy, &build)) {
+                collisions::for_each_span(&decoy, false, &digest(6, 12), |s, e| {
+                    let peptide = &decoy[s..e];
+                    let text = String::from_utf8_lossy(peptide);
+                    assert!(!targets.contains(&folded(peptide)), "{case}: {text}");
+                });
+                let cuts = compute_cleavage_positions(&t.sequence, Enzyme::Trypsin, &[]);
+                assert_eq!(
+                    cuts,
+                    compute_cleavage_positions(&decoy, Enzyme::Trypsin, &[])
+                );
+                for w in cuts.windows(2).filter(|w| w[1] - w[0] == 6) {
+                    let (a, b) = (w[0] as usize, w[1] as usize);
+                    assert_eq!(t.sequence[b - 1], decoy[b - 1], "{case}");
+                    let (mut x, mut y) = (t.sequence[a..b].to_vec(), decoy[a..b].to_vec());
+                    x.sort_unstable();
+                    y.sort_unstable();
+                    short += 1;
+                    if x == y {
+                        continue;
+                    }
+                    changed += 1;
+                    let mut orders = FxHashSet::default();
+                    arrangements(&t.sequence[a..b - 1], &mut Vec::new(), &mut orders);
+                    let end = &t.sequence[b - 1..b];
+                    let free = orders
+                        .iter()
+                        .filter(|order| {
+                            !targets.contains(&folded(&[order.as_slice(), end].concat()))
+                        })
+                        .count();
+                    assert_eq!(free, 0, "{case}: {}", String::from_utf8_lossy(&decoy[a..b]));
+                }
+            }
+            assert!(short > 30, "{case}: {short} decoy peptides of 6 residues");
+            assert!(
+                termini == 2 || changed > 0,
+                "{case}: none changed a residue"
+            );
+        }
+    }
+}
+
+#[test]
+fn entrapment_proteins_and_sequon_decoys_keep_the_residues_of_every_segment() {
+    let db = dense_db(80);
+    let semi = Proteases {
+        num_tolerable_termini: 1,
+        ..digest(6, 12)
+    };
+    let entrapment = entrapment::entrapment_db(&db, 1, &semi).expect("a semi-specific digest");
+    for built in [
+        sequences(&entrapment.proteins),
+        decoys(&db, DecoyStrategy::Sequon, &semi),
+    ] {
+        for (t, s) in db.proteins.iter().zip(&built) {
+            let cuts = compute_cleavage_positions(&t.sequence, Enzyme::Trypsin, &[]);
+            for w in cuts.windows(2) {
+                let (a, b) = (w[0] as usize, w[1] as usize);
+                let (mut x, mut y) = (t.sequence[a..b].to_vec(), s[a..b].to_vec());
+                x.sort_unstable();
+                y.sort_unstable();
+                assert_eq!(x, y);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_further_digest_is_checked_and_an_empty_list_changes_nothing() {
     let db = ecoli(300);
@@ -837,12 +968,17 @@ fn a_further_digest_is_checked_and_an_empty_list_changes_nothing() {
         total.0 += before;
         total.1 += after;
         assert!(cohort.left <= cohort.redrawn, "{strategy:?}");
-        for (t, d) in db.proteins.iter().zip(&cohort.decoys.proteins) {
-            let (mut x, mut y) = (t.sequence.clone(), d.sequence.clone());
-            x.sort_unstable();
-            y.sort_unstable();
-            assert_eq!(x, y, "{strategy:?}: a redraw keeps the composition");
-        }
+        let substituted: usize = db
+            .proteins
+            .iter()
+            .zip(&cohort.decoys.proteins)
+            .map(|(t, d)| residues_not_shared(&t.sequence, &d.sequence))
+            .sum();
+        assert!(
+            substituted <= cohort.redrawn,
+            "{strategy:?}: {substituted} residues changed, {} peptides redrawn",
+            cohort.redrawn
+        );
     }
     assert!(
         total.1 < total.0,

@@ -3627,10 +3627,12 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   precursor window absorbs. Below 8.8 ppm (three deuterated tags on a 1000 Da peptide) andes
   warns that the deuterated channels' precursors can fall outside `--precursor-tol`.
 * **Precursor purity.** The share of the MS1 isolation window's ion current that belongs to the
-  precursor's isotope envelope, from the MS2's survey scan — the scan its precursor references
-  (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number`), else the last MS1 before it at
-  the same FAIMS compensation voltage, else the last MS1 before it. (On FAIMS runs the last MS1 in
-  time is usually a survey scan at another voltage, which does not contain the precursor.) The most intense peak
+  precursor's isotope envelope, in the last survey scan at or before the MS2 scan and the first one
+  after it, both at its FAIMS compensation voltage. The ion currents of the two are interpolated
+  linearly to the time of the MS2 scan; when only one of them exists it counts alone. The
+  scan the precursor references (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number`) is not
+  used: an instrument that picks its precursors while it records the next survey scan names one that
+  is older than the last survey scan before the MS2 scan. In each survey scan the most intense peak
   within 10 ppm of the precursor m/z anchors a ¹³C isotope ladder (10 ppm per step, both
   directions); the isotopes that fall inside the strict isolation window count as envelope. The
   window is centred on the isolation target m/z (mzML `isolation window target m/z`), not on the
@@ -3639,10 +3641,11 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   target is the isolated m/z of the scan filter, and the window is moved by the filter's isolation
   offset when it has one.
   Without a recorded target the window is centred on the precursor m/z. This is the ladder of OpenMS's precursor
-  purity without its fuzzy window border and next-scan interpolation, and with ¹³C
-  spacing and a two-sided nearest-peak match (stepping by the neutron mass misses the upper
-  isotopes). Reported per PSM. Needs the isolation window offsets in the file, and is not
-  computed under `--chimeric`.
+  purity without its fuzzy window border, and with ¹³C spacing and a two-sided nearest-peak match
+  (stepping by the neutron mass misses the upper isotopes). OpenMS can also weigh the two survey
+  scans by their time (after Savitski et al., *Anal Chem* 2011, doi:10.1021/ac201760x); it
+  interpolates the two purities, andes the ion currents. Reported per PSM. Needs the scan's time and
+  the isolation window offsets in the file, and is not computed under `--chimeric`.
 * **Signal-to-noise.** Orbitrap reporter scans carry the instrument's noise estimate: per
   centroid in a Thermo `.raw`, and as the `sampled noise m/z array` / `sampled noise intensity
   array` of an mzML converted with noise data (ThermoRawFileParser's noise-array option). The noise at each

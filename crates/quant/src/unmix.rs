@@ -2,6 +2,7 @@ use model::mass::ISOTOPE;
 use model::stats::{median_mad, median_mut, Even, MAD_TO_SD};
 
 use crate::nnls::nnls;
+use crate::survey::Bracket;
 
 pub const MAX_INTERFERENCE: f64 = 0.8;
 pub const MIN_FIT_SCANS: usize = 100;
@@ -42,13 +43,6 @@ impl WindowRecord {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Survey<'a> {
-    pub rt: f64,
-    pub peaks: &'a [(f64, f32)],
-    pub detection_limit: f32,
-}
-
 fn window_sums(peaks: &[(f64, f32)], lo: f64, hi: f64, mono_mz: f64, charge: u8) -> (f64, f64) {
     let start = peaks.partition_point(|p| p.0 < lo);
     let end = start + peaks[start..].partition_point(|p| p.0 <= hi);
@@ -80,9 +74,7 @@ fn centroid_density(peaks: &[(f64, f32)], centre: f64) -> f64 {
 }
 
 pub fn window_record(
-    prev: Option<Survey<'_>>,
-    next: Option<Survey<'_>>,
-    rt: f64,
+    bracket: Bracket<'_>,
     lo: f64,
     hi: f64,
     mono_mz: f64,
@@ -91,24 +83,15 @@ pub fn window_record(
     if hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater) {
         return None;
     }
-    let weight_prev = match (prev, next) {
-        (Some(p), Some(n)) if n.rt > p.rt => ((n.rt - rt) / (n.rt - p.rt)).clamp(0.0, 1.0),
-        (Some(_), Some(_)) => 0.5,
-        (Some(_), None) => 1.0,
-        (None, Some(_)) => 0.0,
-        (None, None) => return None,
-    };
+    let mut surveys = bracket.weighted().peekable();
+    surveys.peek()?;
     let centre = 0.5 * (lo + hi);
     let mut rec = WindowRecord {
         total: 0.0,
         precursor: 0.0,
         hidden: 0.0,
     };
-    for (scan, w) in [(prev, weight_prev), (next, 1.0 - weight_prev)] {
-        let Some(s) = scan else { continue };
-        if w <= 0.0 {
-            continue;
-        }
+    for (s, w) in surveys {
         let (total, precursor) = window_sums(s.peaks, lo, hi, mono_mz, charge);
         rec.total += w * total;
         rec.precursor += w * precursor;
@@ -451,6 +434,7 @@ pub fn unmix_run(scans: &[ScanInput], strength: Strength) -> UnmixRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::survey::Survey;
 
     fn survey(rt: f64, peaks: &[(f64, f32)]) -> Survey<'_> {
         Survey {
@@ -469,16 +453,12 @@ mod tests {
             (500.5017, 50.0),
         ];
         let after = [(500.0, 300.0f32), (500.2, 50.0), (500.5017, 150.0)];
-        let rec = window_record(
-            Some(survey(10.0, &before)),
-            Some(survey(20.0, &after)),
-            15.0,
-            499.8,
-            500.6,
-            500.0,
-            2,
-        )
-        .unwrap();
+        let bracket = Bracket {
+            rt: 15.0,
+            before: Some(survey(10.0, &before)),
+            after: Some(survey(20.0, &after)),
+        };
+        let rec = window_record(bracket, 499.8, 500.6, 500.0, 2).unwrap();
         assert!((rec.precursor - 300.0).abs() < 1e-9, "{rec:?}");
         assert!((rec.total - 350.0).abs() < 1e-9, "{rec:?}");
         assert!((rec.precursor_fraction() - 300.0 / 350.0).abs() < 1e-12);
@@ -490,13 +470,16 @@ mod tests {
 
     #[test]
     fn window_record_needs_a_bordering_scan_and_a_window() {
-        assert_eq!(window_record(None, None, 1.0, 1.0, 2.0, 1.5, 2), None);
         let p = [(500.0, 1.0f32)];
-        assert_eq!(
-            window_record(Some(survey(0.0, &p)), None, 1.0, 2.0, 2.0, 1.5, 2),
-            None
-        );
-        let one = window_record(Some(survey(0.0, &p)), None, 1.0, 499.0, 501.0, 500.0, 1).unwrap();
+        let single = |before| Bracket {
+            rt: 1.0,
+            before,
+            after: None,
+        };
+        assert_eq!(window_record(single(None), 499.0, 501.0, 500.0, 1), None);
+        let bracket = single(Some(survey(0.0, &p)));
+        assert_eq!(window_record(bracket, 501.0, 501.0, 500.0, 1), None);
+        let one = window_record(bracket, 499.0, 501.0, 500.0, 1).unwrap();
         assert_eq!(one.precursor_fraction(), 1.0);
     }
 

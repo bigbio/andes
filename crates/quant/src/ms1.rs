@@ -56,7 +56,6 @@ pub fn slice_value(
 #[derive(Debug, Default)]
 pub struct Ms1RunIndex {
     scans: Vec<Ms1Scan>,
-    by_id: HashMap<String, usize>,
     detection: Vec<f32>,
 }
 
@@ -108,21 +107,7 @@ impl Ms1RunIndex {
 
     fn assemble(scans: Vec<Ms1Scan>, detection: Vec<f32>) -> Self {
         debug_assert_eq!(scans.len(), detection.len());
-        let by_id = scans
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.id.is_empty())
-            .map(|(i, s)| (s.id.clone(), i))
-            .collect();
-        Self {
-            scans,
-            by_id,
-            detection,
-        }
-    }
-
-    pub fn position_of(&self, id: &str) -> Option<usize> {
-        self.by_id.get(id).copied()
+        Self { scans, detection }
     }
 
     pub fn scan(&self, idx: usize) -> &Ms1Scan {
@@ -453,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn scans_are_found_by_id_and_split_by_faims_voltage() {
+    fn scans_are_split_by_faims_voltage() {
         let scans = (0..6)
             .map(|i| Ms1Scan {
                 rt: i as f64,
@@ -464,15 +449,13 @@ mod tests {
             })
             .collect();
         let idx = Ms1RunIndex::new(scans);
-        assert_eq!(idx.position_of("scan=7"), Some(3));
-        assert_eq!(idx.position_of("scan=99"), None);
         assert_eq!(idx.faims_voltages(), vec![-60.0, -40.0]);
         let split = idx.split_by_faims();
         assert_eq!(split.len(), 2);
         assert_eq!(split[0].0, -60.0);
         let rts: Vec<f64> = (0..split[0].1.len()).map(|i| split[0].1.rt(i)).collect();
         assert_eq!(rts, vec![1.0, 3.0, 5.0]);
-        assert_eq!(split[1].1.position_of("scan=8"), Some(1));
+        assert_eq!(split[1].1.scan(1).id, "scan=8");
     }
 
     #[test]

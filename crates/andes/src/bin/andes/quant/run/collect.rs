@@ -16,7 +16,7 @@ use quant::ms2::{Ms2Scan, ScanReporters};
 use super::artifacts::{reduced_ms2, write_run_ms2};
 use super::lfq::faims_groups;
 use super::ms1::Ms1Cache;
-use super::scans::{covers_reporters, native_id, peptide_ion_current, run_stem, survey_scan};
+use super::scans::{bracket, covers_reporters, native_id, peptide_ion_current, run_stem};
 use super::settings::QuantSettings;
 use super::{MS1_MIN_ISOTOPE_PARTNER_FRACTION, MS1_RESOLUTION_CHECK_PPM, PURITY_ISOTOPE_PPM};
 
@@ -318,9 +318,8 @@ fn attach_reporters(
         let measured = covers_reporters(window, plex, settings.tmt_tol);
         let purity = ms1.and_then(|ms1| {
             let (target, lo, hi) = scan.isolation.filter(|_| scan.charge > 0)?;
-            let survey = survey_scan(ms1, context, scan.rt)?;
             quant::precursor_purity(
-                ms1.peaks(survey),
+                bracket(ms1, context, scan.rt),
                 scan.precursor_mz,
                 Some(target),
                 scan.charge,

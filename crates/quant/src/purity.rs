@@ -1,10 +1,12 @@
 use model::mass::ISOTOPE;
 
+use crate::survey::Bracket;
+
 const MAX_WINDOW_STEPS: usize = 10;
 const MAX_LADDER_STEPS: usize = 64;
 
 pub fn precursor_purity(
-    ms1: &[(f64, f32)],
+    bracket: Bracket<'_>,
     precursor_mz: f64,
     target_mz: Option<f64>,
     charge: u8,
@@ -15,24 +17,35 @@ pub fn precursor_purity(
     let centre = target_mz.unwrap_or(precursor_mz);
     let lo = centre - lower_off;
     let hi = centre + upper_off;
-    if hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater) || ms1.is_empty() {
+    if hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater) {
         return None;
     }
-    let start = ms1.partition_point(|&(mz, _)| mz < lo);
-    let window = &ms1[start..];
-    let end = window.partition_point(|&(mz, _)| mz <= hi);
-    let window = &window[..end];
-    let total: f64 = window.iter().map(|&(_, i)| i as f64).sum();
-    if total <= 0.0 {
-        return None;
+    let (mut envelope, mut total) = (0.0, 0.0);
+    for (survey, weight) in bracket.weighted() {
+        let start = survey.peaks.partition_point(|&(mz, _)| mz < lo);
+        let window = &survey.peaks[start..];
+        let end = window.partition_point(|&(mz, _)| mz <= hi);
+        total += weight * window[..end].iter().map(|&(_, i)| i as f64).sum::<f64>();
+        envelope +=
+            weight * envelope_in_window(survey.peaks, precursor_mz, charge, (lo, hi), iso_tol_ppm);
     }
+    (total > 0.0).then(|| (envelope / total).min(1.0) as f32)
+}
+
+fn envelope_in_window(
+    ms1: &[(f64, f32)],
+    precursor_mz: f64,
+    charge: u8,
+    (lo, hi): (f64, f64),
+    iso_tol_ppm: f64,
+) -> f64 {
     let z = charge.max(1) as f64;
     let spacing = ISOTOPE / z;
     let tol_da = |mz: f64| (mz * iso_tol_ppm * 1e-6).max(0.001);
     let in_window = |mz: f64| (lo..=hi).contains(&mz);
 
     let Some((anchor_mz, anchor_int)) = best_within(ms1, precursor_mz, tol_da(precursor_mz)) else {
-        return Some(0.0);
+        return 0.0;
     };
     let mut envelope = if in_window(anchor_mz) {
         anchor_int as f64
@@ -59,7 +72,7 @@ pub fn precursor_purity(
             steps += 1;
         }
     }
-    Some((envelope / total).min(1.0) as f32)
+    envelope
 }
 
 fn best_within(peaks: &[(f64, f32)], target: f64, tol: f64) -> Option<(f64, f32)> {
@@ -81,6 +94,39 @@ fn best_within(peaks: &[(f64, f32)], target: f64, tol: f64) -> Option<(f64, f32)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::survey::Survey;
+
+    fn survey(rt: f64, peaks: &[(f64, f32)]) -> Option<Survey<'_>> {
+        Some(Survey {
+            rt,
+            peaks,
+            detection_limit: 0.0,
+        })
+    }
+
+    fn single(peaks: &[(f64, f32)]) -> Bracket<'_> {
+        Bracket {
+            rt: 0.0,
+            before: survey(0.0, peaks),
+            after: None,
+        }
+    }
+
+    #[test]
+    fn purity_is_interpolated_between_both_surveys() {
+        let before = [(500.0, 100.0f32), (500.2, 100.0)];
+        let after = [(500.0, 300.0f32), (500.2, 100.0)];
+        let mut bracket = Bracket {
+            rt: 15.0,
+            before: survey(10.0, &before),
+            after: survey(20.0, &after),
+        };
+        let p = precursor_purity(bracket, 500.0, None, 2, 0.4, 0.4, 10.0).unwrap();
+        assert!((p - 2.0 / 3.0).abs() < 1e-6, "{p}");
+        bracket.after = survey(20.0, &[]);
+        let p = precursor_purity(bracket, 500.0, None, 2, 0.4, 0.4, 10.0).unwrap();
+        assert!((p - 0.5).abs() < 1e-6, "{p}");
+    }
 
     #[test]
     fn pure_precursor_is_one() {
@@ -90,7 +136,7 @@ mod tests {
             (mz + ISOTOPE / 2.0, 500.0),
             (mz + ISOTOPE, 150.0),
         ];
-        let p = precursor_purity(&ms1, mz, None, 2, 0.7, 0.7, 10.0).unwrap();
+        let p = precursor_purity(single(&ms1), mz, None, 2, 0.7, 0.7, 10.0).unwrap();
         assert!((p - 1.0).abs() < 1e-6, "{p}");
     }
 
@@ -102,17 +148,20 @@ mod tests {
             (mz, 1000.0),
             (mz + ISOTOPE / 2.0, 500.0),
         ];
-        let p = precursor_purity(&ms1, mz, None, 2, 0.7, 0.7, 10.0).unwrap();
+        let p = precursor_purity(single(&ms1), mz, None, 2, 0.7, 0.7, 10.0).unwrap();
         assert!((p - 0.6).abs() < 1e-6, "{p}");
     }
 
     #[test]
     fn missing_precursor_peak_is_zero_and_empty_window_is_none() {
         let ms1 = vec![(400.0, 10.0f32), (600.0, 10.0)];
-        assert_eq!(precursor_purity(&ms1, 500.0, None, 2, 0.7, 0.7, 10.0), None);
+        assert_eq!(
+            precursor_purity(single(&ms1), 500.0, None, 2, 0.7, 0.7, 10.0),
+            None
+        );
         let ms1 = vec![(500.3, 10.0f32)];
         assert_eq!(
-            precursor_purity(&ms1, 500.0, None, 2, 0.7, 0.7, 10.0),
+            precursor_purity(single(&ms1), 500.0, None, 2, 0.7, 0.7, 10.0),
             Some(0.0)
         );
     }
@@ -125,7 +174,7 @@ mod tests {
             (mz + 2.0 * ISOTOPE / 2.0, 50.0),
             (mz + 0.9, 50.0),
         ];
-        let p = precursor_purity(&ms1, mz, None, 2, 1.5, 1.5, 10.0).unwrap();
+        let p = precursor_purity(single(&ms1), mz, None, 2, 1.5, 1.5, 10.0).unwrap();
         assert!((p - 0.75).abs() < 1e-6, "{p}");
     }
 
@@ -137,9 +186,9 @@ mod tests {
             (650.95, 1.0e6),
             (651.33, 0.6e6),
         ];
-        let p = precursor_purity(&ms1, 650.33, Some(650.83), 2, 0.35, 0.35, 10.0).unwrap();
+        let p = precursor_purity(single(&ms1), 650.33, Some(650.83), 2, 0.35, 0.35, 10.0).unwrap();
         assert!((p - 1.1 / 2.1).abs() < 1e-3, "{p}");
-        let p = precursor_purity(&ms1, 650.33, None, 2, 0.35, 0.35, 10.0).unwrap();
+        let p = precursor_purity(single(&ms1), 650.33, None, 2, 0.35, 0.35, 10.0).unwrap();
         assert!((p - 1.0).abs() < 1e-6, "{p}");
     }
 
@@ -151,8 +200,8 @@ mod tests {
             (mz, 1000.0),
             (mz + ISOTOPE / 2.0, 500.0),
         ];
-        let with = precursor_purity(&ms1, mz, Some(mz), 2, 0.7, 0.7, 10.0);
-        let without = precursor_purity(&ms1, mz, None, 2, 0.7, 0.7, 10.0);
+        let with = precursor_purity(single(&ms1), mz, Some(mz), 2, 0.7, 0.7, 10.0);
+        let without = precursor_purity(single(&ms1), mz, None, 2, 0.7, 0.7, 10.0);
         assert_eq!(with, without);
     }
 }

@@ -1,5 +1,5 @@
 {
- "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), --tmt-unmix on at e55f760e (2026-12-30, 16 threads, --predict rt,ms2, five decoy seeds; AMD EPYC 9555, 128 logical cores, 755 GiB RAM, RHEL 9.8, shared node, not the reference VM; per search 3.8-4.2 s wall, 29-31 s CPU, 0.9-1.0 GB peak RSS; command in docs/benchmarks/reproduce.md), TMT match between runs at c8b1982d (2026-12-28).",
+ "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), --tmt-unmix on at 22c5b612 (2026-12-30, 16 threads, --predict rt,ms2, five decoy seeds; AMD EPYC 9555, 128 logical cores, 755 GiB RAM, RHEL 9.8, shared node, not the reference VM; per search 3.9-4.0 s wall, 30-31 s CPU, 0.9-1.0 GB peak RSS; command in docs/benchmarks/reproduce.md), TMT match between runs at c8b1982d (2026-12-28).",
  "summary": {
   "header": [
    "data",
@@ -203,7 +203,7 @@
    [
     "TMT knockout, PXD017803 hrMS2",
     "interference (lower is better)",
-    "0.192 (later searches with predicted spectra: 0.194–0.202, with `--tmt-unmix on` 0.004–0.005)",
+    "0.192 (later searches with predicted spectra: 0.184–0.187, with `--tmt-unmix on` 0.002–0.003)",
     "0.156¹",
     "",
     "🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on`",

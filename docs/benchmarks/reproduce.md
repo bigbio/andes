@@ -471,7 +471,7 @@ andes --spectrum Fig2_m23145_SPSms3.raw --database yeast.fasta \
       --tmt tmt16 --tmt-level 3 --tmt-correction tmtpro16.txt --output-tsv sps.tsv
 ```
 
-The unmixed hrMS2 values (`e55f760e`, 2026-12-30) use both hrMS2 files, predicted spectra and five decoy
+The unmixed hrMS2 values (`22c5b612`, 2026-12-30) use both hrMS2 files, predicted spectra and five decoy
 seeds. The measured and the `unmix_` channels of one `hr.tmt.parquet` give the values without and with
 unmixing.
 

@@ -28,7 +28,8 @@ leaderboard. Each page gives the date and the andes commit behind each row.
 Builds: identification counts and error rates and the ProteoBench rows `42142e22` (2026-12-27);
 identification time and memory `2051616b` (2026-10-23; timsTOF and UPS1 `2ee76dd6`, 2026-11-07/09);
 other label-free quantification `09e1c00d` (2026-11-05), glycopeptide LFQ `0f036477` (2026-11-11), TMT
-`0cfa03cc`, TMT match between runs `c8b1982d` (2026-12-28); Percolator 3.7.1 `-Y`.
+`0cfa03cc`, TMT with `--tmt-unmix on` `22c5b612` (2026-12-30), TMT match between runs `c8b1982d`
+(2026-12-28); Percolator 3.7.1 `-Y`.
 
 One row per metric, andes against each tool on the same data. Verdicts: 🟢 well ahead / ahead ·
 🟡 on par · 🔴 behind / well behind · ⚪ not compared; for error control 🟢 on target · 🟡 near
@@ -61,7 +62,7 @@ match-between-runs rows).
 
 The glyco row has no glycan-level error rate behind it: the decoys are peptide decoys only.
 
-**Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`, TMT match between runs at `c8b1982d`; DE counts are the common-tested
+**Quantification** (ProteoBench at `42142e22`, other label-free rows at `09e1c00d`, TMT at `0cfa03cc`, `--tmt-unmix on` at `22c5b612`, TMT match between runs at `c8b1982d`; DE counts are the common-tested
 family, sign-aware, MBR on)
 
 <!-- BEGIN generated: quantification-summary (docs/benchmarks/render.py) -->
@@ -87,7 +88,7 @@ family, sign-aware, MBR on)
 | Blank run, PXD016921 | rows identified in the blank | 0 on main of 2026-11-09, after #333 `e841aae0` (85 at `09e1c00d`) | 20¹ | 8¹ | 🟢 well ahead of MaxQuant · 🟡 on par with FragPipe | counts below 10 are on par; see the blank-run notes |
 | Blank run, PXD016921 | rows transferred into the blank | 0, not attempted | 85¹ unfiltered (9 at `Match q-value ≤ 0.01`) | 0, not scored | ⚪ not tested | andes and FragPipe make no transfer decision |
 | Glycopeptide LFQ, PXD005553 (5 fractions, `0f036477`) | matrix fill, identified-only → +MBR | 58.6% → 85.1% (held-out 10%: 83.7% → 84.7%; the MBR scorer is trained on these fractions) | | | ⚪ not compared | no other tool run |
-| TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (0.000 with `--tmt-unmix on`) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
+| TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (later searches with predicted spectra: 0.184–0.187, with `--tmt-unmix on` 0.002–0.003) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
 | TMT known ratios, PXD007683 | PSMs | 149,121 | 97,107¹ | | 🟢 well ahead | +54% |
 | TMT known ratios, PXD007683 | protein ratio error | 0.213 | 0.159¹ | | 🔴 behind | 1.3x on A/C |
 | TMT match between runs, PXD014750 | excess wrong-value rate of transfers | +0.15 and +0.17 points | +1.53 | | 🟡 on par with both | two entrapment databases; 95% intervals: andes −0.53 to +1.01 and −0.73 to +1.26, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |

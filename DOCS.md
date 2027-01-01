@@ -3640,10 +3640,12 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   precursor window absorbs. Below 8.8 ppm (three deuterated tags on a 1000 Da peptide) andes
   warns that the deuterated channels' precursors can fall outside `--precursor-tol`.
 * **Precursor purity.** The share of the MS1 isolation window's ion current that belongs to the
-  precursor's isotope envelope, from the MS2's survey scan — the scan its precursor references
-  (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number`), else the last MS1 before it at
-  the same FAIMS compensation voltage, else the last MS1 before it. (On FAIMS runs the last MS1 in
-  time is usually a survey scan at another voltage, which does not contain the precursor.) The most intense peak
+  precursor's isotope envelope, in the last survey scan at or before the MS2 scan and the first one
+  after it, both at its FAIMS compensation voltage. The ion currents of the two are interpolated
+  linearly to the time of the MS2 scan; when only one of them exists it counts alone. The
+  scan the precursor references (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number`) is not
+  used: an instrument that picks its precursors while it records the next survey scan names one that
+  is older than the last survey scan before the MS2 scan. In each survey scan the most intense peak
   within 10 ppm of the precursor m/z anchors a ¹³C isotope ladder (10 ppm per step, both
   directions); the isotopes that fall inside the strict isolation window count as envelope. The
   window is centred on the isolation target m/z (mzML `isolation window target m/z`), not on the
@@ -3652,10 +3654,11 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   target is the isolated m/z of the scan filter, and the window is moved by the filter's isolation
   offset when it has one.
   Without a recorded target the window is centred on the precursor m/z. This is the ladder of OpenMS's precursor
-  purity without its fuzzy window border and next-scan interpolation, and with ¹³C
-  spacing and a two-sided nearest-peak match (stepping by the neutron mass misses the upper
-  isotopes). Reported per PSM. Needs the isolation window offsets in the file, and is not
-  computed under `--chimeric`.
+  purity without its fuzzy window border, and with ¹³C spacing and a two-sided nearest-peak match
+  (stepping by the neutron mass misses the upper isotopes). OpenMS can also weigh the two survey
+  scans by their time (after Savitski et al., *Anal Chem* 2011, doi:10.1021/ac201760x); it
+  interpolates the two purities, andes the ion currents. Reported per PSM. Needs the scan's time and
+  the isolation window offsets in the file, and is not computed under `--chimeric`.
 * **Signal-to-noise.** Orbitrap reporter scans carry the instrument's noise estimate: per
   centroid in a Thermo `.raw`, and as the `sampled noise m/z array` / `sampled noise intensity
   array` of an mzML converted with noise data (ThermoRawFileParser's noise-array option). The noise at each
@@ -3704,17 +3707,23 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   centroid density within ±5 Th × the window width). Per run, a robust non-negative regression
   explains each scan's summed reporter intensity by the precursor's share of the MS2 peptide ion
   current (one yield per charge class: ≤ 2, 3, ≥ 4), the co-isolated share and the hidden ion
-  current. The coefficients are the run's scale factors; no ground truth or reference channel is
-  used. A scan's `interference` is the predicted reporter share that is not the precursor's
-  (capped at 0.8), and `unmix_<channel>` = intensity − λ × interference × summed intensity × the
-  run's mean channel profile (floored at 0), with the strength λ in 0..1: 1 for `on`, learned per
-  run for `auto`. A run with fewer than 100 modelled scans gets empty `unmix_` cells and a WARN.
-  The existing channel columns are unchanged in every mode; they stay the quantification
-  columns of the QPX feature table (`intensities`), with the unmixed values alongside as the
-  `unmixed` additional intensity. Removing interference decompresses ratios at the price of a
-  higher CV (the remaining signal is smaller and keeps its noise); λ sets that trade per run.
-  SPS-MS3 reporters (`--tmt-level 3`) are not modelled: their `interference` is measured (above)
-  and they have no `unmix_` columns.
+  current. It starts close to the coefficients with the least sum of absolute deviations over all scans
+  (50 rounds of reweighting, [Schlossmacher, *J Am Stat Assoc* 1973](https://doi.org/10.1080/01621459.1973.10481436)),
+  each deviation relative to the scan's peptide ion current × the median reporter yield of its charge
+  class. A few very bright or empty scans have little influence on this start, which lowers the risk
+  that a rare charge class or the scans with co-isolated signal are rejected as outliers. The fit then
+  leaves out the outliers in eight rounds, measuring how far a scan is off as the logarithm of observed over predicted, so
+  scans with almost no reporter signal (a wrong or an unlabelled match) do not pull the yields to
+  zero. The coefficients are the run's scale factors; no ground truth or reference channel is used. A scan's
+  `interference` is the predicted reporter share that is not the precursor's (capped at 0.8), and
+  `unmix_<channel>` = intensity − λ × interference × summed intensity × the run's mean channel
+  profile (floored at 0), with the strength λ in 0..1: 1 for `on`, learned per run for `auto`. A run
+  with fewer than 100 modelled scans gets empty `unmix_` cells and a WARN. The existing channel
+  columns are unchanged in every mode; they stay the quantification columns of the QPX feature table
+  (`intensities`), with the unmixed values alongside as the `unmixed` additional intensity. Removing
+  interference decompresses ratios at the price of a higher CV (the remaining signal is smaller and
+  keeps its noise); λ sets that trade per run. SPS-MS3 reporters (`--tmt-level 3`) are not modelled:
+  their `interference` is measured (above) and they have no `unmix_` columns.
   *Learned strength.* A scan's sum-normalised profile is (1 − λe)·t + λe·b: its protein's clean
   profile t plus the run's mean profile b in proportion to the estimated interference e. Within
   each protein (scans whose PSM maps to one protein, proteins with at least two), t is estimated

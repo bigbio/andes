@@ -41,10 +41,10 @@ pub(crate) use labels::LabelSettings;
 pub(crate) use lfq::faims_groups;
 use lfq::{competition_pairs, group_of, lfq_target, max_apex_of, quantify_targets};
 use ms1::Ms1Cache;
-pub(crate) use scans::{check_unique_stems, check_unique_xl_stems, run_stem};
 use scans::{
-    covers_reporters, foreign_signal, isolation_window_record, median_f32, native_id, survey_scan,
+    bracket, covers_reporters, foreign_signal, isolation_window_record, median_f32, native_id,
 };
+pub(crate) use scans::{check_unique_stems, check_unique_xl_stems, run_stem};
 pub(crate) use settings::{label_spec, QuantSettings};
 
 const PURITY_ISOTOPE_PPM: f64 = 10.0;
@@ -487,10 +487,8 @@ impl RunView<'_> {
 
     /// The purity of a precursor of `charge` at `mz` in the scan's isolation window.
     fn purity(&self, spec: &Spectrum, mz: f64, charge: u8) -> Option<f32> {
-        let ms1 = self.ms1?;
-        let survey = survey_scan(ms1, self.context(spec), spec.rt_seconds?)?;
         quant::precursor_purity(
-            ms1.peaks(survey),
+            bracket(self.ms1?, self.context(spec), spec.rt_seconds?),
             mz,
             spec.isolation_target_mz,
             charge,

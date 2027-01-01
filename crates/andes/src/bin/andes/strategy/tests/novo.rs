@@ -127,6 +127,9 @@ fn the_candidate_database_holds_one_entry_per_sequence() {
         ">sp|novo_0|novo_0 de novo candidate\nPEPTLDEK\n\
          >sp|novo_1|novo_1 de novo candidate\nACDMK\n"
     );
+    let named = |line: &str| line[1..].split(' ').next().is_some_and(is_candidate);
+    assert!(text.lines().filter(|l| l.starts_with('>')).all(named));
+    assert!(!is_candidate("sp|P1|NOVO_HUMAN"));
 }
 
 #[test]

@@ -1220,7 +1220,8 @@ filtered PSM table, the protein groups and, with `--add-entrapment`, the entrapm
 (`<stem>.entrapment.parquet` and the combined summary) are of the combined PSMs; their `score` is
 minus the rank in the combined order, and the entrapment ratio is that of the main stage's digest.
 The filtered table then ends with a column `Stage`: a `PSMId` is unique only within its stage, so
-join it to a stage's PIN by both.
+join it to a stage's PIN by both. De novo candidates that name no protein of the database, and
+their decoys, take no part in the protein groups.
 The other outputs of the run (TSV, Parquet, quantification) come from the main stage alone. With a `tune`
 stage, the widen stages are the two of the `advanced` preset and the sample decides which of
 them run. When the sample keeps no widen stage, or cannot be scored, the run is the main stage

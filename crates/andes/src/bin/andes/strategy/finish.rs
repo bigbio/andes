@@ -111,7 +111,8 @@ pub(super) fn write_run_outputs(
         .map(|p| p.accession.as_str())
         .collect();
     let mut psms = combined_psms(stages, kept);
-    let unassigned = split_unassigned(&mut psms, &known);
+    let affixes = (index.decoy_prefix.as_str(), index.decoy_suffix.as_deref());
+    let unassigned = split_unassigned(&mut psms, &known, affixes);
     let accepted = |id: &str| {
         psms.targets
             .get(id)
@@ -511,13 +512,23 @@ fn names_a_known_protein(proteins: &str, known: &HashSet<&str>) -> bool {
         .any(|a| known.contains(a))
 }
 
-/// Takes the target PSMs that name no protein of the run's database out of `psms`, so that
-/// inference sees only rows it can place. An unknown accession is its own protein family to the
-/// inference, so leaving them in would turn each de novo candidate into a protein group.
+/// Takes the target PSMs that name no protein of the run's database out of `psms` and returns them,
+/// so that inference sees only rows it can place. An unknown accession is its own protein family to
+/// the inference, so leaving them in would turn each de novo candidate into a protein group. The
+/// decoys of those candidates go with them: a decoy without its target wins its family unopposed
+/// and would count as a false protein of the database. `affixes` are the decoy prefix and suffix
+/// of the run's accessions.
 fn split_unassigned(
     psms: &mut CombinedPsms,
     known: &HashSet<&str>,
+    (prefix, suffix): (&str, Option<&str>),
 ) -> HashMap<String, PercolatorPsm> {
+    psms.decoys.retain(|_, p| {
+        !p.proteins
+            .split(';')
+            .map(|a| search::decoy::target_accession(a, prefix, suffix))
+            .all(|a| super::novo::is_candidate(a) && !known.contains(a))
+    });
     let outside: Vec<String> = psms
         .targets
         .iter()

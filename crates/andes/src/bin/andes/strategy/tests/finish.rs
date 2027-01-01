@@ -4,6 +4,7 @@ use clap::Parser;
 
 use crate::strategy::arms::{combine, ArmRow};
 use crate::strategy::combine::{add_stage, row_sets, write_combined, RowPsm};
+use crate::strategy::novo::candidate_accession;
 
 #[derive(Parser)]
 struct Args {
@@ -374,7 +375,7 @@ fn one_known_accession_is_protein_evidence() {
     let known: HashSet<&str> = ["sp|P1|A", "sp|P2|B"].into_iter().collect();
     assert!(names_a_known_protein("sp|P1|A", &known));
     assert!(names_a_known_protein("tr|X9|Z;sp|P2|B", &known));
-    assert!(!names_a_known_protein("novo_000123", &known));
+    assert!(!names_a_known_protein(&candidate_accession(123), &known));
     assert!(!names_a_known_protein("", &known));
     assert!(
         !names_a_known_protein(";;", &known),
@@ -395,11 +396,11 @@ fn a_candidate_that_names_no_protein_is_held_out_of_inference() {
             ),
             (
                 row(1, 0.001, true, "K.SEQUENCE.R"),
-                psm("nv0", "novo_000001", 3.0),
+                psm("nv0", &candidate_accession(1), 3.0),
             ),
             (
                 row(2, 0.001, true, "K.BOTHWAYS.R"),
-                psm("mx0", "novo_000002;sp|P2|B", 3.0),
+                psm("mx0", &format!("{};sp|P2|B", candidate_accession(2)), 3.0),
             ),
         ],
     )];
@@ -419,7 +420,7 @@ fn a_candidate_that_names_no_protein_is_held_out_of_inference() {
     };
     let mut psms = combined_psms(&stages, &kept);
     let known: HashSet<&str> = ["sp|P1|A", "sp|P2|B"].into_iter().collect();
-    let unassigned = split_unassigned(&mut psms, &known);
+    let unassigned = split_unassigned(&mut psms, &known, ("XXX", None));
     assert_eq!(unassigned.len(), 1, "only the candidate with no protein");
     assert!(unassigned.contains_key("novo\tnv0"));
     assert!(psms.targets.contains_key("novo\tdb0"));
@@ -430,6 +431,43 @@ fn a_candidate_that_names_no_protein_is_held_out_of_inference() {
     assert!(
         psms.stage_of.contains_key("novo\tnv0"),
         "the stage of a held-out PSM is still known, so the run can say where they came from"
+    );
+}
+
+/// A de novo candidate without a protein is held out of inference with its decoys: a decoy without
+/// its target would win its family unopposed and count as a false protein of the database.
+#[test]
+fn a_decoy_of_a_candidate_that_names_no_protein_is_held_out_of_inference() {
+    let stages = vec![stage(
+        "novo",
+        vec![
+            (row(0, 0.1, false, "K.A.R"), psm("db", "XXX_sp|P1|A", 3.0)),
+            (
+                row(1, 0.1, false, "K.C.R"),
+                psm("nv", &format!("XXX_{}", candidate_accession(1)), 3.0),
+            ),
+            (
+                row(2, 0.1, false, "K.D.R"),
+                psm(
+                    "mx",
+                    &format!("XXX_{};XXX_sp|P2|B", candidate_accession(2)),
+                    3.0,
+                ),
+            ),
+            (row(3, 0.1, false, "K.E.R"), psm("un", "other_P3", 3.0)),
+        ],
+    )];
+    let (kept, _) = combine(&row_sets(&stages), 1.0);
+    let mut psms = combined_psms(&stages, &Combined { kept, accepted: 0 });
+    let known: HashSet<&str> = ["sp|P1|A", "sp|P2|B"].into_iter().collect();
+    let unassigned = split_unassigned(&mut psms, &known, ("XXX", None));
+    assert!(unassigned.is_empty(), "decoys are not reported as PSMs");
+    let mut left: Vec<&str> = psms.decoys.keys().map(String::as_str).collect();
+    left.sort_unstable();
+    assert_eq!(
+        left,
+        ["novo\tdb", "novo\tmx", "novo\tun"],
+        "a decoy the run cannot pair still counts"
     );
 }
 

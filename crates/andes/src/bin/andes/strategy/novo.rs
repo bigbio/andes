@@ -403,6 +403,19 @@ fn one(
     Ok(out)
 }
 
+/// The accession of the entry that [`write_database`] gives the candidate `n`.
+pub(crate) fn candidate_accession(n: usize) -> String {
+    format!("sp|{PROTEIN}_{n}|{PROTEIN}_{n}")
+}
+
+/// Whether `accession` is one that [`candidate_accession`] gives.
+pub(crate) fn is_candidate(accession: &str) -> bool {
+    accession
+        .strip_prefix("sp|")
+        .and_then(|a| a.strip_prefix(PROTEIN))
+        .is_some_and(|a| a.starts_with('_'))
+}
+
 /// Writes the candidate sequences as a FASTA at `path`, one entry each, and returns how many were
 /// written. The entries are named in the order the decoder proposed them, so a rerun of the same
 /// spectra writes the same file.
@@ -410,7 +423,7 @@ pub(crate) fn write_database(path: &Path, sequences: &[String]) -> Result<usize,
     let cannot = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     let mut out = BufWriter::new(std::fs::File::create(path).map_err(cannot)?);
     for (n, sequence) in sequences.iter().enumerate() {
-        writeln!(out, ">sp|{PROTEIN}_{n}|{PROTEIN}_{n} de novo candidate").map_err(cannot)?;
+        writeln!(out, ">{} de novo candidate", candidate_accession(n)).map_err(cannot)?;
         writeln!(out, "{sequence}").map_err(cannot)?;
     }
     out.flush().map_err(cannot)?;

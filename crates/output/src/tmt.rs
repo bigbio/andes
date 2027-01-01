@@ -10,7 +10,9 @@
 //! - `psm_q_value`, `psm_pep`, `psm_score`: the pooled rescoring of every run;
 //! - the reporters: `<prefix>_<channel>` (corrected when the runs were corrected),
 //!   `raw_<prefix>_<channel>` (with correction), `reporter_intensity_sum`, `reporter_sn_sum`,
-//!   `sn_<prefix>_<channel>`, and with unmixing `interference` and `unmix_<prefix>_<channel>`;
+//!   `sn_<prefix>_<channel>`, and with unmixing `unmix_<prefix>_<channel>`;
+//! - `interference`: the share of the reporter signal that is not the peptide's, modelled for an
+//!   MS2 scan, measured among the isolated fragments for an MS3 scan;
 //! - `purity`: the precursor's share of the isolation window in the MS1 scan;
 //! - `explained_ion_current`: the intensity of the peaks that fit the peptide's fragments over that
 //!   of the MS2 scan; a peak that fits two counts twice, so the value can exceed 1;
@@ -36,7 +38,7 @@ use crate::versioned::{read_table, ReadTable, TableVersion, TableWriter, BATCH_R
 
 const TABLE: TableVersion = TableVersion {
     key: "andes.tmt_study.schema",
-    version: "2.1",
+    version: "2.2",
     major: 2,
     what: "isobaric study table",
 };
@@ -152,8 +154,8 @@ fn schema(l: TmtStudyLayout) -> Schema {
     ));
     f.push(Field::new("reporter_sn_sum", DataType::Float32, true));
     f.extend(block("sn_", true));
+    f.push(Field::new("interference", DataType::Float32, true));
     if l.unmixed {
-        f.push(Field::new("interference", DataType::Float32, true));
         f.extend(block("unmix_", true));
     }
     f.extend([
@@ -350,8 +352,8 @@ impl TmtStudyWriter {
         cols.push(Arc::new(sum.finish()));
         cols.push(Arc::new(sn_sum.finish()));
         cols.extend(fin(&mut sn));
+        cols.push(Arc::new(interference.finish()));
         if self.layout.unmixed {
-            cols.push(Arc::new(interference.finish()));
             cols.extend(fin(&mut unmix));
         }
         cols.push(Arc::new(pg.finish()));

@@ -166,7 +166,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--tmt-level` (advanced) | count | *(3 for SPS-MS3 data, else 2)* | `2 or 3` | MS level of the reporter ions: 2 (the identified MS2) or 3 (its SPS-MS3 scan) [default: 3 for SPS-MS3 data, else 2] 3 is the default when the MS2 is low-resolution, cannot separate the plex's channels and the MS3 scans carry reporters. MS3 needs mzML or .raw (a .d has no MS3 scans). | — |
 | `--tmt-tol` (advanced) | ppm or Da | *(20ppm (10ppm for tmt32/tmt35), 0.3da on ion-trap MS2)* | `> 0, VALUE+unit, e.g. 20ppm or 0.003da` | Reporter-ion m/z tolerance, e.g. 20ppm or 0.003da [default: 20ppm (10ppm for tmt32/tmt35), 0.3da on ion-trap MS2] 20 ppm (10 ppm for tmt32 and tmt35) applies to high-resolution MS2 and to --tmt-level 3, whose reporters are read in the Orbitrap. A window reaching half the spacing of the kit's closest channels is refused. | — |
 | `--tmt-correction` (advanced) | path | *(off)* | — | Isotope impurity matrix of the kit lot, in quantms text form [default: no correction] One line per channel with the -2/-1/+1/+2 percentages (eight columns for TMTpro 16/18). Corrected intensities are solved by non-negative least squares; the raw values are kept alongside. Not for tmt32 and tmt35. | — |
-| `--tmt-unmix` (advanced) | — | `auto` | `auto \| off \| on` | Remove the co-isolation interference of high-resolution MS2 reporters Writes the reporter intensities with the interference removed as an extra unmix_ channel block and an interference column in tmt.parquet (the other columns are unchanged). A per-run regression explains each scan's summed reporter signal by the precursor's, the co-isolated ions' and the sub-threshold ion current in the isolation window of the bordering MS1 scans; the interference is removed with the run's mean reporter profile. The auto strength is the one under which a protein's interference-heavy PSMs best agree with its clean PSMs (in the tmt.parquet metadata). auto and on apply to --tmt-level 2 only; on needs --tmt. | — |
+| `--tmt-unmix` (advanced) | — | `auto` | `auto \| off \| on` | Remove the co-isolation interference of high-resolution MS2 reporters Writes the reporter intensities with the interference removed as an extra unmix_ channel block of tmt.parquet and the estimate in its interference column (the other columns are unchanged; with --tmt-level 3 that column is measured in the fragment windows instead). A per-run regression explains each scan's summed reporter signal by the precursor's, the co-isolated ions' and the sub-threshold ion current in the isolation window of the bordering MS1 scans; the interference is removed with the run's mean reporter profile. The auto strength is the one under which a protein's interference-heavy PSMs best agree with its clean PSMs (in the tmt.parquet metadata). auto and on apply to --tmt-level 2 only; on needs --tmt. | — |
 | `--mbr-wrong-log2` (advanced) | number | `0.5` | `> 0` | With --tmt --mbr: RMS log2 deviation from its reference scan above which a transferred profile counts as wrong The definition of an error used to learn the transfer risk, not an acceptance threshold. | — |
 
 ### Label-free
@@ -1715,7 +1715,7 @@ See [§7](#7-isobaric-labeling) for the search (label as a fixed mod, TMT model)
 | `--tmt-level` | `2\|3` | auto | Reporter scan: the identified MS2, or the SPS-MS3 whose precursor references it (mzML `<precursor spectrumRef>`, `.raw` `Master Scan Number` trailer). When not given: `3` if the MS2 is low-resolution, cannot separate the plex's channels and the MS3 scans carry reporters (SPS-MS3), else `2`; the log says when it picks `3`. High-resolution MS2 is always read by default: when such a run has reporters in its MS3 scans too, a warning asks for `--tmt-level 3`. |
 | `--tmt-tol` | tolerance | `20ppm` (`10ppm` for `tmt32`/`tmt35`) for high-res MS2 and for `--tmt-level 3`; `0.3da` for ion-trap MS2 | Most intense centroid within this window of each reporter m/z. A window that reaches half the spacing of the kit's closest channels (6.3 mDa for the TMT 10/11/16/18-plex N/C pairs, 2.9 mDa for the TMTpro 32/35-plex deuterated channels, so at most 10.8 ppm) is refused, so ion-trap MS2 cannot quantify those kits at `--tmt-level 2`. |
 | `--tmt-correction` | path | *(none)* | Isotope impurity sheet of the kit lot (§10); corrected intensities by NNLS, raw kept alongside. Refused for `tmt32`/`tmt35`. |
-| `--tmt-unmix` | `auto`\|`off`\|`on` | `auto` | Estimate each MS2 scan's co-isolation interference and write the reporter intensities with it removed (`interference` and an `unmix_` channel block in `tmt.parquet`; `unmixed` in the quantms feature parquet). `on` removes all of the estimate; `auto` scales it by a strength learned per run; `off` writes nothing. `auto` and `on` apply to high-resolution MS2 reporters only; `auto` does nothing without `--tmt`, on low-resolution MS2 or at `--tmt-level 3`, where `on` is refused. |
+| `--tmt-unmix` | `auto`\|`off`\|`on` | `auto` | Estimate each MS2 scan's co-isolation interference and write the reporter intensities with it removed (the `interference` column and an `unmix_` channel block in `tmt.parquet`; `unmixed` in the quantms feature parquet). `on` removes all of the estimate; `auto` scales it by a strength learned per run; `off` estimates nothing and leaves `interference` empty. `auto` and `on` apply to high-resolution MS2 reporters only; `auto` does nothing without `--tmt`, on low-resolution MS2 or at `--tmt-level 3`, where `on` is refused and `interference` is measured in the fragment windows whatever the mode. |
 | `--lfq` | flag | off | Label-free MS1 quantification of the confident precursors (§10). Writes `<stem>.lfq.parquet`. mzML / `.raw` with high-resolution MS1; the MS2 may be ion-trap. |
 | `--quant-dir` | dir | *(none)* | Per input file writes `<stem>.ms1.parquet` (the run's MS1 scans, every FAIMS voltage), `<stem>.ms2.parquet` (every MS2 scan reduced to its 100 most intense centroids, with its precursor and isolation window) and `<stem>.quant.parquet` (every rank-1 PSM and, with `--rescore`, the PSM that Percolator kept of each spectrum when it is not the rank-1 one; targets and decoys, no FDR filter; `spec_id` is the PIN SpecId, `search_score` the PIN `RawScore`) for the multi-run quantification stages. Implies MS1 capture; same inputs as `--lfq`. Two inputs with the same stem, or an input without MS1 scans, are an error. Other outputs are unchanged. With `--dia` and no other quantification flag it writes none of these three tables, only the study tables under `dia_pass2/`. |
 | `--lfq-tol` | tolerance | `10ppm` | MS1 tolerance of the isotope chromatograms, and of the `--mbr` template fit (ppm only there). |
@@ -2973,8 +2973,8 @@ the fused strong score Percolator weights most; historically `StrongScore`; it a
 | 22 | `longest_y` | int | [0, peplen−1] | Longest contiguous matched y-ion run. |
 | 23 | `longest_y_pct` | float | [0, 1] | `longest_y / peplen`. |
 | 24 | `ExplainedIonCurrentRatio` | float | [0, ∞) | Intensity of the peaks nearest to the prefix and suffix ions of the scoring model (neutral losses included) / intensity of the MS2 spectrum left after its peak filter. A peak that fits two ions counts twice, so the value can exceed 1. |
-| 25 | `NTermIonCurrentRatio` | float | [0, 1] | Matched b-ion intensity / total MS2 ion current. |
-| 26 | `CTermIonCurrentRatio` | float | [0, 1] | Matched y-ion intensity / total MS2 ion current. |
+| 25 | `NTermIonCurrentRatio` | float | [0, ∞) | The part of `ExplainedIonCurrentRatio` from prefix ions. |
+| 26 | `CTermIonCurrentRatio` | float | [0, ∞) | The part of `ExplainedIonCurrentRatio` from suffix ions. |
 | 27 | `MS2IonCurrent` | float | ≥0 | Sum of all MS2 peak intensities (not log-scaled). |
 | 28 | `IsolationWindowEfficiency` | float | 0.0 | Always `0.0`. |
 | 29 | `MeanErrorTop7` | float | ≥0 | Mean absolute ppm error, top-7 matched ions. |
@@ -3192,17 +3192,17 @@ andes --spectrum spectra.mzML --database db.fasta \
 Written next to the PIN (or next to `--output-tsv`/`--output-parquet` under `--rescore` without
 `--output-pin`), see §10 for the methods. The quantification tables are Parquet (ZSTD) with typed
 columns: missing values are null, `proteins` is `;`-joined, retention times are in seconds. Each
-file carries its schema version in the key-value metadata: `andes.tmt.schema` `2.2` (`2.3` when the
+file carries its schema version in the key-value metadata: `andes.tmt.schema` `2.4` (`2.5` when the
 table holds MBR rows), `andes.lfq.schema` `1.0`, `andes.mbr.schema` `1.3` and
 `andes.mbr_validation.schema` `1.3`. A new major version marks an incompatible layout, a new minor
-version only adds columns (2.2 added `explained_ion_current`). `andes.tmt.schema` 1.x has the columns `quant_gate_passed` and
+version only adds columns (2.2 added `explained_ion_current`, 2.4 `interference` in every table). `andes.tmt.schema` 1.x has the columns `quant_gate_passed` and
 `quant_weight`, which 2.0 no longer has; andes refuses to read a table of another major version, so
 search the runs of a 1.x table again before joining them into a study. Read the tables with
 `pandas.read_parquet` or `pyarrow.parquet.read_table`.
 
 | File | Rows | Columns |
 |---|---|---|
-| `<stem>.tmt.parquet` | one per PSM with reporter ions (`psm_q_value`: the q-value within the PSM's run and search rank, [Rescoring](#rescoring--fdr-filtering)), whatever its purity and signal-to-noise | `filename scannr spec_id quant_scan quant_ms_level rt peptide charge proteins is_decoy psm_q_value psm_pep purity explained_ion_current`, then one `tmt_<channel>` (or `itraq_<channel>`) per channel (float32, corrected when a correction matrix was applied), then `raw_<...>` when one was, then `reporter_intensity_sum reporter_sn_sum`, then one `sn_<prefix>_<channel>` per channel (null without noise values), then, unless `--tmt-unmix off`, `interference` and one `unmix_<prefix>_<channel>` per channel (null for a scan the interference model could not cover; §10). Metadata `andes.tmt.plex` (kit), `andes.tmt.corrected`, `andes.tmt.unmix` (`off`, `on` or `auto`) and `andes.tmt.unmix_strength` (each run's λ) |
+| `<stem>.tmt.parquet` | one per PSM with reporter ions (`psm_q_value`: the q-value within the PSM's run and search rank, [Rescoring](#rescoring--fdr-filtering)), whatever its purity and signal-to-noise | `filename scannr spec_id quant_scan quant_ms_level rt peptide charge proteins is_decoy psm_q_value psm_pep purity explained_ion_current`, then one `tmt_<channel>` (or `itraq_<channel>`) per channel (float32, corrected when a correction matrix was applied), then `raw_<...>` when one was, then `reporter_intensity_sum reporter_sn_sum`, then one `sn_<prefix>_<channel>` per channel (null without noise values), then `interference` (null for a scan without an estimate; §10) and, unless `--tmt-unmix off`, one `unmix_<prefix>_<channel>` per channel (null for a scan the interference model could not cover; §10). Metadata `andes.tmt.plex` (kit), `andes.tmt.corrected`, `andes.tmt.unmix` (`off`, `on` or `auto`) and `andes.tmt.unmix_strength` (each run's λ) |
 | `<stem>.protein_groups.tsv` (`--rescore`) | one per target protein group, best score first | `protein_group lead accessions families peptides unique_peptides razor_peptides psms best_score protein_q subsumed` ([protein groups](#protein-groups-and-protein-fdr)) |
 | `<stem>.proteoforms.tsv` (`--rescore` with UniProt isoform, variant or chain entries) | one per family member with a target PSM at q ≤ `--psm-fdr` (a specific one for isoform, variant and chain entries) | `family member kind feature q_value evidence specific_peptides shared_peptides psms best_psm alternative_explanation source prior_tier`, then `quantity_<run or channel>` with `--lfq`/`--tmt` (§1a, proteoform table) |
 | `<stem>.lfq.parquet` | one per feature per run (all target features, with their q-value; `psm_q_value` is the q-value within the PSM's run and search rank) | `filename peptide charge proteins scannr spec_id psm_q_value calc_mz rt_anchor rt_apex rt_start rt_stop n_scans area apex_intensity isotope_areas cosine n_isotopes score decoy_score feature_q_value accepted`; `isotope_areas` is a list (monoisotope first); `accepted` is feature q ≤ `--quant-fdr` (0.05 when unset) and cosine ≥ `--lfq-min-cosine`. The per-run wide view is the `accepted` rows pivoted on (`peptide`, `charge`) × `filename` over `area` (the highest `score` if a run has two). Metadata `andes.lfq.runs` (input stems, newline-joined, including runs without features), `andes.lfq.feature_fdr`, `andes.lfq.min_cosine` |
@@ -3670,8 +3670,21 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   divided by that of the spectrum the search scored (without the precursor peaks, at most 20 peaks
   per 100 Th, reporter ions included). A peak that fits two ions counts twice, so a value can
   exceed 1; its order among the scans of a run tells more than its size.
-  Fragments of co-isolated peptides lower it, also when the survey scan does not show them, so on
-  MS3 reporters, which have no `interference`, it adds to the purity. A transferred scan has none.
+  Fragments of co-isolated peptides lower it, also when the survey scan does not show them. A
+  transferred scan has none.
+* **Interference of MS3 reporters** (`--tmt-level 3`). An SPS-MS3 scan takes its reporter ions from
+  the fragments isolated in up to ten m/z windows of the MS2 scan, which the file lists (the
+  `SPS Mass` entries and the isolation width of a Thermo `.raw`, the `isolationWindow` of each
+  precursor of an mzML). `interference` is the share of the MS2 signal inside those windows that no
+  labelled b or y ion of the peptide explains: u / (u + l), with l the summed intensity of the peaks
+  within the fragment tolerance of a b or y ion that carries the tag, or of its first two isotope
+  peaks, and u that of the peaks no b or y ion explains. A fragment without the tag yields no
+  reporter ions and counts in neither. Ions are singly and doubly charged, and triply for a
+  precursor of 4+ or more. The ions after a neutral loss that a modification declares (the
+  phosphate of a phosphopeptide) count like the ions themselves; losses of water and ammonia do
+  not and count as u. The value is empty when the file states no windows, leaves out the target or
+  the width of one, or they hold no signal; the log counts these scans. With real-time search the
+  instrument isolates fragments of the matched peptide, so the share is small there.
 * **Quantified PSMs.** With rescoring, the PSMs at `--psm-fdr` (and `--pep` when given), the
   rule of every identification output; without rescoring, every rank-1 target PSM.
 * **No filter on the quality of a scan.** Every quantified PSM is written with its reporter
@@ -3700,7 +3713,8 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   columns of the QPX feature table (`intensities`), with the unmixed values alongside as the
   `unmixed` additional intensity. Removing interference decompresses ratios at the price of a
   higher CV (the remaining signal is smaller and keeps its noise); λ sets that trade per run.
-  SPS-MS3 reporters (`--tmt-level 3`) are not modelled.
+  SPS-MS3 reporters (`--tmt-level 3`) are not modelled: their `interference` is measured (above)
+  and they have no `unmix_` columns.
   *Learned strength.* A scan's sum-normalised profile is (1 − λe)·t + λe·b: its protein's clean
   profile t plus the run's mean profile b in proportion to the estimated interference e. Within
   each protein (scans whose PSM maps to one protein, proteins with at least two), t is estimated
@@ -3761,7 +3775,7 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
   `characteristics[pooled sample]` is `pooled` or `SN=...` or `characteristics[biological
   replicate]` is `pooled`; `blank` when a `characteristics[...]` cell, or the last word of the
   source name, is `blank` or `empty`; otherwise `sample`.
-* **Output.** `<base>.tmt.parquet` (`andes.tmt_study.schema` 2.1): one row per (run, PSM) with
+* **Output.** `<base>.tmt.parquet` (`andes.tmt_study.schema` 2.2): one row per (run, PSM) with
   the run table's reporter columns (`tmt_<ch>`, `raw_`, `sn_`, `unmix_`) and the columns above.
   With `--output-parquet DIR`, `quantms.feature.parquet` (the rows in a group; m/z computed
   from the peptidoform, `observed_mz` equal to it) and `quantms.pg.parquet`.

@@ -133,7 +133,7 @@ pub struct LfqRow {
 
 const TMT_TABLE: TableVersion = TableVersion {
     key: "andes.tmt.schema",
-    version: "2.2",
+    version: "2.4",
     major: 2,
     what: "isobaric quantification table",
 };
@@ -232,8 +232,8 @@ fn tmt_schema(plex: Plex, corrected: bool, unmixed: bool, mbr: bool) -> Schema {
             true,
         ));
     }
+    fields.push(Field::new("interference", DataType::Float32, true));
     if unmixed {
-        fields.push(Field::new("interference", DataType::Float32, true));
         for c in plex.channels() {
             fields.push(Field::new(
                 format!("unmix_{prefix}_{}", c.name),
@@ -380,8 +380,8 @@ fn tmt_batch(
     cols.push(Arc::new(sum.finish()));
     cols.push(Arc::new(sn_sum.finish()));
     cols.extend(sn.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
+    cols.push(Arc::new(interference.finish()));
     if unmixed {
-        cols.push(Arc::new(interference.finish()));
         cols.extend(unmix.iter_mut().map(|b| Arc::new(b.finish()) as ArrayRef));
     }
     if mbr {
@@ -458,7 +458,7 @@ fn write_tmt(
     write_table(
         path,
         &TMT_TABLE,
-        if mbr { "2.3" } else { TMT_TABLE.version },
+        if mbr { "2.5" } else { TMT_TABLE.version },
         schema.clone(),
         batches,
         &meta,
@@ -1098,7 +1098,7 @@ mod tests {
             Some("true")
         );
         let header = names(&t);
-        assert_eq!(header.len(), 14 + 8 + 2 + 4);
+        assert_eq!(header.len(), 14 + 8 + 2 + 4 + 1);
         assert_eq!(header[12..14], ["purity", "explained_ion_current"]);
         assert_eq!(header[14], "itraq_114");
         assert_eq!(header[18], "raw_itraq_114");
@@ -1107,6 +1107,7 @@ mod tests {
             ["reporter_intensity_sum", "reporter_sn_sum"]
         );
         assert_eq!(header[24], "sn_itraq_114");
+        assert_eq!(header[28], "interference");
         let b = &t.batches[0];
         assert_eq!(b.num_rows(), 2);
         let pep = column::<StringArray>(b, "peptide", &p).unwrap();
@@ -1124,7 +1125,7 @@ mod tests {
         assert_eq!(scan.value(0), 5);
         write_tmt_parquet(&p, Plex::Itraq4, &[tmt_row()], false, None).unwrap();
         let t = read_tmt_parquet(&p).unwrap();
-        assert_eq!(names(&t).len(), 14 + 4 + 2 + 4);
+        assert_eq!(names(&t).len(), 14 + 4 + 2 + 4 + 1);
         assert_eq!(f32_at(&t.batches[0], "itraq_114", &p), [Some(1.0)]);
         let mut short = tmt_row();
         short.raw.pop();
@@ -1159,8 +1160,8 @@ mod tests {
         let t = read_tmt_parquet(&p).unwrap();
         assert_eq!(t.meta.get(TMT_MBR_KEY).map(String::as_str), Some("true"));
         let header = names(&t);
-        assert_eq!(header.len(), 14 + 8 + 2 + 4 + 16);
-        assert_eq!(header[28], "evidence_type");
+        assert_eq!(header.len(), 14 + 8 + 2 + 4 + 1 + 16);
+        assert_eq!(header[29], "evidence_type");
         let b = &t.batches[0];
         let et = column::<StringArray>(b, "evidence_type", &p).unwrap();
         assert_eq!((et.value(0), et.value(1)), ("identified", "transferred"));
@@ -1172,7 +1173,7 @@ mod tests {
         write_tmt_parquet(&p, Plex::Itraq4, &[tmt_row()], true, None).unwrap();
         let t = read_tmt_parquet(&p).unwrap();
         assert!(!t.meta.contains_key(TMT_MBR_KEY));
-        assert_eq!(names(&t).len(), 14 + 8 + 2 + 4);
+        assert_eq!(names(&t).len(), 14 + 8 + 2 + 4 + 1);
     }
 
     #[test]
@@ -1205,11 +1206,14 @@ mod tests {
         let mut bad = tmt_row();
         bad.unmixed = Some(vec![1.0]);
         assert!(write_tmt_parquet(&p, Plex::Itraq4, &[bad], true, Some(&meta)).is_err());
-        write_tmt_parquet(&p, Plex::Itraq4, &[tmt_row()], true, None).unwrap();
+        let mut measured = tmt_row();
+        measured.interference = Some(0.125);
+        write_tmt_parquet(&p, Plex::Itraq4, &[measured], true, None).unwrap();
         let t = read_tmt_parquet(&p).unwrap();
+        assert_eq!(f32_at(&t.batches[0], "interference", &p), [Some(0.125)]);
         assert_eq!(t.meta.get(TMT_UNMIX_KEY).map(String::as_str), Some("off"));
         assert!(!t.meta.contains_key(TMT_UNMIX_STRENGTH_KEY));
-        assert_eq!(names(&t).len(), 14 + 8 + 2 + 4);
+        assert_eq!(names(&t).len(), 14 + 8 + 2 + 4 + 1);
     }
 
     fn lfq_rows() -> Vec<LfqRow> {

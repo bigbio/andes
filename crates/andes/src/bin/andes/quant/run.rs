@@ -42,7 +42,9 @@ pub(crate) use lfq::faims_groups;
 use lfq::{competition_pairs, group_of, lfq_target, max_apex_of, quantify_targets};
 use ms1::Ms1Cache;
 pub(crate) use scans::{check_unique_stems, check_unique_xl_stems, run_stem};
-use scans::{covers_reporters, isolation_window_record, median_f32, native_id, survey_scan};
+use scans::{
+    covers_reporters, foreign_signal, isolation_window_record, median_f32, native_id, survey_scan,
+};
 pub(crate) use settings::{label_spec, QuantSettings};
 
 const PURITY_ISOTOPE_PPM: f64 = 10.0;
@@ -321,9 +323,16 @@ fn quantify_tmt(
         {
             let spec = &spectra[hit.spec_idx];
             let context = run.contexts.get(native_id(run, &spec.title));
+            let z = hit.psm.charge_used;
+            let mut interference = None;
             let (quant_scan_id, raw, scan_window, noise) = if s.tmt_level >= 3 {
                 match run.ms3_reporters.get(native_id(run, &spec.title)) {
-                    Some(r) => (r.id.clone(), r.raw.clone(), r.scan_window, r.noise.clone()),
+                    Some(r) => {
+                        interference = s
+                            .fragment_tol
+                            .and_then(|tol| foreign_signal(&hit.cand.peptide, z, &r.isolated, tol));
+                        (r.id.clone(), r.raw.clone(), r.scan_window, r.noise.clone())
+                    }
                     None => {
                         no_scan += 1;
                         continue;
@@ -354,7 +363,6 @@ fn quantify_tmt(
                 run,
                 ms1: ms1.as_ref(),
             };
-            let z = hit.psm.charge_used;
             let pmz = hit.psm.precursor_mz_override.unwrap_or(spec.precursor_mz);
             let purity = scans.purity(spec, pmz, z);
             let corrected = match &s.correction {
@@ -377,7 +385,7 @@ fn quantify_tmt(
                 raw,
                 corrected,
                 sn,
-                interference: None,
+                interference,
                 unmixed: None,
                 transfer: None,
             });
@@ -432,27 +440,35 @@ fn quantify_tmt(
             unmix.as_ref(),
         )?;
     }
+    let unmeasured = rows
+        .iter()
+        .filter(|r| r.quant_ms_level >= 3 && r.transfer.is_none() && r.interference.is_none())
+        .count();
     log::info!(
         target: "quant",
-        "wrote {} ({} PSMs with reporter ions{}{})",
+        "wrote {} ({} PSMs with reporter ions{}{}{})",
         tmt_path.display(),
         rows.iter().filter(|r| r.is_quantified()).count(),
-        if no_scan > 0 {
-            format!(", {no_scan} without a quantification scan")
-        } else {
-            String::new()
-        },
-        if out_of_range > 0 {
-            format!(
-                ", {out_of_range} whose scan range does not cover the reporter ions \
-                 (not quantified)"
-            )
-        } else {
-            String::new()
-        }
+        tally(no_scan, "without a quantification scan"),
+        tally(
+            out_of_range,
+            "whose scan range does not cover the reporter ions (not quantified)"
+        ),
+        tally(
+            unmeasured,
+            "without an interference (the file does not state all fragment windows, or they hold no signal)"
+        ),
     );
     tmt_records(q, plex, &rows, records, next_feature_id);
     Ok(())
+}
+
+/// A clause of a log message about `count` PSMs; empty without any.
+fn tally(count: usize, what: &str) -> String {
+    match count {
+        0 => String::new(),
+        n => format!(", {n} {what}"),
+    }
 }
 
 /// One run's spectra with what else was read of them, for the values of a reporter row that come

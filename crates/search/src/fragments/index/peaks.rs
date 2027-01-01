@@ -7,9 +7,7 @@
 
 use smallvec::SmallVec;
 
-use super::{
-    merged_ranges, vote_intensity_floor, PRECURSOR_GATE_MARGIN_DA, VOTE_BIN_REF_MZ,
-};
+use super::{merged_ranges, vote_intensity_floor, with_gate_margin, VOTE_BIN_REF_MZ};
 use crate::params::SearchParams;
 use crate::precursor::calibration::observed_neutral_mass;
 use model::mass::PROTON;
@@ -43,9 +41,7 @@ impl<'a> PeakQuery<'a> {
             charge,
             params,
             params.precursor_mass_shift_ppm,
-            |lo, hi| {
-                windows.push((lo - PRECURSOR_GATE_MARGIN_DA, hi + PRECURSOR_GATE_MARGIN_DA));
-            },
+            |lo, hi| windows.push(with_gate_margin(lo, hi)),
         );
         (!windows.is_empty()).then(|| Self {
             spectrum,

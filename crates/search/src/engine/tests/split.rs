@@ -200,6 +200,99 @@ fn the_pieces_of_a_split_are_capped_by_the_floor() {
     assert_eq!(unsplit, split);
 }
 
+/// LVDELTEFAK is 0.984 Da heavier than LVNELTEFAK and shares its y ions up to the seventh.
+#[test]
+fn a_form_on_the_edge_of_the_precursor_window_gives_split_and_unsplit_chunks_the_same_psms() {
+    let heavy = peptide(b"LVDELTEFAK");
+    let far = peptide(b"SAFLWEYSPLLTNNGVR");
+    let db = ProteinDb {
+        proteins: vec![Protein {
+            accession: "P1".into(),
+            description: "".into(),
+            sequence: b"GKLVDELTEFAKLVNELTEFAKSAFLWEYSPLLTNNGVR".to_vec(),
+            annotation: None,
+        }],
+    };
+    let idx = SearchIndex::from_target_db(&db, "XXX");
+    let tolerance_da = 1.5;
+    let past_the_edge_da = 5e-7;
+    let observed = heavy.mass() - tolerance_da - past_the_edge_da;
+    let spectra = [
+        spectrum((observed + 2.0 * PROTON) / 2.0, 2, &[&heavy]),
+        spectrum(precursor_mz(&far, 2), 2, &[&far]),
+    ];
+
+    let first_spectrum = |top_k: u32, budget: Option<crate::engine::IndexBudget>| {
+        let mut params =
+            SearchParams::default_tryptic(AminoAcidSetBuilder::new_standard().build().unwrap());
+        params.precursor_tolerance =
+            model::tolerance::PrecursorTolerance::symmetric(Tolerance::Da(tolerance_da));
+        params.isotope_error_range = 0..=0;
+        params.fragment_index_top_k = top_k;
+        let scorer = crate::engine::coisolation::tests::tiny_scorer();
+        let mut prepared =
+            PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX").unwrap();
+        prepared.set_index_budget(budget);
+        let found = keys(&prepared, prepared.run_chunk(&spectra, 0));
+        assert_eq!(prepared.index_splits(), usize::from(budget.is_some()));
+        found.into_iter().next().unwrap()
+    };
+    assert!(
+        first_spectrum(100, None)
+            .iter()
+            .any(|k| k.5 .0.contains("LVNELTEFAK")),
+        "the lighter peptide is in the window"
+    );
+    for top_k in [1, 2, 100] {
+        assert_eq!(
+            first_spectrum(top_k, None),
+            first_spectrum(top_k, Some(nothing_fits)),
+            "top_k {top_k}"
+        );
+    }
+}
+
+#[test]
+fn a_split_chunk_counts_the_scorer_of_each_scan_once() {
+    let idx = database();
+    let peptides: [&[u8]; 4] = [
+        b"LVNELTEFAK",
+        b"TVVADESHAGAEK",
+        b"DAFLGSFLYEYSR",
+        b"SAFLWEYSPLLTNNGVR",
+    ];
+    let spectra: Vec<Spectrum> = peptides
+        .iter()
+        .map(|p| {
+            let p = peptide(p);
+            let mut s = spectrum(precursor_mz(&p, 2), 2, &[&p]);
+            s.activation_method = Some(model::ActivationMethod::EThcD);
+            s
+        })
+        .collect();
+    let mut params =
+        SearchParams::default_tryptic(AminoAcidSetBuilder::new_standard().build().unwrap());
+    params.fragment_index_top_k = 1;
+    let scorer = crate::engine::coisolation::tests::tiny_scorer();
+    for (budget, splits) in [(None, 0), (Some(nothing_fits as fn() -> Option<u64>), 1)] {
+        let mut prepared = PreparedSearch::prepare_in_memory(&idx, &params, &scorer, 0.02, "XXX")
+            .unwrap()
+            .with_per_scan_scorers(
+                model::ActivationMethod::HCD,
+                Box::new(|_| Some(crate::engine::coisolation::tests::tiny_scorer())),
+            );
+        prepared.set_index_budget(budget);
+        prepared.run_chunk(&spectra, 0);
+        assert_eq!(prepared.index_splits(), splits);
+        let routes = prepared.per_scan_routes();
+        assert_eq!(
+            routes,
+            vec![(model::ActivationMethod::EThcD, true, 4)],
+            "{splits} splits"
+        );
+    }
+}
+
 /// Pseudo-random numbers for the streamed search's test, the same on every run.
 struct Draw(u64);
 

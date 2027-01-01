@@ -629,14 +629,21 @@ fn first_spectra_parallel(path: &Path, ms_level: u32, n: usize) -> Option<Vec<Sp
         .then(|| spectra.into_iter().take(n).collect())
 }
 
-/// Every k-th of `items`, k = len / want (at least 1), at most `want` of them: a sample that
-/// spans the whole run in its order.
+/// `want` of `items` spread evenly over all of them, in their order; every item when there are
+/// no more than `want`.
 pub(crate) fn strided<T>(items: Vec<T>, want: usize) -> Vec<T> {
-    let stride = (items.len() / want.max(1)).max(1);
-    items.into_iter().step_by(stride).take(want).collect()
+    let len = items.len();
+    let want = want.min(len);
+    let mut picked = (0..want).map(|i| i * len / want).peekable();
+    items
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| picked.next_if_eq(i).is_some())
+        .map(|(_, item)| item)
+        .collect()
 }
 
-/// A sample of `want` spectra spread across the run (every k-th); `None` when the file cannot be
+/// A sample of `want` spectra spread evenly across the run; `None` when the file cannot be
 /// read that way (a parse error, the MS3 of a Thermo .raw, an MS level other than 2 of a format
 /// read at MS2 only), and the caller then falls back to [`first_spectra`].
 pub(crate) fn sample_spectra_strided(
@@ -1301,6 +1308,17 @@ mod strided_sample_tests {
         assert_eq!(s[0], 0);
         assert_eq!(s[999], 9_990);
         assert!(s.windows(2).all(|w| w[1] - w[0] == 10));
+    }
+
+    #[test]
+    fn a_sample_of_more_than_half_the_run_reaches_its_end() {
+        for run in [5_001usize, 7_500, 9_999, 12_499] {
+            let s = strided((0..run).collect::<Vec<usize>>(), 5_000);
+            assert_eq!(s.len(), 5_000);
+            assert_eq!(s[0], 0);
+            assert!(s[4_999] + 3 >= run, "{} of {run}", s[4_999]);
+            assert!(s.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] <= 3));
+        }
     }
 
     #[test]

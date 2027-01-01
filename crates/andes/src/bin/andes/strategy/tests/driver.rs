@@ -156,6 +156,21 @@ fn a_stage_with_its_own_tolerance_is_searched_with_the_main_stage_calibration() 
     assert_eq!(params.precursor_tolerance, ppm(50.0));
 }
 
+/// A file that learned a narrower tolerance than the first one does not narrow a stage whose
+/// tolerance was configured, even when that is the tolerance the first file kept.
+#[test]
+fn a_configured_tolerance_holds_in_every_file() {
+    let main = [(0.0, ppm(20.0)), (-2.0, ppm(8.0))];
+    let stage = StageOverride {
+        precursor_tolerance: Some(ppm(20.0)),
+        ..StageOverride::default()
+    }
+    .shifted(&main);
+    assert_eq!(stage.calibration, vec![(0.0, ppm(20.0)), (-2.0, ppm(20.0))]);
+    let inherits = StageOverride::default().shifted(&main);
+    assert!(inherits.calibration.is_empty());
+}
+
 #[test]
 fn a_stage_at_the_configured_tolerance_learns_its_own_calibration() {
     use clap::Parser;

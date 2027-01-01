@@ -178,6 +178,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     };
     let cutoffs = (TABLE_FDR, base.psm_fdr());
     let mut stages = Vec::new();
+    let measured = main.accepted_marks(base.psm_fdr());
     add_stage(&mut stages, main.with_charges(&charges), cutoffs);
     drop(charges);
     let floor_ppm = widest_ppm(&base.precursor_tol);
@@ -260,7 +261,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         path.display(),
         thousands(combined.accepted)
     );
-    super::finish::write_run_outputs(&base, &main_pin, &stages, &combined)?;
+    super::finish::write_run_outputs(&base, &main_pin, (&stages, &measured), &combined)?;
     Ok(())
 }
 

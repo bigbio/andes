@@ -206,7 +206,8 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
         ],
         accepted: 3,
     };
-    let counts = combined_counts(&stages, &kept, 0.01, (Some((0.01, 7)), 2));
+    let measured = stages[0].accepted_marks(0.01);
+    let counts = combined_counts((&stages, &measured), &kept, 0.01, (Some((0.01, 7)), 2));
     assert_eq!(counts.psms, 3, "the PSM at q 0.02 is past the cut");
     assert_eq!(counts.peptidoforms, 3, "the phospho form is its own");
     assert_eq!(
@@ -216,9 +217,9 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
     assert_eq!(counts.decoys_at_cut, 1);
     assert_eq!(counts.without_protein, 2);
     assert_eq!(
-        counts.winners_by_stage,
-        vec![counts.psms],
-        "the stage's winners are the accepted targets, the decoy at the cut not among them"
+        counts.unmeasured_by_stage,
+        vec![0],
+        "the stage accepted every PSM it won, and the decoy at the cut is not one"
     );
     let text = render_combined(&counts, 0.01, None);
     assert!(text.contains("Identified PSMs"), "{text}");
@@ -236,7 +237,7 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
 fn the_block_is_silent_when_every_psm_names_a_protein() {
     let counts = CombinedCounts {
         stages: vec![("main".to_string(), 10)],
-        winners_by_stage: vec![10],
+        unmeasured_by_stage: vec![0],
         psms: 10,
         peptidoforms: 9,
         sequences: 8,
@@ -249,8 +250,8 @@ fn the_block_is_silent_when_every_psm_names_a_protein() {
     assert!(!text.contains("Protein groups"), "{text}");
 }
 
-/// The counts a coverage line is built from: a strategy of three stages whose winners are split
-/// across them.
+/// The counts a coverage line is built from: a strategy of three stages whose later stages win
+/// PSMs the main stage did not accept.
 fn staged_counts() -> CombinedCounts {
     CombinedCounts {
         stages: vec![
@@ -258,7 +259,7 @@ fn staged_counts() -> CombinedCounts {
             ("open".to_string(), 140),
             ("novo".to_string(), 150),
         ],
-        winners_by_stage: vec![90, 40, 20],
+        unmeasured_by_stage: vec![0, 40, 20],
         psms: 150,
         peptidoforms: 150,
         sequences: 150,
@@ -268,10 +269,10 @@ fn staged_counts() -> CombinedCounts {
     }
 }
 
-/// Only the main stage's winners are quantified, so the coverage counts the rest as carrying no
-/// intensity and names the stages they came from.
+/// The PSMs the main stage did not accept carry no intensity, and the coverage names the stages
+/// that won them.
 #[test]
-fn the_coverage_counts_every_stage_after_main_as_unquantified() {
+fn the_coverage_counts_what_main_did_not_accept_as_unquantified() {
     let counts = staged_counts();
     let mut cli = cli_of(&["andes"]);
     cli.lfq = true;
@@ -288,11 +289,54 @@ fn the_coverage_counts_every_stage_after_main_as_unquantified() {
     );
 }
 
+/// A later stage that finds the main stage's peptide again, with a better q-value, stands for the
+/// PSM in the combined table, and the main stage has measured it all the same.
+#[test]
+fn a_psm_main_accepted_is_quantified_whichever_stage_wins_it() {
+    let main = stage(
+        "main",
+        vec![
+            (row(0, 0.004, true, "K.PEPTIDEK.R"), psm("m0", "P1", 2.0)),
+            (row(1, 0.004, true, "K.SAMPLER.A"), psm("m1", "P1", 2.0)),
+            (row(2, 0.030, true, "K.ELVISK.A"), psm("m2", "P1", 1.0)),
+        ],
+    );
+    let semi = stage(
+        "semi",
+        vec![
+            (row(0, 0.001, true, "K.PEPTIDEK.R"), psm("s0", "P1", 3.0)),
+            (row(1, 0.001, true, "M.PLERSAMK.A"), psm("s1", "P2", 3.0)),
+            (row(2, 0.001, true, "K.ELVISK.A"), psm("s2", "P1", 3.0)),
+        ],
+    );
+    let measured = main.accepted_marks(0.01);
+    let mut stages = Vec::new();
+    for s in [main, semi] {
+        add_stage(&mut stages, s, (0.01, 0.01));
+    }
+    let (kept, _) = combine(&row_sets(&stages), 0.01);
+    assert!(
+        kept.iter().all(|(w, _)| w.arm == 1),
+        "the semi stage wins all"
+    );
+    assert!(
+        kept.iter().all(|&(_, q)| q <= 0.5),
+        "three targets and no decoy have a q-value of 1/3"
+    );
+    let kept = Combined { kept, accepted: 3 };
+    let counts = combined_counts((&stages, &measured), &kept, 0.5, (None, 0));
+    assert_eq!(
+        (counts.psms, counts.unmeasured_by_stage),
+        (3, vec![0, 2]),
+        "main accepted another peptide for precursor 1 and nothing for precursor 2"
+    );
+}
+
 /// A stage that won nothing is not named as a stage whose rows carry no intensity.
 #[test]
 fn a_stage_that_won_nothing_is_not_named() {
     let mut counts = staged_counts();
-    counts.winners_by_stage = vec![90, 0, 20];
+    counts.unmeasured_by_stage = vec![0, 0, 20];
     counts.psms = 110;
     let mut cli = cli_of(&["andes"]);
     cli.lfq = true;
@@ -317,7 +361,7 @@ fn a_run_without_quantification_reports_no_coverage() {
 fn a_main_only_strategy_reports_no_coverage() {
     let mut counts = staged_counts();
     counts.stages = vec![("main".to_string(), 100)];
-    counts.winners_by_stage = vec![100];
+    counts.unmeasured_by_stage = vec![0];
     let mut cli = cli_of(&["andes"]);
     cli.lfq = true;
     assert!(quant_coverage(&cli, &counts).is_none());
@@ -513,6 +557,7 @@ fn the_entrapment_report_covers_the_rows_of_every_stage() {
             (row(201, 0.002, true, &trap), psm("p1", "ENTRAP_P1", 1.0)),
         ],
     );
+    let measured = main.accepted_marks(0.01);
     let mut stages = Vec::new();
     for s in [main, semi] {
         add_stage(&mut stages, s, (0.01, 0.01));
@@ -524,7 +569,7 @@ fn the_entrapment_report_covers_the_rows_of_every_stage() {
     std::fs::write(&table, "the main stage's table").expect("a table");
     let combined = dir.path().join("run.strategy.tsv");
     let kept = write_combined(&combined, &stages, 0.01).expect("a combined table");
-    write_run_outputs(&cli, &main_pin, &stages, &kept).expect("the outputs");
+    write_run_outputs(&cli, &main_pin, (&stages, &measured), &kept).expect("the outputs");
 
     let text = std::fs::read_to_string(&stats_path).expect("the statistics log");
     for level in [

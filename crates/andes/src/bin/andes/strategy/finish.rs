@@ -11,7 +11,7 @@ use std::path::Path;
 use output::statistics::thousands;
 use output::PercolatorPsm;
 
-use super::combine::{Combined, RowPsm, StageRows};
+use super::combine::{psm_mark, Combined, RowPsm, StageRows};
 use crate::cli::Cli;
 
 /// The PSMs of the combined selection by their [`psm_key`], as the writers and protein inference
@@ -89,10 +89,13 @@ fn by_stage(ids: impl Iterator<Item = String>, stage_of: &HashMap<String, String
 /// filtered table with no group. It is left out only when `--protein-fdr` asks for a table of PSMs
 /// whose proteins pass a cutoff, which a PSM with no protein cannot meet. Either way the run says
 /// how many there were and which stages they came from, and the combined table holds them all.
+///
+/// `measured` holds the PSMs the main stage accepted ([`StageRows::accepted_marks`]), which are
+/// the ones the run quantified.
 pub(super) fn write_run_outputs(
     base: &Cli,
     main_pin: &Path,
-    stages: &[StageRows],
+    (stages, measured): (&[StageRows], &HashSet<(usize, u64)>),
     kept: &Combined,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fdr = base.psm_fdr();
@@ -196,7 +199,12 @@ pub(super) fn write_run_outputs(
             .filter(|g| g.q_value <= group_q)
             .count(),
     ));
-    let counts = combined_counts(stages, kept, fdr, (groups_at_cut, outside.len()));
+    let counts = combined_counts(
+        (stages, measured),
+        kept,
+        fdr,
+        (groups_at_cut, outside.len()),
+    );
     let coverage = quant_coverage(base, &counts);
     let mut block = render_combined(&counts, fdr, coverage.as_ref());
     if base.add_entrapment {
@@ -292,10 +300,9 @@ fn append_block(path: &Path, block: &str) -> Result<(), String> {
 /// and the inference over it.
 pub(super) struct CombinedCounts {
     pub(super) stages: Vec<(String, usize)>,
-    /// Rows each stage wins in the final combination, in the strategy's order. This is not
-    /// `stages`, whose entry for a stage is what the stages up to it accept together: a row main
-    /// accepts can still lose to a later stage's row for the same spectrum.
-    pub(super) winners_by_stage: Vec<usize>,
+    /// The accepted PSMs each stage wins that the main stage did not accept with the same
+    /// peptidoform, in the strategy's order.
+    pub(super) unmeasured_by_stage: Vec<usize>,
     pub(super) psms: usize,
     pub(super) peptidoforms: usize,
     pub(super) sequences: usize,
@@ -308,7 +315,7 @@ pub(super) struct CombinedCounts {
 /// reduced sequences among them, the decoys at the same cut, and what each stage accepted on its
 /// own prefix of the stages, as [`super::driver`] logs it per stage.
 fn combined_counts(
-    stages: &[StageRows],
+    (stages, measured): (&[StageRows], &HashSet<(usize, u64)>),
     kept: &Combined,
     fdr: f64,
     (protein_groups, without_protein): (Option<(f64, usize)>, usize),
@@ -317,7 +324,7 @@ fn combined_counts(
     let mut sequences = HashSet::new();
     let mut psms = 0usize;
     let mut decoys_at_cut = 0usize;
-    let mut winners_by_stage = vec![0usize; stages.len()];
+    let mut unmeasured_by_stage = vec![0usize; stages.len()];
     for (w, q) in &kept.kept {
         if *q > fdr {
             continue;
@@ -327,10 +334,9 @@ fn combined_counts(
             continue;
         }
         psms += 1;
-        if let Some(n) = winners_by_stage.get_mut(w.arm) {
-            *n += 1;
-        }
-        let peptide = &stages[w.arm].rows[w.row].peptide;
+        let row = &stages[w.arm].rows[w.row];
+        unmeasured_by_stage[w.arm] += usize::from(!measured.contains(&psm_mark(row)));
+        let peptide = &row.peptide;
         peptidoforms.insert(peptide.as_str());
         sequences.insert(crate::strategy::arms::sequence(peptide));
     }
@@ -340,7 +346,7 @@ fn combined_counts(
         .collect();
     CombinedCounts {
         stages: per_stage,
-        winners_by_stage,
+        unmeasured_by_stage,
         psms,
         peptidoforms: peptidoforms.len(),
         sequences: sequences.len(),
@@ -353,13 +359,14 @@ fn combined_counts(
 /// How much of the combined selection the run's quantification covers.
 ///
 /// Quantification runs inside a stage's own search, over that search's candidates and queues, and
-/// [`super::driver::stage_cli`] turns it off for every stage after `main`. The rows those stages
-/// win therefore reach the identification tables and carry no intensity, and nothing in the
+/// [`super::driver::stage_cli`] turns it off for every stage after `main`. A PSM is quantified when
+/// the main stage accepted it, whichever stage's row stands for it in the combined table. The
+/// others reach the identification tables and carry no intensity, and nothing in the
 /// quantification output says so. This states it, in the one place that knows both numbers.
 pub(super) struct QuantCoverage {
     pub(super) quantified: usize,
     pub(super) unquantified: usize,
-    /// The stages whose winning rows carry no intensity, in the strategy's order.
+    /// The stages that won the PSMs with no intensity, in the strategy's order.
     pub(super) stages: Vec<String>,
 }
 
@@ -370,18 +377,17 @@ pub(super) fn quant_coverage(base: &Cli, counts: &CombinedCounts) -> Option<Quan
     if !crate::quant::run::QuantSettings::quantifies(base) || counts.stages.len() < 2 {
         return None;
     }
-    let main = counts.winners_by_stage.first().copied().unwrap_or(0);
+    let unquantified = counts.unmeasured_by_stage.iter().sum();
     let stages = counts
         .stages
         .iter()
-        .zip(&counts.winners_by_stage)
-        .skip(1)
-        .filter(|(_, &won)| won > 0)
+        .zip(&counts.unmeasured_by_stage)
+        .filter(|(_, &n)| n > 0)
         .map(|((name, _), _)| name.clone())
         .collect();
     Some(QuantCoverage {
-        quantified: main,
-        unquantified: counts.psms.saturating_sub(main),
+        quantified: counts.psms.saturating_sub(unquantified),
+        unquantified,
         stages,
     })
 }
@@ -446,7 +452,7 @@ pub(super) fn render_combined(
         ));
         s.push_str(
             "  Quantification runs inside a stage's own search, and only the main stage runs it,\n\
-             \x20 so the rows the later stages win are identified and not quantified.\n",
+             \x20 so a PSM the main stage did not accept is identified and not quantified.\n",
         );
     }
     s.push_str(

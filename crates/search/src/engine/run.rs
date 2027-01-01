@@ -28,7 +28,9 @@ use crate::candidates::{
     base_record_key, base_records_for_nominal_window, distinct_base_records_for_nominal_window,
     expand_base_record, retain_records_with_forms_in, BaseRecordKey, Candidate, FormWalkTables,
 };
-use crate::fragments::index::{chunk_split, pieces_needed, ChunkFragmentIndex, ChunkSplit};
+use crate::fragments::index::{
+    chunk_split, pieces_needed, with_gate_margin, ChunkFragmentIndex, ChunkSplit,
+};
 use crate::params::{ScoreMode, SearchParams, WindowSearch};
 use crate::precursor::calibration::observed_neutral_mass;
 use crate::precursor::matching::{matches_precursor, MassError};
@@ -537,6 +539,7 @@ impl<'a> PreparedSearch<'a> {
                                 params_of(i),
                                 shift_ppm,
                                 |a, b| {
+                                    let (a, b) = with_gate_margin(a, b);
                                     lo = lo.min(a);
                                     hi = hi.max(b);
                                 },
@@ -646,6 +649,7 @@ impl<'a> PreparedSearch<'a> {
         self.chunk_prep_nanos
             .fetch_add(t_chunk_prep.elapsed().as_nanos() as u64, Ordering::Relaxed);
 
+        self.count_routes(spectra);
         let open_tables = open_shortlists.map(|_| FormWalkTables::new(params));
         let chunk = ChunkScoring {
             scorer_set: &scorer_set,

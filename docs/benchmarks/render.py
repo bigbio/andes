@@ -1304,7 +1304,59 @@ def xlq_label_per_run(data):
     return table(header, ["left", "left", "right", "right", "right", "right"], rows)
 
 
+def ratio_verdict(seeds, lower_is_better):
+    """The verdict rule of methods.md for a ratio andes / tool, at the end of the seed range nearest 1."""
+    low, high = seeds
+    if low <= 1 <= high:
+        return "🟡 on par"
+    nearest = high if high < 1 else low
+    size = max(nearest, 1 / nearest)
+    if size < 1.1:
+        return "🟡 on par"
+    word = "ahead" if (nearest < 1) == lower_is_better else "behind"
+    return f"{'🟢' if word == 'ahead' else '🔴'} {'well ' if size >= 1.5 else ''}{word}"
+
+
+TMT_MEASURES = {"error": "ratio error", "found": "changed proteins found", "quantified": "protein values"}
+
+
+def tmt_against(data, tool):
+    """TMT known ratios, andes over one tool: one row per block of results/tmt_ratios.json and the pooled ratio."""
+    d = data["tmt_ratios"]
+    rows = []
+    for name, over in [*((b["name"], b["andes_over"]) for b in d["blocks"]), ("**all 16 sets**", d["pooled"])]:
+        cells, verdicts = [], []
+        for m in TMT_MEASURES:
+            v = over[tool][m]
+            cells.append(f"{v['ratio']:.3f} ({v['interval'][0]:.3f}–{v['interval'][1]:.3f})")
+            verdicts.append(ratio_verdict(v["seeds"], m == "error"))
+        rows.append([name, *cells, " / ".join(verdicts)])
+    header = ["set", *(f"{t}, andes / {tool}" for t in TMT_MEASURES.values()), "verdict: error / found / values"]
+    return table(header, ["left", "right", "right", "right", "left"], rows)
+
+
+def tmt_values(data):
+    """TMT known ratios: the values of every tool on its own proteins; andes as the range over its seeds."""
+    d = data["tmt_ratios"]
+    rows = []
+    for b in d["blocks"]:
+        tools = b["tools"]
+        seeds = [tools[s] for s in d["seeds"]]
+
+        def three(key, spec=""):
+            low, high = (f(t[key] for t in seeds) for f in (min, max))
+            own = fmt(low, spec) if fmt(low, spec) == fmt(high, spec) else f"{fmt(low, spec)}–{fmt(high, spec)}"
+            return " / ".join([own, *(fmt(tools[t][key], spec) for t in ("FragPipe", "MaxQuant"))])
+
+        rows.append([b["name"], three("quantified"), three("error", ".3f"), three("kept", ".2f")])
+    header = ["set", "protein values", "ratio error, own proteins", "share of the true ratio kept"]
+    return table(header, ["left", "right", "right", "right"], rows)
+
+
 TABLES = {
+    "tmt-ratios-fragpipe": lambda d: tmt_against(d, "FragPipe"),
+    "tmt-ratios-maxquant": lambda d: tmt_against(d, "MaxQuant"),
+    "tmt-ratios-values": tmt_values,
     "identification-summary": lambda d: summary(d, "identification"),
     "quantification-summary": lambda d: summary(d, "quantification"),
     "opt-in": opt_in,

@@ -777,8 +777,7 @@ pub(crate) struct QuantFinalizeArgs {
 
     /// TMT study: PEP threshold of a quantified PSM, applied with --psm-fdr [default: none]
     ///
-    /// The pooled Percolator posterior_error_prob column, as the search's --pep. Every
-    /// quantified row is weighted by 1 - PEP in quant_weight.
+    /// The pooled Percolator posterior_error_prob column, as the search's --pep.
     #[arg(long = "pep", value_name = "PEP", value_parser = parse_unit_fraction,
           help_heading = H_FDR)]
     pub(crate) pep: Option<f64>,

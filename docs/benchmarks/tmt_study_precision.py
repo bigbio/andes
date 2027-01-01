@@ -1,7 +1,7 @@
 """tmt_study_precision.py <name> <study A> <study B> [null pairs a/b,...] : protein-level precision of two TMT study tables.
 
-Rows used: quant_gate_passed, quant_weight > 0, unique peptide, in a protein group. Protein quantity per
-(plex, protein, channel) = sum of quant_weight x reporter intensity. Null pairs default to the SDRF
+Rows used: purity >= 0.7 (or unknown), unique peptide, in a protein group. Protein quantity per
+(plex, protein, channel) = sum of purity^2 x (1 - PEP) x reporter intensity. Null pairs default to the SDRF
 reference channels (two references per plex)."""
 import sys
 import numpy as np, pandas as pd, pyarrow.parquet as pq
@@ -13,8 +13,10 @@ rng = np.random.default_rng(7)
 def load(p):
     t = pq.read_table(p).to_pandas()
     ch = [c[4:] for c in t.columns if c.startswith("tmt_")]
-    u = t[(t.quant_weight > 0) & (t["unique"] == True) & t.anchor_protein.notna()]
-    w = u.quant_weight.to_numpy()[:, None]
+    purity = t.purity.fillna(1).clip(0, 1)
+    t["weight"] = (purity**2 * (1 - t.psm_pep.clip(0, 1))).where(purity >= 0.7, 0)
+    u = t[(t.weight > 0) & (t["unique"] == True) & t.anchor_protein.notna()]
+    w = u.weight.to_numpy()[:, None]
     q = pd.DataFrame(u[[f"tmt_{c}" for c in ch]].to_numpy() * w, columns=ch)
     q["plex"] = u.plex.to_numpy(); q["prot"] = u.anchor_protein.to_numpy()
     prot = q.groupby(["plex", "prot"]).sum()

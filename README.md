@@ -80,8 +80,8 @@ CPU time is steadier.</sub>
 
 Label-free (`--lfq --mbr`) and TMT (`--tmt`) quantification on public designs with a known answer,
 read through one evaluation for every tool (raw precursor intensities, the same normalisation,
-roll-up and test for all). andes defaults at `42142e22` (ProteoBench), `09e1c00d` (other label-free) and `0cfa03cc` (TMT; known ratios and match between runs `00aadab8`),
-2026-11-05 to 2026-12-28; MaxQuant 2.7.0.0, FragPipe 21.1 / IonQuant 1.10.12 (normalisation off). Full tables,
+roll-up and test for all). andes defaults at `42142e22` (ProteoBench), `09e1c00d` (other label-free) and `0cfa03cc` (TMT; `--tmt-unmix on` `22c5b612`, 2026-12-30; match between runs `00aadab8`; known ratios on the merge of #740 and #745, 2026-12-31, with every tool's own protein table),
+2026-11-05 to 2026-12-31; MaxQuant 2.7.0.0, FragPipe 21.1 / IonQuant 1.10.12 (normalisation off). Full tables,
 settings and the cases where other tools do better:
 [`docs/benchmarks/`](docs/benchmarks/README.md#summary).
 
@@ -114,13 +114,13 @@ recorded run count.
 | Blank run, PXD016921 | rows identified in the blank | 0 on main of 2026-11-09, after #333 `e841aae0` (85 at `09e1c00d`) | 20¹ | 8¹ | 🟢 well ahead of MaxQuant · 🟡 on par with FragPipe | counts below 10 are on par; see the blank-run notes |
 | Blank run, PXD016921 | rows transferred into the blank | 0, not attempted | 85¹ unfiltered (9 at `Match q-value ≤ 0.01`) | 0, not scored | ⚪ not tested | andes and FragPipe make no transfer decision |
 | Glycopeptide LFQ, PXD005553 (5 fractions, `0f036477`) | matrix fill, identified-only → +MBR | 58.6% → 85.1% (held-out 10%: 83.7% → 84.7%; the MBR scorer is trained on these fractions) | | | ⚪ not compared | no other tool run |
-| TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (0.000 with `--tmt-unmix on`) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
-| TMT known ratios, PXD007683 | PSMs quantified at 1% PSM and protein FDR | 138,140 | 97,107¹ | 127,918¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +42% / +8%; default gate (152,681 without it); FragPipe without MSBooster |
-| TMT known ratios, PXD007683 | proteins quantified at 1% protein FDR | 9,666 | 8,386¹ | 9,614¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | +15% / level; quantms 9,226 |
+| TMT knockout, PXD017803 hrMS2 | interference (lower is better) | 0.192 (later searches with predicted spectra: 0.184–0.187, with `--tmt-unmix on` 0.002–0.003) | 0.156¹ | | 🔴 behind MaxQuant at default · 🟢 well ahead with `--tmt-unmix on` | 1.23x MaxQuant |
+| TMT known ratios, nine datasets (16 sets) | protein ratio error, andes = 1 (lower is better) | 1 | 1.05¹ | 1.12¹ | 🟡 on par with MaxQuant · 🟢 ahead of FragPipe | geometric mean over the sets; andes / tool 0.956 (0.944–0.964) and 0.894 (0.885–0.904); changed proteins both tools quantify |
+| TMT known ratios, nine datasets (16 sets) | changed proteins found, andes = 1 | 1 | 0.78¹ | 0.89¹ | 🟢 ahead of MaxQuant · 🟢 ahead of FragPipe | geometric mean over the sets; andes / tool 1.288 (1.272–1.304) and 1.120 (1.108–1.132); every tool is allowed the same number of false changes |
+| TMT known ratios, nine datasets (16 sets) | protein values quantified at 1% protein FDR, andes = 1 | 1 | 0.76¹ | 0.96¹ | 🟢 ahead of MaxQuant · 🟡 on par with FragPipe | geometric mean over the sets; andes / tool 1.323 (1.317–1.329) and 1.039 (1.036–1.041) |
 | TMT identification, PXD007683 | protein groups at 1% protein FDR, entrapment databases | 9,921–9,952 (FDP 0.99–1.24%) | | 9,739–9,776 (FDP 0.88–1.33%) | 🟡 on par with FragPipe | +2%; andes with `--predict rt,ms2`, FragPipe with MSBooster 1.3.9; paired estimator; +14% PSMs in those groups |
 | TMT identification, PXD014750 (reporters in MS2) | protein groups at 1% protein FDR, entrapment databases | 4,990 and 4,992 (FDP 0.76 and 1.36%) | | 5,184 and 5,157 (FDP 1.35 and 0.74%) | 🟡 on par with FragPipe · 🔴 behind its DDA+ search | −3%; andes with `--predict rt,ms2`; FragPipe DDA+ finds 6,863 and 6,845 |
-| TMT identification, PXD014750 | protein groups quantified, each tool at its default purity cut | 4,632 and 4,635 | | 5,134 and 5,111 | 🔴 behind FragPipe | FragPipe +10% to +11%; at purity ≥ 0.7 in both 4,948 and 4,924 (🟡 on par) |
-| TMT known ratios, PXD007683 | protein ratio error, A/B / A/C / B/C (lower is better) | 0.225 / 0.207 / 0.213 | 0.222 / 0.159 / 0.186¹ | 0.158 / 0.203 / 0.180¹ | MaxQuant: 🟡 on par / 🔴 behind / 🔴 behind · FragPipe: 🔴 behind / 🟡 on par / 🔴 behind | up to 1.3x MaxQuant and 1.4x FragPipe; FragPipe applies no impurity correction |
+| TMT identification, PXD014750 | protein groups quantified, purity ≥ 0.7 for andes and ≥ 0.5 (its default) for FragPipe | 4,632 and 4,635 | | 5,134 and 5,111 | 🔴 behind FragPipe | FragPipe +10% to +11%; at purity ≥ 0.7 in both 4,948 and 4,924 (🟡 on par) |
 | TMT match between runs, PXD014750 | excess wrong-value rate of transfers | −0.10 and −0.40 points | +1.53 | | 🟢 ahead of MaxQuant · 🟡 on par with SIMSI-Transfer | two entrapment databases; 95% intervals: andes −0.86 to +1.05 and −1.23 to +0.97, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64) |
 | TMT match between runs | cells transferred | 169–299 | 7,499 | | 🔴 well behind MaxQuant and SIMSI-Transfer | SIMSI-Transfer 16,511; opt-in mode |
 | Large study, PXD042233 (500 runs) | precursors in ≥ 3 runs | 243,895 | | | ⚪ not compared | no other tool run |

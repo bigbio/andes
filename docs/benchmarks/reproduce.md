@@ -70,8 +70,37 @@ its own `TMT10-MS3` (PXD007683) or `TMT10` (PXD014750) workflow with these chang
   so is TMT on S in `TMT10`;
 - `tmtintegrator.channel_num=TMT-11`.
 
-The manifest gives every file the data type `DDA`; the DDA+ rows change that to `DDA+` and nothing else. The
-known-ratio comparison ran the same workflow with `msbooster.run-msbooster=false`.
+The manifest gives every file the data type `DDA`; the DDA+ rows change that to `DDA+` and nothing else.
+
+## TMT known ratios (commands; scorer tested on synthetic data)
+
+Every acquisition of [`configs/tmt_ratios.json`](configs/tmt_ratios.json) is searched on its own; the file lists the raw files,
+the channel amounts and the seeds. The database is the reviewed human and yeast proteins (PXD008259 and PXD036799: the mouse
+and yeast database deposited with PXD036799) plus their peptide-level shuffle, the same file for all three tools. All tools search tryptic peptides with up to two missed
+cleavages, the label on K and the peptide N-terminus and carbamidomethyl on C (PXD062540: N-ethylmaleimide) as fixed
+modifications, and oxidation of M as the variable one. No tool gets an impurity sheet.
+
+```bash
+andes --spectrum f1.raw ... --database database.fasta --decoy-seed $seed \
+      --fixed-mods "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term)" --variable-mods "Oxidation (M)" \
+      --max-mods 2 --max-missed-cleavages 2 --precursor-tol 20ppm --protocol TMT \
+      --rescore --predict rt,ms2 --psm-fdr 0.01 --protein-fdr 0.01 \
+      --tmt tmt16 --tmt-level 3 --threads 16 --output-tsv run.tsv --output-parquet qpx
+mokume quantify features2proteins -p qpx/quantms.feature.parquet -s samples.sdrf.tsv --quant-method vref-median \
+      --run-normalization none --sample-normalization none -o ratios.csv
+
+python3 docs/benchmarks/tmt_ratios.py data/ --out tmt_ratios_scored.json
+```
+
+- `--tmt` is `tmt10`, `tmt11`, `tmt16` or `tmt18`; the modification is `TMT6plex` for the first two. `--tmt-level` is 2 for
+  the MS2 sets and 3 for the MS3 sets. Seed 42 is the default.
+- `samples.sdrf.tsv` names the sample of a channel `P<plex>C<channel>`, counted from 00 at 126, and lists only the channels that
+  hold a sample.
+- FragPipe 21.1: its own `TMT10`, `TMT10-MS3`, `TMT16` or `TMT16-MS3` workflow with the changes listed under
+  [TMT protein groups](#tmt-protein-groups-against-fragpipe), MSBooster on, and unused channels annotated `NA`; the table is
+  `tmt-report/abundance_gene_MD.tsv`.
+- MaxQuant 2.7.0.0: reporter MS2 or MS3 with a 1% PSM and protein FDR, correction factors 0, no reporter filter; the table is
+  `proteinGroups.txt` without reverse, contaminant and only-by-site entries.
 
 ## Phospho (commands)
 
@@ -494,17 +523,53 @@ andes --spectrum f1.mzML ... --spectrum f6.mzML --database hy_entrap.fasta \
 PXD017803 `Fig2_m23142_hrMS2.raw` and `Fig2_m23145_SPSms3.raw`, reviewed yeast proteins,
 Carbamidomethyl C and TMTpro (304.20715) on K and the peptide N-terminus fixed, plus Oxidation M
 variable; the measured runs read mzML (both files of each acquisition in one process, 16
-threads).
+threads). `tmtpro16.txt` is the default TMTpro 16-plex correction matrix of OpenMS IsobaricAnalyzer
+(`tmt16plex:correction_matrix`), not a sheet of the kit lot of this study:
+
+```bash
+cat > tmtpro16.txt <<'END'
+126:NA/NA/NA/NA/0.31/9.09/0.02/0.32
+127N:NA/NA/NA/0.78/NA/9.41/NA/0.33
+127C:NA/NA/0.93/NA/0.35/8.63/0.01/0.27
+128N:NA/0.00/0.82/0.65/NA/8.13/NA/0.26
+128C:0.00/NA/1.47/NA/0.34/6.91/0.00/0.15
+129N:0.00/0.00/1.46/1.28/NA/6.86/NA/0.15
+129C:0.13/NA/2.59/NA/0.32/6.07/0.1/0.09
+130N:0.13/0.00/2.41/0.27/NA/5.58/NA/0.10
+130C:0.04/NA/3.10/NA/0.42/4.82/0.02/0.06
+131N:0.03/0.00/2.78/0.63/NA/4.57/NA/0.12
+131C:0.08/NA/3.90/NA/0.47/3.57/0.00/0.04
+132N:0.15/0.01/3.58/0.72/NA/1.80/NA/0.00
+132C:0.11/NA/4.55/NA/0.43/1.86/0.00/0.00
+133N:0.07/0.01/3.14/0.73/NA/3.40/NA/0.03
+133C:0.22/NA/4.96/NA/0.34/1.03/0.00/NA
+134N:0.30/0.03/5.49/0.62/NA/1.14/NA/NA
+END
+```
 
 ```bash
 andes --spectrum Fig2_m23142_hrMS2.raw  --database yeast.fasta \
       --fixed-mods "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term)" --variable-mods "Oxidation (M)" \
       --precursor-tol 20ppm --protocol TMT --rescore --psm-fdr 0.01 \
-      --tmt tmt16 --tmt-level 2 --tmt-correction <kit impurity sheet> --output-tsv hr.tsv
+      --tmt tmt16 --tmt-level 2 --tmt-correction tmtpro16.txt --output-tsv hr.tsv
 andes --spectrum Fig2_m23145_SPSms3.raw --database yeast.fasta \
       --fixed-mods "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term)" --variable-mods "Oxidation (M)" \
       --precursor-tol 20ppm --protocol TMT --rescore --psm-fdr 0.01 \
-      --tmt tmt16 --tmt-level 3 --tmt-correction <kit impurity sheet> --output-tsv sps.tsv
+      --tmt tmt16 --tmt-level 3 --tmt-correction tmtpro16.txt --output-tsv sps.tsv
+```
+
+The unmixed hrMS2 values (`22c5b612`, 2026-12-30) use both hrMS2 files, predicted spectra and five decoy
+seeds. The measured and the `unmix_` channels of one `hr.tmt.parquet` give the values without and with
+unmixing.
+
+```bash
+for seed in 42 1 2 3 4; do
+  andes --spectrum Fig2_m23141_hrMS2.mzML --spectrum Fig2_m23142_hrMS2.mzML --database yeast.fasta \
+        --fixed-mods "Carbamidomethyl (C), TMTpro (K), TMTpro (N-term)" --variable-mods "Oxidation (M)" \
+        --precursor-tol 20ppm --protocol TMT --rescore --predict rt,ms2 --psm-fdr 0.01 \
+        --tmt tmt16 --tmt-level 2 --tmt-correction tmtpro16.txt --tmt-unmix on \
+        --decoy-seed $seed --threads 16 --output-tsv seed$seed/hr.tsv
+done
 ```
 
 Channel layout and scoring are in [Methods](methods.md#method-notes).

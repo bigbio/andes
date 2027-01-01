@@ -158,6 +158,10 @@ fn is_tag(m: &Modification) -> bool {
         || KITS.into_iter().any(|kit| has_tag_mass(kit, m))
 }
 
+pub(crate) fn holds_tag(m: &Modification) -> bool {
+    is_tag(m) || m.parts.iter().any(|part| is_tag(part))
+}
+
 fn on_free_amines<'a>(
     label: IsobaricLabel,
     mods: impl Iterator<Item = &'a Modification>,

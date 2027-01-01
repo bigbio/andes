@@ -88,3 +88,15 @@
   year: 2025
   journal: Nature Communications
   doi: 10.1038/s41467-025-58728-z
+- key: savitski2011_cofragmentation
+  authors: Savitski MM, Sweetman G, Askenazi M, Marto JA, Lang M, Zinn N, Bantscheff M
+  title: Delayed fragmentation and optimized isolation width settings for improvement of protein identification and accuracy of isobaric mass tag quantification on Orbitrap-type mass spectrometers
+  year: 2011
+  journal: Analytical Chemistry
+  doi: 10.1021/ac201760x
+- key: schlossmacher1973_absolute_deviations
+  authors: Schlossmacher EJ
+  title: An Iterative Technique for Absolute Deviations Curve Fitting
+  year: 1973
+  journal: Journal of the American Statistical Association
+  doi: 10.1080/01621459.1973.10481436

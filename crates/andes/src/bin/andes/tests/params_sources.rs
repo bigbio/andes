@@ -108,7 +108,7 @@ fn recorded_values_parse_as_config() {
         &["--spectrum", "a.mzML"],
         &["--spectrum", "a.mzML", "--spectrum", "b.mzML"],
         &["--fixed-mods", "Carbamidomethyl (C)", "--lfq"],
-        &["--min-peaks", "10", "--tmt-min-purity", "0.5", "--precursor-tol", "20ppm"],
+        &["--min-peaks", "10", "--lfq-min-cosine", "0.5", "--precursor-tol", "20ppm"],
     ];
     for args in cases {
         let all: Vec<&str> = ["andes", "--database", "y", "--output-pin", "o"]
@@ -141,7 +141,7 @@ fn recorded_values_parse_as_config() {
                 }
                 "lfq" => assert_eq!(cfg.quant.lfq, Some(true)),
                 "min_peaks" => assert_eq!(value, &Value::from(10)),
-                "tmt_min_purity" => assert_eq!(value, &Value::from(0.5)),
+                "lfq_min_cosine" => assert_eq!(value, &Value::from(0.5)),
                 "precursor_tol" => assert_eq!(value, &text("20ppm")),
                 _ => {}
             }

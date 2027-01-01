@@ -62,6 +62,7 @@ struct SpectrumBuilder {
     isolation_lower_offset: Option<f64>,
     isolation_upper_offset: Option<f64>,
     isolation_target_mz: Option<f64>,
+    windows: Vec<IsolationWindow>,
     parent_ref: Option<String>,
     scan_window_lower: Option<f64>,
     scan_window_upper: Option<f64>,
@@ -72,7 +73,39 @@ struct SpectrumBuilder {
     noise_array: Option<Vec<f64>>,
 }
 
+/// The isolation window of one precursor of an MS3+ scan and the scan it was isolated from.
+#[derive(Debug, Default)]
+struct IsolationWindow {
+    parent_ref: Option<String>,
+    target: Option<f64>,
+    lower: Option<f64>,
+    upper: Option<f64>,
+}
+
 impl SpectrumBuilder {
+    /// The windows on the parent scan, as m/z ranges; none when the target or the width of one
+    /// is missing, as the others would pass for all the ions of the scan.
+    fn fragment_windows(&self) -> Vec<(f64, f64)> {
+        self.windows
+            .iter()
+            .filter(|w| w.parent_ref == self.parent_ref)
+            .map(|w| Some((w.target? - w.lower?, w.target? + w.upper?)))
+            .collect::<Option<_>>()
+            .unwrap_or_default()
+    }
+
+    fn set_window(&mut self, accession: &str, value: f64) {
+        let Some(w) = self.windows.last_mut() else {
+            return;
+        };
+        match accession {
+            CV_ISOLATION_TARGET_MZ => w.target = Some(value),
+            CV_ISOLATION_LOWER_OFFSET => w.lower = Some(value),
+            CV_ISOLATION_UPPER_OFFSET => w.upper = Some(value),
+            _ => {}
+        }
+    }
+
     /// A builder with the attributes of a `<spectrum>` start tag.
     fn from_start(e: &quick_xml::events::BytesStart<'_>) -> Self {
         SpectrumBuilder {
@@ -355,8 +388,13 @@ impl<R: BufRead> MzMLReader<R> {
             matches!(state, State::Scan | State::Spectrum),
             state == State::Activation,
         );
-        let (sb, ctx) = (self.current.as_mut(), self.binary_ctx.as_mut());
+        let (mut sb, ctx) = (self.current.as_mut(), self.binary_ctx.as_mut());
         let value = cv.value.as_str();
+        if state == State::IsolationWindow {
+            if let (Ok(v), Some(sb)) = (value.parse::<f64>(), sb.as_deref_mut()) {
+                sb.set_window(&cv.accession, v);
+            }
+        }
         match cv.accession.as_str() {
             CV_MS_LEVEL => {
                 if let (Ok(lvl), Some(sb)) = (value.parse::<u32>(), sb) {
@@ -548,6 +586,7 @@ impl<R: BufRead> MzMLReader<R> {
             let peaks =
                 Self::build_peaks(sb.mz_array.take(), sb.intensity_array.take(), sb.is_profile)?;
             self.product_scans.push(ProductScan {
+                windows: sb.fragment_windows(),
                 scan: scan_number(&sb.id, sb.index),
                 id: sb.id,
                 rt_seconds: sb.rt_seconds,
@@ -632,8 +671,15 @@ impl<R: BufRead> MzMLReader<R> {
                         b"precursor" if self.state == State::Spectrum => {
                             if let Some(sb) = self.current.as_mut() {
                                 sb.precursors += 1;
+                                let parent_ref = attr_str(e, b"spectrumRef");
                                 if sb.precursors == 1 {
-                                    sb.parent_ref = attr_str(e, b"spectrumRef");
+                                    sb.parent_ref.clone_from(&parent_ref);
+                                }
+                                if sb.ms_level.is_some_and(|level| level >= 3) {
+                                    sb.windows.push(IsolationWindow {
+                                        parent_ref,
+                                        ..IsolationWindow::default()
+                                    });
                                 }
                             }
                         }

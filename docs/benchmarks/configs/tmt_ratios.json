@@ -1,0 +1,278 @@
+{
+ "_note": "Known-ratio TMT sets of docs/benchmarks/tmt_ratios.py. amounts: relative amount of the changed species in every channel, in label order from 126; null is a channel that is not scored. compare: the pairs of amounts whose change is counted. plexes (PXD036799): amount and yeast medium of the 13 sample channels; only channels of one plex and medium are compared, as every medium has its own yeast proteome.",
+ "seeds": ["42", "1", "2", "3", "4"],
+ "designs": {
+  "PXD007683": {
+   "background": "HUMAN",
+   "changed": "YEAST",
+   "channels": 11,
+   "amounts": [0.111111111111, 0.111111111111, 0.111111111111, 0.052631578947, 0.052631578947, 0.052631578947, 0.052631578947, 0.034482758621, 0.034482758621, 0.034482758621, 0.034482758621],
+   "compare": [[0.034482758621, 0.052631578947], [0.052631578947, 0.111111111111], [0.034482758621, 0.111111111111]]
+  },
+  "PXD020815": {
+   "background": "HUMAN",
+   "changed": "YEAST",
+   "channels": 16,
+   "amounts": [null, 0.05, 0.05, 0.05, 0.1, 0.1, 0.1, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 1, 1, 1],
+   "compare": [[0.05, 0.1], [0.1, 0.25], [0.25, 0.5], [0.5, 1]]
+  },
+  "PXD040449": {
+   "background": "HUMAN",
+   "changed": "YEAST",
+   "channels": 16,
+   "amounts": [null, null, null, null, 6, null, 6, null, 6, null, 9, 12, 9, 12, 9, 12],
+   "compare": [[6, 9], [9, 12]]
+  },
+  "PXD027248": {
+   "background": "HUMAN",
+   "changed": "YEAST",
+   "channels": 10,
+   "amounts": [0.052631578947, 0.052631578947, 0.052631578947, 0.052631578947, 0.111111111111, 0.111111111111, 0.111111111111, 0.428571428571, 0.428571428571, 0.428571428571],
+   "compare": [[0.052631578947, 0.111111111111], [0.111111111111, 0.428571428571], [0.052631578947, 0.428571428571]]
+  },
+  "PXD021661": {
+   "background": "HUMAN",
+   "changed": "YEAST",
+   "channels": 16,
+   "amounts": [null, null, null, null, 1, 5, null, null, 10, 10, 5, null, null, null, 1, null],
+   "compare": [[1, 5], [5, 10], [1, 10]]
+  },
+  "PXD043660": {
+   "background": "HUMAN",
+   "changed": "YEAST",
+   "channels": 16,
+   "amounts": [null, null, 1, 1, 1, 1.5, 1.5, 1.5, 3, 3, 3, 5, 5, 5, null, null],
+   "compare": [[1, 1.5], [1.5, 3], [3, 5]]
+  },
+  "PXD062540": {
+   "background": "HUMAN",
+   "changed": "YEAST",
+   "channels": 18,
+   "amounts": [null, null, null, null, 1, 5, null, null, 10, 1, 10, null, null, null, 5, 1, null, null],
+   "compare": [[1, 5], [5, 10], [1, 10]]
+  },
+  "PXD008259 32-fold": {
+   "background": "MOUSE",
+   "changed": "YEAST",
+   "by_gene": true,
+   "channels": 10,
+   "amounts": [1, 1, 1.25, 1.5, 1.75, 2, 4, 8, 16, 32],
+   "compare": [[1, 2], [2, 4], [4, 8], [8, 16], [16, 32]]
+  },
+  "PXD008259 32-fold, reversed labels": {
+   "background": "MOUSE",
+   "changed": "YEAST",
+   "by_gene": true,
+   "channels": 10,
+   "amounts": [32, 16, 8, 4, 2, 1.75, 1.5, 1.25, 1, 1],
+   "compare": [[1, 2], [2, 4], [4, 8], [8, 16], [16, 32]]
+  },
+  "PXD008259 100-fold": {
+   "background": "MOUSE",
+   "changed": "YEAST",
+   "by_gene": true,
+   "channels": 10,
+   "amounts": [1, 1, 2, 4, null, null, null, null, 32, 100],
+   "compare": [[1, 2], [2, 4], [4, 32], [32, 100]]
+  },
+  "PXD008259 100-fold, reversed labels": {
+   "background": "MOUSE",
+   "changed": "YEAST",
+   "by_gene": true,
+   "channels": 10,
+   "amounts": [100, 32, null, null, null, null, 4, 2, 1, 1],
+   "compare": [[1, 2], [2, 4], [4, 32], [32, 100]]
+  },
+  "PXD036799": {
+   "background": "MOUSE",
+   "changed": "YEAST",
+   "by_gene": true,
+   "channels": 16,
+   "plexes": {
+    "1": [[18, "Glycerol_AS"], [32, "Glucose_Urea"], [11, "Galactose_AS"], [28, "Glucose_Urea"], [11, "Glycerol_AS"], [11, "Glucose_MsG"], [14, "Glucose_AS"], [28, "Galactose_Urea"], [24, "Glucose_MsG"], [2, "Glucose_Urea"], [32, "Glucose_AS"], [20, "Glucose_MsG"], [18, "Galactose_MsG"]],
+    "2": [[20, "Glycerol_AS"], [3, "Glycerol_AS"], [3, "Glucose_Urea"], [14, "Glycerol_AS"], [2, "Glucose_MsG"], [24, "Galactose_AS"], [14, "Galactose_MsG"], [2, "Galactose_Urea"], [32, "Galactose_Urea"], [5, "Glucose_AS"], [28, "Galactose_AS"], [3, "Galactose_Urea"], [1, "Galactose_Urea"]],
+    "4": [[14, "Galactose_Urea"], [11, "Glucose_AS"], [20, "Glucose_Urea"], [18, "Galactose_Urea"], [18, "Glucose_Urea"], [20, "Glucose_AS"], [11, "Glucose_Urea"], [null, "Zero_Zero"], [24, "Glucose_Urea"], [2, "Glycerol_AS"], [24, "Glucose_AS"], [28, "Galactose_MsG"], [24, "Galactose_MsG"]],
+    "6": [[5, "Galactose_Urea"], [20, "Galactose_AS"], [5, "Galactose_AS"], [32, "Galactose_MsG"], [14, "Glucose_MsG"], [24, "Glycerol_AS"], [28, "Glucose_MsG"], [14, "Galactose_AS"], [1, "Galactose_MsG"], [2, "Glucose_AS"], [28, "Glucose_AS"], [1, "Glucose_Urea"], [1, "Glucose_AS"]]
+   }
+  }
+ },
+ "blocks": [
+  {
+   "name": "PXD007683 MS3",
+   "acquisitions": [
+    {
+     "id": "PXD007683_MS3",
+     "design": "PXD007683",
+     "raw": ["a05058", "a05059", "a05060", "a05061", "a05062", "a05063", "a05064", "a05065", "a05066", "a05067", "a05068"]
+    }
+   ]
+  },
+  {
+   "name": "PXD020815 MS2",
+   "acquisitions": [
+    {
+     "id": "PXD020815_MS2",
+     "design": "PXD020815",
+     "raw": ["qb04194", "qb04195", "qb04196", "qb04197", "qb04198", "qb04199", "qb04200", "qb04201", "qb04202"]
+    }
+   ]
+  },
+  {
+   "name": "PXD040449 MS2",
+   "acquisitions": [
+    {
+     "id": "PXD040449_MS2",
+     "design": "PXD040449",
+     "raw": ["20201030_QExHFX1_RSLC1_Madern_Hartl_UW_MFPL__complexity_P1", "20201030_QExHFX1_RSLC1_Madern_Hartl_UW_MFPL__complexity_P2", "20201030_QExHFX1_RSLC1_Madern_Hartl_UW_MFPL__complexity_P3", "20201030_QExHFX1_RSLC1_Madern_Hartl_UW_MFPL__complexity_P4", "20201030_QExHFX1_RSLC1_Madern_Hartl_UW_MFPL__complexity_P5", "20201030_QExHFX1_RSLC1_Madern_Hartl_UW_MFPL__complexity_P6"]
+    }
+   ]
+  },
+  {
+   "name": "PXD027248 MS3",
+   "acquisitions": [
+    {
+     "id": "PXD027248_MS3",
+     "design": "PXD027248",
+     "raw": ["Anja_benchmarking_total_method3_f1", "Anja_benchmarking_total_method3_f2", "Anja_benchmarking_total_method3_f3", "Anja_benchmarking_total_method3_f4", "Anja_benchmarking_total_method3_f5", "Anja_benchmarking_total_method3_f6", "Anja_benchmarking_total_method3_f7", "Anja_benchmarking_total_method3_f8", "Anja_benchmarking_total_method3_f9", "Anja_benchmarking_total_method3_f10", "Anja_benchmarking_total_method3_f11", "Anja_benchmarking_total_method3_f12", "Anja_benchmarking_total_method3_f13", "Anja_benchmarking_total_method3_f14", "Anja_benchmarking_total_method3_f15"]
+    }
+   ]
+  },
+  {
+   "name": "PXD036799 MS3",
+   "acquisitions": [
+    {
+     "id": "PXD036799_MS3",
+     "design": "PXD036799",
+     "raw": ["p001148_MDF_retry1_15plex-1", "p001151_MDF_retry1_15plex-2", "p001157_MDF_retry1_15plex-4", "p001163_MDF_retry1_15plex-6"]
+    }
+   ]
+  },
+  {
+   "name": "PXD021661 MS2",
+   "acquisitions": [
+    {"id": "PXD021661_MS2/TGR_09171", "design": "PXD021661", "raw": ["TGR_09171"]},
+    {"id": "PXD021661_MS2/TGR_09148", "design": "PXD021661", "raw": ["TGR_09148"]}
+   ]
+  },
+  {
+   "name": "PXD021661 MS3",
+   "acquisitions": [
+    {"id": "PXD021661_MS3/TGR_09122", "design": "PXD021661", "raw": ["TGR_09122"]},
+    {"id": "PXD021661_MS3/TGR_09169", "design": "PXD021661", "raw": ["TGR_09169"]},
+    {"id": "PXD021661_MS3/TGR_09128", "design": "PXD021661", "raw": ["TGR_09128"]},
+    {"id": "PXD021661_MS3/bt00118_bt00119", "design": "PXD021661", "raw": ["bt00118", "bt00119"]}
+   ]
+  },
+  {
+   "name": "PXD043660 MS2",
+   "acquisitions": [
+    {
+     "id": "PXD043660_MS2/Eclipse",
+     "design": "PXD043660",
+     "raw": ["20220722_Eclipse_2ProteomeMix_Keese_qysrsColumn_HYpro_TMT16_G65min_HrMS2_HCD36_IT86_027"]
+    },
+    {
+     "id": "PXD043660_MS2/Eclipse_phiSDM",
+     "design": "PXD043660",
+     "raw": ["20220722_Eclipse_2ProteomeMix_Keese_qysrsColumn_HYpro_TMT16_G65min_HrMS2_HCD36_IT54_30K_phiSDM_028"]
+    },
+    {
+     "id": "PXD043660_MS2/Ascend",
+     "design": "PXD043660",
+     "raw": ["20220726_Ascend_2ProteomeMix_Keese_qysrsColumn_HYpro_TMT16_G65min_HrMS2_HCD36_IT86_027"]
+    },
+    {
+     "id": "PXD043660_MS2/Ascend_phiSDM",
+     "design": "PXD043660",
+     "raw": ["20220726_Ascend_2ProteomeMix_Keese_qysrsColumn_HYpro_TMT16_G65min_HrMS2_HCD36_IT54_30K_phiSDM_028"]
+    }
+   ]
+  },
+  {
+   "name": "PXD043660 MS3",
+   "acquisitions": [
+    {
+     "id": "PXD043660_MS3/Eclipse",
+     "design": "PXD043660",
+     "raw": ["20220722_Eclipse_2ProteomeMix_Keese_qysrsColumn_HYpro_TMT16_G65min_RTSMS3_CID34IT23MS2_HCD55MS3IT105ms_029"]
+    },
+    {
+     "id": "PXD043660_MS3/Eclipse_phiSDM",
+     "design": "PXD043660",
+     "raw": ["20220722_Eclipse_2ProteomeMix_Keese_qysrsColumn_HYpro_TMT16_G65min_RTSMS3_CID34IT23MS2_HCD55MS3IT54ms_30K_phiSDM_030"]
+    },
+    {
+     "id": "PXD043660_MS3/Ascend",
+     "design": "PXD043660",
+     "raw": ["20220726_Ascend_2ProteomeMix_Keese_qysrsColumn_HYpro_TMT16_G65min_RTSMS3_CID34IT23MS2_HCD55MS3IT105ms_029"]
+    },
+    {
+     "id": "PXD043660_MS3/Ascend_phiSDM",
+     "design": "PXD043660",
+     "raw": ["20220726_Ascend_2ProteomeMix_Keese_qysrsColumn_HYpro_TMT16_G65min_RTSMS3_CID34IT23MS2_HCD55MS3IT54ms_30K_phiSDM_030"]
+    }
+   ]
+  },
+  {
+   "name": "PXD008259 MS2",
+   "acquisitions": [
+    {"id": "PXD008259_MS2/c01281_1_y_for_m", "design": "PXD008259 32-fold", "raw": ["c01281_1_y_for_m"]},
+    {"id": "PXD008259_MS2/c01283_2_y_rev_m", "design": "PXD008259 32-fold, reversed labels", "raw": ["c01283_2_y_rev_m"]},
+    {"id": "PXD008259_MS2/c01285_3_yx_for_m", "design": "PXD008259 100-fold", "raw": ["c01285_3_yx_for_m"]},
+    {"id": "PXD008259_MS2/c01287_4_yx_rev_m", "design": "PXD008259 100-fold, reversed labels", "raw": ["c01287_4_yx_rev_m"]}
+   ]
+  },
+  {
+   "name": "PXD008259 MS3",
+   "acquisitions": [
+    {"id": "PXD008259_MS3/c01294_1_y_for_m", "design": "PXD008259 32-fold", "raw": ["c01294_1_y_for_m"]},
+    {"id": "PXD008259_MS3/c01296_2_y_rev_m", "design": "PXD008259 32-fold, reversed labels", "raw": ["c01296_2_y_rev_m"]},
+    {"id": "PXD008259_MS3/c01298_3_yx_for_m", "design": "PXD008259 100-fold", "raw": ["c01298_3_yx_for_m"]},
+    {"id": "PXD008259_MS3/c01300_4_yx_rev_m", "design": "PXD008259 100-fold, reversed labels", "raw": ["c01300_4_yx_rev_m"]}
+   ]
+  },
+  {
+   "name": "PXD020815 MS3",
+   "acquisitions": [
+    {"id": "PXD020815_MS3/a18183", "design": "PXD020815", "raw": ["a18183"]},
+    {"id": "PXD020815_MS3/a18186", "design": "PXD020815", "raw": ["a18186"]},
+    {"id": "PXD020815_MS3/a18189", "design": "PXD020815", "raw": ["a18189"]},
+    {"id": "PXD020815_MS3/a18207", "design": "PXD020815", "raw": ["a18207"]},
+    {"id": "PXD020815_MS3/a18210", "design": "PXD020815", "raw": ["a18210"]},
+    {"id": "PXD020815_MS3/a18213", "design": "PXD020815", "raw": ["a18213"]}
+   ]
+  },
+  {
+   "name": "PXD062540 Lumos MS2",
+   "acquisitions": [
+    {"id": "PXD062540_Lumos_MS2/TGR_18142_LowMZ_R1", "design": "PXD062540", "raw": ["TGR_18142_LowMZ_R1"]},
+    {"id": "PXD062540_Lumos_MS2/TGR_18146_LowMZ_R2", "design": "PXD062540", "raw": ["TGR_18146_LowMZ_R2"]},
+    {"id": "PXD062540_Lumos_MS2/TGR_18150_LowMZ_R3", "design": "PXD062540", "raw": ["TGR_18150_LowMZ_R3"]}
+   ]
+  },
+  {
+   "name": "PXD062540 Lumos SPS-MS3",
+   "acquisitions": [
+    {"id": "PXD062540_Lumos_SPS-MS3/TGR_18140_MS3_R1", "design": "PXD062540", "raw": ["TGR_18140_MS3_R1"]},
+    {"id": "PXD062540_Lumos_SPS-MS3/TGR_18144_MS3_R2", "design": "PXD062540", "raw": ["TGR_18144_MS3_R2"]},
+    {"id": "PXD062540_Lumos_SPS-MS3/TGR_18148_MS3_R3", "design": "PXD062540", "raw": ["TGR_18148_MS3_R3"]}
+   ]
+  },
+  {
+   "name": "PXD062540 Ascend MS2",
+   "acquisitions": [
+    {"id": "PXD062540_Ascend_MS2/ORC_03646_LowMZ_R1", "design": "PXD062540", "raw": ["ORC_03646_LowMZ_R1"]},
+    {"id": "PXD062540_Ascend_MS2/ORC_03652_LowMZ_R2", "design": "PXD062540", "raw": ["ORC_03652_LowMZ_R2"]},
+    {"id": "PXD062540_Ascend_MS2/ORC_03658_LowMZ_R3", "design": "PXD062540", "raw": ["ORC_03658_LowMZ_R3"]}
+   ]
+  },
+  {
+   "name": "PXD062540 Ascend SPS-MS3",
+   "acquisitions": [
+    {"id": "PXD062540_Ascend_SPS-MS3/ORC_03648_MS3_R1", "design": "PXD062540", "raw": ["ORC_03648_MS3_R1"]},
+    {"id": "PXD062540_Ascend_SPS-MS3/ORC_03654_MS3_R2", "design": "PXD062540", "raw": ["ORC_03654_MS3_R2"]},
+    {"id": "PXD062540_Ascend_SPS-MS3/ORC_03660_MS3_R3", "design": "PXD062540", "raw": ["ORC_03660_MS3_R3"]}
+   ]
+  }
+ ]
+}

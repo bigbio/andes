@@ -182,6 +182,9 @@ jobs:
       - name: Sage analyzer
         run: python3 -I docs/benchmarks/tests/test_analyze_sage.py
 
+      - name: TMT known-ratio scorer
+        run: python3 -I docs/benchmarks/tests/test_tmt_ratios.py
+
       - name: ProteoBench converter
         run: python3 -I docs/benchmarks/tests/test_proteobench_convert.py
 

@@ -847,17 +847,34 @@ fn product_scan_capture_links_ms3_to_its_ms2_and_hides_it() {
                 <cvParam accession="MS:1000016" name="scan start time" value="2.0"
                          unitAccession="UO:0000031" unitName="minute"/>
               </scan></scanList>
-              <precursorList count="2">
+              <precursorList count="3">
                 <precursor spectrumRef="controllerType=0 controllerNumber=1 scan=10">
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z" value="500.5"/>
+                    <cvParam accession="MS:1000828" name="isolation window lower offset" value="1"/>
+                    <cvParam accession="MS:1000829" name="isolation window upper offset" value="1.5"/>
+                  </isolationWindow>
                   <selectedIonList count="1"><selectedIon>
                     <cvParam accession="MS:1000744" name="selected ion m/z" value="500.5"/>
                   </selectedIon></selectedIonList>
                   <activation><cvParam accession="MS:1000422" name="HCD" value=""/></activation>
                 </precursor>
                 <precursor spectrumRef="controllerType=0 controllerNumber=1 scan=10">
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z" value="612.25"/>
+                    <cvParam accession="MS:1000828" name="isolation window lower offset" value="1"/>
+                    <cvParam accession="MS:1000829" name="isolation window upper offset" value="1"/>
+                  </isolationWindow>
                   <selectedIonList count="1"><selectedIon>
                     <cvParam accession="MS:1000744" name="selected ion m/z" value="612.2"/>
                   </selectedIon></selectedIonList>
+                </precursor>
+                <precursor spectrumRef="controllerType=0 controllerNumber=1 scan=9">
+                  <isolationWindow>
+                    <cvParam accession="MS:1000827" name="isolation window target m/z" value="350"/>
+                    <cvParam accession="MS:1000828" name="isolation window lower offset" value="1"/>
+                    <cvParam accession="MS:1000829" name="isolation window upper offset" value="1"/>
+                  </isolationWindow>
                 </precursor>
               </precursorList>
               <binaryDataArrayList count="2">{mzb}{intb}</binaryDataArrayList>
@@ -895,6 +912,59 @@ fn product_scan_capture_links_ms3_to_its_ms2_and_hides_it() {
     );
     assert_eq!(p.peaks.len(), 2);
     assert_eq!(p.peaks[1], (127.1248, 2000.0));
+    assert_eq!(
+        p.windows,
+        [(499.5, 502.0), (611.25, 613.25)],
+        "the windows on the parent scan, not the one its precursor was isolated with"
+    );
+}
+
+#[test]
+fn an_ms3_scan_with_an_incomplete_window_on_its_parent_has_no_windows() {
+    let window = |parent: u32, values: &[(&str, f64)]| {
+        let values: String = values
+            .iter()
+            .map(|(accession, v)| format!(r#"<cvParam accession="{accession}" value="{v}"/>"#))
+            .collect();
+        format!(
+            r#"<precursor spectrumRef="scan={parent}"><isolationWindow>{values}</isolationWindow></precursor>"#
+        )
+    };
+    let read = |precursors: String| {
+        let xml = wrap_spectra(&format!(
+            r#"<spectrum index="1" id="scan=11" defaultArrayLength="2">
+              <cvParam accession="MS:1000511" name="ms level" value="3"/>
+              <precursorList count="2">{precursors}</precursorList>
+              <binaryDataArrayList count="2">{}{}</binaryDataArrayList>
+            </spectrum>"#,
+            bda_plain("MS:1000514", &encode_f64_b64(&[126.1277, 127.1248])),
+            bda_plain("MS:1000515", &encode_f64_b64(&[1000.0, 2000.0])),
+        ));
+        let mut reader = MzMLReader::new(Cursor::new(xml)).with_product_scan_capture(true);
+        assert!(reader.by_ref().all(|r| r.is_ok()));
+        let mut scans = reader.take_product_scans();
+        assert_eq!(scans.len(), 1);
+        scans.remove(0)
+    };
+    let complete = [
+        ("MS:1000827", 500.0),
+        ("MS:1000828", 1.0),
+        ("MS:1000829", 1.0),
+    ];
+    for missing in 0..complete.len() {
+        let mut partial = complete.to_vec();
+        partial.remove(missing);
+        for precursors in [
+            window(10, &complete) + &window(10, &partial),
+            window(10, &partial) + &window(10, &complete),
+        ] {
+            let scan = read(precursors);
+            assert!(scan.windows.is_empty(), "{missing}: {:?}", scan.windows);
+            assert_eq!(scan.peaks.len(), 2);
+        }
+        let scan = read(window(10, &complete) + &window(9, &partial));
+        assert_eq!(scan.windows, [(499.0, 501.0)], "scan 9 is not the parent");
+    }
 }
 
 #[test]

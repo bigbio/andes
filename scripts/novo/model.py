@@ -10,9 +10,23 @@ from torch.nn import functional as F
 import vocab
 
 MAX_CHARGE = 10
+TOP_PEAKS = 200
 NEG = -1.0e9
 WAVE_MIN = 0.001
 WAVE_MAX = 10000.0
+
+
+def charge_index(charge: torch.Tensor) -> torch.Tensor:
+    """A precursor charge as a row of the charge embedding, charges above the table sharing its last row.
+
+    The capping happens here and not inside `decode`, so that it stays out of the exported graph:
+    torch writes an integer `clamp` as an ONNX `Clip` whose element type tract will not analyse,
+    which made every decoder fail to load under the default backend. The graph's `charge` input is
+    therefore the embedding row, and each caller maps a precursor charge to it through this
+    function. `onnx_infer::novo` caps it the same way from the manifest's `max_charge`, and a
+    precursor's mass is computed from its true charge, never from the capped one.
+    """
+    return charge.clamp(0, MAX_CHARGE)
 
 
 @dataclass(frozen=True)
@@ -56,16 +70,32 @@ class Attention(nn.Module):
         self.out = nn.Linear(dim, dim)
         self.drop = nn.Dropout(dropout)
 
-    def forward(self, x: torch.Tensor, ctx: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
+    def context(self, ctx: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Keys and values of `ctx`, each (batch, heads, ctx, head).
+
+        They depend on the context alone, so a caller that attends to one context many times -- the
+        decoder reading a spectrum's memory, once per peptide and once per beam step -- computes
+        them once instead of once per call. That projection runs over every memory slot, so it is
+        the larger part of a decoder pass over a short peptide.
+        """
+        b, m, d = ctx.shape
+        h = self.heads
+        kv = self.kv(ctx).view(b, m, 2, h, d // h).permute(2, 0, 3, 1, 4)
+        return kv[0], kv[1]
+
+    def attend(
+        self, x: torch.Tensor, k: torch.Tensor, v: torch.Tensor, bias: torch.Tensor
+    ) -> torch.Tensor:
         b, n, d = x.shape
-        m = ctx.shape[1]
         h = self.heads
         q = self.q(x).view(b, n, h, d // h).transpose(1, 2)
-        kv = self.kv(ctx).view(b, m, 2, h, d // h).permute(2, 0, 3, 1, 4)
-        k, v = kv[0], kv[1]
         score = q @ k.transpose(-1, -2) * self.scale + bias
         att = self.drop(score.softmax(-1))
         return self.out((att @ v).transpose(1, 2).reshape(b, n, d))
+
+    def forward(self, x: torch.Tensor, ctx: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
+        k, v = self.context(ctx)
+        return self.attend(x, k, v, bias)
 
 
 class Block(nn.Module):
@@ -85,11 +115,13 @@ class Block(nn.Module):
         )
         self.drop = nn.Dropout(cfg.dropout)
 
-    def forward(self, x, self_bias, memory=None, memory_bias=None):
+    def forward(self, x, self_bias, cross=None, memory_bias=None):
+        """One block. `cross` is the memory's keys and values, from `Attention.context`."""
         y = self.n1(x)
         x = x + self.drop(self.self_att(y, y, self_bias))
         if self.cross:
-            x = x + self.drop(self.cross_att(self.n2(x), memory, memory_bias))
+            k, v = cross
+            x = x + self.drop(self.cross_att.attend(self.n2(x), k, v, memory_bias))
         return x + self.drop(self.ff(self.n3(x)))
 
 
@@ -98,9 +130,15 @@ def key_bias(pad: torch.Tensor) -> torch.Tensor:
     return pad[:, None, None, :].to(torch.float32) * NEG
 
 
-def causal_bias(n: int, device: torch.device) -> torch.Tensor:
-    """Additive bias that stops a position from attending to later ones."""
-    return torch.triu(torch.ones(n, n, device=device), 1)[None, None] * NEG
+def causal_table(n: int) -> torch.Tensor:
+    """Additive bias that stops a position from attending to later ones, for every length up to `n`.
+
+    The decoder's token axis is dynamic, so building the mask from it writes ONNX nodes whose
+    shapes are only known at run time, which tract will not translate. A table of the longest
+    sequence the model accepts is a constant in the graph, and a prefix of it is the mask for a
+    shorter one, so the exported graph holds a Slice and no shape arithmetic.
+    """
+    return torch.triu(torch.ones(n, n), 1)[None, None] * NEG
 
 
 class Novo(nn.Module):
@@ -125,6 +163,7 @@ class Novo(nn.Module):
         self.dec = nn.ModuleList([Block(cfg, True) for _ in range(cfg.dec_layers)])
         self.dec_norm = nn.LayerNorm(d)
         self.head = nn.Linear(d, cfg.size)
+        self.register_buffer("causal", causal_table(cfg.max_tokens + 2), persistent=False)
 
     def encode(self, mz: torch.Tensor, intensity: torch.Tensor, pad: torch.Tensor) -> torch.Tensor:
         """Peaks (batch, peaks) with a padding mask to a memory (batch, peaks, dim)."""
@@ -134,6 +173,15 @@ class Novo(nn.Module):
             x = block(x, bias)
         return self.enc_norm(x)
 
+    def cross_context(self, memory: torch.Tensor) -> list[tuple[torch.Tensor, torch.Tensor]]:
+        """Each decoder layer's cross-attention keys and values for one memory.
+
+        These depend on the spectrum alone, so they are computed once per spectrum and reused by
+        every peptide scored against it and by every beam step; `decode` is then free of work that
+        grows with the peak count.
+        """
+        return [block.cross_att.context(memory) for block in self.dec]
+
     def decode(
         self,
         memory: torch.Tensor,
@@ -142,16 +190,37 @@ class Novo(nn.Module):
         charge: torch.Tensor,
         tokens: torch.Tensor,
     ) -> torch.Tensor:
-        """Log-probabilities (batch, n + 1, vocab) for the next token after the start token and each of the n peptide tokens."""
+        """Log-probabilities (batch, n + 1, vocab) for the next token after the start token and each of the n peptide tokens.
+
+        `charge` is a row of the charge embedding, which [`charge_index`] builds from a precursor
+        charge; a value above `MAX_CHARGE` is out of range here rather than capped.
+
+        The start-token column is built from `mass`, which holds one value per sequence whatever
+        the token count, and the positions and the causal mask are sliced from tables rather than
+        built per call, so that nothing here turns the batch or token axis into a value: an ONNX
+        graph that computes a shape at run time is one tract will not translate, and this graph is
+        loaded by tract in every default build.
+        """
+        return self.decode_with(self.cross_context(memory), pad, mass, charge, tokens)
+
+    def decode_with(
+        self,
+        cross: list[tuple[torch.Tensor, torch.Tensor]],
+        pad: torch.Tensor,
+        mass: torch.Tensor,
+        charge: torch.Tensor,
+        tokens: torch.Tensor,
+    ) -> torch.Tensor:
+        """`decode` from a memory whose cross-attention keys and values are already projected."""
         b, n = tokens.shape
-        prec = (self.mass(mass) + self.charge(charge.clamp(0, MAX_CHARGE))).unsqueeze(1)
-        start = torch.full((b, 1), vocab.BOS, dtype=tokens.dtype, device=tokens.device)
+        prec = (self.mass(mass) + self.charge(charge)).unsqueeze(1)
+        start = (mass * 0).to(tokens.dtype)[:, None] + vocab.BOS
         x = torch.cat([prec, self.tok(torch.cat([start, tokens], 1))], 1)
-        x = x + self.pos(torch.arange(n + 2, device=tokens.device))
-        self_bias = causal_bias(n + 2, tokens.device)
+        x = x + self.pos.weight[: n + 2]
+        self_bias = self.causal[:, :, : n + 2, : n + 2]
         memory_bias = key_bias(pad)
-        for block in self.dec:
-            x = block(x, self_bias, memory, memory_bias)
+        for block, kv in zip(self.dec, cross):
+            x = block(x, self_bias, kv, memory_bias)
         return self.head(self.dec_norm(x[:, 1:])).log_softmax(-1)
 
     def forward(self, mz, intensity, pad, mass, charge, tokens):
@@ -189,10 +258,10 @@ def greedy(model: Novo, mz, intensity, pad, mass, charge, steps: int | None = No
     """
     cap = model.cfg.max_tokens + 1
     steps = min(steps or cap, cap)
-    memory = model.encode(mz, intensity, pad)
+    cross = model.cross_context(model.encode(mz, intensity, pad))
     out = torch.zeros((mz.shape[0], 0), dtype=torch.long, device=mz.device)
     for _ in range(steps):
-        logp = model.decode(memory, pad, mass, charge, out)
+        logp = model.decode_with(cross, pad, mass, charge, out)
         nxt = logp[:, -1].argmax(-1, keepdim=True)
         out = torch.cat([out, nxt], 1)
         if bool(((out == vocab.EOS).any(1)).all()):

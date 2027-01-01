@@ -102,3 +102,36 @@ def test_decode_accepts_a_full_length_peptide():
     with torch.no_grad():
         got = net(mz, inten, pad, mass, charge, tokens)
     assert got.shape == (3, TINY.max_tokens + 1, TINY.size)
+
+
+def decode_projecting_in_every_block(net, memory, pad, mass, charge, tokens):
+    """The decoder as it read the memory before the projection was hoisted into the encoder.
+
+    Each block projects the memory to its own keys and values, which is what `Attention.forward`
+    still does. Written out here so that the hoisted route can be held to it.
+    """
+    b, n = tokens.shape
+    prec = (net.mass(mass) + net.charge(charge)).unsqueeze(1)
+    start = (mass * 0).to(tokens.dtype)[:, None] + vocab.BOS
+    x = torch.cat([prec, net.tok(torch.cat([start, tokens], 1))], 1)
+    x = x + net.pos.weight[: n + 2]
+    self_bias = net.causal[:, :, : n + 2, : n + 2]
+    memory_bias = model.key_bias(pad)
+    for block in net.dec:
+        y = block.n1(x)
+        x = x + block.self_att(y, y, self_bias)
+        x = x + block.cross_att(block.n2(x), memory, memory_bias)
+        x = x + block.ff(block.n3(x))
+    return net.head(net.dec_norm(x[:, 1:])).log_softmax(-1)
+
+
+def test_projecting_the_memory_once_gives_what_projecting_it_per_block_gave():
+    """The hoist moves when the keys and values are computed, and must move no arithmetic."""
+    net = tiny()
+    net.eval()
+    mz, inten, pad, mass, charge, tokens = batch()
+    with torch.no_grad():
+        memory = net.encode(mz, inten, pad)
+        hoisted = net.decode(memory, pad, mass, charge, tokens)
+        per_block = decode_projecting_in_every_block(net, memory, pad, mass, charge, tokens)
+    assert torch.equal(hoisted, per_block)

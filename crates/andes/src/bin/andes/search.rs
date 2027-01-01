@@ -6,11 +6,12 @@ mod calibrate;
 mod collect;
 mod entrapment;
 mod files;
-mod finish;
-mod outputs;
+pub(crate) mod finish;
+pub(crate) mod novo;
+pub(crate) mod outputs;
 mod rescored;
 mod rescoring;
-mod resolve;
+pub(crate) mod resolve;
 mod setup;
 mod stream;
 

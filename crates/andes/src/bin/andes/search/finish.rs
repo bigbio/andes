@@ -568,7 +568,7 @@ fn write_filtered<'m>(
 }
 
 /// The report's file stem (`andes` without one) and its directory.
-fn report_stem(report_base: &Path) -> (String, &Path) {
+pub(crate) fn report_stem(report_base: &Path) -> (String, &Path) {
     let stem = report_base
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -728,6 +728,12 @@ pub(super) fn write_pin_and_rescore(
     } = state;
     trace.clock.stage("PIN");
     output::populate_rt_features_per_run(&spectra, &mut queues, &pin_candidates, &run_ends);
+
+    if params.novo {
+        let model = super::novo::load(&cli).map_err(std::io::Error::other)?;
+        super::novo::populate_per_run(&model, &spectra, &mut queues, &pin_candidates, &run_ends)
+            .map_err(std::io::Error::other)?;
+    }
 
     output::populate_provenance_features(&mut queues, &pin_candidates, &pin_index);
 

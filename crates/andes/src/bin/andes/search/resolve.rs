@@ -3,7 +3,7 @@
 //! Each stage returns a typed result that `run` destructures into its working locals.
 
 mod checks;
-mod database;
+pub(crate) mod database;
 mod inputs;
 mod scorer;
 
@@ -59,7 +59,7 @@ pub(super) struct RunPaths {
 }
 
 /// The loaded protein database, the search index built from it and the digestion settings.
-pub(super) struct SearchDatabase {
+pub(crate) struct SearchDatabase {
     pub(super) target_db: model::ProteinDb,
     pub(super) idx: SearchIndex,
     pub(super) search_enzyme: model::enzyme::Enzyme,
@@ -531,6 +531,7 @@ fn apply_open_search(
             );
         }
     }
+    params.novo = cli.predict_plan.novo;
     if cli.strategy.open() {
         if !use_index {
             let why = retrieval_excluded.unwrap_or("it was disabled with --fragment-index off");

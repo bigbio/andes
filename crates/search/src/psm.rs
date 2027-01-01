@@ -84,6 +84,15 @@ pub struct PsmFeatures {
     pub open_loc_margin: f32,
     pub open_delta: f32,
     pub open_used_shift: bool,
+
+    /// Total log-probability the de novo decoder gives the peptidoform against its own spectrum;
+    /// zero unless the peptidoform was scored (`novo_scored`).
+    pub novo_log_prob: f32,
+    /// Mean per-token log-probability of the same pass.
+    pub novo_mean_log_prob: f32,
+    /// Whether the decoder could read the peptidoform at all: a peptidoform of too many tokens,
+    /// or carrying a modification outside the decoder's vocabulary, has no score.
+    pub novo_scored: bool,
 }
 
 pub const TAILOR_MIN_CANDIDATES: u32 = 100;
@@ -233,8 +242,7 @@ impl TopNQueue {
                 std::cmp::Ordering::Equal => {
                     self.heap.push(Reverse(m));
                 }
-                std::cmp::Ordering::Less => {
-                }
+                std::cmp::Ordering::Less => {}
             }
         }
     }
@@ -408,7 +416,10 @@ mod tests {
     #[test]
     fn shrinking_a_queue_keeps_its_psms_in_order() {
         let mut q = TopNQueue::new(100);
-        for (i, s) in [3.0, 9.0, 1.0, 7.0, 9.0, 3.0, 3.0, 5.0, 1.0].into_iter().enumerate() {
+        for (i, s) in [3.0, 9.0, 1.0, 7.0, 9.0, 3.0, 3.0, 5.0, 1.0]
+            .into_iter()
+            .enumerate()
+        {
             q.push(make_match(i % 4, s));
         }
         let before: Vec<usize> = q.iter_psms().map(|p| p.spectrum_idx).collect();

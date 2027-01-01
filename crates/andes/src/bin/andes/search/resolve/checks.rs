@@ -64,6 +64,44 @@ pub(super) fn check_run_names(paths: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
+/// Rejects a de novo stage or `--predict novo` whose decoder is not there to be read.
+///
+/// Both read the decoder late: the stage after the main and widen searches, `--predict novo` after
+/// the whole search. A missing `--predictor-models`, or a directory without the exported decoder,
+/// would otherwise be found only then, so a run of hours ends with the requested work undone. The
+/// directory is checked, not loaded: loading is the stage's own job and costs a session.
+fn check_novo_is_runnable(cli: &Cli) -> Result<(), String> {
+    let stage = cli.strategy.novo().is_some();
+    if !stage && !cli.predict_plan.novo {
+        return Ok(());
+    }
+    let asked = if stage { "a novo stage" } else { "--predict novo" };
+    if stage && cli.add_entrapment {
+        return Err(
+            "a novo stage and --add-entrapment cannot be combined: the stage's candidates come \
+             from the spectra, so no entrapment entry can be hit by a wrong one and the \
+             entrapment FDP of the combined table would read lower than it is"
+                .to_string(),
+        );
+    }
+    let Some(dir) = cli.predictor_models.as_deref() else {
+        return Err(format!(
+            "{asked} reads an exported de novo decoder: pass --predictor-models DIR, a directory \
+             holding {}/", crate::search::novo::MODEL_DIR
+        ));
+    };
+    let novo = dir.join(crate::search::novo::MODEL_DIR);
+    if !novo.is_dir() {
+        return Err(format!(
+            "{asked} reads an exported de novo decoder, and --predictor-models {} holds no \
+             {}/ directory",
+            dir.display(),
+            crate::search::novo::MODEL_DIR
+        ));
+    }
+    Ok(())
+}
+
 /// Rejects what `--chimeric=window` cannot search: glycopeptides, and inputs without MS1 scans.
 fn check_window_search(cli: &Cli) -> Result<(), String> {
     if cli.glyco {
@@ -95,6 +133,12 @@ pub(crate) fn check_flag_combinations(cli: &Cli) -> Result<(), String> {
     if !cli.dia_ms1_tol_ppm.is_finite() || cli.dia_ms1_tol_ppm <= 0.0 {
         return Err("--dia-ms1-tol-ppm must be a positive number".into());
     }
+    if cli.dia && cli.predict_plan.novo {
+        return Err(
+            "--predict novo scores the DDA PIN; the DIA PIN has no column for it yet".into(),
+        );
+    }
+    check_novo_is_runnable(cli)?;
     if !cli.dia && cli.predict_plan.im.is_some() {
         return Err("--predict im scores DIA runs: add --dia".into());
     }

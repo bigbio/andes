@@ -33,8 +33,29 @@ fn fails(argv: &[&str], fragment: &str) {
 }
 
 #[test]
+fn the_de_novo_decoder_is_a_property_with_one_model() {
+    let plan = resolved(&["--predict", "rt,novo"]).unwrap();
+    assert!(plan.novo);
+    assert_eq!(plan.rt, Some(RtModel::Andes));
+    assert!(!resolved(&["--predict", "rt"]).unwrap().novo);
+    assert!(!resolved(&["--predict", "none"]).unwrap().novo);
+    let alone = resolved(&["--predict", "novo"]).unwrap();
+    assert!(
+        alone.novo && alone.is_empty(),
+        "the decoder is not a predictor of peptide properties"
+    );
+    fails(&["--predict", "novo", "--predictor", "novo=andes"], "novo");
+}
+
+#[test]
 fn a_predictor_list_names_one_model_per_property() {
-    let a = parse(&["--predict", "rt,ms2", "--predictor", "rt=deeplc,ms2=peptdeep"]).unwrap();
+    let a = parse(&[
+        "--predict",
+        "rt,ms2",
+        "--predictor",
+        "rt=deeplc,ms2=peptdeep",
+    ])
+    .unwrap();
     assert_eq!(
         a.predictor,
         vec![
@@ -48,6 +69,7 @@ fn a_predictor_list_names_one_model_per_property() {
             rt: Some(RtModel::DeepLc),
             ms2: Some(Ms2Model::PeptDeep),
             im: None,
+            novo: false,
         }
     );
 }
@@ -116,6 +138,7 @@ fn the_default_plan_is_andes_rt_and_none_predicts_nothing() {
             rt: Some(RtModel::Andes),
             ms2: None,
             im: None,
+            novo: false,
         }
     );
     assert!(p.third_party().is_empty());

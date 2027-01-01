@@ -1,8 +1,8 @@
 //! Tests of flag spelling: names, aliases and value lists.
 
 use super::flags::{parse_enum, Fragmentation, PredictorBackend, ScoreFlag};
-use super::predict::PredictProperty;
 use super::options::SearchArgs;
+use super::predict::PredictProperty;
 use search::decoy::DecoyStrategy;
 use search::PrecursorCalMode;
 
@@ -189,7 +189,14 @@ fn exact_enum_flags_are_unchanged() {
     accepts("--predict", &["rt", "ms2", "im", "none", "rt,ms2,im"]);
     rejects(
         "--predict",
-        &["RT", "ms3", "peptdeep-ms2", "peptdeep-rt", "peptdeep-im", "deeplc-rt"],
+        &[
+            "RT",
+            "ms3",
+            "peptdeep-ms2",
+            "peptdeep-rt",
+            "peptdeep-im",
+            "deeplc-rt",
+        ],
     );
     accepts("--predictor-backend", &["tract", "ort"]);
     rejects("--predictor-backend", &["ORT"]);
@@ -209,7 +216,10 @@ fn exact_enum_flags_are_unchanged() {
 #[test]
 fn config_enum_parser_names_the_values() {
     let e = parse_enum::<PredictProperty>("predict entry", "ms3", true).unwrap_err();
-    assert_eq!(e, "invalid predict entry `ms3`: expected rt|ms2|im|none");
+    assert_eq!(
+        e,
+        "invalid predict entry `ms3`: expected rt|ms2|im|novo|none"
+    );
     assert_eq!(
         parse_enum::<PredictorBackend>("predictor_backend", "ORT", true).unwrap(),
         PredictorBackend::Ort

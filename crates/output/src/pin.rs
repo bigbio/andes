@@ -8,9 +8,9 @@ use model::mass::{ISOTOPE, PROTON};
 use model::spectrum::Spectrum;
 use rayon::prelude::*;
 use search::candidates::Candidate;
-use search::psm::{PsmMatch, TopNQueue};
 use search::index::SearchIndex;
 use search::params::{SearchParams, WindowSearch};
+use search::psm::{PsmMatch, TopNQueue};
 
 /// A PIN SpecId, `<stem>_<scan>_<rank>` with `_<row_idx>` appended when the spectrum emits more
 /// than one row; displayed without building a `String`.
@@ -67,6 +67,24 @@ pub(crate) fn spec_stem(spec: &Spectrum) -> Cow<'_, str> {
         Cow::Owned(format!("scan={}", spec.scan.unwrap_or(0)))
     } else {
         Cow::Borrowed(&spec.title)
+    }
+}
+
+/// The spectrum a PIN row belongs to, built from a [`Spectrum`] rather than from the row: the
+/// FileName and ScanNr columns joined by a tab, or, when the SpecId carries no run (an MGF whose
+/// titles hold no `<run>/`), the SpecId up to and including its scan number.
+///
+/// A reader that groups a PIN by spectrum derives the same string from the columns, so a spectrum
+/// held in memory can be matched to its PIN rows without reading the PIN. The two derivations are
+/// the same text by construction, and a test holds them equal.
+pub fn spectrum_key(spec: &Spectrum) -> String {
+    let stem = spec_stem(spec);
+    let scan = spec.scan.unwrap_or(0);
+    let run = spec_id_run(&stem);
+    if run.is_empty() {
+        format!("{stem}_{scan}")
+    } else {
+        format!("{run}\t{scan}")
     }
 }
 
@@ -476,6 +494,11 @@ pub(crate) const PIN_FEATURE_COLUMNS: [&str; 52] = [
     "DeltaRTNorm",
 ];
 
+/// The de novo decoder's columns, written only for a run that the decoder scored. The two values
+/// are the log-probability the decoder gives the peptidoform against its own spectrum, as a total
+/// and as a mean per token.
+pub const NOVO_COLUMNS: [&str; 3] = ["novoLogProb", "novoMeanLogProb", "novoScored"];
+
 fn write_header<W: Write>(
     writer: &mut W,
     min_charge: u8,
@@ -514,10 +537,11 @@ fn write_header<W: Write>(
         cols.push("RecordedPrecursor".to_string());
     }
 
-    cols.extend_from_slice(&[
-        "Peptide".to_string(),
-        "Proteins".to_string(),
-    ]);
+    if params.novo {
+        cols.extend(NOVO_COLUMNS.map(String::from));
+    }
+
+    cols.extend_from_slice(&["Peptide".to_string(), "Proteins".to_string()]);
     writeln!(writer, "{}", cols.join("\t"))
 }
 
@@ -684,6 +708,15 @@ fn write_psm_row<W: Write>(
     }
     if params.window != WindowSearch::Off {
         write!(writer, "\t{}", u8::from(!psm.co_isolated))?;
+    }
+
+    if params.novo {
+        let f = &psm.features;
+        for value in [f.novo_log_prob, f.novo_mean_log_prob] {
+            writer.write_all(b"\t")?;
+            write_double(writer, f64::from(value))?;
+        }
+        write!(writer, "\t{}", u8::from(f.novo_scored))?;
     }
 
     write!(writer, "\t{}", cand.peptide)?;

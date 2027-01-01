@@ -879,3 +879,63 @@ fn a_strategy_with_a_widen_stage_runs_it_as_its_own_search() {
     let parsed = Wrap::try_parse_from(["andes", "--strategy", path.to_str().unwrap()]).unwrap();
     assert!(parsed.args.strategy.runs_stages());
 }
+
+/// A strategy file whose last stage is `novo`, in a directory that lives as long as the guard.
+fn novo_strategy() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("novo.yaml");
+    std::fs::write(&path, "strategy:\n  stages: [main, novo]\n").unwrap();
+    let text = path.to_str().unwrap().to_string();
+    (dir, text)
+}
+
+#[test]
+fn a_novo_stage_without_a_decoder_is_rejected_before_the_search() {
+    let (_guard, strategy) = novo_strategy();
+    rejected(
+        &["--strategy", &strategy, "--spectrum", "a.mzML", "--database", "d.fasta"],
+        "--predictor-models",
+    );
+
+    let models = tempfile::tempdir().unwrap();
+    let empty = models.path().to_str().unwrap().to_string();
+    rejected(
+        &[
+            "--strategy", &strategy, "--spectrum", "a.mzML", "--database", "d.fasta",
+            "--predictor-models", &empty,
+        ],
+        "holds no novo/ directory",
+    );
+
+    std::fs::create_dir(models.path().join("novo")).unwrap();
+    accepted(&[
+        "--strategy", &strategy, "--spectrum", "a.mzML", "--database", "d.fasta",
+        "--predictor-models", &empty,
+    ]);
+}
+
+#[test]
+fn a_novo_stage_with_entrapment_is_rejected_before_the_search() {
+    let (_guard, strategy) = novo_strategy();
+    let models = tempfile::tempdir().unwrap();
+    std::fs::create_dir(models.path().join("novo")).unwrap();
+    rejected(
+        &[
+            "--strategy", &strategy, "--spectrum", "a.mzML", "--database", "d.fasta",
+            "--predictor-models", models.path().to_str().unwrap(),
+            "--add-entrapment",
+        ],
+        "--add-entrapment cannot be combined",
+    );
+}
+
+#[test]
+fn predict_novo_without_a_decoder_is_rejected_before_the_search() {
+    rejected(
+        &[
+            "--spectrum", "a.mzML", "--database", "d.fasta",
+            "--predict", "rt,ms2,novo",
+        ],
+        "--predictor-models",
+    );
+}

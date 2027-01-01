@@ -74,7 +74,15 @@ fn an_auto_tolerance_follows_the_accepted_error() {
         .collect();
     let stages = vec![StageRows {
         name: "main".to_string(),
-        ids: vec![(String::new(), String::new()); rows.len()],
+        ids: (0..rows.len())
+            .map(|i| crate::strategy::combine::RowPsm {
+                id: format!("psm{i}"),
+                proteins: String::new(),
+                score: None,
+                pep: 0.0,
+            })
+            .collect(),
+        spectra: vec![String::new(); rows.len()],
         rows,
     }];
     let auto = Widen {

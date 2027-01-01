@@ -140,6 +140,13 @@ pub(crate) fn yaml(strategy: &Strategy, tuned: &Tuned, sample: &str) -> String {
                 let path = serde_json::to_string(&p.display().to_string()).unwrap_or_default();
                 let _ = writeln!(out, "    - {{kind: chemistry, config: {path}}}");
             }
+            Stage::Novo { config: None } => {
+                let _ = writeln!(out, "    - novo");
+            }
+            Stage::Novo { config: Some(p) } => {
+                let path = serde_json::to_string(&p.display().to_string()).unwrap_or_default();
+                let _ = writeln!(out, "    - {{kind: novo, config: {path}}}");
+            }
             Stage::Widen(_) => {}
         }
         if *stage == Stage::Main {

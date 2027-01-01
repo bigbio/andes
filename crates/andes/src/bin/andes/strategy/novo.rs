@@ -21,11 +21,13 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use model::mass::PROTON;
 use model::tolerance::Tolerance;
 use model::Spectrum;
 use onnx_infer::novo::{self, Beam, NovoModel, Peaks, Precursor};
+use output::statistics::thousands;
 use rayon::prelude::*;
 
 use super::arms::ArmRow;
@@ -193,7 +195,55 @@ impl Sequenced {
     }
 }
 
-/// Sequences every spectrum of `files` the stages leave unexplained.
+/// Time between two progress lines of the stage within one input file.
+const REPORT_EVERY: Duration = Duration::from_secs(300);
+
+/// How far the decoder is through the run's files, as the log reports it: a line when a file is
+/// read while others are left, and one every [`REPORT_EVERY`] in between.
+struct Progress {
+    files: usize,
+    started: Instant,
+    reported: Instant,
+}
+
+impl Progress {
+    fn new(files: usize, now: Instant) -> Self {
+        Progress {
+            files,
+            started: now,
+            reported: now,
+        }
+    }
+
+    fn line(&self, file: usize, sequenced: usize, now: Instant) -> String {
+        let secs = now.duration_since(self.started).as_secs_f64();
+        format!(
+            "stage novo: file {file} of {}, {} spectra sequenced in {secs:.0} s ({:.0} per s)",
+            self.files,
+            thousands(sequenced),
+            sequenced as f64 / secs.max(1.0)
+        )
+    }
+
+    /// The line due at `now` within `file` (from 1), if [`REPORT_EVERY`] has passed since the last.
+    fn within(&mut self, file: usize, sequenced: usize, now: Instant) -> Option<String> {
+        (now.duration_since(self.reported) >= REPORT_EVERY).then(|| {
+            self.reported = now;
+            self.line(file, sequenced, now)
+        })
+    }
+
+    /// The line due when `file` (from 1) has been read; `None` for the last one, whose count the
+    /// stage's result states.
+    fn file_read(&mut self, file: usize, sequenced: usize, now: Instant) -> Option<String> {
+        (file < self.files).then(|| {
+            self.reported = now;
+            self.line(file, sequenced, now)
+        })
+    }
+}
+
+/// Sequences every spectrum of `files` the stages leave unexplained, and logs how far it is.
 ///
 /// The candidates of all runs go into one set: a sequence proposed for two spectra is one entry,
 /// and the search decides which spectra it explains.
@@ -205,7 +255,8 @@ pub(crate) fn sequence(files: &[PathBuf], seq: &Sequencing<'_>) -> Result<Sequen
     let mut seen = HashSet::new();
     let mut workers = Workers::of(seq)?;
     let mut batch: Vec<(Spectrum, Precursor, String)> = Vec::with_capacity(BATCH);
-    for path in files {
+    let mut progress = Progress::new(files.len(), Instant::now());
+    for (file, path) in (1..).zip(files) {
         let (is_mzml, ..) = crate::spectra::input_format_flags(path);
         let prefix = crate::spectra::title_prefix_for(crate::spectra::title_run(path));
         let stream = crate::spectra::stream_spectra(path, is_mzml, seq.ms_level)
@@ -225,7 +276,14 @@ pub(crate) fn sequence(files: &[PathBuf], seq: &Sequencing<'_>) -> Result<Sequen
             if batch.len() == BATCH {
                 workers.run(&batch, seq, &mut out, &mut seen)?;
                 batch.clear();
+                if let Some(line) = progress.within(file, out.sequenced, Instant::now()) {
+                    log::info!(target: "strategy", "{line}");
+                }
             }
+        }
+        let done = out.sequenced - batch.len();
+        if let Some(line) = progress.file_read(file, done, Instant::now()) {
+            log::info!(target: "strategy", "{line}");
         }
     }
     workers.run(&batch, seq, &mut out, &mut seen)?;

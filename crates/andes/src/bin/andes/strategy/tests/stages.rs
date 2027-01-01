@@ -335,3 +335,24 @@ fn an_unknown_stage_kind_names_novo_among_the_kinds() {
     let err = file("strategy:\n  stages: [main, denovo]\n").unwrap_err();
     assert!(err.contains("chemistry or novo"), "{err}");
 }
+
+#[test]
+fn the_arms_of_the_tune_sample_carry_the_names_of_their_stages() {
+    let advanced = preset("advanced").unwrap();
+    assert_eq!(
+        advanced.arm_names(),
+        Some(["semi".to_string(), "tolerance".to_string()])
+    );
+    let named = file(
+        "strategy:\n  stages:\n    - tune\n    - main\n    - {kind: widen, name: semi_custom, digestion: {termini: 1, min_length: 6}}\n    - {kind: widen, name: wide_custom, precursor_tol: auto}\n",
+    )
+    .unwrap();
+    named.check_runnable().unwrap();
+    assert_eq!(
+        named.arm_names(),
+        Some(["semi_custom".to_string(), "wide_custom".to_string()])
+    );
+    let untuned =
+        file("strategy:\n  stages: [main, {kind: widen, precursor_tol: 50ppm}]\n").unwrap();
+    assert_eq!(untuned.arm_names(), None);
+}

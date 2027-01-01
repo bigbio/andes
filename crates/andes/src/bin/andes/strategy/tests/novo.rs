@@ -229,3 +229,31 @@ fn a_beam_that_searches_nothing_and_an_unknown_setting_are_refused() {
         .unwrap_err()
         .contains("cannot read"));
 }
+
+#[test]
+fn the_stage_reports_progress_within_a_long_file_and_after_each_file_but_the_last() {
+    let start = Instant::now();
+    let after = |secs: u64| start + Duration::from_secs(secs);
+    let mut progress = Progress::new(2, start);
+    assert_eq!(progress.within(1, 512, after(299)), None, "too early");
+    assert_eq!(
+        progress.within(1, 12_288, after(300)).as_deref(),
+        Some("stage novo: file 1 of 2, 12,288 spectra sequenced in 300 s (41 per s)")
+    );
+    assert_eq!(
+        progress.within(1, 12_800, after(301)),
+        None,
+        "just reported"
+    );
+    assert!(progress.file_read(1, 13_000, after(310)).is_some());
+    assert_eq!(
+        progress.within(2, 13_100, after(600)),
+        None,
+        "the line of a finished file counts as a report"
+    );
+    assert_eq!(
+        progress.file_read(2, 20_000, after(700)),
+        None,
+        "the stage's result follows the last file"
+    );
+}

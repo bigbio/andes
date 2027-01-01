@@ -101,6 +101,11 @@ fn a_stage_name_reads_back_from_the_written_file() {
         "12",
         "a: b",
         "say \"semi\"",
+        "semi\u{85}custom",
+        "semi\u{2028}custom",
+        "semi\u{2029}custom",
+        "semi\u{9b}custom",
+        "halbspezifisch \u{e4}\u{1f600}",
     ] {
         let mut tuned = tuned();
         tuned.decisions[0].stage = name.to_string();

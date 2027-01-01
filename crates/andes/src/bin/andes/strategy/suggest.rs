@@ -71,7 +71,7 @@ fn tolerance_text(t: &PrecursorTolerance) -> Option<String> {
 }
 
 /// A stage name as a YAML scalar inside a flow mapping: plain when it reads back as the same
-/// string, quoted otherwise.
+/// string, quoted otherwise, with the characters YAML reads as a line break or refuses escaped.
 fn name_text(name: &str) -> String {
     let plain = name
         .chars()
@@ -80,7 +80,15 @@ fn name_text(name: &str) -> String {
     if plain {
         name.to_string()
     } else {
-        serde_json::Value::from(name).to_string()
+        serde_json::Value::from(name)
+            .to_string()
+            .chars()
+            .map(|c| match c {
+                '\u{2028}' | '\u{2029}' | '\u{feff}' => format!("\\u{:04X}", u32::from(c)),
+                c if c.is_control() => format!("\\u{:04X}", u32::from(c)),
+                c => c.to_string(),
+            })
+            .collect()
     }
 }
 

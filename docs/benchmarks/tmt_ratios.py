@@ -9,11 +9,13 @@ Needs numpy and pandas. The sets, their true amounts and the acquisitions of eac
     database.fasta                     the database all three tools searched
     andes/<seed>/ratios.csv            mokume protein table; samples are named P<plex>C<channel, from 00>
     andes/<seed>/protein_groups.tsv    andes protein groups
-    fragpipe/abundance_gene_MD.tsv     FragPipe protein table; channels annotated plex<plex>_<channel, from 01>
+    fragpipe/abundance_gene_MD.tsv     FragPipe gene table; channels annotated plex<plex>_<channel, from 01>
     fragpipe/protein.tsv               FragPipe protein groups
     maxquant/proteinGroups.txt         MaxQuant protein table
 
 MEASURES
+  A protein is a gene for every tool, because FragPipe's table has one row per gene: an accession
+  takes the gene name of its database entry, or stands for itself without one.
   Every table is centred the same way: each protein on its own mean, each channel on the median of
   the background species.
   quantified  proteins with a value at every amount of the set (with several plexes: per plex)
@@ -53,7 +55,7 @@ def accession(name):
 
 
 def read_species(fasta, design):
-    """Accession to background, changed or None (another organism), and accession to protein name."""
+    """Accession to background, changed or None (another organism), and accession to gene."""
     species, names = {}, {}
     with open(fasta) as f:
         for line in f:
@@ -63,7 +65,7 @@ def read_species(fasta, design):
             a = accession(entry)
             kind = next((k for k in (BACKGROUND, CHANGED) if entry.endswith("_" + design[k])), None)
             species.setdefault(a, kind)
-            gene = re.search(r" GN=(\S+)", line) if design.get("by_gene") else None
+            gene = re.search(r" GN=(\S+)", line)
             names.setdefault(a, gene[1] if gene else a)
     return species, names
 
@@ -115,9 +117,9 @@ def maxquant_table(folder, plexes, channels):
 
 
 def by_protein(tables, species, names):
-    """One row per protein and tool. A group is named after the member that FragPipe, then MaxQuant, lists.
-    Of several groups with one name the one with the most values stands for it, of equals the most intense."""
-    listed = [{members[0] for members in tables[t][0]} for t in TOOLS]
+    """One row per gene and tool. A group takes the gene of a member that FragPipe, then MaxQuant, lists.
+    Of several groups of one gene the one with the most values stands for it, of equals the most intense."""
+    listed = [{names.get(members[0], members[0]) for members in tables[t][0]} for t in TOOLS]
     out = {}
     for tool, (groups, values, _) in tables.items():
         rows, index = [], []
@@ -127,8 +129,8 @@ def by_protein(tables, species, names):
             kinds = {species[m] for m in members if m in species}
             if len(kinds) != 1 or kinds == {None}:
                 continue
-            name = next((m for known in listed for m in members if m in known), members[0])
-            index.append((names.get(name, name), kinds.pop()))
+            genes = [names.get(m, m) for m in members]
+            index.append((next((g for known in listed for g in genes if g in known), genes[0]), kinds.pop()))
             rows.append(i)
         signal = np.concatenate([np.nan_to_num(v[rows]) for v in values.values()], 1)
         measured = (signal > 0).sum(1)

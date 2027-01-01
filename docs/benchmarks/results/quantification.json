@@ -216,7 +216,7 @@
     "1.05¹",
     "1.12¹",
     "🟡 on par with MaxQuant · 🟢 ahead of FragPipe",
-    "geometric mean over the sets; andes / tool 0.956 (0.944–0.964) and 0.894 (0.885–0.904); changed proteins both tools quantify"
+    "geometric mean over the sets; andes / tool 0.956 (0.942–0.964) and 0.894 (0.886–0.903); changed proteins both tools quantify"
    ],
    [
     "TMT known ratios, nine datasets (16 sets)",
@@ -225,7 +225,7 @@
     "0.78¹",
     "0.89¹",
     "🟢 ahead of MaxQuant · 🟢 ahead of FragPipe",
-    "geometric mean over the sets; andes / tool 1.288 (1.272–1.304) and 1.120 (1.108–1.132); every tool is allowed the same number of false changes"
+    "geometric mean over the sets; andes / tool 1.288 (1.270–1.306) and 1.120 (1.108–1.133); every tool is allowed the same number of false changes"
    ],
    [
     "TMT known ratios, nine datasets (16 sets)",
@@ -234,7 +234,7 @@
     "0.76¹",
     "0.96¹",
     "🟢 ahead of MaxQuant · 🟡 on par with FragPipe",
-    "geometric mean over the sets; andes / tool 1.323 (1.317–1.329) and 1.039 (1.036–1.041)"
+    "geometric mean over the sets; andes / tool 1.323 (1.317–1.329) and 1.038 (1.036–1.041)"
    ],
    [
     "TMT identification, PXD007683",

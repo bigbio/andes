@@ -259,7 +259,9 @@ class RunSh(unittest.TestCase):
         with open(FASTA) as src, open(os.path.join(data, "databases", "yeast_entrap.fasta"), "w") as dst:
             dst.write(src.read())
         stubs = {
-            "andes": "#!/bin/sh\necho 'andes stub'\n",
+            "andes": "#!/bin/sh\nif [ \"$1\" = inference ]; then echo '[ 0.1s] INFO  inference: wrote ups1.pg.parquet "
+                     "(803 of 5912 target groups at protein q<=0.01 over 1 run(s): 803 at q<=0.01, 911 at q<=0.05)'; "
+                     "else echo 'andes stub'; fi\n",
             # Percolator stand-in: write the fixture where run.sh expects the target PSMs.
             "docker": '#!/bin/sh\ncp "$FIXTURE_PSMS" "$DATA_DIR/results/ups1.t.psms"\n',
         }
@@ -273,7 +275,7 @@ class RunSh(unittest.TestCase):
         out = run(["bash", os.path.join(BENCH, "reproduce", "run.sh"), data, "ups1"], env=env)
         row = [ln.split() for ln in out.splitlines() if ln.startswith("ups1")]
         self.assertEqual(len(row), 1, out)
-        self.assertEqual(row[0][2:], ["5", "1", "2"])
+        self.assertEqual(row[0][2:], ["5", "1", "2", "803"])
 
 
 if __name__ == "__main__":

@@ -23,9 +23,10 @@ than `run.sh`: the deep tier pools the five fractions before Percolator, the qui
   `ENTRAP_`-tagged E. coli), and **prints the measured `T/E` factor** you need for an entrapment-estimated FDP.
 - **`fetch_spectra.sh`** resolves download URLs through the PRIDE API, skips files already
   present, and prints a sha256 for each.
-- **`run.sh`** searches, rescores through the pinned Percolator container, and prints wall
-  time, PSMs at `q ≤ 0.01`, entrapment hits and I/L-rescued PSMs, with a provenance line
-  (binary, platform, threads, date).
+- **`run.sh`** searches, rescores through the pinned Percolator container, runs `andes inference`
+  on the result, and prints wall time, PSMs at `q ≤ 0.01`, entrapment hits, I/L-rescued PSMs and
+  protein groups at 1% protein FDR, with a provenance line (binary, platform, threads, date). When
+  inference fails the row still prints, with `?` for the groups and the path of its log.
 - **`run_proteobench.sh`** runs the ProteoBench label-free quantification pipeline (per-run
   search and Percolator, library, extract, finalize at `--quant-fdr` 0.01 and 0.05) and writes
   the ProteoBench "Custom" table; it needs python3 with `pyarrow` and prints the same
@@ -92,6 +93,7 @@ explains the spectrum as well as the sample does and counts as target ("I/L resc
 rule is a substring test, independent of the enzyme; `T/E` counts entrapment peptides the
 same way. Both scripts take it from [`../entrap_common.py`](../entrap_common.py), as do the
 glyco evaluators. Of the standard databases only
-UPS1 has an entrapment component. The phospho and glyco mouse database (`GLYCO=1`) is a
+UPS1 has an entrapment component, the natural *E. coli* one; the published shuffle counts of UPS1 need a
+database of `build_shuffled_entrap.py` ([commands](../reproduce.md#entrapment-shuffles-and-the-error-of-protein-groups)). The phospho and glyco mouse database (`GLYCO=1`) is a
 peptide-level shuffle built by [`../build_shuffled_entrap.py`](../build_shuffled_entrap.py),
 which prints its T/E; it is close to 1 but not exactly 1.

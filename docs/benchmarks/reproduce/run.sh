@@ -22,7 +22,7 @@ command -v "$ANDES" >/dev/null || { echo "andes not found (set \$ANDES)" >&2; ex
 command -v docker  >/dev/null || { echo "docker not found (needed for Percolator)" >&2; exit 1; }
 
 echo "provenance: andes $("$ANDES" --version 2>&1 | head -1) | $(uname -srm) | ${THREADS} threads | $(date -u +%FT%TZ)"
-printf '\n%-8s %10s %12s %14s %12s\n' dataset wall "PSMs@q0.01" "entrap hits" "I/L rescued"
+printf '\n%-8s %10s %12s %14s %12s %16s\n' dataset wall "PSMs@q0.01" "entrap hits" "I/L rescued" "protein groups"
 
 # `ls a.raw b.mzML` SORTS its operands, so a combined glob returns the .mzML first and the
 # "prefer native" intent is lost. Pick the extensions in order instead.
@@ -36,11 +36,12 @@ pick_spectra() {  # $1 = dataset dir
 }
 
 for ds in "${SETS[@]}"; do
+  mods=()
   case "$ds" in
     astral) spec=$(pick_spectra "$DATA_DIR/astral")   # .raw first: no conversion
             fa="$DB/hye.fasta";          extra=(--precursor-tol 10ppm --enzyme trypsin) ;;
     tmt)    spec=$(pick_spectra "$DATA_DIR/tmt")
-            fa="$DB/tmt_db.fasta";       extra=(--fixed-mods "Carbamidomethyl (C), TMT6plex (K), TMT6plex (N-term)" --max-mods 2) ;;
+            fa="$DB/tmt_db.fasta";       mods=(--fixed-mods "Carbamidomethyl (C), TMT6plex (K), TMT6plex (N-term)"); extra=("${mods[@]}" --max-mods 2) ;;
     ups1)   spec=$(pick_spectra "$DATA_DIR/ups1")
             fa="$DB/yeast_entrap.fasta"; extra=() ;;
     *) echo "unknown dataset '$ds'" >&2; exit 1 ;;
@@ -49,7 +50,7 @@ for ds in "${SETS[@]}"; do
   [ -s "$fa" ] || { echo "$ds: no database - run build_databases.sh" >&2; continue; }
 
   s=$(date +%s)
-  "$ANDES" --spectrum "$spec" --database "$fa" "${extra[@]}" \
+  "$ANDES" --spectrum "$spec" --database "$fa" ${extra[@]+"${extra[@]}"} \
            --threads "$THREADS" --output-pin "$OUT/$ds.pin" > "$OUT/$ds.log" 2>&1
   e=$(date +%s)
   docker run --rm -v "$OUT":/r $PIMG percolator --seed 42 -Y --only-psms=false \
@@ -58,7 +59,14 @@ for ds in "${SETS[@]}"; do
   # Entrapment = every protein ENTRAP_ and the I/L-folded peptide in no sample protein
   # (../entrap_common.py, shared with build_databases.sh and the glyco evaluators).
   read -r n ent res < <(python3 "$HERE/../entrap_common.py" count "$OUT/$ds.t.psms" "$fa" 0.01)
-  printf '%-8s %9ss %12s %14s %12s\n' "$ds" "$((e-s))" "$n" "$ent" "$res"
+  groups=""
+  if "$ANDES" inference --psms "$OUT/$ds.t.psms" --decoy-psms "$OUT/$ds.d.psms" --database "$fa" \
+           ${mods[@]+"${mods[@]}"} --protein-fdr 0.01 -o "$OUT/$ds" > "$OUT/$ds.inference.log" 2>&1; then
+    groups=$(sed -nE 's/.*[ :]([0-9]+) at q<=0\.01.*/\1/p' "$OUT/$ds.inference.log" | tail -1)
+  else
+    echo "$ds: protein inference failed, see $OUT/$ds.inference.log" >&2
+  fi
+  printf '%-8s %9ss %12s %14s %12s %16s\n' "$ds" "$((e-s))" "$n" "$ent" "$res" "${groups:-?}"
 done
 
 cat <<'NOTE'
@@ -70,6 +78,8 @@ Reading these numbers
         FDP = (entrap hits / total) x (1 + T/E)
     build_databases.sh prints T/E for YOUR build. Never assume 1:1 (factor 2) -- doing so
     has understated the true error in this project twice.
+  * "protein groups" is the count at 1% protein FDR after `andes inference` on the same
+    Percolator results; compare tools on proteins only at this level.
   * An entrapment hit is a PSM whose proteins are ALL ENTRAP_ and whose I/L-folded
     peptide occurs in no sample protein. "I/L rescued" PSMs map only to ENTRAP_ proteins,
     but their I/L-folded peptide occurs in a sample protein (I and L are isobaric), so

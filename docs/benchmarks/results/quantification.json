@@ -1,5 +1,5 @@
 {
- "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), --tmt-unmix on at 22c5b612 (2026-12-30, 16 threads, --predict rt,ms2, five decoy seeds; AMD EPYC 9555, 128 logical cores, 755 GiB RAM, RHEL 9.8, shared node, not the reference VM; per search 3.9-4.0 s wall, 30-31 s CPU, 0.9-1.0 GB peak RSS; command in docs/benchmarks/reproduce.md), TMT match between runs at c8b1982d (2026-12-28).",
+ "_provenance": "Headline quantification numbers. Rendered by docs/benchmarks/render.py into docs/benchmarks/README.md and README.md; ProteoBench cells read results/proteobench.json. Label-free at 09e1c00d (2026-11-05), glycopeptide LFQ at 0f036477 (2026-11-11), TMT at 0cfa03cc (2026-11-05), --tmt-unmix on at 22c5b612 (2026-12-30, 16 threads, --predict rt,ms2, five decoy seeds; AMD EPYC 9555, 128 logical cores, 755 GiB RAM, RHEL 9.8, shared node, not the reference VM; per search 3.9-4.0 s wall, 30-31 s CPU, 0.9-1.0 GB peak RSS; command in docs/benchmarks/reproduce.md), TMT groups against FragPipe, PXD014750 and match between runs at 00aadab8 (2026-12-29), TMT known ratios on the merge of #740 (36a4e2ef) and #745 (bfe02b51) with mokume (2026-12-31, results/tmt_ratios.json), protein FDR on ProteoBench 2026-12-28.",
  "summary": {
   "header": [
    "data",
@@ -27,7 +27,7 @@
     "{{pb:QExactive.maxquant_most.eps|.3f}}¹",
     "{{pb:QExactive.fragpipe_most.eps|.3f}}¹",
     "🟢 ahead of both",
-    "23% / 20% lower"
+    "24% / 20% lower"
    ],
    [
     "ProteoBench QE",
@@ -63,7 +63,7 @@
     "{{pb:Astral.maxquant_most.precursors}}¹",
     "{{pb:Astral.fragpipe_most.precursors}}¹",
     "🟢 well ahead of MaxQuant · 🟡 on par with FragPipe",
-    "+85% / 4% fewer"
+    "+84% / 4% fewer"
    ],
    [
     "ProteoBench Astral",
@@ -210,36 +210,72 @@
     "1.23x MaxQuant"
    ],
    [
-    "TMT known ratios, PXD007683",
-    "PSMs",
-    "149,121",
-    "97,107¹",
-    "",
-    "🟢 well ahead",
-    "+54%"
+    "TMT known ratios, nine datasets (16 sets)",
+    "protein ratio error, andes = 1 (lower is better)",
+    "1",
+    "1.05¹",
+    "1.12¹",
+    "🟡 on par with MaxQuant · 🟢 ahead of FragPipe",
+    "geometric mean over the sets; andes / tool 0.956 (0.944–0.964) and 0.894 (0.885–0.904); changed proteins both tools quantify"
    ],
    [
-    "TMT known ratios, PXD007683",
-    "protein ratio error",
-    "0.213",
-    "0.159¹",
+    "TMT known ratios, nine datasets (16 sets)",
+    "changed proteins found, andes = 1",
+    "1",
+    "0.78¹",
+    "0.89¹",
+    "🟢 ahead of MaxQuant · 🟢 ahead of FragPipe",
+    "geometric mean over the sets; andes / tool 1.288 (1.272–1.304) and 1.120 (1.108–1.132); every tool is allowed the same number of false changes"
+   ],
+   [
+    "TMT known ratios, nine datasets (16 sets)",
+    "protein values quantified at 1% protein FDR, andes = 1",
+    "1",
+    "0.76¹",
+    "0.96¹",
+    "🟢 ahead of MaxQuant · 🟡 on par with FragPipe",
+    "geometric mean over the sets; andes / tool 1.323 (1.317–1.329) and 1.039 (1.036–1.041)"
+   ],
+   [
+    "TMT identification, PXD007683",
+    "protein groups at 1% protein FDR, entrapment databases",
+    "9,921–9,952 (FDP 0.99–1.24%)",
     "",
-    "🔴 behind",
-    "1.3x on A/C"
+    "9,739–9,776 (FDP 0.88–1.33%)",
+    "🟡 on par with FragPipe",
+    "+2%; andes with `--predict rt,ms2`, FragPipe with MSBooster 1.3.9; paired estimator; +14% PSMs in those groups"
+   ],
+   [
+    "TMT identification, PXD014750 (reporters in MS2)",
+    "protein groups at 1% protein FDR, entrapment databases",
+    "4,990 and 4,992 (FDP 0.76 and 1.36%)",
+    "",
+    "5,184 and 5,157 (FDP 1.35 and 0.74%)",
+    "🟡 on par with FragPipe · 🔴 behind its DDA+ search",
+    "−3%; andes with `--predict rt,ms2`; FragPipe DDA+ finds 6,863 and 6,845"
+   ],
+   [
+    "TMT identification, PXD014750",
+    "protein groups quantified, purity ≥ 0.7 for andes and ≥ 0.5 (its default) for FragPipe",
+    "4,632 and 4,635",
+    "",
+    "5,134 and 5,111",
+    "🔴 behind FragPipe",
+    "FragPipe +10% to +11%; at purity ≥ 0.7 in both 4,948 and 4,924 (🟡 on par)"
    ],
    [
     "TMT match between runs, PXD014750",
     "excess wrong-value rate of transfers",
-    "+0.15 and +0.17 points",
+    "−0.10 and −0.40 points",
     "+1.53",
     "",
-    "🟡 on par with both",
-    "two entrapment databases; 95% intervals: andes −0.53 to +1.01 and −0.73 to +1.26, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64)"
+    "🟢 ahead of MaxQuant · 🟡 on par with SIMSI-Transfer",
+    "two entrapment databases; 95% intervals: andes −0.86 to +1.05 and −1.23 to +0.97, MaxQuant +1.11 to +1.98, SIMSI-Transfer +0.40 (+0.18 to +0.64)"
    ],
    [
     "TMT match between runs",
     "cells transferred",
-    "343–574",
+    "169–299",
     "7,499",
     "",
     "🔴 well behind MaxQuant and SIMSI-Transfer",

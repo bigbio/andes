@@ -42,7 +42,8 @@ listed in [Known gaps](gaps.md).
 Identification counts and error rates (glyco excepted) and the ProteoBench rows were measured on
 2026-12-27 at `42142e22`; their protein groups and all Comet identification counts on 2026-12-28, the groups of both engines with `andes inference` of
 `42142e22`; other label-free quantification rows on 2026-11-05 at `09e1c00d`, TMT rows at
-`0cfa03cc`, the known ratios of PXD007683, the TMT groups against FragPipe and TMT match between runs at `00aadab8` (2026-12-29). A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
+`0cfa03cc`, the TMT groups against FragPipe and TMT match between runs at `00aadab8` (2026-12-29), the TMT known ratios on the merge of
+#740 (`36a4e2ef`) and #745 (`bfe02b51`) on 2026-12-31. A row says so when it differs. andes wall time and memory of Astral, TMT and phospho come
 from the benchmark VM (8 threads) at `2051616b` (2026-10-23), those of UPS1 and timsTOF from a cluster
 node at `2ee76dd6` (2026-11-07 and 2026-11-09); they were not re-measured. PSM counts of Astral, TMT
 and phospho use the plain databases the Comet rows used. entrapment-estimated FDP and all other
@@ -128,6 +129,18 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
 - **Masked wrong-peak rate** (results in [ADDITIONAL_BENCHMARKS.md](ADDITIONAL_BENCHMARKS.md#masked-wrong-peak-rate-andes-only)). 5% of identified precursor-run pairs are removed from the library,
   quantified again as transfers, and counted when the apex lies further from the original apex than
   that fit's peak width, at `quant_q ≤ 0.01`.
+- **TMT known ratios.** [`tmt_ratios.py`](tmt_ratios.py) reads the protein table that each tool writes itself (for andes the
+  mokume table made from its feature file) and centres all tables the same way: each protein on its own mean, each channel on
+  the median of the background species. The *ratio error* of a changed protein is the root mean square difference between its
+  measured and true log2 values over the scored channels; two tools are compared by the median error on the changed proteins
+  both quantify. *Changed proteins found* counts the changed proteins whose shift passes the cut at which 1, 2, 3, 4 and 5% of the
+  background proteins pass (mean of the five). The percentage refers to the background proteins that any of the tools reports
+  for the acquisition, not to the tool's own, so every tool is allowed the same number of false changes, set on the data and
+  not by its own test. A *protein value* is a protein with a value at every amount of the set (PXD036799: a protein in one plex).
+  *Share of the true ratio kept* is the median slope of measured on true log2 values; under 1 is ratio compression. Ratios
+  andes / tool are geometric means over five andes decoy seeds and carry a 95% interval from 1,000 resamplings of proteins; the
+  verdict follows the seed range. The true amounts of every channel are in
+  [`configs/tmt_ratios.json`](configs/tmt_ratios.json).
 - **TMT knockout layout.** MET6 (P05694) is knocked out in 126–128N, HIS4 (P00815) in 128C–130N and
   URA2 (P07259) in 130C–132N; 132C–134N is the parental strain. For each PSM of those proteins, divide
   the mean of its knockout channels by the mean of the other channels in `<stem>.tmt.parquet` (rows

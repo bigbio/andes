@@ -102,10 +102,11 @@ the [benchmark report](benchmarks/lfq.md#truth-designs).
 
 - Reporter extraction and impurity correction match OpenMS IsobaricAnalyzer exactly on the same
   scans.
-- Known ratios (PXD007683, human + yeast TMT11, 11 SPS-MS3 fractions), every tool at 1% protein FDR: yeast A/C log2 ratio
-  **1.587** against the human-normalised expectation 1.688 (nominal 3:1 is 1.585), protein-level
-  MAE 0.207 on 9,666 proteins; MaxQuant 2.7.0.0 reads 1.700 with MAE 0.159 on 8,386, FragPipe 21.1 1.536 with MAE 0.203 on
-  9,614. The [report](benchmarks/tmt.md#known-ratios-pxd007683) gives the other ratios, where FragPipe's error is lower at andes's defaults. 9.2 minutes and 17.8 GB on 16 threads.
+- Known ratios (nine datasets, 45 acquisitions in 16 sets, TMT10 to TMTpro 18-plex, reporters in MS2 and MS3), every tool at 1%
+  protein FDR and read from its own protein table, andes with [mokume](https://github.com/bigbio/mokume): the protein ratio error is
+  **11% below** FragPipe 21.1's and 4% below MaxQuant 2.7.0.0's, andes finds 12% and 29% more of the changed proteins at the same share
+  of false changes, and quantifies 4% and 32% more protein values. MaxQuant has the lower error on one set and finds more changes on
+  another. The [report](benchmarks/tmt.md#known-ratios-nine-datasets) has every set, the settings and the limits.
 - Knockout interference (PXD017803): 0.062 on SPS-MS3, 0.027 on RTS-MS3 and 0.192 on hrMS2 against MaxQuant's 0.054, 0.038 and 0.156; details on the
   [unmixing page](features/tmt-unmix.md).
 - Match between runs for reporter ions is opt-in (`--tmt --mbr`, hrMS2 only). On PXD014750 it adds

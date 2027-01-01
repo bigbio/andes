@@ -7,8 +7,9 @@ MaxQuant and SIMSI-Transfer match-between-runs rows is not recorded; those value
 ## Knockout interference and extraction (PXD017803)
 
 Setup: yeast triple knockout, TMTpro 16-plex; two files each of hrMS2, SPS-MS3 and RTS-MS3, as
-mzML, with the kit impurity sheet. andes defaults including the quantification gate (precursor purity
-≥ 0.7, Percolator PEP ≤ 0.05), `--rescore`, 16 threads, `0cfa03cc`, 2026-11-05. MaxQuant 2.7.0.0
+mzML, with the default TMTpro 16-plex impurity matrix of OpenMS. andes quantified the PSMs with precursor purity
+≥ 0.7 and Percolator PEP ≤ 0.05 (the gate below; current andes writes every PSM and leaves the filter to
+the roll-up), `--rescore`, 16 threads, `0cfa03cc`, 2026-11-05. MaxQuant 2.7.0.0
 run 2026-10-18 on vendor files (reporter intensity corrected, 1% PSM and protein FDR). FragPipe 21.1;
 quantms (OpenMS IsobaricWorkflow, `96f263c`). Interference is the median ratio of knockout to
 non-knockout channel intensity over PSMs of the three knocked-out proteins (lower is better; hrMS2
@@ -26,8 +27,17 @@ IsobaricAnalyzer exactly on the same scans.
 Figures: drawn by the site from `website/benchmarks.json`, which `render.py` writes from
 [`results/`](results/).
 
-- `--tmt-unmix on` on hrMS2 gives a median knockout ratio of 0.000 at a background CV of 0.123 (0.079
-  without it).
+- `--tmt-unmix on` on hrMS2 lowers the median knockout ratio from 0.184–0.187 to 0.002–0.003 and
+  raises the background CV ([definition](methods.md#method-notes)) from 0.080–0.081 to 0.115–0.117. Both values come from the same searches:
+  the ratio from the 37–38 knockout PSMs that pass the gate, the CV from the PSMs of the other proteins
+  that pass it; ranges over five decoy seeds, `22c5b612`,
+  2026-12-30, 16 threads, with `--predict rt,ms2` ([command](reproduce.md#tmt-knockout-commands-not-a-tested-script)).
+  One search of the two files takes 3.9–4.0 s wall, 30–31 s CPU and 0.9–1.0 GB on a shared compute
+  node, not the reference VM (AMD EPYC 9555, 128 logical cores, 755 GiB RAM, RHEL 9.8, several
+  searches at once).
+  The gated 0.192 in the table is the search of 2026-11-05 without predicted spectra, and the 0.202
+  beside it is that search without the gate. `auto` learns a strength of 1.00 on both files and gives
+  the same values (two seeds).
 - Few knockout PSMs stand behind each value (34–91 andes, 26–65 MaxQuant); read them as a direction.
   The tools do not quantify the same PSMs, and MaxQuant reports fewer PSMs at its own 1% FDP on all
   three sets.
@@ -170,14 +180,14 @@ Without MSBooster FragPipe finds 9,387–9,485 groups (FDP 1.00–1.10%).
 
 Setup: six TMT11 hrMS2 files of human and yeast peptides, two databases with a peptide-level shuffled
 entrapment; tools, settings (andes with `--predict rt,ms2`) and filters as in the comparison above. A group is
-quantified when one of its PSMs reaches the purity cut, each tool by its own purity: at each tool's default cut
-(0.7 for andes, 0.5 for FragPipe), and at 0.7 for both. Values for the two databases; andes `00aadab8`,
-2026-12-29, FragPipe 2026-12-28.
+quantified when one of its PSMs reaches the purity cut, each tool by its own purity: at the defaults of the two
+builds (0.7 for andes, 0.5 for FragPipe; current andes writes every PSM), and at 0.7 for both. Values for the two
+databases; andes `00aadab8`, 2026-12-29, FragPipe 2026-12-28.
 
 | metric | andes, `--predict rt,ms2` | FragPipe | verdict | note |
 |---|---:|---:|---|---|
 | protein groups at 1% protein FDR | 4,990 / 4,992 | 5,184 / 5,157 | 🟡 on par | −3% |
-| groups quantified, default purity cuts | 4,632 / 4,635 | 5,134 / 5,111 | 🔴 behind | FragPipe +10% to +11% |
+| groups quantified, purity ≥ 0.7 for andes, ≥ 0.5 for FragPipe | 4,632 / 4,635 | 5,134 / 5,111 | 🔴 behind | FragPipe +10% to +11% |
 | groups quantified, purity ≥ 0.7 in both | 4,632 / 4,635 | 4,948 / 4,924 | 🟡 on par | −6%, matched cut |
 | PSMs in groups at 1% protein FDR | 194,903 / 194,583 | 187,967 / 188,940 | 🟡 on par | +3% to +4% |
 | protein-group FDP, paired estimator | 0.76 / 1.36% | 1.35 / 0.74% | 🟡 near nominal | FragPipe near nominal; the two databases disagree for both tools |
@@ -282,8 +292,8 @@ spectral angles up to 0.2 to 0.92 above 0.94. The current version accepts 81% an
 donor counting. It rests on 15 and 10 yeast transfers, too few to tell its ratio from that of the version before;
 in the second database they keep about half of the ratio.
 
-Transfers also have to pass the quantification gate of identified PSMs (purity ≥ 0.7). That leaves 161
-(shuffle 1) and 90 (shuffle 2) transfers for the protein quantities, 335 and 224 at `c8b1982d`, 721 and 1,552
+With the purity filter the identified PSMs had (≥ 0.7; current andes no longer applies it) 161
+(shuffle 1) and 90 (shuffle 2) transfers are left for the protein quantities, 335 and 224 at `c8b1982d`, 721 and 1,552
 with donor counting only. Identified PSMs at 1% rose by 2,515 and 2,712 at the same time.
 
 A second design, PXD020815 (nine TMTpro hrMS2 runs of human and yeast peptides, two shuffled entrapment
@@ -319,7 +329,7 @@ transferred:
   1 + T/E ≈ 2 (rule in [Methods](methods.md#method-notes)): about 3.2% of the accepted transfers (some
   116) and 3.4% of the candidates. 🔴 above the nominal 1%: `quant_q` as measured here removed almost
   no wrong donors. The wrong-value rates in the table do not show this error.
-- November: `--mbr` adds 3.9% rows (1.8% at `quant_q ≤ 0.01`). PSMs through the quantification gate: 131,161
+- November: `--mbr` adds 3.9% rows (1.8% at `quant_q ≤ 0.01`). PSMs with purity ≥ 0.7: 131,161
   without it, 134,797 with it. Cost with the flag off 3.4k CPU-s, 8.0 min, 14.6 GB; with it 3.7k
   CPU-s, 8.4 min, 14.6 GB (one run each, one node type).
 - The MaxQuant row counts all evidence rows of the types that carry an MS/MS scan, before reverse and

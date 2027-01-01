@@ -272,8 +272,6 @@ pub const PARAMS: &[ParamSpec] = &[
     with_example(row("tmt_level", Section::Quant, "tmt_level", Unit::Count, Some("2 or 3"), Unset::Auto("3 for SPS-MS3 data, else 2"), None), "3"),
     with_example(row("tmt_tol", Section::Quant, "tmt_tol", Unit::PpmOrDa, Some("> 0, VALUE+unit, e.g. 20ppm or 0.003da"), Unset::Auto("20ppm (10ppm for tmt32/tmt35), 0.3da on ion-trap MS2"), None), "20ppm"),
     with_example(row("tmt_correction", Section::Quant, "tmt_correction", Unit::Path, None, Unset::Off, None), "lot.txt"),
-    row("tmt_min_purity", Section::Quant, "tmt_min_purity", Unit::Fraction, Some("0..1"), Unset::ClapDefault, None),
-    row("tmt_min_sn", Section::Quant, "tmt_min_sn", Unit::Number, Some(">= 0"), Unset::ClapDefault, None),
     row("tmt_unmix", Section::Quant, "tmt_unmix", Unit::None, None, Unset::ClapDefault, None),
     row("mbr_wrong_log2", Section::Quant, "mbr_wrong_log2", Unit::Number, Some("> 0"), Unset::ClapDefault, None),
     with_example(row("lfq_tol", Section::Quant, "lfq_tol", Unit::PpmOrDa, Some("> 0, VALUE+unit, e.g. 20ppm or 0.02da"), Unset::Auto("10ppm"), None), "10ppm"),

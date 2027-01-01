@@ -394,8 +394,6 @@ fn apply_quant(quant: QuantCfg, c: &mut ConfigApply<'_>) -> Result<(), String> {
         }
     }
     set_opt!(c, "tmt_correction", tmt_correction, quant.tmt_correction);
-    set!(c, "tmt_min_purity", tmt_min_purity, quant.tmt_min_purity);
-    set!(c, "tmt_min_sn", tmt_min_sn, quant.tmt_min_sn);
     set_parsed!(
         c,
         "tmt_unmix",
@@ -570,13 +568,6 @@ fn check_search_args(args: &SearchArgs) -> Result<(), String> {
         if let Some(v) = value {
             check_unit_fraction(key, v)?;
         }
-    }
-    check_unit_fraction("tmt_min_purity", args.tmt_min_purity)?;
-    if !args.tmt_min_sn.is_finite() || args.tmt_min_sn < 0.0 {
-        return Err(format!(
-            "config: tmt_min_sn must be >= 0, got {}",
-            args.tmt_min_sn
-        ));
     }
     check_unit_fraction("lfq_min_cosine", args.lfq_min_cosine)?;
     check_unit_fraction("xl_fdr", args.xl_fdr)?;

@@ -1,18 +1,20 @@
 //! Tests of per-run quantification.
 
-use super::artifacts::quant_weight;
-use super::collect::{GateCounts, QuantCollector, RunCapture, RunScans};
+use super::artifacts::scan_scores;
+use super::collect::{QuantCollector, RunCapture, RunScans};
 use super::hits::{select_hits, select_table_rows, Hit};
 use super::scans::{
-    check_unique_stems, check_unique_xl_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
+    bracket, check_unique_stems, check_unique_xl_stems, covers_reporters, foreign_signal,
+    isolation_window_record, peptide_ion_current,
 };
 use super::settings::QuantSettings;
 use crate::cli::Cli;
-use model::scan::{Ms1Scan, ScanContext};
+use model::scan::{Ms1Scan, ProductScan, ScanContext};
 use model::Tolerance;
 use quant::isobaric::Plex;
 use quant::lfq::LfqParams;
 use quant::ms1::Ms1RunIndex;
+use scoring_crate::psm::ions::{predict_by_ions, IonKind};
 use search::psm::PsmMatch;
 
 use super::*;
@@ -40,19 +42,6 @@ fn context(parent: Option<&str>, cv: Option<f32>) -> ScanContext {
         noise: None,
         ion_mobility: None,
     }
-}
-
-#[test]
-fn survey_scan_follows_the_precursor_reference_then_the_voltage() {
-    let ms1 = faims_run();
-    let c = context(Some("scan=3"), Some(-40.0));
-    assert_eq!(survey_scan(&ms1, Some(&c), 3.5), Some(2));
-    let c = context(None, Some(-40.0));
-    assert_eq!(survey_scan(&ms1, Some(&c), 3.5), Some(2));
-    let c = context(Some("scan=1000"), Some(-60.0));
-    assert_eq!(survey_scan(&ms1, Some(&c), 3.5), Some(3));
-    assert_eq!(survey_scan(&ms1, None, 4.5), Some(4));
-    assert_eq!(survey_scan(&ms1, None, -1.0), None);
 }
 
 fn candidate(seq: &[u8], is_decoy: bool) -> Candidate {
@@ -242,7 +231,10 @@ fn a_precursor_with_two_accepted_ranks_is_quantified_once() {
     let both = rescored(&[("Scan 1_1_1_0", 0.001), ("Scan 1_1_2_1", 0.001)]);
     let none = HashSet::new();
     let hits = select_hits(&c, &spectra, &queues, &cands, Some(&both), &none, None);
-    assert_eq!(selected(&hits), vec![("Scan 1_1_1_0".to_string(), false, false)]);
+    assert_eq!(
+        selected(&hits),
+        vec![("Scan 1_1_1_0".to_string(), false, false)]
+    );
 }
 
 #[test]
@@ -328,8 +320,6 @@ fn settings(lfq: bool, quant_dir: Option<&str>) -> QuantSettings {
         tmt_level: 2,
         tmt_tol: Tolerance::Ppm(20.0),
         correction: None,
-        min_purity: 0.0,
-        min_sn: 0.0,
         lfq,
         lfq_params: LfqParams::default(),
         feature_fdr: 0.05,
@@ -403,31 +393,20 @@ fn duplicate_run_stems_name_both_inputs() {
 }
 
 #[test]
-fn quantification_gate_counts_the_first_failed_criterion() {
-    let mut s = settings(false, None);
-    s.min_purity = 0.7;
-    s.min_sn = 100.0;
-    let mut g = GateCounts::default();
-    assert!(g.check(&s, Some(0.9), Some(500.0)));
-    assert!(g.check(&s, None, None));
-    assert!(!g.check(&s, Some(0.5), Some(50.0)));
-    assert!(!g.check(&s, Some(0.8), Some(50.0)));
-    assert_eq!((g.purity, g.sn), (1, 1));
-    let text = g.describe(&s);
-    assert!(text.contains("1 below purity 0.7"), "{text}");
-    assert!(text.contains("1 below summed S/N 100"), "{text}");
-    let off = settings(false, None);
-    assert!(GateCounts::default().check(&off, Some(0.0), Some(0.0)));
-    assert!(GateCounts::default().describe(&off).is_empty());
-}
-
-#[test]
-fn roll_up_weight_is_purity_squared_times_the_chance_the_identification_is_right() {
-    assert_eq!(quant_weight(None, None), 1.0);
-    assert!((quant_weight(Some(0.8), None) - 0.64).abs() < 1e-6);
-    assert_eq!(quant_weight(Some(1.2), None), 1.0);
-    assert!((quant_weight(Some(0.8), Some(0.25)) - 0.48).abs() < 1e-6);
-    assert_eq!(quant_weight(None, Some(1.0)), 0.0);
+fn a_scan_without_a_measure_has_no_score_for_it() {
+    let names = |s: Vec<(String, f64, bool)>| s.into_iter().map(|x| x.0).collect::<Vec<_>>();
+    let all = scan_scores(Some(0.8), Some(0.4), Some(90.0), Some(0.25)).collect();
+    assert_eq!(
+        names(all),
+        [
+            "precursor_purity",
+            "explained_ion_current",
+            "reporter_sn_sum",
+            "interference"
+        ]
+    );
+    let some = scan_scores(Some(0.8), None, None, None).collect();
+    assert_eq!(names(some), ["precursor_purity"]);
 }
 
 #[test]
@@ -533,19 +512,71 @@ fn peptide_ion_current_skips_the_reporter_region() {
     assert_eq!(peptide_ion_current(&peaks, Plex::Tmt16), 30.0);
 }
 
-#[test]
-fn next_survey_stays_in_the_faims_series() {
-    let idx = faims_run();
-    let cv0 = idx.scan(0).faims_cv;
-    assert_eq!(next_survey(&idx, 0, cv0), Some(2));
-    assert_eq!(next_survey(&idx, 0, None), Some(1));
-    assert_eq!(next_survey(&idx, 5, cv0), None);
+/// Three surveys 10 s apart, whose window at 500 Th holds 25 %, 50 % and 75 % of the precursor, and
+/// an MS2 scan halfway between the last two whose master scan is the first.
+fn scan_after_its_master() -> (Ms1RunIndex, QuantCollector, Spectrum) {
+    let survey = |i: usize, own: f32, other: f32| Ms1Scan {
+        rt: 10.0 * i as f64,
+        peaks: vec![(500.0, own), (500.2, other)],
+        id: format!("scan={i}"),
+        ..Ms1Scan::default()
+    };
+    let ms1 = Ms1RunIndex::new(vec![
+        survey(1, 100.0, 300.0),
+        survey(2, 100.0, 100.0),
+        survey(3, 300.0, 100.0),
+    ]);
+    let (mut c, mut spectra, _) = one_spectrum(vec![]);
+    let mut spec = spectra.remove(0);
+    spec.rt_seconds = Some(25.0);
+    spec.isolation_lower_offset = Some(0.2);
+    spec.isolation_upper_offset = Some(0.4);
+    spec.isolation_target_mz = Some(500.0);
+    let master = context(Some("scan=1"), None);
+    c.runs[0].contexts.insert(spec.title.clone(), master);
+    (ms1, c, spec)
 }
 
-/// The records of the reporter transfers between the simulated runs, under a gate of `min_purity`
-/// and `min_sn`. Every scan has a noise of 10 per channel, and each run's survey scan holds all
+#[test]
+fn the_window_record_is_interpolated_between_the_surveys_around_the_scan() {
+    let (ms1, c, spec) = scan_after_its_master();
+    let context = c.runs[0].contexts.get(&spec.title);
+    let record = isolation_window_record(&ms1, context, &spec, 500.0, 2).unwrap();
+    assert!((record.precursor - 200.0).abs() < 1e-9, "{record:?}");
+    assert!((record.total - 300.0).abs() < 1e-9, "{record:?}");
+}
+
+#[test]
+fn the_purity_is_interpolated_between_the_surveys_around_the_scan() {
+    let (ms1, c, spec) = scan_after_its_master();
+    let view = RunView {
+        collector: &c,
+        run: &c.runs[0],
+        ms1: Some(&ms1),
+    };
+    let purity = view.purity(&spec, 500.0, 2).unwrap();
+    assert!((purity - 2.0 / 3.0).abs() < 1e-6, "{purity}");
+}
+
+#[test]
+fn the_surveys_around_a_scan_share_its_voltage() {
+    let ms1 = faims_run();
+    let around = |cv: Option<f32>, rt: f64| {
+        let b = bracket(&ms1, Some(&context(Some("scan=1"), cv)), rt);
+        (b.before.map(|s| s.rt), b.after.map(|s| s.rt))
+    };
+    assert_eq!(around(None, 3.5), (Some(3.0), Some(4.0)));
+    assert_eq!(around(Some(-40.0), 3.5), (Some(2.0), Some(4.0)));
+    assert_eq!(around(Some(-60.0), 3.5), (Some(3.0), Some(5.0)));
+    assert_eq!(around(Some(-60.0), 5.5), (Some(5.0), None));
+    assert_eq!(around(Some(-60.0), 0.5), (None, Some(1.0)));
+    assert_eq!(around(Some(-80.0), 3.5), (None, None));
+    assert_eq!(around(None, f64::NAN), (None, None));
+}
+
+/// The records of the reporter transfers between the simulated runs. Every scan has a noise of 10 per channel, and each run's survey scan holds all
 /// precursors at one intensity, 0.37 Th apart: three in each isolation window.
-fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
+fn transferred() -> Vec<FeatureRecord> {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let [targets, decoys] = crate::quant::tmt::mbr::tests::simulated_runs(dir);
@@ -553,8 +584,6 @@ fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
     s.plex = Some(Plex::Tmt11);
     s.tmt_mbr = true;
     s.quant_dir = Some(dir.to_path_buf());
-    s.min_purity = min_purity;
-    s.min_sn = min_sn;
     let mut c = QuantCollector::new(s);
     let mut spectra: Vec<Spectrum> = Vec::new();
     for stem in ["a", "b"] {
@@ -633,12 +662,12 @@ fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
 }
 
 #[test]
-fn a_reporter_transfer_is_held_to_the_gate_of_an_identified_row() {
+fn an_accepted_reporter_transfer_carries_the_purity_and_signal_to_noise_of_its_scan() {
     let score = |r: &FeatureRecord, name: &str| {
         let found = r.additional_scores.iter().find(|s| s.0 == name);
         found.map(|s| s.1)
     };
-    let open = transferred(0.0, 0.0);
+    let open = transferred();
     assert!(open.len() >= 800, "{} transfers", open.len());
     for r in &open {
         let sum: f32 = r.intensities.iter().map(|i| i.1).sum();
@@ -646,9 +675,128 @@ fn a_reporter_transfer_is_held_to_the_gate_of_an_identified_row() {
         assert!((sn - f64::from(sum) / 10.0).abs() < 1e-2, "{sn} of {sum}");
         let purity = score(r, "precursor_purity").expect("the run has a survey scan");
         assert!(purity <= 0.51, "{purity}");
+        assert!(score(r, "p_wrong").is_some());
+        assert_eq!(score(r, "explained_ion_current"), None);
+        assert_eq!(score(r, "quant_weight"), None);
     }
-    assert_eq!(transferred(0.6, 0.0).len(), 0, "all are below purity 0.6");
-    assert_eq!(transferred(0.0, 1e4).len(), 0, "all are below S/N 10,000");
+}
+
+#[test]
+fn an_ms3_scan_keeps_the_peaks_of_its_ms2_inside_its_windows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = settings(false, None);
+    s.plex = Some(Plex::Tmt11);
+    s.tmt_level = 3;
+    s.scratch_dir = tmp.path().to_path_buf();
+    let mut c = QuantCollector::new(s);
+    let (_, spectra, _) = one_spectrum(vec![]);
+    for (title, first) in [("a:scan=1", 400.0), ("a:scan=3", 500.0)] {
+        let mut spec = spectra[0].clone();
+        spec.title = title.into();
+        spec.peaks = vec![(first, 5.0), (first + 1.5, 7.0), (900.0, 9.0)];
+        c.on_spectrum(&spec);
+    }
+    let ms3 = |parent: &str, windows: Vec<(f64, f64)>| ProductScan {
+        id: format!("ms3 of {parent}"),
+        ms_level: 3,
+        parent_id: Some(parent.into()),
+        peaks: vec![(126.127726, 10.0)],
+        windows,
+        ..ProductScan::default()
+    };
+    let scans = RunScans {
+        ms3: vec![
+            ms3("scan=1", vec![(399.0, 401.0), (899.0, 901.0)]),
+            ms3("scan=3", vec![]),
+        ],
+        ..RunScans::default()
+    };
+    c.finish_file(Path::new("/in/a.mzML"), Some("a:"), scans, 2)
+        .unwrap();
+    let kept = |id: &str| c.runs[0].ms3_reporters[id].isolated.clone();
+    assert_eq!(kept("scan=1"), [(400.0, 5.0), (900.0, 9.0)]);
+    assert!(kept("scan=3").is_empty());
+}
+
+fn modification(name: &str, mass_delta: f64, neutral_losses: Vec<f64>) -> model::Modification {
+    model::Modification {
+        name: name.into(),
+        mass_delta,
+        residue: model::modification::ResidueSpec::Wildcard,
+        location: model::modification::ModLocation::Anywhere,
+        fixed: true,
+        accession: None,
+        loss_class: u8::from(!neutral_losses.is_empty()),
+        neutral_losses,
+        annotated_site_mass: None,
+        blocks_cleavage: false,
+        diagnostic_ions: Vec::new(),
+        parts: Vec::new(),
+    }
+}
+
+/// `sequence` with the TMT tag at its first residue and `others` at their positions.
+fn labelled(sequence: &[u8], others: Vec<(usize, model::Modification)>) -> model::Peptide {
+    let mut residues: Vec<model::AminoAcid> = sequence
+        .iter()
+        .map(|&r| model::AminoAcid::standard(r).unwrap())
+        .collect();
+    let tag = model::Modification {
+        accession: Some("UNIMOD:737".into()),
+        ..modification("TMT6plex", 229.162932, Vec::new())
+    };
+    for (position, m) in others.into_iter().chain([(0, tag)]) {
+        residues[position].mod_ = Some(Box::leak(Box::new(m)));
+    }
+    model::Peptide::new(residues, b'K', b'S')
+}
+
+fn fragment_mz(peptide: &model::Peptide, kind: IonKind, position: u32) -> f64 {
+    predict_by_ions(peptide, 1..=1)
+        .iter()
+        .find(|i| i.kind == kind && i.position == position)
+        .unwrap()
+        .mz
+}
+
+#[test]
+fn the_foreign_share_of_an_ms3_scan_counts_tagged_fragments_as_its_own() {
+    let peptide = labelled(b"PEPTIDER", vec![]);
+    let b3 = fragment_mz(&peptide, IonKind::B, 3);
+    let y4 = fragment_mz(&peptide, IonKind::Y, 4);
+    let peaks = [(b3, 30.0), (y4, 1000.0), (450.123, 10.0)];
+    let share = |p: &model::Peptide| foreign_signal(p, 2, &peaks, model::Tolerance::Ppm(20.0));
+    assert_eq!(share(&peptide), Some(0.25));
+    let mut bare = peptide.residues.clone();
+    bare[0].mod_ = None;
+    assert_eq!(
+        foreign_signal(
+            &model::Peptide::new(bare, b'K', b'S'),
+            2,
+            &[(y4, 1000.0), (450.123, 10.0)],
+            model::Tolerance::Ppm(20.0)
+        ),
+        Some(1.0),
+        "without a tag no fragment yields reporters"
+    );
+}
+
+#[test]
+fn a_fragment_that_lost_its_phosphate_is_the_peptide_s_own() {
+    const PHOSPHATE: f64 = 97.976896;
+    let phospho = modification("Phospho", 79.966331, vec![PHOSPHATE]);
+    let peptide = labelled(b"PESTIDER", vec![(2, phospho)]);
+    let b4 = fragment_mz(&peptide, IonKind::B, 4);
+    let y7 = fragment_mz(&peptide, IonKind::Y, 7);
+    let peaks = [
+        (b4 - PHOSPHATE, 30.0),
+        (y7 - PHOSPHATE, 1000.0),
+        (450.123, 10.0),
+    ];
+    assert_eq!(
+        foreign_signal(&peptide, 2, &peaks, model::Tolerance::Ppm(20.0)),
+        Some(0.25)
+    );
 }
 
 #[test]

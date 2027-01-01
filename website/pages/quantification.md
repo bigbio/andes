@@ -9,7 +9,7 @@ flowchart TD
     S["Search"] --> PIN["PSMs"]
     PIN --> PC["Percolator q-values"]
     PC --> L{"Label type"}
-    L -->|"TMT / iTRAQ"| T["--tmt<br/>reporter ions per PSM<br/>impurity correction<br/>quantification gate<br/>--tmt-unmix"]
+    L -->|"TMT / iTRAQ"| T["--tmt<br/>reporter ions per PSM<br/>impurity correction<br/>purity, S/N, interference<br/>--tmt-unmix"]
     L -->|"label-free"| F["--lfq<br/>MS1 features per precursor<br/>isotope-envelope matching"]
     L -->|"SILAC / dimethyl"| LP["--label<br/>joint fit of every channel<br/>match between channels"]
     LP --> O
@@ -21,7 +21,7 @@ flowchart TD
 
 | Mode | Flag | What you get |
 |---|---|---|
-| Reporter ions | `--tmt` | per-PSM reporter intensities (TMT/iTRAQ), isotope-impurity corrected, with a precision gate and a purity-weighted roll-up weight |
+| Reporter ions | `--tmt` | per-PSM reporter intensities (TMT/iTRAQ), isotope-impurity corrected, with the purity, signal-to-noise and interference of each scan |
 | Interference removal | `--tmt-unmix` | per-scan co-isolation estimate and unmixed channels; [details](features/tmt-unmix.md) |
 | Label-free | `--lfq` | MS1 feature quantities per precursor and run |
 | Labelled pairs | `--label silac2\|silac3\|dimethyl2\|dimethyl3` | every channel of a SILAC or dimethyl peptide from one joint MS1 fit (shared elution, overlapping channels unmixed, deuterium RT offsets learned), unidentified channels matched with their own q-values, log-ratios to a reference channel; with `--mbr`, transfers between runs |

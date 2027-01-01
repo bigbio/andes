@@ -52,7 +52,6 @@ pub(crate) struct TransferRow {
     pub raw: Vec<f32>,
     pub corrected: Vec<f32>,
     pub info: TransferInfo,
-    pub accepted: bool,
     scan_features: [f64; N_SCAN],
     donors: Vec<u16>,
     run_index: u16,
@@ -651,6 +650,7 @@ impl RunScans<'_, '_> {
             corrected: self.corrected[f.pos].clone(),
             info: TransferInfo {
                 quant_q: 1.0,
+                accepted: false,
                 p_wrong: 1.0,
                 noise_floor: 0.0,
                 p_identity: 1.0,
@@ -665,7 +665,6 @@ impl RunScans<'_, '_> {
                 donor_run,
                 batch_cos: f32::NAN,
             },
-            accepted: false,
             scan_features: sx,
             donors: donors.to_vec(),
             run_index: self.r16,
@@ -773,7 +772,7 @@ fn price(risk: &HeldOutRisk, cands: &mut [TransferRow], accept_q: f64) {
         .collect();
     for (c, q) in cands.iter_mut().zip(quant_q(&priced)) {
         c.info.quant_q = q;
-        c.accepted = q <= accept_q;
+        c.info.accepted = q <= accept_q;
     }
 }
 
@@ -878,7 +877,7 @@ pub(crate) fn run(
             price(&risk, &mut cands, p.accept_q);
             let accepted_decoys = cands
                 .iter()
-                .filter(|c| c.accepted && c.identity_decoy)
+                .filter(|c| c.info.accepted && c.identity_decoy)
                 .count();
             cands.retain(|c| !c.identity_decoy);
             if counts.identity_decoys == 0 && !cands.is_empty() {
@@ -887,7 +886,7 @@ pub(crate) fn run(
                     "no decoy donor gave a transfer candidate: wrong donor identities are priced by the donors' PEPs alone, so quant_q may be too low"
                 );
             }
-            summary.accepted = cands.iter().filter(|c| c.accepted).count();
+            summary.accepted = cands.iter().filter(|c| c.info.accepted).count();
             log::info!(
                 target: "tmt-mbr",
                 "risk model: {} identified scan pairs (deviating {:.4}); {} library matches of identified scans against {} candidate scans: {:.3} of the candidates match like identified scans; mean predicted over the transfers: clean scan {:.4}, noise floor {:.4}; {} of {} transfers at quant_q<={}, with {accepted_decoys} of {} decoy-donor transfers standing for wrong donor identities",
@@ -1276,7 +1275,7 @@ pub(crate) mod tests {
         assert!(summary.model_fitted);
         let count = |kind: &str, accepted: bool| {
             rows.iter()
-                .filter(|r| r.proteins == [kind] && (r.accepted || !accepted))
+                .filter(|r| r.proteins == [kind] && (r.info.accepted || !accepted))
                 .count()
         };
         assert_eq!((count("RIGHT", false), count("WRONG", false)), (896, 56));
@@ -1357,7 +1356,7 @@ pub(crate) mod tests {
         let (rows, summary) = run(dir.path(), &stems, &make, &params()).unwrap();
         let of = |accepted: bool| {
             rows.iter()
-                .filter(|r| shared.contains(&r.spec_key) && (r.accepted || !accepted))
+                .filter(|r| shared.contains(&r.spec_key) && (r.info.accepted || !accepted))
                 .count()
         };
         assert!(of(false) > 100, "{} transfers", of(false));

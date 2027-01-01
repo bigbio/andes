@@ -144,9 +144,17 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
 - **TMT knockout layout.** MET6 (P05694) is knocked out in 126–128N, HIS4 (P00815) in 128C–130N and
   URA2 (P07259) in 130C–132N; 132C–134N is the parental strain. For each PSM of those proteins, divide
   the mean of its knockout channels by the mean of the other channels in `<stem>.tmt.parquet` (rows
-  with `quant_gate_passed`), report the median over scans whose reporter window starts below 126 Th,
-  and repeat on PSMs with `purity ≥ 0.9`. The MBR evaluation reads `run.tmt.parquet` (`evidence_type`,
-  `quant_q`, `quant_gate_passed`, channel columns).
+  with `purity ≥ 0.7`), report the median over the rows with a reporter signal above 0, and
+  repeat on PSMs with `purity ≥ 0.9`. No scan has to be looked up in the mzML: andes writes no row for a
+  scan whose stated scan window (not its precursor isolation window) does not cover all reporter ions.
+  The MBR evaluation reads `run.tmt.parquet` (`evidence_type`,
+  `quant_q`, `accepted`, channel columns).
+- **TMT background CV.** On the rows of `<stem>.tmt.parquet` with `purity ≥ 0.7` and a reporter
+  signal above 0, knockout proteins included, divide each channel by its median over the rows (values
+  above 0) relative to the mean of these medians. For each PSM of no knockout
+  protein, divide the standard deviation over the 16 channels (over n) by their mean, and report the
+  median over these PSMs. For the values with `--tmt-unmix on`, do the same with the `unmix_`
+  channels; the knockout ratios given next to a background CV use these scaled channels too.
 - **Comparisons.** Identification comparisons are runs on the same host with matched parameters and the
   same rescoring; ProteoBench comparisons are public leaderboard submissions. Wall times compare only
   within one host and session; counts are portable.

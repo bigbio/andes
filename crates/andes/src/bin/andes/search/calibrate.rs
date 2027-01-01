@@ -668,8 +668,12 @@ pub(super) fn optimize_on_sample(
         cli.strategy_sample,
     )
     .or_else(|| {
-        crate::spectra::sample_spectra(spectrum_path, is_mzml, is_mgf, is_raw, cli.ms_level as u32)
-            .map(|v| v.into_iter().take(cli.strategy_sample).collect())
+        crate::spectra::first_spectra(
+            spectrum_path,
+            (is_mzml, is_mgf, is_raw),
+            cli.ms_level as u32,
+            cli.strategy_sample,
+        )
     });
     let tuned = match sample {
         Some(sample) => {
@@ -692,7 +696,7 @@ pub(super) fn optimize_on_sample(
                 params,
                 &sample,
                 &rescorer,
-                cli.strategy.arms(),
+                cli.strategy.arm_names(),
             );
             let optimize_path = optimize_dir.path().to_path_buf();
             if let Err(e) = optimize_dir.close() {

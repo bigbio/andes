@@ -464,7 +464,7 @@ impl<'a> PreparedSearch<'a> {
         tagged.sort_by_key(|a| (a.0, a.1, a.2, a.3));
         let mut mmap_cands: Vec<Candidate> = tagged.into_iter().map(|t| t.4).collect();
 
-        relabel_collision_decoys_with(&mut mmap_cands, &self.target_bare_seqs);
+        drop_collision_decoys(&mut mmap_cands, &self.target_bare_seqs);
         if self.candidate_filter.is_some() {
             mmap_cands.retain(|c| self.keeps(c));
         }
@@ -553,7 +553,8 @@ impl<'a> PreparedSearch<'a> {
                     ) {
                         (Some(wlo), Some(whi)) => {
                             distinct_base_records_for_nominal_window(mi, params, wlo, whi, |v| {
-                                retain_records_with_forms_in(self.idx, &tables, v, lo, hi)
+                                retain_records_with_forms_in(self.idx, &tables, v, lo, hi);
+                                drop_collision_decoy_records(v, self.idx, &self.target_bare_seqs);
                             })
                         }
                         _ => Vec::new(),
@@ -1128,9 +1129,7 @@ impl<'a> PreparedSearch<'a> {
                 &gate,
                 rt_source.as_ref(),
             );
-            let relabel =
-                |v: &mut [Candidate]| relabel_collision_decoys_with(v, &self.target_bare_seqs);
-            fi.materialise(&sel, self.idx, params, &relabel)
+            fi.materialise(&sel, self.idx, params)
         } else {
             let key = mmap_window_key(spec, params);
             self.expand_mmap_window_candidates(params, &key, record_cache.as_ref())

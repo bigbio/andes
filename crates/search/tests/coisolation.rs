@@ -274,25 +274,23 @@ fn run(fragment_index: bool) -> Vec<Vec<Row>> {
 }
 
 #[test]
-fn pass2_finds_each_secondary_and_relabels_the_collision_decoy() {
+fn pass2_finds_the_secondary_and_leaves_out_the_decoy_that_equals_a_target() {
     let rows = run(false);
 
+    let secondaries = |scan: usize| -> Vec<&str> {
+        rows[scan]
+            .iter()
+            .filter(|row| row.0)
+            .map(|row| row.1.as_str())
+            .collect()
+    };
     for (scan, r) in rows.iter().enumerate() {
-        assert_eq!(
-            r.iter().filter(|row| row.0).count(),
-            1,
-            "scan {scan}: expected one secondary, got {r:#?}"
-        );
-        assert_eq!(r.iter().filter(|row| !row.0).count(), 1);
+        assert_eq!(r.iter().filter(|row| !row.0).count(), 1, "scan {scan}");
     }
-    let sec = |rs: &Vec<Row>| rs.iter().find(|r| r.0).cloned().unwrap();
-    assert_eq!(sec(&rows[0]).1, "DAFLGSFLYEYSR");
-    let coll = sec(&rows[1]);
-    assert_eq!(coll.1, "V[42.0106]DLLAGEK", "collision secondary: {coll:?}");
+    assert_eq!(secondaries(0), ["DAFLGSFLYEYSR"]);
     assert!(
-        !coll.3,
-        "the acetylated decoy N-terminal peptide collides with a target sequence and \
-         must be relabeled as target"
+        secondaries(1).is_empty(),
+        "only the decoy protein starts with VDLLAGEK, which equals a target peptide"
     );
 }
 
@@ -305,6 +303,6 @@ fn fragment_index_pass2_secondaries_match_enumeration() {
             .map(|r| r.iter().filter(|row| row.0).cloned().collect())
             .collect()
     };
-    assert!(secondaries(&enumerated).iter().all(|s| s.len() == 1));
+    assert_eq!(secondaries(&enumerated)[0].len(), 1);
     assert_eq!(secondaries(&enumerated), secondaries(&indexed));
 }

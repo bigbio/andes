@@ -76,7 +76,7 @@ Native `.raw`/`.d` search MS2 only (MS3 reporter scans are filtered at load).
 | `--variable-mods` | — | *(Oxidation (M), Acetyl (Protein N-term))* | `list of Name (sites)` | Variable modifications, a list of Name (sites) [default: Oxidation (M), Acetyl (Protein N-term)] Written as --fixed-mods, e.g. "Oxidation (M), Phospho (STY), Gln->pyro-Glu (N-term Q)"; "" searches none. The list replaces the default, and --max-mods bounds the variable modifications per peptide. The per-modification settings are config-file keys (search.variable_mods). For `andes inference` and `andes quant finalize`, give the search's lists or its --config: PSMs that place a `restrict_to: annotated` modification on a knockoff site count for no protein group, as in the search. | `Java -mod <FILE>` |
 | `--decoy-prefix` (advanced) | — | `XXX_` | — | Accession prefix that marks a decoy, given to the generated decoys | — |
 | `--decoy-suffix` (advanced) | — | *(off)* | — | Accession suffix that also marks a decoy (e.g. rev for <accession>_rev decoys) A protein is a decoy when its accession starts with the --decoy-prefix or ends with this suffix. For a database that holds its decoys, with --decoy-strategy none, so that andes adds none of its own. | — |
-| `--decoy-strategy` | — | `shuffle` | `shuffle \| reverse \| sequon \| mutate \| none` | How decoys are generated Decoys are peptide-level: each segment between two cleavage sites is permuted with its cleavage residues, its cleavage-side terminal residue and an initiator Met in place, so every enzymatic peptide has a decoy of the same composition and C-terminal residue (a non-specific search permutes whole sequences). Every decoy peptide the search enumerates (missed-cleavage joins, semi-specific and non-specific sub-spans included) is checked against the target peptides with I and L folded; one that equals a target is redrawn, and the few that still do are scored as targets. With none and a target-only database the search has no decoys and warns. | — |
+| `--decoy-strategy` | — | `shuffle` | `shuffle \| reverse \| sequon \| mutate \| none` | How decoys are generated Decoys are peptide-level: each segment between two cleavage sites is permuted with its cleavage residues, its cleavage-side terminal residue and an initiator Met in place, so every enzymatic peptide has a decoy of the same composition and C-terminal residue (a non-specific search permutes whole sequences). Every decoy peptide the search enumerates (missed-cleavage joins, semi-specific and non-specific sub-spans included) is checked against the target peptides with I and L folded; one that equals a target is redrawn, or changes a residue when it is fully specific and no order of its residues is free; those that still do never count as decoys. With none and a target-only database the search has no decoys and warns. | — |
 | `--threads` | count | *(the number of logical CPUs)* | — | Worker threads [default: the number of logical CPUs] | `Java -thread N` |
 | `--charge` (advanced) | charge | `2..5` | `MIN..MAX, 1..50, MIN <= MAX` | Precursor charges tried when the spectrum records none, as MIN..MAX (or MIN-MAX) | `no direct Java flag; set via param file in Java` |
 | `--isotope-error` (advanced) | — | *(-1..2, 0..2 with --glyco or --xl)* | `MIN..MAX, MIN <= MAX` | Isotope-error offsets tried, as MIN..MAX (or MIN-MAX) [default: -1..2, 0..2 with --glyco or --xl] | `Java -ti -1,2` |
@@ -341,24 +341,31 @@ for trypsin), the residue on its cleavage side (its last residue, or its first f
 and an initiator Met. Every enzymatic peptide, missed cleavages included, thus has a decoy at the
 same position with the same composition, mass, length, C-terminal residue, missed cleavages and
 modification sites (a phospho decoy has as many S/T/Y as its target), the way a wrong peptide of
-the same digest looks. A segment's decoy depends only on its residues, so a peptide shared by
-several proteins has one decoy. A segment whose decoy reads as any target segment (I and L
-equal: a palindrome, or a permutation that spells another protein's peptide) is redrawn by a
-seeded shuffle. Then every decoy peptide the search enumerates (the peptides of the search's
-`--enzyme`, `--enzyme-specificity`, `--min-length`, `--max-length` and `--max-missed-cleavages`,
-so missed-cleavage joins of short segments, semi-specific sub-spans and non-specific
-sub-sequences) is checked against the target peptides of the same digest, I and L equal. A
-decoy peptide that equals a target peptide is redrawn: one of its segments takes a new seeded
-shuffle (so segments keep their composition), up to 20 rounds; a non-specific decoy shuffles
-the peptide's window, widened by one residue each round. The search log reports how many decoy
-peptides were redrawn and how many still equal a target; those few (a peptide whose segments
-cannot change) are scored as targets, since the search relabels any decoy candidate equal to a
-target peptide with I and L folded. A cross-link search keeps the decoy label on a link site
-that no target protein of the peptide carries (a protein N-terminus, or a C-terminal lysine, that
-only the decoy protein has): a match linked there is a decoy hypothesis. A non-specific search (`--enzyme nonspecific`, or
-`--enzyme-specificity non-specific`, as for HLA peptides) has no segments; its decoys permute
-each whole sequence. A semi-specific search uses the segments: its fully specific peptides keep
-their composition.
+the same digest looks; some short peptides also change one residue (see below). A segment's
+decoy depends only on its residues, so a peptide shared by several proteins has one decoy. A
+segment whose decoy reads as any target segment (I and L equal: a palindrome, or a permutation
+that spells another protein's peptide) is redrawn by a seeded shuffle. Then every decoy peptide
+the search enumerates (the peptides of the search's `--enzyme`, `--enzyme-specificity`,
+`--min-length`, `--max-length` and `--max-missed-cleavages`, so missed-cleavage joins of short
+segments, semi-specific sub-spans and non-specific sub-sequences) is checked against the target
+peptides of the same digest, I and L equal. A decoy peptide that equals a target peptide is
+redrawn: one of its segments takes a new seeded shuffle (so segments keep their composition),
+up to 20 rounds; a non-specific decoy shuffles the peptide's window, widened by one residue
+each round. A fully specific decoy peptide that still equals a target peptide after the rounds
+then takes the first of 120 shuffles that leaves the fewest such peptides over its segment, and
+when none is free, one interior residue changes (not with `sequon`, and never in an entrapment
+protein). Short peptides need it: a semi-specific digest of the human proteome holds so many
+sequences of 6 residues that one in seven tryptic decoys of that length has no free order, and
+a class of peptides with too few decoys gets too few decoy matches. The search log reports how
+many decoy peptides were redrawn, how many residues changed and how many peptides still equal a
+target (short semi-specific spans). The search leaves those out: the target's own candidate
+covers the sequence, with the ends it has in the target protein. A glycopeptide or cross-link
+search scores them as targets; the latter keeps the decoy label on a link site that no target
+protein of the peptide carries (a protein N-terminus, or a C-terminal lysine, that only the
+decoy protein has): a match linked there is a decoy hypothesis. A non-specific search
+(`--enzyme nonspecific`, or `--enzyme-specificity non-specific`, as for HLA peptides) has no
+segments; its decoys permute each whole sequence. A semi-specific search uses the segments: its
+fully specific peptides keep their composition, except those that change a residue.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
@@ -1291,18 +1298,27 @@ entrapment FDP, and the main-stage PSMs it removes (2,880–3,047, mostly sequen
 carry 22–26 %: the total stays at 1.01–1.08 % because the added PSMs replace worse ones. The
 PSMs gained over `standard` are thus well above 1 % false.
 
-**Known limitations.** The decoys under-count the false 6-residue PSMs of the semi stage. Pooled
-over entrapment seeds 1 to 5 of `advanced`, the entrapment FDP of the 6-residue PSMs against
-their decoy estimate was 5.92 % against 2.66 % on the label-free runs, 3.14 % against 2.08 % on
-the TMT runs and 4.33 % against 2.80 % on the phospho run. About a third of the gap on the
-label-free runs comes from decoys identical to a target peptide in the length-6 semi-specific
-index: the collision repair leaves 76 % of them unchanged and the search scores them as targets,
-so they do not count as decoys. Shuffled instead of reversed decoys do not change it (entrapment
-to decoy ratio 2.24 against 2.03 on one label-free seed). The other two thirds are not
-explained. The run total stays within the bar: the mean entrapment FDP over seeds 1 to 5 is
-1.08 % (label-free), 1.04 % (TMT) and 1.01 % (phospho), against 1.06 %, 1.00 % and 1.04 % for
-`standard`. A semi stage at the main minimum length (7) was measured instead and not adopted: it
-lost 1.1–3.1 % of the PSMs and raised the phospho run to 1.12 %.
+**Known limitations.** The decoys under-count the false 6-residue PSMs of the semi stage. The
+targets of a semi-specific digest hold so many of the sequences of 6 residues that a decoy often
+has no free order of its residues. Such a decoy changes a residue (see the decoy section), so
+126,572 of the 126,573 tryptic decoy peptides of 6 residues of the human proteome count as decoys,
+for 135,744 target peptides; without the changes 101,392 of 129,739 did. On four public files
+(PXD054559 TMT, PXD053748 timsTOF, PXD001819 and PXD028735 label-free; `advanced`, entrapment
+seeds 1 to 3, pooled), the entrapment FDP against the decoy estimate is:
+
+| PSMs at 1 % combined FDR | Without the changes | With them |
+|---|---|---|
+| 6 residues | 7.89 % against 3.54 % | 6.92 % against 4.50 % |
+| 7 residues | 4.96 % against 3.85 % | 4.24 % against 4.03 % |
+| 8 or more residues | 0.66 % against 0.70 % | 0.66 % against 0.66 % |
+| all | 1.18 % against 1.00 % | 1.08 % against 1.00 % |
+
+The gap left at 6 residues is not fully explained. Part of it comes from the measurement: the
+entrapment peptides take their orders first and the decoys have to avoid them too, so a search
+with entrapment has fewer free decoys than one without. Per file and seed the total is
+0.77–1.34 % (0.77–1.52 % without the changes), and above 1.2 % only on the TMT file, a single
+run. A semi stage at the main minimum length (7) was measured instead and not adopted: it lost
+1.1–3.1 % of the PSMs and raised the phospho run to 1.12 %.
 
 Any combination of stages is accepted. The errors are: `tune` not first; a search stage (`main`
 or `open`) that does not come first after `tune`; `tune`, `main`, `open` or `chemistry` listed
@@ -4865,7 +4881,7 @@ here only where the value is a fixed choice rather than a documented option.
 | Tailor calibration | 100 candidates minimum, quantile 0.01 | `search/src/psm.rs` | score calibration per spectrum | no | Quantile follows Yang et al.; minimum: no recorded evidence |
 | Fragment-error measurement | 50 ppm window, 7 ions per PSM, 100 PSMs, q 0.01, 3,000 spectra | `search/src/fragments/error.rs` | the run's measured fragment error spread | no | Window wider than any supported analyzer (code comment); others: no recorded evidence |
 | Isotope-mimic tolerance | 0.05 Da | `search/src/mimics.rs` | which mass deltas can be a wrong-isotope pick | no | No recorded evidence |
-| Decoy settings | prefix `XXX_` (`XXX` in the library), strategy shuffle, seed 42, 20 redraws per segment and 20 rounds of peptide-level redraws | `andes/src/bin/andes/cli/options.rs`, `search/src/decoy.rs` | decoy database | `--decoy-prefix`, `--decoy-strategy`, `--decoy-seed` (internal); redraws fixed | Seed fixed for reproducibility; redraw count: no recorded evidence |
+| Decoy settings | prefix `XXX_` (`XXX` in the library), strategy shuffle, seed 42, 20 redraws per segment, 20 rounds of peptide-level redraws and 120 redraws, then a residue change, to settle a fully specific peptide | `andes/src/bin/andes/cli/options.rs`, `search/src/decoy.rs` | decoy database | `--decoy-prefix`, `--decoy-strategy`, `--decoy-seed` (internal); redraws fixed | Seed fixed for reproducibility; redraw count: no recorded evidence |
 | Entrapment prefix | `ENT_` | `search/src/chemistry.rs` | which proteins count as entrapment | no | Naming convention |
 | Refine mods per peptide | 5 | `search/src/chemistry.rs` | combinatorial ceiling of the second pass | the refine tier's `max_mods` is clamped to it | Memory guard (code comment) |
 | Refine selection FDR | `--psm-fdr` (0.01) | `andes/src/bin/andes/cli/options.rs` | PSMs that anchor the second pass | `--psm-fdr` | Standard 1% |

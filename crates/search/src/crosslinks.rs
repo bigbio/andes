@@ -411,12 +411,7 @@ impl XlCandidates {
             min_votes,
             crate::fragments::index::vote_peaks_for(tol),
         );
-        let cands = open.index.materialise(
-            &sel,
-            prepared.idx,
-            prepared.params,
-            &|_: &mut [Candidate]| {},
-        );
+        let cands = open.index.materialise(&sel, prepared.idx, prepared.params);
         let mut rows: Vec<u32> = Vec::new();
         for c in &cands {
             if let Some(&r) = open.row_of.get(&candidate_key(&c.peptide, open.fold_il)) {

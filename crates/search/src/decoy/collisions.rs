@@ -5,8 +5,10 @@
 //! semi-specific sub-spans and, for a non-specific search, every sub-sequence. This module
 //! enumerates those peptides exactly as the search does, for the targets and for each decoy, and
 //! redraws the part of a decoy that holds a peptide equal to a target peptide (I and L folded).
-//! Peptides that still equal a target after the redraws are counted and logged; the search scores
-//! such a peptide as a target (`relabel_collision_decoys_with`), so it never counts as a decoy.
+//! The fully specific peptides are settled last: a redraw is kept only when fewer of them equal a
+//! target, and a decoy peptide without a free order of its residues changes one. Peptides that
+//! still equal a target after the redraws are counted and logged; the search leaves such a peptide
+//! out (`drop_collision_decoys`), so it never counts as a decoy.
 
 use rayon::prelude::*;
 
@@ -14,8 +16,8 @@ use model::hash::{fnv1a64, splitmix64};
 use model::protein::{Protein, ProteinDb};
 
 use super::{
-    decoy_protein, draw_segment, folded_hash, shuffle_in_place, DecoyStrategy, Proteases,
-    MAX_REDRAWS, MUTATE_POOL,
+    decoy_protein, draw_segment, folded_hash, shuffle_in_place, substitutes, DecoyStrategy,
+    Proteases, MAX_REDRAWS,
 };
 use crate::candidates::{
     compute_cleavage_positions, has_met_cleaved_walk, missed_cleavages_between,
@@ -24,12 +26,18 @@ use crate::candidates::{
 /// Rounds of redraws for a decoy that still holds a target peptide.
 const REPAIR_ROUNDS: u64 = MAX_REDRAWS;
 
+/// Draws of a segment tried to settle its fully specific peptides: the orders of the five
+/// residues that can move in a tryptic peptide of six, 5!.
+const SETTLE_DRAWS: u64 = 120;
+
 /// Decoy peptides of one decoy protein that equalled a target peptide before the redraws
-/// (`found`) and after them (`left`).
+/// (`found`) and after them (`left`), and the residues `substitute_specific` changed
+/// (`changed`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Repair {
     pub(super) found: usize,
     pub(super) left: usize,
+    pub(super) changed: usize,
 }
 
 /// Hashes of every target peptide that one or more digests enumerate, I and L folded. The first
@@ -82,6 +90,26 @@ impl TargetPeptides {
     /// Whether a residue is a cleavage site of any of the digests.
     fn makes_cut(&self, r: u8) -> bool {
         self.digests.iter().any(|d| d.makes_cut(r))
+    }
+
+    /// The `[start, end)` spans of the fully specific peptides of `seq` in the build digest and in
+    /// the further digests with its enzymes.
+    fn specific_spans(&self, seq: &[u8], met_walk: bool) -> Vec<(usize, usize)> {
+        let build = &self.digests[0];
+        let mut out = Vec::new();
+        for d in &self.digests {
+            if d.is_non_specific() || d.primary != build.primary || d.extra != build.extra {
+                continue;
+            }
+            let specific = Proteases {
+                num_tolerable_termini: 2,
+                ..d.clone()
+            };
+            for_each_span(seq, met_walk, &specific, |s, e| out.push((s, e)));
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The `[start, end)` spans of the peptides any of the digests enumerates from `decoy` that
@@ -278,8 +306,9 @@ fn repair_seed(seed: u64, residues: impl Iterator<Item = u8>, round: u64) -> u64
 
 /// Redraws the segments of a peptide-level decoy that hold a peptide equal to a target peptide.
 /// Each round redraws one movable segment of every colliding peptide (a different one each
-/// round), with draw `MAX_REDRAWS + 1 + round` of that segment, so composition, cleavage sites
-/// and terminal residues of every segment stay as they are.
+/// round), with draw `MAX_REDRAWS + 1 + round` of that segment; `settle_specific` then settles the
+/// fully specific peptides. Composition, cleavage sites and terminal residues of every segment
+/// stay as they are.
 pub(super) fn repair_peptide_level(
     p: &Protein,
     prefix: &str,
@@ -331,8 +360,77 @@ pub(super) fn repair_peptide_level(
         decoy = decoy_protein(p, prefix, source.clone(), proteases);
         hits = peptides.collisions(&decoy);
     }
+    if !hits.is_empty() {
+        settle_specific(&mut source, seq, met, &cuts, peptides, draws);
+        decoy = decoy_protein(p, prefix, source, proteases);
+        hits = peptides.collisions(&decoy);
+    }
     let left = hits.len();
-    (decoy, Repair { found, left })
+    let repair = Repair {
+        found,
+        left,
+        ..Repair::default()
+    };
+    (decoy, repair)
+}
+
+/// Gives every segment under a fully specific decoy peptide that equals a target peptide the
+/// first of its draws that leaves the fewest such peptides over the segment. In a semi-specific
+/// digest the rounds of `repair_peptide_level` redraw a segment for any sub-span that equals a
+/// target, which can leave the fully specific peptide equal to one; those peptides are the decoys
+/// of the tryptic target peptides, so each that is lost lowers the decoy count of its class.
+fn settle_specific(
+    source: &mut [u32],
+    seq: &[u8],
+    met: bool,
+    cuts: &[u32],
+    peptides: &TargetPeptides,
+    draws: impl Fn(usize, u64) -> Option<Vec<u32>>,
+) {
+    let spans = peptides.specific_spans(seq, met);
+    let mut decoy: Vec<u8> = source.iter().map(|&i| seq[i as usize]).collect();
+    let equal = |decoy: &[u8], spans: &[(usize, usize)], limit: usize| {
+        spans
+            .iter()
+            .filter(|&&(s, e)| peptides.contains(&decoy[s..e]))
+            .take(limit)
+            .count()
+    };
+    let hits: Vec<(usize, usize)> = spans
+        .iter()
+        .copied()
+        .filter(|&(s, e)| peptides.contains(&decoy[s..e]))
+        .collect();
+    for (j, w) in cuts.windows(2).enumerate() {
+        let (a, b) = (w[0] as usize, w[1] as usize);
+        let over = |&(s, e): &(usize, usize)| s < b && a < e;
+        if !hits.iter().any(over) {
+            continue;
+        }
+        let near: Vec<(usize, usize)> = spans.iter().copied().filter(over).collect();
+        let mut fewest = equal(&decoy, &near, near.len());
+        for k in 0..SETTLE_DRAWS {
+            if fewest == 0 {
+                break;
+            }
+            let Some(local) = draws(j, k) else {
+                break;
+            };
+            for (at, &from) in local.iter().enumerate() {
+                decoy[a + at] = seq[a + from as usize];
+            }
+            let left = equal(&decoy, &near, fewest);
+            if left < fewest {
+                fewest = left;
+                for (at, from) in local.into_iter().enumerate() {
+                    source[a + at] = a as u32 + from;
+                }
+            }
+        }
+        for (residue, &from) in decoy[a..b].iter_mut().zip(&source[a..b]) {
+            *residue = seq[from as usize];
+        }
+    }
 }
 
 /// Redraws the windows of a whole-sequence decoy (non-specific search) that hold a peptide equal
@@ -373,14 +471,18 @@ pub(super) fn repair_whole_sequence(
         hits = peptides.collisions(&decoy);
     }
     let left = hits.len();
-    (decoy, Repair { found, left })
+    let repair = Repair {
+        found,
+        left,
+        ..Repair::default()
+    };
+    (decoy, repair)
 }
 
 /// Adds a substitution to every peptide of a `mutate` decoy that still equals a target peptide,
 /// such as a missed-cleavage join of segments too short to be mutated: an interior residue of the
 /// peptide (not a cleavage residue, an annotated site or the residue after an initiator Met)
-/// takes a residue of `MUTATE_POOL` whose mass differs from the target residue's by more than
-/// 1.1 Da and that makes no cleavage site.
+/// takes one of the `substitutes` of the target residue.
 pub(super) fn repair_mutated(
     p: &Protein,
     mut decoy: Protein,
@@ -420,18 +522,8 @@ pub(super) fn repair_mutated(
             }
             let h = repair_seed(seed, seq[s..e].iter().copied(), round);
             let at = open[(h % open.len() as u64) as usize];
-            let Some(old) = mass(p.sequence[at]) else {
-                continue;
-            };
-            let pool: Vec<u8> = MUTATE_POOL
-                .iter()
-                .copied()
-                .filter(|&r| {
-                    r != seq[at]
-                        && mass(r).is_some_and(|m| (m - old).abs() > 1.1)
-                        && !peptides.makes_cut(r)
-                })
-                .collect();
+            let mut pool = substitutes(p.sequence[at], |r| peptides.makes_cut(r));
+            pool.retain(|&r| r != seq[at]);
             if pool.is_empty() {
                 continue;
             }
@@ -441,7 +533,83 @@ pub(super) fn repair_mutated(
         hits = peptides.collisions(&decoy);
     }
     let left = hits.len();
-    (decoy, Repair { found, left })
+    let repair = Repair {
+        found,
+        left,
+        ..Repair::default()
+    };
+    (decoy, repair)
+}
+
+/// Changes a residue of every fully specific peptide of a decoy that still equals a target
+/// peptide after the redraws: the orders of its residues are peptides of targets too, as they are
+/// for many peptides of 6 residues in a semi-specific digest. An interior residue (not a cleavage
+/// residue, the residue on the cleavage side of a segment, an annotated site or the residue after
+/// an initiator Met) takes one of its `substitutes`. The draw depends on the target peptide at the
+/// same position, so a target peptide has one decoy wherever it occurs and two target peptides
+/// with the same colliding decoy get two.
+pub(super) fn substitute_specific(
+    p: &Protein,
+    mut decoy: Protein,
+    repair: Repair,
+    seed: u64,
+    peptides: &TargetPeptides,
+) -> (Protein, Repair) {
+    let met = has_met_cleaved_walk(p);
+    let spans = peptides.specific_spans(&decoy.sequence, met);
+    let sites: Vec<usize> = decoy
+        .mod_sites()
+        .iter()
+        .map(|s| s.position as usize)
+        .collect();
+    let build = &peptides.digests[0];
+    let cuts = compute_cleavage_positions(&p.sequence, build.primary, &build.extra);
+    let to_cut = usize::from(!build.primary.is_n_term());
+    let fixed: Vec<bool> = (0..p.sequence.len())
+        .map(|i| {
+            (met && i == 1)
+                || sites.contains(&i)
+                || cuts.binary_search(&((i + to_cut) as u32)).is_ok()
+        })
+        .collect();
+    let redrawn = decoy.sequence.clone();
+    for round in 0..REPAIR_ROUNDS {
+        let mut clean = true;
+        for &(s, e) in &spans {
+            let seq = &mut decoy.sequence;
+            if !peptides.contains(&seq[s..e]) {
+                continue;
+            }
+            clean = false;
+            let open: Vec<usize> = (s + 1..e - 1)
+                .filter(|&i| !fixed[i] && !peptides.makes_cut(seq[i]))
+                .collect();
+            if open.is_empty() {
+                continue;
+            }
+            let h = repair_seed(seed, p.sequence[s..e].iter().copied(), round);
+            let at = open[(h % open.len() as u64) as usize];
+            let pool = substitutes(seq[at], |r| peptides.makes_cut(r));
+            if !pool.is_empty() {
+                seq[at] = pool[(splitmix64(h) % pool.len() as u64) as usize];
+            }
+        }
+        if clean {
+            break;
+        }
+    }
+    let changed = redrawn
+        .iter()
+        .zip(&decoy.sequence)
+        .filter(|(a, b)| a != b)
+        .count();
+    let left = peptides.collisions(&decoy).len();
+    let repair = Repair {
+        left,
+        changed,
+        ..repair
+    };
+    (decoy, repair)
 }
 
 fn thousands(n: usize) -> String {
@@ -460,6 +628,7 @@ fn thousands(n: usize) -> String {
 pub(super) fn log_repairs(repairs: &[Repair], target_peptides: usize, secs: f64) {
     let found: usize = repairs.iter().map(|r| r.found).sum();
     let left: usize = repairs.iter().map(|r| r.left).sum();
+    let changed: usize = repairs.iter().map(|r| r.changed).sum();
     let proteins = repairs.iter().filter(|r| r.found > 0).count();
     if found == 0 {
         log::info!(target: "database",
@@ -470,9 +639,11 @@ pub(super) fn log_repairs(repairs: &[Repair], target_peptides: usize, secs: f64)
     }
     log::info!(target: "database",
         "decoy check: {} decoy peptides in {} decoy proteins equalled a target peptide (I = L) \
-         and were redrawn; {} still do and are scored as targets; {secs:.2} s",
+         and were redrawn, {} residues changed where no order was free; {} still do and never \
+         count as decoys; {secs:.2} s",
         thousands(found),
         thousands(proteins),
+        thousands(changed),
         thousands(left)
     );
 }

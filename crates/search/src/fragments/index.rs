@@ -842,7 +842,6 @@ impl ChunkFragmentIndex {
         selected: &[(u32, u16)],
         db: &SearchIndex,
         params: &SearchParams,
-        relabel: &dyn Fn(&mut [Candidate]),
     ) -> Vec<Candidate> {
         let mut by_record: Vec<(u32, u32)> = selected
             .iter()
@@ -855,7 +854,7 @@ impl ChunkFragmentIndex {
             ks.clear();
             ks.extend(group.iter().map(|&(_, k)| k));
             let rec = &self.records[group[0].0 as usize];
-            let mut forms = expand_base_record_bounded(
+            out.extend(expand_base_record_bounded(
                 db,
                 params,
                 &self.tables,
@@ -863,9 +862,7 @@ impl ChunkFragmentIndex {
                 self.mass_lo,
                 self.mass_hi,
                 &ks,
-            );
-            relabel(&mut forms);
-            out.extend(forms);
+            ));
         }
         out
     }

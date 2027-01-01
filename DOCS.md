@@ -2972,7 +2972,7 @@ the fused strong score Percolator weights most; historically `StrongScore`; it a
 | 21 | `longest_b` | int | [0, peplen−1] | Longest contiguous matched b-ion run. |
 | 22 | `longest_y` | int | [0, peplen−1] | Longest contiguous matched y-ion run. |
 | 23 | `longest_y_pct` | float | [0, 1] | `longest_y / peplen`. |
-| 24 | `ExplainedIonCurrentRatio` | float | [0, 1] | Matched b+y intensity / total MS2 ion current. |
+| 24 | `ExplainedIonCurrentRatio` | float | [0, ∞) | Intensity of the peaks nearest to the prefix and suffix ions of the scoring model (neutral losses included) / intensity of the MS2 spectrum left after its peak filter. A peak that fits two ions counts twice, so the value can exceed 1. |
 | 25 | `NTermIonCurrentRatio` | float | [0, 1] | Matched b-ion intensity / total MS2 ion current. |
 | 26 | `CTermIonCurrentRatio` | float | [0, 1] | Matched y-ion intensity / total MS2 ion current. |
 | 27 | `MS2IonCurrent` | float | ≥0 | Sum of all MS2 peak intensities (not log-scaled). |
@@ -3192,17 +3192,17 @@ andes --spectrum spectra.mzML --database db.fasta \
 Written next to the PIN (or next to `--output-tsv`/`--output-parquet` under `--rescore` without
 `--output-pin`), see §10 for the methods. The quantification tables are Parquet (ZSTD) with typed
 columns: missing values are null, `proteins` is `;`-joined, retention times are in seconds. Each
-file carries its schema version in the key-value metadata: `andes.tmt.schema` `2.0` (`2.1` when the
+file carries its schema version in the key-value metadata: `andes.tmt.schema` `2.2` (`2.3` when the
 table holds MBR rows), `andes.lfq.schema` `1.0`, `andes.mbr.schema` `1.3` and
 `andes.mbr_validation.schema` `1.3`. A new major version marks an incompatible layout, a new minor
-version only adds columns. `andes.tmt.schema` 1.x has the columns `quant_gate_passed` and
+version only adds columns (2.2 added `explained_ion_current`). `andes.tmt.schema` 1.x has the columns `quant_gate_passed` and
 `quant_weight`, which 2.0 no longer has; andes refuses to read a table of another major version, so
 search the runs of a 1.x table again before joining them into a study. Read the tables with
 `pandas.read_parquet` or `pyarrow.parquet.read_table`.
 
 | File | Rows | Columns |
 |---|---|---|
-| `<stem>.tmt.parquet` | one per PSM with reporter ions (`psm_q_value`: the q-value within the PSM's run and search rank, [Rescoring](#rescoring--fdr-filtering)), whatever its purity and signal-to-noise | `filename scannr spec_id quant_scan quant_ms_level rt peptide charge proteins is_decoy psm_q_value psm_pep purity`, then one `tmt_<channel>` (or `itraq_<channel>`) per channel (float32, corrected when a correction matrix was applied), then `raw_<...>` when one was, then `reporter_intensity_sum reporter_sn_sum`, then one `sn_<prefix>_<channel>` per channel (null without noise values), then, unless `--tmt-unmix off`, `interference` and one `unmix_<prefix>_<channel>` per channel (null for a scan the interference model could not cover; §10). Metadata `andes.tmt.plex` (kit), `andes.tmt.corrected`, `andes.tmt.unmix` (`off`, `on` or `auto`) and `andes.tmt.unmix_strength` (each run's λ) |
+| `<stem>.tmt.parquet` | one per PSM with reporter ions (`psm_q_value`: the q-value within the PSM's run and search rank, [Rescoring](#rescoring--fdr-filtering)), whatever its purity and signal-to-noise | `filename scannr spec_id quant_scan quant_ms_level rt peptide charge proteins is_decoy psm_q_value psm_pep purity explained_ion_current`, then one `tmt_<channel>` (or `itraq_<channel>`) per channel (float32, corrected when a correction matrix was applied), then `raw_<...>` when one was, then `reporter_intensity_sum reporter_sn_sum`, then one `sn_<prefix>_<channel>` per channel (null without noise values), then, unless `--tmt-unmix off`, `interference` and one `unmix_<prefix>_<channel>` per channel (null for a scan the interference model could not cover; §10). Metadata `andes.tmt.plex` (kit), `andes.tmt.corrected`, `andes.tmt.unmix` (`off`, `on` or `auto`) and `andes.tmt.unmix_strength` (each run's λ) |
 | `<stem>.protein_groups.tsv` (`--rescore`) | one per target protein group, best score first | `protein_group lead accessions families peptides unique_peptides razor_peptides psms best_score protein_q subsumed` ([protein groups](#protein-groups-and-protein-fdr)) |
 | `<stem>.proteoforms.tsv` (`--rescore` with UniProt isoform, variant or chain entries) | one per family member with a target PSM at q ≤ `--psm-fdr` (a specific one for isoform, variant and chain entries) | `family member kind feature q_value evidence specific_peptides shared_peptides psms best_psm alternative_explanation source prior_tier`, then `quantity_<run or channel>` with `--lfq`/`--tmt` (§1a, proteoform table) |
 | `<stem>.lfq.parquet` | one per feature per run (all target features, with their q-value; `psm_q_value` is the q-value within the PSM's run and search rank) | `filename peptide charge proteins scannr spec_id psm_q_value calc_mz rt_anchor rt_apex rt_start rt_stop n_scans area apex_intensity isotope_areas cosine n_isotopes score decoy_score feature_q_value accepted`; `isotope_areas` is a list (monoisotope first); `accepted` is feature q ≤ `--quant-fdr` (0.05 when unset) and cosine ≥ `--lfq-min-cosine`. The per-run wide view is the `accepted` rows pivoted on (`peptide`, `charge`) × `filename` over `area` (the highest `score` if a run has two). Metadata `andes.lfq.runs` (input stems, newline-joined, including runs without features), `andes.lfq.feature_fdr`, `andes.lfq.min_cosine` |
@@ -3664,12 +3664,20 @@ single input run's MS1 scans still need to fit in memory while it is processed.
   columns and their sum `reporter_sn_sum`. Both noise sources give the same values on the same
   scans. Ion-trap reporter scans, and mzML written without noise arrays (the converters'
   default), have none: the `sn_` cells stay empty.
+* **Explained ion current.** How much of the MS2 scan the peptide explains, the
+  `ExplainedIonCurrentRatio` of the PIN, written as `explained_ion_current`: the intensity of the
+  peaks nearest to the prefix and suffix ions of the scoring model, neutral losses included,
+  divided by that of the spectrum the search scored (without the precursor peaks, at most 20 peaks
+  per 100 Th, reporter ions included). A peak that fits two ions counts twice, so a value can
+  exceed 1; its order among the scans of a run tells more than its size.
+  Fragments of co-isolated peptides lower it, also when the survey scan does not show them, so on
+  MS3 reporters, which have no `interference`, it adds to the purity. A transferred scan has none.
 * **Quantified PSMs.** With rescoring, the PSMs at `--psm-fdr` (and `--pep` when given), the
   rule of every identification output; without rescoring, every rank-1 target PSM.
 * **No filter on the quality of a scan.** Every quantified PSM is written with its reporter
-  intensities and what was measured of its scan: `purity`, `reporter_sn_sum` and `interference`
-  in `tmt.parquet`, and `precursor_purity`, `reporter_sn_sum` and `interference` in the
-  `additional_scores` of the QPX feature view. andes drops and weights none of them: the protein
+  intensities and what was measured of its scan: `purity`, `explained_ion_current`,
+  `reporter_sn_sum` and `interference` in `tmt.parquet`, and the same in the
+  `additional_scores` of the QPX feature view, where the purity is `precursor_purity`. andes drops and weights none of them: the protein
   totals and Top3 of the QPX protein view add every one. How much a scan counts in a protein
   ratio is for the downstream roll-up to decide. Low-purity scans carry most of the interference
   and ratio compression of SPS-MS3 data, so a ratio should not be taken from the plain total.
@@ -3738,7 +3746,7 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
 * **Join.** Each run's rows get the pooled q, PEP and score of their PSM on (run, SpecId); rows
   at pooled q ≤ `--psm-fdr` (and pooled PEP ≤ `--pep` when given) are kept. A table with per-run q-values (a search with `--rescore`)
   or from `--mbr` is refused, because it only holds the PSMs at that run's threshold.
-* **Measures.** `purity`, `reporter_sn_sum` and `interference` are the run's, unchanged, in the
+* **Measures.** `purity`, `explained_ion_current`, `reporter_sn_sum` and `interference` are the run's, unchanged, in the
   study table and in the QPX feature view.
 * **Protein groups.** The study's groups (the inference of `andes inference` over the same pooled
   results, `--database` and the search's database options) at `--protein-fdr`: `pg_accessions`,
@@ -3753,7 +3761,7 @@ andes quant finalize --quant-dir tmt/ -o study --database human.fasta --sdrf stu
   `characteristics[pooled sample]` is `pooled` or `SN=...` or `characteristics[biological
   replicate]` is `pooled`; `blank` when a `characteristics[...]` cell, or the last word of the
   source name, is `blank` or `empty`; otherwise `sample`.
-* **Output.** `<base>.tmt.parquet` (`andes.tmt_study.schema` 2.0): one row per (run, PSM) with
+* **Output.** `<base>.tmt.parquet` (`andes.tmt_study.schema` 2.1): one row per (run, PSM) with
   the run table's reporter columns (`tmt_<ch>`, `raw_`, `sn_`, `unmix_`) and the columns above.
   With `--output-parquet DIR`, `quantms.feature.parquet` (the rows in a group; m/z computed
   from the peptidoform, `observed_mz` equal to it) and `quantms.pg.parquet`.

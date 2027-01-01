@@ -2,7 +2,7 @@
 //!
 //! Each run is searched on its own with `--tmt` and without rescoring, so its
 //! `<stem>.tmt.parquet` holds every rank-1 target PSM with its reporter ions and what was
-//! measured of the scan (purity, summed S/N, interference).
+//! measured of the scan (purity, explained ion current, summed S/N, interference).
 //! The runs' PINs are rescored together (one Percolator run over every run gives one score
 //! scale and one FDR), and `andes quant finalize --quant-dir <dir>` on the directory of the
 //! per-run tables then:
@@ -86,6 +86,7 @@ pub(crate) struct RunRow {
     pub proteins: String,
     pub q_value: Option<f64>,
     pub purity: Option<f32>,
+    pub explained: Option<f32>,
     pub intensities: Vec<f32>,
     pub raw: Option<Vec<f32>>,
     pub intensity_sum: f32,
@@ -114,6 +115,18 @@ fn col<'a, T: 'static>(b: &'a RecordBatch, name: &str, path: &Path) -> Result<&'
             b.column(i).data_type()
         )
     })
+}
+
+/// A column that a minor version added; `None` in a table of an earlier one.
+fn added_col<'a, T: 'static>(
+    b: &'a RecordBatch,
+    name: &str,
+    path: &Path,
+) -> Result<Option<&'a T>, String> {
+    match b.column_by_name(name) {
+        Some(_) => col(b, name, path).map(Some),
+        None => Ok(None),
+    }
 }
 
 fn opt_f32(a: &Float32Array, i: usize) -> Option<f32> {
@@ -172,6 +185,7 @@ pub(crate) fn read_run_table(path: &Path) -> Result<RunTable, String> {
         let proteins = col::<StringArray>(b, "proteins", path)?;
         let q = col::<Float64Array>(b, "psm_q_value", path)?;
         let purity = col::<Float32Array>(b, "purity", path)?;
+        let explained = added_col::<Float32Array>(b, "explained_ion_current", path)?;
         let shown = block("")?;
         let raw = if corrected {
             block("raw_")?
@@ -202,6 +216,7 @@ pub(crate) fn read_run_table(path: &Path) -> Result<RunTable, String> {
                 proteins: proteins.value(i).to_string(),
                 q_value: opt_f64(q, i),
                 purity: opt_f32(purity, i),
+                explained: explained.and_then(|a| opt_f32(a, i)),
                 intensities: shown.iter().map(|a| a.value(i)).collect(),
                 raw: corrected.then(|| raw.iter().map(|a| a.value(i)).collect()),
                 intensity_sum: sum.value(i),
@@ -535,6 +550,7 @@ pub(crate) fn study_rows(
             psm_pep: p.pep,
             psm_score: p.score,
             purity: r.purity,
+            explained: r.explained,
             intensities: r.intensities,
             raw: r.raw,
             intensity_sum: r.intensity_sum,
@@ -595,6 +611,7 @@ pub(crate) fn feature_record(
         additional_scores: std::iter::once(("psm_q_value".to_string(), r.psm_q_value, false))
             .chain(crate::quant::run::scan_scores(
                 r.purity,
+                r.explained,
                 r.sn_sum,
                 r.interference,
             ))
@@ -1003,6 +1020,9 @@ fn log_study_summary(sum: &StudySummary<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parquet::arrow::ArrowWriter;
+    use parquet::file::metadata::KeyValue;
+    use parquet::file::properties::WriterProperties;
 
     #[test]
     fn a_study_without_a_fixed_list_knows_the_tag_of_its_runs() {
@@ -1039,6 +1059,7 @@ mod tests {
             proteins: "sp|P1|A".into(),
             q_value: None,
             purity: Some(0.8),
+            explained: Some(0.5),
             intensities: vec![1.0; 6],
             raw: None,
             intensity_sum: 6.0,
@@ -1047,6 +1068,71 @@ mod tests {
             interference: None,
             unmixed: Vec::new(),
         }
+    }
+
+    fn rewrite_without(path: &Path, columns: &[&str]) {
+        let table = output::read_tmt_parquet(path).unwrap();
+        let batch = &table.batches[0];
+        let kept: Vec<usize> = (0..batch.num_columns())
+            .filter(|&i| !columns.contains(&batch.schema().field(i).name().as_str()))
+            .collect();
+        assert_eq!(kept.len() + columns.len(), batch.num_columns());
+        let batch = batch.project(&kept).unwrap();
+        let meta = table
+            .meta
+            .into_iter()
+            .filter(|(key, _)| key.starts_with("andes."))
+            .map(|(key, value)| KeyValue::new(key, value))
+            .collect();
+        let props = WriterProperties::builder()
+            .set_key_value_metadata(Some(meta))
+            .build();
+        let file = std::fs::File::create(path).unwrap();
+        let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props)).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+    }
+
+    #[test]
+    fn a_table_without_the_columns_of_a_later_minor_version_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.tmt.parquet");
+        let row = output::TmtRow {
+            id: output::QuantId {
+                file_idx: 0,
+                run: "r".into(),
+                spec_id: "r/s_7_1".into(),
+                scan: 7,
+                rt_seconds: None,
+                sequence: "PEPTIDEK".into(),
+                peptidoform: "PEPTIDEK".into(),
+                modifications: Vec::new(),
+                charge: 2,
+                proteins: vec!["sp|P1|A".into()],
+                is_decoy: false,
+                calculated_mz: 500.0,
+                observed_mz: 500.0,
+                q_value: None,
+                pep: None,
+                missed_cleavages: None,
+                psm_index: 0,
+            },
+            quant_scan_id: "s7".into(),
+            quant_ms_level: 2,
+            purity: Some(0.75),
+            explained: Some(0.5),
+            raw: vec![100.0; 6],
+            corrected: vec![100.0; 6],
+            sn: None,
+            interference: None,
+            unmixed: None,
+            transfer: None,
+        };
+        output::write_tmt_parquet(&path, Plex::Tmt6, &[row], false, None).unwrap();
+        assert_eq!(read_run_table(&path).unwrap().rows[0].explained, Some(0.5));
+        rewrite_without(&path, &["explained_ion_current"]);
+        let earlier = &read_run_table(&path).unwrap().rows[0];
+        assert_eq!((earlier.purity, earlier.explained), (Some(0.75), None));
     }
 
     fn pooled(entries: &[(&str, f64, f64)]) -> HashMap<u128, Pooled> {

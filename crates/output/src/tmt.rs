@@ -12,6 +12,8 @@
 //!   `raw_<prefix>_<channel>` (with correction), `reporter_intensity_sum`, `reporter_sn_sum`,
 //!   `sn_<prefix>_<channel>`, and with unmixing `interference` and `unmix_<prefix>_<channel>`;
 //! - `purity`: the precursor's share of the isolation window in the MS1 scan;
+//! - `explained_ion_current`: the intensity of the peaks that fit the peptide's fragments over that
+//!   of the MS2 scan; a peak that fits two counts twice, so the value can exceed 1;
 //! - the study's protein group of the peptide at the protein q threshold: `pg_accessions`
 //!   (`;`-separated), `anchor_protein`, `unique`, `pg_q_value` (null when the peptide has no
 //!   group at the threshold);
@@ -34,7 +36,7 @@ use crate::versioned::{read_table, ReadTable, TableVersion, TableWriter, BATCH_R
 
 const TABLE: TableVersion = TableVersion {
     key: "andes.tmt_study.schema",
-    version: "2.0",
+    version: "2.1",
     major: 2,
     what: "isobaric study table",
 };
@@ -64,6 +66,7 @@ pub struct TmtStudyRow {
     pub psm_pep: f64,
     pub psm_score: Option<f64>,
     pub purity: Option<f32>,
+    pub explained: Option<f32>,
     pub intensities: Vec<f32>,
     pub raw: Option<Vec<f32>>,
     pub intensity_sum: f32,
@@ -136,6 +139,7 @@ fn schema(l: TmtStudyLayout) -> Schema {
         Field::new("psm_pep", DataType::Float64, false),
         Field::new("psm_score", DataType::Float64, true),
         Field::new("purity", DataType::Float32, true),
+        Field::new("explained_ion_current", DataType::Float32, true),
     ];
     f.extend(block("", false));
     if l.corrected {
@@ -245,6 +249,7 @@ impl TmtStudyWriter {
         let mut pep = Float64Builder::new();
         let mut score = Float64Builder::new();
         let mut purity = Float32Builder::new();
+        let mut explained = Float32Builder::new();
         let new_block = || (0..n_ch).map(|_| Float32Builder::new()).collect::<Vec<_>>();
         let (mut shown, mut raw, mut sn, mut unmix) =
             (new_block(), new_block(), new_block(), new_block());
@@ -285,6 +290,7 @@ impl TmtStudyWriter {
             pep.append_value(r.psm_pep);
             score.append_option(r.psm_score);
             purity.append_option(r.purity);
+            explained.append_option(r.explained);
             for (b, &v) in shown.iter_mut().zip(&r.intensities) {
                 b.append_value(v);
             }
@@ -335,6 +341,7 @@ impl TmtStudyWriter {
             Arc::new(pep.finish()),
             Arc::new(score.finish()),
             Arc::new(purity.finish()),
+            Arc::new(explained.finish()),
         ];
         cols.extend(fin(&mut shown));
         if self.layout.corrected {
@@ -397,6 +404,7 @@ mod tests {
             psm_pep: 0.01,
             psm_score: Some(3.0),
             purity: Some(0.9),
+            explained: Some(0.4),
             intensities: vec![1.0; 6],
             raw: None,
             intensity_sum: 6.0,

@@ -23,11 +23,13 @@ use super::MS2_TOP_PEAKS;
 /// What was measured of a reporter scan besides its channels, as scores of its QPX feature.
 pub(crate) fn scan_scores(
     purity: Option<f32>,
+    explained: Option<f32>,
     sn_sum: Option<f32>,
     interference: Option<f32>,
 ) -> impl Iterator<Item = (String, f64, bool)> {
     [
         ("precursor_purity", purity, true),
+        ("explained_ion_current", explained, true),
         ("reporter_sn_sum", sn_sum, true),
         ("interference", interference, false),
     ]

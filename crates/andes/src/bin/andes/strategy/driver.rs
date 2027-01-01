@@ -54,6 +54,16 @@ impl StageOverride {
         self
     }
 
+    /// The stage with the mass shift of each file from the main stage's `calibration` and its own
+    /// configured tolerance in every file, whatever tolerance a file learned.
+    fn shifted(self, calibration: &[crate::search::PrecursorCalibration]) -> Self {
+        let Some(own) = self.precursor_tolerance else {
+            return self;
+        };
+        let shifts: Vec<_> = calibration.iter().map(|&(shift, _)| (shift, own)).collect();
+        self.calibrated(&shifts)
+    }
+
     /// Sets the stage's digestion on the command line of its run, so that the decoys, the index
     /// and the parameters of the stage are those of a run given the same flags.
     fn set_digestion(&self, cli: &mut Cli) {
@@ -185,16 +195,15 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     let mut current = StageOverride::default();
     for (name, plan) in planned {
         let over = match plan {
-            Planned::Fixed(over) => over,
+            Planned::Fixed(over) => over.calibrated(&calibration),
             Planned::Widen(w) => match widen(&current, &w, floor_ppm, &stages) {
-                Ok(over) => over,
+                Ok(over) => over.shifted(&calibration),
                 Err(why) => {
                     log::info!(target: "strategy", "stage {name} is not searched: {why}");
                     continue;
                 }
             },
-        }
-        .calibrated(&calibration);
+        };
         let pin = stage_pin(&main_pin, &name);
         log::info!(target: "strategy", "stage {name}: searching into {}", pin.display());
         let searched = crate::search::run(stage_cli(&base, over.clone(), &pin), sources.clone())

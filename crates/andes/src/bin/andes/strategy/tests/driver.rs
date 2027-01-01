@@ -120,3 +120,53 @@ fn a_run_without_widen_stages_retires_the_table_of_an_earlier_run() {
     assert!(retire_combined(&table).unwrap());
     assert!(!table.exists());
 }
+
+#[derive(clap::Parser)]
+struct Args {
+    #[command(flatten)]
+    search: Cli,
+}
+
+/// The tune sample scores an arm with the main stage's mass shift, and the arm's full search has
+/// to use it too: it learns no calibration of its own once it is given a tolerance.
+#[test]
+fn a_stage_with_its_own_tolerance_is_searched_with_the_main_stage_calibration() {
+    use clap::Parser;
+    let base = Args::try_parse_from(["andes", "--precursor-cal", "on"])
+        .expect("parse")
+        .search;
+    let main = vec![(4.5, ppm(6.0)), (-2.0, ppm(8.0))];
+    let wide = StageOverride {
+        precursor_tolerance: Some(ppm(50.0)),
+        ..StageOverride::default()
+    }
+    .calibrated(&main);
+    let cli = stage_cli(&base, wide, Path::new("/out/run.tolerance.pin"));
+    assert_eq!(cli.precursor_cal, search::PrecursorCalMode::Off);
+    let stage = cli.stage.expect("a stage");
+    assert_eq!(stage.calibration, main);
+    let mut params = SearchParams::default_tryptic(
+        model::amino_acid::set::AminoAcidSetBuilder::new_standard()
+            .build()
+            .unwrap(),
+    );
+    stage.apply(&mut params);
+    assert_eq!(params.precursor_mass_shift_ppm, 4.5);
+    assert_eq!(params.precursor_tolerance, ppm(50.0));
+}
+
+#[test]
+fn a_stage_at_the_configured_tolerance_learns_its_own_calibration() {
+    use clap::Parser;
+    let base = Args::try_parse_from(["andes", "--precursor-cal", "on"])
+        .expect("parse")
+        .search;
+    let semi = StageOverride {
+        num_tolerable_termini: Some(1),
+        ..StageOverride::default()
+    }
+    .calibrated(&[(4.5, ppm(6.0))]);
+    let cli = stage_cli(&base, semi, Path::new("/out/run.semi.pin"));
+    assert_eq!(cli.precursor_cal, search::PrecursorCalMode::On);
+    assert!(cli.stage.expect("a stage").calibration.is_empty());
+}

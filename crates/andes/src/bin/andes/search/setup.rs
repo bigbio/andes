@@ -295,8 +295,8 @@ pub(super) fn calibration_prepass(
     ),
     params: &mut search::SearchParams,
     (spectrum_paths, ms_level_u32, bench_cap): (&[PathBuf], u32, usize),
-) -> Result<Vec<(f64, model::tolerance::PrecursorTolerance)>, Box<dyn std::error::Error>> {
-    let mut file_cal: Vec<(f64, model::tolerance::PrecursorTolerance)> = Vec::new();
+) -> Result<Vec<super::PrecursorCalibration>, Box<dyn std::error::Error>> {
+    let mut file_cal: Vec<super::PrecursorCalibration> = Vec::new();
     if params.precursor_cal_mode != PrecursorCalMode::Off {
         let t_cal = std::time::Instant::now();
         let mut cal_prepared = PreparedSearch::prepare_mmap(
@@ -371,7 +371,7 @@ pub(super) fn bench_cap(cli: &Cli, native_input: bool) -> usize {
 /// tolerance when the run kept the first file's.
 pub(super) fn file_params(
     params: &search::SearchParams,
-    file_cal: &[(f64, model::tolerance::PrecursorTolerance)],
+    file_cal: &[super::PrecursorCalibration],
 ) -> Vec<search::SearchParams> {
     file_cal
         .iter()

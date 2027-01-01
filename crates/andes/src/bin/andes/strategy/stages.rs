@@ -120,6 +120,14 @@ impl Strategy {
         self.tune() && self.has("widen")
     }
 
+    /// The names of the two `widen` stages the `tune` sample compares, the semi-specific one first;
+    /// `None` when it compares none.
+    pub(crate) fn arm_names(&self) -> Option<[String; 2]> {
+        self.arms()
+            .then(|| self.widen_names())
+            .and_then(|names| names.try_into().ok())
+    }
+
     /// The `widen` stages, in order.
     pub(crate) fn widens(&self) -> Vec<&Widen> {
         self.stages

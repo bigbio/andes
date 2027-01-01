@@ -26,6 +26,9 @@ pub(crate) struct StageOverride {
     pub(crate) precursor_tolerance: Option<PrecursorTolerance>,
     pub(crate) top_n: Option<u32>,
     pub(crate) charge_range: Option<RangeInclusive<u8>>,
+    /// The main stage's precursor calibration of each input file, for a stage that is searched at
+    /// a tolerance of its own and learns none; empty when calibration is off.
+    pub(crate) calibration: Vec<crate::search::PrecursorCalibration>,
 }
 
 impl StageOverride {
@@ -37,7 +40,18 @@ impl StageOverride {
             precursor_tolerance: Some(params.precursor_tolerance),
             top_n: Some(params.top_n_psms_per_spectrum),
             charge_range: Some(params.charge_range.clone()),
+            calibration: Vec::new(),
         }
+    }
+
+    /// The stage with the main stage's per-file `calibration` when it is searched at a tolerance of
+    /// its own: its run then learns no calibration ([`stage_cli`]) and would otherwise centre that
+    /// tolerance on the uncorrected precursor masses.
+    fn calibrated(mut self, calibration: &[crate::search::PrecursorCalibration]) -> Self {
+        if self.precursor_tolerance.is_some() {
+            self.calibration = calibration.to_vec();
+        }
+        self
     }
 
     /// Sets the stage's digestion on the command line of its run, so that the decoys, the index
@@ -72,6 +86,9 @@ impl StageOverride {
         if let Some(r) = &self.charge_range {
             params.charge_range = r.clone();
         }
+        if let Some((shift_ppm, _)) = self.calibration.first() {
+            params.precursor_mass_shift_ppm = *shift_ppm;
+        }
     }
 }
 
@@ -91,7 +108,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     }
     if !cli.strategy.runs_stages() {
         let (base, pin) = (cli.clone(), cli.output_pin.clone());
-        let tuned = crate::search::run(cli, sources)?;
+        let tuned = crate::search::run(cli, sources)?.tuned;
         if let (Some(t), Some(pin)) = (&tuned, &pin) {
             write_chosen(&base, pin, t)?;
         }
@@ -109,7 +126,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     if base.strategy.open_after_main() {
         crate::search::check_open_search(&open_stage_cli(&base, &stage_pin(&main_pin, "open")))?;
     }
-    let tuned = crate::search::run(cli, sources.clone())?;
+    let crate::search::Searched { tuned, calibration } = crate::search::run(cli, sources.clone())?;
     if let Some(t) = &tuned {
         write_chosen(&base, &main_pin, t)?;
     }
@@ -123,7 +140,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         Some(t) => t
             .kept
             .iter()
-            .map(|(name, p)| (name.to_string(), Planned::Fixed(StageOverride::of(p))))
+            .map(|(name, p)| (name.clone(), Planned::Fixed(StageOverride::of(p))))
             .collect(),
         None if base.strategy.tune() => Vec::new(),
         None => base
@@ -168,7 +185,8 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
                     continue;
                 }
             },
-        };
+        }
+        .calibrated(&calibration);
         let pin = stage_pin(&main_pin, &name);
         log::info!(target: "strategy", "stage {name}: searching into {}", pin.display());
         let searched = crate::search::run(stage_cli(&base, over.clone(), &pin), sources.clone())
@@ -266,7 +284,7 @@ fn stage_digestions(cli: &Cli) -> Vec<(String, StageOverride)> {
 /// Fails, before any search, when a `widen` stage's digestion cannot be searched with the
 /// run's decoys: `--decoy-strategy mutate` with a semi- or non-specific stage, or a database
 /// written by `andes database` that was not checked for the stage's digest.
-fn check_stage_decoys(cli: &Cli) -> Result<(), String> {
+pub(super) fn check_stage_decoys(cli: &Cli) -> Result<(), String> {
     let Some(database) = cli.database.as_deref() else {
         return Ok(());
     };
@@ -502,6 +520,15 @@ fn novo_stage(
         ms_level: u32::from(base.ms_level),
         track_proposals: log::log_enabled!(log::Level::Debug),
     };
+    log::info!(
+        target: "strategy",
+        "stage novo: sequencing the spectra of {} file(s) that the other stages leave unexplained \
+         ({} are explained), up to {} candidates per spectrum, on {} threads",
+        base.spectrum.len(),
+        thousands(explained.len()),
+        sequencing.settings.beam_width,
+        base.threads
+    );
     let sequenced = super::novo::sequence(&base.spectrum, &sequencing)?;
     log::info!(
         target: "strategy",

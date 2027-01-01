@@ -1,7 +1,20 @@
 use super::*;
 
+use clap::Parser;
+
 use crate::strategy::arms::ArmRow;
 use crate::strategy::combine::RowPsm;
+
+#[derive(Parser)]
+struct Args {
+    #[command(flatten)]
+    search: Cli,
+}
+
+/// A run's settings, parsed as the binary parses them.
+fn cli_of(args: &[&str]) -> Cli {
+    Args::try_parse_from(args).expect("parse").search
+}
 
 fn row(scan: usize, q: f64, is_target: bool, peptide: &str) -> ArmRow {
     ArmRow {
@@ -201,7 +214,12 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
     );
     assert_eq!(counts.decoys_at_cut, 1);
     assert_eq!(counts.without_protein, 2);
-    let text = render_combined(&counts, 0.01);
+    assert_eq!(
+        counts.winners_by_stage,
+        vec![counts.psms],
+        "the stage's winners are the accepted targets, the decoy at the cut not among them"
+    );
+    let text = render_combined(&counts, 0.01, None);
     assert!(text.contains("Identified PSMs"), "{text}");
     assert!(text.contains("3 / 2"), "{text}");
     assert!(text.contains("Protein groups (q ≤ 0.01)"), "{text}");
@@ -217,6 +235,7 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
 fn the_block_is_silent_when_every_psm_names_a_protein() {
     let counts = CombinedCounts {
         stages: vec![("main".to_string(), 10)],
+        winners_by_stage: vec![10],
         psms: 10,
         peptidoforms: 9,
         sequences: 8,
@@ -224,9 +243,83 @@ fn the_block_is_silent_when_every_psm_names_a_protein() {
         protein_groups: None,
         without_protein: 0,
     };
-    let text = render_combined(&counts, 0.01);
+    let text = render_combined(&counts, 0.01, None);
     assert!(!text.contains("naming no protein"), "{text}");
     assert!(!text.contains("Protein groups"), "{text}");
+}
+
+/// The counts a coverage line is built from: a strategy of three stages whose winners are split
+/// across them.
+fn staged_counts() -> CombinedCounts {
+    CombinedCounts {
+        stages: vec![
+            ("main".to_string(), 100),
+            ("open".to_string(), 140),
+            ("novo".to_string(), 150),
+        ],
+        winners_by_stage: vec![90, 40, 20],
+        psms: 150,
+        peptidoforms: 150,
+        sequences: 150,
+        decoys_at_cut: 2,
+        protein_groups: None,
+        without_protein: 20,
+    }
+}
+
+/// Only the main stage's winners are quantified, so the coverage counts the rest as carrying no
+/// intensity and names the stages they came from.
+#[test]
+fn the_coverage_counts_every_stage_after_main_as_unquantified() {
+    let counts = staged_counts();
+    let mut cli = cli_of(&["andes"]);
+    cli.lfq = true;
+    let coverage = quant_coverage(&cli, &counts).expect("a quantifying run of three stages");
+    assert_eq!(coverage.quantified, 90);
+    assert_eq!(coverage.unquantified, 60, "40 from open and 20 from novo");
+    assert_eq!(coverage.stages, vec!["open".to_string(), "novo".to_string()]);
+    let text = render_combined(&counts, 0.01, Some(&coverage));
+    assert!(text.contains("90 of 150 (60.0 %)"), "{text}");
+    assert!(text.contains("60 from open, novo"), "{text}");
+    assert!(
+        text.lines().all(|l| l.chars().count() <= 100),
+        "the coverage lines stay within 100 columns: {text}"
+    );
+}
+
+/// A stage that won nothing is not named as a stage whose rows carry no intensity.
+#[test]
+fn a_stage_that_won_nothing_is_not_named() {
+    let mut counts = staged_counts();
+    counts.winners_by_stage = vec![90, 0, 20];
+    counts.psms = 110;
+    let mut cli = cli_of(&["andes"]);
+    cli.lfq = true;
+    let coverage = quant_coverage(&cli, &counts).expect("a quantifying run of three stages");
+    assert_eq!(coverage.stages, vec!["novo".to_string()]);
+    assert_eq!(coverage.unquantified, 20);
+}
+
+/// A run that quantifies nothing has no coverage to report, whatever its stages won.
+#[test]
+fn a_run_without_quantification_reports_no_coverage() {
+    let counts = staged_counts();
+    let cli = cli_of(&["andes"]);
+    assert!(quant_coverage(&cli, &counts).is_none());
+    let text = render_combined(&counts, 0.01, None);
+    assert!(!text.contains("Quantified PSMs"), "{text}");
+}
+
+/// A strategy whose only stage is main has its whole selection quantified by that stage's own
+/// search, so there is nothing to report.
+#[test]
+fn a_main_only_strategy_reports_no_coverage() {
+    let mut counts = staged_counts();
+    counts.stages = vec![("main".to_string(), 100)];
+    counts.winners_by_stage = vec![100];
+    let mut cli = cli_of(&["andes"]);
+    cli.lfq = true;
+    assert!(quant_coverage(&cli, &counts).is_none());
 }
 
 /// A PSM holds protein evidence when any one of its accessions is an entry of the run's database,

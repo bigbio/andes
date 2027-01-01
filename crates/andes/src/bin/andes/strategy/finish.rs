@@ -189,7 +189,8 @@ pub(super) fn write_run_outputs(
             .count(),
     ));
     let counts = combined_counts(stages, kept, fdr, (groups_at_cut, outside.len()));
-    let block = render_combined(&counts, fdr);
+    let coverage = quant_coverage(base, &counts);
+    let block = render_combined(&counts, fdr, coverage.as_ref());
     log::info!(target: "summary", "{block}");
     let (stats_path, _, _) = crate::search::finish::report_files(main_pin);
     append_block(&stats_path, &block)?;
@@ -219,6 +220,10 @@ fn append_block(path: &Path, block: &str) -> Result<(), String> {
 /// and the inference over it.
 pub(super) struct CombinedCounts {
     pub(super) stages: Vec<(String, usize)>,
+    /// Rows each stage wins in the final combination, in the strategy's order. This is not
+    /// `stages`, whose entry for a stage is what the stages up to it accept together: a row main
+    /// accepts can still lose to a later stage's row for the same spectrum.
+    pub(super) winners_by_stage: Vec<usize>,
     pub(super) psms: usize,
     pub(super) peptidoforms: usize,
     pub(super) sequences: usize,
@@ -240,6 +245,7 @@ fn combined_counts(
     let mut sequences = HashSet::new();
     let mut psms = 0usize;
     let mut decoys_at_cut = 0usize;
+    let mut winners_by_stage = vec![0usize; stages.len()];
     for (w, q) in &kept.kept {
         if *q > fdr {
             continue;
@@ -249,6 +255,9 @@ fn combined_counts(
             continue;
         }
         psms += 1;
+        if let Some(n) = winners_by_stage.get_mut(w.arm) {
+            *n += 1;
+        }
         let peptide = &stages[w.arm].rows[w.row].peptide;
         peptidoforms.insert(peptide.as_str());
         sequences.insert(crate::strategy::arms::sequence(peptide));
@@ -267,6 +276,7 @@ fn combined_counts(
         .collect();
     CombinedCounts {
         stages: per_stage,
+        winners_by_stage,
         psms,
         peptidoforms: peptidoforms.len(),
         sequences: sequences.len(),
@@ -276,11 +286,51 @@ fn combined_counts(
     }
 }
 
+/// How much of the combined selection the run's quantification covers.
+///
+/// Quantification runs inside a stage's own search, over that search's candidates and queues, and
+/// [`super::driver::stage_cli`] turns it off for every stage after `main`. The rows those stages
+/// win therefore reach the identification tables and carry no intensity, and nothing in the
+/// quantification output says so. This states it, in the one place that knows both numbers.
+pub(super) struct QuantCoverage {
+    pub(super) quantified: usize,
+    pub(super) unquantified: usize,
+    /// The stages whose winning rows carry no intensity, in the strategy's order.
+    pub(super) stages: Vec<String>,
+}
+
+/// The coverage of `counts` when the run quantifies and has a stage after `main`, else `None`:
+/// a run quantifying nothing has nothing to report, and a run whose only stage is `main` has its
+/// whole selection quantified by that stage's own search.
+pub(super) fn quant_coverage(base: &Cli, counts: &CombinedCounts) -> Option<QuantCoverage> {
+    if !crate::quant::run::QuantSettings::quantifies(base) || counts.stages.len() < 2 {
+        return None;
+    }
+    let main = counts.winners_by_stage.first().copied().unwrap_or(0);
+    let stages = counts
+        .stages
+        .iter()
+        .zip(&counts.winners_by_stage)
+        .skip(1)
+        .filter(|(_, &won)| won > 0)
+        .map(|((name, _), _)| name.clone())
+        .collect();
+    Some(QuantCoverage {
+        quantified: main,
+        unquantified: counts.psms.saturating_sub(main),
+        stages,
+    })
+}
+
 /// The combined identification block, in the shape of the identification summary the main stage
 /// writes above it, holding only what the combined selection states exactly. The counts a stage's
 /// search owns and drops (spectra searched, charge, missed cleavages, the PTM report) are not
 /// restated here rather than estimated.
-pub(super) fn render_combined(counts: &CombinedCounts, fdr: f64) -> String {
+pub(super) fn render_combined(
+    counts: &CombinedCounts,
+    fdr: f64,
+    coverage: Option<&QuantCoverage>,
+) -> String {
     const LABEL_W: usize = 27;
     let line = |label: &str, value: String| format!("  {label:<LABEL_W$}: {value}\n");
     let mut s = format!(
@@ -310,6 +360,30 @@ pub(super) fn render_combined(counts: &CombinedCounts, fdr: f64) -> String {
     s.push_str(&format!("  PSMs by stage (q ≤ {fdr}), each over the stages up to it:\n"));
     for (name, accepted) in &counts.stages {
         s.push_str(&format!("    {name:<14}{:>12}\n", thousands(*accepted)));
+    }
+    if let Some(c) = coverage {
+        let total = c.quantified + c.unquantified;
+        let share = 100.0 * c.quantified as f64 / total.max(1) as f64;
+        s.push_str(&line(
+            "Quantified PSMs",
+            format!(
+                "{} of {} ({share:.1} %)",
+                thousands(c.quantified),
+                thousands(total)
+            ),
+        ));
+        s.push_str(&line(
+            "PSMs with no intensity",
+            format!(
+                "{} from {}",
+                thousands(c.unquantified),
+                c.stages.join(", ")
+            ),
+        ));
+        s.push_str(
+            "  Quantification runs inside a stage's own search, and only the main stage runs it,\n\
+             \x20 so the rows the later stages win are identified and not quantified.\n",
+        );
     }
     s.push_str(
         "  The identification summary above covers the main stage, whose search wrote it before\n\

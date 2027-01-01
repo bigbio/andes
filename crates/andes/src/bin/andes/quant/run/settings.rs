@@ -104,6 +104,16 @@ impl QuantSettings {
         Ok(())
     }
 
+    /// Whether the run quantifies at all, which is what decides whether [`Self::from_cli`] yields
+    /// settings. A reader outside the search asks this rather than repeating the condition, so the
+    /// two cannot drift apart.
+    pub(crate) fn quantifies(cli: &Cli) -> bool {
+        cli.tmt.is_some()
+            || cli.lfq
+            || cli.label.is_some()
+            || (cli.quant_dir.is_some() && !cli.dia)
+    }
+
     /// The quantification settings of the run, `None` when no quantification is asked. A DIA run
     /// whose only quantification flag is `--quant-dir` gets `None` too: its study reads only the
     /// pass-2 table, PIN and nominees that `--quant-dir` stores, never the per-run PSM, MS1 and
@@ -113,11 +123,7 @@ impl QuantSettings {
         high_res: bool,
         tmt_level: u8,
     ) -> Result<Option<Self>, String> {
-        if cli.tmt.is_none()
-            && !cli.lfq
-            && cli.label.is_none()
-            && (cli.quant_dir.is_none() || cli.dia)
-        {
+        if !Self::quantifies(cli) {
             return Ok(None);
         }
         Self::check_args(cli)?;

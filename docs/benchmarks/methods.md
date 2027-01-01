@@ -130,8 +130,10 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
   quantified again as transfers, and counted when the apex lies further from the original apex than
   that fit's peak width, at `quant_q ≤ 0.01`.
 - **TMT known ratios.** [`tmt_ratios.py`](tmt_ratios.py) reads the protein table that each tool writes itself (for andes the
-  mokume table made from its feature file) and centres all tables the same way: each protein on its own mean, each channel on
-  the median of the background species. The *ratio error* of a changed protein is the root mean square difference between its
+  mokume table made from its feature file). FragPipe's table has one row per gene, so the gene is the unit for every tool: an
+  accession takes the gene name of its database entry, and of several rows of one gene the one with the most values stands for
+  it, of equals the most intense. The scorer centres all tables the same way: each protein on its own mean, each channel on the
+  median of the background species. The *ratio error* of a changed protein is the root mean square difference between its
   measured and true log2 values over the scored channels; two tools are compared by the median error on the changed proteins
   both quantify. *Changed proteins found* counts the changed proteins whose shift passes the cut at which 1, 2, 3, 4 and 5% of the
   background proteins pass (mean of the five). The percentage refers to the background proteins that any of the tools reports

@@ -98,7 +98,7 @@ python3 docs/benchmarks/tmt_ratios.py data/ --out tmt_ratios_scored.json
   hold a sample.
 - FragPipe 21.1: its own `TMT10`, `TMT10-MS3`, `TMT16` or `TMT16-MS3` workflow with the changes listed under
   [TMT protein groups](#tmt-protein-groups-against-fragpipe), MSBooster on, and unused channels annotated `NA`; the table is
-  `tmt-report/abundance_gene_MD.tsv`.
+  `tmt-report/abundance_gene_MD.tsv`, one row per gene.
 - MaxQuant 2.7.0.0: reporter MS2 or MS3 with a 1% PSM and protein FDR, correction factors 0, no reporter filter; the table is
   `proteinGroups.txt` without reverse, contaminant and only-by-site entries.
 

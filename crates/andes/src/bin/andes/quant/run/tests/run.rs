@@ -1,7 +1,7 @@
 //! Tests of per-run quantification.
 
-use super::artifacts::quant_weight;
-use super::collect::{GateCounts, QuantCollector, RunCapture, RunScans};
+use super::artifacts::scan_scores;
+use super::collect::{QuantCollector, RunCapture, RunScans};
 use super::hits::{select_hits, select_table_rows, Hit};
 use super::scans::{
     check_unique_stems, check_unique_xl_stems, covers_reporters, next_survey, peptide_ion_current, survey_scan,
@@ -328,8 +328,6 @@ fn settings(lfq: bool, quant_dir: Option<&str>) -> QuantSettings {
         tmt_level: 2,
         tmt_tol: Tolerance::Ppm(20.0),
         correction: None,
-        min_purity: 0.0,
-        min_sn: 0.0,
         lfq,
         lfq_params: LfqParams::default(),
         feature_fdr: 0.05,
@@ -403,31 +401,15 @@ fn duplicate_run_stems_name_both_inputs() {
 }
 
 #[test]
-fn quantification_gate_counts_the_first_failed_criterion() {
-    let mut s = settings(false, None);
-    s.min_purity = 0.7;
-    s.min_sn = 100.0;
-    let mut g = GateCounts::default();
-    assert!(g.check(&s, Some(0.9), Some(500.0)));
-    assert!(g.check(&s, None, None));
-    assert!(!g.check(&s, Some(0.5), Some(50.0)));
-    assert!(!g.check(&s, Some(0.8), Some(50.0)));
-    assert_eq!((g.purity, g.sn), (1, 1));
-    let text = g.describe(&s);
-    assert!(text.contains("1 below purity 0.7"), "{text}");
-    assert!(text.contains("1 below summed S/N 100"), "{text}");
-    let off = settings(false, None);
-    assert!(GateCounts::default().check(&off, Some(0.0), Some(0.0)));
-    assert!(GateCounts::default().describe(&off).is_empty());
-}
-
-#[test]
-fn roll_up_weight_is_purity_squared_times_the_chance_the_identification_is_right() {
-    assert_eq!(quant_weight(None, None), 1.0);
-    assert!((quant_weight(Some(0.8), None) - 0.64).abs() < 1e-6);
-    assert_eq!(quant_weight(Some(1.2), None), 1.0);
-    assert!((quant_weight(Some(0.8), Some(0.25)) - 0.48).abs() < 1e-6);
-    assert_eq!(quant_weight(None, Some(1.0)), 0.0);
+fn a_scan_without_a_measure_has_no_score_for_it() {
+    let names = |s: Vec<(String, f64, bool)>| s.into_iter().map(|x| x.0).collect::<Vec<_>>();
+    let all = scan_scores(Some(0.8), Some(90.0), Some(0.25)).collect();
+    assert_eq!(
+        names(all),
+        ["precursor_purity", "reporter_sn_sum", "interference"]
+    );
+    let some = scan_scores(Some(0.8), None, None).collect();
+    assert_eq!(names(some), ["precursor_purity"]);
 }
 
 #[test]
@@ -542,10 +524,9 @@ fn next_survey_stays_in_the_faims_series() {
     assert_eq!(next_survey(&idx, 5, cv0), None);
 }
 
-/// The records of the reporter transfers between the simulated runs, under a gate of `min_purity`
-/// and `min_sn`. Every scan has a noise of 10 per channel, and each run's survey scan holds all
+/// The records of the reporter transfers between the simulated runs. Every scan has a noise of 10 per channel, and each run's survey scan holds all
 /// precursors at one intensity, 0.37 Th apart: three in each isolation window.
-fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
+fn transferred() -> Vec<FeatureRecord> {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let [targets, decoys] = crate::quant::tmt::mbr::tests::simulated_runs(dir);
@@ -553,8 +534,6 @@ fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
     s.plex = Some(Plex::Tmt11);
     s.tmt_mbr = true;
     s.quant_dir = Some(dir.to_path_buf());
-    s.min_purity = min_purity;
-    s.min_sn = min_sn;
     let mut c = QuantCollector::new(s);
     let mut spectra: Vec<Spectrum> = Vec::new();
     for stem in ["a", "b"] {
@@ -633,12 +612,12 @@ fn transferred(min_purity: f32, min_sn: f32) -> Vec<FeatureRecord> {
 }
 
 #[test]
-fn a_reporter_transfer_is_held_to_the_gate_of_an_identified_row() {
+fn an_accepted_reporter_transfer_carries_the_purity_and_signal_to_noise_of_its_scan() {
     let score = |r: &FeatureRecord, name: &str| {
         let found = r.additional_scores.iter().find(|s| s.0 == name);
         found.map(|s| s.1)
     };
-    let open = transferred(0.0, 0.0);
+    let open = transferred();
     assert!(open.len() >= 800, "{} transfers", open.len());
     for r in &open {
         let sum: f32 = r.intensities.iter().map(|i| i.1).sum();
@@ -646,9 +625,9 @@ fn a_reporter_transfer_is_held_to_the_gate_of_an_identified_row() {
         assert!((sn - f64::from(sum) / 10.0).abs() < 1e-2, "{sn} of {sum}");
         let purity = score(r, "precursor_purity").expect("the run has a survey scan");
         assert!(purity <= 0.51, "{purity}");
+        assert!(score(r, "p_wrong").is_some());
+        assert_eq!(score(r, "quant_weight"), None);
     }
-    assert_eq!(transferred(0.6, 0.0).len(), 0, "all are below purity 0.6");
-    assert_eq!(transferred(0.0, 1e4).len(), 0, "all are below S/N 10,000");
 }
 
 #[test]

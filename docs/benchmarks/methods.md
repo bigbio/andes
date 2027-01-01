@@ -111,9 +111,9 @@ digest: values quoted here are for 2 missed cleavages unless a row says otherwis
 - **TMT knockout layout.** MET6 (P05694) is knocked out in 126–128N, HIS4 (P00815) in 128C–130N and
   URA2 (P07259) in 130C–132N; 132C–134N is the parental strain. For each PSM of those proteins, divide
   the mean of its knockout channels by the mean of the other channels in `<stem>.tmt.parquet` (rows
-  with `quant_gate_passed`), report the median over scans whose reporter window starts below 126 Th,
+  with `purity ≥ 0.7`), report the median over scans whose reporter window starts below 126 Th,
   and repeat on PSMs with `purity ≥ 0.9`. The MBR evaluation reads `run.tmt.parquet` (`evidence_type`,
-  `quant_q`, `quant_gate_passed`, channel columns).
+  `quant_q`, `accepted`, channel columns).
 - **Comparisons.** Identification comparisons are runs on the same host with matched parameters and the
   same rescoring; ProteoBench comparisons are public leaderboard submissions. Wall times compare only
   within one host and session; counts are portable.

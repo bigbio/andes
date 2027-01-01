@@ -11,8 +11,7 @@
 //! - the reporters: `<prefix>_<channel>` (corrected when the runs were corrected),
 //!   `raw_<prefix>_<channel>` (with correction), `reporter_intensity_sum`, `reporter_sn_sum`,
 //!   `sn_<prefix>_<channel>`, and with unmixing `interference` and `unmix_<prefix>_<channel>`;
-//! - `purity`, `quant_gate_passed` (the run's gate: purity and summed S/N), `quant_weight`
-//!   (purity squared times 1 - pooled PEP when the gate passes, else 0);
+//! - `purity`: the precursor's share of the isolation window in the MS1 scan;
 //! - the study's protein group of the peptide at the protein q threshold: `pg_accessions`
 //!   (`;`-separated), `anchor_protein`, `unique`, `pg_q_value` (null when the peptide has no
 //!   group at the threshold);
@@ -35,8 +34,8 @@ use crate::versioned::{read_table, ReadTable, TableVersion, TableWriter, BATCH_R
 
 const TABLE: TableVersion = TableVersion {
     key: "andes.tmt_study.schema",
-    version: "1.0",
-    major: 1,
+    version: "2.0",
+    major: 2,
     what: "isobaric study table",
 };
 /// Metadata key of the schema version; a per-run table has `andes.tmt.schema` instead.
@@ -72,8 +71,6 @@ pub struct TmtStudyRow {
     pub sn: Vec<Option<f32>>,
     pub interference: Option<f32>,
     pub unmixed: Vec<Option<f32>>,
-    pub quant_gate_passed: bool,
-    pub quant_weight: f32,
     pub group: Option<StudyGroup>,
 }
 
@@ -156,8 +153,6 @@ fn schema(l: TmtStudyLayout) -> Schema {
         f.extend(block("unmix_", true));
     }
     f.extend([
-        Field::new("quant_gate_passed", DataType::Boolean, false),
-        Field::new("quant_weight", DataType::Float32, false),
         Field::new("pg_accessions", DataType::Utf8, true),
         Field::new("anchor_protein", DataType::Utf8, true),
         Field::new("unique", DataType::Boolean, true),
@@ -256,8 +251,6 @@ impl TmtStudyWriter {
         let mut sum = Float32Builder::new();
         let mut sn_sum = Float32Builder::new();
         let mut interference = Float32Builder::new();
-        let mut gate = BooleanBuilder::new();
-        let mut weight = Float32Builder::new();
         let mut pg = StringBuilder::new();
         let mut anchor = StringBuilder::new();
         let mut unique = BooleanBuilder::new();
@@ -309,8 +302,6 @@ impl TmtStudyWriter {
             for (b, &v) in unmix.iter_mut().zip(&r.unmixed) {
                 b.append_option(v);
             }
-            gate.append_value(r.quant_gate_passed);
-            weight.append_value(r.quant_weight);
             let g = r.group.as_ref();
             pg.append_option(g.map(|g| g.accessions.as_str()));
             anchor.append_option(g.map(|g| g.anchor.as_str()));
@@ -356,8 +347,6 @@ impl TmtStudyWriter {
             cols.push(Arc::new(interference.finish()));
             cols.extend(fin(&mut unmix));
         }
-        cols.push(Arc::new(gate.finish()));
-        cols.push(Arc::new(weight.finish()));
         cols.push(Arc::new(pg.finish()));
         cols.push(Arc::new(anchor.finish()));
         cols.push(Arc::new(unique.finish()));
@@ -392,7 +381,7 @@ mod tests {
     use super::*;
     use arrow::array::{Array, StringArray, UInt32Array};
 
-    fn row(spec: &str, gate: bool) -> TmtStudyRow {
+    fn row(spec: &str, grouped: bool) -> TmtStudyRow {
         TmtStudyRow {
             filename: "r1".into(),
             scannr: 7,
@@ -415,9 +404,7 @@ mod tests {
             sn: vec![None; 6],
             interference: None,
             unmixed: Vec::new(),
-            quant_gate_passed: gate,
-            quant_weight: if gate { 0.81 } else { 0.0 },
-            group: gate.then(|| StudyGroup {
+            group: grouped.then(|| StudyGroup {
                 accessions: "P1".into(),
                 anchor: "P1".into(),
                 unique: true,
@@ -450,6 +437,7 @@ mod tests {
         w.finish().unwrap();
         assert!(is_tmt_study_table(&path).unwrap());
         let t = read_tmt_study(&path).unwrap();
+        assert!(t.meta[TMT_STUDY_SCHEMA_KEY].starts_with("2."));
         let b = &t.batches[0];
         let col = |n: &str| b.column(b.schema().index_of(n).unwrap()).clone();
         let plex = col("plex");

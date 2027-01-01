@@ -308,7 +308,7 @@ fn stages_transfer_the_untriggered_peptide() {
     ]);
     assert!(qpx.join("quantms.feature.parquet").is_file());
     assert!(qpx.join("quantms.pg.parquet").is_file());
-    let (pg_total, feature_total, quantified, labels) = pg_quant::totals(&qpx, false);
+    let (pg_total, feature_total, quantified, labels) = pg_quant::totals(&qpx);
     assert!(quantified > 0, "the finalize pg view carries protein quantities");
     assert_eq!(labels, ["LFQ"]);
     assert!(

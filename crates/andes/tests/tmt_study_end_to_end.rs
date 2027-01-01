@@ -73,8 +73,6 @@ fn search(spectrum: &Path, pin: &Path, qpx: &Path) {
         qpx.to_str().unwrap(),
         "--tmt",
         "tmt10",
-        "--tmt-min-purity",
-        "0.9",
         "--threads",
         "2",
     ]);
@@ -110,7 +108,7 @@ fn sdrf(path: &Path, runs: &[(&str, &str)]) {
 }
 
 #[test]
-fn tmt_study_joins_pooled_scores_gates_groups_and_maps_channels() {
+fn tmt_study_joins_pooled_scores_and_groups_and_maps_channels() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let tables = d.join("tmt");
@@ -138,15 +136,11 @@ fn tmt_study_joins_pooled_scores_gates_groups_and_maps_channels() {
     for (r, path) in run_tables.iter().enumerate() {
         let rows = rows_of(&output::read_tmt_parquet(path).unwrap());
         assert!(rows.len() >= 4, "{} rows in {}", rows.len(), path.display());
-        let high_pep = rows
-            .iter()
-            .position(|row| row["quant_gate_passed"] == "true")
-            .expect("a row passing the run's gate");
         for (i, row) in rows.iter().enumerate() {
             n_run_rows += 1;
             assert!(row["psm_q_value"].is_empty(), "searched without rescoring");
             let q = if r == 1 && i == 0 { 0.5 } else { 0.001 };
-            let pep = if r == 0 && i == high_pep { 0.2 } else { 0.01 };
+            let pep = if r == 0 && i == 0 { 0.2 } else { 0.01 };
             let seq: String = {
                 let mut out = String::new();
                 let mut depth = 0;
@@ -243,16 +237,12 @@ fn tmt_study_joins_pooled_scores_gates_groups_and_maps_channels() {
             let k = format!("tmt_{c}");
             assert_eq!(r[&k], run[&k], "{k} is the run's value");
         }
-        assert_eq!(r["quant_gate_passed"], run["quant_gate_passed"]);
-        let passed = run["quant_gate_passed"] == "true";
-        let purity: f64 = r["purity"].parse().unwrap_or(1.0);
-        let w: f64 = r["quant_weight"].parse().unwrap();
-        let want = if passed {
-            purity * purity * (1.0 - pep)
-        } else {
-            0.0
-        };
-        assert!((w - want).abs() < 1e-4, "{}: {w} vs {want}", r["spec_id"]);
+        for measure in ["purity", "interference", "reporter_sn_sum"] {
+            assert_eq!(r[measure], run[measure], "{measure} is the run's value");
+        }
+        for decision in ["quant_weight", "quant_gate_passed"] {
+            assert!(!r.contains_key(decision), "{decision}");
+        }
         assert_eq!(r["plex"], "1");
         let fraction = if r["filename"] == "runA" { "1" } else { "2" };
         assert_eq!(r["fraction"], fraction);
@@ -273,16 +263,6 @@ fn tmt_study_joins_pooled_scores_gates_groups_and_maps_channels() {
         }
     }
     assert!(grouped > 0);
-    assert!(
-        rows.iter().any(|r| r["quant_gate_passed"] == "false"),
-        "the interfered peptide fails the run's purity gate"
-    );
-    assert!(
-        rows.iter().any(|r| r["psm_pep"] == "0.2"
-            && r["quant_gate_passed"] == "true"
-            && r["quant_weight"].parse::<f64>().unwrap() < 0.81),
-        "the PEP 0.2 row is quantified with a lower weight"
-    );
 
     let read_feature = |p: &Path| -> Vec<HashMap<String, String>> {
         let f = std::fs::File::open(p).unwrap();
@@ -315,12 +295,47 @@ fn tmt_study_joins_pooled_scores_gates_groups_and_maps_channels() {
         );
     }
     assert!(qpx.join("quantms.pg.parquet").is_file());
-    let (pg_total, feature_total, quantified, labels) = pg_quant::totals(&qpx, true);
+    let of_groups = |measure: &str| {
+        let mut v: Vec<f64> = rows
+            .iter()
+            .filter(|r| !r["pg_accessions"].is_empty())
+            .filter_map(|r| r[measure].parse().ok())
+            .collect();
+        v.sort_by(f64::total_cmp);
+        v
+    };
+    for (score, measure) in [
+        ("precursor_purity", "purity"),
+        ("interference", "interference"),
+        ("reporter_sn_sum", "reporter_sn_sum"),
+        ("quant_weight", "no such column"),
+    ] {
+        let mut got: Vec<f64> = pg_quant::scores(&qpx, score)
+            .into_iter()
+            .flatten()
+            .collect();
+        got.sort_by(f64::total_cmp);
+        let want = if score == "quant_weight" {
+            Vec::new()
+        } else {
+            of_groups(measure)
+        };
+        assert_eq!(got.len(), want.len(), "{score}");
+        for (g, w) in got.iter().zip(&want) {
+            assert!((g - w).abs() < 1e-4, "{score}: {g} vs {w}");
+        }
+    }
+    let interfered = of_groups("purity").first().copied();
+    assert!(
+        interfered.is_some_and(|p| p < 0.8),
+        "the interfered peptide counts: {interfered:?}"
+    );
+    let (pg_total, feature_total, quantified, labels) = pg_quant::totals(&qpx);
     assert!(quantified > 0, "the study pg view carries protein quantities");
     assert!(labels.iter().all(|l| l.starts_with("TMT")), "{labels:?}");
     assert!(
         (pg_total - feature_total).abs() <= 1e-4 * feature_total.max(1.0),
-        "total intensity of the groups {pg_total} vs the unique gated feature rows {feature_total}"
+        "total intensity of the groups {pg_total} vs the unique feature rows {feature_total}"
     );
 }
 
@@ -356,8 +371,6 @@ fn a_rescored_run_table_is_refused() {
         raw: vec![1.0; 6],
         corrected: vec![1.0; 6],
         sn: None,
-        quant_weight: 1.0,
-        quant_gate_passed: true,
         interference: None,
         unmixed: None,
         transfer: None,

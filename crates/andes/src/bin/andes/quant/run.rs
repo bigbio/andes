@@ -29,9 +29,9 @@ use search::index::SearchIndex;
 use search::psm::TopNQueue;
 
 use crate::quant::tmt::mbr::TransferRow;
-pub(crate) use artifacts::quant_weight;
+pub(crate) use artifacts::scan_scores;
 use artifacts::{spec_key, write_feature_outputs, write_run_artifacts};
-use collect::{GateCounts, RunCapture};
+use collect::RunCapture;
 pub(crate) use collect::{QuantCollector, RunMs1, RunScans, TmtMbrInput};
 use hits::{
     base_record, is_confident, modifications_of, peptidoform_of, proteins_of, quant_id,
@@ -304,7 +304,6 @@ fn quantify_tmt(
     let s = &collector.settings;
     let mut rows: Vec<TmtRow> = Vec::new();
     let (mut no_scan, mut out_of_range) = (0usize, 0usize);
-    let mut gated = GateCounts::default();
     let mut unmix_strengths: Vec<(String, f64)> = Vec::new();
     let mut unmix_fits: Vec<UnmixRun> = Vec::new();
     for (run_idx, run) in collector.runs.iter().enumerate() {
@@ -363,8 +362,6 @@ fn quantify_tmt(
                 None => raw.clone(),
             };
             let sn = noise.map(|n| signal_to_noise(&corrected, &n));
-            let sn_sum = sn.as_ref().map(|v| v.iter().sum::<f32>());
-            let passes = gated.check(s, purity, sn_sum);
             if s.unmix.is_some() {
                 let mono_mz = hit.cand.peptide.mass() / f64::from(z.max(1)) + PROTON;
                 let mut input = scans.unmix_input(hit.spec_idx, spec, mono_mz, z, &corrected);
@@ -379,12 +376,6 @@ fn quantify_tmt(
                 raw,
                 corrected,
                 sn,
-                quant_weight: if passes {
-                    quant_weight(purity, hit.pep)
-                } else {
-                    0.0
-                },
-                quant_gate_passed: passes,
                 interference: None,
                 unmixed: None,
                 transfer: None,
@@ -408,7 +399,7 @@ fn quantify_tmt(
         tmt_transfers(q, plex, &unmix_fits, &mut rows)?;
     }
     summary.columns = plex.channels().iter().map(|c| c.name.to_string()).collect();
-    for r in rows.iter().filter(|r| r.quant_gate_passed) {
+    for r in rows.iter().filter(|r| r.is_quantified()) {
         for (col, &v) in r.corrected.iter().enumerate() {
             summary
                 .values
@@ -442,9 +433,9 @@ fn quantify_tmt(
     }
     log::info!(
         target: "quant",
-        "wrote {} ({} PSMs with reporter ions passing the quantification gate{}{}{})",
+        "wrote {} ({} PSMs with reporter ions{}{})",
         tmt_path.display(),
-        rows.iter().filter(|r| r.quant_gate_passed).count(),
+        rows.iter().filter(|r| r.is_quantified()).count(),
         if no_scan > 0 {
             format!(", {no_scan} without a quantification scan")
         } else {
@@ -457,17 +448,8 @@ fn quantify_tmt(
             )
         } else {
             String::new()
-        },
-        gated.describe(s)
+        }
     );
-    if s.min_sn > 0.0 && !rows.is_empty() && rows.iter().all(|r| r.sn.is_none()) {
-        log::warn!(
-            target: "quant",
-            "no reporter scan carries noise values (mzML converted without \
-             noise arrays, or ion-trap reporter scans); --tmt-min-sn was not applied and \
-             the sn_ columns are empty"
-        );
-    }
     tmt_records(q, plex, &rows, records, next_feature_id);
     Ok(())
 }
@@ -558,9 +540,9 @@ fn log_unmix(run: &str, fit: &UnmixRun, n_scans: usize) {
     );
 }
 
-/// TMT reporter transfers between runs (`--mbr` with `--tmt`), appended to `rows`. An accepted
-/// transfer passes the same purity and signal-to-noise gate as an identified row, and its
-/// interference comes from its run's model in `unmix_fits` (one per run, none without unmixing).
+/// TMT reporter transfers between runs (`--mbr` with `--tmt`), appended to `rows`. The
+/// interference of a transfer comes from its run's model in `unmix_fits` (one per run, none
+/// without unmixing).
 fn tmt_transfers(
     q: &QuantInputs<'_>,
     plex: Plex,
@@ -593,7 +575,6 @@ fn tmt_transfers(
     let stems: Vec<String> = collector.runs.iter().map(|r| r.stem.clone()).collect();
     let make = || crate::quant::rescore_scores(targets, input.decoys, input.source);
     let (transfers, outcome) = crate::quant::tmt::mbr::run(quant_dir, &stems, &make, &params)?;
-    let mut gated = GateCounts::default();
     for (file_idx, run) in collector.runs.iter().enumerate() {
         let of_run: Vec<&TransferRow> = transfers.iter().filter(|t| t.run == run.stem).collect();
         if of_run.is_empty() {
@@ -635,16 +616,12 @@ fn tmt_transfers(
                     row.unmixed = Some(u.reporters);
                 }
             }
-            if t.accepted && gated.check(s, row.purity, row.sn_sum()) {
-                row.quant_gate_passed = true;
-                row.quant_weight = quant_weight(row.purity, Some(f64::from(t.info.p_wrong)));
-            }
             rows.push(row);
         }
     }
     log::info!(
         target: "quant",
-        "--mbr transferred {} reporter rows, {} at quant_q<={}{}{}",
+        "--mbr transferred {} reporter rows, {} at quant_q<={}{}",
         outcome.candidates,
         outcome.accepted,
         input.accept_q,
@@ -652,13 +629,12 @@ fn tmt_transfers(
             ""
         } else {
             " (no risk model could be fitted: none accepted)"
-        },
-        gated.describe(s)
+        }
     );
     Ok(())
 }
 
-/// The reporter row of a transfer into the run `file_idx`, not yet through the gate.
+/// The reporter row of a transfer into the run `file_idx`.
 fn transfer_row(t: &TransferRow, file_idx: usize, quant_ms_level: u8) -> TmtRow {
     let (sequence, modifications) = crate::quant::parse_peptidoform(&t.peptidoform);
     TmtRow {
@@ -687,15 +663,13 @@ fn transfer_row(t: &TransferRow, file_idx: usize, quant_ms_level: u8) -> TmtRow 
         raw: t.raw.clone(),
         corrected: t.corrected.clone(),
         sn: None,
-        quant_weight: 0.0,
-        quant_gate_passed: false,
         interference: None,
         unmixed: None,
         transfer: Some(t.info.clone()),
     }
 }
 
-/// One feature record per TMT row that is written (transfers only when their gate passed).
+/// One feature record per TMT row that is written (transfers only when they are accepted).
 fn tmt_records(
     q: &QuantInputs<'_>,
     plex: Plex,
@@ -714,7 +688,7 @@ fn tmt_records(
     let s = &collector.settings;
     for r in rows.iter().filter(|_| parquet_dir.is_some()) {
         let proteins = match &r.transfer {
-            Some(_) if !r.quant_gate_passed => continue,
+            Some(t) if !t.accepted => continue,
             Some(_) => {
                 r.id.proteins
                     .iter()
@@ -754,20 +728,8 @@ fn tmt_records(
                 })
                 .collect();
         }
-        if let Some(p) = r.purity {
-            rec.additional_scores
-                .push(("precursor_purity".into(), p as f64, true));
-        }
-        if let Some(v) = r.sn_sum() {
-            rec.additional_scores
-                .push(("reporter_sn_sum".into(), v as f64, true));
-        }
-        if let Some(v) = r.interference {
-            rec.additional_scores
-                .push(("interference".into(), v as f64, false));
-        }
         rec.additional_scores
-            .push(("quant_weight".into(), r.quant_weight as f64, true));
+            .extend(scan_scores(r.purity, r.sn_sum(), r.interference));
         rec.cv_params
             .push(("quant_scan".into(), r.quant_scan_id.clone()));
         rec.cv_params

@@ -1,24 +1,22 @@
 //! Study mode of `andes quant finalize` for isobaric (TMT/iTRAQ) runs.
 //!
 //! Each run is searched on its own with `--tmt` and without rescoring, so its
-//! `<stem>.tmt.parquet` holds every rank-1 target PSM with its reporter ions and the run's
-//! quantification gate on purity and summed S/N.
+//! `<stem>.tmt.parquet` holds every rank-1 target PSM with its reporter ions and what was
+//! measured of the scan (purity, summed S/N, interference).
 //! The runs' PINs are rescored together (one Percolator run over every run gives one score
 //! scale and one FDR), and `andes quant finalize --quant-dir <dir>` on the directory of the
 //! per-run tables then:
 //! 1. joins the pooled q, PEP and score onto every run's rows on (run, SpecId) and keeps the
 //!    rows at pooled q <= `--psm-fdr` (and PEP <= `--pep` when given), as every quantification;
-//! 2. keeps the run's gate (purity and summed S/N, quantification-quality criteria only) and
-//!    weights the rows that pass by purity squared times 1 - pooled PEP (`quant_weight`);
-//! 3. links each row's peptide to the study's protein group at `--protein-fdr` (the inference
+//! 2. links each row's peptide to the study's protein group at `--protein-fdr` (the inference
 //!    of `andes inference` over the same pooled results);
-//! 4. adds the run's plex, fraction, instrument and the sample and role (sample, reference or
+//! 3. adds the run's plex, fraction, instrument and the sample and role (sample, reference or
 //!    blank) of every channel from `--sdrf`;
-//! 5. writes `<base>.tmt.parquet` (`output::tmt`) and with `--output-parquet` the
+//! 4. writes `<base>.tmt.parquet` (`output::tmt`) and with `--output-parquet` the
 //!    QPX views `quantms.feature.parquet` (the rows in a group) and `quantms.pg.parquet`.
 //!
 //! The reporter values are those of the run tables (raw or impurity-corrected, as the runs
-//! were searched); nothing is normalised here.
+//! were searched); nothing is filtered on their quality or normalised here.
 
 mod join;
 pub(crate) mod mbr;
@@ -27,9 +25,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use arrow::array::{
-    Array, BooleanArray, Float32Array, Float64Array, Int32Array, StringArray, UInt8Array,
-};
+use arrow::array::{Array, Float32Array, Float64Array, Int32Array, StringArray, UInt8Array};
 use arrow::record_batch::RecordBatch;
 use output::features::{FeatureGroup, FeatureRecord};
 use output::quantities::{TMT_CORRECTED_KEY, TMT_MBR_KEY, TMT_PLEX_KEY, TMT_UNMIX_KEY};
@@ -97,7 +93,6 @@ pub(crate) struct RunRow {
     pub sn: Vec<Option<f32>>,
     pub interference: Option<f32>,
     pub unmixed: Vec<Option<f32>>,
-    pub gate_passed: bool,
 }
 
 /// A per-run table with its layout.
@@ -194,7 +189,6 @@ pub(crate) fn read_run_table(path: &Path) -> Result<RunTable, String> {
         } else {
             (None, Vec::new())
         };
-        let gate = col::<BooleanArray>(b, "quant_gate_passed", path)?;
         for i in 0..b.num_rows() {
             rows.push(RunRow {
                 filename: filename.value(i).to_string(),
@@ -215,7 +209,6 @@ pub(crate) fn read_run_table(path: &Path) -> Result<RunTable, String> {
                 sn: sn.iter().map(|a| opt_f32(a, i)).collect(),
                 interference: interference.and_then(|a| opt_f32(a, i)),
                 unmixed: unmix.iter().map(|a| opt_f32(a, i)).collect(),
-                gate_passed: gate.value(i),
             });
         }
     }
@@ -419,13 +412,12 @@ pub(crate) fn run_design(
     })
 }
 
-/// Counts of the join and the gate over the study.
+/// Counts of the join over the study.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct StudyCounts {
     pub run_rows: usize,
     pub kept: usize,
     pub not_at_q: usize,
-    pub gate_passed: usize,
     pub grouped: usize,
     pub unique: usize,
     /// Grouped rows whose group came from a protein accession ([`StudyGroups::accession_fallback`]).
@@ -441,7 +433,7 @@ struct RowLookup<'g> {
     joined: Option<(String, GroupAt<'g>, Option<StudyGroup>, bool)>,
 }
 
-/// Joins one run's rows to the pooled results, applies the gate and links the groups. Keys and
+/// Joins one run's rows to the pooled results and links the groups. Keys and
 /// groups are looked up for all rows in parallel; the checks, counts and the join itself run
 /// in row order.
 pub(crate) fn study_rows(
@@ -521,9 +513,7 @@ pub(crate) fn study_rows(
         };
         p.joined = true;
         let p = *p;
-        let passed = r.gate_passed;
         counts.kept += 1;
-        counts.gate_passed += usize::from(passed);
         tally.count(&at);
         if let Some(g) = &group {
             counts.grouped += 1;
@@ -552,12 +542,6 @@ pub(crate) fn study_rows(
             sn: r.sn,
             interference: r.interference,
             unmixed: r.unmixed,
-            quant_gate_passed: passed,
-            quant_weight: if passed {
-                crate::quant::run::quant_weight(r.purity, Some(p.pep))
-            } else {
-                0.0
-            },
             group,
         });
     }
@@ -608,10 +592,13 @@ pub(crate) fn feature_record(
         calculated_mz: mz,
         observed_mz: mz,
         mass_error_ppm: None,
-        additional_scores: vec![
-            ("psm_q_value".into(), r.psm_q_value, false),
-            ("quant_weight".into(), f64::from(r.quant_weight), false),
-        ],
+        additional_scores: std::iter::once(("psm_q_value".to_string(), r.psm_q_value, false))
+            .chain(crate::quant::run::scan_scores(
+                r.purity,
+                r.sn_sum,
+                r.interference,
+            ))
+            .collect(),
         run_file_name: r.filename.clone(),
         cv_params: Vec::new(),
         scan: if r.scannr > 0 {
@@ -987,15 +974,6 @@ fn log_study_summary(sum: &StudySummary<'_>) {
     );
     s("rows written", sum.written, String::new());
     s(
-        "  passing the gate",
-        sum.counts.gate_passed,
-        format!(
-            "{:.1} %; failed the run's gate (purity, S/N) {}; weight purity^2 x (1 - PEP)",
-            pct(sum.counts.gate_passed, sum.written),
-            sum.written - sum.counts.gate_passed
-        ),
-    );
-    s(
         "  in a protein group at --protein-fdr",
         sum.counts.grouped,
         format!(
@@ -1048,7 +1026,7 @@ mod tests {
         assert!(terminal(&["andes", "--fixed-mods", "Carbamidomethyl (C)"]).is_empty());
     }
 
-    fn run_row(run: &str, scan: i32, peptide: &str, gate: bool) -> RunRow {
+    fn run_row(run: &str, scan: i32, peptide: &str) -> RunRow {
         RunRow {
             filename: run.into(),
             scannr: scan,
@@ -1068,7 +1046,6 @@ mod tests {
             sn: vec![None; 6],
             interference: None,
             unmixed: Vec::new(),
-            gate_passed: gate,
         }
     }
 
@@ -1114,7 +1091,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_join_on_run_and_spec_id_and_the_weight_uses_the_pooled_pep() {
+    fn rows_join_on_run_and_spec_id_and_keep_the_pooled_pep() {
         let inf = inference(&[("PEPTIDEK", "sp|P1|A")]);
         let groups = ProteinGroups {
             inf: &inf,
@@ -1126,20 +1103,18 @@ mod tests {
             ("b/scan=3_3_1", 0.003, 0.01),
         ]);
         let rows = vec![
-            run_row("a", 1, "PEPTIDEK", true),
-            run_row("a", 2, "PEPTIDEK", true),
-            run_row("a", 3, "PEPTIDEK", true),
-            run_row("a", 4, "PEPTIDEK", false),
+            run_row("a", 1, "PEPTIDEK"),
+            run_row("a", 2, "PEPTIDEK"),
+            run_row("a", 3, "PEPTIDEK"),
+            run_row("a", 4, "PEPTIDEK"),
         ];
         let mut tally = GroupTally::default();
         let mut c = StudyCounts::default();
         let out = study_rows(rows, &mut map, &groups, None, &mut tally, &mut c).unwrap();
         assert_eq!(out.len(), 2, "scan 3 is run b's, scan 4 is not rescored");
         assert_eq!(c.not_at_q, 2);
-        assert!(out[0].quant_gate_passed && out[1].quant_gate_passed);
-        assert!((out[0].quant_weight - 0.64 * 0.99).abs() < 1e-6);
-        assert!((out[1].quant_weight - 0.64 * 0.8).abs() < 1e-6);
-        assert_eq!(c.gate_passed, 2);
+        assert_eq!((out[0].psm_pep, out[1].psm_pep), (0.01, 0.2));
+        assert_eq!(c.kept, 2);
         let joined: Vec<bool> = {
             let mut v: Vec<(f64, bool)> = map.values().map(|p| (p.q, p.joined)).collect();
             v.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -1160,7 +1135,7 @@ mod tests {
         let mut tally = GroupTally::default();
         let mut map = HashMap::new();
         study_rows(
-            vec![run_row("a", 1, "PEPTIDEK", true)],
+            vec![run_row("a", 1, "PEPTIDEK")],
             &mut map,
             &groups,
             None,
@@ -1168,7 +1143,7 @@ mod tests {
             &mut c,
         )
         .unwrap();
-        let mut r = run_row("b", 1, "PEPTIDEK", true);
+        let mut r = run_row("b", 1, "PEPTIDEK");
         r.spec_id = "a/scan=2_2_1".into();
         let e = study_rows(vec![r], &mut map, &groups, None, &mut tally, &mut c).unwrap_err();
         assert!(e.contains("same prefix `a/`"), "{e}");
@@ -1201,8 +1176,8 @@ mod tests {
         };
         let mut map = pooled(&[("a/scan=1_1_1", 0.001, 0.01), ("a/scan=2_2_1", 0.001, 0.01)]);
         let rows = vec![
-            run_row("a", 1, "PEPTIDEK[UNIMOD:737]", true),
-            run_row("a", 2, "UNSEENK", true),
+            run_row("a", 1, "PEPTIDEK[UNIMOD:737]"),
+            run_row("a", 2, "UNSEENK"),
         ];
         let mut tally = GroupTally::default();
         let mut c = StudyCounts::default();
@@ -1227,11 +1202,11 @@ mod tests {
             ("a/scan=2_2_1", 0.001, 0.01),
             ("a/scan=3_3_1", 0.001, 0.01),
         ]);
-        let mut unseen = run_row("a", 2, "UNSEENK", true);
+        let mut unseen = run_row("a", 2, "UNSEENK");
         unseen.proteins = "XXX_sp|P9|Z;sp|P2|B".into();
-        let mut lonely = run_row("a", 3, "LONELYK", true);
+        let mut lonely = run_row("a", 3, "LONELYK");
         lonely.proteins = "sp|P3|C".into();
-        let rows = vec![run_row("a", 1, "PEPTIDEK", true), unseen, lonely];
+        let rows = vec![run_row("a", 1, "PEPTIDEK"), unseen, lonely];
         let mut tally = GroupTally::default();
         let mut c = StudyCounts::default();
         let out = study_rows(rows, &mut map, &groups, Some(&fallback), &mut tally, &mut c).unwrap();
@@ -1255,7 +1230,7 @@ mod tests {
         };
         let fallback = Fallback::new(&inf, 0.01);
         let mut map = pooled(&[("a/scan=2_2_1", 0.001, 0.01)]);
-        let mut row = run_row("a", 2, "UNSEENK", true);
+        let mut row = run_row("a", 2, "UNSEENK");
         row.proteins = "XXX_sp|P1|A;sp|P2|B".into();
         let mut tally = GroupTally::default();
         let mut c = StudyCounts::default();
@@ -1272,7 +1247,7 @@ mod tests {
             max_q: 0.01,
         };
         let mut map = pooled(&[("a/scan=2_2_1", 0.001, 0.01)]);
-        let mut unseen = run_row("a", 2, "UNSEENK", true);
+        let mut unseen = run_row("a", 2, "UNSEENK");
         unseen.proteins = "sp|P2|B".into();
         let mut tally = GroupTally::default();
         let mut c = StudyCounts::default();
@@ -1296,7 +1271,7 @@ mod tests {
             max_q: 0.01,
         };
         let mut map = pooled(&[("a/scan=3_3_1", 0.001, 0.01)]);
-        let mut lonely = run_row("a", 3, "GLNWLYK", true);
+        let mut lonely = run_row("a", 3, "GLNWLYK");
         lonely.proteins = "sp|P3|C;sp|P4|D".into();
         let mut tally = GroupTally::default();
         let mut c = StudyCounts::default();

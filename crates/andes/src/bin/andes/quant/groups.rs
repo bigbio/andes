@@ -27,17 +27,17 @@ pub(crate) struct GroupTally {
 
 impl GroupTally {
     /// Adds a feature row to the group's default protein quantities in `unit` (the run, or the
-    /// plex of an isobaric run); rows of shared peptides, rows without intensities and isobaric
-    /// rows that failed the quantification gate (`quant_weight` 0) add nothing.
+    /// plex of an isobaric run); rows of shared peptides, rows without intensities and label-free
+    /// features that failed their filters (`quant_weight` 0) add nothing.
     pub(crate) fn quantify(&mut self, r: &FeatureRecord, unit: &str) -> Result<(), String> {
         let Some(g) = r.group.as_ref().filter(|g| g.unique) else {
             return Ok(());
         };
-        let gated_out = r
+        let rejected = r
             .additional_scores
             .iter()
             .any(|(name, w, _)| name == "quant_weight" && *w <= 0.0);
-        if r.intensities.is_empty() || gated_out {
+        if r.intensities.is_empty() || rejected {
             return Ok(());
         }
         let labels: Vec<String> = r.intensities.iter().map(|(l, _)| l.clone()).collect();

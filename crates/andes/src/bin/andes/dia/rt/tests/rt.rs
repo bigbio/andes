@@ -217,33 +217,85 @@ fn rows_without_a_usable_retention_time_do_not_decide_the_ranking() {
 
 #[test]
 fn an_anchor_is_calibrated_without_its_own_retention_time() {
-    let rows: Vec<PinRow> = (0..90u32)
-        .map(|f| PinRow {
-            spec: f,
-            form: f,
-            charge: 2,
-            decoy: false,
-            score: 1.0,
-            rich_ion_llr: f32::NAN,
-        })
+    let anchors: Vec<(f64, f64)> = (0..90)
+        .map(|i| (i as f64, if i == 45 { 90.0 } else { i as f64 }))
         .collect();
-    let anchors: Vec<(usize, f64, f64)> = (0..90)
-        .map(|i| (i, i as f64, if i == 45 { 90.0 } else { i as f64 }))
-        .collect();
-    let held = cross_fit_calibrations(&rows, &anchors);
+    let folds: Vec<usize> = (0..90).map(|i| i % RT_FOLDS).collect();
+    let held = cross_fit_calibrations(&anchors, &folds);
     for (k, cal) in held.iter().enumerate() {
         let outside: Vec<(f64, f64)> = anchors
             .iter()
-            .filter(|&&(i, _, _)| rt_fold(&rows[i]) != k)
-            .map(|&(_, p, o)| (p, o))
+            .zip(&folds)
+            .filter(|&(_, &fold)| fold != k)
+            .map(|(&pt, _)| pt)
             .collect();
         assert_eq!(cal, &RtCalibration::fit(&outside));
     }
-    let all: Vec<(f64, f64)> = anchors.iter().map(|&(_, p, o)| (p, o)).collect();
-    let full = RtCalibration::fit(&all).unwrap();
-    let own = held[rt_fold(&rows[45])].as_ref().unwrap();
+    let full = RtCalibration::fit(&anchors).unwrap();
+    let own = held[folds[45]].as_ref().unwrap();
     assert!((own.apply(45.0) - 45.0).abs() < 1e-9);
     assert!(full.apply(45.0) > 50.0, "{}", full.apply(45.0));
+}
+
+/// A table with one row per peptide of `peptides`, in that order, each its own form.
+fn table_of(peptides: &[String]) -> PinTable {
+    PinTable {
+        rows: (0..peptides.len() as u32)
+            .map(|f| PinRow {
+                spec: f,
+                form: f,
+                charge: 2,
+                decoy: false,
+                score: 1.0,
+                rich_ion_llr: f32::NAN,
+            })
+            .collect(),
+        forms: peptides
+            .iter()
+            .map(|p| onnx_infer::predictors::form::parse_peptide(p).unwrap())
+            .collect(),
+        peptide_col: 0,
+    }
+}
+
+/// The folds of `table`'s rows, each taken as an anchor.
+fn folds_of(table: &PinTable) -> Vec<usize> {
+    let anchors: Vec<(usize, f64, f64)> = (0..table.rows.len()).map(|i| (i, 0.0, 0.0)).collect();
+    anchor_folds(table, &anchors)
+}
+
+#[test]
+fn another_peptide_in_the_pin_leaves_the_folds_of_the_anchors_as_they_are() {
+    let residues = ["A", "D", "E", "F", "G", "H", "L", "N", "S", "T", "V", "Y"];
+    let peptides: Vec<String> = residues
+        .iter()
+        .flat_map(|a| residues.iter().map(move |b| format!("K.{a}{b}PEPTLDEK.A")))
+        .collect();
+    let folds = folds_of(&table_of(&peptides));
+    for k in 0..RT_FOLDS {
+        let n = folds.iter().filter(|&&f| f == k).count();
+        assert!(
+            n > peptides.len() / 5,
+            "fold {k} holds {n} of {}",
+            peptides.len()
+        );
+    }
+
+    let mut with_another = vec!["K.WWWWWWWK.A".to_string()];
+    with_another.extend(peptides);
+    assert_eq!(folds_of(&table_of(&with_another))[1..], folds);
+}
+
+#[test]
+fn a_peptidoform_is_told_from_its_modified_form_but_not_from_its_isoleucine_twin() {
+    let fold = |p: String| rt_fold(&onnx_infer::predictors::form::parse_peptide(&p).unwrap().0);
+    let residues = ["A", "D", "E", "F", "G", "H", "L", "N", "S", "T", "V", "Y"];
+    assert!(residues
+        .iter()
+        .all(|a| fold(format!("K.{a}MPEPTLDEK.A")) == fold(format!("K.{a}MPEPTIDEK.A"))));
+    assert!(residues
+        .iter()
+        .any(|a| fold(format!("K.{a}MPEPTLDEK.A")) != fold(format!("K.{a}M+15.99491PEPTLDEK.A"))));
 }
 
 #[test]

@@ -9,6 +9,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+use model::hash::{fnv1a64, fnv1a64_extend, splitmix64};
 use model::stats::{median_mut, Even};
 
 use crate::acquisition::Acquisition;
@@ -402,7 +403,8 @@ impl Predictors {
                     let pts: Vec<(f64, f64)> =
                         anchor_pts.iter().map(|&(_, p, o)| (p, o)).collect();
                     let cal = RtCalibration::fit(&pts);
-                    let held_out = cross_fit_calibrations(&table.rows, &anchor_pts);
+                    let folds = anchor_folds(&table, &anchor_pts);
+                    let held_out = cross_fit_calibrations(&pts, &folds);
                     let resid = cal.as_ref().map(|c| {
                         let mut r: Vec<f64> =
                             pts.iter().map(|(p, o)| (o - c.apply(*p)).abs()).collect();
@@ -424,7 +426,8 @@ impl Predictors {
                     if let Some(c) = cal {
                         let fold_of: FxHashMap<usize, usize> = anchor_pts
                             .iter()
-                            .map(|&(i, _, _)| (i, rt_fold(&table.rows[i])))
+                            .zip(&folds)
+                            .map(|(&(i, _, _), &k)| (i, k))
                             .collect();
                         cal_rt
                             .par_iter_mut()
@@ -818,24 +821,39 @@ pub(super) fn row_charge(
 /// Folds of the RT calibration's cross-fit; a peptidoform's anchors share a fold.
 const RT_FOLDS: usize = 3;
 
-fn rt_fold(row: &PinRow) -> usize {
-    ((u64::from(row.form).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40) % RT_FOLDS as u64) as usize
+/// The cross-fit fold of a peptidoform, drawn from its sequence (I and L alike) and its
+/// modifications, so that the other rows of the PIN do not change it.
+fn rt_fold(form: &Form) -> usize {
+    let seq = model::isomers::fold_isoleucine_text(&form.seq);
+    let mods = form
+        .mods
+        .iter()
+        .flat_map(|&(site, m)| [site as u32, m.unimod()])
+        .flat_map(u32::to_le_bytes);
+    (splitmix64(fnv1a64_extend(fnv1a64(seq.bytes()), mods)) % RT_FOLDS as u64) as usize
 }
 
-/// The run's RT calibration fitted without each fold's anchors: an anchor's `cal_rt` comes
-/// from the calibration that did not see it, so the rescorer's RT error of an anchor is not
-/// shrunk by its own fit. `None` for a fold whose other anchors are too few to fit; that fold
-/// takes the calibration of all anchors.
-fn cross_fit_calibrations(
-    rows: &[PinRow],
-    anchors: &[(usize, f64, f64)],
-) -> Vec<Option<RtCalibration>> {
+/// The cross-fit fold of each anchor `(row, predicted RT, observed RT)` of `table`.
+fn anchor_folds(table: &PinTable, anchors: &[(usize, f64, f64)]) -> Vec<usize> {
+    anchors
+        .iter()
+        .map(|&(i, _, _)| rt_fold(&table.forms[table.rows[i].form as usize].0))
+        .collect()
+}
+
+/// The run's RT calibration fitted without each fold's anchors, from the `(predicted RT,
+/// observed RT)` and the fold of every anchor: an anchor's `cal_rt` comes from the calibration
+/// that did not see it, so the rescorer's RT error of an anchor is not shrunk by its own fit.
+/// `None` for a fold whose other anchors are too few to fit; that fold takes the calibration of
+/// all anchors.
+fn cross_fit_calibrations(anchors: &[(f64, f64)], folds: &[usize]) -> Vec<Option<RtCalibration>> {
     (0..RT_FOLDS)
         .map(|k| {
             let train: Vec<(f64, f64)> = anchors
                 .iter()
-                .filter(|&&(i, _, _)| rt_fold(&rows[i]) != k)
-                .map(|&(_, p, o)| (p, o))
+                .zip(folds)
+                .filter(|&(_, &fold)| fold != k)
+                .map(|(&pt, _)| pt)
                 .collect();
             RtCalibration::fit(&train)
         })

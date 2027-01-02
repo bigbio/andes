@@ -11,7 +11,7 @@ use std::path::Path;
 use output::statistics::thousands;
 use output::PercolatorPsm;
 
-use super::combine::{Combined, RowPsm, StageRows};
+use super::combine::{Combined, StageRows};
 use crate::cli::Cli;
 
 /// The PSMs of the combined selection by their [`psm_key`], as the writers and protein inference

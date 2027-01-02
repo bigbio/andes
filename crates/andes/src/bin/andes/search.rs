@@ -68,7 +68,7 @@ pub(crate) struct Searched {
     /// quantifies, or `None` for a match-between-runs transfer, which has no identification in
     /// this run. Empty for a search the run does not collect from, and for one that quantified
     /// nothing.
-    pub(crate) records: Vec<(Option<String>, output::FeatureRecord)>,
+    pub(crate) records: crate::quant::run::HeldRecords,
 }
 
 /// Runs one search; returns what the stages after it need.

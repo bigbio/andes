@@ -640,7 +640,7 @@ fn the_entrapment_report_covers_the_rows_of_every_stage() {
     std::fs::write(&table, "the main stage's table").expect("a table");
     let combined = dir.path().join("run.strategy.tsv");
     let kept = write_combined(&combined, &stages, 0.01).expect("a combined table");
-    write_run_outputs(&cli, &main_pin, (&stages, &measured), &kept).expect("the outputs");
+    write_run_outputs(&cli, &main_pin, &stages, &kept, Vec::new()).expect("the outputs");
 
     let text = std::fs::read_to_string(&stats_path).expect("the statistics log");
     for level in [

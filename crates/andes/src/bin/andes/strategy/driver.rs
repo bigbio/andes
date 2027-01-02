@@ -452,7 +452,7 @@ pub(super) type StageRecords = Vec<(String, Option<String>, output::FeatureRecor
 fn collect(
     records: &mut StageRecords,
     stage: &str,
-    measured: Vec<(Option<String>, output::FeatureRecord)>,
+    measured: crate::quant::run::HeldRecords,
 ) {
     records.extend(
         measured

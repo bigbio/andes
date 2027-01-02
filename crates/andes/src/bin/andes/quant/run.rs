@@ -192,7 +192,7 @@ pub(crate) fn run_quant(
     groups: Option<&crate::quant::ProteinGroups<'_>>,
     mbr: Option<&TmtMbrInput<'_>>,
     label_decoys: Option<&HashMap<String, PercolatorPsm>>,
-) -> Result<(output::QuantSummary, Vec<(Option<String>, FeatureRecord)>), String> {
+) -> Result<(output::QuantSummary, HeldRecords), String> {
     let s = &collector.settings;
     let mut summary = output::QuantSummary::default();
     let t0 = std::time::Instant::now();
@@ -228,7 +228,7 @@ pub(crate) fn run_quant(
         HashMap::new()
     };
     let mut records: Vec<FeatureRecord> = Vec::new();
-    let mut reporter_records: Vec<(Option<String>, FeatureRecord)> = Vec::new();
+    let mut reporter_records: HeldRecords = Vec::new();
     let mut next_feature_id: i64 = 1;
 
     let q = QuantInputs {
@@ -325,13 +325,17 @@ struct QuantInputs<'a> {
     dir: &'a Path,
 }
 
+/// The feature records a search hands back, each under the id of the PSM it quantifies, or `None`
+/// for a match-between-runs transfer, which has no identification in its run to be looked up by.
+pub(crate) type HeldRecords = Vec<(Option<String>, FeatureRecord)>;
+
 /// TMT reporter quantification: reporter rows per run, the optional reporter transfers, the
 /// TMT report and, with a Parquet directory, one feature record per row.
 fn quantify_tmt(
     q: &QuantInputs<'_>,
     plex: Plex,
     summary: &mut output::QuantSummary,
-    records: &mut Vec<(Option<String>, FeatureRecord)>,
+    records: &mut HeldRecords,
     next_feature_id: &mut i64,
 ) -> Result<(), String> {
     let QuantInputs {
@@ -735,7 +739,7 @@ fn tmt_records(
     q: &QuantInputs<'_>,
     plex: Plex,
     rows: &[TmtRow],
-    records: &mut Vec<(Option<String>, FeatureRecord)>,
+    records: &mut HeldRecords,
     next_feature_id: &mut i64,
 ) {
     let QuantInputs {

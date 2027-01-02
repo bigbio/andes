@@ -45,7 +45,7 @@ pub(super) struct Finish {
 /// its own bundle here.
 pub(super) fn finish_outputs(
     finish: Finish,
-) -> Result<Vec<(Option<String>, output::FeatureRecord)>, Box<dyn std::error::Error>> {
+) -> Result<crate::quant::run::HeldRecords, Box<dyn std::error::Error>> {
     let Finish {
         cli,
         bench_mode,
@@ -249,7 +249,7 @@ pub(super) struct AfterRescoring<'a> {
 /// run writes one bundle over every stage's records.
 pub(super) struct Finished {
     pub(super) charges: HashMap<String, u8>,
-    pub(super) records: Vec<(Option<String>, output::FeatureRecord)>,
+    pub(super) records: crate::quant::run::HeldRecords,
 }
 
 /// The steps after rescoring: the DIA study tables, the refined rows and IPF, protein groups and

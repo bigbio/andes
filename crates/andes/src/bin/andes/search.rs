@@ -64,10 +64,11 @@ pub(crate) struct Searched {
     pub(crate) calibration: Vec<PrecursorCalibration>,
     /// The charge of each PIN row by its id, with `--add-entrapment`; empty without.
     pub(crate) charges: std::collections::HashMap<String, u8>,
-    /// The feature records a stage of a strategy held back, each under the spectrum it was
-    /// measured on, so that the run writes one bundle over every stage's records; empty for a
-    /// search that is not one stage of a strategy, and for one that quantified nothing.
-    pub(crate) records: Vec<(String, output::FeatureRecord)>,
+    /// The feature records a run with stages is handed back, each under the id of the PSM it
+    /// quantifies, or `None` for a match-between-runs transfer, which has no identification in
+    /// this run. Empty for a search the run does not collect from, and for one that quantified
+    /// nothing.
+    pub(crate) records: Vec<(Option<String>, output::FeatureRecord)>,
 }
 
 /// Runs one search; returns what the stages after it need.

@@ -239,11 +239,13 @@ fn run_psm_rows(
     (rows, mods.into_iter().collect(), no_rt)
 }
 
+/// Writes the run's feature parquet and, with `groups`, its protein-group view. Returns the rows
+/// written, which is fewer than `records` when `groups` leaves a record's sequence in no group.
 pub(crate) fn write_feature_outputs(
     pdir: &Path,
     groups: Option<&crate::quant::ProteinGroups<'_>>,
     mut records: Vec<FeatureRecord>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     std::fs::create_dir_all(pdir).map_err(|e| format!("create {}: {e}", pdir.display()))?;
     let mut tally = crate::quant::GroupTally::default();
     if let Some(pg) = groups {
@@ -274,5 +276,5 @@ pub(crate) fn write_feature_outputs(
         runs.dedup();
         tally.write_pg(pdir, pg, &runs, runs.len() == 1)?;
     }
-    Ok(())
+    Ok(records.len())
 }

@@ -169,9 +169,13 @@ fn quantify_label(
 /// Quantifies the run's accepted identifications and writes its quant tables.
 ///
 /// `(collect_records, stage)` say how the run's outputs are split when it is part of a strategy:
-/// with `collect_records` the feature records are handed back instead of written, so that the run
-/// writes one bundle over every stage's records; with `stage` this search is one stage of the
-/// strategy and writes no quantity table of its own either.
+/// with `collect_records` the reporter records are handed back **as well as** written, so that the
+/// run can replace this search's bundle with one over every stage's records, and so that a run
+/// whose later stages never ran keeps the bundle this search wrote; with `stage` this search is one
+/// stage of the strategy and writes no quantity table of its own.
+///
+/// A record handed back carries the id of the PSM it quantifies, or `None` for a match-between-runs
+/// transfer, which has no identification in this run to be looked up by.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_quant(
     collector: &QuantCollector,
@@ -188,7 +192,7 @@ pub(crate) fn run_quant(
     groups: Option<&crate::quant::ProteinGroups<'_>>,
     mbr: Option<&TmtMbrInput<'_>>,
     label_decoys: Option<&HashMap<String, PercolatorPsm>>,
-) -> Result<(output::QuantSummary, Vec<(String, FeatureRecord)>), String> {
+) -> Result<(output::QuantSummary, Vec<(Option<String>, FeatureRecord)>), String> {
     let s = &collector.settings;
     let mut summary = output::QuantSummary::default();
     let t0 = std::time::Instant::now();
@@ -224,7 +228,7 @@ pub(crate) fn run_quant(
         HashMap::new()
     };
     let mut records: Vec<FeatureRecord> = Vec::new();
-    let mut reporter_records: Vec<(String, FeatureRecord)> = Vec::new();
+    let mut reporter_records: Vec<(Option<String>, FeatureRecord)> = Vec::new();
     let mut next_feature_id: i64 = 1;
 
     let q = QuantInputs {
@@ -282,9 +286,14 @@ pub(crate) fn run_quant(
         || !reporter_records.is_empty();
     let held = match (parquet_dir, quantified) {
         (Some(pdir), true) => {
-            records.extend(reporter_records.into_iter().map(|(_, r)| r));
-            write_records(pdir, groups, records)?;
-            Vec::new()
+            let mut all = records;
+            all.extend(reporter_records.iter().map(|(_, r)| r.clone()));
+            write_records(pdir, groups, all)?;
+            if collect_records {
+                reporter_records
+            } else {
+                Vec::new()
+            }
         }
         _ => reporter_records,
     };
@@ -322,7 +331,7 @@ fn quantify_tmt(
     q: &QuantInputs<'_>,
     plex: Plex,
     summary: &mut output::QuantSummary,
-    records: &mut Vec<(String, FeatureRecord)>,
+    records: &mut Vec<(Option<String>, FeatureRecord)>,
     next_feature_id: &mut i64,
 ) -> Result<(), String> {
     let QuantInputs {
@@ -726,7 +735,7 @@ fn tmt_records(
     q: &QuantInputs<'_>,
     plex: Plex,
     rows: &[TmtRow],
-    records: &mut Vec<(String, FeatureRecord)>,
+    records: &mut Vec<(Option<String>, FeatureRecord)>,
     next_feature_id: &mut i64,
 ) {
     let QuantInputs {
@@ -825,7 +834,8 @@ fn tmt_records(
                 }
             }
         }
-        records.push((r.id.spec_id.clone(), rec));
+        let key = r.transfer.is_none().then(|| r.id.spec_id.clone());
+        records.push((key, rec));
     }
 }
 

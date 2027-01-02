@@ -445,19 +445,19 @@ fn widest_ppm(t: &Tolerance) -> Option<f64> {
 /// the spectrum it was measured on. A scan several stages explain is measured by each of them, so
 /// the stage is what tells the run's bundle which of those records belongs to the PSM the combined
 /// selection accepted.
-pub(super) type StageRecords = Vec<(String, String, output::FeatureRecord)>;
+pub(super) type StageRecords = Vec<(String, Option<String>, output::FeatureRecord)>;
 
 /// Adds one stage's feature records to the run's bundle under the stage's name, the name it is
 /// combined under.
 fn collect(
     records: &mut StageRecords,
     stage: &str,
-    measured: Vec<(String, output::FeatureRecord)>,
+    measured: Vec<(Option<String>, output::FeatureRecord)>,
 ) {
     records.extend(
         measured
             .into_iter()
-            .map(|(spec_id, record)| (stage.to_string(), spec_id, record)),
+            .map(|(psm_id, record)| (stage.to_string(), psm_id, record)),
     );
 }
 

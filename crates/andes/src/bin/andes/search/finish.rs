@@ -45,7 +45,7 @@ pub(super) struct Finish {
 /// its own bundle here.
 pub(super) fn finish_outputs(
     finish: Finish,
-) -> Result<Vec<(String, output::FeatureRecord)>, Box<dyn std::error::Error>> {
+) -> Result<Vec<(Option<String>, output::FeatureRecord)>, Box<dyn std::error::Error>> {
     let Finish {
         cli,
         bench_mode,
@@ -97,12 +97,8 @@ pub(super) fn finish_outputs(
         wrong_log2: cli.mbr_wrong_log2,
     });
     let stage = cli.stage_of_strategy;
-    let held_back = stage || cli.strategy.runs_stages();
-    let parquet_dir = if held_back {
-        None
-    } else {
-        cli.output_parquet.as_deref()
-    };
+    let collect_records = stage || cli.strategy.runs_stages();
+    let parquet_dir = cli.output_parquet.as_deref();
     let (quant_summary, held_records) = match &quant {
         Some(q) => {
             let (summary, held) = crate::quant::run::run_quant(
@@ -116,7 +112,7 @@ pub(super) fn finish_outputs(
                 cutoffs.as_ref(),
                 &report_base,
                 parquet_dir,
-                (held_back, stage),
+                (collect_records, stage),
                 qpx_groups.as_ref(),
                 tmt_mbr_input.as_ref(),
                 (cli.mbr && cli.label.is_some()).then_some(&mbr_decoys),
@@ -253,7 +249,7 @@ pub(super) struct AfterRescoring<'a> {
 /// run writes one bundle over every stage's records.
 pub(super) struct Finished {
     pub(super) charges: HashMap<String, u8>,
-    pub(super) records: Vec<(String, output::FeatureRecord)>,
+    pub(super) records: Vec<(Option<String>, output::FeatureRecord)>,
 }
 
 /// The steps after rescoring: the DIA study tables, the refined rows and IPF, protein groups and

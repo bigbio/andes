@@ -207,7 +207,7 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
         ],
         accepted: 3,
     };
-    let counts = combined_counts(&stages, &kept, 0.01, (Some((0.01, 7)), 2));
+    let counts = combined_counts(&stages, &kept, (0.01, f64::INFINITY), (Some((0.01, 7)), 2));
     assert_eq!(counts.psms, 3, "the PSM at q 0.02 is past the cut");
     assert_eq!(counts.peptidoforms, 3, "the phospho form is its own");
     assert_eq!(
@@ -307,12 +307,12 @@ fn a_run_without_a_bundle_reports_no_coverage() {
 /// apart.
 fn measured(
     stage: &str,
-    spec_id: &str,
+    psm_id: &str,
     peptidoform: &str,
-) -> (String, String, output::FeatureRecord) {
+) -> (String, Option<String>, output::FeatureRecord) {
     (
         stage.to_string(),
-        spec_id.to_string(),
+        Some(psm_id.to_string()),
         output::FeatureRecord {
             peptidoform: peptidoform.to_string(),
             ..output::FeatureRecord::default()
@@ -366,6 +366,26 @@ fn records_of_a_stage_that_won_nothing_are_left_out() {
     let records = vec![measured("novo", "f.7", "PEPTIDEK")];
     let kept = bundle_records(records, &accepts(&[("main", "f.7")]));
     assert!(kept.is_empty());
+}
+
+/// A match-between-runs transfer has no identification in its run, so it carries no PSM id and no
+/// stage of the selection can stand for it. The bundle keeps it as the quantification step made it,
+/// next to the stage winners.
+#[test]
+fn an_accepted_transfer_is_kept_beside_the_stage_winners() {
+    let records = vec![
+        ("main".to_string(), None, output::FeatureRecord {
+            peptidoform: "TRANSFERK".to_string(),
+            ..output::FeatureRecord::default()
+        }),
+        measured("semi", "f.9", "WINNERK"),
+        measured("main", "f.9", "LOSERK"),
+    ];
+    let kept = bundle_records(records, &accepts(&[("semi", "f.9")]));
+    let forms: HashSet<&str> = kept.iter().map(|r| r.peptidoform.as_str()).collect();
+    assert_eq!(kept.len(), 2, "the transfer and the winner, not the loser");
+    assert!(forms.contains("TRANSFERK"), "the transfer is kept: {forms:?}");
+    assert!(forms.contains("WINNERK"), "the winner is kept: {forms:?}");
 }
 
 /// Two stages can give two precursors of one co-isolated spectrum the same PSM id, so the bundle

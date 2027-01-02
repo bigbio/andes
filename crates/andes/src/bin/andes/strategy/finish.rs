@@ -214,7 +214,12 @@ pub(super) fn write_run_outputs(
             .filter(|g| g.q_value <= group_q)
             .count(),
     ));
-    let counts = combined_counts(stages, kept, fdr, (groups_at_cut, outside.len()));
+    let counts = combined_counts(
+        stages,
+        kept,
+        (fdr, base.pep.unwrap_or(f64::INFINITY)),
+        (groups_at_cut, outside.len()),
+    );
     let coverage = quant_coverage(quantified, &counts);
     let mut block = render_combined(&counts, fdr, coverage.as_ref());
     if base.add_entrapment {
@@ -254,7 +259,7 @@ fn ranked_targets(
             let stage = &stages[w.arm];
             let psm = &stage.ids[w.row];
             let score = psm.score.unwrap_or(f64::NEG_INFINITY);
-            (w.q, score, psm_key(stage, psm), psm.charge)
+            (w.q, score, psm_key(&stage.name, &psm.id), psm.charge)
         })
         .collect();
     order.sort_by(|a, b| {
@@ -324,7 +329,7 @@ pub(super) struct CombinedCounts {
 fn combined_counts(
     stages: &[StageRows],
     kept: &Combined,
-    fdr: f64,
+    (fdr, pep): (f64, f64),
     (protein_groups, without_protein): (Option<(f64, usize)>, usize),
 ) -> CombinedCounts {
     let mut peptidoforms = HashSet::new();
@@ -337,6 +342,9 @@ fn combined_counts(
         }
         if !w.is_target {
             decoys_at_cut += 1;
+            continue;
+        }
+        if stages[w.arm].ids[w.row].pep > pep {
             continue;
         }
         psms += 1;
@@ -521,20 +529,32 @@ fn split_unassigned(
 /// to whichever stage measured it last, and on a scan the stages read as different peptides that
 /// is not the peptide the run reports. A record is therefore looked up under its own stage's
 /// [`psm_key`], which the combined selection holds only for the stage it accepted the PSM from.
+///
+/// A match-between-runs transfer carries no PSM id, because it has no identification in this run:
+/// the quantification step accepted it from a donor run, and no stage of the selection can stand
+/// for it. Such a record is kept as the step that made it left it.
 fn bundle_records(
     measured: super::driver::StageRecords,
     accepted: &impl Fn(&str) -> bool,
 ) -> Vec<output::FeatureRecord> {
     measured
         .into_iter()
-        .filter(|(stage, spec_id, _)| accepted(&psm_key(stage, spec_id)))
+        .filter(|(stage, psm_id, _)| match psm_id {
+            Some(id) => accepted(&psm_key(stage, id)),
+            None => true,
+        })
         .map(|(_, _, record)| record)
         .collect()
 }
 
-/// Writes the run's feature bundle over the records every stage held back, keeping those of
-/// [`bundle_records`] and attributing them to the combined protein groups. A run that writes no
-/// `--output-parquet`, or quantifies nothing, writes no bundle, and a stage wrote none of its own.
+/// Writes the run's feature bundle over the records every stage handed back, keeping those of
+/// [`bundle_records`] and attributing them to the combined protein groups. Returns the rows
+/// written, which is fewer than the rows kept when a record's sequence joins no group that passes
+/// `--protein-fdr`.
+///
+/// Writes nothing, and reports none, for a run without `--output-parquet`, for one that quantifies
+/// nothing, and for one whose stages handed back no record: in that last case the main search's own
+/// bundle is the run's, and replacing it with an empty one would lose it.
 fn write_feature_bundle(
     base: &Cli,
     inference: &output::Inference,
@@ -549,12 +569,14 @@ fn write_feature_bundle(
     }
     let measured = records.len();
     let kept = bundle_records(records, accepted);
+    if kept.is_empty() {
+        return Ok(None);
+    }
     let groups = crate::quant::ProteinGroups {
         inf: inference,
         max_q: base.protein_fdr.unwrap_or(0.01),
     };
-    let written = kept.len();
-    crate::quant::run::write_records(pdir, Some(&groups), kept)?;
+    let written = crate::quant::run::write_records(pdir, Some(&groups), kept)?;
     log::info!(
         target: "quant",
         "Wrote the feature bundle of the run's stages: {} of {} measured PSMs, those the combined \

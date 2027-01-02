@@ -556,16 +556,27 @@ pub(crate) fn sample_spectra(
     ms_level: u32,
 ) -> Option<Vec<Spectrum>> {
     const SAMPLE_N: usize = 1000;
+    first_spectra(path, (is_mzml, is_mgf, is_raw), ms_level, SAMPLE_N)
+}
+
+/// Up to `n` spectra at `ms_level` from the start of the file (spread over the run for the MS3
+/// of a Thermo .raw); `None` when the format or the level cannot be read.
+pub(crate) fn first_spectra(
+    path: &Path,
+    (is_mzml, is_mgf, is_raw): (bool, bool, bool),
+    ms_level: u32,
+    n: usize,
+) -> Option<Vec<Spectrum>> {
     if is_raw {
         #[cfg(feature = "thermo")]
         {
             let level = u8::try_from(ms_level).ok()?;
             let mut reader = input::ThermoRawReader::open(path).ok()?;
             if level >= 3 {
-                return Some(reader.sample_level(level, SAMPLE_N));
+                return Some(reader.sample_level(level, n));
             }
             let reader = reader.with_ms_level(Some(level));
-            return Some(reader.filter_map(Result::ok).take(SAMPLE_N).collect());
+            return Some(reader.filter_map(Result::ok).take(n).collect());
         }
         #[cfg(not(feature = "thermo"))]
         return None;
@@ -577,7 +588,7 @@ pub(crate) fn sample_spectra(
                 return None;
             }
             let reader = input::TimsTofReader::open(path).ok()?;
-            return Some(reader.filter_map(Result::ok).take(SAMPLE_N).collect());
+            return Some(reader.filter_map(Result::ok).take(n).collect());
         }
         #[cfg(not(feature = "timstof"))]
         return None;
@@ -587,7 +598,7 @@ pub(crate) fn sample_spectra(
         {
             let level = u8::try_from(ms_level).ok();
             let reader = input::SciexReader::open(path).ok()?.with_ms_level(level);
-            return Some(reader.filter_map(Result::ok).take(SAMPLE_N).collect());
+            return Some(reader.filter_map(Result::ok).take(n).collect());
         }
         #[cfg(not(feature = "sciex"))]
         return None;
@@ -596,11 +607,11 @@ pub(crate) fn sample_spectra(
         return None;
     }
     if is_mzml && ms_level >= 3 && spectrum_ext_lower(path).as_deref() == Some("mzml") {
-        if let Some(sample) = first_spectra_parallel(path, ms_level, SAMPLE_N) {
+        if let Some(sample) = first_spectra_parallel(path, ms_level, n) {
             return Some(sample);
         }
     }
-    let indices: HashSet<usize> = (0..SAMPLE_N).collect();
+    let indices: HashSet<usize> = (0..n).collect();
     let loaded = load_spectra_by_index(path, is_mzml, ms_level, &indices, usize::MAX).ok()?;
     Some(loaded.into_values().collect())
 }
@@ -618,15 +629,23 @@ fn first_spectra_parallel(path: &Path, ms_level: u32, n: usize) -> Option<Vec<Sp
         .then(|| spectra.into_iter().take(n).collect())
 }
 
-/// Every k-th of `items`, k = len / want (at least 1), at most `want` of them: a sample that
-/// spans the whole run in its order.
+/// `want` of `items` spread evenly over all of them, in their order; every item when there are
+/// no more than `want`.
 pub(crate) fn strided<T>(items: Vec<T>, want: usize) -> Vec<T> {
-    let stride = (items.len() / want.max(1)).max(1);
-    items.into_iter().step_by(stride).take(want).collect()
+    let len = items.len();
+    let want = want.min(len);
+    let mut picked = (0..want).map(|i| i * len / want).peekable();
+    items
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| picked.next_if_eq(i).is_some())
+        .map(|(_, item)| item)
+        .collect()
 }
 
-/// A sample of `want` spectra spread across the run (every k-th), for mzML and Thermo .raw;
-/// `None` for other formats, which fall back to the first spectra.
+/// A sample of `want` spectra spread evenly across the run; `None` when the file cannot be
+/// read that way (a parse error, the MS3 of a Thermo .raw, an MS level other than 2 of a format
+/// read at MS2 only), and the caller then falls back to [`first_spectra`].
 pub(crate) fn sample_spectra_strided(
     path: &Path,
     is_mzml: bool,
@@ -653,16 +672,17 @@ pub(crate) fn sample_spectra_strided(
         #[cfg(not(feature = "thermo"))]
         return None;
     }
-    if !is_mzml {
+    let (_, _, _, is_mgf) = input_format_flags(path);
+    if !(is_mzml || is_mgf) && ms_level != 2 {
         return None;
     }
-    let meta = scan_spectrum_metadata(path, true, ms_level, usize::MAX).ok()?;
+    let meta = scan_spectrum_metadata(path, is_mzml, ms_level, usize::MAX).ok()?;
     let n = meta.len();
     if n == 0 {
         return None;
     }
     let indices: HashSet<usize> = strided((0..n).collect(), want).into_iter().collect();
-    let loaded = load_spectra_by_index(path, true, ms_level, &indices, usize::MAX).ok()?;
+    let loaded = load_spectra_by_index(path, is_mzml, ms_level, &indices, usize::MAX).ok()?;
     let mut ordered: Vec<(usize, Spectrum)> = loaded.into_iter().collect();
     ordered.sort_by_key(|(i, _)| *i);
     Some(ordered.into_iter().map(|(_, s)| s).collect())
@@ -1279,7 +1299,7 @@ mod title_tests {
 
 #[cfg(test)]
 mod strided_sample_tests {
-    use super::strided;
+    use super::{first_spectra, sample_spectra_strided, strided};
 
     #[test]
     fn a_strided_sample_spans_the_whole_run_in_order() {
@@ -1291,8 +1311,49 @@ mod strided_sample_tests {
     }
 
     #[test]
+    fn a_sample_of_more_than_half_the_run_reaches_its_end() {
+        for run in [5_001usize, 7_500, 9_999, 12_499] {
+            let s = strided((0..run).collect::<Vec<usize>>(), 5_000);
+            assert_eq!(s.len(), 5_000);
+            assert_eq!(s[0], 0);
+            assert!(s[4_999] + 3 >= run, "{} of {run}", s[4_999]);
+            assert!(s.windows(2).all(|w| w[1] > w[0] && w[1] - w[0] <= 3));
+        }
+    }
+
+    #[test]
     fn a_sample_larger_than_the_run_keeps_every_spectrum() {
         assert_eq!(strided(vec![1, 2, 3], 5), vec![1, 2, 3]);
         assert!(strided(Vec::<u8>::new(), 5).is_empty());
+    }
+
+    fn mgf_of(spectra: usize) -> tempfile::NamedTempFile {
+        use std::io::Write;
+        let mut file = tempfile::Builder::new().suffix(".mgf").tempfile().unwrap();
+        for i in 0..spectra {
+            write!(
+                file,
+                "BEGIN IONS\nTITLE=s{i}\nPEPMASS=500.25\nCHARGE=2+\n100.0 1.0\n200.0 2.0\nEND IONS\n"
+            )
+            .unwrap();
+        }
+        file.flush().unwrap();
+        file
+    }
+
+    #[test]
+    fn an_mgf_sample_has_the_requested_size_and_spans_the_run() {
+        let file = mgf_of(6_000);
+        let sample = sample_spectra_strided(file.path(), false, false, 2, 2_000).unwrap();
+        assert_eq!(sample.len(), 2_000);
+        assert_eq!(sample[0].title, "s0");
+        assert_eq!(sample[1_999].title, "s5997");
+    }
+
+    #[test]
+    fn the_first_spectra_of_an_mgf_are_as_many_as_requested() {
+        let file = mgf_of(1_600);
+        let first = first_spectra(file.path(), (false, true, false), 2, 1_500).unwrap();
+        assert_eq!(first.len(), 1_500);
     }
 }

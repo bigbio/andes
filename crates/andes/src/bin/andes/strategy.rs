@@ -60,17 +60,37 @@ pub(crate) struct SampleRescorer {
 #[derive(Debug, Clone)]
 pub(crate) struct Tuned {
     pub(crate) main: SearchParams,
-    pub(crate) kept: Vec<(&'static str, SearchParams)>,
+    pub(crate) kept: Vec<(String, SearchParams)>,
     pub(crate) decisions: Vec<Decision>,
     /// Spectra in the sample.
     pub(crate) spectra: usize,
 }
 
+impl Tuned {
+    /// Moves the choice from the precursor calibration its sample was searched with to the run's
+    /// (mass shift in ppm, tolerance): every stage takes the run's shift, and a stage that kept
+    /// the sample's tolerance `sampled` takes the run's.
+    pub(crate) fn recalibrate(
+        &mut self,
+        sampled: PrecursorTolerance,
+        (shift_ppm, tolerance): (f64, PrecursorTolerance),
+    ) {
+        let kept = self.kept.iter_mut().map(|(_, p)| p);
+        let compared = self.decisions.iter_mut().filter_map(|d| d.params.as_mut());
+        for p in std::iter::once(&mut self.main).chain(kept).chain(compared) {
+            p.precursor_mass_shift_ppm = shift_ppm;
+            if p.precursor_tolerance == sampled {
+                p.precursor_tolerance = tolerance;
+            }
+        }
+    }
+}
+
 /// One arm the `tune` sample compared after the base.
 #[derive(Debug, Clone)]
 pub(crate) struct Decision {
-    /// The stage the arm stands for (`semi` or `tolerance`).
-    pub(crate) stage: &'static str,
+    /// The name of the `widen` stage the arm stands for.
+    pub(crate) stage: String,
     /// The arm's search parameters; `None` when it was not searched.
     pub(crate) params: Option<SearchParams>,
     pub(crate) kept: bool,
@@ -78,8 +98,8 @@ pub(crate) struct Decision {
     pub(crate) note: String,
 }
 
-/// Tunes `params` on `sample` and sets them to the main stage's choice; with `arms`, compares the
-/// arms on it. Returns what was chosen, or `None` when nothing could be scored.
+/// Tunes `params` on `sample` and sets them to the main stage's choice; with `arms`, the names of
+/// the semi-specific and the tolerance stage, compares the arms on it. Returns what was chosen, or `None` when nothing could be scored.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn optimize_parameters(
     idx: &SearchIndex,
@@ -90,7 +110,7 @@ pub(crate) fn optimize_parameters(
     params: &mut SearchParams,
     sample: &[Spectrum],
     rescorer: &SampleRescorer,
-    arms: bool,
+    arms: Option<[String; 2]>,
 ) -> Option<Tuned> {
     if sample.is_empty() {
         log::warn!("the sample is empty; keeping the resolved parameters");
@@ -167,7 +187,7 @@ pub(crate) fn optimize_parameters(
         None => base.clone(),
     };
     let tol_label = match wide_tol {
-        Some(_) if arms => widest_ppm(&base.precursor_tolerance).unwrap_or(f64::NAN),
+        Some(_) if arms.is_some() => widest_ppm(&base.precursor_tolerance).unwrap_or(f64::NAN),
         Some(tol) => tol,
         None => f64::NAN,
     };
@@ -246,7 +266,7 @@ pub(crate) fn optimize_parameters(
         _ => (best_params, best_targets, best_top_n, best_range),
     };
     let mut chosen = chosen;
-    if arms {
+    if arms.is_some() {
         chosen.precursor_tolerance = base.precursor_tolerance;
     }
     log::info!(
@@ -276,7 +296,7 @@ pub(crate) fn optimize_parameters(
         open_cache: &open_cache,
         precursors: std::cell::RefCell::default(),
     };
-    if arms {
+    if arms.is_some() {
         if let Some(wide) = wide_tol {
             log::info!(
                 "the widest precursor tolerance within the sampling noise of the best is {wide:.0} \
@@ -284,10 +304,9 @@ pub(crate) fn optimize_parameters(
             );
         }
     }
-    let (kept, decisions) = if arms {
-        compare_arms(&search, &mut prepared, (&chosen, wide_tol))
-    } else {
-        (Vec::new(), Vec::new())
+    let (kept, decisions) = match &arms {
+        Some(names) => compare_arms(&search, &mut prepared, (&chosen, wide_tol), names),
+        None => (Vec::new(), Vec::new()),
     };
     *params = chosen.clone();
     Some(Tuned {
@@ -577,7 +596,7 @@ struct Cascade {
     kept: Vec<Vec<arms::ArmRow>>,
     names: Vec<&'static str>,
     /// The stage name and search parameters of each kept arm after the base.
-    params: Vec<(&'static str, SearchParams)>,
+    params: Vec<(String, SearchParams)>,
     base: usize,
     /// The selection over the kept arms.
     last: arms::Selection,
@@ -592,7 +611,7 @@ impl Cascade {
         name: &'static str,
         setup: &str,
         rows: Vec<arms::ArmRow>,
-        (stage, params, always): (&'static str, &SearchParams, bool),
+        (stage, params, always): (&str, &SearchParams, bool),
     ) -> bool {
         self.kept.push(rows);
         let sets: Vec<&[arms::ArmRow]> = self.kept.iter().map(Vec::as_slice).collect();
@@ -608,14 +627,14 @@ impl Cascade {
             "not kept: adds less than 0.5 %"
         };
         self.decisions.push(Decision {
-            stage,
+            stage: stage.to_string(),
             params: Some(params.clone()),
             kept: step.kept,
             note: format!("{}; {why}", step_note(&step)),
         });
         if step.kept {
             self.names.push(name);
-            self.params.push((stage, params.clone()));
+            self.params.push((stage.to_string(), params.clone()));
             self.last = selection;
         } else {
             self.kept.pop();
@@ -624,10 +643,10 @@ impl Cascade {
     }
 
     /// Logs an arm that is not searched and records it.
-    fn skip(&mut self, name: &str, stage: &'static str, setup: &str, why: &str) {
+    fn skip(&mut self, name: &str, stage: &str, setup: &str, why: &str) {
         log_skip(name, setup, why);
         self.decisions.push(Decision {
-            stage,
+            stage: stage.to_string(),
             params: None,
             kept: false,
             note: format!("not searched: {why}"),
@@ -635,7 +654,7 @@ impl Cascade {
     }
 
     /// Logs the kept arms and returns them after the base, with the line of every arm.
-    fn finish(self) -> (Vec<(&'static str, SearchParams)>, Vec<Decision>) {
+    fn finish(self) -> (Vec<(String, SearchParams)>, Vec<Decision>) {
         let how = if self.params.is_empty() {
             "the run searches with the base configuration A1"
         } else {
@@ -650,8 +669,8 @@ impl Cascade {
     }
 }
 
-/// Searches and adds the tolerance arm A3 on top of `current` (the last kept arm, searched with
-/// `prepared`), or logs why it is not searched. The arm is kept whenever it is searched: the run's
+/// Searches and adds the tolerance arm A3, the widen stage `stage`, on top of `current` (the last
+/// kept arm, searched with `prepared`), or logs why it is not searched. The arm is kept whenever it is searched: the run's
 /// combiner decides per scan.
 fn tolerance_step(
     cascade: &mut Cascade,
@@ -659,28 +678,19 @@ fn tolerance_step(
     prepared: &mut PreparedSearch,
     (current, current_name): (&SearchParams, &str),
     (chosen, wide_ppm): (&SearchParams, Option<f64>),
+    stage: &str,
 ) {
     match tolerance_arm(current, chosen, &cascade.last, wide_ppm) {
-        Err(why) => cascade.skip(
-            "A3",
-            "tolerance",
-            &format!("{current_name} + tolerance"),
-            &why,
-        ),
+        Err(why) => cascade.skip("A3", stage, &format!("{current_name} + tolerance"), &why),
         Ok((wide, ppm)) => {
             let setup = format!("{current_name} + {ppm:.0} ppm");
             match arm_rows(prepared, search, &wide) {
                 Ok(rows) => {
-                    cascade.add("A3", &setup, rows, ("tolerance", &wide, true));
+                    cascade.add("A3", &setup, rows, (stage, &wide, true));
                 }
                 Err(e) => {
                     log::warn!("cannot rescore arm A3: {e}; the arm is not compared");
-                    cascade.skip(
-                        "A3",
-                        "tolerance",
-                        &setup,
-                        "the sample could not be rescored",
-                    );
+                    cascade.skip("A3", stage, &setup, "the sample could not be rescored");
                 }
             }
         }
@@ -692,12 +702,14 @@ fn tolerance_step(
 /// [`OPTIMIZE_Q`]: A2 is semi-specific ([`semi_arm`]), kept when it adds at least
 /// [`arms::MIN_ARM_GAIN`] of A1; A3 widens the precursor tolerance of the last kept arm to what
 /// the accepted PSMs ask for or `wide_ppm` ([`tolerance_arm`]), and is kept whenever it is
-/// searched. The run's search parameters do not change.
+/// searched. The arms stand for the strategy's widen stages `semi_stage` and `tolerance_stage`. The
+/// run's search parameters do not change.
 fn compare_arms(
     search: &SampleSearch,
     prepared: &mut PreparedSearch,
     (chosen, wide_ppm): (&SearchParams, Option<f64>),
-) -> (Vec<(&'static str, SearchParams)>, Vec<Decision>) {
+    [semi_stage, tolerance_stage]: &[String; 2],
+) -> (Vec<(String, SearchParams)>, Vec<Decision>) {
     if chosen.open_search.is_some() || chosen.dia {
         return (Vec::new(), Vec::new());
     }
@@ -725,7 +737,7 @@ fn compare_arms(
     let semi_setup = format!("semi-specific, min length {}", semi.min_length);
     let mut semi_index: Option<PreparedSearch> = None;
     if let Some(why) = semi_skip {
-        cascade.skip("A2", "semi", &semi_setup, why);
+        cascade.skip("A2", semi_stage, &semi_setup, why);
     } else {
         'semi: {
             let path = index_cache_path(
@@ -744,7 +756,12 @@ fn compare_arms(
                 Ok(p) => p,
                 Err(e) => {
                     log::warn!("cannot prepare arm A2: {e}; the arm is not compared");
-                    cascade.skip("A2", "semi", &semi_setup, "its index could not be prepared");
+                    cascade.skip(
+                        "A2",
+                        semi_stage,
+                        &semi_setup,
+                        "its index could not be prepared",
+                    );
                     break 'semi;
                 }
             };
@@ -754,26 +771,34 @@ fn compare_arms(
                     log::warn!("cannot rescore arm A2: {e}; the arm is not compared");
                     cascade.skip(
                         "A2",
-                        "semi",
+                        semi_stage,
                         &semi_setup,
                         "the sample could not be rescored",
                     );
                     break 'semi;
                 }
             };
-            if cascade.add("A2", &semi_setup, rows, ("semi", &semi, false)) {
+            if cascade.add("A2", &semi_setup, rows, (semi_stage, &semi, false)) {
                 semi_index = Some(semi_prepared);
             }
         }
     }
     match semi_index.as_mut() {
-        Some(p) => tolerance_step(&mut cascade, search, p, (&semi, "A2"), (chosen, wide_ppm)),
+        Some(p) => tolerance_step(
+            &mut cascade,
+            search,
+            p,
+            (&semi, "A2"),
+            (chosen, wide_ppm),
+            tolerance_stage,
+        ),
         None => tolerance_step(
             &mut cascade,
             search,
             prepared,
             (chosen, "A1"),
             (chosen, wide_ppm),
+            tolerance_stage,
         ),
     }
     cascade.finish()
@@ -812,3 +837,7 @@ pub(crate) fn run_command(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "strategy/tests/tuned.rs"]
+mod tuned_tests;

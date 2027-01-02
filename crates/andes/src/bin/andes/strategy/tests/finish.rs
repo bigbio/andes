@@ -1,7 +1,21 @@
 use super::*;
 
-use crate::strategy::arms::ArmRow;
-use crate::strategy::combine::RowPsm;
+use clap::Parser;
+
+use crate::strategy::arms::{combine, ArmRow};
+use crate::strategy::combine::{add_stage, row_sets, write_combined, RowPsm};
+use crate::strategy::novo::candidate_accession;
+
+#[derive(Parser)]
+struct Args {
+    #[command(flatten)]
+    search: Cli,
+}
+
+/// A run's settings, parsed as the binary parses them.
+fn cli_of(args: &[&str]) -> Cli {
+    Args::try_parse_from(args).expect("parse").search
+}
 
 fn row(scan: usize, q: f64, is_target: bool, peptide: &str) -> ArmRow {
     ArmRow {
@@ -20,6 +34,7 @@ fn psm(id: &str, proteins: &str, score: f64) -> RowPsm {
         proteins: proteins.to_string(),
         score: Some(score),
         pep: 0.01,
+        charge: Some(2),
     }
 }
 
@@ -28,7 +43,7 @@ fn stage(name: &str, entries: Vec<(ArmRow, RowPsm)>) -> StageRows {
     let (rows, ids): (Vec<ArmRow>, Vec<RowPsm>) = entries.into_iter().unzip();
     StageRows {
         name: name.to_string(),
-        spectra: rows.iter().map(|r| format!("r\t{}", r.scan)).collect(),
+        reached: Default::default(),
         rows,
         ids,
     }
@@ -63,11 +78,11 @@ fn a_combined_psm_carries_the_combined_q_value_not_its_stages() {
         accepted: 0,
     };
     let built = combined_psms(&stages, &kept);
-    let psm = &built.targets["psm0"];
+    let psm = &built.targets["main\tpsm0"];
     assert_eq!(psm.q_value, 0.02, "the combined q, not the stage's 0.004");
     assert_eq!(psm.peptide, "K.PEPTIDEK.R");
     assert_eq!(psm.proteins, "sp|P1|A");
-    assert_eq!(built.stage_of["psm0"], "main");
+    assert_eq!(built.stage_of["main\tpsm0"], "main");
     assert!(
         built.decoys.is_empty(),
         "a target winner is not also a decoy"
@@ -106,11 +121,11 @@ fn a_decoy_winner_is_not_protein_evidence() {
         accepted: 1,
     };
     let built = combined_psms(&stages, &kept);
-    assert!(built.targets.contains_key("t0"));
-    assert!(built.decoys.contains_key("d0"));
-    assert!(!built.targets.contains_key("d0"));
+    assert!(built.targets.contains_key("main\tt0"));
+    assert!(built.decoys.contains_key("main\td0"));
+    assert!(!built.targets.contains_key("main\td0"));
     assert!(
-        !built.stage_of.contains_key("d0"),
+        !built.stage_of.contains_key("main\td0"),
         "the per-stage counts the run reports are of the targets it accepted"
     );
 }
@@ -229,8 +244,8 @@ fn the_block_is_silent_when_every_psm_names_a_protein() {
     assert!(!text.contains("Protein groups"), "{text}");
 }
 
-/// The counts a coverage line is built from: a strategy of three stages whose winners are split
-/// across them.
+/// The counts a coverage line is built from: a strategy of three stages whose later stages win
+/// PSMs the main stage did not accept.
 fn staged_counts() -> CombinedCounts {
     CombinedCounts {
         stages: vec![
@@ -305,11 +320,14 @@ fn measured(
     )
 }
 
-fn won_by(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs
+/// The combined selection as `bundle_records` reads it: the keys of the PSMs it accepted, each
+/// under the stage it accepted that PSM from.
+fn accepts(keys: &[(&str, &str)]) -> impl Fn(&str) -> bool {
+    let keys: HashSet<String> = keys
         .iter()
-        .map(|(spec_id, stage)| (spec_id.to_string(), stage.to_string()))
-        .collect()
+        .map(|(stage, id)| psm_key(stage, id))
+        .collect();
+    move |key: &str| keys.contains(key)
 }
 
 /// A scan several stages explain is measured by each of them; the bundle holds the one record of
@@ -322,7 +340,7 @@ fn a_contested_scan_is_held_once_under_the_stage_that_won_it() {
         measured("semi", "f.1194", "EPTIDEK"),
         measured("tolerance", "f.1194", "PEPTIDEM"),
     ];
-    let kept = bundle_records(records, &|_| true, &won_by(&[("f.1194", "tolerance")]));
+    let kept = bundle_records(records, &accepts(&[("tolerance", "f.1194")]));
     assert_eq!(kept.len(), 1, "one record per accepted scan");
     assert_eq!(kept[0].peptidoform, "PEPTIDEM");
 }
@@ -335,19 +353,33 @@ fn a_record_of_an_unaccepted_scan_is_left_out() {
         measured("main", "f.1", "PEPTIDEK"),
         measured("semi", "f.2", "PEPTIDER"),
     ];
-    let accepted = |id: &str| id == "f.2";
-    let kept = bundle_records(records, &accepted, &won_by(&[("f.1", "main"), ("f.2", "semi")]));
+    let kept = bundle_records(records, &accepts(&[("semi", "f.2")]));
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].peptidoform, "PEPTIDER");
 }
 
-/// A stage whose measurements no accepted PSM names contributes nothing, so a run whose stage
-/// names stop matching the combined selection writes an empty bundle rather than a wrong one.
+/// A stage whose measurements no accepted PSM names contributes nothing: the same spectrum id
+/// under another stage is another key, so a run whose stage names stop matching the combined
+/// selection writes an empty bundle rather than a wrong one.
 #[test]
 fn records_of_a_stage_that_won_nothing_are_left_out() {
     let records = vec![measured("novo", "f.7", "PEPTIDEK")];
-    let kept = bundle_records(records, &|_| true, &won_by(&[("f.7", "main")]));
+    let kept = bundle_records(records, &accepts(&[("main", "f.7")]));
     assert!(kept.is_empty());
+}
+
+/// Two stages can give two precursors of one co-isolated spectrum the same PSM id, so the bundle
+/// keys a record by its own stage as well: the record of the stage that won it is kept, and the
+/// other stage's record of the same id is not.
+#[test]
+fn one_psm_id_under_two_stages_is_kept_under_the_winning_stage() {
+    let records = vec![
+        measured("main", "f.42", "PEPTIDEK"),
+        measured("semi", "f.42", "EPTIDEK"),
+    ];
+    let kept = bundle_records(records, &accepts(&[("semi", "f.42")]));
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].peptidoform, "EPTIDEK");
 }
 
 /// A PSM holds protein evidence when any one of its accessions is an entry of the run's database,
@@ -357,7 +389,7 @@ fn one_known_accession_is_protein_evidence() {
     let known: HashSet<&str> = ["sp|P1|A", "sp|P2|B"].into_iter().collect();
     assert!(names_a_known_protein("sp|P1|A", &known));
     assert!(names_a_known_protein("tr|X9|Z;sp|P2|B", &known));
-    assert!(!names_a_known_protein("novo_000123", &known));
+    assert!(!names_a_known_protein(&candidate_accession(123), &known));
     assert!(!names_a_known_protein("", &known));
     assert!(
         !names_a_known_protein(";;", &known),
@@ -378,11 +410,11 @@ fn a_candidate_that_names_no_protein_is_held_out_of_inference() {
             ),
             (
                 row(1, 0.001, true, "K.SEQUENCE.R"),
-                psm("nv0", "novo_000001", 3.0),
+                psm("nv0", &candidate_accession(1), 3.0),
             ),
             (
                 row(2, 0.001, true, "K.BOTHWAYS.R"),
-                psm("mx0", "novo_000002;sp|P2|B", 3.0),
+                psm("mx0", &format!("{};sp|P2|B", candidate_accession(2)), 3.0),
             ),
         ],
     )];
@@ -402,16 +434,219 @@ fn a_candidate_that_names_no_protein_is_held_out_of_inference() {
     };
     let mut psms = combined_psms(&stages, &kept);
     let known: HashSet<&str> = ["sp|P1|A", "sp|P2|B"].into_iter().collect();
-    let unassigned = split_unassigned(&mut psms, &known);
+    let unassigned = split_unassigned(&mut psms, &known, ("XXX", None));
     assert_eq!(unassigned.len(), 1, "only the candidate with no protein");
-    assert!(unassigned.contains_key("nv0"));
-    assert!(psms.targets.contains_key("db0"));
+    assert!(unassigned.contains_key("novo\tnv0"));
+    assert!(psms.targets.contains_key("novo\tdb0"));
     assert!(
-        psms.targets.contains_key("mx0"),
+        psms.targets.contains_key("novo\tmx0"),
         "a candidate that also names a database entry is placed by that entry"
     );
     assert!(
-        psms.stage_of.contains_key("nv0"),
+        psms.stage_of.contains_key("novo\tnv0"),
         "the stage of a held-out PSM is still known, so the run can say where they came from"
     );
+}
+
+/// A de novo candidate without a protein is held out of inference with its decoys: a decoy without
+/// its target would win its family unopposed and count as a false protein of the database.
+#[test]
+fn a_decoy_of_a_candidate_that_names_no_protein_is_held_out_of_inference() {
+    let stages = vec![stage(
+        "novo",
+        vec![
+            (row(0, 0.1, false, "K.A.R"), psm("db", "XXX_sp|P1|A", 3.0)),
+            (
+                row(1, 0.1, false, "K.C.R"),
+                psm("nv", &format!("XXX_{}", candidate_accession(1)), 3.0),
+            ),
+            (
+                row(2, 0.1, false, "K.D.R"),
+                psm(
+                    "mx",
+                    &format!("XXX_{};XXX_sp|P2|B", candidate_accession(2)),
+                    3.0,
+                ),
+            ),
+            (row(3, 0.1, false, "K.E.R"), psm("un", "other_P3", 3.0)),
+        ],
+    )];
+    let (kept, _) = combine(&row_sets(&stages), 1.0);
+    let mut psms = combined_psms(&stages, &Combined { kept, accepted: 0 });
+    let known: HashSet<&str> = ["sp|P1|A", "sp|P2|B"].into_iter().collect();
+    let unassigned = split_unassigned(&mut psms, &known, ("XXX", None));
+    assert!(unassigned.is_empty(), "decoys are not reported as PSMs");
+    let mut left: Vec<&str> = psms.decoys.keys().map(String::as_str).collect();
+    left.sort_unstable();
+    assert_eq!(
+        left,
+        ["novo\tdb", "novo\tmx", "novo\tun"],
+        "a decoy the run cannot pair still counts"
+    );
+}
+
+/// Each stage numbers the co-isolated PSMs of a spectrum on its own, so two stages can name two of
+/// its precursors with one PSM id; both are in the combined table, and both belong in the outputs
+/// written from it.
+#[test]
+fn two_stages_that_give_two_precursors_one_psm_id_keep_both() {
+    let stages = vec![
+        stage(
+            "main",
+            vec![(
+                row(0, 0.001, true, "K.PEPTIDEK.R"),
+                psm("s_5_1_1", "sp|P1|A", 3.0),
+            )],
+        ),
+        stage(
+            "semi",
+            vec![(
+                row(1, 0.002, true, "K.OTHERSEQK.R"),
+                psm("s_5_1_1", "sp|P2|B", 2.0),
+            )],
+        ),
+    ];
+    let (kept, _) = combine(&row_sets(&stages), 1.0);
+    let built = combined_psms(&stages, &Combined { kept, accepted: 2 });
+    let mut found: Vec<(&str, &str)> = built
+        .targets
+        .values()
+        .map(|p| (p.psm_id.as_str(), p.peptide.as_str()))
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [("s_5_1_1", "K.OTHERSEQK.R"), ("s_5_1_1", "K.PEPTIDEK.R")]
+    );
+}
+
+/// The rescorer's scores of two stages are not on one scale, so the estimates rank the combined
+/// PSMs by their q-value and read the score only between equal q-values.
+#[test]
+fn the_entrapment_estimates_rank_by_q_value_before_the_score() {
+    let stages = vec![
+        stage(
+            "main",
+            vec![
+                (row(0, 0.001, true, "K.AAAAK.R"), psm("a", "P1", 1.0)),
+                (row(1, 0.003, true, "K.CCCCK.R"), psm("b", "P1", 0.9)),
+                (row(2, 0.003, true, "K.DDDDK.R"), psm("c", "P1", 0.9)),
+            ],
+        ),
+        stage(
+            "semi",
+            vec![
+                (row(3, 0.002, true, "K.EEEEK.R"), psm("a", "P1", 7.0)),
+                (row(4, 0.002, true, "K.FFFFK.R"), psm("b", "P1", 9.0)),
+            ],
+        ),
+    ];
+    let (kept, _) = combine(&row_sets(&stages), 1.0);
+    let kept = Combined { kept, accepted: 5 };
+    let targets = combined_psms(&stages, &kept).targets;
+    let (rows, charges) = ranked_targets(&stages, &kept, &targets);
+    let score = |key: &str| rows[key].score;
+    assert_eq!(score("main\ta"), Some(0.0));
+    assert_eq!(score("semi\tb"), Some(-1.0));
+    assert_eq!(score("semi\ta"), Some(-2.0));
+    assert_eq!(score("main\tb"), Some(-3.0));
+    assert_eq!(score("main\tc"), Some(-3.0), "equal PSMs share a rank");
+    assert_eq!(charges.len(), 5);
+}
+
+/// The entrapment estimates of a run with stages are of its combined table: an entrapment hit
+/// and a target that only a later stage adds are counted, and the table the main stage wrote
+/// beside its PIN is replaced.
+#[test]
+fn the_entrapment_report_covers_the_rows_of_every_stage() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let fasta = dir.path().join("targets.fasta");
+    std::fs::write(
+        &fasta,
+        ">P1\nMAGLEVTDPLSKWQHNYFGACVDEK\n>P2\nMSTNPEGHVLAYQKDDFWGLLAER\n",
+    )
+    .expect("a database");
+    let cli = cli_of(&[
+        "andes",
+        "--add-entrapment",
+        "--database",
+        fasta.to_str().expect("a path"),
+    ]);
+    let index = crate::search::resolve::database::target_index(&cli, &fasta).expect("an index");
+    let first_peptide = |accession: &str| {
+        let protein = index
+            .db
+            .proteins
+            .iter()
+            .find(|p| p.accession == accession)
+            .expect("the protein is searched");
+        let text = String::from_utf8_lossy(&protein.sequence).into_owned();
+        let end = text.find('K').expect("a tryptic site");
+        format!("-.{}.A", &text[..=end])
+    };
+    let (target, other, trap) = (
+        first_peptide("P1"),
+        first_peptide("P2"),
+        first_peptide("ENTRAP_P1"),
+    );
+    assert_ne!(target, trap);
+
+    let main = stage(
+        "main",
+        (0..200)
+            .map(|s| {
+                (
+                    row(s, 0.001, true, &target),
+                    psm(&format!("p{s}"), "P1", 5.0),
+                )
+            })
+            .collect(),
+    );
+    let semi = stage(
+        "semi",
+        vec![
+            (row(200, 0.002, true, &other), psm("p0", "P2", 2.0)),
+            (row(201, 0.002, true, &trap), psm("p1", "ENTRAP_P1", 1.0)),
+        ],
+    );
+    let mut stages = Vec::new();
+    for s in [main, semi] {
+        add_stage(&mut stages, s, (0.01, 0.01));
+    }
+    let main_pin = dir.path().join("run.pin");
+    let (stats_path, _, _) = crate::search::finish::report_files(&main_pin);
+    std::fs::write(&stats_path, "the main stage's statistics\n").expect("a statistics log");
+    let table = dir.path().join("run.entrapment.parquet");
+    std::fs::write(&table, "the main stage's table").expect("a table");
+    let combined = dir.path().join("run.strategy.tsv");
+    let kept = write_combined(&combined, &stages, 0.01).expect("a combined table");
+    write_run_outputs(&cli, &main_pin, (&stages, &measured), &kept).expect("the outputs");
+
+    let text = std::fs::read_to_string(&stats_path).expect("the statistics log");
+    for level in [
+        "psm: targets 201  entrapment 1 ",
+        "precursor_at_psm_q: targets 2  entrapment 1 ",
+        "peptide_at_psm_q: targets 2  entrapment 1 ",
+    ] {
+        assert!(text.contains(level), "{level} is not in {text}");
+    }
+    assert!(text.contains("protein_group: targets"), "{text}");
+    let written = std::fs::read(&table).expect("the entrapment table");
+    assert!(written.starts_with(b"PAR1"), "the table is replaced");
+
+    let filtered = std::fs::read_to_string(dir.path().join("run.q0p01.tsv")).expect("a table");
+    let mut lines = filtered.lines().map(|l| l.split('\t').collect::<Vec<_>>());
+    let header = lines.next().expect("a header");
+    assert_eq!((header[0], header.last()), ("PSMId", Some(&"Stage")));
+    let mut named: Vec<(&str, &str, &str)> =
+        lines.map(|l| (l[0], l[header.len() - 1], l[4])).collect();
+    named.sort_unstable();
+    assert_eq!(named.len(), 202);
+    assert_eq!(
+        named[..2],
+        [("p0", "main", "P1"), ("p0", "semi", "P2")],
+        "one PSM id of two stages is told apart by its stage"
+    );
+    named.dedup_by_key(|n| (n.0, n.1));
+    assert_eq!(named.len(), 202, "PSM id and stage name one PSM");
 }

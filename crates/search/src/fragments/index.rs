@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use rayon::prelude::*;
 
 use crate::candidates::{
@@ -22,7 +24,6 @@ struct GroupPass1 {
     forms: Vec<(f64, u32, u32)>,
     forms_per_record: Vec<u32>,
     counts: Vec<u32>,
-    entries: u64,
 }
 
 /// The per-thread buffers of [`ChunkFragmentIndex::vote`]: one partition's counts, the
@@ -109,11 +110,19 @@ pub(crate) fn neutral_mass(masses: &[f64]) -> f64 {
     masses.iter().sum::<f64>() + H2O
 }
 
+/// Share of the memory budget the bin counts of a counting pass may take, over all its groups
+/// of records.
+const BIN_COUNTS_BUDGET_SHARE: f64 = 0.25;
+
+/// Forms a group of records counts between two checks of the whole pass against the budget.
+const FORMS_PER_BUDGET_CHECK: u64 = 4096;
+
 /// A chunk index that was not built: the arrays it allocates after its counting pass would
 /// not fit the memory budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkTooLarge {
-    /// Bytes the index would allocate after its counting pass.
+    /// Bytes the index would allocate after its counting pass, estimated from the records
+    /// counted when the pass stopped.
     pub projected_bytes: u64,
     /// Bytes the caller allowed.
     pub budget_bytes: u64,
@@ -153,6 +162,73 @@ fn projected_bytes(n_forms: u64, n_entries: u64, n_bins: u64, n_records: u64) ->
         .saturating_add((n_bins + n_records + 2).saturating_mul(size_of::<u64>() as u64))
 }
 
+/// What the groups of a counting pass have counted so far, together, and the budget it is held
+/// to.
+struct CountTally {
+    n_bins: u64,
+    n_records: u64,
+    budget_bytes: Option<u64>,
+    forms: AtomicU64,
+    entries: AtomicU64,
+    records: AtomicU64,
+}
+
+impl CountTally {
+    fn new(n_bins: usize, n_records: usize, budget_bytes: Option<u64>) -> Self {
+        Self {
+            n_bins: n_bins as u64,
+            n_records: n_records as u64,
+            budget_bytes,
+            forms: AtomicU64::new(0),
+            entries: AtomicU64::new(0),
+            records: AtomicU64::new(0),
+        }
+    }
+
+    /// Adds what a group counted since it last reported. Fails once the index of the forms and
+    /// ions counted so far would not fit the budget, with the size of the whole chunk's index
+    /// at the forms and ions per record counted so far.
+    fn add(&self, forms: u64, entries: u64, records: u64) -> Result<(), ChunkTooLarge> {
+        let forms = self.forms.fetch_add(forms, Ordering::Relaxed) + forms;
+        let entries = self.entries.fetch_add(entries, Ordering::Relaxed) + entries;
+        let records = self.records.fetch_add(records, Ordering::Relaxed) + records;
+        let Some(budget_bytes) = self.budget_bytes else {
+            return Ok(());
+        };
+        if projected_bytes(forms, entries, self.n_bins, self.n_records) <= budget_bytes {
+            return Ok(());
+        }
+        let whole = |n: u64| {
+            let scaled = u128::from(n) * u128::from(self.n_records) / u128::from(records.max(1));
+            u64::try_from(scaled).unwrap_or(u64::MAX).max(n)
+        };
+        Err(ChunkTooLarge {
+            projected_bytes: projected_bytes(
+                whole(forms),
+                whole(entries),
+                self.n_bins,
+                self.n_records,
+            ),
+            budget_bytes,
+        })
+    }
+}
+
+/// The groups `n_records` records are counted in on `threads` threads: a few per thread, and
+/// no more than keep the bin counts within their share of the budget.
+fn count_groups(
+    threads: usize,
+    n_records: usize,
+    n_bins: usize,
+    budget_bytes: Option<u64>,
+) -> usize {
+    let affordable = budget_bytes.map_or(usize::MAX, |budget| {
+        let counts_bytes = n_bins.max(1) * std::mem::size_of::<u32>();
+        (budget as f64 * BIN_COUNTS_BUDGET_SHARE) as usize / counts_bytes
+    });
+    (threads * 4).min(affordable).clamp(1, n_records.max(1))
+}
+
 /// The form-id blocks each bin of an index of `n_entries` ion entries over `n_bins` bins is
 /// cut into.
 fn block_count(n_entries: u64, n_bins: u64) -> u64 {
@@ -170,12 +246,16 @@ impl ChunkFragmentIndex {
         mass_lo: f64,
         mass_hi: f64,
     ) -> Self {
-        ChunkPlan::count(records, db, params, fragment_tol, mass_lo, mass_hi).fill(db, params)
+        match Self::build_within(records, db, params, fragment_tol, mass_lo, mass_hi, None) {
+            Ok(index) => index,
+            Err(_) => unreachable!("an index without a budget is always built"),
+        }
     }
 
     /// [`Self::build`] under a memory budget: when the arrays allocated after the counting
-    /// pass would take more than `budget_bytes`, none of them is allocated and the projected
-    /// size is returned. Without a budget the index is always built.
+    /// pass would take more than `budget_bytes`, the pass stops as soon as it has counted that
+    /// much, none of them is allocated and the projected size is returned. Without a budget
+    /// the index is always built.
     pub fn build_within(
         records: Vec<IndexRecord>,
         db: &SearchIndex,
@@ -185,31 +265,30 @@ impl ChunkFragmentIndex {
         mass_hi: f64,
         budget_bytes: Option<u64>,
     ) -> Result<Self, ChunkTooLarge> {
-        let plan = ChunkPlan::count(records, db, params, fragment_tol, mass_lo, mass_hi);
-        if let Some(budget_bytes) = budget_bytes {
-            let projected_bytes = plan.projected_bytes();
-            if projected_bytes > budget_bytes {
-                return Err(ChunkTooLarge {
-                    projected_bytes,
-                    budget_bytes,
-                });
-            }
-        }
-        Ok(plan.fill(db, params))
+        let (_, plan) = ChunkPlan::count(
+            records,
+            db,
+            params,
+            fragment_tol,
+            (mass_lo, mass_hi),
+            budget_bytes,
+        );
+        Ok(plan?.fill(db, params))
     }
 }
 
 impl ChunkPlan {
     /// The counting pass: keeps the records with forms in the mass window and counts their
-    /// forms and the ions of every bin.
+    /// forms and the ions of every bin, until the index would not fit `budget_bytes`. The
+    /// tally holds what was counted either way.
     fn count(
         records: Vec<IndexRecord>,
         db: &SearchIndex,
         params: &SearchParams,
         fragment_tol: Tolerance,
-        mass_lo: f64,
-        mass_hi: f64,
-    ) -> Self {
+        (mass_lo, mass_hi): (f64, f64),
+        budget_bytes: Option<u64>,
+    ) -> (CountTally, Result<Self, ChunkTooLarge>) {
         let bin_width = fragment_tol.as_da(VOTE_BIN_REF_MZ).max(0.001);
         let tables = FormWalkTables::new(params);
         let records: Vec<IndexRecord> = records
@@ -222,14 +301,20 @@ impl ChunkPlan {
             2
         };
 
-        let n_groups = (rayon::current_num_threads() * 4).clamp(1, records.len().max(1));
+        let n_groups = count_groups(
+            rayon::current_num_threads(),
+            records.len(),
+            n_bins,
+            budget_bytes,
+        );
         let group_len = records.len().div_ceil(n_groups).max(1);
         let groups: Vec<std::ops::Range<usize>> = (0..records.len())
             .step_by(group_len)
             .map(|a| a..(a + group_len).min(records.len()))
             .collect();
 
-        let pass1: Vec<GroupPass1> = groups
+        let tally = CountTally::new(n_bins, records.len(), budget_bytes);
+        let pass1: Result<Vec<GroupPass1>, ChunkTooLarge> = groups
             .par_iter()
             .map(|range| {
                 let mut forms: Vec<(f64, u32, u32)> = Vec::new();
@@ -237,6 +322,7 @@ impl ChunkPlan {
                 let mut counts = vec![0u32; n_bins];
                 let mut ions: Vec<f32> = Vec::new();
                 let mut entries = 0u64;
+                let mut reported = (0u64, 0u64, range.start);
                 for r in range.clone() {
                     let before = forms.len();
                     for_each_record_form_masses_bounded(
@@ -257,37 +343,36 @@ impl ChunkPlan {
                         },
                     );
                     forms_per_record.push((forms.len() - before) as u32);
+                    let n_forms = forms.len() as u64;
+                    if r + 1 == range.end || n_forms - reported.0 >= FORMS_PER_BUDGET_CHECK {
+                        tally.add(
+                            n_forms - reported.0,
+                            entries - reported.1,
+                            (r + 1 - reported.2) as u64,
+                        )?;
+                        reported = (n_forms, entries, r + 1);
+                    }
                 }
-                GroupPass1 {
+                Ok(GroupPass1 {
                     forms,
                     forms_per_record,
                     counts,
-                    entries,
-                }
+                })
             })
             .collect();
-        Self {
-            records,
-            tables,
-            mass_lo,
-            mass_hi,
-            bin_width,
-            n_bins,
-            groups,
-            pass1,
-        }
-    }
-
-    /// Bytes [`Self::fill`] allocates (see [`projected_bytes`]).
-    fn projected_bytes(&self) -> u64 {
-        let n_forms: u64 = self.pass1.iter().map(|g| g.forms.len() as u64).sum();
-        let n_entries: u64 = self.pass1.iter().map(|g| g.entries).sum();
-        projected_bytes(
-            n_forms,
-            n_entries,
-            self.n_bins as u64,
-            self.records.len() as u64,
-        )
+        let plan = pass1
+            .and_then(|pass1| tally.add(0, 0, 0).map(|()| pass1))
+            .map(|pass1| Self {
+                records,
+                tables,
+                mass_lo,
+                mass_hi,
+                bin_width,
+                n_bins,
+                groups,
+                pass1,
+            });
+        (tally, plan)
     }
 
     /// The filling pass: sorts the forms by mass and writes every ion into its bin.
@@ -525,12 +610,7 @@ impl ChunkFragmentIndex {
                 z,
                 params,
                 shift_ppm,
-                |w_lo, w_hi| {
-                    exact.push((
-                        w_lo - PRECURSOR_GATE_MARGIN_DA,
-                        w_hi + PRECURSOR_GATE_MARGIN_DA,
-                    ));
-                },
+                |w_lo, w_hi| exact.push(with_gate_margin(w_lo, w_hi)),
             );
         }
         if exact.is_empty() {
@@ -762,7 +842,6 @@ impl ChunkFragmentIndex {
         selected: &[(u32, u16)],
         db: &SearchIndex,
         params: &SearchParams,
-        relabel: &dyn Fn(&mut [Candidate]),
     ) -> Vec<Candidate> {
         let mut by_record: Vec<(u32, u32)> = selected
             .iter()
@@ -775,7 +854,7 @@ impl ChunkFragmentIndex {
             ks.clear();
             ks.extend(group.iter().map(|&(_, k)| k));
             let rec = &self.records[group[0].0 as usize];
-            let mut forms = expand_base_record_bounded(
+            out.extend(expand_base_record_bounded(
                 db,
                 params,
                 &self.tables,
@@ -783,9 +862,7 @@ impl ChunkFragmentIndex {
                 self.mass_lo,
                 self.mass_hi,
                 &ks,
-            );
-            relabel(&mut forms);
-            out.extend(forms);
+            ));
         }
         out
     }
@@ -805,7 +882,17 @@ fn merged_ranges(ranges: &[(f64, f64)]) -> smallvec::SmallVec<[(f64, f64); 16]> 
     out
 }
 
+/// Slack (Da) on each side of a precursor window when its forms are shortlisted: above the
+/// rounding of a form's mass, so no form the exact precursor check accepts is missed.
 const PRECURSOR_GATE_MARGIN_DA: f64 = 1e-6;
+
+/// The masses a precursor window shortlists (see [`PRECURSOR_GATE_MARGIN_DA`]). An index built
+/// from these bounds holds every form its spectra can shortlist, whichever other spectra
+/// share it.
+pub(crate) fn with_gate_margin(lo: f64, hi: f64) -> (f64, f64) {
+    (lo - PRECURSOR_GATE_MARGIN_DA, hi + PRECURSOR_GATE_MARGIN_DA)
+}
+
 /// Slack (Da) on the fragment tolerance when choosing the bins a peak votes in: far above the
 /// rounding of the bin arithmetic, far below a bin, so no bin that holds a matching ion is
 /// skipped.
@@ -1096,6 +1183,10 @@ pub(crate) fn select_top_k_kept_by(
     sel.clear();
     sel.extend(best.into_sorted_vec().into_iter().map(|r| r.0 .1));
 }
+
+#[cfg(test)]
+#[path = "index/tests/count.rs"]
+mod count_tests;
 
 #[cfg(test)]
 mod select_top_k_tests {

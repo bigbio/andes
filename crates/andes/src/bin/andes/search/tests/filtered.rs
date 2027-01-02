@@ -15,7 +15,7 @@ fn filtered_tsv_is_written_through_a_partial_file() {
         peptide: "K.PEPTIDEK.A".into(),
         proteins: "P1".into(),
     };
-    write_filtered_tsv(&path, &[&psm], None).unwrap();
+    write_filtered_tsv(&path, &[&psm], None, None).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.starts_with("PSMId\tq-value\t"));
     assert!(text.contains("run/scan=1_1_1\t0.001\t0.01\tK.PEPTIDEK.A\tP1\tNA\tNA"));

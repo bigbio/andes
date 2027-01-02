@@ -1,4 +1,5 @@
 use super::*;
+use crate::strategy::arms::ArmRow;
 use crate::strategy::combine::spectrum_of;
 
 fn row(scan: usize, q: f64, is_target: bool) -> ArmRow {
@@ -12,7 +13,15 @@ fn row(scan: usize, q: f64, is_target: bool) -> ArmRow {
     }
 }
 
-/// A stage whose spectrum keys are `r<scan>`, one per row.
+/// The precursors of `count` spectra, one each, the spectrum of precursor `n` being `r<n>`.
+fn scans(count: usize) -> Scans {
+    let mut scans = Scans::default();
+    for n in 0..count {
+        assert_eq!(scans.number(&format!("r\t{n}"), 1000.0, "main"), n);
+    }
+    scans
+}
+
 fn stage(name: &str, rows: Vec<ArmRow>) -> StageRows {
     StageRows {
         name: name.to_string(),
@@ -22,9 +31,10 @@ fn stage(name: &str, rows: Vec<ArmRow>) -> StageRows {
                 proteins: String::new(),
                 score: None,
                 pep: 0.0,
+                charge: None,
             })
             .collect(),
-        spectra: rows.iter().map(|r| format!("r\t{}", r.scan)).collect(),
+        reached: Default::default(),
         rows,
     }
 }
@@ -38,7 +48,7 @@ fn a_scan_confidently_identified_by_a_database_stage_is_not_sequenced() {
     let mut rows: Vec<ArmRow> = (0..100).map(|s| row(s, 0.001, true)).collect();
     rows.extend((100..150).map(|s| row(s, 0.002, false)));
     rows.extend((150..250).map(|s| row(s, 0.003, true)));
-    let explained = explained(&[stage("main", rows)], 0.01);
+    let explained = explained(&[stage("main", rows)], &scans(250), 0.01);
     assert!(
         explained.contains("r\t0") && explained.contains("r\t99"),
         "a target the combined estimate accepts is explained"
@@ -59,7 +69,11 @@ fn a_spectrum_one_stage_explains_is_not_sequenced_for_another() {
     let mut main: Vec<ArmRow> = (0..100).map(|s| row(s, 0.001, true)).collect();
     main.push(row(100, 0.5, true));
     let widen = vec![row(100, 0.001, true)];
-    let explained = explained(&[stage("main", main), stage("widen1", widen)], 0.01);
+    let explained = explained(
+        &[stage("main", main), stage("widen1", widen)],
+        &scans(101),
+        0.01,
+    );
     assert!(
         explained.contains("r\t100"),
         "the precursor is accepted in the widen stage, so the spectrum is not sequenced"
@@ -113,6 +127,9 @@ fn the_candidate_database_holds_one_entry_per_sequence() {
         ">sp|novo_0|novo_0 de novo candidate\nPEPTLDEK\n\
          >sp|novo_1|novo_1 de novo candidate\nACDMK\n"
     );
+    let named = |line: &str| line[1..].split(' ').next().is_some_and(is_candidate);
+    assert!(text.lines().filter(|l| l.starts_with('>')).all(named));
+    assert!(!is_candidate("sp|P1|NOVO_HUMAN"));
 }
 
 #[test]
@@ -228,4 +245,32 @@ fn a_beam_that_searches_nothing_and_an_unknown_setting_are_refused() {
     assert!(settings(Some(&missing))
         .unwrap_err()
         .contains("cannot read"));
+}
+
+#[test]
+fn the_stage_reports_progress_within_a_long_file_and_after_each_file_but_the_last() {
+    let start = Instant::now();
+    let after = |secs: u64| start + Duration::from_secs(secs);
+    let mut progress = Progress::new(2, start);
+    assert_eq!(progress.within(1, 512, after(299)), None, "too early");
+    assert_eq!(
+        progress.within(1, 12_288, after(300)).as_deref(),
+        Some("stage novo: file 1 of 2, 12,288 spectra sequenced in 300 s (41 per s)")
+    );
+    assert_eq!(
+        progress.within(1, 12_800, after(301)),
+        None,
+        "just reported"
+    );
+    assert!(progress.file_read(1, 13_000, after(310)).is_some());
+    assert_eq!(
+        progress.within(2, 13_100, after(600)),
+        None,
+        "the line of a finished file counts as a report"
+    );
+    assert_eq!(
+        progress.file_read(2, 20_000, after(700)),
+        None,
+        "the stage's result follows the last file"
+    );
 }

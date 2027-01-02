@@ -85,29 +85,38 @@ pub(super) fn write_open_offsets(
     Ok(output::offsets::summary_block(&report))
 }
 
+/// Writes the filtered `psms` with their protein group to `path`. `stages` names the strategy
+/// stage of each PSM in a last column `Stage`: two stages can give two precursors one PSM id, so
+/// only the two together name a PSM there. A table of one search has no such column.
 pub(crate) fn write_filtered_tsv(
     path: &Path,
     psms: &[&output::PercolatorPsm],
     groups: Option<&output::Inference>,
+    stages: Option<&[&str]>,
 ) -> std::io::Result<()> {
     use std::io::Write;
     output::write_atomic(path, |path| {
         let mut w = std::io::BufWriter::new(File::create(path)?);
         writeln!(
             w,
-            "PSMId\tq-value\tposterior_error_probability\tpeptide\tproteinIds\tprotein_group\tprotein_q"
+            "PSMId\tq-value\tposterior_error_probability\tpeptide\tproteinIds\tprotein_group\tprotein_q{}",
+            if stages.is_some() { "\tStage" } else { "" }
         )?;
-        for p in psms {
+        for (i, p) in psms.iter().enumerate() {
             let (group, q) = groups
                 .and_then(|g| g.group_of(p))
                 .map_or(("NA".to_string(), "NA".to_string()), |g| {
                     (g.id.to_string(), g.q_value.to_string())
                 });
-            writeln!(
+            write!(
                 w,
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 p.psm_id, p.q_value, p.pep, p.peptide, p.proteins, group, q
             )?;
+            match stages.and_then(|s| s.get(i)) {
+                Some(stage) => writeln!(w, "\t{stage}")?,
+                None => writeln!(w)?,
+            }
         }
         w.flush()
     })

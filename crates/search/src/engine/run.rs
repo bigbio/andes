@@ -28,7 +28,9 @@ use crate::candidates::{
     base_record_key, base_records_for_nominal_window, distinct_base_records_for_nominal_window,
     expand_base_record, retain_records_with_forms_in, BaseRecordKey, Candidate, FormWalkTables,
 };
-use crate::fragments::index::{chunk_split, pieces_needed, ChunkFragmentIndex, ChunkSplit};
+use crate::fragments::index::{
+    chunk_split, pieces_needed, with_gate_margin, ChunkFragmentIndex, ChunkSplit,
+};
 use crate::params::{ScoreMode, SearchParams, WindowSearch};
 use crate::precursor::calibration::observed_neutral_mass;
 use crate::precursor::matching::{matches_precursor, MassError};
@@ -462,7 +464,7 @@ impl<'a> PreparedSearch<'a> {
         tagged.sort_by_key(|a| (a.0, a.1, a.2, a.3));
         let mut mmap_cands: Vec<Candidate> = tagged.into_iter().map(|t| t.4).collect();
 
-        relabel_collision_decoys_with(&mut mmap_cands, &self.target_bare_seqs);
+        drop_collision_decoys(&mut mmap_cands, &self.target_bare_seqs);
         if self.candidate_filter.is_some() {
             mmap_cands.retain(|c| self.keeps(c));
         }
@@ -537,6 +539,7 @@ impl<'a> PreparedSearch<'a> {
                                 params_of(i),
                                 shift_ppm,
                                 |a, b| {
+                                    let (a, b) = with_gate_margin(a, b);
                                     lo = lo.min(a);
                                     hi = hi.max(b);
                                 },
@@ -550,7 +553,8 @@ impl<'a> PreparedSearch<'a> {
                     ) {
                         (Some(wlo), Some(whi)) => {
                             distinct_base_records_for_nominal_window(mi, params, wlo, whi, |v| {
-                                retain_records_with_forms_in(self.idx, &tables, v, lo, hi)
+                                retain_records_with_forms_in(self.idx, &tables, v, lo, hi);
+                                drop_collision_decoy_records(v, self.idx, &self.target_bare_seqs);
                             })
                         }
                         _ => Vec::new(),
@@ -646,6 +650,7 @@ impl<'a> PreparedSearch<'a> {
         self.chunk_prep_nanos
             .fetch_add(t_chunk_prep.elapsed().as_nanos() as u64, Ordering::Relaxed);
 
+        self.count_routes(spectra);
         let open_tables = open_shortlists.map(|_| FormWalkTables::new(params));
         let chunk = ChunkScoring {
             scorer_set: &scorer_set,
@@ -1124,9 +1129,7 @@ impl<'a> PreparedSearch<'a> {
                 &gate,
                 rt_source.as_ref(),
             );
-            let relabel =
-                |v: &mut [Candidate]| relabel_collision_decoys_with(v, &self.target_bare_seqs);
-            fi.materialise(&sel, self.idx, params, &relabel)
+            fi.materialise(&sel, self.idx, params)
         } else {
             let key = mmap_window_key(spec, params);
             self.expand_mmap_window_candidates(params, &key, record_cache.as_ref())

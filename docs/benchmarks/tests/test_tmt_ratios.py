@@ -131,6 +131,17 @@ class Tables(unittest.TestCase):
         self.assertEqual(groups["42"], (300, 1))
         self.assertLess(median(m["MaxQuant"], "error", background), 0.15)
 
+    def test_two_proteins_of_one_gene_count_once_for_every_tool(self):
+        """FragPipe's table has one row per gene; P0060 and P0061 are two human proteins of one gene."""
+        fasta = (self.root / "database.fasta").read_text()
+        self.write("database.fasta", [fasta.replace("GN=P0061G", "GN=P0060G").rstrip("\n")])
+        table = (self.root / "fragpipe/abundance_gene_MD.tsv").read_text().splitlines()
+        self.write("fragpipe/abundance_gene_MD.tsv", [x for x in table if not x.startswith("P0061\t")])
+        names, _, m, _ = tr.load(self.root, DESIGNS["PXD040449"], ("42", "1"))
+        self.assertEqual(len(names), 299)
+        self.assertEqual({k: int(v["quantified"].sum()) for k, v in m.items()},
+                         {"42": 298, "1": 298, "FragPipe": 299, "MaxQuant": 298})
+
     def test_the_report_holds_every_seed_and_tool(self):
         block = dict(name="one", acquisitions=[dict(id=".", design="PXD040449")])
         scored = tr.score_block((block, DESIGNS, str(self.root), ("42", "1"), 20, 1))

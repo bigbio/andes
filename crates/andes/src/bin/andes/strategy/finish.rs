@@ -2,8 +2,8 @@
 //!
 //! The main stage writes its outputs at the end of its own search, when no later stage has run
 //! yet, so they describe the main stage alone. Once the stages are combined this module writes
-//! them again from the combined selection, so that the filtered PSM table and the protein groups
-//! of a run with stages cover every stage the run accepted a PSM from.
+//! them again from the combined selection, so that the filtered PSM table, the protein groups and
+//! the entrapment estimates of a run with stages cover every stage the run accepted a PSM from.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -11,15 +11,22 @@ use std::path::Path;
 use output::statistics::thousands;
 use output::PercolatorPsm;
 
-use super::combine::{Combined, StageRows};
+use super::combine::{Combined, RowPsm, StageRows};
 use crate::cli::Cli;
 
-/// The PSMs of the combined selection, by stage, as the writers and protein inference read them.
+/// The PSMs of the combined selection by their [`psm_key`], as the writers and protein inference
+/// read them.
 struct CombinedPsms {
     targets: HashMap<String, PercolatorPsm>,
     decoys: HashMap<String, PercolatorPsm>,
     /// The stage each target PSM won in, for the counts the run reports per stage.
     stage_of: HashMap<String, String>,
+}
+
+/// The key of a PSM of `stage` among those of every stage. Each stage numbers the PSMs of a
+/// co-isolated spectrum on its own, so two stages can give two of its precursors one PSM id.
+fn psm_key(stage: &str, id: &str) -> String {
+    format!("{stage}\t{id}")
 }
 
 /// Every winner of the combined table as a [`PercolatorPsm`] carrying the combined q-value, which
@@ -42,11 +49,12 @@ fn combined_psms(stages: &[StageRows], kept: &Combined) -> CombinedPsms {
             peptide: row.peptide.clone(),
             proteins: psm.proteins.clone(),
         };
+        let key = psm_key(&stage.name, &psm.id);
         if w.is_target {
-            stage_of.insert(psm.id.clone(), stage.name.clone());
-            targets.insert(psm.id.clone(), built);
+            stage_of.insert(key.clone(), stage.name.clone());
+            targets.insert(key, built);
         } else {
-            decoys.insert(psm.id.clone(), built);
+            decoys.insert(key, built);
         }
     }
     CombinedPsms {
@@ -81,6 +89,9 @@ fn by_stage(ids: impl Iterator<Item = String>, stage_of: &HashMap<String, String
 /// filtered table with no group. It is left out only when `--protein-fdr` asks for a table of PSMs
 /// whose proteins pass a cutoff, which a PSM with no protein cannot meet. Either way the run says
 /// how many there were and which stages they came from, and the combined table holds them all.
+///
+/// `records` holds the feature records every stage held back, which the run writes as one bundle
+/// ([`write_feature_bundle`]).
 pub(super) fn write_run_outputs(
     base: &Cli,
     main_pin: &Path,
@@ -101,7 +112,8 @@ pub(super) fn write_run_outputs(
         .map(|p| p.accession.as_str())
         .collect();
     let mut psms = combined_psms(stages, kept);
-    let unassigned = split_unassigned(&mut psms, &known);
+    let affixes = (index.decoy_prefix.as_str(), index.decoy_suffix.as_deref());
+    let unassigned = split_unassigned(&mut psms, &known, affixes);
     let accepted = |id: &str| {
         psms.targets
             .get(id)
@@ -109,7 +121,7 @@ pub(super) fn write_run_outputs(
     };
     let inference = output::infer_protein_groups(&psms.targets, &psms.decoys, &index, accepted);
 
-    let quantified = write_feature_bundle(base, &inference, &accepted, (records, &psms.stage_of))?;
+    let quantified = write_feature_bundle(base, &inference, &accepted, records)?;
 
     let (stem, dir) = crate::search::finish::report_stem(main_pin);
     let groups_path = dir.join(format!("{stem}.protein_groups.tsv"));
@@ -127,7 +139,8 @@ pub(super) fn write_run_outputs(
         thousands(at(0.05))
     );
 
-    let mut table: Vec<&PercolatorPsm> = Vec::new();
+    let mut table: Vec<(&PercolatorPsm, &str)> = Vec::new();
+    let stage_of = |id: &str| psms.stage_of.get(id).map_or("", String::as_str);
     let mut grouped = 0usize;
     let mut lost: Vec<String> = Vec::new();
     for (id, psm) in &psms.targets {
@@ -138,7 +151,7 @@ pub(super) fn write_run_outputs(
             Some(group) => {
                 grouped += 1;
                 if base.protein_fdr.is_none_or(|t| group.q_value <= t) {
-                    table.push(psm);
+                    table.push((psm, stage_of(id)));
                 }
             }
             None => lost.push(id.clone()),
@@ -151,14 +164,24 @@ pub(super) fn write_run_outputs(
         }
         outside.push(id.clone());
         if base.protein_fdr.is_none() {
-            table.push(psm);
+            table.push((psm, stage_of(id)));
         }
     }
-    table.sort_by(|a, b| a.report_cmp(b));
+    table.sort_by(|(a, x), (b, y)| {
+        a.report_cmp(b)
+            .then_with(|| a.peptide.cmp(&b.peptide))
+            .then_with(|| x.cmp(y))
+    });
+    let (table, table_stages): (Vec<_>, Vec<_>) = table.into_iter().unzip();
     let q_tag = format!("{fdr}").replace('.', "p");
     let filtered_path = dir.join(format!("{stem}.q{q_tag}.tsv"));
-    crate::search::outputs::write_filtered_tsv(&filtered_path, &table, Some(&inference))
-        .map_err(|e| format!("cannot write {}: {e}", filtered_path.display()))?;
+    crate::search::outputs::write_filtered_tsv(
+        &filtered_path,
+        &table,
+        Some(&inference),
+        Some(&table_stages),
+    )
+    .map_err(|e| format!("cannot write {}: {e}", filtered_path.display()))?;
     log::info!(
         target: "output",
         "Wrote the filtered PSMs of {} stages: {} ({} PSMs at q<={fdr}{})",
@@ -193,11 +216,75 @@ pub(super) fn write_run_outputs(
     ));
     let counts = combined_counts(stages, kept, fdr, (groups_at_cut, outside.len()));
     let coverage = quant_coverage(quantified, &counts);
-    let block = render_combined(&counts, fdr, coverage.as_ref());
+    let mut block = render_combined(&counts, fdr, coverage.as_ref());
+    if base.add_entrapment {
+        let (rows, charges) = ranked_targets(stages, kept, &psms.targets);
+        let estimates = crate::search::entrapment::report(crate::search::entrapment::Inputs {
+            cli: base,
+            index: &index,
+            digest: &crate::search::resolve::database::digest_of(base)?,
+            rows: Some(&rows),
+            groups: Some(&inference),
+            base: main_pin,
+            pin: main_pin,
+            true_charges: &charges,
+            precursor_pin: false,
+        })?;
+        block.push_str(&estimates.unwrap_or_default());
+    }
     log::info!(target: "summary", "{block}");
     let (stats_path, _, _) = crate::search::finish::report_files(main_pin);
     append_block(&stats_path, &block)?;
     Ok(())
+}
+
+/// The combined `targets` and the charge of each, as the entrapment estimates read them. The
+/// scores of two stages are not on one scale, so a PSM's score is minus its rank in the combined
+/// order: by the q-value in its stage, then by the rescorer's score, equal PSMs on one rank.
+fn ranked_targets(
+    stages: &[StageRows],
+    kept: &Combined,
+    targets: &HashMap<String, PercolatorPsm>,
+) -> (HashMap<String, PercolatorPsm>, HashMap<String, u8>) {
+    let mut order: Vec<(f64, f64, String, Option<u8>)> = kept
+        .kept
+        .iter()
+        .filter(|(w, _)| w.is_target)
+        .map(|(w, _)| {
+            let stage = &stages[w.arm];
+            let psm = &stage.ids[w.row];
+            let score = psm.score.unwrap_or(f64::NEG_INFINITY);
+            (w.q, score, psm_key(stage, psm), psm.charge)
+        })
+        .collect();
+    order.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then(b.1.total_cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let mut rows = HashMap::with_capacity(order.len());
+    let mut charges = HashMap::with_capacity(order.len());
+    let mut rank = 0usize;
+    let mut last = None;
+    for (q, score, key, charge) in order {
+        if last.replace((q, score)).is_some_and(|l| l != (q, score)) {
+            rank += 1;
+        }
+        let Some(psm) = targets.get(&key) else {
+            continue;
+        };
+        rows.insert(
+            key.clone(),
+            PercolatorPsm {
+                score: Some(-(rank as f64)),
+                ..psm.clone()
+            },
+        );
+        if let Some(charge) = charge {
+            charges.insert(key, charge);
+        }
+    }
+    (rows, charges)
 }
 
 /// Adds the combined block to the statistics log the main stage's search wrote, which holds the
@@ -259,15 +346,7 @@ fn combined_counts(
     }
     let per_stage = stages
         .iter()
-        .enumerate()
-        .map(|(k, stage)| {
-            let sets: Vec<&[crate::strategy::arms::ArmRow]> =
-                stages[..=k].iter().map(|s| s.rows.as_slice()).collect();
-            (
-                stage.name.clone(),
-                crate::strategy::arms::select(&sets, fdr).accepted,
-            )
-        })
+        .map(|stage| (stage.name.clone(), stage.reached.accepted))
         .collect();
     CombinedCounts {
         stages: per_stage,
@@ -291,7 +370,10 @@ pub(super) struct QuantCoverage {
 
 /// The coverage of `counts` when the run wrote a feature bundle, else `None`: a run that
 /// quantifies nothing, or writes no bundle, has nothing to state here.
-pub(super) fn quant_coverage(written: Option<usize>, counts: &CombinedCounts) -> Option<QuantCoverage> {
+pub(super) fn quant_coverage(
+    written: Option<usize>,
+    counts: &CombinedCounts,
+) -> Option<QuantCoverage> {
     let quantified = written?;
     Some(QuantCoverage {
         quantified,
@@ -401,13 +483,23 @@ fn names_a_known_protein(proteins: &str, known: &HashSet<&str>) -> bool {
         .any(|a| known.contains(a))
 }
 
-/// Takes the target PSMs that name no protein of the run's database out of `psms`, so that
-/// inference sees only rows it can place. An unknown accession is its own protein family to the
-/// inference, so leaving them in would turn each de novo candidate into a protein group.
+/// Takes the target PSMs that name no protein of the run's database out of `psms` and returns them,
+/// so that inference sees only rows it can place. An unknown accession is its own protein family to
+/// the inference, so leaving them in would turn each de novo candidate into a protein group. The
+/// decoys of those candidates go with them: a decoy without its target wins its family unopposed
+/// and would count as a false protein of the database. `affixes` are the decoy prefix and suffix
+/// of the run's accessions.
 fn split_unassigned(
     psms: &mut CombinedPsms,
     known: &HashSet<&str>,
+    (prefix, suffix): (&str, Option<&str>),
 ) -> HashMap<String, PercolatorPsm> {
+    psms.decoys.retain(|_, p| {
+        !p.proteins
+            .split(';')
+            .map(|a| search::decoy::target_accession(a, prefix, suffix))
+            .all(|a| super::novo::is_candidate(a) && !known.contains(a))
+    });
     let outside: Vec<String> = psms
         .targets
         .iter()
@@ -424,39 +516,39 @@ fn split_unassigned(
 /// selection accepts, the record of the stage it accepted that PSM from.
 ///
 /// Every stage measures each scan it explains, so one accepted scan carries as many records as
-/// there are stages that won a PSM on it, all under the same spectrum id. Keeping them all would
-/// write the same feature more than once, which the parquet writer refuses; keeping any one of
-/// them would attribute the intensity to whichever stage measured it last, and on a scan the
-/// stages read as different peptides that is not the peptide the run reports. The stage the
-/// combined selection names is therefore what selects the record.
+/// there are stages that won a PSM on it. Keeping them all would write the same feature more than
+/// once, which the parquet writer refuses; keeping any one of them would attribute the intensity
+/// to whichever stage measured it last, and on a scan the stages read as different peptides that
+/// is not the peptide the run reports. A record is therefore looked up under its own stage's
+/// [`psm_key`], which the combined selection holds only for the stage it accepted the PSM from.
 fn bundle_records(
     measured: super::driver::StageRecords,
     accepted: &impl Fn(&str) -> bool,
-    stage_of: &HashMap<String, String>,
 ) -> Vec<output::FeatureRecord> {
     measured
         .into_iter()
-        .filter(|(stage, spec_id, _)| {
-            accepted(spec_id) && stage_of.get(spec_id).is_some_and(|won| won == stage)
-        })
+        .filter(|(stage, spec_id, _)| accepted(&psm_key(stage, spec_id)))
         .map(|(_, _, record)| record)
         .collect()
 }
 
 /// Writes the run's feature bundle over the records every stage held back, keeping those of
-/// [`bundle_records`] and attributing them to the combined protein groups. A run without
-/// `--output-parquet` writes none, and a stage wrote none of its own.
+/// [`bundle_records`] and attributing them to the combined protein groups. A run that writes no
+/// `--output-parquet`, or quantifies nothing, writes no bundle, and a stage wrote none of its own.
 fn write_feature_bundle(
     base: &Cli,
     inference: &output::Inference,
     accepted: &impl Fn(&str) -> bool,
-    (records, stage_of): (super::driver::StageRecords, &HashMap<String, String>),
+    records: super::driver::StageRecords,
 ) -> Result<Option<usize>, Box<dyn std::error::Error>> {
     let Some(pdir) = base.output_parquet.as_deref() else {
         return Ok(None);
     };
+    if !crate::quant::run::QuantSettings::quantifies(base) {
+        return Ok(None);
+    }
     let measured = records.len();
-    let kept = bundle_records(records, accepted, stage_of);
+    let kept = bundle_records(records, accepted);
     let groups = crate::quant::ProteinGroups {
         inf: inference,
         max_q: base.protein_fdr.unwrap_or(0.01),

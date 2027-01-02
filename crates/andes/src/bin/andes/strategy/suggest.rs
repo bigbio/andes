@@ -15,7 +15,8 @@ use crate::params::sources::ParamSources;
 
 /// `andes strategy suggest`: runs the `tune` stage of `cli`'s strategy on its sample (the
 /// `advanced` preset when the strategy has none) and writes the strategy file it chose to
-/// `out`, without searching the run.
+/// `out`, without searching the run. Fails before the sample is searched when a widen stage cannot
+/// be searched with the run's decoys, as a run of the strategy does.
 pub(crate) fn suggest(
     mut cli: Cli,
     sources: ParamSources,
@@ -32,6 +33,7 @@ pub(crate) fn suggest(
     if cli.output_pin.is_none() {
         cli.output_pin = Some(out.with_extension("pin"));
     }
+    super::driver::check_stage_decoys(&cli)?;
     cli.tune_only = true;
     let strategy = cli.strategy.clone();
     let sample = cli
@@ -68,6 +70,28 @@ fn tolerance_text(t: &PrecursorTolerance) -> Option<String> {
     }
 }
 
+/// A stage name as a YAML scalar inside a flow mapping: plain when it reads back as the same
+/// string, quoted otherwise, with the characters YAML reads as a line break or refuses escaped.
+fn name_text(name: &str) -> String {
+    let plain = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        && serde_yaml::from_str::<serde_yaml::Value>(name).is_ok_and(|v| v.as_str() == Some(name));
+    if plain {
+        name.to_string()
+    } else {
+        serde_json::Value::from(name)
+            .to_string()
+            .chars()
+            .map(|c| match c {
+                '\u{2028}' | '\u{2029}' | '\u{feff}' => format!("\\u{:04X}", u32::from(c)),
+                c if c.is_control() => format!("\\u{:04X}", u32::from(c)),
+                c => c.to_string(),
+            })
+            .collect()
+    }
+}
+
 /// The settings of the widen stage `stage` whose search parameters are `params`, as a stage of
 /// the strategy file: what differs from the main stage `main`; `None` when nothing does.
 fn widen_stage(stage: &str, params: &SearchParams, main: &SearchParams) -> Option<String> {
@@ -78,7 +102,10 @@ fn widen_stage(stage: &str, params: &SearchParams, main: &SearchParams) -> Optio
     if params.min_length != main.min_length {
         digestion.push(format!("min_length: {}", params.min_length));
     }
-    let mut fields = vec!["kind: widen".to_string(), format!("name: {stage}")];
+    let mut fields = vec![
+        "kind: widen".to_string(),
+        format!("name: {}", name_text(stage)),
+    ];
     if !digestion.is_empty() {
         fields.push(format!("digestion: {{{}}}", digestion.join(", ")));
     }
@@ -154,7 +181,7 @@ pub(crate) fn yaml(strategy: &Strategy, tuned: &Tuned, sample: &str) -> String {
                 let line = d
                     .params
                     .as_ref()
-                    .and_then(|p| widen_stage(d.stage, p, main));
+                    .and_then(|p| widen_stage(&d.stage, p, main));
                 match (line, d.kept) {
                     (Some(l), true) => {
                         let _ = writeln!(out, "    - {l}   # {}", d.note);

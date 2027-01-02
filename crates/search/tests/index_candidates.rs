@@ -447,7 +447,7 @@ const ASYMMETRIC_TOL_CAM_ONLY: &[&[&str]] = &[
     ],
 ];
 
-const COLLISION_DECOY_RELABEL: &[&[&str]] = &[&[
+const COLLISION_DECOY: &[&[&str]] = &[&[
     "pep=K[0]E[0]A[0]M[0] z=2 score=-37.0000 rank=-37.0000 iso=0 decoy=false",
     "pep=M[0]A[0]E[0]K[0] z=2 score=-5.0000 rank=-5.0000 iso=0 decoy=false",
 ]];
@@ -497,7 +497,7 @@ fn psms_match_golden_asymmetric_tol_cam_only() {
 }
 
 #[test]
-fn psms_match_golden_collision_decoy_relabel() {
+fn psms_match_golden_with_a_decoy_equal_to_a_target() {
     let (spectra, idx, params) = palindrome_fixture();
     let scorer = make_scorer(0.05);
     let (q, c) = run_search(&idx, &params, &spectra, &scorer);
@@ -506,9 +506,66 @@ fn psms_match_golden_collision_decoy_relabel() {
         got.iter()
             .flatten()
             .any(|r| r.starts_with("pep=M[0]A[0]E[0]K[0] ") && r.ends_with("decoy=false")),
-        "the collision MAEK must be scored as a target: {got:#?}"
+        "the target MAEK must be reported: {got:#?}"
     );
-    assert_golden("collision decoy", &got, COLLISION_DECOY_RELABEL);
+    assert_golden("collision decoy", &got, COLLISION_DECOY);
+}
+
+/// A target that holds VENDLK behind a serine, and a decoy that holds it as a fully tryptic
+/// peptide, searched semi-tryptic.
+fn internal_collision_fixture() -> (Vec<Spectrum>, SearchIndex, SearchParams) {
+    let protein = |accession: &str, sequence: &[u8]| Protein {
+        accession: accession.into(),
+        description: "".into(),
+        sequence: sequence.to_vec(),
+        annotation: None,
+    };
+    let db = ProteinDb {
+        proteins: vec![
+            protein("P1", b"MAAGTSVENDLKGGHTWR"),
+            protein("XXX_P1", b"MGTAGSAKVENDLKTHGWGR"),
+        ],
+    };
+    let idx = SearchIndex::from_target_db_with_strategy(&db, "XXX", None, DecoyStrategy::None, 0);
+    let mut params =
+        SearchParams::default_tryptic(AminoAcidSetBuilder::new_standard().build().unwrap());
+    params.num_tolerable_termini = 1;
+    params.min_length = 6;
+    params.max_variable_mods_per_peptide = 0;
+    params.top_n_psms_per_spectrum = 10;
+    params.min_peaks = 0;
+    let internal = Peptide::new(residues(b"VENDLK"), b'S', b'G');
+    (
+        vec![spectrum_for(&internal, 2, "scan=internal")],
+        idx,
+        params,
+    )
+}
+
+#[test]
+fn a_decoy_equal_to_an_internal_stretch_of_a_target_does_not_lend_it_tryptic_ends() {
+    let (spectra, idx, mut params) = internal_collision_fixture();
+    let scorer = make_scorer(0.05);
+    for top_k in [0, search::params::FRAGMENT_INDEX_TOP_K] {
+        params.fragment_index_top_k = top_k;
+        let (queues, candidates) = run_search(&idx, &params, &spectra, &scorer);
+        let hits: Vec<(char, char, Vec<usize>)> = queues[0]
+            .iter_psms()
+            .filter(|psm| bare(&candidates[psm.primary_candidate_idx() as usize]) == b"VENDLK")
+            .map(|psm| {
+                let peptide = &candidates[psm.primary_candidate_idx() as usize].peptide;
+                let proteins = psm.candidate_idxs.iter();
+                (
+                    peptide.pre as char,
+                    peptide.post as char,
+                    proteins
+                        .map(|&i| candidates[i as usize].protein_index)
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(hits, vec![('S', 'G', vec![0])], "index top-k {top_k}");
+    }
 }
 
 fn psm_signature(queues: &[TopNQueue], candidates: &[Candidate]) -> Vec<Vec<String>> {
@@ -641,7 +698,7 @@ fn fragment_index_ranks_the_true_peptide_first_on_exact_spectra() {
         let z = spec.precursor_charge.unwrap() as u8;
         let sel = fi.query(spec, &[z], &params, Tolerance::Da(0.05), 5, 3, 0);
         assert!(!sel.is_empty(), "{}: no votes", spec.title);
-        let mats = fi.materialise(&sel, &idx, &params, &|_| {});
+        let mats = fi.materialise(&sel, &idx, &params);
         let picks: Vec<Vec<(u8, i64)>> = mats.iter().map(sig).collect();
         assert!(
             picks.contains(&truth),
@@ -682,7 +739,7 @@ fn fragment_index_prunes_to_the_window_and_still_finds_the_true_peptide() {
         let z = spec.precursor_charge.unwrap() as u8;
         let sel = fi.query(spec, &[z], &params, Tolerance::Da(0.05), 5, 3, 0);
         assert!(!sel.is_empty(), "{}: no votes", spec.title);
-        let mats = fi.materialise(&sel, &idx, &params, &|_| {});
+        let mats = fi.materialise(&sel, &idx, &params);
         let seqs: Vec<Vec<u8>> = mats
             .iter()
             .map(|c| c.peptide.residues.iter().map(|a| a.residue).collect())
@@ -744,7 +801,7 @@ fn fragment_index_keeps_a_precursor_match_that_a_form_between_the_windows_outvot
     spec.peaks.extend(peaks_for(&light));
     spec.peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
     let sel = fi.query(&spec, &[2, 3], &params, Tolerance::Da(0.05), 1, 3, 0);
-    let mats = fi.materialise(&sel, &idx, &params, &|_| {});
+    let mats = fi.materialise(&sel, &idx, &params);
     let seqs: Vec<Vec<u8>> = mats
         .iter()
         .map(|c| c.peptide.residues.iter().map(|a| a.residue).collect())
@@ -930,7 +987,7 @@ fn fragment_index_open_mass_query_ignores_the_precursor() {
         let mut moved = spec.clone();
         moved.precursor_mz += 600.0 / z as f64;
         let sel = fi.query_mass_range(&moved, 0.0, 5000.0, Tolerance::Da(0.05), 5, 3, 0);
-        let mats = fi.materialise(&sel, &idx, &params, &|_| {});
+        let mats = fi.materialise(&sel, &idx, &params);
         let seqs: Vec<Vec<u8>> = mats
             .iter()
             .map(|c| c.peptide.residues.iter().map(|a| a.residue).collect())
@@ -941,7 +998,7 @@ fn fragment_index_open_mass_query_ignores_the_precursor() {
             spec.title
         );
         let windowed = fi.query(&moved, &[z], &params, Tolerance::Da(0.05), 5, 3, 0);
-        let mats = fi.materialise(&windowed, &idx, &params, &|_| {});
+        let mats = fi.materialise(&windowed, &idx, &params);
         assert!(mats.iter().all(|c| c
             .peptide
             .residues

@@ -248,12 +248,22 @@ pub(super) struct AfterRescoring<'a> {
     pub(super) trace: crate::report::build::Trace,
 }
 
+/// What a finished search hands back to the run: the charge of each PIN row by its id
+/// ([`collect_true_charges`]), and the feature records a stage of a strategy held back so that the
+/// run writes one bundle over every stage's records.
+pub(super) struct Finished {
+    pub(super) charges: HashMap<String, u8>,
+    pub(super) records: Vec<(String, output::FeatureRecord)>,
+}
+
 /// The steps after rescoring: the DIA study tables, the refined rows and IPF, protein groups and
 /// cutoffs, the identification summary and statistics log, the open-search offsets, the knockoff
 /// rows, the QPX bundle, then the last steps in `finish_outputs`.
+/// Returns the charge of each PIN row ([`collect_true_charges`]) and the records
+/// [`finish_outputs`] held back.
 pub(super) fn after_rescoring(
     state: AfterRescoring<'_>,
-) -> Result<Vec<(String, output::FeatureRecord)>, Box<dyn std::error::Error>> {
+) -> Result<Finished, Box<dyn std::error::Error>> {
     let AfterRescoring {
         cli,
         spectrum_path,
@@ -427,7 +437,7 @@ pub(super) fn after_rescoring(
         summary.entrapment = entrapment_report(super::entrapment::Inputs {
             cli: &cli,
             index: &pin_index,
-            params: &params,
+            digest: &search::decoy::Proteases::of(&params),
             rows: rescore_map.as_ref(),
             groups: protein_groups.as_ref(),
             base: &report_base,
@@ -479,7 +489,7 @@ pub(super) fn after_rescoring(
         )?;
     }
 
-    finish_outputs(Finish {
+    let records = finish_outputs(Finish {
         cli,
         bench_mode,
         quant,
@@ -498,6 +508,10 @@ pub(super) fn after_rescoring(
         knockoff_rows,
         protein_groups,
         cutoffs,
+    })?;
+    Ok(Finished {
+        charges: true_charges,
+        records,
     })
 }
 
@@ -568,7 +582,7 @@ fn write_filtered<'m>(
     let filtered_path = dir.join(format!("{stem}.q{q_tag}.tsv"));
     let accepted = accepted_psms(cli, map, cutoffs, f.knockoff_rows, f.protein_groups);
     let pep_note = cut_note(cli, f.pin_index, fdr, proteoform_fdr);
-    write_filtered_tsv(&filtered_path, &accepted, f.protein_groups)
+    write_filtered_tsv(&filtered_path, &accepted, f.protein_groups, None)
         .map_err(|e| unwritten(&filtered_path, e))?;
     log::info!(
         target: "output",
@@ -710,10 +724,11 @@ pub(super) struct PinAndRescore<'a> {
 }
 
 /// Writes the PIN (with the RT and provenance features), the run statistics, the DIA predictor pass
-/// and pooled re-rank, rescores it, then runs the steps after rescoring.
+/// and pooled re-rank, rescores it, then runs the steps after rescoring. Returns the charge of each
+/// PIN row ([`collect_true_charges`]).
 pub(super) fn write_pin_and_rescore(
     state: PinAndRescore<'_>,
-) -> Result<Vec<(String, output::FeatureRecord)>, Box<dyn std::error::Error>> {
+) -> Result<Finished, Box<dyn std::error::Error>> {
     let PinAndRescore {
         cli,
         t_total,
@@ -992,13 +1007,15 @@ fn predictor_passes(
     Ok(Some(pass2))
 }
 
+/// The charge of each PIN row by its id, for the entrapment report of this search or of the run
+/// it is a stage of; empty without `--add-entrapment`.
 fn collect_true_charges(
     cli: &Cli,
     spectra: &[Spectrum],
     queues: &[TopNQueue],
     pin_candidates: &[search::candidates::Candidate],
 ) -> HashMap<String, u8> {
-    if !(cli.add_entrapment && cli.rescore) {
+    if !cli.add_entrapment {
         return HashMap::new();
     }
     spectra

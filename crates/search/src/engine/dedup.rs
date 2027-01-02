@@ -1,5 +1,5 @@
 //! Peptide-level dedup of PSMs, where I/L twins are one PSM, and the peptidoform keys it uses;
-//! the I/L-folded bare-sequence sets that relabel decoys colliding with a target (I and L are
+//! the I/L-folded bare-sequence sets that tell a decoy colliding with a target (I and L are
 //! isobaric, so such a decoy is the target's precursor and fragment ladder); the merge of
 //! candidate indices. Part of the match engine.
 
@@ -194,6 +194,45 @@ pub(super) fn folded_set(spans: Vec<&[u8]>) -> FoldedSet {
     FoldedSet { shards }
 }
 
+/// Leaves out every decoy candidate whose sequence equals a target's, I and L alike. The
+/// target's own candidate covers that sequence with the ends it has in the target protein,
+/// while the decoy can hold it between two cleavage sites that the target does not have.
+pub(super) fn drop_collision_decoys(candidates: &mut Vec<Candidate>, target_seqs: &FoldedSet) {
+    if target_seqs.is_empty() {
+        return;
+    }
+    candidates.retain(|c| !c.is_decoy || !target_seqs.contains(&bare_residues(c)));
+}
+
+/// [`drop_collision_decoys`] for records that are not expanded into candidates yet.
+pub(super) fn drop_collision_decoy_records(
+    records: &mut Vec<IndexRecord>,
+    db: &SearchIndex,
+    target_seqs: &FoldedSet,
+) {
+    if target_seqs.is_empty() {
+        return;
+    }
+    let mut folded: Vec<u8> = Vec::new();
+    records.retain(|rec| {
+        if !rec.is_decoy() {
+            return true;
+        }
+        let start = rec.start_offset as usize;
+        let span = db
+            .db
+            .proteins
+            .get(rec.protein_index as usize)
+            .and_then(|p| p.sequence.get(start..start + rec.length as usize));
+        folded.clear();
+        folded.extend(span.into_iter().flatten().map(|&r| fold_isoleucine(r)));
+        !target_seqs.contains(&folded)
+    });
+}
+
+/// Labels every decoy candidate whose sequence equals a target's, I and L alike, as a target:
+/// for the glycopeptide search, and for the cross-link search, which settles the decoy status
+/// of a match per link site.
 pub(super) fn relabel_collision_decoys_with(candidates: &mut [Candidate], target_seqs: &FoldedSet) {
     if target_seqs.is_empty() {
         return;

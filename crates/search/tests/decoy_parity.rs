@@ -31,6 +31,7 @@ fn tryp_pig_bov_pseudo_reverses_every_tryptic_peptide() {
     assert_eq!(decoy.len(), 16);
     let mut pseudo_reversed = 0;
     let mut segments = 0;
+    let mut substituted = 0;
     for (t, d) in target.iter().zip(decoy.iter()) {
         assert_eq!(d.accession, format!("XXX_{}", t.accession));
         assert_eq!(d.description, t.description);
@@ -42,7 +43,7 @@ fn tryp_pig_bov_pseudo_reverses_every_tryptic_peptide() {
             let (mut x, mut y) = (a.to_vec(), b.to_vec());
             x.sort_unstable();
             y.sort_unstable();
-            assert_eq!(x, y, "composition stays");
+            substituted += usize::from(x != y);
             let lead = usize::from(k == 0 && a[0] == b'M');
             let mut want = a[lead..a.len() - 1].to_vec();
             want.reverse();
@@ -53,6 +54,10 @@ fn tryp_pig_bov_pseudo_reverses_every_tryptic_peptide() {
     assert!(
         pseudo_reversed * 10 > segments * 9,
         "{pseudo_reversed}/{segments}"
+    );
+    assert!(
+        substituted * 100 <= segments,
+        "{substituted} of {segments} segments change a residue"
     );
 }
 

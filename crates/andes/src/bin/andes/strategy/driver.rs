@@ -13,7 +13,7 @@ use output::PercolatorPsm;
 use search::SearchParams;
 
 use super::arms;
-use super::combine::{self, Scans, StageRows};
+use super::combine::{self, add_stage, row_sets, Scans, StageRows};
 use super::stages::Widen;
 use crate::cli::{Cli, EnzymeSpecificity};
 use crate::params::sources::ParamSources;
@@ -26,6 +26,9 @@ pub(crate) struct StageOverride {
     pub(crate) precursor_tolerance: Option<PrecursorTolerance>,
     pub(crate) top_n: Option<u32>,
     pub(crate) charge_range: Option<RangeInclusive<u8>>,
+    /// The main stage's precursor calibration of each input file, for a stage that is searched at
+    /// a tolerance of its own and learns none; empty when calibration is off.
+    pub(crate) calibration: Vec<crate::search::PrecursorCalibration>,
 }
 
 impl StageOverride {
@@ -37,7 +40,28 @@ impl StageOverride {
             precursor_tolerance: Some(params.precursor_tolerance),
             top_n: Some(params.top_n_psms_per_spectrum),
             charge_range: Some(params.charge_range.clone()),
+            calibration: Vec::new(),
         }
+    }
+
+    /// The stage with the main stage's per-file `calibration` when it is searched at a tolerance of
+    /// its own: its run then learns no calibration ([`stage_cli`]) and would otherwise centre that
+    /// tolerance on the uncorrected precursor masses.
+    fn calibrated(mut self, calibration: &[crate::search::PrecursorCalibration]) -> Self {
+        if self.precursor_tolerance.is_some() {
+            self.calibration = calibration.to_vec();
+        }
+        self
+    }
+
+    /// The stage with the mass shift of each file from the main stage's `calibration` and its own
+    /// configured tolerance in every file, whatever tolerance a file learned.
+    fn shifted(self, calibration: &[crate::search::PrecursorCalibration]) -> Self {
+        let Some(own) = self.precursor_tolerance else {
+            return self;
+        };
+        let shifts: Vec<_> = calibration.iter().map(|&(shift, _)| (shift, own)).collect();
+        self.calibrated(&shifts)
     }
 
     /// Sets the stage's digestion on the command line of its run, so that the decoys, the index
@@ -71,6 +95,9 @@ impl StageOverride {
         }
         if let Some(r) = &self.charge_range {
             params.charge_range = r.clone();
+        }
+        if let Some((shift_ppm, _)) = self.calibration.first() {
+            params.precursor_mass_shift_ppm = *shift_ppm;
         }
     }
 }
@@ -110,9 +137,13 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         crate::search::check_open_search(&open_stage_cli(&base, &stage_pin(&main_pin, "open")))?;
     }
     let mut records: StageRecords = Vec::new();
-    let main_search = crate::search::run(cli, sources.clone())?;
-    collect(&mut records, "main", main_search.records);
-    let tuned = main_search.tuned;
+    let crate::search::Searched {
+        tuned,
+        calibration,
+        charges,
+        records: main_records,
+    } = crate::search::run(cli, sources.clone())?;
+    collect(&mut records, "main", main_records);
     if let Some(t) = &tuned {
         write_chosen(&base, &main_pin, t)?;
     }
@@ -126,7 +157,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         Some(t) => t
             .kept
             .iter()
-            .map(|(name, p)| (name.to_string(), Planned::Fixed(StageOverride::of(p))))
+            .map(|(name, p)| (name.clone(), Planned::Fixed(StageOverride::of(p))))
             .collect(),
         None if base.strategy.tune() => Vec::new(),
         None => base
@@ -158,14 +189,17 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
     } else {
         rescore_stage("main", &main_pin, &rescorer, &mut scans)?
     };
-    let mut stages = vec![main];
+    let cutoffs = (TABLE_FDR, base.psm_fdr());
+    let mut stages = Vec::new();
+    add_stage(&mut stages, main.with_charges(&charges), cutoffs);
+    drop(charges);
     let floor_ppm = widest_ppm(&base.precursor_tol);
     let mut current = StageOverride::default();
     for (name, plan) in planned {
         let over = match plan {
-            Planned::Fixed(over) => over,
+            Planned::Fixed(over) => over.calibrated(&calibration),
             Planned::Widen(w) => match widen(&current, &w, floor_ppm, &stages) {
-                Ok(over) => over,
+                Ok(over) => over.shifted(&calibration),
                 Err(why) => {
                     log::info!(target: "strategy", "stage {name} is not searched: {why}");
                     continue;
@@ -176,14 +210,16 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
         log::info!(target: "strategy", "stage {name}: searching into {}", pin.display());
         let searched = crate::search::run(stage_cli(&base, over.clone(), &pin), sources.clone())
             .map_err(|e| e.to_string())
-            .and_then(|s| {
-                collect(&mut records, &name, s.records);
-                rescore_stage(&name, &pin, &rescorer, &mut scans).map_err(|e| e.to_string())
+            .and_then(|searched| {
+                collect(&mut records, &name, searched.records);
+                rescore_stage(&name, &pin, &rescorer, &mut scans)
+                    .map(|rows| rows.with_charges(&searched.charges))
+                    .map_err(|e| e.to_string())
             });
         match searched {
             Ok(rows) => {
                 current = over;
-                stages.push(rows);
+                add_stage(&mut stages, rows, cutoffs);
             }
             Err(e) => log::warn!(
                 target: "strategy",
@@ -201,7 +237,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
                 rescore_open(&pin, &rescorer, &mut scans, base.psm_fdr())
             });
         match searched {
-            Ok(rows) => stages.push(rows),
+            Ok(rows) => add_stage(&mut stages, rows, cutoffs),
             Err(e) => log::warn!(
                 target: "strategy",
                 "stage open is left out: {e}; the run combines the stages that were rescored"
@@ -218,7 +254,7 @@ pub(crate) fn run(cli: Cli, sources: ParamSources) -> Result<(), Box<dyn std::er
             &rescorer,
             (&mut scans, &mut records),
         ) {
-            Ok(Some(rows)) => stages.push(rows),
+            Ok(Some(rows)) => add_stage(&mut stages, rows, cutoffs),
             Ok(None) => log::info!(
                 target: "strategy",
                 "stage novo: every spectrum is already explained; the stage adds nothing"
@@ -273,7 +309,7 @@ fn stage_digestions(cli: &Cli) -> Vec<(String, StageOverride)> {
 /// Fails, before any search, when a `widen` stage's digestion cannot be searched with the
 /// run's decoys: `--decoy-strategy mutate` with a semi- or non-specific stage, or a database
 /// written by `andes database` that was not checked for the stage's digest.
-fn check_stage_decoys(cli: &Cli) -> Result<(), String> {
+pub(super) fn check_stage_decoys(cli: &Cli) -> Result<(), String> {
     let Some(database) = cli.database.as_deref() else {
         return Ok(());
     };
@@ -358,8 +394,7 @@ fn widen(
                 .as_ref()
                 .and_then(ppm_of)
                 .unwrap_or(floor);
-            let sets: Vec<&[arms::ArmRow]> = stages.iter().map(|s| s.rows.as_slice()).collect();
-            let selection = arms::select(&sets, TABLE_FDR);
+            let selection = arms::select(&row_sets(stages), TABLE_FDR);
             let Some(derived) = arms::derived_tolerance(&selection.errors_ppm, floor) else {
                 return Err(format!(
                     "{} accepted PSMs, fewer than the {} the precursor error is measured on",
@@ -521,7 +556,7 @@ fn novo_stage(
     }
     let settings = super::novo::settings(base.strategy.novo().flatten())?;
     let model = crate::search::novo::load(base)?;
-    let explained = super::novo::explained(stages, base.psm_fdr());
+    let explained = super::novo::explained(stages, scans, base.psm_fdr());
     let sequencing = super::novo::Sequencing {
         model: &model,
         explained: &explained,
@@ -530,6 +565,15 @@ fn novo_stage(
         ms_level: u32::from(base.ms_level),
         track_proposals: log::log_enabled!(log::Level::Debug),
     };
+    log::info!(
+        target: "strategy",
+        "stage novo: sequencing the spectra of {} file(s) that the other stages leave unexplained \
+         ({} are explained), up to {} candidates per spectrum, on {} threads",
+        base.spectrum.len(),
+        thousands(explained.len()),
+        sequencing.settings.beam_width,
+        base.threads
+    );
     let sequenced = super::novo::sequence(&base.spectrum, &sequencing)?;
     log::info!(
         target: "strategy",
@@ -551,7 +595,7 @@ fn novo_stage(
     let searched = crate::search::run(cli, sources.clone()).map_err(|e| e.to_string())?;
     collect(records, "novo", searched.records);
     let rows = rescore_stage("novo", pin, rescorer, scans).map_err(|e| e.to_string())?;
-    log_novo_provenance(&rows, &sequenced, base.psm_fdr());
+    log_novo_provenance(&rows, scans, &sequenced, base.psm_fdr());
     Ok(Some(rows))
 }
 
@@ -562,15 +606,19 @@ fn novo_stage(
 /// that another spectrum's beam proposed. Such a row is a database hit like any other, but nothing
 /// about it says the decoder read this spectrum and wrote this sequence, which is what any estimate
 /// built from the decoder's own choices rests on.
-fn log_novo_provenance(rows: &StageRows, sequenced: &super::novo::Sequenced, fdr: f64) {
+fn log_novo_provenance(
+    rows: &StageRows,
+    scans: &Scans,
+    sequenced: &super::novo::Sequenced,
+    fdr: f64,
+) {
     if !log::log_enabled!(log::Level::Debug) {
         return;
     }
+    let spectra = scans.by_number();
     let (mut own, mut elsewhere, mut first) = (0usize, 0usize, 0usize);
-    for (row, spectrum) in rows.rows.iter().zip(&rows.spectra) {
-        if !row.is_target || row.q > fdr {
-            continue;
-        }
+    for row in rows.rows.iter().filter(|r| r.is_target && r.q <= fdr) {
+        let spectrum = spectra.get(&row.scan).copied().unwrap_or_default();
         match sequenced.rank_of(spectrum, &row.peptide) {
             Some(rank) => {
                 own += 1;
@@ -680,24 +728,25 @@ fn log_table(stages: &[StageRows]) {
     );
     let mut previous = 0usize;
     let mut main = 0usize;
-    for k in 0..stages.len() {
-        let sets: Vec<&[arms::ArmRow]> = stages[..=k].iter().map(|s| s.rows.as_slice()).collect();
-        let selection = arms::select(&sets, TABLE_FDR);
+    for (k, stage) in stages.iter().enumerate() {
+        let Some(selection) = &stage.reached.table else {
+            continue;
+        };
         if k == 0 {
             main = selection.accepted;
             log::info!(
                 target: "strategy",
                 "  {:<9} {:>8}        -        -        - {:>9}",
-                stages[k].name,
+                stage.name,
                 thousands(selection.accepted),
                 thousands(selection.conflicts)
             );
         } else {
-            let step = arms::step(previous, main, &selection);
+            let step = arms::step(previous, main, selection);
             log::info!(
                 target: "strategy",
                 "  {:<9} {:>8} {:>+8} {:>+7.1} % {:>+7.1} % {:>9}",
-                stages[k].name,
+                stage.name,
                 thousands(step.accepted),
                 step.added,
                 step.vs_previous * 100.0,

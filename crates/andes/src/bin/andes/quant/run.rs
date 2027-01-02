@@ -29,8 +29,8 @@ use search::index::SearchIndex;
 use search::psm::TopNQueue;
 
 use crate::quant::tmt::mbr::TransferRow;
-pub(crate) use artifacts::scan_scores;
-use artifacts::{spec_key, write_feature_outputs, write_run_artifacts};
+pub(crate) use artifacts::{scan_scores, write_feature_outputs as write_records};
+use artifacts::{spec_key, write_run_artifacts};
 use collect::RunCapture;
 pub(crate) use collect::{QuantCollector, RunMs1, RunScans, TmtMbrInput};
 use hits::{
@@ -166,6 +166,16 @@ fn quantify_label(
     Ok(label_records)
 }
 
+/// Quantifies the run's accepted identifications and writes its quant tables.
+///
+/// `(collect_records, stage)` say how the run's outputs are split when it is part of a strategy:
+/// with `collect_records` the reporter records are handed back **as well as** written, so that the
+/// run can replace this search's bundle with one over every stage's records, and so that a run
+/// whose later stages never ran keeps the bundle this search wrote; with `stage` this search is one
+/// stage of the strategy and writes no quantity table of its own.
+///
+/// A record handed back carries the id of the PSM it quantifies, or `None` for a match-between-runs
+/// transfer, which has no identification in this run to be looked up by.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_quant(
     collector: &QuantCollector,
@@ -178,10 +188,11 @@ pub(crate) fn run_quant(
     cutoffs: Option<&output::Cutoffs>,
     report_base: &Path,
     parquet_dir: Option<&Path>,
+    (collect_records, stage): (bool, bool),
     groups: Option<&crate::quant::ProteinGroups<'_>>,
     mbr: Option<&TmtMbrInput<'_>>,
     label_decoys: Option<&HashMap<String, PercolatorPsm>>,
-) -> Result<output::QuantSummary, String> {
+) -> Result<(output::QuantSummary, HeldRecords), String> {
     let s = &collector.settings;
     let mut summary = output::QuantSummary::default();
     let t0 = std::time::Instant::now();
@@ -210,12 +221,14 @@ pub(crate) fn run_quant(
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| ".".into());
-    let hits_by_psm: HashMap<i64, &Hit<'_>> = if parquet_dir.is_some() {
+    let want_records = parquet_dir.is_some() || collect_records;
+    let hits_by_psm: HashMap<i64, &Hit<'_>> = if want_records {
         hits.iter().map(|h| (h.psm_index, h)).collect()
     } else {
         HashMap::new()
     };
     let mut records: Vec<FeatureRecord> = Vec::new();
+    let mut reporter_records: HeldRecords = Vec::new();
     let mut next_feature_id: i64 = 1;
 
     let q = QuantInputs {
@@ -225,6 +238,8 @@ pub(crate) fn run_quant(
         index,
         rescore,
         parquet_dir,
+        want_records,
+        staged: stage,
         mbr,
         hits: &hits,
         hits_by_psm: &hits_by_psm,
@@ -232,7 +247,13 @@ pub(crate) fn run_quant(
         dir: &dir,
     };
     if let Some(plex) = s.plex {
-        quantify_tmt(&q, plex, &mut summary, &mut records, &mut next_feature_id)?;
+        quantify_tmt(
+            &q,
+            plex,
+            &mut summary,
+            &mut reporter_records,
+            &mut next_feature_id,
+        )?;
     }
 
     if s.lfq {
@@ -258,12 +279,26 @@ pub(crate) fn run_quant(
         )?);
     }
 
-    let quantified = s.plex.is_some() || s.lfq || s.label.is_some() || !records.is_empty();
-    if let (Some(pdir), true) = (parquet_dir, quantified) {
-        write_feature_outputs(pdir, groups, records)?;
-    }
+    let quantified = s.plex.is_some()
+        || s.lfq
+        || s.label.is_some()
+        || !records.is_empty()
+        || !reporter_records.is_empty();
+    let held = match (parquet_dir, quantified) {
+        (Some(pdir), true) => {
+            let mut all = records;
+            all.extend(reporter_records.iter().map(|(_, r)| r.clone()));
+            write_records(pdir, groups, all)?;
+            if collect_records {
+                reporter_records
+            } else {
+                Vec::new()
+            }
+        }
+        _ => reporter_records,
+    };
     log::info!(target: "quant", "done in {:.2} s", t0.elapsed().as_secs_f64());
-    Ok(summary)
+    Ok((summary, held))
 }
 
 /// What the per-mode quantification passes of `run_quant` read: the collector and the search
@@ -277,6 +312,12 @@ struct QuantInputs<'a> {
     index: &'a SearchIndex,
     rescore: Option<&'a HashMap<String, PercolatorPsm>>,
     parquet_dir: Option<&'a Path>,
+    /// Whether feature records are built at all: for the directory of `parquet_dir`, or to be
+    /// handed back so that a run with stages writes one bundle over every stage's records.
+    want_records: bool,
+    /// Whether this search is one stage of a strategy. A stage writes no quantity table of its
+    /// own: its measurements reach the run through the records it hands back.
+    staged: bool,
     mbr: Option<&'a TmtMbrInput<'a>>,
     hits: &'a [Hit<'a>],
     hits_by_psm: &'a HashMap<i64, &'a Hit<'a>>,
@@ -284,13 +325,17 @@ struct QuantInputs<'a> {
     dir: &'a Path,
 }
 
+/// The feature records a search hands back, each under the id of the PSM it quantifies, or `None`
+/// for a match-between-runs transfer, which has no identification in its run to be looked up by.
+pub(crate) type HeldRecords = Vec<(Option<String>, FeatureRecord)>;
+
 /// TMT reporter quantification: reporter rows per run, the optional reporter transfers, the
 /// TMT report and, with a Parquet directory, one feature record per row.
 fn quantify_tmt(
     q: &QuantInputs<'_>,
     plex: Plex,
     summary: &mut output::QuantSummary,
-    records: &mut Vec<FeatureRecord>,
+    records: &mut HeldRecords,
     next_feature_id: &mut i64,
 ) -> Result<(), String> {
     let QuantInputs {
@@ -304,6 +349,7 @@ fn quantify_tmt(
         ..
     } = *q;
     let s = &collector.settings;
+    let staged = q.staged;
     let mut rows: Vec<TmtRow> = Vec::new();
     let (mut no_scan, mut out_of_range) = (0usize, 0usize);
     let mut unmix_strengths: Vec<(String, f64)> = Vec::new();
@@ -420,22 +466,24 @@ fn quantify_tmt(
         },
         strengths: unmix_strengths.clone(),
     });
-    if s.tmt_mbr {
-        output::write_tmt_parquet_mbr(
-            &tmt_path,
-            plex,
-            &rows,
-            s.correction.is_some(),
-            unmix.as_ref(),
-        )?;
-    } else {
-        output::write_tmt_parquet(
-            &tmt_path,
-            plex,
-            &rows,
-            s.correction.is_some(),
-            unmix.as_ref(),
-        )?;
+    if !staged {
+        if s.tmt_mbr {
+            output::write_tmt_parquet_mbr(
+                &tmt_path,
+                plex,
+                &rows,
+                s.correction.is_some(),
+                unmix.as_ref(),
+            )?;
+        } else {
+            output::write_tmt_parquet(
+                &tmt_path,
+                plex,
+                &rows,
+                s.correction.is_some(),
+                unmix.as_ref(),
+            )?;
+        }
     }
     let unmeasured = rows
         .iter()
@@ -443,8 +491,12 @@ fn quantify_tmt(
         .count();
     log::info!(
         target: "quant",
-        "wrote {} ({} PSMs with reporter ions{}{}{})",
-        tmt_path.display(),
+        "{} ({} PSMs with reporter ions{}{}{})",
+        if staged {
+            "measured the stage's reporter ions for the run's bundle".to_string()
+        } else {
+            format!("wrote {}", tmt_path.display())
+        },
         rows.iter().filter(|r| r.is_quantified()).count(),
         tally(no_scan, "without a quantification scan"),
         tally(
@@ -687,19 +739,19 @@ fn tmt_records(
     q: &QuantInputs<'_>,
     plex: Plex,
     rows: &[TmtRow],
-    records: &mut Vec<FeatureRecord>,
+    records: &mut HeldRecords,
     next_feature_id: &mut i64,
 ) {
     let QuantInputs {
         collector,
         candidates,
         index,
-        parquet_dir,
+        want_records,
         hits_by_psm,
         ..
     } = *q;
     let s = &collector.settings;
-    for r in rows.iter().filter(|_| parquet_dir.is_some()) {
+    for r in rows.iter().filter(|_| want_records) {
         let proteins = match &r.transfer {
             Some(t) if !t.accepted => continue,
             Some(_) => {
@@ -786,7 +838,8 @@ fn tmt_records(
                 }
             }
         }
-        records.push(rec);
+        let key = r.transfer.is_none().then(|| r.id.spec_id.clone());
+        records.push((key, rec));
     }
 }
 

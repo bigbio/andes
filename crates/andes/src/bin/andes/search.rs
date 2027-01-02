@@ -64,6 +64,19 @@ pub(crate) struct Searched {
     pub(crate) calibration: Vec<PrecursorCalibration>,
     /// The charge of each PIN row by its id, with `--add-entrapment`; empty without.
     pub(crate) charges: std::collections::HashMap<String, u8>,
+    /// The feature records a run with stages is handed back, each under the id of the PSM it
+    /// quantifies, or `None` for a match-between-runs transfer, which has no identification in
+    /// this run. Empty for a search the run does not collect from, and for one that quantified
+    /// nothing.
+    pub(crate) records: crate::quant::run::HeldRecords,
+}
+
+impl Searched {
+    /// Takes what the search left once its PIN was written and rescored.
+    fn finished(&mut self, finished: finish::Finished) {
+        self.charges = finished.charges;
+        self.records = finished.records;
+    }
 }
 
 /// Runs one search; returns what the stages after it need.
@@ -282,7 +295,7 @@ pub(crate) fn run(
     );
     let pin_index = merged_index.unwrap_or(idx);
 
-    searched.charges = finish::write_pin_and_rescore(finish::PinAndRescore {
+    searched.finished(finish::write_pin_and_rescore(finish::PinAndRescore {
         cli,
         t_total,
         spectrum_path,
@@ -313,7 +326,7 @@ pub(crate) fn run(
         pin_candidates,
         pin_index,
         trace,
-    })?;
+    })?);
     Ok(searched)
 }
 
@@ -424,6 +437,7 @@ fn calibrate_params(
         tuned,
         calibration,
         charges: std::collections::HashMap::new(),
+        records: Vec::new(),
     })
 }
 
@@ -447,15 +461,20 @@ fn tune_database(
 }
 
 /// The run's quantification collector (label-free, TMT at the level the input supports, or
-/// none), from the flags and the detected input. None for a widen stage of a strategy, which
-/// searches the label masses of `--tmt` or `--label` and leaves the quantities to the main stage.
+/// none), from the flags and the detected input.
+///
+/// A stage of a strategy quantifies its reporter ions like any other search: it writes no
+/// quantity table of its own and hands its feature records back, so that the run writes one
+/// bundle over the records of every stage. The labelled-pair and label-free passes do not carry
+/// their records that way yet, so a stage of such a run still leaves the quantities to the main
+/// stage rather than measure what nothing would read.
 fn quant_for_run(
     cli: &Cli,
     inputs: &RunInputs,
     scorer: &RankScorer,
     spectrum_path: &Path,
 ) -> Result<Option<crate::quant::run::QuantCollector>, Box<dyn std::error::Error>> {
-    if cli.stage.is_some() {
+    if cli.stage_of_strategy && cli.tmt.is_none() {
         return Ok(None);
     }
     let high_res = inputs.acquisition.high_res;

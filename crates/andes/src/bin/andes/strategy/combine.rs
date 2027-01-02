@@ -53,15 +53,6 @@ impl StageRows {
         self
     }
 
-    /// The target PSMs the stage accepts at `fdr`, each by its [`psm_mark`].
-    pub(super) fn accepted_marks(&self, fdr: f64) -> HashSet<(usize, u64)> {
-        self.rows
-            .iter()
-            .filter(|row| row.is_target && row.q <= fdr)
-            .map(psm_mark)
-            .collect()
-    }
-
     fn retain(&mut self, needed: &[bool]) {
         let mut flags = needed.iter();
         self.rows.retain(|_| flags.next().is_some_and(|&n| n));
@@ -70,11 +61,6 @@ impl StageRows {
         self.rows.shrink_to_fit();
         self.ids.shrink_to_fit();
     }
-}
-
-/// What tells a PSM from the others of every stage: its precursor and a hash of its peptidoform.
-pub(super) fn psm_mark(row: &ArmRow) -> (usize, u64) {
-    (row.scan, model::hash::fnv1a64(row.peptide.bytes()))
 }
 
 /// The rows of each stage, as the selection reads them.

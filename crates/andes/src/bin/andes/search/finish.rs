@@ -38,7 +38,14 @@ pub(super) struct Finish {
 
 /// Quantifies, writes the proteoform table and the search TSV, then runs MBR in process once the
 /// search's memory is released.
-pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::Error>> {
+///
+/// Returns the feature records the run held back rather than wrote, each with the spectrum id of
+/// the PSM it quantifies: a search that is one stage of a strategy leaves the bundle to the run,
+/// which writes one over the records of every stage. Empty for a run without stages, which writes
+/// its own bundle here.
+pub(super) fn finish_outputs(
+    finish: Finish,
+) -> Result<crate::quant::run::HeldRecords, Box<dyn std::error::Error>> {
     let Finish {
         cli,
         bench_mode,
@@ -89,23 +96,30 @@ pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::E
         accept_q: cli.quant_transfer_fdr(),
         wrong_log2: cli.mbr_wrong_log2,
     });
-    let quant_summary = match &quant {
-        Some(q) => Some(crate::quant::run::run_quant(
-            q,
-            &spectra,
-            &queues,
-            &pin_candidates,
-            &pin_index,
-            rescore_map.as_ref(),
-            &omitted_psms,
-            cutoffs.as_ref(),
-            &report_base,
-            cli.output_parquet.as_deref(),
-            qpx_groups.as_ref(),
-            tmt_mbr_input.as_ref(),
-            (cli.mbr && cli.label.is_some()).then_some(&mbr_decoys),
-        )?),
-        None => None,
+    let stage = cli.stage_of_strategy;
+    let collect_records = stage || cli.strategy.runs_stages();
+    let parquet_dir = cli.output_parquet.as_deref();
+    let (quant_summary, held_records) = match &quant {
+        Some(q) => {
+            let (summary, held) = crate::quant::run::run_quant(
+                q,
+                &spectra,
+                &queues,
+                &pin_candidates,
+                &pin_index,
+                rescore_map.as_ref(),
+                &omitted_psms,
+                cutoffs.as_ref(),
+                &report_base,
+                parquet_dir,
+                (collect_records, stage),
+                qpx_groups.as_ref(),
+                tmt_mbr_input.as_ref(),
+                (cli.mbr && cli.label.is_some()).then_some(&mbr_decoys),
+            )?;
+            (Some(summary), held)
+        }
+        None => (None, Vec::new()),
     };
 
     if let (Some(map), Some(cutoffs), true) = (
@@ -163,7 +177,7 @@ pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::E
     crate::memory::mark_stage("outputs");
     let Some((dir, stems, scores, ep, donor_q, donor_pep)) = mbr_job else {
         release_at_exit(pin_candidates);
-        return Ok(());
+        return Ok(held_records);
     };
     drop(spectra);
     drop(queues);
@@ -185,7 +199,7 @@ pub(super) fn finish_outputs(finish: Finish) -> Result<(), Box<dyn std::error::E
         cli.output_parquet.as_deref(),
         qpx_groups.as_ref(),
     )?;
-    Ok(())
+    Ok(held_records)
 }
 
 /// What the steps after rescoring read and own: the search's results, its rescoring results and
@@ -230,13 +244,28 @@ pub(super) struct AfterRescoring<'a> {
     pub(super) trace: crate::report::build::Trace,
 }
 
+/// What a finished search hands back to the run: the charge of each PIN row by its id
+/// ([`collect_true_charges`]), and the feature records a stage of a strategy held back so that the
+/// run writes one bundle over every stage's records.
+pub(super) struct Finished {
+    pub(super) charges: HashMap<String, u8>,
+    pub(super) records: crate::quant::run::HeldRecords,
+}
+
+impl Finished {
+    fn of(charges: HashMap<String, u8>, records: crate::quant::run::HeldRecords) -> Self {
+        Self { charges, records }
+    }
+}
+
 /// The steps after rescoring: the DIA study tables, the refined rows and IPF, protein groups and
 /// cutoffs, the identification summary and statistics log, the open-search offsets, the knockoff
 /// rows, the QPX bundle, then the last steps in `finish_outputs`.
-/// Returns the charge of each PIN row ([`collect_true_charges`]).
+/// Returns the charge of each PIN row ([`collect_true_charges`]) and the records
+/// [`finish_outputs`] held back.
 pub(super) fn after_rescoring(
     state: AfterRescoring<'_>,
-) -> Result<HashMap<String, u8>, Box<dyn std::error::Error>> {
+) -> Result<Finished, Box<dyn std::error::Error>> {
     let AfterRescoring {
         cli,
         spectrum_path,
@@ -462,7 +491,7 @@ pub(super) fn after_rescoring(
         )?;
     }
 
-    finish_outputs(Finish {
+    let records = finish_outputs(Finish {
         cli,
         bench_mode,
         quant,
@@ -482,7 +511,7 @@ pub(super) fn after_rescoring(
         protein_groups,
         cutoffs,
     })?;
-    Ok(true_charges)
+    Ok(Finished::of(true_charges, records))
 }
 
 fn store_dia_run(
@@ -694,11 +723,11 @@ pub(super) struct PinAndRescore<'a> {
 }
 
 /// Writes the PIN (with the RT and provenance features), the run statistics, the DIA predictor pass
-/// and pooled re-rank, rescores it, then runs the steps after rescoring. Returns the charge of each
-/// PIN row ([`collect_true_charges`]).
+/// and pooled re-rank, rescores it, then runs the steps after rescoring. Returns what
+/// [`after_rescoring`] leaves the run.
 pub(super) fn write_pin_and_rescore(
     state: PinAndRescore<'_>,
-) -> Result<HashMap<String, u8>, Box<dyn std::error::Error>> {
+) -> Result<Finished, Box<dyn std::error::Error>> {
     let PinAndRescore {
         cli,
         t_total,

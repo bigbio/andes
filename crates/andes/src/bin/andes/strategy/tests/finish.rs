@@ -207,8 +207,7 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
         ],
         accepted: 3,
     };
-    let measured = stages[0].accepted_marks(0.01);
-    let counts = combined_counts((&stages, &measured), &kept, 0.01, (Some((0.01, 7)), 2));
+    let counts = combined_counts(&stages, &kept, (0.01, f64::INFINITY), (Some((0.01, 7)), 2));
     assert_eq!(counts.psms, 3, "the PSM at q 0.02 is past the cut");
     assert_eq!(counts.peptidoforms, 3, "the phospho form is its own");
     assert_eq!(
@@ -217,11 +216,6 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
     );
     assert_eq!(counts.decoys_at_cut, 1);
     assert_eq!(counts.without_protein, 2);
-    assert_eq!(
-        counts.unmeasured_by_stage,
-        vec![0],
-        "the stage accepted every PSM it won, and the decoy at the cut is not one"
-    );
     let text = render_combined(&counts, 0.01, None);
     assert!(text.contains("Identified PSMs"), "{text}");
     assert!(text.contains("3 / 2"), "{text}");
@@ -238,7 +232,6 @@ fn the_block_counts_peptidoforms_and_sequences_apart() {
 fn the_block_is_silent_when_every_psm_names_a_protein() {
     let counts = CombinedCounts {
         stages: vec![("main".to_string(), 10)],
-        unmeasured_by_stage: vec![0],
         psms: 10,
         peptidoforms: 9,
         sequences: 8,
@@ -260,7 +253,6 @@ fn staged_counts() -> CombinedCounts {
             ("open".to_string(), 140),
             ("novo".to_string(), 150),
         ],
-        unmeasured_by_stage: vec![0, 40, 20],
         psms: 150,
         peptidoforms: 150,
         sequences: 150,
@@ -270,102 +262,204 @@ fn staged_counts() -> CombinedCounts {
     }
 }
 
-/// The PSMs the main stage did not accept carry no intensity, and the coverage names the stages
-/// that won them.
+/// The coverage states what the run's feature bundle holds against what it accepted, naming
+/// neither a stage nor a cause for the rows without an intensity.
 #[test]
-fn the_coverage_counts_what_main_did_not_accept_as_unquantified() {
+fn the_coverage_states_the_bundle_against_the_accepted_rows() {
     let counts = staged_counts();
-    let mut cli = cli_of(&["andes"]);
-    cli.lfq = true;
-    let coverage = quant_coverage(&cli, &counts).expect("a quantifying run of three stages");
-    assert_eq!(coverage.quantified, 90);
-    assert_eq!(coverage.unquantified, 60, "40 from open and 20 from novo");
-    assert_eq!(coverage.stages, vec!["open".to_string(), "novo".to_string()]);
+    let coverage = quant_coverage(Some(120), &counts).expect("a run that wrote a bundle");
+    assert_eq!(coverage.quantified, 120);
+    assert_eq!(coverage.accepted, 150);
     let text = render_combined(&counts, 0.01, Some(&coverage));
-    assert!(text.contains("90 of 150 (60.0 %)"), "{text}");
-    assert!(text.contains("60 from open, novo"), "{text}");
+    assert!(text.contains("120 of 150 (80.0 %)"), "{text}");
+    assert!(text.contains("30"), "the rows without an intensity are counted: {text}");
+    assert!(
+        !text.contains("no quantifiable signal"),
+        "the run states the count and claims no cause for it: {text}"
+    );
+    assert!(
+        !text.contains("only the main stage"),
+        "every stage quantifies now: {text}"
+    );
     assert!(
         text.lines().all(|l| l.chars().count() <= 100),
         "the coverage lines stay within 100 columns: {text}"
     );
 }
 
-/// A later stage that finds the main stage's peptide again, with a better q-value, stands for the
-/// PSM in the combined table, and the main stage has measured it all the same.
+/// A bundle holding every accepted row prints no line about rows without an intensity.
 #[test]
-fn a_psm_main_accepted_is_quantified_whichever_stage_wins_it() {
-    let main = stage(
-        "main",
-        vec![
-            (row(0, 0.004, true, "K.PEPTIDEK.R"), psm("m0", "P1", 2.0)),
-            (row(1, 0.004, true, "K.SAMPLER.A"), psm("m1", "P1", 2.0)),
-            (row(2, 0.030, true, "K.ELVISK.A"), psm("m2", "P1", 1.0)),
-        ],
-    );
-    let semi = stage(
-        "semi",
-        vec![
-            (row(0, 0.001, true, "K.PEPTIDEK.R"), psm("s0", "P1", 3.0)),
-            (row(1, 0.001, true, "M.PLERSAMK.A"), psm("s1", "P2", 3.0)),
-            (row(2, 0.001, true, "K.ELVISK.A"), psm("s2", "P1", 3.0)),
-        ],
-    );
-    let measured = main.accepted_marks(0.01);
-    let mut stages = Vec::new();
-    for s in [main, semi] {
-        add_stage(&mut stages, s, (0.01, 0.01));
-    }
-    let (kept, _) = combine(&row_sets(&stages), 0.01);
-    assert!(
-        kept.iter().all(|(w, _)| w.arm == 1),
-        "the semi stage wins all"
-    );
-    assert!(
-        kept.iter().all(|&(_, q)| q <= 0.5),
-        "three targets and no decoy have a q-value of 1/3"
-    );
-    let kept = Combined { kept, accepted: 3 };
-    let counts = combined_counts((&stages, &measured), &kept, 0.5, (None, 0));
-    assert_eq!(
-        (counts.psms, counts.unmeasured_by_stage),
-        (3, vec![0, 2]),
-        "main accepted another peptide for precursor 1 and nothing for precursor 2"
-    );
-}
-
-/// A stage that won nothing is not named as a stage whose rows carry no intensity.
-#[test]
-fn a_stage_that_won_nothing_is_not_named() {
-    let mut counts = staged_counts();
-    counts.unmeasured_by_stage = vec![0, 0, 20];
-    counts.psms = 110;
-    let mut cli = cli_of(&["andes"]);
-    cli.lfq = true;
-    let coverage = quant_coverage(&cli, &counts).expect("a quantifying run of three stages");
-    assert_eq!(coverage.stages, vec!["novo".to_string()]);
-    assert_eq!(coverage.unquantified, 20);
-}
-
-/// A run that quantifies nothing has no coverage to report, whatever its stages won.
-#[test]
-fn a_run_without_quantification_reports_no_coverage() {
+fn a_fully_quantified_selection_reports_nothing_missing() {
     let counts = staged_counts();
-    let cli = cli_of(&["andes"]);
-    assert!(quant_coverage(&cli, &counts).is_none());
+    let coverage = quant_coverage(Some(counts.psms), &counts).expect("a run that wrote a bundle");
+    let text = render_combined(&counts, 0.01, Some(&coverage));
+    assert!(text.contains("150 of 150 (100.0 %)"), "{text}");
+    assert!(!text.contains("no intensity"), "{text}");
+}
+
+/// A run that wrote no bundle has no coverage to report.
+#[test]
+fn a_run_without_a_bundle_reports_no_coverage() {
+    let counts = staged_counts();
+    assert!(quant_coverage(None, &counts).is_none());
     let text = render_combined(&counts, 0.01, None);
     assert!(!text.contains("Quantified PSMs"), "{text}");
 }
 
-/// A strategy whose only stage is main has its whole selection quantified by that stage's own
-/// search, so there is nothing to report.
+/// A measured record of one stage: the peptidoform is what tells the records of a contested scan
+/// apart.
+fn measured(
+    stage: &str,
+    psm_id: &str,
+    peptidoform: &str,
+) -> (String, Option<String>, output::FeatureRecord) {
+    (
+        stage.to_string(),
+        Some(psm_id.to_string()),
+        output::FeatureRecord {
+            peptidoform: peptidoform.to_string(),
+            ..output::FeatureRecord::default()
+        },
+    )
+}
+
+/// The combined selection as `bundle_records` reads it: the keys of the PSMs it accepted, each
+/// under the stage it accepted that PSM from.
+fn accepts(keys: &[(&str, &str)]) -> impl Fn(&str) -> bool {
+    let keys: HashSet<String> = keys
+        .iter()
+        .map(|(stage, id)| psm_key(stage, id))
+        .collect();
+    move |key: &str| keys.contains(key)
+}
+
+/// A scan several stages explain is measured by each of them; the bundle holds the one record of
+/// the stage the combined selection accepted the PSM from, so the same feature is not written
+/// twice and the intensity is attributed to the peptide the run reports.
 #[test]
-fn a_main_only_strategy_reports_no_coverage() {
-    let mut counts = staged_counts();
-    counts.stages = vec![("main".to_string(), 100)];
-    counts.unmeasured_by_stage = vec![0];
-    let mut cli = cli_of(&["andes"]);
-    cli.lfq = true;
-    assert!(quant_coverage(&cli, &counts).is_none());
+fn a_contested_scan_is_held_once_under_the_stage_that_won_it() {
+    let records = vec![
+        measured("main", "f.1194", "PEPTIDEK"),
+        measured("semi", "f.1194", "EPTIDEK"),
+        measured("tolerance", "f.1194", "PEPTIDEM"),
+    ];
+    let kept = bundle_records(records, &accepts(&[("tolerance", "f.1194")]));
+    assert_eq!(kept.len(), 1, "one record per accepted scan");
+    assert_eq!(kept[0].peptidoform, "PEPTIDEM");
+}
+
+/// A record of a scan the combined selection does not accept is left out, whichever stage
+/// measured it.
+#[test]
+fn a_record_of_an_unaccepted_scan_is_left_out() {
+    let records = vec![
+        measured("main", "f.1", "PEPTIDEK"),
+        measured("semi", "f.2", "PEPTIDER"),
+    ];
+    let kept = bundle_records(records, &accepts(&[("semi", "f.2")]));
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].peptidoform, "PEPTIDER");
+}
+
+/// A stage whose measurements no accepted PSM names contributes nothing: the same spectrum id
+/// under another stage is another key, so a run whose stage names stop matching the combined
+/// selection writes an empty bundle rather than a wrong one.
+#[test]
+fn records_of_a_stage_that_won_nothing_are_left_out() {
+    let records = vec![measured("novo", "f.7", "PEPTIDEK")];
+    let kept = bundle_records(records, &accepts(&[("main", "f.7")]));
+    assert!(kept.is_empty());
+}
+
+/// A match-between-runs transfer has no identification in its run, so it carries no PSM id and no
+/// stage of the selection can stand for it. The bundle keeps it as the quantification step made it,
+/// next to the stage winners.
+#[test]
+fn an_accepted_transfer_is_kept_beside_the_stage_winners() {
+    let records = vec![
+        ("main".to_string(), None, output::FeatureRecord {
+            peptidoform: "TRANSFERK".to_string(),
+            ..output::FeatureRecord::default()
+        }),
+        measured("semi", "f.9", "WINNERK"),
+        measured("main", "f.9", "LOSERK"),
+    ];
+    let kept = bundle_records(records, &accepts(&[("semi", "f.9")]));
+    let forms: HashSet<&str> = kept.iter().map(|r| r.peptidoform.as_str()).collect();
+    assert_eq!(kept.len(), 2, "the transfer and the winner, not the loser");
+    assert!(forms.contains("TRANSFERK"), "the transfer is kept: {forms:?}");
+    assert!(forms.contains("WINNERK"), "the winner is kept: {forms:?}");
+}
+
+/// Two stages can give two precursors of one co-isolated spectrum the same PSM id, so the bundle
+/// keys a record by its own stage as well: the record of the stage that won it is kept, and the
+/// other stage's record of the same id is not.
+#[test]
+fn one_psm_id_under_two_stages_is_kept_under_the_winning_stage() {
+    let records = vec![
+        measured("main", "f.42", "PEPTIDEK"),
+        measured("semi", "f.42", "EPTIDEK"),
+    ];
+    let kept = bundle_records(records, &accepts(&[("semi", "f.42")]));
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].peptidoform, "EPTIDEK");
+}
+
+/// `psm_ids` index the PSM view of the search that wrote the record, and the run's PSM view is the
+/// main search's. A later stage numbers its rows over a PIN the run does not keep, so its link is
+/// cleared rather than left pointing at a row of another stage.
+#[test]
+fn a_later_stage_keeps_no_link_into_the_runs_psm_view() {
+    let linked = |stage: &str, psm_id: &str| {
+        let (stage, psm_id, mut record) = measured(stage, psm_id, "PEPTIDEK");
+        record.psm_ids = vec![3];
+        (stage, psm_id, record)
+    };
+    let kept = bundle_records(
+        vec![linked("main", "f.1")],
+        &accepts(&[("main", "f.1")]),
+    );
+    assert_eq!(kept[0].psm_ids, vec![3], "main's own link stands");
+    let kept = bundle_records(
+        vec![linked("tolerance", "f.2")],
+        &accepts(&[("tolerance", "f.2")]),
+    );
+    assert!(
+        kept[0].psm_ids.is_empty(),
+        "a later stage's link is cleared: {:?}",
+        kept[0].psm_ids
+    );
+}
+
+/// A run whose stages measured rows the combined selection then rejects has a bundle of no rows,
+/// and reports it: a selection whose keys stop matching the records shows up as a run that
+/// quantified nothing, where reporting no coverage at all would hide it. A run whose stages handed
+/// back nothing is the other case: the main search's own bundle is the run's, so none is reported
+/// and nothing is written over it.
+#[test]
+fn a_bundle_of_no_rows_is_reported_and_a_run_that_collected_nothing_is_not() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let cli = cli_of(&[
+        "andes",
+        "--database",
+        "db.fasta",
+        "--tmt",
+        "tmt11",
+        "--output-parquet",
+        dir.path().to_str().expect("a path"),
+    ]);
+    let inference = output::Inference::default();
+    let rejected = write_feature_bundle(
+        &cli,
+        &inference,
+        &accepts(&[]),
+        vec![measured("main", "f.1", "PEPTIDEK")],
+    )
+    .expect("a bundle");
+    assert_eq!(rejected, Some(0), "the rows measured and none accepted");
+    let collected_nothing = write_feature_bundle(&cli, &inference, &accepts(&[]), Vec::new())
+        .expect("no bundle");
+    assert_eq!(collected_nothing, None, "main's own bundle stands");
 }
 
 /// A PSM holds protein evidence when any one of its accessions is an entry of the run's database,
@@ -595,7 +689,6 @@ fn the_entrapment_report_covers_the_rows_of_every_stage() {
             (row(201, 0.002, true, &trap), psm("p1", "ENTRAP_P1", 1.0)),
         ],
     );
-    let measured = main.accepted_marks(0.01);
     let mut stages = Vec::new();
     for s in [main, semi] {
         add_stage(&mut stages, s, (0.01, 0.01));
@@ -607,7 +700,7 @@ fn the_entrapment_report_covers_the_rows_of_every_stage() {
     std::fs::write(&table, "the main stage's table").expect("a table");
     let combined = dir.path().join("run.strategy.tsv");
     let kept = write_combined(&combined, &stages, 0.01).expect("a combined table");
-    write_run_outputs(&cli, &main_pin, (&stages, &measured), &kept).expect("the outputs");
+    write_run_outputs(&cli, &main_pin, &stages, &kept, Vec::new()).expect("the outputs");
 
     let text = std::fs::read_to_string(&stats_path).expect("the statistics log");
     for level in [

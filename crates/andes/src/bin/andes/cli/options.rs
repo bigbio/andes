@@ -438,6 +438,13 @@ pub(crate) struct SearchArgs {
     #[arg(skip)]
     pub(crate) stage: Option<crate::strategy::StageOverride>,
 
+    /// The search is one stage of a strategy, set by the strategy driver (no flag). Unlike
+    /// `stage` this holds for every stage, the `open` and `novo` stages included, which carry no
+    /// search overrides; and unlike `strategy`, which a stage carries as `standard` because it
+    /// runs no stages of its own.
+    #[arg(skip)]
+    pub(crate) stage_of_strategy: bool,
+
     /// The run stops after the `tune` stage, set by `andes strategy suggest` (no flag).
     #[arg(skip)]
     pub(crate) tune_only: bool,

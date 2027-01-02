@@ -566,7 +566,10 @@ fn bundle_records(
 ///
 /// Writes nothing, and reports none, for a run without `--output-parquet`, for one that quantifies
 /// nothing, and for one whose stages handed back no record: in that last case the main search's own
-/// bundle is the run's, and replacing it with an empty one would lose it.
+/// bundle is the run's, and replacing it with an empty one would lose it. A run whose stages did
+/// measure rows writes what the combined selection accepts of them, zero rows included, and reports
+/// that count: a bundle of no rows is the truth about such a run, and reporting it is what shows a
+/// selection whose keys stopped matching the records.
 fn write_feature_bundle(
     base: &Cli,
     inference: &output::Inference,
@@ -579,11 +582,11 @@ fn write_feature_bundle(
     if !crate::quant::run::QuantSettings::quantifies(base) {
         return Ok(None);
     }
-    let measured = records.len();
-    let kept = bundle_records(records, accepted);
-    if kept.is_empty() {
+    if records.is_empty() {
         return Ok(None);
     }
+    let measured = records.len();
+    let kept = bundle_records(records, accepted);
     let groups = crate::quant::ProteinGroups {
         inf: inference,
         max_q: base.protein_fdr.unwrap_or(0.01),

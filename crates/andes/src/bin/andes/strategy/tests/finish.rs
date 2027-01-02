@@ -431,6 +431,37 @@ fn a_later_stage_keeps_no_link_into_the_runs_psm_view() {
     );
 }
 
+/// A run whose stages measured rows the combined selection then rejects has a bundle of no rows,
+/// and reports it: a selection whose keys stop matching the records shows up as a run that
+/// quantified nothing, where reporting no coverage at all would hide it. A run whose stages handed
+/// back nothing is the other case: the main search's own bundle is the run's, so none is reported
+/// and nothing is written over it.
+#[test]
+fn a_bundle_of_no_rows_is_reported_and_a_run_that_collected_nothing_is_not() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let cli = cli_of(&[
+        "andes",
+        "--database",
+        "db.fasta",
+        "--tmt",
+        "tmt11",
+        "--output-parquet",
+        dir.path().to_str().expect("a path"),
+    ]);
+    let inference = output::Inference::default();
+    let rejected = write_feature_bundle(
+        &cli,
+        &inference,
+        &accepts(&[]),
+        vec![measured("main", "f.1", "PEPTIDEK")],
+    )
+    .expect("a bundle");
+    assert_eq!(rejected, Some(0), "the rows measured and none accepted");
+    let collected_nothing = write_feature_bundle(&cli, &inference, &accepts(&[]), Vec::new())
+        .expect("no bundle");
+    assert_eq!(collected_nothing, None, "main's own bundle stands");
+}
+
 /// A PSM holds protein evidence when any one of its accessions is an entry of the run's database,
 /// so a peptide shared with an entry the run does not hold is still placed by the entry it does.
 #[test]

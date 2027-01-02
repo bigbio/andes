@@ -87,20 +87,20 @@ pub(super) fn read(position: &'static str, targets: &str, record: Option<&Unimod
     sites
 }
 
-/// The residues UNIMOD gives `record` at the terminus `end`, when the modification removes more
-/// than some residue weighs (`Met-loss`) and so cannot be on any residue there; else `None`.
+/// The residues UNIMOD gives `record` at the terminus `end`, when the modification cannot be on any
+/// residue there: UNIMOD has it only on residues at that terminus (`Gln->pyro-Glu`), or it removes
+/// more than some residue weighs (`Met-loss`). Else `None`.
 pub(super) fn residues_it_needs(record: &UnimodMod, end: &str) -> Option<String> {
-    let mut standard = STANDARD_RESIDUES
+    let residue_there =
+        |s: &&model::unimod::Specificity| same_end(s.position, end) && s.site.len() == 1;
+    let residues: Vec<_> = record.specificities.iter().filter(residue_there).collect();
+    let only_there = !residues.is_empty() && residues.len() == record.specificities.len();
+    let too_heavy = STANDARD_RESIDUES
         .iter()
-        .filter_map(|&r| AminoAcid::standard(r));
-    if !standard.any(|aa| aa.mass + record.mono_mass <= 0.0) {
-        return None;
-    }
-    let at_end = record
-        .specificities
-        .iter()
-        .filter(|s| same_end(s.position, end) && s.site.len() == 1);
-    Some(at_end.map(|s| s.site.as_str()).collect())
+        .filter_map(|&r| AminoAcid::standard(r))
+        .any(|aa| aa.mass + record.mono_mass <= 0.0);
+    let codes = || residues.iter().map(|s| s.site.as_str()).collect();
+    (only_there || too_heavy).then(codes)
 }
 
 fn add(at: &mut Vec<(&'static str, String)>, position: &'static str, residues: &str) {

@@ -262,9 +262,8 @@ fn staged_counts() -> CombinedCounts {
     }
 }
 
-/// The coverage states what the run's feature bundle holds against what it accepted, and names
-/// no stage: every stage quantifies, so a row without an intensity is one whose scan held no
-/// quantifiable signal.
+/// The coverage states what the run's feature bundle holds against what it accepted, naming
+/// neither a stage nor a cause for the rows without an intensity.
 #[test]
 fn the_coverage_states_the_bundle_against_the_accepted_rows() {
     let counts = staged_counts();
@@ -273,7 +272,11 @@ fn the_coverage_states_the_bundle_against_the_accepted_rows() {
     assert_eq!(coverage.accepted, 150);
     let text = render_combined(&counts, 0.01, Some(&coverage));
     assert!(text.contains("120 of 150 (80.0 %)"), "{text}");
-    assert!(text.contains("30 (their scan held no quantifiable signal)"), "{text}");
+    assert!(text.contains("30"), "the rows without an intensity are counted: {text}");
+    assert!(
+        !text.contains("no quantifiable signal"),
+        "the run states the count and claims no cause for it: {text}"
+    );
     assert!(
         !text.contains("only the main stage"),
         "every stage quantifies now: {text}"
@@ -400,6 +403,32 @@ fn one_psm_id_under_two_stages_is_kept_under_the_winning_stage() {
     let kept = bundle_records(records, &accepts(&[("semi", "f.42")]));
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].peptidoform, "EPTIDEK");
+}
+
+/// `psm_ids` index the PSM view of the search that wrote the record, and the run's PSM view is the
+/// main search's. A later stage numbers its rows over a PIN the run does not keep, so its link is
+/// cleared rather than left pointing at a row of another stage.
+#[test]
+fn a_later_stage_keeps_no_link_into_the_runs_psm_view() {
+    let linked = |stage: &str, psm_id: &str| {
+        let (stage, psm_id, mut record) = measured(stage, psm_id, "PEPTIDEK");
+        record.psm_ids = vec![3];
+        (stage, psm_id, record)
+    };
+    let kept = bundle_records(
+        vec![linked("main", "f.1")],
+        &accepts(&[("main", "f.1")]),
+    );
+    assert_eq!(kept[0].psm_ids, vec![3], "main's own link stands");
+    let kept = bundle_records(
+        vec![linked("tolerance", "f.2")],
+        &accepts(&[("tolerance", "f.2")]),
+    );
+    assert!(
+        kept[0].psm_ids.is_empty(),
+        "a later stage's link is cleared: {:?}",
+        kept[0].psm_ids
+    );
 }
 
 /// A PSM holds protein evidence when any one of its accessions is an entry of the run's database,

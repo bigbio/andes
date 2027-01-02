@@ -368,13 +368,18 @@ fn combined_counts(
 }
 
 /// How much of the combined selection carries an intensity: the rows the run's feature bundle
-/// holds against the rows it accepted. Every stage quantifies its own identifications, so a row
-/// without an intensity is one whose scan held no quantifiable signal, not one a stage left
-/// unmeasured.
+/// holds against the rows it accepted.
 pub(super) struct QuantCoverage {
     pub(super) quantified: usize,
     pub(super) accepted: usize,
 }
+
+/// What the run's bundle holds against what it accepted, as [`QuantCoverage`] states it.
+///
+/// The remainder is not one thing, and the run does not claim it is: a scan can hold no
+/// quantifiable signal, a record's sequence can join no protein group that passes `--protein-fdr`,
+/// and a stage quantifies the rank-1 PSM of each spectrum it explains, so a second co-isolated
+/// precursor the selection accepts from that stage was never measured.
 
 /// The coverage of `counts` when the run wrote a feature bundle, else `None`: a run that
 /// quantifies nothing, or writes no bundle, has nothing to state here.
@@ -440,10 +445,7 @@ pub(super) fn render_combined(
         ));
         let missing = c.accepted.saturating_sub(c.quantified);
         if missing > 0 {
-            s.push_str(&line(
-                "PSMs with no intensity",
-                format!("{} (their scan held no quantifiable signal)", thousands(missing)),
-            ));
+            s.push_str(&line("PSMs with no intensity", thousands(missing)));
         }
     }
     s.push_str(
@@ -533,6 +535,11 @@ fn split_unassigned(
 /// A match-between-runs transfer carries no PSM id, because it has no identification in this run:
 /// the quantification step accepted it from a donor run, and no stage of the selection can stand
 /// for it. Such a record is kept as the step that made it left it.
+///
+/// `psm_ids` index the rows of the PSM view its own search wrote, and the run's PSM view is the
+/// main search's: every other stage numbers its rows from zero over a PIN the run does not keep.
+/// The link is therefore cleared on the records of the stages after main, so that a reader finds
+/// no link rather than one that points at another stage's row.
 fn bundle_records(
     measured: super::driver::StageRecords,
     accepted: &impl Fn(&str) -> bool,
@@ -543,7 +550,12 @@ fn bundle_records(
             Some(id) => accepted(&psm_key(stage, id)),
             None => true,
         })
-        .map(|(_, _, record)| record)
+        .map(|(stage, _, mut record)| {
+            if stage != "main" {
+                record.psm_ids.clear();
+            }
+            record
+        })
         .collect()
 }
 

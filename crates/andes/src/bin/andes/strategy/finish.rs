@@ -374,15 +374,14 @@ pub(super) struct QuantCoverage {
     pub(super) accepted: usize,
 }
 
-/// What the run's bundle holds against what it accepted, as [`QuantCoverage`] states it.
-///
-/// The remainder is not one thing, and the run does not claim it is: a scan can hold no
-/// quantifiable signal, a record's sequence can join no protein group that passes `--protein-fdr`,
-/// and a stage quantifies the rank-1 PSM of each spectrum it explains, so a second co-isolated
-/// precursor the selection accepts from that stage was never measured.
-
 /// The coverage of `counts` when the run wrote a feature bundle, else `None`: a run that
 /// quantifies nothing, or writes no bundle, has nothing to state here.
+///
+/// The remainder is not one thing, and the run does not claim it is. A scan can hold no
+/// quantifiable signal; a record's sequence can join no protein group that passes
+/// `--protein-fdr`; and a stage keeps the best-ranked PSM of each precursor it explains, so a
+/// lower-ranked PSM the selection accepts was measured when co-isolation gave it a precursor of
+/// its own and not when it shares the better-ranked PSM's.
 pub(super) fn quant_coverage(
     written: Option<usize>,
     counts: &CombinedCounts,

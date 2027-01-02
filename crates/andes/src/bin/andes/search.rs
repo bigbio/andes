@@ -71,6 +71,14 @@ pub(crate) struct Searched {
     pub(crate) records: crate::quant::run::HeldRecords,
 }
 
+impl Searched {
+    /// Takes what the search left once its PIN was written and rescored.
+    fn finished(&mut self, finished: finish::Finished) {
+        self.charges = finished.charges;
+        self.records = finished.records;
+    }
+}
+
 /// Runs one search; returns what the stages after it need.
 pub(crate) fn run(
     cli: Cli,
@@ -287,7 +295,7 @@ pub(crate) fn run(
     );
     let pin_index = merged_index.unwrap_or(idx);
 
-    let finished = finish::write_pin_and_rescore(finish::PinAndRescore {
+    searched.finished(finish::write_pin_and_rescore(finish::PinAndRescore {
         cli,
         t_total,
         spectrum_path,
@@ -318,9 +326,7 @@ pub(crate) fn run(
         pin_candidates,
         pin_index,
         trace,
-    })?;
-    searched.charges = finished.charges;
-    searched.records = finished.records;
+    })?);
     Ok(searched)
 }
 

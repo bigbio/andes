@@ -252,6 +252,12 @@ pub(super) struct Finished {
     pub(super) records: crate::quant::run::HeldRecords,
 }
 
+impl Finished {
+    fn of(charges: HashMap<String, u8>, records: crate::quant::run::HeldRecords) -> Self {
+        Self { charges, records }
+    }
+}
+
 /// The steps after rescoring: the DIA study tables, the refined rows and IPF, protein groups and
 /// cutoffs, the identification summary and statistics log, the open-search offsets, the knockoff
 /// rows, the QPX bundle, then the last steps in `finish_outputs`.
@@ -505,10 +511,7 @@ pub(super) fn after_rescoring(
         protein_groups,
         cutoffs,
     })?;
-    Ok(Finished {
-        charges: true_charges,
-        records,
-    })
+    Ok(Finished::of(true_charges, records))
 }
 
 fn store_dia_run(

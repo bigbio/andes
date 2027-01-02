@@ -723,8 +723,8 @@ pub(super) struct PinAndRescore<'a> {
 }
 
 /// Writes the PIN (with the RT and provenance features), the run statistics, the DIA predictor pass
-/// and pooled re-rank, rescores it, then runs the steps after rescoring. Returns the charge of each
-/// PIN row ([`collect_true_charges`]).
+/// and pooled re-rank, rescores it, then runs the steps after rescoring. Returns what
+/// [`after_rescoring`] leaves the run.
 pub(super) fn write_pin_and_rescore(
     state: PinAndRescore<'_>,
 ) -> Result<Finished, Box<dyn std::error::Error>> {
